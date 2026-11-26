@@ -70,6 +70,29 @@ fn fileCall(f: *Fixture, bridge: *@import("ui/ai_tools.zig").Bridge, name: []con
     return a.dupe(u8, result.blocks[0].structured);
 }
 
+fn registeredFileCatalogue(bridge: *@import("ui/ai_tools.zig").Bridge) !bool {
+    const table = bridge.requestTable() orelse return false;
+    for ([_][]const u8{ "file.read_text", "file.write_text", "file.edit_text" }) |name| {
+        var wire: [64]u8 = undefined;
+        if (table.lookup(try @import("ai/plugin_tools.zig").encodeName(&wire, name)) == null) return false;
+    }
+    return true;
+}
+
+fn prepareRegisteredFileFixture(f: *Fixture, bridge: *@import("ui/ai_tools.zig").Bridge, owner: @import("host/identity.zig").SessionHandle) !void {
+    const deadline = clock.monotonicNs() + 5 * std.time.ns_per_s;
+    while (clock.monotonicNs() < deadline) {
+        try f.tick(null);
+        try bridge.prepare(f.app, owner);
+        if (try registeredFileCatalogue(bridge)) return;
+        // Preparation has no dispatch or approval. Drop this unready request
+        // before the real test begins; never retry an issued file operation or
+        // substitute a tool absent from its frozen catalogue.
+        try bridge.clear();
+    }
+    return error.LocalFileCatalogueNotReady;
+}
+
 test "terminal files registered Local tools create read edit and reject stale content through actual approval" {
     var f: Fixture = undefined;
     try f.init();
@@ -79,7 +102,31 @@ test "terminal files registered Local tools create read edit and reject stale co
     const owner = try f.prepare(&probe);
     var bridge = @import("ui/ai_tools.zig").Bridge.init(a);
     defer bridge.deinit();
-    try bridge.prepare(f.app, owner);
+    {
+        // The legacy probe and the registered bridge independently freeze cwd.
+        // Force the second capture to contend instead of hoping for a slow run
+        // to recreate the missing-catalogue failure. This is our fixture's PTY.
+        // Fixture.init installs the builtin Local provider, whose process
+        // service owns this concrete adapter behind its normal facade.
+        const engine: *@import("local/adapter.zig").LocalAdapter = @ptrCast(@alignCast(f.app.local_adapter.context));
+        const entry = for (engine.entries.items) |entry| {
+            if (entry.handle.eql(owner)) break entry;
+        } else return error.LocalWorkerMissing;
+        const deadline = clock.monotonicNs() + 5 * std.time.ns_per_s;
+        while (!entry.mutex.state.tryLock()) {
+            if (clock.monotonicNs() >= deadline) return error.LocalWorkerLockNotReady;
+            try f.tick(null);
+        }
+        defer entry.mutex.state.unlock();
+        const id = f.app.legacyForHandle(owner) orelse return error.StaleSession;
+        try std.testing.expectError(error.WorkerBusy, f.app.localCwd(id, a));
+        try bridge.prepare(f.app, owner);
+        try std.testing.expect(!try registeredFileCatalogue(&bridge));
+        var wire: [64]u8 = undefined;
+        try std.testing.expectError(error.ToolNotInRequest, bridge.requestTable().?.parse(a, try @import("ai/plugin_tools.zig").encodeName(&wire, "file.write_text"), "{}"));
+    }
+    try bridge.clear();
+    try prepareRegisteredFileFixture(&f, &bridge, owner);
     const path = try std.fmt.allocPrint(a, "{s}/工具 'quoted'.txt", .{f.directory});
     defer a.free(path);
     const create = try std.json.Stringify.valueAlloc(a, .{ .session_ids = [_]u64{@backingInt(owner.session_id)}, .path = path, .text = "port=80\r\n" }, .{});
