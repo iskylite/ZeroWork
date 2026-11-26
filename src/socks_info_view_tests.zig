@@ -112,6 +112,20 @@ test "socks card hugs content and removes cleared result space" {
     try std.testing.expect(view.footer.parent == view.empty);
     try std.testing.expect(view.config_button.isDisplayedInTree());
     try std.testing.expect(!view.control_button.isDisplayedInTree() and !view.test_button.isDisplayedInTree());
+    const foot = view.footer.globalRect();
+    const add = view.config_button.globalRect();
+    try std.testing.expectApproxEqAbs(foot.x + foot.w, add.x + add.w, 0.5);
+    try std.testing.expect(add.x > foot.x);
+    const pt = center(add);
+    cx.handleMouseDown(pt[0], pt[1], .{});
+    cx.handleMouseUp(pt[0], pt[1]);
+    try std.testing.expectEqual(view_mod.Action.config, sink.last.?);
+    try view.update(configured);
+    settle(cx);
+    const configured_foot = view.footer.globalRect();
+    const primary = view.control_button.globalRect();
+    try std.testing.expectApproxEqAbs(configured_foot.x + configured_foot.w, primary.x + primary.w, 0.5);
+    try std.testing.expect(view.config_button.globalRect().x < primary.x);
 }
 
 fn expectRuleActions(view: *view_mod.View) !void {

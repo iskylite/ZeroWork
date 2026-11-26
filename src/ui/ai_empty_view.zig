@@ -99,27 +99,45 @@ const SetupLayout = struct {
     cx: *ui.Cx,
     root: *ui.Node,
     logo: ?*ui.Node = null,
+    scroller_changed: bool = false,
     fn release(self: *SetupLayout) void {
         self.cx.removeAfterLayoutHook(self);
     }
     fn frame(raw: *anyopaque, _: u8, _: bool) ui.AfterLayoutResult {
         const self: *SetupLayout = @ptrCast(@alignCast(raw));
-        var ancestor = self.root.parent;
-        while (ancestor) |node| : (ancestor = node.parent) {
+        var content = self.root;
+        while (content.parent) |node| : (content = node) {
             if (node.tag != .scroll) continue;
-            const available = node.globalRect().h;
+            // The standalone transcript has its own top inset. Size the
+            // welcome *inside* the scroll content, leaving room for that inset,
+            // other enclosing padding, and visible siblings (e.g. feedback).
+            const welcome_height = self.root.globalRect().h;
+            const other = @max(0, content.globalRect().h - welcome_height);
+            const available = @max(0, node.globalRect().h - node.style.padding.vertical() - other);
             if (self.logo) |logo| {
                 const size: f32 = if (available < 260) 56 else 88;
                 const gap: f32 = if (available < 260) 8 else 12;
                 if (@abs(logo.globalRect().h - size) > 0.1 or self.root.style.gap != gap) {
                     logo.setStyleInline(self.cx.allocator, .{ .width = .{ .px = size }, .height = .{ .px = size } });
                     self.root.setStyleInline(self.cx.allocator, .{ .gap = gap });
+                    self.scroller_changed = true;
                     return .needs_layout;
                 }
             }
-            const natural = self.root.globalRect().h - self.root.style.padding.top - self.root.style.padding.bottom;
-            const inset = @max(0, (available - natural) / 2);
-            if (@abs(self.root.style.padding.top - inset) < 0.1) return .done;
+            const natural = welcome_height - self.root.style.padding.vertical();
+            // Round toward the inside: a subpixel of overflow can paint a
+            // full-length thumb even when no useful scrolling is possible.
+            const inset = @floor(@max(0, (available - natural) / 2));
+            if (@abs(self.root.style.padding.top - inset) < 0.1) {
+                if (self.scroller_changed) {
+                    self.scroller_changed = false;
+                    // This hook runs after the scroll area's cached geometry
+                    // snapshot. Publish the final thumb and hit area together.
+                    ui.widgets.scroll_area.scrollbarBeforeRender(node);
+                }
+                return .done;
+            }
+            self.scroller_changed = true;
             self.root.setStyleInline(self.cx.allocator, .{ .padding = .{ .top = inset, .bottom = inset } });
             return .needs_layout;
         }

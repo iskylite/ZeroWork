@@ -135,6 +135,12 @@ test "AI composer orchestration chip keeps send separate and selects a mode at 8
     f.settle();
 
     const chip = f.view.buttons[6];
+    const permission_label = f.view.labels[1].?.getText().?;
+    const mode_label = f.view.labels[6].?.getText().?;
+    try std.testing.expectEqual(permission_label.font_size, mode_label.font_size);
+    try std.testing.expectEqual(permission_label.font_weight, mode_label.font_weight);
+    try std.testing.expectEqual(permission_label.color, mode_label.color);
+
     const execution = f.view.buttons[5].globalRect();
     const usage = f.view.buttons[4].globalRect();
     try std.testing.expectEqual(@as(f32, 24), chip.globalRect().h);
@@ -150,6 +156,7 @@ test "AI composer orchestration chip keeps send separate and selects a mode at 8
     f.click(chip);
     const popup = find(f.cx.root.?, "ai.mode.menu").?;
     const menu = popup.globalRect();
+    try std.testing.expect(find(popup, "ai.mode.auto").?.behavior.interaction.a11y.?.selected);
     try std.testing.expect(menu.x >= 0 and menu.y >= 0 and menu.x + menu.w <= 860 and menu.y + menu.h <= 480);
     f.enter(find(popup, "ai.mode.boost").?);
     try std.testing.expectEqual(@as(usize, 1), f.calls);
@@ -159,6 +166,10 @@ test "AI composer orchestration chip keeps send separate and selects a mode at 8
     f.settle();
     try std.testing.expectEqualStrings("Boost", f.view.labels[6].?.getText().?.content);
     try std.testing.expectEqual(ui.icons.get("flame").?.icon_id.?, f.view.icons[6].getIcon().?.icon_id);
+    try std.testing.expectEqual(f.view.button_styles[1].peek().background, f.view.button_styles[6].peek().background);
+    try std.testing.expectEqual(permission_label.color, f.view.labels[6].?.getText().?.color);
+    try std.testing.expect(f.view.mode_rows[2].behavior.interaction.a11y.?.selected);
+    try std.testing.expect(!f.view.mode_rows[0].behavior.interaction.a11y.?.selected);
 }
 
 test "AI composer send and stop share one trailing slot" {

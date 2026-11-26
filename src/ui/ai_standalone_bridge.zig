@@ -18,7 +18,7 @@ pub const DiffAccess = struct {
     turn_id: u64,
     records: []const *@import("../ai/tool_results.zig").Record,
 };
-pub const ConversationAction = union(enum) { new_chat, history, preview: u64, pin: struct { id: u64, value: bool }, delete: u64, choose_workspace: WorkspaceTicket, reference_workspace_file: WorkspaceText.Selection };
+pub const ConversationAction = union(enum) { new_chat, history, preview: u64, fork: u64, pin: struct { id: u64, value: bool }, delete: u64, choose_workspace: WorkspaceTicket, reference_workspace_file: WorkspaceText.Selection };
 pub const ConversationActions = struct {
     context: *anyopaque,
     invoke: *const fn (*anyopaque, identity.SessionHandle, ConversationAction) void,
@@ -115,7 +115,7 @@ pub fn dispatch(slot: *Slot, action: ConversationAction) void {
     // A retired view cannot address a replacement, even for the same handle.
     if (lookup(slot.owner) != slot) return;
     const requested: ?u64 = switch (action) {
-        .preview => |id| id,
+        .preview, .fork => |id| id,
         .pin => |pin| pin.id,
         .delete => |id| id,
         else => null,
@@ -192,6 +192,7 @@ test "conversation rail accepts only visible-owner IDs from the still-mounted re
         new_count: usize = 0,
         history_count: usize = 0,
         preview: u64 = 0,
+        fork: u64 = 0,
         owner: ?identity.SessionHandle = null,
         fn setBadge(_: *anyopaque, _: []const u8) void {}
         fn setHost(_: *anyopaque, _: usize, _: ?*ui.Node) !void {}
@@ -202,6 +203,7 @@ test "conversation rail accepts only visible-owner IDs from the still-mounted re
                 .new_chat => self.new_count += 1,
                 .history => self.history_count += 1,
                 .preview => |id| self.preview = id,
+                .fork => |id| self.fork = id,
                 .pin, .delete, .choose_workspace, .reference_workspace_file => {},
             }
         }
@@ -230,6 +232,10 @@ test "conversation rail accepts only visible-owner IDs from the still-mounted re
     try std.testing.expectEqualSlices(u64, &.{22}, observeConversation(newer, 22));
     try setConversations(owner, "", &.{.{ .id = "11", .title = "" }}, standalone_hooks);
     try setConversations(newer, "", &.{.{ .id = "22", .title = "" }}, hooks);
+    dispatch(&a, .{ .fork = 22 });
+    try std.testing.expectEqual(@as(u64, 0), probe.fork);
+    dispatch(&a, .{ .fork = 11 });
+    try std.testing.expectEqual(@as(u64, 11), probe.fork);
     dispatch(&a, .{ .preview = 22 });
     try std.testing.expectEqual(@as(u64, 0), probe.preview);
     dispatch(&a, .{ .preview = 11 });
@@ -249,6 +255,8 @@ test "conversation rail accepts only visible-owner IDs from the still-mounted re
     register(&replacement);
     defer unregister(&replacement);
     try setConversations(owner, "", &.{}, hooks);
+    dispatch(&a, .{ .fork = 90 });
+    try std.testing.expectEqual(@as(u64, 11), probe.fork);
     dispatch(&a, .new_chat);
     try std.testing.expectEqual(@as(usize, 1), probe.new_count);
     dispatch(&replacement, .new_chat);

@@ -123,6 +123,16 @@ test "connection details view copies direct and ordered route facts in the V3 no
         try std.testing.expectApproxEqAbs(@as(f32, 34), f.view.row_names[1].?.globalRect().x - f.view.rows[1].?.globalRect().x, 0.01);
         try std.testing.expectApproxEqAbs(@as(f32, 10.5), f.view.row_names[1].?.globalRect().y - f.view.rows[1].?.globalRect().y, 0.01);
         try std.testing.expectEqual(@as(f32, 348), f.view.source_label.?.parent.?.globalRect().w);
+        const edit = findId(f.view.chrome, "connection.details.edit").?;
+        const edit_glyph = edit.children.items[edit.children.items.len - 1];
+        const node_glyph = f.view.row_names[0].?.parent.?.parent.?.children.items[0];
+        const latency_glyph = f.view.rtt_label.?.parent.?.children.items[0];
+        try std.testing.expect(edit_glyph.getIcon() != null and node_glyph.getIcon() != null and latency_glyph.getIcon() != null);
+        try std.testing.expectApproxEqAbs(node_glyph.globalRect().x, edit_glyph.globalRect().x, 0.1);
+        try std.testing.expectApproxEqAbs(latency_glyph.globalRect().x, edit_glyph.globalRect().x, 0.1);
+        const footer = findId(f.view.chrome, "connection.details.footer").?.globalRect();
+        const sample_button = findId(f.view.chrome, "connection.details.sample").?.globalRect();
+        try std.testing.expectApproxEqAbs(footer.x + footer.w, sample_button.x + sample_button.w, 0.1);
         try std.testing.expectEqualStrings("DB-Master", f.view.row_names[count].?.getText().?.content);
         source.hops[count - 1].endpoint.name.bytes[0] = 'x';
         try std.testing.expectEqualStrings("DB-Master", f.view.row_names[count].?.getText().?.content);

@@ -444,6 +444,11 @@ pub const View = struct {
         bridge.dispatch(&self.bridge_slot, .{ .pin = .{ .id = std.fmt.parseInt(u64, id, 10) catch return, .value = desired } });
     }
 
+    fn forkConversation(raw: ?*anyopaque, id: []const u8) void {
+        const self: *View = @ptrCast(@alignCast(raw orelse return));
+        bridge.dispatch(&self.bridge_slot, .{ .fork = std.fmt.parseInt(u64, id, 10) catch return });
+    }
+
     fn deleteConversation(raw: ?*anyopaque, id: []const u8) void {
         const self: *View = @ptrCast(@alignCast(raw orelse return));
         bridge.dispatch(&self.bridge_slot, .{ .delete = std.fmt.parseInt(u64, id, 10) catch return });
@@ -483,7 +488,7 @@ pub fn mount(request: contract.ContentMount) !contract.RendererInstance {
         .files_unavailable_reason = "选择此对话的本地工作区后，可在这里浏览和预览。",
         .preview_texture_backend = if (request.frame_sink) |sink| sink.backend else null,
         .preview_reference_requires_approval = true,
-        .callbacks = .{ .context = view, .new_chat = View.newConversation, .show_history = View.showHistory, .select_conversation = View.previewConversation, .pin_conversation = View.pinConversation, .delete_conversation = View.deleteConversation, .choose_workspace = View.chooseWorkspace, .refresh_files = View.refreshFiles, .refresh_preview = View.refreshPreview, .close_preview = View.closePreview, .select_file = View.selectFile, .insert_file_reference = View.referenceFile, .choose_preview_mode = View.choosePreviewMode },
+        .callbacks = .{ .context = view, .new_chat = View.newConversation, .show_history = View.showHistory, .select_conversation = View.previewConversation, .pin_conversation = View.pinConversation, .fork_conversation = View.forkConversation, .delete_conversation = View.deleteConversation, .choose_workspace = View.chooseWorkspace, .refresh_files = View.refreshFiles, .refresh_preview = View.refreshPreview, .close_preview = View.closePreview, .select_file = View.selectFile, .insert_file_reference = View.referenceFile, .choose_preview_mode = View.choosePreviewMode },
     });
     var pages: [bridge.inspector_pages]?*ui.Node = @splat(null);
     pages[0] = shell.inspector_page(view.shell, .members);

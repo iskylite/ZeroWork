@@ -37,10 +37,9 @@ pub fn trailing() ui.BoxStyle {
 pub fn chip(w: f32, radius: f32) ui.BoxStyle {
     return .{ .width = .{ .px = w }, .height = .{ .px = 24 }, .direction = .row, .align_items = .center, .justify = .start, .padding = .{ .left = 8, .right = 8 }, .gap = 4, .background = theme.popupAction(), .border = .{ .width = 0, .radius = radius }, .flex_shrink = 0 };
 }
-pub fn modeChip(compact: bool, active: bool) ui.BoxStyle {
+pub fn modeChip(compact: bool) ui.BoxStyle {
     var result = if (compact) iconButton(8) else chip(84, 8);
     if (compact) result.width = .{ .px = 28 };
-    if (active) result.background = theme.popupSelection();
     return result;
 }
 pub fn iconButton(radius: f32) ui.BoxStyle {
@@ -94,6 +93,10 @@ pub fn text(size: f32, weight: u16, line: f32, secondary: bool) ui.TextStyle {
 }
 pub fn label(w: f32, h: f32) ui.BoxStyle {
     return .{ .width = .{ .px = w }, .height = .{ .px = h }, .min_width = 0, .flex_shrink = 0 };
+}
+/// Closed selectors share the same hierarchy; the menu owns the selection mark.
+pub fn selectorText() ui.TextStyle {
+    return text(10, 400, 14, true);
 }
 pub fn flexibleLabel(h: f32) ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .px = h }, .flex = 1, .min_width = 0 };

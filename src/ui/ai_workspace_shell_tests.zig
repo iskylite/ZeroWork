@@ -9,6 +9,7 @@ const Host = struct {
     queued_pin: ?bool = null,
     pin_target: []const u8 = "",
     delete_target: []const u8 = "",
+    fork_target: []const u8 = "",
     selected_tab: shell.InspectorTab = .files,
     selected_file: []const u8 = "",
     inserted_file: []const u8 = "",
@@ -29,6 +30,10 @@ const Host = struct {
         const self: *Host = @ptrCast(@alignCast(context.?));
         self.pin_target = id;
         self.queued_pin = value;
+    }
+    fn onFork(context: ?*anyopaque, id: []const u8) void {
+        const self: *Host = @ptrCast(@alignCast(context.?));
+        self.fork_target = id;
     }
     fn onDelete(context: ?*anyopaque, id: []const u8) void {
         const self: *Host = @ptrCast(@alignCast(context.?));
@@ -93,6 +98,7 @@ fn mountShell(host: *Host, config: shell.Config) !*shell.View {
         .select_conversation = Host.onSelectConversation,
         .pin_conversation = Host.onPin,
         .delete_conversation = Host.onDelete,
+        .fork_conversation = Host.onFork,
         .toggle_left_rail = Host.onToggleLeft,
         .toggle_inspector = Host.onToggleInspector,
         .select_inspector_tab = Host.onSelectTab,
@@ -479,7 +485,7 @@ fn testNode(node: *ui.Node, id: []const u8) ?*ui.Node {
     return null;
 }
 
-test "standalone stored conversation buttons pin or request deletion without selecting a row" {
+test "standalone stored conversation buttons fork pin or request deletion without selecting a row" {
     const cx = try ui.Cx.init(std.testing.allocator, std.testing.io);
     defer cx.deinit();
     cx.setViewport(1200, 800);
@@ -488,11 +494,32 @@ test "standalone stored conversation buttons pin or request deletion without sel
     defer scope.dispose();
     var host = newHost();
     const view = try mountShell(&host, .{ .cx = cx, .scope = scope, .sessions = &.{
-        .{ .id = "published", .title = "已保存", .can_pin = true, .can_delete = true },
+        .{ .id = "published", .title = "已保存", .can_pin = true, .can_fork = true, .can_delete = true },
         .{ .id = "running", .title = "运行中", .can_pin = true, .selected = true },
+        .{ .id = "draft", .title = "新对话", .unsaved = true },
     } });
     cx.layout();
-    click(cx, testNode(view.session_list, "ai.workspace.session.pin.0").?);
+    const fork = testNode(view.session_list, "ai.workspace.session.fork.0").?;
+    const remove = testNode(view.session_list, "ai.workspace.session.delete.0").?;
+    const pin = testNode(view.session_list, "ai.workspace.session.pin.0").?;
+    try std.testing.expect(pin.globalRect().x + pin.globalRect().w < fork.globalRect().x);
+    try std.testing.expect(fork.globalRect().x + fork.globalRect().w < remove.globalRect().x);
+    try std.testing.expect(remove.globalRect().x + remove.globalRect().w <= view.left_rail.globalRect().x + view.left_rail.globalRect().w);
+    // An unsubmitted welcome row is a view placeholder, not a saved object.
+    try std.testing.expect(testNode(view.session_list, "ai.workspace.session.fork.2") == null);
+    try std.testing.expect(testNode(view.session_list, "ai.workspace.session.pin.2") == null);
+    try std.testing.expect(testNode(view.session_list, "ai.workspace.session.delete.2") == null);
+    click(cx, testNode(view.session_list, "ai.workspace.session.fork.1").?);
+    try std.testing.expectEqualStrings("", host.fork_target);
+    cx.setFocus(pin);
+    cx.handleKeyDown(.tab, .{});
+    try std.testing.expectEqual(fork, cx.focus_manager.getFocused().?);
+    cx.handleKeyDown(.@"return", .{});
+    try std.testing.expectEqualStrings("published", host.fork_target);
+    host.fork_target = "";
+    click(cx, fork);
+    try std.testing.expectEqualStrings("published", host.fork_target);
+    click(cx, pin);
     try std.testing.expectEqualStrings("published", host.pin_target);
     try std.testing.expectEqual(true, host.queued_pin.?);
     click(cx, testNode(view.session_list, "ai.workspace.session.delete.1").?);
@@ -502,7 +529,7 @@ test "standalone stored conversation buttons pin or request deletion without sel
     try std.testing.expectEqualStrings("", host.selected_conversation);
     try std.testing.expectEqualStrings("running", view.selected_id.peek().?);
     try shell.set_sessions(view, &.{
-        .{ .id = "published", .title = "已保存", .can_pin = true, .can_delete = true, .pinned = true },
+        .{ .id = "published", .title = "已保存", .can_pin = true, .can_fork = true, .can_delete = true, .pinned = true },
         .{ .id = "running", .title = "运行中", .can_pin = true, .selected = true },
     });
     cx.layout();

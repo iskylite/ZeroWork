@@ -215,7 +215,30 @@ test "AI welcome fits two recent sessions at the default floating height" {
     try std.testing.expectEqual(@as(f32, 0), scroll.state.maxScrollY());
     try std.testing.expect(last_row.y + last_row.h <= viewport.y + viewport.h);
 
+    // The standalone page reuses the same transcript and adds a scrolling
+    // header inset. A welcome which already fits must not advertise overflow.
+    scroll.content.setStyleInline(a, .{ .padding = .{ .top = 18 } });
+    f.cx.setViewport(1100, 700);
+    f.settle();
+    try std.testing.expectEqual(@as(f32, 0), scroll.state.maxScrollY());
+    try std.testing.expect(!scroll.state.needsScrollbar());
+    const scroll_ctx: *const ui.widgets.scroll_area.ScrollEventCtx = @ptrCast(@alignCast(scroll.container.behavior.events.event_context.?));
+    try std.testing.expectEqual(@as(f32, 0), scroll_ctx.scrollbar.?.globalRect().h);
+    const height_when_fitting = scroll.content.globalRect().h;
+    f.settle();
+    try std.testing.expectApproxEqAbs(height_when_fitting, scroll.content.globalRect().h, 0.1);
+
     panel.setStyleInline(a, .{ .height = .{ .px = float.minimum_height } });
     f.settle();
     try std.testing.expect(scroll.state.maxScrollY() > 0);
+    try std.testing.expect(scroll_ctx.scrollbar.?.globalRect().h > 0);
+    const compact_viewport = scroll.container.globalRect();
+    f.cx.handleScroll(.{ .x = compact_viewport.x + 8, .y = compact_viewport.y + compact_viewport.h / 2, .dx = 0, .dy = -42 });
+    f.settle();
+    try std.testing.expect(scroll.state.scroll_y > 0);
+    panel.setStyleInline(a, .{ .height = .{ .px = 600 } });
+    f.settle();
+    try std.testing.expectEqual(@as(f32, 0), scroll.state.maxScrollY());
+    try std.testing.expectEqual(@as(f32, 0), scroll.state.scroll_y);
+    try std.testing.expectEqual(@as(f32, 0), scroll_ctx.scrollbar.?.globalRect().h);
 }

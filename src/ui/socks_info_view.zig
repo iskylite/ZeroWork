@@ -214,7 +214,8 @@ pub fn mountAnchored(cx: *ui.Cx, scope: *ui.Scope, hooks: Hooks, dock_to_rail: b
     self.footer = foot;
     self.test_button = try button(self, foot, "测试", .test_proxy);
     self.config_button = try button(self, foot, "添加转发", .config);
-    try foot.appendChild(cx.allocator, try ui.spacer(cx));
+    self.action_spacer = try ui.spacer(cx);
+    try foot.appendChild(cx.allocator, self.action_spacer);
     self.control_button = try button(self, foot, "开启", .start);
     self.status.meta.ownership.meta.test_id = "socks.info.status";
     self.address.meta.ownership.meta.test_id = "socks.info.address";
@@ -250,6 +251,7 @@ pub const View = struct {
     body: ui.widgets.ScrollAreaResult,
     header: *ui.Node,
     footer: *ui.Node,
+    action_spacer: *ui.Node = undefined,
     status: *ui.Node,
     address: *ui.Node,
     bind_note: *ui.Node,
@@ -361,6 +363,7 @@ pub const View = struct {
             try control_parent.appendChild(self.cx.allocator, self.footer);
         }
         self.footer.setDisplay(if (data.read_only) .none else .flex);
+        self.action_spacer.setDisplay(if (self.has_rule) .flex else .none);
         self.control_button.setDisplay(if (self.has_rule and !data.read_only) .flex else .none);
         self.config_button.setDisplay(if (data.read_only) .none else .flex);
         self.endpoint.setDisplay(if (has_endpoint) .flex else .none);

@@ -10,6 +10,9 @@ pub const margin: f32 = 8;
 pub const anchor_gap: f32 = 6;
 pub const gap: f32 = 6;
 pub const pointer_size: f32 = 12;
+const content_icon_inset: f32 = 10;
+pub const chain_icon_size: f32 = 16;
+pub const footer_action_size: f32 = 28;
 
 pub fn height(hops: usize) f32 {
     return 312 + @as(f32, @floatFromInt(hops -| 1)) * 82;
@@ -38,7 +41,7 @@ pub fn row(h: f32) ui.BoxStyle {
 }
 pub fn info() ui.BoxStyle {
     var result = row(26);
-    result.padding = .{ .left = 10, .right = 10 };
+    result.padding = .{ .left = content_icon_inset, .right = content_icon_inset };
     result.gap = 8;
     result.border = .{ .radius = 7 };
     return result;
@@ -46,7 +49,7 @@ pub fn info() ui.BoxStyle {
 pub fn card() ButtonStyle {
     // Button keeps its empty default content slot. The explicit cardContent
     // owns the Figma 8 px gaps so that slot adds no extra horizontal gap.
-    return .{ .width = .fill(), .height = .{ .px = 60 }, .direction = .row, .align_items = .center, .justify = .start, .gap = 0, .padding = ui.Padding.all(10), .corner_radius = 8, .border_width = 0, .background = ui.Color.TRANSPARENT, .flex_shrink = 0 };
+    return .{ .width = .fill(), .height = .{ .px = 60 }, .direction = .row, .align_items = .center, .justify = .start, .gap = 0, .padding = ui.Padding.all(content_icon_inset), .corner_radius = 8, .border_width = 0, .background = ui.Color.TRANSPARENT, .flex_shrink = 0 };
 }
 pub fn cardSurface() ui.BoxStyle {
     var value = card();
@@ -200,7 +203,9 @@ pub fn chainBody() ui.BoxStyle {
 pub fn chainFooter() ui.BoxStyle {
     var style = row(45);
     style.gap = 8;
-    style.padding = .{ .top = 12, .bottom = 2 };
+    // The first toolbar glyph and the node/latency glyphs above share a
+    // leading edge. The button retains its full hit target around that glyph.
+    style.padding = .{ .top = 12, .bottom = 2, .left = content_icon_inset - (footer_action_size - chain_icon_size) / 2 };
     return style;
 }
 pub fn chainAction(w: f32, primary_action: bool) ButtonStyle {

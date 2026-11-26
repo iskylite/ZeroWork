@@ -22,6 +22,8 @@ pub const View = struct {
     floating: *floating_surface.Surface,
     title: *ui.Node,
     count: *ui.Node,
+    summary: *ui.Node,
+    empty_text: *ui.Node,
     scroll: ui.widgets.ScrollAreaResult,
     empty: *ui.Node,
     virtual: *ui.widgets.VirtualListState,
@@ -48,7 +50,7 @@ pub const View = struct {
             self.cx.requestRedraw();
         }
     };
-    const Row = struct { root: *ui.Node, card: *ui.Node, state: *ui.Node, command: *ui.Node, meta: *ui.Node, tip: *ui.Node, tip_open: ?*ui.Signal(bool), action: *Action };
+    const Row = struct { root: *ui.Node, card: *ui.Node, state: *ui.Node, command: *ui.Node, meta: *ui.Node, locate: *ui.Node, tip: *ui.Node, tip_open: ?*ui.Signal(bool), action: *Action };
 
     pub fn mount(cx: *ui.Cx, scope: *ui.Scope, workspace: *Workspace, parent: *ui.Node, ssh_bar: *ui.Node, local_bar: *ui.Node) !*View {
         const self = try cx.allocator.create(View);
@@ -56,32 +58,41 @@ pub const View = struct {
         @import("floating_input.zig").protect(cx, root);
         root.meta.ownership.meta.test_id = "terminal.command-history";
         root.setDisplay(.none);
-        const header = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 24 }, .direction = .row, .align_items = .center, .gap = 7, .flex_shrink = 0 }, .{});
-        try header.appendChild(cx.allocator, try S.theme.icon(cx, ui.icons.list_restart, "fg_2", .{ .width = .{ .px = 14 }, .height = .{ .px = 14 } }));
-        try header.appendChild(cx.allocator, try ui.text(cx, "命令历史", S.text(13, 600, false)));
-        try header.appendChild(cx.allocator, try ui.spacer(cx));
-        const close = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .a11y_label = "关闭命令历史", .base_style = @import("socks_info_styles.zig").iconButton(24), .on_click = cx.on(View, self, hide) }).mount(scope, cx);
+        const header = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 28 }, .direction = .row, .align_items = .center, .gap = 8, .flex_shrink = 0 }, .{});
+        try header.appendChild(cx.allocator, try S.theme.icon(cx, ui.icons.list_restart, "fg_2", .{ .width = .{ .px = 16 }, .height = .{ .px = 16 } }));
+        const heading = try ui.text(cx, "命令历史", S.text(15, 600, false));
+        heading.setStyleInline(cx.allocator, .{ .flex_shrink = 0 });
+        try header.appendChild(cx.allocator, heading);
+        const title = try ui.text(cx, "", S.text(12, 400, true));
+        title.setStyleInline(cx.allocator, .{ .width = .fill(), .flex = 1, .min_width = 0 });
+        try header.appendChild(cx.allocator, title);
+        const close = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .a11y_label = "关闭命令历史", .base_style = @import("socks_info_styles.zig").iconButton(28), .hover_style = .{ .background = S.theme.states().hover }, .on_click = cx.on(View, self, hide) }).mount(scope, cx);
+        close.setStyleInline(cx.allocator, @import("socks_info_styles.zig").iconButton(28));
         close.meta.ownership.meta.test_id = "terminal.command-history.close";
         try close.appendChild(cx.allocator, try S.theme.icon(cx, ui.icons.x, "fg_2", .{ .width = .{ .px = 14 }, .height = .{ .px = 14 } }));
         try header.appendChild(cx.allocator, close);
         try root.appendChild(cx.allocator, header);
-        const info = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 18 }, .direction = .row, .align_items = .center, .gap = 8, .flex_shrink = 0 }, .{});
-        const title = try ui.text(cx, "", S.text(11, 400, true));
-        title.setStyleInline(cx.allocator, .{ .width = .fill(), .flex = 1, .min_width = 0 });
+        const summary = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 18 }, .direction = .row, .align_items = .center, .gap = 8, .flex_shrink = 0 }, .{});
+        summary.meta.ownership.meta.test_id = "terminal.command-history.summary";
+        summary.setDisplay(.none);
+        try summary.appendChild(cx.allocator, try ui.text(cx, "最近命令", S.text(11, 400, true)));
+        try summary.appendChild(cx.allocator, try ui.spacer(cx));
         const count = try ui.text(cx, "", S.text(11, 400, true));
-        try info.appendChild(cx.allocator, title);
-        try info.appendChild(cx.allocator, count);
-        try root.appendChild(cx.allocator, info);
-        const list = try ui.widgets.VirtualList(.{ .item_count = @as(usize, 0), .measure_items = true, .estimate_item_height = 79, .overscan = 2 }).mountWithContext(scope, cx, self, null, renderItem);
+        try summary.appendChild(cx.allocator, count);
+        try root.appendChild(cx.allocator, summary);
+        const list = try ui.widgets.VirtualList(.{ .item_count = @as(usize, 0), .measure_items = true, .estimate_item_height = S.record_height + S.record_gap, .overscan = 2 }).mountWithContext(scope, cx, self, null, renderItem);
         const scroll: ui.widgets.ScrollAreaResult = .{ .container = list.container, .content = list.state.content_node, .state = list.state.scroll_state };
         scroll.container.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .fill(), .flex = 1, .min_height = 0 });
+        scroll.container.setDisplay(.none);
         scroll.content.setStyleInline(cx.allocator, .{ .width = .fill(), .padding = .{} });
         try root.appendChild(cx.allocator, scroll.container);
-        const empty = try ui.text(cx, "本会话还没有命令记录", S.text(12, 400, true));
+        const empty = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .flex = 1, .min_height = 0, .overflow = .hidden, .direction = .column, .align_items = .center, .justify = .center, .gap = 8 }, .{});
         empty.meta.ownership.meta.test_id = "terminal.command-history.empty";
-        empty.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .px = 70 }, .padding = .{ .top = 18 } });
+        try empty.appendChild(cx.allocator, try S.theme.icon(cx, ui.icons.get("square-terminal") orelse ui.icons.list_restart, "fg_2", .{ .width = .{ .px = 22 }, .height = .{ .px = 22 }, .flex_shrink = 0 }));
+        const empty_text = try ui.text(cx, "本会话还没有命令记录", S.text(12, 400, true));
+        try empty.appendChild(cx.allocator, empty_text);
         try root.appendChild(cx.allocator, empty);
-        self.* = .{ .cx = cx, .scope = scope, .workspace = workspace, .root = root, .floating = undefined, .title = title, .count = count, .scroll = scroll, .empty = empty, .virtual = list.state, .buttons = undefined, .colors = S.theme.current(), .unavailable = try scope.createSignal(bool, true) };
+        self.* = .{ .cx = cx, .scope = scope, .workspace = workspace, .root = root, .floating = undefined, .title = title, .count = count, .summary = summary, .scroll = scroll, .empty = empty, .empty_text = empty_text, .virtual = list.state, .buttons = undefined, .colors = S.theme.current(), .unavailable = try scope.createSignal(bool, true) };
         try scope.onCleanup(View, self, cleanup);
         self.buttons = .{ try self.button(ssh_bar, "status.command-history"), try self.button(local_bar, "local.status.command-history") };
         try parent.appendChild(cx.allocator, root);
@@ -180,9 +191,9 @@ pub const View = struct {
             self.active_id = id;
             try self.rebuild(terminal_node, commands, tab.titleSlice());
         }
-        const w = @min(if (self.cx.viewport.width < 1000) @as(f32, 320) else S.width, @max(0, pane.w - 24));
-        const content_height: f32 = if (self.visible_count == 0) 70 else self.virtual.totalContentHeight();
-        const h = @min(@min(@as(f32, 475), @max(120, pane.h - 24)), 86 + content_height);
+        const size = S.panelSize(self.visible_count != 0, self.virtual.totalContentHeight(), pane.w - 24, pane.h - 24);
+        const w = size.w;
+        const h = size.h;
         const trigger = self.buttons[0].globalRect();
         const parent = self.root.parent.?.globalRect();
         const placement = @import("mascot_island.zig");
@@ -222,8 +233,13 @@ pub const View = struct {
         self.visible_count = self.records.items.len;
         self.empty.setDisplay(if (self.visible_count == 0) .flex else .none);
         self.scroll.container.setDisplay(if (self.visible_count == 0) .none else .flex);
-        try self.title.setTextContent(self.cx.allocator, owner_name);
+        self.summary.setDisplay(if (self.visible_count == 0) .none else .flex);
+        const owner_label = if (owner_name.len == 0 or owner_name[0] == '#') null else try std.fmt.allocPrint(self.cx.allocator, "#{s}", .{owner_name});
+        defer if (owner_label) |label| self.cx.allocator.free(label);
+        try self.title.setTextContent(self.cx.allocator, owner_label orelse owner_name);
         const terminal_node = self.terminal().?;
+        try self.empty_text.setTextContent(self.cx.allocator, if (terminal_node.command_history_pending) "正在同步命令记录…" else if (terminal_node.command_history_partial) "暂无可用命令记录" else "本会话还没有命令记录");
+
         var count: [80]u8 = undefined;
         try self.count.setTextContent(self.cx.allocator, try std.fmt.bufPrint(&count, "{d} 条{s}", .{ self.visible_count, if (terminal_node.command_history_partial) " · 部分记录" else if (terminal_node.command_history_pending) " · 同步中" else "" }));
         ui.widgets.virtual_list.updateItemCount(self.virtual, self.visible_count);
@@ -235,7 +251,7 @@ pub const View = struct {
     }
     fn renderRecord(self: *View, node: *ui.Node, index: usize) !void {
         if (index >= self.records.items.len) return;
-        node.setStyleInline(self.cx.allocator, .{ .width = .fill(), .height = .{ .fit = .{} }, .padding = .{ .bottom = 8 }, .flex_shrink = 0 });
+        node.setStyleInline(self.cx.allocator, .{ .width = .fill(), .height = .{ .fit = .{} }, .padding = .{ .bottom = if (index + 1 == self.records.items.len) 0 else S.record_gap }, .flex_shrink = 0 });
         var found: ?Row = null;
         for (self.rows.items) |row| if (row.root.parent == node) {
             found = row;
@@ -259,6 +275,7 @@ pub const View = struct {
         row.meta.setTextColor(self.colors.fg_2);
         try row.command.setTextContent(self.cx.allocator, value.command orelse "命令文本未知");
         const location_available = terminal_node.commandLocationAvailable(value.id);
+        row.locate.setDisplay(if (location_available) .flex else .none);
         if (location_available) try row.tip.setTextContent(self.cx.allocator, value.command orelse "命令文本未知") else {
             const tooltip = try std.fmt.allocPrint(self.cx.allocator, "{s}\n\n原输出位置不在当前保留范围中，可在会话记录中回看。", .{value.command orelse "命令文本未知"});
             defer self.cx.allocator.free(tooltip);
@@ -291,6 +308,8 @@ pub const View = struct {
         command.setStyleInline(self.cx.allocator, .{ .width = .fill(), .height = .{ .fit = .{} }, .max_height = 54, .min_width = 0, .flex = 1, .overflow = .hidden });
         command.meta.ownership.meta.test_id = "terminal.command-history.command";
         try headline.appendChild(self.cx.allocator, command);
+        const locate = try S.theme.icon(self.cx, ui.icons.get("chevron-right") orelse ui.icons.list_restart, "fg_2", .{ .width = .{ .px = 14 }, .height = .{ .px = 14 }, .flex_shrink = 0 });
+        try headline.appendChild(self.cx.allocator, locate);
         const meta = try ui.text(self.cx, "", S.text(10.5, 400, true));
         meta.setStyleInline(self.cx.allocator, .{ .width = .fill(), .height = .{ .px = 18 }, .padding = .{ .left = 19 } });
         try row.appendChild(self.cx.allocator, headline);
@@ -298,7 +317,7 @@ pub const View = struct {
         const action = try self.scope.createState(Action, .{ .view = self });
         _ = ui.clickable(row, self.cx.on(Action, action, Action.invoke));
         try host_node.appendChild(self.cx.allocator, tip.wrapper);
-        const result: Row = .{ .root = tip.wrapper, .card = row, .state = state, .command = command, .meta = meta, .tip = tip.content.children.items[0], .tip_open = tip.open, .action = action };
+        const result: Row = .{ .root = tip.wrapper, .card = row, .state = state, .command = command, .meta = meta, .locate = locate, .tip = tip.content.children.items[0], .tip_open = tip.open, .action = action };
         try self.rows.append(self.cx.allocator, result);
         return result;
     }

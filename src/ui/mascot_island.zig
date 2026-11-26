@@ -14,9 +14,21 @@ pub const ToolFootprint = struct {
     horizontal: bool,
 };
 
-fn boundedCenter(value: f32, length: f32, inset: f32) f32 {
-    const edge = @min(inset, length / 2);
-    return std.math.clamp(value, edge, length - edge);
+const center_margin = S.body_size / 2 + S.body_margin;
+
+fn centerAlong(origin: f32, length: f32, normalized: f32) f32 {
+    const edge = @min(center_margin, length / 2);
+    return origin + edge + normalized * (length - edge * 2);
+}
+fn anchorAlong(position: f32, origin: f32, length: f32, previous: f32) f32 {
+    const travel = length - center_margin * 2;
+    if (travel <= 0) return previous;
+    return std.math.clamp((position - origin - center_margin) / travel, 0, 1);
+}
+fn intersectRect(a: ui.ComputedRect, b: ui.ComputedRect) ui.ComputedRect {
+    const x = @max(a.x, b.x);
+    const y = @max(a.y, b.y);
+    return .{ .x = x, .y = y, .w = @max(0, @min(a.x + a.w, b.x + b.w) - x), .h = @max(0, @min(a.y + a.h, b.y + b.h) - y) };
 }
 fn directionFor(c: [2]f32, w: f32, h: f32, n: usize) Direction {
     const space = [4]f32{ c[0], w - c[0], c[1], h - c[1] };
@@ -24,7 +36,13 @@ fn directionFor(c: [2]f32, w: f32, h: f32, n: usize) Direction {
     const y: usize = if (space[2] >= space[3]) 2 else 3;
     const extent = S.body_size / 2 + S.rail_gap + railLength(@floatFromInt(n)) + 2;
     if (space[2] >= extent) return .up;
+    if (space[3] >= extent) return .down;
+    // Horizontal is only a fallback for an unusually short pane, not for a
+    // mascot parked near the top of an ordinary window.
     return @fromBackingInt(@intCast(if (space[x] >= extent or space[x] >= space[y]) x else y));
+}
+fn railDirection(c: [2]f32, bounds: ui.ComputedRect, n: usize) Direction {
+    return directionFor(.{ c[0] - bounds.x, c[1] - bounds.y }, bounds.w, bounds.h, n);
 }
 fn railLength(count: f32) f32 {
     return @max(0, count * (S.slot_size + S.slot_gap) - S.slot_gap) + S.rail_padding * 2;
@@ -136,14 +154,12 @@ pub const View = struct {
     activity: Activity = .{},
     anchor_x: f32 = 1,
     anchor_y: f32 = 1,
-    center_x: f32 = 0,
-    center_y: f32 = 0,
     expanded: bool = false,
     pinned: bool = false,
     ignore_badge_until_leave: bool = false,
     dragging: bool = false,
-    drag_start_x: f32 = 0,
-    drag_start_y: f32 = 0,
+    drag_start_center: [2]f32 = .{ 0, 0 },
+    drag_start_anchor: [2]f32 = .{ 1, 1 },
     glance: ui.widgets.popover.PopoverResult = undefined,
     glance_kind: ?Slot = null,
     glance_title: *ui.Node = undefined,
@@ -314,27 +330,34 @@ pub const View = struct {
     pub fn toolFootprint(self: *View) ?ToolFootprint {
         if (!self.root.isDisplayedInTree()) return null;
         const canvas = self.root.globalRect();
-        if (canvas.w <= 0 or canvas.h <= 0) return null;
-        const c = self.userCenter(canvas.w, canvas.h);
+        const bounds = self.localSafeBounds(canvas);
+        if (bounds.w <= 0 or bounds.h <= 0) return null;
+        const c = self.userCenter(bounds);
         var n: usize = 0;
         for (0..slot_count) |i| n += @intFromBool(self.applicable(i));
-        const dir = directionFor(c, canvas.w, canvas.h, n);
+        const dir = railDirection(c, bounds, n);
         const destination = unionRect(boxAt(c, S.body_size, S.body_size), railRect(c, dir, railLength(@floatFromInt(n))));
         return .{ .bounds = translateRect(destination, canvas.x, canvas.y), .horizontal = dir == .left or dir == .right };
     }
 
     pub fn workspacePanelRect(self: *View, trigger: ui.ComputedRect, width: f32, height: f32, min_w: f32, min_h: f32) ?ui.ComputedRect {
         const footprint = self.toolFootprint() orelse return null;
-        const workspace = self.root.globalRect();
+        const safe = self.safeBounds(self.root.globalRect());
+        return lateralPanelRect(safe, footprint.bounds, trigger, width, height, min_w, min_h);
+    }
+
+    fn safeBounds(self: *const View, canvas: ui.ComputedRect) ui.ComputedRect {
         const cx = self.cx;
-        const x = @max(cx.safe_area_left, workspace.x);
-        const y = @max(cx.safe_area_top, workspace.y);
-        return lateralPanelRect(.{
-            .x = x,
-            .y = y,
-            .w = @max(0, @min(cx.viewport.width - cx.safe_area_right, workspace.x + workspace.w) - x),
-            .h = @max(0, @min(cx.viewport.height - cx.safe_area_bottom, workspace.y + workspace.h) - y),
-        }, footprint.bounds, trigger, width, height, min_w, min_h);
+        return intersectRect(canvas, .{
+            .x = cx.safe_area_left,
+            .y = cx.safe_area_top,
+            .w = @max(0, cx.viewport.width - cx.safe_area_left - cx.safe_area_right),
+            .h = @max(0, cx.viewport.height - cx.safe_area_top - cx.safe_area_bottom),
+        });
+    }
+
+    fn localSafeBounds(self: *const View, canvas: ui.ComputedRect) ui.ComputedRect {
+        return translateRect(self.safeBounds(canvas), -canvas.x, -canvas.y);
     }
 
     pub fn publishPanelOrigin(node: *ui.Node, target: ui.ComputedRect) void {
@@ -368,11 +391,8 @@ pub const View = struct {
         };
     }
 
-    fn userCenter(self: *const View, width: f32, height: f32) [2]f32 {
-        const travel_x = @max(0, width - S.body_size - S.margin * 2);
-        const travel_y = @max(0, height - S.body_size - S.margin * 2);
-        const padding = S.margin + S.body_size / 2;
-        return .{ boundedCenter(padding + self.anchor_x * travel_x, width, padding), boundedCenter(padding + self.anchor_y * travel_y, height, padding) };
+    fn userCenter(self: *const View, bounds: ui.ComputedRect) [2]f32 {
+        return .{ centerAlong(bounds.x, bounds.w, self.anchor_x), centerAlong(bounds.y, bounds.h, self.anchor_y) };
     }
 
     fn mascotKey(event: ui.events.Event, raw: ?*anyopaque) ui.events.EventResult {
@@ -399,26 +419,24 @@ pub const View = struct {
 
     fn drag(event: ui.interaction.drag.Event, raw: *anyopaque) void {
         const self: *View = @ptrCast(@alignCast(raw));
-        const rect = self.root.globalRect();
-        if (rect.w <= 0 or rect.h <= 0) return;
+        const bounds = self.localSafeBounds(self.root.globalRect());
         switch (event.phase) {
             .start => {
+                if (bounds.w <= 0 or bounds.h <= 0) return;
                 self.dragging = true;
                 self.endPreview();
-                self.drag_start_x = self.center_x;
-                self.drag_start_y = self.center_y;
+                self.drag_start_center = self.userCenter(bounds);
+                self.drag_start_anchor = .{ self.anchor_x, self.anchor_y };
             },
             .move => {
-                const travel_x = @max(1, rect.w - S.body_size - S.margin * 2);
-                const travel_y = @max(1, rect.h - S.body_size - S.margin * 2);
+                if (!self.dragging) return;
                 if (@abs(event.delta.x) + @abs(event.delta.y) >= 3) self.pinned = false;
-                self.center_x = boundedCenter(self.drag_start_x + event.delta.x, rect.w, S.margin + S.body_size / 2);
-                self.center_y = boundedCenter(self.drag_start_y + event.delta.y, rect.h, S.margin + S.body_size / 2);
-                self.anchor_x = std.math.clamp((self.center_x - S.margin - S.body_size / 2) / travel_x, 0, 1);
-                self.anchor_y = std.math.clamp((self.center_y - S.margin - S.body_size / 2) / travel_y, 0, 1);
+                self.anchor_x = anchorAlong(self.drag_start_center[0] + event.delta.x, bounds.x, bounds.w, self.anchor_x);
+                self.anchor_y = anchorAlong(self.drag_start_center[1] + event.delta.y, bounds.y, bounds.h, self.anchor_y);
                 self.cx.requestRedraw();
             },
             .end => {
+                if (!self.dragging) return;
                 self.dragging = false;
                 const moved = @abs(event.delta.x) + @abs(event.delta.y);
                 if (moved < 3) {
@@ -428,10 +446,10 @@ pub const View = struct {
                 }
             },
             .cancel => {
+                if (!self.dragging) return;
                 self.dragging = false;
-                const center = self.userCenter(rect.w, rect.h);
-                self.center_x = center[0];
-                self.center_y = center[1];
+                self.anchor_x = self.drag_start_anchor[0];
+                self.anchor_y = self.drag_start_anchor[1];
                 self.cx.requestRedraw();
             },
         }
@@ -532,18 +550,16 @@ pub const View = struct {
     fn afterLayout(raw: *anyopaque, _: u8, _: bool) ui.AfterLayoutResult {
         const self: *View = @ptrCast(@alignCast(raw));
         if (!self.root.isDisplayedInTree()) return .done;
-        const rect = self.root.globalRect();
-        if (rect.w <= 0 or rect.h <= 0) return .done;
-        const c = self.userCenter(rect.w, rect.h);
-        self.center_x = c[0];
-        self.center_y = c[1];
+        const bounds = self.localSafeBounds(self.root.globalRect());
+        if (bounds.w <= 0 or bounds.h <= 0) return .done;
+        const c = self.userCenter(bounds);
         var n: usize = 0;
         var active_n: usize = 0;
         for (0..slot_count) |i| if (self.applicable(i)) {
             n += 1;
             active_n += @intFromBool(self.active(i));
         };
-        const dir = directionFor(c, rect.w, rect.h, n);
+        const dir = railDirection(c, bounds, n);
         const now = self.cx.frame_time_ms;
         const target = self.cx.node_registry.resolve(self.cx.dispatcher.hovered_handle, null);
         const focus = if (self.cx.focus_manager.focus_visible) self.cx.focus_manager.current_focus else null;
@@ -652,6 +668,8 @@ test "mascot tools prefer up and fall back inside all viewport edges" {
     const cases = [_]struct { c: [2]f32, w: f32, h: f32, dir: Direction }{
         .{ .c = .{ 362, 362 }, .w = 400, .h = 400, .dir = .up },
         .{ .c = .{ 38, 362 }, .w = 400, .h = 400, .dir = .up },
+        .{ .c = .{ 372, 28 }, .w = 400, .h = 400, .dir = .down },
+        .{ .c = .{ 28, 28 }, .w = 400, .h = 400, .dir = .down },
         .{ .c = .{ 362, 162 }, .w = 400, .h = 200, .dir = .left },
         .{ .c = .{ 38, 38 }, .w = 400, .h = 200, .dir = .right },
         .{ .c = .{ 72, 38 }, .w = 140, .h = 450, .dir = .down },
@@ -666,6 +684,24 @@ test "mascot tools prefer up and fall back inside all viewport edges" {
             try std.testing.expect(rect.x >= 0 and rect.y >= 0 and rect.x + rect.w <= c.w and rect.y + rect.h <= c.h);
         }
     }
+}
+test "mascot body anchors use safe pane edges without reserving the tool stack" {
+    const pane: ui.ComputedRect = .{ .x = 200, .y = 48, .w = 600, .h = 440 };
+    const safe = intersectRect(pane, .{ .x = 0, .y = 54, .w = 794, .h = 426 });
+    try std.testing.expectEqual(ui.ComputedRect{ .x = 200, .y = 54, .w = 594, .h = 426 }, safe);
+    for ([_]f32{ 0, 1 }) |nx| for ([_]f32{ 0, 1 }) |ny| {
+        const c = [2]f32{ centerAlong(safe.x, safe.w, nx), centerAlong(safe.y, safe.h, ny) };
+        const body_rect = boxAt(c, S.body_size, S.body_size);
+        try std.testing.expectEqual(S.body_margin, if (nx == 0) body_rect.x - safe.x else safe.x + safe.w - body_rect.x - body_rect.w);
+        try std.testing.expectEqual(S.body_margin, if (ny == 0) body_rect.y - safe.y else safe.y + safe.h - body_rect.y - body_rect.h);
+        const dir = railDirection(c, safe, slot_count);
+        try std.testing.expectEqual(if (ny == 0) Direction.down else Direction.up, dir);
+        const full_rail = railRect(c, dir, railLength(slot_count));
+        try std.testing.expectEqual(full_rail, intersectRect(full_rail, safe));
+        try std.testing.expectEqual(nx, anchorAlong(c[0], safe.x, safe.w, 0.5));
+        try std.testing.expectEqual(ny, anchorAlong(c[1], safe.y, safe.h, 0.5));
+    };
+    try std.testing.expectEqual(@as(f32, 0.75), anchorAlong(-200, 40, 20, 0.75));
 }
 test "mascot tools reverse along the same motion and respect reduced motion" {
     const partial = advance(0, true, 110, false);

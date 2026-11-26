@@ -10,6 +10,7 @@
 | 窄窗口收起 | [收起态](mist-workspace-compact.svg) | 860×480 |
 | 窄窗口展开 | [展开态](mist-workspace-compact-expanded.svg) | 860×480 |
 | 主机分组局部 | [侧栏](host-group-sidebar.svg) | 262×600 |
+| 命令历史气泡 | [空态与有记录](command-history.svg) | 812×284 |
 
 SVG 的主机、终端输出和传输百分比为设计示例。原生必须绑定真实数据，不能复刻成虚构状态。SVG 界面采用系统字体／PingFang SC，终端示例使用内嵌 JetBrains Mono，文字保持可编辑；原生界面优先使用 Inter Variable，终端保留用户字体设置。
 

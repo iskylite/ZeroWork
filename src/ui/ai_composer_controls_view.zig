@@ -329,7 +329,7 @@ pub const View = struct {
                 2 => S.chip(190, 8),
                 3 => S.chip(80, 7),
                 4 => S.chip(48, 8),
-                6 => S.modeChip(false, false),
+                6 => S.modeChip(false),
                 else => S.executionChip(),
             };
             self.button_styles[index] = try scope.createSignal(ui.BoxStyle, base);
@@ -362,7 +362,7 @@ pub const View = struct {
                 try button.appendChild(cx.allocator, self.model_brand);
             }
             if (index == 1 or index == 2 or index == 3 or index == 4 or index == 5) {
-                const text = try self.label(button, if (index == 1) "执行权限" else if (index == 2) "选择模型" else if (index == 3) "推理设置" else if (index == 4) "—" else "自行判断", S.text(10, 400, 14, true), if (index == 5) S.executionLabel() else S.chipLabel(@fromBackingInt(@intCast(index))));
+                const text = try self.label(button, if (index == 1) "执行权限" else if (index == 2) "选择模型" else if (index == 3) "推理设置" else if (index == 4) "—" else "自行判断", S.selectorText(), if (index == 5) S.executionLabel() else S.chipLabel(@fromBackingInt(@intCast(index))));
                 self.labels[index] = text;
             }
             if (index == 1 or index == 2 or index == 3) {
@@ -373,7 +373,7 @@ pub const View = struct {
             }
             if (index == 5) try button.appendChild(cx.allocator, try ui.iconTint(cx, ui.icons.chevron_down, S.theme.current().fg_3, S.icon(12)));
             if (index == 6) {
-                self.labels[6] = try self.label(button, "Auto", S.text(11, 500, 16, false), S.flexibleLabel(16));
+                self.labels[6] = try self.label(button, "Auto", S.selectorText(), S.flexibleLabel(14));
                 self.mode_chevron = try ui.iconTint(cx, ui.icons.chevron_down, S.theme.current().fg_2, S.icon(10));
                 try button.appendChild(cx.allocator, self.mode_chevron);
             }
@@ -906,12 +906,11 @@ pub const View = struct {
 
     fn paintModeChip(self: *View) void {
         const colors = S.theme.current();
-        const active = self.swarm_mode != .auto;
-        self.button_styles[6].set(S.modeChip(self.mode_compact, active));
-        const ink = if (active) colors.accent_ink else colors.fg_2;
+        self.button_styles[6].set(S.modeChip(self.mode_compact));
+        const ink = if (self.disabled[6].peek()) colors.fg_3 else colors.fg_2;
         setAsset(self.icons[6], @import("../ai/swarm_mode.zig").modeIcon(self.swarm_mode), 12, ink);
         _ = self.mode_chevron.setTint(ink);
-        self.labels[6].?.setTextColor(colors.fg_1);
+        self.labels[6].?.setTextColor(ink);
         self.labels[6].?.setDisplay(if (self.mode_compact) .none else .flex);
         self.mode_chevron.setDisplay(if (self.mode_compact) .none else .flex);
     }

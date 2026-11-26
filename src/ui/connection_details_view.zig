@@ -382,9 +382,9 @@ pub const View = struct {
         try self.chrome.appendChild(self.cx.allocator, try ui.box(self.cx, S.spacer(14), .{}));
         const footer = try ui.box(self.cx, S.chainFooter(), .{});
         footer.meta.ownership.meta.test_id = "connection.details.footer";
-        try footer.appendChild(self.cx.allocator, try self.iconAction(scope, .edit, ui.icons.pencil, "编辑连接路径", "connection.details.edit", self.callbacks.edit == null or target.endpoint.asset_owner == null, target.endpoint.asset_owner, 28, true));
-        try footer.appendChild(self.cx.allocator, try self.iconAction(scope, .copy, ui.icons.copy, "复制链路", "connection.details.copy", self.callbacks.copy == null, null, 28, true));
-        try footer.appendChild(self.cx.allocator, try self.iconAction(scope, .logs, ui.icons.get("file-text").?, "连接日志", "connection.details.logs", self.callbacks.logs == null, null, 28, true));
+        try footer.appendChild(self.cx.allocator, try self.iconAction(scope, .edit, ui.icons.pencil, "编辑连接路径", "connection.details.edit", self.callbacks.edit == null or target.endpoint.asset_owner == null, target.endpoint.asset_owner, S.footer_action_size, true));
+        try footer.appendChild(self.cx.allocator, try self.iconAction(scope, .copy, ui.icons.copy, "复制链路", "connection.details.copy", self.callbacks.copy == null, null, S.footer_action_size, true));
+        try footer.appendChild(self.cx.allocator, try self.iconAction(scope, .logs, ui.icons.get("file-text").?, "连接日志", "connection.details.logs", self.callbacks.logs == null, null, S.footer_action_size, true));
         try footer.appendChild(self.cx.allocator, try ui.spacer(self.cx));
         try footer.appendChild(self.cx.allocator, try self.textAction(scope, .sample, "测试全链路", "connection.details.sample", self.expired or self.callbacks.request_sample == null or !canSample(snapshot.*), null, 90, true));
         try self.chrome.appendChild(self.cx.allocator, footer);
@@ -449,7 +449,7 @@ pub const View = struct {
         context.asset_owner = owner;
         const button = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = name, .disabled = disabled, .base_style = S.action(size, surface), .hover_style = S.hover(), .on_click = self.cx.on(Action, context, Action.click) }).mount(scope, self.cx);
         button.meta.ownership.meta.test_id = id;
-        try button.appendChild(self.cx.allocator, try ui.iconTint(self.cx, asset, if (disabled) S.theme.current().fg_3 else S.theme.current().fg_2, S.icon(16)));
+        try button.appendChild(self.cx.allocator, try ui.iconTint(self.cx, asset, if (disabled) S.theme.current().fg_3 else S.theme.current().fg_2, S.icon(S.chain_icon_size)));
         if (kind == .copy) self.copy_feedback = try @import("copy_button.zig").Button.attach(self.cx, scope, button);
         if (kind == .fingerprint) self.fingerprint_feedback = try @import("copy_button.zig").Button.attach(self.cx, scope, button);
         return iconTooltip(self.cx, scope, button, name);

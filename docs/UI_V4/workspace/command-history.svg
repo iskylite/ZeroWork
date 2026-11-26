@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="812" height="284" viewBox="0 0 812 284" role="img" aria-labelledby="title desc">
+<title id="title">ZeroWork 命令历史</title><desc id="desc">左侧为无记录状态，右侧为有记录状态。两种状态使用相同的面板标题与会话名排版。</desc>
+<defs>
+ <linearGradient id="work" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#161721"/><stop offset="1" stop-color="#11121a"/></linearGradient>
+ <linearGradient id="surface" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#2e2d3d"/><stop offset="1" stop-color="#252433"/></linearGradient>
+ <filter id="shadow" x="-20%" y="-30%" width="140%" height="170%"><feDropShadow dx="0" dy="14" stdDeviation="14" flood-color="#090912" flood-opacity=".45"/></filter>
+ <g id="history" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.4h11m-11 4h7m-7 4h3m7-3.5a2.8 2.8 0 1 1-1.7 4.9m-.6-4.9h2.4v2.4"/></g>
+ <g id="close" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><path d="m5 5 6 6m0-6-6 6"/></g>
+ <g id="chev" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 4 4 4-4 4"/></g>
+ <style>
+ text{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans CJK SC",sans-serif}
+ .title{font-size:15px;font-weight:600;fill:#f1f0f7}.tag{font-size:12px;fill:#aaa8bd}.empty{font-size:12px;fill:#b8b6c9}.command{font-family:ui-monospace,Menlo,monospace;font-size:12px;fill:#ecebf5}.meta{font-size:11px;fill:#aaa8bd}
+ </style>
+</defs>
+<rect width="812" height="284" rx="16" fill="url(#work)"/>
+<g transform="translate(32 26)">
+ <rect width="330" height="146" rx="11" fill="url(#surface)" filter="url(#shadow)"/>
+ <use href="#history" x="16" y="21" color="#a9a6c2"/><text x="40" y="34" class="title">命令历史</text><text x="111" y="34" class="tag">#ScaleX40-VM01</text>
+ <use href="#close" x="292" y="21" color="#b8b6ca"/>
+ <g transform="translate(153 62)" fill="none" stroke="#a6a2bc" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 4.5h13a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2Z"/><path d="m7.5 9 3 3-3 3m6 0h3.5"/></g>
+ <text x="165" y="109" text-anchor="middle" class="empty">本会话还没有命令记录</text>
+</g>
+<g transform="translate(394 26)">
+ <rect width="386" height="214" rx="11" fill="url(#surface)" filter="url(#shadow)"/>
+ <use href="#history" x="16" y="21" color="#a9a6c2"/><text x="40" y="34" class="title">命令历史</text><text x="111" y="34" class="tag">#ScaleX40-VM01</text>
+ <use href="#close" x="348" y="21" color="#b8b6ca"/>
+ <text x="16" y="64" class="meta">最近命令</text><text x="370" y="64" text-anchor="end" class="meta">2 条</text>
+ <g transform="translate(16 76)">
+  <rect width="354" height="54" rx="8" fill="#363547"/>
+  <circle cx="16" cy="20" r="3" fill="#78c9a1"/><text x="29" y="23" class="command">pwd</text><text x="29" y="43" class="meta">16:42:18</text>
+  <use href="#chev" x="325" y="19" color="#b6b3c9"/>
+ </g>
+ <g transform="translate(16 142)">
+  <rect width="354" height="54" rx="8" fill="#363547"/>
+  <circle cx="16" cy="20" r="3" fill="#78c9a1"/><text x="29" y="23" class="command">hostname</text><text x="29" y="43" class="meta">16:41:52</text>
+  <use href="#chev" x="325" y="19" color="#b6b3c9"/>
+ </g>
+</g>
+</svg>

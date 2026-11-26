@@ -86,7 +86,7 @@ pub fn line(height: f32) ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .px = height }, .direction = .row, .align_items = .center, .gap = 4, .flex_shrink = 0, .min_width = 0, .overflow_hidden = true };
 }
 pub fn footer() ui.BoxStyle {
-    return .{ .width = .fill(), .height = .{ .px = button_height }, .direction = .row, .align_items = .center, .gap = 8, .margin = .{ .top = 3 }, .flex_shrink = 0 };
+    return .{ .width = .fill(), .height = .{ .px = button_height }, .direction = .row, .align_items = .center, .justify = .end, .gap = 8, .margin = .{ .top = 3 }, .flex_shrink = 0 };
 }
 pub fn icon(size: f32) ui.Style {
     return .{ .width = .{ .px = size }, .height = .{ .px = size }, .flex_shrink = 0 };

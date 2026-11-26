@@ -1759,7 +1759,32 @@ test "transfer projection header dropdown includes sessions without tasks and cl
     try std.testing.expectEqual(@as(usize, 0), panel.visible.items.len);
     try std.testing.expectEqual(@as(u64, 202), @backingInt(panel.selected_scope.session.session_id));
     try std.testing.expect(id(panel.root, "transfer.detail.status") == null);
-    try std.testing.expectApproxEqAbs(@as(f32, 640), panel.root.globalRect().w, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 360), panel.root.globalRect().w, 0.01);
+}
+
+test "transfer projection compact empty scope keeps long selector and close inside the same header on resize" {
+    const h = try H.init(980, 650);
+    defer h.deinit();
+    var c: Capture = .{};
+    const p = try h.panel(&c, .global_popover);
+    const scope_: V.Scope = .{ .session = handle(101, 1) };
+    try p.update(.{ .revision = 1, .rows = &.{}, .scope = scope_, .choices = &.{
+        .{ .label = "全部", .scope = .all },
+        .{ .label = "网管集群控制端-very-long-session-name-with-lots-of-detail-0001", .scope = scope_ },
+    } });
+    p.show();
+    for ([_]f32{ 980, 340, 980 }) |w| {
+        h.cx.setViewport(w, 650);
+        h.frames();
+        const bounds = p.root.globalRect();
+        const scope_control = id(p.root, "transfer.scope.select").?.globalRect();
+        const close = id(p.root, "transfer.window.close").?.globalRect();
+        errdefer std.debug.print("width={d} card={any} scope={any} close={any} picker={any}\n", .{ w, bounds, scope_control, close, p.scope_picker.?.globalRect() });
+        try std.testing.expect(scope_control.w > 24 and close.w >= 20);
+        try std.testing.expect(scope_control.x + scope_control.w <= close.x);
+        try std.testing.expect(close.x + close.w <= bounds.x + bounds.w);
+        try std.testing.expect(bounds.x >= 8 and bounds.x + bounds.w <= w - 8);
+    }
 }
 
 test "transfer projection popovers size to content and independently cap scroll height" {
@@ -1775,10 +1800,23 @@ test "transfer projection popovers size to content and independently cap scroll 
         panel.show();
         h.frames();
         const one_height = panel.root.globalRect().h;
-        try panel.update(.{ .revision = 2, .rows = &tasks, .scope = panel.selected_scope });
+        const populated_width: f32 = if (presentation == .global_popover) 640 else 560;
+        try std.testing.expectApproxEqAbs(populated_width, panel.root.globalRect().w, 0.01);
+        panel.setFilter(.failed);
+        try panel.flush();
+        h.frames();
+        try std.testing.expect(text(panel.root, "没有符合筛选的任务") != null);
+        try std.testing.expectApproxEqAbs(populated_width, panel.root.globalRect().w, 0.01);
+        try panel.update(.{ .revision = 2, .rows = &.{}, .scope = panel.selected_scope });
+        h.frames();
+        try std.testing.expect(text(panel.root, if (presentation == .global_popover) "没有传输任务" else "当前没有传输任务") != null);
+        try std.testing.expectApproxEqAbs(@as(f32, 360), panel.root.globalRect().w, 0.01);
+        panel.setFilter(.all);
+        try panel.update(.{ .revision = 3, .rows = &tasks, .scope = panel.selected_scope });
         h.frames();
         const cap: f32 = if (presentation == .global_popover) 578 else 420;
         try std.testing.expect(panel.root.globalRect().h > one_height);
+        try std.testing.expectApproxEqAbs(populated_width, panel.root.globalRect().w, 0.01);
         try std.testing.expectApproxEqAbs(cap, panel.root.globalRect().h, 0.01);
         try std.testing.expect(panel.list.content.globalRect().h > panel.list.container.globalRect().h);
     }

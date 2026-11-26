@@ -194,6 +194,80 @@ test "conversation UI history separates view locate restore and copy without a s
     try std.testing.expectEqualStrings("只读历史正文", view.history_body.getText().?.content);
 }
 
+test "conversation UI history action labels occupy disjoint hit targets even when wrapping" {
+    const Fonts = @typeInfo(@typeInfo(@TypeOf(@as(ui.Cx, undefined).text.font_system)).optional.child).pointer.child;
+    var fonts = try Fonts.init(a, std.testing.io);
+    defer fonts.deinit();
+    for ([_]f32{ 800, 360 }) |width| {
+        var f: Fixture = undefined;
+        try f.init(width, 456);
+        defer f.deinit();
+        f.cx.text.setFontSystem(&fonts);
+        var callbacks: SessionFixture = .{};
+        const view = try Sessions.View.mountOwned(f.cx, f.scope, f.composer, f.cx.root.?, .{ .context = &callbacks, .select = SessionFixture.ignore, .request_close = SessionFixture.ignore, .remove = SessionFixture.ignore, .act = SessionFixture.act });
+        try f.cx.root.?.appendChild(a, view.root);
+        try view.showHistory(.{ .id = 7, .title = "你好呀", .owner = "" }, "正在加载此会话…");
+        f.settle();
+        try std.testing.expectEqual(.none, view.history_actions.style.display);
+        for ([_]bool{ true, false }) |text_only| {
+            try view.showHistory(.{ .id = 7, .title = "你好呀", .owner = "本地工作区", .text_only_copy = text_only, .can_copy = true, .bound = !text_only, .active = !text_only, .has_children = !text_only }, "你好呀");
+            f.settle();
+            const frame = view.history_dialog.globalRect();
+            const footer = view.history_actions.globalRect();
+            const buttons = view.history_actions.children.items;
+            try std.testing.expectEqual(if (text_only) @as(usize, 2) else 5, buttons.len);
+            if (text_only) {
+                const last = buttons[buttons.len - 1].globalRect();
+                try std.testing.expectApproxEqAbs(footer.x + footer.w, last.x + last.w, 0.5);
+            }
+            for (buttons, 0..) |button, index| {
+                const r = button.globalRect();
+                const label = button.behavior.interaction.a11y.?.label.?;
+                const min = if (std.mem.eql(u8, label, "查看子智能体")) @as(f32, 24) else f.cx.text.measureTextWidth(label, 12, 500, false) + 12;
+                try std.testing.expect(r.w >= min and r.h >= 24);
+                try std.testing.expect(r.x >= frame.x and r.x + r.w <= frame.x + frame.w + 0.1);
+                try std.testing.expect(r.y >= footer.y - 0.1 and r.y + r.h <= footer.y + footer.h + 0.1);
+                if (!std.mem.eql(u8, label, "查看子智能体")) {
+                    const glyphs = findText(button, label).?.globalRect();
+                    try std.testing.expect(glyphs.x >= r.x and glyphs.x + glyphs.w <= r.x + r.w + 0.5);
+                    var painted = false;
+                    for (f.cx.display_list.items.items) |cmd| switch (cmd) {
+                        .text_run => |run| if (std.mem.eql(u8, run.content, label)) {
+                            painted = true;
+                        },
+                        else => {},
+                    };
+                    try std.testing.expect(painted);
+                }
+                for (buttons[0..index]) |earlier| {
+                    const p = earlier.globalRect();
+                    try std.testing.expect(r.x >= p.x + p.w + 3.9 or r.y >= p.y + p.h + 3.9);
+                }
+            }
+            f.click("ai.history.copy");
+            try std.testing.expectEqual(Sessions.Action.copy, callbacks.last.?);
+            f.click("ai.history.copy_use");
+            try std.testing.expectEqual(Sessions.Action.copy_use, callbacks.last.?);
+            if (!text_only) {
+                const source_button = buttons[0];
+                f.cx.setViewport(if (width > 400) 330 else 800, 350);
+                f.settle(); // no external reflow: the same visible owned dialog must respond
+                const new_footer = view.history_actions.globalRect();
+                try std.testing.expect(new_footer.h >= if (width > 400) @as(f32, 64) else 28);
+                try std.testing.expectEqual(source_button, find(view.history_dialog, "ai.history.copy").?);
+                const refreshed = view.history_dialog.globalRect();
+                for (view.history_actions.children.items) |button| {
+                    const r = button.globalRect();
+                    try std.testing.expect(r.x >= refreshed.x and r.x + r.w <= refreshed.x + refreshed.w + 0.1);
+                    try std.testing.expect(r.y + r.h <= refreshed.y + refreshed.h - 15.9);
+                }
+                f.click("ai.history.locate");
+                try std.testing.expectEqual(Sessions.Action.locate, callbacks.last.?);
+            }
+        }
+    }
+}
+
 test "conversation UI one-line queue keeps icon actions and expanded editor reachable at minimum width" {
     for ([_]bool{ false, true }) |compact| {
         var f: Fixture = undefined;

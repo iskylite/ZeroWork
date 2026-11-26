@@ -1877,9 +1877,17 @@ const AiHost = struct {
                 self.history_pin_requested = .{ .id = pin.id, .value = pin.value, .surface = owner, .current = current };
                 self.cx.requestRedraw();
             },
+            .fork => |id| {
+                const state = self.standaloneHistoryState(surface, id) orelse return;
+                const host = self.shared_service orelse return;
+                if (!canForkHistory(state, host.service.store.find(state.conversation_id))) return;
+                // A sidebar copy publishes a detached checkpoint, never a new
+                // binding or an instruction to run the copied transcript.
+                conversationAction(self, id, .copy);
+            },
             .delete => |id| {
                 const state = self.standaloneHistoryState(surface, id) orelse return;
-                if (!self.hasStoredHistory(state)) return;
+                if (id == current or !self.hasStoredHistory(state) or !self.canDeleteHistory(state)) return;
                 requestConversationClose(self, id);
             },
         }
@@ -1898,6 +1906,14 @@ const AiHost = struct {
     fn hasStoredHistory(self: *AiHost, state: *const @import("ai/assistant_store.zig").State) bool {
         const host = self.shared_service orelse return false;
         return state.indexed_archive or host.service.store.find(state.conversation_id) != null;
+    }
+
+    fn canForkHistory(state: *const @import("ai/assistant_store.zig").State, loaded: ?*const @import("ai/session_lifecycle.zig").Record) bool {
+        if (loaded) |record|
+            return record.child == null and record.last_turn != 0 and record.recoverable and record.history.failure == null;
+        if (state.indexed_archive) if (archiveCatalog()) |catalog| if (catalog.find(state.conversation_id)) |archived|
+            return archived.can_copy and archived.recoverable;
+        return false;
     }
 
     fn historyPinned(self: *const AiHost, state: *const @import("ai/assistant_store.zig").State) bool {
@@ -2067,14 +2083,18 @@ const AiHost = struct {
             const active = id == current;
             const title = state.titleText(if (active) self.history.items else state.history.items, if (active) self.last_user_text else state.last_user_text, &titles[count]) orelse "新对话";
             if (active) current_title = title;
-            const stored = self.hasStoredHistory(state);
+            const loaded = if (self.shared_service) |host| host.service.store.find(state.conversation_id) else null;
+            const stored = self.shared_service != null and (state.indexed_archive or loaded != null);
+            const copy = if (loaded) |record| record.parent != null else false;
             rows[count] = .{
                 .id = std.fmt.bufPrint(&id_buffers[count], "{d}", .{id}) catch unreachable,
                 .title = title,
-                .subtitle = if (active) "当前对话" else if (!state.owner.eql(surface.binding) or state.indexed_archive) "已置顶 · 只读历史" else if (state.ended) "历史对话" else "",
+                .subtitle = if (active) "当前对话" else if (!state.owner.eql(surface.binding) or state.indexed_archive) "已置顶 · 只读历史" else if (copy) "会话副本" else if (state.ended) "历史对话" else "",
                 .selected = active,
                 .pinned = self.historyPinned(state),
                 .can_pin = stored,
+                .can_fork = stored and canForkHistory(state, loaded),
+                .unsaved = !stored,
                 .can_delete = stored and !active and self.canDeleteHistory(state),
             };
             count += 1;
@@ -6150,12 +6170,13 @@ const AiHost = struct {
         entry.phase = state.phase;
         entry.active = self.display_conversation == id;
         const shared_host = self.shared_service orelse return entry;
-        const record = shared_host.service.store.find(state.conversation_id) orelse {
+        const loaded = shared_host.service.store.find(state.conversation_id);
+        entry.can_copy = canForkHistory(state, loaded);
+        const record = loaded orelse {
             if (state.indexed_archive) if (archiveCatalog()) |catalog| {
                 if (catalog.find(state.conversation_id)) |archived| {
                     entry.can_restore = false;
                     entry.text_only_copy = true;
-                    entry.can_copy = archived.can_copy and archived.recoverable;
                     entry.first_use = archived.first_use;
                 }
                 for (catalog.entries.items) |candidate| if (!candidate.removed and candidate.related != null and candidate.related.?.eql(state.conversation_id)) {
@@ -6178,7 +6199,6 @@ const AiHost = struct {
             entry.can_restore = commands.canRestore(record, agent);
             entry.text_only_copy = !commands.sameLiveEnvironment(record, agent);
         } else entry.text_only_copy = true;
-        entry.can_copy = record.last_turn != 0 and record.recoverable and record.history.failure == null;
         entry.can_remove = self.canDeleteHistory(state);
         return entry;
     }
@@ -6515,6 +6535,9 @@ const AiHost = struct {
                 return;
             };
             const kind = command.kind;
+            // A detached copy refreshes a history surface only when the user
+            // had one open; a rail click must not open an unrelated modal.
+            const refresh_history_list = kind == .copy and if (self.sessions_view) |view| (view.open.peek() or view.history_open.peek()) else false;
             const owner = command.owner;
             const prior = command.previous;
             if (prior) |ticket| if (shared_host.presentations.findConversation(ticket.conversation)) |old| if (shared_host.service.store.find(ticket.conversation)) |record| {
@@ -6551,6 +6574,11 @@ const AiHost = struct {
                     _ = shared_host.presentations.select(state.id);
                     self.cancelConversationReaders(state.id);
                 }
+                if (kind == .copy) if (self.activeAiSurface()) |surface| {
+                    // Let the same standalone rail show the new independent
+                    // record, while its source remains the selected conversation.
+                    if (surface.binding.eql(owner)) _ = @import("ui/ai_standalone_bridge.zig").observeConversation(surface.tab.content_owner.session, state.id);
+                };
                 if (kind == .copy or kind == .copy_use) {
                     state.phase = .done;
                     for (record.history.messages) |message| if (message.role == .user and message.origin == .user_or_tool and message.content.len != 0) {
@@ -6576,7 +6604,7 @@ const AiHost = struct {
                 self.controller.model.expanded = true;
                 self.refresh("AI 助手");
             }
-            self.list_requested = kind == .copy;
+            if (refresh_history_list) self.list_requested = true;
         }
         if (self.sessions_view) |view| if (view.history_open.peek()) if (view.history_entry) |id| if (self.assistant_states.?.find(id)) |state| if (self.shared_service.?.service.store.find(state.conversation_id)) |record| {
             const hash = conversationHistoryVersion(record);

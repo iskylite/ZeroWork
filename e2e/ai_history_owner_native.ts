@@ -78,6 +78,9 @@ try {
   const flatten = (nodes: any[]): any[] => nodes.flatMap(n => [n, ...flatten(n.children ?? [])]);
   const tabs = () => h.query('tabs.strip').then(flatten);
   const standaloneTab = (await tabs()).find(n => /^tabs\.tab\.\d+$/.test(n.test_id ?? '')).test_id;
+  await see('ai.workspace.session.0');
+  await gone('ai.workspace.session.fork.0');
+  await gone('ai.workspace.session.delete.0');
   await click('ai.prompt');
   assert((await h.type_('History fixture original')).ok);
   await click('ai.send');
@@ -85,6 +88,20 @@ try {
   await gone('ai.stop');
   await h.waitFor(async () => (await events('checkpoint')).length || null, 12000);
   const before = requests;
+  const original = (await events('checkpoint'))[0].conversation;
+  await click('ai.workspace.session.fork.0');
+  const detached = await h.waitFor(async () => (await events('fork'))[0] ?? null, 10000);
+  assert.deepEqual(detached.parent, original);
+  assert.notDeepEqual(detached.conversation, original);
+  assert(detached.agent == null, 'no agent is bound to the detached copy');
+  assert(detached.workspace_source == null, 'the detached copy does not carry workspace authority');
+  assert.equal((await events('unbind')).length + (await events('fork_bound')).length, 0);
+  await gone('ai.sessions.menu');
+  await gone('ai.history');
+  const copyRow = await see('ai.workspace.session.1');
+  assert(flatten([copyRow]).some(n => n.text === '会话副本'));
+  assert.equal(requests, before);
+  checks.push('Blank draft has no fake record actions. The stable turn forks into a distinct, visible, unbound conversation without sending or switching; draft and execution authority are not attached.');
 
   await click('ai.workspace.session.pin.0');
   await h.waitFor(async () => (await events('history_pin')).find(e => e.history_pinned === true), 8000);

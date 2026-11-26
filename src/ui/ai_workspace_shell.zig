@@ -20,6 +20,8 @@ pub const Conversation = struct {
     selected: bool = false,
     pinned: bool = false,
     can_pin: bool = false,
+    can_fork: bool = false,
+    unsaved: bool = false,
     can_delete: bool = false,
 };
 
@@ -47,6 +49,7 @@ pub const Callbacks = struct {
     new_chat: ?*const fn (?*anyopaque) void = null,
     select_conversation: ?*const fn (?*anyopaque, []const u8) void = null,
     pin_conversation: ?*const fn (?*anyopaque, []const u8, bool) void = null,
+    fork_conversation: ?*const fn (?*anyopaque, []const u8) void = null,
     delete_conversation: ?*const fn (?*anyopaque, []const u8) void = null,
     toggle_left_rail: ?*const fn (?*anyopaque, bool) void = null,
     toggle_inspector: ?*const fn (?*anyopaque, bool) void = null,
@@ -95,6 +98,8 @@ const StoredConversation = struct {
     selected: bool,
     pinned: bool,
     can_pin: bool,
+    can_fork: bool,
+    unsaved: bool,
     can_delete: bool,
 };
 
@@ -115,11 +120,16 @@ const SessionRowState = struct {
     index: usize,
     test_id: [72]u8 = undefined,
     pin_id: [72]u8 = undefined,
+    fork_id: [72]u8 = undefined,
     delete_id: [72]u8 = undefined,
     pinned: bool,
 
     fn togglePin(self: *SessionRowState) void {
         if (self.view.callbacks.pin_conversation) |callback| callback(self.view.callbacks.context, self.id, !self.pinned);
+    }
+
+    fn requestFork(self: *SessionRowState) void {
+        if (self.view.callbacks.fork_conversation) |callback| callback(self.view.callbacks.context, self.id);
     }
 
     fn requestDelete(self: *SessionRowState) void {
@@ -744,7 +754,8 @@ pub fn set_sessions(self: *View, sessions: []const Conversation) !void {
     if (self.list_scope != null and self.sessions.items.len == sessions.len) unchanged: {
         for (self.sessions.items, sessions) |stored, incoming| {
             if (stored.selected != incoming.selected or stored.pinned != incoming.pinned or
-                stored.can_pin != incoming.can_pin or stored.can_delete != incoming.can_delete or
+                stored.can_pin != incoming.can_pin or stored.can_fork != incoming.can_fork or
+                stored.unsaved != incoming.unsaved or stored.can_delete != incoming.can_delete or
                 !std.mem.eql(u8, stored.id, incoming.id) or
                 !std.mem.eql(u8, stored.title, incoming.title) or
                 !std.mem.eql(u8, stored.subtitle, incoming.subtitle)) break :unchanged;
@@ -1207,15 +1218,24 @@ fn buildSessionRows(self: *View) !void {
             subtitle.setStyleInline(cx.allocator, .{ .width = .fill(), .min_width = 0 });
             try labels.appendChild(cx.allocator, subtitle);
         }
-        if (conversation.can_pin and self.callbacks.pin_conversation != null) {
-            const label = if (conversation.pinned) "取消置顶" else "置顶会话";
-            const id = try std.fmt.bufPrint(&state.pin_id, "ai.workspace.session.pin.{d}", .{index});
-            try mountSessionAction(cx, scope, row, id, label, ui.icons.get(if (conversation.pinned) "pin-off" else "pin").?, true, cx.on(SessionRowState, state, SessionRowState.togglePin));
-        }
-        if (conversation.can_pin and self.callbacks.delete_conversation != null) {
-            const label = if (conversation.can_delete) "删除会话" else "此会话暂不可删除，请先结束并解绑或处理未确认事项";
-            const id = try std.fmt.bufPrint(&state.delete_id, "ai.workspace.session.delete.{d}", .{index});
-            try mountSessionAction(cx, scope, row, id, label, ui.icons.get("trash-2").?, conversation.can_delete, cx.on(SessionRowState, state, SessionRowState.requestDelete));
+        if (!conversation.unsaved) {
+            const actions = try ui.box(cx, @import("sidebar_styles.zig").groupTrailing(), .{});
+            try row.appendChild(cx.allocator, actions);
+            if (conversation.can_pin and self.callbacks.pin_conversation != null) {
+                const label = if (conversation.pinned) "取消置顶" else "置顶会话";
+                const id = try std.fmt.bufPrint(&state.pin_id, "ai.workspace.session.pin.{d}", .{index});
+                try mountSessionAction(cx, scope, actions, id, label, ui.icons.get(if (conversation.pinned) "pin-off" else "pin").?, true, cx.on(SessionRowState, state, SessionRowState.togglePin));
+            }
+            if (self.callbacks.fork_conversation != null) {
+                const label = if (conversation.can_fork) "复制为独立会话，不切换当前对话" else "尚无可复制的已完成对话";
+                const id = try std.fmt.bufPrint(&state.fork_id, "ai.workspace.session.fork.{d}", .{index});
+                try mountSessionAction(cx, scope, actions, id, label, ui.icons.get("copy").?, conversation.can_fork, cx.on(SessionRowState, state, SessionRowState.requestFork));
+            }
+            if (self.callbacks.delete_conversation != null) {
+                const label = if (conversation.can_delete) "删除会话" else "此会话暂不可删除，请先结束并解绑或处理未确认事项";
+                const id = try std.fmt.bufPrint(&state.delete_id, "ai.workspace.session.delete.{d}", .{index});
+                try mountSessionAction(cx, scope, actions, id, label, ui.icons.get("trash-2").?, conversation.can_delete, cx.on(SessionRowState, state, SessionRowState.requestDelete));
+            }
         }
         try self.session_list.appendChild(cx.allocator, row);
         visible += 1;
@@ -1549,7 +1569,7 @@ fn storeConversation(allocator: std.mem.Allocator, source: Conversation) !Stored
     errdefer freeBytes(allocator, &title);
     var subtitle = try dupeOrEmpty(allocator, source.subtitle);
     errdefer freeBytes(allocator, &subtitle);
-    return .{ .id = id, .title = title, .subtitle = subtitle, .selected = source.selected, .pinned = source.pinned, .can_pin = source.can_pin, .can_delete = source.can_delete };
+    return .{ .id = id, .title = title, .subtitle = subtitle, .selected = source.selected, .pinned = source.pinned, .can_pin = source.can_pin, .can_fork = source.can_fork, .unsaved = source.unsaved, .can_delete = source.can_delete };
 }
 
 fn storeFile(allocator: std.mem.Allocator, source: FileRow) !StoredFile {

@@ -7,7 +7,9 @@ pub const slot_size: f32 = 28;
 pub const slot_gap: f32 = 4;
 pub const rail_padding: f32 = 4;
 pub const rail_gap: f32 = 7;
-pub const margin: f32 = 16;
+// The workspace shell already has its outer gutter. This is only the
+// body/keyboard-focus clearance inside the pane, never a tool reserve.
+pub const body_margin: f32 = 6;
 
 pub fn root() ui.BoxStyle {
     return .{ .position = .absolute, .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 }, .right = .{ .px = 0 }, .bottom = .{ .px = 0 } }, .width = .fill(), .height = .fill(), .padding = .{}, .hit_roles = .{ .pointer = false, .scroll = false }, .z_index = 320 };

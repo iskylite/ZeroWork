@@ -85,7 +85,17 @@ pub const Filter = enum { all, active, waiting, paused, failed, ended };
 const status_filters = [_]Filter{ .active, .waiting, .paused, .failed, .ended };
 const status_labels = [_][]const u8{ "进行中", "等待", "暂停", "失败", "结束" };
 const status_test_ids = [_][]const u8{ "transfer.states.active", "transfer.states.waiting", "transfer.states.paused", "transfer.states.failed", "transfer.states.ended" };
-pub const Counts = struct { active: usize = 0, waiting: usize = 0, paused: usize = 0, failed: usize = 0, ended: usize = 0, speed_bps: u64 = 0 };
+pub const Counts = struct {
+    active: usize = 0,
+    waiting: usize = 0,
+    paused: usize = 0,
+    failed: usize = 0,
+    ended: usize = 0,
+    speed_bps: u64 = 0,
+    fn hasTasks(self: Counts) bool {
+        return self.active != 0 or self.waiting != 0 or self.paused != 0 or self.failed != 0 or self.ended != 0;
+    }
+};
 
 fn category(phase: Phase) Filter {
     return switch (phase) {
@@ -467,6 +477,8 @@ pub const Panel = struct {
     scope_row: *ui.Node,
     scope_scope: ?*ui.Scope = null,
     scope_picker: ?*ui.Node = null,
+    scope_trigger_width: f32 = 0,
+    scope_control: ?struct { anchor: *ui.Node, shell: *ui.Node } = null,
     v3_filters: ?*ui.Node = null,
     v3_filter_labels: [3]?*ui.Node = @splat(null),
     counts_row: *ui.Node,
@@ -834,7 +846,7 @@ pub const Panel = struct {
             chip.label.setTextColor(ink);
             if (chip.node.behavior.interaction.a11y) |*a11y| a11y.pressed = selected;
         }
-        const has_tasks = self.counts.active + self.counts.waiting + self.counts.paused + self.counts.failed + self.counts.ended != 0;
+        const has_tasks = self.counts.hasTasks();
         self.counts_row.setDisplay(if (self.options.presentation != .session_tray and has_tasks) .flex else .none);
         self.footer_rate.setDisplay(if (has_tasks) .flex else .none);
         try self.footer_label.setTextContent(self.cx.allocator, scope_label);
@@ -870,7 +882,7 @@ pub const Panel = struct {
         try self.format(self.batch_label, "已选择 {d} 项", .{self.selection.items.len});
         self.empty_container.setDisplay(if (self.visible.items.len == 0) .flex else .none);
         self.list.container.setDisplay(if (self.visible.items.len == 0) .none else .flex);
-        try self.empty.setTextContent(self.cx.allocator, if (self.filter != .all or query.len > 0) "没有符合筛选的任务" else if (self.options.presentation == .global_popover) "没有传输任务" else if (self.options.presentation == .session_popover or self.options.presentation == .session_tray) "当前没有传输任务" else switch (self.selected_scope) {
+        try self.empty.setTextContent(self.cx.allocator, if (has_tasks and (self.filter != .all or query.len > 0)) "没有符合筛选的任务" else if (self.options.presentation == .global_popover) "没有传输任务" else if (self.options.presentation == .session_popover or self.options.presentation == .session_tray) "当前没有传输任务" else switch (self.selected_scope) {
             .all => "暂无传输任务",
             .session => "本会话暂无传输任务",
             .sessions => "所选组暂无传输任务",
@@ -887,6 +899,7 @@ pub const Panel = struct {
     }
     fn renderScopes(self: *Panel) !void {
         self.browse_tools = null;
+        self.scope_control = null;
         if (self.scope_scope) |scope| scope.dispose();
         self.scope_scope = null;
         for ([_]*ui.Node{ self.scope_row, self.tools_row }) |parent| {
@@ -923,6 +936,10 @@ pub const Panel = struct {
                     width = std.math.clamp(self.cx.text.measureTextWidth(choice_label, 10, 400, false) + 38, 64, 260);
                 }
             }
+            self.scope_trigger_width = width;
+            // The picker owns one width for both its visual shell and hit target.
+            // The popup menu keeps its independent width for full host names.
+            picker.setStyleInline(self.cx.allocator, .{ .width = .{ .px = width } });
             const select = try ui.widgets.Select(.{ .options = choices.items, .value = selected, .placeholder = "全局", .size = .xs, .width = width, .dropdown_width = @min(menu_width, 320), .dropdown_position = .bottom_start, .on_change = self.cx.on(Panel, self, scopeChanged), .option_style = S.scopeOption() }).mount(scope, self.cx);
             select.chrome.meta.ownership.meta.test_id = "transfer.scope.menu";
             select.chrome.setStyleInline(self.cx.allocator, S.scopeMenu());
@@ -933,6 +950,7 @@ pub const Panel = struct {
             const state = ui.widgets.select.stateOf(select);
             state.trigger.setStyleInline(self.cx.allocator, S.scopeTrigger());
             try picker.appendChild(self.cx.allocator, select.wrapper);
+            self.scope_control = .{ .anchor = select.trigger, .shell = state.trigger };
         }
         const manage_label = if (self.batch_visible) "完成管理" else "管理任务";
         const manage = try self.button(self.tools_row, scope, manage_label, "transfer.batch", if (self.batch_visible) "check" else "list-checks", .{ .panel = self, .kind = .batch }, false, 28);
@@ -1698,7 +1716,10 @@ pub const Panel = struct {
             return .needs_layout;
         }
         const global = p.options.presentation == .global_popover;
-        const desired_width: f32 = if (global) 640 else 560;
+        // Keep the full list width while searching/filtering real tasks.
+        // A genuinely empty scope needs only its header and one message;
+        // the widest permitted session selector must still fit beside Close.
+        const desired_width: f32 = if (p.counts.hasTasks()) (if (global) 640 else 560) else @max(360, 196 + p.scope_trigger_width);
         var width = @max(@as(f32, 1), @min(desired_width, bounds.w - 24));
         var list_height: f32 = 0;
         for (p.visible.items, 0..) |_, i| list_height += itemHeight(i, p);
@@ -1737,8 +1758,22 @@ pub const Panel = struct {
         // Keep panel padding and the virtualized list within the actual parent.
         top = std.math.clamp(top, @as(f32, 8), @max(@as(f32, 8), bounds.h - height - 8));
         right = std.math.clamp(right, @as(f32, 8), @max(@as(f32, 8), bounds.w - width - 8));
+        var resized_selector = false;
+        if (p.scope_picker) |picker| {
+            // Reserve title, close target, header gaps and content padding.
+            const selector_width = @min(p.scope_trigger_width, @max(48, width - 196));
+            if (picker.style.width != .px or picker.style.width.px != selector_width) {
+                picker.setStyleInline(p.cx.allocator, .{ .width = .{ .px = selector_width } });
+                if (p.scope_control) |parts| {
+                    parts.anchor.setStyleInline(p.cx.allocator, .{ .width = .{ .px = selector_width } });
+                    parts.shell.setStyleInline(p.cx.allocator, .{ .width = .{ .px = selector_width } });
+                }
+                resized_selector = true;
+            }
+        }
         const ext = p.root.style.ensureExtPanic(p.cx.allocator);
-        if (p.root.style.width.px == width and p.root.style.height.px == height and ext.inset.top.px == top and ext.inset.right.px == right) return .done;
+        if (p.root.style.width.px == width and p.root.style.height.px == height and ext.inset.top.px == top and ext.inset.right.px == right)
+            return if (resized_selector) .needs_layout else .done;
         p.root.setStyleInline(p.cx.allocator, .{ .width = .{ .px = width }, .height = .{ .px = height }, .inset = .{ .top = .{ .px = top }, .right = .{ .px = right } } });
         return .needs_layout;
     }

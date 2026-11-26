@@ -124,7 +124,7 @@ pub const View = struct {
         try history_scroll.content.appendChild(cx.allocator, self.history_body);
         try history_modal.body.appendChild(cx.allocator, history_scroll.container);
         self.history_actions = try ui.box(cx, S.actions(), .{});
-        self.history_actions.setStyleInline(cx.allocator, .{ .height = .{ .fit = .{} }, .flex_wrap = .wrap });
+        self.history_actions.setStyleInline(cx.allocator, .{ .align_items = .center, .flex_shrink = 0 });
         try history_modal.body.appendChild(cx.allocator, self.history_actions);
         try scope.createEffect(.{ .view = self, .open = confirmation }, struct {
             fn apply(ctx: anytype) void {
@@ -141,26 +141,68 @@ pub const View = struct {
                 ctx.view.retheme();
             }
         }.apply);
+        try cx.addAfterLayoutHook(self, historyLayout);
+        errdefer cx.removeAfterLayoutHook(self);
+        try scope.onCleanup(View, self, releaseLayout);
         self.reflow();
         return self;
+    }
+    fn releaseLayout(self: *View) void {
+        self.cx.removeAfterLayoutHook(self);
+    }
+    fn historyLayout(raw: *anyopaque, _: u8, _: bool) ui.AfterLayoutResult {
+        const self: *View = @ptrCast(@alignCast(raw));
+        if (!self.history_open.peek()) return .done;
+        return if (self.fitDialog()) .needs_layout else .done;
     }
     /// Native Modal is fixed-width by default; constrain our surfaces and give
     /// the scrollable body only the space left by the real footer and heading.
     pub fn reflow(self: *View) void {
+        _ = self.fitDialog();
+    }
+    fn fitDialog(self: *View) bool {
         const owner = if (self.overlay_owner) |node| node.globalRect() else ui.ComputedRect.init(0, 0, 0, 0);
         const width = @max(0, (if (owner.w > 0) owner.w else self.cx.viewport.width) - 32);
         const height = if (owner.h > 0) owner.h else self.cx.viewport.height;
-        self.setPixels(self.dialog, true, @min(320, width));
-        self.setPixels(self.history_dialog, true, @min(600, width));
-        const fixed = 32 + 36 + 28 + @max(16, self.history_status.globalRect().h) + @max(28, self.history_actions.globalRect().h);
+        const dialog_width = @min(600, width);
+        var changed = self.setPixels(self.dialog, true, @min(320, width));
+        changed = self.setPixels(self.history_dialog, true, dialog_width) or changed;
+        // History can arrive after the loading dialog was already painted. Size the footer
+        // from the actual labels, not a zero/stale intrinsic size of that previous frame.
+        const row_width = @max(0, dialog_width - 32);
+        var line_width: f32 = 0;
+        var lines: usize = 0;
+        for (self.history_actions.children.items) |button| {
+            const w = button.style.width.px;
+            const next = if (lines == 0 or line_width == 0) w else line_width + 8 + w;
+            if (lines == 0 or next > row_width) {
+                lines += 1;
+                line_width = w;
+            } else line_width = next;
+        }
+        const wrap: ui.FlexWrap = if (lines > 1) .wrap else .no_wrap;
+        if (self.history_actions.style.flex_wrap() != wrap) {
+            self.history_actions.setStyleInline(self.cx.allocator, .{ .flex_wrap = wrap });
+            changed = true;
+        }
+        const footer_height = if (lines == 0) 0 else @as(f32, @floatFromInt(lines * 28 + (lines - 1) * 8));
+        const display: @TypeOf(self.history_actions.style.display) = if (lines == 0) .none else .flex;
+        if (self.history_actions.style.display != display) {
+            self.history_actions.setDisplay(display);
+            changed = true;
+        }
+        changed = self.setPixels(self.history_actions, false, footer_height) or changed;
+        const gaps: f32 = if (lines == 0) 24 else 36;
+        const fixed = 32 + gaps + 28 + @max(16, self.history_status.globalRect().h) + footer_height;
         const body_height = @min(220, @max(0, height - 32 - fixed));
-        self.setPixels(self.history_scroll, false, body_height);
-        self.setPixels(self.history_dialog, false, fixed + body_height);
+        changed = self.setPixels(self.history_scroll, false, body_height) or changed;
+        return self.setPixels(self.history_dialog, false, fixed + body_height) or changed;
     }
-    fn setPixels(self: *View, node: *ui.Node, horizontal: bool, value: f32) void {
+    fn setPixels(self: *View, node: *ui.Node, horizontal: bool, value: f32) bool {
         const old = if (horizontal) node.style.width else node.style.height;
-        if (old == .px and @abs(old.px - value) < 0.1) return;
+        if (old == .px and @abs(old.px - value) < 0.1) return false;
         node.setStyleInline(self.cx.allocator, if (horizontal) .{ .width = .{ .px = value } } else .{ .height = .{ .px = value } });
+        return true;
     }
     fn retheme(self: *View) void {
         const next = T.current();
@@ -328,7 +370,11 @@ pub const View = struct {
     };
     fn historyButton(self: *View, scope: *ui.Scope, id: u64, action: Action, label: []const u8, test_id: []const u8) !void {
         const state = try scope.createState(HistoryAction, .{ .view = self, .id = id, .action = action });
-        const button = try ui.widgets.Button(.{ .label = if (action == .children) "" else label, .a11y_label = label, .icon_only = action == .children, .icon_asset = if (action == .children) ui.icons.bot else null, .variant = .secondary, .base_style = @import("ai_close_confirmation_styles.zig").button(false), .on_click = self.cx.on(HistoryAction, state, HistoryAction.run) }).mount(scope, self.cx);
+        const icon_only = action == .children;
+        var button_style = @import("ai_close_confirmation_styles.zig").button(false);
+        button_style.width = .{ .px = if (icon_only) 28 else @ceil(self.cx.text.measureTextWidth(label, 12, 500, false)) + 24 };
+        if (icon_only) button_style.padding = .{};
+        const button = try ui.widgets.Button(.{ .label = if (icon_only) "" else label, .a11y_label = label, .icon_only = icon_only, .icon_asset = if (icon_only) ui.icons.bot else null, .variant = .secondary, .base_style = button_style, .on_click = self.cx.on(HistoryAction, state, HistoryAction.run) }).mount(scope, self.cx);
         button.meta.ownership.meta.test_id = test_id;
         try self.history_actions.appendChild(self.cx.allocator, button);
     }
