@@ -716,7 +716,7 @@ fn validPreferenceId(value: []const u8) bool {
 }
 
 pub const IconBackground = enum { transparent, light, dark };
-pub const Ui = struct { scrollback_limit: u32 = 25000, icon_background: IconBackground = .transparent, theme: []const u8 = "dark", font_family: []const u8 = "Monaco", font_size: u8 = 14, font_weight: []const u8 = "regular", line_height: f32 = 1.5, cursor_style: []const u8 = "bar", sidebar_collapsed: bool = false, sidebar_width: ?f32 = null, ai_dock_width: f32 = 468, ai_dock_preferred: bool = false, mascot_anchor_x: f32 = 1, mascot_anchor_y: f32 = 1, input_line_highlight: bool = true, timestamp_gutter: bool = false, command_info: bool = true, materials: material.Materials = .{} };
+pub const Ui = struct { scrollback_limit: u32 = 25000, icon_background: IconBackground = .transparent, theme: []const u8 = "dark", font_family: []const u8 = "Monaco", font_size: u8 = 14, font_weight: []const u8 = "regular", line_height: f32 = 1.5, cursor_style: []const u8 = "bar", sidebar_collapsed: bool = false, sidebar_width: ?f32 = null, ai_dock_width: f32 = @import("workspace_layout.zig").default_ai_dock_width, ai_dock_preferred: bool = false, mascot_anchor_x: f32 = 1, mascot_anchor_y: f32 = 1, input_line_highlight: bool = true, timestamp_gutter: bool = false, command_info: bool = true, materials: material.Materials = .{} };
 pub fn resetDefaults() Config {
     var value: Config = .{};
     value.ui.theme = "sauber";

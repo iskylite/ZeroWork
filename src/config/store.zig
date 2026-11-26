@@ -274,7 +274,7 @@ test "workspace layout import persists defaults and startup reports bad TOML lin
     const bytes = (try readConfigSource(io, tmp.dir, std.testing.allocator, "config.toml")).?;
     defer std.testing.allocator.free(bytes);
     const parsed = try config.Config.parse(bytes);
-    try std.testing.expectEqual(@as(f32, 468), parsed.ui.ai_dock_width);
+    try std.testing.expectEqual(@import("workspace_layout.zig").default_ai_dock_width, parsed.ui.ai_dock_width);
     try std.testing.expect(!parsed.ui.ai_dock_preferred);
     try std.testing.expectEqual(@as(f32, 1), parsed.ui.mascot_anchor_x);
     try std.testing.expectEqual(@as(f32, 0.7), parsed.ui.mascot_anchor_y);

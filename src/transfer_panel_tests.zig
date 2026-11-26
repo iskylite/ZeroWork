@@ -4,6 +4,7 @@
 // Load the nested host UI contract even under a narrow test filter.
 comptime {
     _ = @import("ui/mascot_island.zig");
+    _ = @import("ui/ai_dock_slot.zig");
     _ = @import("ui/command_history_styles.zig");
     _ = @import("markdown_rendering_tests.zig");
     _ = @import("ui/file_workspace_icons.zig");

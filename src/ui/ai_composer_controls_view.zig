@@ -1578,7 +1578,11 @@ pub const View = struct {
         const usage_text = self.labels[4].?.getText().?.content;
         const usage_width = 28 + @ceil(self.cx.text.measureTextWidth(usage_text, 10, 400, false));
         const gap = self.root.style.gap;
-        const base = 24 + actions_width + 6 * gap + (if (mode_visible) gap else 0) + model_chrome;
+        // Reserve a glyph and spacing for the native wrappers' intrinsic
+        // rounding so the fixed Send/Stop target cannot leave the composer
+        // when a compact dock lands exactly between disclosure breakpoints.
+        const intrinsic_slack: f32 = 20;
+        const base = 24 + actions_width + 6 * gap + (if (mode_visible) gap else 0) + model_chrome + intrinsic_slack;
         const mode_compact = row_width < base + 98 + usage_width + natural_execution_width + 84 + 44;
         if (mode_visible and mode_compact != self.mode_compact) {
             self.mode_compact = mode_compact;

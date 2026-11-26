@@ -589,6 +589,8 @@ const AiHost = struct {
     dock_slot: ?*@import("ui/ai_dock_slot.zig").View = null,
     docked: bool = false,
     dock_toggle_requested: bool = false,
+    dock_maximized: bool = false,
+    dock_maximize_requested: bool = false,
     strip_layout_owner: ?*ui.Node = null,
     /// V0.8: the card is hosted by a standalone AI tab instead of the overlay.
     standalone: bool = false,
@@ -5694,6 +5696,10 @@ const AiHost = struct {
             self.dock_toggle_requested = false;
             if (!self.standalone and self.activeAiSurface() == null and self.setDocked(!self.docked)) self.persistDockPreference();
         }
+        if (self.dock_maximize_requested) {
+            self.dock_maximize_requested = false;
+            if (self.docked and !self.standalone and self.activeAiSurface() == null and self.controller.model.visible) self.toggleDockMaximized();
+        }
         // A hover preview may only open the overlay. A dock takes layout
         // space; opening it from hover would move its own trigger (and the
         // terminal's mascot) out from under the stationary cursor.
@@ -5739,7 +5745,6 @@ const AiHost = struct {
         if (docked) {
             // Move the retained card itself so the AgentRuntime, conversation,
             // draft, approvals and streaming output are never rebuilt.
-            if (self.gestures) |gestures| gestures.cancel();
             slot.attach(card) catch return false;
             self.panel.setDisplay(.none);
             self.reveal = .{};
@@ -5751,6 +5756,9 @@ const AiHost = struct {
             self.force_float_geometry = true;
         }
         self.docked = docked;
+        self.dock_maximized = false;
+        if (docked) if (self.gestures) |gestures| gestures.disableForDock();
+        self.updateMaximizeControl();
         if (self.header_grip) |grip| grip.setDisplay(if (docked) .none else .flex);
         self.controller.model.expanded = was_open;
         if (self.conversation_viewport) |viewport| viewport.setStyleInline(self.cx.allocator, .{ .height = if (docked) .fill() else .{ .px = 276 }, .flex = if (docked) 1 else 0, .min_height = 0 });
@@ -5764,6 +5772,37 @@ const AiHost = struct {
         if (self.dock_icon) |icon| _ = icon.setTint(app_theme.current().fg_2);
         self.cx.requestRedraw();
         return true;
+    }
+
+    fn isSideBySide(self: *const AiHost) bool {
+        return self.docked and !self.dock_maximized;
+    }
+
+    fn toggleDockMaximized(self: *AiHost) void {
+        const slot = self.dock_slot orelse return;
+        const card = self.card_box orelse return;
+        const focus_composer = if (self.input_node) |input| self.cx.focus_manager.getFocused() == input else false;
+        if (self.dock_maximized) {
+            slot.attach(card) catch return;
+        } else {
+            self.panel.appendChild(self.cx.allocator, card) catch return;
+            slot.setOpen(false);
+            card.setStyleInline(self.cx.allocator, @import("ui/ai_assistant_styles.zig").panel(self.cx.tokens));
+            self.force_float_geometry = true;
+        }
+        self.dock_maximized = !self.dock_maximized;
+        // Keep floating geometry independent. The compact dock has no drag
+        // handle; the expanded card keeps that same dock header inset.
+        if (self.conversation_viewport) |viewport| viewport.setStyleInline(self.cx.allocator, .{
+            .height = .fill(),
+            .flex = if (self.dock_maximized) 0 else 1,
+            .min_height = 0,
+        });
+        self.reveal = .{ .target = self.dock_maximized, .from = if (self.dock_maximized) 1 else 0 };
+        self.updatePresentation();
+        self.updateMaximizeControl();
+        if (focus_composer) self.focusComposer();
+        self.cx.requestRedraw();
     }
 
     fn toggleDock(self: *AiHost) void {
@@ -5804,10 +5843,11 @@ const AiHost = struct {
             if (self.dock_slot) |slot| slot.setOpen(false);
             return;
         }
-        if (self.docked) {
+        if (self.isSideBySide()) {
             // The card lives in the dock slot; the floating wrapper stays out of
             // the tree so the two presentations never both paint.
             self.panel.setDisplay(.none);
+            self.panel.setHitTestVisible(false);
             if (self.dock_slot) |slot| slot.setOpen(self.controller.model.visible);
             return;
         }
@@ -5824,7 +5864,7 @@ const AiHost = struct {
 
     fn focusComposer(self: *AiHost) void {
         const input = self.input_node orelse return;
-        if (!self.docked and !self.standalone) {
+        if (!self.isSideBySide() and !self.standalone) {
             if (self.retained_panel) |panel| {
                 panel.focusWhenAttached(input);
                 return;
@@ -6926,20 +6966,27 @@ const AiHost = struct {
     }
 
     fn maximize(self: *AiHost) void {
+        if (self.docked and !self.standalone) {
+            // Reparent on the next layout pass, never during mouse dispatch.
+            self.dock_maximize_requested = true;
+            self.cx.requestRedraw();
+            return;
+        }
         if (self.gestures) |gestures| gestures.toggleMaximized() else self.controller.model.maximized = !self.controller.model.maximized;
         self.updateMaximizeControl();
         self.cx.requestRedraw();
     }
 
     fn updateMaximizeControl(self: *AiHost) void {
+        const maximized = if (self.docked) self.dock_maximized else self.controller.model.maximized;
         if (self.window_icons[1]) |node| {
-            const asset = ui.icons.get(if (self.controller.model.maximized) "minimize-2" else "maximize-2").?;
+            const asset = ui.icons.get(if (maximized) "minimize-2" else "maximize-2").?;
             if (node.getIcon()) |current| if (asset.icon_id) |id| if (asset.pickRep(14)) |rep| {
                 node.setIcon(.{ .icon_id = id, .rep = rep, .tint = current.tint });
                 node.markRenderDirty();
             };
             if (node.parent) |button| if (button.behavior.interaction.a11y) |*a11y| {
-                a11y.label = if (self.controller.model.maximized) "还原 AI 助手" else "放大 AI 助手";
+                a11y.label = if (maximized) "还原 AI 助手" else "放大 AI 助手";
             };
         }
     }
@@ -12050,7 +12097,7 @@ const AiHost = struct {
                 const styles = @import("ui/ai_assistant_styles.zig");
                 if (host.child_identity == null) if (host.card_box) |card| {
                     card.setStyleInline(host.allocator, .{
-                        .background = if (host.docked or host.standalone) colors.surface_1 else colors.overlay,
+                        .background = if (host.standalone) colors.surface_1 else colors.overlay,
                         .glass = if (host.standalone) .{} else app_theme.overlayGlass(),
                     });
                 };
@@ -16535,14 +16582,16 @@ const AppNavHost = struct {
         if (self.ai_tab_owner) |owner| @import("ui/ai_standalone_bridge.zig").setWorkspace(owner, null, null);
         if (ai.card_box) |card| {
             if (card.parent) |parent| self.cx.detachChildRetained(parent, card);
-            if (ai.docked and ai.dock_slot != null) {
+            if (ai.isSideBySide() and ai.dock_slot != null) {
                 ai.dock_slot.?.attach(card) catch {
                     ai.docked = false;
+                    ai.dock_maximized = false;
                     ai.panel.appendChild(self.allocator, card) catch {};
                 };
             } else {
                 ai.panel.appendChild(self.allocator, card) catch {};
                 card.setStyleInline(self.allocator, @import("ui/ai_assistant_styles.zig").panel(self.cx.tokens));
+                ai.force_float_geometry = true;
                 card.setDisplay(.flex);
             }
         }
@@ -16550,7 +16599,7 @@ const AppNavHost = struct {
         ai.restoreInspectorHosts();
         if (ai.header_bar) |bar| bar.setDisplay(.flex);
         if (ai.header_grip) |grip| grip.setDisplay(if (ai.docked) .none else .flex);
-        if (ai.conversation_viewport) |viewport| viewport.setStyleInline(self.allocator, .{ .height = if (ai.docked) .fill() else .{ .px = 276 }, .flex = if (ai.docked) 1 else 0, .min_height = 0 });
+        if (ai.conversation_viewport) |viewport| viewport.setStyleInline(self.allocator, .{ .height = if (ai.isSideBySide()) .fill() else .{ .px = 276 }, .flex = if (ai.isSideBySide()) 1 else 0, .min_height = 0 });
         if (ai.tail_follow) |tail| tail.scroll.content.setStyleInline(self.allocator, .{ .padding = .{} });
         ai.panel.setDisplay(.none);
         ai.standalone = false;
@@ -17163,12 +17212,12 @@ const AppNavHost = struct {
                     badge.children.items[0].setTextContent(self.allocator, label) catch {};
                 }
             }
-            if (self.ai) |ai| if (ai.ownerBounds()) |pane| if (!ai.docked and !ai.standalone) {
+            if (self.ai) |ai| if (ai.ownerBounds()) |pane| if (!ai.isSideBySide() and !ai.standalone) {
                 const owner_bounds: @import("ai/float_model.zig").Rect = .{ .x = pane.x, .y = pane.y, .width = pane.w, .height = pane.h };
                 const window_bounds: @import("ai/float_model.zig").Rect = .{ .x = 0, .y = 0, .width = self.cx.viewport.width, .height = self.cx.viewport.height };
-                if (ai.gestures) |gestures| gestures.updateBounds(owner_bounds, window_bounds);
+                if (!ai.docked) if (ai.gestures) |gestures| gestures.updateBounds(owner_bounds, window_bounds);
                 const composer_height: f32 = if (ai.composer_node) |node| if (node.style.height == .px) node.style.height.px else 90 else 90;
-                const rect = ai.controller.model.rect(owner_bounds, window_bounds);
+                const rect = if (ai.dock_maximized) @import("ai/float_model.zig").safeBounds(owner_bounds, window_bounds) else ai.controller.model.rect(owner_bounds, window_bounds);
                 const parent = ai.panel.parent orelse ai.panel;
                 const parent_rect = parent.globalRect();
                 const ext = ai.panel.style.ensureExtPanic(self.allocator);
@@ -17178,7 +17227,7 @@ const AppNavHost = struct {
                 ext.inset = .{ .left = .{ .px = rect.x - parent_rect.x }, .top = .{ .px = rect.y - parent_rect.y } };
                 ai.panel.style.width = .{ .px = rect.width };
                 if (ai.card_box) |card| {
-                    if (ai_geometry_changed) card.setStyleInline(self.allocator, .{ .width = .{ .px = rect.width }, .height = .{ .px = rect.height } });
+                    if (ai_geometry_changed) card.setStyleInline(self.allocator, .{ .width = .{ .px = rect.width }, .height = .{ .px = rect.height }, .padding = if (ai.dock_maximized) @import("ui/ai_assistant_styles.zig").dockPadding() else ui.Padding.all(1) });
                 }
                 if (ai.conversation_viewport) |viewport| {
                     if (ai.sessions_view) |view| view.reflow();

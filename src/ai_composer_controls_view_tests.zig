@@ -187,12 +187,12 @@ test "AI composer send and stop share one trailing slot" {
     try std.testing.expectApproxEqAbs(stop.globalRect().y, f.send.globalRect().y, 0.1);
 }
 
-test "AI composer compact 320 point dock retains every action inside the actual row" {
+test "AI composer compact 313 point dock retains every action inside the actual row" {
     var f: Fixture = undefined;
     try f.init();
     defer f.deinit();
     f.cx.setViewport(860, 480);
-    f.view.root.setStyleInline(a, .{ .width = .{ .px = 320 } });
+    f.view.root.setStyleInline(a, .{ .width = .{ .px = 313.2 } });
     f.models[0].id = "gpt-very-long-model-name-with-capabilities-and-effort";
     var source = f.snapshot();
     source.revision = 2;

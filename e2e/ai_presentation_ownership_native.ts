@@ -122,7 +122,7 @@ try {
     let geometry: Record<string, any> = {};
     try {
       return await h.waitFor(async () => {
-        const ids = ['workspace.content.row', 'workspace.pane', 'workspace.ai_dock.slot', 'ai.panel', 'ai.composer.surface', 'ai.prompt', action, 'ai.header', 'ai.strip', 'ai.sessions', 'ai.session.new', 'ai.dock_right', 'ai.collapse'];
+        const ids = ['workspace.content.row', 'workspace.pane', 'workspace.ai_dock.slot', 'ai.panel', 'ai.composer.surface', 'ai.prompt', action, 'ai.header', 'ai.strip', 'ai.sessions', 'ai.session.new', 'ai.dock_right', 'ai.collapse', 'ai.maximize'];
         const found = await Promise.all(ids.map(nodes));
         geometry = Object.fromEntries(ids.map((id, i) => [id, found[i][0]?.rect]));
         if (found.some(row => row.length !== 1)) return null;
@@ -138,6 +138,24 @@ try {
     }
   };
   const preferred = await composerFitsDock();
+  assert.equal(preferred, 560, 'fresh dock should use the comfortable desktop width');
+  const panelId = (await visible('ai.panel')).id;
+  const checkMaximized = async (action = 'ai.send') => {
+    await hidden('workspace.ai_dock');
+    await hidden('ai.float.drag');
+    await h.waitFor(async () => {
+      const [row, panel, composer, button, max] = await Promise.all(['workspace.content.row', 'ai.panel', 'ai.composer.surface', action, 'ai.maximize'].map(async id => (await nodes(id))[0]));
+      if (!row || !panel || !composer || !button || !max) return null;
+      const fits = (outer: any, inner: any) => inner.x >= outer.x - 1 && inner.y >= outer.y - 1 && inner.x + inner.w <= outer.x + outer.w + 1 && inner.y + inner.h <= outer.y + outer.h + 1;
+      return panel.id === panelId && panel.rect.w >= row.rect.w - 20 && fits(row.rect, panel.rect) && fits(panel.rect, composer.rect) && fits(composer.rect, button.rect) && fits(panel.rect, max.rect) ? true : null;
+    }, 5000);
+  };
+  await click('ai.maximize');
+  await checkMaximized();
+  await draft(unsent);
+  await click('ai.maximize');
+  assert.equal(await composerFitsDock(), preferred, 'restore must not overwrite the dock width');
+  assert.equal((await visible('ai.panel')).id, panelId);
   await same('ai.strip', entrance);
   assert((await h.clickAt(340, 540)).ok);
   await visible('ai.prompt');
@@ -158,6 +176,10 @@ try {
   }
   await click('ai.send');
   await h.waitFor(async () => sent ?? null, 8000);
+  await composerFitsDock('ai.stop');
+  await click('ai.maximize');
+  await checkMaximized('ai.stop');
+  await click('ai.maximize');
   await composerFitsDock('ai.stop');
   await click('ai.stop');
   await visible('ai.send');
@@ -187,7 +209,7 @@ try {
   assert((await h.key('j', {cmd:true})).ok);
   await visible('ai.prompt');
   await visible('ai.sessions');
-  console.log('Native AI presentation: fixed trigger clear of dock, non-reflow hover, retained width, clickable narrow collapse/Send/Stop, dock/undock, outside click and standalone entry OK');
+  console.log('Native AI presentation: fixed trigger clear of dock, non-reflow hover, 560pt default, retained maximize/restore with draft and an active stream, clickable narrow collapse/Send/Stop, dock/undock, outside click and standalone entry OK');
 } finally {
   app.kill('SIGTERM');
   await exited.catch(() => {});

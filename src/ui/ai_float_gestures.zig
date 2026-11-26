@@ -75,6 +75,12 @@ pub const View = struct {
         for (self.bindings) |binding| if (binding) |value| value.cancel(.explicit);
     }
 
+    pub fn disableForDock(self: *View) void {
+        self.cancel();
+        self.bounds_ready = false;
+        self.syncHandles();
+    }
+
     pub fn toggleMaximized(self: *View) void {
         if (!self.bounds_ready) return;
         self.cancel();

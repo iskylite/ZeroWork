@@ -2,10 +2,12 @@
 //! card keeps its own AgentRuntime, ConversationId and worker while docked.
 const std = @import("std");
 const ui = @import("ui");
-const theme = @import("app_theme.zig");
+const styles = @import("ai_assistant_styles.zig");
+const layout = @import("../config/workspace_layout.zig");
 
 pub const min_width: f32 = 360;
-pub const default_width: f32 = 468;
+pub const default_width: f32 = layout.default_ai_dock_width;
+const comfortable_width: f32 = 480;
 pub const gap: f32 = 12;
 /// Even at the window minimum, reserve room for the terminal and the dock's
 /// real controls rather than letting an oversized left rail clip them.
@@ -23,8 +25,8 @@ fn widthRange(row_width: f32, window_width: f32) WidthRange {
     // Ask the current row (after the host rail has taken its space), not the
     // window, how much room can be shared by the terminal and the assistant.
     const terminal_room = @min(260, row_width * 0.4);
-    const max = @max(0, @min(@max(min_width, window_width * 0.5), row_width - gap - terminal_room));
-    return .{ .min = @min(min_width, max), .max = max };
+    const max = @max(0, @min(@max(min_width, window_width * 0.60), row_width - gap - terminal_room));
+    return .{ .min = @min(comfortable_width, max), .max = max };
 }
 
 pub const View = struct {
@@ -106,21 +108,15 @@ pub const View = struct {
     pub fn attach(self: *View, card: *ui.Node) !void {
         try self.card_slot.appendChild(self.cx.allocator, card);
         _ = self.applyWidth();
-        card.setStyleInline(self.cx.allocator, .{
-            .position = .relative,
-            .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 } },
-            .width = .fill(),
-            .height = .fill(),
-            .min_width = 0,
-            .flex_shrink = 0,
-            .direction = .column,
-            .background = theme.current().surface_1,
-            .glass = theme.overlayGlass(),
-            .border = .{ .width = 0, .color = ui.Color.TRANSPARENT, .radius = 16 },
-            .shadow = .{ .color = ui.Color.TRANSPARENT },
-            .shadows = ui.ShadowList.of(&.{}),
-            .overflow = .hidden,
-        });
+        var shell = styles.panel(self.cx.tokens);
+        shell.position = .relative;
+        shell.inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 } };
+        shell.width = .fill();
+        shell.height = .fill();
+        shell.min_width = 0;
+        shell.flex_shrink = 0;
+        shell.padding = styles.dockPadding();
+        card.setStyleInline(self.cx.allocator, shell);
         card.setDisplay(.flex);
         card.setHitTestVisible(true);
         card.setOpacityRaw(1);
@@ -158,6 +154,8 @@ test "dock budget respects the actual row and retains terminal room" {
     try std.testing.expectApproxEqAbs(@as(f32, 343.2), small.max, 0.01);
     try std.testing.expectEqual(small.min, small.max);
     const wide = widthRange(1154, 1440);
+    try std.testing.expectEqual(comfortable_width, wide.min);
+    try std.testing.expectEqual(@as(f32, 560), default_width);
     try std.testing.expect(wide.min <= default_width and wide.max >= default_width);
     try std.testing.expect(wide.max + gap < 1154);
 }
