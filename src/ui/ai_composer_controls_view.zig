@@ -264,9 +264,7 @@ pub const View = struct {
     /// V0.7 §10.1: mode chip state. Session-level mode; switching applies to
     /// the next user request. The label tracks the active mode.
     swarm_mode: @import("../ai/swarm_mode.zig").Mode = .auto,
-    mode_compact: bool = false,
     mode_chevron: *ui.Node = undefined,
-    mode_hint: *ui.Signal([]const u8) = undefined,
     mode_wrapper: *ui.Node = undefined,
     mode_glyphs: [3]*ui.Node = undefined,
     mode_rows: [3]*ui.Node = undefined,
@@ -299,13 +297,14 @@ pub const View = struct {
     model_brand: *ui.Node = undefined,
     model_hint_label: *ui.Node = undefined,
     model_brand_hash: ?u64 = null,
+    model_has_effort: bool = false,
+    selector_hints: [7]?*ui.Signal([]const u8) = @splat(null),
+    selector_wrappers: [7]?*ui.Node = @splat(null),
     focus_pending: ?S.Kind = null,
     colors: S.theme.Colors,
     last_error: ?anyerror = null,
     popup_layout_dirty: bool = true,
-    execution_compact: bool = false,
-    permission_compact: bool = false,
-    usage_compact: bool = false,
+    toolbar_layout: ?S.ToolbarLayout = null,
     execution_focus_pending: bool = false,
     execution_open_seen: bool = false,
     keep_model_popup_on_update: bool = false,
@@ -325,17 +324,20 @@ pub const View = struct {
             self.disabled[index] = try scope.createSignal(bool, true);
             const base = switch (index) {
                 0 => S.iconButton(8),
-                1 => S.chip(98, 8),
+                1 => S.chip(S.permission_width, 8),
                 2 => S.chip(190, 8),
                 3 => S.chip(80, 7),
                 4 => S.chip(48, 8),
                 6 => S.modeChip(false),
-                else => S.executionChip(),
+                else => S.chip(88, 8),
             };
             self.button_styles[index] = try scope.createSignal(ui.BoxStyle, base);
+            if (index == 1 or index == 4 or index == 5 or index == 6) self.selector_hints[index] = try scope.createText(names[index], .{});
+            const accessible_name: ui.Source([]const u8) = if (self.selector_hints[index]) |hint| .{ .signal = hint } else .{ .value = names[index] };
             const toggle_context = try scope.createState(Toggle, .{ .view = self, .kind = @fromBackingInt(@intCast(index)) });
-            const button = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = names[index], .disabled = self.disabled[index], .base_style = self.button_styles[index], .hover_style = self.hover_style, .on_click = cx.on(Toggle, toggle_context, Toggle.click) }).mount(scope, cx);
+            const button = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = accessible_name, .disabled = self.disabled[index], .base_style = self.button_styles[index], .hover_style = self.hover_style, .on_click = cx.on(Toggle, toggle_context, Toggle.click) }).mount(scope, cx);
             prepareCustomButton(button, if (index == 0) .center else .start, cx.allocator);
+            button.setStyleInline(cx.allocator, .{ .flex_shrink = 0 });
             button.meta.ownership.meta.test_id = switch (index) {
                 0 => "ai.composer.attachment",
                 1 => "ai.composer.permission",
@@ -381,26 +383,28 @@ pub const View = struct {
                 self.ring = self.icons[index];
                 self.ring.setCustomDraw(drawRing, self);
             }
-            if (index != 6) try self.root.appendChild(cx.allocator, button);
+            switch (index) {
+                0, 3 => try self.root.appendChild(cx.allocator, button),
+                1, 5, 6 => {
+                    const wrapper = try self.mountSelectorHint(index);
+                    try self.root.appendChild(cx.allocator, wrapper);
+                    if (index == 6) self.mode_wrapper = wrapper;
+                },
+                else => {}, // Usage and model are grouped at the trailing end.
+            }
         }
         self.buttons[3].setDisplay(.none);
         cx.detachChild(self.buttons[3], self.labels[3].?);
-        self.labels[3].?.setStyleInline(cx.allocator, S.combinedEffortLabel());
         try self.buttons[2].insertChildBefore(cx.allocator, self.labels[3].?, self.chevrons[1]);
-        self.mode_hint = try scope.createText("编排模式 · Auto", .{});
-        const mode_hint = try ui.widgets.Tooltip(.{ .text = self.mode_hint, .width = 144 }).mount(scope, cx);
-        self.mode_wrapper = mode_hint.wrapper;
-        self.mode_wrapper.setStyleInline(cx.allocator, .{ .width = .{ .fit = .{} }, .height = .{ .px = 24 }, .flex_shrink = 0 });
-        mode_hint.trigger.setStyleInline(cx.allocator, .{ .width = .{ .fit = .{} }, .height = .{ .px = 24 }, .flex_shrink = 0 });
-        try mode_hint.trigger.appendChild(cx.allocator, self.buttons[6]);
-        try self.root.appendChild(cx.allocator, self.mode_wrapper);
-        cx.detachChild(self.root, self.buttons[4]);
-        cx.detachChild(self.root, self.buttons[2]);
+        self.chevrons[1].setStyleInline(cx.allocator, S.modelChipChevron());
+        self.ring.setStyleInline(cx.allocator, S.label(8, 8));
+        self.ring.setStyleInline(cx.allocator, .{ .position = .relative, .inset = .{} });
         self.ordinary_spacer = try ui.spacer(cx);
         try self.root.appendChild(cx.allocator, self.ordinary_spacer);
-        try self.root.appendChild(cx.allocator, self.buttons[4]);
-        const model_hint = try @import("control_hint.zig").mount(cx, scope, self.buttons[2], "选择模型", .{ .id = "ai.composer.model.tooltip", .width = 320, .wrap = .char });
+        try self.root.appendChild(cx.allocator, try self.mountSelectorHint(4));
+        const model_hint = try @import("control_hint.zig").mount(cx, scope, self.buttons[2], "选择模型", .{ .id = "ai.composer.model.tooltip", .layout = S.selectorHint(), .width = 320, .wrap = .char });
         self.model_hint_label = model_hint.content.children.items[0];
+        self.selector_wrappers[2] = model_hint.wrapper;
         try self.root.appendChild(cx.allocator, model_hint.wrapper);
         self.trailing = try ui.box(cx, S.trailing(), .{});
         self.trailing.meta.ownership.meta.test_id = "ai.composer.trailing";
@@ -423,6 +427,23 @@ pub const View = struct {
         try self.popups[@backingInt(S.Kind.usage)].body.appendChild(cx.allocator, usage_scroll.container);
         try cx.addAfterLayoutHook(self, afterLayout);
         return self;
+    }
+    fn mountSelectorHint(self: *View, index: usize) !*ui.Node {
+        const id = switch (index) {
+            1 => "ai.composer.permission.tooltip",
+            4 => "ai.composer.usage.tooltip",
+            5 => "ai.composer.execution.tooltip",
+            6 => "ai.composer.mode.tooltip",
+            else => unreachable,
+        };
+        const hint = try @import("control_hint.zig").mount(self.cx, self.scope, self.buttons[index], self.selector_hints[index].?, .{ .id = id, .layout = S.selectorHint() });
+        self.selector_wrappers[index] = hint.wrapper;
+        return hint.wrapper;
+    }
+
+    fn updateSelectorHint(self: *View, index: usize, title: []const u8, current: []const u8) !void {
+        var buffer: [96]u8 = undefined;
+        self.selector_hints[index].?.set(try std.fmt.bufPrint(&buffer, "{s} · {s}", .{ title, current }));
     }
     const Toggle = struct {
         view: *View,
@@ -635,9 +656,9 @@ pub const View = struct {
         const colors = S.theme.current();
         const selected = if (source) |value| value.execution_mode_override else null;
         const global = if (source) |value| value.global_execution_mode else .auto;
-        try self.labels[5].?.setTextContent(self.cx.allocator, config.executionModeLabel(selected orelse global));
-        if (self.buttons[5].behavior.interaction.a11y) |*attrs| attrs.label = self.labels[5].?.getText().?.content;
-        self.button_styles[5].set(if (self.execution_compact) S.iconButton(8) else S.executionChip());
+        const current = config.executionModeLabel(selected orelse global);
+        try self.labels[5].?.setTextContent(self.cx.allocator, current);
+        try self.updateSelectorHint(5, "当前对话运行方式", current);
         for (0..execution_mode_count) |index| {
             const active = index == @as(usize, @intCast(@backingInt(selected orelse global)));
             self.execution_styles[index].set(S.executionOption(active));
@@ -884,16 +905,14 @@ pub const View = struct {
         self.mode_wrapper.setDisplay(if (mode != null and !self.interaction_active) .flex else .none);
         self.disabled[6].set(!editable or mode == null);
         if (self.disabled[6].peek()) self.close(.mode, false);
-        try self.labels[6].?.setTextContent(self.cx.allocator, swarm.modeLabel(self.swarm_mode));
-        const accessible = switch (self.swarm_mode) {
-            .auto => "编排模式 · Auto",
-            .swarm => "编排模式 · Swarm",
-            .boost => "编排模式 · Boost",
-        };
-        self.mode_hint.set(accessible);
-        if (self.buttons[6].behavior.interaction.a11y) |*attrs| attrs.label = accessible;
-        self.paintModeChip();
+        const name = swarm.modeLabel(self.swarm_mode);
+        try self.labels[6].?.setTextContent(self.cx.allocator, name);
+        try self.updateSelectorHint(6, "编排模式", name);
         const colors = S.theme.current();
+        const ink = if (self.disabled[6].peek()) colors.fg_3 else colors.fg_2;
+        setAsset(self.icons[6], swarm.modeIcon(self.swarm_mode), 12, ink);
+        _ = self.mode_chevron.setTint(ink);
+        self.labels[6].?.setTextColor(ink);
         for (self.mode_styles, 0..) |style, index| {
             const active = index == @backingInt(self.swarm_mode);
             style.set(S.executionOption(active));
@@ -902,17 +921,6 @@ pub const View = struct {
             self.mode_checks[index].setOpacityRaw(if (active) 1 else 0);
             if (self.mode_rows[index].behavior.interaction.a11y) |*attrs| attrs.selected = active;
         }
-    }
-
-    fn paintModeChip(self: *View) void {
-        const colors = S.theme.current();
-        self.button_styles[6].set(S.modeChip(self.mode_compact));
-        const ink = if (self.disabled[6].peek()) colors.fg_3 else colors.fg_2;
-        setAsset(self.icons[6], @import("../ai/swarm_mode.zig").modeIcon(self.swarm_mode), 12, ink);
-        _ = self.mode_chevron.setTint(ink);
-        self.labels[6].?.setTextColor(ink);
-        self.labels[6].?.setDisplay(if (self.mode_compact) .none else .flex);
-        self.mode_chevron.setDisplay(if (self.mode_compact) .none else .flex);
     }
 
     /// Discovery changes the control revision, but the model picker can rebind
@@ -931,7 +939,10 @@ pub const View = struct {
         if (self.targets) |targets| targets.setInteraction(active);
         self.trailing.setDisplay(if (active) .none else .flex);
         self.mode_wrapper.setDisplay(if (active or self.source == null or self.source.?.value.swarm_mode == null) .none else .flex);
-        for (self.buttons, 0..) |button, index| button.setDisplay(if (active or index == 3) .none else .flex);
+        for (self.buttons, self.selector_wrappers, 0..) |button, wrapper, index| {
+            button.setDisplay(if (active or index == 3) .none else .flex);
+            if (index != 6) if (wrapper) |node| node.setDisplay(if (active) .none else .flex);
+        }
         self.ordinary_spacer.setDisplay(if (active) .none else .flex);
     }
     pub fn isOpen(self: *const View) bool {
@@ -1266,7 +1277,6 @@ pub const View = struct {
     }
     fn refreshModelBrand(self: *View, id: ?[]const u8) !void {
         const brand = @import("ai_brand.zig");
-        self.model_brand.setDisplay(if (id != null) .flex else .none);
         var hash = std.hash.Wyhash.init(0);
         hash.update(id orelse "");
         std.hash.autoHash(&hash, S.theme.current().fg_1);
@@ -1340,26 +1350,21 @@ pub const View = struct {
         if (self.disabled[4].peek()) self.close(.usage, false);
         if (self.disabled[5].peek()) self.close(.execution, false);
         self.hover_style.set(S.hover());
-        for (0..6) |index| {
-            self.button_styles[index].set(switch (index) {
-                0 => S.iconButton(8),
-                1 => S.chip(98, 8),
-                2 => S.chip(190, 8),
-                3 => S.chip(80, 7),
-                4 => S.chip(48, 8),
-                else => S.executionChip(),
-            });
+        for (0..7) |index| {
+            // Palette and data refreshes keep the measured layout until the
+            // text or available width actually changes its budget.
+            var style = self.button_styles[index].peek();
+            style.background = S.theme.popupAction();
+            self.button_styles[index].set(style);
             _ = self.icons[index].setTint(if (self.disabled[index].peek()) colors.fg_3 else colors.fg_2);
             if (self.labels[index]) |label_node| label_node.setTextColor(if (self.disabled[index].peek()) colors.fg_3 else colors.fg_2);
         }
         for (self.chevrons) |icon_node| _ = icon_node.setTint(colors.fg_2);
         try self.refreshExecution(source);
         try self.refreshMode(if (source) |value| value.swarm_mode else null, editable);
-        const has_modality = current != null;
         const permission = if (source) |value| permissionLabel(value.permission) else "执行权限";
         try self.labels[1].?.setTextContent(self.cx.allocator, permission);
-        if (self.buttons[1].behavior.interaction.a11y) |*attrs| attrs.label = self.labels[1].?.getText().?.content;
-        self.button_styles[1].set(if (self.permission_compact) S.iconButton(8) else S.chip(98, 8));
+        if (source == null) self.selector_hints[1].?.set(permission) else try self.updateSelectorHint(1, "执行权限", permission);
         setAsset(self.icons[1], if (source != null and source.?.permission == .auto) "shield-check" else "hand", 12, if (editable) colors.fg_2 else colors.fg_3);
         const current_key = if (source) |value| value.current else null;
         const unavailable = current_key != null and (current == null or !current.?.enabled);
@@ -1398,14 +1403,8 @@ pub const View = struct {
         self.effort_title.setDisplay(if (!self.disabled[3].peek()) .flex else .none);
         try self.effort_name.setTextContent(self.cx.allocator, if (std.mem.eql(u8, effort_text, "模型默认")) "跟随模型默认" else if (current != null and current.?.enabled and current.?.reasoning and !current.?.toggle and !any_effort) "未开放思考开关或推理档位" else display_effort);
         try self.labels[3].?.setTextContent(self.cx.allocator, display_effort);
-        const model_width = @ceil(self.cx.text.measureTextWidth(model_name, 10, 400, false));
-        const show_effort = !unavailable and current != null and current.?.reasoning;
-        self.labels[3].?.setDisplay(if (show_effort) .flex else .none);
-        const effort_width = if (show_effort) @max(10, self.cx.text.measureTextWidth(display_effort, 10, 400, false)) else 0;
-        self.labels[2].?.setStyleInline(self.cx.allocator, S.compactModelLabel(model_width, has_modality));
-        self.labels[3].?.setStyleInline(self.cx.allocator, S.compactEffortLabel(model_width, effort_width, has_modality));
-        self.chevrons[1].setStyleInline(self.cx.allocator, S.compactModelChevron(model_width, effort_width, has_modality));
-        self.button_styles[2].set(S.naturalChip());
+        self.model_has_effort = !unavailable and current != null and current.?.reasoning;
+        if (self.buttons[2].behavior.interaction.a11y) |*attrs| attrs.value_text = if (self.model_has_effort) self.labels[3].?.getText().?.content else null;
         var selected_choice: ?usize = null;
         for (self.reasoning_choices[0..self.reasoning_count], 0..) |choice, index| {
             const selected = switch (choice) {
@@ -1445,10 +1444,9 @@ pub const View = struct {
         if (self.disabled[4].peek()) self.close(.usage, false);
         var buffer: [64]u8 = undefined;
         const usage = if (source) |value| value.usage else null;
-        try self.labels[4].?.setTextContent(self.cx.allocator, if (usage) |value| try percentText(&buffer, value) else "—");
-        self.labels[4].?.setStyleInline(self.cx.allocator, .{ .position = .relative, .inset = .{}, .width = .{ .fit = .{} }, .height = .{ .px = 14 }, .flex_shrink = 0 });
-        self.ring.setStyleInline(self.cx.allocator, .{ .position = .relative, .inset = .{}, .width = .{ .px = 8 }, .height = .{ .px = 8 }, .flex_shrink = 0 });
-        self.button_styles[4].set(if (self.usage_compact) S.iconButton(8) else S.naturalChip());
+        const badge_text = if (usage) |value| try percentText(&buffer, value) else "—";
+        try self.labels[4].?.setTextContent(self.cx.allocator, badge_text);
+        try self.updateSelectorHint(4, "上下文与来源", if (usage != null) badge_text else "暂无用量");
         self.ring.markRenderDirty();
     }
     fn refreshUsage(self: *View) !void {
@@ -1537,6 +1535,55 @@ pub const View = struct {
         const desired_height = S.usageHeight(usage.rowCount(), self.cx.viewport.height);
         self.popups[@backingInt(S.Kind.usage)].widget.chrome.setStyleInline(self.cx.allocator, .{ .height = .{ .px = desired_height }, .min_height = desired_height, .max_height = desired_height });
     }
+    fn applyToolbarLayout(self: *View, row_width: f32) bool {
+        const cx = self.cx;
+        const usage_text = S.selectorTextWidth(cx, self.labels[4].?.getText().?.content);
+        const execution_text = S.selectorTextWidth(cx, self.labels[5].?.getText().?.content);
+        const plan = S.toolbarLayout(row_width, .{
+            .model = S.selectorTextWidth(cx, self.labels[2].?.getText().?.content),
+            .effort = if (self.model_has_effort) S.selectorTextWidth(cx, self.labels[3].?.getText().?.content) else 0,
+            .execution = execution_text,
+            .usage = usage_text,
+            .branded = self.model_brand.children.items.len != 0,
+            .mode_visible = self.source != null and self.source.?.value.swarm_mode != null,
+        });
+        if (self.toolbar_layout) |previous| if (std.meta.eql(previous, plan)) return false;
+        self.toolbar_layout = plan;
+        if (self.root.style.gap != plan.gap) self.root.setStyleInline(cx.allocator, .{ .gap = plan.gap });
+
+        self.setToolbarChip(1, plan.permission_compact, S.permission_width);
+        self.chevrons[0].setDisplay(if (plan.permission_compact) .none else .flex);
+        self.icons[1].setStyleInline(cx.allocator, if (plan.permission_compact)
+            .{ .position = .relative, .inset = .{}, .width = .{ .px = 12 }, .height = .{ .px = 12 }, .flex_shrink = 0 }
+        else
+            S.chipIcon(.permission));
+
+        self.setToolbarChip(4, plan.usage_compact, plan.usage);
+        self.labels[4].?.setStyleInline(cx.allocator, S.toolbarLabel(usage_text));
+        self.setToolbarChip(5, plan.execution_compact, plan.execution);
+        self.labels[5].?.setStyleInline(cx.allocator, S.toolbarLabel(execution_text));
+        const execution_children = self.buttons[5].children.items;
+        execution_children[execution_children.len - 1].setDisplay(if (plan.execution_compact) .none else .flex);
+
+        self.button_styles[6].set(S.modeChip(plan.mode_compact));
+        self.buttons[6].setStyleInline(cx.allocator, .{ .justify = if (plan.mode_compact) .center else .start });
+        self.labels[6].?.setDisplay(if (plan.mode_compact) .none else .flex);
+        self.mode_chevron.setDisplay(if (plan.mode_compact) .none else .flex);
+
+        self.button_styles[2].set(S.chip(plan.modelWidth(), 8));
+        self.model_brand.setDisplay(if (plan.show_brand) .flex else .none);
+        self.labels[2].?.setStyleInline(cx.allocator, S.toolbarLabel(plan.model_name));
+        self.labels[3].?.setDisplay(if (plan.effort > 0) .flex else .none);
+        if (plan.effort > 0) self.labels[3].?.setStyleInline(cx.allocator, S.toolbarLabel(plan.effort));
+        return true;
+    }
+
+    fn setToolbarChip(self: *View, index: usize, compact: bool, width: f32) void {
+        self.button_styles[index].set(if (compact) S.iconButton(8) else S.chip(width, 8));
+        self.buttons[index].setStyleInline(self.cx.allocator, .{ .justify = if (compact) .center else .start });
+        self.labels[index].?.setDisplay(if (compact) .none else .flex);
+    }
+
     fn afterLayout(raw: *anyopaque, _: u8, _: bool) ui.AfterLayoutResult {
         const self: *View = @ptrCast(@alignCast(raw));
         var parent: ?*ui.Node = self.root;
@@ -1554,14 +1601,14 @@ pub const View = struct {
         // Send and Stop share one 28px slot; changing state swaps the visible
         // control in place instead of widening the composer.
         var slot_changed = false;
-        const actions_width: f32 = 28;
+        const actions_width = S.trailing_width;
         if (self.trailing.style.width != .px or self.trailing.style.width.px != actions_width) {
             self.trailing.setStyleInline(self.cx.allocator, .{ .width = .{ .px = actions_width } });
             slot_changed = true;
         }
         for (self.trailing.children.items) |button| {
             if (button.style.position != .absolute or button.style.ext == null or button.style.ext.?.inset.left != .px or button.style.ext.?.inset.left.px != 0) {
-                button.setStyleInline(self.cx.allocator, .{ .position = .absolute, .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 } }, .width = .{ .px = 28 }, .height = .{ .px = 28 }, .min_width = 28, .min_height = 28, .flex_shrink = 0 });
+                button.setStyleInline(self.cx.allocator, .{ .position = .absolute, .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 } }, .width = .{ .px = actions_width }, .height = .{ .px = 28 }, .min_width = actions_width, .min_height = 28, .flex_shrink = 0 });
                 slot_changed = true;
             }
         }
@@ -1569,67 +1616,7 @@ pub const View = struct {
         if (self.interaction_active) return .done;
         const row_width = self.root.globalRect().w;
         if (row_width <= 0) return .done;
-        const mode_label = self.labels[5].?.getText().?.content;
-        const natural_execution_width = 48 + @ceil(self.cx.text.measureTextWidth(mode_label, 10, 400, false));
-        const model_width = @ceil(self.cx.text.measureTextWidth(self.labels[2].?.getText().?.content, 10, 400, false));
-        const effort_width = if (self.labels[3].?.style.display != .none) @ceil(self.cx.text.measureTextWidth(self.labels[3].?.getText().?.content, 10, 400, false)) else 0;
-        const model_chrome = S.compactModelWidth(0, effort_width, self.model_brand.style.display != .none);
-        const mode_visible = self.mode_wrapper.style.display != .none;
-        const usage_text = self.labels[4].?.getText().?.content;
-        const usage_width = 28 + @ceil(self.cx.text.measureTextWidth(usage_text, 10, 400, false));
-        const gap = self.root.style.gap;
-        // Reserve a glyph and spacing for the native wrappers' intrinsic
-        // rounding so the fixed Send/Stop target cannot leave the composer
-        // when a compact dock lands exactly between disclosure breakpoints.
-        const intrinsic_slack: f32 = 20;
-        const base = 24 + actions_width + 6 * gap + (if (mode_visible) gap else 0) + model_chrome + intrinsic_slack;
-        const mode_compact = row_width < base + 98 + usage_width + natural_execution_width + 84 + 44;
-        if (mode_visible and mode_compact != self.mode_compact) {
-            self.mode_compact = mode_compact;
-            self.paintModeChip();
-            return .needs_layout;
-        }
-        const mode_width: f32 = if (mode_visible) (if (self.mode_compact) 28 else 84) else 0;
-        var reserved = base + mode_width + natural_execution_width + 98 + usage_width;
-        // Truncate the model first. If even the controls' chrome does not fit,
-        // compact usage, then permission, then execution; no action disappears.
-        const compact_usage = reserved > row_width;
-        if (compact_usage) reserved -= usage_width - 24;
-        const compact_permission = reserved > row_width;
-        if (compact_permission) reserved -= 98 - 24;
-        const compact_execution = reserved > row_width;
-        if (compact_execution) reserved -= natural_execution_width - 24;
-        var layout_changed = false;
-        if (compact_usage != self.usage_compact) {
-            self.usage_compact = compact_usage;
-            self.labels[4].?.setDisplay(if (compact_usage) .none else .flex);
-            self.button_styles[4].set(if (compact_usage) S.iconButton(8) else S.naturalChip());
-            layout_changed = true;
-        }
-        if (compact_permission != self.permission_compact) {
-            self.permission_compact = compact_permission;
-            self.labels[1].?.setDisplay(if (compact_permission) .none else .flex);
-            self.chevrons[0].setDisplay(if (compact_permission) .none else .flex);
-            self.icons[1].setStyleInline(self.cx.allocator, if (compact_permission) .{ .position = .relative, .inset = .{}, .width = .{ .px = 12 }, .height = .{ .px = 12 }, .flex_shrink = 0 } else S.chipIcon(.permission));
-            self.button_styles[1].set(if (compact_permission) S.iconButton(8) else S.chip(98, 8));
-            layout_changed = true;
-        }
-        if (compact_execution != self.execution_compact) {
-            self.execution_compact = compact_execution;
-            self.labels[5].?.setDisplay(if (compact_execution) .none else .flex);
-            const children = self.buttons[5].children.items;
-            children[children.len - 1].setDisplay(if (compact_execution) .none else .flex);
-            self.button_styles[5].set(if (compact_execution) S.iconButton(8) else S.executionChip());
-            layout_changed = true;
-        }
-        // Preserve the complete ID until the host's actual row width is exhausted.
-        const available_model_width = @max(0, row_width - reserved - 1);
-        const label_width = @min(model_width, available_model_width);
-        if (@abs(self.labels[2].?.style.width.px - label_width) > 0.1) {
-            self.labels[2].?.setStyleInline(self.cx.allocator, S.compactModelLabel(label_width, self.model_brand.style.display != .none));
-            layout_changed = true;
-        }
-        if (layout_changed) return .needs_layout;
+        if (self.applyToolbarLayout(row_width)) return .needs_layout;
         for (self.trailing.children.items) |button| {
             const id = button.meta.ownership.meta.test_id orelse continue;
             if ((!std.mem.eql(u8, id, "ai.send") and !std.mem.eql(u8, id, "ai.stop")) or button.getOpacity() == 0) continue;

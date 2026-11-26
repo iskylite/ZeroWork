@@ -155,7 +155,7 @@ test "dock budget respects the actual row and retains terminal room" {
     try std.testing.expectEqual(small.min, small.max);
     const wide = widthRange(1154, 1440);
     try std.testing.expectEqual(comfortable_width, wide.min);
-    try std.testing.expectEqual(@as(f32, 560), default_width);
+    try std.testing.expectEqual(@as(f32, 600), default_width);
     try std.testing.expect(wide.min <= default_width and wide.max >= default_width);
     try std.testing.expect(wide.max + gap < 1154);
 }

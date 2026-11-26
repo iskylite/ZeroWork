@@ -1,7 +1,7 @@
 /** Exercise real window hit testing and retained AI surfaces without model credentials. */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdir, mkdtemp, open, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { once } from 'node:events';
 import { createServer, type ServerResponse } from 'node:http';
@@ -14,9 +14,12 @@ await mkdir(data);
 await mkdir(rpc);
 await mkdir(join(data, 'credentials'), { mode: 0o700 });
 await writeFile(join(data, 'credentials', '.local-storage'), '1', { mode: 0o600 });
+await writeFile(join(root, '.zshrc'), "PS1='fixture%# '\n");
 const dockPreference = process.argv.includes('--dock-preference');
 const wideHostRail = process.argv.includes('--wide-host-rail');
+const savedDock = process.argv.includes('--saved-dock');
 const theme = process.argv.includes('--light') ? 'reference-light' : 'dark';
+const modelName = 'gpt-6.2-astra-2026-11-26-long-context';
 const unsent = 'retain this unsent draft';
 let sent: ServerResponse | undefined;
 const providerErrors: string[] = [];
@@ -25,15 +28,18 @@ const server = createServer(async (req, res) => {
     assert.equal(req.headers.authorization, undefined, 'fixture must not receive credentials');
     if (req.method !== 'POST') {
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end('{"data":[{"id":"local-test"}]}');
+      res.end(JSON.stringify({ data: [{ id: modelName }] }));
       return;
     }
     let raw = '';
     for await (const chunk of req) raw += chunk;
-    const lastUser = JSON.parse(raw).messages.findLast((item: any) => item.role === 'user')?.content;
+    const request = JSON.parse(raw);
+    const lastUser = request.messages.findLast((item: any) => item.role === 'user')?.content;
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     const frame = (value: string) => 'data: ' + JSON.stringify({ choices: [{ index: 0, delta: { content: value } }] }) + '\n\n';
     if (!sent && lastUser === unsent) {
+      assert.equal(request.model, modelName);
+      assert.equal(request.reasoning_effort, 'high');
       sent = res;
       res.write(frame('DOCK_STREAMING'));
       return; // Deliberately held open to hit-test and click the stop button.
@@ -52,16 +58,21 @@ config_revision=1
 [ui]
 theme="${theme}"
 ai_dock_preferred=${dockPreference}
-${wideHostRail ? 'sidebar_width=480\n' : ''}[ai]
+${wideHostRail ? 'sidebar_width=480\n' : savedDock ? 'sidebar_width=238\n' : ''}${savedDock ? 'ai_dock_width=480\n' : ''}[ai]
 default_provider="local"
+default_effort="high"
+permission_mode="auto"
+execution_mode="auto"
 [[ai.providers]]
 id="local"
 kind="openai_compat"
 endpoint="http://127.0.0.1:${port}/v1/chat/completions"
 enabled=true
 [[ai.providers.models]]
-name="local-test"
+name="${modelName}"
 context_window=32768
+reasoning=true
+efforts=["low", "high"]
 default=true
 `);
 process.env.ZENIT_E2E_FILE_RPC_DIR = rpc;
@@ -137,8 +148,31 @@ try {
       throw new Error('Docked composer outside slot: ' + JSON.stringify(geometry), { cause: e });
     }
   };
+  const checkControls = async (minimumNameWidth: number, capture?: string) => {
+    const ids = ['attachment', 'permission', 'execution', 'mode', 'usage', 'model'];
+    const [row, send, ...chips] = await Promise.all(['ai.composer.controls', 'ai.send', ...ids.map(x => `ai.composer.${x}`)].map(visible));
+    const model = chips.at(-1);
+    const label = model.children.find((n: any) => n.text === modelName);
+    assert(label, 'model chip should have the exact configured model name');
+    if (row.rect.w >= 449) assert(chips[1].children.some((n: any) => n.text === '自动执行' && shown(n)), 'permission text stays visible when it fits');
+    assert(model.children.some((n: any) => n.text === '高'), 'fixture must carry high reasoning');
+    const geometry = { row: row.rect.w, model: model.rect.w, name: label.rect.w, widths: chips.map(x => x.rect.w) };
+    console.log(`${theme} composer ${JSON.stringify(geometry)}`);
+    if (capture) {
+      await h.mouseMove(5, 300);
+      assert((await h.screenshot(resolve(capture))).ok, 'could not capture dock');
+    }
+    assert(label.rect.w >= minimumNameWidth, `model text unreadable: ${JSON.stringify(geometry)}`);
+    assert(label.rect.x + label.rect.w <= model.rect.x + model.rect.w + 0.75);
+    let last = row.rect.x;
+    for (const { rect } of [...chips, send]) {
+      assert(rect.w >= 23.75 && rect.x >= last - 0.75 && rect.x + rect.w <= row.rect.x + row.rect.w + 0.75, 'chips overlap or escape the row');
+      last = rect.x + rect.w;
+    }
+  };
   const preferred = await composerFitsDock();
-  assert.equal(preferred, 560, 'fresh dock should use the comfortable desktop width');
+  if (savedDock) await checkControls(118, process.env.ZW_AI_DOCK_CAPTURE);
+  assert.equal(preferred, savedDock ? 480 : 600, 'fresh width is comfortable without overwriting a saved choice');
   const panelId = (await visible('ai.panel')).id;
   const checkMaximized = async (action = 'ai.send') => {
     await hidden('workspace.ai_dock');
@@ -162,12 +196,26 @@ try {
   await h.resizeWindow(860, 480);
   assert(await composerFitsDock() < preferred);
   await draft(unsent);
+  await checkControls(88);
+  await hover('ai.composer.model');
+  assert((await visible('ai.composer.model.tooltip')).children.some((n: any) => n.text === modelName), 'the compact model must expose its full identifier');
+  for (const [id, current] of [['permission', /执行权限 · 自动执行/], ['execution', /当前对话运行方式 · 自行判断/], ['mode', /编排模式 · Auto/], ['usage', /上下文与来源 · <?[0-9]+%/]] as const) {
+    await hover(`ai.composer.${id}`);
+    const hint = await visible(`ai.composer.${id}.tooltip`);
+    assert(hint.children.some((n: any) => current.test(n.text ?? '')), `missing current ${id} value`);
+  }
+  for (const [id, menu] of [['attachment','ai.attachment.menu'], ['permission','ai.permission.menu'], ['execution','ai.execution.menu'], ['mode','ai.mode.menu'], ['usage','ai.usage.menu'], ['model','ai.model.menu']]) {
+    await click(`ai.composer.${id}`);
+    await visible(menu);
+    assert((await h.key('escape')).ok);
+    await hidden(menu).catch(error => { throw new Error(`Escape should close ${menu}`, { cause: error }); });
+  }
   await click('ai.collapse');
   await hidden('ai.prompt');
   assert((await h.key('j', {cmd:true})).ok);
   await composerFitsDock();
   await draft(unsent);
-  if (process.env.ZW_AI_DOCK_CAPTURE) {
+  if (process.env.ZW_AI_DOCK_CAPTURE && !savedDock) {
     await h.mouseMove(5, 300);
     assert((await h.screenshot(resolve(process.env.ZW_AI_DOCK_CAPTURE))).ok, 'could not capture narrow dock');
     const [composer, input, action] = await Promise.all(['ai.composer.surface', 'ai.prompt', 'ai.send'].map(visible));
@@ -188,6 +236,8 @@ try {
   await h.type_(unsent);
   await h.resizeWindow(1440, 900);
   assert(Math.abs(await composerFitsDock() - preferred) < 0.75, 'a narrow window must not overwrite the saved dock width');
+  if (savedDock) assert.match(await readFile(join(data, 'config.toml'), 'utf8'), /^ai_dock_width\s*=\s*480$/m, 'window changes must not rewrite the saved width');
+  await checkControls(savedDock ? 118 : 130);
   await click('ai.dock_right');
   await hidden('workspace.ai_dock');
   await visible('ai.prompt');
@@ -209,7 +259,7 @@ try {
   assert((await h.key('j', {cmd:true})).ok);
   await visible('ai.prompt');
   await visible('ai.sessions');
-  console.log('Native AI presentation: fixed trigger clear of dock, non-reflow hover, 560pt default, retained maximize/restore with draft and an active stream, clickable narrow collapse/Send/Stop, dock/undock, outside click and standalone entry OK');
+  console.log('Native AI presentation: fixed trigger, non-reflow hover, readable dock controls and complete model tooltip, saved width, retained maximize/restore during streaming, clickable narrow controls, dock/undock and standalone entry OK');
 } finally {
   app.kill('SIGTERM');
   await exited.catch(() => {});

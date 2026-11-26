@@ -187,34 +187,63 @@ test "AI composer send and stop share one trailing slot" {
     try std.testing.expectApproxEqAbs(stop.globalRect().y, f.send.globalRect().y, 0.1);
 }
 
-test "AI composer compact 313 point dock retains every action inside the actual row" {
+test "AI composer keeps a readable model and accessible, centered controls across dock widths" {
     var f: Fixture = undefined;
     try f.init();
     defer f.deinit();
-    f.cx.setViewport(860, 480);
-    f.view.root.setStyleInline(a, .{ .width = .{ .px = 313.2 } });
     f.models[0].id = "gpt-very-long-model-name-with-capabilities-and-effort";
     var source = f.snapshot();
     source.revision = 2;
     source.swarm_mode = .auto;
     source.current = .{ .provider_id = "lab", .model_id = f.models[0].id };
+    source.permission = .auto;
+    source.usage = .{ .used_tokens = 370, .limit_tokens = 1000 };
     try f.view.update(source);
-    f.settle();
-    const row = f.view.root.globalRect();
-    var prior = row.x;
-    for ([_]*ui.Node{ f.view.buttons[0], f.view.buttons[1], f.view.buttons[5], f.view.buttons[6], f.view.buttons[4], f.view.buttons[2], f.send }) |button| {
-        const r = button.globalRect();
-        try std.testing.expect(r.w >= 24 and r.x >= prior - 0.1 and r.x + r.w <= row.x + row.w + 0.1);
-        prior = r.x + r.w;
+    for ([_]f32{ 450, 313.2, 840, 313.2, 450 }) |width| {
+        f.panel.setStyleInline(a, .{ .width = .{ .px = width + 28 } });
+        f.view.root.setStyleInline(a, .{ .width = .{ .px = width } });
+        f.settle();
+        const row = f.view.root.globalRect();
+        var prior = row.x;
+        for ([_]*ui.Node{ f.view.buttons[0], f.view.buttons[1], f.view.buttons[5], f.view.buttons[6], f.view.buttons[4], f.view.buttons[2], f.send }) |button| {
+            const r = button.globalRect();
+            try std.testing.expect(r.w >= 24 and r.x >= prior - 0.1 and r.x + r.w <= row.x + row.w + 0.1);
+            try std.testing.expectApproxEqAbs(row.y + row.h / 2, r.y + r.h / 2, 0.1);
+            prior = r.x + r.w;
+        }
+        const name = f.view.labels[2].?;
+        try std.testing.expectEqualStrings(f.models[0].id, name.getText().?.content);
+        try std.testing.expect(name.globalRect().w >= (if (width >= 450) @as(f32, 118) else 88));
+        try std.testing.expectApproxEqAbs(row.x + row.w, f.send.globalRect().x + 28, 0.1);
+        try std.testing.expect(f.view.labels[1].?.isDisplayedInTree() == (width >= 450));
+        if (width < 450) {
+            for ([_]usize{ 1, 4, 5, 6 }) |index| {
+                const r = f.view.buttons[index].globalRect();
+                const icon = f.view.icons[index].globalRect();
+                try std.testing.expect(!f.view.labels[index].?.isDisplayedInTree());
+                try std.testing.expectApproxEqAbs(r.x + r.w / 2, icon.x + icon.w / 2, 0.1);
+                try std.testing.expectApproxEqAbs(r.y + r.h / 2, icon.y + icon.h / 2, 0.1);
+            }
+        } else if (width > 800) {
+            try std.testing.expectApproxEqAbs(Styles.selectorTextWidth(f.cx, f.models[0].id), name.globalRect().w, 0.1);
+            try std.testing.expect(f.view.model_brand.isDisplayedInTree());
+            for ([_]usize{ 1, 4, 5, 6 }) |index| try std.testing.expect(f.view.labels[index].?.isDisplayedInTree());
+        }
+        try std.testing.expectEqualStrings("高", f.view.buttons[2].behavior.interaction.a11y.?.value_text.?);
     }
-    f.click(f.view.buttons[1]);
-    f.enter(find(f.cx.root.?, "ai.permission.auto").?);
-    try std.testing.expectEqual(.auto, f.last.?.action.permission);
-    f.view.root.setStyleInline(a, .{ .width = .{ .px = 580 } });
+    f.cx.setViewport(860, 480);
+    f.view.root.setStyleInline(a, .{ .width = .{ .px = 313.2 } });
     f.settle();
-    try std.testing.expect(f.view.labels[1].?.isDisplayedInTree());
-    try std.testing.expect(f.view.labels[4].?.isDisplayedInTree());
-    try std.testing.expect(f.view.labels[5].?.isDisplayedInTree());
+    for ([_]usize{ 1, 4, 5, 6 }, [_][]const u8{ "执行权限 · 自动执行", "上下文与来源 · 37%", "当前对话运行方式 · 自行判断", "编排模式 · Auto" }, [_][]const u8{ "ai.permission.menu", "ai.usage.menu", "ai.execution.menu", "ai.mode.menu" }) |index, name, popup| {
+        try std.testing.expectEqualStrings(name, f.view.buttons[index].behavior.interaction.a11y.?.label.?);
+        f.click(f.view.buttons[index]);
+        try std.testing.expect((find(f.cx.root.?, popup) orelse return error.MissingCompactPopup).isDisplayedInTree());
+        f.view.dismiss();
+        f.settle();
+    }
+    f.enter(f.view.buttons[1]);
+    f.enter(find(f.cx.root.?, "ai.permission.confirm").?);
+    try std.testing.expectEqual(.confirm, f.last.?.action.permission);
 }
 
 test "AI composer grouped model list uses configured capabilities and a captured typed selection awaiting acknowledgement" {
@@ -319,7 +348,7 @@ test "AI composer permission labels preserve real confirm and auto modes and onl
     try f.view.update(accepted);
     f.settle();
     try std.testing.expectEqualStrings("自动执行", f.view.labels[1].?.getText().?.content);
-    try std.testing.expectEqualStrings("自动执行", f.view.buttons[1].behavior.interaction.a11y.?.label.?);
+    try std.testing.expectEqualStrings("执行权限 · 自动执行", f.view.buttons[1].behavior.interaction.a11y.?.label.?);
 }
 
 test "AI composer inventory revocation exists only for a continuous current conversation grant" {

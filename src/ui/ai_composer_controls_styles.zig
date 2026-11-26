@@ -16,6 +16,15 @@ pub fn width(kind: Kind) f32 {
     };
 }
 pub const workspace_menu_extra_height: f32 = 45;
+const row_gap: f32 = 8;
+const chip_gap: f32 = 4;
+const chip_padding: f32 = 8;
+pub const compact_chip_width: f32 = 24;
+pub const trailing_width: f32 = 28;
+pub const permission_width: f32 = 98;
+const mode_width: f32 = 84;
+const brand_size: f32 = 16;
+const dropdown_size: f32 = 12;
 
 pub fn height(kind: Kind) f32 {
     return switch (kind) {
@@ -29,21 +38,19 @@ pub fn height(kind: Kind) f32 {
     };
 }
 pub fn row() ui.BoxStyle {
-    return .{ .width = .fill(), .height = .{ .px = 28 }, .direction = .row, .align_items = .center, .gap = 8, .flex_shrink = 0, .min_width = 0 };
+    return .{ .width = .fill(), .height = .{ .px = 28 }, .direction = .row, .align_items = .center, .gap = row_gap, .flex_shrink = 0, .min_width = 0 };
 }
 pub fn trailing() ui.BoxStyle {
-    return .{ .position = .relative, .width = .{ .px = 28 }, .height = .{ .px = 28 }, .direction = .row, .align_items = .center, .gap = 6, .flex_shrink = 0 };
+    return .{ .position = .relative, .width = .{ .px = trailing_width }, .height = .{ .px = 28 }, .direction = .row, .align_items = .center, .gap = 6, .flex_shrink = 0 };
 }
 pub fn chip(w: f32, radius: f32) ui.BoxStyle {
-    return .{ .width = .{ .px = w }, .height = .{ .px = 24 }, .direction = .row, .align_items = .center, .justify = .start, .padding = .{ .left = 8, .right = 8 }, .gap = 4, .background = theme.popupAction(), .border = .{ .width = 0, .radius = radius }, .flex_shrink = 0 };
+    return .{ .width = .{ .px = w }, .height = .{ .px = 24 }, .direction = .row, .align_items = .center, .justify = .start, .padding = .{ .left = chip_padding, .right = chip_padding }, .gap = chip_gap, .background = theme.popupAction(), .border = .{ .width = 0, .radius = radius }, .flex_shrink = 0 };
 }
 pub fn modeChip(compact: bool) ui.BoxStyle {
-    var result = if (compact) iconButton(8) else chip(84, 8);
-    if (compact) result.width = .{ .px = 28 };
-    return result;
+    return if (compact) iconButton(8) else chip(mode_width, 8);
 }
 pub fn iconButton(radius: f32) ui.BoxStyle {
-    var result = chip(24, radius);
+    var result = chip(compact_chip_width, radius);
     result.padding = .{};
     result.justify = .center;
     return result;
@@ -67,7 +74,7 @@ pub fn chipChevron(kind: Kind) ui.BoxStyle {
     return if (kind == .permission) slot(78, 6, 12, 12) else slot(if (kind == .effort) 62 else 170, 7, 10, 10);
 }
 pub fn modelBrand() ui.BoxStyle {
-    return .{ .width = .{ .px = 16 }, .height = .{ .px = 16 }, .flex_shrink = 0 };
+    return .{ .width = .{ .px = brand_size }, .height = .{ .px = brand_size }, .flex_shrink = 0 };
 }
 
 fn slot(x: f32, y: f32, slot_width: f32, slot_height: f32) ui.BoxStyle {
@@ -97,6 +104,10 @@ pub fn label(w: f32, h: f32) ui.BoxStyle {
 /// Closed selectors share the same hierarchy; the menu owns the selection mark.
 pub fn selectorText() ui.TextStyle {
     return text(10, 400, 14, true);
+}
+pub fn selectorTextWidth(cx: *ui.Cx, content: []const u8) f32 {
+    const font = selectorText();
+    return @ceil(cx.text.measureTextWidth(content, font.font_size, font.font_weight, false));
 }
 pub fn flexibleLabel(h: f32) ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .px = h }, .flex = 1, .min_width = 0 };
@@ -292,10 +303,6 @@ pub fn groupLabel() ui.BoxStyle {
     s.background = ui.Color.TRANSPARENT;
     return s;
 }
-pub fn combinedEffortLabel() ui.BoxStyle {
-    return slot(134, 4, 32, 16);
-}
-
 pub fn modelOption(selected: bool) ui.BoxStyle {
     var s = option(30, selected);
     s.padding = .{ .left = 18, .right = 6 };
@@ -322,22 +329,75 @@ pub fn tuneInput(input: *ui.widgets.input.InputResult) void {
     };
 }
 
-pub fn naturalChip() ui.BoxStyle {
-    var result = chip(0, 8);
-    result.width = .{ .fit = .{} };
+pub const ToolbarText = struct { model: f32, effort: f32, execution: f32, usage: f32, branded: bool, mode_visible: bool };
+pub const ToolbarLayout = struct {
+    gap: f32 = row_gap,
+    permission_compact: bool = false,
+    execution_compact: bool = false,
+    usage_compact: bool = false,
+    mode_compact: bool = false,
+    show_brand: bool,
+    effort: f32,
+    model_name: f32 = 0,
+    usage: f32,
+    execution: f32,
+
+    pub fn modelWidth(self: ToolbarLayout) f32 {
+        return 2 * chip_padding + dropdown_size + chip_gap + self.model_name +
+            (if (self.show_brand) brand_size + chip_gap else 0) +
+            (if (self.effort > 0) self.effort + chip_gap else 0);
+    }
+
+    fn chrome(self: ToolbarLayout, mode_visible: bool) f32 {
+        const mode: f32 = if (!mode_visible) 0 else if (self.mode_compact) compact_chip_width else mode_width;
+        const gaps: f32 = if (mode_visible) 7 else 6; // includes the flexible group spacer
+        return compact_chip_width + trailing_width + (if (self.permission_compact) compact_chip_width else permission_width) +
+            self.execution + self.usage + mode + gaps * self.gap + self.modelWidth();
+    }
+};
+
+/// Measure the same boxes that will be painted. The trailing action never has
+/// to compete with text, and a model name is not just whatever scraps are left
+/// after the secondary controls have taken their preferred widths.
+pub fn toolbarLayout(row_width: f32, labels: ToolbarText) ToolbarLayout {
+    const budget = @floor(row_width) - 1; // leave space for fractional edge snapping
+    const comfortable_name = @min(labels.model, 118);
+    const legible_name = @min(labels.model, 88);
+    var result: ToolbarLayout = .{
+        .show_brand = labels.branded,
+        .effort = labels.effort,
+        .usage = 2 * chip_padding + 8 + chip_gap + labels.usage,
+        .execution = 2 * chip_padding + 2 * dropdown_size + 2 * chip_gap + labels.execution,
+    };
+    if (budget - result.chrome(labels.mode_visible) < comfortable_name) {
+        result.usage_compact = true;
+        result.usage = compact_chip_width;
+    }
+    if (labels.mode_visible and budget - result.chrome(labels.mode_visible) < comfortable_name) result.mode_compact = true;
+    if (budget - result.chrome(labels.mode_visible) < comfortable_name) {
+        result.execution_compact = true;
+        result.execution = compact_chip_width;
+    }
+    if (budget - result.chrome(labels.mode_visible) < comfortable_name) result.gap = 6;
+    // Execution permission is more important than other secondary text.
+    if (budget - result.chrome(labels.mode_visible) < comfortable_name) result.permission_compact = true;
+    if (budget - result.chrome(labels.mode_visible) < comfortable_name) result.gap = 4;
+    if (budget - result.chrome(labels.mode_visible) < legible_name) result.show_brand = false;
+    // Only the least useful inline copy leaves at the tightest widths. The
+    // effort still appears in the model menu and is exposed to accessibility.
+    if (budget - result.chrome(labels.mode_visible) < legible_name) result.effort = 0;
+    result.model_name = @min(labels.model, @max(0, budget - result.chrome(labels.mode_visible)));
     return result;
 }
-pub fn compactModelWidth(model_width: f32, effort_width: f32, vision: bool) f32 {
-    return 32 + (if (vision) @as(f32, 20) else 0) + model_width + (if (effort_width > 0) effort_width + 4 else 0);
+
+pub fn toolbarLabel(width_value: f32) ui.BoxStyle {
+    return .{ .position = .relative, .inset = .{}, .width = .{ .px = width_value }, .height = .{ .px = 14 }, .min_width = 0, .flex_shrink = 0, .overflow = .hidden };
 }
-pub fn compactModelLabel(width_value: f32, _: bool) ui.BoxStyle {
-    return .{ .position = .relative, .inset = .{}, .width = .{ .px = width_value }, .height = .{ .px = 14 }, .min_width = width_value, .flex_shrink = 0 };
+pub fn modelChipChevron() ui.BoxStyle {
+    return .{ .position = .relative, .inset = .{}, .width = .{ .px = dropdown_size }, .height = .{ .px = dropdown_size }, .flex_shrink = 0 };
 }
-pub fn compactEffortLabel(_: f32, _: f32, _: bool) ui.BoxStyle {
-    return .{ .position = .relative, .inset = .{}, .width = .{ .fit = .{} }, .height = .{ .px = 14 }, .flex_shrink = 0 };
-}
-pub fn compactModelChevron(_: f32, _: f32, _: bool) ui.BoxStyle {
-    return .{ .position = .relative, .inset = .{}, .width = .{ .px = 12 }, .height = .{ .px = 12 }, .flex_shrink = 0 };
+pub fn selectorHint() ui.BoxStyle {
+    return .{ .width = .{ .fit = .{} }, .height = .{ .px = 24 }, .flex_shrink = 0 };
 }
 
 pub fn visionTarget() ui.BoxStyle {
@@ -357,9 +417,6 @@ pub fn modelMarkerText() ui.TextStyle {
     return value;
 }
 
-pub fn executionChip() ui.BoxStyle {
-    return naturalChip();
-}
 pub fn executionLabel() ui.BoxStyle {
     return .{ .width = .{ .fit = .{} }, .height = .{ .px = 14 }, .min_width = 0, .flex_shrink = 0 };
 }
