@@ -265,7 +265,11 @@ fn nativeSendStreamUnbounded(raw: *anyopaque, plan: http.RequestPlan, body: []co
         headers[header_count] = .{ .name = "anthropic-version", .value = "2023-06-01" };
         header_count += 1;
     }
-    var http_request = try client.request(plan.method, uri, .{ .extra_headers = headers[0..header_count], .redirect_behavior = .unhandled });
+    var http_request = try client.request(plan.method, uri, .{
+        .headers = .{ .user_agent = .{ .override = "ZeroWork" } },
+        .extra_headers = headers[0..header_count],
+        .redirect_behavior = .unhandled,
+    });
     defer http_request.deinit();
     if (plan.workspace_body_gate) |gate| try gate.begin(gate.context);
     if (plan.method == .GET) try http_request.sendBodiless() else try http_request.sendBodyComplete(@constCast(body));
@@ -584,13 +588,19 @@ test "native protocol base URLs resolve buffered chat streaming chat and model l
                 try std.testing.expectEqualStrings(try std.fmt.bufPrint(&expected, "{s} {s} HTTP/1.1\r\n", .{ if (index == 2) "GET" else "POST", path }), line);
                 var length: usize = 0;
                 var authenticated = false;
+                var user_agents: usize = 0;
                 while (true) {
                     const header = try reader.interface.takeDelimiterInclusive('\n');
+                    if (std.ascii.startsWithIgnoreCase(header, "user-agent:")) {
+                        user_agents += 1;
+                        try std.testing.expectEqualStrings("ZeroWork", std.mem.trim(u8, header["user-agent:".len..], " \t\r\n"));
+                    }
                     if (std.ascii.startsWithIgnoreCase(header, "content-length:")) length = try std.fmt.parseInt(usize, std.mem.trim(u8, header[15..], " \r\n"), 10);
                     if (std.mem.eql(u8, header, if (self.kind == .anthropic) "x-api-key: fixture-key\r\n" else "authorization: Bearer fixture-key\r\n")) authenticated = true;
                     if (std.mem.eql(u8, header, "\r\n")) break;
                 }
                 try std.testing.expect(authenticated);
+                try std.testing.expectEqual(@as(usize, 1), user_agents);
                 try std.testing.expect(if (index == 2) length == 0 else length > 0);
                 try reader.interface.discardAll(length);
                 const payload = if (index != 2) "fixture reply" else if (self.kind == .ollama) "{\"models\":[{\"name\":\"fixture\"}]}" else "{\"data\":[{\"id\":\"fixture\"}]}";
