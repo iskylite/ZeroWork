@@ -21,6 +21,29 @@ pub const outline_row_gap: f32 = 2;
 pub const outline_padding: f32 = 6;
 pub const floating_card_top: f32 = 4;
 
+pub fn bodyFontSize(compact: bool) f32 {
+    return if (compact) 14 else 15;
+}
+
+/// Shared Note tokens for editable text, read-only text and row/object paint.
+/// This is a theme snapshot: the document view refreshes it on theme changes.
+pub fn markdownOptions(compact: bool) ui.widgets.MarkdownOptions {
+    const colors = theme.current();
+    return .{
+        .base_font_size = bodyFontSize(compact),
+        .code_font_size = 13,
+        .text_color = colors.fg_1,
+        .code_color = colors.fg_1,
+        .code_bg = colors.well,
+        .live_code_block_bg = theme.popupInset(),
+        .rule_color = colors.fg_2,
+        .link_color = colors.accent_ink,
+        .paragraph_gap = 8,
+        .code_line_height = 2.1,
+        .standalone_tasks = true,
+    };
+}
+
 pub fn root() ui.BoxStyle {
     return .{ .width = .fill(), .height = .fill(), .direction = .row, .gap = directory_gap, .min_width = 0, .min_height = 0, .overflow_hidden = true };
 }

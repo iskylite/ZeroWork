@@ -58,6 +58,7 @@ pub const BufferLineRange = wrap_map.BufferLineRange;
 pub const grapheme = @import("grapheme.zig");
 pub const text_coordinate_corpus = @import("text_coordinate_corpus.zig");
 pub const text_coordinates = @import("text_coordinates.zig");
+pub const inline_attachments = @import("inline_attachments.zig");
 pub const ByteOffset = text_coordinates.ByteOffset;
 pub const GraphemeIndex = text_coordinates.GraphemeIndex;
 pub const LineIndex = text_coordinates.LineIndex;

@@ -5,15 +5,17 @@
 - Upstream: https://github.com/version-next/zenit
 - Revision: `9c1ba9bfea58210404e447b04b6ff25b6442f0ff`
 - Package: `zenit` (`dev/zig-0.17.0`, complete source snapshot tracked by ZeroWork)
-- Local patch revision: `2026-11-17-select-placement-boundary` (upstream revision and license unchanged)
+- Local patch revision: `note-native-editor-bridge` (includes the select placement boundary patch; upstream revision and license unchanged)
 - Minimum Zig: `0.17.0`
 - License: GPL-3.0-only (commercial alternative documented upstream)
-- Canonical source files: `3508` (tracked sources plus declared working-tree additions)
-- Canonical tracked-tree SHA-256: `66cabdb315835611918e6d7c953fd8af03f08f3b8a9f4cc83bdd32d2ad77aaf2`
+- Canonical source files: `3509` (tracked sources plus declared working-tree additions)
+- Canonical tracked-tree SHA-256: `fd2dc6f2e8879f2754ff2bd92e2fce43b75b59a103c2db5749908378d87fdb2f`
 - Hash algorithm: sort and deduplicate `git ls-files --cached --others --exclude-standard vendor/zenit`; for each path hash big-endian u64 path length, path relative to `vendor/zenit`, big-endian u64 content length, then raw content bytes
 - Project decision: GPL-3.0-only use authorized for current development; distribution obligations remain active.
 
 The upstream `LICENSE`, `LICENSING.md`, source, and package metadata are retained under `vendor/zenit/`. Do not update this tree without recording a new fixed revision and reviewing its license and build contract.
+
+The Note editor bridge is opt-in. It keeps the editable source and its UTF-8 ranges in the Textarea document while a host supplies rendered regions, structural cells and inline attachment geometry. Layout, caret, hit testing and accessibility share that geometry; ordinary Textarea callers do not enable the bridge. On macOS, the optional native projection borrows the active window's selected CoreText font without bypassing a per-range font policy. This is a local patch on the pinned upstream revision, not an upstream IME upgrade.
 
 In live Markdown, Enter inserts a newline after a heading. Typing an ATX marker and a space on an empty line continues the numeric prefix of the nearest sibling heading within the current section. Lists and blockquotes continue through Enter. Complete Markdown syntax is projected on the active line, and AppKit anchors marked-text queries to the painted caret.
 

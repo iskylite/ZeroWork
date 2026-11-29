@@ -11,11 +11,19 @@ const model = @import("model.zig");
 const Store = @import("store.zig").Store;
 const sessions = @import("document_sessions.zig");
 const editor = @import("editor.zig");
+const rich_projection = @import("rich_projection.zig");
+const code_highlight = @import("code_highlight.zig");
+const math_expression = @import("math_expression.zig");
+const math_native = @import("math_native.zig");
+const inline_text = @import("inline_text_native.zig");
+const mermaid_native = @import("mermaid_native.zig");
+const markdown_document = @import("markdown_document.zig");
 const search_view = @import("editor_search.zig");
 const editor_settings = @import("editor_settings.zig");
 const management = @import("editor_management.zig");
 const editor_images = @import("editor_images.zig");
 const editor_clipboard = @import("editor_clipboard.zig");
+const document_export = @import("document_export.zig");
 const assets = @import("assets.zig");
 const frames = @import("../../host/frame_texture_sink.zig");
 const queries = @import("queries.zig");
@@ -31,33 +39,105 @@ const SearchSelection = struct {
     anchor: u32,
     caret: u32,
 };
-const SearchOrigin = struct { key: ?model.NoteKey, scroll: f32, selection: ?SearchSelection };
+const SearchOrigin = struct { key: ?model.NoteKey, scroll: f32, editor_scroll: ?f32, selection: ?SearchSelection };
 const TreeNote = struct { key: model.NoteKey, folder: ?model.FolderId, title: []const u8, read_only: bool };
 const MoreMenu = struct { button: *ui.Node, open: *ui.Signal(bool), wrapper: *ui.Node };
 const Card = enum { none, tree, outline, search };
 const BodyMode = struct { key: model.NoteKey, read_only: bool, source: bool, can_lock: bool };
-const BlockRow = struct {
-    height: f32,
-    top: f32 = 0,
-    rendered: ?*RenderedBlock = null,
-    image_size: ?struct { width: f32, height: f32 } = null,
+/// Viewport resource record, not a parallel document or a hidden reader.
+const ImageSlot = struct {
+    offset: usize,
+    raw: []u8,
+    visible: ?*VisibleImage = null,
+    size: ?struct { width: f32, height: f32 } = null,
 };
-const RenderedBlock = struct {
+const VisibleImage = struct {
     index: usize,
     node: *ui.Node,
     scope: *ui.Scope,
-    edit: ?*Click = null,
-    image: ?*editor_images.Image = null,
+    image: *editor_images.Image,
 };
 const EditorRow = struct { node: *ui.Node, scope: *ui.Scope, image_revision: ?u64 = null };
 const RenderCounts = struct { layouts: usize = 0, parses: usize = 0, mounts: usize = 0, decodes: usize = 0, redraws: usize = 0 };
 const ImportFeedback = union(enum) { idle, running, failed: anyerror };
 const ImportNotice = struct { root: *ui.Node, message: *ui.Node, retry: *ui.Node, cancel_label: *ui.Signal([]const u8) };
-const block_gap: f32 = 18;
-const EditBoundary = struct {
-    previous: []u8,
-    body_generation: u64,
+const NativeTextarea = ui.widgets.input.TextareaState;
+const NativeTransactions = NativeTextarea.Transactions;
+const CanvasHit = union(enum) { task: rich_projection.TaskGlyph, link: rich_projection.LinkTarget, image: u32 };
+const CanvasPress = struct { input_id: u32, revision: u64, hit: CanvasHit, x: f32, y: f32 };
+const TableMeasurements = struct {
+    table: usize,
+    revision: u64,
+    theme: u32,
+    font_size: f32,
+    preferred: [256]f32 = undefined,
+    count: usize = 0,
 };
+const MathPreview = struct {
+    // Retain a bounded projection for this exact native editor revision; no
+    // hidden editor, full second AST, SVG asset, raster, or persisted cache.
+    const capacity = 32;
+    revision: ?u64 = null,
+    font_px: f32 = 0,
+    prepared: [capacity]NativeTextarea.Projection.Block = undefined,
+    attempted: [capacity]usize = undefined,
+    prepared_count: usize = 0,
+    attempted_count: usize = 0,
+
+    fn clear(self: *MathPreview, allocator: std.mem.Allocator) bool {
+        const had_presentation = self.prepared_count > 0;
+        for (self.prepared[0..self.prepared_count]) |block| allocator.free(block.commands);
+        self.revision = null;
+        self.prepared_count = 0;
+        self.attempted_count = 0;
+        return had_presentation;
+    }
+};
+const MermaidPreview = struct {
+    const capacity = 16;
+    const Key = struct { revision: u64, width: f32, font_px: f32, theme: u32 };
+    key: ?Key = null,
+    prepared: [capacity]NativeTextarea.Projection.Block = undefined,
+    attempted: [capacity]usize = undefined,
+    prepared_count: usize = 0,
+    attempted_count: usize = 0,
+
+    fn clear(self: *MermaidPreview, allocator: std.mem.Allocator) bool {
+        const changed = self.prepared_count > 0;
+        for (self.prepared[0..self.prepared_count]) |block| allocator.free(block.commands);
+        self.* = .{};
+        return changed;
+    }
+};
+const NativeBlocks = struct {
+    revision: ?u64 = null,
+    count: usize = 0,
+    blocks: [MathPreview.capacity + MermaidPreview.capacity]NativeTextarea.Projection.Block = undefined,
+};
+const InlineGeometry = NativeTextarea.Projection.InlineGeometry;
+const InlineMathPreview = struct {
+    const capacity = 24;
+    const Key = struct { revision: u64, width: f32, size: f32, theme: u32 };
+    key: ?Key = null,
+    items: [capacity]NativeTextarea.Projection.Inline = undefined,
+    arenas: [capacity]*std.heap.ArenaAllocator = undefined,
+    attempted: [capacity]usize = undefined,
+    count: usize = 0,
+    attempted_count: usize = 0,
+
+    fn clear(self: *InlineMathPreview, allocator: std.mem.Allocator) bool {
+        const changed = self.count != 0;
+        for (self.arenas[0..self.count]) |arena| {
+            arena.deinit();
+            allocator.destroy(arena);
+        }
+        self.key = null;
+        self.count = 0;
+        self.attempted_count = 0;
+        return changed;
+    }
+};
+const CanvasMove = struct { lease: sessions.Lease, revision: u64, source: usize, target: usize };
 const SaveWorker = struct {
     store: *Store,
     packet: sessions.Commit,
@@ -71,15 +151,16 @@ const SaveWorker = struct {
         self.done.store(true, .release);
     }
 };
+const ExportRequest = struct { format: document_export.Format, key: ?model.NoteKey = null };
 const Action = union(enum) {
     select_note: model.NoteKey,
     focus_editor: model.NoteKey,
     select_directory: Directory,
-    begin_block: struct { range: editor.Block, offset: ?usize = null },
     append_block,
     end_block,
     toggle_source,
     preview_editor_image,
+    export_document: ExportRequest,
     toggle_read_only,
     wait_to_lock,
     cancel_import_and_lock,
@@ -89,7 +170,7 @@ const Action = union(enum) {
     toggle_tree,
     toggle_outline,
     dismiss_card,
-    jump_to_heading: usize,
+    jump_to_heading: struct { key: model.NoteKey, revision: u64, offset: usize },
     find_document,
     undo: bool,
     search,
@@ -100,10 +181,12 @@ const Action = union(enum) {
     format_inline: editor.InlineMark,
     /// Insert `[label](url)` around the current editor selection.
     insert_link,
-    /// Flip a rendered task checkbox at the given document byte offset.
-    toggle_task: usize,
+    toggle_task_marker: struct { lease: sessions.Lease, revision: u64, byte: usize, marker_len: usize, checked: bool },
     /// Insert a block skeleton (heading, list, table, …) at the caret.
     insert_block: editor.BlockKind,
+    copy_code_block,
+    toggle_code_wrap,
+    move_canvas_block: CanvasMove,
     /// Open the insert-block menu from the editor toolbar.
     open_insert_menu,
 };
@@ -126,19 +209,28 @@ const View = struct {
     body_content: *ui.Node = undefined,
     body_scroll: ui.widgets.ScrollAreaResult = undefined,
     body_mode: ?BodyMode = null,
-    blocks_host: ?*ui.Node = null,
-    blocks_text: ?[]u8 = null,
-    block_ranges: []editor.Block = &.{},
-    image_blocks: []usize = &.{},
-    block_rows: []BlockRow = &.{},
-    rendered_blocks: std.ArrayList(*RenderedBlock) = .empty,
+    image_resources: ?*ui.Node = null,
+    image_slots: []ImageSlot = &.{},
+    viewport_images: std.ArrayList(*VisibleImage) = .empty,
     editing_row: ?EditorRow = null,
-    dragging_block: ?usize = null,
-    drag_target: ?usize = null,
-    block_width: f32 = 0,
-    block_compact: bool = false,
-    block_theme: u32 = 0,
+    canvas_handle: ?*ui.Node = null,
+    canvas_source: ?usize = null,
+    canvas_drag: ?CanvasMove = null,
+    canvas_press: ?CanvasPress = null,
     render_counts: RenderCounts = .{},
+    syntax_cache: rich_projection.SyntaxCache = .{},
+    typing_context: ?struct { revision: u64, base_revision: ?u64, index: usize, start: usize, top: bool, isolated: bool } = null,
+    typing_line: ?struct { revision: u64, index: usize, parsed: markdown_document.Parsed } = null,
+    code_context: code_highlight.Context = .{},
+    code_palette: ?struct { bg: u24, fg: u24, ink: code_highlight.Palette } = null,
+    table_measurements: ?TableMeasurements = null,
+    math_preview: MathPreview = .{},
+    mermaid_preview: MermaidPreview = .{},
+    native_blocks: NativeBlocks = .{},
+    inline_math: InlineMathPreview = .{},
+    syntax_poll_timer: ?u64 = null,
+    refresh_find_source: bool = false,
+    reconcile_pending_import: bool = false,
     body_generation_seen: ?u64 = null,
     read_revision_seen: ?u64 = null,
     search: *search_view.Search = undefined,
@@ -152,6 +244,8 @@ const View = struct {
     image_poll_timer: ?u64 = null,
     image_button: *ui.Node = undefined,
     format_buttons: [5]*ui.Node = undefined,
+    code_buttons: [2]*ui.Node = undefined,
+    wrap_code: bool = true,
     insert_menu: MoreMenu = undefined,
     image_disabled: *ui.Signal(bool),
     image_open: *ui.Signal(bool),
@@ -160,6 +254,10 @@ const View = struct {
     viewed_image: ?*editor_images.Image = null,
     editor_image: ?struct { scope: *ui.Scope, image: *editor_images.Image, pending: bool = true } = null,
     image_picker: ?struct { sheet: FileSheet, lease: sessions.Lease } = null,
+    export_picker: ?struct { sheet: FileSheet, snapshot: document_export.Snapshot, format: document_export.Format } = null,
+    export_job: ?*document_export.Job = null,
+    export_button: *ui.Node = undefined,
+    export_status: *ui.Node = undefined,
     import_notice: ?ImportNotice = null,
     import_input: ?struct { lease: sessions.Lease, input: editor_images.ImportInput } = null,
     import_ticket: ?sessions.ImportTicket = null,
@@ -186,7 +284,6 @@ const View = struct {
     outline_dirty: bool = false,
     card: Card = .none,
     layout_height: f32 = 0,
-    heading_target: ?usize = null,
     find_button: *ui.Node = undefined,
     source_button: *ui.Node = undefined,
     recent_button: *ui.Node = undefined,
@@ -244,7 +341,6 @@ const View = struct {
     occupied: ?identity.SessionHandle = null,
     editing: bool = false,
     reading_caret: ?usize = null,
-    edit_boundary: ?EditBoundary = null,
     source_mode: bool = false,
     editor_offset: ?usize = null,
     input: ?ui.widgets.input.TextareaResult = null,
@@ -256,12 +352,12 @@ const View = struct {
     title_invalid: bool = false,
     title_rejected: bool = false,
     title_dirty: bool = false,
-    body_error: ?anyerror = null,
     search_open: bool = false,
     search_origin: ?SearchOrigin = null,
     search_selection_restore: ?SearchSelection = null,
     source_range: ?struct { revision: u64, range: queries.Range } = null,
     scroll_restore: ?f32 = null,
+    editor_scroll_restore: ?f32 = null,
     save_timer: ?u64 = null,
     save_deadline_ns: ?i128 = null,
     save_worker: ?*SaveWorker = null,
@@ -273,7 +369,6 @@ const View = struct {
         if (std.meta.eql(self.key, @as(?model.NoteKey, key)) and self.occupied == null) return;
         try self.finishInput();
         try self.flushDraft();
-        try self.finishBoundary();
 
         // Load and acquire the next lease before releasing the existing view.
         // A read or save failure leaves the original editor mounted.
@@ -291,6 +386,8 @@ const View = struct {
         errdefer if (next_lease) |lease| self.documents.release(lease) catch {};
         if (self.lease) |old| try self.documents.release(old);
         self.cancelImagePicker();
+        self.cancelExportPicker();
+        if (self.export_job == null) self.setExportStatus(null);
         self.lease = next_lease;
         self.body_generation_seen = null;
         self.read_revision_seen = null;
@@ -304,20 +401,18 @@ const View = struct {
         self.lock_failure = null;
         if (!std.meta.eql(self.key, @as(?model.NoteKey, key))) self.scroll_restore = 0;
         self.key = key;
-        self.heading_target = null;
         self.showCard(.none);
         self.directory = .{ .library = key.library_id, .folder = folder, .depth = depth };
         self.directory_selected = false;
         self.expandDirectoryPath(library.value, folder);
         self.editing = false;
         self.reading_caret = null;
-        self.editor_offset = null;
+        self.editor_offset = if (next_lease) |lease| (try self.documents.state(lease)).selection.head else 0;
         self.source_mode = false;
         self.source_range = null;
         self.title_invalid = false;
         self.title_rejected = false;
         self.title_dirty = false;
-        self.body_error = null;
         self.body_dirty = true;
         self.tree_dirty = true;
         self.focus_pending = true;
@@ -326,9 +421,8 @@ const View = struct {
             self.tree_preference = false;
             self.layout_dirty = true;
         }
-        if (committed.value.body_md.len == 0 and self.lease != null and !committed.value.read_only) {
-            self.editing = true;
-        }
+        // Opening a writable Note exposes its actual editing surface at once.
+        self.editing = self.lease != null and !committed.value.read_only;
     }
 
     fn beginEditing(self: *View, offset: usize) !void {
@@ -341,6 +435,7 @@ const View = struct {
         self.source_mode = false;
         self.focus_pending = true;
         self.body_dirty = true;
+        self.redraw();
     }
 
     fn perform(self: *View, action: Action) !void {
@@ -372,25 +467,35 @@ const View = struct {
                 }
                 if (self.key == null) self.body_dirty = true;
             },
-            .begin_block => |block| try self.beginEditing(block.range.start + (block.offset orelse 0)),
             .append_block => {
                 const lease = self.lease orelse return;
                 try self.beginEditing((try self.documents.snapshot(lease)).body_md.len);
             },
             .end_block => {
                 try self.finishInput();
-                try self.finishBoundary();
-                if (self.input) |input| self.reading_caret = input.state.cursor.offset;
                 self.editing = false;
-                self.focus_pending = true;
-                self.body_dirty = true;
+                self.cx.setFocus(self.root);
+                self.syncDocumentTools();
             },
             .toggle_source => {
                 if (self.key == null) return;
                 try self.finishInput();
-                try self.flushDraft();
-                try self.finishBoundary();
                 self.showCard(.none);
+                if (self.editing_row != null) {
+                    const input = self.input.?;
+                    self.source_mode = !self.source_mode;
+                    if (self.body_mode) |*mode| mode.source = self.source_mode;
+                    if (self.source_mode) {
+                        self.suspendSyntax();
+                        self.cancelImagePoll();
+                        for (self.images.items) |image| image.pause();
+                        _ = try input.state.setLineImages(&.{});
+                    }
+                    input.state.invalidateProjection();
+                    self.syncDocumentTools();
+                    self.cx.setFocus(input.input);
+                    return;
+                }
                 const offset = if (self.input) |input| input.state.cursor.offset else null;
                 self.source_mode = !self.source_mode;
                 self.editing = false;
@@ -399,6 +504,10 @@ const View = struct {
                 self.body_dirty = true;
             },
             .preview_editor_image => try self.previewEditorImage(),
+            .export_document => |request| {
+                if (request.key == null or !std.meta.eql(self.key, request.key)) return error.RevisionChanged;
+                try self.chooseExport(request.format);
+            },
             .toggle_read_only => {
                 if (self.lock_mode != null) return;
                 if (self.import_ticket != null or self.import_waiting_for_editor) {
@@ -460,27 +569,31 @@ const View = struct {
                 self.showCard(.none);
                 self.focusDocument();
             },
-            .jump_to_heading => |offset| {
-                if (self.card != .outline) return;
+            .jump_to_heading => |target| {
+                if (self.card != .outline or !std.meta.eql(self.key orelse return, target.key)) return;
                 try self.finishInput();
-                if (self.outline_dirty or self.body_dirty) return;
+                const input = self.input orelse return;
+                if (self.outline_dirty or self.body_dirty or input.state.doc.revision != target.revision) return;
                 if (self.compact == true) self.showCard(.none);
-                if (self.input != null) {
-                    _ = self.revealEditorRange(.{ .start = offset, .end = offset }, true);
-                } else {
-                    self.heading_target = offset;
-                }
+                _ = self.revealEditorRange(.{ .start = target.offset, .end = target.offset }, true);
                 self.focusDocument();
             },
             .find_document => try self.openDocumentFind(),
             .undo => |redo| {
                 const lease = self.lease orelse return;
-                const saved = try self.documents.snapshot(lease);
+                const saved = try self.documents.state(lease);
                 if (saved.read_only) return;
+                if (self.input) |input| {
+                    // A hidden image can commit while a retained widget still
+                    // paints the previous revision. Undo the canonical note,
+                    // never apply its offsets to a stale native buffer.
+                    if (!self.body_dirty or self.body_generation_seen == saved.body_generation) return self.applyHistory(input.state, redo);
+                }
                 const changed = if (redo) try self.documents.redo(saved.stamp) else try self.documents.undo(saved.stamp);
                 if (changed) {
+                    const landed = try self.documents.state(lease);
+                    self.afterDocumentChange(landed.body_generation);
                     self.body_dirty = true;
-                    self.scheduleSave();
                 }
             },
             .search => {
@@ -491,7 +604,13 @@ const View = struct {
                 try self.finishInput();
                 try self.flushDraft();
                 if (self.search_origin == null) {
-                    self.search_origin = .{ .key = self.key, .scroll = self.body_scroll.state.scroll_y, .selection = self.searchSelection() };
+                    const document_scroll = if (self.input) |input| input.state.vl_state else null;
+                    self.search_origin = .{
+                        .key = self.key,
+                        .scroll = self.body_scroll.state.scroll_y,
+                        .editor_scroll = if (document_scroll) |list| list.scroll_state.scroll_y else null,
+                        .selection = self.searchSelection(),
+                    };
                     self.search.setDirectory(self.directory);
                 }
                 self.showSearch(true);
@@ -502,10 +621,10 @@ const View = struct {
                 if (origin.key) |key| {
                     try self.selectNote(key);
                     self.scroll_restore = origin.scroll;
+                    self.editor_scroll_restore = origin.editor_scroll;
                     if (origin.selection) |selection| try self.restoreSearchSelection(selection);
                 } else {
                     try self.finishInput();
-                    try self.finishBoundary();
                     if (self.lease) |lease| try self.documents.release(lease);
                     self.lease = null;
                     self.key = null;
@@ -531,7 +650,7 @@ const View = struct {
                 const input = self.input orelse return;
                 if (self.source_mode or input.state.imeIsComposing()) return;
                 const lease = self.lease orelse return;
-                if ((try self.documents.snapshot(lease)).read_only) return;
+                if ((try self.documents.state(lease)).read_only) return;
                 const body = input.state.getText();
                 var sel_start: usize = undefined;
                 var sel_end: usize = undefined;
@@ -544,16 +663,16 @@ const View = struct {
                 }
                 const edit = try editor.toggleInlineMarkEdit(self.cx.allocator, body, sel_start, sel_end, mark);
                 defer self.cx.allocator.free(edit.replacement);
-                try input.state.replaceRangeChecked(edit.start, edit.end, edit.replacement);
-                input.value.?.set(input.state.getText());
-                _ = input.state.setAccessibilitySelection(@intCast(edit.start + edit.sel_start), @intCast(edit.start + edit.sel_end));
-                try self.applyBody(input.state.getText());
+                try input.state.replaceRangeWithSelection(edit.start, edit.end, edit.replacement, .{
+                    .anchor = edit.start + edit.sel_start,
+                    .head = edit.start + edit.sel_end,
+                });
             },
             .insert_link => {
                 const input = self.input orelse return;
                 if (self.source_mode or input.state.imeIsComposing()) return;
                 const lease = self.lease orelse return;
-                if ((try self.documents.snapshot(lease)).read_only) return;
+                if ((try self.documents.state(lease)).read_only) return;
                 const body = input.state.getText();
                 var sel_start: usize = undefined;
                 var sel_end: usize = undefined;
@@ -577,30 +696,34 @@ const View = struct {
                 defer self.cx.allocator.free(url);
                 const edit = try editor.insertLinkEdit(self.cx.allocator, body, sel_start, sel_end, url);
                 defer self.cx.allocator.free(edit.replacement);
-                try input.state.replaceRangeChecked(edit.start, edit.end, edit.replacement);
-                input.value.?.set(input.state.getText());
-                _ = input.state.setAccessibilitySelection(@intCast(edit.start + edit.sel_start), @intCast(edit.start + edit.sel_end));
-                try self.applyBody(input.state.getText());
+                try input.state.replaceRangeWithSelection(edit.start, edit.end, edit.replacement, .{
+                    .anchor = edit.start + edit.sel_start,
+                    .head = edit.start + edit.sel_end,
+                });
             },
-            .toggle_task => |line_start| {
-                const lease = self.lease orelse return;
-                const snapshot = try self.documents.snapshot(lease);
-                if (snapshot.read_only or line_start >= snapshot.body_md.len) return;
-                const body = snapshot.body_md;
-                const task = editor.taskAt(body, line_start) orelse return;
-                const value: []const u8 = if (task.checked) " " else "x";
-                const suffix = task.state + @as(usize, @intFromBool(!task.short));
-                const edited = try std.mem.concat(self.cx.allocator, u8, &.{ body[0..task.state], value, body[suffix..] });
-                defer self.cx.allocator.free(edited);
-                try self.applyBody(edited);
-                try self.finishBoundary();
+            .toggle_task_marker => |task| {
+                if (!std.meta.eql(self.lease, @as(?sessions.Lease, task.lease))) return;
+                const input = self.input orelse return;
+                if (input.state.read_only or input.state.imeIsComposing() or self.source_mode or input.state.doc.revision != task.revision) return;
+                const body = input.state.getText();
+                if (task.byte > body.len or (task.marker_len != 2 and task.marker_len != 3) or body.len - task.byte < task.marker_len) return;
+                const marker = body[task.byte..][0..task.marker_len];
+                if (marker[0] != '[' or marker[marker.len - 1] != ']') return;
+                if (marker.len == 3 and !(marker[1] == ' ' or marker[1] == 'x' or marker[1] == 'X')) return;
+                if ((marker.len == 3 and marker[1] != ' ') != task.checked) return;
+                const caret = input.state.cursor.offset;
+                const anchor = input.state.cursor.anchor orelse caret;
+                try input.state.replaceRangeWithSelection(task.byte + 1, task.byte + marker.len - 1, if (task.checked) " " else "x", .{
+                    .anchor = anchor + @intFromBool(marker.len == 2 and anchor > task.byte + 1),
+                    .head = caret + @intFromBool(marker.len == 2 and caret > task.byte + 1),
+                });
             },
             .insert_block => |kind| {
                 self.insert_menu.open.set(false);
                 const input = self.input orelse return;
                 if (self.source_mode) return;
                 const lease = self.lease orelse return;
-                if ((try self.documents.snapshot(lease)).read_only) return;
+                if ((try self.documents.state(lease)).read_only) return;
                 const snippet = editor.blockSnippet(kind);
                 const caret = input.state.cursor.offset;
                 const body = input.state.getText();
@@ -612,12 +735,25 @@ const View = struct {
                 if (!at_line_start) try buf.append(self.cx.allocator, '\n');
                 try buf.appendSlice(self.cx.allocator, snippet.text);
                 const lead: usize = if (at_line_start) 0 else 1;
-                try input.state.replaceRangeChecked(caret, caret, buf.items);
-                const target: u32 = @intCast(caret + lead + snippet.caret);
-                _ = input.state.setAccessibilitySelection(target, target);
-                try self.applyBody(input.state.getText());
+                const target = caret + lead + snippet.caret;
+                try input.state.replaceRangeWithSelection(caret, caret, buf.items, .{ .anchor = target, .head = target });
                 self.cx.setFocus(input.input);
             },
+            .copy_code_block => {
+                const code = self.activeCode() orelse return;
+                const allocator = self.cx.allocator;
+                const text = try rich_projection.copyCodeBlock(allocator, code.tree, code.source, code.index);
+                defer allocator.free(text);
+                if (!ui.platform_services.clipboardSetText(self.cx.system_sdk, text)) return error.ClipboardUnavailable;
+            },
+            .toggle_code_wrap => {
+                _ = self.activeCode() orelse return;
+                self.wrap_code = !self.wrap_code;
+                const input = self.input.?;
+                input.state.invalidateProjection();
+                self.redraw();
+            },
+            .move_canvas_block => |move| try self.moveCanvasBlock(move),
             .open_insert_menu => self.insert_menu.open.set(!self.insert_menu.open.peek()),
         }
     }
@@ -631,6 +767,7 @@ const View = struct {
         self.search.setActive(self.active and shown);
         if (shown) {
             self.cancelImagePoll();
+            self.suspendSyntax();
             for (self.images.items) |image| image.pause();
         }
         self.syncDocumentTools();
@@ -652,12 +789,12 @@ const View = struct {
 
     fn showCard(self: *View, card: Card) void {
         if (self.card == card) return;
+        if (self.card == .outline and self.source_mode) self.suspendSyntax();
         if (self.card == .search) {
             if (self.find_view.input_result.state.imeIsComposing()) self.find_view.input_result.state.cancelImeComposition();
             self.find_model.close();
             self.find_model.composing = false;
             self.find_reveal = false;
-            self.paintFindMatch(null);
         }
         self.card = card;
         switch (card) {
@@ -672,27 +809,69 @@ const View = struct {
     fn currentBody(self: *View) ![]const u8 {
         if (self.lease) |lease| return (try self.documents.snapshot(lease)).body_md;
         if (self.input) |input| return input.state.getText();
-        return self.blocks_text orelse "";
+        return "";
     }
 
     fn rebuildOutline(self: *View) !void {
         const a = self.cx.allocator;
         const scope = try self.replaceContent(self.outline_rows, &self.outline_scope);
-        const body = try self.currentBody();
-        const ranges = try editor.blocks(a, body);
-        defer a.free(ranges);
-        for (ranges) |range| {
-            const heading = editor.heading(range.text(body)) orelse continue;
-            if (heading.title.len == 0) continue;
-            const click = try scope.createState(Click, .{ .view = self, .action = .{ .jump_to_heading = range.start } });
+        const tree = if (self.input) |input| self.syntax_cache.get(input.state.doc.revision) else null;
+        if (tree) |parsed| try self.appendOutlineRows(scope, parsed);
+        if (self.outline_rows.children.items.len == 0) {
+            const unavailable = if (self.input) |input| self.syntax_cache.fallback_revision == input.state.doc.revision else false;
+            const status = if (tree != null) "此文档没有标题" else if (unavailable) "无法生成此文档的目录" else "正在生成目录…";
+            const empty = try ui.text(self.cx, status, S.text(12, 400, S.theme.current().fg_2));
+            S.theme.bindInk(empty, "fg_2");
+            empty.setStyleInline(a, .{ .height = .{ .px = S.outline_row_height }, .padding = .{ .left = 8, .top = 5 } });
+            try self.outline_rows.appendChild(a, empty);
+        }
+        self.outline_dirty = false;
+        self.layout_dirty = true;
+    }
+
+    fn appendOutlineRows(self: *View, scope: *ui.Scope, tree: *const markdown_document.Parsed) !void {
+        const a = self.cx.allocator;
+        const input = self.input.?;
+        const body = input.state.getText();
+        var title: std.ArrayList(u8) = .empty;
+        defer title.deinit(a);
+        var i: usize = 0;
+        while (i < tree.lines.len) {
+            const first = tree.lines[i];
+            i += 1;
+            const id = first.block orelse continue;
+            const heading = tree.nodes[id];
+            if (heading.kind != .heading) continue;
+            title.clearRetainingCapacity();
+            var line = first;
+            while (true) {
+                // Parser-resolved visible ranges omit container prefixes, closing
+                // ATX hashes and Setext underlines. Keep inline source intact.
+                if (line.role != .heading_underline) {
+                    const part = std.mem.trim(u8, line.visible.text(body), " \t");
+                    if (part.len != 0) {
+                        if (title.items.len != 0) try title.append(a, ' ');
+                        try title.appendSlice(a, part);
+                    }
+                }
+                if (i == tree.lines.len or tree.lines[i].block != id) break;
+                line = tree.lines[i];
+                i += 1;
+            }
+            if (title.items.len == 0) continue;
+            const click = try scope.createState(Click, .{ .view = self, .action = .{ .jump_to_heading = .{
+                .key = self.key.?,
+                .revision = input.state.doc.revision,
+                .offset = heading.range.start,
+            } } });
             const row = try ui.widgets.Button(.{
                 .variant = .ghost,
-                .a11y_label = try scope.createText(heading.title, .{}),
+                .a11y_label = try scope.createText(title.items, .{}),
                 .base_style = ui.BoxStyle{
                     .width = .fill(),
                     .height = .{ .px = S.outline_row_height },
                     .justify = .start,
-                    .padding = .{ .left = 8 + 10 * @as(f32, @floatFromInt(heading.level - 1)), .right = 8 },
+                    .padding = .{ .left = 8 + 10 * @as(f32, @floatFromInt(heading.heading_level - 1)), .right = 8 },
                     .border = .{ .radius = 6 },
                     .flex_shrink = 0,
                     .overflow_hidden = true,
@@ -700,24 +879,16 @@ const View = struct {
                 .on_click = self.cx.on(Click, click, Click.invoke),
             }).mount(scope, self.cx);
             row.meta.ownership.meta.test_id = "notes.outline.heading";
-            var style = S.text(12.5, if (heading.level <= 2) 550 else 400, S.theme.current().fg_1);
+            var style = S.text(12.5, if (heading.heading_level <= 2) 550 else 400, S.theme.current().fg_1);
             style.text_overflow = .ellipsis;
             style.selectable = false;
             const label = try ui.text(self.cx, "", style);
-            try label.setTextContent(a, heading.title);
+            try label.setTextContent(a, title.items);
             S.theme.bindInk(label, "fg_1");
             label.setStyleInline(a, .{ .width = .fill(), .min_width = 0 });
             try row.appendChild(a, label);
             try self.outline_rows.appendChild(a, row);
         }
-        if (self.outline_rows.children.items.len == 0) {
-            const empty = try ui.text(self.cx, "此文档没有标题", S.text(12, 400, S.theme.current().fg_2));
-            S.theme.bindInk(empty, "fg_2");
-            empty.setStyleInline(a, .{ .height = .{ .px = S.outline_row_height }, .padding = .{ .left = 8, .top = 5 } });
-            try self.outline_rows.appendChild(a, empty);
-        }
-        self.outline_dirty = false;
-        self.layout_dirty = true;
     }
 
     fn openDocumentFind(self: *View) !void {
@@ -778,20 +949,11 @@ const View = struct {
         return true;
     }
 
-    fn paintFindMatch(self: *View, hit: ?terminal_search.Model.Match) void {
-        for (self.rendered_blocks.items) |rendered| {
-            const range = self.block_ranges[rendered.index];
-            const selected = if (hit) |match| match.start < range.end and match.end > range.start else false;
-            const color = if (selected) S.theme.current().selection else ui.Color.TRANSPARENT;
-            rendered.node.setBackground(color);
-        }
-    }
-
     fn searchSelection(self: *View) ?SearchSelection {
-        if (self.body_dirty or (!self.source_mode and !self.editing)) return null;
         const input = self.input orelse return null;
         const lease = self.lease orelse return null;
-        const document = self.documents.snapshot(lease) catch return null;
+        const document = self.documents.state(lease) catch return null;
+        if (self.body_generation_seen != document.body_generation) return null;
         return .{
             .revision = document.stamp.base_revision,
             .source = self.source_mode,
@@ -806,7 +968,6 @@ const View = struct {
         const document = try self.documents.snapshot(lease);
         if (document.stamp.base_revision != selection.revision or document.dirty) return;
         if (self.body_dirty or self.input == null or self.source_mode != selection.source or self.editing != selection.editing) {
-            try self.finishBoundary();
             self.editing = selection.editing;
             self.source_mode = selection.source;
             self.focus_pending = true;
@@ -843,11 +1004,17 @@ const View = struct {
             if (!draft_dirty) self.scroll_restore = 0;
             self.setBanner("内容已更新", false);
         }
+        self.redraw();
     }
 
     fn enqueue(self: *View, action: Action) void {
         if (!self.active or self.disposed) return;
-        self.pending = action;
+        // A deferred export click must not silently move to a note
+        // selected after the event but before the AppKit sheet opens.
+        self.pending = switch (action) {
+            .export_document => |request| .{ .export_document = .{ .format = request.format, .key = self.key orelse return } },
+            else => action,
+        };
         self.redraw();
     }
 
@@ -866,6 +1033,7 @@ const View = struct {
             self.perform(pending) catch |err| self.showError(err);
         }
         self.pollImagePicker();
+        self.pollDocumentExport();
         const width = self.root.globalRect().w;
         const compact = (if (width > 0) width else self.cx.viewport.width) < S.compact_width;
         var changed = self.manager.tick();
@@ -889,6 +1057,19 @@ const View = struct {
                 changed = true;
             }
         }
+        if (self.refresh_find_source) {
+            self.refresh_find_source = false;
+            if (self.input) |input| self.find_model.setSource(input.state.getText()) catch {};
+            self.find_view.refresh();
+        }
+        if (self.reconcile_pending_import) {
+            self.reconcile_pending_import = false;
+            if (self.import_ticket != null) if (self.lease) |lease| {
+                if (self.documents.state(lease)) |landed| {
+                    if (landed.pending_import == null) self.cancelImport();
+                } else |_| {}
+            };
+        }
         if (self.updateTreeActions()) changed = true;
         if (self.card == .tree and self.fitTreeCard()) changed = true;
         if (self.tree_open and self.focus_tree and self.tree_scroll.container.globalRect().h > 0) {
@@ -909,19 +1090,18 @@ const View = struct {
                 self.scroll_restore = null;
                 ui.widgets.scroll_area.setScrollY(self.body_scroll.state, self.body_scroll.content, offset);
                 changed = true;
-            } else if (self.heading_target) |offset| {
-                self.heading_target = null;
-                if (self.revealBlock(offset, true)) changed = true;
+            } else if (self.editor_scroll_restore) |offset| {
+                self.editor_scroll_restore = null;
+                if (self.input) |input| if (input.state.vl_state) |list| {
+                    ui.widgets.scroll_area.setScrollY(list.scroll_state, list.content_node, offset);
+                    changed = true;
+                };
             } else if (self.find_reveal) {
                 self.find_reveal = false;
                 if (self.currentFindMatch()) |hit| {
-                    if (self.revealEditorRange(hit, false) or self.revealBlock(hit.start, false)) changed = true;
+                    if (self.revealEditorRange(hit, false)) changed = true;
                 }
             } else if (self.revealSource()) changed = true;
-            if (self.updateVisibleBlocks() catch |err| blk: {
-                self.showError(err);
-                break :blk false;
-            }) changed = true;
         }
         if (refresh_outline) {
             self.outline_dirty = false;
@@ -939,7 +1119,6 @@ const View = struct {
                 self.find_theme = self.cx.theme_version;
                 self.find_view.retheme();
             }
-            self.paintFindMatch(self.currentFindMatch());
         }
         if (!self.search_open) if (self.search_selection_restore) |selection| {
             self.search_selection_restore = null;
@@ -951,7 +1130,18 @@ const View = struct {
             const top = row.node.globalRect().y - scroll.content.globalRect().y;
             const available = scroll.container.globalRect().h - top - self.body.style.padding.bottom;
             input.state.setMarkdownOptions(self.markdownOptions());
-            if (input.fitContent(available)) changed = true;
+            var canvas_changed = self.refreshSyntax(input.state) catch false;
+            if (self.refreshNativeBlocks(input.state)) canvas_changed = true;
+            canvas_changed = self.refreshInlineMath(input.state) or canvas_changed;
+            canvas_changed = input.fitContent(available) or canvas_changed;
+            if (canvas_changed) {
+                // Textarea's before-render traversal has already run. The
+                // current layout can consume the dirty bits without rebinding
+                // rows or placing the caret. Wake one subsequent scene frame
+                // for this change; stable projections need no polling.
+                self.cx.scheduleRedrawAfterNs(1);
+                changed = true;
+            }
         };
         if (self.input) |input| if (input.state.tokens != self.cx.tokens) {
             input.state.tokens = self.cx.tokens;
@@ -973,6 +1163,8 @@ const View = struct {
             }
             title.setMetrics(if (compact) 24 else 28, 1.25);
         }
+        if (self.syncCodeTools()) changed = true;
+        if (self.updateCanvasHandle()) changed = true;
         if (self.focus_name) {
             self.focus_name = false;
             self.cx.setFocus(self.name_input);
@@ -989,7 +1181,7 @@ const View = struct {
             self.import_waiting_for_editor = false;
             self.startImport() catch |err| self.importFailed(err);
         }
-        if (!self.search_open) {
+        if (!self.search_open and !self.source_mode) {
             const visible_images = self.updateEditorImageBlocks() catch |err| blk: {
                 self.showError(err);
                 break :blk false;
@@ -1079,7 +1271,6 @@ const View = struct {
         self.directory_shield.setDisplay(if (covered or tree_popup or (compact and self.card == .outline)) .flex else .none);
         const edge = self.documentInset();
         self.body.setStyle(a, .padding, .{ .left = edge, .right = edge, .top = 4, .bottom = edge });
-        if (self.blocks_host) |host| host.setStyle(a, .margin, .{ .top = self.documentBodyMargin() });
         if (self.editing_row) |row| row.node.setStyle(a, .margin, .{ .top = self.documentBodyMargin() });
     }
 
@@ -1211,15 +1402,36 @@ const View = struct {
         self.search_button.setDisplay(if (!floating and self.search_origin == null) .flex else .none);
         self.search_back_button.setDisplay(if (!floating and self.search_origin != null) .flex else .none);
         self.image_button.setDisplay(if (!floating and self.key != null) .flex else .none);
-        const editing = self.input != null and !self.source_mode;
+        const editing = if (self.input) |input| !self.source_mode and !input.state.read_only else false;
         if (self.floating_header) |slots| slots.editing.setDisplay(if (editing and !self.search_open) .flex else .none);
         for (self.format_buttons) |btn| btn.setDisplay(if (editing) .flex else .none);
         self.insert_menu.wrapper.setDisplay(if (editing) .flex else .none);
         if (!editing) self.insert_menu.open.set(false);
         self.find_button.setDisplay(if (self.key != null) .flex else .none);
         self.source_button.setDisplay(if (floating and self.key != null) .flex else .none);
+        self.export_button.setDisplay(if (floating and self.key != null and !self.search_open) .flex else .none);
         self.recent_button.setDisplay(if (floating) .flex else .none);
         self.outline_hint.setDisplay(if (self.key != null and !self.search_open) .flex else .none);
+    }
+
+    fn activeCode(self: *View) ?struct { tree: *const markdown_document.Parsed, source: []const u8, index: usize } {
+        if (self.source_mode or self.search_open) return null;
+        const input = self.input orelse return null;
+        const tree = self.syntax_cache.get(input.state.doc.revision) orelse return null;
+        return .{ .tree = tree, .source = input.state.getText(), .index = rich_projection.codeAncestor(tree, input.state.cursor.offset) orelse return null };
+    }
+
+    fn syncCodeTools(self: *View) bool {
+        const show = self.activeCode() != null;
+        var changed = false;
+        for (self.code_buttons) |button| {
+            const display: @TypeOf(button.style.display) = if (show) .flex else .none;
+            if (button.style.display != display) {
+                button.setDisplay(display);
+                changed = true;
+            }
+        }
+        return changed;
     }
 
     fn directoryTogglePosition() ui.BoxStyle {
@@ -1524,6 +1736,26 @@ const View = struct {
         return .{ .button = button, .open = menu.open.?, .wrapper = menu.wrapper };
     }
 
+    fn mountExportMenu(self: *View, scope: *ui.Scope, parent: *ui.Node) !MoreMenu {
+        const items = [_]ui.widgets.MenuItem{
+            try self.menuItem(scope, "导出 HTML…", .{ .export_document = .{ .format = .html } }, false),
+            try self.menuItem(scope, "导出 PDF…", .{ .export_document = .{ .format = .pdf } }, false),
+            try self.menuItem(scope, "另存为 Markdown…", .{ .export_document = .{ .format = .markdown } }, false),
+        };
+        const menu = try ui.widgets.Menu(.{ .items = &items, .position = .bottom_end, .width = 152 }).mount(scope, self.cx);
+        const button = try ui.widgets.Button(.{
+            .variant = .ghost,
+            .icon_only = true,
+            .icon_asset = ui.icons.download,
+            .a11y_label = "导出笔记",
+            .base_style = S.tool(),
+        }).mount(scope, self.cx);
+        button.meta.ownership.meta.test_id = "notes.document.export";
+        try menu.trigger.appendChild(self.cx.allocator, try self.toolHint(button, "导出笔记"));
+        try parent.appendChild(self.cx.allocator, menu.wrapper);
+        return .{ .button = button, .open = menu.open.?, .wrapper = menu.wrapper };
+    }
+
     /// Insert-block menu (slash-command equivalent): a `+` trigger listing the
     /// block skeletons the editor can insert at the caret.
     fn mountInsertMenu(self: *View, scope: *ui.Scope, parent: *ui.Node) !MoreMenu {
@@ -1579,7 +1811,6 @@ const View = struct {
             }
             if (deleted_selection) {
                 try self.finishInput();
-                try self.finishBoundary();
                 try self.flushDraft();
             }
             try self.documents.requireUnleasedSubtreeExcept(value, dir.folder, if (deleted_selection) self.lease else null);
@@ -1630,7 +1861,6 @@ const View = struct {
         if (!std.meta.eql(lease.key, key)) return error.DocumentInUse;
         try self.finishInput();
         try self.settleSave();
-        try self.finishBoundary();
         const snapshot = try self.documents.snapshot(lease);
         if (snapshot.stamp.base_revision != mutation.revision) return error.RevisionChanged;
         switch (mutation.change) {
@@ -1651,9 +1881,10 @@ const View = struct {
 
     fn clearDocument(self: *View) void {
         self.showCard(.none);
-        self.heading_target = null;
         self.cancelSaveTimer();
         self.cancelImagePicker();
+        self.cancelExportPicker();
+        if (self.export_job == null) self.setExportStatus(null);
         self.clearImportInput();
         self.import_feedback = .idle;
         self.syncImportFeedback();
@@ -1671,26 +1902,21 @@ const View = struct {
         self.body_dirty = true;
     }
 
-    fn resetBlockCache(self: *View) void {
-        const a = self.cx.allocator;
-        if (self.blocks_text) |text| a.free(text);
-        self.blocks_text = null;
-        a.free(self.block_ranges);
-        self.block_ranges = &.{};
-        a.free(self.image_blocks);
-        self.image_blocks = &.{};
-        a.free(self.block_rows);
-        self.block_rows = &.{};
-        self.rendered_blocks.clearRetainingCapacity();
-        self.blocks_host = null;
+    fn resetImageCache(self: *View) void {
+        for (self.image_slots) |slot| self.cx.allocator.free(slot.raw);
+        self.cx.allocator.free(self.image_slots);
+        self.image_slots = &.{};
+        self.viewport_images.clearRetainingCapacity();
+        self.image_resources = null;
         self.editing_row = null;
     }
 
     fn resetBody(self: *View) !*ui.Scope {
+        self.clearSyntax();
         self.clearEditorImage();
         self.closeImageViewer();
         self.images.clearRetainingCapacity();
-        self.resetBlockCache();
+        self.resetImageCache();
         self.body_mode = null;
         self.body_scroll.container.setStyle(self.cx.allocator, .cursor, .inherit);
         self.title = null;
@@ -1702,6 +1928,10 @@ const View = struct {
     }
 
     fn clearEditorState(self: *View) void {
+        self.canvas_handle = null;
+        self.canvas_source = null;
+        self.canvas_drag = null;
+        self.canvas_press = null;
         self.input = null;
         self.import_notice = null;
     }
@@ -1763,19 +1993,29 @@ const View = struct {
     }
 
     fn mountDocument(self: *View, mode: BodyMode, title: []const u8, text: []const u8) !void {
-        if (mode.source or !std.meta.eql(self.body_mode, @as(?BodyMode, mode))) {
+        if (self.body_mode) |previous| {
+            if (std.meta.eql(previous.key, mode.key) and previous.can_lock == mode.can_lock and self.editing_row != null) {
+                self.body_mode = mode;
+                if (previous.source != mode.source) {
+                    const input = self.input.?;
+                    if (mode.source) {
+                        self.suspendSyntax();
+                        self.cancelImagePoll();
+                        for (self.images.items) |image| image.pause();
+                        _ = try input.state.setLineImages(&.{});
+                    }
+                    input.state.invalidateProjection();
+                }
+            }
+        }
+        if (!std.meta.eql(self.body_mode, @as(?BodyMode, mode))) {
             const scope = try self.resetBody();
             try self.mountDocumentHeader(scope, mode, title);
-            if (mode.source) {
-                try self.mountEditor(scope, self.body_content, text, mode.read_only, false);
-            } else {
+            {
                 const a = self.cx.allocator;
-                const host = try ui.box(self.cx, .{ .width = .fill(), .height = .{ .px = 0 }, .flex_shrink = 0, .margin = .{ .top = self.documentBodyMargin() } }, .{});
-                try self.body_content.appendChild(a, host);
-                self.blocks_host = host;
-                self.block_width = self.bodyWidth();
-                self.block_compact = self.compact == true;
-                self.block_theme = self.cx.theme_version;
+                const holder = try ui.box(self.cx, .{ .display = .none }, .{});
+                try self.body_content.appendChild(a, holder);
+                self.image_resources = holder;
             }
             self.body_mode = mode;
             if (!mode.read_only and !mode.source) self.body_scroll.container.setStyle(self.cx.allocator, .cursor, .text);
@@ -1783,12 +2023,15 @@ const View = struct {
         if (self.title_label) |label| {
             if (!std.mem.eql(u8, label.getText().?.content, title)) try label.setTextContent(self.cx.allocator, title);
         }
-        if (!mode.source) {
-            if (self.editing and !mode.read_only) {
-                try self.mountDocumentEditor(text);
-            } else {
-                self.removeEditorRow();
-                try self.updateBlockContent(text);
+        try self.mountDocumentEditor(text, mode.read_only);
+        self.applyDocumentPermission(mode);
+        if (self.input) |input| {
+            if (!std.mem.eql(u8, input.state.getText(), text)) {
+                try input.state.setTextChecked(text);
+                if (self.lease) |lease| {
+                    const document = try self.documents.state(lease);
+                    _ = input.state.setAccessibilitySelection(@intCast(document.selection.anchor), @intCast(document.selection.head));
+                }
             }
         }
         if (self.editor_offset) |offset| if (self.input) |input| {
@@ -1802,6 +2045,19 @@ const View = struct {
         }
     }
 
+    fn applyDocumentPermission(self: *View, mode: BodyMode) void {
+        self.lock.setDisplay(if (mode.can_lock and !mode.read_only) .flex else .none);
+        self.unlock.setDisplay(if (mode.can_lock and mode.read_only) .flex else .none);
+        self.image_disabled.set(mode.read_only);
+        if (self.input) |input| input.state.setReadOnly(mode.read_only);
+        if (self.title) |title| {
+            if (mode.read_only) title.setEditing(self.cx, false);
+            title.state.editable_click_activation = !mode.read_only;
+            title.node.setFocusable(!mode.read_only);
+            if (title.node.behavior.interaction.a11y) |*semantics| semantics.readonly = mode.read_only;
+        }
+    }
+
     fn mountDocumentHeader(self: *View, scope: *ui.Scope, mode: BodyMode, title: []const u8) !void {
         const cx = self.cx;
         const compact = self.compact == true;
@@ -1810,7 +2066,7 @@ const View = struct {
         self.lock.setDisplay(if (mode.can_lock and !mode.read_only) .flex else .none);
         self.unlock.setDisplay(if (mode.can_lock and mode.read_only) .flex else .none);
         self.image_disabled.set(mode.read_only);
-        if (mode.read_only or mode.source) {
+        if (!mode.can_lock) {
             const heading = try ui.text(cx, "", S.text(if (compact) 24 else 28, 650, S.theme.current().fg_1));
             heading.meta.ownership.meta.test_id = "notes.title";
             S.theme.bindInk(heading, "fg_1");
@@ -1881,21 +2137,6 @@ const View = struct {
             if (input.state.setAccessibilitySelection(caret, caret)) self.cx.setFocus(input.input);
             return;
         }
-        for (self.images.items) |image| if (image.node.globalRect().contains(x, y)) return;
-        const host = self.blocks_host orelse return;
-        const top = y - host.globalRect().y;
-        var index = self.blockAt(top);
-        if (index < self.block_ranges.len and top > self.block_rows[index].top + self.blockHeight(index) + block_gap / 2) index += 1;
-        if (index == self.block_ranges.len) return self.enqueue(.append_block);
-        const range = self.block_ranges[index];
-        if (range.kind == .code) {
-            // Clicks inside the card belong to the code text, controls or scroll area.
-            if (self.block_rows[index].rendered) |rendered| {
-                if (rendered.node.children.items[0].globalRect().contains(x, y)) return;
-            }
-        }
-        const offset = if (top < self.block_rows[index].top) 0 else range.end - range.start;
-        self.enqueue(.{ .begin_block = .{ .range = range, .offset = offset } });
     }
 
     fn bodyWidth(self: *View) f32 {
@@ -1903,415 +2144,114 @@ const View = struct {
         return @max(1, self.body_content.globalRect().w - padding.left - padding.right);
     }
 
-    fn updateBlockContent(self: *View, text: []const u8) !void {
+    fn updateImageIndex(self: *View, tree: *const markdown_document.Parsed, text: []const u8) !void {
         const a = self.cx.allocator;
-        const old_text = self.blocks_text;
-        const old_top = self.viewportBlockTop();
-        const anchor = self.blockAt(old_top);
-        const anchor_offset = if (anchor < self.block_rows.len) old_top - self.block_rows[anchor].top else 0;
-        var next_anchor: ?usize = if (anchor < self.block_rows.len) anchor else null;
-        if (old_text == null or !std.mem.eql(u8, old_text.?, text)) {
-            const next_text = try a.dupe(u8, text);
-            errdefer a.free(next_text);
-            const ranges = if (old_text) |old|
-                try editor.reparseBlocks(a, old, self.block_ranges, next_text)
-            else
-                try editor.blocks(a, next_text);
-            self.render_counts.parses += 1;
-            errdefer a.free(ranges);
-            const rows = try a.alloc(BlockRow, ranges.len);
-            errdefer a.free(rows);
-            const matched = if (old_text) |old| try editor.matchBlocks(a, old, self.block_ranges, next_text, ranges) else null;
-            defer if (matched) |indices| a.free(indices);
-
-            var image_blocks: std.ArrayList(usize) = .empty;
-            defer image_blocks.deinit(a);
-            for (ranges, 0..) |range, i| {
-                if (range.kind == .image) try image_blocks.append(a, i);
-            }
-            const image_indices = try image_blocks.toOwnedSlice(a);
-            next_anchor = null;
-            for (rows, ranges, 0..) |*row, range, i| {
-                if (matched) |indices| if (indices[i]) |old_index| {
-                    row.* = self.block_rows[old_index];
-                    self.block_rows[old_index].rendered = null;
-                    if (old_index == anchor) next_anchor = i;
-                    if (row.rendered) |rendered| {
-                        rendered.index = i;
-                        if (rendered.edit) |action| action.action = .{ .begin_block = .{ .range = range } };
-                    }
-                    continue;
-                };
-                row.* = .{ .height = self.estimateBlock(range, next_text) };
-            }
-            for (self.block_rows) |row| if (row.rendered) |rendered| self.removeBlock(rendered);
-            if (old_text) |old| a.free(old);
-            a.free(self.block_ranges);
-            a.free(self.block_rows);
-            self.blocks_text = next_text;
-            self.block_ranges = ranges;
-            self.block_rows = rows;
-            a.free(self.image_blocks);
-            self.image_blocks = image_indices;
+        var next: std.ArrayList(ImageSlot) = .empty;
+        errdefer {
+            for (next.items) |slot| a.free(slot.raw);
+            next.deinit(a);
         }
-        if (self.editing_row != null) return;
-        self.positionBlocks();
-        if (next_anchor) |index| {
-            self.restoreBlockTop(self.block_rows[index].top + @min(anchor_offset, self.blockHeight(index)), old_top);
+        for (tree.nodes) |node| {
+            if (node.kind != .image) continue;
+            const line = tree.lines[tree.lineAt(node.range.start) orelse continue];
+            if (line.role != .normal or line.content.end > text.len or line.content.end - line.content.start > 4096) continue;
+            const raw = line.content.text(text);
+            // Only private, top-level standalone Note asset lines have a
+            // texture. The decoder rechecks authorization at disk access.
+            if (assets.parseImageLine(raw) == null) continue;
+            if (next.items.len != 0 and next.items[next.items.len - 1].offset == line.content.start) continue;
+            const copy = try a.dupe(u8, raw);
+            errdefer a.free(copy);
+            try next.append(a, .{ .offset = line.content.start, .raw = copy });
         }
+        std.mem.sort(ImageSlot, next.items, {}, struct {
+            fn less(_: void, lhs: ImageSlot, rhs: ImageSlot) bool {
+                return lhs.offset < rhs.offset;
+            }
+        }.less);
+        var previous: std.StringHashMap(usize) = .init(a);
+        defer previous.deinit();
+        const links = try a.alloc(?usize, self.image_slots.len);
+        defer a.free(links);
+        var index = self.image_slots.len;
+        while (index != 0) {
+            index -= 1;
+            const raw = self.image_slots[index].raw;
+            links[index] = previous.get(raw);
+            try previous.put(raw, index);
+        }
+        const published = try next.toOwnedSlice(a);
+        for (published, 0..) |*slot, i| {
+            const first = previous.getPtr(slot.raw) orelse continue;
+            const matched = &self.image_slots[first.*];
+            const sibling = links[first.*];
+            if (sibling) |id| first.* = id else _ = previous.remove(slot.raw);
+            slot.size = matched.size;
+            slot.visible = matched.visible;
+            matched.visible = null;
+            if (slot.visible) |visible| visible.index = i;
+        }
+        for (self.image_slots) |old| {
+            if (old.visible) |image| self.removeViewportImage(image);
+            a.free(old.raw);
+        }
+        a.free(self.image_slots);
+        self.image_slots = published;
+        self.render_counts.parses += 1;
     }
 
-    fn restoreBlockTop(self: *View, next_top: f32, old_top: f32) void {
-        if (@abs(next_top - old_top) < 0.25 or old_top < 0 or self.scroll_restore != null or self.source_range != null) return;
-        self.scroll_restore = self.body_scroll.state.scroll_y + next_top - old_top;
-    }
-
-    fn updateVisibleBlocks(self: *View) !bool {
-        const host = self.blocks_host orelse return false;
-        if (self.editing_row != null) return false;
-        const viewport = self.body_scroll.container.globalRect();
-        const width = self.bodyWidth();
-        if (viewport.h <= 0 or width <= 1) return false;
-        const top = self.viewportBlockTop();
-        const anchor = self.blockAt(top);
-        const old_anchor_top = if (anchor < self.block_rows.len) self.block_rows[anchor].top else 0;
-        const restyle = self.block_compact != (self.compact == true) or self.block_theme != self.cx.theme_version;
-        var resize = @abs(self.block_width - width) >= 0.25 or restyle;
-        if (restyle) {
-            self.block_compact = self.compact == true;
-            self.block_theme = self.cx.theme_version;
-            var i: usize = self.rendered_blocks.items.len;
-            while (i > 0) {
-                i -= 1;
-                const rendered = self.rendered_blocks.items[i];
-                if (rendered.image) |image| {
-                    image.label.setTextColor(S.theme.current().fg_2);
-                } else {
-                    self.block_rows[rendered.index].rendered = null;
-                    self.removeBlock(rendered);
-                }
-            }
-        }
-        if (resize) {
-            self.block_width = width;
-            for (self.block_rows, self.block_ranges) |*row, range| {
-                if (row.rendered == null) row.height = self.estimateBlock(range, self.blocks_text.?);
-            }
-        }
-        for (self.rendered_blocks.items) |rendered| {
-            const measured = rendered.node.globalRect().h;
-            const row = &self.block_rows[rendered.index];
-            if (measured > 0 and @abs(measured - row.height) >= 0.25) {
-                row.height = measured;
-                resize = true;
-            }
-        }
-        if (resize) {
-            self.positionBlocks();
-            if (anchor < self.block_rows.len) self.restoreBlockTop(top + self.block_rows[anchor].top - old_anchor_top, top);
-        }
-        const start = self.blockAt(top - viewport.h);
-        const end = @min(self.block_rows.len, self.blockAt(top + 2 * viewport.h) + 1);
-        var changed = resize;
-        var i = self.rendered_blocks.items.len;
-        while (i > 0) {
-            i -= 1;
-            const rendered = self.rendered_blocks.items[i];
-            if (rendered.index >= start and rendered.index < end) continue;
-            if (rendered.image != null and rendered.image == self.viewed_image) continue;
-            self.block_rows[rendered.index].rendered = null;
-            self.removeBlock(rendered);
-            changed = true;
-        }
-        for (start..end) |index| {
-            if (self.block_rows[index].rendered != null) continue;
-            try self.showBlock(host, index);
-            changed = true;
-        }
-        return changed;
-    }
-
-    fn showBlock(self: *View, host: *ui.Node, index: usize) !void {
-        const a = self.cx.allocator;
-        try self.rendered_blocks.ensureUnusedCapacity(a, 1);
+    fn showViewportImage(self: *View, index: usize) !void {
+        const backend = self.texture_backend orelse return;
+        const holder = self.image_resources orelse return;
+        const slot = &self.image_slots[index];
+        const source = assets.parseImageLine(slot.raw) orelse return;
+        const cx = self.cx;
+        const a = cx.allocator;
+        try self.viewport_images.ensureUnusedCapacity(a, 1);
+        try self.images.ensureUnusedCapacity(a, 1);
         const scope = try self.body_scope.?.childScope();
         errdefer scope.dispose();
-        const row = &self.block_rows[index];
-        const node = try self.mountBlockRow(host, row.top, 0);
-        errdefer self.destroyBlockRow(node);
-        const rendered = try scope.createState(RenderedBlock, .{ .index = index, .node = node, .scope = scope });
-        try self.mountBlock(rendered, self.block_ranges[index], self.blocks_text.?, self.body_mode.?.read_only);
-        self.rendered_blocks.appendAssumeCapacity(rendered);
-        row.rendered = rendered;
+        const node = try ui.box(cx, S.stack(0), .{});
+        errdefer cx.destroyDetached(node);
+        const image = try editor_images.Image.mount(cx, scope, self.store, self.key.?.library_id, backend, slot.raw, source, node, .{ .context = self, .show = showImage });
+        const resource = try scope.createState(VisibleImage, .{ .index = index, .node = node, .scope = scope, .image = image });
+        try holder.appendChild(a, node);
+        self.images.appendAssumeCapacity(image);
+        self.viewport_images.appendAssumeCapacity(resource);
+        slot.visible = resource;
         self.render_counts.mounts += 1;
     }
 
-    fn estimateBlock(self: *const View, block: editor.Block, body: []const u8) f32 {
-        if (block.kind == .image) return 24;
-        const font: f32 = if (self.compact == true) 14 else 15;
-        const columns: usize = @intFromFloat(@max(16, self.block_width / (font * 0.7)));
-        var lines = std.mem.splitScalar(u8, block.text(body), '\n');
-        var rows: usize = 0;
-        while (lines.next()) |line| {
-            const count = std.unicode.utf8CountCodepoints(line) catch line.len;
-            rows += @max(1, std.math.divCeil(usize, count, columns) catch unreachable);
-        }
-        return font * 1.4 * @as(f32, @floatFromInt(rows));
-    }
-
-    fn viewportBlockTop(self: *const View) f32 {
-        const content_top = self.body_scroll.content.globalRect().y;
-        const blocks_top = self.blocks_host.?.globalRect().y - content_top;
-        return self.body_scroll.state.scroll_y - blocks_top;
-    }
-
-    fn blockAt(self: *const View, top: f32) usize {
-        var low: usize = 0;
-        var high = self.block_rows.len;
-        while (low < high) {
-            const middle = low + (high - low) / 2;
-            const row = self.block_rows[middle];
-            const height = self.blockHeight(middle);
-            if (row.top + height + block_gap <= top) low = middle + 1 else high = middle;
-        }
-        return low;
-    }
-
-    fn blockHeight(self: *const View, index: usize) f32 {
-        return self.block_rows[index].height;
-    }
-
-    fn positionBlocks(self: *View) void {
-        const a = self.cx.allocator;
-        var top: f32 = 0;
-        for (self.block_rows, 0..) |*row, i| {
-            row.top = top;
-            top += self.blockHeight(i) + block_gap;
-        }
-        for (self.rendered_blocks.items) |rendered| self.positionBlockRow(rendered.node, self.block_rows[rendered.index].top);
-        const host = self.blocks_host.?;
-        const height = @max(0, top - block_gap);
-        if (host.style.height.px != height) host.setStyle(a, .height, .{ .px = height });
-        host.setDisplay(if (height > 0) .flex else .none);
-    }
-
-    fn positionBlockRow(self: *View, row: *ui.Node, top: f32) void {
-        if (row.style.inset().top.px == top) return;
-        row.setStyle(self.cx.allocator, .inset, .{ .top = .{ .px = top }, .left = .{ .px = 0 } });
-    }
-
-    fn mountBlockRow(self: *View, host: *ui.Node, top: f32, gap: f32) !*ui.Node {
-        var style = S.stack(gap);
-        style.position = .absolute;
-        style.inset = .{ .top = .{ .px = top }, .left = .{ .px = 0 } };
-        const row = try ui.box(self.cx, style, .{});
-        errdefer self.cx.destroyDetached(row);
-        try host.appendChild(self.cx.allocator, row);
-        return row;
-    }
-
-    fn destroyBlockRow(self: *View, node: *ui.Node) void {
-        self.cx.detachChild(self.blocks_host.?, node);
-        self.cx.destroyDetached(node);
-    }
-
-    fn removeEditorRow(self: *View) void {
-        const active = self.editing_row orelse return;
-        self.editing_row = null;
-        self.clearEditorImage();
-        self.clearEditorState();
-        self.cx.detachChild(self.body_content, active.node);
-        self.cx.destroyDetached(active.node);
-        active.scope.dispose();
-    }
-
-    fn removeBlock(self: *View, rendered: *RenderedBlock) void {
-        if (rendered.image) |image| {
-            if (self.viewed_image == image) self.closeImageViewer();
-            const index = std.mem.indexOfScalar(*editor_images.Image, self.images.items, image).?;
-            _ = self.images.swapRemove(index);
-        }
-        const index = std.mem.indexOfScalar(*RenderedBlock, self.rendered_blocks.items, rendered).?;
-        _ = self.rendered_blocks.swapRemove(index);
-        const scope = rendered.scope;
-        self.destroyBlockRow(rendered.node);
+    fn removeViewportImage(self: *View, resource: *VisibleImage) void {
+        const image = resource.image;
+        if (self.viewed_image == image) self.closeImageViewer();
+        _ = self.images.swapRemove(std.mem.indexOfScalar(*editor_images.Image, self.images.items, image).?);
+        _ = self.viewport_images.swapRemove(std.mem.indexOfScalar(*VisibleImage, self.viewport_images.items, resource).?);
+        const scope = resource.scope;
+        self.cx.detachChild(self.image_resources.?, resource.node);
+        self.cx.destroyDetached(resource.node);
         scope.dispose();
-    }
-
-    fn mountBlock(self: *View, rendered: *RenderedBlock, block: editor.Block, text: []const u8, read_only: bool) !void {
-        const cx = self.cx;
-        const scope = rendered.scope;
-        const content = block.text(text);
-        if (block.kind == .image and self.texture_backend != null) {
-            if (assets.parseImageLine(content)) |source| {
-                const image = try editor_images.Image.mount(cx, scope, self.store, self.key.?.library_id, self.texture_backend.?, content, source, rendered.node, .{ .context = self, .show = showImage });
-                try self.images.append(cx.allocator, image);
-                rendered.image = image;
-                return;
-            }
-        }
-        var source_map: ?*const ui.widgets.markdown.SourceMap = null;
-        var code_hit: ?Click.CodeHit = null;
-        const node = if (block.kind == .code) blk: {
-            const code = editor.codeBlock(content);
-            const card = @import("../../ui/ai_message_view.zig");
-            const mounted = try card.mountCodeCard(cx, scope, code.code, code.source, code.language, read_only);
-            if (!read_only) code_hit = .{ .text = mounted.text, .viewport = mounted.viewport, .offset = code.offset };
-            break :blk mounted.node;
-        } else if (block.kind == .table) blk: {
-            break :blk try self.mountTable(scope, block, text, read_only);
-        } else if (block.kind == .markdown) blk: {
-            const value = try scope.createText(content, .{});
-            const options = self.markdownOptions();
-            if (read_only) break :blk try ui.widgets.Markdown(.{ .text = value, .options = options }).mount(scope, cx);
-            const mapped = try ui.widgets.markdown.mountMapped(scope, cx, value.peek(), options);
-            source_map = mapped.source_map;
-            break :blk mapped.node;
-        } else blk: {
-            const label = try ui.text(cx, "", S.text(if (self.compact == true) 14 else 15, 400, S.theme.current().fg_1));
-            try label.setTextContent(cx.allocator, content);
-            label.setStyleInline(cx.allocator, .{ .width = .fill(), .min_width = 0, .flex_shrink = 0 });
-            break :blk label;
-        };
-        node.meta.ownership.meta.test_id = "notes.document.block";
-        if (!read_only and block.kind != .table) {
-            const action = try scope.createState(Click, .{ .view = self, .action = .{ .begin_block = .{ .range = block } }, .block_node = node, .source_map = source_map, .code = code_hit });
-            rendered.edit = action;
-            // The card's wrap and copy controls keep their own click path.
-            const target = if (code_hit) |code| code.text else node;
-            target.behavior.events.on_click = cx.on(Click, action, Click.invoke);
-            target.behavior.interaction.a11y = .{ .role = .button, .label = "编辑正文" };
-        }
-        try rendered.node.appendChild(cx.allocator, node);
-        if (!read_only) try self.mountBlockHandle(rendered);
-    }
-
-    /// Attach the left-edge drag handle that reorders a read-mode block. The
-    /// handle sits in the gutter outside the content column, stays hidden until
-    /// the row is hovered, and drives a vertical drag that moves the block.
-    fn mountBlockHandle(self: *View, rendered: *RenderedBlock) !void {
-        const cx = self.cx;
-        const scope = rendered.scope;
-        const handle = try ui.box(cx, .{
-            .position = .absolute,
-            .inset = .{ .top = .{ .px = 0 }, .left = .{ .px = -20 } },
-            .width = .{ .px = 20 },
-            .height = .{ .px = 24 },
-            .align_items = .center,
-            .justify = .center,
-            .border = .{ .radius = 6 },
-            .cursor = .grab,
-            .flex_shrink = 0,
-        }, .{});
-        handle.meta.ownership.meta.test_id = "notes.block.drag-handle";
-        handle.setDisplay(.none);
-        const grip = try ui.iconTint(cx, ui.icons.grip_vertical, S.theme.current().fg_3, .{ .width = .{ .px = 16 }, .height = .{ .px = 16 }, .flex_shrink = 0 });
-        S.theme.bindInk(grip, "fg_3");
-        try handle.appendChild(cx.allocator, grip);
-        try rendered.node.appendChild(cx.allocator, handle);
-        const context = try scope.createState(BlockHandle, .{ .view = self, .rendered = rendered, .handle = handle });
-        rendered.node.behavior.events.on_hover = cx.on(BlockHandle, context, BlockHandle.enter);
-        rendered.node.behavior.events.on_leave = cx.on(BlockHandle, context, BlockHandle.leave);
-        _ = try ui.interaction.drag.Binding.attach(scope, cx, handle, .{ .axis = .vertical, .activation_distance = 4, .active_cursor = .grabbing }, BlockHandle.drag, context);
-    }
-
-    /// Render a Markdown table block as a bordered grid. Cells carry inline
-    /// Markdown (bold, code, links) through the read renderer. The alignment
-    /// row is skipped; the first row is styled as a header. When editable, a
-    /// cell click opens the editor with the caret inside that cell's source.
-    fn mountTable(self: *View, scope: *ui.Scope, block: editor.Block, text: []const u8, read_only: bool) !*ui.Node {
-        const cx = self.cx;
-        const a = cx.allocator;
-        const c = S.theme.current();
-        const content = block.text(text);
-        const grid = try ui.box(cx, .{
-            .width = .fill(),
-            .min_width = 0,
-            .flex_shrink = 0,
-            .direction = .column,
-            .border = .{ .radius = 8, .width = 0.7, .color = c.border },
-            .overflow_hidden = true,
-        }, .{});
-        errdefer cx.destroyDetached(grid);
-        const rows = try editor.parseTableCells(a, content);
-        defer a.free(rows);
-        defer for (rows) |cells| a.free(cells);
-        const options = self.markdownOptions();
-        var rendered_rows: usize = 0;
-        for (rows, 0..) |cells, row_index| {
-            // The second line is the alignment separator; never show it.
-            if (row_index == 1) continue;
-            const header = row_index == 0;
-            const row_node = try ui.box(cx, .{
-                .width = .fill(),
-                .min_width = 0,
-                .direction = .row,
-                .background = if (header) c.well else null,
-                .border = if (rendered_rows == 0) .{} else .{ .width = 0.7, .color = c.border, .side_widths = .{ 0.7, 0, 0, 0 } },
-            }, .{});
-            try grid.appendChild(a, row_node);
-            for (cells) |cell| {
-                const cell_node = try ui.box(cx, .{
-                    .width = .fill(),
-                    .min_width = 0,
-                    .flex = 1,
-                    .padding = .{ .left = 10, .right = 10, .top = 6, .bottom = 6 },
-                }, .{});
-                try row_node.appendChild(a, cell_node);
-                const cell_text = content[cell.start..cell.end];
-                try ui.widgets.markdown.renderInto(cx, cell_node, cell_text, options);
-                if (header) for (cell_node.children.items) |child| {
-                    if (child.getText()) |t| {
-                        var bold = t;
-                        bold.font_weight = 600;
-                        child.setText(bold);
-                    }
-                };
-                if (!read_only) {
-                    // Clicking a cell edits it in place: the caret lands on the
-                    // cell's first source byte and the live projection reveals
-                    // that row's Markdown.
-                    const click = try scope.createState(Click, .{ .view = self, .action = .{ .begin_block = .{ .range = block, .offset = cell.start } } });
-                    cell_node.behavior.events.on_click = cx.on(Click, click, Click.invoke);
-                    cell_node.behavior.interaction.a11y = .{ .role = .button, .label = "编辑单元格" };
-                }
-            }
-            rendered_rows += 1;
-        }
-        return grid;
     }
 
     fn revealSource(self: *View) bool {
         if (self.reading_caret) |caret| {
-            if (self.blocks_host == null or self.editing_row != null) return false;
-            self.reading_caret = null;
-            return self.revealBlock(caret, false);
+            const revealed = self.revealEditorRange(.{ .start = caret, .end = caret }, false);
+            if (revealed) self.reading_caret = null;
+            return revealed;
         }
         const source = self.source_range orelse return false;
-        if (self.blocks_host == null or self.editing_row != null) return false;
-        self.source_range = null;
         const shown_revision = if (self.lease) |lease| revision: {
-            const document = self.documents.snapshot(lease) catch return false;
+            const document = self.documents.state(lease) catch return false;
             break :revision if (document.dirty) null else document.stamp.base_revision;
         } else self.read_revision_seen;
         if (shown_revision != source.revision) {
+            self.source_range = null;
             self.setBanner("内容已更新", false);
             return false;
         }
-        return self.revealBlock(source.range.start_byte, false);
-    }
-
-    fn revealBlock(self: *View, offset: usize, align_top: bool) bool {
-        if (self.blocks_host == null or self.editing_row != null) return false;
-        for (self.block_ranges, 0..) |block, i| {
-            if (offset > block.end and i + 1 < self.block_ranges.len) continue;
-            const state = self.body_scroll.state;
-            const top = state.scroll_y - self.viewportBlockTop() + self.block_rows[i].top;
-            const height = self.blockHeight(i);
-            ui.widgets.scroll_area.scrollRectIntoView(state, self.body_scroll.content, top, height, if (align_top or height > state.viewport_height) .start else .nearest);
-            return true;
-        }
-        return false;
+        const revealed = self.revealEditorRange(.{ .start = source.range.start_byte, .end = source.range.end_byte }, false);
+        if (revealed) self.source_range = null;
+        return revealed;
     }
 
     fn editorImageLine(self: *View) ?struct { raw: []const u8, source: assets.ImageLine } {
@@ -2376,82 +2316,78 @@ const View = struct {
         const input = self.input.?.state;
         const revision = input.doc.revision;
         if (row.image_revision != revision) {
-            try self.updateBlockContent(input.getText());
+            // Painting the latest byte mapping must never use an earlier AST.
+            const tree = self.syntax_cache.get(revision) orelse return false;
+            try self.updateImageIndex(tree, input.getText());
             row.image_revision = revision;
         }
         const visible = input.visibleSourceOffsets();
         var changed = false;
-        var i = self.rendered_blocks.items.len;
+        var i = self.viewport_images.items.len;
         while (i > 0) {
             i -= 1;
-            const rendered = self.rendered_blocks.items[i];
-            const image = rendered.image orelse continue;
-            if (image == self.viewed_image) continue;
-            const range = self.block_ranges[rendered.index];
-            if (range.start >= visible.start and range.start <= visible.end) continue;
-            self.block_rows[rendered.index].rendered = null;
-            self.removeBlock(rendered);
+            const resource = self.viewport_images.items[i];
+            if (resource.image == self.viewed_image) continue;
+            const slot = &self.image_slots[resource.index];
+            if (slot.offset >= visible.start and slot.offset <= visible.end) continue;
+            slot.visible = null;
+            self.removeViewportImage(resource);
             changed = true;
         }
-        const first = std.sort.partitionPoint(editor.Block, self.block_ranges, visible.start, struct {
-            fn before(start: usize, range: editor.Block) bool {
-                return range.start < start;
+        const first = std.sort.partitionPoint(ImageSlot, self.image_slots, visible.start, struct {
+            fn before(start: usize, slot: ImageSlot) bool {
+                return slot.offset < start;
             }
         }.before);
-        for (self.block_ranges[first..], first..) |range, index| {
-            if (range.start > visible.end) break;
-            if (range.kind != .image or self.block_rows[index].rendered != null) continue;
-            try self.showBlock(self.blocks_host.?, index);
+        for (self.image_slots[first..], first..) |slot, index| {
+            if (slot.offset > visible.end) break;
+            if (slot.visible != null) continue;
+            try self.showViewportImage(index);
             changed = true;
         }
         return changed;
     }
 
     fn syncEditorLineImages(self: *View) !bool {
-        if (self.editing_row == null or self.texture_backend == null) return false;
+        const row = self.editing_row orelse return false;
+        if (self.texture_backend == null or self.source_mode) return false;
+        const input = self.input.?.state;
+        if (row.image_revision != input.doc.revision) return false;
         const width = self.bodyWidth();
         self.line_images.clearRetainingCapacity();
-        for (self.image_blocks) |index| {
-            const range = self.block_ranges[index];
-            const row = &self.block_rows[index];
-            const image = if (row.rendered) |rendered| rendered.image else null;
+        for (self.image_slots) |*slot| {
+            const image = if (slot.visible) |resource| resource.image else null;
             if (image) |value| if (value.decoded.width != 0) {
-                row.image_size = .{ .width = @floatFromInt(value.decoded.width), .height = @floatFromInt(value.decoded.height) };
+                slot.size = .{ .width = @floatFromInt(value.decoded.width), .height = @floatFromInt(value.decoded.height) };
             };
-            const size = row.image_size orelse continue;
+            const size = slot.size orelse continue;
             const scale = @min(1, width / size.width);
             try self.line_images.append(self.cx.allocator, .{
-                .offset = range.start,
+                .offset = slot.offset,
                 .texture = if (image) |value| value.texture else null,
                 .width = size.width * scale,
                 .height = size.height * scale,
             });
         }
-        return try self.input.?.state.setLineImages(self.line_images.items);
+        return try input.setLineImages(self.line_images.items);
     }
 
     fn updateImages(self: *View) bool {
         const editor_updated = self.updateEditorImage();
         if (self.images.items.len == 0) return editor_updated;
-        const in_editor = self.editing_row != null;
-        const viewport = self.body_scroll.container.globalRect();
         const width = self.bodyWidth();
-        if (viewport.h <= 0 or width <= 1) return editor_updated;
+        if (self.body_scroll.container.globalRect().h <= 0 or width <= 1) return editor_updated;
         var running: usize = 0;
         var used: usize = 0;
         for (self.images.items) |image| {
-            const rect = image.node.globalRect();
-            if (!in_editor and (rect.y + rect.h < viewport.y - 2 * viewport.h or rect.y > viewport.y + 3 * viewport.h)) image.evict();
             used += image.bytes();
             if (image.job != null) running += 1;
         }
         var changed = editor_updated;
         for (self.images.items) |image| {
-            const rect = image.node.globalRect();
-            const visible = in_editor or (rect.y + rect.h >= viewport.y - viewport.h and rect.y <= viewport.y + 2 * viewport.h);
             const had_job = image.job != null;
             const before = image.bytes();
-            if (image.tick(visible, width, running < 2, (96 * 1024 * 1024) -| used)) |updated| {
+            if (image.tick(true, width, running < 2, (96 * 1024 * 1024) -| used)) |updated| {
                 changed = changed or updated;
             } else |_| {
                 image.failed = true;
@@ -2522,23 +2458,916 @@ const View = struct {
     }
 
     fn markdownOptions(self: *const View) ui.widgets.MarkdownOptions {
-        const c = S.theme.current();
-        return .{
-            .base_font_size = if (self.compact == true) 14 else 15,
-            .code_font_size = 13,
-            .text_color = c.fg_1,
-            .code_color = c.fg_1,
-            .code_bg = c.well,
-            .live_code_block_bg = S.theme.popupInset(),
-            .rule_color = c.fg_2,
-            .link_color = c.accent_ink,
-            .paragraph_gap = 8,
-            .code_line_height = 2.1,
-            .standalone_tasks = true,
+        return S.markdownOptions(self.compact == true);
+    }
+
+    fn projectNoteLine(raw: *anyopaque, a: std.mem.Allocator, line: ui.widgets.input.TextareaState.Projection.Line) anyerror!?rich_projection.LiveLine {
+        const self: *View = @ptrCast(@alignCast(raw));
+        const tree = self.syntax_cache.get(line.revision) orelse return self.projectTypingLine(a, line);
+        // The standard native block paints when a verified graph is closed.
+        // For all other states (unsupported, too wide, caret, selection or
+        // IME inside), display the exact original lines including the fence.
+        if (self.isMermaidLine(tree, line.index)) return null;
+        var projected = (try rich_projection.projectParsedLine(a, tree, line.index, line.start, line.raw, line.options, .{
+            .source_mode = self.source_mode,
+            .caret = line.caret,
+            .anchor = line.anchor,
+        })) orelse return null;
+        errdefer rich_projection.deinit(projected, a);
+        try self.projectCodeInk(a, tree, line, line.start, &projected, S.theme.current().surface_1);
+        return projected;
+    }
+
+    // A long document's current tree is produced off-thread. For a single-line
+    // edit we know whether the *unchanged preceding context* was top-level;
+    // never carry old marks, offsets or text across a revision. A selection,
+    // multiline edit or unknown outer container invalidates that proof.
+    fn rememberTypingContext(self: *View, input: *NativeTextarea, edit: NativeTransactions.Edit) void {
+        const prior = self.typing_context;
+        self.typing_context = null;
+        const doc = input.doc;
+        const index = doc.offsetToLineCol(edit.start).line;
+        if (doc.offsetToLineCol(edit.end).line != index or std.mem.findAny(u8, edit.text, "\n\r") != null) return;
+        const start = doc.getLineStart(index);
+        var base: ?u64 = null;
+        var top = index == 0;
+        var isolated = false;
+        if (self.syntax_cache.get(edit.revision)) |tree| {
+            base = edit.revision;
+            if (index < tree.lines.len) {
+                const row = tree.lines[index];
+                if (row.role == .normal and row.raw.start == start) if (row.block) |slot| {
+                    const block = tree.nodes[slot];
+                    const top_text = block.parent == 0 and (block.kind == .heading or block.kind == .paragraph);
+                    top = top or top_text;
+                    isolated = top_text and block.range.start >= row.raw.start and block.range.end <= row.raw.end;
+                };
+                if (row.role == .blank and row.block == null and rootBlank(tree, index)) {
+                    top = true;
+                    isolated = blankNeighbors(input, index);
+                }
+            }
+        } else if (prior) |proof| {
+            if (proof.revision == edit.revision and proof.start == start and proof.index == index) {
+                base = proof.base_revision;
+                top = proof.top;
+                isolated = proof.isolated;
+            }
+        }
+        self.typing_context = .{ .revision = edit.revision +% 1, .base_revision = base, .index = index, .start = start, .top = top, .isolated = isolated };
+    }
+
+    fn rootBlank(tree: *const markdown_document.Parsed, index: usize) bool {
+        // Blank rows can also occur inside quotes, lists, HTML or code.
+        // Require a nearby, closed root-level text block; never infer root
+        // ownership from whitespace alone.
+        var previous = index;
+        const stop = index -| 8;
+        while (previous > stop) {
+            previous -= 1;
+            const row = tree.lines[previous];
+            if (row.role == .blank and row.block == null) continue;
+            if (row.role != .normal) return false;
+            const owner = tree.nodes[row.block orelse return false];
+            return owner.parent == 0 and (owner.kind == .heading or owner.kind == .paragraph) and
+                owner.range.end <= tree.lines[index].raw.start;
+        }
+        return previous == 0;
+    }
+
+    fn clearTypingLine(self: *View) void {
+        if (self.typing_line) |*line| line.parsed.deinit();
+        self.typing_line = null;
+    }
+
+    fn boundaryIsBlank(input: *NativeTextarea, index: usize) bool {
+        const len = input.doc.getLineLength(index);
+        return len == 0 or (len == 1 and input.doc.getByteAt(input.doc.getLineStart(index)) == '\r');
+    }
+
+    fn boundedTypingTree(self: *View, raw: []const u8, revision: u64, index: usize) ?*const markdown_document.Parsed {
+        if (raw.len == 0 or raw.len > 1024 or std.mem.findAny(u8, raw, "[]$|<>") != null) return null;
+        if (self.typing_line == null or self.typing_line.?.revision != revision or self.typing_line.?.index != index) {
+            self.clearTypingLine();
+            const parsed = markdown_document.parse(self.cx.allocator, raw, .{
+                .max_bytes = 1024,
+                .max_lines = 2,
+                .max_nodes = 256,
+                .max_depth = 16,
+                .max_scan_steps = 16 * 1024,
+            }) catch return null;
+            self.typing_line = .{ .revision = revision, .index = index, .parsed = parsed };
+        }
+        return &self.typing_line.?.parsed;
+    }
+
+    fn blankNeighbors(native: *NativeTextarea, index: usize) bool {
+        return (index == 0 or boundaryIsBlank(native, index - 1)) and
+            (index + 1 >= native.doc.lineCount() or boundaryIsBlank(native, index + 1));
+    }
+
+    fn projectedCaret(offset: ?usize, start: usize, len: usize, target: usize) ?usize {
+        const n = offset orelse return null;
+        // Keep which side an external selection endpoint lies on, without
+        // attaching it to the first or last syntax byte on this row.
+        if (n < start) return target -| 1;
+        if (n - start > len) return target + len + 1;
+        return target + (n - start);
+    }
+
+    // If all edit transactions since the published tree touched exactly one
+    // physical line, other lines' bytes and indices are unchanged. Anything
+    // before that line also has unchanged opening context. Anything after it
+    // needs proof that the edited block neither acquired nor lost an open
+    // container. Only line-local marks can use this path. Never reuse an old
+    // span for the edited bytes or a globally resolved reference.
+    fn projectUnchangedLine(self: *View, a: std.mem.Allocator, line: NativeTextarea.Projection.Line, native: *NativeTextarea) !?rich_projection.LiveLine {
+        const proof = self.typing_context orelse return null;
+        if (proof.revision != line.revision or proof.index == line.index or line.raw.len > 4096 or
+            std.mem.findAny(u8, line.raw, "[]$|<>") != null) return null;
+        const tree = self.syntax_cache.get(proof.base_revision orelse return null) orelse return null;
+        if (line.index >= tree.lines.len) return null;
+        const row = tree.lines[line.index];
+        if (row.role != .normal) return null;
+        const block = tree.nodes[row.block orelse return null];
+        if (block.parent != 0 or block.range.start < row.raw.start or block.range.end > row.raw.end) return null;
+        switch (block.kind) {
+            .heading => if (block.syntax.opening == null) return null,
+            .paragraph => if (!blankNeighbors(native, line.index)) return null,
+            else => return null,
+        }
+        if (line.index > proof.index) {
+            if (!proof.isolated) return null;
+            const end = native.doc.getLineEnd(proof.index);
+            const edited = native.getText()[proof.start..end];
+            const current = self.boundedTypingTree(edited, line.revision, proof.index) orelse return null;
+            const now = current.nodes[current.nodes[0].first_child orelse return null];
+            switch (now.kind) {
+                .heading => if (now.syntax.opening == null) return null,
+                .paragraph => if (!blankNeighbors(native, proof.index)) return null,
+                else => return null,
+            }
+        }
+        return rich_projection.projectParsedLine(a, tree, line.index, row.raw.start, line.raw, line.options, .{
+            .caret = projectedCaret(line.caret, line.start, line.raw.len, row.raw.start),
+            .anchor = projectedCaret(line.anchor, line.start, line.raw.len, row.raw.start),
+        });
+    }
+
+    fn projectTypingLine(self: *View, a: std.mem.Allocator, line: NativeTextarea.Projection.Line) !?rich_projection.LiveLine {
+        if (self.source_mode or self.syntax_cache.fallback_revision == line.revision or line.raw.len == 0) return null;
+        const native = (self.input orelse return null).state;
+        if (native.doc.revision != line.revision) return null;
+        if (self.typing_context) |proof| if (proof.revision == line.revision and proof.index != line.index) {
+            return self.projectUnchangedLine(a, line, native);
+        };
+        const caret = line.caret orelse return null;
+        if (caret < line.start or caret - line.start > line.raw.len) return null;
+        if (line.anchor) |anchor| if (anchor < line.start or anchor - line.start > line.raw.len) return null;
+        if (line.index != 0) {
+            const proof = self.typing_context orelse return null;
+            if (!proof.top or proof.revision != line.revision or line.index != proof.index or line.start != proof.start) return null;
+        }
+        // References, images, math and table ownership may depend on material
+        // elsewhere. A simple ATX heading is self-delimiting; standalone
+        // paragraph/list markup also needs blank physical boundaries.
+        if (line.raw[0] != '#' and !blankNeighbors(native, line.index)) return null;
+        const tree = self.boundedTypingTree(line.raw, line.revision, line.index) orelse return null;
+        const block = tree.nodes[tree.nodes[0].first_child orelse return null];
+        switch (block.kind) {
+            .heading => if (block.syntax.opening == null) return null,
+            .paragraph, .bullet_list, .ordered_list => {
+                if (!blankNeighbors(native, line.index)) return null;
+            },
+            else => return null,
+        }
+        return rich_projection.projectParsedLine(a, tree, 0, 0, line.raw, line.options, .{
+            .caret = caret - line.start,
+            .anchor = if (line.anchor) |anchor| anchor - line.start else null,
+        });
+    }
+
+    const FenceLines = struct {
+        tree: *const markdown_document.Parsed,
+        source: []const u8,
+        block: usize,
+
+        fn lineAt(self: FenceLines, index: usize) ?[]const u8 {
+            if (index >= self.tree.lines.len) return null;
+            const descriptor = self.tree.lines[index];
+            if (descriptor.role != .fence_body or descriptor.block != self.block or descriptor.visible.end > self.source.len) return null;
+            return descriptor.visible.text(self.source);
+        }
+    };
+
+    fn inkPalette(self: *View, background: ui.Color, foreground: ui.Color) code_highlight.Palette {
+        const surface = S.theme.current().app;
+        const alpha: f32 = @as(f32, @floatFromInt(background.a)) / 255;
+        const bg = packedRgb(ui.Color.lerp(surface.withAlpha(255), background.withAlpha(255), alpha));
+        const fg = packedRgb(foreground);
+        if (self.code_palette) |cached| if (cached.bg == bg and cached.fg == fg) return cached.ink;
+        const result = code_highlight.palette(bg, fg);
+        self.code_palette = .{ .bg = bg, .fg = fg, .ink = result };
+        return result;
+    }
+
+    fn packedRgb(color: ui.Color) u24 {
+        return (@as(u24, color.r) << 16) | (@as(u24, color.g) << 8) | @as(u24, color.b);
+    }
+
+    fn projectCodeInk(self: *View, a: std.mem.Allocator, tree: *const markdown_document.Parsed, line: NativeTextarea.Projection.Line, origin: usize, projection: *rich_projection.LiveLine, background: ui.Color) !void {
+        if (self.source_mode or line.index >= tree.lines.len) return;
+        const descriptor = tree.lines[line.index];
+        if (descriptor.role != .fence_body or descriptor.visible.start < origin or descriptor.visible.len() > code_highlight.max_line_bytes) return;
+        const block = descriptor.block orelse return;
+        if (tree.nodes[block].kind != .fenced_code) return;
+        const label = tree.nodes[block].info orelse return;
+        const state = (self.input orelse return).state;
+        // Wrap has lazy estimates for distant lines. Their monochrome metrics
+        // are the same and need no lex/ink work; only viewport/overscan paints.
+        const viewport = state.visibleSourceOffsets();
+        if (descriptor.content.start > viewport.end or descriptor.content.end < viewport.start) return;
+        const source = state.getText();
+        if (label.end > source.len or descriptor.visible.end > source.len) return;
+        const language = code_highlight.languageOf(label.text(source)) orelse return;
+        const opening = tree.lineAt(tree.nodes[block].range.start) orelse return;
+        const fence = tree.nodes[block].range.start;
+        const before = self.code_context.beforeLine(line.revision, fence, language, opening + 1, line.index, FenceLines{ .tree = tree, .source = source, .block = block }, FenceLines.lineAt) orelse return;
+        var slots: [code_highlight.max_line_tokens]code_highlight.Token = undefined;
+        const result = code_highlight.scan(descriptor.visible.text(source), language, before, &slots) catch return;
+        self.code_context.advance(line.revision, fence, language, line.index, result.next);
+        try rich_projection.inkCode(a, projection, descriptor.visible.start - origin, slots[0..result.count], self.inkPalette(background, line.options.code_color));
+    }
+
+    fn projectNoteRow(raw: *anyopaque, a: std.mem.Allocator, line: NativeTextarea.Projection.Line, width: f32) anyerror!?NativeTextarea.Projection.Row {
+        const self: *View = @ptrCast(@alignCast(raw));
+        if (self.source_mode or width <= 0) return null;
+        const tree = self.syntax_cache.get(line.revision) orelse return null;
+        if (self.isMermaidLine(tree, line.index)) return null;
+        const row = rich_projection.tableRow(tree, line.index) orelse return self.projectCodeRow(a, tree, line, width);
+        const input = self.input orelse return null;
+        const source = input.state.getText();
+        const preferred = self.measureTableColumns(tree, row.table, line, source) orelse return null;
+        if (preferred.len == 0) return null;
+        const plan = try rich_projection.layoutColumns(a, width, preferred);
+        const cells = try a.alloc(NativeTextarea.Projection.Cell, preferred.len);
+        var it = row.cells(tree);
+        for (cells, plan) |*cell, column| {
+            const node = it.next() orelse return null;
+            if (node.content.start < line.start or node.content.end > line.start + line.raw.len) return null;
+            const content = node.content.text(source);
+            const display = try rich_projection.projectTableCell(a, tree, line.index, node, content, line.options, .{ .caret = line.caret, .anchor = line.anchor });
+            const inner = column.width - 2 * rich_projection.cell_padding_x;
+            cell.* = .{
+                .start = node.content.start,
+                .end = node.content.end,
+                .left = column.left + rich_projection.cell_padding_x,
+                .width = inner,
+                .display = display,
+                .background = if (node.header) S.theme.current().well else null,
+                .alignment = switch (node.alignment) {
+                    .left, .none => .left,
+                    .center => .center,
+                    .right => .right,
+                },
+            };
+        }
+        return .{ .cells = cells, .group = tree.nodes[row.table].range.start };
+    }
+
+    fn projectCodeRow(self: *View, a: std.mem.Allocator, tree: *const markdown_document.Parsed, line: NativeTextarea.Projection.Line, width: f32) !?NativeTextarea.Projection.Row {
+        if (self.wrap_code or line.index >= tree.lines.len) return null;
+        const desc = tree.lines[line.index];
+        const block = desc.block orelse return null;
+        if (desc.role != .fence_body and tree.nodes[block].kind != .indented_code) return null;
+        const range = desc.visible;
+        if (range.start < line.start or range.end > line.start + line.raw.len) return null;
+        const text = line.raw[range.start - line.start .. range.end - line.start];
+        var display = try rich_projection.build(a, text, line.options, .{ .size = line.options.code_font_size }, &.{.{
+            .range = .{ .start = 0, .end = text.len },
+            .kind = .code_body,
+        }}, &.{});
+        errdefer rich_projection.deinit(display, a);
+        try self.projectCodeInk(a, tree, line, range.start, &display, line.options.live_code_block_bg orelse S.theme.current().surface_1);
+        const shaped = self.cx.text.visualLine(.{ .text = text, .font_family = "system", .font_size = line.options.code_font_size, .font_weight = 400, .use_monospace = true }) catch null;
+        const measured = if (shaped) |item| item.width else @as(f32, @floatFromInt(text.len)) * line.options.code_font_size * 0.75;
+        const cells = try a.alloc(NativeTextarea.Projection.Cell, 1);
+        cells[0] = .{
+            .start = range.start,
+            .end = range.end,
+            .left = 0,
+            .width = @max(width, measured + 8),
+            .display = display,
+            .background = line.options.live_code_block_bg,
+        };
+        return .{ .cells = cells, .group = tree.nodes[block].range.start };
+    }
+
+    fn hitPaintedRange(input: ui.widgets.input.TextareaResult, start: usize, end: usize, x: f32, y: f32) bool {
+        const semantics = input.input.behavior.interaction.a11y orelse return false;
+        const editable = semantics.editable_text orelse return false;
+        const locate = editable.frame_for_range orelse return false;
+        var rect: ui.types.A11yRect = undefined;
+        if (!locate(editable.context, @intCast(start), @intCast(end), &rect)) return false;
+        return x >= rect.x and x < rect.x + rect.width and y >= rect.y and y < rect.y + rect.height;
+    }
+
+    fn paintedImageAt(self: *View, input: *NativeTextarea, x: f32, y: f32) ?u32 {
+        if (self.images.items.len == 0) return null;
+        const list = input.vl_state orelse return null;
+        if (!list.container_node.globalRect().contains(x, y)) return null;
+        for (list.pool_nodes) |row| {
+            if (!row.isDisplayedInTree()) continue;
+            for (row.children.items) |node| {
+                const painted = node.getImage() orelse continue;
+                if (node.globalRect().contains(x, y)) return painted.texture_id;
+            }
+        }
+        return null;
+    }
+
+    fn canvasHit(self: *View, input: ui.widgets.input.TextareaResult, x: f32, y: f32, command: bool) ?CanvasHit {
+        if (self.paintedImageAt(input.state, x, y)) |id| return .{ .image = id };
+        const tree = self.syntax_cache.get(input.state.doc.revision) orelse return null;
+        const offset = canvasOffsetAt(input.state, x, y);
+        return switch (rich_projection.hitAt(tree, input.state.getText(), offset) orelse return null) {
+            .task => |task| if (!input.state.read_only and !command and hitPaintedRange(input, task.glyph_source.start, task.glyph_source.end, x, y)) .{ .task = task } else null,
+            .link => |link| if (command and link.label != null and hitPaintedRange(input, link.label.?.start, link.label.?.end, x, y)) .{ .link = link } else null,
         };
     }
 
-    fn mountDocumentEditor(self: *View, text: []const u8) !void {
+    fn noteCanvasEvent(event: ui.events.Event, raw: ?*anyopaque) ui.events.EventResult {
+        const self: *View = @ptrCast(@alignCast(raw.?));
+        if (event == .mouse_down) self.canvas_press = null;
+        if (event != .mouse_down and event != .mouse_up) return .ignored;
+        const mouse = if (event == .mouse_down) event.mouse_down else event.mouse_up;
+        if (mouse.button != .left) return .ignored;
+        const input = self.input orelse return .ignored;
+        if (self.source_mode or !self.acceptsNewEdits() or input.state.imeIsComposing()) return .ignored;
+        if (event == .mouse_down) {
+            // Determine the target before the Textarea moves the caret. Active
+            // syntax could otherwise replace this exact glyph between down/up.
+            if (mouse.modifiers.shift or mouse.modifiers.alt or mouse.modifiers.ctrl) return .ignored;
+            const hit = self.canvasHit(input, mouse.x, mouse.y, mouse.modifiers.super) orelse return .ignored;
+            self.canvas_press = .{ .input_id = input.input.id, .revision = input.state.doc.revision, .hit = hit, .x = mouse.x, .y = mouse.y };
+            return .stop;
+        }
+        const pressed = self.canvas_press orelse return .ignored;
+        self.canvas_press = null;
+        if (pressed.input_id != input.input.id or pressed.revision != input.state.doc.revision or
+            @abs(mouse.x - pressed.x) > 4 or @abs(mouse.y - pressed.y) > 4) return .stop;
+        const released = self.canvasHit(input, mouse.x, mouse.y, mouse.modifiers.super) orelse return .stop;
+        if (!std.meta.eql(released, pressed.hit)) return .stop;
+        switch (released) {
+            .task => |task| {
+                const lease = self.lease orelse return .stop;
+                self.enqueue(.{ .toggle_task_marker = .{ .lease = lease, .revision = pressed.revision, .byte = task.marker.start, .marker_len = task.marker.len(), .checked = task.checked } });
+            },
+            .link => |link| {
+                const url = (link.externalUrl(self.cx.allocator, input.state.getText()) catch null) orelse return .stop;
+                defer self.cx.allocator.free(url);
+                self.openLink(url);
+            },
+            .image => |texture| for (self.images.items) |image| {
+                if (image.texture == texture) {
+                    showImage(self, image);
+                    break;
+                }
+            },
+        }
+        return .stop;
+    }
+
+    fn measureTableColumns(self: *View, tree: *const markdown_document.Parsed, table: usize, line: NativeTextarea.Projection.Line, source: []const u8) ?[]const f32 {
+        if (self.table_measurements) |*last| {
+            if (last.table == table and last.revision == line.revision and last.font_size == line.options.base_font_size and last.theme == self.cx.theme_version) {
+                return last.preferred[0..last.count];
+            }
+        }
+        var measured: TableMeasurements = .{ .table = table, .revision = line.revision, .theme = self.cx.theme_version, .font_size = line.options.base_font_size };
+        const first_row = tree.nodes[tree.nodes[table].first_child orelse return null];
+        var header = rich_projection.CellIterator{ .parsed = tree, .next_id = first_row.first_child };
+        while (header.next()) |cell| {
+            if (measured.count == measured.preferred.len or cell.content.end > source.len) return null;
+            measured.preferred[measured.count] = self.cx.text.measureTextWidth(cell.content.text(source), line.options.base_font_size, 650, false);
+            measured.count += 1;
+        }
+        self.table_measurements = measured;
+        return self.table_measurements.?.preferred[0..measured.count];
+    }
+
+    fn projectNativeBlocks(raw: *anyopaque, revision: u64) []const NativeTextarea.Projection.Block {
+        const self: *View = @ptrCast(@alignCast(raw));
+        const cache = &self.native_blocks;
+        if (!self.active or self.source_mode or self.search_open or cache.revision != revision) return &.{};
+        return cache.blocks[0..cache.count];
+    }
+
+    fn refreshNativeBlocks(self: *View, native: *NativeTextarea) bool {
+        const math_changed = self.refreshMath(native);
+        const mermaid_changed = self.refreshMermaid(native);
+        if (!math_changed and !mermaid_changed and self.native_blocks.revision == native.doc.revision) return false;
+        const result = &self.native_blocks;
+        result.revision = native.doc.revision;
+        result.count = 0;
+        const equations = self.math_preview.prepared[0..self.math_preview.prepared_count];
+        const diagrams = self.mermaid_preview.prepared[0..self.mermaid_preview.prepared_count];
+        var eq: usize = 0;
+        var dg: usize = 0;
+        while (eq < equations.len or dg < diagrams.len) : (result.count += 1) {
+            if (dg == diagrams.len or (eq < equations.len and equations[eq].first_line < diagrams[dg].first_line)) {
+                result.blocks[result.count] = equations[eq];
+                eq += 1;
+            } else {
+                result.blocks[result.count] = diagrams[dg];
+                dg += 1;
+            }
+        }
+        return math_changed or mermaid_changed;
+    }
+
+    fn isMermaidFence(node: markdown_document.Node, source: []const u8) bool {
+        if (node.kind != .fenced_code) return false;
+        const info = node.info orelse return false;
+        return info.end <= source.len and std.ascii.eqlIgnoreCase(info.text(source), "mermaid");
+    }
+
+    fn isMermaidLine(self: *View, tree: *const markdown_document.Parsed, index: usize) bool {
+        if (index >= tree.lines.len) return false;
+        const block = tree.lines[index].block orelse return false;
+        if (tree.nodes[block].kind != .fenced_code) return false;
+        const native = (self.input orelse return false).state;
+        return isMermaidFence(tree.nodes[block], native.getText());
+    }
+
+    const MermaidFence = struct { first: usize, last: usize, body: markdown_document.Range };
+
+    fn mermaidFence(tree: *const markdown_document.Parsed, id: usize, source: []const u8) ?MermaidFence {
+        const node = tree.nodes[id];
+        if (!isMermaidFence(node, source) or tree.nodes[node.parent orelse return null].kind != .document) return null;
+        const opening = node.syntax.opening orelse return null;
+        const closing = node.syntax.closing orelse return null;
+        const first = tree.lineAt(opening.start) orelse return null;
+        const last = tree.lineAt(closing.start) orelse return null;
+        if (first + 1 >= last or last - first >= 128) return null;
+        if (tree.lines[first].role != .fence_open or tree.lines[last].role != .fence_close or tree.lines[last].block != id) return null;
+        const body: markdown_document.Range = .{ .start = tree.lines[first + 1].raw.start, .end = tree.lines[last].raw.start };
+        if (body.start >= body.end or body.end > source.len) return null;
+        return .{ .first = first, .last = last, .body = body };
+    }
+
+    fn diagramFont(raw: *anyopaque, label: []const u8, px: f32) ?*anyopaque {
+        const self: *View = @ptrCast(@alignCast(raw));
+        return self.cx.text.borrowCoreTextProjectionFont(.{ .text = label, .font_family = "system", .font_size = px, .font_weight = 400 });
+    }
+
+    fn refreshMermaid(self: *View, native: *NativeTextarea) bool {
+        const cache = &self.mermaid_preview;
+        const width = native.wrap_map.wrap_width;
+        if (!self.active or self.source_mode or self.search_open or width <= 16 or !std.math.isFinite(width)) {
+            if (!cache.clear(self.cx.allocator)) return false;
+            native.invalidateProjection();
+            return true;
+        }
+        const key: MermaidPreview.Key = .{ .revision = native.doc.revision, .width = width, .font_px = self.markdownOptions().base_font_size * 0.92, .theme = self.cx.theme_version };
+        var changed = false;
+        if (!std.meta.eql(cache.key, @as(?MermaidPreview.Key, key))) {
+            changed = cache.clear(self.cx.allocator);
+            if (changed) native.invalidateProjection();
+            cache.key = key;
+        }
+        if (cache.attempted_count == MermaidPreview.capacity or !self.cx.text.hasCoreTextProjectionFont()) return changed;
+        const tree = self.syntax_cache.get(key.revision) orelse return changed;
+        const viewport = native.visibleSourceOffsets();
+        var line = tree.lineAt(viewport.start) orelse return changed;
+        const last = @min(tree.lineAt(viewport.end) orelse return changed, line +| 2048);
+        const source = native.getText();
+        var allowance: usize = 1;
+        // The list reports viewport plus overscan. Skip whole Diagram spans
+        // and do at most one bounded parse/shape/routing operation this frame.
+        while (line <= last) {
+            const id = tree.lines[line].block orelse {
+                line += 1;
+                continue;
+            };
+            line += 1;
+            const candidate = mermaidFence(tree, id, source) orelse continue;
+            line = candidate.last + 1;
+            if (std.mem.indexOfScalar(usize, cache.attempted[0..cache.attempted_count], id) != null) continue;
+            if (cache.attempted_count == MermaidPreview.capacity) break;
+            if (allowance == 0) {
+                // Only finite pending work requests a next frame. Known
+                // fallbacks or a stable mounted diagram do not wake the App.
+                self.cx.scheduleRedrawAfterNs(16 * std.time.ns_per_ms);
+                break;
+            }
+            allowance -= 1;
+            cache.attempted[cache.attempted_count] = id;
+            cache.attempted_count += 1;
+            const diagram = mermaid_native.prepare(self.cx.allocator, candidate.body.text(source), key.font_px, width - 16, .{
+                .context = self,
+                .resolve = diagramFont,
+            }) catch continue;
+            defer diagram.deinit(self.cx.allocator);
+            const commands = nativePathCommands(self.cx.allocator, diagram.commands) catch continue;
+            insertNativeBlock(&cache.prepared, &cache.prepared_count, .{
+                .first_line = candidate.first,
+                .end_line = candidate.last + 1,
+                .start = native.doc.getLineStart(candidate.first),
+                .end = native.doc.getLineEnd(candidate.last),
+                .edit_at = candidate.body.start,
+                .width = diagram.width,
+                .height = diagram.height,
+                .commands = commands,
+            });
+            native.invalidateProjectionRange(candidate.first, candidate.last + 1);
+            changed = true;
+        }
+        return changed;
+    }
+
+    fn insertNativeBlock(order: []NativeTextarea.Projection.Block, count: *usize, block: NativeTextarea.Projection.Block) void {
+        var slot = count.*;
+        while (slot > 0 and order[slot - 1].first_line > block.first_line) : (slot -= 1) order[slot] = order[slot - 1];
+        order[slot] = block;
+        count.* += 1;
+    }
+
+    fn refreshMath(self: *View, native: *NativeTextarea) bool {
+        const cache = &self.math_preview;
+        const font_px = self.markdownOptions().base_font_size * 1.12;
+        var changed = false;
+        if (!self.active or self.source_mode or self.search_open or cache.revision != native.doc.revision or cache.font_px != font_px) {
+            changed = cache.clear(self.cx.allocator);
+            if (changed) native.invalidateProjection();
+            if (!self.active or self.source_mode or self.search_open) return changed;
+            cache.revision = native.doc.revision;
+            cache.font_px = font_px;
+        }
+        if (cache.attempted_count == MathPreview.capacity) return changed;
+        const tree = self.syntax_cache.get(native.doc.revision) orelse return changed;
+        const viewport = native.visibleSourceOffsets();
+        var budget: usize = 2;
+        for (tree.formulas) |formula| {
+            switch (formula.form) {
+                .inline_dollar, .inline_latex => continue,
+                else => {},
+            }
+            const node = tree.nodes[formula.node];
+            // A closing delimiter inside a quote/list keeps its current
+            // Markdown gutter/number until the nested block host can preserve
+            // those decorations independently of the formula path.
+            if (tree.nodes[node.parent orelse continue].kind != .document or
+                node.range.start > viewport.end or node.range.end < viewport.start or node.range.end == 0)
+                continue;
+            if (std.mem.indexOfScalar(usize, cache.attempted[0..cache.attempted_count], formula.node) != null) continue;
+            const first = tree.lineAt(node.range.start) orelse continue;
+            const last = tree.lineAt(node.range.end - 1) orelse continue;
+            if (first > last or last - first >= 128) continue;
+            if (budget == 0) {
+                // Bound CoreText work per frame even on a document consisting
+                // entirely of formulas. Old visible rows retain their layout.
+                self.cx.scheduleRedrawAfterNs(16 * std.time.ns_per_ms);
+                break;
+            }
+            if (cache.attempted_count == MathPreview.capacity) break;
+            budget -= 1;
+            cache.attempted[cache.attempted_count] = formula.node;
+            cache.attempted_count += 1;
+            const shape = self.prepareMath(formula, font_px) catch continue;
+            const begin_byte = native.doc.getLineStart(first);
+            const end_byte = native.doc.getLineEnd(last);
+            const edit_at = formula.sourceBoundary(0, false) orelse begin_byte;
+            insertNativeBlock(&cache.prepared, &cache.prepared_count, .{
+                .first_line = first,
+                .end_line = last + 1,
+                .start = begin_byte,
+                .end = end_byte,
+                .edit_at = edit_at,
+                .width = shape.width,
+                .height = shape.height,
+                .commands = shape.commands,
+            });
+            native.invalidateProjectionRange(first, last + 1);
+            changed = true;
+        }
+        return changed;
+    }
+
+    fn projectInlineMath(raw: *anyopaque, revision: u64, width: f32) []const NativeTextarea.Projection.Inline {
+        const self: *View = @ptrCast(@alignCast(raw));
+        const cache = &self.inline_math;
+        const key = cache.key orelse return &.{};
+        if (!self.active or self.search_open or self.source_mode or key.revision != revision or key.width != width) return &.{};
+        return cache.items[0..cache.count];
+    }
+
+    fn refreshInlineMath(self: *View, native: *NativeTextarea) bool {
+        const cache = &self.inline_math;
+        if (!self.active or self.source_mode or self.search_open or native.input_inner_w <= 0) {
+            if (cache.clear(self.cx.allocator)) native.invalidateProjection();
+            return false;
+        }
+        const key: InlineMathPreview.Key = .{
+            .revision = native.doc.revision,
+            .width = native.wrap_map.wrap_width,
+            .size = self.markdownOptions().base_font_size,
+            .theme = self.cx.theme_version,
+        };
+        if (!std.meta.eql(cache.key, @as(?InlineMathPreview.Key, key))) {
+            if (cache.clear(self.cx.allocator)) native.invalidateProjection();
+            cache.key = key;
+        }
+        if (cache.attempted_count == InlineMathPreview.capacity) return false;
+        if (!self.cx.text.hasCoreTextProjectionFont()) return false;
+        const tree = self.syntax_cache.get(native.doc.revision) orelse return false;
+        const viewport = native.visibleSourceOffsets();
+        const first = tree.lineAt(viewport.start) orelse return false;
+        const last = tree.lineAt(viewport.end) orelse return false;
+        if (first > last) return false;
+        var budget: usize = 2;
+        var changed = false;
+        for (first..last + 1) |line| {
+            if (cache.attempted_count == InlineMathPreview.capacity) break;
+            var options = tree.inlinesForLine(line);
+            var contains_math = false;
+            while (options.next()) |id| if (tree.nodes[id].kind == .math_inline) {
+                contains_math = true;
+                break;
+            };
+            if (!contains_math or std.mem.indexOfScalar(usize, cache.attempted[0..cache.attempted_count], line) != null) continue;
+            if (budget == 0) {
+                self.cx.scheduleRedrawAfterNs(16 * std.time.ns_per_ms);
+                break;
+            }
+            budget -= 1;
+            cache.attempted[cache.attempted_count] = line;
+            cache.attempted_count += 1;
+            const ready = self.prepareInlineMath(tree, native, line, key) catch continue;
+            var index = cache.count;
+            while (index > 0 and cache.items[index - 1].line > line) : (index -= 1) {
+                cache.arenas[index] = cache.arenas[index - 1];
+                cache.items[index] = cache.items[index - 1];
+            }
+            cache.items[index] = ready.value;
+            cache.arenas[index] = ready.arena;
+            cache.count += 1;
+            native.invalidateProjectionRange(line, line + 1);
+            changed = true;
+        }
+        return changed;
+    }
+
+    const InlinePrepared = struct { value: NativeTextarea.Projection.Inline, arena: *std.heap.ArenaAllocator };
+    const InlineShape = NativeTextarea.Projection.InlineShape;
+
+    fn prepareInlineMath(self: *View, tree: *const markdown_document.Parsed, native: *NativeTextarea, line: usize, key: InlineMathPreview.Key) !InlinePrepared {
+        const desc = tree.lines[line];
+        const paragraph = tree.nodes[desc.block orelse return error.UnsupportedInlineSource];
+        if (paragraph.kind != .paragraph or tree.nodes[paragraph.parent orelse return error.UnsupportedInlineSource].kind != .document or
+            desc.content.start != desc.visible.start or desc.content.end != desc.visible.end) return error.UnsupportedInlineSource;
+        const start = native.doc.getLineStart(line);
+        const end = native.doc.getLineEnd(line);
+        const document = native.getText();
+        const visible_end = desc.content.end;
+        const trailing_cr = end > start and visible_end + 1 == end and end < document.len and
+            document[end - 1] == '\r' and document[end] == '\n';
+        if (start != desc.raw.start or visible_end < start or (visible_end != end and !trailing_cr) or end - start > 4096)
+            return error.UnsupportedInlineSource;
+        const raw = document[start..end];
+        const shown = document[start..visible_end];
+
+        const a = self.cx.allocator;
+        const arena = try a.create(std.heap.ArenaAllocator);
+        errdefer a.destroy(arena);
+        arena.* = std.heap.ArenaAllocator.init(a);
+        errdefer arena.deinit();
+        const work = arena.allocator();
+        var fragments: std.ArrayList(InlineGeometry.Fragment) = .empty;
+        var shapes: std.ArrayList(InlineShape) = .empty;
+        var ast_nodes = tree.inlinesForLine(line);
+        var pos: usize = 0;
+        var objects: usize = 0;
+        while (ast_nodes.next()) |id| {
+            const node = tree.nodes[id];
+            switch (node.kind) {
+                .text, .soft_break => continue,
+                .math_inline => {},
+                else => return error.UnsupportedInlineSource,
+            }
+            if (node.range.start < start or node.range.end > visible_end or node.range.start - start < pos) return error.UnsupportedInlineSource;
+            const formula = tree.formulaAtNode(id) orelse return error.UnsupportedInlineSource;
+            if (formula.parts.len != 1 or objects >= 8) return error.UnsupportedInlineSource;
+            const at = node.range.start - start;
+            try self.appendInlineText(work, &fragments, &shapes, shown, pos, at, key.size);
+            const expr: math_expression.Parsed = .{ .allocator = work, .nodes = formula.math_nodes, .root = formula.math_root };
+            var prepared = try math_native.Prepared.init(work, expr, formula.expression, .{
+                .font_px = key.size,
+                .style = .text,
+                .max_width = 768,
+                .max_height = 176,
+                .max_primitives = 160,
+            });
+            defer prepared.deinit();
+            const outline = try prepared.outline(work);
+            defer outline.deinit();
+            const finish = node.range.end - start;
+            try fragments.append(work, .{
+                .source = .{ .start = at, .end = finish },
+                .paint_token = @intCast(shapes.items.len),
+                .wrap_after = .preferred,
+                .body = .{ .object = .{
+                    .size = .{ .advance = outline.size.width, .ascent = outline.size.ascent, .descent = outline.size.descent },
+                    .edit_at = (formula.sourceBoundary(0, false) orelse return error.UnsupportedInlineSource) - start,
+                } },
+            });
+            try shapes.append(work, .{ .commands = try mathPathCommands(work, outline.ops) });
+            objects += 1;
+            pos = finish;
+        }
+        if (objects == 0) return error.UnsupportedInlineSource;
+        try self.appendInlineText(work, &fragments, &shapes, shown, pos, shown.len, key.size);
+        const plan = try InlineGeometry.build(work, .{ .revision = key.revision, .line_start = start }, raw, fragments.items, .{
+            .width = key.width,
+            .min_ascent = @max(key.size * 0.8, 1),
+            .min_descent = @max(key.size * 0.2, 1),
+            .leading = 2,
+            .trailing_crlf_cr = trailing_cr,
+        });
+        return .{
+            .arena = arena,
+            .value = .{ .line = line, .plan = plan, .shapes = shapes.items },
+        };
+    }
+
+    fn appendInlineText(
+        self: *View,
+        a: std.mem.Allocator,
+        fragments: *std.ArrayList(InlineGeometry.Fragment),
+        shapes: *std.ArrayList(InlineShape),
+        raw: []const u8,
+        start: usize,
+        end: usize,
+        size: f32,
+    ) !void {
+        var offset = start;
+        while (offset < end) {
+            if (fragments.items.len >= 64) return error.UnsupportedInlineSource;
+            // Shape complete UTF-8 words with trailing spaces; breaks can use
+            // only these already-shaped fragment seams. No substring of a
+            // retained run is later painted with a different shaping context.
+            var cut = offset;
+            while (cut < end and raw[cut] != ' ') : (cut += 1) {}
+            while (cut < end and raw[cut] == ' ') : (cut += 1) {}
+            const part = raw[offset..cut];
+            const ct = self.cx.text.borrowCoreTextProjectionFont(.{ .text = part, .font_family = "system", .font_size = size, .font_weight = 400 }) orelse
+                return error.UnsupportedInlineSource;
+            var prepared = try inline_text.PreparedLine.initWithWindowFont(a, part, size, ct);
+            defer prepared.deinit();
+            const overhang = prepared.metrics.overhang();
+            // Ink from this run must not fall into its neighbour's formula
+            // column. Until collision-reserved negative margins are covered,
+            // leave such a whole physical line to the existing source path.
+            if (overhang.before > 0.05 or overhang.after > 0.05) return error.UnsupportedInlineSource;
+            const storage = try a.alloc(InlineGeometry.CaretStop, prepared.carets.len);
+            const visual = try prepared.visualLine(storage);
+            const outline = try prepared.outline(a);
+            defer a.free(outline);
+            const vector = try a.alloc(ui.path.PathCommand, outline.len);
+            for (vector, outline) |*out, op| {
+                out.* = switch (op) {
+                    .move => |p| .{ .move_to = .{ .x = p.x, .y = p.y + visual.ascent } },
+                    .line => |p| .{ .line_to = .{ .x = p.x, .y = p.y + visual.ascent } },
+                    .quadratic => |q| .{ .quad_to = .{ .ctrl = .{ .x = q.control.x, .y = q.control.y + visual.ascent }, .end = .{ .x = q.end.x, .y = q.end.y + visual.ascent } } },
+                    .cubic => |c| .{ .cubic_to = .{ .ctrl1 = .{ .x = c.first.x, .y = c.first.y + visual.ascent }, .ctrl2 = .{ .x = c.second.x, .y = c.second.y + visual.ascent }, .end = .{ .x = c.end.x, .y = c.end.y + visual.ascent } } },
+                    .close => .close,
+                };
+            }
+            try fragments.append(a, .{
+                .source = .{ .start = offset, .end = cut },
+                .paint_token = @intCast(shapes.items.len),
+                .wrap_after = .preferred,
+                .body = .{ .text = visual },
+            });
+            try shapes.append(a, .{ .commands = vector });
+            offset = cut;
+        }
+    }
+
+    const MathShape = struct { width: f32, height: f32, commands: []const ui.path.PathCommand };
+
+    fn prepareMath(self: *View, formula: markdown_document.Formula, font_px: f32) !MathShape {
+        const allocator = self.cx.allocator;
+        const ast: math_expression.Parsed = .{ .allocator = allocator, .nodes = formula.math_nodes, .root = formula.math_root };
+        var measured = try math_native.Prepared.init(allocator, ast, formula.expression, .{
+            .font_px = font_px,
+            .style = .display,
+            .max_width = 1536,
+            .max_height = 370,
+            .max_primitives = 320,
+        });
+        defer measured.deinit();
+        const outline = try measured.outline(allocator);
+        defer outline.deinit();
+        return .{ .width = outline.size.width, .height = outline.size.height(), .commands = try mathPathCommands(allocator, outline.ops) };
+    }
+
+    fn nativePathCommands(allocator: std.mem.Allocator, ops: []const inline_text.Path) ![]const ui.path.PathCommand {
+        const commands = try allocator.alloc(ui.path.PathCommand, ops.len);
+        for (commands, ops) |*command, op| command.* = switch (op) {
+            .move => |pt| .{ .move_to = .{ .x = pt.x, .y = pt.y } },
+            .line => |pt| .{ .line_to = .{ .x = pt.x, .y = pt.y } },
+            .quadratic => |q| .{ .quad_to = .{ .ctrl = .{ .x = q.control.x, .y = q.control.y }, .end = .{ .x = q.end.x, .y = q.end.y } } },
+            .cubic => |c| .{ .cubic_to = .{ .ctrl1 = .{ .x = c.first.x, .y = c.first.y }, .ctrl2 = .{ .x = c.second.x, .y = c.second.y }, .end = .{ .x = c.end.x, .y = c.end.y } } },
+            .close => .close,
+        };
+        return commands;
+    }
+
+    fn mathPathCommands(allocator: std.mem.Allocator, ops: []const math_native.PathOp) ![]const ui.path.PathCommand {
+        const commands = try allocator.alloc(ui.path.PathCommand, ops.len);
+        for (commands, ops) |*command, op| {
+            command.* = switch (op) {
+                .move => |pt| .{ .move_to = .{ .x = pt.x, .y = pt.y } },
+                .line => |pt| .{ .line_to = .{ .x = pt.x, .y = pt.y } },
+                .quad => |quad| .{ .quad_to = .{ .ctrl = .{ .x = quad.control.x, .y = quad.control.y }, .end = .{ .x = quad.end.x, .y = quad.end.y } } },
+                .cubic => |bezier| .{ .cubic_to = .{ .ctrl1 = .{ .x = bezier.first.x, .y = bezier.first.y }, .ctrl2 = .{ .x = bezier.second.x, .y = bezier.second.y }, .end = .{ .x = bezier.end.x, .y = bezier.end.y } } },
+                .close => .close,
+            };
+        }
+        return commands;
+    }
+
+    fn isNoteTableSeparator(raw: *anyopaque, line: NativeTextarea.Projection.Line) bool {
+        const self: *View = @ptrCast(@alignCast(raw));
+        if (self.source_mode) return false;
+        const tree = self.syntax_cache.get(line.revision) orelse return false;
+        if (line.index >= tree.lines.len) return false;
+        const desc = tree.lines[line.index];
+        const node = desc.block orelse return false;
+        if (tree.nodes[node].kind == .thematic_break) return true;
+        if (desc.role != .table_delimiter) return false;
+        const input = self.input orelse return false;
+        const preferred = self.measureTableColumns(tree, node, line, input.state.getText()) orelse return false;
+        return preferred.len > 0 and input.state.input_inner_w > 0;
+    }
+
+    fn prepareEditorSyntax(node: *ui.Node) void {
+        const self: *View = @ptrCast(@alignCast(node.behavior.events.capture_context orelse return));
+        const input = self.input orelse return;
+        if (self.syntax_cache.tree_revision == input.state.doc.revision or
+            self.syntax_cache.fallback_revision == input.state.doc.revision) return;
+        // Children will bind their native rows during this same traversal.
+        // Publishing a small edit only after layout exposed the literal source
+        // for one frame on *every* keystroke before repainting the rich label.
+        // This is the same revision cache/work budget as the after-layout
+        // fallback for newly mounted editors, not another parser or a timer.
+        _ = self.refreshSyntax(input.state) catch false;
+    }
+
+    fn refreshSyntax(self: *View, input: *ui.widgets.input.TextareaState) !bool {
+        if (!self.active or self.search_open or (self.source_mode and self.card != .outline)) return false;
+        return switch (try self.syntax_cache.synchronize(self.cx.allocator, input.doc.revision, input.getText())) {
+            .unchanged => false,
+            .changed => blk: {
+                self.clearTypingLine();
+                if (!self.source_mode) input.invalidateProjection();
+                if (self.card == .outline) self.outline_dirty = true;
+                break :blk true;
+            },
+            .pending => blk: {
+                if (self.syntax_poll_timer == null) self.syntax_poll_timer = try self.cx.setTimer(16 * std.time.ns_per_ms, syntaxPoll, self);
+                break :blk false;
+            },
+        };
+    }
+
+    fn syntaxPoll(raw: ?*anyopaque) void {
+        const self: *View = @ptrCast(@alignCast(raw.?));
+        self.syntax_poll_timer = null;
+        if (!self.search_open and (!self.source_mode or self.card == .outline)) self.redraw();
+    }
+
+    fn suspendSyntax(self: *View) void {
+        if (self.syntax_poll_timer) |timer| self.cx.clearTimer(timer);
+        self.syntax_poll_timer = null;
+        self.syntax_cache.pause();
+    }
+
+    fn clearSyntax(self: *View) void {
+        self.clearTypingLine();
+        self.typing_context = null;
+        _ = self.math_preview.clear(self.cx.allocator);
+        _ = self.mermaid_preview.clear(self.cx.allocator);
+        self.native_blocks = .{};
+        _ = self.inline_math.clear(self.cx.allocator);
+        self.suspendSyntax();
+        self.syntax_cache.deinit();
+        self.code_context = .{};
+        self.table_measurements = null;
+    }
+
+    fn mountDocumentEditor(self: *View, text: []const u8, read_only: bool) !void {
         if (self.editing_row != null) return;
         const a = self.cx.allocator;
         const scope = try self.body_scope.?.childScope();
@@ -2546,44 +3375,190 @@ const View = struct {
         const node = try ui.box(self.cx, S.stack(8), .{});
         errdefer self.cx.destroyDetached(node);
         node.setStyle(a, .margin, .{ .top = self.documentBodyMargin() });
-        try self.mountEditor(scope, node, text, false, true);
+        try self.mountEditor(scope, node, text, read_only);
+        errdefer {
+            self.input = null;
+            self.canvas_handle = null;
+        }
+        try self.mountCanvasHandle(scope, node);
         try self.body_content.appendChild(a, node);
         self.editing_row = .{ .node = node, .scope = scope };
-        self.blocks_host.?.setDisplay(.none);
-        self.scroll_restore = 0;
+        if (self.scroll_restore == null) self.scroll_restore = 0;
+        // This editor was mounted after its first before-render traversal.
+        // Even an empty note needs one frame to land its initial caret.
+        self.cx.scheduleRedrawAfterNs(1);
     }
 
-    fn mountEditor(self: *View, scope: *ui.Scope, parent: *ui.Node, text: []const u8, read_only: bool, live: bool) !void {
+    fn mountCanvasHandle(self: *View, scope: *ui.Scope, parent: *ui.Node) !void {
         const cx = self.cx;
-        const value = try scope.createText(text, .{});
-        const rows: u32 = @intFromFloat(@max(4, (self.root.globalRect().h - 160) / (if (live) @as(f32, 26) else 20)));
+        const a = cx.allocator;
+        const handle = try ui.box(cx, .{
+            .position = .absolute,
+            .inset = .{ .top = .{ .px = 0 }, .left = .{ .px = -20 } },
+            .width = .{ .px = 20 },
+            .height = .{ .px = 24 },
+            .align_items = .center,
+            .justify = .center,
+            .cursor = .grab,
+            .border = .{ .radius = 6 },
+            .flex_shrink = 0,
+        }, .{});
+        errdefer cx.destroyDetached(handle);
+        handle.meta.ownership.meta.test_id = "notes.canvas.block-handle";
+        handle.behavior.interaction.pointer_down_focus = .preserve;
+        handle.setDisplay(.none);
+        const grip = try ui.iconTint(cx, ui.icons.grip_vertical, S.theme.current().fg_3, .{ .width = .{ .px = 16 }, .height = .{ .px = 16 }, .flex_shrink = 0 });
+        S.theme.bindInk(grip, "fg_3");
+        try handle.appendChild(a, grip);
+        _ = try ui.interaction.drag.Binding.attach(scope, cx, handle, .{ .axis = .vertical, .activation_distance = 4, .active_cursor = .grabbing }, canvasDrag, self);
+        try parent.appendChild(a, handle);
+        self.canvas_handle = handle;
+    }
+
+    fn canvasOffsetAt(input: *NativeTextarea, x: f32, y: f32) usize {
+        // Inspect layout without moving the caret's affinity or changing the
+        // preferred column used by subsequent keyboard navigation.
+        const affinity = input.cursor_affinity;
+        const preferred_x = input.preferred_visual_x;
+        defer {
+            input.cursor_affinity = affinity;
+            input.preferred_visual_x = preferred_x;
+        }
+        return input.hitTestAt(x, y);
+    }
+
+    fn canvasBlockAt(self: *View, y: f32) ?usize {
+        const input = self.input orelse return null;
+        const doc = input.state.doc;
+        const tree = self.syntax_cache.get(doc.revision) orelse return null;
+        const box = input.input.globalRect();
+        const offset = canvasOffsetAt(input.state, box.x + 1, y);
+        var index = tree.blockAt(offset) orelse return null;
+        while (tree.nodes[index].parent) |p| {
+            if (tree.nodes[p].kind == .document) return tree.nodes[index].range.start;
+            index = p;
+        }
+        return null;
+    }
+
+    fn updateCanvasHandle(self: *View) bool {
+        if (self.canvas_drag != null) return false;
+        const handle = self.canvas_handle orelse return false;
+        const input = self.input orelse return false;
+        const viewport = input.input.globalRect();
+        const x = self.cx.mouse_x;
+        const y = self.cx.mouse_y;
+        self.canvas_source = null;
+        if (!self.source_mode and self.acceptsNewEdits() and !input.state.read_only and !input.state.imeIsComposing() and
+            x >= viewport.x - 20 and x <= viewport.x + viewport.w and y >= viewport.y and y < viewport.y + viewport.h)
+        {
+            if (self.canvasBlockAt(y)) |byte| {
+                if (input.input.behavior.interaction.a11y) |semantics| if (semantics.editable_text) |editable| if (editable.frame_for_range) |frame| {
+                    var box: ui.A11yRect = undefined;
+                    if (frame(editable.context, @intCast(byte), @intCast(byte), &box) and box.y >= viewport.y - 1 and box.y < viewport.y + viewport.h) {
+                        self.canvas_source = byte;
+                        const current = handle.style.inset().top.px;
+                        const top = box.y - self.editing_row.?.node.globalRect().y;
+                        const changed = handle.style.display == .none or @abs(current - top) >= 0.25;
+                        if (changed) {
+                            handle.setStyle(self.cx.allocator, .inset, .{ .top = .{ .px = top }, .left = .{ .px = -20 } });
+                            handle.setDisplay(.flex);
+                        }
+                        return changed;
+                    }
+                };
+            }
+        }
+        if (handle.style.display == .none) return false;
+        handle.setDisplay(.none);
+        return true;
+    }
+
+    fn canvasDrag(event: ui.interaction.drag.Event, raw: *anyopaque) void {
+        const self: *View = @ptrCast(@alignCast(raw));
+        const input = self.input orelse return;
+        switch (event.phase) {
+            .start => {
+                const source = self.canvas_source orelse return;
+                const lease = self.lease orelse return;
+                self.canvas_drag = .{ .lease = lease, .revision = input.state.doc.revision, .source = source, .target = source };
+            },
+            .move => if (self.canvas_drag) |*drag| {
+                const viewport = input.input.globalRect();
+                if (event.position_window.y >= viewport.y + viewport.h - 4) {
+                    drag.target = input.state.getText().len;
+                } else if (self.canvasBlockAt(event.position_window.y)) |target| {
+                    drag.target = target;
+                }
+            },
+            .end => {
+                if (self.canvas_drag) |drag| self.enqueue(.{ .move_canvas_block = drag });
+                self.canvas_drag = null;
+            },
+            .cancel => {
+                self.canvas_drag = null;
+                self.redraw();
+            },
+        }
+    }
+
+    fn moveCanvasBlock(self: *View, move: CanvasMove) !void {
+        if (self.source_mode or !self.acceptsNewEdits() or move.source == move.target) return;
+        if (!std.meta.eql(self.lease, @as(?sessions.Lease, move.lease))) return;
+        const input = self.input orelse return;
+        if (input.state.read_only or input.state.imeIsComposing() or input.state.doc.revision != move.revision) return;
+        const body = input.state.getText();
+        const tree = self.syntax_cache.get(move.revision) orelse return;
+        const a = self.cx.allocator;
+        const moved = (try rich_projection.moveBlock(a, tree, body, move.source, move.target)) orelse return;
+        defer a.free(moved.text);
+        const caret = input.state.cursor.offset;
+        try input.state.replaceRangeWithSelection(0, body.len, moved.text, .{
+            .anchor = moved.remap(input.state.cursor.anchor orelse caret),
+            .head = moved.remap(caret),
+        });
+    }
+
+    fn mountEditor(self: *View, scope: *ui.Scope, parent: *ui.Node, text: []const u8, read_only: bool) !void {
+        const cx = self.cx;
+        const initial = try scope.createText(text, .{});
+        const rows: u32 = @intFromFloat(@max(4, (self.root.globalRect().h - 160) / 26));
         const input = try ui.widgets.Textarea(.{
-            .value = value,
+            .value = initial,
             .rows = rows,
-            .live_markdown = if (live) self.markdownOptions() else null,
-            .allow_line_images = live,
+            .live_markdown = self.markdownOptions(),
+            .projection = .{
+                .context = self,
+                .project = projectNoteLine,
+                .row = projectNoteRow,
+                .is_separator = isNoteTableSeparator,
+                .blocks = projectNativeBlocks,
+                .inlines = projectInlineMath,
+                .complete_heading = completeNoteHeading,
+            },
+            .allow_line_images = true,
+            .preserve_selection_on_blur = true,
             .readonly = read_only,
             .disabled = self.edit_disabled,
             .borderless = true,
             .placeholder = "开始输入…",
-            .on_change = cx.on(View, self, bodyChanged),
+            .transactions = NativeTransactions{ .context = self, .replace = transactionReplace, .history = transactionHistory },
         }).mountResult(scope, cx);
+        errdefer if (input.wrapper.parent == null) cx.destroyDetached(input.wrapper);
+        // The transaction-owned Textarea only samples this binding on mount.
+        // Release the seed copy while keeping its optimized viewport startup.
+        initial.set("");
         input.input.meta.ownership.meta.test_id = "notes.editor.active";
+        input.input.behavior.events.capture_context = self;
+        input.input.behavior.events.on_event_capture = noteCanvasEvent;
         if (input.state.vl_state) |list| {
             list.container_node.setStyle(cx.allocator, .overflow_fade, null);
             list.scroll_state.rubber_band_y_enabled = false;
         }
+        input.wrapper.setStyleInline(cx.allocator, .{ .flex_shrink = 0 });
+        try parent.appendChild(cx.allocator, input.wrapper);
+        if (self.lease != null) try self.mountImportNotice(scope, parent);
         self.input = input;
-        if (live) {
-            input.wrapper.setStyleInline(cx.allocator, .{ .flex_shrink = 0 });
-            try parent.appendChild(cx.allocator, input.wrapper);
-        } else {
-            const surface = try ui.box(cx, S.editor(rows), .{});
-            try S.theme.bindMaterial(cx, scope, surface, "well");
-            try surface.appendChild(cx.allocator, input.wrapper);
-            try parent.appendChild(cx.allocator, surface);
-        }
-        if (!read_only) try self.mountImportNotice(scope, parent);
     }
 
     fn finishInput(self: *View) !void {
@@ -2591,20 +3566,6 @@ const View = struct {
         if (self.import_ticket != null or self.import_waiting_for_editor) return error.ImportInProgress;
         if (self.input) |input| if (input.state.imeIsComposing()) return error.InputComposition;
         if (self.title) |title| if (title.state.imeIsComposing()) return error.InputComposition;
-        if (self.body_error != null) if (self.input) |input| try self.applyBody(input.state.getText());
-    }
-
-    fn finishBoundary(self: *View) !void {
-        const boundary = self.edit_boundary orelse return;
-        const lease = self.lease orelse return;
-        const saved = try self.documents.snapshot(lease);
-        try self.documents.recordBodyChange(saved.stamp, boundary.body_generation, .{ .start = 0, .end = saved.body_md.len }, boundary.previous);
-        self.discardBoundary();
-    }
-
-    fn discardBoundary(self: *View) void {
-        if (self.edit_boundary) |boundary| self.cx.allocator.free(boundary.previous);
-        self.edit_boundary = null;
     }
 
     fn titleChanged(self: *View, text: []const u8) void {
@@ -2617,39 +3578,16 @@ const View = struct {
         if (self.title_invalid or self.title_rejected) self.clearError();
         self.title_invalid = false;
         self.title_rejected = false;
-        const prior = self.documents.snapshot(lease) catch |err| return self.showError(err);
+        const prior = self.documents.state(lease) catch |err| return self.showError(err);
         const changed = !std.mem.eql(u8, prior.title, title);
-        self.documents.edit(prior.stamp, .{ .title = title, .body_md = prior.body_md }) catch |err| return self.showError(err);
+        self.documents.editTitle(prior.stamp, title) catch |err| return self.showError(err);
         self.title_dirty = self.title_dirty or changed;
         self.scheduleSave();
-    }
-
-    fn bodyChanged(self: *View, text: []const u8) void {
-        if (!self.acceptsNewEdits()) return;
-        self.applyBody(text) catch |err| {
-            self.body_error = err;
-            self.showError(err);
-        };
     }
 
     fn acceptsNewEdits(self: *const View) bool {
         return self.active and !self.search_open and self.card != .tree and
             !(self.compact == true and (self.tree_open or self.card == .outline)) and self.lock_mode == null;
-    }
-
-    fn captureEditBoundary(self: *View, prior: sessions.Snapshot) !void {
-        if (self.edit_boundary != null) return;
-        self.edit_boundary = .{
-            .previous = try self.cx.allocator.dupe(u8, prior.body_md),
-            .body_generation = prior.body_generation,
-        };
-    }
-
-    /// A mapped marker click must resolve within its own source line.
-    fn taskCheckboxAt(body: []const u8, byte: usize) ?usize {
-        const line_start = if (std.mem.lastIndexOfScalar(u8, body[0..byte], '\n')) |nl| nl + 1 else 0;
-        const task = editor.taskAt(body, line_start) orelse return null;
-        return if (byte >= task.start and byte <= task.end) line_start else null;
     }
 
     fn openLink(self: *View, url: []const u8) void {
@@ -2660,54 +3598,89 @@ const View = struct {
         _ = child.wait(self.cx.io) catch {};
     }
 
-    fn applyBody(self: *View, text: []const u8) !void {
-        const lease = self.lease orelse return error.Unavailable;
-        const prior = try self.documents.snapshot(lease);
-        try self.captureEditBoundary(prior);
-        try self.documents.edit(prior.stamp, .{ .title = prior.title, .body_md = text });
-        const changed = try self.documents.snapshot(lease);
-        self.body_generation_seen = changed.body_generation;
-        if (self.card == .outline and changed.body_generation != prior.body_generation) {
-            self.outline_dirty = true;
-            self.redraw();
-        }
-        if (self.card == .search) {
-            self.find_model.setSource(changed.body_md) catch {};
-            self.find_view.refresh();
-        }
-        if (self.import_ticket != null and changed.pending_import == null) self.cancelImport();
-        self.body_error = null;
+    fn afterDocumentChange(self: *View, generation: u64) void {
+        self.body_generation_seen = generation;
+        self.outline_dirty = self.card == .outline;
+        self.refresh_find_source = self.card == .search;
+        self.reconcile_pending_import = self.import_ticket != null;
         self.scheduleSave();
-    }
-
-    /// Commit a completed read-mode block drag. `moveBlockBefore` inserts the
-    /// moving block before an anchor, so a drop past the last block (target at
-    /// or beyond the range count) has no anchor and is ignored.
-    fn finishBlockDrag(self: *View) void {
-        const moving_index = self.dragging_block orelse return self.clearBlockDrag();
-        defer self.clearBlockDrag();
-        const target = self.drag_target orelse return;
-        if (target == moving_index) return;
-        const text = self.blocks_text orelse return;
-        if (moving_index >= self.block_ranges.len) return;
-        const lease = self.lease orelse return;
-        const snapshot = self.documents.snapshot(lease) catch |err| return self.showError(err);
-        if (snapshot.read_only) return;
-        // A drop at or past the last block appends; otherwise insert before the anchor.
-        const moved = if (target >= self.block_ranges.len)
-            editor.moveBlockToEnd(self.cx.allocator, text, self.block_ranges[moving_index]) catch |err| return self.showError(err)
-        else
-            editor.moveBlockBefore(self.cx.allocator, text, self.block_ranges[moving_index], self.block_ranges[target]) catch |err| return self.showError(err);
-        defer self.cx.allocator.free(moved);
-        self.applyBody(moved) catch |err| return self.showError(err);
-        self.finishBoundary() catch |err| return self.showError(err);
-        self.body_dirty = true;
         self.redraw();
     }
 
-    fn clearBlockDrag(self: *View) void {
-        self.dragging_block = null;
-        self.drag_target = null;
+    fn transactionReplace(raw: *anyopaque, edit: NativeTransactions.Edit) anyerror!void {
+        const self: *View = @ptrCast(@alignCast(raw));
+        self.acceptReplacement(edit) catch |err| {
+            if (self.active) self.showError(err);
+            return err;
+        };
+    }
+
+    fn acceptReplacement(self: *View, edit: NativeTransactions.Edit) !void {
+        if (!self.acceptsNewEdits()) return error.ReadOnly;
+        const lease = self.lease orelse return error.Unavailable;
+        const input = self.input orelse return error.Unavailable;
+        const current = try self.documents.state(lease);
+        if (input.state.doc.revision != edit.revision or self.body_generation_seen != current.body_generation or
+            input.state.doc.totalLength() != current.body_len) return error.RevisionChanged;
+        const landed = try self.documents.replaceBody(current.stamp, .{
+            .range = .{ .start = edit.start, .end = edit.end },
+            .text = edit.text,
+        }, .{ .anchor = edit.before.anchor, .head = edit.before.head }, .{ .anchor = edit.after.anchor, .head = edit.after.head });
+        self.rememberTypingContext(input.state, edit);
+        self.afterDocumentChange(landed.after.revision);
+    }
+
+    fn transactionHistory(raw: *anyopaque, input: *NativeTextarea, redo: bool) anyerror!void {
+        const self: *View = @ptrCast(@alignCast(raw));
+        self.applyHistory(input, redo) catch |err| {
+            if (self.active) self.showError(err);
+            return err;
+        };
+    }
+
+    const HistoryCommit = struct {
+        view: *View,
+        stamp: sessions.Stamp,
+        redo: bool,
+
+        fn run(raw: *anyopaque) anyerror!void {
+            const self: *HistoryCommit = @ptrCast(@alignCast(raw));
+            const changed = if (self.redo) try self.view.documents.redo(self.stamp) else try self.view.documents.undo(self.stamp);
+            if (!changed) return error.RevisionChanged;
+        }
+    };
+
+    fn applyHistory(self: *View, input: *NativeTextarea, redo: bool) !void {
+        if (!self.acceptsNewEdits() or input.imeIsComposing()) return;
+        const lease = self.lease orelse return;
+        const current = try self.documents.state(lease);
+        if (current.read_only) return;
+        if (self.body_generation_seen != current.body_generation or input.doc.totalLength() != current.body_len) return error.RevisionChanged;
+        const pending_history = (try self.documents.previewHistory(current.stamp, redo)) orelse return;
+        const a = self.cx.allocator;
+        const edits = try a.alloc(NativeTransactions.Replacement, pending_history.count());
+        defer a.free(edits);
+        for (edits, 0..) |*edit, i| {
+            const next = pending_history.replacement(i);
+            edit.* = .{ .start = next.range.start, .end = next.range.end, .text = next.text };
+        }
+        const selected = pending_history.selection();
+        var commit: HistoryCommit = .{ .view = self, .stamp = current.stamp, .redo = redo };
+        try input.applyHistory(edits, .{ .anchor = selected.anchor, .head = selected.head }, &commit, HistoryCommit.run);
+        if (self.documents.state(lease)) |landed| self.afterDocumentChange(landed.body_generation) else |_| {}
+    }
+
+    fn replaceFromViewport(self: *View, start: usize, end: usize, value: []const u8) !void {
+        if (!self.acceptsNewEdits()) return error.ReadOnly;
+        if (self.input) |input| {
+            const caret = start + value.len;
+            return input.state.replaceRangeWithSelection(start, end, value, .{ .anchor = caret, .head = caret });
+        }
+        const lease = self.lease orelse return error.Unavailable;
+        const current = try self.documents.state(lease);
+        const landed = try self.documents.replaceBody(current.stamp, .{ .range = .{ .start = start, .end = end }, .text = value }, current.selection, .caret(start + value.len));
+        self.afterDocumentChange(landed.after.revision);
+        self.body_dirty = true;
     }
 
     fn scheduleSave(self: *View) void {
@@ -2770,7 +3743,6 @@ const View = struct {
         const lease = self.lease orelse return;
         try self.settleSave();
         const saved = try self.documents.snapshot(lease);
-        try self.finishBoundary();
         const mode: sessions.SaveMode = if (saved.read_only) .unlock else .lock;
         const packet = (try self.documents.beginSave(lease, mode)) orelse return;
         self.cancelSaveTimer();
@@ -2909,6 +3881,149 @@ const View = struct {
         self.startSave();
     }
 
+    fn captureDocumentExport(self: *View) !document_export.Snapshot {
+        const key = self.key orelse return error.Unavailable;
+        if (!self.active or self.search_open) return error.Unavailable;
+        if (self.lock_mode != null or self.import_ticket != null or self.import_waiting_for_editor) return error.ImportInProgress;
+        if (self.title_invalid or self.title_rejected) return error.InvalidName;
+        if (self.input) |input| if (input.state.imeIsComposing()) return error.InputComposition;
+        if (self.title) |title| if (title.state.imeIsComposing()) return error.InputComposition;
+        if (self.lease) |lease| {
+            if (!std.meta.eql(lease.key, key)) return error.RevisionChanged;
+            const document = try self.documents.snapshot(lease);
+            if (document.pending_import != null) return error.ImportInProgress;
+            return document_export.Snapshot.init(std.heap.c_allocator, key, document.title, document.body_md);
+        }
+        // Another window's draft is not ours to read. Export only this
+        // view's current committed revision, never that unseen draft.
+        var committed = try self.store.loadNote(self.cx.allocator, key, .active);
+        defer committed.deinit();
+        if (self.read_revision_seen != committed.value.revision) {
+            self.body_dirty = true;
+            self.redraw();
+            return error.RevisionChanged;
+        }
+        return document_export.Snapshot.init(std.heap.c_allocator, key, committed.value.title, committed.value.body_md);
+    }
+
+    fn chooseExport(self: *View, format: document_export.Format) !void {
+        if (self.export_picker != null or self.export_job != null) return error.DocumentExportBusy;
+        if (self.image_picker != null) return error.ImportInProgress;
+        const snapshot = try self.captureDocumentExport();
+        errdefer snapshot.deinit();
+        var filename: [192:0]u8 = undefined;
+        const sheet = try FileSheet.begin(self.cx, .{
+            .kind = .save,
+            .title = switch (format) {
+                .html => "导出笔记为 HTML",
+                .pdf => "导出笔记为 PDF",
+                .markdown => "另存为 Markdown",
+            },
+            .prompt = if (format == .markdown) "保存" else "导出",
+            .message = switch (format) {
+                .html => "保存为新的 .html 文件，不会覆盖现有文件。",
+                .markdown => "将当前 Markdown 原文保存为新的 .md 文件。图片和链接保留原地址，不复制附件。",
+                .pdf => "保存为新的 .pdf 文件。支持的公式和流程图会排版；表格、未支持的内容和无法载入的图片保留为原文。",
+            },
+            .initial = snapshot.suggestedName(format, &filename),
+        });
+        self.export_picker = .{ .sheet = sheet, .snapshot = snapshot, .format = format };
+        self.setExportStatus(null);
+        self.cx.scheduleRedrawAfterNs(50 * std.time.ns_per_ms);
+    }
+
+    fn cancelExportPicker(self: *View) void {
+        const picker = self.export_picker orelse return;
+        self.export_picker = null;
+        picker.sheet.deinit();
+        picker.snapshot.deinit();
+    }
+
+    fn setExportStatus(self: *View, status: ?[]const u8) void {
+        if (status) |text| {
+            self.export_status.setTextContent(self.cx.allocator, text) catch {};
+            self.export_status.setDisplay(.flex);
+        } else {
+            if (self.export_status.style.display == .none) return;
+            self.export_status.setDisplay(.none);
+        }
+        self.redraw();
+    }
+
+    /// Consumes snapshot exactly once. Called only for a confirmed save
+    /// result from the active Note, or a scoped synthetic test.
+    fn acceptExportSelection(self: *View, snapshot: document_export.Snapshot, format: document_export.Format, chosen: []const u8) !void {
+        if (!self.active or self.disposed or !std.meta.eql(self.key, @as(?model.NoteKey, snapshot.key))) {
+            snapshot.deinit();
+            return error.RevisionChanged;
+        }
+        if (self.export_job != null) {
+            snapshot.deinit();
+            return error.DocumentExportBusy;
+        }
+        self.export_job = try document_export.Job.start(self.store, snapshot, format, chosen);
+        self.setExportStatus(switch (format) {
+            .html => "正在导出 HTML…",
+            .pdf => "正在导出 PDF…",
+            .markdown => "正在保存 Markdown…",
+        });
+        self.cx.scheduleRedrawAfterNs(50 * std.time.ns_per_ms);
+    }
+
+    fn exportFeedback(format: document_export.Format, result: document_export.Completion, other_title: ?[]const u8, buffer: []u8) []const u8 {
+        const label = format.label();
+        if (other_title) |title| {
+            if (result.source_fallbacks > 0)
+                return std.fmt.bufPrint(buffer, "已将「{s}」导出为 {s}，{d} 处保留为原文", .{ title, label, result.source_fallbacks }) catch "另一份笔记已导出，部分内容保留为原文";
+            return std.fmt.bufPrint(buffer, "已将「{s}」导出为 {s}", .{ title, label }) catch "另一份笔记已导出";
+        }
+        if (result.source_fallbacks > 0)
+            return std.fmt.bufPrint(buffer, "{s} 已导出，{d} 处保留为原文", .{ label, result.source_fallbacks }) catch "已导出，部分内容保留为原文";
+        return switch (format) {
+            .html => "HTML 已导出",
+            .pdf => "PDF 已导出",
+            .markdown => "Markdown 已另存",
+        };
+    }
+
+    fn pollDocumentExport(self: *View) void {
+        if (self.export_picker) |picker| {
+            if (picker.sheet.count()) |count| {
+                self.export_picker = null;
+                defer picker.sheet.deinit();
+                if (count != 1 or !std.meta.eql(self.key, @as(?model.NoteKey, picker.snapshot.key))) {
+                    picker.snapshot.deinit();
+                    return;
+                }
+                var buffer: [4096]u8 = undefined;
+                const chosen = picker.sheet.path(0, &buffer) catch |err| {
+                    picker.snapshot.deinit();
+                    self.showError(err);
+                    return;
+                };
+                self.acceptExportSelection(picker.snapshot, picker.format, chosen) catch |err| {
+                    self.showError(err);
+                    return;
+                };
+            }
+        }
+        if (self.export_job) |job| {
+            if (job.done.load(.acquire)) {
+                self.export_job = null;
+                defer job.deinit(false);
+                if (job.result) |result| {
+                    var buffer: [512]u8 = undefined;
+                    const same_note = std.meta.eql(self.key, @as(?model.NoteKey, job.snapshot.key));
+                    self.setExportStatus(exportFeedback(job.format, result, if (same_note) null else job.snapshot.title, &buffer));
+                } else |err| {
+                    self.setExportStatus(null);
+                    if (err != error.ExportCancelled) self.showError(err);
+                }
+            }
+        }
+        if (self.export_picker != null or self.export_job != null) self.cx.scheduleRedrawAfterNs(50 * std.time.ns_per_ms);
+    }
+
     fn chooseImage(self: *View) void {
         if (!self.acceptsNewEdits() or self.image_picker != null) return;
         const lease = self.lease orelse return;
@@ -2951,6 +4066,25 @@ const View = struct {
         }) orelse return false;
         defer pasted.deinit();
         self.queueImport(pasted.input) catch |err| self.importFailed(err);
+        return true;
+    }
+
+    fn pasteRichMarkdown(self: *View) bool {
+        if (self.source_mode or !self.acceptsNewEdits()) return false;
+        const input = self.input orelse return false;
+        if (input.state.read_only or input.state.imeIsComposing() or self.cx.focus_manager.getFocused() != input.input) return false;
+        const text = (editor_clipboard.readRichMarkdown(self.cx) catch |err| {
+            self.showError(err);
+            return true;
+        }) orelse return false;
+        defer self.cx.allocator.free(text);
+        if (text.len == 0) return false;
+        const head = input.state.cursor.offset;
+        const anchor = input.state.cursor.anchor orelse head;
+        const start = @min(anchor, head);
+        const end = @max(anchor, head);
+        const after = start + text.len;
+        input.state.replaceRangeWithSelection(start, end, text, .{ .anchor = after, .head = after }) catch |err| self.showError(err);
         return true;
     }
 
@@ -3054,6 +4188,21 @@ const View = struct {
         };
     }
 
+    const ImportCommit = struct {
+        view: *View,
+        ticket: sessions.ImportTicket,
+        markdown: []const u8,
+        before: sessions.Selection,
+        after: sessions.Selection,
+        generation: u64 = 0,
+
+        fn run(raw: *anyopaque) anyerror!void {
+            const self: *ImportCommit = @ptrCast(@alignCast(raw));
+            const change = try self.view.documents.completeImportWithSelection(self.ticket, self.markdown, self.before, self.after);
+            self.generation = change.after.revision;
+        }
+    };
+
     fn finishImport(self: *View, job: *editor_images.Import) !void {
         const imported = try job.result;
         const lease = job.ticket.stamp.lease;
@@ -3061,40 +4210,32 @@ const View = struct {
         const range = saved.pending_import orelse return error.StaleImport;
         const markdown = try editor_images.insertion(self.cx.allocator, saved.body_md, range, imported.relativePath());
         defer self.cx.allocator.free(markdown);
-        if (self.active and !self.lock_after_import and self.input != null and self.body_error == null) {
+        if (self.active and !self.lock_after_import and self.input != null) {
             const input = self.input.?;
             const caret = input.state.cursor.offset;
             const anchor = input.state.cursor.anchor orelse caret;
             const at_import = @min(caret, anchor) == range.start and @max(caret, anchor) == range.end;
             const inserted_end = range.start + markdown.len;
             const trailing_newlines = markdown.len - std.mem.trimEnd(u8, markdown, "\n").len;
-            const following_line = inserted_end + (2 - trailing_newlines);
-            try self.captureEditBoundary(saved);
-            try self.documents.completeImportInEditor(job.ticket, markdown);
-            const landed = try self.documents.snapshot(lease);
-            self.body_generation_seen = landed.body_generation;
-            if (input.state.replaceRangeChecked(range.start, range.end, markdown)) |_| {
-                input.value.?.set(input.state.getText());
-                if (at_import and inserted_end != following_line) {
-                    _ = input.state.setAccessibilitySelection(@intCast(following_line), @intCast(following_line));
-                } else if (!at_import) {
-                    const mapped_anchor = mapImportOffset(anchor, range, inserted_end);
-                    const mapped_caret = mapImportOffset(caret, range, inserted_end);
-                    _ = input.state.setAccessibilitySelection(@intCast(mapped_anchor), @intCast(mapped_caret));
-                }
-            } else |_| {
-                // The durable insertion succeeded. Reload the committed draft
-                // if the widget could not allocate an undo entry.
-                self.finishBoundary() catch |err| self.showError(err);
-                self.removeEditorRow();
-                self.editor_offset = following_line;
-                self.focus_pending = true;
-                self.body_dirty = true;
-            }
+            const final_len = saved.body_md.len - (range.end - range.start) + markdown.len;
+            const following_line = @min(final_len, inserted_end + (2 -| trailing_newlines));
+            const after: sessions.Selection = if (at_import) .caret(following_line) else .{
+                .anchor = mapImportOffset(anchor, range, inserted_end),
+                .head = mapImportOffset(caret, range, inserted_end),
+            };
+            if (input.state.doc.totalLength() != saved.body_md.len or self.body_generation_seen != saved.body_generation) return error.RevisionChanged;
+            var commit: ImportCommit = .{
+                .view = self,
+                .ticket = job.ticket,
+                .markdown = markdown,
+                .before = .{ .anchor = anchor, .head = caret },
+                .after = after,
+            };
+            try input.state.applyHistory(&.{.{ .start = range.start, .end = range.end, .text = markdown }}, .{ .anchor = after.anchor, .head = after.head }, &commit, ImportCommit.run);
+            self.afterDocumentChange(commit.generation);
         } else {
-            try self.finishBoundary();
             try self.documents.completeImport(job.ticket, markdown);
-            self.editing = false;
+            self.editing = self.input != null;
             self.reading_caret = range.start;
             self.editor_offset = null;
             self.source_mode = false;
@@ -3319,6 +4460,18 @@ const View = struct {
             error.AccessDenied => "请检查笔记目录权限",
             error.NoSpaceLeft => "磁盘空间不足",
             error.RecordTooLarge => "文档超过大小限制",
+            error.OrderedNumberLimit => "编号已到上限，可按 Shift＋Enter 直接换行",
+            error.OrderedSequenceTooLarge => "连续编号过多，可按 Shift＋Enter 直接换行",
+            error.OrderedIndentationUncertain => "无法安全保留嵌套编号，可按 Shift＋Enter 直接换行",
+            error.DocumentExportBusy => "正在导出笔记，请稍候",
+            error.ExportDestinationExists => "该文件已存在，请选择另一个文件名",
+            error.ExportPrivateDestination => "不能导出到应用的私有数据目录",
+            error.InvalidHtmlExportName => "请选择一个以 .html 或 .htm 结尾的新文件",
+            error.InvalidPdfExportName => "请选择一个以 .pdf 结尾的新文件",
+            error.InvalidMarkdownExportName => "请选择一个以 .md 结尾的新文件",
+            error.HtmlExportTooLarge, error.PdfPageLimit, error.PdfPrintLimit, error.PdfBlockLimit, error.PdfOutputLimit, error.PdfStructureLimit, error.ExportTooLarge => "导出内容超过限制，未写入文件",
+            error.PdfLayoutFailed, error.NativePdfWriteFailed, error.NativePdfUnavailable => "无法生成 PDF，未写入文件",
+            error.ClipboardUnavailable => "无法写入剪贴板",
             error.FileNotFound, error.Unavailable => "笔记已移动或删除",
             else => "操作失败，请重试",
         };
@@ -3326,7 +4479,10 @@ const View = struct {
 
     fn handleKey(self: *View, key: ui.events.KeyCode, mods: ui.events.Modifiers) ui.events.EventResult {
         if (!self.active or self.name_open.peek() or self.lock_choice.peek() or self.settings.open.peek() or self.manager.open.peek() or self.image_open.peek()) return .ignored;
-        if (key == .v and mods.super and !mods.shift and !mods.ctrl and !mods.alt and !self.search_open and self.pasteImage()) return .stop;
+        if (self.routeDocumentKey(key, mods)) return .stop;
+        if (key == .v and mods.super and !mods.shift and !mods.ctrl and !mods.alt and !self.search_open) {
+            if (self.pasteRichMarkdown() or self.pasteImage()) return .stop;
+        }
         if (key == .@"return" and mods.super and !mods.shift and !mods.ctrl and !mods.alt and !self.search_open) {
             if (self.input) |input| if (self.cx.focus_manager.getFocused() == input.input and !input.state.imeIsComposing()) {
                 if (self.editorImageLine() != null) {
@@ -3339,29 +4495,25 @@ const View = struct {
             self.enqueue(if (self.search_open) .search else .find_document);
             return .stop;
         }
-        if (key == .b and mods.super and !mods.ctrl and !mods.alt and !self.search_open and self.input != null) {
-            self.enqueue(.{ .format_inline = .bold });
-            return .stop;
-        }
-        if (key == .i and mods.super and !mods.ctrl and !mods.alt and !self.search_open and self.input != null) {
-            self.enqueue(.{ .format_inline = .italic });
-            return .stop;
-        }
-        if (key == .k and mods.super and !mods.ctrl and !mods.alt and !self.search_open and self.input != null) {
-            self.enqueue(.insert_link);
-            return .stop;
-        }
-        if (key == .grave and mods.super and !mods.ctrl and !mods.alt and !self.search_open and self.input != null) {
-            self.enqueue(.{ .format_inline = .code });
-            return .stop;
-        }
-        if (key == .x and mods.super and mods.shift and !mods.ctrl and !mods.alt and !self.search_open and self.input != null) {
-            self.enqueue(.{ .format_inline = .strikethrough });
-            return .stop;
-        }
-        if (key == .slash and mods.super and !mods.ctrl and !mods.alt and !self.search_open and self.input != null) {
-            self.enqueue(.open_insert_menu);
-            return .stop;
+        const formatting_body = if (self.input) |input|
+            self.acceptsNewEdits() and !self.source_mode and !input.state.read_only and !input.state.imeIsComposing() and
+                self.cx.focus_manager.getFocused() == input.input
+        else
+            false;
+        if (formatting_body and mods.super and !mods.ctrl and !mods.alt) {
+            const action: ?Action = switch (key) {
+                .b => if (!mods.shift) .{ .format_inline = .bold } else null,
+                .i => if (!mods.shift) .{ .format_inline = .italic } else null,
+                .k => if (!mods.shift) .insert_link else null,
+                .grave => if (!mods.shift) .{ .format_inline = .code } else null,
+                .x => if (mods.shift) .{ .format_inline = .strikethrough } else null,
+                .slash => if (!mods.shift) .open_insert_menu else null,
+                else => null,
+            };
+            if (action) |intent| {
+                self.enqueue(intent);
+                return .stop;
+            }
         }
         if (key == .s and mods.super and !mods.shift and !mods.ctrl and !mods.alt) {
             self.retrySave();
@@ -3401,10 +4553,141 @@ const View = struct {
         return .ignored;
     }
 
+    fn completeNoteHeading(raw: *anyopaque, a: std.mem.Allocator, candidate: NativeTextarea.Projection.HeadingInput) !?[]u8 {
+        const self: *View = @ptrCast(@alignCast(raw));
+        if (self.source_mode or !self.acceptsNewEdits() or !rich_projection.mayCompleteHeading(candidate.source, candidate.caret)) return null;
+        const native = (self.input orelse return null).state;
+        if (native.doc.revision != candidate.revision or native.read_only or native.imeIsComposing()) return null;
+        if (self.syntax_cache.get(candidate.revision)) |tree|
+            return rich_projection.completeHeading(a, tree, candidate.source, candidate.caret);
+        var checked = markdown_document.keyboardStructure(a, candidate.source, candidate.caret, .heading) catch return null;
+        defer checked.deinit();
+        return rich_projection.completeHeading(a, &checked, candidate.source, candidate.caret);
+    }
+
+    fn routeDocumentKey(self: *View, key: ui.events.KeyCode, mods: ui.events.Modifiers) bool {
+        if (self.source_mode or !self.acceptsNewEdits() or mods.super or mods.ctrl or mods.alt) return false;
+        if (key != .tab and (key != .@"return" or mods.shift)) return false;
+        const input = self.input orelse return false;
+        if (self.cx.focus_manager.getFocused() != input.input or input.state.imeIsComposing()) return false;
+        if (input.state.read_only) return false;
+        if (key != .tab and input.state.cursor.selection() != null) return false;
+        const caret = input.state.cursor.offset;
+        const source = input.state.getText();
+        if (self.syntax_cache.get(input.state.doc.revision)) |tree|
+            return self.routeParsedDocumentKey(input.state, tree, source, caret, key, mods, false);
+
+        // An asynchronously pending tree says nothing about current bytes.
+        // Only possible structure keys inspect current block syntax here;
+        // ordinary typing keeps its original native fast path.
+        const markup = key != .tab and rich_projection.mayNeedMarkupReturn(source, caret);
+        if (!markup and !rich_projection.mayNeedTableKey(source, caret)) return false;
+        var checked = markdown_document.keyboardStructure(self.cx.allocator, source, caret, if (markup) .continue_markup else .table) catch return false;
+        defer checked.deinit();
+        return self.routeParsedDocumentKey(input.state, &checked, source, caret, key, mods, !markup);
+    }
+
+    fn routeParsedDocumentKey(
+        self: *View,
+        input: *NativeTextarea,
+        tree: *const markdown_document.Parsed,
+        source: []const u8,
+        caret: usize,
+        key: ui.events.KeyCode,
+        mods: ui.events.Modifiers,
+        table_only: bool,
+    ) bool {
+        if (key == .tab) {
+            const range = rich_projection.adjacentTableCell(tree, caret, mods.shift) orelse return false;
+            return self.revealEditorRange(.{ .start = range.start, .end = range.end }, false);
+        }
+        return self.applyParsedReturn(input, tree, source, caret, table_only) catch |err| {
+            self.showError(err);
+            return true;
+        };
+    }
+
+    fn applyParsedReturn(self: *View, input: *NativeTextarea, tree: *const markdown_document.Parsed, source: []const u8, caret: usize, table_only: bool) !bool {
+        const line = tree.lineAt(caret) orelse return false;
+        const a = self.cx.allocator;
+        if (rich_projection.tableRow(tree, line) != null) {
+            const command = (try rich_projection.appendTableRow(a, tree, source, caret)) orelse return false;
+            defer command.deinit(a);
+            try applySourceCommand(input, command);
+            return true;
+        }
+        if (table_only) return false;
+        if (try rich_projection.enterQuote(a, tree, source, caret)) |command| {
+            defer command.deinit(a);
+            try applySourceCommand(input, command);
+            return true;
+        }
+        const command = (try rich_projection.enterList(a, tree, source, caret)) orelse return false;
+        defer command.deinit(a);
+        if (try rich_projection.renumberAfterEnter(a, tree, source, caret, command, @import("text_document.zig").max_edits_per_action - 1)) |planned| {
+            var numbered = planned;
+            defer numbered.deinit();
+            try self.applyNumberedCommand(input, command, numbered.edits);
+        } else try applySourceCommand(input, command);
+        return true;
+    }
+
+    fn applySourceCommand(input: *NativeTextarea, command: rich_projection.SourceCommand) !void {
+        try input.replaceRangeWithSelection(command.range.start, command.range.end, command.insert, .{ .anchor = command.caret, .head = command.caret });
+    }
+
+    const NumberedCommit = struct {
+        view: *View,
+        stamp: sessions.Stamp,
+        replacements: []const sessions.Replacement,
+        before: sessions.Selection,
+        after: sessions.Selection,
+        landed: ?u64 = null,
+
+        fn run(raw: *anyopaque) anyerror!void {
+            const self: *NumberedCommit = @ptrCast(@alignCast(raw));
+            const change = try self.view.documents.replaceBodyBatch(self.stamp, self.replacements, self.before, self.after);
+            self.landed = change.after.revision;
+        }
+    };
+
+    fn applyNumberedCommand(self: *View, input: *NativeTextarea, command: rich_projection.SourceCommand, numbered: []const rich_projection.NumberEdits.Edit) !void {
+        const lease = self.lease orelse return error.Unavailable;
+        const current = try self.documents.state(lease);
+        if (current.read_only) return error.ReadOnly;
+        if (self.body_generation_seen != current.body_generation or current.body_len != input.doc.totalLength()) return error.RevisionChanged;
+        const a = self.cx.allocator;
+        const count = 1 + numbered.len;
+        const notes = try a.alloc(sessions.Replacement, count);
+        defer a.free(notes);
+        const native = try a.alloc(NativeTransactions.Replacement, count);
+        defer a.free(native);
+        notes[0] = .{ .range = .{ .start = command.range.start, .end = command.range.end }, .text = command.insert };
+        for (notes[1..], numbered) |*edit, item|
+            edit.* = .{ .range = .{ .start = item.range.start, .end = item.range.end }, .text = item.text };
+        for (native, notes) |*edit, spec|
+            edit.* = .{ .start = spec.range.start, .end = spec.range.end, .text = spec.text };
+        var commit: NumberedCommit = .{
+            .view = self,
+            .stamp = current.stamp,
+            .replacements = notes,
+            .before = .caret(input.cursor.offset),
+            .after = .caret(command.caret),
+        };
+        // Stage the native layout before canonical commit. Failure in either
+        // layer leaves all numbers and the original selection unchanged.
+        try input.applyHistory(native, .{ .anchor = command.caret, .head = command.caret }, &commit, NumberedCommit.run);
+        self.afterDocumentChange(commit.landed.?);
+    }
+
     fn keyEvent(event: ui.events.Event, raw: ?*anyopaque) ui.events.EventResult {
         const self: *View = @ptrCast(@alignCast(raw.?));
         return switch (event) {
             .key_down => |key| self.handleKey(key.key, key.modifiers),
+            .mouse_move => blk: {
+                if (self.canvas_handle != null and self.active) self.redraw();
+                break :blk .ignored;
+            },
             else => .ignored,
         };
     }
@@ -3503,7 +4786,6 @@ const View = struct {
             return err;
         };
         self.resolveSaveFeedback();
-        try self.finishBoundary();
         self.cancelSaveTimer();
     }
 
@@ -3529,8 +4811,7 @@ const View = struct {
             if (self.lease) |lease| if (self.documents.snapshot(lease)) |document| {
                 if (document.save_error) |err| self.showSaveError(err) else if (self.save_banner) self.clearError();
                 if (self.body_generation_seen != document.body_generation) {
-                    self.editing = false;
-                    self.discardBoundary();
+                    self.editing = self.input != null;
                     self.body_dirty = true;
                 }
             } else |_| {} else if (self.key) |key| {
@@ -3547,6 +4828,7 @@ const View = struct {
         } else {
             self.showCard(.none);
             self.cancelImagePoll();
+            self.suspendSyntax();
             if (self.cx.focus_manager.getFocused()) |focused| {
                 if (focused == self.root or focused.isDescendantOf(self.root)) {
                     self.presentation_focus = self.cx.node_registry.handleFor(focused);
@@ -3556,6 +4838,7 @@ const View = struct {
             self.name_open.set(false);
             self.lock_choice.set(false);
             self.cancelImagePicker();
+            self.cancelExportPicker();
             self.settings.dismiss();
             self.manager.dismiss();
             self.clearEditorImage();
@@ -3590,10 +4873,13 @@ const View = struct {
         self.setFloatingHeader(null);
         self.disposed = true;
         self.cancelImagePicker();
+        self.cancelExportPicker();
+        if (self.export_job) |job| job.deinit(true);
+        self.export_job = null;
         self.cancelImagePoll();
+        self.clearSyntax();
         self.cancelSaveTimer();
         self.settleSave() catch {};
-        self.discardBoundary();
         self.clearEditorImage();
         if (self.import_timer) |timer| self.cx.clearTimer(timer);
         if (self.import_ticket) |ticket| self.documents.cancelImport(ticket) catch {};
@@ -3601,8 +4887,8 @@ const View = struct {
             job.deinit(self.cx.allocator);
         }
         self.clearImportInput();
-        self.resetBlockCache();
-        self.rendered_blocks.deinit(self.cx.allocator);
+        self.resetImageCache();
+        self.viewport_images.deinit(self.cx.allocator);
         self.find_model.deinit();
         self.tree_actions.deinit(self.cx.allocator);
         self.collapsed_branches.deinit(self.cx.allocator);
@@ -3680,106 +4966,9 @@ const TitleEdit = struct {
 const Click = struct {
     view: *View,
     action: Action,
-    block_node: ?*ui.Node = null,
-    source_map: ?*const ui.widgets.markdown.SourceMap = null,
-    code: ?CodeHit = null,
-
-    const CodeHit = struct { text: *ui.Node, viewport: *ui.Node, offset: usize };
 
     fn invoke(self: *Click) void {
-        var action = self.action;
-        if (action == .begin_block) {
-            const view = self.view;
-            const cx = view.cx;
-            const offset = if (self.code) |code| blk: {
-                if (code.viewport.globalRect().contains(cx.mouse_x, cx.mouse_y)) {
-                    if (ui.widgets.markdown.textOffsetAt(cx, code.text, cx.mouse_x, cx.mouse_y)) |byte| break :blk code.offset + byte;
-                }
-                break :blk code.offset;
-            } else if (self.source_map) |map|
-                map.offsetAt(cx, cx.mouse_x, cx.mouse_y)
-            else if (self.block_node) |node|
-                ui.widgets.markdown.textOffsetAt(cx, node, cx.mouse_x, cx.mouse_y)
-            else
-                action.begin_block.offset;
-            if (offset) |byte| {
-                const range = action.begin_block.range;
-                if (self.block_node != null and self.code == null) if (view.blocks_text) |body| {
-                    const absolute = range.start + byte;
-                    if (self.source_map != null) {
-                        if (View.taskCheckboxAt(body, absolute)) |line_start| {
-                            view.enqueue(.{ .toggle_task = line_start });
-                            return;
-                        }
-                    }
-                    if (cx.dispatcher.last_modifiers.super) {
-                        if (editor.findLinkAt(body, absolute)) |link| {
-                            view.openLink(link.url(body));
-                            return;
-                        }
-                    }
-                };
-                action.begin_block.offset = byte;
-            }
-        }
-        self.view.enqueue(action);
-    }
-};
-
-/// Drag-handle context for a rendered read-mode block. `rendered.index` tracks
-/// the live block index across reparses, so the drag callback always resolves
-/// the current position. The handle node itself is hovered-in via the row's
-/// on_hover/on_leave; dragging it reorders the owning block.
-const BlockHandle = struct {
-    view: *View,
-    rendered: *RenderedBlock,
-    handle: *ui.Node,
-
-    fn enter(self: *BlockHandle) void {
-        if (self.view.dragging_block != null) return;
-        self.handle.setDisplay(.flex);
-        self.view.redraw();
-    }
-
-    fn leave(self: *BlockHandle) void {
-        if (self.view.dragging_block != null) return;
-        self.handle.setDisplay(.none);
-        self.view.redraw();
-    }
-
-    fn drag(event: ui.interaction.drag.Event, raw: *anyopaque) void {
-        const self: *BlockHandle = @ptrCast(@alignCast(raw));
-        const view = self.view;
-        switch (event.phase) {
-            .start => {
-                view.dragging_block = self.rendered.index;
-                view.drag_target = null;
-                self.handle.setDisplay(.flex);
-                self.rendered.node.setOpacity(0.5);
-                view.redraw();
-            },
-            .move => {
-                const host = view.blocks_host orelse return;
-                const top = event.position_window.y - host.globalRect().y;
-                var target = view.blockAt(top);
-                // Cursor in the lower half of a block means "drop after it".
-                if (target < view.block_rows.len and top > view.block_rows[target].top + view.blockHeight(target) + block_gap / 2) target += 1;
-                view.drag_target = target;
-                view.redraw();
-            },
-            .end => {
-                view.finishBlockDrag();
-                self.rendered.node.setOpacity(1);
-                self.handle.setDisplay(.none);
-            },
-            .cancel => {
-                view.dragging_block = null;
-                view.drag_target = null;
-                self.rendered.node.setOpacity(1);
-                self.handle.setDisplay(.none);
-                view.redraw();
-            },
-        }
+        self.view.enqueue(self.action);
     }
 };
 
@@ -3893,6 +5082,7 @@ pub fn mount(request: contract.ContentMount, store: *Store, documents: *sessions
     self.root.behavior.interaction.tab_index = -1;
     self.root.behavior.events.capture_context = self;
     self.root.behavior.events.on_event_capture = View.keyEvent;
+    self.root.addBeforeRender(View.prepareEditorSyntax);
     self.main = try ui.box(cx, S.main(), .{});
     try self.root.appendChild(cx.allocator, self.main);
 
@@ -3954,6 +5144,17 @@ pub fn mount(request: contract.ContentMount, store: *Store, documents: *sessions
     }
     self.insert_menu = try self.mountInsertMenu(scope, toolbar);
     self.insert_menu.wrapper.setDisplay(.none);
+    const code_specs = [_]struct { action: Action, label: []const u8, icon: ui.SvgAsset, id: []const u8 }{
+        .{ .action = .copy_code_block, .label = "复制代码块", .icon = ui.icons.copy, .id = "notes.code.copy" },
+        .{ .action = .toggle_code_wrap, .label = "切换代码换行", .icon = ui.icons.wrap_text, .id = "notes.code.wrap" },
+    };
+    for (code_specs, 0..) |spec, i| {
+        const button = try self.toolHint(try self.actionButton(scope, spec.action, spec.label, spec.icon, true, spec.id), spec.label);
+        button.behavior.interaction.pointer_down_focus = .preserve;
+        button.setDisplay(.none);
+        self.code_buttons[i] = button;
+        try toolbar.appendChild(cx.allocator, button);
+    }
     const lock_click = try scope.createState(Click, .{ .view = self, .action = .toggle_read_only });
     self.lock = try ui.widgets.Button(.{
         .variant = .ghost,
@@ -3980,16 +5181,26 @@ pub fn mount(request: contract.ContentMount, store: *Store, documents: *sessions
         button.setDisplay(.none);
         try toolbar.appendChild(cx.allocator, button);
     }
-    self.document_menu = (try self.mountMore(scope, toolbar, &.{
+    const document_menu = try self.mountMore(scope, toolbar, &.{
         try self.menuItem(scope, "查看源码", .toggle_source, false),
         try self.menuItem(scope, "查看当前图片", .preview_editor_image, false),
+        try self.menuItem(scope, "导出 HTML…", .{ .export_document = .{ .format = .html } }, false),
+        try self.menuItem(scope, "导出 PDF…", .{ .export_document = .{ .format = .pdf } }, false),
+        try self.menuItem(scope, "另存为 Markdown…", .{ .export_document = .{ .format = .markdown } }, false),
         try self.menuItem(scope, "最近删除", .{ .manage = .recent }, false),
-    }, "notes.document.toolbar.more")).wrapper;
+    }, "notes.document.toolbar.more");
+    document_menu.button.behavior.interaction.pointer_down_focus = .preserve;
+    self.document_menu = document_menu.wrapper;
     self.find_button = try self.toolHint(try self.actionButton(scope, .find_document, "搜索当前文档", ui.icons.search, true, "notes.find.open"), "搜索当前文档");
     self.source_button = try self.toolHint(try self.actionButton(scope, .toggle_source, "切换 Markdown 源码", ui.icons.file_code, true, "notes.document.source"), "切换 Markdown 源码");
+    self.source_button.behavior.interaction.pointer_down_focus = .preserve;
     self.recent_button = try self.toolHint(try self.actionButton(scope, .{ .manage = .recent }, "最近删除", ui.icons.trash_2, true, "notes.document.recent"), "最近删除");
+    const export_menu = try self.mountExportMenu(scope, toolbar);
+    export_menu.button.behavior.interaction.pointer_down_focus = .preserve;
+    self.export_button = export_menu.wrapper;
     self.find_button.setDisplay(.none);
     try toolbar.insertChildBefore(cx.allocator, self.find_button, self.lock);
+    self.export_button.setDisplay(.none);
     for ([_]*ui.Node{ self.source_button, self.recent_button }) |button| {
         button.setDisplay(.none);
         try toolbar.appendChild(cx.allocator, button);
@@ -4024,6 +5235,12 @@ pub fn mount(request: contract.ContentMount, store: *Store, documents: *sessions
     }).mount(scope, cx);
     self.retry.meta.ownership.meta.test_id = "notes.save.retry";
     try self.banner.appendChild(cx.allocator, self.retry);
+    self.export_status = try ui.text(cx, "", S.text(13, 500, S.theme.current().fg_2));
+    S.theme.bindInk(self.export_status, "fg_2");
+    self.export_status.setStyle(cx.allocator, .margin, .{ .left = 24, .right = 24 });
+    self.export_status.meta.ownership.meta.test_id = "notes.export.status";
+    self.export_status.setDisplay(.none);
+    try self.main.appendChild(cx.allocator, self.export_status);
 
     const body_scroll = try ui.widgets.ScrollArea(.{ .rubber_band_y = false }).mount(scope, cx);
     self.body_scroll = body_scroll;
@@ -4142,8 +5359,142 @@ pub fn mount(request: contract.ContentMount, store: *Store, documents: *sessions
 
 test {
     _ = editor;
+    _ = rich_projection;
     _ = editor_images;
     _ = management;
+    _ = document_export;
+}
+
+test "notes HTML and PDF view capture only landed local draft and reject a late menu click" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    var store = try Store.init(a, io, temporary.dir);
+    defer store.deinit();
+    var documents = sessions.Sessions.init(a, &store);
+    defer documents.deinit();
+    const lib = try store.createLibrary("笔记导出测试");
+    const key = try store.createNote(lib, null, "导出测试");
+    _ = try store.changeNote(key, 1, .{ .save = .{ .title = "导出测试", .body_md = "已保存" } });
+    const cx = try ui.Cx.init(a, io);
+    defer cx.deinit();
+    cx.setViewport(900, 600);
+    try cx.setTestFrameStep(16);
+    cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    const instance = try mount(.{
+        .cx = cx,
+        .scope = scope,
+        .slot = cx.root.?,
+        .owner = .{ .session_id = @fromBackingInt(7), .generation = 1 },
+        .connection = .{ .protocol_id = "notes", .name = "笔记", .payload_version = 1, .payload = "{}" },
+    }, &store, &documents);
+    defer instance.vtable.unmount(instance.context);
+    const view = from(instance).?;
+    instance.vtable.presentation_changed.?(instance.context, .active);
+    try std.testing.expect(openNote(instance, key));
+    layoutTestFrames(cx);
+    const input = view.input.?;
+    cx.setFocus(input.input);
+    try std.testing.expect(input.state.setAccessibilitySelection(0, 0));
+    cx.handleTextInput("未保存的");
+    const visible = try view.captureDocumentExport();
+    defer visible.deinit();
+    try std.testing.expectEqualStrings("未保存的已保存", visible.body);
+    try std.testing.expect(view.export_picker == null and view.export_job == null);
+    var committed = try store.loadNote(a, key, .active);
+    defer committed.deinit();
+    try std.testing.expectEqualStrings("已保存", committed.value.body_md);
+    cx.handleImePreedit("候选", "候选".len);
+    try std.testing.expectError(error.InputComposition, view.captureDocumentExport());
+    input.state.cancelImeComposition();
+    cx.handleTextInput("后来");
+    try std.testing.expectEqualStrings("未保存的已保存", visible.body);
+    try std.testing.expectEqualStrings("未保存的后来已保存", input.state.getText());
+    view.enqueue(.{ .export_document = .{ .format = .pdf } });
+    const click_on_original = view.pending.?;
+    view.pending = null;
+    view.enqueue(.{ .export_document = .{ .format = .markdown } });
+    const save_original_markdown = view.pending.?;
+    view.pending = null;
+    const another = try store.createNote(lib, null, "另一笔记");
+    try view.selectNote(another);
+    try std.testing.expectError(error.RevisionChanged, view.perform(click_on_original));
+    try std.testing.expectError(error.RevisionChanged, view.perform(save_original_markdown));
+    try std.testing.expect(view.export_picker == null and view.export_job == null);
+}
+
+test "notes PDF view publishes a confirmed snapshot with supported math and does not mutate the draft" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    try temporary.dir.createDir(io, "isolated", .default_dir);
+    try temporary.dir.createDir(io, "output", .default_dir);
+    var private = try temporary.dir.openDir(io, "isolated", .{});
+    defer private.close(io);
+    var store = try Store.init(a, io, private);
+    defer store.deinit();
+    var documents = sessions.Sessions.init(a, &store);
+    defer documents.deinit();
+    const lib = try store.createLibrary("导出测试");
+    const key = try store.createNote(lib, null, "点击时正文");
+    _ = try store.changeNote(key, 1, .{ .save = .{ .title = "点击时正文", .body_md = "正文。\r\n\r\n公式 $x^2$" } });
+    const cx = try ui.Cx.init(a, io);
+    defer cx.deinit();
+    cx.setViewport(900, 600);
+    try cx.setTestFrameStep(16);
+    cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    const instance = try mount(.{
+        .cx = cx,
+        .scope = scope,
+        .slot = cx.root.?,
+        .owner = .{ .session_id = @fromBackingInt(7), .generation = 1 },
+        .connection = .{ .protocol_id = "notes", .name = "笔记", .payload_version = 1, .payload = "{}" },
+    }, &store, &documents);
+    defer instance.vtable.unmount(instance.context);
+    const view = from(instance).?;
+    instance.vtable.presentation_changed.?(instance.context, .active);
+    try std.testing.expect(openNote(instance, key));
+    layoutTestFrames(cx);
+    const text = view.input.?;
+    const root = try temporary.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(root);
+    const path = try std.fs.path.join(a, &.{ root, "output", "export.pdf" });
+    defer a.free(path);
+    var name: [192:0]u8 = undefined;
+    const snapshot = try view.captureDocumentExport();
+    try std.testing.expectEqualStrings("点击时正文.pdf", snapshot.suggestedName(.pdf, &name));
+    try std.testing.expectEqualStrings("点击时正文.html", snapshot.suggestedName(.html, &name));
+    try std.testing.expectError(error.FileNotFound, temporary.dir.statFile(io, "output/export.pdf", .{}));
+
+    // Simulate only the already-confirmed picker result; no real save panel.
+    try view.acceptExportSelection(snapshot, .pdf, path);
+    const job = view.export_job.?;
+    try std.testing.expectEqualStrings("正在导出 PDF…", view.export_status.getText().?.content);
+    cx.setFocus(text.input);
+    try std.testing.expect(text.state.setAccessibilitySelection(0, 0));
+    cx.handleTextInput("后来增加的");
+    while (!job.done.load(.acquire)) try std.Io.sleep(io, .fromMilliseconds(1), .awake);
+    try std.testing.expectEqual(@as(usize, 1), (try job.result).pages);
+    try std.testing.expectEqual(@as(usize, 0), (try job.result).source_fallbacks);
+    view.pollDocumentExport();
+    try std.testing.expect(view.export_job == null);
+    try std.testing.expectEqualStrings("PDF 已导出", view.export_status.getText().?.content);
+    try std.testing.expect(std.mem.startsWith(u8, text.state.getText(), "后来增加的正文"));
+    const bytes = try temporary.dir.readFileAlloc(io, "output/export.pdf", a, .limited(512 * 1024));
+    defer a.free(bytes);
+    try std.testing.expect(std.mem.startsWith(u8, bytes, "%PDF-"));
+    try std.testing.expect(std.mem.endsWith(u8, std.mem.trimEnd(u8, bytes, "\r\n"), "%%EOF"));
+    var committed = try store.loadNote(a, key, .active);
+    defer committed.deinit();
+    try std.testing.expectEqualStrings("正文。\r\n\r\n公式 $x^2$", committed.value.body_md);
+    var status: [512]u8 = undefined;
+    try std.testing.expectEqualStrings("已将「旧笔记」导出为 PDF，2 处保留为原文", View.exportFeedback(.pdf, .{ .source_fallbacks = 2 }, "旧笔记", &status));
 }
 
 test "notes renderer preserves the live Textarea and blocks navigation on save failure" {
@@ -4214,6 +5565,27 @@ test "notes renderer preserves the live Textarea and blocks navigation on save f
     try std.testing.expectEqualStrings("运行 `nginx -t`", (try documents.snapshot(view.lease.?)).body_md);
     try std.testing.expectEqualStrings("运行 `nginx -t`", view.input.?.state.getText());
     try std.testing.expectEqual(active, cx.focus_manager.getFocused().?);
+
+    const generation = (try documents.state(view.lease.?)).body_generation;
+    const end = "运行 `nginx -t`".len;
+    try std.testing.expect(view.input.?.state.setAccessibilitySelection(0, @intCast(end)));
+    try view.perform(.toggle_source);
+    layoutTestFrames(cx);
+    try std.testing.expect(view.source_mode);
+    try std.testing.expectEqual(active, view.input.?.input);
+    try std.testing.expectEqual(@as(?usize, 0), view.input.?.state.cursor.anchor);
+    try std.testing.expectEqual(end, view.input.?.state.cursor.offset);
+    try std.testing.expectEqual(generation, (try documents.state(view.lease.?)).body_generation);
+    try std.testing.expect(view.input.?.state.setAccessibilitySelection(@intCast(end), @intCast(end)));
+    cx.handleTextInput("\n\n附录 🧪");
+    try view.perform(.toggle_source);
+    layoutTestFrames(cx);
+    try std.testing.expect(!view.source_mode);
+    try std.testing.expectEqual(active, view.input.?.input);
+    try std.testing.expectEqualStrings("运行 `nginx -t`\n\n附录 🧪", view.input.?.state.getText());
+    cx.handleKeyDown(.z, .{ .super = true });
+    try std.testing.expectEqualStrings("运行 `nginx -t`", view.input.?.state.getText());
+    try std.testing.expectEqualStrings("运行 `nginx -t`", (try documents.snapshot(view.lease.?)).body_md);
 
     var denied = io.vtable.*;
     denied.dirRename = TestIo.failRename;
@@ -4561,6 +5933,10 @@ test "notes renderer preserves the live Textarea and blocks navigation on save f
     for (0..model.max_title) |i| @memcpy(long_title[i * "证".len ..][0.."证".len], "证");
     cx.setFocus(heading.node);
     heading.state.selectAll();
+    cx.handleKeyDown(.b, .{ .super = true });
+    layoutTestFrames(cx);
+    try std.testing.expectEqual(heading.node, cx.focus_manager.getFocused().?);
+    try std.testing.expectEqualStrings("隐藏期间保存的草稿", view.input.?.state.getText());
     cx.handleTextInput(&long_title);
     try std.testing.expectEqualStrings(&long_title, heading.state.getText());
     cx.handleTextInput("续");
@@ -4700,7 +6076,7 @@ test "notes search gates saves and restores scope selection and scroll" {
     store.io = io;
     cx.handleKeyDown(.escape, .{});
     layoutTestFrames(cx);
-    try std.testing.expect(!view.search_open and view.input == null);
+    try std.testing.expect(!view.search_open and view.input != null);
     try std.testing.expectEqual(view.root, cx.focus_manager.getFocused().?);
     cx.handleKeyDown(.escape, .{});
     layoutTestFrames(cx);
@@ -4751,7 +6127,7 @@ fn waitForSearchTest(view: *View) !void {
     return error.SearchTestTimeout;
 }
 
-test "notes renderer reuses shifted blocks and bounds visible work while retaining the editor" {
+test "notes native document bounds visible work while retaining its canvas, state and source mapping" {
     const previous_theme = S.theme.currentName();
     defer S.theme.select(previous_theme);
     S.theme.select(.dark);
@@ -4791,7 +6167,12 @@ test "notes renderer reuses shifted blocks and bounds visible work while retaini
     instance.vtable.presentation_changed.?(instance.context, .active);
     try std.testing.expect(openNote(instance, key));
     layoutTestFrames(cx);
-    try std.testing.expectEqual(@as(usize, 240), view.block_rows.len);
+    const input = view.input orelse return error.TestExpectedEqual;
+    const tree = view.syntax_cache.get(input.state.doc.revision) orelse return error.TestExpectedEqual;
+    var parsed_blocks: usize = 0;
+    var child = tree.nodes[0].first_child;
+    while (child) |id| : (child = tree.nodes[id].next_sibling) parsed_blocks += 1;
+    try std.testing.expectEqual(@as(usize, 240), parsed_blocks);
     const cite_range: queries.Range = .{ .start_byte = 0, .end_byte = "段落".len };
     const revision = (try documents.snapshot(view.lease.?)).stamp.base_revision;
     view.source_range = .{ .revision = revision, .range = cite_range };
@@ -4800,8 +6181,9 @@ test "notes renderer reuses shifted blocks and bounds visible work while retaini
     try std.testing.expect(!view.revealSource());
     try std.testing.expect(view.source_range == null);
     view.clearError();
-    try std.testing.expect(view.rendered_blocks.items.len < 60);
-    try std.testing.expect(view.block_rows[239].rendered == null);
+    const list = input.state.vl_state.?;
+    try std.testing.expect(list.pool_nodes.len < 60);
+    try std.testing.expect(input.state.visibleSourceOffsets().end < text.items.len / 2);
     const heading = view.title.?.node;
     const timestamp_labels = view.timestamp_labels.?;
     const created_rect = timestamp_labels[0].globalRect();
@@ -4810,16 +6192,6 @@ test "notes renderer reuses shifted blocks and bounds visible work while retaini
     try std.testing.expectApproxEqAbs(heading.globalRect().x, created_rect.x, 0.01);
     try std.testing.expect(created_rect.y >= heading.globalRect().y + heading.globalRect().h);
     try std.testing.expect(created_rect.x + created_rect.w <= updated_rect.x);
-    try std.testing.expectApproxEqAbs(@as(f32, 790), view.block_rows[2].rendered.?.node.globalRect().w, 0.01);
-
-    const block = view.block_rows[0].rendered.?.edit.?.block_node.?;
-    const rect = block.globalRect();
-    cx.handleMouseDown(rect.x + rect.w - 2, rect.y + rect.h / 2, .{});
-    cx.handleMouseUp(rect.x + rect.w - 2, rect.y + rect.h / 2);
-    layoutTestFrames(cx);
-    try std.testing.expect(view.input != null);
-    const input = view.input.?;
-    try std.testing.expectEqual("alpha\n段落 0 **内容**".len, input.state.cursor.offset);
     const viewport = view.body_scroll.container.globalRect();
     const editor_rect = input.input.globalRect();
     const header_rect = heading.parent.?.globalRect();
@@ -4829,8 +6201,8 @@ test "notes renderer reuses shifted blocks and bounds visible work while retaini
         editor_rect.y - header_rect.y - header_rect.h,
         viewport.y + viewport.h - editor_rect.y - editor_rect.h,
     }) |inset| try std.testing.expectApproxEqAbs(@as(f32, 48), inset, 0.01);
-    const list = input.state.vl_state.?;
     try std.testing.expect(list.container_node.style.overflow_fade() == null);
+    try std.testing.expectApproxEqAbs(@as(f32, 790), editor_rect.w, 0.01);
     const bottom = list.scroll_state.maxScrollY();
     try std.testing.expect(bottom > 0);
     for ([_]f32{ 120, -120 }) |dy| {
@@ -4859,43 +6231,36 @@ test "notes renderer reuses shifted blocks and bounds visible work while retaini
     try std.testing.expectEqual(S.theme.current().fg_1, view.title.?.state.text_display_node.?.getText().?.color);
 
     try std.testing.expectEqual(parses_before_theme, view.render_counts.parses);
-    view.enqueue(.end_block);
-    layoutTestFrames(cx);
-    const retained = view.block_rows[2].rendered.?.node;
-    view.enqueue(.{ .begin_block = .{ .range = view.block_ranges[0] } });
-    layoutTestFrames(cx);
+    cx.setFocus(input.input);
     const active_input = view.input.?;
-
     var long_line: [740 * "段".len]u8 = undefined;
     for (0..740) |i| @memcpy(long_line[i * "段".len ..][0.."段".len], "段");
     const replacement = try std.mem.concat(a, u8, &.{ &long_line, "\n\n新增一段" });
     defer a.free(replacement);
     // Replace across the first two logical lines as one document selection.
-    try std.testing.expect(active_input.state.setAccessibilitySelection(0, @intCast(view.block_ranges[0].end)));
+    try std.testing.expect(active_input.state.setAccessibilitySelection(0, @intCast("alpha\n段落 0 **内容**".len)));
     cx.handleTextInput(replacement);
     try std.testing.expectEqual(active_input.input, view.input.?.input);
     try std.testing.expect(std.mem.startsWith(u8, active_input.state.getText(), replacement));
     try std.testing.expect(std.mem.startsWith(u8, (try documents.snapshot(view.lease.?)).body_md, replacement));
-    view.enqueue(.end_block);
     layoutTestFrames(cx);
-    try std.testing.expectEqual(@as(usize, 241), view.block_rows.len);
-    try std.testing.expectEqual(retained, view.block_rows[3].rendered.?.node);
+    const updated_tree = view.syntax_cache.get(input.state.doc.revision) orelse return error.TestExpectedEqual;
+    parsed_blocks = 0;
+    child = updated_tree.nodes[0].first_child;
+    while (child) |id| : (child = updated_tree.nodes[id].next_sibling) parsed_blocks += 1;
+    try std.testing.expectEqual(@as(usize, 241), parsed_blocks);
+    try std.testing.expectEqual(input.input, view.input.?.input);
     try std.testing.expectEqual(heading, view.title.?.node);
-    const action = view.block_rows[3].rendered.?.edit.?.action.begin_block.range;
-    try std.testing.expectEqual(view.block_ranges[3].start, action.start);
-
-    const scroll = view.body_scroll;
-    ui.widgets.scroll_area.setScrollY(scroll.state, scroll.content, scroll.state.maxScrollY());
+    ui.widgets.scroll_area.setScrollY(list.scroll_state, list.content_node, list.scroll_state.maxScrollY());
     layoutTestFrames(cx);
-    try std.testing.expect(view.block_rows[239].rendered != null);
-    try std.testing.expect(view.block_rows[3].rendered == null);
-    try std.testing.expect(view.rendered_blocks.items.len < 60);
+    try std.testing.expect(input.state.visibleSourceOffsets().start > active_input.state.getText().len / 2);
+    try std.testing.expect(list.pool_nodes.len < 60);
 
     const clean_resume = view.render_counts;
     const before_hide = try a.dupe(u8, (try documents.snapshot(view.lease.?)).body_md);
     defer a.free(before_hide);
     instance.vtable.presentation_changed.?(instance.context, .hidden);
-    view.bodyChanged("隐藏页面的过期输入事件");
+    try std.testing.expectError(error.ReadOnly, view.acceptReplacement(.{ .start = 0, .end = 0, .text = "隐藏页面的过期输入事件", .revision = 0, .before = .{ .anchor = 0, .head = 0 }, .after = .{ .anchor = 0, .head = 0 } }));
     try std.testing.expectEqualStrings(before_hide, (try documents.snapshot(view.lease.?)).body_md);
     view.root.setDisplay(.none);
     for (0..625) |_| {
@@ -4910,12 +6275,13 @@ test "notes renderer reuses shifted blocks and bounds visible work while retaini
     try std.testing.expectEqual(clean_resume.parses, view.render_counts.parses);
     try std.testing.expectEqual(clean_resume.mounts, view.render_counts.mounts);
 
-    view.enqueue(.end_block);
-    layoutTestFrames(cx);
     try view.flushDraft();
-    try view.selectSource(.{ .key = key, .revision = 1, .range = .{ .start_byte = 5, .end_byte = 8 } });
+    const committed = try documents.state(view.lease.?);
+    try view.selectSource(.{ .key = key, .revision = committed.stamp.base_revision, .range = .{ .start_byte = 3, .end_byte = 6 } });
     layoutTestFrames(cx);
-    try std.testing.expectApproxEqAbs(@as(f32, 0), scroll.state.scroll_y, 0.01);
+    try std.testing.expectEqual(@as(?usize, 3), input.state.cursor.anchor);
+    try std.testing.expectEqual(@as(usize, 6), input.state.cursor.offset);
+    try std.testing.expectApproxEqAbs(@as(f32, 0), list.scroll_state.scroll_y, 0.01);
     const before_update = view.render_counts;
     instance.vtable.presentation_changed.?(instance.context, .occluded);
     for ([_][]const u8{ "第一次后台变更", "最终后台变更" }) |changed_body| {
@@ -4929,9 +6295,496 @@ test "notes renderer reuses shifted blocks and bounds visible work while retaini
     try std.testing.expectEqualDeep(before_update, view.render_counts);
     instance.vtable.presentation_changed.?(instance.context, .active);
     layoutTestFrames(cx);
-    try std.testing.expectEqual(before_update.parses + 1, view.render_counts.parses);
-    try std.testing.expectEqual(@as(usize, 1), view.block_rows.len);
-    try std.testing.expectEqualStrings("最终后台变更", view.blocks_text.?);
+    try std.testing.expectEqual(input.input, view.input.?.input);
+    try std.testing.expectEqualStrings("最终后台变更", view.input.?.state.getText());
+    try std.testing.expect(view.syntax_cache.get(view.input.?.state.doc.revision) != null);
+}
+
+const NotePaintFrames = struct {
+    fn visible(root: *ui.Node, text: []const u8) bool {
+        if (!root.isDisplayedInTree()) return false;
+        if (root.getText()) |data| if (std.mem.eql(u8, text, data.content)) return true;
+        for (root.children.items) |child| if (visible(child, text)) return true;
+        return false;
+    }
+    fn settleSyntax(view: *View, cx_: *ui.Cx) !void {
+        const input = view.input.?.state;
+        for (0..4) |_| {
+            if (view.syntax_cache.get(input.doc.revision) != null) return;
+            _ = try view.refreshSyntax(input);
+            if (view.syntax_cache.job) |job| while (!job.done.load(.acquire)) std.Thread.yield() catch {};
+            layoutTestFrames(cx_);
+        }
+        try std.testing.expect(view.syntax_cache.get(input.doc.revision) != null);
+    }
+    fn dump(root: *ui.Node) void {
+        if (!root.isDisplayedInTree()) return;
+        if (root.getText()) |text| if (text.content.len > 0) std.debug.print(" [{s}]", .{text.content});
+        for (root.children.items) |child| dump(child);
+    }
+    fn expect(cx_: *ui.Cx, root: *ui.Node, label: []const u8) !void {
+        var painted: usize = 0;
+        for (0..68) |_| {
+            cx_.advanceFrameClock();
+            cx_.layout();
+            _ = cx_.render();
+            if (visible(root, label)) painted += 1;
+        }
+        if (painted != 68) {
+            std.debug.print("native markup '{s}': visible in {d}/68 frames; actual", .{ label, painted });
+            dump(root);
+            std.debug.print("\n", .{});
+        }
+        try std.testing.expectEqual(@as(usize, 68), painted);
+    }
+};
+
+test "notes native heading typing keeps the marker visible on every paint" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    var store = try Store.init(a, io, temporary.dir);
+    defer store.deinit();
+    var documents = sessions.Sessions.init(a, &store);
+    defer documents.deinit();
+    const library = try store.createLibrary("编辑");
+    const key = try store.createNote(library, null, "标题");
+    const cx = try ui.Cx.init(a, io);
+    defer cx.deinit();
+    cx.setViewport(880, 620);
+    try cx.setTestFrameStep(16);
+    cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    const instance = try mount(.{
+        .cx = cx,
+        .scope = scope,
+        .slot = cx.root.?,
+        .owner = .{ .session_id = @fromBackingInt(7), .generation = 1 },
+        .connection = .{ .protocol_id = "notes", .name = "笔记", .payload_version = 1, .payload = "{}" },
+    }, &store, &documents);
+    defer instance.vtable.unmount(instance.context);
+    const view = from(instance).?;
+    instance.vtable.presentation_changed.?(instance.context, .active);
+    try std.testing.expect(openNote(instance, key));
+    layoutTestFrames(cx);
+    const input = view.input.?;
+    cx.setFocus(input.input);
+    layoutTestFrames(cx);
+    cx.handleTextInput("#");
+    try NotePaintFrames.expect(cx, input.input, "#");
+    cx.handleTextInput("#");
+    try NotePaintFrames.expect(cx, input.input, "##");
+    cx.handleTextInput(" ");
+    try NotePaintFrames.expect(cx, input.input, "## ");
+    // Marked text is painted by the native IME in source coordinates; it
+    // must not format or save those bytes as if the candidate were committed.
+    cx.handleImePreedit("ni", 2);
+    try NotePaintFrames.expect(cx, input.input, "## ni");
+    try std.testing.expectEqualStrings("## ", input.state.getText());
+    cx.handleImePreedit("", 0);
+    try NotePaintFrames.expect(cx, input.input, "## ");
+    try std.testing.expectEqualStrings("## ", (try documents.snapshot(view.lease.?)).body_md);
+    cx.handleImePreedit("ni", 2);
+    cx.handleImeCommit("你");
+    try NotePaintFrames.expect(cx, input.input, "你");
+    cx.handleTextInput("好");
+    try NotePaintFrames.expect(cx, input.input, "你好");
+    try std.testing.expectEqualStrings("## 你好", (try documents.snapshot(view.lease.?)).body_md);
+    // Move back to the opening syntax, then leave: no revision is needed
+    // for the caret-specific reveal; a completed heading still reads cleanly.
+    try std.testing.expect(input.state.setAccessibilitySelection(2, 2));
+    try NotePaintFrames.expect(cx, input.input, "## 你好");
+    try std.testing.expect(input.state.setAccessibilitySelection("## 你好".len, "## 你好".len));
+    try NotePaintFrames.expect(cx, input.input, "你好");
+    try view.perform(.toggle_source);
+    layoutTestFrames(cx);
+    try NotePaintFrames.expect(cx, view.input.?.input, "## 你好");
+}
+
+test "notes native incremental markup stays stable at each input and undo boundary" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    var store = try Store.init(a, io, temporary.dir);
+    defer store.deinit();
+    var documents = sessions.Sessions.init(a, &store);
+    defer documents.deinit();
+    const library = try store.createLibrary("编辑");
+    const key = try store.createNote(library, null, "标题");
+    const cx = try ui.Cx.init(a, io);
+    defer cx.deinit();
+    cx.setViewport(880, 620);
+    try cx.setTestFrameStep(16);
+    cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    const instance = try mount(.{
+        .cx = cx,
+        .scope = scope,
+        .slot = cx.root.?,
+        .owner = .{ .session_id = @fromBackingInt(7), .generation = 1 },
+        .connection = .{ .protocol_id = "notes", .name = "笔记", .payload_version = 1, .payload = "{}" },
+    }, &store, &documents);
+    defer instance.vtable.unmount(instance.context);
+    const view = from(instance).?;
+    instance.vtable.presentation_changed.?(instance.context, .active);
+    try std.testing.expect(openNote(instance, key));
+    layoutTestFrames(cx);
+    const input = view.input.?;
+    cx.setFocus(input.input);
+    layoutTestFrames(cx);
+    const Step = struct { typed: []const u8, shown: []const u8 };
+    const cases = [_][]const Step{
+        &.{ .{ .typed = "*", .shown = "*" }, .{ .typed = "*", .shown = "**" }, .{ .typed = "词", .shown = "**词" }, .{ .typed = "*", .shown = "**词*" }, .{ .typed = "*", .shown = "词" } },
+        &.{ .{ .typed = "_", .shown = "_" }, .{ .typed = "词", .shown = "_词" }, .{ .typed = "_", .shown = "词" } },
+        &.{ .{ .typed = "`", .shown = "`" }, .{ .typed = "x", .shown = "`x" }, .{ .typed = "`", .shown = "x" } },
+        &.{ .{ .typed = "-", .shown = "-" }, .{ .typed = " ", .shown = "• " }, .{ .typed = "项", .shown = "• 项" } },
+        &.{ .{ .typed = "+", .shown = "+" }, .{ .typed = " ", .shown = "• " } },
+        &.{ .{ .typed = "1", .shown = "1" }, .{ .typed = ".", .shown = "1." }, .{ .typed = " 项", .shown = "1. 项" } },
+        &.{ .{ .typed = ">", .shown = ">" }, .{ .typed = " ", .shown = "> " }, .{ .typed = "引文", .shown = "> 引文" } },
+        &.{ .{ .typed = "`", .shown = "`" }, .{ .typed = "`", .shown = "``" }, .{ .typed = "`", .shown = "```" }, .{ .typed = "zig", .shown = "```zig" } },
+        &.{ .{ .typed = "[", .shown = "[" }, .{ .typed = "例]", .shown = "[例]" }, .{ .typed = "(url", .shown = "[例](url" }, .{ .typed = ")", .shown = "例" } },
+        &.{ .{ .typed = "#", .shown = "#" }, .{ .typed = "tag", .shown = "#tag" } },
+        &.{ .{ .typed = "中🪶", .shown = "中🪶" }, .{ .typed = "#", .shown = "中🪶#" }, .{ .typed = "一", .shown = "中🪶#一" } },
+        &.{ .{ .typed = "|", .shown = "|" }, .{ .typed = " 单元 ", .shown = "| 单元 " }, .{ .typed = "|", .shown = "| 单元 |" }, .{ .typed = "\n| --- |", .shown = "单元" } },
+    };
+    var failures: usize = 0;
+    for (cases) |steps| {
+        try input.state.replaceRangeWithSelection(0, input.state.getText().len, "", .{ .anchor = 0, .head = 0 });
+        layoutTestFrames(cx);
+        var literal: std.ArrayList(u8) = .empty;
+        defer literal.deinit(a);
+        for (steps) |step| {
+            cx.handleTextInput(step.typed);
+            try literal.appendSlice(a, step.typed);
+            try std.testing.expectEqualStrings(literal.items, input.state.getText());
+            NotePaintFrames.expect(cx, input.input, step.shown) catch {
+                failures += 1;
+            };
+        }
+        cx.handleKeyDown(.z, .{ .super = true });
+        try std.testing.expectEqualStrings(literal.items[0 .. literal.items.len - steps[steps.len - 1].typed.len], input.state.getText());
+        try NotePaintFrames.expect(cx, input.input, steps[steps.len - 2].shown);
+        cx.handleKeyDown(.z, .{ .super = true, .shift = true });
+        try std.testing.expectEqualStrings(literal.items, input.state.getText());
+        try NotePaintFrames.expect(cx, input.input, steps[steps.len - 1].shown);
+    }
+    try std.testing.expectEqual(@as(usize, 0), failures);
+    // Exercise ordinary native deletion, not just model-level replacements.
+    try input.state.replaceRangeWithSelection(0, input.state.getText().len, "**词**", .{ .anchor = "**词**".len, .head = "**词**".len });
+    cx.handleKeyDown(.delete, .{});
+    try NotePaintFrames.expect(cx, input.input, "**词*");
+    try std.testing.expectEqualStrings("**词*", (try documents.snapshot(view.lease.?)).body_md);
+    // The asynchronous document path must keep incomplete syntax at the
+    // caret visible both without a tree and after it catches up. The rest
+    // of this note is intentionally outside the editor viewport.
+    var padding: std.ArrayList(u8) = .empty;
+    defer padding.deinit(a);
+    for (0..1050) |_| try padding.appendSlice(a, "\n\n0123456789abcdef0123456789abcdef");
+    try input.state.replaceRangeWithSelection(0, input.state.getText().len, padding.items, .{ .anchor = 0, .head = 0 });
+    cx.handleTextInput("#");
+    try std.testing.expect(view.syntax_cache.get(input.state.doc.revision) == null);
+    try NotePaintFrames.expect(cx, input.input, "#");
+    try NotePaintFrames.settleSyntax(view, cx);
+    try NotePaintFrames.expect(cx, input.input, "#");
+    cx.handleTextInput(" 甲");
+    try NotePaintFrames.expect(cx, input.input, "甲");
+    try NotePaintFrames.settleSyntax(view, cx);
+    try NotePaintFrames.expect(cx, input.input, "甲");
+    // Edit a non-first line with verified surrounding scope. Its immediate
+    // Rich label and its later full-AST label must match over multiple edits.
+    const pre = "# 前言\n\n正文\n\n# 后记\n\n```txt\n\n# 代码\n\n```";
+    const long_body = try std.mem.concat(a, u8, &.{ pre, padding.items });
+    defer a.free(long_body);
+    try input.state.replaceRangeWithSelection(0, input.state.getText().len, long_body, .{ .anchor = 0, .head = 0 });
+    try NotePaintFrames.settleSyntax(view, cx);
+    const title = std.mem.find(u8, pre, "正文").?;
+    try input.state.replaceRangeWithSelection(title, title + "正文".len, "# 乙", .{ .anchor = title + "# 乙".len, .head = title + "# 乙".len });
+    try NotePaintFrames.expect(cx, input.input, "前言");
+    try NotePaintFrames.expect(cx, input.input, "后记");
+    try NotePaintFrames.expect(cx, input.input, "乙");
+    cx.handleTextInput("丙");
+    try NotePaintFrames.expect(cx, input.input, "乙丙");
+    try NotePaintFrames.settleSyntax(view, cx);
+    try NotePaintFrames.expect(cx, input.input, "乙丙");
+    // The exact same bytes inside an outer fenced block are plain code even
+    // between blank lines. A single-line accelerator must never guess here.
+    const code_start = std.mem.find(u8, input.state.getText(), "# 代码").?;
+    const at = code_start + "# 代码".len;
+    try std.testing.expect(input.state.setAccessibilitySelection(@intCast(at), @intCast(at)));
+    cx.handleTextInput("甲");
+    try NotePaintFrames.expect(cx, input.input, "# 代码甲");
+    try NotePaintFrames.settleSyntax(view, cx);
+    try NotePaintFrames.expect(cx, input.input, "# 代码甲");
+    const blank = input.state.doc.getLineStart(1);
+    try std.testing.expect(input.state.setAccessibilitySelection(@intCast(blank), @intCast(blank)));
+    cx.handleTextInput("#");
+    try NotePaintFrames.expect(cx, input.input, "#");
+    cx.handleTextInput(" 新标题");
+    try NotePaintFrames.expect(cx, input.input, "新标题");
+    try NotePaintFrames.settleSyntax(view, cx);
+    try NotePaintFrames.expect(cx, input.input, "新标题");
+}
+
+const StructuralKeyTest = struct {
+    const Input = enum { enter, shift_enter, space, source_space, pending_enter, pending_space, ime_space };
+
+    fn scenario(source: []const u8, position: usize, key_event: Input, expected: []const u8) !void {
+        const a = std.testing.allocator;
+        const io = std.testing.io;
+        var temporary = std.testing.tmpDir(.{});
+        defer temporary.cleanup();
+        var store = try Store.init(a, io, temporary.dir);
+        defer store.deinit();
+        var documents = sessions.Sessions.init(a, &store);
+        defer documents.deinit();
+        const library = try store.createLibrary("结构测试");
+        const key = try store.createNote(library, null, "测试");
+        _ = try store.changeNote(key, 1, .{ .save = .{ .title = "测试", .body_md = source } });
+        const cx = try ui.Cx.init(a, io);
+        defer cx.deinit();
+        cx.setViewport(900, 600);
+        try cx.setTestFrameStep(16);
+        cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+        const scope = try ui.Scope.init(a, null, cx.owner);
+        defer scope.dispose();
+        const instance = try mount(.{
+            .cx = cx,
+            .scope = scope,
+            .slot = cx.root.?,
+            .owner = .{ .session_id = @fromBackingInt(7), .generation = 1 },
+            .connection = .{ .protocol_id = "notes", .name = "笔记", .payload_version = 1, .payload = "{}" },
+        }, &store, &documents);
+        defer instance.vtable.unmount(instance.context);
+        const view = from(instance).?;
+        instance.vtable.presentation_changed.?(instance.context, .active);
+        try std.testing.expect(openNote(instance, key));
+        layoutTestFrames(cx);
+        const input = view.input.?;
+        if (key_event == .source_space) try view.perform(.toggle_source);
+        if (key_event == .pending_enter or key_event == .pending_space) {
+            view.syntax_cache.deinit();
+            try std.testing.expectEqual(rich_projection.SyntaxCache.Update.pending, try view.syntax_cache.synchronize(a, input.state.doc.revision, input.state.getText()));
+            try std.testing.expect(view.syntax_cache.get(input.state.doc.revision) == null);
+        }
+        cx.setFocus(input.input);
+        const caret: u32 = @intCast(position);
+        try std.testing.expect(input.state.setAccessibilitySelection(caret, caret));
+        switch (key_event) {
+            .enter, .pending_enter => cx.handleKeyDown(.@"return", .{}),
+            .shift_enter => cx.handleKeyDown(.@"return", .{ .shift = true }),
+            .space, .source_space, .pending_space => cx.handleTextInput(" "),
+            .ime_space => {
+                cx.handleImePreedit("待选", "待选".len);
+                cx.handleKeyDown(.@"return", .{});
+                try std.testing.expectEqualStrings(source, input.state.getText());
+                cx.handleImeCommit(" ");
+            },
+        }
+        try std.testing.expectEqualStrings(expected, input.state.getText());
+        try std.testing.expectEqualStrings(expected, (try documents.snapshot(view.lease.?)).body_md);
+        cx.handleKeyDown(.z, .{ .super = true });
+        try std.testing.expectEqualStrings(source, input.state.getText());
+        try std.testing.expectEqualStrings(source, (try documents.snapshot(view.lease.?)).body_md);
+        try std.testing.expectEqual(position, input.state.cursor.offset);
+        cx.handleKeyDown(.z, .{ .super = true, .shift = true });
+        try std.testing.expectEqualStrings(expected, input.state.getText());
+        try std.testing.expectEqualStrings(expected, (try documents.snapshot(view.lease.?)).body_md);
+    }
+};
+
+test "notes structural keyboard continues and exits native nested quotes" {
+    try StructuralKeyTest.scenario("> > 引用\r\n", "> > 引用".len, .enter, "> > 引用\r\n> > \r\n");
+    try StructuralKeyTest.scenario("> > 引用\r\n> > \r\n", "> > 引用\r\n> > ".len, .enter, "> > 引用\r\n> \r\n");
+    try StructuralKeyTest.scenario("> 外层\r\n无标记续文", "> 外层\r\n无标记续文".len, .enter, "> 外层\r\n无标记续文\r\n> ");
+    try StructuralKeyTest.scenario("> 引用", "> 引用".len, .shift_enter, "> 引用\n");
+    try StructuralKeyTest.scenario("> ## 标题", "> ## 标题".len, .enter, "> ## 标题\n");
+    const quote_code = "> ~~~text\n> > 看似引用";
+    try StructuralKeyTest.scenario(quote_code, quote_code.len, .enter, quote_code ++ "\n");
+}
+
+test "notes structural keyboard renumbers contiguous ordered siblings with one undo" {
+    const source = "> 9. [x] 本项\r\n> 10. 后项\r\n> 11. 后项二\r\n> 20. 保留断号\r\n";
+    const updated = "> 9. [x] 本项\r\n> 10. [ ] \r\n> 11. 后项\r\n> 12. 后项二\r\n> 20. 保留断号\r\n";
+    try StructuralKeyTest.scenario(source, "> 9. [x] 本项".len, .enter, updated);
+    const empty = "9) 本项\r\n10) \r\n11) 后项\r\n30) 断号\r\n";
+    try StructuralKeyTest.scenario(empty, "9) 本项\r\n10) ".len, .enter, "9) 本项\r\n\r\n10) 后项\r\n30) 断号\r\n");
+    const grouped = "4. 本项\n\n5. 下一组\n6. 仍保留\n";
+    try StructuralKeyTest.scenario(grouped, "4. 本项".len, .enter, "4. 本项\n5. \n\n5. 下一组\n6. 仍保留\n");
+}
+
+test "notes structural keyboard preserves nested ordered children through decimal width changes" {
+    const grow = "> 8. 本项\r\n> 9. 有孩子\r\n>    - 子项\r\n>    - 子二\r\n> 10. 后项\r\n> 20. 跳号\r\n";
+    const grown = "> 8. 本项\r\n> 9. \r\n> 10. 有孩子\r\n>     - 子项\r\n>     - 子二\r\n> 11. 后项\r\n> 20. 跳号\r\n";
+    try StructuralKeyTest.scenario(grow, "> 8. 本项".len, .enter, grown);
+
+    const shrink = "9. \r\n10. 有孩子\r\n    - 子项\r\n    - 子二\r\n11. 后项\r\n";
+    const shrunk = "\r\n9. 有孩子\r\n   - 子项\r\n   - 子二\r\n10. 后项\r\n";
+    try StructuralKeyTest.scenario(shrink, "9. ".len, .enter, shrunk);
+
+    const tabs = "8. 本项\r\n9. 有孩子\r\n\t- 制表符子项\r\n10. 后项\r\n";
+    const tab_grown = "8. 本项\r\n9. \r\n10. 有孩子\r\n\t- 制表符子项\r\n11. 后项\r\n";
+    try StructuralKeyTest.scenario(tabs, "8. 本项".len, .enter, tab_grown);
+
+    const zeros = "008. 本项\r\n009. 后项\r\n   结束\r\n010. 后项二\r\n";
+    const zero_grown = "008. 本项\r\n009. \r\n010. 后项\r\n   结束\r\n011. 后项二\r\n";
+    try StructuralKeyTest.scenario(zeros, "008. 本项".len, .enter, zero_grown);
+
+    const after_children = "9. 本项\r\n   - 子项\r\n10. 后项\r\n";
+    try StructuralKeyTest.scenario(after_children, "9. 本项".len, .enter, "9. 本项\r\n   - 子项\r\n10. \r\n11. 后项\r\n");
+
+    const three_digits = "98. 本项\r\n99. 有代码\r\n    ~~~text\r\n    整段代码\r\n    ~~~\r\n100. 后项\r\n";
+    const three_grown = "98. 本项\r\n99. \r\n100. 有代码\r\n     ~~~text\r\n     整段代码\r\n     ~~~\r\n101. 后项\r\n";
+    try StructuralKeyTest.scenario(three_digits, "98. 本项".len, .enter, three_grown);
+
+    // Explicit scope is not equivalent to a lazy continuation just because
+    // the new marker would consume one fewer column. Refuse that rewrite.
+    const ambiguous = "9. \r\n10. 有续文\r\n   懒续行\r\n11. 后项\r\n";
+    try StructuralKeyTest.scenario(ambiguous, "9. ".len, .enter, ambiguous);
+
+    const Proof = struct {
+        fn owner(source: []const u8, needle: []const u8, ordinal: []const u8) !void {
+            var tree = try markdown_document.parse(std.testing.allocator, source, .{});
+            defer tree.deinit();
+            const byte = std.mem.indexOf(u8, source, needle).?;
+            var ancestor = tree.blockAt(byte);
+            while (ancestor) |id| {
+                const node = tree.nodes[id];
+                if (node.kind == .list_item and tree.nodes[node.parent.?].kind == .ordered_list) {
+                    try std.testing.expect(std.mem.startsWith(u8, node.syntax.opening.?.text(source), ordinal));
+                    return;
+                }
+                ancestor = node.parent;
+            }
+            return error.DetachedListChild;
+        }
+    };
+    try Proof.owner(grow, "子二", "9.");
+    try Proof.owner(grown, "子二", "10.");
+    try Proof.owner(shrink, "子二", "10.");
+    try Proof.owner(shrunk, "子二", "9.");
+    try Proof.owner(tabs, "制表符子项", "9.");
+    try Proof.owner(tab_grown, "制表符子项", "10.");
+    try Proof.owner(three_digits, "整段代码", "99.");
+    try Proof.owner(three_grown, "整段代码", "100.");
+}
+
+test "notes structural keyboard completes current heading section on native space" {
+    const source = "# 本章\r\n## 1.9 上一节\r\n### 1.9.1 子节\r\n##";
+    try StructuralKeyTest.scenario(source, source.len, .space, source ++ " 1.10 ");
+    try StructuralKeyTest.scenario(source, source.len, .source_space, source ++ " ");
+    try StructuralKeyTest.scenario(source, source.len, .ime_space, source ++ " ");
+    for ([_][]const u8{
+        "## 1.9 上一节\n# 新章\n##",
+        "## 1.9 上一节\n## 无编号同级\n##",
+        "## 1.9 上一节\n~~~text\n##",
+        "## 1.9 上一节\n$$\n##\n$$\n",
+        "## 1.9 上一节\n\n[##",
+    }) |literal| {
+        const caret = std.mem.lastIndexOf(u8, literal, "##").? + 2;
+        const expected = try std.mem.concat(std.testing.allocator, u8, &.{ literal[0..caret], " ", literal[caret..] });
+        defer std.testing.allocator.free(expected);
+        try StructuralKeyTest.scenario(literal, caret, .space, expected);
+    }
+}
+
+test "notes structural keyboard uses current scopes while large notes parse asynchronously" {
+    const a = std.testing.allocator;
+    const padding: [36 * 1024]u8 = @splat('p');
+    const heading = try std.mem.concat(a, u8, &.{ &padding, "\r\n\r\n# 章\r\n## 2.01 标题\r\n##" });
+    defer a.free(heading);
+    const completed = try std.mem.concat(a, u8, &.{ heading, " 2.2 " });
+    defer a.free(completed);
+    try StructuralKeyTest.scenario(heading, heading.len, .pending_space, completed);
+    const list = try std.mem.concat(a, u8, &.{ &padding, "\r\n\r\n> 9. 甲\r\n> 10. 乙\r\n> 11. 丙\r\n" });
+    defer a.free(list);
+    const updated = try std.mem.concat(a, u8, &.{ &padding, "\r\n\r\n> 9. 甲\r\n> 10. \r\n> 11. 乙\r\n> 12. 丙\r\n" });
+    defer a.free(updated);
+    try StructuralKeyTest.scenario(list, padding.len + "\r\n\r\n> 9. 甲".len, .pending_enter, updated);
+}
+
+test "notes table Return and Tab retain current structure before the asynchronous parse" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    var store = try Store.init(a, io, temporary.dir);
+    defer store.deinit();
+    var documents = sessions.Sessions.init(a, &store);
+    defer documents.deinit();
+    const library = try store.createLibrary("异步表格");
+    const key = try store.createNote(library, null, "测试");
+    const padding: [40 * 1024]u8 = @splat('p');
+    const source = try std.mem.concat(a, u8, &.{
+        &padding,
+        "\r\n\r\n| 甲 | 乙 |\r\n| --- | --- |\r\n| 中文 | 右侧 |\r\n\r\n普通正文\r\n",
+    });
+    defer a.free(source);
+    _ = try store.changeNote(key, 1, .{ .save = .{ .title = "测试", .body_md = source } });
+    const cx = try ui.Cx.init(a, io);
+    defer cx.deinit();
+    cx.setViewport(900, 600);
+    try cx.setTestFrameStep(16);
+    cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    const instance = try mount(.{
+        .cx = cx,
+        .scope = scope,
+        .slot = cx.root.?,
+        .owner = .{ .session_id = @fromBackingInt(7), .generation = 1 },
+        .connection = .{ .protocol_id = "notes", .name = "笔记", .payload_version = 1, .payload = "{}" },
+    }, &store, &documents);
+    defer instance.vtable.unmount(instance.context);
+    const view = from(instance).?;
+    instance.vtable.presentation_changed.?(instance.context, .active);
+    try std.testing.expect(openNote(instance, key));
+    layoutTestFrames(cx);
+    const input = view.input.?;
+    cx.setFocus(input.input);
+    const first: u32 = @intCast(std.mem.indexOf(u8, source, "中文").?);
+    const second: u32 = @intCast(std.mem.indexOf(u8, source, "右侧").?);
+    try std.testing.expect(input.state.setAccessibilitySelection(first, first));
+    cx.handleTextInput("新");
+    try std.testing.expect(view.syntax_cache.get(input.state.doc.revision) == null);
+    // No layout or timer poll between the newly committed edit and this key.
+    cx.handleKeyDown(.@"return", .{});
+    const actual = input.state.getText();
+    // Retain precisely the old row and CRLF; do not insert LF inside a cell.
+    try std.testing.expect(std.mem.indexOf(u8, actual, "| 新中文 | 右侧 |\r\n|  |  |\r\n\r\n") != null);
+    cx.handleKeyDown(.z, .{ .super = true });
+    try std.testing.expect(std.mem.indexOf(u8, input.state.getText(), "| 新中文 | 右侧 |\r\n\r\n") != null);
+    try std.testing.expectEqualStrings(input.state.getText(), (try documents.snapshot(view.lease.?)).body_md);
+    try std.testing.expect(view.syntax_cache.get(input.state.doc.revision) == null);
+    try std.testing.expect(input.state.setAccessibilitySelection(first, first));
+    cx.handleKeyDown(.tab, .{});
+    try std.testing.expectEqual(@as(?usize, @as(usize, second) + "新".len), input.state.cursor.anchor);
+    try std.testing.expectEqual(@as(usize, second) + "新右侧".len, input.state.cursor.offset);
+    // The same pending revision must not suppress ordinary text input, even
+    // when the editor also contains a valid table.
+    const prose: u32 = @intCast(std.mem.indexOf(u8, input.state.getText(), "普通正文").? + "普通".len);
+    try std.testing.expect(input.state.setAccessibilitySelection(prose, prose));
+    cx.handleKeyDown(.@"return", .{});
+    try std.testing.expect(std.mem.indexOf(u8, input.state.getText(), "普通\n正文\r\n") != null);
+    cx.handleKeyDown(.z, .{ .super = true });
+    // Changing the delimiter detaches the table even if an older projection
+    // is available. Literal Source always keeps normal Enter/Tab behavior.
+    const marker = std.mem.indexOf(u8, input.state.getText(), "| --- | --- |").? + 2;
+    const next_caret = first + "新".len;
+    try input.state.replaceRangeWithSelection(marker, marker + 1, "x", .{ .anchor = next_caret, .head = next_caret });
+    try std.testing.expect(view.syntax_cache.get(input.state.doc.revision) == null);
+    cx.handleKeyDown(.@"return", .{});
+    try std.testing.expect(std.mem.indexOf(u8, input.state.getText(), "| 新\n中文 | 右侧 |") != null);
+    cx.handleKeyDown(.z, .{ .super = true });
+    cx.handleKeyDown(.z, .{ .super = true });
+    try view.perform(.toggle_source);
+    try std.testing.expect(view.source_mode);
+    try std.testing.expect(input.state.setAccessibilitySelection(@intCast(next_caret), @intCast(next_caret)));
+    cx.handleKeyDown(.@"return", .{});
+    try std.testing.expect(std.mem.indexOf(u8, input.state.getText(), "| 新\n中文 | 右侧 |") != null);
 }
 
 test "notes renders Markdown tables, task checkboxes and fenced code" {
@@ -4973,63 +6826,119 @@ test "notes renders Markdown tables, task checkboxes and fenced code" {
     instance.vtable.presentation_changed.?(instance.context, .active);
     try std.testing.expect(openNote(instance, key));
     layoutTestFrames(cx);
-
-    // The table block parses as a single `.table` range (head + separator +
-    // two body rows) and renders without the alignment row.
-    var table_index: ?usize = null;
-    for (view.block_ranges, 0..) |range, i| {
-        if (range.kind == .table) table_index = i;
-    }
-    const ti = table_index orelse return error.TestExpectedEqual;
-    const table_node = view.block_rows[ti].rendered.?.node;
-    // One grid with three visible rows (header + two bodies), separator hidden.
-    const grid = table_node.children.items[0];
-    try std.testing.expectEqual(@as(usize, 3), grid.children.items.len);
-
-    // Clicking a table body cell opens the editor with the caret inside that
-    // cell's source text (in-place editing via the live projection).
-    const body_row = grid.children.items[2];
-    const first_cell = body_row.children.items[0];
-    const cell_rect = first_cell.globalRect();
-    cx.handleMouseDown(cell_rect.x + 4, cell_rect.y + cell_rect.h / 2, .{});
-    cx.handleMouseUp(cell_rect.x + 4, cell_rect.y + cell_rect.h / 2);
+    // Rich editing paints actual cells, not the reader or a spaced-out raw
+    // pipe line. Both native hit testing and keyboard editing use their ranges.
+    const active_table = view.input.?.state;
+    const findCell = struct {
+        fn visit(node: *ui.Node, needle: []const u8) ?*ui.Node {
+            if (!node.isDisplayedInTree()) return null;
+            if (node.getText()) |text| if (std.mem.eql(u8, text.content, needle)) return node;
+            for (node.children.items) |child| {
+                if (visit(child, needle)) |found| return found;
+            }
+            return null;
+        }
+        fn search(rows: []*ui.Node, needle: []const u8) ?*ui.Node {
+            for (rows) |row_node| {
+                if (visit(row_node, needle)) |node| return node;
+            }
+            return null;
+        }
+    }.search;
+    const rows = active_table.vl_state.?.pool_nodes;
+    const cell_source = std.mem.indexOf(u8, body, "| 源码 |").? + 2;
+    const label = findCell(rows, "源码") orelse return error.TestExpectedEqual;
+    const canvas = view.input.?.input;
+    const source_cell_box = label.globalRect();
+    cx.handleMouseDown(source_cell_box.x + 2, source_cell_box.y + source_cell_box.h / 2, .{});
+    cx.handleMouseUp(source_cell_box.x + 2, source_cell_box.y + source_cell_box.h / 2);
     layoutTestFrames(cx);
-    try std.testing.expect(view.input != null);
-    const cell_source = std.mem.indexOf(u8, (try documents.snapshot(view.lease.?)).body_md, "| 源码 |").? + 2;
-    try std.testing.expectEqual(cell_source, view.input.?.state.cursor.offset);
-
-    view.enqueue(.end_block);
+    try std.testing.expectEqual(canvas, view.input.?.input);
+    try std.testing.expectEqual(cell_source, active_table.cursor.offset);
+    const current_rows = active_table.vl_state.?.pool_nodes;
+    const live_label = findCell(current_rows, "源码") orelse return error.TestExpectedEqual;
+    const status = findCell(current_rows, "完成") orelse return error.TestExpectedEqual;
+    try std.testing.expect(status.globalRect().x > live_label.globalRect().x);
+    const status_rect = status.globalRect();
+    const status_source = std.mem.indexOf(u8, body, "| 完成 |").? + "| ".len;
+    const status_hit = active_table.hitTestAt(status_rect.x + 2, status_rect.y + status_rect.h / 2);
+    if (status_hit < status_source or status_hit > status_source + "完成".len) std.debug.print(
+        "native Note cell hit={d}, desired={d}, cell={any}, editor={any}, local viewport=({d},{d}), scroll={d}\n",
+        .{ status_hit, status_source, status_rect, view.input.?.input.globalRect(), active_table.container_x, active_table.container_y, active_table.vl_state.?.scroll_state.scroll_y },
+    );
+    try std.testing.expect(status_hit >= status_source and status_hit <= status_source + "完成".len);
+    try std.testing.expect(view.routeDocumentKey(.tab, .{}));
+    try std.testing.expectEqual(status_source + "完成".len, active_table.cursor.offset);
+    cx.handleTextInput("校验通过");
     layoutTestFrames(cx);
+    try std.testing.expect(std.mem.indexOf(u8, active_table.getText(), "| 源码 | 校验通过 |") != null);
+    cx.handleKeyDown(.z, .{ .super = true });
+    layoutTestFrames(cx);
+    try std.testing.expectEqualStrings(body, active_table.getText());
+
+    const wide =
+        "| 一 | 二 | 三 | 四 | 五 | 六 | 七 | 八 |\n" ++
+        "| --- | --- | --- | --- | --- | --- | --- | --- |\n" ++
+        "| 1 | 2 | 3 | 4 | 5 | 6 | 7 | 最右 |\n";
+    try active_table.replaceRangeWithSelection(0, body.len, wide, .{ .anchor = 0, .head = 0 });
+    cx.setViewport(500, 600);
+    layoutTestFrames(cx);
+    const wide_state = active_table.vl_state.?;
+    const first_viewport = active_table.input_container_node.?.globalRect();
+    try std.testing.expect(active_table.panRow(2, 1000));
+    layoutTestFrames(cx);
+    const last_cell = findCell(wide_state.pool_nodes, "最右") orelse return error.TestExpectedEqual;
+    const last_rect = last_cell.globalRect();
+    try std.testing.expect(last_rect.x >= first_viewport.x and last_rect.x < first_viewport.x + first_viewport.w);
+    const last_byte = std.mem.indexOf(u8, wide, "最右").?;
+    const last_hit = active_table.hitTestAt(last_rect.x + 2, last_rect.y + last_rect.h / 2);
+    try std.testing.expect(last_hit >= last_byte and last_hit <= last_byte + "最右".len);
+    try std.testing.expectEqualStrings(wide, active_table.getText());
+    cx.handleKeyDown(.z, .{ .super = true });
+    cx.setViewport(900, 600);
+    layoutTestFrames(cx);
+    try std.testing.expectEqualStrings(body, active_table.getText());
+
     const marker = std.mem.indexOf(u8, body, "[] 写方案").?;
-    const task_row = view.block_rows[1].rendered.?.node.children.items[0].children.items[0];
-    const checkbox = task_row.children.items[0].globalRect();
-    for ([_][]const u8{ "[x] 写方案", "[ ] 写方案" }) |expected| {
-        cx.handleMouseDown(checkbox.x + checkbox.w / 2, checkbox.y + checkbox.h / 2, .{});
-        cx.handleMouseUp(checkbox.x + checkbox.w / 2, checkbox.y + checkbox.h / 2);
+    for ([_][]const u8{ "[x] 写方案", "[ ] 写方案" }, [_][]const u8{ "☐ 写方案", "☑ 写方案" }) |expected, glyph| {
+        const checkbox = (findCell(active_table.vl_state.?.pool_nodes, glyph) orelse return error.TestExpectedEqual).globalRect();
+        const target_x = checkbox.x + 2;
+        const target_y = checkbox.y + checkbox.h / 2;
+        const hit = active_table.hitTestAt(target_x, target_y);
+        const projected = rich_projection.hitAt(view.syntax_cache.get(active_table.doc.revision).?, active_table.getText(), hit);
+        cx.handleMouseDown(target_x, target_y, .{});
+        cx.handleMouseUp(target_x, target_y);
+        const pending = view.pending;
         layoutTestFrames(cx);
         const current = (try documents.snapshot(view.lease.?)).body_md;
-        try std.testing.expect(std.mem.startsWith(u8, current[marker..], expected));
-        try std.testing.expect(view.input == null);
+        if (!std.mem.startsWith(u8, current[marker..], expected)) {
+            const ax = view.input.?.input.behavior.interaction.a11y.?.editable_text.?;
+            var rect: ui.types.A11yRect = undefined;
+            const has_rect = ax.frame_for_range.?(ax.context, @intCast(marker), @intCast(marker + 2), &rect);
+            std.debug.print("native Note task hit={d}, marker={d}, rect={any}, ax={any}, projected={any}, pending={any}, caret={d}, actual={s}\n", .{ hit, marker, checkbox, if (has_rect) @as(?ui.types.A11yRect, rect) else null, projected, pending, active_table.cursor.offset, current[marker..][0..@min(current.len - marker, 21)] });
+            return error.TestUnexpectedResult;
+        }
+        try std.testing.expectEqual(canvas, view.input.?.input);
     }
 
-    const code_index = ti + 1;
-    const rendered_code = view.block_rows[code_index].rendered.?.edit.?.code.?;
-    try std.testing.expectEqualStrings("  echo first\n\n  echo second", rendered_code.text.getText().?.content);
-    const card = view.block_rows[code_index].rendered.?.node.children.items[0].children.items[0];
-    const wrap = card.children.items[0].children.items[1].globalRect();
-    cx.handleMouseDown(wrap.x + wrap.w / 2, wrap.y + wrap.h / 2, .{});
-    cx.handleMouseUp(wrap.x + wrap.w / 2, wrap.y + wrap.h / 2);
+    const source_with_tasks = view.input.?.state.getText();
+    const code_source = std.mem.indexOf(u8, source_with_tasks, "  echo second").?;
+    _ = view.revealEditorRange(.{ .start = code_source, .end = code_source }, false);
     layoutTestFrames(cx);
-    try std.testing.expect(view.input == null);
-    try std.testing.expectEqual(.char, rendered_code.text.getText().?.wrap);
-
-    const code_rect = rendered_code.text.globalRect();
-    cx.handleMouseDown(code_rect.x + 25, code_rect.y + 40, .{});
-    cx.handleMouseUp(code_rect.x + 25, code_rect.y + 40);
+    const code_rect = (findCell(active_table.vl_state.?.pool_nodes, "  echo second") orelse return error.TestExpectedEqual).globalRect();
+    cx.handleMouseDown(code_rect.x + 25, code_rect.y + code_rect.h / 2, .{});
+    cx.handleMouseUp(code_rect.x + 25, code_rect.y + code_rect.h / 2);
     layoutTestFrames(cx);
-    const code_source = std.mem.indexOf(u8, (try documents.snapshot(view.lease.?)).body_md, "  echo second").?;
     const caret = view.input.?.state.cursor.offset;
     try std.testing.expect(caret > code_source and caret < code_source + "  echo second".len);
+    try std.testing.expectEqual(.flex, view.code_buttons[0].style.display);
+    try std.testing.expectEqual(.flex, view.code_buttons[1].style.display);
+    const code_input = view.input.?.input;
+    try view.perform(.toggle_code_wrap);
+    layoutTestFrames(cx);
+    try std.testing.expect(!view.wrap_code);
+    try std.testing.expectEqual(code_input, view.input.?.input);
+    try std.testing.expectEqual(caret, view.input.?.state.cursor.offset);
 }
 
 test "notes keep the original image after typing above it and apply toolbar formatting to the selection" {
@@ -5114,7 +7023,7 @@ test "notes keep the original image after typing above it and apply toolbar form
     instance.vtable.presentation_changed.?(instance.context, .active);
     try std.testing.expect(openNote(instance, note));
     try Raster.wait(view);
-    view.enqueue(.{ .begin_block = .{ .range = view.block_ranges[0], .offset = "开头\n".len } });
+    try view.beginEditing("开头\n".len);
     layoutTestFrames(cx);
     try Raster.wait(view);
     const input = view.input orelse return error.ExpectedEditor;
@@ -5160,7 +7069,7 @@ test "notes keep the original image after typing above it and apply toolbar form
     try std.testing.expectEqualStrings(after, saved.value.body_md);
     try std.testing.expect(openNote(instance, note));
     try Raster.wait(view);
-    view.enqueue(.{ .begin_block = .{ .range = view.block_ranges[0], .offset = "开头\n".len } });
+    try view.beginEditing("开头\n".len);
     layoutTestFrames(cx);
     try Raster.wait(view);
     try std.testing.expectEqualStrings(after, view.input.?.state.getText());
@@ -5174,6 +7083,129 @@ fn layoutTestFrames(cx: *ui.Cx) void {
     }
 }
 
+test "notes outline follows native ATX and Setext across editing, source and read-only navigation" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    var store = try Store.init(a, io, temporary.dir);
+    defer store.deinit();
+    var documents = sessions.Sessions.init(a, &store);
+    defer documents.deinit();
+    const key = try store.createNote(try store.createLibrary("目录测试"), null, "标题");
+    const body = "前言 👋\r\n\r\n# 标题一 ###\r\n\r\n小节😀\r\n===\r\n\r\n" ++
+        "> 多行\r\n> 标题乙\r\n> ----\r\n\r\n```md\r\n假标题\r\n---\r\n# 错误\r\n```\r\n\r\n---\r\n\r\n##\r\n";
+    _ = try store.changeNote(key, 1, .{ .save = .{ .title = "标题", .body_md = body } });
+    const cx = try ui.Cx.init(a, io);
+    defer cx.deinit();
+    cx.setViewport(1154, 828);
+    try cx.setTestFrameStep(16);
+    cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    const owner: identity.SessionHandle = .{ .session_id = @fromBackingInt(2), .generation = 1 };
+    const instance = try mount(.{
+        .cx = cx,
+        .scope = scope,
+        .slot = cx.root.?,
+        .owner = owner,
+        .connection = .{ .protocol_id = "notes", .name = "笔记", .payload_version = 1, .payload = "{}" },
+    }, &store, &documents);
+    defer instance.vtable.unmount(instance.context);
+    instance.vtable.presentation_changed.?(instance.context, .active);
+    const view = from(instance).?;
+    try std.testing.expect(openNote(instance, key));
+    layoutTestFrames(cx);
+    try view.perform(.toggle_outline);
+    layoutTestFrames(cx);
+    const titles = [_][]const u8{ "标题一", "小节😀", "多行 标题乙" };
+    const positions = [_][]const u8{ "# 标题一", "小节😀", "多行" };
+    const padding = [_]f32{ 8, 8, 18 };
+    try std.testing.expectEqual(titles.len, view.outline_rows.children.items.len);
+    for (titles, positions, padding, 0..) |title, needle, indent, i| {
+        const row = view.outline_rows.children.items[i];
+        const label = row.children.getLast().getText() orelse return error.MissingOutlineLabel;
+        try std.testing.expectEqualStrings(title, label.content);
+        try std.testing.expectEqual(indent, row.style.padding.left);
+        row.behavior.events.on_click.?.invoke();
+        layoutTestFrames(cx);
+        const input = view.input.?.state;
+        const offset = std.mem.indexOf(u8, body, needle).?;
+        try std.testing.expectEqual(offset, input.cursor.offset);
+        try std.testing.expectEqual(offset, input.cursor.anchor orelse input.cursor.offset);
+        try std.testing.expectEqualStrings(body, input.getText());
+    }
+
+    // A queued action for an earlier version cannot select an unrelated byte.
+    view.outline_rows.children.items[1].behavior.events.on_click.?.invoke();
+    const stale = view.pending.?;
+    view.pending = null;
+    try view.perform(.toggle_source);
+    layoutTestFrames(cx);
+    const editor_input = view.input.?;
+    cx.setFocus(editor_input.input);
+    try std.testing.expect(editor_input.state.setAccessibilitySelection(0, 0));
+    const prefix = "新正文\n\n";
+    cx.handleTextInput(prefix);
+    layoutTestFrames(cx);
+    try std.testing.expect(view.syntax_cache.get(editor_input.state.doc.revision) == null);
+    try view.perform(.toggle_outline);
+    layoutTestFrames(cx);
+    try std.testing.expectEqual(titles.len, view.outline_rows.children.items.len);
+    try view.perform(stale);
+    try std.testing.expectEqual(prefix.len, editor_input.state.cursor.offset);
+    view.outline_rows.children.items[1].behavior.events.on_click.?.invoke();
+    layoutTestFrames(cx);
+    try std.testing.expectEqual(prefix.len + std.mem.indexOf(u8, body, "小节😀").?, editor_input.state.cursor.offset);
+
+    // A locked note still navigates without changing or unlocking its bytes.
+    try view.perform(.toggle_read_only);
+    try view.settleSave();
+    layoutTestFrames(cx);
+    if (view.card != .outline) try view.perform(.toggle_outline);
+    layoutTestFrames(cx);
+    view.outline_rows.children.items[2].behavior.events.on_click.?.invoke();
+    layoutTestFrames(cx);
+    const locked = try documents.snapshot(view.lease.?);
+    try std.testing.expect(locked.read_only and !locked.dirty);
+    try std.testing.expectEqualStrings(prefix ++ body, locked.body_md);
+    try std.testing.expectEqual(prefix.len + std.mem.indexOf(u8, body, "多行").?, view.input.?.state.cursor.offset);
+
+    // Opening the outline on an unparsed large source note must use the
+    // background parse, not synchronously scan the buffer or reuse old rows.
+    try view.perform(.toggle_read_only);
+    try view.settleSave();
+    layoutTestFrames(cx);
+    if (view.card == .outline) try view.perform(.toggle_outline);
+    if (!view.source_mode) try view.perform(.toggle_source);
+    layoutTestFrames(cx);
+    const source_input = view.input.?;
+    var longer: std.ArrayList(u8) = .empty;
+    defer longer.deinit(a);
+    for (0..940) |_| try longer.appendSlice(a, "ordinary text for the background cache.\n");
+    try longer.appendSlice(a, "\n异步目录\n======\n");
+    cx.setFocus(source_input.input);
+    try std.testing.expect(source_input.state.setAccessibilitySelection(0, @intCast(source_input.state.getText().len)));
+    cx.handleTextInput(longer.items);
+    layoutTestFrames(cx);
+    try std.testing.expect(view.syntax_cache.get(source_input.state.doc.revision) == null);
+    try view.perform(.toggle_outline);
+    try std.testing.expectEqualStrings("正在生成目录…", view.outline_rows.children.items[0].getText().?.content);
+    for (0..500) |_| {
+        layoutTestFrames(cx);
+        if (view.outline_rows.children.items.len == 1 and
+            view.outline_rows.children.items[0].children.items.len != 0) break;
+        try std.Io.sleep(io, .fromMilliseconds(2), .awake);
+    }
+    const async_row = view.outline_rows.children.items[0];
+    try std.testing.expectEqual(@as(usize, 1), view.outline_rows.children.items.len);
+    try std.testing.expect(async_row.children.items.len != 0);
+    try std.testing.expectEqualStrings("异步目录", async_row.children.getLast().getText().?.content);
+    async_row.behavior.events.on_click.?.invoke();
+    layoutTestFrames(cx);
+    try std.testing.expectEqual(std.mem.indexOf(u8, longer.items, "异步目录").?, source_input.state.cursor.offset);
+}
+
 test "notes drag handle reorders blocks and appends past the last block" {
     const a = std.testing.allocator;
     const io = std.testing.io;
@@ -5185,7 +7217,7 @@ test "notes drag handle reorders blocks and appends past the last block" {
     defer documents.deinit();
     const library = try store.createLibrary("清单");
     const key = try store.createNote(library, null, "笔记");
-    const body = "甲段落\n\n乙段落\n\n丙段落";
+    const body = "甲段落\r\n\r\n乙段落\r\n\r\n丙段落";
     _ = try store.changeNote(key, 1, .{ .save = .{ .title = "笔记", .body_md = body } });
 
     const cx = try ui.Cx.init(a, io);
@@ -5208,42 +7240,593 @@ test "notes drag handle reorders blocks and appends past the last block" {
     instance.vtable.presentation_changed.?(instance.context, .active);
     try std.testing.expect(openNote(instance, key));
     layoutTestFrames(cx);
-
-    try std.testing.expectEqual(@as(usize, 3), view.block_ranges.len);
-    // Each rendered read-mode block carries a hidden drag handle.
-    const handle = view.block_rows[0].rendered.?.node.children.items;
-    const last = handle[handle.len - 1];
-    try std.testing.expectEqualStrings("notes.block.drag-handle", last.meta.ownership.meta.test_id.?);
-
-    // Dragging the last block before the first reorders the document.
-    view.dragging_block = 2;
-    view.drag_target = 0;
-    view.finishBlockDrag();
+    const canvas = view.input orelse return error.TestExpectedEqual;
+    const handle = view.canvas_handle orelse return error.TestExpectedEqual;
+    try std.testing.expectEqualStrings("notes.canvas.block-handle", handle.meta.ownership.meta.test_id.?);
+    const lease = view.lease.?;
+    const target = std.mem.indexOf(u8, body, "丙段落").?;
+    const text = canvas.input.behavior.interaction.a11y.?.editable_text.?;
+    var from_box: ui.A11yRect = undefined;
+    var to_box: ui.A11yRect = undefined;
+    try std.testing.expect(text.frame_for_range.?(text.context, @intCast(target), @intCast(target), &from_box));
+    try std.testing.expect(text.frame_for_range.?(text.context, 0, 0, &to_box));
+    cx.handleMouseMove(from_box.x + 1, from_box.y + 4);
     layoutTestFrames(cx);
-    {
-        const now = (try documents.snapshot(view.lease.?)).body_md;
-        const parsed = try editor.blocks(a, now);
-        defer a.free(parsed);
-        try std.testing.expectEqual(@as(usize, 3), parsed.len);
-        try std.testing.expectEqualStrings("丙段落", parsed[0].text(now));
-        try std.testing.expectEqualStrings("甲段落", parsed[1].text(now));
-        try std.testing.expectEqualStrings("乙段落", parsed[2].text(now));
-    }
-    try std.testing.expect(view.dragging_block == null);
-    try std.testing.expect(view.drag_target == null);
-
-    // Dragging the first block past the last (target == len) appends it.
-    view.dragging_block = 0;
-    view.drag_target = view.block_ranges.len;
-    view.finishBlockDrag();
+    try std.testing.expectEqual(.flex, handle.style.display);
+    try std.testing.expectEqual(@as(?usize, target), view.canvas_source);
+    const grip = handle.globalRect();
+    const grip_x = grip.x + grip.w / 2;
+    const grip_y = grip.y + grip.h / 2;
+    cx.handleMouseDown(grip_x, grip_y, .{});
+    cx.handleMouseMove(grip_x, grip_y - 8);
+    cx.handleMouseMove(grip_x, to_box.y + 4);
+    cx.handleMouseUp(grip_x, to_box.y + 4);
     layoutTestFrames(cx);
-    {
-        const now = (try documents.snapshot(view.lease.?)).body_md;
-        const parsed = try editor.blocks(a, now);
-        defer a.free(parsed);
-        try std.testing.expectEqual(@as(usize, 3), parsed.len);
-        try std.testing.expectEqualStrings("甲段落", parsed[0].text(now));
-        try std.testing.expectEqualStrings("乙段落", parsed[1].text(now));
-        try std.testing.expectEqualStrings("丙段落", parsed[2].text(now));
+    const reordered = "丙段落\r\n\r\n甲段落\r\n\r\n乙段落";
+    try std.testing.expectEqualStrings(reordered, canvas.state.getText());
+    try std.testing.expectEqualStrings(reordered, (try documents.snapshot(lease)).body_md);
+    try std.testing.expectEqual(canvas.input, view.input.?.input);
+
+    try view.perform(.{ .move_canvas_block = .{ .lease = lease, .revision = canvas.state.doc.revision, .source = 0, .target = reordered.len } });
+    layoutTestFrames(cx);
+    try std.testing.expectEqualStrings(body, canvas.state.getText());
+    cx.handleKeyDown(.z, .{ .super = true });
+    layoutTestFrames(cx);
+    try std.testing.expectEqualStrings(reordered, canvas.state.getText());
+    try std.testing.expectEqual(canvas.input, view.input.?.input);
+}
+
+test "notes fenced native widget colors visible code in both wrap modes without changing body or selection" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var temp = std.testing.tmpDir(.{});
+    defer temp.cleanup();
+    const previous_theme = S.theme.currentName();
+    defer S.theme.select(previous_theme);
+    S.theme.select(.light);
+    var store = try Store.init(a, io, temp.dir);
+    defer store.deinit();
+    var documents = sessions.Sessions.init(a, &store);
+    defer documents.deinit();
+    const library = try store.createLibrary("代码笔记");
+    const note = try store.createNote(library, null, "示例");
+    const shown = "const title = \"汉😀\"; // 注释";
+    const unstyled = "const raw = \"原文\";";
+    const body = "```zig\r\n" ++ shown ++ "\r\n```\r\n\r\n```unrecognized-syntax\r\n" ++ unstyled ++ "\r\n```\r\n";
+    _ = try store.changeNote(note, 1, .{ .save = .{ .title = "示例", .body_md = body } });
+    const cx = try ui.Cx.init(a, io);
+    defer cx.deinit();
+    cx.setViewport(900, 620);
+    try cx.setTestFrameStep(16);
+    cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    const instance = try mount(.{
+        .cx = cx,
+        .scope = scope,
+        .slot = cx.root.?,
+        .owner = .{ .session_id = @fromBackingInt(2), .generation = 1 },
+        .connection = .{ .protocol_id = "notes", .name = "笔记", .payload_version = 1, .payload = "{}" },
+    }, &store, &documents);
+    defer instance.vtable.unmount(instance.context);
+    const view = from(instance).?;
+    instance.vtable.presentation_changed.?(instance.context, .active);
+    try std.testing.expect(openNote(instance, note));
+    layoutTestFrames(cx);
+    const canvas = view.input.?;
+    const head = std.mem.indexOf(u8, body, "汉😀").?;
+    const anchor = head + "汉😀".len;
+    try std.testing.expect(canvas.state.setAccessibilitySelection(@intCast(anchor), @intCast(head)));
+    layoutTestFrames(cx);
+    const Search = struct {
+        fn inspect(node: *ui.Node, needle: []const u8) ?ui.types.TextProps {
+            if (node.getText()) |paint| if (std.mem.startsWith(u8, paint.content, needle)) return paint;
+            for (node.children.items) |child| if (inspect(child, needle)) |paint| return paint;
+            return null;
+        }
+        fn find(rows: []*ui.Node, needle: []const u8) ?ui.types.TextProps {
+            for (rows) |row_node| if (inspect(row_node, needle)) |paint| return paint;
+            return null;
+        }
+        fn color(paint: ui.types.TextProps, word: []const u8) !ui.Color {
+            for (paint.spans) |span| if (std.mem.eql(u8, paint.content[span.start..span.end], word)) {
+                try std.testing.expect(span.use_monospace_font);
+                return span.color orelse error.TestExpectedEqual;
+            };
+            return error.TestExpectedEqual;
+        }
+    };
+    for ([_]bool{ true, false }) |wrapped| {
+        try std.testing.expectEqual(wrapped, view.wrap_code);
+        const code_paint = Search.find(canvas.state.vl_state.?.pool_nodes, shown) orelse return error.TestExpectedEqual;
+        const kw = try Search.color(code_paint, "const");
+        const quoted = try Search.color(code_paint, "\"汉😀\"");
+        const comment = try Search.color(code_paint, "// 注释");
+        try std.testing.expect(!kw.eql(quoted) and !kw.eql(comment));
+        const raw = Search.find(canvas.state.vl_state.?.pool_nodes, unstyled) orelse return error.TestExpectedEqual;
+        try std.testing.expectEqual(@as(usize, 1), raw.spans.len);
+        try std.testing.expectEqual(canvas.input, view.input.?.input);
+        try std.testing.expectEqual(@as(?usize, anchor), canvas.state.cursor.anchor);
+        try std.testing.expectEqual(head, canvas.state.cursor.offset);
+        if (wrapped) {
+            try view.perform(.toggle_code_wrap);
+            layoutTestFrames(cx);
+        }
     }
+    try view.perform(.toggle_source);
+    layoutTestFrames(cx);
+    const raw_code = Search.find(canvas.state.vl_state.?.pool_nodes, shown) orelse return error.TestExpectedEqual;
+    try std.testing.expectEqual(@as(usize, 0), raw_code.spans.len);
+    try std.testing.expectEqualStrings(body, canvas.state.getText());
+    try std.testing.expectEqualStrings(body, (try documents.snapshot(view.lease.?)).body_md);
+    try std.testing.expectEqual(@as(?usize, anchor), canvas.state.cursor.anchor);
+    try std.testing.expectEqual(head, canvas.state.cursor.offset);
+    const revision = canvas.state.doc.revision;
+    cx.handleTextInput("中文");
+    cx.handleKeyDown(.z, .{ .super = true });
+    layoutTestFrames(cx);
+    try std.testing.expectEqualStrings(body, canvas.state.getText());
+    try std.testing.expectEqual(@as(u64, revision + 2), canvas.state.doc.revision);
+}
+
+test "notes native formula block shares exact paint source selection IME and accessibility geometry" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    var store = try Store.init(a, io, temporary.dir);
+    defer store.deinit();
+    var documents = sessions.Sessions.init(a, &store);
+    defer documents.deinit();
+    const library = try store.createLibrary("公式验证");
+    const key = try store.createNote(library, null, "公式");
+    const body = "正文\r\n\r\n$$\r\n\\frac{j^2}{\\sqrt{x}}\r\n$$\r\n\r\n" ++
+        "只保留行内 $q^2$。\r\n\r\n" ++
+        "$$\r\n\\text{😀}\r\n$$\r\n";
+    _ = try store.changeNote(key, 1, .{ .save = .{ .title = "公式", .body_md = body } });
+    const cx = try ui.Cx.init(a, io);
+    defer cx.deinit();
+    cx.setViewport(940, 650);
+    try cx.setTestFrameStep(16);
+    cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    const instance = try mount(.{
+        .cx = cx,
+        .scope = scope,
+        .slot = cx.root.?,
+        .owner = .{ .session_id = @fromBackingInt(7), .generation = 1 },
+        .connection = .{ .protocol_id = "notes", .name = "笔记", .payload_version = 1, .payload = "{}" },
+    }, &store, &documents);
+    defer instance.vtable.unmount(instance.context);
+    const view = from(instance).?;
+    instance.vtable.presentation_changed.?(instance.context, .active);
+    try std.testing.expect(openNote(instance, key));
+    layoutTestFrames(cx);
+    const input = view.input.?;
+    const before_rev = input.state.doc.revision;
+    const raw_formula_start = std.mem.indexOf(u8, body, "$$").?;
+    const edit_at = std.mem.indexOf(u8, body, "\\frac").?;
+    const raw_formula_end = std.mem.indexOfPos(u8, body, edit_at, "$$").? + 3; // native whole-line end includes CR
+    const inspect = struct {
+        fn visit(node: *ui.Node, id: ?[]const u8, raw: ?[]const u8) ?*ui.Node {
+            if (!node.isDisplayedInTree()) return null;
+            if (id) |needle| {
+                if (std.mem.eql(u8, node.meta.ownership.meta.test_id orelse "", needle)) return node;
+            }
+            if (raw) |needle| {
+                if (node.getText()) |paint| if (std.mem.indexOf(u8, paint.content, needle) != null) return node;
+            }
+            for (node.children.items) |child| if (visit(child, id, raw)) |hit| return hit;
+            return null;
+        }
+    }.visit;
+    const vector = inspect(input.input, "textarea.native-block", null) orelse return error.TestExpectedNativeVector;
+    const rect = vector.globalRect();
+    try std.testing.expect(rect.w > 20 and rect.h > 20);
+    try std.testing.expect(vector.layoutOutputPtr().?.vector.fill.path.?.commands.len > 60);
+    try std.testing.expect(inspect(input.input, null, "\\frac{") == null);
+    try std.testing.expect(inspect(input.input, null, "\\text{😀}") != null);
+    try std.testing.expect(inspect(input.input, null, "$q^2$") != null);
+
+    const host = input.input.behavior.interaction.a11y.?.editable_text.?;
+    var bounds: ui.A11yRect = undefined;
+    try std.testing.expect(host.frame_for_range.?(host.context, @intCast(edit_at), @intCast(edit_at + 7), &bounds));
+    try std.testing.expectApproxEqAbs(rect.x, bounds.x, 0.02);
+    try std.testing.expectApproxEqAbs(rect.y, bounds.y, 0.02);
+    try std.testing.expectApproxEqAbs(rect.w, bounds.width, 0.02);
+    try std.testing.expectApproxEqAbs(rect.h, bounds.height, 0.02);
+    var point_start: u32 = 0;
+    var point_end: u32 = 0;
+    try std.testing.expect(host.range_at_point.?(host.context, rect.x + rect.w / 2, rect.y + rect.h / 2, &point_start, &point_end));
+    try std.testing.expectEqual(raw_formula_start, point_start);
+    try std.testing.expectEqual(raw_formula_end, point_end);
+
+    cx.setFocus(input.input);
+    try std.testing.expectEqual(edit_at, input.state.hitTestAt(rect.x + rect.w / 2, rect.y + rect.h / 2));
+    try std.testing.expect(input.state.setAccessibilitySelection(@intCast(edit_at), @intCast(edit_at)));
+    layoutTestFrames(cx);
+    try std.testing.expect(inspect(input.input, "textarea.native-block", null) == null);
+    try std.testing.expect(inspect(input.input, null, "\\frac{") != null);
+    cx.handleImePreedit("候选", "候选".len);
+    layoutTestFrames(cx);
+    try std.testing.expect(input.state.imeIsComposing());
+    try std.testing.expect(inspect(input.input, "textarea.native-block", null) == null);
+    try std.testing.expectEqual(before_rev, input.state.doc.revision);
+    try std.testing.expectEqualStrings(body, input.state.getText());
+    input.state.cancelImeComposition();
+
+    try std.testing.expect(input.state.setAccessibilitySelection(0, 0));
+    layoutTestFrames(cx);
+    try std.testing.expect(inspect(input.input, "textarea.native-block", null) != null);
+    try view.perform(.toggle_source);
+    layoutTestFrames(cx);
+    try std.testing.expect(inspect(input.input, "textarea.native-block", null) == null);
+    try std.testing.expect(inspect(input.input, null, "\\frac{") != null);
+    try view.perform(.toggle_source);
+    layoutTestFrames(cx);
+    try std.testing.expect(inspect(input.input, "textarea.native-block", null) != null);
+    try std.testing.expectEqual(input.input, view.input.?.input);
+    try std.testing.expectEqual(before_rev, input.state.doc.revision);
+    try std.testing.expectEqualStrings(body, (try documents.snapshot(view.lease.?)).body_md);
+}
+
+test "notes inline math shares window font paths soft wraps and accessible cursor geometry" {
+    try verifyInlineMath("\n");
+}
+
+test "notes CRLF inline math preserves exact UTF8 source and hides only the zero width terminator" {
+    try verifyInlineMath("\r\n");
+}
+
+fn verifyInlineMath(comptime newline: []const u8) !void {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    var store = try Store.init(a, io, temporary.dir);
+    defer store.deinit();
+    var documents = sessions.Sessions.init(a, &store);
+    defer documents.deinit();
+    const library = try store.createLibrary("行内公式");
+    const key = try store.createNote(library, null, "验证");
+    const expression = "$\\frac{j^2}{\\sqrt{x}}$";
+    const first = "Before ";
+    const suffix = " after formula alpha beta gamma delta epsilon next words.";
+    const plain = first ++ "alpha beta gamma delta epsilon theta omega " ++ expression ++ suffix;
+    const body = plain ++ newline ++ newline ++ "right שלום $q^2$ tail" ++ newline ++ newline ++ "文字 **粗体** $w^2$。" ++ newline;
+    _ = try store.changeNote(key, 1, .{ .save = .{ .title = "验证", .body_md = body } });
+    const NativeSystem = @typeInfo(@typeInfo(@TypeOf(@as(ui.Cx, undefined).text.font_system)).optional.child).pointer.child;
+    const FontPointer = @typeInfo(@typeInfo(@TypeOf(NativeSystem.findFont)).@"fn".return_type.?).error_union.payload;
+    var fonts = try NativeSystem.init(a, io);
+    defer fonts.deinit();
+    // Use a deliberately non-default typeface to make a hidden system-font
+    // substitution observable from the exact geometry.
+    const current = try fonts.findFont(.{ .family = "Menlo", .size = 14, .weight = .regular });
+    defer current.deinit();
+    const Resolve = struct {
+        fn font(raw: *anyopaque, opts: ui.Cx.ShapeTextOpts) ?FontPointer {
+            _ = opts;
+            return @ptrCast(@alignCast(raw));
+        }
+    };
+    const cx = try ui.Cx.init(a, io);
+    defer cx.deinit();
+    cx.text.setFontSystem(&fonts);
+    cx.text.font_resolve_ctx = current;
+    cx.text.font_resolve_fn = Resolve.font;
+    cx.setViewport(860, 640);
+    try cx.setTestFrameStep(16);
+    cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    const instance = try mount(.{
+        .cx = cx,
+        .scope = scope,
+        .slot = cx.root.?,
+        .owner = .{ .session_id = @fromBackingInt(7), .generation = 1 },
+        .connection = .{ .protocol_id = "notes", .name = "笔记", .payload_version = 1, .payload = "{}" },
+    }, &store, &documents);
+    defer instance.vtable.unmount(instance.context);
+    const view = from(instance).?;
+    instance.vtable.presentation_changed.?(instance.context, .active);
+    try std.testing.expect(openNote(instance, key));
+    layoutTestFrames(cx);
+    const input = view.input.?;
+    const before_rev = input.state.doc.revision;
+    const edit_start = std.mem.indexOf(u8, body, expression).?;
+    const raw_font = view.markdownOptions().base_font_size;
+    const expected = try cx.text.visualLine(.{ .text = first, .font_family = "system", .font_size = raw_font, .font_weight = 400 });
+    try std.testing.expectEqual(@as(usize, 1), view.inline_math.count);
+    const wide = view.inline_math.items[0].plan;
+    try std.testing.expectApproxEqAbs(expected.width, wide.placements[0].rect.width, 0.03);
+
+    const inspect = struct {
+        fn visit(node: *ui.Node, id: []const u8) ?*ui.Node {
+            if (!node.isDisplayedInTree()) return null;
+            if (std.mem.eql(u8, node.meta.ownership.meta.test_id orelse "", id)) return node;
+            for (node.children.items) |child| if (visit(child, id)) |hit| return hit;
+            return null;
+        }
+    }.visit;
+    cx.setViewport(500, 640);
+    layoutTestFrames(cx);
+    try std.testing.expectEqual(@as(usize, 1), view.inline_math.count);
+    const narrow = view.inline_math.items[0].plan;
+    try std.testing.expect(narrow.rows.len > 1);
+    const vector = inspect(input.input, "textarea.inline-formula") orelse return error.ExpectedInlineFormula;
+    const note_rect = vector.globalRect();
+    try std.testing.expect(note_rect.w > 12 and note_rect.h > 12);
+    try std.testing.expect(vector.layoutOutputPtr().?.vector.fill.path.?.commands.len > 30);
+    try std.testing.expect(inspect(input.input, "textarea.inline-text") != null);
+
+    const ax = input.input.behavior.interaction.a11y.?.editable_text.?;
+    var rect: ui.A11yRect = undefined;
+    try std.testing.expect(ax.frame_for_range.?(ax.context, @intCast(edit_start + 1), @intCast(edit_start + expression.len - 1), &rect));
+    try std.testing.expectApproxEqAbs(note_rect.x, rect.x, 0.02);
+    try std.testing.expectApproxEqAbs(note_rect.y, rect.y, 0.02);
+    try std.testing.expectApproxEqAbs(note_rect.w, rect.width, 0.02);
+    try std.testing.expectApproxEqAbs(note_rect.h, rect.height, 0.02);
+    var lo: u32 = 0;
+    var hi: u32 = 0;
+    const x = note_rect.x + note_rect.w / 2;
+    const y = note_rect.y + note_rect.h / 2;
+    try std.testing.expect(ax.range_at_point.?(ax.context, x, y, &lo, &hi));
+    try std.testing.expectEqual(edit_start, lo);
+    try std.testing.expectEqual(edit_start + expression.len, hi);
+    try std.testing.expectEqual(edit_start + 1, input.state.hitTestAt(x, y));
+    cx.setFocus(input.input);
+    cx.handleMouseDown(x, y, .{});
+    cx.handleMouseUp(x, y);
+    try std.testing.expectEqual(edit_start + 1, input.state.cursor.offset);
+    layoutTestFrames(cx);
+    try std.testing.expect(inspect(input.input, "textarea.inline-formula") == null);
+    cx.handleImePreedit("候选", "候选".len);
+    layoutTestFrames(cx);
+    try std.testing.expect(input.state.imeIsComposing());
+    try std.testing.expect(inspect(input.input, "textarea.inline-formula") == null);
+    try std.testing.expectEqual(before_rev, input.state.doc.revision);
+    try std.testing.expectEqualStrings(body, input.state.getText());
+    input.state.cancelImeComposition();
+    try std.testing.expect(input.state.setAccessibilitySelection(0, 0));
+    layoutTestFrames(cx);
+    try std.testing.expect(inspect(input.input, "textarea.inline-formula") != null);
+    try view.perform(.toggle_source);
+    layoutTestFrames(cx);
+    try std.testing.expect(inspect(input.input, "textarea.inline-formula") == null);
+    try view.perform(.toggle_source);
+    layoutTestFrames(cx);
+    try std.testing.expect(inspect(input.input, "textarea.inline-formula") != null);
+    try std.testing.expectEqual(input.input, view.input.?.input);
+    if (newline.len == 2) {
+        const final_row = &view.inline_math.items[0].plan.rows[view.inline_math.items[0].plan.rows.len - 1];
+        // The real source ledger encompasses CR but has no caret there.
+        try std.testing.expectEqual(plain.len + 1, final_row.source.end);
+        try std.testing.expect(view.inline_math.items[0].plan.caret(.{ .byte = .{ .value = plain.len + 1 } }) == null);
+        cx.setFocus(input.input);
+        const first_wrap_end = view.inline_math.items[0].plan.rows[0].source.end;
+        try std.testing.expect(first_wrap_end < plain.len);
+        try std.testing.expect(input.state.setAccessibilitySelection(0, 0));
+        layoutTestFrames(cx);
+        cx.handleKeyDown(.end, .{});
+        try std.testing.expectEqual(first_wrap_end, input.state.cursor.offset);
+        try std.testing.expect(input.state.setAccessibilitySelection(@intCast(plain.len - 2), @intCast(plain.len - 2)));
+        layoutTestFrames(cx);
+        cx.handleKeyDown(.end, .{});
+        try std.testing.expectEqual(@as(usize, plain.len), input.state.cursor.offset);
+        layoutTestFrames(cx);
+        cx.handleKeyDown(.right, .{});
+        try std.testing.expectEqual(@as(usize, plain.len + 2), input.state.cursor.offset);
+        try std.testing.expectEqualStrings(body, input.state.getText());
+    }
+    try std.testing.expectEqualStrings(body, (try documents.snapshot(view.lease.?)).body_md);
+}
+
+test "notes reopened formulas and caret settle through idle frame wakes without user input" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    var store = try Store.init(a, io, temporary.dir);
+    defer store.deinit();
+    var documents = sessions.Sessions.init(a, &store);
+    defer documents.deinit();
+    const library = try store.createLibrary("重开");
+    const key = try store.createNote(library, null, "已保存");
+    const source = "前文\r\n\r\n$$\r\n\\frac{j^2}{\\sqrt{x}}\r\n$$\r\n\r\n" ++
+        "Before alpha $q^2$ after.\r\n\r\n结束";
+    _ = try store.changeNote(key, 1, .{ .save = .{ .title = "已保存", .body_md = source } });
+    const NativeSystem = @typeInfo(@typeInfo(@TypeOf(@as(ui.Cx, undefined).text.font_system)).optional.child).pointer.child;
+    const FontPointer = @typeInfo(@typeInfo(@TypeOf(NativeSystem.findFont)).@"fn".return_type.?).error_union.payload;
+    var fonts = try NativeSystem.init(a, io);
+    defer fonts.deinit();
+    const current = try fonts.findFont(.{ .family = "Menlo", .size = 14, .weight = .regular });
+    defer current.deinit();
+    const Fixture = struct {
+        fn font(raw: *anyopaque, _: ui.Cx.ShapeTextOpts) ?FontPointer {
+            return @ptrCast(@alignCast(raw));
+        }
+        fn hasPaint(node: *ui.Node, id: []const u8) bool {
+            if (!node.isDisplayedInTree()) return false;
+            if (std.mem.eql(u8, node.meta.ownership.meta.test_id orelse "", id) and node.globalRect().h > 12) return true;
+            for (node.children.items) |child| if (hasPaint(child, id)) return true;
+            return false;
+        }
+        fn hasCaret(state: *const NativeTextarea) bool {
+            const rect = (state.cursor_node orelse return false).globalRect();
+            return rect.w > 0 and rect.h > 12;
+        }
+        fn frame(cx: *ui.Cx) void {
+            cx.advanceFrameClock();
+            cx.layout();
+            _ = cx.render();
+        }
+    };
+    const cx = try ui.Cx.init(a, io);
+    defer cx.deinit();
+    cx.text.setFontSystem(&fonts);
+    cx.text.font_resolve_ctx = current;
+    cx.text.font_resolve_fn = Fixture.font;
+    cx.setViewport(1100, 780);
+    try cx.setTestFrameStep(16);
+    cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    const instance = try mount(.{
+        .cx = cx,
+        .scope = scope,
+        .slot = cx.root.?,
+        .owner = .{ .session_id = @fromBackingInt(11), .generation = 2 },
+        .connection = .{ .protocol_id = "notes", .name = "笔记", .payload_version = 1, .payload = "{}" },
+    }, &store, &documents);
+    defer instance.vtable.unmount(instance.context);
+    const view = from(instance).?;
+    instance.vtable.presentation_changed.?(instance.context, .active);
+    layoutTestFrames(cx);
+    try std.testing.expect(openNote(instance, key));
+    Fixture.frame(cx); // only this input/open-triggered frame is guaranteed
+    // This late mount follows the before-render traversal. A different
+    // widget or accidental input can give a scene frame, but this Canvas
+    // must itself have a next-frame continuation even in a fully quiet host.
+    try std.testing.expectEqual(@as(?u64, 1), cx.next_redraw_delay_ns);
+    const canvas = view.input orelse return error.MissingEditor;
+    try std.testing.expectEqualStrings(source, canvas.state.getText());
+    const revision = canvas.state.doc.revision;
+    const caret = canvas.state.cursor.offset;
+    const anchor = canvas.state.cursor.anchor;
+    for (0..8) |_| {
+        if (!cx.wantsFrame()) break;
+        Fixture.frame(cx);
+        if (Fixture.hasPaint(canvas.input, "textarea.native-block") and
+            Fixture.hasPaint(canvas.input, "textarea.inline-formula") and Fixture.hasCaret(canvas.state)) break;
+    }
+    try std.testing.expect(Fixture.hasPaint(canvas.input, "textarea.native-block"));
+    try std.testing.expect(Fixture.hasPaint(canvas.input, "textarea.inline-formula"));
+    try std.testing.expect(canvas.state.focused);
+    try std.testing.expect(Fixture.hasCaret(canvas.state));
+    try std.testing.expectEqual(revision, canvas.state.doc.revision);
+    try std.testing.expectEqual(caret, canvas.state.cursor.offset);
+    try std.testing.expectEqual(anchor, canvas.state.cursor.anchor);
+    try std.testing.expectEqualStrings(source, canvas.state.getText());
+}
+
+test "notes native Mermaid uses the same painted block accessibility and edit geometry and keeps unsafe diagrams raw" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    var store = try Store.init(a, io, temporary.dir);
+    defer store.deinit();
+    var documents = sessions.Sessions.init(a, &store);
+    defer documents.deinit();
+    const library = try store.createLibrary("流程图验证");
+    const key = try store.createNote(library, null, "流程图");
+    const exact_diagram = "```mermaid\r\nflowchart LR\r\n  A(开始) -->|正常| B{核验}\r\n  B -. 重试 .-> A\r\n  B --- C((完成))\r\n```";
+    const exact_unsafe = "```mermaid\r\ngraph LR\r\nclick A \"https://example.invalid\"\r\n```";
+    const exact_nested = "> ```mermaid\r\n> graph LR\r\n> A[引用里] --> B\r\n> ```";
+    const exact_unclosed = "```mermaid\r\nflowchart LR\r\nA[围栏未关闭]-->B";
+    const body = "正文\r\n\r\n" ++ exact_diagram ++ "\r\n\r\n" ++ exact_unsafe ++ "\r\n\r\n" ++ exact_nested ++ "\r\n\r\n" ++ exact_unclosed;
+    _ = try store.changeNote(key, 1, .{ .save = .{ .title = "流程图", .body_md = body } });
+    const NativeSystem = @typeInfo(@typeInfo(@TypeOf(@as(ui.Cx, undefined).text.font_system)).optional.child).pointer.child;
+    const FontPointer = @typeInfo(@typeInfo(@TypeOf(NativeSystem.findFont)).@"fn".return_type.?).error_union.payload;
+    var fonts = try NativeSystem.init(a, io);
+    defer fonts.deinit();
+    const face = try fonts.findFont(.{ .family = "Menlo", .size = 15, .weight = .regular });
+    defer face.deinit();
+    const Probe = struct {
+        fn font(raw: *anyopaque, _: ui.Cx.ShapeTextOpts) ?FontPointer {
+            return @ptrCast(@alignCast(raw));
+        }
+        fn visit(node: *ui.Node, id: ?[]const u8, raw: ?[]const u8) ?*ui.Node {
+            if (!node.isDisplayedInTree()) return null;
+            if (id) |needle| if (std.mem.eql(u8, node.meta.ownership.meta.test_id orelse "", needle)) return node;
+            if (raw) |needle| if (node.getText()) |paint| if (std.mem.indexOf(u8, paint.content, needle) != null) return node;
+            for (node.children.items) |child| if (visit(child, id, raw)) |found| return found;
+            return null;
+        }
+    };
+    const cx = try ui.Cx.init(a, io);
+    defer cx.deinit();
+    cx.text.setFontSystem(&fonts);
+    cx.text.font_resolve_ctx = face;
+    cx.text.font_resolve_fn = Probe.font;
+    cx.setViewport(1110, 820);
+    try cx.setTestFrameStep(16);
+    cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    const instance = try mount(.{
+        .cx = cx,
+        .scope = scope,
+        .slot = cx.root.?,
+        .owner = .{ .session_id = @fromBackingInt(14), .generation = 1 },
+        .connection = .{ .protocol_id = "notes", .name = "笔记", .payload_version = 1, .payload = "{}" },
+    }, &store, &documents);
+    defer instance.vtable.unmount(instance.context);
+    const view = from(instance).?;
+    instance.vtable.presentation_changed.?(instance.context, .active);
+    try std.testing.expect(openNote(instance, key));
+    layoutTestFrames(cx);
+    const input = view.input.?;
+    const t = std.testing;
+    const revision = input.state.doc.revision;
+    const opening = std.mem.indexOf(u8, body, exact_diagram).?;
+    const edit = std.mem.indexOf(u8, body, "flowchart LR").?;
+    const vector = Probe.visit(input.input, "textarea.native-block", null) orelse return error.TestExpectedNativeFlowchart;
+    const painted = vector.globalRect();
+    try t.expect(painted.w > 250 and painted.h > 90);
+    const rendered = vector.layoutOutputPtr().?.vector.fill.path.?.commands.len;
+    try t.expect(rendered > 150 and rendered <= 4096);
+    try t.expectEqual(@as(usize, 1), view.mermaid_preview.prepared_count);
+    try t.expect(Probe.visit(input.input, null, "B{核验}") == null);
+    try t.expect(Probe.visit(input.input, null, "click A") != null);
+    try t.expect(Probe.visit(input.input, null, "> A[引用里]") != null);
+    try t.expect(Probe.visit(input.input, null, "A[围栏未关闭]") != null);
+    const projection = View.projectNativeBlocks(view, revision);
+    try t.expectEqual(@as(usize, 1), projection.len);
+    try t.expectEqual(opening, projection[0].start);
+    try t.expectEqual(edit, projection[0].edit_at);
+    try t.expectEqual(opening + exact_diagram.len + 1, projection[0].end); // CRLF is unchanged.
+
+    const ax = input.input.behavior.interaction.a11y.?.editable_text.?;
+    var bounds: ui.A11yRect = undefined;
+    try t.expect(ax.frame_for_range.?(ax.context, @intCast(edit), @intCast(edit + "flowchart LR".len), &bounds));
+    try t.expectApproxEqAbs(painted.x, bounds.x, 0.02);
+    try t.expectApproxEqAbs(painted.y, bounds.y, 0.02);
+    try t.expectApproxEqAbs(painted.w, bounds.width, 0.02);
+    try t.expectApproxEqAbs(painted.h, bounds.height, 0.02);
+    const x = painted.x + painted.w / 2;
+    const y = painted.y + painted.h / 2;
+    var first: u32 = 0;
+    var last: u32 = 0;
+    try t.expect(ax.range_at_point.?(ax.context, x, y, &first, &last));
+    try t.expectEqual(opening, first);
+    try t.expectEqual(opening + exact_diagram.len + 1, last);
+    try t.expectEqual(edit, input.state.hitTestAt(x, y));
+
+    cx.setFocus(input.input);
+    try t.expect(input.state.setAccessibilitySelection(@intCast(edit), @intCast(edit)));
+    layoutTestFrames(cx);
+    try t.expect(Probe.visit(input.input, "textarea.native-block", null) == null);
+    try t.expect(Probe.visit(input.input, null, "B{核验}") != null);
+    cx.handleImePreedit("候选", "候选".len);
+    layoutTestFrames(cx);
+    try t.expect(input.state.imeIsComposing());
+    try t.expect(Probe.visit(input.input, "textarea.native-block", null) == null);
+    try t.expectEqual(revision, input.state.doc.revision);
+    try t.expectEqualStrings(body, input.state.getText());
+    input.state.cancelImeComposition();
+    try t.expect(input.state.setAccessibilitySelection(0, 0));
+    layoutTestFrames(cx);
+    try t.expect(Probe.visit(input.input, "textarea.native-block", null) != null);
+    try view.perform(.toggle_source);
+    layoutTestFrames(cx);
+    try t.expect(Probe.visit(input.input, "textarea.native-block", null) == null);
+    try t.expect(Probe.visit(input.input, null, "B{核验}") != null);
+    try view.perform(.toggle_source);
+    layoutTestFrames(cx);
+    try t.expect(Probe.visit(input.input, "textarea.native-block", null) != null);
+    try t.expectEqual(input.input, view.input.?.input);
+    try t.expectEqual(revision, input.state.doc.revision);
+    try t.expectEqualStrings(body, (try documents.snapshot(view.lease.?)).body_md);
 }

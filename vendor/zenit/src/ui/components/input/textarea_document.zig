@@ -67,6 +67,64 @@ pub const TextareaDocument = struct {
         return .{ .owner = self, .candidate = candidate };
     }
 
+    /// Stage a small edit for an external transaction authority. Content and
+    /// line anchors remain unchanged until publish; reserve may move backing
+    /// storage, so copy the replacement first (including when borrowed from us).
+    /// Each ordinary edit reserves by delta rather than rebuilding the document.
+    pub const Splice = struct {
+        doc: *TextareaDocument,
+        start: usize,
+        end: usize,
+        bytes: []u8,
+        lo: usize,
+        hi: usize,
+        new_breaks: usize,
+
+        pub fn deinit(self: *Splice) void {
+            self.doc.allocator.free(self.bytes);
+        }
+        pub fn commit(self: *Splice) void {
+            const doc = self.doc;
+            const starts = &doc.line_starts;
+            const suffix_len = starts.items.len - self.hi;
+            const old_count = starts.items.len;
+            const next_count = self.lo + self.new_breaks + suffix_len;
+            if (next_count > old_count) starts.items.len = next_count;
+            const dest = self.lo + self.new_breaks;
+            if (dest > self.hi) {
+                std.mem.copyBackwards(usize, starts.items[dest..][0..suffix_len], starts.items[self.hi..][0..suffix_len]);
+            } else if (dest < self.hi) {
+                std.mem.copyForwards(usize, starts.items[dest..][0..suffix_len], starts.items[self.hi..][0..suffix_len]);
+            }
+            starts.items.len = next_count;
+            var line = self.lo;
+            for (self.bytes, 0..) |c, i| if (c == '\n') {
+                starts.items[line] = self.start + i + 1;
+                line += 1;
+            };
+            const removed = self.end - self.start;
+            if (removed != self.bytes.len) for (starts.items[dest..]) |*v| {
+                v.* = v.* - removed + self.bytes.len;
+            };
+            doc.text.replaceRangeAssumeCapacity(self.start, removed, self.bytes);
+            doc.revision +%= 1;
+        }
+    };
+
+    pub fn prepareSplice(self: *TextareaDocument, start: usize, end: usize, input: []const u8) !Splice {
+        if (start > end or end > self.text.items.len) return error.InvalidRange;
+        const total = try std.math.add(usize, self.text.items.len - (end - start), input.len);
+        const lo = self.offsetToLineCol(start).line + 1;
+        const hi = self.offsetToLineCol(end).line + 1;
+        const breaks = std.mem.count(u8, input, "\n");
+        const count = try std.math.add(usize, self.lineCount() - (hi - lo), breaks);
+        const stable = try self.allocator.dupe(u8, input);
+        errdefer self.allocator.free(stable);
+        try self.text.ensureTotalCapacity(self.allocator, total);
+        try self.line_starts.ensureTotalCapacity(self.allocator, count);
+        return .{ .doc = self, .start = start, .end = end, .bytes = stable, .lo = lo, .hi = hi, .new_breaks = breaks };
+    }
+
     // ===== DocCursor interface (8 items) =====
 
     pub fn totalLength(self: *const TextareaDocument) usize {
@@ -504,4 +562,26 @@ pub fn displayLineBoundaries(allocator: std.mem.Allocator, doc: *const TextareaD
     }
     if (result.items[result.items.len - 1] != length) try result.append(allocator, @intCast(length));
     return result.toOwnedSlice(allocator);
+}
+
+test "native editor bridge appending to a large reserved mirror allocates by edit size" {
+    const t = std.testing;
+    var counted = t.FailingAllocator.init(t.allocator, .{});
+    var doc = try TextareaDocument.initFallible(counted.allocator());
+    defer doc.deinit();
+    const text = try t.allocator.alloc(u8, 2 * 1024 * 1024);
+    defer t.allocator.free(text);
+    @memset(text, 'x');
+    try doc.setTextChecked(text);
+    try doc.text.ensureTotalCapacity(counted.allocator(), text.len + 32);
+    const before = counted.allocated_bytes;
+    for (0..32) |_| {
+        const at = doc.totalLength();
+        var edit = try doc.prepareSplice(at, at, "y");
+        defer edit.deinit();
+        edit.commit();
+    }
+    try t.expectEqual(@as(usize, text.len + 32), doc.totalLength());
+    try t.expectEqual(@as(usize, 32), counted.allocated_bytes - before);
+    try t.expect(std.mem.allEqual(u8, doc.getText()[text.len..], 'y'));
 }

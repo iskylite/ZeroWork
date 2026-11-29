@@ -835,6 +835,10 @@ pub const App = struct {
         // multi-window.
         app.cx.text.measure_ctx_fn = measureTextWithCtx;
         app.cx.text.measure_ctx = @ptrCast(&app.font_selector);
+        // Native attachments need the real window-local face, never the
+        // process-wide front window's selector from the legacy path.
+        app.cx.text.projection_font_resolve_fn = resolveShapeFont;
+        app.cx.text.projection_font_resolve_ctx = @ptrCast(&app.font_selector);
         app.cx.text.measure_fn = measureText;
 
         // GlyphRun pipeline takes over old measure path, injecting FontManager to cx so
@@ -902,6 +906,8 @@ pub const App = struct {
         selector.setScaleFactor(self.scale);
         self.cx.text.measure_ctx_fn = measureTextWithCtx;
         self.cx.text.measure_ctx = @ptrCast(selector);
+        self.cx.text.projection_font_resolve_fn = resolveShapeFont;
+        self.cx.text.projection_font_resolve_ctx = @ptrCast(selector);
         // Outlet 3 + 4: no-context fallback and GlyphRun pipeline font parser (process-global,
         // registered per ownership stack, see text_hook_owners.zig). self already registered at
         // init:

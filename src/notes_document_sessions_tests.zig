@@ -265,13 +265,14 @@ test "notes document undo crosses blocks and image insertions without crossing l
     const two_blocks = "上段\n\n下段";
     try sessions.edit(initial.stamp, .{ .title = "笔记", .body_md = two_blocks });
     const before_edit = try sessions.snapshot(lease);
-    try sessions.recordBodyChange(before_edit.stamp, initial.body_generation, .{ .start = 0, .end = two_blocks.len }, "");
+    try expect(before_edit.can_undo);
 
     const edited_blocks = "上段\n\n下段已编辑";
     try sessions.edit(before_edit.stamp, .{ .title = "笔记", .body_md = edited_blocks });
     const edited = try sessions.snapshot(lease);
-    try expectError(error.UnrecordedBodyChange, sessions.undo(edited.stamp));
-    try sessions.recordBodyChange(edited.stamp, before_edit.body_generation, .{ .start = "上段\n\n".len, .end = edited_blocks.len }, "下段");
+    const history = (try sessions.previewHistory(edited.stamp, false)).?;
+    try expectEqual(@as(usize, 1), history.count());
+    try expectEqual(documents.Range{ .start = two_blocks.len, .end = edited_blocks.len }, history.replacement(0).range);
     const ticket = try sessions.beginImport(edited.stamp, .{ .start = edited_blocks.len, .end = edited_blocks.len });
     const image = "\n\n![图](assets/example.png)";
     try sessions.completeImport(ticket, image);
@@ -325,4 +326,173 @@ test "notes document protects an active draft when deleting an ancestor" {
     try sessions.requireUnleasedSubtree(library.value, sibling);
     try sessions.releaseOwner(first);
     try sessions.requireUnleasedSubtree(library.value, ancestor);
+}
+
+test "notes document typed deltas and marked input respect the lease, durable save, lock and private undo" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var store = try Store.init(a, io, tmp.dir);
+    defer store.deinit();
+    var sessions = documents.Sessions.init(a, &store);
+    defer sessions.deinit();
+    const key = try store.createNote(try store.createLibrary("测试"), null, "个人笔记");
+    const lease = (try sessions.open(key, first)).lease;
+    const original = "A🙂B";
+    try sessions.edit((try sessions.state(lease)).stamp, .{ .title = "个人笔记", .body_md = original });
+    try sessions.flush(lease);
+    const base = try sessions.state(lease);
+    const backward = documents.Selection{ .anchor = "A🙂".len, .head = 1 };
+    const r = backward.ordered();
+    try sessions.setSelection(base.stamp, backward);
+    try sessions.setPreedit(base.stamp, r, "ni", .caret(2));
+    try sessions.setPreedit(base.stamp, r, "拟", .caret(3));
+    try expectStrings("拟", (try sessions.preedit(base.stamp)).?.text);
+    try expectEqual(base.stamp, (try sessions.state(lease)).stamp);
+    try expect(!(try sessions.state(lease)).dirty);
+    try expect((try sessions.beginSave(lease, .save)) == null);
+    try expectError(error.InputComposition, sessions.beginSave(lease, .lock));
+    try expectError(error.InputComposition, sessions.undo(base.stamp));
+    try expectError(error.InputComposition, sessions.beginImport(base.stamp, r));
+    try expectError(error.InputComposition, sessions.release(lease));
+    try expectError(error.InputComposition, sessions.releaseOwner(first));
+    const durable = try store.loadNote(a, key, .active);
+    defer durable.deinit();
+    try expectStrings(original, durable.value.body_md);
+    try expectError(error.InvalidSelection, sessions.commitPreedit(base.stamp, "你好", .caret(2)));
+    try expectEqual(base.stamp, (try sessions.state(lease)).stamp);
+    try expectStrings("拟", (try sessions.preedit(base.stamp)).?.text);
+    const change = try sessions.commitPreedit(base.stamp, "你好", .caret("A你好".len));
+    const changed = try sessions.state(lease);
+    try expectEqual(base.body_generation + 1, change.after.revision);
+    try expectEqual(change.after.revision, changed.body_generation);
+    try expectError(error.StaleEdit, sessions.readRange(base.stamp, r));
+    try expect((try sessions.readRange(changed.stamp, .{ .start = 0, .end = changed.body_len })).eql("A你好B"));
+    try expect((try sessions.preedit(changed.stamp)) == null);
+    try expect(try sessions.undo(changed.stamp));
+    const back = try sessions.state(lease);
+    try expectEqual(backward, back.selection);
+    try expect((try sessions.readRange(back.stamp, .{ .start = 0, .end = back.body_len })).eql(original));
+    try sessions.setReadOnly(lease, true);
+    const locked = try sessions.state(lease);
+    try sessions.setSelection(locked.stamp, .caret(1));
+    try expectError(error.ReadOnly, sessions.replaceBody(locked.stamp, .{ .range = r, .text = "x" }, .caret(0), .caret(0)));
+    try expectError(error.ReadOnly, sessions.setPreedit(locked.stamp, r, "x", .caret(1)));
+}
+test "notes document disjoint tool edits rebase pending image anchors and share one undo with keys" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var store = try Store.init(a, io, tmp.dir);
+    defer store.deinit();
+    var sessions = documents.Sessions.init(a, &store);
+    defer sessions.deinit();
+    const key = try store.createNote(try store.createLibrary("图库"), null, "图片");
+    const lease = (try sessions.open(key, first)).lease;
+    const draft = "aaBBccDDzz";
+    try sessions.edit((try sessions.state(lease)).stamp, .{ .title = "图片", .body_md = draft });
+    const initial = try sessions.state(lease);
+    const ticket = try sessions.beginImport(initial.stamp, .{ .start = 4, .end = 6 });
+    _ = try sessions.replaceBodyBatch(initial.stamp, &.{ .{ .range = .{ .start = 0, .end = 2 }, .text = "prefix-" }, .{ .range = .{ .start = 8, .end = 10 }, .text = "end" } }, .caret(0), .caret(0));
+    const changed = try sessions.state(lease);
+    try expectEqual(documents.Range{ .start = 9, .end = 11 }, changed.pending_import.?);
+    try expectError(error.ImportInProgress, sessions.previewHistory(changed.stamp, false));
+    try sessions.editTitle(changed.stamp, "图片完成后保存");
+    const renamed = try sessions.state(lease);
+    try expectEqual(changed.body_generation, renamed.body_generation);
+    try expectEqual(changed.pending_import, renamed.pending_import);
+    const mark = "![图](assets/a.png)";
+    const sel = documents.Selection{ .anchor = 11, .head = 9 };
+    const c = try sessions.completeImportWithSelection(ticket, mark, sel, .caret(9 + mark.len));
+    const landed = try sessions.state(lease);
+    try expectEqual(c.after.revision, landed.body_generation);
+    try expect((try sessions.readRange(landed.stamp, .{ .start = 0, .end = landed.body_len })).eql("prefix-BB" ++ mark ++ "DDend"));
+    try expectError(error.StaleImport, sessions.completeImport(ticket, mark));
+    try expect(try sessions.undo(landed.stamp));
+    var previous = try sessions.state(lease);
+    try expectEqual(sel, previous.selection);
+    try expect((try sessions.readRange(previous.stamp, .{ .start = 0, .end = previous.body_len })).eql("prefix-BBccDDend"));
+    try expect(try sessions.undo(previous.stamp));
+    previous = try sessions.state(lease);
+    try expect((try sessions.readRange(previous.stamp, .{ .start = 0, .end = previous.body_len })).eql(draft));
+}
+test "notes document status queries and autosave serialize only on explicit boundaries" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var store = try Store.init(a, io, tmp.dir);
+    defer store.deinit();
+    var sessions = documents.Sessions.init(a, &store);
+    defer sessions.deinit();
+    const key = try store.createNote(try store.createLibrary("性能"), null, "编辑");
+    const lease = (try sessions.open(key, first)).lease;
+    const src = try a.alloc(u8, 64 * 1024);
+    defer a.free(src);
+    @memset(src, 'a');
+    try sessions.edit((try sessions.state(lease)).stamp, .{ .title = "编辑", .body_md = src });
+    const first_at = src.len / 2;
+    _ = try sessions.replaceBody((try sessions.state(lease)).stamp, .{ .range = .{ .start = first_at, .end = first_at }, .text = "x" }, .caret(first_at), .caret(first_at + 1));
+    const base = try sessions.bodyMetrics(lease);
+    for (0..256) |i| {
+        const at = first_at + 1 + i;
+        const st = try sessions.state(lease);
+        _ = try sessions.replaceBody(st.stamp, .{ .range = .{ .start = at, .end = at }, .text = "n" }, .caret(at), .caret(at + 1));
+        _ = try sessions.state(lease);
+    }
+    try sessions.flush(lease);
+    const final = try sessions.bodyMetrics(lease);
+    try expectEqual(base.text_bytes_moved, final.text_bytes_moved);
+    try expectEqual(base.linear_read_moves, final.linear_read_moves);
+    try expectEqual(base.snapshot_calls, final.snapshot_calls);
+    const stored = try store.loadNote(a, key, .active);
+    defer stored.deinit();
+    try expectEqual(src.len + 257, stored.value.body_md.len);
+    try expectEqual('x', stored.value.body_md[first_at]);
+    const full = try sessions.snapshot(lease);
+    try expectStrings(stored.value.body_md, full.body_md);
+    const linear = try sessions.bodyMetrics(lease);
+    try expectEqual(final.linear_read_moves + 1, linear.linear_read_moves);
+    _ = try sessions.snapshot(lease);
+    try expectEqual(linear.linear_read_moves, (try sessions.bodyMetrics(lease)).linear_read_moves);
+}
+
+test "notes document atomic whole-draft publication keeps title, undo, import and save state on every OOM" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var store = try Store.init(a, io, tmp.dir);
+    defer store.deinit();
+    const key = try store.createNote(try store.createLibrary("数据库"), null, "原题");
+    const lines: [120][7]u8 = @splat("draft\r\n".*);
+    var hits: usize = 0;
+    var completed = false;
+    for (0..20) |cut| {
+        var faults = std.testing.FailingAllocator.init(a, .{});
+        var sessions = documents.Sessions.init(faults.allocator(), &store);
+        defer sessions.deinit();
+        const lease = (try sessions.open(key, first)).lease;
+        const initial = try sessions.state(lease);
+        const ticket = try sessions.beginImport(initial.stamp, .{ .start = 0, .end = 0 });
+        const before = try sessions.state(lease);
+        faults.fail_index = faults.alloc_index + cut;
+        sessions.edit(before.stamp, .{ .title = "改题", .body_md = std.mem.asBytes(&lines) }) catch |err| {
+            try expectEqual(error.OutOfMemory, err);
+            faults.fail_index = std.math.maxInt(usize);
+            hits += 1;
+            const kept = try sessions.state(lease);
+            try expectEqual(before.stamp, kept.stamp);
+            try expectEqual(before.body_generation, kept.body_generation);
+            try expectEqual(before.pending_import, kept.pending_import);
+            try expectStrings("原题", kept.title);
+            try expectEqual(@as(usize, 0), kept.body_len);
+            try expect(!kept.can_undo and !kept.can_redo);
+            try sessions.cancelImport(ticket);
+            try expect(!(try sessions.state(lease)).dirty);
+            continue;
+        };
+        faults.fail_index = std.math.maxInt(usize);
+        const after = try sessions.state(lease);
+        try expectStrings("改题", after.title);
+        try expectEqual(lines.len * lines[0].len, after.body_len);
+        try expectEqual(before.body_generation + 1, after.body_generation);
+        completed = true;
+        break;
+    }
+    try expect(completed and hits >= 5);
 }

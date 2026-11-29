@@ -1,11 +1,96 @@
 const std = @import("std");
 const core = @import("../../core.zig");
 const coordinates = @import("text_core").text_coordinates;
+const inline_geometry = @import("text_core").inline_attachments;
 const layout = core.text_layout;
 const markdown = @import("../markdown/mod.zig");
 const Document = @import("textarea_document.zig").TextareaDocument;
 
+/// Optional source-aware renderer supplied by a document editor. Its output is
+/// borrowed until the next projected line. Null means native raw text, never
+/// a second markup parser. The arena owns any generated display buffers.
+pub const Projection = struct {
+    context: *anyopaque,
+    project: *const fn (*anyopaque, std.mem.Allocator, Line) anyerror!?markdown.LiveLine,
+    /// Single-height native cells, not text padded with spaces. Ranges are
+    /// absolute UTF-8; display mappings are relative to each cell's source.
+    /// Unfittable cells retain normal editable wrapping, without truncation.
+    row: ?*const fn (*anyopaque, std.mem.Allocator, Line, f32) anyerror!?Row = null,
+    /// Cheap, side-effect free classifier. A hidden syntax-only row occupies
+    /// one native separator pixel; editing or composing on it shows raw text.
+    is_separator: ?*const fn (*anyopaque, Line) bool = null,
+    /// Parsed and already measured native vector blocks, sorted and
+    /// non-overlapping by source-line range. The provider owns immutable
+    /// commands until it changes the projection and invalidates its rows.
+    blocks: ?*const fn (*anyopaque, u64) []const Block = null,
+    /// Immutable viewport-prepared rows only. Geometry and each paint token
+    /// come from the identical retained native run before ingress.
+    inlines: ?*const fn (*anyopaque, u64, f32) []const Inline = null,
+    /// Optional transform of a single committed, ordinary space. The input
+    /// handler first resolves IME, duplicate commits and selection, then
+    /// inserts the returned allocator-owned source in the normal transaction.
+    complete_heading: ?*const fn (*anyopaque, std.mem.Allocator, HeadingInput) anyerror!?[]u8 = null,
+
+    pub const HeadingInput = struct { source: []const u8, caret: usize, revision: u64 };
+
+    pub const InlineGeometry = inline_geometry;
+    pub const Inline = struct {
+        line: usize,
+        plan: inline_geometry.Plan,
+        shapes: []const InlineShape,
+    };
+    pub const InlineShape = struct { commands: []const core.PathCommand };
+
+    pub const Block = struct {
+        first_line: usize,
+        /// exclusive
+        end_line: usize,
+        start: usize,
+        end: usize,
+        /// A mouse press enters the original source at this boundary.
+        edit_at: usize,
+        width: f32,
+        height: f32,
+        commands: []const core.PathCommand,
+    };
+    pub const Alignment = enum { left, center, right };
+    pub const Row = struct {
+        cells: []const Cell,
+        /// Source start of the containing structure. Its physical rows share
+        /// a local horizontal viewport, never the document's ordinary rows.
+        group: ?usize = null,
+    };
+    pub const Cell = struct {
+        start: usize,
+        end: usize,
+        left: f32,
+        width: f32,
+        alignment: Alignment = .left,
+        display: ?markdown.LiveLine = null,
+        background: ?core.Color = null,
+    };
+    pub const Line = struct {
+        raw: []const u8,
+        index: usize,
+        start: usize,
+        revision: u64,
+        caret: ?usize,
+        anchor: ?usize,
+        options: markdown.MarkdownOptions,
+    };
+};
+
 pub const Presentation = struct {
+    provider: ?Projection = null,
+    row_arena: ?std.heap.ArenaAllocator = null,
+    row_key: ?RowKey = null,
+    row_cache: ?Projection.Row = null,
+    pans: [16]?Pan = @splat(null),
+    next_pan: usize = 0,
+    follow_key: ?FollowKey = null,
+
+    caret: ?usize = null,
+    anchor: ?usize = null,
     options: markdown.MarkdownOptions,
     code: std.ArrayList(markdown.LiveCode) = .empty,
     revision: ?u64 = null,
@@ -18,15 +103,34 @@ pub const Presentation = struct {
     cached_key: ?ProjectionKey = null,
     cached_line: ?markdown.LiveLine = null,
 
+    pub const Pan = struct {
+        group: usize,
+        x: f32 = 0,
+        active_cell: ?usize = null,
+        cell_x: f32 = 0,
+        measured_revision: ?u64 = null,
+        viewport: f32 = 0,
+        max_pan: f32 = 0,
+        fn upper(self: Pan, revision: u64, visible: f32, own: f32) f32 {
+            return if (self.measured_revision == revision and self.viewport == visible) @max(self.max_pan, own) else own;
+        }
+    };
+    const FollowKey = struct { revision: u64, group: usize, head: usize, width: f32 };
+    const RowKey = struct { revision: u64, index: usize, width: f32, head: ?usize, tail: ?usize };
     const ProjectionKey = struct { revision: u64, index: usize, reveal_image: bool, kind: markdown.LiveCode };
 
     pub fn deinit(self: *Presentation) void {
         self.code.deinit(self.geometry.child_allocator);
+        if (self.row_arena) |*arena| arena.deinit();
         self.geometry.deinit();
         self.projection.deinit();
     }
 
     pub fn completeHeading(self: *Presentation, a: std.mem.Allocator, doc: *const Document, caret: usize) !?[]u8 {
+        if (self.provider) |provider| {
+            const complete = provider.complete_heading orelse return null;
+            return complete(provider.context, a, .{ .source = doc.getText(), .caret = caret, .revision = doc.revision });
+        }
         const index = doc.offsetToLineCol(caret).line;
         const start = doc.getLineStart(index);
         const source = doc.getText();
@@ -62,6 +166,10 @@ pub const Presentation = struct {
 
     pub fn refreshCode(self: *Presentation, doc: *const Document) !void {
         if (self.revision == doc.revision) return;
+        if (self.provider != null) {
+            self.revision = doc.revision;
+            return;
+        }
         const previous_len = self.code.items.len;
         try self.code.resize(self.geometry.child_allocator, doc.lineCount());
         self.revision = doc.revision;
@@ -92,6 +200,7 @@ pub const Presentation = struct {
     }
 
     pub fn continueMarkup(self: *Presentation, a: std.mem.Allocator, doc: *const Document, caret: usize) !?NewlineEdit {
+        if (self.provider != null) return null;
         try self.refreshCode(doc);
         const line_index = doc.offsetToLineCol(caret).line;
         if (self.code.items[line_index] != .prose) return null;
@@ -154,8 +263,8 @@ pub const Presentation = struct {
     fn line(self: *Presentation, doc: *const Document, index: usize, raw: []const u8) !?markdown.LiveLine {
         try self.refreshCode(doc);
         if (self.composing) |range| if (index >= range.start and index <= range.end) return null;
-        const kind = self.code.items[index];
-        if (kind == .prose and std.mem.indexOfAny(u8, raw, "#>*+_-~`[\\") == null) return null;
+        const kind: markdown.LiveCode = if (self.provider != null) .prose else self.code.items[index];
+        if (self.provider == null and kind == .prose and std.mem.indexOfAny(u8, raw, "#>*+_-~`[\\") == null) return null;
         const key: ProjectionKey = .{
             .revision = doc.revision,
             .index = index,
@@ -165,6 +274,22 @@ pub const Presentation = struct {
         if (self.cached_key) |cached| if (std.meta.eql(cached, key)) return self.cached_line;
         self.cached_key = null;
         _ = self.projection.reset(.{ .retain_with_limit = 256 * 1024 });
+        if (self.provider) |provider| {
+            self.cached_line = try provider.project(provider.context, self.projection.allocator(), .{
+                .raw = raw,
+                .index = index,
+                .start = doc.getLineStart(index),
+                .revision = doc.revision,
+                .caret = self.caret,
+                .anchor = self.anchor,
+                .options = self.options,
+            });
+            if (self.cached_line) |shown| if (!validLine(raw, shown)) {
+                self.cached_line = null;
+            };
+            self.cached_key = key;
+            return self.cached_line;
+        }
         const projected = try markdown.projectLine(self.projection.allocator(), raw, self.options, key.reveal_image, kind);
         self.cached_line = if (projected.spans.len != 0 or projected.edits.len != 0 or projected.font_size != self.options.base_font_size)
             projected
@@ -174,9 +299,406 @@ pub const Presentation = struct {
         return self.cached_line;
     }
 
+    /// Compare actual emitted paint, not parser generation or absolute cursor:
+    /// a block shifted by an unrelated edit retains its native row/image node.
+    pub fn paintSignature(self: *Presentation, doc: *const Document, index: usize, width: f32) !u64 {
+        if (self.provider == null) return 0;
+        if (try self.cells(doc, index, width)) |row| {
+            var h = std.hash.Wyhash.init(2);
+            const vp = self.viewOf(doc, index, row, width);
+            hashPaintValue(&h, vp.x);
+            hashPaintValue(&h, vp.active_cell);
+            hashPaintValue(&h, vp.cell_x);
+            for (row.cells) |c| {
+                const seg = self.cellSegment(doc, c);
+                h.update(seg.text);
+                hashPaintValue(&h, c.left);
+                hashPaintValue(&h, c.width);
+                hashPaintValue(&h, c.alignment);
+                hashPaintValue(&h, c.background);
+                hashPaintValue(&h, seg.font_size);
+                hashPaintValue(&h, seg.font_weight);
+                for (seg.spans) |span| hashPaintValue(&h, span);
+            }
+            return h.final();
+        }
+        const raw = doc.getText()[doc.getLineStart(index)..doc.getLineEnd(index)];
+        const shown = try self.line(doc, index, raw) orelse return 0;
+        var h = std.hash.Wyhash.init(1);
+        h.update(shown.text);
+        hashPaintValue(&h, shown.font_weight);
+        hashPaintValue(&h, shown.font_size);
+        for (shown.spans) |value| hashPaintValue(&h, value);
+        return h.final();
+    }
+
+    fn hashPaintValue(h: *std.hash.Wyhash, v: anytype) void {
+        switch (@typeInfo(@TypeOf(v))) {
+            .float => h.update(std.mem.asBytes(&v)),
+            .@"struct" => |info| inline for (info.field_names) |f| hashPaintValue(h, @field(v, f)),
+            .optional => {
+                std.hash.autoHash(h, v != null);
+                if (v) |value| hashPaintValue(h, value);
+            },
+            else => std.hash.autoHash(h, v),
+        }
+    }
+
+    fn boundary(s: []const u8, n: usize) bool {
+        return n <= s.len and (n == s.len or s[n] & 0xc0 != 0x80);
+    }
+
+    fn validLine(raw: []const u8, shown: markdown.LiveLine) bool {
+        if (!std.math.isFinite(shown.font_size) or shown.font_size <= 0 or shown.text.len > std.math.maxInt(u32)) return false;
+        var raw_end: usize = 0;
+        var display_end: usize = 0;
+        for (shown.edits) |e| {
+            if (e.source_start < raw_end or e.source_end < e.source_start or e.display_start < display_end or e.display_end < e.display_start) return false;
+            if (!boundary(raw, e.source_start) or !boundary(raw, e.source_end) or !boundary(shown.text, e.display_start) or !boundary(shown.text, e.display_end)) return false;
+            if (!std.mem.eql(u8, raw[raw_end..e.source_start], shown.text[display_end..e.display_start])) return false;
+            raw_end = e.source_end;
+            display_end = e.display_end;
+        }
+        if (!std.mem.eql(u8, raw[raw_end..], shown.text[display_end..])) return false;
+        var end: usize = 0;
+        for (shown.spans) |span| {
+            if (span.start < end or span.end < span.start or !boundary(shown.text, span.start) or !boundary(shown.text, span.end)) return false;
+            end = span.end;
+        }
+        return true;
+    }
+
+    pub fn separator(self: *const Presentation, doc: *const Document, index: usize) bool {
+        if (index >= doc.lineCount()) return false;
+        const provider = self.provider orelse return false;
+        const check = provider.is_separator orelse return false;
+        if (self.caret_line == index or self.anchor_line == index) return false;
+        if (self.composing) |range| if (index >= range.start and index <= range.end) return false;
+        const start = doc.getLineStart(index);
+        return check(provider.context, .{ .start = start, .index = index, .raw = doc.getText()[start..doc.getLineEnd(index)], .caret = self.caret, .anchor = self.anchor, .revision = doc.revision, .options = self.options });
+    }
+
+    pub const BlockRow = struct {
+        block: Projection.Block,
+        is_body: bool,
+    };
+    pub const block_padding: f32 = 7;
+
+    pub fn blocks(self: *const Presentation, revision: u64) []const Projection.Block {
+        const provider = self.provider orelse return &.{};
+        const get = provider.blocks orelse return &.{};
+        const available = get(provider.context, revision);
+        return available[0..@min(available.len, 64)];
+    }
+
+    pub fn blockIsOpen(block: Projection.Block, head: ?usize, tail: ?usize, composing: @FieldType(Presentation, "composing")) bool {
+        if (composing) |marked| if (marked.start < block.end_line and marked.end >= block.first_line) return true;
+        if (head) |h| {
+            const t = tail orelse h;
+            if (@min(h, t) <= block.end and @max(h, t) >= block.start) return true;
+        }
+        return false;
+    }
+
+    pub fn blockRow(self: *const Presentation, doc: *const Document, index: usize, width: f32) ?BlockRow {
+        const items = self.blocks(doc.revision);
+        if (items.len == 0 or width < 2 * block_padding or !std.math.isFinite(width)) return null;
+        const slot = std.sort.lowerBound(Projection.Block, items, index + 1, struct {
+            fn compare(target: usize, item: Projection.Block) std.math.Order {
+                return std.math.order(target, item.first_line);
+            }
+        }.compare);
+        if (slot == 0) return null;
+        const b = items[slot - 1];
+        if (index >= b.end_line or b.end_line > doc.lineCount() or b.first_line >= b.end_line or
+            b.end_line - b.first_line > 128 or b.start != doc.getLineStart(b.first_line) or
+            b.end != doc.getLineEnd(b.end_line - 1) or b.edit_at < b.start or b.edit_at > b.end or
+            !boundary(doc.getText(), b.edit_at) or !std.math.isFinite(b.width) or !std.math.isFinite(b.height) or
+            b.width <= 0 or b.width > width - 2 * block_padding or b.height <= 0 or b.height > 384 or
+            b.commands.len == 0 or b.commands.len > 4096 or blockIsOpen(b, self.caret, self.anchor, self.composing))
+            return null;
+        return .{ .block = b, .is_body = index == b.first_line };
+    }
+
+    pub fn inlines(self: *const Presentation, revision: u64, width: f32) []const Projection.Inline {
+        const provider = self.provider orelse return &.{};
+        const get = provider.inlines orelse return &.{};
+        if (!std.math.isFinite(width) or width <= 0) return &.{};
+        const items = get(provider.context, revision, width);
+        return items[0..@min(32, items.len)];
+    }
+
+    pub fn inlineIsOpen(item: Projection.Inline, head: ?usize, tail: ?usize, composing: @FieldType(Presentation, "composing")) bool {
+        if (composing) |marked| if (item.line >= marked.start and item.line <= marked.end) return true;
+        for (item.plan.placements) |place| {
+            if (place.body != .object) continue;
+            const base = item.plan.key.line_start;
+            if (inline_geometry.sourceRequired(.{ .start = base + place.source.start, .end = base + place.source.end }, .{
+                .caret = head,
+                .anchor = tail,
+            })) return true;
+        }
+        return false;
+    }
+
+    pub fn inlineForLine(self: *const Presentation, doc: *const Document, index: usize, width: f32) ?Projection.Inline {
+        if (index >= doc.lineCount()) return null;
+        const items = self.inlines(doc.revision, width);
+        const slot = std.sort.lowerBound(Projection.Inline, items, index, struct {
+            fn compare(target: usize, item: Projection.Inline) std.math.Order {
+                return std.math.order(target, item.line);
+            }
+        }.compare);
+        if (slot >= items.len or items[slot].line != index) return null;
+        const candidate = items[slot];
+        const plan = candidate.plan;
+        const line_start = doc.getLineStart(index);
+        if (plan.key.revision != doc.revision or plan.key.line_start != line_start or plan.rows.len == 0 or
+            plan.rows.len > 256 or plan.rows[0].source.start != 0 or plan.rows[plan.rows.len - 1].source.end != doc.getLineEnd(index) - line_start or
+            plan.placements.len != candidate.shapes.len or inlineIsOpen(candidate, self.caret, self.anchor, self.composing)) return null;
+        return candidate;
+    }
+
+    pub fn alignedLeft(self: *const Presentation, doc: *const Document, c: Projection.Cell) f32 {
+        if (c.alignment == .left) return c.left;
+        const shown = self.cellSegment(doc, c).projected;
+        const spare = @max(0, c.width - layout.measureTextWidthWithSpans(shown.text, 0, @intCast(shown.text.len), shown.font_size, shown.font_weight, false, false, shown.spans));
+        return c.left + if (c.alignment == .right) spare else spare * 0.5;
+    }
+
+    pub fn cells(self: *Presentation, doc: *const Document, index: usize, width: f32) !?Projection.Row {
+        const provider = self.provider orelse return null;
+        const get = provider.row orelse return null;
+        if (!std.math.isFinite(width) or width <= 0) return null;
+        if (self.composing) |range| if (index >= range.start and index <= range.end) return null;
+        const key: RowKey = .{ .revision = doc.revision, .index = index, .width = width, .head = self.caret, .tail = self.anchor };
+        if (self.row_key) |old| if (std.meta.eql(old, key)) return self.row_cache;
+        self.row_key = null;
+        if (self.row_arena == null) self.row_arena = std.heap.ArenaAllocator.init(self.projection.child_allocator);
+        const arena = &self.row_arena.?;
+        _ = arena.reset(.{ .retain_with_limit = 128 * 1024 });
+        self.row_cache = null;
+        const start = doc.getLineStart(index);
+        const end = doc.getLineEnd(index);
+        const raw = doc.getText()[start..end];
+        const candidate = try get(provider.context, arena.allocator(), .{ .raw = raw, .index = index, .start = start, .revision = doc.revision, .caret = self.caret, .anchor = self.anchor, .options = self.options }, width);
+        if (candidate) |row| check: {
+            if (row.cells.len == 0 or row.cells.len > 256) break :check;
+            var prev: usize = start;
+            var right: f32 = 0;
+            for (row.cells) |c| {
+                if (c.start < prev or c.end < c.start or c.end > end or !boundary(raw, c.start - start) or !boundary(raw, c.end - start) or
+                    !std.math.isFinite(c.left) or !std.math.isFinite(c.width) or c.width <= 0 or c.left < right or !std.math.isFinite(c.left + c.width) or c.left + c.width > 32_000_000) break :check;
+                const t = doc.getText()[c.start..c.end];
+                if (c.display) |shown| if (!validLine(t, shown)) break :check;
+                const shown = self.cellSegment(doc, c).projected;
+                const w = layout.measureTextWidthWithSpans(shown.text, 0, @intCast(shown.text.len), shown.font_size, shown.font_weight, false, false, shown.spans);
+                if (!std.math.isFinite(w)) break :check;
+                prev = c.end;
+                right = c.left + c.width;
+            }
+            // Learn the extent only from rows already seen by the viewport. Short
+            // lines of a code block share its long lines' coordinate system;
+            // no full-document width scan is performed on input or resize.
+            const own = limit(row, width);
+            if (row.group) |group| if (own > 0) {
+                const v = self.panSlot(group);
+                v.max_pan = v.upper(doc.revision, width, own);
+                v.measured_revision = doc.revision;
+                v.viewport = width;
+            };
+            self.row_cache = row;
+        }
+        self.row_key = key;
+        return self.row_cache;
+    }
+
+    pub fn cellSegment(self: *const Presentation, doc: *const Document, c: Projection.Cell) Segment {
+        const shown: markdown.LiveLine = c.display orelse .{ .text = doc.getText()[c.start..c.end], .spans = &.{}, .edits = &.{}, .font_size = self.options.base_font_size };
+        return .{ .text = shown.text, .spans = shown.spans, .font_size = shown.font_size, .font_weight = shown.font_weight, .line_start = c.start, .source_start = c.start, .source_end = c.end, .display_start = 0, .projected = shown };
+    }
+
+    fn groupFor(doc: *const Document, index: usize, row: Projection.Row) usize {
+        return row.group orelse doc.getLineStart(index);
+    }
+    pub fn limit(row: Projection.Row, width: f32) f32 {
+        const last = row.cells[row.cells.len - 1];
+        return @max(0, last.left + last.width - width);
+    }
+    fn panSlot(self: *Presentation, group: usize) *Pan {
+        for (&self.pans) |*s| if (s.*) |*v| {
+            if (v.group == group) return v;
+        };
+        const slot = &self.pans[self.next_pan];
+        self.next_pan = (self.next_pan + 1) % self.pans.len;
+        slot.* = .{ .group = group };
+        return &slot.*.?;
+    }
+    pub fn viewOf(self: *const Presentation, doc: *const Document, index: usize, row: Projection.Row, width: f32) Pan {
+        const group = groupFor(doc, index, row);
+        for (self.pans) |slot| if (slot) |vp| {
+            if (vp.group == group) {
+                var clipped = vp;
+                clipped.x = std.math.clamp(vp.x, 0, vp.upper(doc.revision, width, limit(row, width)));
+                return clipped;
+            }
+        };
+        return .{ .group = group };
+    }
+    pub fn shift(self: *Presentation, doc: *const Document, index: usize, row: Projection.Row, width: f32, delta: f32) bool {
+        if (!std.math.isFinite(delta) or delta == 0) return false;
+        const vp = self.panSlot(groupFor(doc, index, row));
+        const x = std.math.clamp(vp.x + delta, 0, vp.upper(doc.revision, width, limit(row, width)));
+        if (@abs(x - vp.x) < 0.01) return false;
+        vp.x = x;
+        return true;
+    }
+    /// Rebase the small per-table UI state instead of transferring a pan
+    /// between unrelated tables after editing bytes above or within them.
+    pub fn rebasePans(self: *Presentation, start: usize, end: usize, new_count: usize) void {
+        for (&self.pans) |*entry| if (entry.*) |*vp| {
+            if (vp.group >= end) vp.group = vp.group - (end - start) + new_count else if (vp.group > start) {
+                entry.* = null;
+                continue;
+            }
+            if (vp.active_cell) |cell| {
+                if (cell >= end) vp.active_cell = cell - (end - start) + new_count else if (cell > start) {
+                    vp.active_cell = null;
+                    vp.cell_x = 0;
+                }
+            }
+        };
+    }
+    pub fn textWidth(self: *const Presentation, doc: *const Document, cell: Projection.Cell) f32 {
+        const v = self.cellSegment(doc, cell).projected;
+        return layout.measureTextWidthWithSpans(v.text, 0, @intCast(v.text.len), v.font_size, v.font_weight, false, false, v.spans);
+    }
+    pub fn textOrigin(self: *const Presentation, doc: *const Document, cell: Projection.Cell, vp: Pan) f32 {
+        const extra = if (vp.active_cell == cell.start) std.math.clamp(vp.cell_x, 0, @max(0, self.textWidth(doc, cell) - cell.width)) else 0;
+        return self.alignedLeft(doc, cell) - vp.x - extra;
+    }
+    fn positionedCell(row: Projection.Row, byte: usize) ?Projection.Cell {
+        for (row.cells) |c| if (byte >= c.start and byte <= c.end) return c;
+        return null;
+    }
+
+    /// Follow a *changed* keyboard/AX selection or text revision. A manual
+    /// pan is not undone merely because another frame is painted.
+    pub fn follow(self: *Presentation, doc: *const Document, index: usize, row: Projection.Row, width: f32, head: usize, cx: *core.Cx) bool {
+        const group = groupFor(doc, index, row);
+        const key: FollowKey = .{ .group = group, .head = head, .width = width, .revision = doc.revision };
+        if (self.follow_key) |old| if (std.meta.eql(old, key)) return false;
+        const c = positionedCell(row, head) orelse {
+            self.follow_key = key;
+            return false;
+        };
+        const seg = self.cellSegment(doc, c);
+        const local = head - c.start;
+        const display: u32 = @intCast(seg.projected.sourceToDisplay(local));
+        const arena = &self.geometry;
+        _ = arena.reset(.{ .retain_with_limit = 256 * 1024 });
+        var glyph_x = layout.measureTextWidthWithSpans(seg.text, 0, display, seg.font_size, seg.font_weight, false, false, seg.spans);
+        if (seg.text.len != 0) if (seg.visualLine(cx, arena.allocator()) catch null) |shaped| {
+            for (shaped.caret_stops) |stop| if (stop.position.byte.value == local) {
+                glyph_x = stop.x.value;
+                break;
+            };
+        };
+        const vp = self.panSlot(group);
+        const previous = vp.*;
+        const full = self.textWidth(doc, c);
+        if (vp.active_cell != c.start) vp.cell_x = 0;
+        vp.active_cell = c.start;
+        const margin = @min(@as(f32, 8), c.width / 4);
+        if (glyph_x - vp.cell_x < margin) vp.cell_x = @max(0, glyph_x - margin) else if (glyph_x - vp.cell_x > c.width - margin) vp.cell_x = @max(0, glyph_x - c.width + margin);
+        vp.cell_x = std.math.clamp(vp.cell_x, 0, @max(0, full - c.width));
+        const logical = self.alignedLeft(doc, c) + glyph_x - vp.cell_x;
+        const inset = @min(@as(f32, 12), width / 4);
+        if (logical - vp.x < inset) vp.x = @max(0, logical - inset) else if (logical - vp.x > width - inset) vp.x = @max(0, logical - width + inset);
+        vp.x = std.math.clamp(vp.x, 0, vp.upper(doc.revision, width, limit(row, width)));
+        self.follow_key = key;
+        return !std.meta.eql(previous, vp.*);
+    }
+
+    /// Select the geometrically nearest *cell first*. Even when the host
+    /// cannot currently shape (e.g. headless), do not measure the pipe text
+    /// or let a hit in one column select bytes in its neighbour.
+    pub fn hitCell(self: *Presentation, doc: *const Document, index: usize, row: Projection.Row, width: f32, x: f32, cx: *core.Cx) !coordinates.TextPosition {
+        const vp = self.viewOf(doc, index, row, width);
+        const logical = x + vp.x;
+        var best = row.cells[0];
+        var distance = std.math.floatMax(f32);
+        for (row.cells) |c| {
+            const d = @abs(logical - std.math.clamp(logical, c.left, c.left + c.width));
+            if (d < distance) {
+                best = c;
+                distance = d;
+            }
+        }
+        const seg = self.cellSegment(doc, best);
+        const at = x - self.textOrigin(doc, best, vp);
+        const arena = &self.geometry;
+        _ = arena.reset(.{ .retain_with_limit = 256 * 1024 });
+        if (seg.text.len != 0) if (seg.visualLine(cx, arena.allocator()) catch null) |shaped| {
+            var pos = shaped.xToPosition(.{ .value = at });
+            pos.byte.value += best.start;
+            return pos;
+        };
+        var cursor = @import("text_core").grapheme.BoundaryCursor.init(seg.text);
+        var byte: usize = 0;
+        var offset: usize = 0;
+        var best_dist = @abs(at);
+        var previous: f32 = 0;
+        while (byte < seg.text.len) {
+            const next = cursor.next(byte);
+            if (next <= byte) break;
+            const next_width = previous + layout.measureTextWidthWithSpans(seg.text, @intCast(byte), @intCast(next), seg.font_size, seg.font_weight, false, false, seg.spans);
+            const d = @abs(next_width - at);
+            if (d <= best_dist) {
+                best_dist = d;
+                offset = next;
+            } else break;
+            byte = next;
+            previous = next_width;
+        }
+        return .{ .byte = .{ .value = best.start + seg.projected.displayToSource(offset) } };
+    }
+
+    pub fn cellsVisual(self: *const Presentation, doc: *const Document, index: usize, row: Projection.Row, viewport_width: f32, cx: *core.Cx, a: std.mem.Allocator) !coordinates.VisualLine {
+        var stops: std.ArrayList(coordinates.CaretStop) = .empty;
+        const start = doc.getLineStart(index);
+        const vp = self.viewOf(doc, index, row, viewport_width);
+        var width: f32 = 0;
+        for (row.cells) |c| {
+            const left = self.textOrigin(doc, c, vp);
+            const local = c.start - start;
+            const seg = self.cellSegment(doc, c);
+            if (seg.text.len == 0) {
+                try stops.append(a, .{ .position = .{ .byte = .{ .value = local } }, .x = .{ .value = left }, .strong_direction = .ltr });
+            } else {
+                const visual = try seg.visualLine(cx, a);
+                for (visual.caret_stops) |stop| {
+                    var adjusted = stop;
+                    adjusted.position.byte.value += local;
+                    adjusted.x.value = std.math.clamp(adjusted.x.value + left, c.left - vp.x, c.left + c.width - vp.x);
+                    try stops.append(a, adjusted);
+                }
+            }
+            width = c.left + c.width;
+        }
+        if (stops.items.len == 0) return error.NoVisualGeometry;
+        return .{ .source_start = .{ .value = 0 }, .source_end = .{ .value = doc.getLineLength(index) }, .caret_stops = stops.items, .width = width };
+    }
+
     pub fn breaks(self: *Presentation, a: std.mem.Allocator, doc: *const Document, index: usize, raw: []const u8, width: f32) !?[]u32 {
         // The same logical line may be requested with its trailing CR by the
         // painter and without it by WrapMap. Use the document slice for both.
+        if (self.inlineForLine(doc, index, width)) |prepared| {
+            const cuts = try a.alloc(u32, prepared.plan.rows.len - 1);
+            for (cuts, prepared.plan.rows[0..cuts.len]) |*out, wrapped_row| out.* = @intCast(wrapped_row.source.end);
+            return cuts;
+        }
+        if (self.blockRow(doc, index, width) != null or self.separator(doc, index) or try self.cells(doc, index, width) != null) return try a.alloc(u32, 0);
         const logical_line = doc.getText()[doc.getLineStart(index)..doc.getLineEnd(index)];
         const projected = try self.line(doc, index, logical_line) orelse return null;
         var offsets: std.ArrayList(u32) = .empty;

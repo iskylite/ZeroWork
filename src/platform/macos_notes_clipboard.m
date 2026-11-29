@@ -68,3 +68,21 @@ int zw_notes_copy_clipboard_image(size_t limit, uint8_t **bytes, size_t *count) 
         return copyImageItems(NSPasteboard.generalPasteboard.pasteboardItems, limit, bytes, count);
     }
 }
+
+// No HTML importer, URL opener, file coercion or RTF attachments. Request only
+// the representation declared on the single item; do not mix data from
+// different clipboard items or return a fragment of an oversized document.
+int zw_notes_copy_clipboard_html(size_t limit, uint8_t **bytes, size_t *count) {
+    @autoreleasepool {
+        *bytes = NULL;
+        *count = 0;
+        NSArray<NSPasteboardItem *> *items = NSPasteboard.generalPasteboard.pasteboardItems;
+        if (items.count != 1) return notesClipboardEmpty;
+        NSPasteboardItem *item = items.firstObject;
+        if (![item.types containsObject:NSPasteboardTypeHTML]) return notesClipboardEmpty;
+        NSData *data = [item dataForType:NSPasteboardTypeHTML];
+        if (data.length == 0) return notesClipboardEmpty;
+        if (data.length > limit) return notesClipboardTooLarge;
+        return copyPayload(data.bytes, data.length, notesClipboardBytes, bytes, count);
+    }
+}

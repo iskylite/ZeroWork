@@ -44,3 +44,26 @@ pub fn read(cx: *ui.Cx) !?ClipboardInput {
         .file => return .{ .input = .{ .file = bytes.?[0..count] } },
     }
 }
+
+const rich = @import("clipboard_markdown.zig");
+extern "c" fn zw_notes_copy_clipboard_html(limit: usize, bytes: *?[*]u8, count: *usize) Result;
+
+/// Only call in response to an explicit rich-editor paste. Returned source is
+/// owned by cx.allocator. Null leaves the regular text paste path in control;
+/// the HTML is never itself pasted when conversion fails.
+pub fn readRichMarkdown(cx: *ui.Cx) !?[]u8 {
+    if (@import("builtin").is_test or !ui.platform_services.clipboardAvailable(cx.system_sdk)) return null;
+    var bytes: ?[*]u8 = null;
+    var count: usize = 0;
+    return switch (zw_notes_copy_clipboard_html(rich.max_html_bytes, &bytes, &count)) {
+        .empty, .too_large => null,
+        .out_of_memory => error.OutOfMemory,
+        .bytes => blk: {
+            const snapshot = bytes orelse return error.InvalidClipboardPayload;
+            defer std.c.free(snapshot);
+            if (count == 0 or count > rich.max_html_bytes) return error.InvalidClipboardPayload;
+            break :blk try rich.fromHtml(cx.allocator, snapshot[0..count]);
+        },
+        else => error.InvalidClipboardPayload,
+    };
+}

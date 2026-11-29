@@ -62,6 +62,10 @@ pub const TextContext = struct {
     /// Per-window font resolver, shared with the window painter.
     font_resolve_fn: ?*const fn (*anyopaque, ShapeTextOpts) ?*text_module.Font = null,
     font_resolve_ctx: ?*anyopaque = null,
+    // Optional look-up for custom native projections. Does not change the
+    // ordinary shaping/measure dispatch used by other widgets.
+    projection_font_resolve_fn: ?layout_engine.ShapeFontResolveFn = null,
+    projection_font_resolve_ctx: ?*anyopaque = null,
     /// Optional per-window explicit font-selection provider (Windows).
     /// Returns a snapshot allocated with the supplied allocator; TextContext
     /// releases and destroys it after the native call. Range sizes are logical
@@ -155,6 +159,29 @@ pub const TextContext = struct {
         // A managed native context without a selector must not borrow another window's active hooks.
         if (self.manage_legacy_font_hooks) return null;
         return layout_engine.resolveTextFont(opts.text, opts.font_size, opts.font_weight, opts.use_italic, opts.use_monospace, opts.font_family_id);
+    }
+
+    pub fn hasCoreTextProjectionFont(self: *const TextContext) bool {
+        if (!@hasField(text_module.Font, "ct_font") or self.font_ranges_fn != null) return false;
+        return (self.projection_font_resolve_fn != null and self.projection_font_resolve_ctx != null) or
+            (self.font_resolve_fn != null and self.font_resolve_ctx != null);
+    }
+
+    /// An opt-in native projection may borrow the exact current-window
+    /// CTFont selected for a run. It must retain/copy it during this call
+    /// path and own its CTLine. Never bypass an installed per-range policy.
+    pub fn borrowCoreTextProjectionFont(self: *TextContext, opts: ShapeTextOpts) ?*anyopaque {
+        if (comptime @hasField(text_module.Font, "ct_font")) {
+            if (!self.hasCoreTextProjectionFont()) return null;
+            const candidate = if (self.projection_font_resolve_fn) |resolve| blk: {
+                if (self.projection_font_resolve_ctx) |ctx| {
+                    break :blk resolve(ctx, opts.text, opts.font_size, opts.font_weight, opts.use_italic, opts.use_monospace, opts.font_family_id);
+                }
+                break :blk null;
+            } else if (self.font_resolve_fn != null) self.resolveDefaultFont(opts) else null;
+            return if (candidate) |font| font.ct_font else null;
+        }
+        return null;
     }
 
     pub fn clearFontSystem(self: *TextContext) void {

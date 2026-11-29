@@ -143,6 +143,10 @@ pub fn build(b: *std.Build) void {
     zenit.attach(zenit_dep, exe);
     addWebNative(b, exe.root_module, false, test_mode);
     addNativeFilePanels(b, exe.root_module);
+    if (test_mode) {
+        exe.root_module.addCSourceFile(.{ .file = b.path("e2e/notes_clipboard_fixture.m"), .flags = &.{"-fobjc-arc"} });
+        exe.root_module.addCSourceFile(.{ .file = b.path("e2e/notes_appkit_fixture.m"), .flags = &.{"-fobjc-arc"} });
+    }
     exe.root_module.addCSourceFile(.{ .file = b.path("src/platform/macos_notifications.m"), .flags = &.{"-fobjc-arc"} });
     exe.root_module.linkFramework("UserNotifications", .{});
     exe.root_module.addCSourceFile(.{ .file = b.path("src/platform/macos_data_alert.m"), .flags = &.{"-fobjc-arc"} });
@@ -367,6 +371,28 @@ pub fn build(b: *std.Build) void {
     const run = b.addRunArtifact(exe);
     run.step.dependOn(b.getInstallStep());
     b.step("run", "Run the ZeroWork bootstrap").dependOn(&run.step);
+
+    // PDFKit is an independent verification reader, never linked by the App.
+    const notes_pdf_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("e2e/notes_pdf_native_tests.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    }) });
+    notes_pdf_tests.root_module.addImport("note_pdf_export", b.createModule(.{
+        .root_source_file = b.path("src/plugins/notes/pdf_export.zig"),
+        .target = target,
+        .optimize = optimize,
+    }));
+    addNativeNotesPdf(b, notes_pdf_tests.root_module);
+    notes_pdf_tests.root_module.addCSourceFile(.{ .file = b.path("src/platform/macos_notes_math.m"), .flags = &.{"-fobjc-arc"} });
+    notes_pdf_tests.root_module.addCSourceFile(.{ .file = b.path("e2e/notes_pdf_native_fixture.m"), .flags = &.{"-fobjc-arc"} });
+    for ([_][]const u8{ "Foundation", "PDFKit", "ImageIO" }) |fw| notes_pdf_tests.root_module.linkFramework(fw, .{});
+    const sdk = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk";
+    notes_pdf_tests.root_module.addSystemFrameworkPath(.{ .cwd_relative = sdk ++ "/System/Library/Frameworks" });
+    notes_pdf_tests.root_module.addSystemIncludePath(.{ .cwd_relative = sdk ++ "/usr/include" });
+    notes_pdf_tests.root_module.addLibraryPath(.{ .cwd_relative = sdk ++ "/usr/lib" });
+    b.step("test-notes-pdf", "Check native Note PDF layout and text selection in memory").dependOn(&b.addRunArtifact(notes_pdf_tests).step);
 
     const root_test_filter = b.option([]const u8, "test-filter", "Run only matching unit and contract tests");
     const tests = b.addTest(.{ .filters = if (root_test_filter) |filter| &.{filter} else &.{}, .root_module = b.createModule(.{
@@ -981,9 +1007,20 @@ pub fn build(b: *std.Build) void {
 }
 
 fn addNativeFilePanels(b: *std.Build, module: *std.Build.Module) void {
+    if (module.import_table.get("ui")) |ui_module| {
+        if (ui_module.import_table.get("text_core")) |text_core|
+            module.addImport("note_inline_geometry", text_core);
+    }
     module.addCSourceFile(.{ .file = b.path("src/platform/macos_file_sheet.m"), .flags = &.{"-fobjc-arc"} });
     module.addCSourceFile(.{ .file = b.path("src/platform/macos_notes_clipboard.m"), .flags = &.{"-fobjc-arc"} });
-    module.linkFramework("AppKit", .{});
+    module.addCSourceFile(.{ .file = b.path("src/platform/macos_notes_math.m"), .flags = &.{"-fobjc-arc"} });
+    addNativeNotesPdf(b, module);
+    for ([_][]const u8{ "AppKit", "CoreText", "CoreGraphics", "Foundation" }) |fw| module.linkFramework(fw, .{});
+}
+
+fn addNativeNotesPdf(b: *std.Build, module: *std.Build.Module) void {
+    module.addCSourceFile(.{ .file = b.path("src/platform/macos_notes_pdf.c"), .flags = &.{"-std=c11"} });
+    for ([_][]const u8{ "CoreFoundation", "CoreText", "CoreGraphics" }) |fw| module.linkFramework(fw, .{});
 }
 
 fn addCoreTextBridgeForTest(zenit_dep: *std.Build.Dependency, exe: *std.Build.Step.Compile) void {
