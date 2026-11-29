@@ -1551,24 +1551,25 @@ pub const View = struct {
         self.toolbar_layout = plan;
         if (self.root.style.gap != plan.gap) self.root.setStyleInline(cx.allocator, .{ .gap = plan.gap });
 
-        self.setToolbarChip(1, plan.permission_compact, S.permission_width);
-        self.chevrons[0].setDisplay(if (plan.permission_compact) .none else .flex);
-        self.icons[1].setStyleInline(cx.allocator, if (plan.permission_compact)
+        const compact = plan.compact_controls;
+        self.setToolbarChip(1, compact, S.permission_width);
+        self.chevrons[0].setDisplay(if (compact) .none else .flex);
+        self.icons[1].setStyleInline(cx.allocator, if (compact)
             .{ .position = .relative, .inset = .{}, .width = .{ .px = 12 }, .height = .{ .px = 12 }, .flex_shrink = 0 }
         else
             S.chipIcon(.permission));
 
-        self.setToolbarChip(4, plan.usage_compact, plan.usage);
+        self.button_styles[4].set(S.chip(plan.usage, 8));
         self.labels[4].?.setStyleInline(cx.allocator, S.toolbarLabel(usage_text));
-        self.setToolbarChip(5, plan.execution_compact, plan.execution);
+        self.setToolbarChip(5, compact, plan.execution);
         self.labels[5].?.setStyleInline(cx.allocator, S.toolbarLabel(execution_text));
         const execution_children = self.buttons[5].children.items;
-        execution_children[execution_children.len - 1].setDisplay(if (plan.execution_compact) .none else .flex);
+        execution_children[execution_children.len - 1].setDisplay(if (compact) .none else .flex);
 
-        self.button_styles[6].set(S.modeChip(plan.mode_compact));
-        self.buttons[6].setStyleInline(cx.allocator, .{ .justify = if (plan.mode_compact) .center else .start });
-        self.labels[6].?.setDisplay(if (plan.mode_compact) .none else .flex);
-        self.mode_chevron.setDisplay(if (plan.mode_compact) .none else .flex);
+        self.button_styles[6].set(S.modeChip(compact));
+        self.buttons[6].setStyleInline(cx.allocator, .{ .justify = if (compact) .center else .start });
+        self.labels[6].?.setDisplay(if (compact) .none else .flex);
+        self.mode_chevron.setDisplay(if (compact) .none else .flex);
 
         self.button_styles[2].set(S.chip(plan.modelWidth(), 8));
         self.model_brand.setDisplay(if (plan.show_brand) .flex else .none);

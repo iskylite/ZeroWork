@@ -332,10 +332,7 @@ pub fn tuneInput(input: *ui.widgets.input.InputResult) void {
 pub const ToolbarText = struct { model: f32, effort: f32, execution: f32, usage: f32, branded: bool, mode_visible: bool };
 pub const ToolbarLayout = struct {
     gap: f32 = row_gap,
-    permission_compact: bool = false,
-    execution_compact: bool = false,
-    usage_compact: bool = false,
-    mode_compact: bool = false,
+    compact_controls: bool = false,
     show_brand: bool,
     effort: f32,
     model_name: f32 = 0,
@@ -349,9 +346,9 @@ pub const ToolbarLayout = struct {
     }
 
     fn chrome(self: ToolbarLayout, mode_visible: bool) f32 {
-        const mode: f32 = if (!mode_visible) 0 else if (self.mode_compact) compact_chip_width else mode_width;
+        const mode: f32 = if (!mode_visible) 0 else if (self.compact_controls) compact_chip_width else mode_width;
         const gaps: f32 = if (mode_visible) 7 else 6; // includes the flexible group spacer
-        return compact_chip_width + trailing_width + (if (self.permission_compact) compact_chip_width else permission_width) +
+        return compact_chip_width + trailing_width + (if (self.compact_controls) compact_chip_width else permission_width) +
             self.execution + self.usage + mode + gaps * self.gap + self.modelWidth();
     }
 };
@@ -369,23 +366,18 @@ pub fn toolbarLayout(row_width: f32, labels: ToolbarText) ToolbarLayout {
         .usage = 2 * chip_padding + 8 + chip_gap + labels.usage,
         .execution = 2 * chip_padding + 2 * dropdown_size + 2 * chip_gap + labels.execution,
     };
+    // Compact the left group together so the context ring keeps its full percentage.
     if (budget - result.chrome(labels.mode_visible) < comfortable_name) {
-        result.usage_compact = true;
-        result.usage = compact_chip_width;
-    }
-    if (labels.mode_visible and budget - result.chrome(labels.mode_visible) < comfortable_name) result.mode_compact = true;
-    if (budget - result.chrome(labels.mode_visible) < comfortable_name) {
-        result.execution_compact = true;
+        result.compact_controls = true;
         result.execution = compact_chip_width;
     }
     if (budget - result.chrome(labels.mode_visible) < comfortable_name) result.gap = 6;
-    // Execution permission is more important than other secondary text.
-    if (budget - result.chrome(labels.mode_visible) < comfortable_name) result.permission_compact = true;
     if (budget - result.chrome(labels.mode_visible) < comfortable_name) result.gap = 4;
     if (budget - result.chrome(labels.mode_visible) < legible_name) result.show_brand = false;
     // Only the least useful inline copy leaves at the tightest widths. The
     // effort still appears in the model menu and is exposed to accessibility.
     if (budget - result.chrome(labels.mode_visible) < legible_name) result.effort = 0;
+    if (budget - result.chrome(labels.mode_visible) < legible_name) result.gap = 3;
     result.model_name = @min(labels.model, @max(0, budget - result.chrome(labels.mode_visible)));
     return result;
 }

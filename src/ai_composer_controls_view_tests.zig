@@ -215,16 +215,24 @@ test "AI composer keeps a readable model and accessible, centered controls acros
         try std.testing.expectEqualStrings(f.models[0].id, name.getText().?.content);
         try std.testing.expect(name.globalRect().w >= (if (width >= 450) @as(f32, 118) else 88));
         try std.testing.expectApproxEqAbs(row.x + row.w, f.send.globalRect().x + 28, 0.1);
-        try std.testing.expect(f.view.labels[1].?.isDisplayedInTree() == (width >= 450));
-        if (width < 450) {
-            for ([_]usize{ 1, 4, 5, 6 }) |index| {
+        const usage = f.view.labels[4].?;
+        const usage_rect = usage.globalRect();
+        const usage_button = f.view.buttons[4].globalRect();
+        const ring = f.view.ring.globalRect();
+        try std.testing.expect(usage.isDisplayedInTree());
+        try std.testing.expectEqualStrings("37%", usage.getText().?.content);
+        try std.testing.expect(usage_rect.w >= Styles.selectorTextWidth(f.cx, "37%"));
+        try std.testing.expect(usage_rect.x >= ring.x + ring.w and usage_rect.x + usage_rect.w <= usage_button.x + usage_button.w);
+        if (width <= 450) {
+            try std.testing.expect(!f.view.chevrons[0].isDisplayedInTree());
+            for ([_]usize{ 1, 5, 6 }) |index| {
                 const r = f.view.buttons[index].globalRect();
                 const icon = f.view.icons[index].globalRect();
                 try std.testing.expect(!f.view.labels[index].?.isDisplayedInTree());
                 try std.testing.expectApproxEqAbs(r.x + r.w / 2, icon.x + icon.w / 2, 0.1);
                 try std.testing.expectApproxEqAbs(r.y + r.h / 2, icon.y + icon.h / 2, 0.1);
             }
-        } else if (width > 800) {
+        } else {
             try std.testing.expectApproxEqAbs(Styles.selectorTextWidth(f.cx, f.models[0].id), name.globalRect().w, 0.1);
             try std.testing.expect(f.view.model_brand.isDisplayedInTree());
             for ([_]usize{ 1, 4, 5, 6 }) |index| try std.testing.expect(f.view.labels[index].?.isDisplayedInTree());
