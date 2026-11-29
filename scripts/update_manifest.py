@@ -7,6 +7,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 STATE = pathlib.Path.home() / 'Library/Application Support/com.zerowork.signing'
 KEY = STATE / 'update-ed25519.key'
 TRUST = ROOT / 'src/update/trust.json'
+# Beta manifests are signed for release verification. The app's update feed
+# independently accepts only stable versions from GitHub's Latest release.
+RELEASE_VERSION = re.compile(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-beta)?')
 def encode(value): return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()
 def setup():
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -44,7 +47,7 @@ def verify_manifest(archive, envelope):
     fields = {'schema','version','minimum_os','arch','url','bytes','expanded_bytes','sha256','notes','release_url'}
     if set(m) != fields or type(m['schema']) is not int or m['schema'] != 1 or m['arch'] != 'arm64': raise SystemExit('Invalid update payload')
     version = m['version']
-    if not re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', version): raise SystemExit('Automatic updates accept stable X.Y.Z releases only')
+    if not RELEASE_VERSION.fullmatch(version): raise SystemExit('Signed artifacts require X.Y.Z or X.Y.Z-beta')
     if archive.name != f'ZeroWork-{version}-arm64.zip': raise SystemExit('ZIP filename/version mismatch')
     expected_url = f'https://github.com/iskylite/ZeroWork/releases/download/v{version}/{archive.name}'
     if m['url'] != expected_url or m['release_url'] != f'https://github.com/iskylite/ZeroWork/releases/tag/v{version}': raise SystemExit('Update URL/version mismatch')
@@ -67,7 +70,7 @@ def verify_manifest(archive, envelope):
 
 def manifest(args):
     trust, key = verify_key()
-    if not re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', args.version): raise SystemExit('Automatic updates accept stable X.Y.Z releases only')
+    if not RELEASE_VERSION.fullmatch(args.version): raise SystemExit('Signed artifacts require X.Y.Z or X.Y.Z-beta')
     archive = pathlib.Path(args.archive)
     if archive.name != f'ZeroWork-{args.version}-arm64.zip': raise SystemExit('ZIP filename/version mismatch')
     with zipfile.ZipFile(archive) as z:

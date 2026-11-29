@@ -7,10 +7,10 @@ VERSION_INFO=$(python3 - <<'PY'
 import pathlib,re
 
 version=re.search(r'\.version\s*=\s*"([^"]+)"', pathlib.Path("build.zig.zon").read_text()).group(1)
-match=re.fullmatch(r'([0-9]+\.[0-9]+\.[0-9]+)(?:-(alpha|rc)([0-9]{1,3}))?',version)
+match=re.fullmatch(r'([0-9]+\.[0-9]+\.[0-9]+)(?:-(?:(alpha|rc)([0-9]{1,3})|(beta)))?',version)
 if match is None:
-    raise SystemExit("Unsupported package version; expected X.Y.Z, X.Y.Z-alphaNN or X.Y.Z-rcN")
-short_version,stage,ordinal=match.groups()
+    raise SystemExit("Unsupported package version; expected X.Y.Z, X.Y.Z-alphaNN, X.Y.Z-beta or X.Y.Z-rcN")
+short_version,stage,ordinal,beta=match.groups()
 build_version=short_version
 if stage:
     number=int(ordinal)
@@ -18,16 +18,18 @@ if stage:
     if not 1 <= number <= 255 or ordinal != spelling:
         raise SystemExit("Invalid prerelease build number; expected alpha01..alpha255 or rc1..rc255")
     build_version+=('a' if stage == 'alpha' else 'fc')+str(number)
+if beta:
+    build_version+='b1'
 print(version,short_version,build_version,'0' if stage else '1')
 PY
 )
-read -r VERSION SHORT_VERSION BUILD_VERSION AUTOMATIC_UPDATE <<EOF
+read -r VERSION SHORT_VERSION BUILD_VERSION UPDATE_ARTIFACTS <<EOF
 $VERSION_INFO
 EOF
 OUT="${1:-$ROOT/dist}"
 ZIP="$OUT/ZeroWork-$VERSION-arm64.zip"
 FEED="$OUT/update.json"
-if [ "$AUTOMATIC_UPDATE" -eq 1 ]; then
+if [ "$UPDATE_ARTIFACTS" -eq 1 ]; then
   [ ! -e "$ZIP" ] && [ ! -e "$FEED" ] || { echo "Refusing to overwrite automatic update artifacts" >&2; exit 1; }
   python3 scripts/update_manifest.py verify-key
 fi
@@ -94,8 +96,8 @@ codesign --force --sign "$SIGNING_IDENTITY" --identifier com.zerowork.app "$APP"
 codesign --verify --deep --strict "$APP"
 codesign --verify --strict -R '=identifier "com.zerowork.updater"' "$APP/Contents/Helpers/ZeroWorkUpdater"
 python3 scripts/build_ssh_bootstrap.py --output "$APP/Contents/Resources/ssh-bootstrap/v1" --verify-only
-# Stable releases use this exact final signed app for both DMG and auto-update ZIP.
-if [ "$AUTOMATIC_UPDATE" -eq 1 ]; then
+# Build both archives from this exact signed app for stable and beta releases.
+if [ "$UPDATE_ARTIFACTS" -eq 1 ]; then
   ditto -c -k --keepParent --norsrc --noextattr "$APP" "$STAGING/ZeroWork-$VERSION-arm64.zip"
   python3 scripts/update_manifest.py manifest "$STAGING/ZeroWork-$VERSION-arm64.zip" --version "$VERSION" --output "$STAGING/update.json"
   python3 scripts/update_manifest.py verify "$STAGING/ZeroWork-$VERSION-arm64.zip" "$STAGING/update.json"
@@ -123,10 +125,14 @@ TXT
 hdiutil create -volname "ZeroWork $VERSION" -srcfolder "$STAGING/image" -format UDZO "$DMG"
 hdiutil verify "$DMG"
 (cd "$OUT" && shasum -a 256 "ZeroWork-$VERSION-arm64.dmg" > "ZeroWork-$VERSION-arm64.dmg.sha256")
-if [ "$AUTOMATIC_UPDATE" -eq 1 ]; then
+if [ "$UPDATE_ARTIFACTS" -eq 1 ]; then
   mv "$STAGING/ZeroWork-$VERSION-arm64.zip" "$ZIP"
   mv "$STAGING/update.json" "$FEED"
-  echo "Created $ZIP and $FEED; upload all assets to a draft stable Release before publishing it as Latest."
+  echo "Created $ZIP and $FEED"
+  case "$VERSION" in
+    *-beta) echo "Publish as a prerelease. The stable update channel only accepts stable versions." ;;
+    *) echo "Upload all assets to a draft stable Release before publishing it as Latest." ;;
+  esac
 else
   echo "Prerelease DMG only: no ZIP or stable automatic update manifest was generated."
 fi
