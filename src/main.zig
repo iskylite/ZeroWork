@@ -23014,8 +23014,8 @@ const TransferHost = struct {
                 else => {},
             }
             active += 1;
-            const bytes = if (value.source_read) |read| read.done_bytes else value.done_bytes;
-            const size = if (value.source_read) |read| read.total_bytes else value.total_bytes;
+            const bytes = value.done_bytes;
+            const size = value.total_bytes;
             done += @min(bytes, size);
             total += size;
             if (size == 0) unknown = true;
@@ -23074,11 +23074,11 @@ const TransferHost = struct {
             var pct_buffer: [32]u8 = undefined;
             var count_buffer: [48]u8 = undefined;
             var speed_buffer: [48]u8 = undefined;
-            const shown_done = if (value.source_read) |read| read.done_bytes else value.done_bytes;
-            const shown_total = if (value.source_read) |read| read.total_bytes else value.total_bytes;
+            const shown_done = value.done_bytes;
+            const shown_total = value.total_bytes;
             const fraction: f32 = if (shown_total == 0) 0 else @min(1, @as(f32, @floatFromInt(shown_done)) / @as(f32, @floatFromInt(shown_total)));
-            const pct = if (value.state == .running) (if (value.total_bytes == 0) "传输中" else std.fmt.bufPrint(&pct_buffer, "{d:.0}%", .{fraction * 100}) catch "") else transfer_manager_view.phaseLabel(std.meta.stringToEnum(transfer_manager_view.Phase, @tagName(value.state)) orelse .queued);
-            const shown_speed = if (value.source_read) |read| read.speed_bps else value.speed_bps;
+            const pct = if (value.state == .running) (if (value.source_read != null) (if (self.manager.jobs.items[index].spec.direction == .upload) "校验源文件" else "读取源文件") else if (value.total_bytes == 0) "传输中" else std.fmt.bufPrint(&pct_buffer, "{d:.0}%", .{fraction * 100}) catch "") else transfer_manager_view.phaseLabel(std.meta.stringToEnum(transfer_manager_view.Phase, @tagName(value.state)) orelse .queued);
+            const shown_speed = value.speed_bps;
             const rate = if (value.state == .running and shown_speed > 0) @import("ui/status_transfer_view.zig").formatSpeed(&speed_buffer, shown_speed) else "— MiB/s";
             const counts = if (total > 99) "99+" else std.fmt.bufPrint(&count_buffer, "{d}", .{total}) catch "";
             if (self.cx.window_active and view.root.isDisplayedInTree() and view.root.globalRect().w > 0) self.acknowledgeTransfer(value.job);

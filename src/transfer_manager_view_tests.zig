@@ -2078,6 +2078,30 @@ test "transfer projection numeric progress retains row controls scopes and toolt
     try std.testing.expect(text(p.root, "已完成") != null);
 }
 
+test "transfer projection source validation label keeps acknowledged upload metrics" {
+    const h = try H.init(1000, 700);
+    defer h.deinit();
+    var capture: Capture = .{};
+    const p = try h.panel(&capture, .window);
+    var task = row(1, 101, .running);
+    try p.update(.{ .revision = 1, .rows = &.{task} });
+    p.show();
+    h.frames();
+    task.reading_source = true;
+    try p.update(.{ .revision = 2, .rows = &.{task} });
+    h.frames();
+    try std.testing.expectEqualStrings("校验源文件", id(p.root, "transfer.task.status").?.getText().?.content);
+    try std.testing.expectEqualStrings("40 B / 100 B", id(p.root, "transfer.task.bytes").?.getText().?.content);
+    try std.testing.expectEqualStrings("40%", id(p.root, "transfer.task.percent").?.getText().?.content);
+    try std.testing.expectEqual(@as(u64, 0), p.counts.speed_bps);
+    task.reading_source = false;
+    task.done_bytes = 60;
+    try p.update(.{ .revision = 3, .rows = &.{task} });
+    h.frames();
+    try std.testing.expectEqualStrings("传输中", id(p.root, "transfer.task.status").?.getText().?.content);
+    try std.testing.expectEqualStrings("60%", id(p.root, "transfer.task.percent").?.getText().?.content);
+}
+
 test "mascot transfer-task popover is lateral to the entire rail on both screen edges" {
     const h = try H.init(1440, 900);
     defer h.deinit();

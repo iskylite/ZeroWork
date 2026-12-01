@@ -356,18 +356,19 @@ const FileStamp = struct {
     kind: ssh_session.SftpKind,
     size: u64,
     mtime_ns: ?i128,
+    ctime_ns: ?i128 = null,
     inode: ?std.Io.File.INode = null,
 
     fn local(value: std.Io.File.Stat) !FileStamp {
         if (value.kind != .file) return error.SourceChanged;
-        return .{ .kind = .file, .size = value.size, .mtime_ns = value.mtime.toNanoseconds(), .inode = value.inode };
+        return .{ .kind = .file, .size = value.size, .mtime_ns = value.mtime.toNanoseconds(), .ctime_ns = value.ctime.toNanoseconds(), .inode = value.inode };
     }
     fn remote(value: ssh_session.SftpAttributes) !FileStamp {
         if (value.kind != .file or value.size == null) return error.SourceChanged;
         return .{ .kind = value.kind, .size = value.size.?, .mtime_ns = if (value.modified_at) |v| @as(i128, v) * std.time.ns_per_s else null };
     }
     fn same(a: FileStamp, b: FileStamp) bool {
-        return a.kind == b.kind and a.size == b.size and a.mtime_ns == b.mtime_ns and a.inode == b.inode;
+        return a.kind == b.kind and a.size == b.size and a.mtime_ns == b.mtime_ns and a.ctime_ns == b.ctime_ns and a.inode == b.inode;
     }
 };
 const Fingerprint = struct { stamp: FileStamp, sha256: [32]u8 };
@@ -456,6 +457,10 @@ const Runtime = struct {
         buffer_len: usize = 0,
         buffer_done: usize = 0,
         fingerprint: ?Fingerprint = null,
+        // Fresh uploads hash acknowledged bytes in order; until completion
+        // the checkpoint only vouches for bytes the writer acknowledged.
+        upload_hash: std.crypto.hash.sha2.Sha256 = .init(.{}),
+        upload_hashed: u64 = 0,
         initial_stamp: ?FileStamp = null,
         target_stamp: ?FileStamp = null,
         parent_digest: ?[32]u8 = null,
@@ -1959,6 +1964,7 @@ pub const SftpEngine = struct {
         // local artifact; detach may already have returned the native Session.
         if (rt.phase == .cleanup) {
             job.conflict_waiting.store(false, .release);
+            job.source_read_active.store(false, .release);
             return self.cleanupTurn(io, job);
         }
         const session = job.session orelse return error.SessionNotActive;
@@ -2086,6 +2092,8 @@ pub const SftpEngine = struct {
                     }
                 }
                 if (job.spec.direction == .upload and !file.restoring) {
+                    const current = try FileStamp.local(try file.local.?.stat(io));
+                    if (!current.same(file.initial_stamp.?)) return error.SourceChanged;
                     if (try targetChangedBeforeWrite(io, job)) return .advanced;
                     if (file.target_action == .exclusive_create) {
                         file.remote = job.remote_files.create_exclusive(job.remote_files.context, session, file.remote_path.?) catch |err| {
@@ -2150,6 +2158,11 @@ pub const SftpEngine = struct {
             .transfer => try self.transferSlice(io, job),
             .close_remote => {
                 const file = &rt.file;
+                if (job.spec.direction == .upload and file.fingerprint == null) {
+                    const stamp = try FileStamp.local(try file.local.?.stat(io));
+                    if (!stamp.same(file.initial_stamp.?) or file.upload_hashed != file.size) return error.SourceChanged;
+                    file.fingerprint = .{ .stamp = stamp, .sha256 = file.upload_hash.peek() };
+                }
                 if (file.fingerprint) |original| {
                     const current = if (job.spec.direction == .download)
                         try FileStamp.remote(try job.remote_files.stat_handle(job.remote_files.context, session, &file.remote.?))
@@ -2238,7 +2251,8 @@ pub const SftpEngine = struct {
         if (spec.direction == .upload) {
             file.local_path = try uploadLocalPath(allocator, spec, source);
             file.local = std.Io.Dir.cwd().openFile(io, file.local_path.?, .{}) catch |err| return sourcePathError(err);
-            if ((try file.local.?.stat(io)).size != file.size) return error.SourceChanged;
+            file.initial_stamp = try FileStamp.local(try file.local.?.stat(io));
+            if (file.initial_stamp.?.size != file.size) return error.SourceChanged;
         } else {
             var nonce: [16]u8 = undefined;
             io.random(&nonce);
@@ -2256,7 +2270,7 @@ pub const SftpEngine = struct {
         file.offset = file.resume_offset;
         file.window = try transfer_window.Window.init(file.size, try window_policy.chunkBytes(job.spec.chunk_kb), job.spec.window_chunks);
         try file.window.?.resumeAt(file.resume_offset);
-        rt.phase = .source_open;
+        rt.phase = if (spec.direction == .upload) .target_stat else .source_open;
     }
 
     // Bind partial writes to the original canonical parent; the same
@@ -2316,7 +2330,10 @@ pub const SftpEngine = struct {
     fn sourceScanTurn(self: *SftpEngine, io: std.Io, job: *Job) !void {
         const rt = &job.runtime;
         const file = &rt.file;
-        const want: usize = @intCast(@min(chunk_bytes, file.size - rt.scan_offset));
+        // On resume, establish the full fingerprint but first prove that the
+        // reopened source contains the bytes acknowledged by its first upload.
+        const boundary = if (rt.scan_offset < file.upload_hashed) file.upload_hashed else file.size;
+        const want: usize = @intCast(@min(chunk_bytes, boundary - rt.scan_offset));
         if (want > 0) {
             const count = if (job.spec.direction == .upload)
                 try file.local.?.readPositional(io, &.{file.buffer[0..want]}, rt.scan_offset)
@@ -2331,6 +2348,9 @@ pub const SftpEngine = struct {
             };
             rt.scan_hash.update(file.buffer[0..count]);
             rt.scan_offset += count;
+            if (file.upload_hashed != 0 and rt.scan_offset == file.upload_hashed and
+                !std.mem.eql(u8, &rt.scan_hash.peek(), &file.upload_hash.peek()))
+                return error.SourceChanged;
             job.source_read_bytes.store(rt.scan_offset, .release);
             const elapsed = nowMs() -| job.started_ms;
             job.source_read_speed.store(if (elapsed > 0) rt.scan_offset *| 1000 / elapsed else 0, .release);
@@ -2442,6 +2462,11 @@ pub const SftpEngine = struct {
                 try stopCheckpoint(job);
                 const written = try self.writeRemote(job, file.buffer[file.buffer_done..file.buffer_len]);
                 if (written > file.buffer_len - file.buffer_done) return error.SftpWriteFailed;
+                if (file.fingerprint == null) {
+                    if (file.upload_hashed != file.offset) return error.InvalidAck;
+                    file.upload_hash.update(file.buffer[file.buffer_done..][0..written]);
+                    file.upload_hashed += written;
+                }
                 file.buffer_done += written;
                 if (file.buffer_done == file.buffer_len) file.buffered = false;
                 break :blk written;
@@ -4528,6 +4553,43 @@ test "sftp engine safe resume downloads and uploads partial first chunk using ex
         } else try std.testing.expectError(error.FileNotFound, std.Io.Dir.cwd().statFile(std.testing.io, temp.?, .{}));
         try std.testing.expect(!peer.caller_io.load(.acquire));
     }
+}
+
+test "sftp fresh upload writes before a full source fingerprint and resumes its acknowledged hash" {
+    var local = std.testing.tmpDir(.{});
+    defer local.cleanup();
+    var remote = std.testing.tmpDir(.{});
+    defer remote.cleanup();
+    const directory = try local.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(directory);
+    const bytes = resumeBytes();
+    try local.dir.writeFile(std.testing.io, .{ .sub_path = "a", .data = &bytes });
+    var peer: ResumePeer = .{ .dir = remote.dir };
+    const engine = try SftpEngine.init(std.testing.allocator);
+    defer {
+        peer.unblock();
+        engine.deinit();
+    }
+    var session: ssh_session.Session = .{};
+    engine.attachSession(&session);
+    peer.bind(engine);
+    const first = try engine.open(.{ .direction = .upload, .sources = &.{"a"}, .remote_dir = "/remote", .local_dir = directory, .md5_check = true });
+    const paused = try pauseResumePeer(engine, &peer, first);
+    const saved = &paused.checkpoint.?.file;
+    try std.testing.expect(saved.fingerprint == null);
+    try std.testing.expect(saved.offset > 0 and saved.offset < bytes.len);
+    try std.testing.expectEqual(saved.offset, saved.upload_hashed);
+    const prefix = bytes[0..@intCast(saved.offset)];
+    var sha: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(prefix, &sha, .{});
+    try std.testing.expectEqualSlices(u8, &sha, &saved.upload_hash.peek());
+    try expectFileBytes(remote.dir, "a", prefix);
+    _ = try engine.resumeJob(first);
+    try awaitWorker(&engine.owner_done);
+    const resumed = engine.jobs.items[1];
+    try std.testing.expectEqual(manager.EngineState.succeeded, engineStateOf(resumed.state.load(.acquire)));
+    try std.testing.expect(resumed.verification.get().value.?.state == .passed);
+    try expectFileBytes(remote.dir, "a", &bytes);
 }
 
 test "sftp engine upload resume validates captured bytes ahead of acknowledged write offset" {

@@ -1093,7 +1093,7 @@ pub const Panel = struct {
         percent.setStyleInline(cx.allocator, .{ .width = .{ .px = 34 }, .min_width = 0, .flex_shrink = 0, .overflow = .hidden, .overflow_hidden = true });
         const fraction = try self.applyMetrics(bytes, speed, percent, task_);
         const status = try self.label(lower, "", 11, 400, true);
-        const status_label = if (task_.reading_source) "读取源文件" else phaseLabel(task_.phase);
+        const status_label = taskStatus(task_);
         try self.format(status, "{s}", .{status_label});
         status.setTextColor(color);
         status.meta.ownership.meta.test_id = "transfer.task.status";
@@ -1193,11 +1193,16 @@ pub const Panel = struct {
         }
         return fraction;
     }
+    fn taskStatus(task_: Task) []const u8 {
+        if (!task_.reading_source) return phaseLabel(task_.phase);
+        return if (task_.direction == .upload) "校验源文件" else "读取源文件";
+    }
+
     fn patchProgress(self: *Panel, root: *ui.Node, task_: Task) !void {
         const bytes_node = progressNode(root, "transfer.task.bytes") orelse return;
         const fraction = try self.applyMetrics(bytes_node, progressNode(root, "transfer.task.speed"), progressNode(root, "transfer.task.percent"), task_);
         if (progressNode(root, "transfer.task.status")) |status| {
-            const label_ = if (task_.reading_source) "读取源文件" else phaseLabel(task_.phase);
+            const label_ = taskStatus(task_);
             try self.format(status, "{s}", .{label_});
         }
         if (progressNode(root, "transfer.task.progress")) |track| if (track.children.items.len > 0) {
@@ -1587,12 +1592,7 @@ pub const Panel = struct {
                 row.speed_bps = 0;
                 row.status_detail = "";
             }
-            if (p.state == .running) if (p.source_read) |read| {
-                row.reading_source = true;
-                row.done_bytes = read.done_bytes;
-                row.total_bytes = read.total_bytes;
-                row.speed_bps = read.speed_bps;
-            };
+            if (p.state == .running and p.source_read != null) row.reading_source = true;
             if (p.state == .succeeded and p.skipped_files > 0) {
                 if (p.skipped_files == spec.sources.len) row.phase = .skipped;
                 row.status_detail = try std.fmt.allocPrint(a, "已跳过 {d} 项", .{p.skipped_files});
