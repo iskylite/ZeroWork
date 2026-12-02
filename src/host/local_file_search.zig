@@ -234,6 +234,7 @@ fn loadRules(
     absolute: []const u8,
     cancel: *const CancelToken,
     notes_boundary: ?paths.NotesBoundary,
+    scoped_workspace: ?@import("local_workspace.zig").Snapshot,
 ) ![]const Rule {
     const stat = directory.statFile(io, ".gitignore", .{ .follow_symlinks = false }) catch |err| switch (err) {
         error.FileNotFound => return &.{},
@@ -242,7 +243,7 @@ fn loadRules(
     if (stat.kind == .sym_link) return &.{}; // Git also ignores symlinked ignore files.
     if (stat.kind != .file or stat.size > max_ignore_bytes) return error.IgnoreRulesUnavailable;
     const path = try std.fmt.allocPrint(allocator, "{s}/.gitignore", .{std.mem.trimEnd(u8, absolute, "/")});
-    const target = try paths.resolveWithNotesBoundary(allocator, io, .{ .path = path }, .file, notes_boundary);
+    const target = try paths.resolveWithNotesBoundary(allocator, io, .{ .path = path, .workspace = scoped_workspace orelse .{}, .scoped_workspace = scoped_workspace != null }, .file, notes_boundary);
     defer target.deinit(allocator, io);
     if (!std.meta.eql(target.parent_identity, try paths.Identity.of(directory))) return error.SourceChanged;
     const page = try reads.readText(allocator, io, &target, .{
@@ -298,6 +299,7 @@ const Walker = struct {
     follow_links: bool,
     context_lines: u8,
     notes_boundary: ?paths.NotesBoundary,
+    scoped_workspace: ?@import("local_workspace.zig").Snapshot = null,
     entries: std.ArrayList(Entry) = .empty,
     matches: std.ArrayList(Match) = .empty,
     visited: std.AutoHashMapUnmanaged(paths.Identity, void) = .empty,
@@ -331,7 +333,7 @@ const Walker = struct {
             .parent = parent_rules,
             .prefix_len = if (prefix.len == 0) 0 else prefix.len + 1,
             .rules = if (self.respect_ignores)
-                loadRules(a, self.io, directory, absolute, self.cancel, self.notes_boundary) catch |err| switch (err) {
+                loadRules(a, self.io, directory, absolute, self.cancel, self.notes_boundary, self.scoped_workspace) catch |err| switch (err) {
                     error.OutOfMemory, error.Cancelled => return err,
                     error.Canceled => return error.Cancelled,
                     else => {
@@ -498,7 +500,7 @@ const Walker = struct {
         var temporary: std.heap.ArenaAllocator = .init(self.allocator);
         defer temporary.deinit();
         const a = temporary.allocator();
-        const target = paths.resolveWithNotesBoundary(a, self.io, .{ .path = path }, .file, self.notes_boundary) catch |err| switch (err) {
+        const target = paths.resolveWithNotesBoundary(a, self.io, .{ .path = path, .workspace = self.scoped_workspace orelse .{}, .scoped_workspace = self.scoped_workspace != null }, .file, self.notes_boundary) catch |err| switch (err) {
             error.NotesStoreProtected => return,
             error.OutOfMemory, error.Cancelled => return err,
             error.Canceled => return error.Cancelled,
@@ -625,9 +627,16 @@ fn scan(
         .incomplete = cursor.incomplete,
         .limit = options.limit,
         .pattern = pattern,
-        .follow_links = follow_links,
+        .follow_links = follow_links and !root.scoped_workspace,
         .context_lines = context_lines,
         .notes_boundary = root.notes_boundary,
+        .scoped_workspace = if (root.scoped_workspace) .{
+            .availability = .ready,
+            .directory = root.workspace_anchor.?.selected,
+            .resolved_directory = root.base_directory.?,
+            .directory_identity = root.workspace_anchor.?.identity,
+            .revision = root.workspace_revision.?,
+        } else null,
     };
     defer walker.visited.deinit(a);
     try walker.visited.put(a, root.target_identity.?, {});

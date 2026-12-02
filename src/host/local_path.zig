@@ -88,6 +88,8 @@ pub const Options = struct {
     conversation: ConversationId = .{},
     create_parents: bool = false,
     app_data_root: ?[]const u8 = null,
+    /// Read-only selection without any terminal-derived file authority.
+    scoped_workspace: bool = false,
 };
 
 /// General file tools must use the notes service for the private store. Match
@@ -167,6 +169,7 @@ pub const Resolved = struct {
     target_identity: ?Identity,
     mode: Mode,
     workspace_anchor: ?WorkspaceAnchor = null,
+    scoped_workspace: bool = false,
     parent_plan: ?ParentPlan = null,
     notes_boundary: ?NotesBoundary = null,
 
@@ -189,6 +192,7 @@ pub const Resolved = struct {
     }
 
     pub fn existingParentPath(self: Resolved) []const u8 {
+        if (self.scoped_workspace and std.mem.eql(u8, self.absolute, self.base_directory.?)) return self.base_directory.?;
         return if (self.parent_plan) |plan| plan.prefix(self.absolute) else parentName(self.absolute);
     }
 
@@ -200,7 +204,10 @@ pub const Resolved = struct {
 
     pub fn revalidateParent(self: Resolved, io: std.Io) !void {
         const path = self.existingParentPath();
-        const current = std.Io.Dir.openDirAbsolute(io, path, .{ .follow_symlinks = false }) catch |err| return sourceError(err);
+        const current = if (self.scoped_workspace)
+            try openScopedParent(io, self.base_directory.?, self.workspace_anchor.?.identity, path)
+        else
+            std.Io.Dir.openDirAbsolute(io, path, .{ .follow_symlinks = false }) catch |err| return sourceError(err);
         defer current.close(io);
         if (!std.meta.eql(try Identity.of(current), self.parent_identity) or
             !std.meta.eql(try Identity.of(self.parent), self.parent_identity))
@@ -478,11 +485,98 @@ pub fn resolve(allocator: std.mem.Allocator, io: std.Io, options: Options, mode:
     return resolveWithNotesBoundary(allocator, io, options, mode, boundary);
 }
 
+fn scopedRelative(root: []const u8, path: []const u8) ?[]const u8 {
+    if (std.mem.eql(u8, root, path)) return "";
+    if (std.mem.eql(u8, root, "/")) return if (std.fs.path.isAbsolute(path)) path[1..] else null;
+    if (!std.mem.startsWith(u8, path, root) or path.len <= root.len or path[root.len] != '/') return null;
+    return path[root.len + 1 ..];
+}
+
+/// Traverse from the inode the user chose, never reopening descendants via
+/// an unrestricted absolute path. Each component prohibits following links.
+fn openScopedParent(io: std.Io, root: []const u8, identity: Identity, parent: []const u8) !std.Io.Dir {
+    const relative = scopedRelative(root, parent) orelse return error.PathOutsideWorkspace;
+    var dir = try std.Io.Dir.openDirAbsolute(io, root, .{ .follow_symlinks = false });
+    errdefer dir.close(io);
+    if (!std.meta.eql(try Identity.of(dir), identity)) return error.WorkspaceUnavailable;
+    var parts = std.mem.splitScalar(u8, relative, '/');
+    while (parts.next()) |name| {
+        if (name.len == 0 or std.mem.eql(u8, name, ".")) continue;
+        if (!validComponent(name)) return error.PathOutsideWorkspace;
+        const child = dir.openDir(io, name, .{ .follow_symlinks = false }) catch |err| switch (err) {
+            error.SymLinkLoop, error.NotDir => return error.WorkspaceSymlinkOrInvalidDirectory,
+            else => return err,
+        };
+        dir.close(io);
+        dir = child;
+    }
+    return dir;
+}
+
+fn resolveScoped(allocator: std.mem.Allocator, io: std.Io, options: Options, mode: Mode, boundary: ?NotesBoundary) !Resolved {
+    if (mode == .create or options.base_directory != null or options.create_parents) return error.PathOutsideWorkspace;
+    const selected = options.workspace.directory orelse return error.WorkspaceUnavailable;
+    const root = options.workspace.resolved_directory orelse return error.WorkspaceUnavailable;
+    const identity = options.workspace.directory_identity orelse return error.WorkspaceUnavailable;
+    if (options.workspace.availability != .ready) return error.WorkspaceUnavailable;
+    try verifyWorkspace(io, selected, root, identity);
+    const requested = try attempt(allocator, options);
+    defer requested.deinit(allocator);
+    const relative = scopedRelative(root, requested.absolute) orelse scopedRelative(std.mem.trimEnd(u8, selected, "/"), requested.absolute) orelse return error.PathOutsideWorkspace;
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    var len = std.mem.trimEnd(u8, root, "/").len;
+    @memcpy(buffer[0..len], root[0..len]);
+    var parts = std.mem.splitScalar(u8, relative, '/');
+    while (parts.next()) |name| {
+        if (name.len == 0 or std.mem.eql(u8, name, ".")) continue;
+        if (!validComponent(name)) return error.PathOutsideWorkspace;
+        try appendComponent(&buffer, &len, name);
+    }
+    const absolute = try allocator.dupeSentinel(u8, if (len == 0) "/" else buffer[0..len], 0);
+    errdefer allocator.free(absolute);
+    if (isRecoveryPath(absolute)) return error.ManagedRecoveryMaterial;
+    const root_itself = std.mem.eql(u8, absolute, root);
+    const basename: [:0]const u8 = if (root_itself) "." else absolute[std.mem.lastIndexOfScalar(u8, absolute, '/').? + 1 .. :0];
+    const parent = try openScopedParent(io, root, identity, if (root_itself) root else parentName(absolute));
+    errdefer parent.close(io);
+    const observed = try statAt(parent, basename, false);
+    if (observed.mode & std.c.S.IFMT == std.c.S.IFLNK) return error.WorkspaceSymlinkOrInvalidDirectory;
+    const expected_kind: @TypeOf(observed.mode) = if (mode == .directory) std.c.S.IFDIR else std.c.S.IFREG;
+    if (observed.mode & std.c.S.IFMT != expected_kind) return if (mode == .directory) error.NotDir else error.NotRegularFile;
+    const target_id = Identity.fromStat(observed);
+    if (options.file_ref) |ref| if (!std.mem.eql(u8, ref.absolute, absolute) or !std.meta.eql(ref.identity, target_id)) return error.SourceChanged;
+    const label = try allocator.dupe(u8, requested.requested);
+    errdefer allocator.free(label);
+    const base = try allocator.dupe(u8, root);
+    errdefer allocator.free(base);
+    const anchor = try allocator.dupe(u8, selected);
+    errdefer allocator.free(anchor);
+    const result: Resolved = .{
+        .requested = label,
+        .base_directory = base,
+        .absolute = absolute,
+        .basename = basename,
+        .source = requested.source,
+        .workspace_revision = options.workspace.revision,
+        .conversation = options.conversation,
+        .parent = parent,
+        .parent_identity = try Identity.of(parent),
+        .target_identity = target_id,
+        .mode = mode,
+        .workspace_anchor = .{ .selected = anchor, .identity = identity },
+        .scoped_workspace = true,
+        .notes_boundary = boundary,
+    };
+    try result.revalidate(io);
+    return result;
+}
+
 pub fn resolveWithNotesBoundary(allocator: std.mem.Allocator, io: std.Io, options: Options, mode: Mode, boundary: ?NotesBoundary) !Resolved {
     if (mode != .directory and options.path == null and options.file_ref == null)
         return error.InvalidFilePath;
     if (options.file_ref != null and mode != .file) return error.PathArgumentConflict;
     if (options.create_parents and mode != .create) return error.InvalidParentCreationPath;
+    if (options.scoped_workspace) return resolveScoped(allocator, io, options, mode, boundary);
     const selected = try attempt(allocator, options);
     defer selected.deinit(allocator);
     if (options.create_parents) if (selected.base_directory) |base| {
@@ -750,4 +844,48 @@ test "local path parent creation is bounded and never invents a missing explicit
     options.path = "one/target";
     try std.testing.expectError(error.ParentDirectoryNotFound, resolve(a, io, options, .create));
     try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(io, "missing-base", .{}));
+}
+
+test "selected read-only workspace pins its root and refuses to leave it" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    try tmp.dir.createDirPath(io, "project/subdir");
+    try tmp.dir.createDirPath(io, "project-other");
+    try tmp.dir.writeFile(io, .{ .sub_path = "project/subdir/ok.txt", .data = "within project" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "project-other/private.txt", .data = "outside project" });
+    try tmp.dir.symLink(io, "../project-other", "project/link-dir", .{ .is_directory = true });
+    try tmp.dir.symLink(io, "../project-other/private.txt", "project/link-file", .{});
+    const path = try tmp.dir.realPathFileAlloc(io, "project", a);
+    const outside = try tmp.dir.realPathFileAlloc(io, "project-other/private.txt", a);
+    const snapshot = try workspace.inspect(a, io, path);
+    var options: Options = .{ .workspace = snapshot, .scoped_workspace = true };
+    const chosen = try resolve(a, io, options, .directory);
+    defer chosen.deinit(a, io);
+    try std.testing.expectEqualStrings(path, chosen.absolute);
+    const opened = try chosen.openDirectory(io, true);
+    opened.close(io);
+    for ([_][]const u8{ "subdir/ok.txt", try std.fmt.allocPrint(a, "{s}/subdir/ok.txt", .{path}) }) |file_path| {
+        options.path = file_path;
+        const read = try resolve(a, io, options, .file);
+        defer read.deinit(a, io);
+        const file = try read.openFile(io);
+        file.close(io);
+    }
+    for ([_][]const u8{ outside, "../project-other/private.txt", "subdir/../subdir/ok.txt" }) |denied| {
+        options.path = denied;
+        try std.testing.expectError(error.PathOutsideWorkspace, resolve(a, io, options, .file));
+    }
+    for ([_][]const u8{ "link-dir/private.txt", "link-file" }) |denied| {
+        options.path = denied;
+        try std.testing.expectError(error.WorkspaceSymlinkOrInvalidDirectory, resolve(a, io, options, .file));
+    }
+    options.path = "subdir/new.txt";
+    try std.testing.expectError(error.PathOutsideWorkspace, resolve(a, io, options, .create));
+    try tmp.dir.rename("project", tmp.dir, "replaced", io);
+    try tmp.dir.createDirPath(io, "project/subdir");
+    try std.testing.expectError(error.WorkspaceUnavailable, chosen.revalidate(io));
 }

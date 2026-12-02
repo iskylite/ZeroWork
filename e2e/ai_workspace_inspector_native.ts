@@ -11,6 +11,14 @@ import { join, resolve } from 'node:path';
 
 const diffTrial = process.argv.includes('--workspace-turn-diff');
 const previewOnly = process.argv.includes('--file-preview-only');
+const workspaceReadMode = process.argv.find(arg => arg.startsWith('--workspace-read='))?.split('=')[1];
+assert(!workspaceReadMode || ['standalone','local','ssh'].includes(workspaceReadMode));
+const workspacePrompt = 'Read and list my explicitly selected Mac project';
+const workspaceReceipt = 'MAC_WORKSPACE_READ_CONFIRMED';
+const workspaceObserved = new Set<string>();
+let sshPeer: ReturnType<typeof spawn> | undefined;
+let sshStopped: Promise<unknown> | undefined;
+
 const layoutOnly = process.argv.includes('--layout-only');
 const referenceLight = process.argv.includes('--reference-light');
 const layoutPrompt = '你可以读取到我的笔记吗？可以的话读取下山东历城项目的记录';
@@ -49,6 +57,48 @@ const server = createServer(async (req,res) => {
       assert.equal(req.headers.authorization, undefined);
       res.writeHead(200, {'content-type': 'text/event-stream'});
       res.end(frame('LAYOUT_FIXTURE_OK')+'data: [DONE]\n\n');
+      return;
+    }
+    if (workspaceReadMode && user.some((item:any) => item.content === workspacePrompt) && body.tools?.length) {
+      const project = join(root, 'Example');
+      const scoped = workspaceReadMode === 'standalone';
+      const names = body.tools.map((item:any)=>item.function.name);
+      const context = 'host__get_ucurrent_ucontext', read = 'host__local_uread_utext';
+      const list = 'host__local_ulist_ufiles', search = 'host__local_usearch_utext';
+      for (const name of [context, read, list, search]) assert(names.includes(name), 'Missing local workspace capability: '+name);
+      const system = body.messages.filter((m:any) => m.role === 'system').map((m:any) => m.content).join(' ');
+      assert(system.includes(project), 'Provider did not receive the selected workspace snapshot');
+      if (scoped) {
+        assert(system.includes('selected_root_read_only'));
+        assert(!names.includes('host__local_uwrite_utext'));
+        assert(!names.includes('host__local_uget_uchanges'));
+        assert(!names.includes('host__run_uin_uterminal'));
+        assert(!names.includes('run_command'));
+      }
+      res.writeHead(200, {'content-type':'text/event-stream'});
+      const calls = [
+        {id:'workspace-context',name:context,args:{},expect:[project,'local_workspace']},
+        {id:'workspace-read',name:read,args:{path:'src/example.zig'},expect:['const answer = 42']},
+        {id:'workspace-list',name:list,args:{path:'src'},expect:['example.zig']},
+        {id:'workspace-search',name:search,args:{pattern:'from the selected directory'},expect:['from the selected directory']},
+        ...(scoped ? [
+          {id:'workspace-deny-absolute',name:read,args:{path:join(root,'private.txt')},expect:['PathOutsideWorkspace']},
+          {id:'workspace-deny-parent',name:read,args:{path:'../private.txt'},expect:['PathOutsideWorkspace']},
+          {id:'workspace-deny-link',name:read,args:{path:'alias'},expect:['WorkspaceSymlinkOrInvalidDirectory']},
+        ] : []),
+      ];
+      for (const pending of calls) {
+        const result = body.messages.find((m:any)=>m.role==='tool'&&m.tool_call_id===pending.id);
+        if (!result) {
+          res.end('data: '+JSON.stringify({choices:[{index:0,delta:{tool_calls:[{index:0,id:pending.id,type:'function',function:{name:pending.name,arguments:JSON.stringify(pending.args)}}]}}]})+'\n\ndata: [DONE]\n\n');
+          return;
+        }
+        assert(!result.content.includes('out-of-scope marker'), 'Outside contents leaked to provider');
+        for (const marker of pending.expect) assert(result.content.includes(marker), pending.id+': '+result.content);
+        if (pending.id==='workspace-context' && workspaceReadMode!=='local') assert(result.content.includes('no_ready_terminal_in_binding'), result.content);
+        workspaceObserved.add(pending.id);
+      }
+      res.end(frame(workspaceReceipt)+'data: [DONE]\n\n');
       return;
     }
     if (diffTrial && body.tools?.length) {
@@ -105,6 +155,20 @@ try {
   // The only model is a controlled loopback fixture. It holds two responses
   // open together; distinct prompts and response markers verify real routing.
   await writeFile(join(data, 'config.toml'), '[meta]\nconfig_revision=1\n'+(referenceLight ? '[ui]\ntheme="reference-light"\n' : '')+'[ai]\ndefault_provider="fixture"\n[[ai.providers]]\nid="fixture"\nkind="openai_compat"\nendpoint="http://127.0.0.1:'+port+'/v1/chat/completions"\nenabled=true\n[[ai.providers.models]]\nname="fixture"\ncontext_window=200000\ndefault=true\n');
+  if (workspaceReadMode === 'ssh') {
+    sshPeer = spawn(process.env.ZW_TEST_PYTHON ?? 'python3', ['e2e/ai_remote_picker_peer.py','--out',join(root,'peer')], {stdio:['ignore','ignore','inherit']});
+    sshStopped = new Promise(done => sshPeer!.once('close', done));
+    let ready: {port:number,known_host:string}|undefined;
+    for (let i=0; !ready && sshPeer.exitCode==null && i<300; i++) {
+      try { ready = JSON.parse(await readFile(join(root,'peer','ready.json'),'utf8')); }
+      catch { await new Promise(done=>setTimeout(done,50)); }
+    }
+    assert(ready, 'isolated SSH fixture failed to start');
+    const configPath = join(data,'config.toml');
+    await writeFile(configPath,(await readFile(configPath,'utf8'))+'\n[ssh]\nauto_shell_integration=false\nauto_reconnect=false\n');
+    await writeFile(join(data,'known_hosts'),ready.known_host);
+    await writeFile(join(data,'hosts.toml'),`[registry]\nschema_version=2\nrevision=1\nnext_connection_id=2\nnext_group_id=1\n[[hosts]]\nconnection_id=1\nrevision=1\nprotocol="ssh"\nauth_mode="password"\noptions={strict_host_key=true}\nname="Isolated remote workspace fixture"\nhost="127.0.0.1"\nport=${ready.port}\nuser="fixture"\nauth={password="ai-readonly"}\n`);
+  }
   const identity = await stat(project), agent = randomBytes(16).toString('hex'), conversation = randomBytes(16).toString('hex');
   const baseline = [
     { schema: 1, event: { kind: 'create', conversation, agent, owner: diffTrial ? {group:1} : { session: 1 }, revision: 2 } },
@@ -113,7 +177,7 @@ try {
       workspace_change: { before_revision: 1, reason: 'set' } } },
     { schema: 1, event: { kind: 'checkpoint', conversation, agent, revision: 2, turn: 1 }, messages: [{ role: 'user', content: 'fixture' }] },
   ];
-  if (!previewOnly) await writeFile(join(data, 'ai-sessions.jsonl'), baseline.map(v => JSON.stringify(v)).join('\n') + '\n', {mode: 0o600});
+  if (!previewOnly && !workspaceReadMode) await writeFile(join(data, 'ai-sessions.jsonl'), baseline.map(v => JSON.stringify(v)).join('\n') + '\n', {mode: 0o600});
   process.env.ZENIT_E2E_FILE_RPC_DIR = rpc;
   const h = await import(join(prefix, 'share/zenit/harness/client.ts'));
   const trialEndpoint = referenceTrial ? 'http://127.0.0.1:'+port+'/v1/chat/completions' : '';
@@ -121,13 +185,13 @@ try {
     ...process.env, ZEROWORK_DATA_DIR: data, ZEROWORK_AUTOCONNECT: '0',
     ZENIT_E2E_BACKGROUND: '1', ZENIT_E2E_ISOLATE_POINTER: '1', ZW_TEST_CREDENTIAL_RESPONSE: 'cancel',
     OPENAI_API_KEY: '', ANTHROPIC_API_KEY: '', ZDOTDIR: root,
-    ...(previewOnly ? { ZW_TEST_WORKSPACE_PICK_DIRECTORY: project } : {}),
+    ...(previewOnly || workspaceReadMode ? { ZW_TEST_WORKSPACE_PICK_DIRECTORY: project } : {}),
     ...(referenceTrial ? { ZW_TEST_WORKSPACE_FILE_ENDPOINT: trialEndpoint } : {}),
   }, stdio: ['ignore', 'ignore', 'pipe'] });
   child.stderr?.on('data', (bytes: Buffer) => { log = (log + String(bytes)).slice(-4500); });
   shutdown = new Promise(done => child!.once('close', done));
   const shown = (n: any) => !n.hidden && n.visible !== false && (n.effective_opacity ?? 1) > 0 && n.rect?.w > 0 && n.rect?.h > 0;
-  const visible = (id: string) => h.waitFor(async () => (await h.query(id)).find(shown) ?? null, 12000);
+  const visible = (id: string) => h.waitFor(async () => (await h.query(id)).find(shown) ?? null, workspaceReadMode ? 30000 : 12000);
   const flatten = (n: any): any[] => Array.isArray(n) ? n.flatMap(flatten) : n ? [n, ...(n.children ?? []).flatMap(flatten)] : [];
   const content = (n: any) => flatten(n).filter(shown).map(n => n.text || '').join(' ');
   let step = '';
@@ -143,7 +207,53 @@ try {
     await h.waitForServerReady(16000);
     assert.equal(Number(JSON.parse(await readFile(join(rpc, 'owner.json'), 'utf8')).pid), child.pid);
     await h.resizeWindow(diffTrial ? 1660 : referenceLight ? 1440 : 1280, diffTrial ? 1000 : referenceLight ? 900 : 800);
-    if (diffTrial) {
+    if (workspaceReadMode) {
+      if (workspaceReadMode === 'standalone') {
+        await click('toolbar.new_session'); await click('session.menu.ai');
+        await visible('ai.workspace.shell');
+        await click('ai.workspace.workspace');
+      } else {
+        if (workspaceReadMode === 'local') {
+          await click('workspace.empty.local');
+        } else {
+          // Material-only attached SSH: establish a transport, but disable
+          // shell integration so it cannot offer trusted command execution.
+          await click('workspace.empty.local'); await visible('terminal.surface');
+          if ((await h.query('sidebar.rail.expand')).some(shown)) await click('sidebar.rail.expand');
+          await click('sidebar.host'); await h.key('return');
+          step = 'waiting for isolated SSH transport';
+          await h.waitFor(async () => {
+            const secret = (await h.query('plugin.challenge.secret')).find(shown);
+            if (secret) {
+              await h.clickAt(secret.rect.x+secret.rect.w/2,secret.rect.y+secret.rect.h/2);
+              await h.type_('ai-readonly');
+              const submit = (await h.query('plugin.challenge.submit')).find(shown);
+              if (submit) await h.clickAt(submit.rect.x+submit.rect.w/2,submit.rect.y+submit.rect.h/2);
+            }
+            const tabCount = flatten((await h.query('tabs.strip')).find(shown)).filter(n => shown(n) && /^tabs\.tab\.\d+$/.test(n.test_id||'')).length;
+            return tabCount === 2 && (await h.query('terminal.input')).some(shown) && !(await h.query('connection.progress')).some(shown) || null;
+          },30000);
+        }
+        await visible('terminal.surface');
+        await click('ai.strip');
+        await visible('ai.panel');
+        await click('ai.composer.attachment');
+        await click('ai.attachment.workspace');
+      }
+      step = 'explicit workspace choice and model-visible file tools';
+      await h.waitFor(async()=>content(await h.query('ai.workspace.name')).includes('Example') || content(await h.query('ai.workspace.workspace')).includes('Example') || null,12000);
+      await click('ai.prompt'); assert((await h.type_(workspacePrompt)).ok);
+      assert((await h.key('return')).ok);
+      await h.waitFor(async()=>content(await h.query('ai.conversation.viewport')).includes(workspaceReceipt) || null,25000);
+      assert.deepEqual(fixtureErrors, []);
+      assert.equal(workspaceObserved.size, workspaceReadMode === 'standalone' ? 7 : 4);
+      if (workspaceReadMode === 'ssh') for (const logName of ['opens.jsonl','reads.jsonl']) {
+        const logPath=join(root,'peer',logName);
+        const observed=await readFile(logPath,'utf8').catch(e=>{if(e.code==='ENOENT') return ''; throw e;});
+        assert.equal(observed,'','the Mac local-file request must not issue SSH/SFTP file I/O');
+      }
+      console.log('PASS workspace mode='+workspaceReadMode+' actual provider receipt for '+[...workspaceObserved].join(', '));
+    } else if (diffTrial) {
       await click('workspace.empty.local');
       await visible('terminal.surface');
       const chooseContext = async (node:any) => {
@@ -527,12 +637,14 @@ try {
   } catch (e) {
     const tree = await h.tree().catch(() => null);
     const ids = flatten((tree as any)?.root ?? (tree as any)?.tree ?? tree).filter(shown).map(n => n.test_id).filter(Boolean);
-    const details = await Promise.all(['ai.workspace.shell','ai.empty.configured','ai.empty.recent','ai.workspace.workspace','ai.sessions','ai.workspace.preview','ai.workspace.files','ai.workspace.file.0','ai.feedback.text','context.menu.join_session_group','groups.workspace','ai.interaction.target'].map(async id => [id,(await h.query(id)).map((n:any) => ({shown:shown(n),text:content(n).slice(0,220)}))]));
+    const details = await Promise.all(['ai.workspace.shell','ai.empty.configured','ai.empty.recent','ai.workspace.workspace','ai.sessions','ai.workspace.preview','ai.workspace.files','ai.workspace.file.0','ai.feedback.text','context.menu.join_session_group','groups.workspace','ai.interaction.target','sidebar.host','sidebar.rail.expand','connection.progress','terminal.surface','ai.attachment.workspace'].map(async id => [id,(await h.query(id)).map((n:any) => ({shown:shown(n),text:content(n).slice(0,220)}))]));
     throw new Error(`native step ${step || 'startup'}: ${e}; accepted file requests: ${approved.length}; fixture error: ${fixtureErrors.join("; ")}; sections: ${JSON.stringify(details)}; visible: ${ids.slice(0,90).join(',')}; ${log}`);
   }
 } finally {
   if (child && child.exitCode == null && child.signalCode == null) child.kill('SIGTERM');
   if (shutdown) await shutdown;
+  if (sshPeer && sshPeer.exitCode==null) sshPeer.kill('SIGTERM');
+  if (sshStopped) await sshStopped;
   if (server.listening) {server.closeAllConnections(); await new Promise<void>(resolve => server.close(()=>resolve()));}
   await rm(root, {recursive:true, force:true});
 }

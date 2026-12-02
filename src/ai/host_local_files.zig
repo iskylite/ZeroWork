@@ -32,6 +32,24 @@ pub const contributions = [_]host.Contribution{
         .schema = "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{" ++ scan_fields ++ ",\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":16},\"pattern\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":256,\"description\":\"Literal text to find; path selects the directory. Use one line and at most 256 UTF-8 bytes.\"},\"context_lines\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":2},\"follow_directory_symlinks\":{\"type\":\"boolean\"}},\"required\":[\"pattern\"]}",
     } },
 };
+const scoped_contributions = blk: {
+    var scoped = contributions;
+    const scope_description = "Read-only Mac workspace; paths must stay in the selected directory. No terminal, home expansion or symlink access.";
+    const path_schema = "\"path\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":4095}";
+    const scan_schema = path_schema ++ ",\"glob\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":256},\"cursor\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":8192},\"respect_ignores\":{\"type\":\"boolean\"}";
+    scoped[0].definition.description = scope_description ++ " Read UTF-8 text by path or an unchanged file_ref. Page using the returned version and next_offset or next_line.";
+    scoped[0].definition.schema = "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{" ++ path_schema ++ ",\"file_ref\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":8192},\"offset\":{\"type\":\"integer\",\"minimum\":0},\"start_line\":{\"type\":\"integer\",\"minimum\":1},\"max_lines\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":1000},\"max_bytes\":{\"type\":\"integer\",\"minimum\":4,\"maximum\":8192},\"expected_version\":{\"type\":\"string\",\"minLength\":68,\"maxLength\":68}}}";
+    scoped[1].definition.description = scope_description ++ " List entries; omit path for the selected root.";
+    scoped[1].definition.schema = "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{" ++ scan_schema ++ ",\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":32}}}";
+    scoped[2].definition.description = scope_description ++ " Search for literal one-line UTF-8 text. Results are a bounded live scan.";
+    scoped[2].definition.schema = "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{" ++ scan_schema ++ ",\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":16},\"pattern\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":256},\"context_lines\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":2}},\"required\":[\"pattern\"]}";
+    break :blk scoped;
+};
+
+pub fn contributionsFor(scoped: bool) []const host.Contribution {
+    return if (scoped) &scoped_contributions else &contributions;
+}
+
 fn classify(id: []const u8) ?Kind {
     for (contributions, std.enums.values(Kind)) |entry, kind| if (std.mem.eql(u8, id, entry.definition.id)) return kind;
     return null;
@@ -46,6 +64,7 @@ pub const State = struct {
     app_data_root: ?[]const u8 = null,
     key: [32]u8,
     reference_key: ?[32]u8 = null,
+    scoped_workspace: bool = false,
 };
 const Args = struct {
     path: ?[]const u8 = null,
@@ -76,7 +95,7 @@ pub fn usesPreferredBase(arguments: std.json.Value) bool {
 pub fn execute(allocator: std.mem.Allocator, io: std.Io, state: State, invocation: host.Invocation, cancel: ?*const provider.CancelToken) !host.Result {
     if (invocation.authority != .local_files) return error.InvalidHostAuthority;
     const kind = classify(invocation.tool_id) orelse return error.InvalidHostAuthority;
-    if (usesPreferredBase(invocation.arguments) and invocation.workspace_revision != state.workspace.revision) return error.WorkspaceChanged;
+    if ((state.scoped_workspace or usesPreferredBase(invocation.arguments)) and invocation.workspace_revision != state.workspace.revision) return error.WorkspaceChanged;
     var arena: std.heap.ArenaAllocator = .init(allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -100,7 +119,8 @@ pub fn execute(allocator: std.mem.Allocator, io: std.Io, state: State, invocatio
         .base_directory = args.base_directory,
         .workspace = state.workspace,
         .local_cwd = state.cwd,
-        .home = state.home,
+        .home = if (state.scoped_workspace) null else state.home,
+        .scoped_workspace = state.scoped_workspace,
         .app_data_root = state.app_data_root,
         .conversation = invocation.context.conversation_id,
     };
@@ -121,7 +141,7 @@ pub fn execute(allocator: std.mem.Allocator, io: std.Io, state: State, invocatio
         return result(allocator, invocation, .succeeded, page);
     }
     if (kind == .search) {
-        const page = scanning.search(a, io, &target, .{ .pattern = args.pattern orelse return error.InvalidArguments, .glob = args.glob, .cursor = args.cursor, .respect_ignores = args.respect_ignores, .limit = args.limit orelse scanning.default_matches, .follow_directory_symlinks = args.follow_directory_symlinks, .context_lines = args.context_lines }, state.key, token) catch |err| return failed(allocator, invocation, target.absolute, err);
+        const page = scanning.search(a, io, &target, .{ .pattern = args.pattern orelse return error.InvalidArguments, .glob = args.glob, .cursor = args.cursor, .respect_ignores = args.respect_ignores, .limit = args.limit orelse scanning.default_matches, .follow_directory_symlinks = !state.scoped_workspace and args.follow_directory_symlinks, .context_lines = args.context_lines }, state.key, token) catch |err| return failed(allocator, invocation, target.absolute, err);
         return result(allocator, invocation, .succeeded, page);
     }
     const page = reads.readText(a, io, &target, .{

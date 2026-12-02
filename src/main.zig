@@ -815,6 +815,7 @@ const AiHost = struct {
     authority_notice_revision: u64 = 0,
     request_workspace_revision: u64 = 1,
     request_workspace_enabled: bool = false,
+    request_workspace_contained: bool = false,
     request_file_references: ?@import("host/local_file_reference.zig").Projection = null,
     workspace_file_draft: ?*@import("host/workspace_text_reference.zig").Lease = null,
     workspace_file_inflight: ?*@import("host/workspace_text_reference.zig").Lease = null,
@@ -2833,19 +2834,26 @@ const AiHost = struct {
         return null;
     }
 
+    /// Mac workspace selection is a human conversation capability, not a
+    /// terminal status. Existing terminal/child file grants remain separate.
+    fn workspaceSelectionRevision(self: *AiHost, owner: ai_attachments.Owner) ?u64 {
+        if (self.workspaceScopeRevision(owner)) |revision| return revision;
+        if (self.child_identity != null) return null;
+        const workspace = self.workspace orelse return null;
+        if (owner == .group) {
+            const id = std.math.cast(u32, owner.group) orelse return null;
+            if (workspace.groupClosing(id)) return null;
+            return ((self.roster orelse return null).findById(id) orelse return null).membership_revision;
+        }
+        if (!self.assistantToolsAvailable(owner)) return null;
+        return (self.tabForSession(owner.session) orelse return null).content_owner.session.generation;
+    }
+
     fn displayedWorkspace(self: *AiHost) ?WorkspaceUI.Snapshot {
         const state = (self.assistant_states orelse return null).find(self.display_conversation orelse return null) orelse return null;
         const owner = self.currentBinding() orelse return null;
         if (state.closed or state.ended or !state.owner.eql(owner)) return null;
-        // The explicit folder picker also belongs to a standalone human-facing
-        // page without a terminal. This does not grant the AI any file tools:
-        // host dispatch still uses workspaceScopeRevision, not this UI ticket.
-        const scope_revision = self.workspaceScopeRevision(owner) orelse ui_only: {
-            if (self.child_identity != null or owner != .session) return null;
-            const surface = self.activeAiSurface() orelse return null;
-            if (!owner.eql(surface.binding)) return null;
-            break :ui_only surface.tab.content_owner.session.generation;
-        };
+        const scope_revision = self.workspaceSelectionRevision(owner) orelse return null;
         const shared_host = self.shared_service orelse return null;
         const record = shared_host.service.store.find(state.conversation_id);
         if (record) |value| if (value.binding == null or value.ending != null or value.transition != null or value.needs_recovery) return null;
@@ -2995,7 +3003,7 @@ const AiHost = struct {
             _ = current.cancel(ticket);
         } else |_| {};
         const initial = initial: {
-            if (self.workspaceScopeRevision(owner) == null) break :initial null;
+            if (self.workspaceSelectionRevision(owner) == null) break :initial null;
             const id = ticket.conversation_id orelse break :initial null;
             const shared_host = self.shared_service orelse break :initial null;
             const record = shared_host.service.store.find(id) orelse break :initial null;
@@ -7624,7 +7632,8 @@ const AiHost = struct {
         if (self.request_context) |old| self.allocator.free(old.text);
         self.request_context = null;
         const workspace_store = &self.shared_service.?.service.store;
-        const workspace_enabled = self.workspaceScopeRevision(context.owner) != null;
+        const workspace_enabled = self.workspaceSelectionRevision(context.owner) != null;
+        const workspace_contained = workspace_enabled and self.workspaceScopeRevision(context.owner) == null;
         if (workspace_enabled) {
             if (self.shared_service.?.journal_io) |io| _ = try workspace_store.revalidateWorkspace(io.io(), context.fence);
         }
@@ -7632,6 +7641,7 @@ const AiHost = struct {
         const workspace_snapshot = if (workspace_enabled) workspace else null;
         self.request_workspace_revision = workspace.revision;
         self.request_workspace_enabled = workspace_enabled;
+        self.request_workspace_contained = workspace_contained;
         self.request_file_references = self.shared_service.?.referenceProjection(context.fence.conversation);
         self.workspace_notice = null;
         const rules = try @import("ai/session_prompt.zig").buildForWorkspace(self.allocator, self.request_execution_policy.execution_mode, &.{}, .{}, workspace_snapshot);
@@ -7677,7 +7687,7 @@ const AiHost = struct {
             const controller = lookupLifecycleTask(self, authority.conversation_id, authority.task_id).?;
             const summary = try @import("ui/ai_host_queries.zig").requestSummary(app, self.roster, .{ .execution_policy = controller.execution_policy, .permission_mode = self.request_permission_mode, .host_contributions = self.tool_bridge.host_binding.?.contributions, .execution_supported = self.execution_driver != null, .explicit_targets = if (allowed.explicit_inventory) allowed.explicit_targets else null }, self.host_cursor_key, authority, self.allocator);
             defer self.allocator.free(summary);
-            const scoped_rules = try self.buildAssistantPrompt(self.allocator, self.request_tools[0..self.request_tools_len], workspace_snapshot, input.wire, summary.len +| 48);
+            const scoped_rules = try self.buildAssistantPrompt(self.allocator, self.request_tools[0..self.request_tools_len], workspace_snapshot, workspace_contained, input.wire, summary.len +| 48);
             defer self.allocator.free(scoped_rules.text);
             const combined = try std.fmt.allocPrint(self.allocator, "{s}\n<host_session_facts>\n{s}\n</host_session_facts>\n", .{ scoped_rules.text, summary });
             self.allocator.free(self.request_context.?.text);
@@ -8965,7 +8975,7 @@ const AiHost = struct {
             return @import("ui/ai_host_terminal_queries.zig").execute(app, self.roster, .{ .captured_scope = self.execution().tool_bridge.captured_scope orelse return error.ScopeChanged, .captured_handles = handles[0..self.execution().tool_bridge.children.items.len], .command_provider = if (self.execution().execution_driver) |driver| @import("ui/ai_host_terminal_queries.zig").CommandProvider.from(@import("ai/host_execution_driver.zig").Driver, driver) else null }, self.execution().host_cursor_key, invocation, allocator);
         }
         const workspace_record = self.shared_service.?.service.store.find(invocation.context.conversation_id) orelse return error.ScopeChanged;
-        const workspace = if (self.workspaceScopeRevision(invocation.context.binding) != null) @import("ai/session_prompt.zig").workspaceView(workspace_record.workspace) else null;
+        const workspace = if (self.workspaceSelectionRevision(invocation.context.binding) != null) @import("ai/session_prompt.zig").workspaceViewFor(workspace_record.workspace, self.workspaceScopeRevision(invocation.context.binding) == null) else null;
         const captured = self.execution().tool_bridge.captured_scope orelse return error.ScopeChanged;
         const live = try self.execution().captureOwnerScope(invocation.context.binding);
         defer self.execution().allocator.free(live.inventory.?);
@@ -9051,8 +9061,8 @@ const AiHost = struct {
         {
             const capability = self.localFileAuthority(authority, bridge) catch .none;
             if (capability != .none) {
-                const readable = @import("ai/host_local_files.zig").contributions ++ .{@import("ai/local_file_change_query.zig").contribution};
-                for (readable) |contribution| self.appendLocalContribution(contribution);
+                for (@import("ai/host_local_files.zig").contributionsFor(self.workspaceScopeRevision(authority.binding) == null)) |contribution| self.appendLocalContribution(contribution);
+                if (self.workspaceScopeRevision(authority.binding) != null) self.appendLocalContribution(@import("ai/local_file_change_query.zig").contribution);
             }
             if (capability == .write) {
                 for (@import("ai/host_local_file_mutation.zig").contributions) |contribution| self.appendLocalContribution(contribution);
@@ -9182,6 +9192,7 @@ const AiHost = struct {
             notice_revision: u64,
             workspace_revision: u64,
             workspace_scope: ?u64,
+            workspace_contained: bool,
             workspace_pending: bool,
             shell_hash: [32]u8,
             tool_tokens: usize = 0,
@@ -9211,7 +9222,7 @@ const AiHost = struct {
                 const record = service.service.store.find(next_context.conversation_id) orelse return error.ConversationNotFound;
                 // A directory, membership or capability may change while the
                 // worker summarizes history. Rebuild against the latest state.
-                if (!state.owner.eql(next_context.binding) or state.binding_revision != next_context.binding_revision or record.workspace.revision != value.workspace_revision or self.workspaceScopeRevision(state.owner) != value.workspace_scope or backend.host_notice_revision != value.previous_notice_revision or value.next.capabilityFingerprint(app) != value.next.capability_fingerprint) return error.AuthorityRefreshStale;
+                if (!state.owner.eql(next_context.binding) or state.binding_revision != next_context.binding_revision or record.workspace.revision != value.workspace_revision or self.workspaceSelectionRevision(state.owner) != value.workspace_scope or (value.workspace_scope != null and self.workspaceScopeRevision(state.owner) == null) != value.workspace_contained or backend.host_notice_revision != value.previous_notice_revision or value.next.capabilityFingerprint(app) != value.next.capability_fingerprint) return error.AuthorityRefreshStale;
                 if (state.owner == .group) {
                     const group = (self.roster orelse return error.ContextUnavailable).findById(@intCast(state.owner.group)) orelse return error.GroupRemoved;
                     if (group.membership_revision != value.next.roster_revision) return error.AuthorityRefreshStale;
@@ -9262,6 +9273,7 @@ const AiHost = struct {
                 self.conversation_dirty = true;
                 backend.request_workspace_revision = value.workspace_revision;
                 backend.request_workspace_enabled = value.workspace_scope != null;
+                backend.request_workspace_contained = value.workspace_contained;
                 if (value.workspace_pending) backend.workspace_notice = .{ .notice = value.notice_revision, .workspace = value.workspace_revision };
             }
         };
@@ -9283,8 +9295,9 @@ const AiHost = struct {
                 const service = self.shared_service orelse return error.ContextUnavailable;
                 const workspace_store = &service.service.store;
                 const fence = try workspace_store.fence(value.previous.conversation_id);
-                const workspace_scope = self.workspaceScopeRevision(state.owner);
+                const workspace_scope = self.workspaceSelectionRevision(state.owner);
                 const workspace_enabled = workspace_scope != null;
+                const workspace_contained = workspace_enabled and self.workspaceScopeRevision(state.owner) == null;
                 if (workspace_enabled) {
                     if (service.journal_io) |io| _ = try workspace_store.revalidateWorkspace(io.io(), fence);
                 }
@@ -9292,7 +9305,7 @@ const AiHost = struct {
                 const workspace = record.workspace;
                 const backend = self.execution();
                 const workspace_pending = workspace_enabled and workspace.revision > record.workspace_ack_revision and (backend.workspace_notice == null or backend.workspace_notice.?.workspace < workspace.revision);
-                const workspace_scope_changed = backend.request_workspace_enabled != workspace_enabled;
+                const workspace_scope_changed = backend.request_workspace_enabled != workspace_enabled or backend.request_workspace_contained != workspace_contained;
                 const workspace_changed = backend.request_workspace_revision != workspace.revision or workspace_pending or workspace_scope_changed;
                 const shell_notices = try self.shellSwitchNotices(value.previous, value.allocator);
                 defer value.allocator.free(shell_notices);
@@ -9337,6 +9350,7 @@ const AiHost = struct {
                     .notice_revision = notice_revision,
                     .workspace_revision = workspace.revision,
                     .workspace_scope = workspace_scope,
+                    .workspace_contained = workspace_contained,
                     .workspace_pending = workspace_pending,
                     .shell_hash = shell_hash,
                 };
@@ -9373,7 +9387,7 @@ const AiHost = struct {
                 var table = try @import("ai/plugin_tools.zig").cloneTable(next.requestTable().?, value.allocator);
                 errdefer table.deinit();
                 staged.tool_tokens = try @import("ai/local_text_request.zig").toolTokens(next.wire);
-                const system = try backend.buildAssistantPrompt(value.allocator, next.wire, if (workspace_enabled) workspace else null, backend.request_text orelse "", 0);
+                const system = try backend.buildAssistantPrompt(value.allocator, next.wire, if (workspace_enabled) workspace else null, workspace_contained, backend.request_text orelse "", 0);
                 errdefer value.allocator.free(system.text);
                 const handoff_buffer = try value.allocator.alloc(PendingHostNotice, self.execution().pending_host_notices.items.len);
                 defer value.allocator.free(handoff_buffer);
@@ -9425,7 +9439,7 @@ const AiHost = struct {
                     } else null,
                     .group_reconnects = if (group_reconnects.items.len != 0) group_reconnects.items else null,
                     .group_reconnect_instruction = if (group_reconnects.items.len != 0) "For each intended group member, use its operation_ref to wait with host.wait_session_ready and wait_for=interactive. If operation_ref is absent and recovery is needed, request host.reconnect_session on that member's previous_session_ref first. Report a failed reconnect for that member and stop retrying it. Keep each command on its intended member. Independent work on other authorized members can continue. Never replay an interrupted command or move it to another member." else null,
-                    .local_workspace = if (workspace_pending) @import("ai/session_prompt.zig").workspaceView(workspace) else null,
+                    .local_workspace = if (workspace_pending or (workspace_scope_changed and workspace_enabled)) @import("ai/session_prompt.zig").workspaceViewFor(workspace, workspace_contained) else null,
                     .local_workspace_enabled = if (workspace_scope_changed) @as(?bool, workspace_enabled) else null,
                     .workspace_before_revision = if (workspace_pending) record.workspace_ack_revision else null,
                     .workspace_change_reason = if (workspace_pending and record.workspace_change != null) @as(?[]const u8, @tagName(record.workspace_change.?.reason)) else null,
@@ -9815,7 +9829,7 @@ const AiHost = struct {
                     mcp_count += 1;
                 };
             }
-            self_call.result = try @import("ai/child_gateway.zig").execute(.{ .service = &value.shared_service.?.service, .authority = self_call.invocation.context, .live = allowed, .handles = handles[0..allowed.memberIds().len], .workspace_targets = terminals[0..terminal_count], .inherited = self_call.inherited, .local_files = try value.localFileAuthority(self_call.invocation.context, &value.tool_bridge), .factory = .{ .context = value, .defaults = .{ .context_mode = value.request_config.?.value.ai.child_context_mode, .reuse_policy = value.requestChildReuse() }, .model = source.controls.model orelse .{ .provider_id = value.request_config.?.value.ai.default_provider, .model_id = value.model }, .effort = source.controls.effort, .skill_ids = skill_ids[0..skill_count], .mcp_ids = mcp_ids[0..mcp_count], .install = installChildExecution } }, self_call.invocation, self_call.request, self_call.allocator);
+            self_call.result = try @import("ai/child_gateway.zig").execute(.{ .service = &value.shared_service.?.service, .authority = self_call.invocation.context, .live = allowed, .handles = handles[0..allowed.memberIds().len], .workspace_targets = terminals[0..terminal_count], .inherited = self_call.inherited, .local_files = if (value.workspaceScopeRevision(self_call.invocation.context.binding) != null) try value.localFileAuthority(self_call.invocation.context, &value.tool_bridge) else .none, .factory = .{ .context = value, .defaults = .{ .context_mode = value.request_config.?.value.ai.child_context_mode, .reuse_policy = value.requestChildReuse() }, .model = source.controls.model orelse .{ .provider_id = value.request_config.?.value.ai.default_provider, .model_id = value.model }, .effort = source.controls.effort, .skill_ids = skill_ids[0..skill_count], .mcp_ids = mcp_ids[0..mcp_count], .install = installChildExecution } }, self_call.invocation, self_call.request, self_call.allocator);
         }
     };
     fn availableChildTerminal(self: *AiHost, context: @import("ai/host_tools.zig").Context) !?@import("host/identity.zig").SessionHandle {
@@ -10037,7 +10051,7 @@ const AiHost = struct {
         return if (self.request_swarm_mode == .swarm) .prefer_reuse else self.request_config.?.value.ai.child_reuse_policy;
     }
 
-    fn buildAssistantPrompt(self: *AiHost, allocator: std.mem.Allocator, tools: []const ai_provider.ToolDefinition, workspace: ?@import("host/local_workspace.zig").Snapshot, draft: []const u8, additional_bytes: usize) !@import("ai/session_prompt.zig").Prompt {
+    fn buildAssistantPrompt(self: *AiHost, allocator: std.mem.Allocator, tools: []const ai_provider.ToolDefinition, workspace: ?@import("host/local_workspace.zig").Snapshot, contained: bool, draft: []const u8, additional_bytes: usize) !@import("ai/session_prompt.zig").Prompt {
         const prompt = @import("ai/session_prompt.zig");
         var skills: std.ArrayList(@import("config/ai_extensions.zig").Skill) = .empty;
         defer skills.deinit(allocator);
@@ -10058,11 +10072,11 @@ const AiHost = struct {
         const budget = @import("ai/local_text_request.zig");
         const history = if (self.attached_runner) |runner| if (runner.record) |record| record.history.messages else &.{} else &.{};
         const reserved_input = budget.draftTokens(draft) +| budget.textTokens(additional_bytes +| orchestration.len) +| (try budget.messageTextTokens(history));
-        var base = try prompt.buildWithSkillWindow(allocator, self.request_execution_policy.execution_mode, tools, .{
+        var base = try prompt.buildWithScopedSkillWindow(allocator, self.request_execution_policy.execution_mode, tools, .{
             .context_mode = ai.child_context_mode,
             .reuse_policy = self.requestChildReuse(),
             .batch_fallback = ai.interactive_batch_fallback,
-        }, workspace, skills.items, if (self.native_binding) |binding| binding.config.context_window else null, reserved_input);
+        }, workspace, skills.items, if (self.native_binding) |binding| binding.config.context_window else null, reserved_input, contained);
         if (orchestration.len == 0) return base;
         const original = base.text;
         defer allocator.free(original);
@@ -10229,8 +10243,13 @@ const AiHost = struct {
     }
 
     fn localFileAuthority(self: *AiHost, context: @import("ai/host_tools.zig").Context, bridge: *const @import("ui/ai_tools.zig").Bridge) !LocalFileCapability {
-        if (self.workspaceScopeRevision(context.binding) == null) return .none;
         const shared_host = self.shared_service orelse return error.ScopeChanged;
+        if (self.workspaceScopeRevision(context.binding) == null) {
+            if (context.child_origin != null or self.workspaceSelectionRevision(context.binding) == null) return .none;
+            const record = try shared_host.service.validateAuthority(context);
+            if (record.child != null or record.workspace.availability != .ready) return .none;
+            return shared_host.service.localFiles(context, self.localFilePolicy(bridge).intersect(.read), .none);
+        }
         const parent_ceiling: LocalFileCapability = if (context.child_origin) |origin| parent: {
             const adapter = shared_host.bridgeFor(origin.parent.agent) orelse break :parent .none;
             const parent: *AiHost = @ptrCast(@alignCast(adapter.context));
@@ -10250,6 +10269,7 @@ const AiHost = struct {
         cancel: ?*ai_provider.CancelToken,
         state: @import("ai/host_local_files.zig").State = undefined,
         dependency: ?u64 = null,
+        scoped_workspace: ?bool = null,
         query_scopes: []const @import("ai/local_file_change_query.zig").Scope = &.{},
 
         fn checked(self: *LocalFileDispatch) !*@import("ai/session_lifecycle.zig").Record {
@@ -10259,7 +10279,10 @@ const AiHost = struct {
             try host.validateHostContext(invocation.context);
             if (invocation.dispatch_fence) |fence| try fence.check();
             if (invocation.authority != .local_files) return error.InvalidHostAuthority;
-            if (invocation.context.binding == .group and host.workspaceScopeRevision(invocation.context.binding) != self.bridge.roster_revision) return error.ScopeChanged;
+            const scoped = host.workspaceScopeRevision(invocation.context.binding) == null;
+            if (self.scoped_workspace) |captured| if (captured != scoped) return error.ScopeChanged;
+            if (scoped and (!@import("ai/host_local_files.zig").supports(invocation.tool_id) or invocation.terminal_target != null)) return error.ToolExecutionDenied;
+            if (invocation.context.binding == .group and host.workspaceSelectionRevision(invocation.context.binding) != self.bridge.roster_revision) return error.ScopeChanged;
             const capability = try host.localFileAuthority(invocation.context, self.bridge);
             if (capability == .none or (mutation != null and capability != .write)) return error.ToolExecutionDenied;
             if (invocation.terminal_target) |target| try self.bridge.validateManagedTerminal(target);
@@ -10275,10 +10298,15 @@ const AiHost = struct {
             const store = &service.service.store;
             const fence = try store.fence(invocation.context.conversation_id);
             const query = std.mem.eql(u8, invocation.tool_id, @import("ai/local_file_change_query.zig").contribution.definition.id);
-            if (!query and (self.dependency != null or @import("ai/host_local_files.zig").usesPreferredBase(invocation.arguments))) {
+            if (!query and (scoped or self.dependency != null or @import("ai/host_local_files.zig").usesPreferredBase(invocation.arguments))) {
                 if (service.journal_io) |io| _ = try store.revalidateWorkspace(io.io(), fence);
             }
             const record = try store.validate(fence);
+            if (scoped) {
+                if (record.workspace.revision != invocation.workspace_revision) return error.WorkspaceChanged;
+                if (record.workspace.availability != .ready) return error.WorkspaceUnavailable;
+            }
+            self.scoped_workspace = scoped;
             if (self.dependency) |revision| if (record.workspace.revision != revision) return error.WorkspaceChanged;
             return record;
         }
@@ -10334,6 +10362,7 @@ const AiHost = struct {
                 .app_data_root = if (host.data_root.len == 0) null else try a.dupe(u8, host.data_root),
                 .key = host.host_cursor_key,
                 .reference_key = host.shared_service.?.local_file_reference_key,
+                .scoped_workspace = self.scoped_workspace.?,
             };
         }
 
@@ -10373,7 +10402,12 @@ const AiHost = struct {
         if (std.mem.eql(u8, invocation.tool_id, changes.contribution.definition.id)) {
             return changes.execute(allocator, native.io, journal, invocation, dispatch.query_scopes, self.host_cursor_key) catch |err| return rejectedHostInvocation(invocation, allocator, err);
         }
-        return local.execute(allocator, native.io, dispatch.state, invocation, cancel) catch |err| return rejectedHostInvocation(invocation, allocator, err);
+        var read_result = local.execute(allocator, native.io, dispatch.state, invocation, cancel) catch |err| return rejectedHostInvocation(invocation, allocator, err);
+        if (dispatch.state.scoped_workspace) bridge.callController(&dispatch, LocalFileDispatch.check, cancel) catch |err| {
+            read_result.deinit(allocator);
+            return rejectedHostInvocation(invocation, allocator, err);
+        };
+        return read_result;
     }
     fn dispatchHostWorker(raw: *anyopaque, bridge: *@import("ui/ai_tools.zig").Bridge, invocation: @import("ai/host_tools.zig").Invocation, allocator: std.mem.Allocator, cancel: ?*ai_provider.CancelToken) !@import("ai/host_tools.zig").Result {
         const self: *AiHost = @ptrCast(@alignCast(raw));
