@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1416" height="828" viewBox="0 0 1416 828">
+<defs>
+<style>text{font-family:Inter,-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif;fill:#18181b}.muted{fill:#52525b}.title{font-weight:600}.s{fill:none;stroke:#52525b;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}.mono{font-family:'SF Mono',Menlo,monospace;font-size:13px}</style>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="pane" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></symbol>
+<symbol id="folder" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v11H3z"/></symbol>
+<symbol id="note" viewBox="0 0 24 24"><path d="M6 3h13v18H6zM3 6h5M3 10h5M3 14h5M3 18h5M11 7h5M11 11h5"/></symbol>
+<symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></symbol>
+<symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="1.5"/><path d="M16 4H4v12"/></symbol>
+<symbol id="wrap" viewBox="0 0 24 24"><path d="M3 5h18M3 10h14a4 4 0 0 1 0 8h-4m0 0 3-3m-3 3 3 3M3 16h4"/></symbol>
+</defs>
+<rect width="1416" height="828" fill="#e6e6ea"/>
+<g id="notes.navigation"><rect width="238" height="828" rx="16" fill="#fbfbfc"/>
+<use href="#note" x="20" y="18" width="16" height="16" class="s"/>
+<text x="44" y="31" class="title">笔记库</text>
+<use href="#plus" x="179" y="18" width="16" height="16" class="s"/>
+<use href="#pane" x="209" y="18" width="16" height="16" class="s"/>
+<use href="#down" x="17" y="68" width="12" height="12" class="s"/>
+<use href="#folder" x="34" y="66" width="16" height="16" class="s"/>
+<text x="58" y="79">日常</text>
+<use href="#note" x="49" y="100" width="16" height="16" class="s"/>
+<text x="73" y="113">随笔-RSI-论文</text>
+<use href="#down" x="17" y="140" width="12" height="12" class="s"/>
+<use href="#folder" x="34" y="138" width="16" height="16" class="s"/>
+<text x="58" y="151">项目</text>
+<rect x="10" y="168" width="218" height="32" rx="8" fill="#e5e4fa"/>
+<use href="#note" x="49" y="176" width="16" height="16" class="s"/>
+<text x="73" y="189" class="title">山东历城项目</text>
+</g>
+<g id="notes.document" transform="translate(250 0)">
+<use href="#folder" x="24" y="24" width="16" height="16" class="s"/>
+<text x="47" y="37" class="muted">项目</text>
+<use href="#down" x="106" y="27" width="12" height="12" class="s"/>
+<g id="notes.document.toolbar" class="muted">
+<use href="#copy" x="710" y="24" width="16" height="16" class="s"/>
+<use href="#wrap" x="746" y="24" width="16" height="16" class="s"/>
+<text x="786" y="38" font-size="18" font-weight="700">B</text>
+<text x="822" y="38" font-size="18" font-style="italic">I</text>
+<text x="856" y="38" font-size="18" text-decoration="line-through">S</text>
+<text x="888" y="37" font-size="16">&lt;/&gt;</text>
+<use href="#plus" x="960" y="24" width="16" height="16" class="s"/>
+<use href="#search" x="996" y="24" width="16" height="16" class="s"/>
+<text x="1072" y="36" font-size="18">···</text>
+</g>
+<g id="notes.document.body" transform="translate(48 74)">
+<text x="0" y="30" font-size="28">山东历城项目</text>
+<text x="0" y="58" font-size="12" class="muted">创建于 2026-12-02 11:26:39　更新于 2026-12-02 17:00:44</text>
+<text x="0" y="133" font-size="25" font-weight="650">1. CPU相关测试</text>
+<text x="0" y="178" font-size="15">CPU STREAM 性能全部正常</text>
+<text x="0" y="250" font-size="25" font-weight="650">2. DCU测试</text>
+<text x="0" y="311" font-size="22" font-weight="650">2.1. 问题节点</text>
+<text x="0" y="356" font-size="15">comput045 DCU丢卡</text>
+<g id="notes.code" transform="translate(0 396)">
+<rect width="1056" height="34" fill="#ececf0"/>
+<rect y="34" width="1056" height="86" fill="#f0f0f4"/>
+<text x="10" y="22" font-size="11" class="muted title">shell</text>
+<use href="#wrap" x="958" y="9" width="16" height="16" class="s"/>
+<use href="#copy" x="986" y="9" width="16" height="16" class="s"/>
+<use href="#down" x="1014" y="9" width="16" height="16" class="s"/>
+<text x="10" y="61" class="mono">lspci | grep -i display</text>
+<text x="10" y="88" class="mono">rocm-smi</text>
+</g>
+<text x="0" y="581" font-size="22" font-weight="650">2.2. DCU STREAM</text>
+<text x="0" y="626" font-size="15">同时存在64GB和32GB卡</text>
+</g>
+</g>
+</svg>

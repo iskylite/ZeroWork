@@ -469,7 +469,7 @@
         <use href="#panel-right-close" x="1398" y="84" width="16" height="16" color="#5B5B65" />
       </g>
       <g id="notes.library.settings.popover">
-        <rect x="812" y="116" width="352" height="194" rx="14" fill="#FFFFFF" id="notes.settings.surface" filter="url(#float)" />
+        <rect x="812" y="116" width="352" height="225.6" rx="4" fill="#FFFFFF" id="notes.settings.surface" filter="url(#float)" />
         <text x="834" y="151" font-size="15" fill="#18181B" font-weight="650" class="notes-text">目录设置</text>
         <g id="notes.settings.close" data-role="button" data-disabled="false">
           <title>关闭</title>
@@ -479,11 +479,17 @@
         <text x="834" y="190" font-size="12" fill="#5B5B65" font-weight="400" class="notes-text">名称</text>
         <rect x="834" y="201" width="308" height="36" rx="7" fill="#F2F2F5" id="notes.settings.name" />
         <text x="846" y="224" font-size="13" fill="#18181B" font-weight="400" class="notes-text">工作笔记</text>
-        <text x="834" y="274" font-size="13" fill="#18181B" font-weight="550" class="notes-text">允许 AI 读取</text>
+        <text x="832" y="267.6" font-size="13" fill="#18181B" font-weight="550" class="notes-text">允许 AI 读取</text>
         <g id="notes.settings.ai-toggle">
           <title>相关内容会发送给当前 AI 模型</title>
-          <rect x="1102" y="257" width="40" height="24" rx="12" fill="#4F5ED9" id="notes.settings.toggle.hit" />
-          <circle cx="1130" cy="269" r="9" fill="#FFFFFF" />
+          <rect x="1104" y="251.6" width="40" height="22" rx="11" fill="#4F5ED9" id="notes.settings.toggle.hit" />
+          <circle cx="1134" cy="262.6" r="9" fill="#FFFFFF" />
+        </g>
+        <text x="832" y="311.6" font-size="13" fill="#18181B" font-weight="550" class="notes-text">允许 AI 创建和更新</text>
+        <g id="notes.settings.ai-write-toggle">
+          <title>仅允许在此笔记库内创建和更新笔记，不能删除笔记、删除或创建笔记库</title>
+          <rect x="1104" y="295.6" width="40" height="22" rx="11" fill="#B9B9BF" id="notes.settings.write-toggle.hit" />
+          <circle cx="1114" cy="306.6" r="9" fill="#666666" />
         </g>
       </g>
     </g>

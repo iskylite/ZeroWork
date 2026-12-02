@@ -13,7 +13,7 @@ const diffTrial = process.argv.includes('--workspace-turn-diff');
 const previewOnly = process.argv.includes('--file-preview-only');
 const layoutOnly = process.argv.includes('--layout-only');
 const referenceLight = process.argv.includes('--reference-light');
-const layoutPrompt = 'Check the first message in a new conversation.';
+const layoutPrompt = '你可以读取到我的笔记吗？可以的话读取下山东历城项目的记录';
 const diffPrompt = 'Write an isolated verification marker';
 const nextPrompt = 'Explain the last status without doing any work';
 const diffBody = 'verified file change from this turn\n';
@@ -294,9 +294,18 @@ try {
       const firstBubble = await visible('ai.message.user.bubble');
       assert(content(firstBubble).includes(layoutPrompt));
       assert(firstBubble.rect.y - viewport.rect.y >= 17, 'first message must not touch the transcript top edge');
+      const bubbleFitsConversation = async () => h.waitFor(async () => {
+        const bubble = await visible('ai.message.user.bubble');
+        const row = await visible('ai.message.user.row');
+        return bubble.rect.w >= Math.min(300, row.rect.w * 0.65) &&
+          bubble.rect.w <= row.rect.w * 0.75 + 1 &&
+          Math.abs(trailing(bubble) - trailing(row)) < 1 ? bubble.rect : null;
+      }, 5000);
+      await bubbleFitsConversation();
       await click('ai.workspace.inspector.toggle');
       await railWidth(rail.rect.w);
       await sameCapsule();
+      await bubbleFitsConversation();
       if (process.env.ZW_AI_INSPECTOR_CAPTURE) {
         await h.mouseMove(2, 2);
         assert((await h.screenshot(resolve(process.env.ZW_AI_INSPECTOR_CAPTURE))).ok, 'could not capture layout');
@@ -305,6 +314,7 @@ try {
       await railWidth(rail.rect.w);
       await h.waitFor(async () => !(await h.query('ai.workspace.left')).some(shown) ? true : null);
       assert((await visible('ai.workspace.center')).rect.w >= 359, 'compact layout retains the conversation');
+      await bubbleFitsConversation();
       await visible('ai.prompt');
       assert.deepEqual(fixtureErrors, []);
       assert(!/keychain-access|keychain prompt/i.test(log));

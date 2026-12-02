@@ -9,6 +9,127 @@ const expectError = std.testing.expectError;
 const expectEqual = std.testing.expectEqual;
 const expectEqualStrings = std.testing.expectEqualStrings;
 
+test "notes assistant write permission preserves legacy read-only grants and persists coupled permissions" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var store = try Store.init(a, io, tmp.dir);
+    defer store.deinit();
+    const id = try store.createLibrary("工作");
+    const filename = "notes/libraries/" ++ std.fmt.bytesToHex(id.bytes, .lower) ++ "/library.json";
+    const legacy = try std.json.Stringify.valueAlloc(a, .{ .id = id, .name = "工作", .ai_readable = true }, .{});
+    defer a.free(legacy);
+    try tmp.dir.writeFile(io, .{ .sub_path = filename, .data = legacy });
+    const old = try store.loadLibrary(a, id, .active);
+    defer old.deinit();
+    try expect(old.value.ai_readable and !old.value.ai_writable);
+    try expectError(error.Unavailable, store.createAssistantNote(id, null, .{ .title = "文档", .body_md = "内容" }, null));
+
+    try expectEqual(@as(u64, 2), try store.changeLibrary(id, 1, .{ .ai_writable = true }));
+    const enabled = try store.loadLibrary(a, id, .active);
+    defer enabled.deinit();
+    try expect(enabled.value.ai_readable and enabled.value.ai_writable);
+    try expectEqual(@as(u64, 2), enabled.value.access_revision);
+    try expectEqual(@as(u64, 2), try store.changeLibrary(id, 2, .{ .ai_writable = true }));
+    try expectEqual(@as(u64, 3), try store.changeLibrary(id, 2, .{ .ai_writable = false }));
+    const read_only = try store.loadLibrary(a, id, .active);
+    defer read_only.deinit();
+    try expect(read_only.value.ai_readable and !read_only.value.ai_writable);
+    try expectEqual(@as(u64, 3), read_only.value.access_revision);
+    try expectEqual(@as(u64, 4), try store.changeLibrary(id, 3, .{ .ai_readable = false }));
+    try expectEqual(@as(u64, 5), try store.changeLibrary(id, 4, .{ .ai_writable = true }));
+    const both = try store.loadLibrary(a, id, .active);
+    defer both.deinit();
+    try expect(both.value.ai_readable and both.value.ai_writable);
+    try expectEqual(@as(u64, 5), both.value.access_revision);
+    try expectEqual(@as(u64, 6), try store.changeLibrary(id, 5, .{ .ai_readable = false }));
+    const disabled = try store.loadLibrary(a, id, .active);
+    defer disabled.deinit();
+    try expect(!disabled.value.ai_readable and !disabled.value.ai_writable);
+    try expectEqual(@as(u64, 6), disabled.value.access_revision);
+    try expectEqual(@as(u64, 6), try store.changeLibrary(id, 6, .{ .ai_writable = false }));
+}
+
+test "notes assistant writes atomically create filled notes and protect revision read-only and revoked grants" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var store = try Store.init(a, io, tmp.dir);
+    defer store.deinit();
+    const id = try store.createLibrary("工作");
+    const folder = try store.createFolder(id, null, "项目", 1);
+    _ = try store.changeLibrary(id, 2, .{ .ai_writable = true });
+    const draft: @import("plugins/notes/store.zig").Draft = .{ .title = "初稿", .body_md = "# 文档\n\n完整正文" };
+    const created = try store.createAssistantNote(id, folder, draft, null);
+    const initial = try store.loadNote(a, created.key, .active);
+    defer initial.deinit();
+    try expectEqual(@as(u64, 1), created.revision);
+    try expectEqualStrings(draft.title, initial.value.title);
+    try expectEqualStrings(draft.body_md, initial.value.body_md);
+    try expectEqual(folder, initial.value.folder_id.?);
+    const next: @import("plugins/notes/store.zig").Draft = .{ .title = "更新后的标题", .body_md = "补充后的正文" };
+    const updated = try store.updateAssistantNote(created.key, created.revision, next, null);
+    try expectEqual(created.key, updated.key);
+    try expectEqual(@as(u64, 2), updated.revision);
+    try expectError(error.RevisionChanged, store.updateAssistantNote(created.key, created.revision, draft, null));
+    const committed = try store.loadNote(a, created.key, .active);
+    defer committed.deinit();
+    try expectEqualStrings(next.title, committed.value.title);
+    try expectEqualStrings(next.body_md, committed.value.body_md);
+    try expectEqual(initial.value.created_at, committed.value.created_at);
+    try expectEqual(folder, committed.value.folder_id.?);
+
+    _ = try store.changeNote(created.key, updated.revision, .{ .lock = next });
+    try expectError(error.ReadOnly, store.updateAssistantNote(created.key, 3, draft, null));
+    _ = try store.changeNote(created.key, 3, .unlock);
+    _ = try store.changeLibrary(id, 3, .{ .ai_writable = false });
+    try expectError(error.Unavailable, store.updateAssistantNote(created.key, 4, draft, null));
+    try expectError(error.Unavailable, store.createAssistantNote(id, null, draft, null));
+    const retained = try store.loadNote(a, created.key, .active);
+    defer retained.deinit();
+    try expectEqual(@as(u64, 4), retained.value.revision);
+    try expectEqualStrings(next.body_md, retained.value.body_md);
+    const notes = try store.listNoteIds(a, id, .active);
+    defer a.free(notes);
+    try expectEqual(@as(usize, 1), notes.len);
+}
+
+test "notes assistant writes reject cancellation invalid content and hidden or foreign targets without new notes" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var store = try Store.init(a, io, tmp.dir);
+    defer store.deinit();
+    const id = try store.createLibrary("工作");
+    const private = try store.createLibrary("个人");
+    const foreign_folder = try store.createFolder(private, null, "私密", 1);
+    const folder = try store.createFolder(id, null, "项目", 1);
+    _ = try store.changeLibrary(id, 2, .{ .ai_writable = true });
+    const draft: @import("plugins/notes/store.zig").Draft = .{ .title = "文档", .body_md = "内容" };
+    var cancel: @import("ai/provider.zig").CancelToken = .{};
+    cancel.cancel();
+    try expectError(error.Cancelled, store.createAssistantNote(id, null, draft, &cancel));
+    try expectError(error.InvalidBody, store.createAssistantNote(id, null, .{ .title = "文档", .body_md = "\xff" }, null));
+    try expectError(error.InvalidName, store.createAssistantNote(id, null, .{ .title = " ", .body_md = "正文" }, null));
+    try expectError(error.Unavailable, store.createAssistantNote(id, foreign_folder, draft, null));
+    try expectError(error.Unavailable, store.createAssistantNote(private, null, draft, null));
+    const key = try store.createNote(id, folder, "已存在");
+    const private_key = try store.createNote(private, foreign_folder, "私密文档");
+    try expectError(error.Cancelled, store.updateAssistantNote(key, 1, draft, &cancel));
+    try expectError(error.Unavailable, store.updateAssistantNote(private_key, 1, draft, null));
+    try expectError(error.InvalidBody, store.updateAssistantNote(key, 1, .{ .title = "文档", .body_md = "\xff" }, null));
+    _ = try store.changeFolder(id, folder, 3, .delete);
+    try expectError(error.Unavailable, store.createAssistantNote(id, folder, draft, null));
+    try expectError(error.Unavailable, store.updateAssistantNote(key, 1, draft, null));
+    const hidden = try store.loadNote(a, key, .include_deleted);
+    defer hidden.deinit();
+    try expectEqual(@as(u64, 1), hidden.value.revision);
+    try expectEqualStrings("", hidden.value.body_md);
+    const notes = try store.listNoteIds(a, id, .include_deleted);
+    defer a.free(notes);
+    try expectEqual(@as(usize, 1), notes.len);
+    _ = try store.changeLibrary(id, 4, .delete);
+    try expectError(error.Unavailable, store.createAssistantNote(id, null, draft, null));
+    try expectError(error.Unavailable, store.updateAssistantNote(key, 1, draft, null));
+}
+
 test "notes last document survives store reopen and ignores deleted targets" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -21,6 +142,27 @@ test "notes last document survives store reopen and ignores deleted targets" {
     try expectEqual(key, store.lastNote().?);
     _ = try store.changeNote(key, 1, .delete);
     try expectEqual(@as(?model.NoteKey, null), store.lastNote());
+}
+
+test "notes opening document falls back to an existing visible note without creating content" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var store = try Store.init(a, io, tmp.dir);
+    defer store.deinit();
+    try expectEqual(@as(?model.NoteKey, null), store.openingNote());
+    const library = try store.createLibrary("工作");
+    const older = try store.createNote(library, null, "部署");
+    try expectEqual(older, store.openingNote().?);
+    const chosen = try store.createNote(library, null, "排查");
+    try store.rememberNote(chosen);
+    try expectEqual(chosen, store.openingNote().?);
+    _ = try store.changeNote(chosen, 1, .delete);
+    try expectEqual(older, store.openingNote().?);
+    _ = try store.changeNote(older, 1, .delete);
+    try expectEqual(@as(?model.NoteKey, null), store.openingNote());
+    const ids = try store.listLibraryIds(a, .active);
+    defer a.free(ids);
+    try expectEqual(@as(usize, 1), ids.len);
 }
 
 test "notes hierarchy enforces two levels for every document and directory operation" {

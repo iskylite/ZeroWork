@@ -160,7 +160,9 @@ pub const Sessions = struct {
         for (self.entries.items) |entry| {
             if (!std.meta.eql(entry.stamp.lease.key, key)) continue;
             const lease = entry.stamp.lease;
-            return if (lease.owner.eql(owner)) .{ .lease = lease } else .{ .occupied = lease.owner };
+            if (!lease.owner.eql(owner)) return .{ .occupied = lease.owner };
+            _ = try self.refreshCommitted(lease);
+            return .{ .lease = lease };
         }
         if (self.entries.items.len == max_live_sessions) return error.DocumentSessionLimit;
         const parsed = try self.store.loadNote(self.allocator, key, .active);
@@ -180,6 +182,45 @@ pub const Sessions = struct {
             .read_only = note.read_only,
         });
         return .{ .lease = lease };
+    }
+
+    /// A committed assistant edit may replace a clean cache, never a local
+    /// draft, composition, import, or save awaiting its receipt.
+    pub fn refreshCommitted(self: *Sessions, lease: Lease) !bool {
+        const entry = try self.entryFor(lease);
+        if (entry.dirty or entry.saving != null or entry.pending_import != null or entry.body.getPreedit() != null) return false;
+        const parsed = try self.store.loadNote(self.allocator, lease.key, .active);
+        defer parsed.deinit();
+        const note = parsed.value;
+        if (note.revision == entry.stamp.base_revision) return false;
+        const generation = try identity.advance(entry.stamp.edit_generation);
+        const body_generation = try identity.advance(entry.body.revision);
+        const title = try self.allocator.dupe(u8, note.title);
+        errdefer self.allocator.free(title);
+        var body = try text_document.Document.init(self.allocator, .fromLease(lease), body_generation, note.body_md);
+        errdefer body.deinit();
+        try body.setSelection(body.stamp(), .{
+            .anchor = committedOffset(note.body_md, entry.body.selection.anchor),
+            .head = committedOffset(note.body_md, entry.body.selection.head),
+        });
+        self.allocator.free(entry.title);
+        entry.body.deinit();
+        entry.title = title;
+        entry.body = body;
+        entry.stamp.base_revision = note.revision;
+        entry.stamp.edit_generation = generation;
+        entry.timestamps = note.timestamps();
+        entry.folder_id = note.folder_id;
+        entry.read_only = note.read_only;
+        entry.save_error = null;
+        entry.due_ns = null;
+        return true;
+    }
+
+    fn committedOffset(text: []const u8, old: usize) usize {
+        var at = @min(old, text.len);
+        while (at > 0 and at < text.len and text[at] & 0xc0 == 0x80) at -= 1;
+        return at;
     }
 
     /// Metadata and selection without touching or flattening the source buffer.

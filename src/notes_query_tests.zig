@@ -17,6 +17,34 @@ fn seedNote(store: *storage.Store, library: model.LibraryId, folder: ?model.Fold
     return key;
 }
 
+test "notes queries expose library write permission and protected note state" {
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    var store = try storage.Store.init(a, io, temporary.dir);
+    defer store.deinit();
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const q: query.Queries = .{ .store = &store };
+    const library = try store.createLibrary("工作资料");
+    const key = try seedNote(&store, library, null, "文档", "正文");
+    _ = try store.changeLibrary(library, 1, .{ .ai_readable = true });
+    try expect(!try q.hasWritableLibrary(a, null));
+    try expect(!(try q.list(alloc, .assistant, .{}, null)).value.entries[0].ai_writable);
+    const readonly_library = try q.read(alloc, .assistant, .{ .note_id = key.note_id }, null);
+    try expect(!readonly_library.value.ai_writable and !readonly_library.value.read_only);
+    _ = try store.changeLibrary(library, 2, .{ .ai_writable = true });
+    try expect(try q.hasWritableLibrary(a, null));
+    try expect((try q.list(alloc, .assistant, .{}, null)).value.entries[0].ai_writable);
+    try expect((try q.list(alloc, .assistant, .{ .library_id = library }, null)).value.entries[0].ai_writable);
+    try expect((try q.read(alloc, .assistant, .{ .note_id = key.note_id }, null)).value.ai_writable);
+    _ = try store.changeNote(key, 2, .{ .lock = .{ .title = "文档", .body_md = "正文" } });
+    const locked = try q.read(alloc, .assistant, .{ .note_id = key.note_id }, null);
+    try expect(!locked.value.ai_writable and locked.value.read_only);
+    const listed = (try q.list(alloc, .assistant, .{ .library_id = library }, null)).value.entries[0];
+    try expect(!listed.ai_writable and listed.read_only.?);
+}
+
 test "notes queries restrict all assistant reads before ranking and revoke outstanding results" {
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();

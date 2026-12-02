@@ -22,6 +22,7 @@ pub const Library = struct {
     id: LibraryId,
     name: []const u8,
     ai_readable: bool = false,
+    ai_writable: bool = false,
     access_revision: u64 = 1,
     revision: u64 = 1,
     folders: []const Folder = &.{},

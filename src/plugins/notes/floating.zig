@@ -573,6 +573,13 @@ pub const View = struct {
         }
     }
 
+    pub fn notifyCommitted(self: *View) void {
+        if (self.detached) |mounted| notes_view.notifyCommitted(mounted.instance);
+        if (self.tab()) |candidate| {
+            if (candidate.plugin_renderer) |renderer| notes_view.notifyCommitted(renderer);
+        }
+    }
+
     fn syncDetachedPresentation(self: *View) void {
         if (self.detached) |mounted| {
             const state: contract.ContentPresentation = if (!self.detached_visible) .hidden else if (!self.workspace.notes_window_visible) .occluded else .active;

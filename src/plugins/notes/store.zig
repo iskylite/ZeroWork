@@ -19,6 +19,7 @@ pub const Visibility = enum { active, include_deleted };
 pub const LibraryChange = union(enum) {
     rename: []const u8,
     ai_readable: bool,
+    ai_writable: bool,
     delete,
     restore: ?[]const u8,
 };
@@ -42,6 +43,11 @@ pub const NoteChange = union(enum) {
 pub const Draft = struct {
     title: []const u8,
     body_md: []const u8,
+};
+
+pub const AssistantWriteReceipt = struct {
+    key: model.NoteKey,
+    revision: u64,
 };
 
 pub const QueryAccess = enum { user, assistant };
@@ -122,6 +128,31 @@ pub const Store = struct {
         return record.value;
     }
 
+    /// Old installations may contain documents without a presentation record.
+    /// Read existing metadata only; never create a library during restoration.
+    pub fn openingNote(self: *Store) ?model.NoteKey {
+        if (self.lastNote()) |key| return key;
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const libraries = self.listLibraryIds(a, .active) catch return null;
+        var latest: ?model.NoteKey = null;
+        var updated: i64 = std.math.minInt(i64);
+        for (libraries) |library| {
+            const notes = self.listNoteSummaries(a, library, .active) catch continue;
+            for (notes) |note| {
+                const key: model.NoteKey = .{ .library_id = library, .note_id = note.id };
+                const before = if (latest) |old| std.mem.order(u8, &key.library_id.bytes, &old.library_id.bytes) == .lt or
+                    (key.library_id.eql(old.library_id) and std.mem.order(u8, &key.note_id.bytes, &old.note_id.bytes) == .lt) else true;
+                if (note.updated_at > updated or (note.updated_at == updated and before)) {
+                    latest = key;
+                    updated = note.updated_at;
+                }
+            }
+        }
+        return latest;
+    }
+
     pub fn createLibrary(self: *Store, raw_name: []const u8) !model.LibraryId {
         const name = try model.normalizeName(raw_name, model.max_directory_name);
         try self.mutex.lock(self.io);
@@ -193,8 +224,15 @@ pub const Store = struct {
                 library.name = name;
             },
             .ai_readable => |enabled| {
-                if (library.ai_readable == enabled) return library.revision;
+                if (library.ai_readable == enabled and (enabled or !library.ai_writable)) return library.revision;
                 library.ai_readable = enabled;
+                if (!enabled) library.ai_writable = false;
+                library.access_revision = try identity.advance(library.access_revision);
+            },
+            .ai_writable => |enabled| {
+                if (library.ai_writable == enabled and (!enabled or library.ai_readable)) return library.revision;
+                library.ai_writable = enabled;
+                if (enabled) library.ai_readable = true;
                 library.access_revision = try identity.advance(library.access_revision);
             },
             .delete => {
@@ -283,30 +321,49 @@ pub const Store = struct {
     }
 
     pub fn createNote(self: *Store, library_id: model.LibraryId, folder_id: ?model.FolderId, raw_title: []const u8) !model.NoteKey {
-        const title = try model.normalizeName(raw_title, model.max_title);
         try self.mutex.lock(self.io);
         defer self.mutex.unlock(self.io);
+        return (try self.createNoteLocked(library_id, folder_id, .{ .title = raw_title, .body_md = "" }, false, null)).key;
+    }
+
+    /// Assistant writes can only create or save notes inside an explicitly
+    /// authorized existing library. The permission check and commit share a lock.
+    pub fn createAssistantNote(self: *Store, library_id: model.LibraryId, folder_id: ?model.FolderId, draft: Draft, cancel: ?*const CancelToken) !AssistantWriteReceipt {
+        try checkQueryCancel(cancel);
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        return self.createNoteLocked(library_id, folder_id, draft, true, cancel);
+    }
+
+    fn createNoteLocked(self: *Store, library_id: model.LibraryId, folder_id: ?model.FolderId, draft: Draft, assistant: bool, cancel: ?*const CancelToken) !AssistantWriteReceipt {
+        try checkQueryCancel(cancel);
         const directory = try self.openLibrary(library_id);
         defer directory.close(self.io);
         const library = try self.readLibrary(self.allocator, directory, library_id);
         defer library.deinit();
+        if (assistant) try requireAssistantWrite(library.value);
         try requireVisibleFolder(library.value, folder_id);
+        if (draft.body_md.len > max_note_bytes) return error.RecordTooLarge;
         const created_at = self.now();
         const note: model.Note = .{
             .id = model.NoteId.generate(),
             .library_id = library_id,
             .folder_id = folder_id,
-            .title = title,
+            .title = try model.normalizeName(draft.title, model.max_title),
+            .body_md = draft.body_md,
             .created_at = created_at,
             .updated_at = created_at,
         };
+        try note.validate(library.value);
+        try checkQueryCancel(cancel);
         const documents = try ensureDir(self.io, directory, documents_dir, false);
         defer documents.close(self.io);
         const filename = noteFilename(note.id);
         const query_revision = try self.nextDocumentRevision(library_id);
+        try checkQueryCancel(cancel);
         try self.writeRecord(documents, &filename, note, max_note_bytes, false);
         self.documentCommitted(note.key(), query_revision);
-        return note.key();
+        return .{ .key = note.key(), .revision = note.revision };
     }
 
     pub fn loadNote(self: *Store, a: Allocator, key: model.NoteKey, visibility: Visibility) !std.json.Parsed(model.Note) {
@@ -417,10 +474,24 @@ pub const Store = struct {
     pub fn commitNote(self: *Store, key: model.NoteKey, expected_revision: u64, change: NoteChange) !NoteCommit {
         try self.mutex.lock(self.io);
         defer self.mutex.unlock(self.io);
+        return self.commitNoteLocked(key, expected_revision, change, false, null);
+    }
+
+    pub fn updateAssistantNote(self: *Store, key: model.NoteKey, expected_revision: u64, draft: Draft, cancel: ?*const CancelToken) !AssistantWriteReceipt {
+        try checkQueryCancel(cancel);
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        const committed = try self.commitNoteLocked(key, expected_revision, .{ .save = draft }, true, cancel);
+        return .{ .key = key, .revision = committed.revision };
+    }
+
+    fn commitNoteLocked(self: *Store, key: model.NoteKey, expected_revision: u64, change: NoteChange, assistant: bool, cancel: ?*const CancelToken) !NoteCommit {
+        try checkQueryCancel(cancel);
         const directory = try self.openLibrary(key.library_id);
         defer directory.close(self.io);
         const library = try self.readLibrary(self.allocator, directory, key.library_id);
         defer library.deinit();
+        if (assistant) try requireAssistantWrite(library.value);
         const documents = try self.openDocuments(directory, false);
         defer documents.close(self.io);
         var record = try self.readNote(self.allocator, documents, key.note_id, library.value);
@@ -460,6 +531,7 @@ pub const Store = struct {
         try note.validate(library.value);
         const filename = noteFilename(note.id);
         const query_revision = try self.nextDocumentRevision(key.library_id);
+        try checkQueryCancel(cancel);
         try self.writeRecord(documents, &filename, note.*, max_note_bytes, true);
         self.documentCommitted(key, query_revision);
         return .{ .revision = note.revision, .timestamps = note.timestamps() };
@@ -767,6 +839,10 @@ fn checkQueryCancel(cancel: ?*const CancelToken) !void {
 
 fn queryAllowed(library: model.Library, access: QueryAccess) bool {
     return library.deleted_at == null and (access == .user or library.ai_readable);
+}
+
+fn requireAssistantWrite(library: model.Library) !void {
+    if (library.deleted_at != null or !library.ai_readable or !library.ai_writable) return error.Unavailable;
 }
 
 fn inQueryFolder(note: model.Note, library: model.Library, scope: QueryScope) bool {

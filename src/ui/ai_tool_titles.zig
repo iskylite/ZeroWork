@@ -28,6 +28,8 @@ pub fn title(name: []const u8) ?[]const u8 {
         .{ "host.local_delete", "删除文件" },
         .{ "host.local_move", "移动文件" },
         .{ "host.fetch_url", "读取网页内容" },
+        .{ "host.notes_create", "创建笔记" },
+        .{ "host.notes_update", "更新笔记" },
         .{ "host.skills", "读取本地技能" },
         .{ "host.mcp_catalog", "查询 MCP 工具" },
         .{ "host.mcp_request", "访问 MCP 资源" },

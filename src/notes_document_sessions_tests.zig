@@ -12,6 +12,69 @@ const expectStrings = std.testing.expectEqualStrings;
 const first: identity.SessionHandle = .{ .session_id = @fromBackingInt(1) };
 const second: identity.SessionHandle = .{ .session_id = @fromBackingInt(2) };
 
+test "notes assistant commits refresh clean retained sessions without replacing their lease" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var store = try Store.init(a, io, tmp.dir);
+    defer store.deinit();
+    var sessions = documents.Sessions.init(a, &store);
+    defer sessions.deinit();
+    const library = try store.createLibrary("工作");
+    _ = try store.changeLibrary(library, 1, .{ .ai_writable = true });
+    const created = try store.createAssistantNote(library, null, .{ .title = "原文", .body_md = "abcdef" }, null);
+    const lease = (try sessions.open(created.key, first)).lease;
+    const prior = try sessions.snapshot(lease);
+    try sessions.setSelection(prior.stamp, .{ .anchor = 4, .head = 6 });
+    const updated = try store.updateAssistantNote(created.key, created.revision, .{ .title = "更新标题", .body_md = "甲乙" }, null);
+    try expect(try sessions.refreshCommitted(lease));
+    const fresh = try sessions.snapshot(lease);
+    try expectEqual(lease, fresh.stamp.lease);
+    try expectEqual(updated.revision, fresh.stamp.base_revision);
+    try expect(fresh.body_generation > prior.body_generation);
+    try expectStrings("更新标题", fresh.title);
+    try expectStrings("甲乙", fresh.body_md);
+    try expectEqual(documents.Selection{ .anchor = 3, .head = 6 }, fresh.selection);
+    try expect(!fresh.dirty and !fresh.can_undo);
+    try expectError(error.StaleEdit, sessions.edit(prior.stamp, .{ .title = "旧回调", .body_md = "旧正文" }));
+    try expect(!try sessions.refreshCommitted(lease));
+
+    try sessions.setPreedit(fresh.stamp, .{ .start = 0, .end = 0 }, "组字", .caret(6));
+    const latest = try store.updateAssistantNote(created.key, updated.revision, .{ .title = "再次更新", .body_md = "新正文" }, null);
+    try expect(!try sessions.refreshCommitted(lease));
+    try expectStrings("组字", (try sessions.preedit(fresh.stamp)).?.text);
+    try sessions.cancelPreedit(fresh.stamp);
+    try expectEqual(lease, (try sessions.open(created.key, first)).lease);
+    const reopened = try sessions.snapshot(lease);
+    try expectEqual(latest.revision, reopened.stamp.base_revision);
+    try expectStrings("新正文", reopened.body_md);
+}
+
+test "notes assistant refresh keeps a dirty local draft and rejects its stale save" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var store = try Store.init(a, io, tmp.dir);
+    defer store.deinit();
+    var sessions = documents.Sessions.init(a, &store);
+    defer sessions.deinit();
+    const library = try store.createLibrary("工作");
+    _ = try store.changeLibrary(library, 1, .{ .ai_writable = true });
+    const created = try store.createAssistantNote(library, null, .{ .title = "笔记", .body_md = "原文" }, null);
+    const lease = (try sessions.open(created.key, first)).lease;
+    try sessions.edit((try sessions.state(lease)).stamp, .{ .title = "本地草稿", .body_md = "尚未保存的内容" });
+    _ = try store.updateAssistantNote(created.key, created.revision, .{ .title = "AI 更新", .body_md = "已经保存的新内容" }, null);
+    try expect(!try sessions.refreshCommitted(lease));
+    try expectEqual(lease, (try sessions.open(created.key, first)).lease);
+    try expectError(error.RevisionChanged, sessions.flush(lease));
+    const preserved = try sessions.snapshot(lease);
+    try expect(preserved.dirty);
+    try expectEqual(created.revision, preserved.stamp.base_revision);
+    try expectStrings("本地草稿", preserved.title);
+    try expectStrings("尚未保存的内容", preserved.body_md);
+    const saved = try store.loadNote(a, created.key, .active);
+    defer saved.deinit();
+    try expectStrings("已经保存的新内容", saved.value.body_md);
+}
+
 fn failReplace(_: ?*anyopaque, _: std.Io.Dir, _: []const u8, _: std.Io.Dir, _: []const u8) std.Io.Dir.RenameError!void {
     return error.AccessDenied;
 }

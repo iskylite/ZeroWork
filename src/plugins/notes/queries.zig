@@ -86,6 +86,8 @@ pub const ListEntry = struct {
     note_id: ?model.NoteId = null,
     name: []const u8,
     revision: ?u64 = null,
+    ai_writable: bool = false,
+    read_only: ?bool = null,
 };
 
 pub const SearchArgs = struct {
@@ -121,6 +123,8 @@ pub const ReadResult = struct {
     title: []const u8,
     path: []const []const u8,
     revision: u64,
+    ai_writable: bool,
+    read_only: bool,
     body_md: []const u8,
     start_byte: usize,
     end_byte: usize,
@@ -133,6 +137,29 @@ pub const ImageArgs = struct {
     note_id: model.NoteId,
     expected_revision: u64,
     asset_ref: []const u8,
+};
+
+pub const CreateArgs = struct {
+    library_id: model.LibraryId,
+    folder_id: ?model.FolderId = null,
+    title: []const u8,
+    body_md: []const u8 = "",
+};
+
+pub const UpdateArgs = struct {
+    library_id: model.LibraryId,
+    note_id: model.NoteId,
+    expected_revision: u64,
+    title: []const u8,
+    body_md: []const u8,
+};
+
+/// Mutation acknowledgements deliberately contain no document content. Once
+/// committed, later revocation must not turn the completed write into a failure.
+pub const WriteResult = struct {
+    library_id: model.LibraryId,
+    note_id: model.NoteId,
+    revision: u64,
 };
 
 /// Pass this exact document revision to the asset loader, then revalidate the
@@ -166,15 +193,15 @@ pub const Queries = struct {
         for (captured) |snapshot| {
             const library = snapshot.library;
             if (ids.len == 0) {
-                try entries.append(a, .{ .kind = .library, .library_id = library.id, .name = library.name, .revision = library.revision });
+                try entries.append(a, .{ .kind = .library, .library_id = library.id, .name = library.name, .revision = library.revision, .ai_writable = library.ai_readable and library.ai_writable });
                 continue;
             }
             for (library.folders) |folder| {
                 if (!std.meta.eql(folder.parent_id, args.folder_id) or folder.deleted_at != null) continue;
-                try entries.append(a, .{ .kind = .folder, .library_id = library.id, .folder_id = folder.id, .name = folder.name });
+                try entries.append(a, .{ .kind = .folder, .library_id = library.id, .folder_id = folder.id, .name = folder.name, .ai_writable = library.ai_readable and library.ai_writable });
             }
             for (snapshot.notes) |note| {
-                try entries.append(a, .{ .kind = .note, .library_id = library.id, .note_id = note.id, .folder_id = note.folder_id, .name = note.title, .revision = note.revision });
+                try entries.append(a, .{ .kind = .note, .library_id = library.id, .note_id = note.id, .folder_id = note.folder_id, .name = note.title, .revision = note.revision, .ai_writable = library.ai_readable and library.ai_writable and !note.read_only, .read_only = note.read_only });
             }
         }
         std.mem.sort(ListEntry, entries.items, {}, lessEntry);
@@ -266,6 +293,8 @@ pub const Queries = struct {
             .title = try a.dupe(u8, note.title),
             .path = try copyPath(a, pathOf(captured.library, note.folder_id)),
             .revision = note.revision,
+            .ai_writable = captured.library.ai_readable and captured.library.ai_writable and !note.read_only,
+            .read_only = note.read_only,
             .body_md = try a.dupe(u8, note.body_md[start..end]),
             .start_byte = start,
             .end_byte = end,
@@ -305,6 +334,27 @@ pub const Queries = struct {
         defer scratch.deinit();
         const libraries = try self.store.captureQuery(scratch.allocator(), .{ .access = .assistant, .documents = .none }, cancel);
         return libraries.len != 0;
+    }
+
+    pub fn hasWritableLibrary(self: Queries, a: Allocator, cancel: ?*const CancelToken) !bool {
+        var scratch = std.heap.ArenaAllocator.init(a);
+        defer scratch.deinit();
+        const libraries = try self.store.captureQuery(scratch.allocator(), .{ .access = .assistant, .documents = .none }, cancel);
+        for (libraries) |library| if (library.library.ai_writable) return true;
+        return false;
+    }
+
+    pub fn create(self: Queries, args: CreateArgs, cancel: ?*const CancelToken) !WriteResult {
+        if (!args.library_id.valid()) return error.InvalidArguments;
+        if (args.folder_id) |id| if (!id.valid()) return error.InvalidArguments;
+        const receipt = try self.store.createAssistantNote(args.library_id, args.folder_id, .{ .title = args.title, .body_md = args.body_md }, cancel);
+        return .{ .library_id = receipt.key.library_id, .note_id = receipt.key.note_id, .revision = receipt.revision };
+    }
+
+    pub fn update(self: Queries, args: UpdateArgs, cancel: ?*const CancelToken) !WriteResult {
+        if (!args.library_id.valid() or !args.note_id.valid() or args.expected_revision == 0) return error.InvalidArguments;
+        const receipt = try self.store.updateAssistantNote(.{ .library_id = args.library_id, .note_id = args.note_id }, args.expected_revision, .{ .title = args.title, .body_md = args.body_md }, cancel);
+        return .{ .library_id = receipt.key.library_id, .note_id = receipt.key.note_id, .revision = receipt.revision };
     }
 
     pub fn revalidate(self: Queries, access: Access, guard: Guard, cancel: ?*const CancelToken) !void {

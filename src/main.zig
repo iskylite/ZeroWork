@@ -5071,7 +5071,10 @@ const AiHost = struct {
             self.transcript_force = false;
             self.transcript_epoch +%= 1;
         }
-        const width = @max(0, snap.width - 30);
+        // Standalone and docked transcripts use their mounted content width;
+        // the floating controller may still describe its collapsed 100pt strip.
+        const measured_width = conv.globalRect().w;
+        const width = if (measured_width > 0) measured_width else @max(0, snap.width - 30);
         self.transcript_width = width;
         self.transcript_card_count = snap.card_count;
         const T = @import("ui/ai_transcript_view.zig");
@@ -9059,6 +9062,8 @@ const AiHost = struct {
             const notes_tools = @import("plugins/notes/ai_tools.zig");
             const contributions = notes_tools.available(queries, self.allocator, self.execution().request_vision) catch &.{};
             for (contributions) |contribution| {
+                if (bridge.queries_only and contribution.definition.effect != .read_state and contribution.definition.effect != .observe_image) continue;
+                if (contribution.definition.effect == .resource_write and !bridge.permissionPolicy().allow_write) continue;
                 self.execution().host_catalog[self.execution().host_catalog_len] = contribution;
                 self.execution().host_catalog_len += 1;
             }
@@ -10385,16 +10390,40 @@ const AiHost = struct {
             return self.dispatchLocalFiles(bridge, invocation, allocator, cancel);
         const notes_tools = @import("plugins/notes/ai_tools.zig");
         if (notes_tools.supports(invocation.tool_id)) {
+            const definition = for (notes_tools.contributions) |contribution| {
+                if (std.mem.eql(u8, contribution.definition.id, invocation.tool_id)) break contribution.definition;
+            } else return error.ToolNotAvailable;
+            var approval_arena = std.heap.ArenaAllocator.init(allocator);
+            defer approval_arena.deinit();
             const Gate = struct {
                 host: *AiHost,
                 context: @import("ai/host_tools.zig").Context,
                 bridge: *@import("ui/ai_tools.zig").Bridge,
                 cancel: ?*ai_provider.CancelToken,
+                invocation: @import("ai/host_tools.zig").Invocation,
+                definition: @import("ai/plugin_tools.zig").ToolDefinition,
+                subject: ?@import("ai/host_approval.zig").Subject = null,
+                permit: ?@import("ai/host_approval.zig").Permit = null,
                 queries: ?@import("plugins/notes/queries.zig").Queries = null,
 
                 fn validate(raw_gate: *anyopaque) !void {
                     const gate: *@This() = @ptrCast(@alignCast(raw_gate));
                     try gate.host.validateHostContext(gate.context);
+                    if (gate.invocation.dispatch_fence) |fence| try fence.check();
+                    const policy = gate.bridge.permissionPolicy();
+                    _ = try @import("ai/plugin_tools.zig").needsApproval(gate.definition, policy);
+                    if (gate.definition.effect == .resource_write) {
+                        if (gate.bridge.queries_only) return error.ObservationOnlyTask;
+                        gate.host.approvalsRef().updatePermissionPolicy(policy.engine);
+                        if (gate.permit) |permit| {
+                            switch (gate.host.approvalsRef().authorizeSubject(permit, gate.invocation, gate.subject.?, gate.host.execution().request_policy_revision)) {
+                                .allow => {},
+                                .denied => return error.ToolApprovalRejected,
+                                .approval_required => return error.ToolApprovalRequired,
+                                .scope_changed => return error.ScopeChanged,
+                            }
+                        }
+                    }
                     if (gate.queries == null) gate.queries = try gate.host.notesQueries();
                 }
 
@@ -10402,10 +10431,29 @@ const AiHost = struct {
                     const gate: *@This() = @ptrCast(@alignCast(raw_gate));
                     try gate.bridge.callController(gate, validate, gate.cancel);
                 }
+
+                fn didWrite(_: *anyopaque) !void {
+                    const process = process_windows orelse return;
+                    for (process.runtime.windows.items) |managed| {
+                        const nav = ProcessWindows.navFor(managed.app) orelse continue;
+                        if (nav.notes_float) |notes| notes.notifyCommitted();
+                    }
+                }
             };
-            var gate: Gate = .{ .host = self, .context = invocation.context, .bridge = bridge, .cancel = cancel };
+            var gate: Gate = .{ .host = self, .context = invocation.context, .bridge = bridge, .cancel = cancel, .invocation = invocation, .definition = definition };
             Gate.check(&gate) catch |err| return rejectedHostInvocation(invocation, allocator, err);
-            return notes_tools.execute(gate.queries.?, invocation, allocator, cancel, .{ .context = &gate, .run = Gate.check }) catch |err| rejectedHostInvocation(invocation, allocator, if (err == error.Cancelled) error.CancelledBeforeDispatch else err);
+            defer if (gate.permit) |permit| self.approvalsRef().finish(permit);
+            if (definition.effect == .resource_write) {
+                gate.subject = notes_tools.prepareWrite(gate.queries.?, invocation, approval_arena.allocator()) catch |err| return rejectedHostInvocation(invocation, allocator, err);
+                gate.permit = self.approvalsRef().requestSubject(invocation, gate.subject.?, self.execution().request_policy_revision, allocator, cancel) catch |err| return rejectedHostInvocation(invocation, allocator, err);
+            }
+            const result = notes_tools.execute(gate.queries.?, invocation, allocator, cancel, .{ .context = &gate, .run = Gate.check }) catch |err| return rejectedHostInvocation(invocation, allocator, if (err == error.Cancelled) error.CancelledBeforeDispatch else err);
+            if (result.status == .succeeded and result.receipt.side_effect_started) {
+                // The note is already committed; presentation refresh must not
+                // turn a successful write into a rejected tool result.
+                bridge.callController(&gate, Gate.didWrite, null) catch |err| applog.warn(.ui, "notes write refresh: {s}", .{@errorName(err)});
+            }
+            return result;
         }
         if (@import("ai/host_transfer.zig").supports(invocation.tool_id)) {
             const transfer_host = self.ai_transfer_host orelse return error.ToolNotAvailable;
@@ -11037,6 +11085,7 @@ const AiHost = struct {
                     .network_url => "确认访问网址",
                     .mcp => "确认 MCP 操作",
                     .local_file => "确认修改本地文件",
+                    .notes => "确认修改笔记",
                     .lifecycle => if (@import("ai/host_transfer.zig").supports(pending.tool.text())) "确认文件传输操作" else "确认会话操作",
                     .terminal_command => "确认执行命令",
                 },

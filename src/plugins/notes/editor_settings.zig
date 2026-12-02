@@ -15,6 +15,7 @@ pub const Settings = struct {
     open: *ui.Signal(bool),
     name: *ui.Signal([]const u8),
     checked: *ui.Signal(bool),
+    write_checked: *ui.Signal(bool),
     name_input: *ui.Node = undefined,
     problem: *ui.Node = undefined,
 
@@ -26,6 +27,7 @@ pub const Settings = struct {
             .open = try scope.createSignal(bool, false),
             .name = try scope.createText("", .{}),
             .checked = try scope.createSignal(bool, false),
+            .write_checked = try scope.createSignal(bool, false),
         });
         self.popup = try ui.widgets.Popover(.{
             .open = ui.split(self.open, cx.on(Settings, self, openChanged)),
@@ -89,6 +91,25 @@ pub const Settings = struct {
         try row.appendChild(cx.allocator, tooltip.wrapper);
         try stack.appendChild(cx.allocator, row);
 
+        const write_row = try ui.box(cx, S.row(30, 8), .{});
+        const write_label = try ui.text(cx, "允许 AI 创建和更新", S.text(13, 550, S.theme.current().fg_1));
+        write_label.setStyleInline(cx.allocator, .{ .width = .fill() });
+        try write_row.appendChild(cx.allocator, write_label);
+        const write_toggle = try ui.widgets.Switch(.{
+            .checked = self.write_checked,
+            .on_change = cx.on(Settings, self, writePermissionChanged),
+        }).mount(scope, cx);
+        write_toggle.meta.ownership.meta.test_id = "notes.settings.ai-write-toggle";
+        const write_hint = "仅允许在此笔记库内创建和更新笔记，不能删除笔记、删除或创建笔记库";
+        if (write_toggle.behavior.interaction.a11y) |*a11y| {
+            a11y.label = "允许 AI 创建和更新";
+            a11y.description = write_hint;
+        }
+        const write_tooltip = try ui.widgets.Tooltip(.{ .text = write_hint }).mount(scope, cx);
+        try write_tooltip.trigger.appendChild(cx.allocator, write_toggle);
+        try write_row.appendChild(cx.allocator, write_tooltip.wrapper);
+        try stack.appendChild(cx.allocator, write_row);
+
         self.problem = try ui.text(cx, "", S.text(12, 400, S.theme.current().warn_ink));
         self.problem.setDisplay(.none);
         try stack.appendChild(cx.allocator, self.problem);
@@ -104,6 +125,7 @@ pub const Settings = struct {
         self.revision = library.value.revision;
         self.name.set(library.value.name);
         self.checked.set(library.value.ai_readable);
+        self.write_checked.set(library.value.ai_writable);
         self.problem.setDisplay(.none);
         self.open.set(true);
         self.cx.requestRedraw();
@@ -132,6 +154,18 @@ pub const Settings = struct {
             self.showError(err);
             return;
         };
+        if (!enabled) self.write_checked.set(false);
+        self.problem.setDisplay(.none);
+    }
+
+    fn writePermissionChanged(self: *Settings, enabled: bool) void {
+        const library = self.library orelse return;
+        self.revision = self.store.changeLibrary(library, self.revision, .{ .ai_writable = enabled }) catch |err| {
+            self.write_checked.set(!enabled);
+            self.showError(err);
+            return;
+        };
+        if (enabled) self.checked.set(true);
         self.problem.setDisplay(.none);
     }
 

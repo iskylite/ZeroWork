@@ -15,6 +15,75 @@ fn time(raw: ?*anyopaque) i64 {
     return @as(*i64, @ptrCast(@alignCast(raw.?))).*;
 }
 
+test "notes approval binds exact writes and follows confirm and automatic permission modes" {
+    const a = std.testing.allocator;
+    const Decision = @import("fetch_url.zig").Decision;
+    for ([_][]const u8{ "host.notes_create", "host.notes_update" }) |tool_id| {
+        const json = if (std.mem.eql(u8, tool_id, "host.notes_create"))
+            "{\"library_id\":\"11111111111111111111111111111111\",\"title\":\"新标题\",\"body_md\":\"新正文\"}"
+        else
+            "{\"library_id\":\"11111111111111111111111111111111\",\"note_id\":\"22222222222222222222222222222222\",\"expected_revision\":1,\"title\":\"新标题\",\"body_md\":\"新正文\"}";
+        const parsed = try std.json.parseFromSlice(std.json.Value, a, json, .{});
+        defer parsed.deinit();
+        var broker: approval.Broker = .{};
+        const ctx = context();
+        try broker.configure(ctx, 9);
+        broker.updatePermissionPolicy(.{ .mode = .confirm });
+        var call = try invocation(ctx, parsed.value, json);
+        call.authority = .conversation_context;
+        call.tool_id = tool_id;
+        const subject: approval.Subject = .{ .kind = .notes, .target = "资料 / 发布记录", .detail = "标题：新标题\n\n新正文", .impact = "将替换此笔记的标题和完整正文。" };
+        const permit = try broker.beginSubject(call, subject, 9, a);
+        try std.testing.expectEqual(approval.SubjectKind.notes, broker.snapshot().?.kind);
+        try std.testing.expect(!try broker.poll(permit));
+        try std.testing.expectEqual(Decision.approval_required, broker.authorizeSubject(permit, call, subject, 9));
+        broker.updatePermissionPolicy(.{ .mode = .auto });
+        try std.testing.expect(try broker.poll(permit));
+        try std.testing.expect(try broker.approvalIsAutomatic(permit));
+        try std.testing.expectEqual(Decision.allow, broker.authorizeSubject(permit, call, subject, 9));
+        broker.updatePermissionPolicy(.{ .mode = .confirm });
+        try std.testing.expect(!try broker.poll(permit));
+        try std.testing.expectEqual(Decision.approval_required, broker.authorizeSubject(permit, call, subject, 9));
+        try broker.decide(permit.sequence, permit.arguments_hash, true);
+        try std.testing.expectEqual(Decision.allow, broker.authorizeSubject(permit, call, subject, 9));
+        var changed = subject;
+        changed.target = "其他资料 / 发布记录";
+        try std.testing.expectEqual(Decision.approval_required, broker.authorizeSubject(permit, call, changed, 9));
+        changed = subject;
+        changed.detail = "不同的正文";
+        try std.testing.expectEqual(Decision.scope_changed, broker.authorizeSubject(permit, call, changed, 9));
+        var changed_call = call;
+        changed_call.arguments_json = "{}";
+        try std.testing.expectEqual(Decision.scope_changed, broker.authorizeSubject(permit, changed_call, subject, 9));
+        changed_call = call;
+        changed_call.authority = .local_files;
+        try std.testing.expectEqual(Decision.scope_changed, broker.authorizeSubject(permit, changed_call, subject, 9));
+        broker.finish(permit);
+        try std.testing.expectError(error.InvalidHostApproval, broker.beginSubject(changed_call, subject, 9, a));
+        changed_call = call;
+        changed_call.tool_id = "host.notes_delete";
+        try std.testing.expectError(error.InvalidHostApproval, broker.beginSubject(changed_call, subject, 9, a));
+        changed_call.tool_id = "host.notes_create_library";
+        try std.testing.expectError(error.InvalidHostApproval, broker.beginSubject(changed_call, subject, 9, a));
+    }
+}
+
+test "notes approval rejects missing or invalid library and note targets" {
+    const a = std.testing.allocator;
+    var broker: approval.Broker = .{};
+    const ctx = context();
+    try broker.configure(ctx, 9);
+    const subject: approval.Subject = .{ .kind = .notes, .target = "资料 / 文档", .detail = "新正文" };
+    for ([_][]const u8{ "{}", "{\"library_id\":\"invalid\"}", "{\"library_id\":\"00000000000000000000000000000000\"}", "{\"library_id\":\"11111111111111111111111111111111\"}", "{\"library_id\":\"11111111111111111111111111111111\",\"note_id\":\"invalid\"}" }) |json| {
+        const parsed = try std.json.parseFromSlice(std.json.Value, a, json, .{});
+        defer parsed.deinit();
+        var call = try invocation(ctx, parsed.value, json);
+        call.authority = .conversation_context;
+        call.tool_id = "host.notes_update";
+        try std.testing.expectError(error.InvalidHostApproval, broker.beginSubject(call, subject, 9, a));
+    }
+}
+
 test "host approval binds trusted input evidence independently of visible text" {
     const a = std.testing.allocator;
     var broker: approval.Broker = .{};

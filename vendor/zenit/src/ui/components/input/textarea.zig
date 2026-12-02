@@ -305,7 +305,7 @@ pub const TextareaState = struct {
             }
             if (presentation.segment(scratch, self.doc, row, start, end) catch null) |segment| {
                 if (segment.visualLine(cx, scratch) catch null) |line| {
-                    return .{ .start = start, .end = end, .display_line = display_line, .line = line };
+                    return .{ .start = start, .end = end, .display_line = display_line, .line = line, .viewport = if (self.content_gutter_right > 0) self.input_inner_w else null };
                 }
             }
         }
@@ -315,7 +315,7 @@ pub const TextareaState = struct {
             .font_size = self.font_size,
             .font_weight = self.font_weight,
         }) catch return null;
-        return .{ .start = start, .end = end, .display_line = display_line, .line = line };
+        return .{ .start = start, .end = end, .display_line = display_line, .line = line, .viewport = if (self.content_gutter_right > 0) self.input_inner_w else null };
     }
 
     fn visualLineAtOffset(self: *const TextareaState, global_byte: usize) ?VisualSegment {
@@ -3040,6 +3040,18 @@ fn textareaBeforeRender(node: *Node) void {
     const coords = editable_block.computeRenderCoords(node, state.padding_h, state.padding_v);
     state.container_x = coords.global_x;
     state.container_y = coords.global_y;
+    if (state.markdown) |*presentation|
+        presentation.native_wrap_cx = if (state.content_gutter_right > 0 and presentation.provider != null) state.cx_ref else null;
+    // The wrap width alone is not a paint boundary. VirtualList deliberately
+    // allows rows to overflow, so a long run (including raw fallback during
+    // async projection) could still draw over an overlay scrollbar. Clip the
+    // text subtree at its padded content edge; the scrollbar remains a sibling
+    // outside this clip. Ordinary text controls keep their existing overflow.
+    if (state.vl_state) |list| {
+        const clip_content = state.content_gutter_right > 0;
+        if (list.content_node.style.overflow_hidden != clip_content)
+            list.content_node.setStyle(state.allocator, .overflow_hidden, clip_content);
+    }
     const new_inner_w = @max(@as(f32, 0), node.rectFromWorldOrFallback().w - state.padding_h * 2 - state.content_gutter_right);
     if (new_inner_w > 0 and @abs(new_inner_w - state.input_inner_w) > 0.25) {
         state.input_inner_w = new_inner_w;
