@@ -40,8 +40,15 @@ try {
   phase='paste read-only note link';assert((await h.key('v',{cmd:true})).ok);
   await h.waitFor(async()=>(await h.inputState('ai.prompt')).buffer===markdown || null,6000);
   phase='choose slash reference';assert((await h.key('a',{cmd:true})).ok);assert((await h.type_('/引用笔记 集群')).ok);
-  await click('ai.note_picker.note');
-  assert.equal((await h.inputState('ai.prompt')).buffer,markdown+'\n');
+  // A popup is queryable early in its opening animation. Its queried rect
+  // still describes the final layout while the visual hit target is scaling.
+  // Wait for the visible interactive frame before sending a native click.
+  const match=await h.waitFor(async()=>(await h.query('ai.note_picker.note')).find(
+    (n:any)=>shown(n) && (n.effective_opacity??n.opacity??1)>=0.999
+  )??null,12000);
+  phase='mouse select note';
+  assert((await h.clickAt(match.rect.x+match.rect.w/2,match.rect.y+match.rect.h/2)).ok);
+  await h.waitFor(async()=>(await h.inputState('ai.prompt')).buffer===markdown+'\n' || null,6000);
   console.log('PASS: read-only Note row menu uses the same library-scoped link as /引用笔记 in the actual standalone composer, without a terminal.');
 } catch(err) {console.error(phase,log.slice(-500));throw err;}
 finally {
