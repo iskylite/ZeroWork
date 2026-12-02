@@ -12,7 +12,7 @@ import { join, resolve } from 'node:path';
 const diffTrial = process.argv.includes('--workspace-turn-diff');
 const previewOnly = process.argv.includes('--file-preview-only');
 const workspaceReadMode = process.argv.find(arg => arg.startsWith('--workspace-read='))?.split('=')[1];
-assert(!workspaceReadMode || ['standalone','local','ssh'].includes(workspaceReadMode));
+assert(!workspaceReadMode || ['standalone','local','ssh','sftp','kvm','group-sftp'].includes(workspaceReadMode));
 const workspacePrompt = 'Read and list my explicitly selected Mac project';
 const workspaceReceipt = 'MAC_WORKSPACE_READ_CONFIRMED';
 const workspaceObserved = new Set<string>();
@@ -61,7 +61,7 @@ const server = createServer(async (req,res) => {
     }
     if (workspaceReadMode && user.some((item:any) => item.content === workspacePrompt) && body.tools?.length) {
       const project = join(root, 'Example');
-      const scoped = workspaceReadMode === 'standalone';
+      const scoped = ['standalone','sftp','kvm','group-sftp'].includes(workspaceReadMode);
       const names = body.tools.map((item:any)=>item.function.name);
       const context = 'host__get_ucurrent_ucontext', read = 'host__local_uread_utext';
       const list = 'host__local_ulist_ufiles', search = 'host__local_usearch_utext';
@@ -155,7 +155,11 @@ try {
   // The only model is a controlled loopback fixture. It holds two responses
   // open together; distinct prompts and response markers verify real routing.
   await writeFile(join(data, 'config.toml'), '[meta]\nconfig_revision=1\n'+(referenceLight ? '[ui]\ntheme="reference-light"\n' : '')+'[ai]\ndefault_provider="fixture"\n[[ai.providers]]\nid="fixture"\nkind="openai_compat"\nendpoint="http://127.0.0.1:'+port+'/v1/chat/completions"\nenabled=true\n[[ai.providers.models]]\nname="fixture"\ncontext_window=200000\ndefault=true\n');
-  if (workspaceReadMode === 'ssh') {
+  if (workspaceReadMode === 'kvm') {
+    const payload = JSON.stringify({endpoint:{host:'127.0.0.1',https_port:1},username:'fixture',display:{scale:'fit',read_only_requested:true}});
+    await writeFile(join(data,'hosts.toml'), `[registry]\nschema_version=2\nrevision=1\nnext_connection_id=2\nnext_group_id=1\n[[hosts]]\nconnection_id=1\nrevision=1\nprotocol="bmc_ikvm"\nname="Isolated KVM workspace fixture"\npayload=${JSON.stringify(payload)}\n`);
+  }
+  if (workspaceReadMode === 'ssh' || workspaceReadMode === 'sftp' || workspaceReadMode === 'group-sftp') {
     sshPeer = spawn(process.env.ZW_TEST_PYTHON ?? 'python3', ['e2e/ai_remote_picker_peer.py','--out',join(root,'peer')], {stdio:['ignore','ignore','inherit']});
     sshStopped = new Promise(done => sshPeer!.once('close', done));
     let ready: {port:number,known_host:string}|undefined;
@@ -167,7 +171,7 @@ try {
     const configPath = join(data,'config.toml');
     await writeFile(configPath,(await readFile(configPath,'utf8'))+'\n[ssh]\nauto_shell_integration=false\nauto_reconnect=false\n');
     await writeFile(join(data,'known_hosts'),ready.known_host);
-    await writeFile(join(data,'hosts.toml'),`[registry]\nschema_version=2\nrevision=1\nnext_connection_id=2\nnext_group_id=1\n[[hosts]]\nconnection_id=1\nrevision=1\nprotocol="ssh"\nauth_mode="password"\noptions={strict_host_key=true}\nname="Isolated remote workspace fixture"\nhost="127.0.0.1"\nport=${ready.port}\nuser="fixture"\nauth={password="ai-readonly"}\n`);
+    await writeFile(join(data,'hosts.toml'),`[registry]\nschema_version=2\nrevision=1\nnext_connection_id=2\nnext_group_id=1\n[[hosts]]\nconnection_id=1\nrevision=1\nprotocol="${workspaceReadMode==='group-sftp'?'sftp':workspaceReadMode}"\nauth_mode="password"\noptions={strict_host_key=true}\nname="Isolated remote workspace fixture"\nhost="127.0.0.1"\nport=${ready.port}\nuser="fixture"\nauth={password="ai-readonly"}\n`);
   }
   const identity = await stat(project), agent = randomBytes(16).toString('hex'), conversation = randomBytes(16).toString('hex');
   const baseline = [
@@ -218,11 +222,12 @@ try {
         } else {
           // Material-only attached SSH: establish a transport, but disable
           // shell integration so it cannot offer trusted command execution.
-          await click('workspace.empty.local'); await visible('terminal.surface');
+          if (workspaceReadMode!=='kvm') { await click('workspace.empty.local'); await visible('terminal.surface'); }
           if ((await h.query('sidebar.rail.expand')).some(shown)) await click('sidebar.rail.expand');
           await click('sidebar.host'); await h.key('return');
-          step = 'waiting for isolated SSH transport';
-          await h.waitFor(async () => {
+          step = 'waiting for isolated attached transport: '+workspaceReadMode;
+          if (workspaceReadMode==='kvm') await visible('bmc.content');
+          else await h.waitFor(async () => {
             const secret = (await h.query('plugin.challenge.secret')).find(shown);
             if (secret) {
               await h.clickAt(secret.rect.x+secret.rect.w/2,secret.rect.y+secret.rect.h/2);
@@ -231,11 +236,22 @@ try {
               if (submit) await h.clickAt(submit.rect.x+submit.rect.w/2,submit.rect.y+submit.rect.h/2);
             }
             const tabCount = flatten((await h.query('tabs.strip')).find(shown)).filter(n => shown(n) && /^tabs\.tab\.\d+$/.test(n.test_id||'')).length;
-            return tabCount === 2 && (await h.query('terminal.input')).some(shown) && !(await h.query('connection.progress')).some(shown) || null;
+            return tabCount === 2 && (await h.query(workspaceReadMode==='sftp' || workspaceReadMode==='group-sftp' ? 'files.workspace' : 'terminal.input')).some(shown) && !(await h.query('connection.progress')).some(shown) || null;
           },30000);
         }
-        await visible('terminal.surface');
-        await click('ai.strip');
+        if (workspaceReadMode==='group-sftp') {
+          const tab = await h.waitFor(async()=>flatten((await h.query('tabs.strip')).find(shown))
+            .find(n=>shown(n)&&/^tabs\.tab\.\d+$/.test(n.test_id||'')&&content(n).includes('Isolated remote workspace fixture'))??null,15000);
+          const point={x:tab.rect.x+tab.rect.w/2,y:tab.rect.y+tab.rect.h/2,button:'right'};
+          assert((await h.request('POST','/mouse_down',point)).ok);
+          assert((await h.request('POST','/mouse_up',point)).ok);
+          await click('context.menu.join_session_group');
+          await click('groups.join.name'); assert((await h.type_('SFTP only')).ok);
+          await click('groups.join.accept');
+          await visible('groups.workspace');
+        }
+        if (workspaceReadMode==='ssh' || workspaceReadMode==='local') { await visible('terminal.surface'); await click('ai.strip'); }
+        else assert((await h.key('j', {cmd:true})).ok);
         await visible('ai.panel');
         await click('ai.composer.attachment');
         await click('ai.attachment.workspace');
@@ -246,7 +262,7 @@ try {
       assert((await h.key('return')).ok);
       await h.waitFor(async()=>content(await h.query('ai.conversation.viewport')).includes(workspaceReceipt) || null,25000);
       assert.deepEqual(fixtureErrors, []);
-      assert.equal(workspaceObserved.size, workspaceReadMode === 'standalone' ? 7 : 4);
+      assert.equal(workspaceObserved.size, ['standalone','sftp','kvm','group-sftp'].includes(workspaceReadMode) ? 7 : 4);
       if (workspaceReadMode === 'ssh') for (const logName of ['opens.jsonl','reads.jsonl']) {
         const logPath=join(root,'peer',logName);
         const observed=await readFile(logPath,'utf8').catch(e=>{if(e.code==='ENOENT') return ''; throw e;});

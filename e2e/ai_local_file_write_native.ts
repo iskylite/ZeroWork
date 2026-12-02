@@ -258,20 +258,26 @@ function replyAttached(res: ServerResponse, results: Map<string, Result>, ids: n
   return res.end(frame({ content: 'MANAGED_WRITE_ATTACHED_DONE' }, 'stop') + done);
 }
 
-function replyUnsupported(res: ServerResponse, results: Map<string, Result>, prompt: string) {
+function replyScopedReadOnly(res: ServerResponse, results: Map<string, Result>, prompt: string) {
   const context = prompt + '-context';
   const read = prompt + '-relative-read';
+  const outside = prompt + '-outside-read';
   const write = prompt + '-absolute-write';
   if (!results.has(context)) return emit(res,
     [context, 'host.get_current_context', {}],
     [read, 'host.local_read_text', { path: 'config.txt' }],
+    [outside, 'host.local_read_text', { path: remoteTwin }],
     [write, 'host.local_write_text', {
       path: attachedTarget, mode: 'create', text: attachedText, request_key: write,
     }]);
   const current = succeeded(results.get(context)!);
   if (group) assert.deepEqual(current.current_binding, { group: 1 });
-  assert.equal(current.local_workspace ?? null, null, 'Host metadata must omit the stored workspace');
-  refused(results.get(read)!, 'ToolNotInRequest');
+  assert.equal(current.local_workspace.directory, workspace);
+  assert.equal(current.local_workspace.path_policy, 'selected_root_read_only');
+  const found = succeeded(results.get(read)!);
+  assert.equal(found.path, target);
+  assert.equal(found.text, initial);
+  refused(results.get(outside)!, 'PathOutsideWorkspace');
   refused(results.get(write)!, 'ToolNotInRequest');
   return res.end(frame({ content: prompt + '_DONE' }, 'stop') + done);
 }
@@ -326,13 +332,11 @@ const server = createServer(async (req, res) => {
       : !unsupported;
     const system = body.messages.filter((message: any) => message.role === 'system').map((message: any) => message.content).join(' ');
     if (!workspaceAvailable) {
-      for (const name of [...hostFileTools, ...terminalFileTools]) {
+      for (const name of hostFileTools.slice(0,3)) assert(definitions.has(wire(name)), `Missing scoped observation ${name}`);
+      for (const name of [...hostFileTools.slice(3), ...terminalFileTools]) {
         assert(!definitions.has(wire(name)), `Unexpected tool ${name}`);
       }
-      assert(!system.includes('local_workspace'), 'An unsupported connection must omit the workspace system snapshot');
-      assert(!system.includes(workspace), 'The stored directory must stay outside the system prompt');
-      assert(!currentMessages.some((message: any) => message.role === 'user' && String(message.content).includes(workspace)));
-      if (!group) assert(!body.messages.some((message: any) => message.role === 'user' && String(message.content).includes('"kind":"local_workspace_changed"')));
+      assert(system.includes('selected_root_read_only') && system.includes(workspace), 'The saved selected root must remain in the system prompt');
     } else if (requests.length === 1 || group) {
       for (const name of [...hostFileTools, ...terminalFileTools]) {
         assert(definitions.has(wire(name)), `Missing tool ${name}`);
@@ -359,7 +363,7 @@ const server = createServer(async (req, res) => {
       assert(Array.isArray(ids) && ids.length === 1, 'The SFTP service must remain available');
       return replyPendingGroupWrite(res, results, ids[0]);
     }
-    if (!workspaceAvailable) return replyUnsupported(res, results, prompt);
+    if (!workspaceAvailable) return replyScopedReadOnly(res, results, prompt);
     if (group) return replyMixedGroup(res, results, prompt);
     if (ssh) return replyAttached(res, results, terminalIds);
     return await replyLocal(res, body.messages, results, terminalIds);
@@ -623,7 +627,7 @@ try {
   assert.equal(requests.length, 0);
 
   if (group) {
-    await checkGroupStage(groupPrompts.filesOnly, false);
+    await checkGroupStage(groupPrompts.filesOnly, true);
     await collapseGroupPanel();
     await click('toolbar.new_session');
     await click('session.menu.local');
@@ -652,16 +656,16 @@ try {
     assert(!peerAudit.calls.some((call: any) => ['WRITE', 'REMOVE', 'RENAME', 'TRUNCATE'].includes(call.op)));
     report.peer_audit = peerAudit;
     report.checks.push('Removing the last Local member revokes a pending absolute host write before dispatch. A new read in the same task still returns bytes from the same real SFTP peer.');
-    await checkGroupStage(groupPrompts.removed, false);
+    await checkGroupStage(groupPrompts.removed, true);
     await collapseGroupPanel();
     await joinGroup('Local Terminal', true);
     await checkGroupStage(groupPrompts.restored, true);
     await assertSavedWorkspace();
     await unchanged(target, initial);
     await unchanged(attachedTarget);
-    report.checks.push('A real SFTP-only group stays ineligible even with a saved directory and an unrelated open Local terminal. While its SFTP pane is selected, adding the Local member enables the same group directory; removing and rejoining that terminal disables and restores it without rewriting the preference.');
+    report.checks.push('A real SFTP-only group uses the selected workspace read-only. Adding the Local member grants existing terminal capabilities; removing and rejoining it does not rewrite the workspace choice or permit outside reads while no terminal grants exist.');
   } else if (unsupported) {
-    await assertWorkspaceUI(false, 'unsupported-attachment-menu');
+    await assertWorkspaceUI(true, 'scoped-attachment-menu');
     await submit(unsupportedPrompt);
     await completed(unsupportedPrompt + '_DONE');
     assert(!(await h.query('ai.interaction.approve')).some(shown));
@@ -677,7 +681,7 @@ try {
     } else {
       assert(!(await h.query('terminal.surface')).some(shown));
     }
-    report.checks.push('A saved directory in an independent non-terminal session is hidden in the header, attachment menu and Provider snapshot. The catalog omits the file tools, unsolicited calls cannot dispatch, and the saved directory stays on disk.');
+    report.checks.push('An explicitly selected directory remains available in a non-terminal session. The model can read inside the root, cannot access an outside path, and receives no local write tools.');
   } else if (ssh) {
     assert.equal((await visible('ai.workspace.name')).text, 'Project');
     await submit(supportedAttachedPrompt);
