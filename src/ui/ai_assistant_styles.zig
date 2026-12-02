@@ -6,6 +6,25 @@ pub const ButtonStyle = @FieldType(ui.widgets.ControlShellConfig, "style");
 pub fn panel(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{ .hit_behavior = .@"opaque", .width = .{ .px = 600 }, .height = .{ .px = float.default_height }, .direction = .column, .padding = ui.Padding.all(1), .background = theme.current().overlay, .glass = theme.overlayGlass(), .border = .{ .width = 0, .radius = 14 }, .shadows = ui.ShadowList.of(&.{.{ .color = ui.Color.rgba(0, 0, 0, 119), .blur = 48, .offset_y = 18 }}), .overflow = .hidden };
 }
+/// The same retained panel moves between a floating overlay and an inline
+/// workspace page. Move its *material role* with it; otherwise the material
+/// pass re-adds the old glass and shadow, which the page clips to a rectangle.
+pub fn panelMaterial(cx: *ui.Cx, node: *ui.Node, embedded: bool) void {
+    const layers = @import("layer_materials.zig");
+    if (embedded) {
+        layers.card(node, .surface_1);
+        // BoxStyle.glass == null is an omitted update, while .{} is live glass.
+        // Explicitly release the old effect without clipping the composer's menus.
+        if (node.style.glass_params() != null) {
+            node.style.ensureExtPanic(cx.allocator).glass = null;
+            node.markRenderDirty();
+        }
+        node.setStyleInline(cx.allocator, .{ .background = theme.current().surface_1, .shadows = ui.ShadowList.of(&.{}), .shadow = .{ .color = ui.Color.TRANSPARENT } });
+    } else {
+        layers.card(node, .overlay);
+        node.setStyleInline(cx.allocator, .{ .background = theme.current().overlay, .glass = theme.overlayGlass(), .shadows = ui.ShadowList.of(&.{theme.floatingShadow()}) });
+    }
+}
 pub fn dockPadding() ui.Padding {
     // Reserve the floating header's top breathing room without its move handle.
     return .{ .left = 1, .right = 1, .top = 15, .bottom = 1 };

@@ -111,6 +111,7 @@ pub const Hit = struct {
 };
 
 pub const ReadArgs = struct {
+    library_id: ?model.LibraryId = null,
     note_id: model.NoteId,
     expected_revision: ?u64 = null,
     start_byte: usize = 0,
@@ -267,7 +268,7 @@ pub const Queries = struct {
         var scratch = std.heap.ArenaAllocator.init(a);
         defer scratch.deinit();
         const work = scratch.allocator();
-        const captured = try self.locate(work, access, args.note_id, cancel);
+        const captured = try self.locateScoped(work, access, args.library_id, args.note_id, cancel);
         const note = captured.notes[0];
         try requireRevision(note, args.expected_revision);
         const start = args.start_byte;
@@ -363,8 +364,12 @@ pub const Queries = struct {
     }
 
     fn locate(self: Queries, a: Allocator, access: Access, id: model.NoteId, cancel: ?*const CancelToken) !storage.QueryLibrary {
-        if (!id.valid()) return error.InvalidArguments;
-        const captured = try self.store.captureQuery(a, .{ .access = access, .documents = .{ .one = id } }, cancel);
+        return self.locateScoped(a, access, null, id, cancel);
+    }
+
+    fn locateScoped(self: Queries, a: Allocator, access: Access, library_id: ?model.LibraryId, id: model.NoteId, cancel: ?*const CancelToken) !storage.QueryLibrary {
+        if (!id.valid() or (library_id != null and !library_id.?.valid())) return error.InvalidArguments;
+        const captured = try self.store.captureQuery(a, .{ .access = access, .library_ids = if (library_id) |lib| &.{lib} else &.{}, .documents = .{ .one = id } }, cancel);
         if (captured.len == 0) return error.Unavailable;
         if (captured.len != 1) return error.InvalidRecordFile;
         return captured[0];

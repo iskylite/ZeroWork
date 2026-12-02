@@ -3653,6 +3653,11 @@ const AiHost = struct {
             else => null,
         };
     }
+    fn composerNoteChoices(raw: *anyopaque, a: std.mem.Allocator) ![]const @import("ui/ai_skill_picker.zig").NoteChoice {
+        const self: *AiHost = @ptrCast(@alignCast(raw));
+        const queries = try self.notesQueries();
+        return @import("plugins/notes/choices.zig").load(queries.store, a);
+    }
     fn shortcutAvailable(raw: *anyopaque, conversation: u64, item: ComposerShortcut) bool {
         const self: *AiHost = @ptrCast(@alignCast(raw));
         if (self.display_conversation != conversation or !self.controller.model.visible) return false;
@@ -8451,7 +8456,7 @@ const AiHost = struct {
                 try self.validateAttachmentScope(allowed, &frozen.attachments);
                 var images: [ai_images.max_count]ai_images.ContentRef = undefined;
                 for (frozen.images.items, 0..) |item, i| images[i] = item.reference;
-                _ = try record.inbox.edit(receipt.id, receipt.revision, .{ .content = projected.wire, .skill = skill, .file_reference_spans = projected.file_reference_spans, .images = images[0..frozen.images.items.len] });
+                _ = try record.inbox.edit(receipt.id, receipt.revision, .{ .content = projected.wire, .note_prompt_bytes = @import("ai/note_reference_input.zig").promptBytes(text), .skill = skill, .file_reference_spans = projected.file_reference_spans, .images = images[0..frozen.images.items.len] });
                 backend.allocator.free(frozen.text);
                 backend.allocator.free(frozen.wire);
                 backend.allocator.free(frozen.file_reference_spans);
@@ -8660,7 +8665,7 @@ const AiHost = struct {
         if (input.controls.effort) |effort| try ai_provider_config.validateEffort(input.config.?.value.ai, input.controls.model, effort);
         var refs: [ai_images.max_count]ai_images.ContentRef = undefined;
         for (image_bundle.items, 0..) |item, i| refs[i] = item.reference;
-        const message: ai_provider.Message = .{ .content = input.wire, .skill = skill, .file_reference_spans = input.file_reference_spans, .images = refs[0..image_bundle.items.len], .workspace_reselect_required = workspace_file != null };
+        const message: ai_provider.Message = .{ .content = input.wire, .note_prompt_bytes = @import("ai/note_reference_input.zig").promptBytes(submitted), .skill = skill, .file_reference_spans = input.file_reference_spans, .images = refs[0..image_bundle.items.len], .workspace_reselect_required = workspace_file != null };
         try ai_attachment_request.checkContext(selected.chatRequest(.{ .model = selected.model, .system = "", .messages = &.{message} }), selected.context_window);
         if (controls.conversationModel()) |model| try shared_host.service.store.saveConversationModel(state.conversation_id, model);
         try backend.attached_inputs.append(backend.allocator, input);
@@ -12179,10 +12184,7 @@ const AiHost = struct {
             if (host.painted_colors == null or !std.meta.eql(host.painted_colors.?, colors)) {
                 const styles = @import("ui/ai_assistant_styles.zig");
                 if (host.child_identity == null) if (host.card_box) |card| {
-                    card.setStyleInline(host.allocator, .{
-                        .background = if (host.standalone) colors.surface_1 else colors.overlay,
-                        .glass = if (host.standalone) .{} else app_theme.overlayGlass(),
-                    });
+                    styles.panelMaterial(host.cx, card, host.standalone);
                 };
                 if (host.window_base) |base| base.set(styles.windowControl());
                 for (host.window_hovers, 0..) |hover, index| if (hover) |value| value.set(styles.controlHover(switch (index) {
@@ -16636,7 +16638,8 @@ const AppNavHost = struct {
         // unlinking from the old parent. Do not fire the composer's cleanup.
         center.appendChild(self.allocator, card) catch return;
         if (ai.dock_slot) |slot| slot.setOpen(false);
-        card.setStyleInline(self.allocator, .{ .position = .relative, .inset = .{}, .width = .fill(), .height = .fill(), .flex_shrink = 0, .background = app_theme.current().surface_1, .glass = .{}, .border = .{ .width = 0, .color = ui.Color.TRANSPARENT, .radius = 14 }, .shadow = .{ .color = ui.Color.TRANSPARENT }, .shadows = ui.ShadowList.of(&.{}) });
+        card.setStyleInline(self.allocator, .{ .position = .relative, .inset = .{}, .width = .fill(), .height = .fill(), .flex_shrink = 0, .border = .{ .width = 0, .color = ui.Color.TRANSPARENT, .radius = 14 } });
+        @import("ui/ai_assistant_styles.zig").panelMaterial(self.cx, card, true);
         card.setDisplay(.flex);
         card.setHitTestVisible(true);
         card.setOpacityRaw(1);
@@ -16668,6 +16671,7 @@ const AppNavHost = struct {
         if (self.ai_tab_owner) |owner| @import("ui/ai_standalone_bridge.zig").setWorkspace(owner, null, null);
         if (ai.card_box) |card| {
             if (card.parent) |parent| self.cx.detachChildRetained(parent, card);
+            @import("ui/ai_assistant_styles.zig").panelMaterial(self.cx, card, false);
             if (ai.isSideBySide() and ai.dock_slot != null) {
                 ai.dock_slot.?.attach(card) catch {
                     ai.docked = false;
@@ -19612,7 +19616,7 @@ fn mountAssistantConversation(ai_host: *AiHost, scope: *ui.Scope, ai_card_box: *
     ai_host.textarea = ai_input.state;
     ai_host.composer_input = ai_input;
     ai_host.skill_picker = try @import("ui/ai_skill_picker.zig").View.mount(cx, scope, ai_input_row, ai_input, cx.on(AiHost, ai_host, AiHost.promptChanged));
-    ai_host.skill_picker.?.actions = .{ .context = ai_host, .available = AiHost.shortcutAvailable, .open = AiHost.openShortcut };
+    ai_host.skill_picker.?.actions = .{ .context = ai_host, .available = AiHost.shortcutAvailable, .open = AiHost.openShortcut, .notes = AiHost.composerNoteChoices };
     ai_host.composer_node = ai_input_row;
     @import("ui/ai_composer_sizing.zig").configure(ai_input);
     try @import("ui/ai_composer_sizing.zig").bindTheme(cx, scope, ai_input);
@@ -20130,7 +20134,10 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     settings_host.record_cleanup_material = background_view;
     try background_view.isolate(scope, history_host.card);
     try background_view.isolate(scope, settings_card);
-    try background_view.isolate(scope, ai_card_box);
+    // This retained panel changes material role on reparent. A permanent
+    // floating-theme subscription would restore glass to the standalone page.
+    ai_styles.panelMaterial(cx, ai_card_box, false);
+    @import("ui/floating_input.zig").protect(cx, ai_card_box);
     if (ai_host.approval_view) |approval| try background_view.isolate(scope, approval.card);
     if (ai_host.composer_controls) |controls| for (controls.popups[0..controls.popup_count]) |popup| {
         try background_view.isolate(popup.widget.scope, popup.widget.chrome);

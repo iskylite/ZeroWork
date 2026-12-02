@@ -431,6 +431,10 @@ fn appendCode(cx: *ui.Cx, scope: *ui.Scope, parent: *ui.Node, code: []const u8, 
     @import("layer_materials.zig").card(block, .control);
     const toolbar = try ui.box(cx, S.codeToolbar(), .{});
     toolbar.meta.ownership.meta.test_id = "ai.message.code.header";
+    const icon = try ui.iconTint(cx, ui.icons.get("code") orelse ui.icons.code_xml, @import("app_theme.zig").current().fg_2, .{ .width = .{ .px = 12 }, .height = .{ .px = 12 }, .flex_shrink = 0 });
+    @import("app_theme.zig").bindInk(icon, "fg_2");
+    icon.meta.ownership.meta.test_id = "ai.message.code.icon";
+    try toolbar.appendChild(cx.allocator, icon);
     const label = try ui.text(cx, "", S.codeLanguage());
     try label.setTextContent(cx.allocator, languageLabel(language));
     @import("app_theme.zig").bindInk(label, "fg_2");

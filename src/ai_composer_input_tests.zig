@@ -460,7 +460,7 @@ test "AI composer target completion checks exact conversation, caret and editor 
     composer.setStyleInline(a, .{ .position = .absolute, .inset = .{ .left = .{ .px = 26 }, .top = .{ .px = 250 } } });
     const picker = try TargetPicker.View.mount(f.cx, f.scope, composer, f.input, .{ .context = &probe, .add = Probe.add, .remove = Probe.remove, .insert = Probe.insert, .create_local = Probe.create });
     try picker.setCandidates(&.{.{ .id = 7, .kind = .session, .label = "fixture", .generation = 2 }});
-    const owner: @import("host/identity.zig").SessionHandle = .{ .session_id = @enumFromInt(8) };
+    const owner: @import("host/identity.zig").SessionHandle = .{ .session_id = @fromBackingInt(@intCast(8)) };
     const enter: ui.events.KeyEvent = .{ .key = .@"return" };
     f.cx.setFocus(f.input.input);
     f.cx.handleTextInput("@fix");
@@ -483,4 +483,51 @@ test "AI composer target completion checks exact conversation, caret and editor 
     try std.testing.expect(picker.handleKey(enter));
     try std.testing.expectEqual(@as(?u64, 7), probe.added);
     try std.testing.expect(probe.inserted);
+}
+
+test "AI composer note reference command selects the correct same-title note and preserves the draft" {
+    const Picker = @import("ui/ai_skill_picker.zig");
+    const reference = @import("plugins/notes/reference.zig");
+    const Probe = struct {
+        loads: usize = 0,
+        fn changed(_: *@This(), _: []const u8) void {}
+        fn available(_: *anyopaque, _: u64, _: Picker.Shortcut) bool {
+            return false;
+        }
+        fn open(_: *anyopaque, _: u64, _: Picker.Shortcut) void {
+            unreachable;
+        }
+        fn notes(raw: *anyopaque, _: std.mem.Allocator) ![]const Picker.NoteChoice {
+            const self: *@This() = @ptrCast(@alignCast(raw));
+            self.loads += 1;
+            return &.{
+                .{ .key = .{ .library_id = .{ .bytes = @splat(1) }, .note_id = .{ .bytes = @splat(2) } }, .title = "配置", .path = "库 / 设备" },
+                .{ .key = .{ .library_id = .{ .bytes = @splat(3) }, .note_id = .{ .bytes = @splat(4) } }, .title = "配置", .path = "库 / 集群" },
+            };
+        }
+    };
+    var f: Fixture = undefined;
+    try f.init(true);
+    defer f.deinit();
+    var probe: Probe = .{};
+    const picker = try Picker.View.mount(f.cx, f.scope, f.cx.root.?, f.input, f.cx.on(Probe, &probe, Probe.changed));
+    picker.actions = .{ .context = &probe, .available = Probe.available, .open = Probe.open, .notes = Probe.notes };
+    try f.cx.root.?.appendChild(a, picker.popup.wrapper);
+    f.cx.setFocus(f.input.input);
+    f.value.set("请阅读：\n/引用笔记\n总结这份配置");
+    _ = f.input.state.setAccessibilitySelection("请阅读：\n/引用笔记".len, "请阅读：\n/引用笔记".len);
+    try picker.refresh(1, 1, &.{}, null);
+    try std.testing.expectEqual(@as(usize, 2), picker.rows.items.len);
+    f.value.set("请阅读：\n/引用笔记 集群\n总结这份配置");
+    _ = f.input.state.setAccessibilitySelection("请阅读：\n/引用笔记 集群".len, "请阅读：\n/引用笔记 集群".len);
+    try picker.refresh(1, 1, &.{}, null);
+    try std.testing.expectEqual(@as(usize, 1), probe.loads);
+    try std.testing.expectEqual(@as(usize, 1), picker.rows.items.len);
+    try std.testing.expect(picker.handleKey(.{ .key = .@"return" }));
+    const chosen = try reference.markdown(a, "配置", .{ .library_id = .{ .bytes = @splat(3) }, .note_id = .{ .bytes = @splat(4) } });
+    defer a.free(chosen);
+    const draft = try std.fmt.allocPrint(a, "请阅读：\n{s}\n总结这份配置", .{chosen});
+    defer a.free(draft);
+    try std.testing.expectEqualStrings(draft, f.value.peek());
+    try std.testing.expect(!Picker.isIncomplete(draft));
 }

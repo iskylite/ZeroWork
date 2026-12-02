@@ -226,3 +226,48 @@ test "notes queries page complete UTF-8 characters and validate targeted revisio
     try expectError(error.Cancelled, q.search(alloc, .user, .{ .query = "中文" }, &cancelled));
     try expectError(error.Cancelled, q.list(alloc, .user, .{}, &cancelled));
 }
+
+test "note reference keeps scope after rename and folder move, rejects revocation and deletion" {
+    const ref = @import("plugins/notes/reference.zig");
+    const choices = @import("plugins/notes/choices.zig");
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    var store = try storage.Store.init(a, io, temporary.dir);
+    defer store.deinit();
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    const q: query.Queries = .{ .store = &store };
+    const lib = try store.createLibrary("工作");
+    const other = try store.createLibrary("私人");
+    const key = try seedNote(&store, lib, null, "重复标题", "提交版本 A");
+    _ = try seedNote(&store, other, null, "重复标题", "不应读取");
+    _ = try store.changeLibrary(lib, 1, .{ .ai_readable = true });
+    const folder = try store.createFolder(lib, null, "归档", 2);
+    const sibling = try seedNote(&store, lib, folder, "重复标题", "另一文档");
+    const catalog = try choices.load(&store, alloc);
+    try expectEqual(@as(usize, 2), catalog.len);
+    try expect(!std.mem.eql(u8, catalog[0].path, catalog[1].path));
+    try expect(!std.meta.eql(key, sibling));
+    const original = try ref.parse(&ref.uri(key));
+    var sessions = @import("plugins/notes/document_sessions.zig").Sessions.init(a, &store);
+    defer sessions.deinit();
+    const editor = (try sessions.open(key, .{ .session_id = @fromBackingInt(7), .generation = 1 })).lease;
+    try sessions.edit((try sessions.state(editor)).stamp, .{ .title = "编辑中的标题", .body_md = "绝不能送出的草稿" });
+    const src = try q.read(alloc, .assistant, .{ .library_id = original.library_id, .note_id = original.note_id }, null);
+    try expectEqualStrings("提交版本 A", src.value.body_md);
+    try expectError(error.Unavailable, q.read(alloc, .assistant, .{ .library_id = other, .note_id = original.note_id }, null));
+    _ = try store.changeNote(key, 2, .{ .save = .{ .title = "新标题", .body_md = "提交版本 B" } });
+    _ = try store.changeNote(key, 3, .{ .move = folder });
+    const latest = try q.read(alloc, .assistant, .{ .library_id = original.library_id, .note_id = original.note_id }, null);
+    try expectEqualStrings("新标题", latest.value.title);
+    try expectEqualStrings("提交版本 B", latest.value.body_md);
+    try expectEqual(.updated, (try q.resolveSource(alloc, try query.SourceRef.parse(src.value.source_ref), null)).state);
+    try expectEqual(.current, (try q.resolveSource(alloc, try query.SourceRef.parse(latest.value.source_ref), null)).state);
+    _ = try store.changeLibrary(lib, 3, .{ .ai_readable = false });
+    try expectError(error.Unavailable, q.revalidate(.assistant, latest.guard, null));
+    try expectError(error.Unavailable, q.read(alloc, .assistant, .{ .library_id = original.library_id, .note_id = original.note_id }, null));
+    _ = try store.changeLibrary(lib, 4, .{ .ai_readable = true });
+    _ = try store.changeNote(key, 4, .delete);
+    try expectError(error.Unavailable, q.read(alloc, .assistant, .{ .library_id = original.library_id, .note_id = original.note_id }, null));
+}

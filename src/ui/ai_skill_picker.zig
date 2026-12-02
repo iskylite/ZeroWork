@@ -3,9 +3,13 @@ const ui = @import("ui");
 const S = @import("ai_composer_controls_styles.zig");
 const Skill = @import("../config/ai_extensions.zig").Skill;
 
+const reference = @import("../plugins/notes/reference.zig");
+pub const NoteChoice = @import("../plugins/notes/choices.zig").Choice;
+const note_command = "/引用笔记";
 const command = "/skill";
 pub const Shortcut = enum {
     skill,
+    note,
     model,
     session,
     permission,
@@ -16,6 +20,7 @@ pub const Shortcut = enum {
     fn name(self: Shortcut) []const u8 {
         return switch (self) {
             .skill => "/skill",
+            .note => note_command,
             .model => "/model",
             .session => "/session",
             .permission => "/permission",
@@ -28,6 +33,7 @@ pub const Shortcut = enum {
     fn hint(self: Shortcut) []const u8 {
         return switch (self) {
             .skill => "选择技能",
+            .note => "按标题或目录查找笔记",
             .model => "模型与推理强度",
             .session => "关联会话或组",
             .permission => "工具执行权限",
@@ -40,6 +46,7 @@ pub const Shortcut = enum {
     fn glyph(self: Shortcut) ui.SvgAsset {
         return switch (self) {
             .skill => ui.icons.sparkles,
+            .note => ui.icons.link,
             .model => ui.icons.bot,
             .session => ui.icons.link,
             .permission => ui.icons.shield,
@@ -52,6 +59,7 @@ pub const Shortcut = enum {
     fn testId(self: Shortcut) []const u8 {
         return switch (self) {
             .skill => "ai.skill_picker.command",
+            .note => "ai.command.note",
             .model => "ai.command.model",
             .session => "ai.command.session",
             .permission => "ai.command.permission",
@@ -62,10 +70,11 @@ pub const Shortcut = enum {
         };
     }
 };
-const Menu = union(enum) { commands: []const u8, skills: []const u8 };
+const Menu = union(enum) { commands: []const u8, skills: []const u8, notes: []const u8 };
 pub const Actions = struct {
     context: *anyopaque,
     available: *const fn (*anyopaque, u64, Shortcut) bool,
+    notes: ?*const fn (*anyopaque, std.mem.Allocator) anyerror![]const NoteChoice = null,
     open: *const fn (*anyopaque, u64, Shortcut) void,
 };
 const row_height = S.completion_row_height;
@@ -75,6 +84,8 @@ const max_rows = 6;
 
 fn menu(line: []const u8) ?Menu {
     if (line.len == 0) return null;
+    if (std.mem.eql(u8, line, note_command)) return .{ .notes = "" };
+    if (std.mem.startsWith(u8, line, note_command ++ " ")) return .{ .notes = std.mem.trim(u8, line[note_command.len + 1 ..], " \t\r") };
     if (std.mem.eql(u8, line, command)) return .{ .skills = "" };
     if (std.mem.startsWith(u8, line, command ++ " ")) return .{ .skills = std.mem.trim(u8, line[command.len + 1 ..], " \t\r") };
     if (line[0] == '/') for (std.enums.values(Shortcut)) |choice| {
@@ -83,8 +94,21 @@ fn menu(line: []const u8) ?Menu {
     return null;
 }
 
+// Existing control/skill commands remain first-line commands. Note references
+// can additionally be inserted on their own line inside an existing draft.
+fn lineAt(text: []const u8, cursor: usize) struct { start: usize, text: []const u8 } {
+    const before = text[0..@min(cursor, text.len)];
+    const pos = if (std.mem.lastIndexOfScalar(u8, before, '\n')) |i| i + 1 else 0;
+    const segment = std.mem.sliceTo(text[pos..], '\n');
+    const is_note = std.mem.startsWith(u8, segment, note_command) or
+        (segment.len > 1 and std.mem.startsWith(u8, note_command, segment));
+    return .{ .start = pos, .text = if (pos == 0 or is_note) segment else "" };
+}
+
 pub fn isIncomplete(text: []const u8) bool {
-    if (menu(text)) |level| return level == .commands or (level == .skills and level.skills.len == 0);
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |line| if (std.mem.eql(u8, line, note_command) or std.mem.startsWith(u8, line, note_command ++ " ")) return true;
+    if (menu(text)) |level| return level == .commands or level == .notes or (level == .skills and level.skills.len == 0);
     return false;
 }
 
@@ -99,11 +123,22 @@ pub const View = struct {
     rows: std.ArrayList(*Row) = .empty,
     active: ?u64 = null,
     editor_revision: u64 = 0,
+    line_start: usize = 0,
     dismissed: ?u64 = null,
     selected: usize = 0,
     actions: ?Actions = null,
     conversation: ?u64 = null,
     reveal_selection: bool = false,
+    note_arena: ?std.heap.ArenaAllocator = null,
+    note_choices: []const NoteChoice = &.{},
+    note_owner: ?u64 = null,
+
+    fn clearNotes(self: *View) void {
+        if (self.note_arena) |*arena| arena.deinit();
+        self.note_arena = null;
+        self.note_owner = null;
+        self.note_choices = &.{};
+    }
 
     pub fn mount(cx: *ui.Cx, scope: *ui.Scope, composer: *ui.Node, input: ui.widgets.input.TextareaResult, on_change: ui.Handler([]const u8)) !*View {
         const popup = try ui.widgets.Popover(S.completionPopover(composer)).mount(scope, cx);
@@ -121,6 +156,7 @@ pub const View = struct {
     }
 
     fn cleanup(self: *View) void {
+        self.clearNotes();
         self.cx.removeAfterLayoutHook(self);
         self.rows.deinit(self.cx.allocator);
     }
@@ -138,8 +174,11 @@ pub const View = struct {
         const focused = self.cx.focus_manager.getFocused();
         const has_focus = if (focused) |node| node == self.input.input or node.isDescendantOf(self.popup.chrome) else false;
         const text = self.input.state.getText();
-        const line = std.mem.sliceTo(text, '\n');
-        const level = if (conversation != null and has_focus and !self.input.state.disabled and !self.input.state.imeIsComposing() and self.input.state.cursor.offset <= line.len) menu(line) else null;
+        const segment = lineAt(text, self.input.state.cursor.offset);
+        self.line_start = segment.start;
+        const line = segment.text;
+        const level = if (conversation != null and has_focus and !self.input.state.disabled and !self.input.state.imeIsComposing()) menu(line) else null;
+        if (level == null or level.? != .notes or self.note_owner != conversation) self.clearNotes();
         if (level == null) {
             self.popup.open.?.set(false);
             self.active = null;
@@ -148,7 +187,7 @@ pub const View = struct {
         }
         var hash = std.hash.Wyhash.init(0);
         hash.update(line);
-        std.hash.autoHash(&hash, .{ conversation, revision, S.theme.current() });
+        std.hash.autoHash(&hash, .{ conversation, revision, self.line_start, S.theme.current() });
         if (level.? == .commands) for (std.enums.values(Shortcut)) |choice| std.hash.autoHash(&hash, self.available(choice));
         if (allowed_ids) |ids| for (ids) |id| hash.update(id);
         const key = hash.final();
@@ -174,6 +213,27 @@ pub const View = struct {
                     if (self.available(choice) and std.mem.startsWith(u8, choice.name(), prefix)) try self.addRow(row_scope, choice.name(), choice);
                 }
                 if (self.rows.items.len == 0) try self.emptyHint(if (std.mem.eql(u8, prefix, "/session")) "请在独立 AI 会话中关联终端" else "当前会话暂不可使用此命令");
+            },
+            .notes => |term| {
+                if (self.note_arena == null) {
+                    self.note_arena = std.heap.ArenaAllocator.init(self.cx.allocator);
+                    self.note_owner = conversation;
+                    self.note_choices = blk: {
+                        break :blk if (self.actions) |actions| if (actions.notes) |load_notes| load_notes(actions.context, self.note_arena.?.allocator()) catch {
+                            try self.emptyHint("无法读取笔记列表");
+                            break :blk &.{};
+                        } else &.{} else &.{};
+                    };
+                }
+                for (self.note_choices) |choice| {
+                    if (term.len != 0 and std.ascii.findIgnoreCase(choice.title, term) == null and std.ascii.findIgnoreCase(choice.path, term) == null) continue;
+                    if (self.rows.items.len == 48) {
+                        try self.emptyHint("输入更具体的标题或目录以缩小范围");
+                        break;
+                    }
+                    try self.addNoteRow(row_scope, choice);
+                }
+                if (self.scroll.content.children.items.len == 0) try self.emptyHint(if (term.len == 0) "没有允许 AI 读取的笔记" else "没有匹配的笔记");
             },
             .skills => |query| {
                 for (skills) |skill| {
@@ -221,6 +281,7 @@ pub const View = struct {
         style: *ui.Signal(ui.BoxStyle),
         button: *ui.Node = undefined,
         shortcut: ?Shortcut,
+        note: ?NoteChoice = null,
         fn click(self: *Row) void {
             self.view.choose(self) catch |err| std.log.warn("AI skill selection: {s}", .{@errorName(err)});
         }
@@ -247,7 +308,7 @@ pub const View = struct {
         errdefer self.cx.destroyDetached(button);
         button.meta.ownership.meta.test_id = if (shortcut) |item| item.testId() else "ai.skill_picker.skill";
         if (button.behavior.interaction.a11y) |*attrs| attrs.selected = selected;
-        try button.appendChild(self.cx.allocator, try ui.iconTint(self.cx, if (shortcut) |item| item.glyph() else ui.icons.sparkles, S.theme.current().fg_2, S.icon(14)));
+        try button.appendChild(self.cx.allocator, try ui.iconTint(self.cx, if (shortcut) |item| item.glyph() else if (self.note_arena != null) ui.icons.link else ui.icons.sparkles, S.theme.current().fg_2, S.icon(14)));
         const label = try ui.text(self.cx, "", S.completionLabel());
         try label.setTextContent(self.cx.allocator, name);
         label.setStyleInline(self.cx.allocator, S.flexibleLabel(17));
@@ -264,15 +325,27 @@ pub const View = struct {
         self.rows.appendAssumeCapacity(row);
     }
 
+    fn addNoteRow(self: *View, scope: *ui.Scope, choice: NoteChoice) !void {
+        try self.addRow(scope, choice.title, null);
+        const row = self.rows.items[self.rows.items.len - 1];
+        row.note = choice;
+        row.button.meta.ownership.meta.test_id = "ai.note_picker.note";
+        const detail = try ui.text(self.cx, "", S.completionHint());
+        try detail.setTextContent(self.cx.allocator, choice.path);
+        detail.setHitTestVisible(false);
+        try row.button.appendChild(self.cx.allocator, detail);
+    }
+
     fn activeLine(self: *View) ?[]const u8 {
         const editor = self.input.state;
         if (!self.popup.open.?.peek() or editor.disabled or editor.imeIsComposing() or self.editor_revision != editor.doc.revision) return null;
-        const line = std.mem.sliceTo(editor.getText(), '\n');
-        return if (editor.cursor.offset <= line.len) line else null;
+        const segment = lineAt(editor.getText(), editor.cursor.offset);
+        return if (segment.start == self.line_start and segment.text.len != 0) segment.text else null;
     }
 
     fn available(self: *View, item: Shortcut) bool {
         if (item == .skill) return true;
+        if (item == .note) return if (self.actions) |actions| actions.notes != null else false;
         const actions = self.actions orelse return false;
         return actions.available(actions.context, self.conversation orelse return false, item);
     }
@@ -285,18 +358,23 @@ pub const View = struct {
         if ((level == .commands) != (chosen != null)) return;
         if (chosen) |item| {
             if (!self.available(item) or !std.mem.startsWith(u8, item.name(), line)) return;
-            if (item == .skill) {
-                try editor.replaceRangeChecked(0, line.len, command);
+            if (item == .skill or item == .note) {
+                try editor.replaceRangeChecked(self.line_start, self.line_start + line.len, if (item == .note) note_command ++ " " else item.name());
             } else {
                 // Local UI shortcuts are never sent as prompts. Keep the rest
                 // of a multiline draft and only open the actual captured UI.
-                try editor.replaceRangeChecked(0, @min(editor.getText().len, line.len + 1), "");
+                try editor.replaceRangeChecked(self.line_start, @min(editor.getText().len, self.line_start + line.len + 1), "");
                 self.popup.open.?.set(false);
             }
         } else {
-            const replacement = try std.fmt.allocPrint(self.cx.allocator, command ++ " {s}\n", .{row.name.peek()});
+            const replacement = if (row.note) |note| blk: {
+                if (level != .notes) return;
+                const link = try reference.markdown(self.cx.allocator, note.title, note.key);
+                defer self.cx.allocator.free(link);
+                break :blk try std.fmt.allocPrint(self.cx.allocator, "{s}\n", .{link});
+            } else try std.fmt.allocPrint(self.cx.allocator, command ++ " {s}\n", .{row.name.peek()});
             defer self.cx.allocator.free(replacement);
-            try editor.replaceRangeChecked(0, @min(editor.getText().len, line.len + 1), replacement);
+            try editor.replaceRangeChecked(self.line_start, @min(editor.getText().len, self.line_start + line.len + 1), replacement);
             self.popup.open.?.set(false);
         }
         const conversation = self.conversation;
@@ -304,7 +382,7 @@ pub const View = struct {
         self.input.value.?.set(edited);
         self.on_change.call(edited);
         self.cx.setFocus(self.input.input);
-        if (chosen) |item| if (item != .skill) if (self.actions) |actions| if (conversation) |owner| {
+        if (chosen) |item| if (item != .skill and item != .note) if (self.actions) |actions| if (conversation) |owner| {
             if (actions.available(actions.context, owner, item)) actions.open(actions.context, owner, item);
         };
         self.cx.requestRedraw();

@@ -119,6 +119,9 @@ pub const Message = struct {
     file_reference_spans: []const @import("../host/local_file_reference.zig").Span = &.{},
     /// Durable reminder only. It never contains an attachment or access grant.
     workspace_reselect_required: bool = false,
+    /// Explicitly submitted composer bytes at the front of content (attachments excluded).
+    /// Never infer note reads from transcript history, generated task instructions or tool output.
+    note_prompt_bytes: usize = 0,
     images: []const @import("image_attachments.zig").ContentRef = &.{},
     /// Retained evidence, never serialized as image input. Offload decisions
     /// belong to this occurrence and survive history copies/model changes.

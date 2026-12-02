@@ -1,5 +1,6 @@
 const std = @import("std");
 const provider = @import("provider.zig");
+const note_input = @import("note_reference_input.zig");
 const permission = @import("permission.zig");
 const turn_model = @import("turn.zig");
 const card_stream = @import("card_stream.zig");
@@ -8,6 +9,7 @@ const retry = @import("retry.zig");
 const tool_scope = @import("tool_scope.zig");
 pub const tool_loop = @import("tool_loop.zig");
 test {
+    _ = note_input;
     _ = @import("tool_loop_tests.zig");
     _ = @import("live_context_usage.zig");
 }
@@ -284,7 +286,8 @@ pub const Manager = struct {
                 };
             };
             if (self.tool_run) |loop| try loop.prepareNextRequest();
-            const input_revision = if (self.input != null) (try self.consumeInputs() orelse {
+            var note_selection: note_input.Selection = .{};
+            const input_revision = if (self.input != null) (try self.consumeInputs(&note_selection) orelse {
                 // A newer accepted input or workspace won before request freeze.
                 continue;
             }) else 0;
@@ -292,6 +295,12 @@ pub const Manager = struct {
             if (self.input) |inbox| {
                 self.tool_run.?.dispatch_gate = .{ .context = inbox, .revision = input_revision, .current = inputPlanCurrent };
                 self.tool_run.?.operation_observation_gate = .{ .context = inbox, .revision = input_revision, .current = inputOperationObservationCurrent };
+            }
+            if (note_selection.len != 0) {
+                try self.readSubmittedNotes(note_selection, current, cancel, frozen_policy_revision);
+                // Re-enter the normal admission/compaction/revocation checks
+                // with the real tool receipts before delivering any note data.
+                continue;
             }
             // Keep only the caller's token in the retained snapshot. This
             // bounded token borrows the active run and must never escape it.
@@ -565,10 +574,38 @@ pub const Manager = struct {
         if (count != 0) root.advanceDeliveredWatermark(candidates[count - 1].event_sequence);
     }
 
+    /// Resolve exactly the links in newly consumed composer inputs. Calls
+    /// use the same permission, receipt, data-revocation and budget pipeline
+    /// as model-requested notes_read; the pointer itself grants nothing.
+    fn readSubmittedNotes(self: *Manager, selected: note_input.Selection, current: provider.ChatRequest, cancel: *provider.CancelToken, policy_revision: u64) !void {
+        const loop = self.tool_run.?;
+        const name = for (current.tools) |tool| {
+            if (tool.authority == .conversation_context) if (tool.dynamic) |def| {
+                if (std.mem.eql(u8, def.id, "host.notes_read")) break def.name;
+            };
+        } else {
+            loop.appendPrepared(try loop.prepareMessage(.{ .role = .user, .origin = .host_context_notice, .content = "本次引用的笔记不可读取。不要根据标题猜测正文或绕过笔记库读取授权。" }));
+            return;
+        };
+        const stamp = @import("../host/identity.zig").SubmissionId.generate();
+        if (self.shared_task) |shared| try shared.root.take(shared.task, 0, @intCast(selected.len));
+        if (self.input) |inbox| inbox.setWorkPhase(self.turn_id, .tools);
+        // This is not a model turn: do not synthesize streaming text or usage.
+        for (selected.keys[0..selected.len], 0..) |key, index| {
+            var id_buf: [64]u8 = undefined;
+            const id = try std.fmt.bufPrint(&id_buf, "noteref_{s}_{d}", .{ std.fmt.bytesToHex(stamp.bytes, .lower), index });
+            const arguments = try note_input.Selection.args(key, self.allocator);
+            defer self.allocator.free(arguments);
+            try self.queueTool(@intCast(index), id, name, arguments);
+        }
+        self.round_text.clearRetainingCapacity();
+        try self.completeTools(cancel, self.permissionEngine(), policy_revision);
+    }
+
     fn hasSteeringInput(self: *Manager) bool {
         return if (self.input) |inbox| inbox.hasPending() else false;
     }
-    fn consumeInputs(self: *Manager) !?u64 {
+    fn consumeInputs(self: *Manager, selected: *note_input.Selection) !?u64 {
         const input = @import("session_input.zig");
         const inbox = self.input.?;
         const loop = self.tool_run.?;
@@ -590,6 +627,7 @@ pub const Manager = struct {
         const payloads = try self.allocator.alloc(provider.Message, entries.items.len);
         defer self.allocator.free(payloads);
         for (entries.items, payloads) |entry, *payload| payload.* = entry.payload.messages[0];
+        for (payloads) |payload| try selected.add(payload);
         const prepared = try loop.prepareInputBatch(payloads);
         const rows = try self.allocator.alloc(input.Consumption, entries.items.len);
         defer self.allocator.free(rows);

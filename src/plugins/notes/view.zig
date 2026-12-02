@@ -1635,6 +1635,10 @@ const View = struct {
         header.root.meta.ownership.meta.test_id = "notes.code.header";
         header.root.setDisplay(.none);
         header.root.behavior.interaction.pointer_down_focus = .preserve;
+        const icon = try ui.iconTint(self.cx, ui.icons.get("code") orelse ui.icons.code_xml, S.theme.current().fg_2, .{ .width = .{ .px = 12 }, .height = .{ .px = 12 }, .flex_shrink = 0 });
+        S.theme.bindInk(icon, "fg_2");
+        icon.meta.ownership.meta.test_id = "notes.code.icon";
+        try header.root.appendChild(a, icon);
         header.language = try ui.text(self.cx, "text", S.text(11, 550, S.theme.current().fg_2));
         header.language.meta.ownership.meta.test_id = "notes.code.language";
         header.language.setStyleInline(a, .{ .width = .fill(), .min_width = 0 });
@@ -1909,14 +1913,19 @@ const View = struct {
             const note_button = try self.treeLabel(scope, .{ .select_note = key }, note.title, icons.asset("note.md"), icons.color("note.md"), "notes.document.select");
             try note_row.appendChild(a, note_button);
             if (active_note and !self.directory_selected) self.tree_selection = note_button;
-            if (active_note and self.lease != null and !note.read_only) {
+            {
                 const note_target: management.Target = .{ .note = key };
                 const note_controls = try ui.box(self.cx, .{ .flex_shrink = 0 }, .{});
                 try note_row.appendChild(a, note_controls);
-                const note_menu = try self.mountMore(scope, note_controls, &.{
-                    try self.menuItem(scope, "移动到", .{ .manage = .{ .move = note_target } }, false),
-                    try self.menuItem(scope, "删除", .{ .manage = .{ .delete = note_target } }, true),
-                }, "notes.document.more");
+                const copy = try self.copyReferenceItem(scope, key, note.title);
+                const note_menu = if (active_note and self.lease != null and !note.read_only)
+                    try self.mountMore(scope, note_controls, &.{
+                        copy,
+                        try self.menuItem(scope, "移动到", .{ .manage = .{ .move = note_target } }, false),
+                        try self.menuItem(scope, "删除", .{ .manage = .{ .delete = note_target } }, true),
+                    }, "notes.document.more")
+                else
+                    try self.mountMore(scope, note_controls, &.{copy}, "notes.document.more");
                 try self.mountTreeActions(scope, note_row, note_controls, note_menu);
             }
         }
@@ -2029,6 +2038,24 @@ const View = struct {
             changed = true;
         }
         return changed;
+    }
+
+    fn copyReferenceItem(self: *View, scope: *ui.Scope, key: model.NoteKey, title: []const u8) !ui.widgets.MenuItem {
+        const Copy = struct {
+            view: *View,
+            key: model.NoteKey,
+            title: *ui.Signal([]const u8),
+            fn click(item: *@This()) void {
+                const v = item.view;
+                // Use the displayed metadata only. Copying never opens or saves
+                // the document and must not consume a pending editor draft.
+                const link = @import("reference.zig").markdown(v.cx.allocator, item.title.peek(), item.key) catch |err| return v.showError(err);
+                defer v.cx.allocator.free(link);
+                if (!ui.platform_services.clipboardSetText(v.cx.system_sdk, link)) v.showError(error.ClipboardUnavailable);
+            }
+        };
+        const item = try scope.createState(Copy, .{ .view = self, .key = key, .title = try scope.createText(title, .{}) });
+        return .{ .label = "复制笔记引用", .on_click = self.cx.on(Copy, item, Copy.click) };
     }
 
     fn menuItem(self: *View, scope: *ui.Scope, label: []const u8, action: Action, danger: bool) !ui.widgets.MenuItem {

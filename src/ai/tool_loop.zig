@@ -242,9 +242,17 @@ pub const Loop = struct {
             self.tool_table = try dynamic.cloneTable(table, self.allocator);
             self.request.tool_table = &self.tool_table.?;
         }
+        var preceding_calls: []const provider.ToolCall = &.{};
         for (input.messages) |message| {
+            if (message.role != .tool) preceding_calls = message.tool_calls;
             var owned = message;
-            owned.content = try a.dupe(u8, message.content);
+            // Fresh loops have no live delivery guard for previous automatic
+            // reads. Keep the call identity, not its stale private payload.
+            // A newly submitted pointer will perform its own authorized read.
+            const past_note = if (message.role == .tool and message.tool_call_id != null and std.mem.startsWith(u8, message.tool_call_id.?, "noteref_")) for (preceding_calls) |call| {
+                if (std.mem.eql(u8, call.name, "host__notes_uread") and std.mem.eql(u8, call.id, message.tool_call_id.?)) break true;
+            } else false else false;
+            owned.content = try a.dupe(u8, if (past_note) "[Prior note reference: submit the link again to read the current authorized revision.]" else message.content);
             owned.file_reference_spans = try a.dupe(file_references.Span, message.file_reference_spans);
             if (message.tool_call_id) |id| owned.tool_call_id = try a.dupe(u8, id);
             owned.tool_calls = try self.copyCalls(message.tool_calls);

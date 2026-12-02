@@ -248,7 +248,7 @@ pub const Inbox = struct {
             if (!std.meta.eql(prior.receipt.original, original)) return error.SubmissionConflict;
             const prior_message = prior.payload.messages[0];
             if (!std.meta.eql(prior_message.skill, message.skill)) return error.SubmissionConflict;
-            if (prior_message.workspace_reselect_required != message.workspace_reselect_required) return error.SubmissionConflict;
+            if (prior_message.workspace_reselect_required != message.workspace_reselect_required or prior_message.note_prompt_bytes != message.note_prompt_bytes) return error.SubmissionConflict;
             if (prior.receipt.mode != mode or !std.mem.eql(u8, prior_message.content, message.content) or prior_message.images.len != message.images.len or prior_message.offloaded_images.len != message.offloaded_images.len or !std.meta.eql(prior_message.image_owner, message.image_owner) or prior_message.image_transform != message.image_transform) return error.SubmissionConflict;
             for (prior_message.images, message.images) |left, right| if (!sameImage(left, right)) return error.SubmissionConflict;
             for (prior_message.offloaded_images, message.offloaded_images) |left, right| if (!sameImage(left.reference, right.reference) or !std.meta.eql(left.owner, right.owner)) return error.SubmissionConflict;
@@ -589,6 +589,7 @@ fn validateMessage(message: provider.Message) !void {
     // Host context notices (board post wakes, stall wakes) ride the same
     // admission as user input so an idle conversation starts its next round;
     // consumers classify them by origin, never as user speech.
+    if (message.note_prompt_bytes > message.content.len or (message.note_prompt_bytes != 0 and message.origin != .user_or_tool)) return error.InvalidSubmission;
     const user_origin = message.origin == .user_or_tool or message.origin == .host_context_notice;
     if (message.role != .user or !user_origin or message.tool_calls.len != 0 or message.tool_call_id != null or !std.unicode.utf8ValidateSlice(message.content) or message.images.len +| message.offloaded_images.len > @import("image_attachments.zig").max_count) return error.InvalidSubmission;
 }

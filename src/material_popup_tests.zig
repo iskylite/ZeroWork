@@ -445,3 +445,40 @@ test "native primary paint follows all builtins and removes emphasis while disab
         try std.testing.expect(button.behavior.interaction.a11y.?.disabled);
     }
 }
+
+test "retained AI composer keeps inline corners and restores floating material" {
+    const S = @import("ui/ai_assistant_styles.zig");
+    const a = std.testing.allocator;
+    const initial = theme.currentName();
+    defer theme.select(initial);
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(880, 650);
+    try cx.setTestFrameStep(16);
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    const root = try ui.box(cx, .{ .height = .fill(), .width = .fill() }, .{});
+    cx.root = root;
+    try @import("ui/layer_materials.zig").Policy.mount(cx, scope);
+    const card = try ui.box(cx, S.panel(cx.tokens), .{});
+    try root.appendChild(a, card);
+    const input = try ui.boxStyled(cx, S.composer, .{});
+    S.finishComposer(cx, input);
+    try card.appendChild(a, input);
+    const publication = try cx.bindState(shell.ThemePublication, .{});
+    for ([_][]const u8{ "light", "dark" }) |preset| {
+        theme.selectTokens(@import("config/theme_registry.zig").builtinTokens(preset));
+        publication.publish(cx, theme.widgetTheme(theme.currentName()));
+        for ([_]bool{ false, true, false, true }) |embedded| {
+            S.panelMaterial(cx, card, embedded);
+            _ = frame(cx); // Include the global material pass, not just the style setter.
+            try std.testing.expectEqual(!embedded, card.style.glass_params() != null);
+            const shadow = for (card.style.shadowSlice()) |item| {
+                if (item.color.a != 0) break true;
+            } else false;
+            try std.testing.expectEqual(!embedded, shadow);
+            try std.testing.expectEqual(@as(f32, 10), input.style.effectiveRadius());
+            try std.testing.expect(input.style.overflow == .visible and !input.style.overflow_hidden);
+        }
+    }
+}
