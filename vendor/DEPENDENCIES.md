@@ -5,11 +5,11 @@
 - Upstream: https://github.com/version-next/zenit
 - Revision: `9c1ba9bfea58210404e447b04b6ff25b6442f0ff`
 - Package: `zenit` (`dev/zig-0.17.0`, complete source snapshot tracked by ZeroWork)
-- Local patch revision: `note-native-editor-bridge` (includes the select placement boundary patch; upstream revision and license unchanged)
+- Local patch revision: `note-native-editor-bridge` (includes selection placement and rich-text IME composition fixes; upstream revision and license unchanged)
 - Minimum Zig: `0.17.0`
 - License: GPL-3.0-only (commercial alternative documented upstream)
 - Canonical source files: `3509` (tracked sources plus declared working-tree additions)
-- Canonical tracked-tree SHA-256: `fd2dc6f2e8879f2754ff2bd92e2fce43b75b59a103c2db5749908378d87fdb2f`
+- Canonical tracked-tree SHA-256: `41be6e60dd7e6ccb901f41d6fc844e9b51a2546c80fdff95a058768213383541`
 - Hash algorithm: sort and deduplicate `git ls-files --cached --others --exclude-standard vendor/zenit`; for each path hash big-endian u64 path length, path relative to `vendor/zenit`, big-endian u64 content length, then raw content bytes
 - Project decision: GPL-3.0-only use authorized for current development; distribution obligations remain active.
 

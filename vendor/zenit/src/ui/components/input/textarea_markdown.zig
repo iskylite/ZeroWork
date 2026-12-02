@@ -262,7 +262,9 @@ pub const Presentation = struct {
 
     fn line(self: *Presentation, doc: *const Document, index: usize, raw: []const u8) !?markdown.LiveLine {
         try self.refreshCode(doc);
-        if (self.composing) |range| if (index >= range.start and index <= range.end) return null;
+        // Ordinary marked text is an overlay on the projection, not an edit
+        // to Markdown. A multi-line replacement still uses source rows.
+        if (self.composing) |range| if (range.start != range.end and index >= range.start and index <= range.end) return null;
         const kind: markdown.LiveCode = if (self.provider != null) .prose else self.code.items[index];
         if (self.provider == null and kind == .prose and std.mem.indexOfAny(u8, raw, "#>*+_-~`[\\") == null) return null;
         const key: ProjectionKey = .{
@@ -470,9 +472,9 @@ pub const Presentation = struct {
         const provider = self.provider orelse return null;
         const get = provider.row orelse return null;
         if (!std.math.isFinite(width) or width <= 0) return null;
-        if (self.composing) |range| if (index >= range.start and index <= range.end) return null;
+        if (self.composing) |range| if (range.start != range.end and index >= range.start and index <= range.end) return null;
         const key: RowKey = .{ .revision = doc.revision, .index = index, .width = width, .head = self.caret, .tail = self.anchor };
-        if (self.row_key) |old| if (std.meta.eql(old, key)) return self.row_cache;
+        if (self.row_key) |old| if (std.meta.eql(old, key)) return self.visibleCells(index);
         self.row_key = null;
         if (self.row_arena == null) self.row_arena = std.heap.ArenaAllocator.init(self.projection.child_allocator);
         const arena = &self.row_arena.?;
@@ -510,7 +512,20 @@ pub const Presentation = struct {
             self.row_cache = row;
         }
         self.row_key = key;
-        return self.row_cache;
+        return self.visibleCells(index);
+    }
+
+    // Keep the native cell row as long as composition is entirely inside
+    // one cell. A pipe/delimiter edit or cross-cell replacement is a source edit.
+    fn visibleCells(self: *const Presentation, index: usize) ?Projection.Row {
+        const row = self.row_cache orelse return null;
+        if (self.composing) |range| if (index >= range.start and index <= range.end) {
+            const head = self.caret orelse return null;
+            const tail = self.anchor orelse head;
+            for (row.cells) |cell| if (@min(head, tail) >= cell.start and @max(head, tail) <= cell.end) return row;
+            return null;
+        };
+        return row;
     }
 
     pub fn cellSegment(self: *const Presentation, doc: *const Document, c: Projection.Cell) Segment {
@@ -862,6 +877,43 @@ pub const Segment = struct {
         return std.math.clamp(byte, self.source_start, self.source_end) - self.source_start;
     }
 
+    /// Compose in display coordinates while keeping the source and its
+    /// reversible mapping untouched. This result is used only for paint
+    /// and the marked-text cursor, never for editing the document.
+    pub fn withPreedit(self: Segment, a: std.mem.Allocator, lower: usize, upper: usize, marked: []const u8) !struct { segment: Segment, insert: usize } {
+        const from = self.projected.sourceToDisplay(lower - self.line_start) - self.display_start;
+        const to = self.projected.sourceToDisplay(upper - self.line_start) - self.display_start;
+        const text = try std.mem.concat(a, u8, &.{ self.text[0..from], marked, self.text[to..] });
+        if (text.len > std.math.maxInt(u32)) return error.OutOfMemory;
+        var spans: std.ArrayList(core.TextSpan) = .empty;
+        var inherited = false;
+        for (self.spans) |span| {
+            var style = span;
+            // Prefer the run at the insertion point, or the preceding run
+            // at the end of the row. Do not stretch a preceding run over a
+            // following run at a shared boundary.
+            const owns_mark = !inherited and span.start <= from and
+                (from < span.end or (from == span.end and from == self.text.len));
+            if (owns_mark) inherited = true;
+            if (span.end <= from and !owns_mark) {
+                try spans.append(a, style);
+                continue;
+            }
+            if (span.start >= to and !owns_mark) {
+                style.start = @intCast(span.start - (to - from) + marked.len);
+                style.end = @intCast(span.end - (to - from) + marked.len);
+            } else {
+                style.start = @intCast(@min(span.start, from) + if (!owns_mark and span.start >= from) marked.len else @as(usize, 0));
+                style.end = @intCast(if (span.end >= to) span.end - (to - from) + marked.len else from + @as(usize, if (owns_mark) marked.len else 0));
+            }
+            if (style.start < style.end) try spans.append(a, style);
+        }
+        var shown = self;
+        shown.text = text;
+        shown.spans = spans.items;
+        return .{ .segment = shown, .insert = from };
+    }
+
     pub fn paint(self: Segment, cx: *core.Cx, node: *core.Node, color: core.Color, line_height: f32) !void {
         const text = try cx.allocator.dupe(u8, self.text);
         errdefer cx.allocator.free(text);
@@ -883,6 +935,14 @@ pub const Segment = struct {
     /// Mirror the text renderer's run boundaries. CoreText supplies grapheme
     /// and bidi caret geometry for each run, including italic and mono faces.
     pub fn visualLine(self: Segment, cx: *core.Cx, a: std.mem.Allocator) !coordinates.VisualLine {
+        return self.shape(cx, a, true);
+    }
+
+    pub fn markedVisualLine(self: Segment, cx: *core.Cx, a: std.mem.Allocator) !coordinates.VisualLine {
+        return self.shape(cx, a, false);
+    }
+
+    fn shape(self: Segment, cx: *core.Cx, a: std.mem.Allocator, source_coordinates: bool) !coordinates.VisualLine {
         var stops: std.ArrayList(coordinates.CaretStop) = .empty;
         var x: f32 = 0;
         var run_start: u32 = 0;
@@ -908,7 +968,7 @@ pub const Segment = struct {
             try stops.ensureUnusedCapacity(a, line.caret_stops.len);
             for (line.caret_stops) |stop| {
                 var mapped = stop;
-                mapped.position.byte.value = self.sourceOffset(run_start + stop.position.byte.value);
+                mapped.position.byte.value = if (source_coordinates) self.sourceOffset(run_start + stop.position.byte.value) else run_start + stop.position.byte.value;
                 mapped.x.value += x + first.left;
                 if (stops.items.len > 0) {
                     const last = stops.items[stops.items.len - 1];
@@ -919,7 +979,7 @@ pub const Segment = struct {
             x += line.width + first.left + first.right;
             if (run_end >= self.text.len) return .{
                 .source_start = .{ .value = 0 },
-                .source_end = .{ .value = self.source_end - self.source_start },
+                .source_end = .{ .value = if (source_coordinates) self.source_end - self.source_start else self.text.len },
                 .caret_stops = stops.items,
                 .width = x,
                 .base_direction = if (run_start == 0) line.base_direction else .ltr,

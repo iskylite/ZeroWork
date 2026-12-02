@@ -1822,19 +1822,79 @@ pub const TextareaState = struct {
     const ImeVisualGeometry = struct {
         line: text_coordinates.VisualLine,
         insert_offset: usize,
+        x: f32 = 0,
     };
+
+    const RichPreedit = struct { segment: live_markdown.Segment, insert: usize };
+
+    fn composeProjectedPreedit(self: *TextareaState, projected: live_markdown.Segment, a: Allocator, lower: usize) !?RichPreedit {
+        var upper = lower;
+        if (self.ime_replacement) |replacement| {
+            if (replacement.start != lower or replacement.end > projected.source_end) return null;
+            upper = replacement.end;
+        }
+        const composed = try projected.withPreedit(a, lower, upper, self.preeditText());
+        return .{ .segment = composed.segment, .insert = composed.insert };
+    }
+
+    fn cellPreedit(self: *TextareaState, a: Allocator, segment: live_markdown.Segment) !?RichPreedit {
+        const lower = self.cursor.offset;
+        if (!self.hasImePreedit() or lower < segment.source_start or lower > segment.source_end) return null;
+        return self.composeProjectedPreedit(segment, a, lower);
+    }
+
+    fn cellPreeditOrigin(self: *TextareaState, rich: RichPreedit, line: text_coordinates.VisualLine, origin: f32, left: f32, right: f32) f32 {
+        const target: text_coordinates.TextPosition = .{
+            .byte = .{ .value = rich.insert + self.effectiveImeCursorOffset() },
+            .affinity = .downstream,
+        };
+        const stop = (line.positionToCaret(target) catch null) orelse return origin;
+        const x = origin + stop.x.value;
+        if (right - left <= 4) return origin;
+        return origin + std.math.clamp(x, left + 2, right - 2) - x;
+    }
+
+    fn richPreedit(self: *TextareaState, a: Allocator, row: usize, start: usize, end: usize, insert: usize) !?RichPreedit {
+        const presentation = if (self.markdown) |*value| value else return null;
+        const projected = try presentation.segment(a, self.doc, row, start, end) orelse return null;
+        const lower = start + insert;
+        const upper = if (self.ime_replacement) |replacement| @min(replacement.end, end) else lower;
+        const composed = try projected.withPreedit(a, lower, upper, self.preeditText());
+        return .{ .segment = composed.segment, .insert = composed.insert };
+    }
 
     fn imeVisualGeometry(self: *TextareaState, geometry: VisualSegment) ?ImeVisualGeometry {
         if (!self.hasImePreedit()) return null;
         const info = self.wrap_map.displayLineInfo(geometry.display_line, self.doc);
         const insert = self.imeInsertOffsetForSegment(info.buffer_line, geometry.start, geometry.end) orelse return null;
+        const cx = self.cx_ref orelse return null;
+        if (self.markdown) |*presentation| {
+            const arena = presentation.geometry.allocator();
+            if (geometry.viewport != null) {
+                const width = self.wrap_map.wrap_width;
+                if (presentation.cells(self.doc, info.buffer_line, width) catch null) |row| {
+                    const vp = presentation.viewOf(self.doc, info.buffer_line, row, width);
+                    for (row.cells) |cell| {
+                        const rich = (self.cellPreedit(arena, presentation.cellSegment(self.doc, cell)) catch return null) orelse continue;
+                        const line = rich.segment.markedVisualLine(cx, arena) catch return null;
+                        const origin = presentation.textOrigin(self.doc, cell, vp);
+                        const left = @max(0, cell.left - vp.x);
+                        const right = @min(width, cell.left + cell.width - vp.x);
+                        return .{ .line = line, .insert_offset = rich.insert, .x = self.cellPreeditOrigin(rich, line, origin, left, right) };
+                    }
+                }
+            }
+            if (self.richPreedit(arena, info.buffer_line, geometry.start, geometry.end, insert) catch null) |rich| {
+                const line = rich.segment.markedVisualLine(cx, arena) catch return null;
+                return .{ .line = line, .insert_offset = rich.insert };
+            }
+        }
         const text = self.doc.getText();
         const composed = self.composeSegmentWithImeChecked(text[geometry.start..geometry.end], insert) catch return null;
         // OOM in the dynamic composition path returns the unmodified segment;
         // never fabricate preedit offsets outside that source.
         const removed = if (self.ime_replacement) |replacement| replacement.removedInSegment(geometry.start, geometry.end - geometry.start) else 0;
         if (composed.len < geometry.end - geometry.start - removed + self.ime_preedit_len) return null;
-        const cx = self.cx_ref orelse return null;
         const line = cx.text.visualLine(.{
             .text = composed,
             .font_family = "system",
@@ -2543,6 +2603,8 @@ fn paintTextareaRow(state: *TextareaState, item_node: *Node, index: usize, cx: *
             item_node.setText(.{});
             const ww = state.wrap_map.wrap_width;
             const vp = presentation.viewOf(state.doc, info.buffer_line, row, ww);
+            var scratch = std.heap.ArenaAllocator.init(cx.allocator);
+            defer scratch.deinit();
             for (row.cells) |cell| {
                 const left = @max(0, cell.left - vp.x);
                 const right = @min(ww, cell.left + cell.width - vp.x);
@@ -2551,15 +2613,23 @@ fn paintTextareaRow(state: *TextareaState, item_node: *Node, index: usize, cx: *
                 errdefer cx.destroyDetached(child);
                 child.meta.ownership.meta.test_id = "textarea.cell";
                 if (cell.background) |color| child.setBackground(color);
-                const dx = presentation.textOrigin(state.doc, cell, vp) - left;
-                const width = presentation.textWidth(state.doc, cell);
+                const origin = presentation.textOrigin(state.doc, cell, vp);
+                var dx = origin - left;
+                const base = presentation.cellSegment(state.doc, cell);
+                const rich = try state.cellPreedit(scratch.allocator(), base);
+                const shown = if (rich) |value| value.segment else base;
+                const width = if (rich) |value| blk: {
+                    const line = try shown.markedVisualLine(cx, scratch.allocator());
+                    dx = state.cellPreeditOrigin(value, line, origin, left, right) - left;
+                    break :blk line.width;
+                } else presentation.textWidth(state.doc, cell);
                 if (@abs(dx) > 0.01 or width > right - left) {
                     const text = try box(cx, .{ .position = .absolute, .inset = .{ .left = .{ .px = dx }, .top = .{ .px = 0 } }, .width = .{ .px = @max(1, width + 1) }, .height = .{ .px = state.line_height }, .hit_behavior = .pass_through }, .{});
                     errdefer cx.destroyDetached(text);
-                    try presentation.cellSegment(state.doc, cell).paint(cx, text, presentation.options.text_color, state.line_height);
+                    try shown.paint(cx, text, presentation.options.text_color, state.line_height);
                     try child.appendChild(cx.allocator, text);
                 } else {
-                    try presentation.cellSegment(state.doc, cell).paint(cx, child, presentation.options.text_color, state.line_height);
+                    try shown.paint(cx, child, presentation.options.text_color, state.line_height);
                 }
                 try item_node.appendChild(cx.allocator, child);
             }
@@ -2569,11 +2639,27 @@ fn paintTextareaRow(state: *TextareaState, item_node: *Node, index: usize, cx: *
     const txt = state.doc.getText();
     var line_content = if (seg.start <= seg.end and seg.end <= txt.len) txt[seg.start..seg.end] else "";
     if (state.imeInsertOffsetForSegment(info.buffer_line, seg.start, seg.end)) |insert_offset| {
+        var scratch = std.heap.ArenaAllocator.init(cx.allocator);
+        defer scratch.deinit();
+        if (try state.richPreedit(scratch.allocator(), info.buffer_line, seg.start, seg.end, insert_offset)) |rich| {
+            try rich.segment.paint(cx, text_node, state.markdown.?.options.text_color, state.line_height);
+            return;
+        }
         line_content = try state.composeSegmentWithImeChecked(line_content, insert_offset);
     } else if (state.ime_replacement != null and
         (state.markdown == null or state.ime_replacement.?.removedInSegment(seg.start, line_content.len) > 0))
     {
         const replacement = state.ime_replacement.?;
+        if (state.markdown) |*presentation| {
+            var scratch = std.heap.ArenaAllocator.init(cx.allocator);
+            defer scratch.deinit();
+            const a = scratch.allocator();
+            if (try presentation.segment(a, state.doc, info.buffer_line, seg.start, seg.end)) |projected| {
+                const erased = try projected.withPreedit(a, std.math.clamp(replacement.start, seg.start, seg.end), @min(replacement.end, seg.end), "");
+                try erased.segment.paint(cx, text_node, presentation.options.text_color, state.line_height);
+                return;
+            }
+        }
         try state.ime_render_buffer.resize(state.allocator, line_content.len);
         line_content = replacement.compose(line_content, seg.start, "", false, state.ime_render_buffer.items);
     } else if (state.markdown) |*presentation| {
@@ -3027,11 +3113,11 @@ fn textareaBeforeRender(node: *Node) void {
                         .affinity = .downstream,
                     };
                     if (ime_geometry.line.positionToCaret(position) catch null) |caret| {
-                        cursor_x = caret.x.value;
+                        cursor_x = ime_geometry.x + caret.x.value;
                     } else {
                         for (ime_geometry.line.caret_stops) |stop| {
                             if (stop.position.byte.value == composed_byte) {
-                                cursor_x = stop.x.value;
+                                cursor_x = ime_geometry.x + stop.x.value;
                                 break;
                             }
                         }
@@ -3073,7 +3159,7 @@ fn textareaBeforeRender(node: *Node) void {
                     if (storage) |rects| {
                         defer state.allocator.free(rects);
                         const resolved = ime.line.selectionRects(.{ .value = ime.insert_offset + begin }, .{ .value = ime.insert_offset + end }, rects) catch rects[0..0];
-                        for (resolved) |rect| placements.append(state.allocator, .{ .display_line = geometry.display_line, .rect = rect }) catch {};
+                        for (resolved) |rect| placements.append(state.allocator, .{ .display_line = geometry.display_line, .rect = .{ .x = ime.x + rect.x, .width = rect.width } }) catch {};
                     }
                 }
             }
@@ -3124,7 +3210,7 @@ fn textareaBeforeRender(node: *Node) void {
                     if (storage_optional) |storage| {
                         defer state.allocator.free(storage);
                         const resolved = ime_geometry.line.selectionRects(.{ .value = ime_geometry.insert_offset }, .{ .value = ime_geometry.insert_offset + state.ime_preedit_len }, storage) catch storage[0..0];
-                        rects.appendSlice(state.allocator, resolved) catch {};
+                        for (resolved) |rect| rects.append(state.allocator, .{ .x = ime_geometry.x + rect.x, .width = rect.width }) catch {};
                     }
                 }
             }

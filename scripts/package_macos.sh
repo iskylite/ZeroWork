@@ -26,6 +26,12 @@ PY
 read -r VERSION SHORT_VERSION BUILD_VERSION UPDATE_ARTIFACTS <<EOF
 $VERSION_INFO
 EOF
+DMG_ONLY=0
+if [ "${1:-}" = "--dmg-only" ]; then
+  DMG_ONLY=1
+  UPDATE_ARTIFACTS=0
+  shift
+fi
 OUT="${1:-$ROOT/dist}"
 ZIP="$OUT/ZeroWork-$VERSION-arm64.zip"
 FEED="$OUT/update.json"
@@ -134,6 +140,10 @@ if [ "$UPDATE_ARTIFACTS" -eq 1 ]; then
     *) echo "Upload all assets to a draft stable Release before publishing it as Latest." ;;
   esac
 else
-  echo "Prerelease DMG only: no ZIP or stable automatic update manifest was generated."
+  if [ "$DMG_ONLY" -eq 1 ]; then
+    echo "Local DMG only: no ZIP or automatic update manifest was generated."
+  else
+    echo "Prerelease DMG only: no ZIP or stable automatic update manifest was generated."
+  fi
 fi
 echo "Created $DMG"

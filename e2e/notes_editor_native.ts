@@ -950,6 +950,11 @@ async function compose() {
     const observed = (await editor(body)).input;
     return observed.ime_phase === 'composing' && observed.ime_preedit_len === 2 ? observed : null;
   }, 10000);
+  // Inspect the actual cell tree while the marked text is still active.
+  // A source fallback would replace this entire row with pipe-delimited text.
+  const markedCell = await h.waitFor(async () => await nativeCell(tail + 'ni') ?? null, 10000);
+  assert.equal(markedCell.rect.y, cell.rect.y);
+  assert.equal(markedCell.rect.w, cell.rect.w);
   caretOnRow(composing);
   assert((await h.imeCommit('你')).ok);
   const original = Buffer.from(body, 'utf8');
@@ -1215,7 +1220,7 @@ async function plainCrlf() {
 // A settled buffer alone cannot catch Markdown flicker. Inspect the actual
 // native glyph-label row separately from its source, across caret repaints.
 async function typing() {
-  const active = await visible(editorId);
+  let active = await visible(editorId);
   let source = '', samples = 0;
   async function paint(label: string, duration = 0) {
     const start = performance.now();
@@ -1250,11 +1255,72 @@ async function typing() {
   await editor(source);
   await press('z', {cmd:true}); await paint('你');
   await press('z', {cmd:true,shift:true}); await paint('你好');
+  // Composing after a populated heading must preserve both Markdown
+  // projection and native candidate-caret position.
+  const caretBefore = (await editor(source)).input.cursor_rect;
+  assert((await h.imePreedit('jie guo', 7)).ok);
+  await paint('你好jie guo');
+  const during = (await editor(source)).input.cursor_rect;
+  assert(caretBefore && during && Math.abs(during.y - caretBefore.y) <= 1
+    && Math.abs(during.h - caretBefore.h) <= 1 && during.x > caretBefore.x);
+  assert((await h.imePreedit('', 0)).ok);
+  await paint('你好');
+  assert((await h.imePreedit('jie', 3)).ok);
+  await paint('你好jie');
+  assert((await h.imeCommit('结')).ok);
+  source += '结';
+  await paint('你好结');
   await press('s', {cmd:true});
   await savedBody(await noteRecord(),source);
   await reopen(source, 'typing-reopen');
+  active = await visible(editorId);
   assert((await h.stats()).renderer_backend === 'metal', 'native Metal app baseline');
-  console.log(`PASS native heading typing: ${samples} native painted-label observations; two 1150ms windows, literal delimiter, marked/cancel/commit, rich result, undo/redo and restart; app-directed synthetic input, not Apple Pinyin.`);
+  phase = 'shared projection: list, task, quote, strong, emphasis, strike, code and link';
+  const cases = [
+    ['- 列表', '列表'],
+    ['9. 有序', '有序'],
+    ['- [x] 完成', '完成'],
+    ['> 引用', '引用'],
+    ['**加粗** 正文', '加粗 正文'],
+    ['*斜体* 正文', '斜体 正文'],
+    ['~~删除~~ 正文', '删除 正文'],
+    ['`原样` 正文', '原样 正文'],
+    ['[链接](https://example.com) 正文', '链接 正文'],
+  ];
+  for (const [raw, labelSuffix] of cases) {
+    phase = 'rich preedit: ' + raw;
+    await press('a', {cmd:true});
+    await type(raw);
+    await editor(raw);
+    function accepts(label: string) { return label.endsWith(labelSuffix); }
+    const surface = (await h.query(editorId)).find(n => isShown(n) && n.id === active.id);
+    assert(surface);
+    const baseline = nodes(surface).filter(n => isShown(n) && n.text).map(n => n.text).find(accepts);
+    assert(baseline && (baseline !== raw || raw.startsWith('9. ') || raw.startsWith('> ')), `expected rich baseline for ${raw}, got ${baseline}`);
+    assert((await h.imePreedit('ni', 2)).ok);
+    await paint(baseline + 'ni');
+    await editor(raw);
+    assert((await h.imePreedit('', 0)).ok);
+    await paint(baseline);
+  }
+  phase = 'fenced code keeps its native code row while composing';
+  const fenced = '```sh\necho 结果\n```';
+  await press('a', {cmd:true});
+  await type(fenced);
+  await editor(fenced);
+  await press('up', {cmd:true});
+  await press('down');
+  await press('end');
+  assert.equal((await editor(fenced)).input.cursor_pos, bytes('```sh\necho 结果'));
+  await paint('echo 结果');
+  const codeBefore = (await editor(fenced)).input.cursor_rect;
+  assert((await h.imePreedit('ni', 2)).ok);
+  await paint('echo 结果ni');
+  const codeDuring = (await editor(fenced)).input.cursor_rect;
+  assert(codeBefore && codeDuring && codeBefore.y === codeDuring.y && codeDuring.x > codeBefore.x);
+  assert((await h.imePreedit('', 0)).ok);
+  await paint('echo 结果');
+  console.log(`PASS native Note typing: ${samples} painted-label samples; heading geometry, inline and block Markdown, cancellation, commit, undo/redo and exact save/reopen. Synthetic IME, not Apple Pinyin.`);
 }
 
 async function structure() {
