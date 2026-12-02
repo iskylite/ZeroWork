@@ -96,6 +96,9 @@ pub const Projection = struct {
 
 pub const Presentation = struct {
     provider: ?Projection = null,
+    /// Document editors with a separate scrollbar channel can resolve code
+    /// wrapping against the same native font used to paint their mono runs.
+    native_wrap_cx: ?*core.Cx = null,
     row_arena: ?std.heap.ArenaAllocator = null,
     row_key: ?RowKey = null,
     row_cache: ?Projection.Row = null,
@@ -748,7 +751,11 @@ pub const Presentation = struct {
         errdefer offsets.deinit(a);
         var start: u32 = 0;
         while (start < projected.text.len) {
-            start = layout.nextWordWrapBoundary(projected.text, start, width, projected.font_size, projected.font_weight, projected.spans);
+            const proposed = layout.nextWordWrapBoundary(projected.text, start, width, projected.font_size, projected.font_weight, projected.spans);
+            start = if (self.native_wrap_cx) |cx|
+                if (uniformMonospace(projected)) try nativeCodeBoundary(a, cx, projected, start, proposed, width) else proposed
+            else
+                proposed;
             if (start >= projected.text.len) break;
             const source = projected.displayToSource(start);
             if (source == 0 or source >= raw.len) continue;
@@ -756,6 +763,47 @@ pub const Presentation = struct {
             try offsets.append(a, @intCast(source));
         }
         return try offsets.toOwnedSlice(a);
+    }
+
+    fn uniformMonospace(shown: markdown.LiveLine) bool {
+        var covered: usize = 0;
+        for (shown.spans) |span| {
+            if (span.start != covered or !span.use_monospace_font or span.use_italic_font or
+                (span.font_weight != null and span.font_weight.? != shown.font_weight) or
+                span.inline_box_padding_left != 0 or span.inline_box_padding_right != 0) return false;
+            covered = span.end;
+        }
+        return covered == shown.text.len and covered != 0;
+    }
+
+    fn nativeCodeBoundary(a: std.mem.Allocator, cx: *core.Cx, shown: markdown.LiveLine, start: u32, proposed: u32, width: f32) !u32 {
+        if (proposed <= start or proposed > shown.text.len) return proposed;
+        const full = cx.text.visualLine(.{ .text = shown.text[start..proposed], .font_family = "system", .font_size = shown.font_size, .font_weight = shown.font_weight, .use_monospace = true }) catch return proposed;
+        if (full.width <= width + 0.01) return proposed;
+        // Before-render wrapping can run outside layout's native measurement
+        // hook. Its fallback may pack too many code glyphs onto a row. Shrink
+        // that row at a grapheme boundary using actual native font advances;
+        // all remaining bytes become the next display row.
+        const grapheme = @import("text_core").grapheme;
+        var boundaries: std.ArrayList(u32) = .empty;
+        defer boundaries.deinit(a);
+        var cursor = grapheme.BoundaryCursor.init(shown.text);
+        var byte: usize = start;
+        while (byte < proposed) {
+            byte = cursor.next(byte);
+            if (byte > proposed) break;
+            try boundaries.append(a, @intCast(byte));
+        }
+        if (boundaries.items.len == 0) return proposed;
+        var lo: usize = 0;
+        var hi = boundaries.items.len;
+        while (lo < hi) {
+            const mid = lo + (hi - lo) / 2;
+            const shaped = cx.text.visualLine(.{ .text = shown.text[start..boundaries.items[mid]], .font_family = "system", .font_size = shown.font_size, .font_weight = shown.font_weight, .use_monospace = true }) catch return proposed;
+            if (shaped.width <= width + 0.01) lo = mid + 1 else hi = mid;
+        }
+        // A single oversized grapheme remains editable; never split or drop it.
+        return boundaries.items[@max(lo, 1) - 1];
     }
 
     pub fn segment(self: *Presentation, a: std.mem.Allocator, doc: *const Document, index: usize, start: usize, end: usize) !?Segment {

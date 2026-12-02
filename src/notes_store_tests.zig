@@ -23,6 +23,27 @@ test "notes last document survives store reopen and ignores deleted targets" {
     try expectEqual(@as(?model.NoteKey, null), store.lastNote());
 }
 
+test "notes opening document falls back to an existing visible note without creating content" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var store = try Store.init(a, io, tmp.dir);
+    defer store.deinit();
+    try expectEqual(@as(?model.NoteKey, null), store.openingNote());
+    const library = try store.createLibrary("工作");
+    const older = try store.createNote(library, null, "部署");
+    try expectEqual(older, store.openingNote().?);
+    const chosen = try store.createNote(library, null, "排查");
+    try store.rememberNote(chosen);
+    try expectEqual(chosen, store.openingNote().?);
+    _ = try store.changeNote(chosen, 1, .delete);
+    try expectEqual(older, store.openingNote().?);
+    _ = try store.changeNote(older, 1, .delete);
+    try expectEqual(@as(?model.NoteKey, null), store.openingNote());
+    const ids = try store.listLibraryIds(a, .active);
+    defer a.free(ids);
+    try expectEqual(@as(usize, 1), ids.len);
+}
+
 test "notes hierarchy enforces two levels for every document and directory operation" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();

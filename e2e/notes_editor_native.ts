@@ -200,8 +200,12 @@ async function openNotes() {
   await click('session.menu.notes');
   await visible('notes.workspace');
 }
-async function createObject(name: string) {
-  await click('notes.document.empty');
+async function createObject(name: string, document = false) {
+  if (document) {
+    const row = await visible('notes.directory.row');
+    assert((await h.mouseMove(row.rect.x + row.rect.w / 2, row.rect.y + row.rect.h / 2)).ok);
+    await click('notes.directory.add-document');
+  } else await click('notes.directory.add');
   await click('notes.directory.name');
   await type(name);
   await click('notes.directory.confirm');
@@ -210,7 +214,7 @@ async function createObject(name: string) {
 async function freshNote() {
   await openNotes();
   await createObject(libraryName);
-  await createObject(noteName);
+  await createObject(noteName, true);
   await h.waitFor(async () => (await h.query('notes.title')).some(node => isShown(node) && nodeText(node).includes(noteName)) || null, 10000);
   await enterBody();
   await editor('');
@@ -1471,6 +1475,7 @@ async function codeBlocks() {
   await press('a', {cmd:true});
   await type('```shell'); await press('return');
   await editor('```shell\n\n```\n');
+  assert(nodeText(await visible('notes.code.language')).includes('shell'), 'automatic empty fence already has its code header');
   await type('echo 你好');
   const source = '```shell\necho 你好\n```\n';
   await editor(source);
@@ -1514,7 +1519,25 @@ async function codeBlocks() {
   await editor(source);
   await press('down'); await press('end');
   assert(nodeText(await visible('notes.code.language')).includes('shell'));
-  console.log('PASS native Note code blocks: bare h3 Return numbering, automatic shell fence, language, copy, wrap, collapse/expand, scrollbar gutter and automatic last-document restore.');
+  phase = 'typed middle fence closes before existing sections and another code block';
+  const before = '# 已有章节\n\n\n### 2.4.2 单机测试后RAS\n\n```shell\necho old\n```\n后记';
+  await press('a', {cmd:true}); await type(before);
+  await press('up', {cmd:true}); await press('down'); await press('down'); await press('home');
+  assert.equal((await editor(before)).input.cursor_pos, bytes('# 已有章节\n\n'));
+  for (const char of '```txt') { await type(char); await h.inputState(editorId); }
+  const authored = '# 已有章节\n\n```txt\n### 2.4.2 单机测试后RAS\n\n```shell\necho old\n```\n后记';
+  await editor(authored); await press('return');
+  const closed = '# 已有章节\n\n```txt\n\n```\n\n### 2.4.2 单机测试后RAS\n\n```shell\necho old\n```\n后记';
+  await editor(closed);
+  await h.waitFor(async () => {
+    const painted = nodes(await visible(editorId)).filter(isShown).map(node => node.text ?? '').join('');
+    return painted.includes('2.4.2 单机测试后RAS') && !painted.includes('### 2.4.2') || null;
+  }, 10000);
+  await press('z', {cmd:true}); await editor(authored);
+  await press('z', {cmd:true,shift:true}); await editor(closed);
+  await press('s', {cmd:true}); await savedBody(await noteRecord(), closed);
+  if (evidence) assert((await h.screenshot(join(evidence, 'notes-code-middle-insert.png'))).ok);
+  console.log('PASS native Note code blocks: bare h3 Return numbering, automatic shell fence, independent txt fence inserted before existing sections, one undo/redo, language, copy, wrap, collapse/expand, scrollbar gutter and automatic last-document restore.');
 }
 
 try {

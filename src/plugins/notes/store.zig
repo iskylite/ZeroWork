@@ -122,6 +122,31 @@ pub const Store = struct {
         return record.value;
     }
 
+    /// Old installations may contain documents without a presentation record.
+    /// Read existing metadata only; never create a library during restoration.
+    pub fn openingNote(self: *Store) ?model.NoteKey {
+        if (self.lastNote()) |key| return key;
+        var arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const libraries = self.listLibraryIds(a, .active) catch return null;
+        var latest: ?model.NoteKey = null;
+        var updated: i64 = std.math.minInt(i64);
+        for (libraries) |library| {
+            const notes = self.listNoteSummaries(a, library, .active) catch continue;
+            for (notes) |note| {
+                const key: model.NoteKey = .{ .library_id = library, .note_id = note.id };
+                const before = if (latest) |old| std.mem.order(u8, &key.library_id.bytes, &old.library_id.bytes) == .lt or
+                    (key.library_id.eql(old.library_id) and std.mem.order(u8, &key.note_id.bytes, &old.note_id.bytes) == .lt) else true;
+                if (note.updated_at > updated or (note.updated_at == updated and before)) {
+                    latest = key;
+                    updated = note.updated_at;
+                }
+            }
+        }
+        return latest;
+    }
+
     pub fn createLibrary(self: *Store, raw_name: []const u8) !model.LibraryId {
         const name = try model.normalizeName(raw_name, model.max_directory_name);
         try self.mutex.lock(self.io);

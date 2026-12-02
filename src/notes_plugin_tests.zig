@@ -19,6 +19,7 @@ test "notes floating quick creation reuses the same renderer in the tab and gate
     defer a.free(path);
     var plugin: notes.Plugin = .{ .allocator = a, .io = io, .data = tmp.dir };
     defer plugin.deinit();
+    try std.testing.expect(!plugin.manifest().workspace_chrome.show_host_sidebar);
     const domain = try app_mod.Domain.initWithContributions(a, false, &.{plugin.manifest()}, &.{plugin.renderer()});
     defer domain.deinit();
     const cx = try ui.Cx.init(a, io);

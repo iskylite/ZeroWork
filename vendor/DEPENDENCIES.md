@@ -9,7 +9,7 @@
 - Minimum Zig: `0.17.0`
 - License: GPL-3.0-only (commercial alternative documented upstream)
 - Canonical source files: `3509` (tracked sources plus declared working-tree additions)
-- Canonical tracked-tree SHA-256: `9e407307e82bf9f41522c4fdb6d5dad2f1ab6e8c9139a83ff0ec0caa422f8de5`
+- Canonical tracked-tree SHA-256: `1fd10922cc484f7e1dfe4e087c5a81d614b099abb8c610d0328e26dd367fe5c7`
 - Hash algorithm: sort and deduplicate `git ls-files --cached --others --exclude-standard vendor/zenit`; for each path hash big-endian u64 path length, path relative to `vendor/zenit`, big-endian u64 content length, then raw content bytes
 - Project decision: GPL-3.0-only use authorized for current development; distribution obligations remain active.
 

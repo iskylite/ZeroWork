@@ -3,6 +3,8 @@
 //! exe 依赖的模块上会传播成重复链接（zenit build.zig 同款警告）。
 // Load the nested host UI contract even under a narrow test filter.
 comptime {
+    _ = @import("notes_scrollbar_tests.zig");
+    _ = @import("workspace_rails_tests.zig");
     _ = @import("ui/mascot_island.zig");
     _ = @import("ui/ai_dock_slot.zig");
     _ = @import("ui/command_history_styles.zig");
@@ -170,4 +172,8 @@ test {
 
 test {
     _ = @import("ai_close_confirmation_view_tests.zig");
+}
+
+test {
+    _ = @import("sidebar_header_tests.zig");
 }

@@ -44,6 +44,7 @@ pub const Plugin = struct {
             .session_factory = .{ .context = self, .vtable = &factory, .poll = poll },
             .workspace_kind = id,
             .content_renderer = id,
+            .workspace_chrome = .{ .show_host_sidebar = false },
         };
     }
 

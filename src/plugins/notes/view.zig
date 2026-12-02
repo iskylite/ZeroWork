@@ -29,6 +29,7 @@ const frames = @import("../../host/frame_texture_sink.zig");
 const queries = @import("queries.zig");
 const S = @import("styles.zig");
 const terminal_search = @import("../../ui/terminal_search.zig");
+const sidebar_header = @import("../../ui/sidebar_header.zig");
 
 const Directory = search_view.Directory;
 const Create = union(enum) { library, folder: Directory, note: Directory };
@@ -41,9 +42,53 @@ const SearchSelection = struct {
 };
 const SearchOrigin = struct { key: ?model.NoteKey, scroll: f32, editor_scroll: ?f32, selection: ?SearchSelection };
 const TreeNote = struct { key: model.NoteKey, folder: ?model.FolderId, title: []const u8, read_only: bool };
+const TreeMetadata = struct {
+    const Library = struct { record: std.json.Parsed(model.Library), notes: []const TreeNote };
+    arena: std.heap.ArenaAllocator,
+    libraries: []const Library = &.{},
+
+    fn load(allocator: std.mem.Allocator, store: *Store) !*TreeMetadata {
+        const self = try allocator.create(TreeMetadata);
+        self.* = .{ .arena = .init(allocator) };
+        errdefer self.deinit(allocator);
+        const a = self.arena.allocator();
+        const ids = try store.listLibraryIds(a, .active);
+        const libraries = try a.alloc(Library, ids.len);
+        for (ids, 0..) |id, index| {
+            libraries[index] = .{ .record = try store.loadLibrary(a, id, .active), .notes = &.{} };
+            self.libraries = libraries[0 .. index + 1];
+            const summaries = try store.listNoteSummaries(a, id, .active);
+            const notes = try a.alloc(TreeNote, summaries.len);
+            for (notes, summaries) |*note, summary| note.* = .{ .key = .{ .library_id = id, .note_id = summary.id }, .folder = summary.folder_id, .title = summary.title, .read_only = summary.read_only };
+            libraries[index].notes = notes;
+        }
+        return self;
+    }
+
+    fn deinit(self: *TreeMetadata, allocator: std.mem.Allocator) void {
+        for (self.libraries) |library| library.record.deinit();
+        self.arena.deinit();
+        allocator.destroy(self);
+    }
+};
 const MoreMenu = struct { button: *ui.Node, open: *ui.Signal(bool), wrapper: *ui.Node };
 const Card = enum { none, tree, outline, search };
 const BodyMode = struct { key: model.NoteKey, read_only: bool, source: bool, can_lock: bool };
+/// Rendering can keep unchanged physical lines while a new whole-document
+/// grammar is pending. This mapping never authorizes source commands or hits.
+const PendingPresentation = struct {
+    const Change = struct { first: usize, removed_lines: usize, inserted_lines: usize, code: bool };
+    base_revision: ?u64 = null,
+    revision: ?u64 = null,
+    changes: std.ArrayList(Change) = .empty,
+
+    fn clear(self: *PendingPresentation) void {
+        self.base_revision = null;
+        self.revision = null;
+        self.changes.clearRetainingCapacity();
+    }
+};
+const PresentedLine = struct { tree: *const markdown_document.Parsed, index: usize, edited: bool = false, code: bool = false };
 /// Viewport resource record, not a parallel document or a hidden reader.
 const ImageSlot = struct {
     offset: usize,
@@ -239,7 +284,8 @@ const View = struct {
     canvas_press: ?CanvasPress = null,
     render_counts: RenderCounts = .{},
     syntax_cache: rich_projection.SyntaxCache = .{},
-    typing_context: ?struct { revision: u64, base_revision: ?u64, index: usize, start: usize, top: bool, isolated: bool, code: bool, heading_level: u8 } = null,
+    pending_presentation: PendingPresentation = .{},
+    typing_context: ?struct { revision: u64, base_revision: ?u64, index: usize, start: usize, top: bool, isolated: bool, code: bool, heading_level: u8, fence_candidate: bool } = null,
     typing_line: ?struct { revision: u64, index: usize, parsed: markdown_document.Parsed } = null,
     code_context: code_highlight.Context = .{},
     code_palette: ?struct { bg: u24, fg: u24, ink: code_highlight.Palette } = null,
@@ -294,6 +340,7 @@ const View = struct {
     path_button: *ui.Node = undefined,
     path_row: *ui.Node = undefined,
     path_max_width: f32 = 0,
+    path_button_gap: ?f32 = null,
     path_library: *ui.Node = undefined,
     path_library_icon: *ui.Node = undefined,
     path_folders: *ui.Node = undefined,
@@ -317,6 +364,9 @@ const View = struct {
     find_theme: u32 = 0,
     toolbar: *ui.Node = undefined,
     directory_header: *ui.Node = undefined,
+    tree_header: *sidebar_header.View = undefined,
+    workspace_rail_host: ?*ui.Node = null,
+    tree_query: *ui.Signal([]const u8),
     directory_add: *ui.Node = undefined,
     tree_scroll: ui.widgets.ScrollAreaResult = undefined,
     tree_selection: ?*ui.Node = null,
@@ -352,6 +402,8 @@ const View = struct {
     tree_preference: ?bool = null,
     tree_open: bool = false,
     tree_dirty: bool = true,
+    tree_filter_dirty: bool = false,
+    tree_metadata: ?*TreeMetadata = null,
     body_dirty: bool = true,
     layout_dirty: bool = true,
     focus_pending: bool = false,
@@ -387,6 +439,7 @@ const View = struct {
     save_poll_timer: ?u64 = null,
     save_queued: bool = false,
     pending: ?Action = null,
+    restore_pending: bool = true,
 
     fn selectNote(self: *View, key: model.NoteKey) !void {
         if (std.meta.eql(self.key, @as(?model.NoteKey, key)) and self.occupied == null) return;
@@ -561,7 +614,12 @@ const View = struct {
                 try self.manager.show(request);
             },
             .browse_tree => {
-                if (self.floating_header == null and self.treePinned()) {
+                if (self.workspace_rail_host != null) {
+                    self.tree_preference = true;
+                    self.showCard(.none);
+                    self.focus_tree = true;
+                    self.layout_dirty = true;
+                } else if (self.floating_header == null and self.treePinned()) {
                     self.showCard(.none);
                     self.focus_tree = true;
                 } else {
@@ -1087,10 +1145,23 @@ const View = struct {
             self.pending = null;
             self.perform(pending) catch |err| self.showError(err);
         }
+        if (self.restore_pending) {
+            self.restore_pending = false;
+            if (self.key == null and self.directory == null and !self.search_open and self.pending == null) {
+                if (self.store.openingNote()) |key| self.selectNote(key) catch |err| self.showError(err);
+            }
+        }
         self.pollImagePicker();
         self.pollDocumentExport();
-        const width = self.root.globalRect().w;
-        const compact = (if (width > 0) width else self.cx.viewport.width) < S.compact_width;
+        const measured_width = self.root.globalRect().w;
+        var width = if (measured_width > 0) measured_width else self.cx.viewport.width;
+        if (measured_width > 0) if (self.workspace_rail_host) |host| {
+            // An inactive slot has zero layout bounds during the first
+            // activation pass; its retained width still belongs to this page.
+            const rail_width = if (host.style.width == .px) host.style.width.px else host.globalRect().w;
+            width += rail_width + S.directory_gap;
+        };
+        const compact = width < S.compact_width;
         var changed = self.manager.tick();
         if (self.fitImageViewer()) changed = true;
         const height = self.root.globalRect().h;
@@ -1099,16 +1170,18 @@ const View = struct {
             self.applyLayout(compact);
             changed = true;
         }
-        if (self.tree_dirty) {
+        if (self.tree_dirty or self.tree_filter_dirty) {
+            const refresh = self.tree_dirty;
             self.tree_dirty = false;
-            self.rebuildTree() catch |err| self.showError(err);
+            self.tree_filter_dirty = false;
+            self.rebuildTree(refresh) catch |err| self.showError(err);
             changed = true;
         } else if (self.tree_geometry_refresh and self.tree_open and self.tree_content.globalRect().w > 0) {
             self.tree_geometry_refresh = false;
             // Moving content from a hidden tab can restore the scroll viewport
             // while leaving its retained rows with zero layout bounds.
             if (self.tree_content.children.items.len != 0 and self.tree_content.children.items[0].globalRect().h <= 0) {
-                self.rebuildTree() catch |err| self.showError(err);
+                self.rebuildTree(false) catch |err| self.showError(err);
                 changed = true;
             }
         }
@@ -1254,13 +1327,14 @@ const View = struct {
 
     fn applyLayout(self: *View, compact: bool) void {
         const floating = self.floating_header != null;
-        const was_covered = self.saved_focus != null or (!floating and self.compact == true and self.tree_open);
+        const hosted = self.workspace_rail_host != null and !floating;
+        const was_covered = self.saved_focus != null or (!hosted and !floating and self.compact == true and self.tree_open);
         self.compact = compact;
         self.layout_dirty = false;
         const tree_popup = self.card == .tree;
         const pinned_tree = !floating and !tree_popup and self.treePinned() and (!compact or self.card == .none);
         self.tree_open = tree_popup or pinned_tree;
-        const covered = compact and pinned_tree;
+        const covered = !hosted and compact and pinned_tree;
         if (covered and !was_covered) {
             if (self.cx.focus_manager.getFocused()) |focused| {
                 if (focused.isDescendantOf(self.main) or focused.isDescendantOf(self.search.root)) self.saved_focus = self.cx.node_registry.handleFor(focused);
@@ -1284,10 +1358,11 @@ const View = struct {
             });
             tree_style.padding = .{ .top = 8 };
             self.tree.setStyleInline(a, tree_style);
+        } else if (hosted) {
+            self.tree.setStyleInline(a, S.workspaceNavigation());
         } else {
             var tree_style = S.navigation(compact);
             tree_style.padding = .{};
-            tree_style.shadows = .{};
             self.tree.setStyleInline(a, tree_style);
         }
         if (self.card == .outline) {
@@ -1300,28 +1375,51 @@ const View = struct {
             // 目录树固定显示时右移避让，保持与树并列。
             const outline = S.floatingCard(S.outline_width, outline_height, .{
                 .top = .{ .px = toolbar_height + (body_height - outline_height) / 2 },
-                .right = .{ .px = if (pinned_tree) S.directory_width + S.directory_gap else 0 },
+                .right = .{ .px = 0 },
             });
             self.outline_card.setStyleInline(a, outline);
         }
-        self.directory_header.setDisplay(if (!floating and !tree_popup) .flex else .none);
+        self.tree_header.root.setDisplay(if (hosted and !tree_popup) .flex else .none);
+        self.directory_header.setDisplay(if (!hosted and !floating and !tree_popup) .flex else .none);
+        self.directory_header.setStyleInline(a, .{
+            .height = .{ .px = S.directory_header_height },
+            .gap = 6,
+            .padding = .{ .left = 16, .right = 8 },
+        });
+        self.directory_add.setStyleInline(a, .{ .width = .{ .px = if (hosted) 24 else 28 }, .height = .{ .px = if (hosted) 24 else 28 }, .border = .{ .radius = if (hosted) 8 else 14 } });
+        self.tree_scroll.container.setStyleInline(a, .{ .padding = if (hosted) .{} else .{ .left = 8, .right = 8, .bottom = 8 } });
         self.tree.setDisplay(if (self.tree_open) .flex else .none);
+        if (!self.tree_open) if (self.cx.focus_manager.getFocused()) |focused| {
+            if (focused.isDescendantOf(self.tree)) self.focusDocument();
+        };
         self.outline_card.setDisplay(if (self.card == .outline) .flex else .none);
         self.find_view.root.setDisplay(if (self.card == .search) .flex else .none);
         self.tree_geometry_refresh = self.tree_open;
+        // Button retains an empty label slot. Remove its extra child gap on
+        // the page, and retain the existing floating header's style snapshot.
+        if (self.path_button_gap == null) self.path_button_gap = self.path_button.style.gap;
+        self.path_button.setStyleInline(a, .{ .gap = if (floating) self.path_button_gap.? else 0 });
         if (self.floating_header == null) {
-            const toggle_parent = if (pinned_tree) self.tree else self.root;
+            const toggle_parent = if (hosted and pinned_tree) self.tree else if (pinned_tree) self.directory_header else self.toolbar;
             if (self.toggle.parent != toggle_parent) toggle_parent.appendChild(a, self.toggle) catch |err| self.showError(err);
-            self.toolbar.setStyle(a, .padding, .{ .left = 24, .right = if (!compact and pinned_tree) 8 else 44 });
+            self.toggle.setStyleInline(a, .{
+                .position = if (hosted and pinned_tree) .absolute else .relative,
+                .inset = if (hosted and pinned_tree) .{ .top = .{ .px = 6 }, .right = .{ .px = 10 } } else .{},
+                .width = .{ .px = if (hosted) 24 else 28 },
+                .height = .{ .px = if (hosted) 24 else 28 },
+                .border = .{ .radius = if (hosted) 8 else 14 },
+                .z_index = 3,
+            });
+            self.toolbar.setStyle(a, .padding, .{ .left = S.floating_header_padding, .right = 8 });
         }
         self.find_view.root.setStyle(a, .inset, .{
             .top = .{ .px = toolbar_height + S.floating_card_top },
-            .right = .{ .px = if (pinned_tree and !compact) S.directory_width + S.directory_gap + 8 else 8 },
+            .right = .{ .px = 8 },
         });
         self.directory_shield.setStyle(a, .inset, .{
-            .top = .{ .px = toolbar_height },
-            .left = .{ .px = 0 },
-            .right = .{ .px = if (covered) S.directory_width else 0 },
+            .top = .{ .px = if (covered) 0 else toolbar_height },
+            .left = .{ .px = if (covered) S.directory_width else 0 },
+            .right = .{ .px = 0 },
             .bottom = .{ .px = 0 },
         });
         self.directory_shield.setDisplay(if (covered or tree_popup or (compact and self.card == .outline)) .flex else .none);
@@ -1332,7 +1430,7 @@ const View = struct {
 
     fn documentInset(self: *const View) f32 {
         if (self.floating_header != null) return S.floating_title_left;
-        return if (self.compact == true) 24 else 48;
+        return if (self.compact == true) 24 else S.floating_title_left;
     }
 
     fn documentBodyMargin(self: *const View) f32 {
@@ -1392,6 +1490,7 @@ const View = struct {
         // retain their capacity while these controls are in the floating header.
         const a = self.cx.allocator;
         if (header) |slots| {
+            _ = setWorkspaceRailHost(self, null);
             self.showCard(.none);
             slots.breadcrumb.appendChild(a, self.path_slot) catch unreachable;
             self.path_slot.setStyleInline(a, .{ .width = .{ .fit = .{} }, .flex_shrink = 1 });
@@ -1399,6 +1498,7 @@ const View = struct {
             self.path_row.setStyle(a, .max_width, std.math.inf(f32));
             self.path_max_width = 0;
             self.path_library_icon.setDisplay(.none);
+            self.path_row.setStyle(a, .gap, 4);
             self.path_button.setStyle(a, .overflow, .hidden);
             self.path_row.setStyle(a, .overflow, .hidden);
             self.path_library.setTextColor(S.theme.current().fg_1);
@@ -1428,6 +1528,7 @@ const View = struct {
             self.path_slot.setDisplay(.flex);
             self.path_slot.setStyleInline(a, .{ .width = .fill(), .flex_shrink = 0 });
             self.path_library_icon.setDisplay(.flex);
+            self.path_row.setStyle(a, .gap, S.floating_header_gap);
             self.path_button.setStyle(a, .overflow, .visible);
             self.path_row.setStyle(a, .overflow, .visible);
             self.path_library.setStyle(a, .max_width, std.math.inf(f32));
@@ -1601,20 +1702,20 @@ const View = struct {
             .on_click = cx.on(Click, click, Click.invoke),
         }).mount(self.scope, cx);
         self.path_button.meta.ownership.meta.test_id = "notes.breadcrumb.open-tree";
-        var path_style = S.row(28, 4);
+        var path_style = S.row(28, S.floating_header_gap);
         path_style.width = .{ .fit = .{} };
         path_style.flex_shrink = 1;
         const path = try ui.box(cx, path_style, .{});
         self.path_row = path;
         try self.path_button.appendChild(a, path);
-        self.path_library_icon = try self.pathIcon(ui.icons.library, "知识库");
+        self.path_library_icon = try self.pathIcon(ui.icons.library, "知识库", S.floating_header_icon_size);
         try path.appendChild(a, self.path_library_icon);
         self.path_library = try self.pathLabel("全部笔记");
         self.path_library.meta.ownership.meta.test_id = "notes.breadcrumb.library";
         try path.appendChild(a, self.path_library);
         self.path_folder_group = try ui.box(cx, .{ .direction = .row, .gap = 4, .align_items = .center, .min_width = 0, .flex_shrink = 1, .overflow_hidden = true }, .{});
-        try self.path_folder_group.appendChild(a, try self.pathIcon(ui.icons.chevron_right, null));
-        try self.path_folder_group.appendChild(a, try self.pathIcon(ui.icons.folder, "文件夹"));
+        try self.path_folder_group.appendChild(a, try self.pathIcon(ui.icons.chevron_right, null, 12));
+        try self.path_folder_group.appendChild(a, try self.pathIcon(ui.icons.folder, "文件夹", 14));
         self.path_folders = try self.pathLabel("");
         self.path_folders.meta.ownership.meta.test_id = "notes.breadcrumb.folders";
         try self.path_folder_group.appendChild(a, self.path_folders);
@@ -1624,7 +1725,7 @@ const View = struct {
         try self.path_folder_group.appendChild(a, self.path_leaf);
         try path.appendChild(a, self.path_folder_group);
         self.path_folder_group.setDisplay(.none);
-        try path.appendChild(a, try self.pathIcon(ui.icons.chevron_down, null));
+        try path.appendChild(a, try self.pathIcon(ui.icons.chevron_down, null, 12));
         self.path_slot = try ui.box(cx, S.row(28, 0), .{});
         self.path_slot.setStyle(a, .overflow, .hidden);
         try self.path_slot.appendChild(a, self.path_button);
@@ -1641,9 +1742,8 @@ const View = struct {
         return label;
     }
 
-    fn pathIcon(self: *View, asset: ui.SvgAsset, hint: ?[]const u8) !*ui.Node {
+    fn pathIcon(self: *View, asset: ui.SvgAsset, hint: ?[]const u8, size: f32) !*ui.Node {
         const a = self.cx.allocator;
-        const size: f32 = if (hint == null) 12 else 14;
         const style: ui.BoxStyle = .{ .width = .{ .px = size }, .height = .{ .px = size }, .flex_shrink = 0 };
         const icon = try ui.iconTint(self.cx, asset, S.theme.current().fg_2, .{ .width = .{ .px = size }, .height = .{ .px = size }, .flex_shrink = 0 });
         S.theme.bindInk(icon, "fg_2");
@@ -1677,31 +1777,50 @@ const View = struct {
         return next;
     }
 
-    fn rebuildTree(self: *View) !void {
+    fn rebuildTree(self: *View, refresh: bool) !void {
+        if (refresh or self.tree_metadata == null) {
+            const next = try TreeMetadata.load(self.cx.allocator, self.store);
+            if (self.tree_metadata) |prior| prior.deinit(self.cx.allocator);
+            self.tree_metadata = next;
+        }
         self.tree_selection = null;
         self.tree_actions.clearRetainingCapacity();
         const scope = try self.replaceContent(self.tree_content, &self.tree_scope);
-        var arena = std.heap.ArenaAllocator.init(self.cx.allocator);
-        defer arena.deinit();
-        const a = arena.allocator();
-        const libraries = try self.store.listLibraryIds(a, .active);
+        const libraries = self.tree_metadata.?.libraries;
         if (libraries.len == 0) {
-            try self.tree_content.appendChild(self.cx.allocator, try self.actionButton(scope, .{ .create = .library }, "新建目录", ui.icons.folder_plus, false, "notes.directory.empty"));
+            if (self.treeQuery().len == 0) try self.tree_content.appendChild(self.cx.allocator, try self.actionButton(scope, .{ .create = .library }, "新建目录", ui.icons.folder_plus, false, "notes.directory.empty"));
             return;
         }
-        for (libraries) |id| {
-            const library = try self.store.loadLibrary(a, id, .active);
-            defer library.deinit();
-            const summaries = try self.store.listNoteSummaries(a, id, .active);
-            const notes = try a.alloc(TreeNote, summaries.len);
-            for (notes, summaries) |*note, summary| {
-                note.* = .{ .key = .{ .library_id = id, .note_id = summary.id }, .folder = summary.folder_id, .title = summary.title, .read_only = summary.read_only };
-            }
-            try self.addDirectory(scope, self.tree_content, library.value, notes, .{ .library = id }, library.value.name);
+        for (libraries) |library| {
+            const value = library.record.value;
+            try self.addDirectory(scope, self.tree_content, value, library.notes, .{ .library = value.id }, value.name, false);
         }
     }
 
-    fn addDirectory(self: *View, scope: *ui.Scope, parent: *ui.Node, library: model.Library, notes: []const TreeNote, directory: Directory, title: []const u8) anyerror!void {
+    fn treeQuery(self: *const View) []const u8 {
+        if (self.workspace_rail_host == null or self.floating_header != null) return "";
+        return std.mem.trim(u8, self.tree_query.peek(), " \t\r\n");
+    }
+
+    fn treeSearchChanged(self: *View, value: []const u8) void {
+        self.tree_query.set(value);
+        self.tree_filter_dirty = true;
+        self.redraw();
+    }
+
+    fn directoryMatches(library: model.Library, notes: []const TreeNote, folder: ?model.FolderId, query: []const u8) bool {
+        for (notes) |note| if (std.meta.eql(note.folder, folder) and std.ascii.findIgnoreCase(note.title, query) != null) return true;
+        for (library.folders) |child| {
+            if (child.deleted_at != null or !std.meta.eql(child.parent_id, folder)) continue;
+            if (std.ascii.findIgnoreCase(child.name, query) != null or directoryMatches(library, notes, child.id, query)) return true;
+        }
+        return false;
+    }
+
+    fn addDirectory(self: *View, scope: *ui.Scope, parent: *ui.Node, library: model.Library, notes: []const TreeNote, directory: Directory, title: []const u8, ancestor_match: bool) anyerror!void {
+        const query = self.treeQuery();
+        const show_all = query.len == 0 or ancestor_match or std.ascii.findIgnoreCase(title, query) != null;
+        if (!show_all and !directoryMatches(library, notes, directory.folder, query)) return;
         const selected = (self.key == null or self.directory_selected) and self.directory != null and self.directory.?.library.eql(directory.library) and std.meta.eql(self.directory.?.folder, directory.folder);
         const a = self.cx.allocator;
         var directory_style = S.treeRow(directory.depth, selected);
@@ -1740,10 +1859,11 @@ const View = struct {
         try self.mountTreeActions(scope, row, controls, menu);
         for (library.folders) |folder| {
             if (folder.deleted_at != null or !std.meta.eql(folder.parent_id, directory.folder)) continue;
-            try self.addDirectory(scope, descendants, library, notes, .{ .library = directory.library, .folder = folder.id, .depth = directory.depth + 1 }, folder.name);
+            try self.addDirectory(scope, descendants, library, notes, .{ .library = directory.library, .folder = folder.id, .depth = directory.depth + 1 }, folder.name, show_all);
         }
         for (notes) |note| {
             if (!std.meta.eql(note.folder, directory.folder)) continue;
+            if (!show_all and std.ascii.findIgnoreCase(note.title, query) == null) continue;
             const key = note.key;
             const active_note = std.meta.eql(self.key, @as(?model.NoteKey, key));
             var note_style = S.treeRow(directory.depth + 1, active_note and !self.directory_selected);
@@ -1820,13 +1940,15 @@ const View = struct {
 
     fn mountBranch(self: *View, scope: *ui.Scope, row: *ui.Node, descendants: *ui.Node, directory: Directory) !*ui.Node {
         const cx = self.cx;
-        const collapsed = self.collapsedIndex(directory) != null;
+        const filtered = self.treeQuery().len > 0;
+        const collapsed = !filtered and self.collapsedIndex(directory) != null;
         const branch = try scope.createState(TreeBranch, .{
             .view = self,
             .directory = directory,
             .descendants = descendants,
             .icon = try scope.createSignal(?ui.SvgAsset, null),
             .label = try scope.createText("", .{}),
+            .filtered = filtered,
         });
         branch.present(collapsed);
         const button = try ui.widgets.Button(.{
@@ -2095,11 +2217,9 @@ const View = struct {
         defer self.syncDocumentTools();
         try self.updateBreadcrumb();
         const key = self.key orelse {
-            const scope = try self.resetBody();
+            _ = try self.resetBody();
             self.lock.setDisplay(.none);
             self.unlock.setDisplay(.none);
-            const action: Create = if (self.directory) |directory| .{ .note = directory } else .library;
-            try self.body_content.appendChild(self.cx.allocator, try self.actionButton(scope, .{ .create = action }, if (action == .library) "新建目录" else "新建文档", if (action == .library) ui.icons.folder_plus else ui.icons.file_plus, false, "notes.document.empty"));
             return;
         };
         if (self.lease) |lease| {
@@ -2619,7 +2739,33 @@ const View = struct {
 
     fn projectNoteLine(raw: *anyopaque, a: std.mem.Allocator, line: ui.widgets.input.TextareaState.Projection.Line) anyerror!?rich_projection.LiveLine {
         const self: *View = @ptrCast(@alignCast(raw));
-        const tree = self.syntax_cache.get(line.revision) orelse return self.projectTypingLine(a, line);
+        if (self.source_mode) return null;
+        const tree = self.syntax_cache.get(line.revision) orelse {
+            if (self.presentedLine(line.revision, line.index)) |mapped| {
+                if (mapped.edited) {
+                    if (mapped.code) {
+                        var display = try rich_projection.build(a, line.raw, line.options, .{ .size = line.options.code_font_size }, &.{.{ .range = .{ .start = 0, .end = line.raw.len }, .kind = .code_body }}, &.{});
+                        errdefer rich_projection.deinit(display, a);
+                        try self.projectPendingCodeInk(a, line, mapped, line.start, &display);
+                        return display;
+                    }
+                    return self.projectPendingTypingLine(a, line);
+                }
+                const descriptor = mapped.tree.lines[mapped.index];
+                if (descriptor.role == .fence_open and !self.editingCodeOpening(line.start, line.start + line.raw.len)) {
+                    if (descriptor.block) |slot| if (mapped.tree.nodes[slot].syntax.closing != null and line.raw.len > 0)
+                        return try rich_projection.build(a, line.raw, line.options, .{ .size = line.options.code_font_size }, &.{}, &.{.{ .range = .{ .start = 0, .end = line.raw.len } }});
+                }
+                var display = (try rich_projection.projectParsedLine(a, mapped.tree, mapped.index, descriptor.raw.start, line.raw, line.options, .{
+                    .caret = projectedCaret(line.caret, line.start, line.raw.len, descriptor.raw.start),
+                    .anchor = projectedCaret(line.anchor, line.start, line.raw.len, descriptor.raw.start),
+                })) orelse return null;
+                errdefer rich_projection.deinit(display, a);
+                try self.projectPendingCodeInk(a, line, mapped, line.start, &display);
+                return display;
+            }
+            return self.projectTypingLine(a, line);
+        };
         // The standard native block paints when a verified graph is closed.
         // For all other states (unsupported, too wide, caret, selection or
         // IME inside), display the exact original lines including the fence.
@@ -2644,15 +2790,161 @@ const View = struct {
     fn editingCodeOpening(self: *const View, start: usize, end: usize) bool {
         const input = self.input orelse return false;
         if (self.cx.focus_manager.getFocused() != input.input) return false;
+        const source = input.state.getText();
+        var content_end = @min(end, source.len);
+        if (content_end > start and source[content_end - 1] == '\n') content_end -= 1;
+        if (content_end > start and source[content_end - 1] == '\r') content_end -= 1;
         const caret = input.state.cursor.offset;
-        if (caret >= start and caret <= end) return true;
-        if (input.state.cursor.anchor) |anchor| if (anchor >= start and anchor <= end) return true;
+        if (caret >= start and caret <= content_end) return true;
+        if (input.state.cursor.anchor) |anchor| if (anchor >= start and anchor <= content_end) return true;
         return false;
     }
 
     fn noteProjectionReady(raw: *anyopaque, revision: u64) bool {
         const self: *View = @ptrCast(@alignCast(raw));
-        return self.source_mode or self.syntax_cache.tree_revision == revision or self.syntax_cache.fallback_revision == revision;
+        return self.source_mode or self.syntax_cache.tree_revision == revision or self.syntax_cache.fallback_revision == revision or
+            (self.pending_presentation.revision == revision and self.pending_presentation.base_revision == self.syntax_cache.tree_revision);
+    }
+
+    fn presentedLine(self: *View, revision: u64, index: usize) ?PresentedLine {
+        const map = &self.pending_presentation;
+        if (map.revision != revision) return null;
+        const tree = self.syntax_cache.get(map.base_revision orelse return null) orelse return null;
+        var original = index;
+        var edited = false;
+        var code = false;
+        var i = map.changes.items.len;
+        while (i > 0) {
+            i -= 1;
+            const edit = map.changes.items[i];
+            if (original < edit.first) continue;
+            if (original <= edit.first + edit.inserted_lines) {
+                if (!edited) code = edit.code;
+                edited = true;
+                original = edit.first;
+            } else original = original - edit.inserted_lines + edit.removed_lines;
+        }
+        if (original >= tree.lines.len) return null;
+        return .{ .tree = tree, .index = original, .edited = edited, .code = code };
+    }
+
+    fn presentedSourceLine(self: *View, original: usize) ?usize {
+        var index = original;
+        for (self.pending_presentation.changes.items) |edit| {
+            if (index < edit.first) continue;
+            if (index <= edit.first + edit.removed_lines) return null;
+            index = index - edit.removed_lines + edit.inserted_lines;
+        }
+        return index;
+    }
+
+    fn rememberPresentation(self: *View, input: *NativeTextarea, edit: NativeTransactions.Edit) void {
+        self.rememberPresentationBatch(input, &.{.{ .start = edit.start, .end = edit.end, .text = edit.text }});
+    }
+
+    fn rememberPresentationBatch(self: *View, input: *NativeTextarea, edits: []const NativeTransactions.Replacement) void {
+        const map = &self.pending_presentation;
+        const revision = input.doc.revision;
+        const tree = self.syntax_cache.get(revision);
+        if (tree != null) {
+            map.clear();
+            map.base_revision = revision;
+            map.revision = revision;
+        } else if (map.revision != revision) {
+            map.clear();
+            return;
+        }
+        // Native and canonical batch edits are sorted in source order. Map
+        // them backwards, so each original lower offset stays valid.
+        var i = edits.len;
+        while (i > 0) {
+            i -= 1;
+            const edit = edits[i];
+            const first = input.doc.offsetToLineCol(edit.start).line;
+            const last = input.doc.offsetToLineCol(edit.end).line;
+            var code = false;
+            if (tree) |current| {
+                if (first < current.lines.len) {
+                    const row = current.lines[first];
+                    if (row.block) |slot| code = row.role == .fence_body or current.nodes[slot].kind == .indented_code;
+                }
+            } else {
+                const row = self.presentedLine(revision, first) orelse {
+                    map.clear();
+                    return;
+                };
+                code = row.code;
+                if (!row.edited) {
+                    const descriptor = row.tree.lines[row.index];
+                    if (descriptor.block) |slot| code = descriptor.role == .fence_body or row.tree.nodes[slot].kind == .indented_code;
+                }
+            }
+            const inserted = std.mem.count(u8, edit.text, "\n");
+            const change: PendingPresentation.Change = .{ .first = first, .removed_lines = last - first, .inserted_lines = inserted, .code = code };
+            const prior = if (map.changes.items.len > 0) map.changes.items[map.changes.items.len - 1] else null;
+            // Repeated typing on one physical row needs one entry, including
+            // punctuation and a candidate commit; no source copy is retained.
+            if (!(prior != null and prior.?.first == first and prior.?.removed_lines == 0 and prior.?.inserted_lines == 0 and change.removed_lines == 0 and change.inserted_lines == 0)) {
+                map.changes.append(self.cx.allocator, change) catch {
+                    map.clear();
+                    return;
+                };
+            }
+        }
+        map.revision = revision +% 1;
+    }
+
+    fn projectPendingTypingLine(self: *View, a: std.mem.Allocator, line: NativeTextarea.Projection.Line) !?rich_projection.LiveLine {
+        const tree = self.boundedTypingTree(line.raw, line.revision, line.index) orelse return null;
+        return rich_projection.projectParsedLine(a, tree, 0, 0, line.raw, line.options, .{
+            .caret = if (line.caret) |caret| if (caret >= line.start) caret - line.start else null else null,
+            .anchor = if (line.anchor) |anchor| if (anchor >= line.start) anchor - line.start else null else null,
+        });
+    }
+
+    const PendingCodeLines = struct {
+        view: *View,
+        revision: u64,
+        block: usize,
+
+        fn lineAt(self: PendingCodeLines, index: usize) ?[]const u8 {
+            const mapped = self.view.presentedLine(self.revision, index) orelse return null;
+            const descriptor = mapped.tree.lines[mapped.index];
+            if ((mapped.edited and !mapped.code) or descriptor.role != .fence_body or descriptor.block != self.block) return null;
+            const native = (self.view.input orelse return null).state;
+            const start = native.doc.getLineStart(index);
+            const end = native.doc.getLineEnd(index);
+            const prefix = descriptor.visible.start - descriptor.raw.start;
+            const suffix = descriptor.content.end - descriptor.visible.end + @as(usize, if (end > start and native.getText()[end - 1] == '\r') 1 else 0);
+            if (prefix + suffix > end - start) return null;
+            return native.getText()[start + prefix .. end - suffix];
+        }
+    };
+
+    fn projectPendingCodeInk(self: *View, a: std.mem.Allocator, line: NativeTextarea.Projection.Line, mapped: PresentedLine, origin: usize, projection: *rich_projection.LiveLine) !void {
+        const descriptor = mapped.tree.lines[mapped.index];
+        if (descriptor.role != .fence_body or (mapped.edited and !mapped.code)) return;
+        const slot = descriptor.block orelse return;
+        const block = mapped.tree.nodes[slot];
+        const info = block.info orelse return;
+        const old_opening = mapped.tree.lineAt(block.range.start) orelse return;
+        const opening = self.presentedSourceLine(old_opening) orelse return;
+        const input = (self.input orelse return).state;
+        const opening_start = input.doc.getLineStart(opening);
+        const old_start = mapped.tree.lines[old_opening].raw.start;
+        if (info.start < old_start or opening_start + info.end - old_start > input.doc.getLineEnd(opening)) return;
+        const language = code_highlight.languageOf(input.getText()[opening_start + info.start - old_start .. opening_start + info.end - old_start]) orelse return;
+        const source = PendingCodeLines{ .view = self, .revision = line.revision, .block = slot };
+        const text = source.lineAt(line.index) orelse return;
+        const viewport = input.visibleSourceOffsets();
+        if (text.len > code_highlight.max_line_bytes or line.start > viewport.end or line.start + line.raw.len < viewport.start) return;
+        const before = self.code_context.beforeLine(line.revision, opening_start, language, opening + 1, line.index, source, PendingCodeLines.lineAt) orelse return;
+        var tokens: [code_highlight.max_line_tokens]code_highlight.Token = undefined;
+        const result = code_highlight.scan(text, language, before, &tokens) catch return;
+        self.code_context.advance(line.revision, opening_start, language, line.index, result.next);
+        const content_start = line.start + descriptor.visible.start - descriptor.raw.start;
+        if (content_start < origin) return;
+        try rich_projection.inkCode(a, projection, content_start - origin, tokens[0..result.count], self.inkPalette(line.options.live_code_block_bg orelse S.theme.current().surface_1, line.options.code_color));
     }
 
     fn foldedCode(self: *const View, start: usize) ?usize {
@@ -2713,19 +3005,32 @@ const View = struct {
         for (self.folded_codes.items) |fold| {
             if (line.start >= fold.body_start and line.start < fold.end) return .{ .background = S.theme.current().well, .hidden = true };
         }
-        const tree = self.syntax_cache.get(line.revision) orelse {
+        var index = line.index;
+        const tree = self.syntax_cache.get(line.revision) orelse mapped: {
+            if (self.presentedLine(line.revision, line.index)) |mapped| {
+                if (!mapped.edited) {
+                    index = mapped.index;
+                    break :mapped mapped.tree;
+                }
+                if (mapped.code) return .{ .background = S.theme.current().well };
+                if (self.boundedTypingTree(line.raw, line.revision, line.index)) |local| if (local.nodes[0].first_child) |slot| {
+                    const node = local.nodes[slot];
+                    if (node.kind == .heading) return .{ .before = if (node.heading_level <= 2) 14 else 10, .after = 8 };
+                };
+                return .{};
+            }
             if (self.typing_context) |proof| if (proof.revision == line.revision and proof.index == line.index) {
                 if (proof.code) return .{ .background = S.theme.current().well };
                 if (proof.heading_level > 0) return .{ .before = if (proof.heading_level <= 2) 14 else 10, .after = 8 };
             };
             return .{};
         };
-        if (line.index >= tree.lines.len) return .{};
-        const descriptor = tree.lines[line.index];
+        if (index >= tree.lines.len) return .{};
+        const descriptor = tree.lines[index];
         const block = tree.nodes[descriptor.block orelse return .{}];
         if (block.kind == .heading) return .{ .before = if (block.heading_level <= 2) 14 else 10, .after = 8 };
         if (block.kind == .fenced_code or block.kind == .indented_code) {
-            if (self.isMermaidLine(tree, line.index)) return .{};
+            if (self.isMermaidLine(tree, index)) return .{};
             const start = block.range.start;
             const folded = self.foldedCode(start) != null;
             return .{ .background = S.theme.current().well, .hidden = (folded and descriptor.role != .fence_open) or descriptor.role == .fence_close, .before = if (descriptor.role == .fence_open) 4 else 0, .after = if (descriptor.role == .fence_open) 4 else 0 };
@@ -2749,6 +3054,9 @@ const View = struct {
         var isolated = false;
         var code = false;
         var heading_level: u8 = 0;
+        var fence_candidate = false;
+        const previous_line = prior != null and prior.?.revision == edit.revision and prior.?.start == start and prior.?.index == index;
+        if (previous_line) fence_candidate = prior.?.fence_candidate;
         if (self.syntax_cache.get(edit.revision)) |tree| {
             base = edit.revision;
             if (index < tree.lines.len) {
@@ -2768,6 +3076,7 @@ const View = struct {
                     top = true;
                     isolated = blankNeighbors(input, index);
                 }
+                fence_candidate = fence_candidate or (top and (row.role == .normal or row.role == .blank) and assets.Fence.opening(input.getText()[start..doc.getLineEnd(index)]) == null);
             }
         } else if (prior) |proof| {
             if (proof.revision == edit.revision and proof.start == start and proof.index == index) {
@@ -2776,9 +3085,10 @@ const View = struct {
                 isolated = proof.isolated;
                 code = proof.code;
                 heading_level = proof.heading_level;
+                fence_candidate = proof.fence_candidate;
             }
         }
-        self.typing_context = .{ .revision = edit.revision +% 1, .base_revision = base, .index = index, .start = start, .top = top, .isolated = isolated, .code = code, .heading_level = heading_level };
+        self.typing_context = .{ .revision = edit.revision +% 1, .base_revision = base, .index = index, .start = start, .top = top, .isolated = isolated, .code = code, .heading_level = heading_level, .fence_candidate = fence_candidate };
     }
 
     fn rootBlank(tree: *const markdown_document.Parsed, index: usize) bool {
@@ -2969,7 +3279,7 @@ const View = struct {
     fn projectNoteRow(raw: *anyopaque, a: std.mem.Allocator, line: NativeTextarea.Projection.Line, width: f32) anyerror!?NativeTextarea.Projection.Row {
         const self: *View = @ptrCast(@alignCast(raw));
         if (self.source_mode or width <= 0) return null;
-        const tree = self.syntax_cache.get(line.revision) orelse return null;
+        const tree = self.syntax_cache.get(line.revision) orelse return self.projectPendingCodeRow(a, line, width);
         if (self.isMermaidLine(tree, line.index)) return null;
         const row = rich_projection.tableRow(tree, line.index) orelse return self.projectCodeRow(a, tree, line, width);
         const input = self.input orelse return null;
@@ -3000,6 +3310,29 @@ const View = struct {
             };
         }
         return .{ .cells = cells, .group = tree.nodes[row.table].range.start };
+    }
+
+    fn projectPendingCodeRow(self: *View, a: std.mem.Allocator, line: NativeTextarea.Projection.Line, width: f32) !?NativeTextarea.Projection.Row {
+        const mapped = self.presentedLine(line.revision, line.index) orelse return null;
+        const descriptor = mapped.tree.lines[mapped.index];
+        const block = mapped.tree.nodes[descriptor.block orelse return null];
+        if ((mapped.edited and !mapped.code) or (descriptor.role != .fence_body and block.kind != .indented_code)) return null;
+        const input = (self.input orelse return null).state;
+        const opening = self.presentedSourceLine(mapped.tree.lineAt(block.range.start) orelse return null) orelse return null;
+        const group = input.doc.getLineStart(opening);
+        if (self.wrap_code and std.mem.indexOfScalar(usize, self.unwrapped_codes.items, group) == null) return null;
+        const prefix = descriptor.visible.start - descriptor.raw.start;
+        const suffix = descriptor.content.end - descriptor.visible.end + @as(usize, if (line.raw.len > 0 and line.raw[line.raw.len - 1] == '\r') 1 else 0);
+        if (prefix + suffix > line.raw.len) return null;
+        const text = line.raw[prefix .. line.raw.len - suffix];
+        var display = try rich_projection.build(a, text, line.options, .{ .size = line.options.code_font_size }, &.{.{ .range = .{ .start = 0, .end = text.len }, .kind = .code_body }}, &.{});
+        errdefer rich_projection.deinit(display, a);
+        try self.projectPendingCodeInk(a, line, mapped, line.start + prefix, &display);
+        const shaped = self.cx.text.visualLine(.{ .text = text, .font_family = "system", .font_size = line.options.code_font_size, .font_weight = 400, .use_monospace = true }) catch null;
+        const measured = if (shaped) |item| item.width else @as(f32, @floatFromInt(text.len)) * line.options.code_font_size * 0.75;
+        const cells = try a.alloc(NativeTextarea.Projection.Cell, 1);
+        cells[0] = .{ .start = line.start + prefix, .end = line.start + line.raw.len - suffix, .left = 0, .width = @max(width, measured + 8), .display = display, .background = line.options.live_code_block_bg };
+        return .{ .cells = cells, .group = group };
     }
 
     fn projectCodeRow(self: *View, a: std.mem.Allocator, tree: *const markdown_document.Parsed, line: NativeTextarea.Projection.Line, width: f32) !?NativeTextarea.Projection.Row {
@@ -3569,7 +3902,13 @@ const View = struct {
     fn isNoteTableSeparator(raw: *anyopaque, line: NativeTextarea.Projection.Line) bool {
         const self: *View = @ptrCast(@alignCast(raw));
         if (self.source_mode) return false;
-        const tree = self.syntax_cache.get(line.revision) orelse return false;
+        const tree = self.syntax_cache.get(line.revision) orelse {
+            const mapped = self.presentedLine(line.revision, line.index) orelse return false;
+            if (mapped.edited) return false;
+            const desc = mapped.tree.lines[mapped.index];
+            if (desc.role == .table_delimiter) return true;
+            return if (desc.block) |slot| mapped.tree.nodes[slot].kind == .thematic_break else false;
+        };
         if (line.index >= tree.lines.len) return false;
         const desc = tree.lines[line.index];
         const node = desc.block orelse return false;
@@ -3611,6 +3950,7 @@ const View = struct {
         return switch (try self.syntax_cache.synchronize(self.cx.allocator, input.doc.revision, input.getText())) {
             .unchanged => false,
             .changed => blk: {
+                self.pending_presentation.clear();
                 self.clearTypingLine();
                 _ = self.reconcileFoldedCodes(input);
                 if (!self.source_mode) input.invalidateProjection();
@@ -3637,6 +3977,7 @@ const View = struct {
     }
 
     fn clearSyntax(self: *View) void {
+        self.pending_presentation.clear();
         self.clearTypingLine();
         self.typing_context = null;
         _ = self.math_preview.clear(self.cx.allocator);
@@ -3875,7 +4216,7 @@ const View = struct {
 
     fn acceptsNewEdits(self: *const View) bool {
         return self.active and !self.search_open and self.card != .tree and
-            !(self.compact == true and (self.tree_open or self.card == .outline)) and self.lock_mode == null;
+            !(self.compact == true and ((self.workspace_rail_host == null and self.tree_open) or self.card == .outline)) and self.lock_mode == null;
     }
 
     fn openLink(self: *View, url: []const u8) void {
@@ -3914,6 +4255,7 @@ const View = struct {
             .range = .{ .start = edit.start, .end = edit.end },
             .text = edit.text,
         }, .{ .anchor = edit.before.anchor, .head = edit.before.head }, .{ .anchor = edit.after.anchor, .head = edit.after.head });
+        self.rememberPresentation(input.state, edit);
         self.rememberTypingContext(input.state, edit);
         for ([_]*std.ArrayList(usize){&self.unwrapped_codes}) |values| {
             var i: usize = values.items.len;
@@ -3980,6 +4322,7 @@ const View = struct {
         }
         const selected = pending_history.selection();
         var commit: HistoryCommit = .{ .view = self, .stamp = current.stamp, .redo = redo };
+        self.rememberPresentationBatch(input, edits);
         try input.applyHistory(edits, .{ .anchor = selected.anchor, .head = selected.head }, &commit, HistoryCommit.run);
         self.clearCodeRanges(input);
         input.invalidateProjection();
@@ -4547,6 +4890,7 @@ const View = struct {
                 .before = .{ .anchor = anchor, .head = caret },
                 .after = after,
             };
+            self.rememberPresentationBatch(input.state, &.{.{ .start = range.start, .end = range.end, .text = markdown }});
             try input.state.applyHistory(&.{.{ .start = range.start, .end = range.end, .text = markdown }}, .{ .anchor = after.anchor, .head = after.head }, &commit, ImportCommit.run);
             self.clearCodeRanges(input.state);
             self.afterDocumentChange(commit.generation);
@@ -4796,6 +5140,12 @@ const View = struct {
 
     fn handleKey(self: *View, key: ui.events.KeyCode, mods: ui.events.Modifiers) ui.events.EventResult {
         if (!self.active or self.name_open.peek() or self.lock_choice.peek() or self.settings.open.peek() or self.manager.open.peek() or self.image_open.peek()) return .ignored;
+        // Directory search owns its native editing and history. Keep the
+        // document's existing Cmd+F entry, but never route query keystrokes
+        // through background document commands or formatting.
+        if (self.cx.focus_manager.getFocused()) |focused| if (focused.isDescendantOf(self.tree)) {
+            if (focused.behavior.interaction.a11y) |a11y| if (a11y.editable_text != null and !(key == .f and mods.super and !mods.shift and !mods.ctrl and !mods.alt)) return .ignored;
+        };
         if (self.routeDocumentKey(key, mods)) return .stop;
         if (key == .v and mods.super and !mods.shift and !mods.ctrl and !mods.alt and !self.search_open) {
             if (self.pasteRichMarkdown() or self.pasteImage()) return .stop;
@@ -4850,7 +5200,7 @@ const View = struct {
             if (self.search_open and self.search.imeIsComposing()) return .ignored;
             if (self.input) |input| if (input.state.imeIsComposing()) return .ignored;
             if (self.title) |title| if (title.state.imeIsComposing()) return .ignored;
-            if (self.compact == true and self.tree_open) {
+            if (self.workspace_rail_host == null and self.compact == true and self.tree_open) {
                 self.enqueue(.toggle_tree);
                 return .stop;
             }
@@ -4930,7 +5280,8 @@ const View = struct {
             try input.replaceRangeWithSelection(caret, caret, completion, .{ .anchor = caret + completion.len, .head = caret + completion.len });
             return true;
         }
-        if (descriptor.role != .fence_open or block.kind != .fenced_code or block.syntax.closing != null) return false;
+        const authored = if (self.typing_context) |proof| proof.revision == input.doc.revision and proof.index == line and proof.fence_candidate else false;
+        if (descriptor.role != .fence_open or block.kind != .fenced_code or (block.syntax.closing != null and !authored)) return false;
         const fence_text = marker[0..fence.?.count];
         const newline = if (std.mem.indexOf(u8, source, "\r\n") != null) "\r\n" else "\n";
         const insert = try std.mem.concat(self.cx.allocator, u8, &.{ newline, newline, fence_text, newline });
@@ -5028,6 +5379,7 @@ const View = struct {
         };
         // Stage the native layout before canonical commit. Failure in either
         // layer leaves all numbers and the original selection unchanged.
+        self.rememberPresentationBatch(input, native);
         try input.applyHistory(native, .{ .anchor = command.caret, .head = command.caret }, &commit, NumberedCommit.run);
         self.clearCodeRanges(input);
         self.afterDocumentChange(commit.landed.?);
@@ -5151,13 +5503,54 @@ const View = struct {
 
     fn focusChanged(_: *anyopaque, _: bool) void {}
 
+    fn setWorkspaceRailHost(raw: *anyopaque, requested: ?*ui.Node) bool {
+        const self: *View = @ptrCast(@alignCast(raw));
+        if (self.disposed) return false;
+        const host = if (self.floating_header != null) null else requested;
+        if (self.workspace_rail_host == host) return false;
+        const a = self.cx.allocator;
+        if (host) |slot| {
+            slot.appendChild(a, self.tree) catch |err| {
+                self.showError(err);
+                return false;
+            };
+        } else self.root.insertChildBefore(a, self.tree, self.main) catch |err| {
+            self.showError(err);
+            return false;
+        };
+        self.workspace_rail_host = host;
+        if (host == null and self.tree_header.expanded) self.tree_header.setExpanded(false);
+        self.tree_filter_dirty = true;
+        self.tree.behavior.events.capture_context = if (host != null) self else null;
+        self.tree.behavior.events.on_event_capture = if (host != null) railEvent else null;
+        self.tree_geometry_refresh = true;
+        self.layout_dirty = true;
+        self.redraw();
+        return true;
+    }
+
+    fn railEvent(event: ui.events.Event, raw: ?*anyopaque) ui.events.EventResult {
+        const self: *View = @ptrCast(@alignCast(raw.?));
+        if (self.name_open.peek() or self.lock_choice.peek() or self.manager.open.peek() or self.image_open.peek()) return .stop;
+        return keyEvent(event, raw);
+    }
+
+    fn workspaceRailToggleNode(raw: *anyopaque) ?*ui.Node {
+        const self: *View = @ptrCast(@alignCast(raw));
+        if (self.disposed or self.workspace_rail_host == null or self.tree.style.display == .none or self.toggle.style.display == .none) return null;
+        return self.toggle;
+    }
+
     fn presentationChanged(raw: *anyopaque, value: contract.ContentPresentation) void {
         const self: *View = @ptrCast(@alignCast(raw));
         const visible = value == .active;
         if (self.disposed or self.active == visible) return;
         self.active = visible;
+        if (!visible) _ = setWorkspaceRailHost(self, null);
         self.search.setActive(self.active and self.search_open);
         if (self.active) {
+            self.tree_dirty = true;
+            if (self.key == null and self.directory == null) self.restore_pending = true;
             self.tree_geometry_refresh = true;
             self.syncLockState();
             self.syncImportFeedback();
@@ -5223,6 +5616,7 @@ const View = struct {
 
     fn dispose(self: *View) void {
         if (self.disposed) return;
+        _ = setWorkspaceRailHost(self, null);
         self.setFloatingHeader(null);
         self.disposed = true;
         self.cancelImagePicker();
@@ -5244,9 +5638,12 @@ const View = struct {
         self.viewport_images.deinit(self.cx.allocator);
         self.find_model.deinit();
         self.tree_actions.deinit(self.cx.allocator);
+        if (self.tree_metadata) |metadata| metadata.deinit(self.cx.allocator);
+        self.tree_metadata = null;
         self.folded_codes.deinit(self.cx.allocator);
         self.unwrapped_codes.deinit(self.cx.allocator);
         self.code_headers.deinit(self.cx.allocator);
+        self.pending_presentation.changes.deinit(self.cx.allocator);
         self.collapsed_branches.deinit(self.cx.allocator);
         self.images.deinit(self.cx.allocator);
         self.line_images.deinit(self.cx.allocator);
@@ -5261,6 +5658,7 @@ const TreeBranch = struct {
     descendants: *ui.Node,
     icon: *ui.Signal(?ui.SvgAsset),
     label: *ui.Signal([]const u8),
+    filtered: bool = false,
 
     fn present(self: *TreeBranch, collapsed: bool) void {
         self.descendants.setDisplay(if (collapsed) .none else .flex);
@@ -5270,6 +5668,10 @@ const TreeBranch = struct {
 
     fn toggle(self: *TreeBranch) void {
         const view = self.view;
+        if (self.filtered) {
+            self.present(self.descendants.style.display != .none);
+            return view.redraw();
+        }
         if (view.collapsedIndex(self.directory)) |i| {
             _ = view.collapsed_branches.swapRemove(i);
             self.present(false);
@@ -5345,6 +5747,8 @@ const vtable: contract.RendererInstance.VTable = .{
     .unmount = View.unmount,
     .prepare_close = View.prepareClose,
     .presentation_changed = View.presentationChanged,
+    .set_workspace_rail_host = View.setWorkspaceRailHost,
+    .workspace_rail_toggle_node = View.workspaceRailToggleNode,
 };
 
 fn from(instance: contract.RendererInstance) ?*View {
@@ -5430,6 +5834,7 @@ pub fn mount(request: contract.ContentMount, store: *Store, documents: *sessions
         .name_open = try scope.createSignal(bool, false),
         .name_title = try scope.createText("", .{}),
         .name_value = try scope.createText("", .{}),
+        .tree_query = try scope.createText("", .{}),
     });
     try scope.onCleanup(View, self, View.dispose);
     self.root = try ui.box(cx, S.root(), .{});
@@ -5630,9 +6035,10 @@ pub fn mount(request: contract.ContentMount, store: *Store, documents: *sessions
     self.tree.behavior.interaction.tab_index = -1;
     try S.theme.bindMaterial(cx, scope, self.tree, "surface_1");
     self.tree.setDisplay(.none);
-    const header = try ui.box(cx, S.row(S.toolbar_height, 6), .{});
+    const header = try ui.box(cx, S.row(S.directory_header_height, 6), .{});
     self.directory_header = header;
-    header.setStyleInline(cx.allocator, .{ .padding = .{ .left = 16, .right = 40 } });
+    header.meta.ownership.meta.test_id = "notes.navigation.legacy-header";
+    header.setStyleInline(cx.allocator, .{ .padding = .{ .left = 16, .right = 8 } });
     const label = try ui.text(cx, "笔记库", S.text(14, 650, S.theme.current().fg_1));
     S.theme.bindInk(label, "fg_1");
     label.setStyleInline(cx.allocator, .{ .width = .fill() });
@@ -5640,13 +6046,30 @@ pub fn mount(request: contract.ContentMount, store: *Store, documents: *sessions
     self.directory_add = try self.actionButton(scope, .{ .create = .library }, "新建目录", ui.icons.plus, true, "notes.directory.add");
     try header.appendChild(cx.allocator, self.directory_add);
     try self.tree.appendChild(cx.allocator, header);
+    const create_library = try scope.createState(Click, .{ .view = self, .action = .{ .create = .library } });
+    self.tree_header = try sidebar_header.View.mount(cx, scope, .{
+        .icon = ui.icons.notebook,
+        .title = "笔记库",
+        .on_create = cx.on(Click, create_library, Click.invoke),
+        .on_search_changed = cx.on(View, self, View.treeSearchChanged),
+        .value = self.tree_query,
+        .id_prefix = "notes.navigation",
+        .search_label = "搜索目录和笔记",
+        .search_placeholder = "搜索目录或笔记…",
+        .create_label = "新建目录",
+    });
+    self.tree_header.title.meta.ownership.meta.test_id = "notes.navigation.title";
+    self.tree_header.icon.meta.ownership.meta.test_id = "notes.navigation.icon";
+    self.tree_header.create_button.meta.ownership.meta.test_id = "notes.directory.add";
+    self.tree_header.root.setDisplay(.none);
+    try self.tree.insertChildBefore(cx.allocator, self.tree_header.root, header);
     const tree_scroll = try ui.widgets.ScrollArea(.{ .padding = .{ .left = 8, .right = 8, .bottom = 8 } }).mount(scope, cx);
     self.tree_scroll = tree_scroll;
     tree_scroll.container.meta.ownership.meta.test_id = "notes.navigation.scroll";
     self.tree_content = try ui.box(cx, S.stack(2), .{});
     try tree_scroll.content.appendChild(cx.allocator, self.tree_content);
     try self.tree.appendChild(cx.allocator, tree_scroll.container);
-    try self.root.appendChild(cx.allocator, self.tree);
+    try self.root.insertChildBefore(cx.allocator, self.tree, self.main);
 
     self.outline_card = try ui.box(cx, .{}, .{});
     self.outline_card.meta.ownership.meta.test_id = "notes.outline";
@@ -5686,7 +6109,7 @@ pub fn mount(request: contract.ContentMount, store: *Store, documents: *sessions
     self.find_view.root.setDisplay(.none);
     try self.root.appendChild(cx.allocator, self.find_view.root);
 
-    self.toggle = try self.actionButton(scope, .toggle_tree, "显示或隐藏笔记库", ui.icons.panel_right, true, "notes.navigation.toggle");
+    self.toggle = try self.actionButton(scope, .toggle_tree, "显示或隐藏笔记库", ui.icons.panel_left, true, "notes.navigation.toggle");
     self.toggle.setStyleInline(cx.allocator, View.directoryTogglePosition());
     try self.root.appendChild(cx.allocator, self.toggle);
     self.settings = try editor_settings.Settings.mount(cx, scope, store, cx.on(View, self, View.settingsChanged));
@@ -5710,7 +6133,6 @@ pub fn mount(request: contract.ContentMount, store: *Store, documents: *sessions
     try image_modal.body.appendChild(cx.allocator, self.image_modal_node);
     try request.slot.appendChild(cx.allocator, self.root);
     try cx.addAfterLayoutHook(self, View.afterLayout);
-    if (store.lastNote()) |key| self.pending = .{ .select_note = key };
     return .{ .context = self, .vtable = &vtable };
 }
 
@@ -5854,6 +6276,222 @@ test "notes PDF view publishes a confirmed snapshot with supported math and does
     try std.testing.expectEqualStrings("已将「旧笔记」导出为 PDF，2 处保留为原文", View.exportFeedback(.pdf, .{ .source_fallbacks = 2 }, "旧笔记", &status));
 }
 
+test "notes window rail retains tree editor lease and selection outside the document root" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    var store = try Store.init(a, io, temporary.dir);
+    defer store.deinit();
+    var documents = sessions.Sessions.init(a, &store);
+    defer documents.deinit();
+    const key = try store.createNote(try store.createLibrary("工作"), null, "文档");
+    _ = try store.changeNote(key, 1, .{ .save = .{ .title = "文档", .body_md = "abcdef" } });
+    const cx = try ui.Cx.init(a, io);
+    defer cx.deinit();
+    cx.setViewport(1440, 900);
+    try cx.setTestFrameStep(16);
+    cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .direction = .row, .gap = 12, .padding = ui.Padding.all(12) }, .{});
+    const rail = try ui.box(cx, .{ .width = .{ .px = S.directory_width }, .height = .fill(), .flex_shrink = 0 }, .{});
+    const pane = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .padding = .{ .top = 48, .left = 12 }, .min_width = 0 }, .{});
+    try cx.root.?.appendChild(a, rail);
+    try cx.root.?.appendChild(a, pane);
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    const instance = try mount(.{ .cx = cx, .scope = scope, .slot = pane, .owner = .{ .session_id = @fromBackingInt(7), .generation = 1 }, .connection = .{ .protocol_id = "notes", .name = "笔记", .payload_version = 1, .payload = "{}" } }, &store, &documents);
+    var mounted = true;
+    defer if (mounted) instance.vtable.unmount(instance.context);
+    const view = from(instance).?;
+    instance.vtable.presentation_changed.?(instance.context, .active);
+    layoutTestFrames(cx);
+    const input = view.input.?;
+    const lease = view.lease.?;
+    cx.setFocus(input.input);
+    try std.testing.expect(input.state.setAccessibilitySelection(2, 4));
+    const rail_host = instance.vtable.set_workspace_rail_host.?;
+    try std.testing.expect(rail_host(instance.context, rail));
+    try std.testing.expect(!rail_host(instance.context, rail));
+    layoutTestFrames(cx);
+    try std.testing.expectEqual(rail, view.tree.parent.?);
+    try std.testing.expectEqual(view.toggle, instance.vtable.workspace_rail_toggle_node.?(instance.context).?);
+    try std.testing.expectEqual(input.input, view.input.?.input);
+    try std.testing.expectEqual(lease, view.lease.?);
+    try std.testing.expectEqual(@as(usize, 4), input.state.cursor.offset);
+    try std.testing.expectEqual(@as(?usize, 2), input.state.cursor.anchor);
+    try std.testing.expectApproxEqAbs(@as(f32, 12), view.tree.globalRect().y, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 876), view.tree.globalRect().h, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 67), view.tree_header.root.globalRect().y, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 24), view.tree_header.root.globalRect().h, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 30), view.toggle.globalRect().y + view.toggle.globalRect().h / 2, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 79), view.tree_header.icon.globalRect().y + view.tree_header.icon.globalRect().h / 2, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 274), view.root.globalRect().x, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 60), view.root.globalRect().y, 0.01);
+    cx.setFocus(view.toggle);
+    try std.testing.expect(toggleDirectory(instance));
+    layoutTestFrames(cx);
+    try std.testing.expect(!view.tree_open);
+    try std.testing.expect(instance.vtable.workspace_rail_toggle_node.?(instance.context) == null);
+    try std.testing.expectEqual(input.input, cx.focus_manager.getFocused().?);
+    view.enqueue(.browse_tree);
+    layoutTestFrames(cx);
+    try std.testing.expect(view.tree_open and view.card == .none);
+    try std.testing.expect(rail_host(instance.context, null));
+    layoutTestFrames(cx);
+    try std.testing.expectEqual(view.root, view.tree.parent.?);
+    try std.testing.expect(instance.vtable.workspace_rail_toggle_node.?(instance.context) == null);
+    try std.testing.expectEqual(input.input, view.input.?.input);
+    try std.testing.expectEqual(lease, view.lease.?);
+    try std.testing.expect(rail_host(instance.context, rail));
+    layoutTestFrames(cx);
+    mounted = false;
+    instance.vtable.unmount(instance.context);
+    try std.testing.expectEqual(@as(usize, 0), rail.children.items.len);
+}
+
+test "notes directory search retains matching ancestors and restores collapsed branches without replacing the editor" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    var store = try Store.init(a, io, temporary.dir);
+    defer store.deinit();
+    var documents = sessions.Sessions.init(a, &store);
+    defer documents.deinit();
+    const work = try store.createLibrary("工作");
+    const deploy = try store.createFolder(work, null, "部署", 1);
+    const database = try store.createFolder(work, deploy, "数据库", 2);
+    const key = try store.createNote(work, database, "PostgreSQL 教程");
+    _ = try store.changeNote(key, 1, .{ .save = .{ .title = "PostgreSQL 教程", .body_md = "abcdef" } });
+    _ = try store.createNote(work, null, "随笔");
+    _ = try store.createNote(try store.createLibrary("生活"), null, "购物");
+    const cx = try ui.Cx.init(a, io);
+    defer cx.deinit();
+    cx.setViewport(1440, 900);
+    try cx.setTestFrameStep(16);
+    cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .direction = .row }, .{});
+    const rail = try ui.box(cx, .{ .width = .{ .px = 238 }, .height = .fill(), .flex_shrink = 0 }, .{});
+    const pane = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+    try cx.root.?.appendChild(a, rail);
+    try cx.root.?.appendChild(a, pane);
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    const instance = try mount(.{ .cx = cx, .scope = scope, .slot = pane, .owner = .{ .session_id = @fromBackingInt(7), .generation = 1 }, .connection = .{ .protocol_id = "notes", .name = "笔记", .payload_version = 1, .payload = "{}" } }, &store, &documents);
+    defer instance.vtable.unmount(instance.context);
+    instance.vtable.presentation_changed.?(instance.context, .active);
+    try std.testing.expect(openNote(instance, key));
+    const view = from(instance).?;
+    _ = View.setWorkspaceRailHost(view, rail);
+    layoutTestFrames(cx);
+    const input = view.input.?;
+    const lease = view.lease.?;
+    cx.setFocus(input.input);
+    try std.testing.expect(input.state.setAccessibilitySelection(2, 4));
+    try view.collapsed_branches.append(a, .{ .library = work });
+    const metadata = view.tree_metadata.?;
+    const revision = input.state.doc.revision;
+    const counts = view.render_counts;
+    view.treeSearchChanged("postgresql");
+    layoutTestFrames(cx);
+    for ([_][]const u8{ "工作", "部署", "数据库", "PostgreSQL 教程" }) |name| try std.testing.expect(NotePaintFrames.visible(view.tree_content, name));
+    for ([_][]const u8{ "随笔", "生活", "购物" }) |name| try std.testing.expect(!NotePaintFrames.visible(view.tree_content, name));
+    view.treeSearchChanged("部署");
+    layoutTestFrames(cx);
+    try std.testing.expect(NotePaintFrames.visible(view.tree_content, "PostgreSQL 教程"));
+    view.treeSearchChanged("工作");
+    layoutTestFrames(cx);
+    try std.testing.expect(NotePaintFrames.visible(view.tree_content, "随笔"));
+    view.treeSearchChanged("不存在");
+    layoutTestFrames(cx);
+    try std.testing.expectEqual(@as(usize, 0), view.tree_content.children.items.len);
+    view.treeSearchChanged("");
+    layoutTestFrames(cx);
+    try std.testing.expect(NotePaintFrames.visible(view.tree_content, "生活"));
+    try std.testing.expect(!NotePaintFrames.visible(view.tree_content, "PostgreSQL 教程"));
+    try std.testing.expect(view.collapsedIndex(.{ .library = work }) != null);
+    view.tree_header.setExpanded(true);
+    layoutTestFrames(cx);
+    try std.testing.expectEqual(view.tree_header.search_input.input_container, cx.focus_manager.getFocused().?);
+    cx.handleTextInput("postgresql");
+    layoutTestFrames(cx);
+    try std.testing.expectEqualStrings("postgresql", view.treeQuery());
+    try std.testing.expect(NotePaintFrames.visible(view.tree_content, "PostgreSQL 教程"));
+    cx.handleKeyDown(.b, .{ .super = true });
+    cx.handleKeyDown(.a, .{ .super = true });
+    cx.handleImePreedit("ni", 2);
+    layoutTestFrames(cx);
+    try std.testing.expectEqualStrings("postgresql", view.treeQuery());
+    cx.handleImeCommit("数据库");
+    layoutTestFrames(cx);
+    try std.testing.expectEqualStrings("数据库", view.treeQuery());
+    cx.handleKeyDown(.delete, .{});
+    layoutTestFrames(cx);
+    try std.testing.expectEqualStrings("数据", view.treeQuery());
+    view.tree_header.search_clear.behavior.events.on_click.?.invoke();
+    layoutTestFrames(cx);
+    try std.testing.expectEqualStrings("", view.treeQuery());
+    try std.testing.expect(view.tree_header.expanded);
+    try std.testing.expectEqual(input.input, view.input.?.input);
+    try std.testing.expectEqual(lease, view.lease.?);
+    try std.testing.expectEqual(@as(usize, 4), input.state.cursor.offset);
+    try std.testing.expectEqual(@as(?usize, 2), input.state.cursor.anchor);
+    try std.testing.expectEqualStrings("abcdef", input.state.getText());
+    try std.testing.expectEqual(metadata, view.tree_metadata.?);
+    try std.testing.expectEqual(revision, input.state.doc.revision);
+    try std.testing.expectEqual(counts.parses, view.render_counts.parses);
+    try std.testing.expectEqual(counts.mounts, view.render_counts.mounts);
+    try std.testing.expectEqual(counts.decodes, view.render_counts.decodes);
+    cx.handleKeyDown(.f, .{ .super = true });
+    layoutTestFrames(cx);
+    try std.testing.expectEqual(Card.search, view.card);
+    try std.testing.expectEqualStrings("abcdef", input.state.getText());
+}
+
+test "notes empty renderer stays blank and restores existing documents when reactivated" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    var store = try Store.init(a, io, temporary.dir);
+    defer store.deinit();
+    var documents = sessions.Sessions.init(a, &store);
+    defer documents.deinit();
+    const cx = try ui.Cx.init(a, io);
+    defer cx.deinit();
+    cx.setViewport(1154, 828);
+    try cx.setTestFrameStep(16);
+    cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    const instance = try mount(.{ .cx = cx, .scope = scope, .slot = cx.root.?, .owner = .{ .session_id = @fromBackingInt(7), .generation = 1 }, .connection = .{ .protocol_id = "notes", .name = "笔记", .payload_version = 1, .payload = "{}" } }, &store, &documents);
+    defer instance.vtable.unmount(instance.context);
+    const view = from(instance).?;
+    instance.vtable.presentation_changed.?(instance.context, .active);
+    layoutTestFrames(cx);
+    try std.testing.expect(view.key == null);
+    try std.testing.expectEqual(@as(usize, 0), view.body_content.children.items.len);
+    const empty = try store.listLibraryIds(a, .active);
+    defer a.free(empty);
+    try std.testing.expectEqual(@as(usize, 0), empty.len);
+
+    // A retained empty float can precede notes imported or opened elsewhere.
+    // No last-document record is required for the first upgrade restore.
+    instance.vtable.presentation_changed.?(instance.context, .hidden);
+    const key = try store.createNote(try store.createLibrary("工作"), null, "上次文档");
+    _ = try store.changeNote(key, 1, .{ .save = .{ .title = "上次文档", .body_md = "原有内容" } });
+    instance.vtable.presentation_changed.?(instance.context, .active);
+    layoutTestFrames(cx);
+    try std.testing.expectEqual(key, view.key.?);
+    const input = view.input.?;
+    cx.setFocus(input.input);
+    try std.testing.expect(input.state.setAccessibilitySelection(3, 6));
+    instance.vtable.presentation_changed.?(instance.context, .hidden);
+    instance.vtable.presentation_changed.?(instance.context, .active);
+    layoutTestFrames(cx);
+    try std.testing.expectEqual(input.input, view.input.?.input);
+    try std.testing.expectEqual(@as(usize, 6), input.state.cursor.offset);
+    try std.testing.expectEqual(@as(?usize, 3), input.state.cursor.anchor);
+}
+
 test "notes renderer preserves the live Textarea and blocks navigation on save failure" {
     const a = std.testing.allocator;
     const io = std.testing.io;
@@ -5893,8 +6531,13 @@ test "notes renderer preserves the live Textarea and blocks navigation on save f
         cx.layout();
         _ = cx.render();
     }
-    try std.testing.expectEqual(@as(f32, 252), view.tree.globalRect().w);
-    try std.testing.expectEqual(@as(f32, 886), view.main.globalRect().w);
+    try std.testing.expectEqual(S.directory_width, view.tree.globalRect().w);
+    try std.testing.expectEqual(@as(f32, 904), view.main.globalRect().w);
+    try std.testing.expectEqual(view.root.globalRect().x, view.tree.globalRect().x);
+    try std.testing.expectEqual(view.tree.globalRect().x + view.tree.globalRect().w + S.directory_gap, view.main.globalRect().x);
+    try std.testing.expectApproxEqAbs(S.floating_header_height, view.toolbar.globalRect().h, 0.01);
+    try std.testing.expectApproxEqAbs(view.main.globalRect().x + S.floating_header_padding, view.path_library_icon.globalRect().x, 0.01);
+    try std.testing.expectApproxEqAbs(view.main.globalRect().x + S.floating_title_left, view.path_library.globalRect().x, 0.01);
     const root_directory = view.tree_content.children.items[0];
     const descendants = view.tree_content.children.items[1];
     const branch = root_directory.children.items[0];
@@ -6557,9 +7200,9 @@ test "notes native document bounds visible work while retaining its canvas, stat
         viewport.x + viewport.w - editor_rect.x - editor_rect.w,
         editor_rect.y - header_rect.y - header_rect.h,
         viewport.y + viewport.h - editor_rect.y - editor_rect.h,
-    }) |inset| try std.testing.expectApproxEqAbs(@as(f32, 48), inset, 0.01);
+    }) |inset| try std.testing.expectApproxEqAbs(S.floating_title_left, inset, 0.01);
     try std.testing.expect(list.container_node.style.overflow_fade() == null);
-    try std.testing.expectApproxEqAbs(@as(f32, 790), editor_rect.w, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 812), editor_rect.w, 0.01);
     const bottom = list.scroll_state.maxScrollY();
     try std.testing.expect(bottom > 0);
     for ([_]f32{ 120, -120 }) |dy| {
@@ -6695,6 +7338,141 @@ const NotePaintFrames = struct {
         try std.testing.expectEqual(@as(usize, 68), painted);
     }
 };
+
+test "notes pending unwrapped code preserves LF CRLF and complete multibyte line endings" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    for ([_][]const u8{ "\n", "\r\n" }) |newline| {
+        var temporary = std.testing.tmpDir(.{});
+        defer temporary.cleanup();
+        var store = try Store.init(a, io, temporary.dir);
+        defer store.deinit();
+        var documents = sessions.Sessions.init(a, &store);
+        defer documents.deinit();
+        const code = "printf '完整尾字'";
+        const text = try std.mem.join(a, newline, &.{ "# 前言", "", "正文", "", "```shell", code, "```", "后记" });
+        defer a.free(text);
+        const key = try store.createNote(try store.createLibrary("代码"), null, "边界");
+        _ = try store.changeNote(key, 1, .{ .save = .{ .title = "边界", .body_md = text } });
+        const cx = try ui.Cx.init(a, io);
+        defer cx.deinit();
+        cx.setViewport(1154, 828);
+        try cx.setTestFrameStep(16);
+        cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+        const scope = try ui.Scope.init(a, null, cx.owner);
+        defer scope.dispose();
+        const instance = try mount(.{ .cx = cx, .scope = scope, .slot = cx.root.?, .owner = .{ .session_id = @fromBackingInt(7), .generation = 1 }, .connection = .{ .protocol_id = "notes", .name = "笔记", .payload_version = 1, .payload = "{}" } }, &store, &documents);
+        defer instance.vtable.unmount(instance.context);
+        const view = from(instance).?;
+        instance.vtable.presentation_changed.?(instance.context, .active);
+        layoutTestFrames(cx);
+        const input = view.input.?;
+        cx.setFocus(input.input);
+        view.wrap_code = false;
+        const caret = std.mem.indexOf(u8, text, "正文").? + "正文".len;
+        try input.state.replaceRangeWithSelection(caret, caret, "你", .{ .anchor = caret + "你".len, .head = caret + "你".len });
+        for (0..2) |step| {
+            const current = input.state.getText();
+            const start = std.mem.indexOf(u8, current, code).?;
+            const index = input.state.doc.offsetToLineCol(start).line;
+            const end = input.state.doc.getLineEnd(index);
+            const line: NativeTextarea.Projection.Line = .{ .revision = input.state.doc.revision, .index = index, .start = start, .raw = current[start..end], .options = view.markdownOptions(), .caret = input.state.cursor.offset, .anchor = input.state.cursor.anchor };
+            const row = (try view.projectPendingCodeRow(a, line, 600)).?;
+            defer {
+                for (row.cells) |cell| if (cell.display) |display| rich_projection.deinit(display, a);
+                a.free(row.cells);
+            }
+            const expected = if (step == 0) code else code ++ "尾";
+            try std.testing.expectEqualStrings(expected, row.cells[0].display.?.text);
+            try std.testing.expect(std.unicode.utf8ValidateSlice(row.cells[0].display.?.text));
+            try std.testing.expectEqual(start + expected.len, row.cells[0].end);
+            const mapped = view.presentedLine(input.state.doc.revision, index).?;
+            const block = mapped.tree.lines[mapped.index].block.?;
+            const reader = View.PendingCodeLines{ .view = view, .revision = input.state.doc.revision, .block = block };
+            try std.testing.expectEqualStrings(expected, reader.lineAt(index).?);
+            if (step == 0) try input.state.replaceRangeWithSelection(start + code.len, start + code.len, "尾", .{ .anchor = start + code.len + "尾".len, .head = start + code.len + "尾".len });
+        }
+    }
+}
+
+test "notes ordinary long document input keeps all heading and code geometry while parsing" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    var store = try Store.init(a, io, temporary.dir);
+    defer store.deinit();
+    var documents = sessions.Sessions.init(a, &store);
+    defer documents.deinit();
+    var source: std.ArrayList(u8) = .empty;
+    defer source.deinit(a);
+    try source.appendSlice(a, "# 首章\n\n正文输入\n\n- 列表正文\n\n");
+    for (0..400) |_| try source.appendSlice(a, "## 既有章节\n\n段落 **粗体** 内容。\n\n```txt\n0123456789\n```\n\n");
+    const key = try store.createNote(try store.createLibrary("长文档"), null, "输入");
+    _ = try store.changeNote(key, 1, .{ .save = .{ .title = "输入", .body_md = source.items } });
+    const cx = try ui.Cx.init(a, io);
+    defer cx.deinit();
+    cx.setViewport(1154, 828);
+    try cx.setTestFrameStep(16);
+    cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    const instance = try mount(.{ .cx = cx, .scope = scope, .slot = cx.root.?, .owner = .{ .session_id = @fromBackingInt(7), .generation = 1 }, .connection = .{ .protocol_id = "notes", .name = "笔记", .payload_version = 1, .payload = "{}" } }, &store, &documents);
+    defer instance.vtable.unmount(instance.context);
+    const view = from(instance).?;
+    instance.vtable.presentation_changed.?(instance.context, .active);
+    layoutTestFrames(cx);
+    try NotePaintFrames.settleSyntax(view, cx);
+    const input = view.input.?;
+    cx.setFocus(input.input);
+    try std.testing.expect(input.state.setAccessibilitySelection("# 首章\n\n正文输入".len, "# 首章\n\n正文输入".len));
+    layoutTestFrames(cx);
+    const height = input.state.vl_state.?.totalContentHeight();
+    for (0..9) |step| {
+        switch (step) {
+            0 => cx.handleTextInput("你"),
+            1 => cx.handleKeyDown(.delete, .{}),
+            2 => {
+                cx.handleImePreedit("ni", 2);
+                layoutTestFrames(cx);
+                cx.handleImeCommit("你");
+            },
+            3 => cx.handleTextInput("-*[]()+，。"),
+            4 => cx.handleKeyDown(.@"return", .{}),
+            5 => cx.handleKeyDown(.delete, .{}),
+            6 => {
+                const text = input.state.getText();
+                const end = std.mem.indexOf(u8, text, "- 列表正文").? + "- 列表正文".len;
+                try std.testing.expect(input.state.setAccessibilitySelection(@intCast(end), @intCast(end)));
+                cx.handleTextInput("甲");
+            },
+            7 => cx.handleTextInput("-*，。"),
+            else => {
+                cx.handleTextInput("a");
+                cx.handleTextInput("乙");
+                cx.handleTextInput("b");
+            },
+        }
+        try std.testing.expect(view.syntax_cache.get(input.state.doc.revision) == null);
+        const current = input.state.getText();
+        // Inspect every physical row, including rows outside the native pool.
+        // The wrap ledger visits those rows before an asynchronous AST lands.
+        for (0..input.state.doc.lineCount()) |index| {
+            const mapped = view.presentedLine(input.state.doc.revision, index).?;
+            if (mapped.edited) continue;
+            const row = mapped.tree.lines[mapped.index];
+            const start = input.state.doc.getLineStart(index);
+            const end = input.state.doc.getLineEnd(index);
+            const decoration = View.decorateNoteLine(view, .{ .revision = input.state.doc.revision, .index = index, .start = start, .raw = current[start..end], .options = view.markdownOptions(), .caret = input.state.cursor.offset, .anchor = input.state.cursor.anchor });
+            if (row.role == .fence_close) try std.testing.expect(decoration.hidden);
+            if (row.block) |slot| if (mapped.tree.nodes[slot].kind == .heading) try std.testing.expect(decoration.before > 0);
+        }
+        layoutTestFrames(cx);
+        if (step != 4) try std.testing.expectApproxEqAbs(height, input.state.vl_state.?.totalContentHeight(), 0.1);
+        try NotePaintFrames.settleSyntax(view, cx);
+        if (step != 4) try std.testing.expectApproxEqAbs(height, input.state.vl_state.?.totalContentHeight(), 0.1);
+    }
+}
 
 test "notes native heading typing keeps the marker visible on every paint" {
     const a = std.testing.allocator;
@@ -6887,7 +7665,7 @@ test "notes native incremental markup stays stable at each input and undo bounda
 }
 
 const StructuralKeyTest = struct {
-    const Input = enum { enter, shift_enter, space, source_space, pending_enter, pending_space, ime_space };
+    const Input = enum { enter, shift_enter, space, source_space, pending_enter, pending_space, ime_space, typed_txt_enter };
 
     fn scenario(source: []const u8, position: usize, key_event: Input, expected: []const u8) !void {
         const a = std.testing.allocator;
@@ -6930,6 +7708,8 @@ const StructuralKeyTest = struct {
         cx.setFocus(input.input);
         const caret: u32 = @intCast(position);
         try std.testing.expect(input.state.setAccessibilitySelection(caret, caret));
+        const before = if (key_event == .typed_txt_enter) try std.mem.concat(a, u8, &.{ source[0..position], "```txt", source[position..] }) else try a.dupe(u8, source);
+        defer a.free(before);
         switch (key_event) {
             .enter, .pending_enter => cx.handleKeyDown(.@"return", .{}),
             .shift_enter => cx.handleKeyDown(.@"return", .{ .shift = true }),
@@ -6940,13 +7720,29 @@ const StructuralKeyTest = struct {
                 try std.testing.expectEqualStrings(source, input.state.getText());
                 cx.handleImeCommit(" ");
             },
+            .typed_txt_enter => {
+                for ("```txt") |byte| {
+                    cx.handleTextInput(&.{byte});
+                    layoutTestFrames(cx);
+                }
+                cx.handleKeyDown(.@"return", .{});
+            },
         }
         try std.testing.expectEqualStrings(expected, input.state.getText());
         try std.testing.expectEqualStrings(expected, (try documents.snapshot(view.lease.?)).body_md);
+        if (key_event == .typed_txt_enter) {
+            layoutTestFrames(cx);
+            var empty_header_visible = false;
+            for (view.code_headers.items) |header| if (header.root.style.display != .none and std.mem.eql(u8, header.language.getText().?.content, "txt")) {
+                empty_header_visible = true;
+                break;
+            };
+            try std.testing.expect(empty_header_visible);
+        }
         cx.handleKeyDown(.z, .{ .super = true });
-        try std.testing.expectEqualStrings(source, input.state.getText());
-        try std.testing.expectEqualStrings(source, (try documents.snapshot(view.lease.?)).body_md);
-        try std.testing.expectEqual(position, input.state.cursor.offset);
+        try std.testing.expectEqualStrings(before, input.state.getText());
+        try std.testing.expectEqualStrings(before, (try documents.snapshot(view.lease.?)).body_md);
+        try std.testing.expectEqual(position + @as(usize, if (key_event == .typed_txt_enter) 6 else 0), input.state.cursor.offset);
         cx.handleKeyDown(.z, .{ .super = true, .shift = true });
         try std.testing.expectEqualStrings(expected, input.state.getText());
         try std.testing.expectEqualStrings(expected, (try documents.snapshot(view.lease.?)).body_md);
@@ -6973,6 +7769,14 @@ test "notes bare heading Return numbers all three levels and opens a fenced code
     try StructuralKeyTest.scenario("```", 3, .enter, "```\n\n```\n");
     try StructuralKeyTest.scenario("```shell", 8, .shift_enter, "```shell\n");
     try StructuralKeyTest.scenario("```text\n###", 11, .enter, "```text\n###\n");
+    // An opening already present in a closed block retains native Return.
+    try StructuralKeyTest.scenario("```txt\nold\n```\n", 6, .enter, "```txt\n\nold\n```\n");
+    // A freshly authored opening must not steal an existing fence later in
+    // the document, even after intermediate frames have parsed each byte.
+    const later = "# 部署\n\n\n### 2.4.2 单机测试后RAS\n\n```shell\necho old\n```\n后记";
+    try StructuralKeyTest.scenario(later, "# 部署\n\n".len, .typed_txt_enter, "# 部署\n\n```txt\n\n```\n\n### 2.4.2 单机测试后RAS\n\n```shell\necho old\n```\n后记");
+    const crlf = "# 部署\r\n\r\n\r\n### 后续\r\n\r\n```\r\n原代码\r\n```";
+    try StructuralKeyTest.scenario(crlf, "# 部署\r\n\r\n".len, .typed_txt_enter, "# 部署\r\n\r\n```txt\r\n\r\n```\r\n\r\n### 后续\r\n\r\n```\r\n原代码\r\n```");
 }
 
 test "notes long code fold has one compact header and reopens before keyboard IME editing" {
