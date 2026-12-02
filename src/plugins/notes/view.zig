@@ -29,6 +29,7 @@ const frames = @import("../../host/frame_texture_sink.zig");
 const queries = @import("queries.zig");
 const S = @import("styles.zig");
 const terminal_search = @import("../../ui/terminal_search.zig");
+const sidebar_header = @import("../../ui/sidebar_header.zig");
 
 const Directory = search_view.Directory;
 const Create = union(enum) { library, folder: Directory, note: Directory };
@@ -41,6 +42,35 @@ const SearchSelection = struct {
 };
 const SearchOrigin = struct { key: ?model.NoteKey, scroll: f32, editor_scroll: ?f32, selection: ?SearchSelection };
 const TreeNote = struct { key: model.NoteKey, folder: ?model.FolderId, title: []const u8, read_only: bool };
+const TreeMetadata = struct {
+    const Library = struct { record: std.json.Parsed(model.Library), notes: []const TreeNote };
+    arena: std.heap.ArenaAllocator,
+    libraries: []const Library = &.{},
+
+    fn load(allocator: std.mem.Allocator, store: *Store) !*TreeMetadata {
+        const self = try allocator.create(TreeMetadata);
+        self.* = .{ .arena = .init(allocator) };
+        errdefer self.deinit(allocator);
+        const a = self.arena.allocator();
+        const ids = try store.listLibraryIds(a, .active);
+        const libraries = try a.alloc(Library, ids.len);
+        for (ids, 0..) |id, index| {
+            libraries[index] = .{ .record = try store.loadLibrary(a, id, .active), .notes = &.{} };
+            self.libraries = libraries[0 .. index + 1];
+            const summaries = try store.listNoteSummaries(a, id, .active);
+            const notes = try a.alloc(TreeNote, summaries.len);
+            for (notes, summaries) |*note, summary| note.* = .{ .key = .{ .library_id = id, .note_id = summary.id }, .folder = summary.folder_id, .title = summary.title, .read_only = summary.read_only };
+            libraries[index].notes = notes;
+        }
+        return self;
+    }
+
+    fn deinit(self: *TreeMetadata, allocator: std.mem.Allocator) void {
+        for (self.libraries) |library| library.record.deinit();
+        self.arena.deinit();
+        allocator.destroy(self);
+    }
+};
 const MoreMenu = struct { button: *ui.Node, open: *ui.Signal(bool), wrapper: *ui.Node };
 const Card = enum { none, tree, outline, search };
 const BodyMode = struct { key: model.NoteKey, read_only: bool, source: bool, can_lock: bool };
@@ -310,6 +340,7 @@ const View = struct {
     path_button: *ui.Node = undefined,
     path_row: *ui.Node = undefined,
     path_max_width: f32 = 0,
+    path_button_gap: ?f32 = null,
     path_library: *ui.Node = undefined,
     path_library_icon: *ui.Node = undefined,
     path_folders: *ui.Node = undefined,
@@ -333,6 +364,9 @@ const View = struct {
     find_theme: u32 = 0,
     toolbar: *ui.Node = undefined,
     directory_header: *ui.Node = undefined,
+    tree_header: *sidebar_header.View = undefined,
+    workspace_rail_host: ?*ui.Node = null,
+    tree_query: *ui.Signal([]const u8),
     directory_add: *ui.Node = undefined,
     tree_scroll: ui.widgets.ScrollAreaResult = undefined,
     tree_selection: ?*ui.Node = null,
@@ -368,6 +402,8 @@ const View = struct {
     tree_preference: ?bool = null,
     tree_open: bool = false,
     tree_dirty: bool = true,
+    tree_filter_dirty: bool = false,
+    tree_metadata: ?*TreeMetadata = null,
     body_dirty: bool = true,
     committed_dirty: bool = false,
     layout_dirty: bool = true,
@@ -580,7 +616,12 @@ const View = struct {
                 try self.manager.show(request);
             },
             .browse_tree => {
-                if (self.floating_header == null and self.treePinned()) {
+                if (self.workspace_rail_host != null) {
+                    self.tree_preference = true;
+                    self.showCard(.none);
+                    self.focus_tree = true;
+                    self.layout_dirty = true;
+                } else if (self.floating_header == null and self.treePinned()) {
                     self.showCard(.none);
                     self.focus_tree = true;
                 } else {
@@ -1147,8 +1188,15 @@ const View = struct {
             self.committed_dirty = false;
             self.showError(err);
         };
-        const width = self.root.globalRect().w;
-        const compact = (if (width > 0) width else self.cx.viewport.width) < S.compact_width;
+        const measured_width = self.root.globalRect().w;
+        var width = if (measured_width > 0) measured_width else self.cx.viewport.width;
+        if (measured_width > 0) if (self.workspace_rail_host) |host| {
+            // An inactive slot has zero layout bounds during the first
+            // activation pass; its retained width still belongs to this page.
+            const rail_width = if (host.style.width == .px) host.style.width.px else host.globalRect().w;
+            width += rail_width + S.directory_gap;
+        };
+        const compact = width < S.compact_width;
         var changed = self.manager.tick();
         if (self.fitImageViewer()) changed = true;
         const height = self.root.globalRect().h;
@@ -1157,16 +1205,18 @@ const View = struct {
             self.applyLayout(compact);
             changed = true;
         }
-        if (self.tree_dirty) {
+        if (self.tree_dirty or self.tree_filter_dirty) {
+            const refresh = self.tree_dirty;
             self.tree_dirty = false;
-            self.rebuildTree() catch |err| self.showError(err);
+            self.tree_filter_dirty = false;
+            self.rebuildTree(refresh) catch |err| self.showError(err);
             changed = true;
         } else if (self.tree_geometry_refresh and self.tree_open and self.tree_content.globalRect().w > 0) {
             self.tree_geometry_refresh = false;
             // Moving content from a hidden tab can restore the scroll viewport
             // while leaving its retained rows with zero layout bounds.
             if (self.tree_content.children.items.len != 0 and self.tree_content.children.items[0].globalRect().h <= 0) {
-                self.rebuildTree() catch |err| self.showError(err);
+                self.rebuildTree(false) catch |err| self.showError(err);
                 changed = true;
             }
         }
@@ -1312,13 +1362,14 @@ const View = struct {
 
     fn applyLayout(self: *View, compact: bool) void {
         const floating = self.floating_header != null;
-        const was_covered = self.saved_focus != null or (!floating and self.compact == true and self.tree_open);
+        const hosted = self.workspace_rail_host != null and !floating;
+        const was_covered = self.saved_focus != null or (!hosted and !floating and self.compact == true and self.tree_open);
         self.compact = compact;
         self.layout_dirty = false;
         const tree_popup = self.card == .tree;
         const pinned_tree = !floating and !tree_popup and self.treePinned() and (!compact or self.card == .none);
         self.tree_open = tree_popup or pinned_tree;
-        const covered = compact and pinned_tree;
+        const covered = !hosted and compact and pinned_tree;
         if (covered and !was_covered) {
             if (self.cx.focus_manager.getFocused()) |focused| {
                 if (focused.isDescendantOf(self.main) or focused.isDescendantOf(self.search.root)) self.saved_focus = self.cx.node_registry.handleFor(focused);
@@ -1342,6 +1393,8 @@ const View = struct {
             });
             tree_style.padding = .{ .top = 8 };
             self.tree.setStyleInline(a, tree_style);
+        } else if (hosted) {
+            self.tree.setStyleInline(a, S.workspaceNavigation());
         } else {
             var tree_style = S.navigation(compact);
             tree_style.padding = .{};
@@ -1361,16 +1414,38 @@ const View = struct {
             });
             self.outline_card.setStyleInline(a, outline);
         }
-        self.directory_header.setDisplay(if (!floating and !tree_popup) .flex else .none);
+        self.tree_header.root.setDisplay(if (hosted and !tree_popup) .flex else .none);
+        self.directory_header.setDisplay(if (!hosted and !floating and !tree_popup) .flex else .none);
+        self.directory_header.setStyleInline(a, .{
+            .height = .{ .px = S.directory_header_height },
+            .gap = 6,
+            .padding = .{ .left = 16, .right = 8 },
+        });
+        self.directory_add.setStyleInline(a, .{ .width = .{ .px = if (hosted) 24 else 28 }, .height = .{ .px = if (hosted) 24 else 28 }, .border = .{ .radius = if (hosted) 8 else 14 } });
+        self.tree_scroll.container.setStyleInline(a, .{ .padding = if (hosted) .{} else .{ .left = 8, .right = 8, .bottom = 8 } });
         self.tree.setDisplay(if (self.tree_open) .flex else .none);
+        if (!self.tree_open) if (self.cx.focus_manager.getFocused()) |focused| {
+            if (focused.isDescendantOf(self.tree)) self.focusDocument();
+        };
         self.outline_card.setDisplay(if (self.card == .outline) .flex else .none);
         self.find_view.root.setDisplay(if (self.card == .search) .flex else .none);
         self.tree_geometry_refresh = self.tree_open;
+        // Button retains an empty label slot. Remove its extra child gap on
+        // the page, and retain the existing floating header's style snapshot.
+        if (self.path_button_gap == null) self.path_button_gap = self.path_button.style.gap;
+        self.path_button.setStyleInline(a, .{ .gap = if (floating) self.path_button_gap.? else 0 });
         if (self.floating_header == null) {
-            const toggle_parent = if (pinned_tree) self.directory_header else self.toolbar;
+            const toggle_parent = if (hosted and pinned_tree) self.tree else if (pinned_tree) self.directory_header else self.toolbar;
             if (self.toggle.parent != toggle_parent) toggle_parent.appendChild(a, self.toggle) catch |err| self.showError(err);
-            self.toggle.setStyleInline(a, .{ .position = .relative, .inset = .{}, .z_index = 3 });
-            self.toolbar.setStyle(a, .padding, .{ .left = 24, .right = 8 });
+            self.toggle.setStyleInline(a, .{
+                .position = if (hosted and pinned_tree) .absolute else .relative,
+                .inset = if (hosted and pinned_tree) .{ .top = .{ .px = 6 }, .right = .{ .px = 10 } } else .{},
+                .width = .{ .px = if (hosted) 24 else 28 },
+                .height = .{ .px = if (hosted) 24 else 28 },
+                .border = .{ .radius = if (hosted) 8 else 14 },
+                .z_index = 3,
+            });
+            self.toolbar.setStyle(a, .padding, .{ .left = S.floating_header_padding, .right = 8 });
         }
         self.find_view.root.setStyle(a, .inset, .{
             .top = .{ .px = toolbar_height + S.floating_card_top },
@@ -1390,7 +1465,7 @@ const View = struct {
 
     fn documentInset(self: *const View) f32 {
         if (self.floating_header != null) return S.floating_title_left;
-        return if (self.compact == true) 24 else 48;
+        return if (self.compact == true) 24 else S.floating_title_left;
     }
 
     fn documentBodyMargin(self: *const View) f32 {
@@ -1450,6 +1525,7 @@ const View = struct {
         // retain their capacity while these controls are in the floating header.
         const a = self.cx.allocator;
         if (header) |slots| {
+            _ = setWorkspaceRailHost(self, null);
             self.showCard(.none);
             slots.breadcrumb.appendChild(a, self.path_slot) catch unreachable;
             self.path_slot.setStyleInline(a, .{ .width = .{ .fit = .{} }, .flex_shrink = 1 });
@@ -1457,6 +1533,7 @@ const View = struct {
             self.path_row.setStyle(a, .max_width, std.math.inf(f32));
             self.path_max_width = 0;
             self.path_library_icon.setDisplay(.none);
+            self.path_row.setStyle(a, .gap, 4);
             self.path_button.setStyle(a, .overflow, .hidden);
             self.path_row.setStyle(a, .overflow, .hidden);
             self.path_library.setTextColor(S.theme.current().fg_1);
@@ -1486,6 +1563,7 @@ const View = struct {
             self.path_slot.setDisplay(.flex);
             self.path_slot.setStyleInline(a, .{ .width = .fill(), .flex_shrink = 0 });
             self.path_library_icon.setDisplay(.flex);
+            self.path_row.setStyle(a, .gap, S.floating_header_gap);
             self.path_button.setStyle(a, .overflow, .visible);
             self.path_row.setStyle(a, .overflow, .visible);
             self.path_library.setStyle(a, .max_width, std.math.inf(f32));
@@ -1659,20 +1737,20 @@ const View = struct {
             .on_click = cx.on(Click, click, Click.invoke),
         }).mount(self.scope, cx);
         self.path_button.meta.ownership.meta.test_id = "notes.breadcrumb.open-tree";
-        var path_style = S.row(28, 4);
+        var path_style = S.row(28, S.floating_header_gap);
         path_style.width = .{ .fit = .{} };
         path_style.flex_shrink = 1;
         const path = try ui.box(cx, path_style, .{});
         self.path_row = path;
         try self.path_button.appendChild(a, path);
-        self.path_library_icon = try self.pathIcon(ui.icons.library, "知识库");
+        self.path_library_icon = try self.pathIcon(ui.icons.library, "知识库", S.floating_header_icon_size);
         try path.appendChild(a, self.path_library_icon);
         self.path_library = try self.pathLabel("全部笔记");
         self.path_library.meta.ownership.meta.test_id = "notes.breadcrumb.library";
         try path.appendChild(a, self.path_library);
         self.path_folder_group = try ui.box(cx, .{ .direction = .row, .gap = 4, .align_items = .center, .min_width = 0, .flex_shrink = 1, .overflow_hidden = true }, .{});
-        try self.path_folder_group.appendChild(a, try self.pathIcon(ui.icons.chevron_right, null));
-        try self.path_folder_group.appendChild(a, try self.pathIcon(ui.icons.folder, "文件夹"));
+        try self.path_folder_group.appendChild(a, try self.pathIcon(ui.icons.chevron_right, null, 12));
+        try self.path_folder_group.appendChild(a, try self.pathIcon(ui.icons.folder, "文件夹", 14));
         self.path_folders = try self.pathLabel("");
         self.path_folders.meta.ownership.meta.test_id = "notes.breadcrumb.folders";
         try self.path_folder_group.appendChild(a, self.path_folders);
@@ -1682,7 +1760,7 @@ const View = struct {
         try self.path_folder_group.appendChild(a, self.path_leaf);
         try path.appendChild(a, self.path_folder_group);
         self.path_folder_group.setDisplay(.none);
-        try path.appendChild(a, try self.pathIcon(ui.icons.chevron_down, null));
+        try path.appendChild(a, try self.pathIcon(ui.icons.chevron_down, null, 12));
         self.path_slot = try ui.box(cx, S.row(28, 0), .{});
         self.path_slot.setStyle(a, .overflow, .hidden);
         try self.path_slot.appendChild(a, self.path_button);
@@ -1699,9 +1777,8 @@ const View = struct {
         return label;
     }
 
-    fn pathIcon(self: *View, asset: ui.SvgAsset, hint: ?[]const u8) !*ui.Node {
+    fn pathIcon(self: *View, asset: ui.SvgAsset, hint: ?[]const u8, size: f32) !*ui.Node {
         const a = self.cx.allocator;
-        const size: f32 = if (hint == null) 12 else 14;
         const style: ui.BoxStyle = .{ .width = .{ .px = size }, .height = .{ .px = size }, .flex_shrink = 0 };
         const icon = try ui.iconTint(self.cx, asset, S.theme.current().fg_2, .{ .width = .{ .px = size }, .height = .{ .px = size }, .flex_shrink = 0 });
         S.theme.bindInk(icon, "fg_2");
@@ -1735,31 +1812,50 @@ const View = struct {
         return next;
     }
 
-    fn rebuildTree(self: *View) !void {
+    fn rebuildTree(self: *View, refresh: bool) !void {
+        if (refresh or self.tree_metadata == null) {
+            const next = try TreeMetadata.load(self.cx.allocator, self.store);
+            if (self.tree_metadata) |prior| prior.deinit(self.cx.allocator);
+            self.tree_metadata = next;
+        }
         self.tree_selection = null;
         self.tree_actions.clearRetainingCapacity();
         const scope = try self.replaceContent(self.tree_content, &self.tree_scope);
-        var arena = std.heap.ArenaAllocator.init(self.cx.allocator);
-        defer arena.deinit();
-        const a = arena.allocator();
-        const libraries = try self.store.listLibraryIds(a, .active);
+        const libraries = self.tree_metadata.?.libraries;
         if (libraries.len == 0) {
-            try self.tree_content.appendChild(self.cx.allocator, try self.actionButton(scope, .{ .create = .library }, "新建目录", ui.icons.folder_plus, false, "notes.directory.empty"));
+            if (self.treeQuery().len == 0) try self.tree_content.appendChild(self.cx.allocator, try self.actionButton(scope, .{ .create = .library }, "新建目录", ui.icons.folder_plus, false, "notes.directory.empty"));
             return;
         }
-        for (libraries) |id| {
-            const library = try self.store.loadLibrary(a, id, .active);
-            defer library.deinit();
-            const summaries = try self.store.listNoteSummaries(a, id, .active);
-            const notes = try a.alloc(TreeNote, summaries.len);
-            for (notes, summaries) |*note, summary| {
-                note.* = .{ .key = .{ .library_id = id, .note_id = summary.id }, .folder = summary.folder_id, .title = summary.title, .read_only = summary.read_only };
-            }
-            try self.addDirectory(scope, self.tree_content, library.value, notes, .{ .library = id }, library.value.name);
+        for (libraries) |library| {
+            const value = library.record.value;
+            try self.addDirectory(scope, self.tree_content, value, library.notes, .{ .library = value.id }, value.name, false);
         }
     }
 
-    fn addDirectory(self: *View, scope: *ui.Scope, parent: *ui.Node, library: model.Library, notes: []const TreeNote, directory: Directory, title: []const u8) anyerror!void {
+    fn treeQuery(self: *const View) []const u8 {
+        if (self.workspace_rail_host == null or self.floating_header != null) return "";
+        return std.mem.trim(u8, self.tree_query.peek(), " \t\r\n");
+    }
+
+    fn treeSearchChanged(self: *View, value: []const u8) void {
+        self.tree_query.set(value);
+        self.tree_filter_dirty = true;
+        self.redraw();
+    }
+
+    fn directoryMatches(library: model.Library, notes: []const TreeNote, folder: ?model.FolderId, query: []const u8) bool {
+        for (notes) |note| if (std.meta.eql(note.folder, folder) and std.ascii.findIgnoreCase(note.title, query) != null) return true;
+        for (library.folders) |child| {
+            if (child.deleted_at != null or !std.meta.eql(child.parent_id, folder)) continue;
+            if (std.ascii.findIgnoreCase(child.name, query) != null or directoryMatches(library, notes, child.id, query)) return true;
+        }
+        return false;
+    }
+
+    fn addDirectory(self: *View, scope: *ui.Scope, parent: *ui.Node, library: model.Library, notes: []const TreeNote, directory: Directory, title: []const u8, ancestor_match: bool) anyerror!void {
+        const query = self.treeQuery();
+        const show_all = query.len == 0 or ancestor_match or std.ascii.findIgnoreCase(title, query) != null;
+        if (!show_all and !directoryMatches(library, notes, directory.folder, query)) return;
         const selected = (self.key == null or self.directory_selected) and self.directory != null and self.directory.?.library.eql(directory.library) and std.meta.eql(self.directory.?.folder, directory.folder);
         const a = self.cx.allocator;
         var directory_style = S.treeRow(directory.depth, selected);
@@ -1798,10 +1894,11 @@ const View = struct {
         try self.mountTreeActions(scope, row, controls, menu);
         for (library.folders) |folder| {
             if (folder.deleted_at != null or !std.meta.eql(folder.parent_id, directory.folder)) continue;
-            try self.addDirectory(scope, descendants, library, notes, .{ .library = directory.library, .folder = folder.id, .depth = directory.depth + 1 }, folder.name);
+            try self.addDirectory(scope, descendants, library, notes, .{ .library = directory.library, .folder = folder.id, .depth = directory.depth + 1 }, folder.name, show_all);
         }
         for (notes) |note| {
             if (!std.meta.eql(note.folder, directory.folder)) continue;
+            if (!show_all and std.ascii.findIgnoreCase(note.title, query) == null) continue;
             const key = note.key;
             const active_note = std.meta.eql(self.key, @as(?model.NoteKey, key));
             var note_style = S.treeRow(directory.depth + 1, active_note and !self.directory_selected);
@@ -1878,13 +1975,15 @@ const View = struct {
 
     fn mountBranch(self: *View, scope: *ui.Scope, row: *ui.Node, descendants: *ui.Node, directory: Directory) !*ui.Node {
         const cx = self.cx;
-        const collapsed = self.collapsedIndex(directory) != null;
+        const filtered = self.treeQuery().len > 0;
+        const collapsed = !filtered and self.collapsedIndex(directory) != null;
         const branch = try scope.createState(TreeBranch, .{
             .view = self,
             .directory = directory,
             .descendants = descendants,
             .icon = try scope.createSignal(?ui.SvgAsset, null),
             .label = try scope.createText("", .{}),
+            .filtered = filtered,
         });
         branch.present(collapsed);
         const button = try ui.widgets.Button(.{
@@ -2729,9 +2828,13 @@ const View = struct {
     fn editingCodeOpening(self: *const View, start: usize, end: usize) bool {
         const input = self.input orelse return false;
         if (self.cx.focus_manager.getFocused() != input.input) return false;
+        const source = input.state.getText();
+        var content_end = @min(end, source.len);
+        if (content_end > start and source[content_end - 1] == '\n') content_end -= 1;
+        if (content_end > start and source[content_end - 1] == '\r') content_end -= 1;
         const caret = input.state.cursor.offset;
-        if (caret >= start and caret <= end) return true;
-        if (input.state.cursor.anchor) |anchor| if (anchor >= start and anchor <= end) return true;
+        if (caret >= start and caret <= content_end) return true;
+        if (input.state.cursor.anchor) |anchor| if (anchor >= start and anchor <= content_end) return true;
         return false;
     }
 
@@ -2850,7 +2953,7 @@ const View = struct {
             const start = native.doc.getLineStart(index);
             const end = native.doc.getLineEnd(index);
             const prefix = descriptor.visible.start - descriptor.raw.start;
-            const suffix = descriptor.raw.end - descriptor.visible.end;
+            const suffix = descriptor.content.end - descriptor.visible.end + @as(usize, if (end > start and native.getText()[end - 1] == '\r') 1 else 0);
             if (prefix + suffix > end - start) return null;
             return native.getText()[start + prefix .. end - suffix];
         }
@@ -3257,7 +3360,7 @@ const View = struct {
         const group = input.doc.getLineStart(opening);
         if (self.wrap_code and std.mem.indexOfScalar(usize, self.unwrapped_codes.items, group) == null) return null;
         const prefix = descriptor.visible.start - descriptor.raw.start;
-        const suffix = descriptor.raw.end - descriptor.visible.end;
+        const suffix = descriptor.content.end - descriptor.visible.end + @as(usize, if (line.raw.len > 0 and line.raw[line.raw.len - 1] == '\r') 1 else 0);
         if (prefix + suffix > line.raw.len) return null;
         const text = line.raw[prefix .. line.raw.len - suffix];
         var display = try rich_projection.build(a, text, line.options, .{ .size = line.options.code_font_size }, &.{.{ .range = .{ .start = 0, .end = text.len }, .kind = .code_body }}, &.{});
@@ -4151,7 +4254,7 @@ const View = struct {
 
     fn acceptsNewEdits(self: *const View) bool {
         return self.active and !self.search_open and self.card != .tree and
-            !(self.compact == true and (self.tree_open or self.card == .outline)) and self.lock_mode == null;
+            !(self.compact == true and ((self.workspace_rail_host == null and self.tree_open) or self.card == .outline)) and self.lock_mode == null;
     }
 
     fn openLink(self: *View, url: []const u8) void {
@@ -5075,6 +5178,12 @@ const View = struct {
 
     fn handleKey(self: *View, key: ui.events.KeyCode, mods: ui.events.Modifiers) ui.events.EventResult {
         if (!self.active or self.name_open.peek() or self.lock_choice.peek() or self.settings.open.peek() or self.manager.open.peek() or self.image_open.peek()) return .ignored;
+        // Directory search owns its native editing and history. Keep the
+        // document's existing Cmd+F entry, but never route query keystrokes
+        // through background document commands or formatting.
+        if (self.cx.focus_manager.getFocused()) |focused| if (focused.isDescendantOf(self.tree)) {
+            if (focused.behavior.interaction.a11y) |a11y| if (a11y.editable_text != null and !(key == .f and mods.super and !mods.shift and !mods.ctrl and !mods.alt)) return .ignored;
+        };
         if (self.routeDocumentKey(key, mods)) return .stop;
         if (key == .v and mods.super and !mods.shift and !mods.ctrl and !mods.alt and !self.search_open) {
             if (self.pasteRichMarkdown() or self.pasteImage()) return .stop;
@@ -5129,7 +5238,7 @@ const View = struct {
             if (self.search_open and self.search.imeIsComposing()) return .ignored;
             if (self.input) |input| if (input.state.imeIsComposing()) return .ignored;
             if (self.title) |title| if (title.state.imeIsComposing()) return .ignored;
-            if (self.compact == true and self.tree_open) {
+            if (self.workspace_rail_host == null and self.compact == true and self.tree_open) {
                 self.enqueue(.toggle_tree);
                 return .stop;
             }
@@ -5432,13 +5541,53 @@ const View = struct {
 
     fn focusChanged(_: *anyopaque, _: bool) void {}
 
+    fn setWorkspaceRailHost(raw: *anyopaque, requested: ?*ui.Node) bool {
+        const self: *View = @ptrCast(@alignCast(raw));
+        if (self.disposed) return false;
+        const host = if (self.floating_header != null) null else requested;
+        if (self.workspace_rail_host == host) return false;
+        const a = self.cx.allocator;
+        if (host) |slot| {
+            slot.appendChild(a, self.tree) catch |err| {
+                self.showError(err);
+                return false;
+            };
+        } else self.root.insertChildBefore(a, self.tree, self.main) catch |err| {
+            self.showError(err);
+            return false;
+        };
+        self.workspace_rail_host = host;
+        if (host == null and self.tree_header.expanded) self.tree_header.setExpanded(false);
+        self.tree_filter_dirty = true;
+        self.tree.behavior.events.capture_context = if (host != null) self else null;
+        self.tree.behavior.events.on_event_capture = if (host != null) railEvent else null;
+        self.tree_geometry_refresh = true;
+        self.layout_dirty = true;
+        self.redraw();
+        return true;
+    }
+
+    fn railEvent(event: ui.events.Event, raw: ?*anyopaque) ui.events.EventResult {
+        const self: *View = @ptrCast(@alignCast(raw.?));
+        if (self.name_open.peek() or self.lock_choice.peek() or self.manager.open.peek() or self.image_open.peek()) return .stop;
+        return keyEvent(event, raw);
+    }
+
+    fn workspaceRailToggleNode(raw: *anyopaque) ?*ui.Node {
+        const self: *View = @ptrCast(@alignCast(raw));
+        if (self.disposed or self.workspace_rail_host == null or self.tree.style.display == .none or self.toggle.style.display == .none) return null;
+        return self.toggle;
+    }
+
     fn presentationChanged(raw: *anyopaque, value: contract.ContentPresentation) void {
         const self: *View = @ptrCast(@alignCast(raw));
         const visible = value == .active;
         if (self.disposed or self.active == visible) return;
         self.active = visible;
+        if (!visible) _ = setWorkspaceRailHost(self, null);
         self.search.setActive(self.active and self.search_open);
         if (self.active) {
+            self.tree_dirty = true;
             if (self.key == null and self.directory == null) self.restore_pending = true;
             self.tree_geometry_refresh = true;
             self.syncLockState();
@@ -5505,6 +5654,7 @@ const View = struct {
 
     fn dispose(self: *View) void {
         if (self.disposed) return;
+        _ = setWorkspaceRailHost(self, null);
         self.setFloatingHeader(null);
         self.disposed = true;
         self.cancelImagePicker();
@@ -5526,6 +5676,8 @@ const View = struct {
         self.viewport_images.deinit(self.cx.allocator);
         self.find_model.deinit();
         self.tree_actions.deinit(self.cx.allocator);
+        if (self.tree_metadata) |metadata| metadata.deinit(self.cx.allocator);
+        self.tree_metadata = null;
         self.folded_codes.deinit(self.cx.allocator);
         self.unwrapped_codes.deinit(self.cx.allocator);
         self.code_headers.deinit(self.cx.allocator);
@@ -5544,6 +5696,7 @@ const TreeBranch = struct {
     descendants: *ui.Node,
     icon: *ui.Signal(?ui.SvgAsset),
     label: *ui.Signal([]const u8),
+    filtered: bool = false,
 
     fn present(self: *TreeBranch, collapsed: bool) void {
         self.descendants.setDisplay(if (collapsed) .none else .flex);
@@ -5553,6 +5706,10 @@ const TreeBranch = struct {
 
     fn toggle(self: *TreeBranch) void {
         const view = self.view;
+        if (self.filtered) {
+            self.present(self.descendants.style.display != .none);
+            return view.redraw();
+        }
         if (view.collapsedIndex(self.directory)) |i| {
             _ = view.collapsed_branches.swapRemove(i);
             self.present(false);
@@ -5628,6 +5785,8 @@ const vtable: contract.RendererInstance.VTable = .{
     .unmount = View.unmount,
     .prepare_close = View.prepareClose,
     .presentation_changed = View.presentationChanged,
+    .set_workspace_rail_host = View.setWorkspaceRailHost,
+    .workspace_rail_toggle_node = View.workspaceRailToggleNode,
 };
 
 fn from(instance: contract.RendererInstance) ?*View {
@@ -5723,6 +5882,7 @@ pub fn mount(request: contract.ContentMount, store: *Store, documents: *sessions
         .name_open = try scope.createSignal(bool, false),
         .name_title = try scope.createText("", .{}),
         .name_value = try scope.createText("", .{}),
+        .tree_query = try scope.createText("", .{}),
     });
     try scope.onCleanup(View, self, View.dispose);
     self.root = try ui.box(cx, S.root(), .{});
@@ -5925,6 +6085,7 @@ pub fn mount(request: contract.ContentMount, store: *Store, documents: *sessions
     self.tree.setDisplay(.none);
     const header = try ui.box(cx, S.row(S.directory_header_height, 6), .{});
     self.directory_header = header;
+    header.meta.ownership.meta.test_id = "notes.navigation.legacy-header";
     header.setStyleInline(cx.allocator, .{ .padding = .{ .left = 16, .right = 8 } });
     const label = try ui.text(cx, "笔记库", S.text(14, 650, S.theme.current().fg_1));
     S.theme.bindInk(label, "fg_1");
@@ -5933,6 +6094,23 @@ pub fn mount(request: contract.ContentMount, store: *Store, documents: *sessions
     self.directory_add = try self.actionButton(scope, .{ .create = .library }, "新建目录", ui.icons.plus, true, "notes.directory.add");
     try header.appendChild(cx.allocator, self.directory_add);
     try self.tree.appendChild(cx.allocator, header);
+    const create_library = try scope.createState(Click, .{ .view = self, .action = .{ .create = .library } });
+    self.tree_header = try sidebar_header.View.mount(cx, scope, .{
+        .icon = ui.icons.notebook,
+        .title = "笔记库",
+        .on_create = cx.on(Click, create_library, Click.invoke),
+        .on_search_changed = cx.on(View, self, View.treeSearchChanged),
+        .value = self.tree_query,
+        .id_prefix = "notes.navigation",
+        .search_label = "搜索目录和笔记",
+        .search_placeholder = "搜索目录或笔记…",
+        .create_label = "新建目录",
+    });
+    self.tree_header.title.meta.ownership.meta.test_id = "notes.navigation.title";
+    self.tree_header.icon.meta.ownership.meta.test_id = "notes.navigation.icon";
+    self.tree_header.create_button.meta.ownership.meta.test_id = "notes.directory.add";
+    self.tree_header.root.setDisplay(.none);
+    try self.tree.insertChildBefore(cx.allocator, self.tree_header.root, header);
     const tree_scroll = try ui.widgets.ScrollArea(.{ .padding = .{ .left = 8, .right = 8, .bottom = 8 } }).mount(scope, cx);
     self.tree_scroll = tree_scroll;
     tree_scroll.container.meta.ownership.meta.test_id = "notes.navigation.scroll";
@@ -6230,6 +6408,176 @@ test "notes PDF view publishes a confirmed snapshot with supported math and does
     try std.testing.expectEqualStrings("已将「旧笔记」导出为 PDF，2 处保留为原文", View.exportFeedback(.pdf, .{ .source_fallbacks = 2 }, "旧笔记", &status));
 }
 
+test "notes window rail retains tree editor lease and selection outside the document root" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    var store = try Store.init(a, io, temporary.dir);
+    defer store.deinit();
+    var documents = sessions.Sessions.init(a, &store);
+    defer documents.deinit();
+    const key = try store.createNote(try store.createLibrary("工作"), null, "文档");
+    _ = try store.changeNote(key, 1, .{ .save = .{ .title = "文档", .body_md = "abcdef" } });
+    const cx = try ui.Cx.init(a, io);
+    defer cx.deinit();
+    cx.setViewport(1440, 900);
+    try cx.setTestFrameStep(16);
+    cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .direction = .row, .gap = 12, .padding = ui.Padding.all(12) }, .{});
+    const rail = try ui.box(cx, .{ .width = .{ .px = S.directory_width }, .height = .fill(), .flex_shrink = 0 }, .{});
+    const pane = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .padding = .{ .top = 48, .left = 12 }, .min_width = 0 }, .{});
+    try cx.root.?.appendChild(a, rail);
+    try cx.root.?.appendChild(a, pane);
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    const instance = try mount(.{ .cx = cx, .scope = scope, .slot = pane, .owner = .{ .session_id = @fromBackingInt(7), .generation = 1 }, .connection = .{ .protocol_id = "notes", .name = "笔记", .payload_version = 1, .payload = "{}" } }, &store, &documents);
+    var mounted = true;
+    defer if (mounted) instance.vtable.unmount(instance.context);
+    const view = from(instance).?;
+    instance.vtable.presentation_changed.?(instance.context, .active);
+    layoutTestFrames(cx);
+    const input = view.input.?;
+    const lease = view.lease.?;
+    cx.setFocus(input.input);
+    try std.testing.expect(input.state.setAccessibilitySelection(2, 4));
+    const rail_host = instance.vtable.set_workspace_rail_host.?;
+    try std.testing.expect(rail_host(instance.context, rail));
+    try std.testing.expect(!rail_host(instance.context, rail));
+    layoutTestFrames(cx);
+    try std.testing.expectEqual(rail, view.tree.parent.?);
+    try std.testing.expectEqual(view.toggle, instance.vtable.workspace_rail_toggle_node.?(instance.context).?);
+    try std.testing.expectEqual(input.input, view.input.?.input);
+    try std.testing.expectEqual(lease, view.lease.?);
+    try std.testing.expectEqual(@as(usize, 4), input.state.cursor.offset);
+    try std.testing.expectEqual(@as(?usize, 2), input.state.cursor.anchor);
+    try std.testing.expectApproxEqAbs(@as(f32, 12), view.tree.globalRect().y, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 876), view.tree.globalRect().h, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 67), view.tree_header.root.globalRect().y, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 24), view.tree_header.root.globalRect().h, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 30), view.toggle.globalRect().y + view.toggle.globalRect().h / 2, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 79), view.tree_header.icon.globalRect().y + view.tree_header.icon.globalRect().h / 2, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 274), view.root.globalRect().x, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 60), view.root.globalRect().y, 0.01);
+    cx.setFocus(view.toggle);
+    try std.testing.expect(toggleDirectory(instance));
+    layoutTestFrames(cx);
+    try std.testing.expect(!view.tree_open);
+    try std.testing.expect(instance.vtable.workspace_rail_toggle_node.?(instance.context) == null);
+    try std.testing.expectEqual(input.input, cx.focus_manager.getFocused().?);
+    view.enqueue(.browse_tree);
+    layoutTestFrames(cx);
+    try std.testing.expect(view.tree_open and view.card == .none);
+    try std.testing.expect(rail_host(instance.context, null));
+    layoutTestFrames(cx);
+    try std.testing.expectEqual(view.root, view.tree.parent.?);
+    try std.testing.expect(instance.vtable.workspace_rail_toggle_node.?(instance.context) == null);
+    try std.testing.expectEqual(input.input, view.input.?.input);
+    try std.testing.expectEqual(lease, view.lease.?);
+    try std.testing.expect(rail_host(instance.context, rail));
+    layoutTestFrames(cx);
+    mounted = false;
+    instance.vtable.unmount(instance.context);
+    try std.testing.expectEqual(@as(usize, 0), rail.children.items.len);
+}
+
+test "notes directory search retains matching ancestors and restores collapsed branches without replacing the editor" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    var store = try Store.init(a, io, temporary.dir);
+    defer store.deinit();
+    var documents = sessions.Sessions.init(a, &store);
+    defer documents.deinit();
+    const work = try store.createLibrary("工作");
+    const deploy = try store.createFolder(work, null, "部署", 1);
+    const database = try store.createFolder(work, deploy, "数据库", 2);
+    const key = try store.createNote(work, database, "PostgreSQL 教程");
+    _ = try store.changeNote(key, 1, .{ .save = .{ .title = "PostgreSQL 教程", .body_md = "abcdef" } });
+    _ = try store.createNote(work, null, "随笔");
+    _ = try store.createNote(try store.createLibrary("生活"), null, "购物");
+    const cx = try ui.Cx.init(a, io);
+    defer cx.deinit();
+    cx.setViewport(1440, 900);
+    try cx.setTestFrameStep(16);
+    cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .direction = .row }, .{});
+    const rail = try ui.box(cx, .{ .width = .{ .px = 238 }, .height = .fill(), .flex_shrink = 0 }, .{});
+    const pane = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+    try cx.root.?.appendChild(a, rail);
+    try cx.root.?.appendChild(a, pane);
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    const instance = try mount(.{ .cx = cx, .scope = scope, .slot = pane, .owner = .{ .session_id = @fromBackingInt(7), .generation = 1 }, .connection = .{ .protocol_id = "notes", .name = "笔记", .payload_version = 1, .payload = "{}" } }, &store, &documents);
+    defer instance.vtable.unmount(instance.context);
+    instance.vtable.presentation_changed.?(instance.context, .active);
+    try std.testing.expect(openNote(instance, key));
+    const view = from(instance).?;
+    _ = View.setWorkspaceRailHost(view, rail);
+    layoutTestFrames(cx);
+    const input = view.input.?;
+    const lease = view.lease.?;
+    cx.setFocus(input.input);
+    try std.testing.expect(input.state.setAccessibilitySelection(2, 4));
+    try view.collapsed_branches.append(a, .{ .library = work });
+    const metadata = view.tree_metadata.?;
+    const revision = input.state.doc.revision;
+    const counts = view.render_counts;
+    view.treeSearchChanged("postgresql");
+    layoutTestFrames(cx);
+    for ([_][]const u8{ "工作", "部署", "数据库", "PostgreSQL 教程" }) |name| try std.testing.expect(NotePaintFrames.visible(view.tree_content, name));
+    for ([_][]const u8{ "随笔", "生活", "购物" }) |name| try std.testing.expect(!NotePaintFrames.visible(view.tree_content, name));
+    view.treeSearchChanged("部署");
+    layoutTestFrames(cx);
+    try std.testing.expect(NotePaintFrames.visible(view.tree_content, "PostgreSQL 教程"));
+    view.treeSearchChanged("工作");
+    layoutTestFrames(cx);
+    try std.testing.expect(NotePaintFrames.visible(view.tree_content, "随笔"));
+    view.treeSearchChanged("不存在");
+    layoutTestFrames(cx);
+    try std.testing.expectEqual(@as(usize, 0), view.tree_content.children.items.len);
+    view.treeSearchChanged("");
+    layoutTestFrames(cx);
+    try std.testing.expect(NotePaintFrames.visible(view.tree_content, "生活"));
+    try std.testing.expect(!NotePaintFrames.visible(view.tree_content, "PostgreSQL 教程"));
+    try std.testing.expect(view.collapsedIndex(.{ .library = work }) != null);
+    view.tree_header.setExpanded(true);
+    layoutTestFrames(cx);
+    try std.testing.expectEqual(view.tree_header.search_input.input_container, cx.focus_manager.getFocused().?);
+    cx.handleTextInput("postgresql");
+    layoutTestFrames(cx);
+    try std.testing.expectEqualStrings("postgresql", view.treeQuery());
+    try std.testing.expect(NotePaintFrames.visible(view.tree_content, "PostgreSQL 教程"));
+    cx.handleKeyDown(.b, .{ .super = true });
+    cx.handleKeyDown(.a, .{ .super = true });
+    cx.handleImePreedit("ni", 2);
+    layoutTestFrames(cx);
+    try std.testing.expectEqualStrings("postgresql", view.treeQuery());
+    cx.handleImeCommit("数据库");
+    layoutTestFrames(cx);
+    try std.testing.expectEqualStrings("数据库", view.treeQuery());
+    cx.handleKeyDown(.delete, .{});
+    layoutTestFrames(cx);
+    try std.testing.expectEqualStrings("数据", view.treeQuery());
+    view.tree_header.search_clear.behavior.events.on_click.?.invoke();
+    layoutTestFrames(cx);
+    try std.testing.expectEqualStrings("", view.treeQuery());
+    try std.testing.expect(view.tree_header.expanded);
+    try std.testing.expectEqual(input.input, view.input.?.input);
+    try std.testing.expectEqual(lease, view.lease.?);
+    try std.testing.expectEqual(@as(usize, 4), input.state.cursor.offset);
+    try std.testing.expectEqual(@as(?usize, 2), input.state.cursor.anchor);
+    try std.testing.expectEqualStrings("abcdef", input.state.getText());
+    try std.testing.expectEqual(metadata, view.tree_metadata.?);
+    try std.testing.expectEqual(revision, input.state.doc.revision);
+    try std.testing.expectEqual(counts.parses, view.render_counts.parses);
+    try std.testing.expectEqual(counts.mounts, view.render_counts.mounts);
+    try std.testing.expectEqual(counts.decodes, view.render_counts.decodes);
+    cx.handleKeyDown(.f, .{ .super = true });
+    layoutTestFrames(cx);
+    try std.testing.expectEqual(Card.search, view.card);
+    try std.testing.expectEqualStrings("abcdef", input.state.getText());
+}
+
 test "notes empty renderer stays blank and restores existing documents when reactivated" {
     const a = std.testing.allocator;
     const io = std.testing.io;
@@ -6319,6 +6667,9 @@ test "notes renderer preserves the live Textarea and blocks navigation on save f
     try std.testing.expectEqual(@as(f32, 904), view.main.globalRect().w);
     try std.testing.expectEqual(view.root.globalRect().x, view.tree.globalRect().x);
     try std.testing.expectEqual(view.tree.globalRect().x + view.tree.globalRect().w + S.directory_gap, view.main.globalRect().x);
+    try std.testing.expectApproxEqAbs(S.floating_header_height, view.toolbar.globalRect().h, 0.01);
+    try std.testing.expectApproxEqAbs(view.main.globalRect().x + S.floating_header_padding, view.path_library_icon.globalRect().x, 0.01);
+    try std.testing.expectApproxEqAbs(view.main.globalRect().x + S.floating_title_left, view.path_library.globalRect().x, 0.01);
     const root_directory = view.tree_content.children.items[0];
     const descendants = view.tree_content.children.items[1];
     const branch = root_directory.children.items[0];
@@ -6981,9 +7332,9 @@ test "notes native document bounds visible work while retaining its canvas, stat
         viewport.x + viewport.w - editor_rect.x - editor_rect.w,
         editor_rect.y - header_rect.y - header_rect.h,
         viewport.y + viewport.h - editor_rect.y - editor_rect.h,
-    }) |inset| try std.testing.expectApproxEqAbs(@as(f32, 48), inset, 0.01);
+    }) |inset| try std.testing.expectApproxEqAbs(S.floating_title_left, inset, 0.01);
     try std.testing.expect(list.container_node.style.overflow_fade() == null);
-    try std.testing.expectApproxEqAbs(@as(f32, 808), editor_rect.w, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 812), editor_rect.w, 0.01);
     const bottom = list.scroll_state.maxScrollY();
     try std.testing.expect(bottom > 0);
     for ([_]f32{ 120, -120 }) |dy| {
@@ -7119,6 +7470,62 @@ const NotePaintFrames = struct {
         try std.testing.expectEqual(@as(usize, 68), painted);
     }
 };
+
+test "notes pending unwrapped code preserves LF CRLF and complete multibyte line endings" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    for ([_][]const u8{ "\n", "\r\n" }) |newline| {
+        var temporary = std.testing.tmpDir(.{});
+        defer temporary.cleanup();
+        var store = try Store.init(a, io, temporary.dir);
+        defer store.deinit();
+        var documents = sessions.Sessions.init(a, &store);
+        defer documents.deinit();
+        const code = "printf '完整尾字'";
+        const text = try std.mem.join(a, newline, &.{ "# 前言", "", "正文", "", "```shell", code, "```", "后记" });
+        defer a.free(text);
+        const key = try store.createNote(try store.createLibrary("代码"), null, "边界");
+        _ = try store.changeNote(key, 1, .{ .save = .{ .title = "边界", .body_md = text } });
+        const cx = try ui.Cx.init(a, io);
+        defer cx.deinit();
+        cx.setViewport(1154, 828);
+        try cx.setTestFrameStep(16);
+        cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+        const scope = try ui.Scope.init(a, null, cx.owner);
+        defer scope.dispose();
+        const instance = try mount(.{ .cx = cx, .scope = scope, .slot = cx.root.?, .owner = .{ .session_id = @fromBackingInt(7), .generation = 1 }, .connection = .{ .protocol_id = "notes", .name = "笔记", .payload_version = 1, .payload = "{}" } }, &store, &documents);
+        defer instance.vtable.unmount(instance.context);
+        const view = from(instance).?;
+        instance.vtable.presentation_changed.?(instance.context, .active);
+        layoutTestFrames(cx);
+        const input = view.input.?;
+        cx.setFocus(input.input);
+        view.wrap_code = false;
+        const caret = std.mem.indexOf(u8, text, "正文").? + "正文".len;
+        try input.state.replaceRangeWithSelection(caret, caret, "你", .{ .anchor = caret + "你".len, .head = caret + "你".len });
+        for (0..2) |step| {
+            const current = input.state.getText();
+            const start = std.mem.indexOf(u8, current, code).?;
+            const index = input.state.doc.offsetToLineCol(start).line;
+            const end = input.state.doc.getLineEnd(index);
+            const line: NativeTextarea.Projection.Line = .{ .revision = input.state.doc.revision, .index = index, .start = start, .raw = current[start..end], .options = view.markdownOptions(), .caret = input.state.cursor.offset, .anchor = input.state.cursor.anchor };
+            const row = (try view.projectPendingCodeRow(a, line, 600)).?;
+            defer {
+                for (row.cells) |cell| if (cell.display) |display| rich_projection.deinit(display, a);
+                a.free(row.cells);
+            }
+            const expected = if (step == 0) code else code ++ "尾";
+            try std.testing.expectEqualStrings(expected, row.cells[0].display.?.text);
+            try std.testing.expect(std.unicode.utf8ValidateSlice(row.cells[0].display.?.text));
+            try std.testing.expectEqual(start + expected.len, row.cells[0].end);
+            const mapped = view.presentedLine(input.state.doc.revision, index).?;
+            const block = mapped.tree.lines[mapped.index].block.?;
+            const reader = View.PendingCodeLines{ .view = view, .revision = input.state.doc.revision, .block = block };
+            try std.testing.expectEqualStrings(expected, reader.lineAt(index).?);
+            if (step == 0) try input.state.replaceRangeWithSelection(start + code.len, start + code.len, "尾", .{ .anchor = start + code.len + "尾".len, .head = start + code.len + "尾".len });
+        }
+    }
+}
 
 test "notes ordinary long document input keeps all heading and code geometry while parsing" {
     const a = std.testing.allocator;
@@ -7455,6 +7862,15 @@ const StructuralKeyTest = struct {
         }
         try std.testing.expectEqualStrings(expected, input.state.getText());
         try std.testing.expectEqualStrings(expected, (try documents.snapshot(view.lease.?)).body_md);
+        if (key_event == .typed_txt_enter) {
+            layoutTestFrames(cx);
+            var empty_header_visible = false;
+            for (view.code_headers.items) |header| if (header.root.style.display != .none and std.mem.eql(u8, header.language.getText().?.content, "txt")) {
+                empty_header_visible = true;
+                break;
+            };
+            try std.testing.expect(empty_header_visible);
+        }
         cx.handleKeyDown(.z, .{ .super = true });
         try std.testing.expectEqualStrings(before, input.state.getText());
         try std.testing.expectEqualStrings(before, (try documents.snapshot(view.lease.?)).body_md);

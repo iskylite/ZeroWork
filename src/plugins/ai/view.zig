@@ -404,6 +404,7 @@ pub const View = struct {
 
     fn unmount(raw: *anyopaque) void {
         const self: *View = @ptrCast(@alignCast(raw));
+        _ = shell.set_workspace_rail_host(self.shell, null);
         bridge.unregister(&self.bridge_slot);
         self.retireDiff();
         self.tree_work.retire();
@@ -472,6 +473,21 @@ pub const View = struct {
     fn focusChanged(_: *anyopaque, _: bool) void {}
 
     fn presentationChanged(_: *anyopaque, _: contract.ContentPresentation) void {}
+
+    fn setWorkspaceRailHost(raw: *anyopaque, host: ?*ui.Node) bool {
+        const self: *View = @ptrCast(@alignCast(raw));
+        return shell.set_workspace_rail_host(self.shell, host);
+    }
+
+    fn toggleWorkspaceRail(raw: *anyopaque) void {
+        const self: *View = @ptrCast(@alignCast(raw));
+        shell.toggle_left_rail(self.shell);
+    }
+
+    fn workspaceRailToggleNode(raw: *anyopaque) ?*ui.Node {
+        const self: *View = @ptrCast(@alignCast(raw));
+        return if (self.shell.workspace_rail_host != null and !self.shell.left_collapsed) self.shell.collapse_button else null;
+    }
 };
 
 pub fn mount(request: contract.ContentMount) !contract.RendererInstance {
@@ -497,7 +513,7 @@ pub fn mount(request: contract.ContentMount) !contract.RendererInstance {
     pages[3] = shell.inspector_page(view.shell, .rounds);
     view.bridge_slot = .{ .owner = request.owner, .center = view.shell.center_slot, .pages = pages, .context = view, .set_badge = View.setBadge, .set_host = View.setHost, .set_conversations = View.setConversations, .set_workspace = View.setWorkspace };
     bridge.register(&view.bridge_slot);
-    return .{ .context = view, .vtable = &.{ .update = View.update, .focus_changed = View.focusChanged, .unmount = View.unmount, .presentation_changed = View.presentationChanged } };
+    return .{ .context = view, .vtable = &.{ .update = View.update, .focus_changed = View.focusChanged, .unmount = View.unmount, .presentation_changed = View.presentationChanged, .set_workspace_rail_host = View.setWorkspaceRailHost, .toggle_workspace_rail = View.toggleWorkspaceRail, .workspace_rail_toggle_node = View.workspaceRailToggleNode } };
 }
 
 test "standalone workspace preview opens real file through mounted native tree and revokes stale results" {

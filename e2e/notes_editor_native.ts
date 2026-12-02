@@ -1475,6 +1475,7 @@ async function codeBlocks() {
   await press('a', {cmd:true});
   await type('```shell'); await press('return');
   await editor('```shell\n\n```\n');
+  assert(nodeText(await visible('notes.code.language')).includes('shell'), 'automatic empty fence already has its code header');
   await type('echo 你好');
   const source = '```shell\necho 你好\n```\n';
   await editor(source);
@@ -1528,10 +1529,14 @@ async function codeBlocks() {
   await editor(authored); await press('return');
   const closed = '# 已有章节\n\n```txt\n\n```\n\n### 2.4.2 单机测试后RAS\n\n```shell\necho old\n```\n后记';
   await editor(closed);
-  assert(nodeText(await visible(editorId)).includes('2.4.2 单机测试后RAS'), 'existing following heading stays rendered outside the new block');
+  await h.waitFor(async () => {
+    const painted = nodes(await visible(editorId)).filter(isShown).map(node => node.text ?? '').join('');
+    return painted.includes('2.4.2 单机测试后RAS') && !painted.includes('### 2.4.2') || null;
+  }, 10000);
   await press('z', {cmd:true}); await editor(authored);
   await press('z', {cmd:true,shift:true}); await editor(closed);
   await press('s', {cmd:true}); await savedBody(await noteRecord(), closed);
+  if (evidence) assert((await h.screenshot(join(evidence, 'notes-code-middle-insert.png'))).ok);
   console.log('PASS native Note code blocks: bare h3 Return numbering, automatic shell fence, independent txt fence inserted before existing sections, one undo/redo, language, copy, wrap, collapse/expand, scrollbar gutter and automatic last-document restore.');
 }
 

@@ -1,4 +1,5 @@
 const ui = @import("ui");
+const std = @import("std");
 pub const theme = @import("../../ui/app_theme.zig");
 const sidebar = @import("../../ui/sidebar_styles.zig");
 const workspace_shell = @import("../../ui/ai_workspace_shell_styles.zig");
@@ -7,7 +8,7 @@ pub const directory_width: f32 = sidebar.expanded_width;
 pub const directory_gap: f32 = workspace_shell.column_gap;
 pub const compact_width: f32 = workspace_shell.compact_width;
 pub const directory_header_height: f32 = workspace_shell.header_height;
-pub const toolbar_height: f32 = 64;
+pub const toolbar_height: f32 = floating_header_height;
 pub const floating_header_height: f32 = 52;
 pub const floating_header_padding: f32 = 22;
 pub const floating_header_icon_size: f32 = 16;
@@ -60,6 +61,7 @@ pub fn navigation(compact: bool) ui.BoxStyle {
     var panel = sidebar.panel(undefined);
     panel.min_width = 0;
     panel.max_width = directory_width;
+    panel.gap = 0;
     panel.position = if (compact) .absolute else .relative;
     panel.inset = if (compact) .{ .top = .{ .px = 0 }, .left = .{ .px = 0 }, .bottom = .{ .px = 0 } } else .{};
     panel.hit_behavior = .@"opaque";
@@ -77,6 +79,23 @@ pub fn floatingCard(width: f32, height: f32, inset: ui.Inset) ui.BoxStyle {
     style.border = .{ .radius = 12 };
     style.shadow = .{ .blur = 16, .offset_y = 6, .color = theme.current().shadow };
     return style;
+}
+
+pub fn workspaceNavigation() ui.BoxStyle {
+    var panel = sidebar.panel(undefined);
+    const full = sidebar.full();
+    panel.width = .fill();
+    panel.max_width = std.math.inf(f32);
+    panel.min_width = 0;
+    panel.min_height = 0;
+    panel.position = .relative;
+    panel.inset = .{};
+    panel.z_index = 0;
+    panel.padding = full.padding;
+    panel.gap = full.gap;
+    panel.hit_behavior = .@"opaque";
+    panel.overflow_hidden = true;
+    return panel;
 }
 
 pub fn floatingSurface() ui.BoxStyle {

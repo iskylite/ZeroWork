@@ -2,9 +2,11 @@
  * Native long-Note input stability, using an owned test-mode binary and home.
  *   node e2e/notes_input_stability_native.ts <build-prefix> <evidence-dir>
  *
- * Records the actual Metal window at 60 fps and samples native glyph rows,
- * editor identity, scroll and caret geometry around ordinary typing, deletion,
- * and synthetic IME. This does not test an installed Chinese input method.
+ * Saves consecutive full native PNGs and samples glyph rows, editor identity,
+ * scroll and caret geometry around typing, deletion and synthetic IME. A
+ * supplemental 60 fps MP4 is retained, but its Metal body capture was black in
+ * baseline and is not accepted as visual evidence. This does not test an
+ * installed Chinese input method.
  * No installed app, real account, system clipboard or user Note is touched.
  */
 import assert from 'node:assert/strict';
@@ -38,7 +40,7 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 let app: ChildProcess | undefined, appExit: Promise<void> | undefined, log = '', phase = 'prepare';
 let recording = false;
 const issues: any[] = [];
-const report: any = { status: 'running', scope: 'Owned local Metal app, isolated home/data/file RPC, private clipboard; synthetic IME only', prefix, samples: [], actions: [], captures: [], recording_visual_evidence: 'Supplemental only: this Harness Metal recorder produced black body frames in baseline. Full native PNG sequences provide body visual evidence.' };
+const report: any = { status: 'running', scope: 'Owned local Metal app, isolated home/data/file RPC, private clipboard; synthetic IME only', prefix, samples: [], actions: [], captures: [], row_identity_changes: [], recording_visual_evidence: 'Supplemental only: this Harness Metal recorder produced black body frames in baseline. Full native PNG sequences provide body visual evidence.' };
 
 // The ordinary Harness client polls at 20 ms. A private 2 ms reader reduces
 // observation gaps without changing the app or adding a second RPC service.
@@ -170,6 +172,7 @@ function compare(baseline: any, sample: any, refs: any[], action: string, struct
   for (const ref of refs) {
     const row = sample.rows.find((n: any) => n.text.match(marker)?.[0] === ref.key);
     if (!row) { add('unchanged-row-disappeared', { key: ref.key }); continue; }
+    if (row.id !== ref.id) report.row_identity_changes.push({ action, key: ref.key, frame: sample.frame, before: ref.id, after: row.id });
     if (row.text !== ref.text) add('unchanged-projection-changed', { key: ref.key, before: ref.text, after: row.text });
     if ((!structural && Math.abs(row.rect.y - ref.rect.y) > 1) || Math.abs(row.rect.h - ref.rect.h) > 1) add('unchanged-row-jump', { key: ref.key, before: ref.rect, after: row.rect });
   }
@@ -211,18 +214,26 @@ function compareRoundTrip(baseline: any, samples: any[], refs: any[], action: st
     if (previous !== 0 || transitions > 2) issues.push({ action, kind: 'rapid-cross-line-unsettled', key: ref.key, final_state: previous, transitions });
   }
 }
-async function exercise(label: string, kind: 'plain' | 'list' | 'code' = 'plain') {
+async function exercise(label: string, kind: 'plain' | 'list' | 'code' = 'plain', unwrapped = false) {
   phase = label + ': select physical text row';
   await sleep(550);
   const surface = await visible(editorId), r = surface.rect;
   const pattern = kind === 'plain' ? /^输入目标\d{4}/ : kind === 'list' ? /列表哨兵\d{4}甲/ : /代码哨兵\d{4}/;
   const target = flatten(surface).find(n => shown(n) && pattern.test(n.text ?? '') && n.rect.y > r.y + 25 && n.rect.y + n.rect.h < r.y + r.h - 40);
   assert(target, 'a real visible plain paragraph is available for editing');
+  if (unwrapped) {
+    const headers = (await h.query('notes.code.header')).filter((n: any) => shown(n) && n.rect.y <= target.rect.y && target.rect.y - n.rect.y < 55).sort((a: any, b: any) => b.rect.y - a.rect.y);
+    const button = flatten(headers[0]).find(n => shown(n) && n.test_id === 'notes.code.block.wrap');
+    assert(button, 'the real code-header wrap control belongs to the edited block');
+    assert((await h.clickAt(button.rect.x + button.rect.w / 2, button.rect.y + button.rect.h / 2)).ok);
+    await sleep(250);
+  }
   assert((await h.clickAt(target.rect.x + 80, target.rect.y + target.rect.h / 2)).ok); await key('end');
   const targetName = target.text.match(kind === 'plain' ? /^输入目标\d{4}/ : kind === 'list' ? /列表哨兵\d{4}甲/ : /代码哨兵\d{4}/)[0];
   const targetOffset = source.indexOf(targetName);
   assert(targetOffset >= 0);
   expectedCursor = bytes(source.slice(0, source.indexOf('\n', targetOffset)));
+  const codePrefix = kind === 'code' ? source.slice(source.lastIndexOf('\n', targetOffset) + 1, source.indexOf('\n', targetOffset)) : null;
   await sleep(300);
   const initial = await snapshot(label + ':baseline');
   assert(initial.input.cursor_rect && initial.input.cursor_rect.h > 10);
@@ -235,8 +246,8 @@ async function exercise(label: string, kind: 'plain' | 'list' | 'code' = 'plain'
   const actions = [
     { name: 'ascii-type', run: () => fastRequest('POST', '/text_input', { text: 'x' }), insert: 'x' },
     { name: 'backspace', run: () => fastRequest('POST', '/key_down', { key: 'backspace' }), remove: 1 },
-    { name: 'preedit-start', run: () => fastRequest('POST', '/ime_preedit', { text: 'ni', cursor_utf8_offset: 2 }) },
-    { name: 'preedit-update', run: () => fastRequest('POST', '/ime_preedit', { text: 'ni hao', cursor_utf8_offset: 6 }) },
+    { name: 'preedit-start', run: () => fastRequest('POST', '/ime_preedit', { text: 'ni', cursor_utf8_offset: 2 }), preedit: 'ni' },
+    { name: 'preedit-update', run: () => fastRequest('POST', '/ime_preedit', { text: 'ni hao', cursor_utf8_offset: 6 }), preedit: 'ni hao' },
     { name: 'ime-commit', run: () => fastRequest('POST', '/ime_commit', { text: '你好' }), insert: '你好' },
     { name: 'delete-chinese', run: () => fastRequest('POST', '/key_down', { key: 'backspace' }), remove: bytes('好') },
     { name: 'type-chinese', run: () => fastRequest('POST', '/text_input', { text: '好' }), insert: '好' },
@@ -267,27 +278,45 @@ async function exercise(label: string, kind: 'plain' | 'list' | 'code' = 'plain'
     if ('remove' in action) expectedCursor -= action.remove!;
     const start = performance.now();
     let finished = false;
-    const running = action.run().then(result => { assert(result.ok); }).finally(() => { finished = true; });
+    let acceptedAt = Number.POSITIVE_INFINITY;
+    const running = action.run().then(result => { assert(result.ok); }).finally(() => { finished = true; acceptedAt = performance.now(); });
     void running.catch(() => {});
     const samples: any[] = [];
     do {
       const sample = await snapshot(phase); samples.push(sample);
       compare(baseline, sample, currentRefs, phase, 'shift' in action || 'round_trip' in action);
+      if (codePrefix && !sample.rows.some((n: any) => n.text.startsWith(codePrefix))) issues.push({ action: phase, kind: 'existing-code-prefix-disappeared', frame: sample.frame, expected_prefix: codePrefix, actual: sample.rows.filter((n: any) => n.text.includes(targetName)).map((n: any) => n.text) });
       if (continuousPng && samples.length <= 3) await capture(phase.replace(':', '-') + '-during-' + samples.length, sample.frame);
-    } while (!finished || performance.now() - start < 310);
+    } while (!finished || performance.now() - acceptedAt < 310);
     await running;
+    if ('preedit' in action) {
+      const last = samples.at(-1);
+      if (!last.rows.some((n: any) => n.text.includes(targetName) && n.text.endsWith(action.preedit))) issues.push({ action: phase, kind: 'preedit-not-painted', expected: action.preedit });
+      if (!(last.input.cursor_rect.x > baseline.input.cursor_rect.x)) issues.push({ action: phase, kind: 'preedit-caret-not-advanced', before: baseline.input.cursor_rect, after: last.input.cursor_rect });
+    }
     if ('shift' in action) compareStructural(baseline, samples, currentRefs, phase, action.shift!);
     if ('round_trip' in action) compareRoundTrip(baseline, samples, currentRefs, phase);
     await capture(phase.replace(':', '-') + '-settled', samples.at(-1)?.frame);
     report.actions.push({ action: phase, start_ms: start, samples: samples.length, frames: [...new Set(samples.map(v => v.frame))], duration_ms: performance.now() - start, expected_cursor: expectedCursor });
   }
-  report.actions.push({ label, code_header_frames: await h.trackStop() });
+  const headerFrames = await h.trackStop();
+  const firstHeader = headerFrames.find((sample: any) => sample.found);
+  assert(firstHeader, 'a visible native code header is observed per submitted frame');
+  for (const frame of headerFrames) {
+    if (!frame.found) { issues.push({ action: label, kind: 'native-header-frame-missing', frame }); continue; }
+    const sameY = Math.abs(frame.y - firstHeader.y) <= 1;
+    const addedLineY = kind === 'plain' && Math.abs(frame.y - firstHeader.y - initial.input.cursor_rect.h - 2) <= 1;
+    if ((!sameY && !addedLineY) || Math.abs(frame.x - firstHeader.x) > 1 || Math.abs(frame.w - firstHeader.w) > 1 || Math.abs(frame.h - firstHeader.h) > 1) issues.push({ action: label, kind: 'native-header-frame-jump', before: firstHeader, after: frame });
+  }
+  report.actions.push({ label, code_header_frames: headerFrames });
+  phase = label + ': save canonical body and undo/redo';
   await key('s', { cmd: true });
   await h.waitFor(async () => JSON.parse(await readFile(await notePath(), 'utf8')).body_md === source || null, 12000);
   await key('z', { cmd: true }); await key('s', { cmd: true });
   await h.waitFor(async () => JSON.parse(await readFile(await notePath(), 'utf8')).body_md !== source || null, 12000);
   await key('z', { cmd: true, shift: true }); await key('s', { cmd: true });
   await h.waitFor(async () => JSON.parse(await readFile(await notePath(), 'utf8')).body_md === source || null, 12000);
+  report.actions.push({ verification: label, saved_bytes: bytes(source), undo_redo: true });
 }
 
 try {
@@ -311,12 +340,14 @@ try {
   await exercise('top-plain');
   await exercise('top-list', 'list');
   await exercise('top-code', 'code');
+  await exercise('top-code-unwrapped', 'code', true);
   const editor = await visible(editorId);
   assert((await h.scrollAt(editor.rect.x + editor.rect.w / 2, editor.rect.y + editor.rect.h / 2, 0, -18000)).ok);
   await sleep(650);
   await exercise('middle-plain');
   await exercise('middle-list', 'list');
   await exercise('middle-code', 'code');
+  await exercise('middle-code-unwrapped', 'code', true);
   report.recording = await h.stopWindowRecording(); recording = false;
   assert(report.recording.ok && report.recording.frame_count > 120, 'actual native window frames are recorded');
   await quit();

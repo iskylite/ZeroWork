@@ -166,6 +166,15 @@ pub const RendererInstance = struct {
         /// not that its pixels changed; the host throttles it into tab
         /// attention and never reads or compares frame pixels here.
         frame_sequence: ?*const fn (*anyopaque) u64 = null,
+        /// A whole-window page may retain its navigation in the host's full
+        /// height left rail. Null restores the node to its own content root;
+        /// implementations must also restore it before unmounting. The bool
+        /// reports a retained move or style change requiring another layout.
+        set_workspace_rail_host: ?*const fn (*anyopaque, ?*ui.Node) bool = null,
+        toggle_workspace_rail: ?*const fn (*anyopaque) void = null,
+        /// Borrow the precise native-titlebar client control while its rail
+        /// is hosted. The host never reserves the rail's traffic-light area.
+        workspace_rail_toggle_node: ?*const fn (*anyopaque) ?*ui.Node = null,
     };
 };
 pub const ConnectionStatus = struct {

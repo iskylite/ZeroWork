@@ -16261,6 +16261,8 @@ const AppNavHost = struct {
     quick_panel: *ui.Node,
     quick_host: ?*QuickConnectHost = null,
     sidebar_panel: *ui.Node = undefined,
+    workspace_rail_slot: ?*ui.Node = null,
+    workspace_rail_visible: bool = false,
     sidebar_grip: ?*ui.Node = null,
     sidebar_resizing: bool = false,
     host_sidebar_allowed: bool = true,
@@ -16568,7 +16570,8 @@ const AppNavHost = struct {
         const tab = workspace.tabs.items[index];
         if (tab.closing or !std.mem.eql(u8, tab.plugin_protocol_id, @import("plugins/notes/plugin.zig").id)) return null;
         const focused = self.cx.focus_manager.getFocused() orelse return null;
-        if (!@import("ui/floating_input.zig").containsPress(self.cx, tab.root, focused)) return null;
+        const in_rail = if (self.workspace_rail_slot) |slot| self.workspace_rail_visible and focused.isDescendantOf(slot) else false;
+        if (!in_rail and !@import("ui/floating_input.zig").containsPress(self.cx, tab.root, focused)) return null;
         return tab.plugin_renderer;
     }
 
@@ -16868,6 +16871,11 @@ const AppNavHost = struct {
     }
 
     fn toggleSidebar(self: *AppNavHost) void {
+        if (self.activeWorkspaceRailRenderer()) |renderer| if (renderer.vtable.toggle_workspace_rail) |toggle| {
+            toggle(renderer.context);
+            self.cx.requestRedraw();
+            return;
+        };
         self.quick.toggleSidebar();
         self.applySidebar();
         self.cx.requestRedraw();
@@ -16892,6 +16900,42 @@ const AppNavHost = struct {
         if (self.host_sidebar_allowed == allowed) return;
         self.host_sidebar_allowed = allowed;
         self.applySidebar();
+    }
+
+    fn activeWorkspaceRailRenderer(self: *AppNavHost) ?@import("host/plugin_ui_contract.zig").RendererInstance {
+        const workspace = self.workspace orelse return null;
+        if (workspace.active_group_view != null) return null;
+        const index = workspace.active_tab orelse return null;
+        if (index >= workspace.tabs.items.len) return null;
+        const tab = workspace.tabs.items[index];
+        if (tab.closing or tab.plugin_floating_root != null) return null;
+        const renderer = tab.plugin_renderer orelse return null;
+        if (renderer.vtable.set_workspace_rail_host == null) return null;
+        return renderer;
+    }
+
+    /// Rails remain owned by the plugin scope. Only a whole active tab lends
+    /// its retained navigation to the same window-height column as hosts.
+    /// Inactive, grouped and floating content first restores its own child.
+    fn syncWorkspaceRail(self: *AppNavHost) bool {
+        const slot = self.workspace_rail_slot orelse return false;
+        const workspace = self.workspace orelse return false;
+        const active = self.activeWorkspaceRailRenderer();
+        var changed = false;
+        for (workspace.tabs.items) |tab| if (tab.plugin_renderer) |renderer| {
+            const callback = renderer.vtable.set_workspace_rail_host orelse continue;
+            const selected = if (active) |current| current.context == renderer.context and current.vtable == renderer.vtable else false;
+            changed = callback(renderer.context, if (selected) slot else null) or changed;
+        };
+        const visible = for (slot.children.items) |child| {
+            if (child.style.display != .none) break true;
+        } else false;
+        if (self.workspace_rail_visible != visible) {
+            self.workspace_rail_visible = visible;
+            slot.setDisplay(if (visible) .flex else .none);
+            changed = true;
+        }
+        return changed;
     }
 
     fn resizeSidebar(event: ui.interaction.drag.Event, raw: *anyopaque) void {
@@ -17043,6 +17087,7 @@ const AppNavHost = struct {
     fn hookRun(ctx: *anyopaque, _: u8, _: bool) ui.AfterLayoutResult {
         const self: *AppNavHost = @ptrCast(@alignCast(ctx));
         self.applyHostSidebarGate();
+        const workspace_rail_changed = self.syncWorkspaceRail();
         self.syncStandaloneAi();
         self.syncMascot();
         self.settlePendingAiGroup();
@@ -17111,7 +17156,7 @@ const AppNavHost = struct {
             const bar = self.title_bar orelse break :blk false;
             // A plugin can hide the host sidebar without changing the user's
             // preference. Its own rails never affect this window-owned bar.
-            const hidden = self.quick.sidebar.collapsed or !self.host_sidebar_allowed;
+            const hidden = !self.workspace_rail_visible and (self.quick.sidebar.collapsed or !self.host_sidebar_allowed);
             break :blk shell_styles.syncWorkspaceChrome(self.allocator, bar, app.chromeState(), hidden);
         } else false;
         var notes_layout_changed = false;
@@ -17225,6 +17270,10 @@ const AppNavHost = struct {
             self.sidebar_panel.setStyle(self.allocator, .width, sidebar_width);
             sidebar_width_changed = true;
         }
+        if (self.workspace_rail_slot) |slot| if (!std.meta.eql(slot.style.width, sidebar_width)) {
+            slot.setStyle(self.allocator, .width, sidebar_width);
+            sidebar_width_changed = true;
+        };
         const before = self.quick.sidebar.collapsed;
         if (self.settings) |settings| {
             self.quick.sidebar.applyCommittedPreference(settings.runtime.value.ui.sidebar_collapsed, width);
@@ -17342,13 +17391,14 @@ const AppNavHost = struct {
         }
 
         if (comptime @import("builtin").os.tag == .macos) self.syncTitlebarClientRects();
-        return if (before != self.quick.sidebar.collapsed or resize or title_chrome_changed or sidebar_width_changed or notes_layout_changed) .needs_layout else .done;
+        return if (before != self.quick.sidebar.collapsed or resize or title_chrome_changed or sidebar_width_changed or notes_layout_changed or workspace_rail_changed) .needs_layout else .done;
     }
 
     fn syncTitlebarClientRects(self: *AppNavHost) void {
         const app = self.app_runtime orelse return;
         const chrome = self.mist orelse return;
-        const nodes = [_]?*ui.Node{ chrome.tabs, chrome.more, chrome.groups[0], if (self.collapsed_sidebar) |sidebar| sidebar.root else null };
+        const rail_toggle = if (self.activeWorkspaceRailRenderer()) |renderer| if (renderer.vtable.workspace_rail_toggle_node) |control| control(renderer.context) else null else null;
+        const nodes = [_]?*ui.Node{ chrome.tabs, chrome.more, chrome.groups[0], if (self.collapsed_sidebar) |sidebar| sidebar.root else null, rail_toggle };
         var rects: [nodes.len]@TypeOf(app.win).TitlebarClientRect = undefined;
         var count: usize = 0;
         for (nodes) |maybe| {
@@ -17567,6 +17617,9 @@ const AppNavHost = struct {
                             return .handled;
                         },
                         .sidebar => {
+                            // Cmd+B belongs to Note's editor formatting; its
+                            // directory keeps the explicit Cmd+Option+B action.
+                            if (self.focusedNotes() != null) return .ignored;
                             self.toggleSidebar();
                             return .handled;
                         },
@@ -20110,6 +20163,11 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     if (workspace.sidebar_chrome) |view| try background_view.isolate(view.new_menu.scope, view.new_menu.chrome);
     nav_host.sidebar_panel = sidebar;
     try main_row.appendChild(cx.allocator, sidebar);
+    const workspace_rail = try ui.box(cx, .{ .width = .{ .px = shell_styles.sidebar_width }, .height = .fill(), .min_height = 0, .flex_shrink = 0, .direction = .column }, .{});
+    workspace_rail.meta.ownership.meta.test_id = "workspace.plugin.rail";
+    workspace_rail.setDisplay(.none);
+    nav_host.workspace_rail_slot = workspace_rail;
+    try main_row.appendChild(cx.allocator, workspace_rail);
     // Keep the 8pt hit target while cancelling the extra flex gap it introduces.
     const sidebar_grip = try ui.box(cx, .{ .width = .{ .px = 8 }, .height = .fill(), .margin = .{ .left = -shell_styles.gap, .right = -8 }, .flex_shrink = 0, .cursor = .ew_resize, .hit_behavior = .@"opaque" }, .{});
     sidebar_grip.meta.ownership.meta.test_id = "sidebar.resize";

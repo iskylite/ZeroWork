@@ -69,17 +69,27 @@ async function openNotes() {
 async function mainGeometry(label: string) {
   const workspace = await visible('notes.workspace'), nav = await visible('notes.navigation'), scroll = await visible('notes.document.scroll');
   const titlebar = await visible('workspace.titlebar'), tabs = await visible('workspace.tabs.capsule');
-  assert(workspace.rect.y >= titlebar.rect.y + titlebar.rect.h + 11, 'Note rail starts below native title controls');
-  assert(tabs.rect.x >= titlebar.rect.x + 95, 'tabs reserve traffic-light space while host rail is hidden');
+  assert(Math.abs(nav.rect.x - 12) < 1 && Math.abs(nav.rect.y - 12) < 1, 'Note rail shares full-height host bounds');
+  assert(Math.abs(nav.rect.y + nav.rect.h - workspace.rect.y - workspace.rect.h) < 1, 'rail and content share bottom edge');
+  assert(Math.abs(workspace.rect.x - nav.rect.x - nav.rect.w - 24) < 1, 'content uses common host rail gutter');
+  assert(Math.abs(titlebar.rect.x - workspace.rect.x) < 1, 'tabs start in the content column beside the full-height rail');
+  assert(tabs.rect.x >= nav.rect.x + nav.rect.w + 23, 'tabs remain outside traffic-light rail');
   const labelNode = flatten(nav).find(n => n.text === '笔记库');
-  assert(labelNode && labelNode.rect.y >= workspace.rect.y, 'library title stays inside the content rail');
+  assert(labelNode && Math.abs(labelNode.rect.y + labelNode.rect.h / 2 - 79) < 1, 'library title follows shared system-button safe area');
   assert(!await exists('workspace.sidebar'), 'host rail hidden in Note tab');
   assert(!await exists('workspace.sidebar.restore'), 'host restore control hidden in Note tab');
-  assert(Math.abs(nav.rect.x - workspace.rect.x) < 2, 'Note tree starts at left edge');
-  assert(Math.abs(nav.rect.w - 238) < 2, 'same left rail width as standalone AI');
-  assert(scroll.rect.x >= nav.rect.x + nav.rect.w + 10, 'document follows left tree');
+  assert(Math.abs(nav.rect.w - 238) < 2, 'same default left rail width as host pages');
+  assert(Math.abs(scroll.rect.x - workspace.rect.x) < 1, 'document fills the independent content column');
+  assert(Math.abs(scroll.rect.y - workspace.rect.y - 52) < 1, 'standalone breadcrumb toolbar matches floating height');
+  const breadcrumb = await visible('notes.breadcrumb.library');
+  assert(Math.abs(breadcrumb.rect.y + breadcrumb.rect.h / 2 - workspace.rect.y - 26) < 1, 'breadcrumb shares floating vertical center');
+  if (await exists('notes.title')) {
+    const title = await visible('notes.title');
+    assert(Math.abs(title.rect.x - breadcrumb.rect.x) < 1, 'breadcrumb text and document text share left edge');
+  }
   assert(scroll.rect.x + scroll.rect.w <= workspace.rect.x + workspace.rect.w + 2);
-  report.geometry[label] = { workspace: workspace.rect, tree: nav.rect, document: scroll.rect };
+  report.geometry[label] = { workspace: workspace.rect, tree: nav.rect, document: scroll.rect, breadcrumb: breadcrumb.rect };
+  await writeFile(join(out, label + '.json'), JSON.stringify({ workspace, nav, scroll, titlebar, tabs, breadcrumb }, null, 2));
   assert((await h.screenshot(join(out, label + '.png'))).ok);
 }
 const libraries = join(data, 'notes/libraries');
@@ -148,7 +158,8 @@ try {
   await h.waitFor(async () => (await visible('notes.workspace')).rect.w < 900 || null);
   if (!await exists('notes.navigation')) await press('b', { cmd: true, alt: true });
   const tight = await visible('notes.workspace'), tightNav = await visible('notes.navigation');
-  assert(Math.abs(tight.rect.x - tightNav.rect.x) < 2, 'minimum-size window keeps tree at the left');
+  assert(Math.abs(tightNav.rect.x - 12) < 1 && Math.abs(tightNav.rect.y - 12) < 1, 'minimum-size window keeps the common full-height rail');
+  assert(Math.abs(tight.rect.x - tightNav.rect.x - tightNav.rect.w - 24) < 1, 'narrow content follows shared gutter');
   const tightDocument = await visible('notes.document.scroll');
   assert(tightDocument.rect.w > 360, 'minimum-size window retains a usable editor');
   report.geometry.compact = { workspace: tight.rect, tree: tightNav.rect };

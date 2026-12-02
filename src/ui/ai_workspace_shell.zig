@@ -6,6 +6,7 @@ const std = @import("std");
 const ui = @import("ui");
 const T = @import("app_theme.zig");
 const S = @import("ai_workspace_shell_styles.zig");
+const SidebarHeader = @import("sidebar_header.zig");
 const file_icons = @import("file_workspace_icons.zig");
 const TextureBackend = @import("../host/frame_texture_sink.zig").Backend;
 
@@ -181,6 +182,8 @@ pub const View = struct {
 
     root: *ui.Node = undefined,
     left_rail: *ui.Node = undefined,
+    shared_header: *SidebarHeader.View = undefined,
+    workspace_rail_host: ?*ui.Node = null,
     new_chat_button: *ui.Node = undefined,
     collapse_button: *ui.Node = undefined,
     expand_button: *ui.Node = undefined,
@@ -325,41 +328,27 @@ fn buildLeftRail(self: *View) !void {
     self.left_rail.meta.ownership.meta.test_id = "ai.workspace.left";
     try self.root.appendChild(cx.allocator, self.left_rail);
 
-    const header = try ui.boxStyled(cx, S.railHeader, .{});
+    self.search_value = try scope.createText("", .{});
+    self.shared_header = try SidebarHeader.View.mount(cx, scope, .{
+        .icon = ui.icons.message_square,
+        .title = "AI 对话",
+        .value = self.search_value,
+        .id_prefix = "ai.workspace",
+        .search_label = "搜索历史对话",
+        .search_placeholder = "搜索历史对话…",
+        .create_label = "新建 AI 对话",
+        .on_create = cx.on(View, self, newChat),
+        .on_search_changed = cx.on(View, self, set_search_query),
+    });
+    const header = self.shared_header.root;
     header.meta.ownership.meta.test_id = "ai.workspace.left.header";
+    self.shared_header.title.meta.ownership.meta.test_id = "ai.workspace.left.title";
+    self.shared_header.icon.meta.ownership.meta.test_id = "ai.workspace.left.icon";
     try self.left_rail.appendChild(cx.allocator, header);
-    try header.appendChild(cx.allocator, try T.icon(cx, ui.icons.message_square, "accent_ink", .{ .width = .{ .px = 16 }, .height = .{ .px = 16 }, .flex_shrink = 0 }));
-    const title = try ui.textStyled(cx, S.railTitle, "AI 对话");
-    title.meta.ownership.meta.test_id = "ai.workspace.left.title";
-    try header.appendChild(cx.allocator, title);
-    try header.appendChild(cx.allocator, try ui.spacer(cx));
-
-    if (self.callbacks.show_history != null) {
-        const history = try ui.widgets.Button(.{
-            .variant = .ghost,
-            .icon_only = true,
-            .icon_asset = ui.icons.clock,
-            .icon_size = 14,
-            .a11y_label = "查看历史对话",
-            .base_style = S.iconButton(),
-            .on_click = cx.on(View, self, showHistory),
-        }).mount(scope, cx);
-        history.meta.ownership.meta.test_id = "ai.workspace.history";
-        history.setDisplay(.none);
-        self.history_button = history;
-        try header.appendChild(cx.allocator, history);
-    }
-    self.new_chat_button = try ui.widgets.Button(.{
-        .icon_only = true,
-        .variant = .ghost,
-        .icon_asset = ui.icons.plus,
-        .icon_size = 13,
-        .a11y_label = "新建 AI 对话",
-        .base_style = S.iconButton(),
-        .on_click = cx.on(View, self, newChat),
-    }).mount(scope, cx);
+    self.new_chat_button = self.shared_header.create_button;
     self.new_chat_button.meta.ownership.meta.test_id = "ai.workspace.new";
-    try header.appendChild(cx.allocator, self.new_chat_button);
+    self.search_input = self.shared_header.search_input;
+    self.search_input.input_container.meta.ownership.meta.test_id = "ai.workspace.search.input";
 
     self.collapse_button = try ui.widgets.Button(.{
         .variant = .ghost,
@@ -373,23 +362,6 @@ fn buildLeftRail(self: *View) !void {
     self.collapse_button.meta.ownership.meta.test_id = "ai.workspace.collapse";
     try header.appendChild(cx.allocator, self.collapse_button);
 
-    const search = try ui.boxStyled(cx, S.searchField, .{});
-    search.meta.ownership.meta.test_id = "ai.workspace.search";
-    try self.left_rail.appendChild(cx.allocator, search);
-    try search.appendChild(cx.allocator, try T.icon(cx, ui.icons.search, "fg_2", .{ .width = .{ .px = 14 }, .height = .{ .px = 14 }, .flex_shrink = 0 }));
-    self.search_value = try scope.createText("", .{});
-    self.search_input = try ui.widgets.Input(.{
-        .value = self.search_value,
-        .placeholder = "搜索历史对话…",
-        .size = .sm,
-        .embedded = true,
-        .on_change = cx.on(View, self, set_search_query),
-    }).mountResult(scope, cx);
-    self.search_input.node.setStyleInline(cx.allocator, S.searchInput());
-    self.search_input.input_container.setStyleInline(cx.allocator, S.searchInput());
-    self.search_input.input_container.meta.ownership.meta.test_id = "ai.workspace.search.input";
-    try search.appendChild(cx.allocator, self.search_input.node);
-
     self.session_scroll = try ui.widgets.ScrollArea(.{ .direction = .vertical }).mount(scope, cx);
     self.session_scroll.container.setStyleInline(cx.allocator, S.listViewport(cx.tokens));
     self.session_scroll.container.meta.ownership.meta.test_id = "ai.workspace.sessions";
@@ -397,6 +369,21 @@ fn buildLeftRail(self: *View) !void {
     @import("ai_card_scroll.zig").containVertical(self.session_scroll);
     try self.left_rail.appendChild(cx.allocator, self.session_scroll.container);
     self.session_list = self.session_scroll.content;
+    if (self.callbacks.show_history != null) {
+        const history = try ui.widgets.Button(.{
+            .variant = .ghost,
+            .label = "全部历史对话",
+            .icon_asset = ui.icons.clock,
+            .icon_size = 14,
+            .a11y_label = "查看全部历史对话",
+            .base_style = @import("sidebar_styles.zig").footer(),
+            .on_click = cx.on(View, self, showHistory),
+        }).mount(scope, cx);
+        history.meta.ownership.meta.test_id = "ai.workspace.history";
+        history.setDisplay(.none);
+        self.history_button = history;
+        try self.left_rail.appendChild(cx.allocator, history);
+    }
 }
 
 fn buildCenter(self: *View, config: Config) !void {
@@ -944,13 +931,50 @@ pub fn set_files(self: *View, files: []const FileRow) !void {
     self.cx.requestRedraw();
 }
 
-fn fitsBothRails(width: f32) bool {
-    return width >= S.left_width + S.inspector_min_width + S.center_min_width + 2 * S.column_gap;
+fn fitsBothRails(self: *const View, width: f32) bool {
+    const left = if (self.workspace_rail_host == null) S.left_width + S.column_gap else 0;
+    return width >= left + S.inspector_min_width + S.center_min_width + S.column_gap;
+}
+
+/// The host owns the window-height slot; the page keeps the same live rail,
+/// scope and controls while moving between a whole tab and a group pane.
+pub fn set_workspace_rail_host(self: *View, host: ?*ui.Node) bool {
+    if (self.workspace_rail_host == host) return false;
+    if (host) |slot| {
+        slot.appendChild(self.cx.allocator, self.left_rail) catch return false;
+    } else {
+        self.root.insertChildBefore(self.cx.allocator, self.left_rail, self.center) catch return false;
+    }
+    self.workspace_rail_host = host;
+    applyWorkspaceRailStyle(self);
+    self.cx.requestRedraw();
+    return true;
+}
+
+fn applyWorkspaceRailStyle(self: *View) void {
+    const external = self.workspace_rail_host != null;
+    self.left_rail.setStyleInline(self.cx.allocator, .{
+        .width = if (external) .fill() else .{ .px = S.left_width },
+        .padding = .{ .left = S.rail_padding, .right = S.rail_padding, .top = if (external) 55 else 8, .bottom = 10 },
+        .gap = if (external) 12 else 10,
+    });
+    // Original host-sidebar title controls use a 24pt header below the native
+    // traffic lights. Internal group rails retain their compact page header.
+    const header = self.left_rail.children.items[0];
+    header.setStyleInline(self.cx.allocator, .{ .height = .{ .px = 24 } });
+    const controls = if (external) self.left_rail else header;
+    if (self.collapse_button.parent != controls) controls.appendChild(self.cx.allocator, self.collapse_button) catch {};
+    self.collapse_button.setStyleInline(self.cx.allocator, .{
+        .position = if (external) .absolute else .relative,
+        .inset = if (external) .{ .top = .{ .px = 6 }, .right = .{ .px = 10 } } else .{},
+        .width = .{ .px = 24 },
+        .height = .{ .px = 24 },
+    });
 }
 
 pub fn set_left_collapsed(self: *View, collapsed: bool) void {
     const w = self.root.globalRect().w;
-    if (!collapsed and self.inspector_open and w > 0 and !fitsBothRails(w)) set_inspector_open(self, false);
+    if (!collapsed and self.inspector_open and w > 0 and !fitsBothRails(self, w)) set_inspector_open(self, false);
     self.left_collapsed = collapsed;
     self.left_rail.setDisplay(if (collapsed) .none else .flex);
     self.expand_button.setDisplay(if (collapsed) .flex else .none);
@@ -959,7 +983,7 @@ pub fn set_left_collapsed(self: *View, collapsed: bool) void {
 
 pub fn set_inspector_open(self: *View, open: bool) void {
     const w = self.root.globalRect().w;
-    if (open and !self.left_collapsed and w > 0 and !fitsBothRails(w)) set_left_collapsed(self, true);
+    if (open and !self.left_collapsed and w > 0 and !fitsBothRails(self, w)) set_left_collapsed(self, true);
     self.inspector_open = open;
     self.inspector_root.setDisplay(if (open) .flex else .none);
     if (!open) setInspectorResizeVisible(self, false);
@@ -1155,6 +1179,7 @@ fn updatePreviewText(self: *View) !void {
 }
 
 fn applyDynamicStyles(self: *View) !void {
+    applyWorkspaceRailStyle(self);
     try applyTabStyles(self);
     try applyPreviewModeStyles(self);
     applyInspectorToggleStyle(self);
@@ -1404,6 +1429,7 @@ fn insertFileReference(self: *View) void {
 /// Host entry point for restoring or clearing the rail filter. The native
 /// Input reports user keystrokes through the same path.
 pub fn set_search_query(self: *View, value: []const u8) void {
+    if (!std.mem.eql(u8, self.search_value.peek(), value)) self.shared_header.setQuery(value);
     replaceBytes(self.cx.allocator, &self.search_text, value) catch return;
     self.sessions_rebuild_pending = true;
     self.cx.requestRedraw();
@@ -1451,7 +1477,7 @@ fn setInspectorResizeVisible(self: *View, shown: bool) void {
 }
 
 fn inspectorMaximum(self: *const View, width: f32) f32 {
-    const left_room = if (self.left_collapsed) @as(f32, 0) else S.left_width + S.column_gap;
+    const left_room = if (self.left_collapsed or self.workspace_rail_host != null) @as(f32, 0) else S.left_width + S.column_gap;
     return @min(S.inspector_max_width, @max(0, width - S.center_min_width - S.column_gap - left_room));
 }
 
@@ -1504,9 +1530,19 @@ fn afterLayout(raw: *anyopaque, _: u8, _: bool) ui.AfterLayoutResult {
         buildSessionRows(self) catch {};
         relayout = true;
     }
+    // A retained inactive tab can still have geometry from before its
+    // resize/detachment. Do not persist a collapse based on that geometry.
+    if (!self.root.isDisplayedInTree()) return if (relayout) .needs_layout else .done;
     const width = self.root.globalRect().w - self.root.style.padding.horizontal();
     if (width <= 0) return if (relayout) .needs_layout else .done;
-    const compact = width < S.compact_width;
+    // A whole-window tab's measured pane can be one frame behind the
+    // window or the hosted rail. Its viewport excludes neither rail.
+    // Group panes keep using their own local width.
+    const layout_width = if (self.workspace_rail_host != null and self.cx.viewport.width > 0)
+        self.cx.viewport.width - 2 * @import("shell_styles.zig").outer - self.root.style.padding.horizontal()
+    else
+        width;
+    const compact = layout_width < S.compact_width;
     if (compact != self.compact) {
         self.compact = compact;
         if (compact) {
@@ -1517,14 +1553,14 @@ fn afterLayout(raw: *anyopaque, _: u8, _: bool) ui.AfterLayoutResult {
     }
     // A wide window can show both rails. At intermediate widths the user's
     // last requested rail takes precedence; do not clip the opposite edge.
-    if (self.inspector_open and !self.left_collapsed and !fitsBothRails(width)) {
+    if (self.inspector_open and !self.left_collapsed and !fitsBothRails(self, width)) {
         set_left_collapsed(self, true);
         relayout = true;
     }
     // A small group pane need not be wide enough for even one rail next to
     // the conversation. Its rail temporarily takes the full slot, with its
     // own visible close/collapse button; the draft and transcript stay mounted.
-    const left_alone = !self.left_collapsed and width < S.left_width + S.column_gap + S.center_min_width;
+    const left_alone = self.workspace_rail_host == null and !self.left_collapsed and width < S.left_width + S.column_gap + S.center_min_width;
     const inspector_max = inspectorMaximum(self, width);
     const right_alone = self.inspector_open and inspector_max < S.inspector_min_width;
     const show_center = !left_alone and !right_alone;
@@ -1537,7 +1573,7 @@ fn afterLayout(raw: *anyopaque, _: u8, _: bool) ui.AfterLayoutResult {
         setInspectorResizeVisible(self, resize_visible);
         relayout = true;
     }
-    const left_w: ui.Sizing = .{ .px = if (left_alone) width else S.left_width };
+    const left_w: ui.Sizing = if (self.workspace_rail_host != null) .fill() else .{ .px = if (left_alone) width else S.left_width };
     const right_w: ui.Sizing = .{ .px = if (right_alone) width else std.math.clamp(self.inspector_preferred_width, S.inspector_min_width, @max(S.inspector_min_width, inspector_max)) };
     if (!std.meta.eql(self.left_rail.style.width, left_w)) {
         self.left_rail.setStyle(self.cx.allocator, .width, left_w);
