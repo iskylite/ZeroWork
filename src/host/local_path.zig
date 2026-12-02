@@ -88,7 +88,7 @@ pub const Options = struct {
     conversation: ConversationId = .{},
     create_parents: bool = false,
     app_data_root: ?[]const u8 = null,
-    /// Read-only selection without any terminal-derived file authority.
+    /// Restrict all resolution to the selected Mac workspace.
     scoped_workspace: bool = false,
 };
 
@@ -492,29 +492,61 @@ fn scopedRelative(root: []const u8, path: []const u8) ?[]const u8 {
     return path[root.len + 1 ..];
 }
 
+/// Paths must match a full directory component, not just its basename prefix.
+pub fn withinWorkspace(snapshot: workspace.Snapshot, path: []const u8) bool {
+    return snapshot.availability == .ready and scopedRelative(snapshot.resolved_directory orelse return false, path) != null;
+}
+
+const OpenedScopedParent = struct { dir: std.Io.Dir, plan: ?ParentPlan = null };
+
 /// Traverse from the inode the user chose, never reopening descendants via
-/// an unrestricted absolute path. Each component prohibits following links.
-fn openScopedParent(io: std.Io, root: []const u8, identity: Identity, parent: []const u8) !std.Io.Dir {
+/// an unrestricted absolute path. Every existing component is opened without
+/// following links. When asked to create parents, pin the last existing
+/// ancestor and only plan the missing suffix: preparation makes no changes.
+fn openScopedParentPlan(io: std.Io, root: []const u8, identity: Identity, parent: []const u8, create_parents: bool) !OpenedScopedParent {
     const relative = scopedRelative(root, parent) orelse return error.PathOutsideWorkspace;
     var dir = try std.Io.Dir.openDirAbsolute(io, root, .{ .follow_symlinks = false });
     errdefer dir.close(io);
     if (!std.meta.eql(try Identity.of(dir), identity)) return error.WorkspaceUnavailable;
+    var current_end = root.len;
+    var plan: ?ParentPlan = null;
+    if (relative.len == 0) return .{ .dir = dir };
     var parts = std.mem.splitScalar(u8, relative, '/');
     while (parts.next()) |name| {
-        if (name.len == 0 or std.mem.eql(u8, name, ".")) continue;
         if (!validComponent(name)) return error.PathOutsideWorkspace;
-        const child = dir.openDir(io, name, .{ .follow_symlinks = false }) catch |err| switch (err) {
-            error.SymLinkLoop, error.NotDir => return error.WorkspaceSymlinkOrInvalidDirectory,
-            else => return err,
-        };
-        dir.close(io);
-        dir = child;
+        const end = current_end + @as(usize, if (current_end == 1) 0 else 1) + name.len;
+        if (plan == null) {
+            const child: ?std.Io.Dir = dir.openDir(io, name, .{ .follow_symlinks = false }) catch |err| switch (err) {
+                error.SymLinkLoop, error.NotDir => return error.WorkspaceSymlinkOrInvalidDirectory,
+                error.FileNotFound => missing: {
+                    if (!create_parents) return error.FileNotFound;
+                    plan = .{ .anchor_len = @intCast(current_end), .count = 0 };
+                    break :missing null;
+                },
+                else => return err,
+            };
+            if (child) |next| {
+                dir.close(io);
+                dir = next;
+                if ((try Identity.of(dir)).device != identity.device) return error.WorkspaceMountBoundary;
+            }
+        }
+        if (plan) |*pending| {
+            if (pending.count == max_create_parents) return error.ParentCreationLimit;
+            pending.ends[pending.count] = @intCast(end);
+            pending.count += 1;
+        }
+        current_end = end;
     }
-    return dir;
+    return .{ .dir = dir, .plan = plan };
+}
+
+fn openScopedParent(io: std.Io, root: []const u8, identity: Identity, parent: []const u8) !std.Io.Dir {
+    return (try openScopedParentPlan(io, root, identity, parent, false)).dir;
 }
 
 fn resolveScoped(allocator: std.mem.Allocator, io: std.Io, options: Options, mode: Mode, boundary: ?NotesBoundary) !Resolved {
-    if (mode == .create or options.base_directory != null or options.create_parents) return error.PathOutsideWorkspace;
+    if (options.base_directory != null) return error.PathOutsideWorkspace;
     const selected = options.workspace.directory orelse return error.WorkspaceUnavailable;
     const root = options.workspace.resolved_directory orelse return error.WorkspaceUnavailable;
     const identity = options.workspace.directory_identity orelse return error.WorkspaceUnavailable;
@@ -522,6 +554,7 @@ fn resolveScoped(allocator: std.mem.Allocator, io: std.Io, options: Options, mod
     try verifyWorkspace(io, selected, root, identity);
     const requested = try attempt(allocator, options);
     defer requested.deinit(allocator);
+    if (mode == .create and (std.mem.endsWith(u8, requested.absolute, "/") or !validComponent(std.fs.path.basename(requested.absolute)))) return error.InvalidFilePath;
     const relative = scopedRelative(root, requested.absolute) orelse scopedRelative(std.mem.trimEnd(u8, selected, "/"), requested.absolute) orelse return error.PathOutsideWorkspace;
     var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
     var len = std.mem.trimEnd(u8, root, "/").len;
@@ -536,15 +569,28 @@ fn resolveScoped(allocator: std.mem.Allocator, io: std.Io, options: Options, mod
     errdefer allocator.free(absolute);
     if (isRecoveryPath(absolute)) return error.ManagedRecoveryMaterial;
     const root_itself = std.mem.eql(u8, absolute, root);
+    if (root_itself and mode != .directory) return error.InvalidFilePath;
     const basename: [:0]const u8 = if (root_itself) "." else absolute[std.mem.lastIndexOfScalar(u8, absolute, '/').? + 1 .. :0];
-    const parent = try openScopedParent(io, root, identity, if (root_itself) root else parentName(absolute));
+    const open = openScopedParentPlan(io, root, identity, if (root_itself) root else parentName(absolute), mode == .create and options.create_parents) catch |err| {
+        if (mode == .create and err == error.FileNotFound) return error.ParentDirectoryNotFound;
+        return err;
+    };
+    const parent = open.dir;
     errdefer parent.close(io);
-    const observed = try statAt(parent, basename, false);
-    if (observed.mode & std.c.S.IFMT == std.c.S.IFLNK) return error.WorkspaceSymlinkOrInvalidDirectory;
-    const expected_kind: @TypeOf(observed.mode) = if (mode == .directory) std.c.S.IFDIR else std.c.S.IFREG;
-    if (observed.mode & std.c.S.IFMT != expected_kind) return if (mode == .directory) error.NotDir else error.NotRegularFile;
-    const target_id = Identity.fromStat(observed);
-    if (options.file_ref) |ref| if (!std.mem.eql(u8, ref.absolute, absolute) or !std.meta.eql(ref.identity, target_id)) return error.SourceChanged;
+    const target_id: ?Identity = if (open.plan != null) null else inspected: {
+        const observed = statAt(parent, basename, false) catch |err| {
+            if (mode == .create and err == error.FileNotFound) break :inspected null;
+            return err;
+        };
+        if (observed.mode & std.c.S.IFMT == std.c.S.IFLNK) return error.WorkspaceSymlinkOrInvalidDirectory;
+        if (mode == .create) return error.PathAlreadyExists;
+        const expected_kind: @TypeOf(observed.mode) = if (mode == .directory) std.c.S.IFDIR else std.c.S.IFREG;
+        if (observed.mode & std.c.S.IFMT != expected_kind) return if (mode == .directory) error.NotDir else error.NotRegularFile;
+        const found = Identity.fromStat(observed);
+        if (found.device != identity.device) return error.WorkspaceMountBoundary;
+        break :inspected found;
+    };
+    if (options.file_ref) |ref| if (!std.mem.eql(u8, ref.absolute, absolute) or !std.meta.eql(@as(?Identity, ref.identity), target_id)) return error.SourceChanged;
     const label = try allocator.dupe(u8, requested.requested);
     errdefer allocator.free(label);
     const base = try allocator.dupe(u8, root);
@@ -556,7 +602,9 @@ fn resolveScoped(allocator: std.mem.Allocator, io: std.Io, options: Options, mod
         .base_directory = base,
         .absolute = absolute,
         .basename = basename,
-        .source = requested.source,
+        // Absolute spellings and file locators still resolve through the
+        // selected root. Persist that authority, not the spelling of input.
+        .source = .workspace,
         .workspace_revision = options.workspace.revision,
         .conversation = options.conversation,
         .parent = parent,
@@ -565,6 +613,7 @@ fn resolveScoped(allocator: std.mem.Allocator, io: std.Io, options: Options, mod
         .mode = mode,
         .workspace_anchor = .{ .selected = anchor, .identity = identity },
         .scoped_workspace = true,
+        .parent_plan = open.plan,
         .notes_boundary = boundary,
     };
     try result.revalidate(io);
@@ -846,7 +895,7 @@ test "local path parent creation is bounded and never invents a missing explicit
     try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(io, "missing-base", .{}));
 }
 
-test "selected read-only workspace pins its root and refuses to leave it" {
+test "selected workspace pins its root and refuses to leave it" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -872,6 +921,8 @@ test "selected read-only workspace pins its root and refuses to leave it" {
         options.path = file_path;
         const read = try resolve(a, io, options, .file);
         defer read.deinit(a, io);
+        try std.testing.expectEqual(Source.workspace, read.source);
+        try std.testing.expectEqual(@as(?u64, snapshot.revision), read.workspace_revision);
         const file = try read.openFile(io);
         file.close(io);
     }
@@ -884,7 +935,26 @@ test "selected read-only workspace pins its root and refuses to leave it" {
         try std.testing.expectError(error.WorkspaceSymlinkOrInvalidDirectory, resolve(a, io, options, .file));
     }
     options.path = "subdir/new.txt";
+    const create = try resolve(a, io, options, .create);
+    defer create.deinit(a, io);
+    try std.testing.expect(create.target_identity == null and create.parent_plan == null);
+    // The move destination uses this same exclusive-create resolver.
+    options.path = try std.fmt.allocPrint(a, "{s}-other/new.txt", .{path});
     try std.testing.expectError(error.PathOutsideWorkspace, resolve(a, io, options, .create));
+    options.path = "link-dir/new.txt";
+    try std.testing.expectError(error.WorkspaceSymlinkOrInvalidDirectory, resolve(a, io, options, .create));
+    options.path = "link-file";
+    try std.testing.expectError(error.WorkspaceSymlinkOrInvalidDirectory, resolve(a, io, options, .create));
+    options.path = "missing/also-missing/new.txt";
+    try std.testing.expectError(error.ParentDirectoryNotFound, resolve(a, io, options, .create));
+    options.create_parents = true;
+    const planned = try resolve(a, io, options, .create);
+    defer planned.deinit(a, io);
+    try std.testing.expectEqual(@as(u8, 2), planned.parent_plan.?.count);
+    try std.testing.expectEqualStrings(path, planned.parent_plan.?.prefix(planned.absolute));
+    try std.testing.expectError(error.FileNotFound, tmp.dir.openDir(io, "project/missing", .{}));
+    try tmp.dir.symLink(io, "../project-other", "project/missing", .{ .is_directory = true });
+    try std.testing.expectError(error.SourceChanged, planned.revalidate(io));
     try tmp.dir.rename("project", tmp.dir, "replaced", io);
     try tmp.dir.createDirPath(io, "project/subdir");
     try std.testing.expectError(error.WorkspaceUnavailable, chosen.revalidate(io));

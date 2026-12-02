@@ -69,9 +69,9 @@ const server = createServer(async (req,res) => {
       const system = body.messages.filter((m:any) => m.role === 'system').map((m:any) => m.content).join(' ');
       assert(system.includes(project), 'Provider did not receive the selected workspace snapshot');
       if (scoped) {
-        assert(system.includes('selected_root_read_only'));
-        assert(!names.includes('host__local_uwrite_utext'));
-        assert(!names.includes('host__local_uget_uchanges'));
+        assert(system.includes('selected_root'));
+        assert(!system.includes('selected_root_read_only'));
+        assert(names.includes('host__local_uwrite_utext'), 'A selected Mac root also exposes scoped writes');
         assert(!names.includes('host__run_uin_uterminal'));
         assert(!names.includes('run_command'));
       }

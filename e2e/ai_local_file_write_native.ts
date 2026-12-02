@@ -2,7 +2,7 @@
  * zig build -Dtest-mode=true -j2
  * node e2e/ai_local_file_write_native.ts /tmp/zw-managed-file-evidence
  * ZW_TEST_PYTHON=/path/to/python-with-paramiko node e2e/ai_local_file_write_native.ts /tmp/zw-managed-file-ssh-evidence --ssh
- * The --sftp and --kvm cases verify that a saved workspace stays inactive for
+ * The --sftp and --kvm cases verify that a saved Mac workspace remains scoped for
  * independent non-terminal sessions. KVM opens its offline view without device input.
  * Add --group to --sftp to exercise real SFTP/Local membership transitions.
  */
@@ -21,11 +21,11 @@ const kvm = process.argv.includes('--kvm');
 const group = process.argv.includes('--group');
 assert([ssh, sftp, kvm].filter(Boolean).length <= 1, 'Choose one transport');
 assert(!group || sftp, 'The mixed group uses the loopback SFTP peer');
-const unsupported = sftp || kvm;
-const attached = ssh || unsupported;
+const nonTerminal = sftp || kvm;
+const attached = ssh || nonTerminal;
 const protocol = ssh ? 'ssh' : 'sftp';
-const root = await realpath(await mkdtemp('/tmp/zw-managed-file-app-'));
-const [data, rpc, zdot, workspace, cwd, remote] = ['data', 'rpc', 'zdot', 'Project', 'cwd', 'ssh-peer'].map(name => join(root, name));
+const root = await realpath(await mkdtemp('/tmp/zw-inspector-'));
+const [data, rpc, zdot, workspace, cwd, remote] = ['data', 'rpc', 'zdot', 'Example', 'cwd', 'ssh-peer'].map(name => join(root, name));
 for (const dir of [out, data, rpc, zdot, workspace, cwd, remote]) await mkdir(dir, { recursive: true });
 
 const initial = 'port=8080\n';
@@ -37,8 +37,8 @@ const remoteTwin = join(remote, 'config.txt');
 const alias = join(cwd, 'project-config.txt');
 const staleName = 'relative-denied.txt';
 const absolute = join(cwd, 'approved-directory', 'nested', 'absolute.txt');
-const rejected = join(cwd, 'rejected.txt');
-const auto = join(cwd, 'auto.txt');
+const rejected = join(workspace, 'rejected.txt');
+const auto = join(workspace, 'auto.txt');
 const attachedTarget = join(workspace, 'remote-context-proof.txt');
 const attachedText = 'host workspace from a remote connection context\n';
 const external = 'modified by the fixture after the app stopped\n';
@@ -68,7 +68,7 @@ await writeFile(journalPath, baseline.map(row => JSON.stringify(row)).join('\n')
 const wire = (name: string) => ['run_command', 'read_remote_file'].includes(name) ? name : name.replaceAll('_', '_u').replaceAll('.', '__');
 const projectCheckPrompt = '在当前项目目录运行本地验证，并按审批修改配置';
 const supportedAttachedPrompt = 'MANAGED_WRITE_ATTACHED';
-const unsupportedPrompt = 'MANAGED_WORKSPACE_UNSUPPORTED';
+const scopedAttachmentPrompt = 'MANAGED_WORKSPACE_SCOPED_ATTACHMENT';
 const groupPrompts = {
   filesOnly: 'GROUP_WITHOUT_TERMINAL',
   mixed: 'GROUP_WITH_LOCAL_TERMINAL',
@@ -76,7 +76,7 @@ const groupPrompts = {
   removed: 'GROUP_TERMINAL_REMOVED',
   restored: 'GROUP_TERMINAL_RESTORED',
 };
-const allPrompts = [projectCheckPrompt, 'MANAGED_WRITE_AUTO', 'MANAGED_WRITE_REOPEN', supportedAttachedPrompt, unsupportedPrompt, ...Object.values(groupPrompts)];
+const allPrompts = [projectCheckPrompt, 'MANAGED_WRITE_AUTO', 'MANAGED_WRITE_REOPEN', supportedAttachedPrompt, scopedAttachmentPrompt, ...Object.values(groupPrompts)];
 const hostFileTools = [
   'host.local_list_files', 'host.local_search_text', 'host.local_read_text',
   'host.local_write_text', 'host.local_edit_text', 'host.local_get_changes',
@@ -222,10 +222,9 @@ async function replyLocal(res: ServerResponse, messages: any[], results: Map<str
     ['stale-relative', 'host.local_write_text', { path: staleName, mode: 'create', text: 'must not be created\n', request_key: 'stale-relative' }],
     ['fixed-absolute', 'host.local_write_text', { path: absolute, mode: 'create', text: outsideText, create_parents: true, request_key: 'fixed-absolute' }]);
   refused(results.get('stale-relative')!, 'WorkspaceChanged');
-  const created = succeeded(results.get('fixed-absolute')!);
-  assert.equal(created.target, absolute);
-  assert.equal(created.verified, true);
-  assert.deepEqual(created.created_parents, [join(cwd, 'approved-directory'), join(cwd, 'approved-directory', 'nested')]);
+  // An absolute path cannot bypass the Mac root or continue after the grant is revoked.
+  refused(results.get('fixed-absolute')!);
+  assert.match(JSON.stringify(results.get('fixed-absolute')), /PathOutsideWorkspace|WorkspaceChanged|WorkspaceUnavailable|WorkspaceRequired|MissingWorkspace|ScopeChanged/);
   const notice = messages.filter(message => message.role === 'user' && String(message.content).includes('"kind":"local_workspace_changed"')).at(-1);
   assert.equal(JSON.parse(notice.content).local_workspace.state, 'none');
   if (!results.has('verify-history')) return emit(res,
@@ -258,7 +257,7 @@ function replyAttached(res: ServerResponse, results: Map<string, Result>, ids: n
   return res.end(frame({ content: 'MANAGED_WRITE_ATTACHED_DONE' }, 'stop') + done);
 }
 
-function replyScopedReadOnly(res: ServerResponse, results: Map<string, Result>, prompt: string) {
+function replySelectedRoot(res: ServerResponse, results: Map<string, Result>, prompt: string) {
   const context = prompt + '-context';
   const read = prompt + '-relative-read';
   const outside = prompt + '-outside-read';
@@ -268,17 +267,17 @@ function replyScopedReadOnly(res: ServerResponse, results: Map<string, Result>, 
     [read, 'host.local_read_text', { path: 'config.txt' }],
     [outside, 'host.local_read_text', { path: remoteTwin }],
     [write, 'host.local_write_text', {
-      path: attachedTarget, mode: 'create', text: attachedText, request_key: write,
+      path: join(cwd, 'out-of-scope.txt'), mode: 'create', text: attachedText, request_key: write,
     }]);
   const current = succeeded(results.get(context)!);
   if (group) assert.deepEqual(current.current_binding, { group: 1 });
   assert.equal(current.local_workspace.directory, workspace);
-  assert.equal(current.local_workspace.path_policy, 'selected_root_read_only');
+  assert.equal(current.local_workspace.path_policy, 'selected_root');
   const found = succeeded(results.get(read)!);
   assert.equal(found.path, target);
   assert.equal(found.text, initial);
   refused(results.get(outside)!, 'PathOutsideWorkspace');
-  refused(results.get(write)!, 'ToolNotInRequest');
+  refused(results.get(write)!, 'PathOutsideWorkspace');
   return res.end(frame({ content: prompt + '_DONE' }, 'stop') + done);
 }
 
@@ -329,14 +328,14 @@ const server = createServer(async (req, res) => {
     const currentMessages = body.messages.slice(promptIndex + 1);
     const workspaceAvailable = group
       ? [groupPrompts.mixed, groupPrompts.restored].includes(prompt) || (prompt === groupPrompts.pending && !groupMembershipLost)
-      : !unsupported;
+      : !nonTerminal;
     const system = body.messages.filter((message: any) => message.role === 'system').map((message: any) => message.content).join(' ');
     if (!workspaceAvailable) {
-      for (const name of hostFileTools.slice(0,3)) assert(definitions.has(wire(name)), `Missing scoped observation ${name}`);
-      for (const name of [...hostFileTools.slice(3), ...terminalFileTools]) {
+      for (const name of hostFileTools.slice(0,5)) assert(definitions.has(wire(name)), `Missing scoped observation ${name}`);
+      for (const name of ['host.local_get_changes', ...terminalFileTools]) {
         assert(!definitions.has(wire(name)), `Unexpected tool ${name}`);
       }
-      assert(system.includes('selected_root_read_only') && system.includes(workspace), 'The saved selected root must remain in the system prompt');
+      assert(system.includes('selected_root') && system.includes(workspace), 'The saved selected root must remain in the system prompt');
     } else if (requests.length === 1 || group) {
       for (const name of [...hostFileTools, ...terminalFileTools]) {
         assert(definitions.has(wire(name)), `Missing tool ${name}`);
@@ -363,7 +362,7 @@ const server = createServer(async (req, res) => {
       assert(Array.isArray(ids) && ids.length === 1, 'The SFTP service must remain available');
       return replyPendingGroupWrite(res, results, ids[0]);
     }
-    if (!workspaceAvailable) return replyScopedReadOnly(res, results, prompt);
+    if (!workspaceAvailable) return replySelectedRoot(res, results, prompt);
     if (group) return replyMixedGroup(res, results, prompt);
     if (ssh) return replyAttached(res, results, terminalIds);
     return await replyLocal(res, body.messages, results, terminalIds);
@@ -449,7 +448,7 @@ async function verifyChangeCard(path: string, expectedSummary: string) {
 async function launchApp() {
   app = spawn(binary, [], { env: {
     ...process.env, ZEROWORK_DATA_DIR: data, ZDOTDIR: zdot, ZEROWORK_AUTOCONNECT: '0',
-    ZENIT_E2E_BACKGROUND: '1', ZENIT_E2E_ISOLATE_POINTER: '1', OPENAI_API_KEY: '', ANTHROPIC_API_KEY: '',
+    ZENIT_E2E_BACKGROUND: '1', ZW_TEST_WORKSPACE_PICK_DIRECTORY: workspace, ZENIT_E2E_ISOLATE_POINTER: '1', OPENAI_API_KEY: '', ANTHROPIC_API_KEY: '',
   }, stdio: ['ignore', log.fd, log.fd] });
   ended = new Promise(resolve => app!.once('close', () => resolve()));
   await h.waitForServerReady(60000);
@@ -477,14 +476,14 @@ async function ensureGroupPanel() {
 
 async function restoreConversation() {
   if (group) await ensureGroupPanel();
-  else if (unsupported) assert((await h.key('j',{cmd:true})).ok);
+  else if (nonTerminal) assert((await h.key('j',{cmd:true})).ok);
   else await click('ai.strip');
   await click('ai.sessions');
   await click('ai.session.restore.2');
   await visible('ai.prompt');
 }
 async function assertWorkspaceUI(available: boolean, evidence: string) {
-  if (available) assert.equal((await visible('ai.workspace.name')).text, 'Project');
+  if (available) assert.equal((await visible('ai.workspace.name')).text, 'Example');
   else await h.waitFor(async () => !(await h.query('ai.workspace.name')).some(shown) || null, 15000);
   await clickNode(await visible('ai.composer.attachment'));
   await visible('ai.attachment.image');
@@ -663,11 +662,11 @@ try {
     await assertSavedWorkspace();
     await unchanged(target, initial);
     await unchanged(attachedTarget);
-    report.checks.push('A real SFTP-only group uses the selected workspace read-only. Adding the Local member grants existing terminal capabilities; removing and rejoining it does not rewrite the workspace choice or permit outside reads while no terminal grants exist.');
-  } else if (unsupported) {
+    report.checks.push('A real SFTP-only group retains its scoped Mac workspace without granting terminal operations. Adding the Local member grants existing terminal capabilities; removing and rejoining it does not rewrite the workspace choice or permit outside reads while no terminal grants exist.');
+  } else if (nonTerminal) {
     await assertWorkspaceUI(true, 'scoped-attachment-menu');
-    await submit(unsupportedPrompt);
-    await completed(unsupportedPrompt + '_DONE');
+    await submit(scopedAttachmentPrompt);
+    await completed(scopedAttachmentPrompt + '_DONE');
     assert(!(await h.query('ai.interaction.approve')).some(shown));
     await unchanged(target, initial);
     await unchanged(attachedTarget);
@@ -681,9 +680,9 @@ try {
     } else {
       assert(!(await h.query('terminal.surface')).some(shown));
     }
-    report.checks.push('An explicitly selected directory remains available in a non-terminal session. The model can read inside the root, cannot access an outside path, and receives no local write tools.');
+    report.checks.push('An explicitly selected directory remains available in a non-terminal session. The model receives scoped Mac read and write tools, but both reject paths outside the root.');
   } else if (ssh) {
-    assert.equal((await visible('ai.workspace.name')).text, 'Project');
+    assert.equal((await visible('ai.workspace.name')).text, 'Example');
     await submit(supportedAttachedPrompt);
     await approve(attachedTarget, 'attached-host-write-approval');
     await completed(supportedAttachedPrompt + '_DONE');
@@ -699,7 +698,7 @@ try {
     report.peer_audit = audit;
     report.checks.push('With only a real SSH tab open, host read/write use the local workspace and terminal reads use the authorized SSH service. The peer sees only the SSH read.');
   } else {
-    assert.equal((await visible('ai.workspace.name')).text, 'Project');
+    assert.equal((await visible('ai.workspace.name')).text, 'Example');
     await submit(projectCheckPrompt);
     await visible('ai.interaction.approve');
     assert(text(await h.query('ai.interaction.command')).includes(projectCheckCommand));
@@ -721,22 +720,17 @@ try {
     await unchanged(stalePath);
     await click('ai.workspace');
     await click('ai.workspace.remove');
-    await approval(absolute);
+    await completed('MANAGED_WRITE_CONFIRM_DONE');
     await unchanged(stalePath);
     await unchanged(join(cwd, staleName));
     await unchanged(join(cwd, 'approved-directory'));
-    const parentPreview = (await visible('ai.interaction.command')).text.split('\n');
-    assert(parentPreview.includes(join(cwd, 'approved-directory')));
-    assert(parentPreview.includes(join(cwd, 'approved-directory', 'nested')));
-    await approve(absolute, 'absolute-after-workspace-removal');
-    await completed('MANAGED_WRITE_CONFIRM_DONE');
-    await unchanged(absolute, outsideText);
+    await unchanged(absolute);
     await unchanged(cwdTwin, 'unrelated Local cwd file\n');
     await unchanged(rejected);
     await click('ai.maximize');
     await click('ai.turn.process.toggle');
-    const verifiedCard = await verifyChangeCard(absolute, 'absolute.txt · +1 −0');
-    assert(verifiedCard.some(node => node.test_id === 'ai.workspace.change.add' && text(node).includes(outsideText.trimEnd())));
+    const verifiedCard = await verifyChangeCard(target, 'config.txt · +1 −1');
+    assert(verifiedCard.some(node => node.test_id === 'ai.workspace.change.add' && text(node).includes(edited.trimEnd())));
     await h.sleep(240);
     await capture('verified-file-diff');
     const rejectedCard = await verifyChangeCard(rejected, 'rejected.txt · 未写入');
@@ -745,6 +739,9 @@ try {
     await h.sleep(240);
     await capture('rejected-file-diff');
 
+    await click('ai.composer.attachment');
+    await click('ai.attachment.workspace');
+    await h.waitFor(async () => (await h.query('ai.workspace.name')).find(node => shown(node) && node.text === 'Example') ?? null);
     await click('ai.composer.permission');
     await click('ai.permission.auto');
     await submit('MANAGED_WRITE_AUTO');
@@ -757,10 +754,13 @@ try {
     await unchanged(auto, 'written in auto mode\n');
 
     const facts = JSON.parse(await readFile(lifecyclePath, 'utf8')).records;
-    for (const key of ['shared-edit', 'human-rejected', 'stale-relative', 'fixed-absolute', 'auto-stale', 'auto-create']) {
+    // A preflight scope rejection need not produce a mutation journal entry,
+    // but cannot have dispatched any disk action.
+    assert(!facts.some((row:any) => row.request_key === 'fixed-absolute' && row.dispatch_started), 'An out-of-scope write was dispatched');
+    for (const key of ['shared-edit', 'human-rejected', 'stale-relative', 'auto-stale', 'auto-create']) {
       const matches = facts.filter((row: any) => row.request_key === key);
       assert.equal(matches.length, 1, `Expected one durable record for ${key}`);
-      const committed = ['shared-edit', 'fixed-absolute', 'auto-create'].includes(key);
+      const committed = ['shared-edit', 'auto-create'].includes(key);
       assert.equal(matches[0].dispatch_started, committed, key);
       assert.equal(matches[0].local_file_result.committed, committed, key);
     }
@@ -768,7 +768,7 @@ try {
       'Approved Local batch validation ran in the explicit workspace directory and read its relative file, which differs from the Local terminal cwd file.',
       'Host read and Local terminal read return one content version through relative paths and a symlink.',
       'The native approval shows the resolved path and proposed edit before mutation. One Local commit is replayed through the host entry, and changed parameters collide.',
-      'Human rejection and workspace removal revoke pending writes with no dispatch. The absolute create in the same batch remains independent and creates the approved directory chain.',
+      'Human rejection and workspace removal revoke pending writes with no dispatch. The absolute path outside the root is rejected without creating parent directories.',
       'Native file cards show a verified diff and a rejected write, and the change query resolves the original operation.',
       'Auto mode commits a permitted create and rejects a stale replacement without prompting.',
     );
@@ -794,11 +794,11 @@ try {
     report.checks.push('After normal Quit and process restart, the original operation verifies read-only, a stable reference resolves within the restored conversation, and a replaced inode rejects the old reference.');
   }
   const lifecycle = await readFile(lifecyclePath).catch(error => {
-    if (unsupported && error.code === 'ENOENT') return null;
+    if (nonTerminal && error.code === 'ENOENT') return null;
     throw error;
   });
   if (lifecycle) {
-    if (unsupported) {
+    if (nonTerminal) {
       const records = JSON.parse(lifecycle.toString()).records;
       assert(!records.some((row: any) => row.request_key?.endsWith('-absolute-write')));
       if (group) {

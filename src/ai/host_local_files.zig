@@ -34,7 +34,7 @@ pub const contributions = [_]host.Contribution{
 };
 const scoped_contributions = blk: {
     var scoped = contributions;
-    const scope_description = "Read-only Mac workspace; paths must stay in the selected directory. No terminal, home expansion or symlink access.";
+    const scope_description = "Paths must stay in the selected Mac workspace; no terminal is required. No home expansion, symlink traversal or mount traversal.";
     const path_schema = "\"path\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":4095}";
     const scan_schema = path_schema ++ ",\"glob\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":256},\"cursor\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":8192},\"respect_ignores\":{\"type\":\"boolean\"}";
     scoped[0].definition.description = scope_description ++ " Read UTF-8 text by path or an unchanged file_ref. Page using the returned version and next_offset or next_line.";
@@ -65,7 +65,45 @@ pub const State = struct {
     key: [32]u8,
     reference_key: ?[32]u8 = null,
     scoped_workspace: bool = false,
+    /// Only foreground conversations mint refs bound to the selected root.
+    bind_workspace_references: bool = false,
 };
+
+/// A read reference may locate a file but never authorize it. Scope-signed
+/// refs additionally expire at a root revision change (even A→B→A).
+pub fn workspaceReferenceKey(state: State) ?reference.Key {
+    const key = state.reference_key orelse return null;
+    if (state.workspace.availability != .ready) return null;
+    const root = state.workspace.directory_identity orelse return null;
+    var encoded: [24]u8 = undefined;
+    std.mem.writeInt(u64, encoded[0..8], root.device, .little);
+    std.mem.writeInt(u64, encoded[8..16], root.inode, .little);
+    std.mem.writeInt(u64, encoded[16..24], state.workspace.revision, .little);
+    var mac = std.crypto.auth.hmac.sha2.HmacSha256.init(&key);
+    mac.update("ZeroWork selected workspace reference v1");
+    mac.update(&encoded);
+    var scoped_key: reference.Key = undefined;
+    mac.final(&scoped_key);
+    return scoped_key;
+}
+
+fn readReference(a: std.mem.Allocator, state: State, conversation: ConversationId, token: []const u8) !paths.Reference {
+    if (state.bind_workspace_references) if (workspaceReferenceKey(state)) |scoped_key| {
+        if (openReference(a, scoped_key, conversation, token)) |ref| return ref else |err| {
+            if (err != error.InvalidFileReference) return err;
+        }
+    };
+    // Legacy attachment/read locators retain read access through the normal
+    // current path policy, but cannot stand in for a scoped mutation ref.
+    return openReference(a, state.reference_key orelse return error.LocalFileReferenceUnavailable, conversation, token);
+}
+
+fn signReadReference(a: std.mem.Allocator, state: State, ref: paths.Reference) !?[]u8 {
+    const root_key = if (state.bind_workspace_references and paths.withinWorkspace(state.workspace, ref.absolute)) workspaceReferenceKey(state) else null;
+    const key = root_key orelse state.reference_key orelse return null;
+    return try sealReference(a, key, ref);
+}
+
 const Args = struct {
     path: ?[]const u8 = null,
     base_directory: ?[]const u8 = null,
@@ -115,7 +153,7 @@ pub fn execute(allocator: std.mem.Allocator, io: std.Io, state: State, invocatio
     }
     const options: paths.Options = .{
         .path = args.path orelse if (kind == .read) null else ".",
-        .file_ref = if (args.file_ref) |ref| try openReference(a, state.reference_key orelse return error.LocalFileReferenceUnavailable, invocation.context.conversation_id, ref) else null,
+        .file_ref = if (args.file_ref) |ref| try readReference(a, state, invocation.context.conversation_id, ref) else null,
         .base_directory = args.base_directory,
         .workspace = state.workspace,
         .local_cwd = state.cwd,
@@ -159,7 +197,7 @@ pub fn execute(allocator: std.mem.Allocator, io: std.Io, state: State, invocatio
         .workspace_revision = target.workspace_revision,
         .text = page.bytes,
         .version = @as([]const u8, &page.version),
-        .file_ref = if (state.reference_key) |key| if (page.file_ref) |ref| try sealReference(a, key, ref) else null else null,
+        .file_ref = if (page.file_ref) |ref| try signReadReference(a, state, ref) else null,
         .start_offset = page.start_offset,
         .end_offset = page.end_offset,
         .start_line = page.start_line,
@@ -188,6 +226,33 @@ pub fn result(a: std.mem.Allocator, invocation: host.Invocation, status: @import
         .operation_id = invocation.operation_id,
         .binding_revision = invocation.context.binding_revision,
     } };
+}
+
+test "selected workspace local file reference expires when root or revision changes" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const conversation: ConversationId = .{ .bytes = @splat(1) };
+    var state: State = .{
+        .workspace = .{ .revision = 2, .availability = .ready, .directory = "/fixture/a", .resolved_directory = "/fixture/a", .directory_identity = .{ .device = 1, .inode = 4 } },
+        .key = @splat(0),
+        .reference_key = @splat(7),
+        .scoped_workspace = true,
+        .bind_workspace_references = true,
+    };
+    const token = (try signReadReference(a, state, .{
+        .conversation = conversation,
+        .requested = "file",
+        .absolute = "/fixture/a/file",
+        .identity = .{ .device = 1, .inode = 5 },
+    })).?;
+    try std.testing.expectEqualStrings("/fixture/a/file", (try readReference(a, state, conversation, token)).absolute);
+    try std.testing.expectError(error.InvalidFileReference, openReference(a, state.reference_key.?, conversation, token));
+    state.workspace.directory_identity.?.inode += 1;
+    try std.testing.expectError(error.InvalidFileReference, readReference(a, state, conversation, token));
+    state.workspace.directory_identity.?.inode -= 1;
+    state.workspace.revision += 2;
+    try std.testing.expectError(error.InvalidFileReference, readReference(a, state, conversation, token));
 }
 
 test "v0.4.3 local file references cannot be moved to another conversation" {

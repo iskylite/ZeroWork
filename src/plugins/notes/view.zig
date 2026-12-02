@@ -2367,6 +2367,12 @@ const View = struct {
         if (self.input) |input| {
             if (!std.mem.eql(u8, input.state.getText(), text)) {
                 try input.state.setTextChecked(text);
+                // A background commit can replace the document mirror during
+                // layout before Zenit runs this textarea's render hook.
+                // Rebind the borrowed AX value immediately, not on paint.
+                if (input.input.behavior.interaction.a11y) |*props| {
+                    props.value_text = input.state.getText();
+                }
                 self.clearCodeRanges(input.state);
                 if (self.lease) |lease| {
                     const document = try self.documents.state(lease);
@@ -6273,6 +6279,17 @@ test "notes assistant commits refresh the live canvas and tree while retaining f
     layoutTestFrames(cx);
     try std.testing.expectEqualStrings("更新后的正文", input.state.getText());
     instance.vtable.presentation_changed.?(instance.context, .active);
+    cx.advanceFrameClock();
+    cx.layout();
+    _ = View.afterLayout(view, 0, false);
+    // The reactivated document is refreshed at layout time. The accessibility
+    // view must already refer to the live mirror even before the first paint.
+    const updated_text = input.state.getText();
+    const ax_value = input.input.behavior.interaction.a11y.?.value_text.?;
+    try std.testing.expectEqual(updated_text.ptr, ax_value.ptr);
+    try std.testing.expectEqual(updated_text.len, ax_value.len);
+    try std.testing.expectEqualStrings("隐藏时更新的内容", updated_text);
+    _ = cx.render();
     layoutTestFrames(cx);
     try std.testing.expectEqual(input.input, view.input.?.input);
     try std.testing.expectEqualStrings("隐藏时更新的内容", input.state.getText());

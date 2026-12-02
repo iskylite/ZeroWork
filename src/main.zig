@@ -9069,8 +9069,8 @@ const AiHost = struct {
                 for (@import("ai/host_local_files.zig").contributionsFor(self.workspaceScopeRevision(authority.binding) == null)) |contribution| self.appendLocalContribution(contribution);
                 if (self.workspaceScopeRevision(authority.binding) != null) self.appendLocalContribution(@import("ai/local_file_change_query.zig").contribution);
             }
-            if (capability == .write) {
-                for (@import("ai/host_local_file_mutation.zig").contributions) |contribution| self.appendLocalContribution(contribution);
+            if (capability == .write and (authority.child_origin != null or self.localWriteWorkspaceReady(authority))) {
+                for (@import("ai/host_local_file_mutation.zig").contributionsFor(authority.child_origin == null)) |contribution| self.appendLocalContribution(contribution);
             }
         }
         if (self.notesQueries()) |queries| {
@@ -10253,7 +10253,7 @@ const AiHost = struct {
             if (context.child_origin != null or self.workspaceSelectionRevision(context.binding) == null) return .none;
             const record = try shared_host.service.validateAuthority(context);
             if (record.child != null or record.workspace.availability != .ready) return .none;
-            return shared_host.service.localFiles(context, self.localFilePolicy(bridge).intersect(.read), .none);
+            return shared_host.service.localFiles(context, self.localFilePolicy(bridge), .none);
         }
         const parent_ceiling: LocalFileCapability = if (context.child_origin) |origin| parent: {
             const adapter = shared_host.bridgeFor(origin.parent.agent) orelse break :parent .none;
@@ -10264,6 +10264,12 @@ const AiHost = struct {
             break :parent parent.localFilePolicy(&parent.tool_bridge);
         } else .write;
         return shared_host.service.localFiles(context, self.localFilePolicy(bridge), parent_ceiling);
+    }
+
+    fn localWriteWorkspaceReady(self: *AiHost, context: @import("ai/host_tools.zig").Context) bool {
+        const shared_host = self.shared_service orelse return false;
+        const record = shared_host.service.validateAuthority(context) catch return false;
+        return self.workspaceSelectionRevision(context.binding) != null and record.workspace.availability == .ready;
     }
 
     const LocalFileDispatch = struct {
@@ -10284,9 +10290,14 @@ const AiHost = struct {
             try host.validateHostContext(invocation.context);
             if (invocation.dispatch_fence) |fence| try fence.check();
             if (invocation.authority != .local_files) return error.InvalidHostAuthority;
-            const scoped = host.workspaceScopeRevision(invocation.context.binding) == null;
+            const workspace_only = host.workspaceScopeRevision(invocation.context.binding) == null;
+            // A foreground write always stays inside the selected Mac root,
+            // including Local adapter calls with their own terminal fence.
+            // Existing child grants are never enlarged by this selection.
+            const scoped = workspace_only or (mutation != null and invocation.context.child_origin == null);
             if (self.scoped_workspace) |captured| if (captured != scoped) return error.ScopeChanged;
-            if (scoped and (!@import("ai/host_local_files.zig").supports(invocation.tool_id) or invocation.terminal_target != null)) return error.ToolExecutionDenied;
+            if (workspace_only and (invocation.terminal_target != null or
+                (mutation == null and !@import("ai/host_local_files.zig").supports(invocation.tool_id)))) return error.ToolExecutionDenied;
             if (invocation.context.binding == .group and host.workspaceSelectionRevision(invocation.context.binding) != self.bridge.roster_revision) return error.ScopeChanged;
             const capability = try host.localFileAuthority(invocation.context, self.bridge);
             if (capability == .none or (mutation != null and capability != .write)) return error.ToolExecutionDenied;
@@ -10368,6 +10379,7 @@ const AiHost = struct {
                 .key = host.host_cursor_key,
                 .reference_key = host.shared_service.?.local_file_reference_key,
                 .scoped_workspace = self.scoped_workspace.?,
+                .bind_workspace_references = invocation.context.child_origin == null,
             };
         }
 
