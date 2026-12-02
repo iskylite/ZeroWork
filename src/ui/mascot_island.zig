@@ -575,6 +575,13 @@ pub const View = struct {
             const which: Slot = @fromBackingInt(@intCast(i));
             if (self.hooks.panel(self.hooks.context, which)) |panel| {
                 panel_open = true;
+                // Virtual anchors only position the panel. Register its real
+                // tool as the trigger too, so a preview can be pinned by click
+                // without that mouse-down dismissing it as an outside press.
+                if (self.cx.overlay_stack.findLayerForNode(panel)) |layer| {
+                    const trigger = self.cx.node_registry.resolve(layer.trigger_handle, null);
+                    if (trigger == null or !trigger.?.isDescendantOf(node)) self.cx.overlay_stack.setScopedOwner(layer.handle, node, false);
+                }
                 if (self.preview == which) {
                     inside_panel = self.within(panel) or (if (target) |t|
                         (which != .forward or self.within(t)) and @import("floating_input.zig").containsPress(self.cx, panel, t)

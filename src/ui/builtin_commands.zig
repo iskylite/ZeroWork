@@ -5,6 +5,34 @@ pub const Entry = command_catalog.Entry;
 pub const catalog = command_catalog.entries;
 pub const find = command_catalog.find;
 
+/// Explicit client-local entry point when a nested Shell has no prompt hooks.
+/// Unlike typing @, this chord does not infer a remote input position.
+pub fn isPaletteShortcut(key: anytype, modifiers: anytype) bool {
+    return key == .p and modifiers.super and modifiers.shift and !modifiers.ctrl and !modifiers.alt;
+}
+
+pub fn transferFailure(err: anyerror) []const u8 {
+    return switch (err) {
+        error.NestedShellFileTransferUnsupported => "当前处于嵌套 Shell，传输仍绑定原 SSH 主机。请在目标主机的“连接路径”中加入跳板，再用 @new \"目标主机名\" 打开目标会话后传输。@shell attach 仅接入 Shell，不切换文件传输目标。",
+        error.TransferTargetChanged => "传输目标已变化，未创建任务。请在目标 SSH 会话中重新执行指令。",
+        error.WorkerBusy => "SSH 状态正在更新，未创建传输任务，请稍后重试。",
+        else => @errorName(err),
+    };
+}
+
+test "nested shell palette shortcut is explicit and transfer guidance names the supported route" {
+    const Key = enum { p, u };
+    const Modifiers = struct { super: bool = false, shift: bool = false, ctrl: bool = false, alt: bool = false };
+    try std.testing.expect(isPaletteShortcut(Key.p, Modifiers{ .super = true, .shift = true }));
+    try std.testing.expect(!isPaletteShortcut(Key.p, Modifiers{ .super = true }));
+    try std.testing.expect(!isPaletteShortcut(Key.p, Modifiers{ .super = true, .shift = true, .ctrl = true }));
+    try std.testing.expect(!isPaletteShortcut(Key.u, Modifiers{ .super = true, .shift = true }));
+    const message = transferFailure(error.NestedShellFileTransferUnsupported);
+    try std.testing.expect(std.mem.indexOf(u8, message, "@new") != null);
+    try std.testing.expect(std.mem.indexOf(u8, message, "连接路径") != null);
+    try std.testing.expect(std.mem.indexOf(u8, message, "@shell attach") != null);
+}
+
 /// Display-only summary of the files actually selected by the native chooser.
 pub fn uploadDisplayCommand(allocator: std.mem.Allocator, paths: []const []const u8) ![]u8 {
     var command: std.ArrayList(u8) = .empty;

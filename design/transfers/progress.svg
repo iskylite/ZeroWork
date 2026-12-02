@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="598" height="160" viewBox="0 0 598 160" fill="none">
+  <title>文件传输</title>
+  <defs>
+    <style>text { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; font-size: 11px; fill: #a1a1aa; } .name { font-size: 12px; font-weight: 600; fill: #f4f4f5; } .owner { font-size: 10px; } .status { fill: #8c8ef5; } .mono { font-family: Menlo, monospace; } .icon { stroke: #a1a1aa; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }</style>
+    <g id="actions" class="icon">
+      <path d="M491 12h3v10h-3zm5 0h3v10h-3z"/>
+      <rect x="517" y="13" width="8" height="9" rx="1"/><path d="M514 19v-9h8"/>
+      <path d="M543 12h9m-9 5h9m-9 5h9m-12-10h.1m-.1 5h.1m-.1 5h.1M565 12l9 10m0-10-9 10"/>
+    </g>
+  </defs>
+  <g id="transfer.download">
+    <rect width="598" height="76" rx="8" fill="#2c2d3a"/>
+    <path d="M15 12v8h8m-8 0 11-11" stroke="#8c8ef5" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <text class="name" x="30" y="25">worker.stdout.log</text>
+    <rect x="138" y="13.5" width="95" height="16" rx="5" fill="#2e2f36"/>
+    <text class="owner" x="144" y="25">K8s-Node01 #101</text>
+    <use href="#actions"/>
+    <text class="mono" x="10" y="49">2.4 MiB / 7.6 MiB</text>
+    <text class="mono" x="240" y="49" text-anchor="end">3.6 MiB/s</text>
+    <text class="mono" x="282" y="49" text-anchor="end">32%</text>
+    <text x="390" y="49" text-anchor="end">剩余 2秒</text>
+    <text class="status" x="588" y="49" text-anchor="end">传输中</text>
+    <rect x="10" y="63" width="578" height="3" rx="1" fill="#3b3c46"/>
+    <rect x="10" y="63" width="184.96" height="3" rx="1" fill="#6366f1"/>
+  </g>
+  <g id="transfer.upload" transform="translate(0 84)">
+    <rect width="598" height="76" rx="8" fill="#2c2d3a"/>
+    <path d="M15 20 26 9m-8 0h8v8" stroke="#8c8ef5" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <text class="name" x="30" y="25">release.tar.gz</text>
+    <rect x="115" y="13.5" width="95" height="16" rx="5" fill="#2e2f36"/>
+    <text class="owner" x="121" y="25">K8s-Node01 #101</text>
+    <use href="#actions"/>
+    <text class="mono" x="10" y="49">81.9 MiB / 128.0 MiB</text>
+    <text class="mono" x="240" y="49" text-anchor="end">820.0 KiB/s</text>
+    <text class="mono" x="282" y="49" text-anchor="end">64%</text>
+    <text x="390" y="49" text-anchor="end">剩余 58秒</text>
+    <text class="status" x="588" y="49" text-anchor="end">传输中</text>
+    <rect x="10" y="63" width="578" height="3" rx="1" fill="#3b3c46"/>
+    <rect x="10" y="63" width="369.92" height="3" rx="1" fill="#6366f1"/>
+  </g>
+</svg>

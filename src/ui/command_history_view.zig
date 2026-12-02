@@ -97,7 +97,7 @@ pub const View = struct {
         self.buttons = .{ try self.button(ssh_bar, "status.command-history"), try self.button(local_bar, "local.status.command-history") };
         try parent.appendChild(cx.allocator, root);
         try cx.addAfterLayoutHook(self, tick);
-        self.floating = try floating_surface.Surface.mount(cx, scope, root, .{ .close = cx.on(View, self, hide), .group = floating_surface.workspace_popup });
+        self.floating = try floating_surface.Surface.mount(cx, scope, root, .{ .close = cx.on(View, self, hide), .group = floating_surface.workspace_popup, .outside_click = true });
         return self;
     }
     fn button(self: *View, bar: *ui.Node, id: []const u8) !*ui.Node {
@@ -123,6 +123,7 @@ pub const View = struct {
         }
         self.mode = if (enabled) .pinned else .closed;
         self.root.setDisplay(if (enabled) .flex else .none);
+        if (enabled) self.floating.setTrigger(if (self.buttons[0].isDisplayedInTree()) self.buttons[0] else self.buttons[1]);
         if (enabled) self.floating.activate() else self.floating.deactivate();
         self.suppressed = !enabled;
         self.leave_ns = null;

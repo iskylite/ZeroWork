@@ -30,6 +30,20 @@ pub const Projection = struct {
     /// handler first resolves IME, duplicate commits and selection, then
     /// inserts the returned allocator-owned source in the normal transaction.
     complete_heading: ?*const fn (*anyopaque, std.mem.Allocator, HeadingInput) anyerror!?[]u8 = null,
+    /// Source-line paint and vertical spacing. Coordinates, hit testing and
+    /// virtual row heights all consume the same decoration.
+    decoration: ?*const fn (*anyopaque, Line) Decoration = null,
+    /// A pending async grammar revision can retain unchanged native paint.
+    /// The editor still owns the current bytes; this only avoids an interim
+    /// raw-text repaint before the new semantic projection is available.
+    ready: ?*const fn (*anyopaque, u64) bool = null,
+
+    pub const Decoration = struct {
+        before: f32 = 0,
+        after: f32 = 0,
+        background: ?core.Color = null,
+        hidden: bool = false,
+    };
 
     pub const HeadingInput = struct { source: []const u8, caret: usize, revision: u64 };
 
@@ -378,6 +392,20 @@ pub const Presentation = struct {
         if (self.composing) |range| if (index >= range.start and index <= range.end) return false;
         const start = doc.getLineStart(index);
         return check(provider.context, .{ .start = start, .index = index, .raw = doc.getText()[start..doc.getLineEnd(index)], .caret = self.caret, .anchor = self.anchor, .revision = doc.revision, .options = self.options });
+    }
+
+    pub fn decoration(self: *const Presentation, doc: *const Document, index: usize) Projection.Decoration {
+        if (index >= doc.lineCount()) return .{};
+        const provider = self.provider orelse return .{};
+        const decorate = provider.decoration orelse return .{};
+        const start = doc.getLineStart(index);
+        var result = decorate(provider.context, .{ .start = start, .index = index, .raw = doc.getText()[start..doc.getLineEnd(index)], .caret = self.caret, .anchor = self.anchor, .revision = doc.revision, .options = self.options });
+        // Keyboard navigation and IME always expose the underlying source.
+        if (self.caret_line == index or self.anchor_line == index) result.hidden = false;
+        if (self.composing) |range| if (index >= range.start and index <= range.end) {
+            result.hidden = false;
+        };
+        return result;
     }
 
     pub const BlockRow = struct {

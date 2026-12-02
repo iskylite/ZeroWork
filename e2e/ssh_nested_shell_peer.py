@@ -60,7 +60,12 @@ try:
     while not stop.wait(.05):
         frames = re.findall(rb"\x1b\]133;P;zw_hello=[^\x07]*;zw_ctx=([0-9a-f]{32})", bytes(fixture.outputs))
         contexts = list(dict.fromkeys(frame.decode() for frame in frames))
-        (args.out / 'state.json').write_text(json.dumps({'contexts': contexts, 'completion_dropped': dropped.is_set()}))
+        (args.out / 'state.json').write_text(json.dumps({
+            'contexts': contexts,
+            'completion_dropped': dropped.is_set(),
+            'shell_channels': sum(entry[1] == 'shell' for entry in fixture.actions),
+            'errors': fixture.errors,
+        }))
 finally:
     fixture.close()
     (args.out / 'report.json').write_text(json.dumps({'actions': fixture.actions, 'errors': fixture.errors}))

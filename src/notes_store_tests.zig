@@ -9,6 +9,20 @@ const expectError = std.testing.expectError;
 const expectEqual = std.testing.expectEqual;
 const expectEqualStrings = std.testing.expectEqualStrings;
 
+test "notes last document survives store reopen and ignores deleted targets" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var store = try Store.init(a, io, tmp.dir);
+    const key = try store.createNote(try store.createLibrary("工作"), null, "部署");
+    try store.rememberNote(key);
+    store.deinit();
+    store = try Store.init(a, io, tmp.dir);
+    defer store.deinit();
+    try expectEqual(key, store.lastNote().?);
+    _ = try store.changeNote(key, 1, .delete);
+    try expectEqual(@as(?model.NoteKey, null), store.lastNote());
+}
+
 test "notes hierarchy enforces two levels for every document and directory operation" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();

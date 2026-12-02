@@ -6,6 +6,7 @@ const backend = @import("../transfer/manager.zig");
 const identity = @import("../host/identity.zig");
 const S = @import("transfer_styles.zig");
 const formatSpeed = @import("status_transfer_view.zig").formatSpeed;
+const progress_display = @import("../transfer/progress_display.zig");
 
 pub const Action = enum { pause, resume_transfer, cancel, retry, promote, reveal, resolve_conflict };
 pub const Callbacks = struct {
@@ -54,6 +55,7 @@ pub const Task = struct {
     total_bytes: ?u64 = null,
     speed_bps: u64 = 0,
     reading_source: bool = false,
+    remaining_seconds: ?u64 = null,
     status_detail: []const u8 = "",
     options: []const u8 = "",
     events: []const u8 = "",
@@ -201,7 +203,7 @@ fn copyScope(a: std.mem.Allocator, scope: Scope) !Scope {
 }
 fn taskEql(a: Task, b: Task) bool {
     if (!same(a.target, b.target) or a.direction != b.direction or a.phase != b.phase or
-        a.done_bytes != b.done_bytes or a.total_bytes != b.total_bytes or a.speed_bps != b.speed_bps or
+        a.done_bytes != b.done_bytes or a.total_bytes != b.total_bytes or a.speed_bps != b.speed_bps or a.remaining_seconds != b.remaining_seconds or
         a.can_resume != b.can_resume or a.can_reveal != b.can_reveal or a.can_dismiss != b.can_dismiss or a.reading_source != b.reading_source) return false;
     inline for (.{ "name", "owner_label", "local_path", "remote_path", "route", "status_detail", "options", "events", "event_summary" }) |field| {
         if (!std.mem.eql(u8, @field(a, field), @field(b, field))) return false;
@@ -230,6 +232,7 @@ fn progressOnly(a: Snapshot, b: Snapshot) bool {
         normalized.done_bytes = right.done_bytes;
         normalized.total_bytes = right.total_bytes;
         normalized.speed_bps = right.speed_bps;
+        normalized.remaining_seconds = right.remaining_seconds;
         normalized.reading_source = right.reading_source;
         if (!taskEql(normalized, right)) return false;
     }
@@ -519,7 +522,7 @@ pub const Panel = struct {
         p.root.meta.ownership.meta.test_id = "transfer.manager";
         if (!native_window and !tray) {
             p.root.setStyleInline(cx.allocator, .{ .position = .absolute, .inset = .{ .top = .{ .px = 46 }, .right = .{ .px = 14 } } });
-            p.floating = try @import("floating_surface.zig").Surface.mount(cx, scope, p.root, .{ .close = cx.on(Panel, p, closeGlobal) });
+            p.floating = try @import("floating_surface.zig").Surface.mount(cx, scope, p.root, .{ .close = cx.on(Panel, p, closeGlobal), .outside_click = true, .group = @import("floating_surface.zig").workspace_popup });
         }
         p.root.setDisplay(.none);
         p.head = try ui.box(cx, S.row(if (tray) 28 else 30, 6), .{});
@@ -744,6 +747,7 @@ pub const Panel = struct {
                     row.done_bytes = next.done_bytes;
                     row.total_bytes = next.total_bytes;
                     row.speed_bps = next.speed_bps;
+                    row.remaining_seconds = next.remaining_seconds;
                     row.reading_source = next.reading_source;
                 }
                 var buffer: [40]u8 = undefined;
@@ -1092,6 +1096,16 @@ pub const Panel = struct {
         speed.setStyleInline(cx.allocator, .{ .width = .{ .px = if (self.options.presentation == .session_tray) 68 else 82 }, .min_width = 0, .flex_shrink = 0, .overflow = .hidden, .overflow_hidden = true });
         percent.setStyleInline(cx.allocator, .{ .width = .{ .px = 34 }, .min_width = 0, .flex_shrink = 0, .overflow = .hidden, .overflow_hidden = true });
         const fraction = try self.applyMetrics(bytes, speed, percent, task_);
+        const eta = try self.label(lower, "", 11, 400, true);
+        eta.meta.ownership.meta.test_id = "transfer.task.eta";
+        eta.setStyleInline(cx.allocator, .{ .width = .{ .px = 98 }, .min_width = 0, .flex_shrink = 1, .overflow = .hidden, .overflow_hidden = true });
+        if (eta.getText()) |old| {
+            var props = old;
+            props.text_align = .end;
+            props.text_overflow = .ellipsis;
+            eta.setText(props);
+        }
+        try self.applyEta(eta, task_);
         const status = try self.label(lower, "", 11, 400, true);
         const status_label = taskStatus(task_);
         try self.format(status, "{s}", .{status_label});
@@ -1193,6 +1207,13 @@ pub const Panel = struct {
         }
         return fraction;
     }
+    fn applyEta(self: *Panel, node: *ui.Node, task_: Task) !void {
+        const show_eta = task_.phase == .running;
+        var buffer: [80]u8 = undefined;
+        const value = if (show_eta) progress_display.remainingLabel(&buffer, if (task_.reading_source) task_.remaining_seconds else progress_display.remainingSeconds(task_.done_bytes, task_.total_bytes, task_.speed_bps)) else "";
+        try self.format(node, "{s}", .{value});
+        node.setDisplay(if (show_eta) .flex else .none);
+    }
     fn taskStatus(task_: Task) []const u8 {
         if (!task_.reading_source) return phaseLabel(task_.phase);
         return if (task_.direction == .upload) "校验源文件" else "读取源文件";
@@ -1201,6 +1222,7 @@ pub const Panel = struct {
     fn patchProgress(self: *Panel, root: *ui.Node, task_: Task) !void {
         const bytes_node = progressNode(root, "transfer.task.bytes") orelse return;
         const fraction = try self.applyMetrics(bytes_node, progressNode(root, "transfer.task.speed"), progressNode(root, "transfer.task.percent"), task_);
+        if (progressNode(root, "transfer.task.eta")) |eta| try self.applyEta(eta, task_);
         if (progressNode(root, "transfer.task.status")) |status| {
             const label_ = taskStatus(task_);
             try self.format(status, "{s}", .{label_});
@@ -1543,6 +1565,7 @@ pub const Panel = struct {
         if (self.hooks.closed) |closed| closed(self.hooks.context);
     }
     pub fn setAnchor(self: *Panel, anchor: *ui.Node) void {
+        if (self.floating) |surface| surface.setTrigger(anchor);
         self.anchor_id = anchor.id;
         self.invalidate();
     }
@@ -1592,7 +1615,18 @@ pub const Panel = struct {
                 row.speed_bps = 0;
                 row.status_detail = "";
             }
-            if (p.state == .running and p.source_read != null) row.reading_source = true;
+            if (p.state == .running) if (p.source_read) |read| {
+                row.reading_source = true;
+                row.remaining_seconds = progress_display.remainingSeconds(read.done_bytes, read.total_bytes, read.speed_bps);
+                // Download source reads are the network receive phase. Show
+                // those actual bytes while local publication is still pending.
+                // Upload source validation must keep its acknowledged metrics.
+                if (spec.direction == .download) {
+                    row.done_bytes = read.done_bytes;
+                    row.total_bytes = if (read.total_bytes == 0) null else read.total_bytes;
+                    row.speed_bps = read.speed_bps;
+                }
+            };
             if (p.state == .succeeded and p.skipped_files > 0) {
                 if (p.skipped_files == spec.sources.len) row.phase = .skipped;
                 row.status_detail = try std.fmt.allocPrint(a, "已跳过 {d} 项", .{p.skipped_files});

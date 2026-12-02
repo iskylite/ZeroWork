@@ -206,6 +206,8 @@ pub const TextareaState = struct {
     padding_h: f32 = 8.0,
     padding_v: f32 = 8.0,
     line_height: f32 = 20.0,
+    /// Space reserved for an overlay scrollbar inside the text viewport.
+    content_gutter_right: f32 = 0,
     input_inner_w: f32 = 0,
     container_x: f32 = 0,
     container_y: f32 = 0,
@@ -1474,6 +1476,23 @@ pub const TextareaState = struct {
         return if (self.inlineAtRow(row)) |value| value.geometry.height else self.line_height;
     }
 
+    fn rowDecoration(self: *const TextareaState, row: usize) Projection.Decoration {
+        const present = if (self.markdown) |*p| p else return .{};
+        if (row >= self.wrap_map.displayLineCount()) return .{};
+        const info = self.wrap_map.displayLineInfo(@intCast(row), self.doc);
+        if (present.provider) |provider| if (provider.ready) |ready| if (!ready(provider.context, self.doc.revision)) {
+            if (self.vl_state) |list| for (list.pool_bindings, list.pool_nodes) |binding, node| {
+                if (binding == row) if (self.retained_rows.get(node)) |prior| {
+                    if (prior.source_start == self.doc.getLineStart(info.buffer_line)) return prior.paint.decoration;
+                };
+            };
+        };
+        var result = present.decoration(self.doc, info.buffer_line);
+        if (info.wrap_index != 0) result.before = 0;
+        if (safeSegRange(self.doc, info).end != self.doc.getLineEnd(info.buffer_line)) result.after = 0;
+        return result;
+    }
+
     fn blockAtRow(self: *const TextareaState, row: usize) ?live_markdown.Presentation.BlockRow {
         if (row >= self.wrap_map.displayLineCount()) return null;
         const p = if (self.markdown) |*presentation| presentation else return null;
@@ -1513,6 +1532,8 @@ pub const TextareaState = struct {
 
     fn rowHeight(row: usize, raw: ?*anyopaque) f32 {
         const self: *TextareaState = @ptrCast(@alignCast(raw.?));
+        const decoration = self.rowDecoration(row);
+        if (decoration.hidden) return 0;
         if (self.inlineAtRow(row)) |inline_row| return inline_row.geometry.height;
         if (self.blockAtRow(row)) |block_row| {
             return if (block_row.is_body) block_row.block.height + 2 * live_markdown.Presentation.block_padding else 1;
@@ -1520,11 +1541,11 @@ pub const TextareaState = struct {
         if (self.markdown) |*present| {
             if (row < self.wrap_map.displayLineCount() and present.separator(self.doc, self.wrap_map.displayLineInfo(@intCast(row), self.doc).buffer_line)) return 1;
         }
-        return self.line_height + self.imageHeight(row);
+        return self.line_height + self.imageHeight(row) + decoration.before + decoration.after;
     }
 
     fn textTop(self: *const TextareaState, row: u32) f32 {
-        if (self.vl_state) |list| return list.offsetOf(row) + self.imageHeight(row);
+        if (self.vl_state) |list| return list.offsetOf(row) + self.imageHeight(row) + self.rowDecoration(row).before;
         return @as(f32, @floatFromInt(row)) * self.line_height;
     }
 
@@ -2001,9 +2022,15 @@ pub const TextareaState = struct {
         const tail: ?usize = if (self.focused) self.cursor.anchor else null;
         const participants = [_]?usize{ presentation.caret_line, presentation.anchor_line, caret, anchor };
         var previous_hidden: [4]bool = @splat(false);
+        var previous_decoration: [4]Projection.Decoration = @splat(.{});
         if (presentation.provider) |provider| if (provider.is_separator != null) {
             for (participants, 0..) |item, i| if (item) |line| {
                 previous_hidden[i] = presentation.separator(self.doc, line);
+            };
+        };
+        if (presentation.provider) |provider| if (provider.decoration != null) {
+            for (participants, 0..) |item, i| if (item) |line| {
+                previous_decoration[i] = presentation.decoration(self.doc, line);
             };
         };
         const moved = presentation.provider != null and (head != presentation.caret or tail != presentation.anchor);
@@ -2045,6 +2072,11 @@ pub const TextareaState = struct {
         if (presentation.provider) |provider| if (provider.is_separator != null) {
             for (participants, 0..) |item, i| if (item) |line| {
                 if (previous_hidden[i] != presentation.separator(self.doc, line)) self.structure_changed = true;
+            };
+        };
+        if (presentation.provider) |provider| if (provider.decoration != null) {
+            for (participants, 0..) |item, i| if (item) |line| {
+                if (!std.meta.eql(previous_decoration[i], presentation.decoration(self.doc, line))) self.structure_changed = true;
             };
         };
         presentation.refreshCode(self.doc) catch return;
@@ -2429,6 +2461,9 @@ const RetainedRow = struct {
         kind: @import("../markdown/mod.zig").LiveCode,
         projection_signature: u64 = 0,
         separator: bool = false,
+        decoration: TextareaState.Projection.Decoration = .{},
+        caret: ?usize = null,
+        anchor: ?usize = null,
         reveal: bool,
         composing: bool,
         image: ?LineImage,
@@ -2463,6 +2498,11 @@ fn textareaRowColor(state: *const TextareaState) Color {
     return if (state.markdown) |presentation| presentation.options.text_color else state.tokens.tokens.color.fg_primary;
 }
 
+fn rowLocalPoint(byte: ?usize, start: usize, len: usize) ?usize {
+    const point = byte orelse return null;
+    return if (point >= start and point - start <= len) point - start else null;
+}
+
 fn describeTextareaRow(state: *const TextareaState, index: usize) ?RetainedRow {
     if (state.markdown == null or state.blockAtRow(index) != null or state.inlineAtRow(index) != null) return null;
     const presentation = &@constCast(state).markdown.?;
@@ -2487,6 +2527,9 @@ fn describeTextareaRow(state: *const TextareaState, index: usize) ?RetainedRow {
         .paint = .{
             .kind = kind,
             .separator = presentation.separator(state.doc, info.buffer_line),
+            .decoration = state.rowDecoration(index),
+            .caret = rowLocalPoint(presentation.caret, start, end - start),
+            .anchor = rowLocalPoint(presentation.anchor, start, end - start),
             .projection_signature = if (image != null and image.?.texture != null and !reveal) 0 else presentation.paintSignature(state.doc, info.buffer_line, state.wrap_map.wrap_width) catch return null,
             .reveal = reveal,
             .composing = if (presentation.composing) |range| info.buffer_line >= range.start and info.buffer_line <= range.end else false,
@@ -2506,6 +2549,16 @@ fn retainTextareaRow(raw: *anyopaque, node: *Node) ?usize {
     const line = state.doc.offsetToLineCol(start).line;
     const index = state.wrap_map.bufferToDisplay(line, previous.from).display_line;
     if (index >= state.wrap_map.displayLineCount()) return null;
+    if (state.markdown) |present| if (present.provider) |provider| if (provider.ready) |ready| {
+        if (!ready(provider.context, state.doc.revision) and !previous.paint.composing and
+            (!state.imeIsComposing() or line != state.doc.offsetToLineCol(state.cursor.offset).line))
+        {
+            const segment = safeSegRange(state.doc, state.wrap_map.displayLineInfo(@intCast(index), state.doc));
+            if (previous.source_len == state.doc.getLineLength(line) and segment.start == start + previous.from and segment.end == start + previous.to and
+                previous.paint.caret == rowLocalPoint(present.caret, start, previous.source_len) and previous.paint.anchor == rowLocalPoint(present.anchor, start, previous.source_len))
+                return index;
+        }
+    };
     const next = describeTextareaRow(state, index) orelse return null;
     if (previous.paint.composing or next.paint.composing or !std.meta.eql(previous, next)) return null;
     return index;
@@ -2523,6 +2576,12 @@ fn textareaRenderItem(item_node: *Node, index: usize, cx: *Cx, user_context: ?*a
 }
 
 fn paintTextareaRow(state: *TextareaState, item_node: *Node, index: usize, cx: *Cx) !void {
+    const decoration = state.rowDecoration(index);
+    item_node.setBackground(decoration.background orelse Color.TRANSPARENT);
+    if (decoration.hidden) {
+        item_node.setText(.{});
+        return;
+    }
     if (state.inlineAtRow(index)) |inline_row| {
         const row = inline_row.geometry;
         const plan = inline_row.item.plan;
@@ -2576,6 +2635,11 @@ fn paintTextareaRow(state: *TextareaState, item_node: *Node, index: usize, cx: *
     const dl: u32 = @intCast(index);
     const info = state.wrap_map.displayLineInfo(dl, state.doc);
     var text_node = item_node;
+    if (decoration.before > 0 or decoration.after > 0) {
+        item_node.setText(.{});
+        text_node = try box(cx, .{ .position = .absolute, .inset = .{ .top = .{ .px = decoration.before }, .left = .{ .px = 0 } }, .width = .fill(), .height = .{ .px = state.line_height }, .hit_behavior = .pass_through }, .{});
+        try item_node.appendChild(cx.allocator, text_node);
+    }
     if (state.imageAtRow(index)) |image| {
         item_node.setText(.{});
         if (image.texture) |texture| {
@@ -2976,7 +3040,7 @@ fn textareaBeforeRender(node: *Node) void {
     const coords = editable_block.computeRenderCoords(node, state.padding_h, state.padding_v);
     state.container_x = coords.global_x;
     state.container_y = coords.global_y;
-    const new_inner_w = @max(@as(f32, 0), node.rectFromWorldOrFallback().w - state.padding_h * 2);
+    const new_inner_w = @max(@as(f32, 0), node.rectFromWorldOrFallback().w - state.padding_h * 2 - state.content_gutter_right);
     if (new_inner_w > 0 and @abs(new_inner_w - state.input_inner_w) > 0.25) {
         state.input_inner_w = new_inner_w;
         if (state.markdown) |p| if (p.provider) |provider| if (provider.blocks != null or provider.inlines != null) {
@@ -4396,6 +4460,7 @@ pub const TextareaBuilder = struct {
             .item_height = line_height,
             .item_height_fn = @as(?*const fn (usize, ?*anyopaque) f32, if (p.allow_line_images or (p.projection != null and (p.projection.?.is_separator != null or p.projection.?.blocks != null or p.projection.?.inlines != null))) TextareaState.rowHeight else null),
             .item_height_context = @as(?*anyopaque, state),
+            .allow_zero_height = p.projection != null and p.projection.?.decoration != null,
             .estimate_item_height = line_height,
             .overscan = 3,
         }).mountWithContext(my_scope, cx, @ptrCast(state), null, textareaRenderItem);

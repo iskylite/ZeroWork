@@ -138,6 +138,25 @@ const InlineMathPreview = struct {
     }
 };
 const CanvasMove = struct { lease: sessions.Lease, revision: u64, source: usize, target: usize };
+const CodeControl = enum { copy, wrap, fold };
+const FoldedCode = struct { start: usize, body_start: usize, end: usize };
+const CodeHeader = struct {
+    view: *View,
+    start: usize = 0,
+    revision: u64 = 0,
+    root: *ui.Node = undefined,
+    language: *ui.Node = undefined,
+    fold: *ui.Node = undefined,
+    wrap: *ui.Node = undefined,
+    controls: [3]CodeHeaderControl = undefined,
+};
+const CodeHeaderControl = struct {
+    header: *CodeHeader,
+    action: CodeControl,
+    fn run(self: *CodeHeaderControl) void {
+        self.header.view.enqueue(.{ .code_control = .{ .start = self.header.start, .revision = self.header.revision, .action = self.action } });
+    }
+};
 const SaveWorker = struct {
     store: *Store,
     packet: sessions.Commit,
@@ -186,6 +205,7 @@ const Action = union(enum) {
     insert_block: editor.BlockKind,
     copy_code_block,
     toggle_code_wrap,
+    code_control: struct { start: usize, revision: u64, action: CodeControl },
     move_canvas_block: CanvasMove,
     /// Open the insert-block menu from the editor toolbar.
     open_insert_menu,
@@ -219,7 +239,7 @@ const View = struct {
     canvas_press: ?CanvasPress = null,
     render_counts: RenderCounts = .{},
     syntax_cache: rich_projection.SyntaxCache = .{},
-    typing_context: ?struct { revision: u64, base_revision: ?u64, index: usize, start: usize, top: bool, isolated: bool } = null,
+    typing_context: ?struct { revision: u64, base_revision: ?u64, index: usize, start: usize, top: bool, isolated: bool, code: bool, heading_level: u8 } = null,
     typing_line: ?struct { revision: u64, index: usize, parsed: markdown_document.Parsed } = null,
     code_context: code_highlight.Context = .{},
     code_palette: ?struct { bg: u24, fg: u24, ink: code_highlight.Palette } = null,
@@ -246,6 +266,9 @@ const View = struct {
     format_buttons: [5]*ui.Node = undefined,
     code_buttons: [2]*ui.Node = undefined,
     wrap_code: bool = true,
+    folded_codes: std.ArrayList(FoldedCode) = .empty,
+    unwrapped_codes: std.ArrayList(usize) = .empty,
+    code_headers: std.ArrayList(*CodeHeader) = .empty,
     insert_menu: MoreMenu = undefined,
     image_disabled: *ui.Signal(bool),
     image_open: *ui.Signal(bool),
@@ -423,6 +446,7 @@ const View = struct {
         }
         // Opening a writable Note exposes its actual editing surface at once.
         self.editing = self.lease != null and !committed.value.read_only;
+        self.store.rememberNote(key) catch |err| std.log.warn("remember Note: {s}", .{@errorName(err)});
     }
 
     fn beginEditing(self: *View, offset: usize) !void {
@@ -752,6 +776,37 @@ const View = struct {
                 const input = self.input.?;
                 input.state.invalidateProjection();
                 self.redraw();
+            },
+            .code_control => |target| {
+                const input = self.input orelse return;
+                if (input.state.doc.revision != target.revision or input.state.imeIsComposing()) return;
+                const tree = self.syntax_cache.get(target.revision) orelse return;
+                const index = rich_projection.codeAncestor(tree, target.start) orelse return;
+                if (tree.nodes[index].range.start != target.start) return;
+                switch (target.action) {
+                    .copy => {
+                        const text = try rich_projection.copyCodeBlock(self.cx.allocator, tree, input.state.getText(), index);
+                        defer self.cx.allocator.free(text);
+                        if (!ui.platform_services.clipboardSetText(self.cx.system_sdk, text)) return error.ClipboardUnavailable;
+                    },
+                    .wrap, .fold => {
+                        if (target.action == .fold) {
+                            if (self.foldedCode(target.start)) |slot| {
+                                _ = self.folded_codes.orderedRemove(slot);
+                            } else {
+                                const first = tree.lineAt(target.start) orelse return;
+                                const body_start = if (first + 1 < tree.lines.len) tree.lines[first + 1].raw.start else tree.nodes[index].range.end;
+                                try self.folded_codes.append(self.cx.allocator, .{ .start = target.start, .body_start = body_start, .end = tree.nodes[index].range.end });
+                                _ = input.state.setAccessibilitySelection(@intCast(target.start), @intCast(target.start));
+                                self.cx.setFocus(self.root);
+                            }
+                        } else if (std.mem.indexOfScalar(usize, self.unwrapped_codes.items, target.start)) |slot| {
+                            _ = self.unwrapped_codes.orderedRemove(slot);
+                        } else try self.unwrapped_codes.append(self.cx.allocator, target.start);
+                        input.state.invalidateProjection();
+                        self.redraw();
+                    },
+                }
             },
             .move_canvas_block => |move| try self.moveCanvasBlock(move),
             .open_insert_menu => self.insert_menu.open.set(!self.insert_menu.open.peek()),
@@ -1164,6 +1219,7 @@ const View = struct {
             title.setMetrics(if (compact) 24 else 28, 1.25);
         }
         if (self.syncCodeTools()) changed = true;
+        if (self.syncCodeHeaders() catch false) changed = true;
         if (self.updateCanvasHandle()) changed = true;
         if (self.focus_name) {
             self.focus_name = false;
@@ -1431,6 +1487,102 @@ const View = struct {
                 changed = true;
             }
         }
+        return changed;
+    }
+
+    fn mountCodeHeader(self: *View) !*CodeHeader {
+        const scope = self.body_scope.?;
+        const a = self.cx.allocator;
+        const header = try scope.createState(CodeHeader, .{ .view = self });
+        header.root = try ui.box(self.cx, S.row(26, 4), .{});
+        header.root.setStyleInline(a, .{ .position = .absolute, .background = S.theme.current().well, .padding = .{ .left = 10, .right = 4 }, .z_index = 2 });
+        header.root.meta.ownership.meta.test_id = "notes.code.header";
+        header.root.setDisplay(.none);
+        header.root.behavior.interaction.pointer_down_focus = .preserve;
+        header.language = try ui.text(self.cx, "text", S.text(11, 550, S.theme.current().fg_2));
+        header.language.meta.ownership.meta.test_id = "notes.code.language";
+        header.language.setStyleInline(a, .{ .width = .fill(), .min_width = 0 });
+        try header.root.appendChild(a, header.language);
+        const specs = [_]struct { action: CodeControl, label: []const u8, icon: ui.SvgAsset, id: []const u8 }{
+            .{ .action = .wrap, .label = "切换代码换行", .icon = ui.icons.wrap_text, .id = "notes.code.block.wrap" },
+            .{ .action = .copy, .label = "复制代码", .icon = ui.icons.copy, .id = "notes.code.block.copy" },
+            .{ .action = .fold, .label = "折叠或展开代码", .icon = ui.icons.chevron_down, .id = "notes.code.block.fold" },
+        };
+        for (specs, 0..) |spec, i| {
+            header.controls[i] = .{ .header = header, .action = spec.action };
+            var style = S.tool();
+            style.width = .{ .px = 24 };
+            style.height = .{ .px = 24 };
+            const button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = spec.icon, .icon_size = @as(f32, 14), .a11y_label = spec.label, .base_style = style, .on_click = self.cx.on(CodeHeaderControl, &header.controls[i], CodeHeaderControl.run) }).mount(scope, self.cx);
+            button.meta.ownership.meta.test_id = spec.id;
+            button.behavior.interaction.pointer_down_focus = .preserve;
+            if (spec.action == .fold) header.fold = button;
+            if (spec.action == .wrap) header.wrap = button;
+            try header.root.appendChild(a, button);
+        }
+        try self.editing_row.?.node.appendChild(a, header.root);
+        try self.code_headers.append(a, header);
+        return header;
+    }
+
+    fn syncCodeHeaders(self: *View) !bool {
+        const input = self.input orelse return false;
+        const tree = self.syntax_cache.get(input.state.doc.revision) orelse return false;
+        const row = self.editing_row orelse return false;
+        const viewport = input.state.vl_state.?.container_node.globalRect();
+        const semantics = input.input.behavior.interaction.a11y orelse return false;
+        const editable = semantics.editable_text orelse return false;
+        const frame = editable.frame_for_range orelse return false;
+        const source = input.state.getText();
+        var used: usize = 0;
+        var changed = false;
+        const visible = input.state.visibleSourceOffsets();
+        var line = tree.lineAt(visible.start) orelse 0;
+        const last = @min(tree.lines.len, (tree.lineAt(visible.end) orelse line) + 1);
+        while (!self.source_mode and line < last and used < 24) : (line += 1) {
+            const descriptor = tree.lines[line];
+            if (descriptor.role != .fence_open) continue;
+            const block = tree.nodes[descriptor.block orelse continue];
+            if (block.syntax.closing == null) continue;
+            if (self.isMermaidLine(tree, line)) continue;
+            if (self.editingCodeOpening(descriptor.raw.start, descriptor.raw.end)) continue;
+            var rect: ui.A11yRect = undefined;
+            if (!frame(editable.context, @intCast(descriptor.raw.start), @intCast(descriptor.raw.start), &rect)) continue;
+            if (rect.y < viewport.y or rect.y + 26 > viewport.y + viewport.h) continue;
+            const header = if (used < self.code_headers.items.len) self.code_headers.items[used] else try self.mountCodeHeader();
+            used += 1;
+            header.start = block.range.start;
+            header.revision = input.state.doc.revision;
+            const name = if (block.info) |info| std.mem.trim(u8, info.text(source), " \t\r") else "";
+            const label = if (name.len == 0) "text" else name;
+            const folded = self.foldedCode(block.range.start) != null;
+            const top = rect.y - row.node.globalRect().y;
+            const left = viewport.x + input.state.padding_h - row.node.globalRect().x;
+            const width = viewport.w - 2 * input.state.padding_h - S.editor_scrollbar_gutter;
+            if (header.root.style.display == .none or @abs(header.root.style.inset().top.px - top) > 0.25 or header.root.style.width != .px or @abs(header.root.style.width.px - width) > 0.25) {
+                header.root.setStyleInline(self.cx.allocator, .{ .display = .flex, .inset = .{ .top = .{ .px = top }, .left = .{ .px = left } }, .width = .{ .px = @max(0, width) }, .background = S.theme.current().well });
+                changed = true;
+            }
+            if (!std.mem.eql(u8, header.language.getText().?.content, label)) {
+                try header.language.setTextContent(self.cx.allocator, label);
+                changed = true;
+            }
+            header.fold.behavior.interaction.a11y.?.label = if (folded) "展开代码" else "折叠代码";
+            const wrapping = self.wrap_code and std.mem.indexOfScalar(usize, self.unwrapped_codes.items, block.range.start) == null;
+            header.wrap.behavior.interaction.a11y.?.label = if (wrapping) "关闭代码换行" else "开启代码换行";
+            if (header.wrap.behavior.interaction.a11y.?.pressed != wrapping) {
+                header.wrap.behavior.interaction.a11y.?.pressed = wrapping;
+                header.wrap.setStyle(self.cx.allocator, .background, if (wrapping) S.theme.current().selection else ui.Color.TRANSPARENT);
+                changed = true;
+            }
+            const angle: f32 = if (folded) -std.math.pi / 2.0 else 0;
+            if (header.fold.style.rotate() != angle) header.fold.setStyle(self.cx.allocator, .rotate, angle);
+            line = tree.lineAt(block.range.end) orelse line;
+        }
+        for (self.code_headers.items[used..]) |header| if (header.root.style.display != .none) {
+            header.root.setDisplay(.none);
+            changed = true;
+        };
         return changed;
     }
 
@@ -1928,6 +2080,9 @@ const View = struct {
     }
 
     fn clearEditorState(self: *View) void {
+        self.code_headers.clearRetainingCapacity();
+        self.folded_codes.clearRetainingCapacity();
+        self.unwrapped_codes.clearRetainingCapacity();
         self.canvas_handle = null;
         self.canvas_source = null;
         self.canvas_drag = null;
@@ -2028,6 +2183,7 @@ const View = struct {
         if (self.input) |input| {
             if (!std.mem.eql(u8, input.state.getText(), text)) {
                 try input.state.setTextChecked(text);
+                self.clearCodeRanges(input.state);
                 if (self.lease) |lease| {
                     const document = try self.documents.state(lease);
                     _ = input.state.setAccessibilitySelection(@intCast(document.selection.anchor), @intCast(document.selection.head));
@@ -2468,6 +2624,13 @@ const View = struct {
         // For all other states (unsupported, too wide, caret, selection or
         // IME inside), display the exact original lines including the fence.
         if (self.isMermaidLine(tree, line.index)) return null;
+        if (!self.source_mode and line.index < tree.lines.len) {
+            const descriptor = tree.lines[line.index];
+            if (descriptor.role == .fence_open and !self.editingCodeOpening(descriptor.raw.start, descriptor.raw.end)) if (descriptor.block) |block| {
+                if (tree.nodes[block].syntax.closing != null and line.raw.len > 0)
+                    return try rich_projection.build(a, line.raw, line.options, .{ .size = line.options.code_font_size }, &.{}, &.{.{ .range = .{ .start = 0, .end = line.raw.len } }});
+            };
+        }
         var projected = (try rich_projection.projectParsedLine(a, tree, line.index, line.start, line.raw, line.options, .{
             .source_mode = self.source_mode,
             .caret = line.caret,
@@ -2476,6 +2639,98 @@ const View = struct {
         errdefer rich_projection.deinit(projected, a);
         try self.projectCodeInk(a, tree, line, line.start, &projected, S.theme.current().surface_1);
         return projected;
+    }
+
+    fn editingCodeOpening(self: *const View, start: usize, end: usize) bool {
+        const input = self.input orelse return false;
+        if (self.cx.focus_manager.getFocused() != input.input) return false;
+        const caret = input.state.cursor.offset;
+        if (caret >= start and caret <= end) return true;
+        if (input.state.cursor.anchor) |anchor| if (anchor >= start and anchor <= end) return true;
+        return false;
+    }
+
+    fn noteProjectionReady(raw: *anyopaque, revision: u64) bool {
+        const self: *View = @ptrCast(@alignCast(raw));
+        return self.source_mode or self.syntax_cache.tree_revision == revision or self.syntax_cache.fallback_revision == revision;
+    }
+
+    fn foldedCode(self: *const View, start: usize) ?usize {
+        for (self.folded_codes.items, 0..) |fold, i| if (fold.start == start) return i;
+        return null;
+    }
+
+    fn validFold(tree: *const markdown_document.Parsed, fold: FoldedCode, source_len: usize) bool {
+        if (fold.start >= fold.body_start or fold.body_start > fold.end or fold.end > source_len) return false;
+        const id = rich_projection.codeAncestor(tree, fold.start) orelse return false;
+        const block = tree.nodes[id];
+        if (block.kind != .fenced_code or block.range.start != fold.start or block.range.end != fold.end) return false;
+        const opening = block.syntax.opening orelse return false;
+        const closing = block.syntax.closing orelse return false;
+        const first = tree.lineAt(fold.start) orelse return false;
+        const last = tree.lineAt(closing.start) orelse return false;
+        return first < last and first + 1 < tree.lines.len and
+            tree.lines[first].role == .fence_open and tree.lines[first].block == id and
+            tree.lines[last].role == .fence_close and tree.lines[last].block == id and
+            tree.lines[first + 1].raw.start == fold.body_start and
+            opening.start >= fold.start and opening.end <= fold.body_start and
+            closing.start >= fold.body_start and closing.end <= fold.end;
+    }
+
+    /// Pending parses may reuse mapped fold geometry. Once current grammar is
+    /// known, only the exact same closed fence is allowed to keep hiding bytes.
+    fn reconcileFoldedCodes(self: *View, input: *NativeTextarea) bool {
+        if (self.folded_codes.items.len == 0) return false;
+        const tree = self.syntax_cache.get(input.doc.revision) orelse {
+            if (self.syntax_cache.fallback_revision != input.doc.revision) return false;
+            self.folded_codes.clearRetainingCapacity();
+            return true;
+        };
+        var changed = false;
+        var i = self.folded_codes.items.len;
+        while (i > 0) {
+            i -= 1;
+            if (!validFold(tree, self.folded_codes.items[i], input.doc.totalLength())) {
+                _ = self.folded_codes.orderedRemove(i);
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    /// Batch/whole-document transactions do not pass through the single-edit
+    /// source-range mapper. Drop their presentation ranges after a landed edit.
+    fn clearCodeRanges(self: *View, input: *NativeTextarea) void {
+        const changed = self.folded_codes.items.len != 0 or self.unwrapped_codes.items.len != 0;
+        self.folded_codes.clearRetainingCapacity();
+        self.unwrapped_codes.clearRetainingCapacity();
+        if (changed) input.invalidateProjection();
+    }
+
+    fn decorateNoteLine(raw: *anyopaque, line: NativeTextarea.Projection.Line) NativeTextarea.Projection.Decoration {
+        const self: *View = @ptrCast(@alignCast(raw));
+        if (self.source_mode) return .{};
+        for (self.folded_codes.items) |fold| {
+            if (line.start >= fold.body_start and line.start < fold.end) return .{ .background = S.theme.current().well, .hidden = true };
+        }
+        const tree = self.syntax_cache.get(line.revision) orelse {
+            if (self.typing_context) |proof| if (proof.revision == line.revision and proof.index == line.index) {
+                if (proof.code) return .{ .background = S.theme.current().well };
+                if (proof.heading_level > 0) return .{ .before = if (proof.heading_level <= 2) 14 else 10, .after = 8 };
+            };
+            return .{};
+        };
+        if (line.index >= tree.lines.len) return .{};
+        const descriptor = tree.lines[line.index];
+        const block = tree.nodes[descriptor.block orelse return .{}];
+        if (block.kind == .heading) return .{ .before = if (block.heading_level <= 2) 14 else 10, .after = 8 };
+        if (block.kind == .fenced_code or block.kind == .indented_code) {
+            if (self.isMermaidLine(tree, line.index)) return .{};
+            const start = block.range.start;
+            const folded = self.foldedCode(start) != null;
+            return .{ .background = S.theme.current().well, .hidden = (folded and descriptor.role != .fence_open) or descriptor.role == .fence_close, .before = if (descriptor.role == .fence_open) 4 else 0, .after = if (descriptor.role == .fence_open) 4 else 0 };
+        }
+        return .{};
     }
 
     // A long document's current tree is produced off-thread. For a single-line
@@ -2492,10 +2747,17 @@ const View = struct {
         var base: ?u64 = null;
         var top = index == 0;
         var isolated = false;
+        var code = false;
+        var heading_level: u8 = 0;
         if (self.syntax_cache.get(edit.revision)) |tree| {
             base = edit.revision;
             if (index < tree.lines.len) {
                 const row = tree.lines[index];
+                if (row.block) |slot| {
+                    const block = tree.nodes[slot];
+                    code = row.role == .fence_body or block.kind == .indented_code;
+                    if (block.kind == .heading) heading_level = block.heading_level;
+                }
                 if (row.role == .normal and row.raw.start == start) if (row.block) |slot| {
                     const block = tree.nodes[slot];
                     const top_text = block.parent == 0 and (block.kind == .heading or block.kind == .paragraph);
@@ -2512,9 +2774,11 @@ const View = struct {
                 base = proof.base_revision;
                 top = proof.top;
                 isolated = proof.isolated;
+                code = proof.code;
+                heading_level = proof.heading_level;
             }
         }
-        self.typing_context = .{ .revision = edit.revision +% 1, .base_revision = base, .index = index, .start = start, .top = top, .isolated = isolated };
+        self.typing_context = .{ .revision = edit.revision +% 1, .base_revision = base, .index = index, .start = start, .top = top, .isolated = isolated, .code = code, .heading_level = heading_level };
     }
 
     fn rootBlank(tree: *const markdown_document.Parsed, index: usize) bool {
@@ -2618,6 +2882,9 @@ const View = struct {
         if (self.source_mode or self.syntax_cache.fallback_revision == line.revision or line.raw.len == 0) return null;
         const native = (self.input orelse return null).state;
         if (native.doc.revision != line.revision) return null;
+        if (self.typing_context) |proof| if (proof.revision == line.revision and proof.index == line.index and proof.code) {
+            return try rich_projection.build(a, line.raw, line.options, .{ .size = line.options.code_font_size }, &.{.{ .range = .{ .start = 0, .end = line.raw.len }, .kind = .code_body }}, &.{});
+        };
         if (self.typing_context) |proof| if (proof.revision == line.revision and proof.index != line.index) {
             return self.projectUnchangedLine(a, line, native);
         };
@@ -2736,9 +3003,10 @@ const View = struct {
     }
 
     fn projectCodeRow(self: *View, a: std.mem.Allocator, tree: *const markdown_document.Parsed, line: NativeTextarea.Projection.Line, width: f32) !?NativeTextarea.Projection.Row {
-        if (self.wrap_code or line.index >= tree.lines.len) return null;
+        if (line.index >= tree.lines.len) return null;
         const desc = tree.lines[line.index];
         const block = desc.block orelse return null;
+        if (self.wrap_code and std.mem.indexOfScalar(usize, self.unwrapped_codes.items, tree.nodes[block].range.start) == null) return null;
         if (desc.role != .fence_body and tree.nodes[block].kind != .indented_code) return null;
         const range = desc.visible;
         if (range.start < line.start or range.end > line.start + line.raw.len) return null;
@@ -3315,6 +3583,19 @@ const View = struct {
     fn prepareEditorSyntax(node: *ui.Node) void {
         const self: *View = @ptrCast(@alignCast(node.behavior.events.capture_context orelse return));
         const input = self.input orelse return;
+        if (self.reconcileFoldedCodes(input.state)) input.state.invalidateProjection();
+        if (self.cx.focus_manager.getFocused() == input.input) if (self.syntax_cache.get(input.state.doc.revision)) |tree| {
+            var i = self.folded_codes.items.len;
+            while (i > 0) {
+                i -= 1;
+                const block = tree.nodes[rich_projection.codeAncestor(tree, self.folded_codes.items[i].start) orelse continue];
+                const opening = block.syntax.opening orelse continue;
+                if (input.state.cursor.offset > opening.end and input.state.cursor.offset < block.range.end) {
+                    _ = self.folded_codes.orderedRemove(i);
+                    input.state.invalidateProjection();
+                }
+            }
+        };
         if (self.syntax_cache.tree_revision == input.state.doc.revision or
             self.syntax_cache.fallback_revision == input.state.doc.revision) return;
         // Children will bind their native rows during this same traversal.
@@ -3331,6 +3612,7 @@ const View = struct {
             .unchanged => false,
             .changed => blk: {
                 self.clearTypingLine();
+                _ = self.reconcileFoldedCodes(input);
                 if (!self.source_mode) input.invalidateProjection();
                 if (self.card == .outline) self.outline_dirty = true;
                 break :blk true;
@@ -3535,6 +3817,8 @@ const View = struct {
                 .blocks = projectNativeBlocks,
                 .inlines = projectInlineMath,
                 .complete_heading = completeNoteHeading,
+                .decoration = decorateNoteLine,
+                .ready = noteProjectionReady,
             },
             .allow_line_images = true,
             .preserve_selection_on_blur = true,
@@ -3554,7 +3838,11 @@ const View = struct {
         if (input.state.vl_state) |list| {
             list.container_node.setStyle(cx.allocator, .overflow_fade, null);
             list.scroll_state.rubber_band_y_enabled = false;
+            var padding = list.container_node.style.padding;
+            padding.right += S.editor_scrollbar_gutter;
+            list.container_node.setStyle(cx.allocator, .padding, padding);
         }
+        input.state.content_gutter_right = S.editor_scrollbar_gutter;
         input.wrapper.setStyleInline(cx.allocator, .{ .flex_shrink = 0 });
         try parent.appendChild(cx.allocator, input.wrapper);
         if (self.lease != null) try self.mountImportNotice(scope, parent);
@@ -3627,6 +3915,32 @@ const View = struct {
             .text = edit.text,
         }, .{ .anchor = edit.before.anchor, .head = edit.before.head }, .{ .anchor = edit.after.anchor, .head = edit.after.head });
         self.rememberTypingContext(input.state, edit);
+        for ([_]*std.ArrayList(usize){&self.unwrapped_codes}) |values| {
+            var i: usize = values.items.len;
+            while (i > 0) {
+                i -= 1;
+                const old = values.items[i];
+                if (old >= edit.start and old < edit.end) {
+                    _ = values.orderedRemove(i);
+                } else if (old >= edit.end) {
+                    values.items[i] = edit.start + edit.text.len + old - edit.end;
+                }
+            }
+        }
+        var fold_index = self.folded_codes.items.len;
+        while (fold_index > 0) {
+            fold_index -= 1;
+            const fold = &self.folded_codes.items[fold_index];
+            if (edit.start < fold.end and edit.end > fold.start) {
+                _ = self.folded_codes.orderedRemove(fold_index);
+                continue;
+            }
+            if (edit.end <= fold.start) {
+                fold.start = edit.start + edit.text.len + fold.start - edit.end;
+                fold.body_start = edit.start + edit.text.len + fold.body_start - edit.end;
+                fold.end = edit.start + edit.text.len + fold.end - edit.end;
+            }
+        }
         self.afterDocumentChange(landed.after.revision);
     }
 
@@ -3667,6 +3981,8 @@ const View = struct {
         const selected = pending_history.selection();
         var commit: HistoryCommit = .{ .view = self, .stamp = current.stamp, .redo = redo };
         try input.applyHistory(edits, .{ .anchor = selected.anchor, .head = selected.head }, &commit, HistoryCommit.run);
+        self.clearCodeRanges(input);
+        input.invalidateProjection();
         if (self.documents.state(lease)) |landed| self.afterDocumentChange(landed.body_generation) else |_| {}
     }
 
@@ -4232,6 +4548,7 @@ const View = struct {
                 .after = after,
             };
             try input.state.applyHistory(&.{.{ .start = range.start, .end = range.end, .text = markdown }}, .{ .anchor = after.anchor, .head = after.head }, &commit, ImportCommit.run);
+            self.clearCodeRanges(input.state);
             self.afterDocumentChange(commit.generation);
         } else {
             try self.documents.completeImport(job.ticket, markdown);
@@ -4574,6 +4891,7 @@ const View = struct {
         if (key != .tab and input.state.cursor.selection() != null) return false;
         const caret = input.state.cursor.offset;
         const source = input.state.getText();
+        if (key == .@"return" and self.completeBlockOpening(input.state, source, caret) catch false) return true;
         if (self.syntax_cache.get(input.state.doc.revision)) |tree|
             return self.routeParsedDocumentKey(input.state, tree, source, caret, key, mods, false);
 
@@ -4585,6 +4903,40 @@ const View = struct {
         var checked = markdown_document.keyboardStructure(self.cx.allocator, source, caret, if (markup) .continue_markup else .table) catch return false;
         defer checked.deinit();
         return self.routeParsedDocumentKey(input.state, &checked, source, caret, key, mods, !markup);
+    }
+
+    fn completeBlockOpening(self: *View, input: *NativeTextarea, source: []const u8, caret: usize) !bool {
+        if (caret == 0 or caret > source.len or (caret < source.len and source[caret] != '\n' and source[caret] != '\r')) return false;
+        const start = if (std.mem.lastIndexOfScalar(u8, source[0..caret], '\n')) |n| n + 1 else 0;
+        const raw = source[start..caret];
+        const marker = std.mem.trimStart(u8, raw, " ");
+        if (raw.len - marker.len > 3) return false;
+        const heading = marker.len > 0 and marker.len <= 6 and std.mem.indexOfNone(u8, marker, "#") == null;
+        const fence = assets.Fence.opening(raw);
+        if (!heading and fence == null) return false;
+        var checked: ?markdown_document.Parsed = null;
+        defer if (checked) |*parsed| parsed.deinit();
+        const tree = self.syntax_cache.get(input.doc.revision) orelse blk: {
+            checked = markdown_document.parse(self.cx.allocator, source, .{ .max_bytes = 256 * 1024, .max_scan_steps = 2 * 1024 * 1024 }) catch return false;
+            break :blk &checked.?;
+        };
+        const line = tree.lineAt(caret) orelse return false;
+        const descriptor = tree.lines[line];
+        const block = tree.nodes[descriptor.block orelse return false];
+        if (heading) {
+            if (block.kind != .heading or block.content.len() != 0) return false;
+            const completion = (try rich_projection.completeHeading(self.cx.allocator, tree, source, caret)) orelse try rich_projection.firstHeadingNumber(self.cx.allocator, tree, source, line, block.heading_level);
+            defer self.cx.allocator.free(completion);
+            try input.replaceRangeWithSelection(caret, caret, completion, .{ .anchor = caret + completion.len, .head = caret + completion.len });
+            return true;
+        }
+        if (descriptor.role != .fence_open or block.kind != .fenced_code or block.syntax.closing != null) return false;
+        const fence_text = marker[0..fence.?.count];
+        const newline = if (std.mem.indexOf(u8, source, "\r\n") != null) "\r\n" else "\n";
+        const insert = try std.mem.concat(self.cx.allocator, u8, &.{ newline, newline, fence_text, newline });
+        defer self.cx.allocator.free(insert);
+        try input.replaceRangeWithSelection(caret, caret, insert, .{ .anchor = caret + newline.len, .head = caret + newline.len });
+        return true;
     }
 
     fn routeParsedDocumentKey(
@@ -4677,6 +5029,7 @@ const View = struct {
         // Stage the native layout before canonical commit. Failure in either
         // layer leaves all numbers and the original selection unchanged.
         try input.applyHistory(native, .{ .anchor = command.caret, .head = command.caret }, &commit, NumberedCommit.run);
+        self.clearCodeRanges(input);
         self.afterDocumentChange(commit.landed.?);
     }
 
@@ -4891,6 +5244,9 @@ const View = struct {
         self.viewport_images.deinit(self.cx.allocator);
         self.find_model.deinit();
         self.tree_actions.deinit(self.cx.allocator);
+        self.folded_codes.deinit(self.cx.allocator);
+        self.unwrapped_codes.deinit(self.cx.allocator);
+        self.code_headers.deinit(self.cx.allocator);
         self.collapsed_branches.deinit(self.cx.allocator);
         self.images.deinit(self.cx.allocator);
         self.line_images.deinit(self.cx.allocator);
@@ -5354,6 +5710,7 @@ pub fn mount(request: contract.ContentMount, store: *Store, documents: *sessions
     try image_modal.body.appendChild(cx.allocator, self.image_modal_node);
     try request.slot.appendChild(cx.allocator, self.root);
     try cx.addAfterLayoutHook(self, View.afterLayout);
+    if (store.lastNote()) |key| self.pending = .{ .select_note = key };
     return .{ .context = self, .vtable = &vtable };
 }
 
@@ -6604,6 +6961,183 @@ test "notes structural keyboard continues and exits native nested quotes" {
     try StructuralKeyTest.scenario("> ## 标题", "> ## 标题".len, .enter, "> ## 标题\n");
     const quote_code = "> ~~~text\n> > 看似引用";
     try StructuralKeyTest.scenario(quote_code, quote_code.len, .enter, quote_code ++ "\n");
+}
+
+test "notes bare heading Return numbers all three levels and opens a fenced code body in one undo" {
+    try StructuralKeyTest.scenario("#", 1, .enter, "# 1. ");
+    const sections = "# 1. 部署\n## 1.1 准备\n###";
+    try StructuralKeyTest.scenario(sections, sections.len, .enter, sections ++ " 1.1.1 ");
+    const peers = "# 1. 部署\n## 1.1 准备\n### 1.1.1 环境\n###";
+    try StructuralKeyTest.scenario(peers, peers.len, .enter, peers ++ " 1.1.2 ");
+    try StructuralKeyTest.scenario("```shell", 8, .enter, "```shell\n\n```\n");
+    try StructuralKeyTest.scenario("```", 3, .enter, "```\n\n```\n");
+    try StructuralKeyTest.scenario("```shell", 8, .shift_enter, "```shell\n");
+    try StructuralKeyTest.scenario("```text\n###", 11, .enter, "```text\n###\n");
+}
+
+test "notes long code fold has one compact header and reopens before keyboard IME editing" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    var store = try Store.init(a, io, temporary.dir);
+    defer store.deinit();
+    var documents = sessions.Sessions.init(a, &store);
+    defer documents.deinit();
+    const key = try store.createNote(try store.createLibrary("代码"), null, "部署");
+    var source: std.ArrayList(u8) = .empty;
+    defer source.deinit(a);
+    try source.appendSlice(a, "```shell\n");
+    for (0..10000) |_| try source.appendSlice(a, "echo hello\n");
+    try source.appendSlice(a, "```\n结束");
+    _ = try store.changeNote(key, 1, .{ .save = .{ .title = "部署", .body_md = source.items } });
+    const cx = try ui.Cx.init(a, io);
+    defer cx.deinit();
+    cx.setViewport(880, 620);
+    try cx.setTestFrameStep(16);
+    cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    const instance = try mount(.{ .cx = cx, .scope = scope, .slot = cx.root.?, .owner = .{ .session_id = @fromBackingInt(7), .generation = 1 }, .connection = .{ .protocol_id = "notes", .name = "笔记", .payload_version = 1, .payload = "{}" } }, &store, &documents);
+    defer instance.vtable.unmount(instance.context);
+    const view = from(instance).?;
+    instance.vtable.presentation_changed.?(instance.context, .active);
+    try view.selectNote(key);
+    layoutTestFrames(cx);
+    try NotePaintFrames.settleSyntax(view, cx);
+    const input = view.input.?;
+    const before = input.state.vl_state.?.totalContentHeight();
+    try view.perform(.{ .code_control = .{ .start = 0, .revision = input.state.doc.revision, .action = .fold } });
+    layoutTestFrames(cx);
+    try std.testing.expect(input.state.vl_state.?.totalContentHeight() < 100);
+    try std.testing.expect(before > 200000);
+    try std.testing.expect(input.state.vl_state.?.pool_size < 128);
+    try std.testing.expectEqualStrings(source.items, input.state.getText());
+    try std.testing.expect(input.state.wrap_map.wrap_width <= input.input.globalRect().w - S.editor_scrollbar_gutter);
+    try view.perform(.{ .code_control = .{ .start = 0, .revision = input.state.doc.revision, .action = .fold } });
+    layoutTestFrames(cx);
+    try std.testing.expect(input.state.vl_state.?.totalContentHeight() > 200000);
+    try std.testing.expect(NotePaintFrames.visible(input.input, "echo hello"));
+    try view.perform(.{ .code_control = .{ .start = 0, .revision = input.state.doc.revision, .action = .fold } });
+    layoutTestFrames(cx);
+    try std.testing.expect(input.state.vl_state.?.totalContentHeight() < 100);
+    // With no published AST for a new revision, a folded 10k-line span must
+    // keep zero height even though its body owns no retained viewport nodes.
+    cx.setFocus(input.input);
+    try input.state.replaceRangeWithSelection(0, 0, "前言\n\n", .{ .anchor = 0, .head = 0 });
+    try std.testing.expect(view.syntax_cache.get(input.state.doc.revision) == null);
+    layoutTestFrames(cx);
+    try std.testing.expect(input.state.vl_state.?.totalContentHeight() < 160);
+    try NotePaintFrames.settleSyntax(view, cx);
+    const end = input.state.getText().len;
+    try input.state.replaceRangeWithSelection(end, end, "后记", .{ .anchor = end + "后记".len, .head = end + "后记".len });
+    layoutTestFrames(cx);
+    try std.testing.expect(input.state.vl_state.?.totalContentHeight() < 160);
+    try NotePaintFrames.settleSyntax(view, cx);
+    // Entering an original body range (keyboard / accessibility / IME) first
+    // expands it, so the editable caret never sits inside zero-height text.
+    cx.setFocus(input.input);
+    const body = "前言\n\n".len + 20;
+    try std.testing.expect(input.state.setAccessibilitySelection(@intCast(body), @intCast(body)));
+    layoutTestFrames(cx);
+    try std.testing.expectEqual(@as(usize, 0), view.folded_codes.items.len);
+    try std.testing.expect(input.state.vl_state.?.totalContentHeight() > 200000);
+    cx.handleImePreedit("ni", 2);
+    layoutTestFrames(cx);
+    try std.testing.expect(input.state.imeIsComposing());
+    const expected = try std.mem.concat(a, u8, &.{ "前言\n\n", source.items, "后记" });
+    defer a.free(expected);
+    try std.testing.expectEqualStrings(expected, input.state.getText());
+    cx.handleImePreedit("", 0);
+    const first_code = "前言\n\n```shell\n".len;
+    try input.state.replaceRangeWithSelection(first_code, first_code + "echo hello".len, "echo world", .{ .anchor = first_code + "echo world".len, .head = first_code + "echo world".len });
+    try NotePaintFrames.expect(cx, input.input, "echo world");
+
+    // A zero-length boundary edit can preserve the old mapped extent while
+    // destroying the fence's grammar. The new AST must release all zero rows,
+    // even though there is no longer a header from which to expand them.
+    const Break = enum { opening_prefix, join_previous_line, closing_suffix };
+    for ([_]Break{ .opening_prefix, .join_previous_line, .closing_suffix }) |scenario| {
+        const prefix = if (scenario == .join_previous_line) "前言\n" else "";
+        const reset = try std.mem.concat(a, u8, &.{ prefix, source.items });
+        defer a.free(reset);
+        try input.state.replaceRangeWithSelection(0, input.state.getText().len, reset, .{ .anchor = 0, .head = 0 });
+        layoutTestFrames(cx);
+        try NotePaintFrames.settleSyntax(view, cx);
+        const tree = view.syntax_cache.get(input.state.doc.revision).?;
+        const code = tree.nodes[rich_projection.codeAncestor(tree, prefix.len).?];
+        const closing_end = code.syntax.closing.?.end;
+        try view.perform(.{ .code_control = .{ .start = code.range.start, .revision = input.state.doc.revision, .action = .fold } });
+        layoutTestFrames(cx);
+        try std.testing.expect(input.state.vl_state.?.totalContentHeight() < 160);
+        const edit_start = switch (scenario) {
+            .opening_prefix => prefix.len,
+            .join_previous_line => prefix.len - 1,
+            .closing_suffix => closing_end,
+        };
+        const edit_end = if (scenario == .join_previous_line) edit_start + 1 else edit_start;
+        const text = if (scenario == .join_previous_line) "" else "x";
+        try input.state.replaceRangeWithSelection(edit_start, edit_end, text, .{ .anchor = 0, .head = 0 });
+        if (scenario != .closing_suffix) try std.testing.expectEqual(@as(usize, 1), view.folded_codes.items.len);
+        try NotePaintFrames.settleSyntax(view, cx);
+        layoutTestFrames(cx);
+        try std.testing.expectEqual(@as(usize, 0), view.folded_codes.items.len);
+        try std.testing.expect(input.state.vl_state.?.totalContentHeight() > 200000);
+        try std.testing.expect(NotePaintFrames.visible(input.input, "echo hello"));
+    }
+
+    // Return renumbers a later list item through the native batch path. It
+    // must clear presentation ranges immediately instead of keeping offsets
+    // that never passed through the single-edit mapper.
+    const numbered_prefix = "9. one\n10. two\n\n";
+    const numbered_source = try std.mem.concat(a, u8, &.{ numbered_prefix, source.items });
+    defer a.free(numbered_source);
+    try input.state.replaceRangeWithSelection(0, input.state.getText().len, numbered_source, .{ .anchor = 0, .head = 0 });
+    layoutTestFrames(cx);
+    try NotePaintFrames.settleSyntax(view, cx);
+    try view.perform(.{ .code_control = .{ .start = numbered_prefix.len, .revision = input.state.doc.revision, .action = .wrap } });
+    try view.perform(.{ .code_control = .{ .start = numbered_prefix.len, .revision = input.state.doc.revision, .action = .fold } });
+    layoutTestFrames(cx);
+    try std.testing.expectEqual(@as(usize, 1), view.folded_codes.items.len);
+    try std.testing.expectEqual(@as(usize, 1), view.unwrapped_codes.items.len);
+    cx.setFocus(input.input);
+    try std.testing.expect(input.state.setAccessibilitySelection("9. one".len, "9. one".len));
+    cx.handleKeyDown(.@"return", .{});
+    try std.testing.expect(std.mem.startsWith(u8, input.state.getText(), "9. one\n10. \n11. two\n\n"));
+    try std.testing.expectEqual(@as(usize, 0), view.folded_codes.items.len);
+    try std.testing.expectEqual(@as(usize, 0), view.unwrapped_codes.items.len);
+    try NotePaintFrames.settleSyntax(view, cx);
+    layoutTestFrames(cx);
+    try std.testing.expect(input.state.vl_state.?.totalContentHeight() > 200000);
+
+    // Image import publishes through a separate native batch transaction.
+    // Inserting before a folded block must release both stale range tables.
+    try input.state.replaceRangeWithSelection(0, input.state.getText().len, source.items, .{ .anchor = 0, .head = 0 });
+    layoutTestFrames(cx);
+    try NotePaintFrames.settleSyntax(view, cx);
+    try view.perform(.{ .code_control = .{ .start = 0, .revision = input.state.doc.revision, .action = .wrap } });
+    try view.perform(.{ .code_control = .{ .start = 0, .revision = input.state.doc.revision, .action = .fold } });
+    layoutTestFrames(cx);
+    try std.testing.expectEqual(@as(usize, 1), view.folded_codes.items.len);
+    try std.testing.expectEqual(@as(usize, 1), view.unwrapped_codes.items.len);
+    const png = "\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR" ++
+        "\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89" ++
+        "\x00\x00\x00\x0dIDAT\x78\x9c\x63\xf8\xcf\xc0\xf0\x1f\x00\x05\x00\x01\xff\x89\x99\x3d\x1d" ++
+        "\x00\x00\x00\x00IEND\xae\x42\x60\x82";
+    try view.queueImport(.{ .clipboard = png });
+    for (0..100) |_| {
+        if (view.import_job.?.done.load(.acquire)) break;
+        try std.Io.sleep(io, .fromMilliseconds(5), .awake);
+    }
+    try std.testing.expect(view.import_job.?.done.load(.acquire));
+    if (view.import_timer) |timer| cx.clearTimer(timer);
+    View.importPoll(view);
+    try std.testing.expectEqual(@as(usize, 0), view.folded_codes.items.len);
+    try std.testing.expectEqual(@as(usize, 0), view.unwrapped_codes.items.len);
+    try std.testing.expect(std.mem.startsWith(u8, input.state.getText(), "![图片](assets/"));
+    try NotePaintFrames.settleSyntax(view, cx);
+    layoutTestFrames(cx);
+    try std.testing.expect(input.state.vl_state.?.totalContentHeight() > 200000);
 }
 
 test "notes structural keyboard renumbers contiguous ordered siblings with one undo" {

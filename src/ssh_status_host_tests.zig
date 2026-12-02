@@ -135,6 +135,12 @@ test "SSH status hover pin survives a refreshed projection click action" {
     f.cx.handleMouseMove(700, 300);
     f.settle();
     try std.testing.expect(f.host.info.open.peek());
+    f.cx.handleMouseDown(700, 300, .{});
+    f.cx.handleMouseUp(700, 300);
+    f.settle();
+    try std.testing.expect(!f.host.info.open.peek());
+    try std.testing.expect(group.pinned == null);
+    try std.testing.expectEqual(@as(usize, 0), f.reconnects);
 }
 
 test "SSH status host mounts exact live bar geometry and publishes only authoritative metrics" {

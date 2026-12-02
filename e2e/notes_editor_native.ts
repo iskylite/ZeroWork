@@ -16,7 +16,7 @@ import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 
 const mode = process.argv[2] ?? 'core';
-assert(['core', 'save', 'float', 'panel', 'pinyin-stage', 'pinyin', 'input-gate', 'table', 'table-pending', 'wide', 'paste', 'compose', 'formula', 'inline', 'inline-crlf', 'plain-crlf', 'structure', 'typing', 'mermaid'].includes(mode), 'unknown native Notes test case');
+assert(['core', 'save', 'float', 'panel', 'pinyin-stage', 'pinyin', 'input-gate', 'table', 'table-pending', 'wide', 'paste', 'compose', 'formula', 'inline', 'inline-crlf', 'plain-crlf', 'structure', 'typing', 'mermaid', 'code-blocks'].includes(mode), 'unknown native Notes test case');
 const pinyinFixture = mode === 'pinyin' || mode === 'pinyin-stage';
 if (mode==='pinyin') assert.equal(process.env.ZW_NOTES_FOREGROUND_CONSENT, 'pinyin-click-only', 'get approval for a user-clicked test window; never activate programmatically');
 const prefix = resolve(process.env.ZW_NOTES_TEST_PREFIX ?? 'zig-out');
@@ -107,7 +107,7 @@ async function launch(label: string) {
       ZW_TEST_NOTES_PINYIN: mode === 'pinyin' ? 'manual-click' : mode === 'pinyin-stage' ? 'manual-stage' : mode === 'input-gate' ? 'gate-check' : '',
       ZENIT_E2E_ISOLATE_KEYBOARD: pinyinFixture || mode === 'input-gate' ? '0' : process.env.ZENIT_E2E_ISOLATE_KEYBOARD ?? '',
       ZENIT_INPUT_DEBUG: '',
-      ZW_TEST_CREDENTIAL_RESPONSE: 'cancel', ZW_TEST_NOTES_CLIPBOARD: mode === 'paste' ? 'rich-table' : '',
+      ZW_TEST_CREDENTIAL_RESPONSE: 'cancel', ZW_TEST_NOTES_CLIPBOARD: mode === 'paste' || mode === 'code-blocks' ? 'rich-table' : '',
       ZW_TEST_NOTES_PANEL: mode === 'panel' ? 'background' : '',
       OPENAI_API_KEY: '', ANTHROPIC_API_KEY: '',
       ZDOTDIR: shell,
@@ -134,7 +134,7 @@ async function launch(label: string) {
   assert.equal(Number(owner.pid), child.pid, 'must drive only the owned test process');
   await assertIsolatedUpdater();
   // Old/uninstrumented builds must never reach a paste shortcut.
-  if (mode === 'paste') await h.waitFor(async () => privateClipboardReady || null, 5000);
+  if (mode === 'paste' || mode === 'code-blocks') await h.waitFor(async () => privateClipboardReady || null, 5000);
   if (mode === 'panel') await h.waitFor(async () => log.includes('ZW_NOTE_PANEL_SCOPED') || null, 5000);
   assert((await h.resizeWindow(1440, 900)).ok);
 }
@@ -1463,6 +1463,60 @@ async function mermaid() {
   console.log(`PASS native Mermaid subset: Chinese Metal vector, original byte/IME/undo, narrow raw, same-editor Source and idle reopen; ${after - before} frames in 1350ms with edit focus.`);
 }
 
+
+async function codeBlocks() {
+  phase = 'bare h3 Return renders and starts a numbered section';
+  await type('###'); await press('return'); await editor('### 1. ');
+  await type('准备'); await press('return');
+  await press('a', {cmd:true});
+  await type('```shell'); await press('return');
+  await editor('```shell\n\n```\n');
+  await type('echo 你好');
+  const source = '```shell\necho 你好\n```\n';
+  await editor(source);
+  assert(nodeText(await visible('notes.code.language')).includes('shell'));
+  await press('down', {cmd:true}); await press('up'); await press('home');
+  const closing = await editor(source);
+  assert.equal(closing.input.cursor_pos, bytes('```shell\necho 你好\n'));
+  assert(closing.input.cursor_rect.h > 10, 'closing fence has editable caret height');
+  assert((await h.imePreedit('ni', 2)).ok);
+  await editor(source);
+  assert((await h.imePreedit('', 0)).ok);
+  await press('up'); await press('end');
+  const expanded = await visible('notes.code.header');
+  const body = await editor(source);
+  assert(body.input.cursor_rect.x + body.input.cursor_rect.w < body.node.rect.x + body.node.rect.w - 10, 'caret avoids overlay scrollbar');
+  await click('notes.code.block.wrap');
+  await editor(source);
+  await click('notes.code.block.copy');
+  assert(!await exists('notes.save.error'), 'private clipboard copy succeeds');
+  const evidence = process.env.ZW_NOTES_EVIDENCE_DIR;
+  if (evidence) {
+    await mkdir(evidence, {recursive:true});
+    assert((await h.screenshot(join(evidence, 'notes-code-expanded.png'))).ok);
+  }
+  await click('notes.code.block.fold');
+  await h.waitFor(async () => {
+    const root = (await h.query(editorId)).find(isShown);
+    return root && !nodeText(root).includes('echo 你好') || null;
+  }, 10000);
+  await editor(source);
+  const collapsed = await visible('notes.code.header');
+  assert.equal(collapsed.rect.y, expanded.rect.y);
+  if (evidence) assert((await h.screenshot(join(evidence, 'notes-code-collapsed.png'))).ok);
+  await click('notes.code.block.fold');
+  await h.waitFor(async () => nodeText((await h.query(editorId)).find(isShown)).includes('echo 你好') || null, 10000);
+  await click(editorId);
+  await press('s', {cmd:true}); await savedBody(await noteRecord(), source);
+  await normalQuit(); await launch('restore-last-document'); await openNotes();
+  await visible(editorId);
+  assert(!await exists('notes.document.empty'), 'restart restores last document without another selection');
+  await editor(source);
+  await press('down'); await press('end');
+  assert(nodeText(await visible('notes.code.language')).includes('shell'));
+  console.log('PASS native Note code blocks: bare h3 Return numbering, automatic shell fence, language, copy, wrap, collapse/expand, scrollbar gutter and automatic last-document restore.');
+}
+
 try {
   await verifyNativeHomeBeforeLaunch();
   await mkdir(data, { mode: 0o700 });
@@ -1484,7 +1538,7 @@ try {
   phase = 'launch isolated native app';
   await launch('initial');
   await freshNote();
-  await ({ core, save, float, panel, pinyin, 'pinyin-stage':pinyinStage, 'input-gate':inputGate, table, 'table-pending': tablePending, wide, paste, compose, formula, inline, 'inline-crlf': inlineCrlf, 'plain-crlf': plainCrlf, structure, typing, mermaid })[mode]();
+  await ({ core, save, float, panel, pinyin, 'pinyin-stage':pinyinStage, 'input-gate':inputGate, table, 'table-pending': tablePending, wide, paste, compose, formula, inline, 'inline-crlf': inlineCrlf, 'plain-crlf': plainCrlf, structure, typing, mermaid, 'code-blocks': codeBlocks })[mode]();
   await normalQuit();
 } catch (err) {
   const details: Array<[string, string[]]> = [];

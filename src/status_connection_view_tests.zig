@@ -93,6 +93,25 @@ const Fixture = struct {
     }
 };
 
+test "status connection outside dismissal preserves the pressed input focus and has no connection action" {
+    var f: Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    const other = try ui.widgets.Input(.{ .placeholder = "命令" }).mount(f.scope, f.cx);
+    other.setStyleInline(a, .{ .position = .absolute, .inset = .{ .left = .{ .px = 900 }, .top = .{ .px = 100 } }, .width = .{ .px = 200 } });
+    try f.cx.root.?.appendChild(a, other);
+    try f.show(try snapshot());
+    f.click(other);
+    f.settle();
+    try std.testing.expect(!f.view.isVisible());
+    try std.testing.expect(!f.view.open.peek());
+    const focused = f.cx.focus_manager.getFocused() orelse return error.ExpectedInputFocus;
+    try std.testing.expect(focused.isDescendantOf(other));
+    try std.testing.expectEqual(@as(usize, 0), f.reconnects);
+    try std.testing.expectEqual(@as(usize, 0), f.log_calls);
+    try std.testing.expectEqual(@as(usize, 0), f.copies);
+}
+
 test "status connection view follows V3 labeled facts geometry and copies source values" {
     var f: Fixture = undefined;
     try f.init();

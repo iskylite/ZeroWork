@@ -58,6 +58,8 @@ pub const Options = struct {
     estimate_ctx: ?*anyopaque = null,
     /// fixed estimate value (used when estimate_fn == null).
     estimate: f32 = 32,
+    /// Explicitly collapsed source rows may have no visual extent.
+    allow_zero_height: bool = false,
     /// item -> stable key. null = use index itself.
     key_fn: ?*const fn (index: usize, ctx: ?*anyopaque) ItemKey = null,
     key_ctx: ?*anyopaque = null,
@@ -114,7 +116,7 @@ pub const Measurements = struct {
         else
             self.opts.estimate;
         // height must be positive and finite: 0 / NaN loops binary search and forward scan forever.
-        return if (std.math.isFinite(raw) and raw > 0) raw else 32;
+        return if (std.math.isFinite(raw) and (raw > 0 or (self.opts.allow_zero_height and raw == 0))) raw else 32;
     }
 
     pub fn hasMeasurement(self: *const Measurements, index: usize) bool {
@@ -298,7 +300,7 @@ pub const Measurements = struct {
         while (low <= high) {
             const middle = low + (high - low) / 2;
             const current = self.layout[middle].start;
-            if (current < value) {
+            if (current < value or (self.opts.allow_zero_height and current == value)) {
                 low = middle + 1;
             } else if (current > value) {
                 if (middle == 0) break;
@@ -340,6 +342,28 @@ const testing = std.testing;
 
 fn fixedEstimate(_: usize, _: ?*anyopaque) f32 {
     return 20;
+}
+
+test "measurements opt-in zero rows preserve boundaries and all-zero tables terminate" {
+    const Heights = struct {
+        fn height(index: usize, _: ?*anyopaque) f32 {
+            return if (index == 2 or index == 10003) 26 else 0;
+        }
+    };
+    var m = Measurements.init(testing.allocator, .{ .count = 10005, .estimate_fn = Heights.height, .allow_zero_height = true });
+    defer m.deinit();
+    try testing.expectEqual(@as(f32, 52), m.totalHeight());
+    try testing.expectEqual(@as(usize, 2), m.range(0, 10).start);
+    try testing.expectEqual(@as(usize, 10003), m.range(26, 10).start);
+    try testing.expectEqual(@as(f32, 26), m.offsetOf(10003));
+    var empty = Measurements.init(testing.allocator, .{ .count = 10000, .estimate = 0, .allow_zero_height = true });
+    defer empty.deinit();
+    try testing.expectEqual(@as(f32, 0), empty.totalHeight());
+    const range = empty.range(0, 100);
+    try testing.expect(range.start <= range.end and range.end <= 10000);
+    var legacy = Measurements.init(testing.allocator, .{ .count = 2, .estimate = 0 });
+    defer legacy.deinit();
+    try testing.expectEqual(@as(f32, 64), legacy.totalHeight());
 }
 
 test "measurements: estimate-only prefix sums" {

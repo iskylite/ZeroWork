@@ -234,6 +234,7 @@ pub const TerminalViewNode = struct {
     palette: command_palette.Palette = .{},
     local_editor: command_palette.Editor = .{},
     builtin_completion: @import("builtin_completion.zig").State = .{},
+    builtin_cwd_requested: bool = false,
     parameter_panel: ?*ui.Node = null,
     parameter_cache: OverlayCache = .{},
     parameter_color: ?ui.Color = null,
@@ -1979,7 +1980,7 @@ pub const TerminalViewNode = struct {
             .font_weight = 600,
             .color = c.fg_2,
         }));
-        try header.appendChild(cx.allocator, try ui.text(cx, "仅在提示行行首键入 · 不发送远端", .{
+        try header.appendChild(cx.allocator, try ui.text(cx, "行首 @ 或 ⌘⇧P 打开 · 不发送远端", .{
             .font_size = 10.5,
             .color = c.fg_2,
         }));
@@ -2729,6 +2730,25 @@ pub const TerminalViewNode = struct {
     }
 
     /// ── @ 命令面板：打开/关闭/刷新/定位 ─────────────────────────────
+    pub fn openExplicitCommandPalette(self: *TerminalViewNode) bool {
+        // This is an explicit local action, not evidence of a Shell prompt.
+        // It remains available after nested SSH loses prompt/line hooks, but
+        // never interrupts IME, paste confirmation, replay or an input lease.
+        if (self.archive_read_only or self.history.selected != null or self.preedit != null or
+            self.paste_confirmation_pending or self.pending_paste != null) return false;
+        if (self.worker == null and !self.clientCommandsOffline()) return false;
+        if (self.terminal_surface) |surface| {
+            if (surface.preedit.len != 0 or surface.pending_paste != null or surface.paste_requested != null or surface.control_grant != null) return false;
+            if (surface.snapshot) |snapshot| if (snapshot.read_only) return false;
+        }
+        if (!self.palette.isOpen() and !self.local_editor.active) {
+            self.hideCommandMessage();
+            self.openCommandPalette();
+            self.renderLocalInput();
+        }
+        return true;
+    }
+
     fn openCommandPalette(self: *TerminalViewNode) void {
         self.completion.dismiss();
         self.renderCompletion();
@@ -3114,6 +3134,12 @@ pub const TerminalViewNode = struct {
         self.renderLocalInput();
     }
 
+    fn requireBuiltinFileTarget(self: *TerminalViewNode) !void {
+        const owner = self.commandRecordOwner() orelse return error.TransferTargetChanged;
+        const service = if (self.terminal_surface) |surface| surface.service else try (self.worker orelse return error.TransferTargetChanged).terminalService();
+        try @import("../host/terminal_execution.zig").requireConnectedFileTarget(owner, try service.executionSnapshot());
+    }
+
     fn completeBuiltinParameter(self: *TerminalViewNode, reverse: bool) bool {
         if (std.mem.indexOfAny(u8, self.local_editor.text.items, " \t") == null) {
             const supported = for ([_][]const u8{ "@up", "@dl", "@theme", "@new", "@grp", "@shell", "@history", "@sync", "@ts", "@socks" }) |name| {
@@ -3140,17 +3166,12 @@ pub const TerminalViewNode = struct {
         state.deinit(self.cx.allocator);
         state.draft = self.cx.allocator.dupe(u8, self.local_editor.text.items) catch return true;
         if (std.mem.eql(u8, name, "@dl")) {
-            const worker = self.worker orelse return true;
-            // The interactive shell owns cwd; an exec channel starts in the
-            // login directory. Refresh it asynchronously before metadata exec.
-            worker.requestCurrentDirectory() catch {
-                self.showInlineCommandMessage("暂时无法读取远程目录，请重试 Tab。");
-                return true;
-            };
+            if (self.worker == null) return true;
+            self.builtin_cwd_requested = false;
             state.waiting_cwd = true;
             state.started_ms = wallClockMs();
             state.reverse = reverse;
-            self.cx.scheduleRedrawAfterNs(16 * std.time.ns_per_ms);
+            self.pollBuiltinCompletion();
             return true;
         }
         if (std.mem.eql(u8, name, "@up")) {
@@ -3187,6 +3208,11 @@ pub const TerminalViewNode = struct {
         self.hideCommandMessage();
         self.renderLocalInput();
     }
+    fn retryBuiltinCompletion(self: *TerminalViewNode, err: anyerror) bool {
+        if (err != error.WorkerBusy or wallClockMs() -| self.builtin_completion.started_ms >= 5000) return false;
+        self.cx.scheduleRedrawAfterNs(16 * std.time.ns_per_ms);
+        return true;
+    }
     fn pollBuiltinCompletion(self: *TerminalViewNode) void {
         const state = &self.builtin_completion;
         if (state.waiting_cwd) {
@@ -3195,6 +3221,23 @@ pub const TerminalViewNode = struct {
                 return;
             }
             const worker = self.worker orelse return;
+            self.requireBuiltinFileTarget() catch |err| {
+                if (self.retryBuiltinCompletion(err)) return;
+                state.deinit(self.cx.allocator);
+                self.showInlineCommandMessage(if (err == error.WorkerBusy) "远程路径补全等待 SSH 状态超时，请重试 Tab。" else builtin_commands.transferFailure(err));
+                return;
+            };
+            if (!self.builtin_cwd_requested) {
+                // A busy target check accepted no cwd probe. Keep the original
+                // draft until a later frame can validate and submit it once.
+                worker.requestCurrentDirectory() catch |err| {
+                    if (self.retryBuiltinCompletion(err)) return;
+                    state.deinit(self.cx.allocator);
+                    self.showInlineCommandMessage("暂时无法读取远程目录，请重试 Tab。");
+                    return;
+                };
+                self.builtin_cwd_requested = true;
+            }
             const path = @import("builtin_completion.zig").State.path(state.draft.?) orelse return;
             state.call = worker.completeRemotePath(path) catch |err| {
                 if ((err == error.CurrentDirectoryUnavailable or err == error.WorkerBusy) and wallClockMs() -| state.started_ms < 5000) {
@@ -3213,8 +3256,18 @@ pub const TerminalViewNode = struct {
                 self.cx.scheduleRedrawAfterNs(16 * std.time.ns_per_ms);
                 return;
             };
+            const target_current = target: {
+                self.requireBuiltinFileTarget() catch |err| {
+                    // poll borrows stable result bytes until closeCall. A
+                    // transient lock miss must not retire this original call.
+                    if (self.retryBuiltinCompletion(err)) return;
+                    self.showInlineCommandMessage(if (err == error.WorkerBusy) "远程路径补全等待 SSH 状态超时，请重试 Tab。" else builtin_commands.transferFailure(err));
+                    break :target false;
+                };
+                break :target true;
+            };
             state.consumed = true;
-            if (self.local_editor.active and std.mem.eql(u8, state.draft.?, self.local_editor.text.items)) {
+            if (target_current and self.local_editor.active and std.mem.eql(u8, state.draft.?, self.local_editor.text.items)) {
                 if (result.status == .completed and result.exit_code == 0 and !result.truncated) {
                     state.candidates = self.cx.allocator.dupe(u8, result.stdout) catch null;
                     self.applyBuiltinCompletion(state.reverse, true);
@@ -7706,6 +7759,193 @@ test "builtin command SSH surface works without prompt markers and preserves she
     view.terminal_surface.?.snapshot.?.read_only = true;
     try std.testing.expect(!TerminalViewNode.serviceEditText(&view, "@"));
     try std.testing.expectEqualStrings("echo ", transport.written.items);
+}
+
+test "builtin command explicit palette opens in an unintegrated nested SSH without sending input" {
+    const fixture = @import("terminal_surface_tests.zig");
+    var transport: fixture.FakeTransport = undefined;
+    try transport.init(12, 80);
+    defer transport.deinit();
+    var worker: ClipboardTestWorker = .{};
+    try worker.init();
+    defer worker.deinit();
+    const cx = try ui.Cx.init(std.testing.allocator, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(900, 500);
+    var view = try TerminalViewNode.mount(cx);
+    cx.root = view.root;
+    defer view.releaseBuffers(cx);
+    view.bindWorker(worker.presentation());
+    try view.bindTerminalService(transport.service());
+    cx.setFocus(view.root);
+    _ = cx.render();
+    _ = try transport.vt.feed("root@second-node:~# ");
+    _ = try view.refreshTerminalService(fixture.owner, true);
+    view.setRemoteInputContext(.{ .prompt_editing = false });
+    view.line.markUnknown();
+    // Uncertain text input still belongs to the foreground application.
+    try std.testing.expect(!TerminalViewNode.serviceEditText(&view, "@"));
+    try std.testing.expect(!view.palette.isOpen());
+    try std.testing.expect(view.openExplicitCommandPalette());
+    try std.testing.expect(view.palette.isOpen());
+    cx.handleTextInput("new --pick");
+    try std.testing.expectEqualStrings("new --pick", view.palette.query.items);
+    cx.handleKeyDown(.escape, .{});
+    try std.testing.expect(!view.palette.isOpen());
+    try std.testing.expectEqualStrings("", transport.written.items);
+    // Explicit entry does not interrupt composition or a read-only surface.
+    view.terminal_surface.?.setPreedit("候");
+    try std.testing.expect(!view.openExplicitCommandPalette());
+    view.terminal_surface.?.setPreedit("");
+    view.terminal_surface.?.snapshot.?.read_only = true;
+    try std.testing.expect(!view.openExplicitCommandPalette());
+}
+
+test "builtin command download completion retains busy target checks and the original call until recovery or timeout" {
+    const fixture = @import("terminal_surface_tests.zig");
+    const exec = @import("../ai/execbridge.zig");
+    const Probe = struct {
+        base: fixture.FakeTransport = undefined,
+        guard_busy: bool = true,
+        cwd_requests: usize = 0,
+        path_requests: usize = 0,
+        closes: usize = 0,
+        aborts: usize = 0,
+        fn snapshot(raw: *anyopaque, _: @import("../host/session_host.zig").ServiceHandle) !terminal_service.execution.Snapshot {
+            const base: *fixture.FakeTransport = @ptrCast(@alignCast(raw));
+            const self: *@This() = @fieldParentPtr("base", base);
+            if (self.guard_busy) return error.WorkerBusy;
+            return self.base.execution.?;
+        }
+        fn cwd(raw: *anyopaque) !void {
+            const self: *@This() = @ptrCast(@alignCast(raw));
+            self.cwd_requests += 1;
+        }
+        fn complete(raw: *anyopaque, _: []const u8) !@import("builtin_completion.zig").Call {
+            const self: *@This() = @ptrCast(@alignCast(raw));
+            self.path_requests += 1;
+            self.guard_busy = true;
+            return self.call();
+        }
+        fn call(self: *@This()) @import("builtin_completion.zig").Call {
+            return .{ .bridge = .{ .ctx = self, .exec_fn = start, .abort_fn = abort, .poll_fn = poll, .close_fn = close, .close_call_fn = closeCall }, .handle = .{ .ptr = self } };
+        }
+        fn start(raw: *anyopaque, _: []const u8, _: exec.ExecOpts) !exec.ExecHandle {
+            return .{ .ptr = raw };
+        }
+        fn poll(_: exec.ExecHandle) ?exec.ExecResult {
+            return .{ .stdout = "/tmp/file.txt\x00", .stderr = "", .exit_code = 0, .elapsed_ms = 0 };
+        }
+        fn abort(handle: exec.ExecHandle) void {
+            const self: *@This() = @ptrCast(@alignCast(handle.ptr));
+            self.aborts += 1;
+        }
+        fn close(_: *anyopaque) void {}
+        fn closeCall(handle: exec.ExecHandle) !@import("../host/operation.zig").Cleanup {
+            const self: *@This() = @ptrCast(@alignCast(handle.ptr));
+            self.closes += 1;
+            return .released;
+        }
+    };
+    var probe: Probe = .{};
+    try probe.base.init(12, 80);
+    defer probe.base.deinit();
+    probe.base.execution = .{ .owner = fixture.owner };
+    const cx = try ui.Cx.init(std.testing.allocator, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(900, 500);
+    var view = try TerminalViewNode.mount(cx);
+    cx.root = view.root;
+    defer view.releaseBuffers(cx);
+    var service = probe.base.service();
+    var service_table = service.vtable.*;
+    service_table.execution_snapshot = Probe.snapshot;
+    service.vtable = &service_table;
+    try view.bindTerminalService(service);
+    var runtime_table: Presentation.VTable = undefined;
+    runtime_table.requestCurrentDirectory = Probe.cwd;
+    runtime_table.completeRemotePath = Probe.complete;
+    var runtime: Presentation = .{ .context = &probe, .vtable = &runtime_table };
+    view.worker = &runtime;
+    defer view.worker = null;
+    try view.local_editor.adopt(cx.allocator, "@dl /tmp/");
+    try std.testing.expect(view.completeBuiltinParameter(false));
+    try std.testing.expect(view.builtin_completion.waiting_cwd);
+    try std.testing.expectEqualStrings("@dl /tmp/", view.builtin_completion.draft.?);
+    try std.testing.expectEqual(@as(usize, 0), probe.cwd_requests);
+    view.pollBuiltinCompletion();
+    try std.testing.expect(view.builtin_completion.waiting_cwd);
+    try std.testing.expectEqual(@as(usize, 0), probe.path_requests);
+    probe.guard_busy = false;
+    view.pollBuiltinCompletion();
+    // The accepted call's completed result stays borrowed while the final
+    // target check is busy; no duplicate cwd/exec and no premature close.
+    try std.testing.expectEqual(@as(usize, 1), probe.cwd_requests);
+    try std.testing.expectEqual(@as(usize, 1), probe.path_requests);
+    try std.testing.expect(view.builtin_completion.call != null);
+    try std.testing.expect(!view.builtin_completion.consumed);
+    view.pollBuiltinCompletion();
+    try std.testing.expectEqual(@as(usize, 0), probe.closes);
+    probe.guard_busy = false;
+    view.pollBuiltinCompletion();
+    try std.testing.expectEqualStrings("@dl \"/tmp/file.txt\"", view.local_editor.text.items);
+    try std.testing.expectEqual(@as(usize, 1), probe.cwd_requests);
+    try std.testing.expectEqual(@as(usize, 1), probe.path_requests);
+    try std.testing.expectEqual(@as(usize, 1), probe.closes);
+    try std.testing.expect(view.builtin_completion.call == null);
+    view.builtin_completion.deinit(cx.allocator);
+    try view.local_editor.adopt(cx.allocator, "@dl /tmp/");
+    view.builtin_completion.draft = try cx.allocator.dupe(u8, view.local_editor.text.items);
+    view.builtin_completion.waiting_cwd = true;
+    view.builtin_completion.started_ms = wallClockMs() - 5001;
+    probe.guard_busy = true;
+    view.pollBuiltinCompletion();
+    try std.testing.expect(!view.builtin_completion.waiting_cwd);
+    try std.testing.expect(view.builtin_completion.draft == null);
+    // A final-check timeout releases the same original finished call without
+    // applying candidates or reissuing the remote operation.
+    view.builtin_completion.draft = try cx.allocator.dupe(u8, view.local_editor.text.items);
+    view.builtin_completion.call = probe.call();
+    view.builtin_completion.started_ms = wallClockMs() - 5001;
+    view.pollBuiltinCompletion();
+    try std.testing.expect(view.builtin_completion.call == null);
+    try std.testing.expectEqualStrings("@dl /tmp/", view.local_editor.text.items);
+    try std.testing.expectEqual(@as(usize, 2), probe.closes);
+    try std.testing.expectEqual(@as(usize, 0), probe.aborts);
+}
+
+test "builtin command nested SSH download completion never queries the connected parent" {
+    const fixture = @import("terminal_surface_tests.zig");
+    var transport: fixture.FakeTransport = undefined;
+    try transport.init(12, 80);
+    defer transport.deinit();
+    var worker: ClipboardTestWorker = .{};
+    try worker.init();
+    defer worker.deinit();
+    const cx = try ui.Cx.init(std.testing.allocator, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(900, 500);
+    var view = try TerminalViewNode.mount(cx);
+    cx.root = view.root;
+    defer view.releaseBuffers(cx);
+    view.bindWorker(worker.presentation());
+    try view.bindTerminalService(transport.service());
+    cx.setFocus(view.root);
+    _ = cx.render();
+    transport.execution = .{ .owner = fixture.owner, .shell = .{ .depth = 1 } };
+    try view.local_editor.adopt(cx.allocator, "@dl /srv/");
+    try std.testing.expect(TerminalViewNode.serviceEditKey(&view, .tab, .{}));
+    try std.testing.expect(!view.builtin_completion.waiting_cwd);
+    try std.testing.expect(view.builtin_completion.call == null);
+    try std.testing.expect(std.mem.indexOf(u8, view.command_message_text.?.getText().?.content, "@new") != null);
+    // A switch while waiting for cwd also invalidates the pending completion.
+    view.builtin_completion.draft = try cx.allocator.dupe(u8, view.local_editor.text.items);
+    view.builtin_completion.waiting_cwd = true;
+    view.pollBuiltinCompletion();
+    try std.testing.expect(!view.builtin_completion.waiting_cwd);
+    try std.testing.expect(view.builtin_completion.call == null);
+    try std.testing.expectEqualStrings("", transport.written.items);
+    try std.testing.expectEqual(@as(usize, 0), worker.worker.input.pending());
 }
 
 test "builtin command SSH surface recovers a redrawn empty prompt before repeated upload" {

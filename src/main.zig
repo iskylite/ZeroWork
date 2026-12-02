@@ -17486,6 +17486,11 @@ const AppNavHost = struct {
                     }
                 }
                 if (!key.modifiers.super) return .ignored;
+                if (configured_action == null and @import("ui/builtin_commands.zig").isPaletteShortcut(key.key, key.modifiers) and !self.focusedTextEditor()) {
+                    if (self.menu_host) |menu| if (menu.activeTerminal()) |terminal| {
+                        if (terminal.openExplicitCommandPalette()) return .stop;
+                    };
+                }
                 if (self.workspace) |workspace| {
                     if (configured_action) |action| switch (action) {
                         .new_tab => {
@@ -18908,10 +18913,10 @@ const AppNavHost = struct {
                 self.commandSuccess("已打开 AI 助手");
             } else workspace.statusFailure("AI 运维助手暂不可用"),
             .upload => |source| if (self.transfer_host) |transfer| {
-                transfer.requestCommandTransfer(active, .upload, source) catch |err| self.commandFailure(if (err == error.FileSelectionQueueFull) "待选文件的请求太多，请先完成或取消前面的选择。" else @errorName(err));
+                transfer.requestCommandTransfer(active, .upload, source) catch |err| self.commandFailure(if (err == error.FileSelectionQueueFull) "待选文件的请求太多，请先完成或取消前面的选择。" else @import("ui/builtin_commands.zig").transferFailure(err));
             } else self.commandFailure("传输面板暂不可用"),
             .download => |download| if (self.transfer_host) |transfer| {
-                transfer.requestCommandTransfer(active, .download, download.remote_path) catch |err| self.commandFailure(if (err == error.FileSelectionQueueFull) "待选文件的请求太多，请先完成或取消前面的选择。" else @errorName(err));
+                transfer.requestCommandTransfer(active, .download, download.remote_path) catch |err| self.commandFailure(if (err == error.FileSelectionQueueFull) "待选文件的请求太多，请先完成或取消前面的选择。" else @import("ui/builtin_commands.zig").transferFailure(err));
             } else self.commandFailure("传输面板暂不可用"),
             .group => |name| {
                 if (name.len == 0) {
@@ -21081,10 +21086,20 @@ const TransferHost = struct {
     session_owner: ?@import("host/identity.zig").SessionHandle = null,
 
     command_picker: ?CommandPicker = null,
+    command_transfers: std.ArrayList(CommandTransfer) = .empty,
+    command_transfers_refresh_ms: u64 = 0,
+
     // AppKit presents one sheet per window. Queue the intents, not the transfers;
     // every request owns its source, terminal receipt and original session.
     command_picker_queue: @import("transfer/selection_queue.zig").Queue(CommandPicker) = .{},
     panel_picker: ?PanelPicker = null,
+
+    const CommandTransfer = struct {
+        owner: @import("host/identity.zig").SessionHandle,
+        command_id: u64,
+        job: transfer_mod.JobId,
+        last_fingerprint: ?u64 = null,
+    };
 
     const CommandPicker = struct {
         owner: @import("host/identity.zig").SessionHandle,
@@ -21133,7 +21148,7 @@ const TransferHost = struct {
                         _ = terminal.finishCommandRecord(owner, id, state, message);
                         // AppKit's modal picker temporarily owns the first responder.
                         // Restore only this captured session when it is still current.
-                        if (state != .pending) if (self.workspace.active_tab) |index| {
+                        if (state != .pending or request.native != null) if (self.workspace.active_tab) |index| {
                             if (index < self.workspace.tabs.items.len and self.workspace.tabs.items[index] == tab) terminal.focus();
                         };
                         self.cx.requestRedraw();
@@ -21143,6 +21158,13 @@ const TransferHost = struct {
             }
         }
         self.workspace.status(message);
+    }
+
+    fn validateTerminalTransferTarget(self: *TransferHost, owner: @import("host/identity.zig").SessionHandle) !void {
+        const tab = self.workspace.sessionTab(self.application.legacyForHandle(owner) orelse return error.TransferOwnerExpired) orelse return error.TransferOwnerExpired;
+        const runtime = tab.runtime orelse return error.TransferOwnerExpired;
+        const service = try runtime.terminalService();
+        try @import("host/terminal_execution.zig").requireConnectedFileTarget(owner, try service.executionSnapshot());
     }
 
     fn validatePicker(self: *TransferHost, request: CommandPicker) !void {
@@ -21159,6 +21181,7 @@ const TransferHost = struct {
         if (!transfer_capability.declared or !transfer_capability.authorized) return error.TransferNotAuthorized;
         const tab = self.workspace.sessionTab(self.application.legacyForHandle(request.owner) orelse return error.TransferOwnerExpired) orelse return error.TransferOwnerExpired;
         if (tab.closing or tab.archived or tab.failed or tab.runtime == null) return error.TransferOwnerExpired;
+        try self.validateTerminalTransferTarget(request.owner);
     }
 
     fn requestCommandTransfer(self: *TransferHost, index: usize, mode: transfer_panel_mod.Data.Mode, source: ?[]const u8) !void {
@@ -21180,7 +21203,11 @@ const TransferHost = struct {
             .requested_frame = self.cx.frame_count,
         };
         errdefer self.allocator.free(request.source);
-        try self.validatePicker(request);
+        self.validatePicker(request) catch |err| {
+            // A worker lock miss is not a target change. Keep the original
+            // request queued and validate it before presenting the chooser.
+            if (err != error.WorkerBusy) return err;
+        };
         try self.validateNewTransferPolicy();
         const queued = self.command_picker != null or self.panel_picker != null or self.command_picker_queue.pending.items.len != 0;
         try self.command_picker_queue.push(self.allocator, request);
@@ -21254,7 +21281,12 @@ const TransferHost = struct {
             if (request.mode == .upload) spec.remote_dir else spec.local_dir,
         });
         errdefer self.allocator.free(message);
-        try self.submitSessionTransfer(request.owner, spec);
+        // Reserve the receipt before accepting IO: a successful enqueue must
+        // always remain associated with its original terminal command.
+        if (request.command_id != null) try self.command_transfers.ensureUnusedCapacity(self.allocator, 1);
+        const job = try self.enqueueSessionTransfer(request.owner, spec);
+        self.panel.hide();
+        if (request.command_id) |command_id| self.command_transfers.appendAssumeCapacity(.{ .owner = request.owner, .command_id = command_id, .job = job });
         return message;
     }
 
@@ -21282,7 +21314,11 @@ const TransferHost = struct {
             return;
         }
         self.validatePicker(request) catch |err| {
-            self.finishPicker(request, .failure, @errorName(err));
+            if (err == error.WorkerBusy) {
+                self.cx.scheduleRedrawAfterNs(50 * std.time.ns_per_ms);
+                return;
+            }
+            self.finishPicker(request, .failure, @import("ui/builtin_commands.zig").transferFailure(err));
             self.disposeCommandPicker();
             return;
         };
@@ -21291,13 +21327,20 @@ const TransferHost = struct {
                 self.cx.scheduleRedrawAfterNs(50 * std.time.ns_per_ms);
                 return;
             };
-            defer self.disposeCommandPicker();
             const message = self.completeCommandPicker(request, count) catch |err| {
-                self.finishPicker(request, .failure, @errorName(err));
+                if (err == error.WorkerBusy) {
+                    // The selected paths stay owned by the same native sheet;
+                    // retry the receipt without asking the user to select again.
+                    self.cx.scheduleRedrawAfterNs(50 * std.time.ns_per_ms);
+                    return;
+                }
+                self.finishPicker(request, .failure, @import("ui/builtin_commands.zig").transferFailure(err));
+                self.disposeCommandPicker();
                 return;
             };
+            defer self.disposeCommandPicker();
             defer if (message) |value| self.allocator.free(value);
-            self.finishPicker(request, .success, message orelse "已取消选择，未添加传输任务");
+            self.finishPicker(request, if (message != null) .pending else .failure, message orelse "已取消选择，未添加传输任务");
             return;
         }
         var cwd: ?[]u8 = null;
@@ -21330,7 +21373,7 @@ const TransferHost = struct {
             }
         }
         self.beginCommandSheet(request, cwd orelse "") catch |err| {
-            self.finishPicker(request, .failure, @errorName(err));
+            self.finishPicker(request, .failure, @import("ui/builtin_commands.zig").transferFailure(err));
             self.disposeCommandPicker();
         };
     }
@@ -22527,6 +22570,10 @@ const TransferHost = struct {
             self.workspace.statusFailure("传输失败：缺少主机配置");
             return;
         };
+        self.validateTerminalTransferTarget(owner) catch |err| {
+            self.workspace.statusFailure(@import("ui/builtin_commands.zig").transferFailure(err));
+            return;
+        };
         const cwd = if (mode == .upload) tab.runtime.?.workerPtr().copyCwd(self.allocator) catch null else null;
         defer if (cwd) |value| self.allocator.free(value);
         self.file_binding = null;
@@ -22802,6 +22849,62 @@ const TransferHost = struct {
     }
 
     /// after-layout 轮询：连接完成→消费挂起任务；活跃→tick + 进度行。
+    fn refreshCommandTransfers(self: *TransferHost) void {
+        if (self.command_transfers.items.len == 0) return;
+        const now = wallClockMsTransfer();
+        if (now -| self.command_transfers_refresh_ms < 250 and self.manager.needsPolling()) return;
+        self.command_transfers_refresh_ms = now;
+        var i: usize = 0;
+        while (i < self.command_transfers.items.len) {
+            const receipt = &self.command_transfers.items[i];
+            const progress = self.manager.progress(receipt.job) orelse {
+                _ = self.command_transfers.orderedRemove(i);
+                continue;
+            };
+            const spec = for (self.manager.jobs.items) |job| {
+                if (job.id == receipt.job) break job.spec;
+            } else {
+                _ = self.command_transfers.orderedRemove(i);
+                continue;
+            };
+            const terminal = for (self.workspace.tabs.items) |tab| {
+                if (tab.terminal) |*view| if (view.commandRecordOwner()) |owner| {
+                    if (owner.eql(receipt.owner)) break view;
+                };
+            } else @as(?*TerminalViewNode, null);
+            const view = terminal orelse {
+                // A closed original tab must never deliver to a new active tab.
+                _ = self.command_transfers.orderedRemove(i);
+                continue;
+            };
+            var buffer: [8192]u8 = undefined;
+            const status = @import("transfer/progress_display.zig").commandStatus(&buffer, progress, spec.direction, if (spec.direction == .upload) spec.remote_dir else spec.local_dir, transfer_manager_view.progressDetail(progress)) catch {
+                i += 1;
+                continue;
+            };
+            var hash = std.hash.Wyhash.init(0);
+            hash.update(status.text);
+            std.hash.autoHash(&hash, status.state);
+            const fingerprint = hash.final();
+            if (receipt.last_fingerprint != fingerprint) {
+                if (!view.finishCommandRecord(receipt.owner, receipt.command_id, switch (status.state) {
+                    .pending => .pending,
+                    .success => .success,
+                    .failure => .failure,
+                }, status.text)) {
+                    _ = self.command_transfers.orderedRemove(i);
+                    continue;
+                }
+                receipt.last_fingerprint = fingerprint;
+            }
+            if (status.state != .pending) {
+                _ = self.command_transfers.orderedRemove(i);
+                continue;
+            }
+            i += 1;
+        }
+    }
+
     fn poll(self: *TransferHost) void {
         self.pollCommandPicker();
         self.pollPanelPicker();
@@ -22819,6 +22922,15 @@ const TransferHost = struct {
                 break :cwd;
             };
             const runtime = tab.runtime orelse {
+                self.cwd_pending = null;
+                break :cwd;
+            };
+            self.validateTerminalTransferTarget(pending.owner) catch |err| {
+                if (err == error.WorkerBusy and wallClockMsTransfer() -| pending.started < 5000) {
+                    self.cx.scheduleRedrawAfterNs(50 * std.time.ns_per_ms);
+                    break :cwd;
+                }
+                self.panel.setRemoteStatus(@import("ui/builtin_commands.zig").transferFailure(err)) catch {};
                 self.cwd_pending = null;
                 break :cwd;
             };
@@ -22875,6 +22987,7 @@ const TransferHost = struct {
             // accepted jobs keep their own frozen transfer policy.
             _ = self.tasks.tick(wallClockMsTransfer(), self.workspace.app_config.transfer.max_tasks) catch |err| applog.warn(.transfer, "application task tick: {s}", .{@errorName(err)});
             self.refreshCompletedTransfers();
+            self.refreshCommandTransfers();
             if (process_notifications) |notifications| for (self.tasks.job_owners.items) |captured| {
                 const progress = self.manager.progress(captured.job) orelse continue;
                 const completed_job = for (self.manager.jobs.items) |job| {
@@ -23106,6 +23219,7 @@ const TransferHost = struct {
         self.disposeCommandPicker();
         for (self.command_picker_queue.pending.items) |request| self.allocator.free(request.source);
         self.command_picker_queue.deinit(self.allocator);
+        self.command_transfers.deinit(self.allocator);
         if (self.panel_picker) |picker| picker.sheet.deinit();
         self.cx.removeAfterLayoutHook(self);
         if (self.ticker_scope_arena) |*arena| arena.deinit();

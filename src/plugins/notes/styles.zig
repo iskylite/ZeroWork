@@ -20,6 +20,7 @@ pub const outline_row_height: f32 = 28;
 pub const outline_row_gap: f32 = 2;
 pub const outline_padding: f32 = 6;
 pub const floating_card_top: f32 = 4;
+pub const editor_scrollbar_gutter: f32 = 14;
 
 pub fn bodyFontSize(compact: bool) f32 {
     return if (compact) 14 else 15;

@@ -90,7 +90,15 @@ try {
   await outside();await hidden('terminal.command-history');await hidden('workspace.mascot.tools');
   step='click pin'; await hover('workspace.mascot.body'); await visible('workspace.mascot.transfer');await pause(280);await hover('workspace.mascot.transfer');await visible('transfer.manager');
   const [tx,ty]=center(await rect('workspace.mascot.transfer'));assert((await h.clickAt(tx,ty)).ok);await outside();await pause(450);await visible('transfer.manager');
-  assert((await h.clickTestId('transfer.window.close')).ok);await hidden('transfer.manager');await outside();await hidden('workspace.mascot.tools');await expectAnchor(badge);
+  // Pinning only changes hover lifetime. A press in the terminal still closes
+  // the panel and reaches the real terminal input in that same interaction.
+  step='pinned transfer outside press';
+  const inputRect=await rect('terminal.surface');
+  assert((await h.clickAt(inputRect.x+60,inputRect.y+inputRect.h-45)).ok);
+  await hidden('transfer.manager');await outside();await hidden('workspace.mascot.tools');await expectAnchor(badge);
+  await hover('workspace.mascot.body');await visible('workspace.mascot.transfer');await pause(280);await hover('workspace.mascot.transfer');await visible('transfer.manager');
+  assert((await h.clickTestId('workspace.mascot.transfer')).ok);await outside();await pause(450);await visible('transfer.manager');
+  assert((await h.clickTestId('transfer.window.close')).ok);await hidden('transfer.manager');await outside();await hidden('workspace.mascot.tools');
   step='badge click open / close at the same anchor';
   const [bx,by] = center(badge);
   await h.clickAt(bx,by); await visible('workspace.mascot.tools');
@@ -130,6 +138,10 @@ try {
   const commandRow=await visible('terminal.command-history.record');
   assert(list(commandRow).some((n:any)=>n.text===command),'the row shows the executed command, not a mock result');
   assert((await h.clickAt(...center(commandRow.rect))).ok); await visible('terminal.command-history');
+  step='pinned history outside press';
+  assert((await h.clickTestId('workspace.mascot.history')).ok);await outside();await pause(450);await visible('terminal.command-history');
+  assert((await h.clickAt(terminal.x+60,terminal.y+terminal.h-45)).ok);await hidden('terminal.command-history');
+  await outside();await hover('workspace.mascot.body');await visible('workspace.mascot.history');await pause(280);await hover('workspace.mascot.history');await visible('terminal.command-history');
   assert((await h.clickTestId('terminal.command-history.close')).ok); await hidden('terminal.command-history');
   if (process.argv.includes('--group')) {
     // Use the public trusted @grp action, not a direct dispatcher/DB mutation.
@@ -163,11 +175,13 @@ try {
       assert(!body.some(n=>n.test_id==='socks.info.background'),'no empty background section without other forwards');
       assert(!body.some(n=>n.test_id==='socks.info.control'||n.test_id==='socks.info.config'),'direct Web is read-only');
       assert.equal((await nodes('status.background.forward')).length,0,'no separate global toolbar trigger');
+      assert((await h.clickTestId('workspace.mascot.forward')).ok);await h.mouseMove(20,20);await pause(450);await visible('socks.info');
+      assert((await h.clickAt(100,100)).ok);await hidden('socks.info');
       await outside();await hidden('socks.info');await hidden('workspace.mascot.tools');
       console.log('native embedded Web: live connection status, readable above the native web view, auto-close');
     } finally { await new Promise<void>(done=>{http.close(()=>done());http.closeAllConnections();}); }
   }
-  console.log(`native mascot OK: ${left?'light / top-left':'dark / bottom-right'} ${w}×${hgt}; four dragged corners, 6pt body clearance, up/down, cancel and resize, lateral transfer/empty and real populated history, hover bridge, auto-close, click pin, no fake handle`);
+  console.log(`native mascot OK: ${left?'light / top-left':'dark / bottom-right'} ${w}×${hgt}; four dragged corners, 6pt body clearance, up/down, cancel and resize, lateral transfer/empty and real populated history, hover bridge, auto-close, click pin and outside dismissal, no fake handle`);
 } catch (err) {
   console.error('mascot native failed at '+step,await readFile(join(root,'app.log'),'utf8').then(s=>s.slice(-1300)));
   for(const id of ['workspace.mascot.body','workspace.mascot.tools','workspace.mascot.transfer','transfer.manager','socks.info']) try { console.error(id,(await nodes(id)).map((n:any)=>n.rect)); } catch {}

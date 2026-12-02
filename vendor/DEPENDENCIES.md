@@ -9,11 +9,13 @@
 - Minimum Zig: `0.17.0`
 - License: GPL-3.0-only (commercial alternative documented upstream)
 - Canonical source files: `3509` (tracked sources plus declared working-tree additions)
-- Canonical tracked-tree SHA-256: `41be6e60dd7e6ccb901f41d6fc844e9b51a2546c80fdff95a058768213383541`
+- Canonical tracked-tree SHA-256: `9e407307e82bf9f41522c4fdb6d5dad2f1ab6e8c9139a83ff0ec0caa422f8de5`
 - Hash algorithm: sort and deduplicate `git ls-files --cached --others --exclude-standard vendor/zenit`; for each path hash big-endian u64 path length, path relative to `vendor/zenit`, big-endian u64 content length, then raw content bytes
 - Project decision: GPL-3.0-only use authorized for current development; distribution obligations remain active.
 
 The upstream `LICENSE`, `LICENSING.md`, source, and package metadata are retained under `vendor/zenit/`. Do not update this tree without recording a new fixed revision and reviewing its license and build contract.
+
+The latest Note bridge patch adds opt-in source-line decoration (vertical heading spacing, code backgrounds and folded rows), opt-in zero-height virtual rows that do not consume pool nodes, a right-side text gutter, and a readiness callback that retains unchanged native row paint and geometry while an asynchronous grammar revision is pending. Source bytes, IME, selection, wrapping and accessibility remain owned by the same Textarea. The local patch does not change the pinned upstream revision, license or toolchain.
 
 The Note editor bridge is opt-in. It keeps the editable source and its UTF-8 ranges in the Textarea document while a host supplies rendered regions, structural cells and inline attachment geometry. Layout, caret, hit testing and accessibility share that geometry; ordinary Textarea callers do not enable the bridge. On macOS, the optional native projection borrows the active window's selected CoreText font without bypassing a per-range font policy. This is a local patch on the pinned upstream revision, not an upstream IME upgrade.
 

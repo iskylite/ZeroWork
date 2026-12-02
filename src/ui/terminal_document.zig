@@ -294,9 +294,11 @@ pub const Document = struct {
     pub fn finish(self: *Document, owner: identity.SessionHandle, id: u64, state: State, output: []const u8) !void {
         if (!owner.eql(self.owner)) return error.StaleOwner;
         if (output.len > 64 * 1024 or !std.unicode.utf8ValidateSlice(output)) return error.InvalidCommandOutput;
-        for (self.records.items) |r| if (r.id == id and r.state != .pending) {
+        for (self.records.items) |r| if (r.id == id) {
+            // Repeated progress samples must not rebuild the terminal document
+            // or append an identical application-record revision.
             if (r.state == state and std.mem.eql(u8, r.output, output)) return;
-            return error.CommandAlreadyCompleted;
+            if (r.state != .pending) return error.CommandAlreadyCompleted;
         };
         while (true) {
             var old_length: ?usize = null;
@@ -1998,4 +2000,33 @@ test "builtin_records upload selection updates the same pending command and repl
     var captured = try document.service().searchSnapshot(a);
     defer captured.deinit(a);
     try std.testing.expect(std.mem.indexOf(u8, captured.document.text, command) != null);
+}
+
+test "builtin_records transfer progress replaces its pending receipt until real completion" {
+    const a = std.testing.allocator;
+    const Adapter = @import("../vt/ghostty_adapter.zig").Adapter;
+    var adapter = try Adapter.init(a, 12, 100);
+    defer adapter.destroy();
+    _ = try adapter.feed("prompt% ");
+    var source: @import("terminal_document_source.zig").Source = .{ .adapter = &adapter, .owner = .{ .session_id = @fromBackingInt(6), .generation = 2 } };
+    var document = Document.init(a, source.service(), source.owner);
+    defer document.deinit();
+    const id = try document.begin("@dl /srv/archive.tar", 10);
+    try document.finish(source.owner, id, .pending, "排队中");
+    const queued_revision = document.revision;
+    try document.finish(source.owner, id, .pending, "排队中");
+    try std.testing.expectEqual(queued_revision, document.revision);
+    try document.finish(source.owner, id, .pending, "传输中 · 25% · 100 B/s · 剩余 8秒");
+    try std.testing.expectEqual(State.pending, document.records.items[0].state);
+    try std.testing.expectEqual(@as(usize, 1), document.records.items.len);
+    var snapshot = try document.service().snapshot(a);
+    defer snapshot.deinit(a);
+    try std.testing.expect(for (snapshot.projection.visible_rows) |row| {
+        if (row.application_kind == 4) break true;
+    } else false);
+    try std.testing.expectError(error.StaleOwner, document.finish(.{ .session_id = source.owner.session_id, .generation = 3 }, id, .success, "已完成"));
+    try document.finish(source.owner, id, .success, "已完成 · 100%");
+    try std.testing.expectEqual(State.success, document.records.items[0].state);
+    try std.testing.expectEqual(@as(usize, 1), document.records.items.len);
+    try std.testing.expectError(error.CommandAlreadyCompleted, document.finish(source.owner, id, .pending, "旧进度"));
 }

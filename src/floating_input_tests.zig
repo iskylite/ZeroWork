@@ -287,6 +287,61 @@ const FloatingCounters = struct {
         self.buttons += 1;
     }
 };
+
+test "floating surface outside dismissal keeps child popovers and delivers the outside press" {
+    const f = try Fixture.init();
+    defer f.deinit();
+    const Close = struct {
+        node: *ui.Node,
+        calls: usize = 0,
+        fn run(self: *@This()) void {
+            self.calls += 1;
+            self.node.setDisplay(.none);
+        }
+    };
+    var counter: FloatingCounters = .{};
+    const card = try floatingCard(f, 100, 80, &counter);
+    var close: Close = .{ .node = card };
+    const surface = try Surface.mount(f.cx, f.scope, card, .{ .close = f.cx.on(Close, &close, Close.run), .outside_click = true });
+    const trigger = try ui.widgets.Button(.{ .label = "工具", .base_style = .{ .position = .absolute, .inset = .{ .left = .{ .px = 600 }, .top = .{ .px = 40 } }, .width = .{ .px = 60 }, .height = .{ .px = 28 } } }).mount(f.scope, f.cx);
+    try f.background.appendChild(f.cx.allocator, trigger);
+    surface.setTrigger(trigger);
+    const open = try f.scope.createSignal(bool, false);
+    const popup = try ui.widgets.Popover(.{ .open = open, .trigger = .manual, .width = @as(f32, 180), .enter_transition = .none, .exit_transition = .none }).mount(f.scope, f.cx);
+    try card.appendChild(f.cx.allocator, popup.wrapper);
+    try popup.content.appendChild(f.cx.allocator, try ui.box(f.cx, .{ .width = .fill(), .height = .{ .px = 100 } }, .{}));
+    f.frames();
+    f.click(120, 95);
+    f.frames();
+    try std.testing.expectEqual(@as(usize, 1), counter.buttons);
+    try std.testing.expectEqual(@as(usize, 0), close.calls);
+    const tr = trigger.globalRect();
+    try std.testing.expect(f.cx.hitTest(tr.x + tr.w / 2, tr.y + tr.h / 2).?.isDescendantOf(trigger));
+    f.click(tr.x + tr.w / 2, tr.y + tr.h / 2);
+    f.frames();
+    try std.testing.expectEqual(@as(usize, 0), close.calls);
+    open.set(true);
+    f.frames();
+    const r = popup.chrome.globalRect();
+    f.click(r.x + r.w / 2, r.y + r.h / 2);
+    f.frames();
+    try std.testing.expect(open.peek());
+    try std.testing.expectEqual(@as(usize, 0), close.calls);
+    const background_before = f.clicks;
+    f.click(30, 500);
+    f.frames();
+    try std.testing.expect(!open.peek());
+    try std.testing.expectEqual(@as(usize, 1), close.calls);
+    try std.testing.expect(!card.isDisplayedInTree());
+    try std.testing.expectEqual(background_before + 1, f.clicks);
+    card.setDisplay(.flex);
+    f.frames();
+    f.click(30, 500);
+    f.frames();
+    try std.testing.expectEqual(@as(usize, 2), close.calls);
+    try std.testing.expectEqual(background_before + 2, f.clicks);
+}
+
 fn floatingCard(f: *Fixture, left: f32, top: f32, counter: *FloatingCounters) !*ui.Node {
     const card = try ui.box(f.cx, .{ .position = .absolute, .inset = .{ .left = .{ .px = left }, .top = .{ .px = top } }, .width = .{ .px = 320 }, .height = .{ .px = 260 }, .hit_behavior = .@"opaque" }, .{});
     card.behavior.events.on_event_capture = FloatingCounters.capture;

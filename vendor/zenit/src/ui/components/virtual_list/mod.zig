@@ -86,6 +86,8 @@ pub const VirtualListProps = struct {
     item_height_fn: ?*const fn (index: usize, user_context: ?*anyopaque) f32 = null,
     /// Context passed to `item_height_fn` (usually same as render's user_context).
     item_height_context: ?*anyopaque = null,
+    /// Opt-in collapsed rows retain data identity without height or pool nodes.
+    allow_zero_height: bool = false,
 
     /// **Dynamic measurement mode**: item heights are content-determined, measured and
     /// recorded by the component.
@@ -234,7 +236,7 @@ pub const VirtualListState = struct {
         const h = f(index, self.props.item_height_context);
         // Height must be positive and finite: 0 or NaN make "which item" division
         // infinite-loop.
-        return if (std.math.isFinite(h) and h > 0) h else self.props.item_height;
+        return if (std.math.isFinite(h) and (h > 0 or (self.props.allow_zero_height and h == 0))) h else self.props.item_height;
     }
 
     /// Sum of heights [0, index), i.e., top y of item at index.
@@ -423,7 +425,13 @@ pub const VirtualListState = struct {
 
         // Dynamic pool expansion: viewport may be larger after grow layout than at
         // mount estimate
-        const needed = end - start;
+        var needed = end - start;
+        if (self.props.allow_zero_height) {
+            needed = 0;
+            for (start..end) |index| if (self.itemHeight(index) > 0) {
+                needed += 1;
+            };
+        }
         var incomplete = false;
         if (needed > self.pool_size) {
             // Safe to degrade: growPool is transactional (inner errdefer rolls back half-built
@@ -440,13 +448,14 @@ pub const VirtualListState = struct {
         // Reclaim no-longer-visible nodes
         for (self.pool_bindings, 0..) |binding, i| {
             if (binding) |idx| {
-                if (idx < start or idx >= end) self.recycleSlot(i);
+                if (idx < start or idx >= end or (self.props.allow_zero_height and self.itemHeight(idx) == 0)) self.recycleSlot(i);
             }
         }
 
         // Render items newly in visible range
         var item_idx = start;
         while (item_idx < end) : (item_idx += 1) {
+            if (self.props.allow_zero_height and self.itemHeight(item_idx) == 0) continue;
             // Check node already bound to this index
             if (self.isBound(item_idx)) continue;
 
@@ -964,6 +973,7 @@ pub const VirtualListBuilder = struct {
                 .count = count0,
                 .estimate = p.estimate_item_height,
                 .estimate_fn = p.item_height_fn,
+                .allow_zero_height = p.allow_zero_height,
                 .estimate_ctx = p.item_height_context,
                 .key_fn = p.item_key_fn,
                 // key_ctx defaults to render's user_context if unset, saves caller passing same
@@ -1218,6 +1228,11 @@ pub fn reconcileKnownHeightItems(
             continue;
         };
         std.debug.assert(new_index < new_count);
+        if (state.props.allow_zero_height and state.itemHeight(new_index) == 0) {
+            state.recycleSlot(slot);
+            bindings_changed = true;
+            continue;
+        }
         if (new_index != old_index) {
             binding.* = new_index;
             node.behavior.interaction.a11y = .{ .collection_item = @intCast(new_index) };
@@ -1238,7 +1253,7 @@ pub fn reconcileKnownHeightItems(
         }
         syncContentHeight(state);
     }
-    if (bindings_changed) {
+    if (bindings_changed or (heights_changed and state.props.allow_zero_height)) {
         state.a11y_generation +%= 1;
         state.initialized = false;
         state.content_node.markLayoutDirty();

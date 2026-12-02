@@ -12,6 +12,7 @@ pub const Surface = struct {
     group: ?[]const u8,
     coverage: *ui.Node,
     outside_click: bool,
+    trigger: ?ui.hit.NodeHandle = null,
 
     pub const Options = struct {
         close: ?ui.HandlerRef = null,
@@ -33,6 +34,11 @@ pub const Surface = struct {
         const root = self.cx.root orelse return false;
         return self.node.isDescendantOf(root) and self.node.isDisplayedInTree() and self.node.frame_state.state_bits.flags.hit_test_visible;
     }
+    pub fn setTrigger(self: *Surface, node: *ui.Node) void {
+        const generation = self.cx.node_registry.trackGeneration(node) catch return;
+        self.trigger = .{ .id = node.id, .generation = generation };
+        if (self.handle) |handle| self.cx.overlay_stack.setScopedOwner(handle, node, false);
+    }
     /// Opening an already visible panel through its toolbar also activates it.
     pub fn activate(self: *Surface) void {
         if (!self.displayed()) return;
@@ -44,6 +50,7 @@ pub const Surface = struct {
                 .kind = .non_modal,
                 .tier = self.tier,
                 .group = self.group,
+                .trigger_node = self.cx.node_registry.resolve(self.trigger, null),
                 .dismiss = .{ .outside_click = if (self.outside_click) .close else .none, .escape = self.close != null },
                 .on_dismiss_request = self.close,
                 .focus = .{ .auto_focus = false, .restore = false },
@@ -71,6 +78,11 @@ pub const Surface = struct {
         } else if (self.handle == null) {
             self.activate();
         }
+        if (self.handle) |handle| if (self.cx.node_registry.resolve(self.trigger, null)) |trigger| {
+            if (self.cx.overlay_stack.findLayer(handle)) |layer| {
+                if (layer.trigger_handle == null or layer.trigger_handle.?.id != trigger.id) self.cx.overlay_stack.setScopedOwner(handle, trigger, false);
+            }
+        };
         return .done;
     }
     fn cleanup(self: *Surface) void {

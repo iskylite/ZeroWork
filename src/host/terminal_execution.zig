@@ -206,6 +206,42 @@ pub fn requireReadyInput(snapshot: Snapshot) !void {
     }
 }
 
+/// A terminal's file service belongs to the authenticated connection, not to
+/// whichever Shell currently owns its PTY. Shell attachment and OSC cwd reports
+/// cannot retarget that service. Check again after a native picker has waited.
+pub fn requireConnectedFileTarget(owner: identity.SessionHandle, snapshot: Snapshot) !void {
+    if (!snapshot.owner.eql(owner)) return error.TransferTargetChanged;
+    if (snapshot.shell.depth != 0 or snapshot.shell.suspended or snapshot.shell_switch.pending)
+        return error.NestedShellFileTransferUnsupported;
+}
+
+test "terminal connected file target rejects nested and pending shells without trusting reported names" {
+    const owner: identity.SessionHandle = .{ .session_id = @fromBackingInt(42), .generation = 3 };
+    var snapshot: Snapshot = .{ .owner = owner };
+    // Unintegrated first-hop shells remain supported; prompt readiness is not
+    // host identity and an absolute download need not inject a shell command.
+    try requireConnectedFileTarget(owner, snapshot);
+    snapshot.shell.prompt_ready = false;
+    try requireConnectedFileTarget(owner, snapshot);
+    snapshot.shell.depth = 1;
+    try std.testing.expectError(error.NestedShellFileTransferUnsupported, requireConnectedFileTarget(owner, snapshot));
+    // A nested Bash on the same host still has a different environment/cwd.
+    @memcpy(snapshot.shell.reported_host[0..4], "same");
+    snapshot.shell.reported_host_len = 4;
+    try std.testing.expectError(error.NestedShellFileTransferUnsupported, requireConnectedFileTarget(owner, snapshot));
+    snapshot.shell.depth = 0;
+    snapshot.shell_switch.submitted("ssh other-node");
+    try std.testing.expectError(error.NestedShellFileTransferUnsupported, requireConnectedFileTarget(owner, snapshot));
+    snapshot.shell_switch.pending = false;
+    snapshot.shell.suspended = true;
+    try std.testing.expectError(error.NestedShellFileTransferUnsupported, requireConnectedFileTarget(owner, snapshot));
+    snapshot.shell.suspended = false;
+    // Returning to the attached parent restores the original file target.
+    try requireConnectedFileTarget(owner, snapshot);
+    snapshot.owner.generation += 1;
+    try std.testing.expectError(error.TransferTargetChanged, requireConnectedFileTarget(owner, snapshot));
+}
+
 test "terminal readiness distinguishes missing nested shell prompt from held input" {
     var snapshot: Snapshot = .{ .owner = .{ .session_id = @fromBackingInt(1) }, .completion_source = .shell_reported, .input_ready = false };
     try std.testing.expectError(error.ShellPromptNotObserved, requireReadyInput(snapshot));

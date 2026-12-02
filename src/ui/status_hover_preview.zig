@@ -100,6 +100,10 @@ pub const Preview = struct {
                 self.trigger.behavior.events.on_click = handler;
             }
         }
+        if (self.open.peek()) if (self.cx.overlay_stack.findLayerForNode(self.panel)) |layer| {
+            const trigger = self.cx.node_registry.resolve(layer.trigger_handle, null);
+            if (trigger != self.trigger) self.cx.overlay_stack.setScopedOwner(layer.handle, self.trigger, false);
+        };
         if (!self.hover_enabled) {
             if (!self.open.peek() and self.group.pinned == self) self.group.pinned = null;
             return .done;

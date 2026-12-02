@@ -71,6 +71,46 @@ test "socks card mounts hidden, copies live values and dispatches actions" {
     try std.testing.expectEqual(view_mod.Action.start, sink.last.?);
 }
 
+test "socks card and logs dismiss on an outside press without changing forwarding" {
+    const cx = try ui.Cx.init(std.testing.allocator, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(1280, 720);
+    try cx.setTestFrameStep(60);
+    const scope = try ui.Scope.init(std.testing.allocator, null, cx.owner);
+    defer scope.dispose();
+    cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+    var sink: Sink = .{};
+    const view = try view_mod.mount(cx, scope, .{ .context = &sink, .action = action });
+    if (!view.portaled) try cx.root.?.appendChild(cx.allocator, view.wrapper);
+    try view.update(.{ .state = .running, .configured = true, .port = 1081, .host = "db", .logs = "Ready" });
+    view.show(.{ .x = 1180, .y = 670, .w = 80, .h = 20 });
+    settle(cx);
+    const r = view.root.globalRect();
+    cx.handleMouseDown(r.x + r.w / 2, r.y + 20, .{});
+    cx.handleMouseUp(r.x + r.w / 2, r.y + 20);
+    settle(cx);
+    try std.testing.expect(view.open.peek());
+    cx.handleMouseDown(10, 10, .{});
+    cx.handleMouseUp(10, 10);
+    settle(cx);
+    try std.testing.expect(!view.open.peek());
+    try std.testing.expect(!view.root.isDisplayedInTree());
+    view.show(.{ .x = 1180, .y = 670, .w = 80, .h = 20 });
+    settle(cx);
+    view.dispatch(.logs);
+    settle(cx);
+    try std.testing.expect(view.logs_open.peek());
+    cx.handleMouseDown(10, 10, .{});
+    cx.handleMouseUp(10, 10);
+    settle(cx);
+    try std.testing.expect(!view.logs_open.peek());
+    try std.testing.expect(!view.logs_root.isDisplayedInTree());
+    try std.testing.expect(!view.open.peek());
+    try std.testing.expect(!view.root.isDisplayedInTree());
+    try std.testing.expectEqual(@as(usize, 0), sink.actions);
+    try std.testing.expectEqual(view_mod.State.running, view.state);
+}
+
 test "socks card hugs content and removes cleared result space" {
     const cx = try ui.Cx.init(std.testing.allocator, std.testing.io);
     defer cx.deinit();
@@ -373,23 +413,29 @@ test "socks card docks beside the entire mascot rail, keyboard works, and draggi
     const peer = center(fix.buttons[2].globalRect());
     cx.handleClick(peer[0], peer[1]);
     try std.testing.expectEqual(@as(u32, 1), fix.peer_clicks);
+    settle(cx);
+    try std.testing.expect(!fix.view.open.peek());
+    fix.forwardClick();
+    settle(cx);
 
     const old = center(fix.mascot.grab.globalRect());
     const pane = fix.pane.globalRect();
     cx.handleMouseMove(old[0], old[1]);
     cx.handleMouseDown(old[0], old[1], .{});
-    // Drag the strip *into the former card's rectangle*, and inspect the
-    // first painted frame, not just its eventual settled coordinates.
+    // Dragging the mascot presses outside the card and dismisses it. Reopening
+    // at the new anchor must preserve the complete rail's clearance.
     const crossing_x = first.x + first.w / 2;
     cx.handleMouseMove(crossing_x, old[1]);
     paintFrame(cx);
-    _ = try fix.expectDisjoint(fix.view.root);
+    try std.testing.expect(!fix.view.open.peek());
     cx.handleMouseMove(pane.x + 38, old[1]);
+    settle(cx);
+    cx.handleMouseUp(pane.x + 38, old[1]);
+    try std.testing.expectEqual(@as(u32, 1), fix.saved);
+    fix.forwardClick();
     settle(cx);
     const dragged = try fix.expectDisjoint(fix.view.root);
     try std.testing.expect(dragged.x > fix.mascot.rail.globalRect().x + fix.mascot.rail.globalRect().w);
-    cx.handleMouseUp(pane.x + 38, old[1]);
-    try std.testing.expectEqual(@as(u32, 1), fix.saved);
 
     // The logs panel keeps the same rail protection, even at a larger width.
     const logs = center(fix.view.logs_button.globalRect());
@@ -399,6 +445,9 @@ test "socks card docks beside the entire mascot rail, keyboard works, and draggi
     cx.handleKeyDown(.escape, .{});
     settle(cx);
     try std.testing.expect(!fix.view.logs_open.peek());
+    try std.testing.expect(!fix.view.open.peek());
+    fix.forwardClick();
+    settle(cx);
     _ = try fix.expectDisjoint(fix.view.root);
 
     // Reflow along a side (never above/below the rail), including a shorter

@@ -107,6 +107,21 @@ pub const Store = struct {
         self.* = undefined;
     }
 
+    /// Presentation preference, separate from document revisions and contents.
+    pub fn rememberNote(self: *Store, key: model.NoteKey) !void {
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        try self.writeRecord(self.libraries, "last-document.json", key, 1024, true);
+    }
+
+    pub fn lastNote(self: *Store) ?model.NoteKey {
+        const record = self.readRecord(model.NoteKey, self.allocator, self.libraries, "last-document.json", 1024) catch return null;
+        defer record.deinit();
+        var note = self.loadNote(self.allocator, record.value, .active) catch return null;
+        defer note.deinit();
+        return record.value;
+    }
+
     pub fn createLibrary(self: *Store, raw_name: []const u8) !model.LibraryId {
         const name = try model.normalizeName(raw_name, model.max_directory_name);
         try self.mutex.lock(self.io);

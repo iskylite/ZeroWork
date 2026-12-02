@@ -1,4 +1,49 @@
 const std = @import("std");
+comptime {
+    _ = @import("transfer/progress_display.zig");
+}
+
+test "transfer projection remaining time updates without replacing task controls" {
+    const h = try H.init(1000, 700);
+    defer h.deinit();
+    var capture: Capture = .{};
+    const panel = try h.panel(&capture, .global_popover);
+    var task = row(1, 101, .running);
+    task.done_bytes = 250;
+    task.total_bytes = 1000;
+    task.speed_bps = 100;
+    try panel.update(.{ .revision = 1, .rows = &.{task} });
+    panel.show();
+    h.frames();
+    const eta = id(panel.root, "transfer.task.eta").?;
+    const primary = id(panel.root, "transfer.task.primary").?.id;
+    const revision = panel.root.ownedTreeStructureRevision();
+    try std.testing.expectEqualStrings("剩余 8秒", eta.getText().?.content);
+    const bounds = id(panel.root, "transfer.task").?.globalRect();
+    try std.testing.expect(eta.globalRect().w > 0);
+    try std.testing.expect(eta.globalRect().x >= bounds.x and eta.globalRect().x + eta.globalRect().w <= bounds.x + bounds.w);
+    task.done_bytes = 500;
+    task.speed_bps = 200;
+    try panel.update(.{ .revision = 2, .rows = &.{task} });
+    h.frames();
+    try std.testing.expectEqualStrings("剩余 3秒", eta.getText().?.content);
+    try std.testing.expectEqual(primary, id(panel.root, "transfer.task.primary").?.id);
+    try std.testing.expectEqual(revision, panel.root.ownedTreeStructureRevision());
+    task.speed_bps = 0;
+    try panel.update(.{ .revision = 3, .rows = &.{task} });
+    h.frames();
+    try std.testing.expectEqualStrings("剩余时间待估算", eta.getText().?.content);
+    task.reading_source = true;
+    task.remaining_seconds = 12;
+    try panel.update(.{ .revision = 4, .rows = &.{task} });
+    h.frames();
+    try std.testing.expectEqualStrings("剩余 12秒", eta.getText().?.content);
+    try std.testing.expectEqual(revision, panel.root.ownedTreeStructureRevision());
+    task.phase = .succeeded;
+    try panel.update(.{ .revision = 5, .rows = &.{task} });
+    h.frames();
+    try std.testing.expect(id(panel.root, "transfer.task.eta").?.style.display == .none);
+}
 
 const WindowLegacy = struct {
     owner: Id.SessionHandle = handle(101, 9),

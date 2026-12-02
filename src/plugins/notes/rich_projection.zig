@@ -1229,6 +1229,25 @@ pub fn completeHeading(a: std.mem.Allocator, parsed: *const markdown.Parsed, sou
     return null;
 }
 
+/// Enter on a bare heading starts the first numbered section. A numbered
+/// parent contributes its existing prefix; an unnumbered parent starts at 1.
+pub fn firstHeadingNumber(a: std.mem.Allocator, parsed: *const markdown.Parsed, source: []const u8, line: usize, level: u8) ![]u8 {
+    var previous = line;
+    while (previous > 0) {
+        previous -= 1;
+        const other = parsed.nodes[parsed.lines[previous].block orelse continue];
+        if (other.kind != .heading or other.heading_level >= level) continue;
+        if (readHeadingNumber(other.content.text(source)) != null) {
+            const text = other.content.text(source);
+            const end = std.mem.indexOfAny(u8, text, " \t") orelse text.len;
+            const prefix = std.mem.trimEnd(u8, text[0..end], ".");
+            return std.fmt.allocPrint(a, " {s}.1 ", .{prefix});
+        }
+        break;
+    }
+    return a.dupe(u8, " 1. ");
+}
+
 /// List continuation and empty item exit use the parsed container. They can
 /// feed a single edit transaction without manufacturing a second Markdown
 /// buffer or rewriting other items in the list.

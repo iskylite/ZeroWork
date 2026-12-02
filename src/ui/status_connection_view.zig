@@ -100,7 +100,7 @@ pub const View = struct {
         try scope.onCleanup(View, self, cleanup);
         registered = true;
         const focus_guard = try scope.childScope();
-        const popup = try ui.widgets.Popover(.{ .group = @import("floating_surface.zig").workspace_popup, .open = self.open, .trigger = .manual, .close_on_outside_click = false, .anchor = .{ .virtual = .{ .ctx = self, .getRect = anchor } }, .position = .top_start, .width = S.width, .max_width = S.width, .max_height = S.height, .offset = .{ .static = S.anchor_gap }, .viewport_padding = S.margin, .constrain_width_to_viewport = true, .flip = true, .shift_main_axis = false, .on_open_change = cx.on(View, self, openChanged) }).mount(scope, cx);
+        const popup = try ui.widgets.Popover(.{ .group = @import("floating_surface.zig").workspace_popup, .open = self.open, .trigger = .manual, .close_on_outside_click = true, .anchor = .{ .virtual = .{ .ctx = self, .getRect = anchor } }, .position = .top_start, .width = S.width, .max_width = S.width, .max_height = S.height, .offset = .{ .static = S.anchor_gap }, .viewport_padding = S.margin, .constrain_width_to_viewport = true, .flip = true, .shift_main_axis = false, .on_open_change = cx.on(View, self, openChanged) }).mount(scope, cx);
         self.scope = popup.scope;
         self.root = popup.wrapper;
         self.chrome = popup.chrome;
@@ -217,7 +217,10 @@ pub const View = struct {
         self.cx.requestRedraw();
     }
     fn openChanged(self: *View, value: bool) void {
-        if (!value and self.visible) self.hide();
+        if (!value and self.visible) {
+            const focused = self.cx.focus_manager.current_focus;
+            if (focused != null and focused.?.isDescendantOf(self.chrome)) self.hide() else self.dismiss();
+        }
     }
     fn build(self: *View) !void {
         clear(self.cx, self.content);

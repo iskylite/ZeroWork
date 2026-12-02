@@ -312,7 +312,7 @@ pub const View = struct {
             .group = @import("floating_surface.zig").workspace_popup,
             .open = .bindTo(if (logs) self.logs_open else self.open),
             .trigger = .manual,
-            .close_on_outside_click = logs,
+            .close_on_outside_click = true,
             .position = if (dock) .bottom_start else .top,
             .width = if (dock) null else width,
             .max_width = if (dock) null else width,
@@ -699,7 +699,7 @@ pub const View = struct {
         self.cx.requestRedraw();
     }
     fn logsOpenChanged(self: *View, value: bool) void {
-        if (!value) self.closeLogs();
+        if (!value) self.hide();
     }
     fn openChanged(self: *View, value: bool) void {
         if (!value and !self.logs_visible) self.hide();
