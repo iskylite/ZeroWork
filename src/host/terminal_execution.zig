@@ -100,6 +100,10 @@ pub const Output = struct {
 };
 pub const ProcessReceipt = struct { exit_code: ?u8 = null, signal: ?u8 = null, foreground_finished: bool = false, background_jobs: bool = false, background_jobs_unknown: bool = false };
 pub const Boundary = struct { raw_offset: u64, sequence: u64, event_sequence: u64 = 0 };
+/// Readiness for *starting a new command* on a transport with an
+/// independent line editor. It does not change human input ownership,
+/// running-command input, or the previous command's completion receipt.
+pub const CommandEdit = enum { ready, awaiting_prompt, input_conflict, unavailable };
 pub const Snapshot = struct {
     shell_switch: @import("../vt/shell_switch.zig").Notice = .{},
     shell: ShellContext = .{},
@@ -131,6 +135,7 @@ pub const Snapshot = struct {
     input_handed_off: bool = false,
     input_ready: bool = true,
     local_released: bool = true,
+    command_edit: ?CommandEdit = null,
     remote_effect_unknown: bool = false,
     command_accepted: bool = false,
     submit_sent: bool = false,
@@ -200,6 +205,12 @@ test "execution decision event wakes the driver for foreground completion withou
 /// shell's next A/B event, even when it is visibly idle.
 pub fn requireReadyInput(snapshot: Snapshot) !void {
     if (snapshot.grant != null or !snapshot.local_released) return error.TerminalBusy;
+    if (snapshot.command_edit) |state| switch (state) {
+        .ready => {},
+        .awaiting_prompt => return error.TerminalBusy,
+        .input_conflict => return error.InputConflict,
+        .unavailable => return error.IntegrationUnavailable,
+    };
     if (!snapshot.input_ready or snapshot.shell.prompt_ready == false) {
         if (snapshot.completion_source == .shell_reported) return error.ShellPromptNotObserved;
         return error.TerminalBusy;

@@ -275,6 +275,24 @@ test "occupied wait revalidates shell and submits only after foreground completi
     var roster = groups.Roster.init(a);
     defer roster.deinit();
     defer fixture.deinit();
+    // A user's precmd hooks run after the execution completion receipt but
+    // before ZLE publishes its editable line. Keep this real shell in that
+    // window on its second prompt until the test explicitly lets it proceed.
+    try fixture.tmp.dir.writeFile(std.testing.io, .{ .sub_path = ".zshrc", .data =
+        \\bindkey -e
+        \\typeset -gi _fixture_prompt_count=0
+        \\_fixture_prompt_gate() {
+        \\  (( ++_fixture_prompt_count == 2 )) || return 0
+        \\  local i
+        \\  for i in {1..400}; do
+        \\    [[ -f "$ZDOTDIR/release-edit-prompt" ]] && break
+        \\    /bin/sleep 0.02
+        \\  done
+        \\  return 0
+        \\}
+        \\precmd_functions+=(_fixture_prompt_gate)
+        \\
+    });
     const target = try fixture.local();
     var store = assistants.Store.init(a);
     defer store.deinit();
@@ -331,6 +349,15 @@ test "occupied wait revalidates shell and submits only after foreground completi
     waiting.boundary.?.shell.revision += 1;
     try std.testing.expectError(error.ShellContextChanged, ctx.preflightWaiting(second.invocation, second.command, second.command_hash, &waiting));
     waiting.boundary.?.shell.revision -= 1;
+    while (true) {
+        try fixture.tick();
+        const observed = try awaitWorker(&fixture, deadline, terminal.Service.executionSnapshot, .{accepted.service});
+        if (observed.state == .interval_recorded and observed.grant == null and observed.local_released) break;
+        if (@import("../platform/realtime.zig").monotonicNs() >= deadline) return error.ForegroundNotFinished;
+    }
+    const hold = awaitWorker(&fixture, deadline, backend.Context.preflightWaiting, .{ &ctx, second.invocation, second.command, second.command_hash, &waiting });
+    try fixture.tmp.dir.writeFile(std.testing.io, .{ .sub_path = "release-edit-prompt", .data = "" });
+    try std.testing.expectError(error.TerminalBusy, hold);
     var evidence: backend.ApprovalEvidence = undefined;
     while (true) {
         evidence = ctx.preflightWaiting(second.invocation, second.command, second.command_hash, &waiting) catch |err| {
@@ -364,6 +391,48 @@ test "occupied wait revalidates shell and submits only after foreground completi
     var output = try second_target.service.executionOutput(second_request.execution_id, a, 0, 8192);
     defer output.deinit(a);
     try std.testing.expect(std.mem.indexOf(u8, output.bytes, "occupied-wait-done") != null);
+}
+
+test "occupied wait cannot replace a user's real draft or reuse its old input epoch" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const target = try fixture.local();
+    const tab = fixture.workspace.sessionTab(fixture.app.legacyForHandle(target).?).?;
+    const service = tab.terminal.?.terminal_surface.?.composite.raw;
+    const deadline = @import("../platform/realtime.zig").monotonicNs() + 8 * std.time.ns_per_s;
+    const initial = try awaitWorker(&fixture, deadline, terminal.Service.executionSnapshot, .{service});
+    try execution.requireReadyInput(initial);
+    const stale: execution.Request = .{ .execution_id = .generate(), .task_id = .generate(), .expected_input_epoch = initial.input_epoch, .expected_shell_id = initial.shell.id, .expected_shell_revision = initial.shell.revision, .ownership_revision = 1, .command = ":", .command_hash = execution.digest(":") };
+    const mode = (try awaitWorker(&fixture, deadline, terminal.Service.status, .{service})).mode_revision;
+    _ = try awaitWorker(&fixture, deadline, terminal.Service.write, .{ service, terminal.WriteRequest{ .input_sequence = 1, .mode_revision = mode, .bytes = "draft" } });
+    try std.testing.expectError(error.InputConflict, execution.requireReadyInput(try awaitWorker(&fixture, deadline, terminal.Service.executionSnapshot, .{service})));
+    try std.testing.expectError(error.InputConflict, awaitWorker(&fixture, deadline, terminal.Service.executionRequest, .{ service, stale }));
+    while (true) {
+        try fixture.tick();
+        if (try awaitWorker(&fixture, deadline, terminal.Service.trustedSnapshot, .{ service, a })) |value| {
+            var line = value;
+            defer line.deinit(a);
+            if (std.mem.eql(u8, line.buffer, "draft")) break;
+        }
+        if (@import("../platform/realtime.zig").monotonicNs() >= deadline) return error.DraftNotObserved;
+    }
+    // A fresh, *authenticated* nonempty line is still a conflict. Only the
+    // human clearing it restores readiness, and cannot restore the old grant.
+    try std.testing.expectError(error.InputConflict, execution.requireReadyInput(try awaitWorker(&fixture, deadline, terminal.Service.executionSnapshot, .{service})));
+    _ = try awaitWorker(&fixture, deadline, terminal.Service.write, .{ service, terminal.WriteRequest{ .input_sequence = 2, .mode_revision = mode, .bytes = "\x15" } });
+    while (true) {
+        try fixture.tick();
+        const cleared = try awaitWorker(&fixture, deadline, terminal.Service.executionSnapshot, .{service});
+        if (cleared.command_edit == .ready) {
+            try execution.requireReadyInput(cleared);
+            try std.testing.expect(cleared.input_epoch != stale.expected_input_epoch and cleared.execution_id == null);
+            break;
+        }
+        if (@import("../platform/realtime.zig").monotonicNs() >= deadline) return error.ClearedDraftNotObserved;
+    }
+    try std.testing.expectError(error.InputConflict, awaitWorker(&fixture, deadline, terminal.Service.executionRequest, .{ service, stale }));
+    try std.testing.expect((try awaitWorker(&fixture, deadline, terminal.Service.executionSnapshot, .{service})).execution_id == null);
 }
 
 test "execution backend real Local service requires precise approval and runs the normalized bytes" {

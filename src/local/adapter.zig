@@ -151,6 +151,7 @@ const Entry = struct {
     trusted: ?trusted_mod.Bridge = null,
     trusted_error: ?[]const u8 = null,
     execution: ?execution_mod.Bridge = null,
+    execution_prompt_token: ?u64 = null,
     ai_registered_execution: ?@import("../host/identity.zig").ExecutionId = null,
     execution_interrupt_requested: bool = false,
     execution_interrupt_deadline: i64 = 0,
@@ -746,6 +747,7 @@ pub const LocalAdapter = struct {
         const execution = if (entry.execution) |*value| value else return .{ .owner = entry.handle };
         if (execution.lease.holder != null and nowMs() >= execution.lease.expires_at) execution.fail("LeaseExpired", false);
         var value = execution.snapshot;
+        value.command_edit = commandEdit(entry);
         value.input_wait = execution.inputAvailability();
         if (entry.modes.alternate_screen and value.input_wait != null and value.input_wait.?.kind == .terminal_stream) value.input_wait = null;
         if (entry.recording == null and execution.last_execution == null) {
@@ -755,6 +757,28 @@ pub const LocalAdapter = struct {
         }
         return value;
     }
+    /// Called with the entry mutex held, both when advertising admission
+    /// and immediately before acquiring the grant. No editor text escapes.
+    fn commandEdit(entry: *const Entry) terminal.execution.CommandEdit {
+        if (entry.writes.items.len != 0 or entry.pending_bytes != 0 or entry.reply_offset != entry.reply_len) return .input_conflict;
+        const trusted = if (entry.trusted) |*value| value else return .unavailable;
+        if (trusted.disabled) return .unavailable;
+        if (trusted.pending != null or trusted.outcome != null or trusted.observed_input_epoch != trusted.input_epoch) return .input_conflict;
+        if (!trusted.hello or trusted.input_dirty) return .awaiting_prompt;
+        const line = trusted.snapshot orelse return .awaiting_prompt;
+        var finished_prompt: ?u64 = null;
+        if (entry.execution) |*active| if (active.snapshot.process) |process| {
+            if (process.foreground_finished) finished_prompt = entry.execution_prompt_token;
+        };
+        return commandEditLine(line, finished_prompt);
+    }
+    fn commandEditLine(line: terminal.trusted_edit.Snapshot, finished_prompt: ?u64) terminal.execution.CommandEdit {
+        // Execution and ZLE messages use separate channels. A still-clean
+        // snapshot of the prompt that submitted a finished foreground
+        // command is not evidence of a new one, regardless of arrival order.
+        if (finished_prompt == line.token) return .awaiting_prompt;
+        return if (line.editable() and line.buffer.len == 0 and line.lease == 0) .ready else .input_conflict;
+    }
     fn serviceExecutionRequest(raw: *anyopaque, binding: host.ServiceHandle, request: terminal.execution.Request) !void {
         const self: *LocalAdapter = @ptrCast(@alignCast(raw));
         const entry = try self.resolve(binding, .terminal, true);
@@ -762,13 +786,14 @@ pub const LocalAdapter = struct {
         defer entry.mutex.unlock();
         if (entry.close_requested.load(.acquire) or entry.process_state != .running or entry.eof or entry.terminal_error != null) return error.SessionNotWritable;
         if (entry.recording == null or entry.recording_error != null) return error.RecordingUnavailable;
-        if (entry.writes.items.len != 0 or entry.pending_bytes != 0 or entry.reply_offset != entry.reply_len) return error.InputConflict;
-        const trusted = if (entry.trusted) |*value| value else return error.IntegrationUnavailable;
-        if (trusted.input_dirty or trusted.pending != null or trusted.outcome != null) return error.InputConflict;
-        const snapshot = trusted.snapshot orelse return error.InputConflict;
-        if (!snapshot.editable() or snapshot.buffer.len != 0 or snapshot.lease != 0) return error.InputConflict;
+        switch (commandEdit(entry)) {
+            .ready => {},
+            .unavailable => return error.IntegrationUnavailable,
+            .awaiting_prompt, .input_conflict => return error.InputConflict,
+        }
         const execution = if (entry.execution) |*value| value else return error.IntegrationUnavailable;
         try execution.begin(request, nowMs());
+        entry.execution_prompt_token = entry.trusted.?.snapshot.?.token;
         entry.wakeup.notify();
     }
     fn serviceExecutionRenew(raw: *anyopaque, binding: host.ServiceHandle, grant: terminal.execution.Grant) !void {
@@ -1663,6 +1688,20 @@ fn pollExec(entry: *Entry, job: *ExecJob, closing: bool) void {
         if (job.cleanup == .released) job.command = null;
         job.done = true;
     }
+}
+
+test "occupied wait ignores the previous clean prompt and rejects nested editing contexts" {
+    var line: terminal.trusted_edit.Snapshot = .{ .owner = .{ .session_id = @fromBackingInt(5) }, .token = 7, .revision = 1, .buffer = @constCast(""), .cursor = 0, .mark = 0, .region = 0, .keymap = @constCast("emacs"), .context = @constCast("start"), .prebuffer = @constCast(""), .lease = 0 };
+    try std.testing.expectEqual(terminal.execution.CommandEdit.ready, LocalAdapter.commandEditLine(line, null));
+    try std.testing.expectEqual(terminal.execution.CommandEdit.awaiting_prompt, LocalAdapter.commandEditLine(line, 7));
+    line.token = 8;
+    line.context = @constCast("vared");
+    try std.testing.expectEqual(terminal.execution.CommandEdit.input_conflict, LocalAdapter.commandEditLine(line, 7));
+    line.context = @constCast("start");
+    line.lease = 1;
+    try std.testing.expectEqual(terminal.execution.CommandEdit.input_conflict, LocalAdapter.commandEditLine(line, 7));
+    line.lease = 0;
+    try std.testing.expectEqual(terminal.execution.CommandEdit.ready, LocalAdapter.commandEditLine(line, 7));
 }
 
 test "local adapter queued ordinary input follows live modes while paste and mouse stay bound" {

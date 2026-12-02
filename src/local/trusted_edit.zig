@@ -27,6 +27,9 @@ pub const Bridge = struct {
     disabled: bool = false,
     input_dirty: bool = false,
     input_epoch: u64 = 0,
+    /// Last ordinary input seen by the authenticated editor. Reacquiring a
+    /// prompt invalidates its snapshot without introducing any user bytes.
+    observed_input_epoch: u64 = 0,
     observation: ?struct { id: u64, epoch: u64 } = null,
     next_observation: u64 = 0,
     rx: std.ArrayList(u8) = .empty,
@@ -215,7 +218,10 @@ pub const Bridge = struct {
     }
     fn observeBarrier(self: *Bridge, barrier: u64) void {
         if (self.observation) |value| {
-            if (value.epoch == self.input_epoch and barrier == value.id) self.input_dirty = false;
+            if (value.epoch == self.input_epoch and barrier == value.id) {
+                self.input_dirty = false;
+                self.observed_input_epoch = value.epoch;
+            }
         }
     }
     fn receive(self: *Bridge, f: []const []const u8) !void {
@@ -263,12 +269,15 @@ test "observation accepts only the current connection barrier and input epoch" {
     bridge.markInput();
     bridge.observeBarrier(9);
     try std.testing.expect(bridge.input_dirty);
+    try std.testing.expect(bridge.observed_input_epoch != bridge.input_epoch);
     bridge.observation = .{ .id = 10, .epoch = 3 };
     bridge.observeBarrier(9);
     try std.testing.expect(bridge.input_dirty);
     bridge.observeBarrier(10);
     try std.testing.expect(!bridge.input_dirty);
+    try std.testing.expectEqual(bridge.input_epoch, bridge.observed_input_epoch);
     bridge.revoke(.integration_lost);
     bridge.observeBarrier(10);
     try std.testing.expect(bridge.input_dirty and bridge.observation == null);
+    try std.testing.expectEqual(bridge.input_epoch, bridge.observed_input_epoch);
 }
