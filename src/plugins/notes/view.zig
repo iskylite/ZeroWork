@@ -6060,7 +6060,7 @@ pub fn mount(request: contract.ContentMount, store: *Store, documents: *sessions
     self.export_button = export_menu.wrapper;
     self.find_button.setDisplay(.none);
     try toolbar.insertChildBefore(cx.allocator, self.find_button, self.lock);
-    const copy_ref = try self.actionButton(scope, .copy_note_reference, "复制笔记引用", ui.icons.copy, true, "notes.document.copy-reference");
+    const copy_ref = try self.actionButton(scope, .copy_note_reference, "复制笔记引用", @import("../../ui/note_reference_icon.zig").asset, true, "notes.document.copy-reference");
     copy_ref.setPointerDownFocus(.preserve);
     self.copy_reference_button = try self.toolHint(copy_ref, "复制笔记引用");
     self.copy_reference_button.setDisplay(.none);
