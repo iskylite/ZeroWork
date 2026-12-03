@@ -22,10 +22,10 @@ const rectClose = (actual: any, expected: any) => { for (const name of ['x', 'y'
 const report: any = { status: 'running', prefix, scenes: [], checks: [] };
 let app: ReturnType<typeof spawn> | undefined, exited: Promise<void> | undefined, log = '';
 let width = 1440, height = 900;
-async function scene(name: string, kind: 'host' | 'ai' | 'note') {
-  const railId = kind === 'host' ? 'workspace.sidebar' : kind === 'ai' ? 'ai.workspace.left' : 'notes.navigation';
-  const headerId = kind === 'host' ? 'sidebar.header' : kind === 'ai' ? 'ai.workspace.left.header' : 'notes.navigation.header';
-  const collapseId = kind === 'host' ? 'sidebar.collapse' : kind === 'ai' ? 'ai.workspace.collapse' : 'notes.navigation.toggle';
+async function scene(name: string, kind: 'host' | 'note') {
+  const railId = kind === 'host' ? 'workspace.sidebar' : 'notes.navigation';
+  const headerId = kind === 'host' ? 'sidebar.header' : 'notes.navigation.header';
+  const collapseId = kind === 'host' ? 'sidebar.collapse' : 'notes.navigation.toggle';
   const expectedWidth = width < 1000 ? 220 : 238;
   const rail = await h.waitFor(async () => {
     const n = await visible(railId);
@@ -89,48 +89,6 @@ try {
   assert((await h.resizeWindow(width, height)).ok);
   await newPage('session.menu.local'); await visible('terminal.surface');
   const host = await scene('01-host', 'host');
-  await newPage('session.menu.ai'); await visible('ai.workspace.shell');
-  const aiRail = await scene('02-ai', 'ai');
-  await visible('ai.workspace.session.0');
-  assert(!await exists('ai.workspace.search.input'), 'search starts within the title row as a compact action');
-  const history = await visible('ai.workspace.history');
-  assert(history.rect.y > 800, 'history remains reachable in the footer without occupying header actions');
-  await click('ai.workspace.search.toggle');
-  const searchWell = await h.waitFor(async () => {
-    const node = await visible('ai.workspace.search.well');
-    return node.rect.w > 150 ? node : null;
-  }, 5000);
-  assert(Math.abs(searchWell.rect.y + searchWell.rect.h / 2 - 79) < 1, 'expanded search keeps the host header baseline');
-  assert((await h.type_('不存在的会话-搜索验收')).ok);
-  await visible('ai.workspace.sessions.empty');
-  assert(!await exists('ai.workspace.session.0'), 'inline search filters actual conversation rows');
-  assert.equal((await h.inputState('ai.workspace.search.input')).buffer, '不存在的会话-搜索验收');
-  await scene('02a-ai-search-filter', 'ai');
-  await click('ai.workspace.search.clear');
-  await visible('ai.workspace.session.0');
-  assert.equal((await h.inputState('ai.workspace.search.input')).buffer, '');
-  assert((await h.type_('新对话')).ok);
-  await visible('ai.workspace.session.0');
-  await click('ai.workspace.search.toggle');
-  await h.waitFor(async () => !await exists('ai.workspace.search.input') && await exists('ai.workspace.left.title') || null, 5000);
-  assert.equal((await h.inputState('ai.workspace.search.input')).buffer, '', 'closing search also clears its filter');
-  assert.equal((await scene('02b-ai-search-closed', 'ai')).id, aiRail.id);
-  await click('ai.prompt'); assert((await h.type_('侧栏创建动作保留旧会话草稿')).ok);
-  assert.equal((await h.inputState('ai.prompt')).buffer, '侧栏创建动作保留旧会话草稿');
-  await click('ai.workspace.new');
-  await visible('ai.session.close.confirmation');
-  await click('ai.session.close.accept');
-  await h.waitFor(async () => (await h.inputState('ai.prompt')).buffer === '' || null, 10000);
-  assert.equal((await scene('02c-ai-created', 'ai')).id, aiRail.id, 'create retains the navigation rail');
-  await click('ai.workspace.collapse');
-  await h.waitFor(async () => !await exists('workspace.plugin.rail') || null, 6000);
-  assert((await visible('workspace.tabs.capsule')).rect.x >= 108, 'collapsed rail reserves native controls');
-  await click('ai.workspace.expand');
-  assert.equal((await scene('03-ai-restored', 'ai')).id, aiRail.id);
-  await key('b', { cmd: true });
-  await h.waitFor(async () => !await exists('workspace.plugin.rail') || null, 6000);
-  await key('b', { cmd: true });
-  assert.equal((await scene('03-ai-keyboard-restored', 'ai')).id, aiRail.id);
   await newPage('session.menu.notes'); await visible('notes.editor.active');
   const noteRail = await scene('04-note', 'note');
   const editor = await visible('notes.editor.active');
@@ -139,9 +97,9 @@ try {
   await key('b', { cmd: true, alt: true });
   assert.equal((await scene('05-note-restored', 'note')).id, noteRail.id);
   assert.equal((await visible('notes.editor.active')).id, editor.id);
-  for (const [index, kind] of [[1, 'host'], [2, 'ai'], [3, 'note']] as const) { await selectTab(index); await scene('06-switch-' + kind, kind); }
+  for (const [index, kind] of [[1, 'host'], [2, 'note']] as const) { await selectTab(index); await scene('06-switch-' + kind, kind); }
   width = 860; height = 630; assert((await h.resizeWindow(width, height)).ok);
-  for (const [index, kind] of [[1, 'host'], [2, 'ai'], [3, 'note']] as const) { await selectTab(index); await scene('07-narrow-' + kind, kind); }
+  for (const [index, kind] of [[1, 'host'], [2, 'note']] as const) { await selectTab(index); await scene('07-narrow-' + kind, kind); }
   width = 1440; height = 900; assert((await h.resizeWindow(width, height)).ok);
   await selectTab(1); assert.equal((await scene('08-host-return', 'host')).id, host.id);
   await key('n', { cmd: true, alt: true });
@@ -151,10 +109,9 @@ try {
   assert(!await exists('workspace.plugin.rail'));
   await scene('09-host-with-float', 'host');
   await click('notes.floating.close');
-  await selectTab(2); await visible('ai.workspace.left'); await key('w', { cmd: true });
-  await visible('notes.workspace'); await scene('10-ai-closed', 'note');
+  await selectTab(2); await visible('notes.workspace');
   await key('w', { cmd: true }); await visible('terminal.surface'); await scene('11-note-closed', 'host');
-  report.checks.push('Host, AI and Note rails use the same x/y/width/height and title/control baselines.', 'AI inline header search expands, filters, clears and closes in the same row; creation opens a fresh draft, and history remains reachable in the footer.', 'Tab switching, collapse/restore and narrow resize preserve original nodes and editor.', 'Floating Note retains its 960×828 geometry while the host sidebar remains active.');
+  report.checks.push('Host and Note rails use the same x/y/width/height and title/control baselines.', 'Tab switching, collapse/restore and narrow resize preserve original nodes and editor.', 'Floating Note retains its 960×828 geometry while the host sidebar remains active.');
   await quit(); report.status = 'passed';
 } catch (error) {
   report.status = 'failed'; report.error = String(error);

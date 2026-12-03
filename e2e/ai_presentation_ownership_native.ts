@@ -243,23 +243,13 @@ try {
   await visible('ai.prompt');
   await draft(unsent);
   await click('toolbar.new_session');
-  await click('session.menu.ai');
-  await visible('ai.workspace.shell');
-  await draft('');
-  for (const id of ['toolbar.ai','ai.strip','workspace.mascot.body','workspace.ai_dock','ai.dock_right']) await hidden(id);
-  assert((await h.key('j', {cmd:true})).ok); // focus, never close an embedded conversation
-  await visible('ai.prompt');
-  await h.resizeWindow(860, 480);
-  await visible('ai.prompt');
-  await hidden('ai.strip');
-  await hidden('workspace.mascot.body');
-  assert((await h.key('1', {cmd:true})).ok);
+  await hidden('session.menu.ai');
+  assert((await h.key('escape')).ok);
   await visible('workspace.mascot.body');
   await visible('ai.strip');
-  assert((await h.key('j', {cmd:true})).ok);
   await visible('ai.prompt');
   await visible('ai.sessions');
-  console.log('Native AI presentation: fixed trigger, non-reflow hover, readable dock controls and complete model tooltip, saved width, retained maximize/restore during streaming, clickable narrow controls, dock/undock and standalone entry OK');
+  console.log('Native AI presentation: fixed trigger, non-reflow hover, readable dock controls and complete model tooltip, saved width, retained maximize/restore during streaming, clickable narrow controls, dock/undock and retired standalone entry absent OK');
 } finally {
   app.kill('SIGTERM');
   await exited.catch(() => {});

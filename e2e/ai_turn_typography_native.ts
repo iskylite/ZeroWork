@@ -51,7 +51,8 @@ try {
   assert.equal(Number(JSON.parse(await readFile(join(rpc, 'owner.json'), 'utf8')).pid), app.pid);
   await h.resizeWindow(1440, 900);
   await click('toolbar.new_session');
-  await click('session.menu.ai');
+  await click('session.menu.local');
+  await click('ai.strip');
   await click('ai.prompt');
   assert((await h.type_('验证回合正文和摘要层级')).ok);
   await click('ai.send');

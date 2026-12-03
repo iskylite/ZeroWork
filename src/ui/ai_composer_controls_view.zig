@@ -212,7 +212,6 @@ const Anchor = struct {
 };
 
 pub const View = struct {
-    targets: ?*@import("ai_target_bar.zig").View = null,
     cx: *ui.Cx,
     scope: *ui.Scope,
     callbacks: Callbacks,
@@ -936,7 +935,6 @@ pub const View = struct {
     pub fn setInteraction(self: *View, active: bool) void {
         if (active and !self.interaction_active) self.dismiss();
         self.interaction_active = active;
-        if (self.targets) |targets| targets.setInteraction(active);
         self.trailing.setDisplay(if (active) .none else .flex);
         self.mode_wrapper.setDisplay(if (active or self.source == null or self.source.?.value.swarm_mode == null) .none else .flex);
         for (self.buttons, self.selector_wrappers, 0..) |button, wrapper, index| {

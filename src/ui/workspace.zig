@@ -154,7 +154,6 @@ pub const SessionTab = struct {
     plugin_protocol_id: []const u8 = "",
     /// Explicit AI target selections belong to the retained plugin tab. The
     /// generation prevents a reopened connection from inheriting authority.
-    ai_associated_targets: @import("../ai/tool_scope.zig").ExplicitTargets = .{},
     local_bound: bool = false,
     local_state: LocalState = .starting,
     local_banner: ?*ui.Node = null,
@@ -521,7 +520,6 @@ pub const Workspace = struct {
     command_output: ?*TerminalViewNode = null,
     creation_group: ?u32 = null,
     /// V0.8 §3.2.1: newly created AI tab waiting to join this tab's group.
-    pending_ai_group: ?struct { handle: identity.SessionHandle, target: identity.TabId } = null,
     owned_creation_pending: bool = false,
     prepared_group_views: usize = 0,
     creation_tab_color: ?u32 = null,
@@ -2556,7 +2554,6 @@ pub const Workspace = struct {
     }
 
     fn groupMemberKind(self: *Workspace, tab: *const SessionTab) []const u8 {
-        if (std.mem.eql(u8, tab.plugin_protocol_id, @import("../plugins/ai/plugin.zig").id)) return "AI";
         if (tab.local) return "Local Terminal";
         const protocol = if (tab.plugin_protocol_id.len != 0) tab.plugin_protocol_id else if (tab.host_snapshot) |snapshot| snapshot.value.protocolId() else if (tab.terminal != null) "ssh" else "sftp";
         if (self.plugins.find(protocol)) |manifest| return manifest.display_name;

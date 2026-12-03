@@ -11,7 +11,6 @@ pub const Shortcut = enum {
     skill,
     note,
     model,
-    session,
     permission,
     execution,
     auto,
@@ -22,7 +21,6 @@ pub const Shortcut = enum {
             .skill => "/skill",
             .note => note_command,
             .model => "/model",
-            .session => "/session",
             .permission => "/permission",
             .execution => "/execution",
             .auto => "/auto",
@@ -35,7 +33,6 @@ pub const Shortcut = enum {
             .skill => "选择技能",
             .note => "按标题或目录查找笔记",
             .model => "模型与推理强度",
-            .session => "关联会话或组",
             .permission => "工具执行权限",
             .execution => "命令执行方式",
             .auto => "自动编排智能体",
@@ -48,7 +45,6 @@ pub const Shortcut = enum {
             .skill => ui.icons.sparkles,
             .note => ui.icons.link,
             .model => ui.icons.bot,
-            .session => ui.icons.link,
             .permission => ui.icons.shield,
             .execution => ui.icons.terminal,
             .auto => ui.icons.wand_sparkles,
@@ -61,7 +57,6 @@ pub const Shortcut = enum {
             .skill => "ai.skill_picker.command",
             .note => "ai.command.note",
             .model => "ai.command.model",
-            .session => "ai.command.session",
             .permission => "ai.command.permission",
             .execution => "ai.command.execution",
             .auto => "ai.command.auto",
@@ -212,7 +207,7 @@ pub const View = struct {
                 for (std.enums.values(Shortcut)) |choice| {
                     if (self.available(choice) and std.mem.startsWith(u8, choice.name(), prefix)) try self.addRow(row_scope, choice.name(), choice);
                 }
-                if (self.rows.items.len == 0) try self.emptyHint(if (std.mem.eql(u8, prefix, "/session")) "请在独立 AI 会话中关联终端" else "当前会话暂不可使用此命令");
+                if (self.rows.items.len == 0) try self.emptyHint("当前会话暂不可使用此命令");
             },
             .notes => |term| {
                 if (self.note_arena == null) {

@@ -1,6 +1,6 @@
 /** Isolated native acceptance for Mac file mutation; no real model, workspace,
  * SSH account, or Keychain. In-repo invocation:
- *   node e2e/ai_local_workspace_write_native.ts standalone|local|ssh
+ *   node e2e/ai_local_workspace_write_native.ts local|ssh
  * ZW_AI_TEST_PREFIX points to a -Dtest-mode=true install; SSH requires
  * Paramiko (ZW_TEST_PYTHON) and only opens a loopback connection. */
 import assert from 'node:assert/strict';
@@ -12,7 +12,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const surface = process.argv[2];
-assert(['standalone','local','ssh'].includes(surface), 'Choose standalone, local or ssh');
+assert(['local','ssh'].includes(surface), 'Choose local or ssh');
 const noteWritable = process.argv.includes('--note-writable');
 const part = process.argv.find(arg=>arg.startsWith('--part='))?.slice('--part='.length);
 if (!noteWritable && !part) {
@@ -27,7 +27,7 @@ if (!noteWritable && !part) {
   process.exit(failed ? 1 : 0);
 }
 assert(noteWritable || ['permission','paths','scope','organize'].includes(part??''));
-assert(!noteWritable || surface==='standalone');
+assert(!noteWritable || surface==='local');
 const repo = resolve(process.env.ZW_TEST_REPO ?? '.');
 const prefix = resolve(process.env.ZW_AI_TEST_PREFIX ?? 'zig-out');
 const binary = join(prefix, 'bin/zerowork');
@@ -89,7 +89,6 @@ const server = createServer(async (req, res) => {
     const names = new Set<string>(body.tools.map((t:any) => t.function.name));
     const notesWritable = names.has(wire('host.notes_create')) || names.has(wire('host.notes_update'));
     const catalogHasWrite = names.has(wire(writeTool));
-    if(surface==='standalone') assert(!names.has('run_command') && !names.has(wire('host.run_in_terminal')), 'Standalone Mac grant must not create a terminal route');
     assert.equal(notesWritable,id==='notes-enabled-no-root','Note and Mac permissions must stay separate');
     if (id === 'no-root' || id === 'notes-enabled-no-root') {
       assert(!catalogHasWrite, 'Mac write advertised without a selected root: '+surface);
@@ -289,9 +288,6 @@ auth={password="ai-readonly"}
     assert((await h.resizeWindow(1520,900)).ok);
   };
   const openAI=async ()=>{
-    if(surface==='standalone'){
-      await click('toolbar.new_session');await click('session.menu.ai');await visible('ai.workspace.shell');
-    }else{
       await click('workspace.empty.local');await visible('terminal.surface');
       if(surface==='ssh'){
         if((await h.query('sidebar.rail.expand')).some(shown)) await click('sidebar.rail.expand');
@@ -306,14 +302,11 @@ auth={password="ai-readonly"}
         },30000);
       }
       await click('ai.strip');
-    }
     await visible('ai.panel');
   };
   const choose=async ()=>{
-    if(surface==='standalone') await click('ai.workspace.workspace');
-    else {await click('ai.composer.attachment');await click('ai.attachment.workspace');}
-    await h.waitFor(async()=>renderText(await h.query('ai.workspace.name')).includes('Example')||
-      renderText(await h.query('ai.workspace.workspace')).includes('Example')||null,15000);
+    await click('ai.composer.attachment');await click('ai.attachment.workspace');
+    await h.waitFor(async()=>renderText(await h.query('ai.workspace.name')).includes('Example')||null,15000);
   };
   const submit=async (name:string)=>{
     step='submit '+name;

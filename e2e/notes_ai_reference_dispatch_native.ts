@@ -1,5 +1,5 @@
 /** Native menu → assistant → composer → real host.notes_read → captured provider request.
- * Run twice with ZW_NOTE_ASSISTANT=standalone|attached and ZW_AI_TEST_PREFIX pointing to a test build.
+ * Run with ZW_AI_TEST_PREFIX pointing to a test build; the retired standalone entry must be absent.
  * The local provider never requests tools: a successful read proves host-side automatic dispatch.
  */
 import assert from 'node:assert/strict';
@@ -8,8 +8,7 @@ import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, open, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-const mode = process.env.ZW_NOTE_ASSISTANT ?? 'standalone';
-assert(['standalone', 'attached'].includes(mode));
+const mode = 'attached';
 const prefix = resolve(process.env.ZW_AI_TEST_PREFIX ?? 'zig-out');
 const root = await realpath(await mkdtemp('/tmp/zw-note-reference-'));
 const rpc = join(root, 'rpc'), data = join(root, 'data');
@@ -74,8 +73,10 @@ let passed=false;
 try {
   await h.waitForServerReady(30000);assert.equal(Number(JSON.parse(await readFile(join(rpc,'owner.json'),'utf8')).pid),app.pid);
   await h.resizeWindow(1440,1000);
-  if(mode==='standalone'){await click('toolbar.new_session'); await click('session.menu.ai');}
-  else {await click('workspace.empty.local');await click('ai.strip');}
+  await click('toolbar.new_session');
+  assert.equal((await query('session.menu.ai')).length, 0, 'retired standalone AI is not offered');
+  await click('session.menu.local');
+  await click('ai.strip');
   for (const [label,l,n] of [['OK',lib,note],['BAD',other,note],['DENIED',lib,confidential]]) {
     const prompt='REF_'+label+' [same title](zerowork://note/'+l+'/'+n+')';
     await click('ai.prompt');assert((await h.type_(prompt)).ok);

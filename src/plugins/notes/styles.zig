@@ -2,12 +2,11 @@ const ui = @import("ui");
 const std = @import("std");
 pub const theme = @import("../../ui/app_theme.zig");
 const sidebar = @import("../../ui/sidebar_styles.zig");
-const workspace_shell = @import("../../ui/ai_workspace_shell_styles.zig");
 
 pub const directory_width: f32 = sidebar.expanded_width;
-pub const directory_gap: f32 = workspace_shell.column_gap;
-pub const compact_width: f32 = workspace_shell.compact_width;
-pub const directory_header_height: f32 = workspace_shell.header_height;
+pub const directory_gap: f32 = 12;
+pub const compact_width: f32 = 780;
+pub const directory_header_height: f32 = 44;
 pub const toolbar_height: f32 = floating_header_height;
 pub const floating_header_height: f32 = 52;
 pub const floating_header_padding: f32 = 22;

@@ -1,4 +1,4 @@
-// Native menu → private system pasteboard → standalone composer; slash selection
+// Native menu → private system pasteboard → attached composer; slash selection
 // must produce byte-identical Markdown. No model, terminal, user keys or clipboard.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -36,7 +36,7 @@ try {
   const row=await visible('notes.document.select');
   await h.mouseMove(row.rect.x+18,row.rect.y+row.rect.h/2);
   await click('notes.document.more');assert((await h.key('enter')).ok);
-  await click('toolbar.new_session');await click('session.menu.ai');await click('ai.prompt');
+  await click('toolbar.new_session');await click('session.menu.local');await click('ai.strip');await click('ai.prompt');
   phase='paste read-only note link';assert((await h.key('v',{cmd:true})).ok);
   await h.waitFor(async()=>(await h.inputState('ai.prompt')).buffer===markdown || null,6000);
   phase='choose slash reference';assert((await h.key('a',{cmd:true})).ok);assert((await h.type_('/引用笔记 集群')).ok);
@@ -49,7 +49,7 @@ try {
   phase='mouse select note';
   assert((await h.clickAt(match.rect.x+match.rect.w/2,match.rect.y+match.rect.h/2)).ok);
   await h.waitFor(async()=>(await h.inputState('ai.prompt')).buffer===markdown+'\n' || null,6000);
-  console.log('PASS: read-only Note row menu uses the same library-scoped link as /引用笔记 in the actual standalone composer, without a terminal.');
+  console.log('PASS: read-only Note row menu uses the same library-scoped link as /引用笔记 in the actual attached composer, with Notes authority independent from terminal tools.');
 } catch(err) {console.error(phase,log.slice(-500));throw err;}
 finally {
   if(app.exitCode===null && app.signalCode===null) {
