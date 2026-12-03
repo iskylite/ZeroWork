@@ -223,6 +223,7 @@ const Action = union(enum) {
     append_block,
     end_block,
     toggle_source,
+    copy_note_reference,
     preview_editor_image,
     export_document: ExportRequest,
     toggle_read_only,
@@ -363,6 +364,7 @@ const View = struct {
     find_reveal: bool = false,
     find_theme: u32 = 0,
     toolbar: *ui.Node = undefined,
+    copy_reference_button: *ui.Node = undefined,
     directory_header: *ui.Node = undefined,
     tree_header: *sidebar_header.View = undefined,
     workspace_rail_host: ?*ui.Node = null,
@@ -581,6 +583,11 @@ const View = struct {
                 if (self.source_mode) self.editor_offset = offset else self.reading_caret = offset;
                 self.focus_pending = true;
                 self.body_dirty = true;
+            },
+            .copy_note_reference => {
+                const key = self.key orelse return;
+                const lease = self.lease orelse return;
+                try self.copyReference(key, (try self.documents.snapshot(lease)).title);
             },
             .preview_editor_image => try self.previewEditorImage(),
             .export_document => |request| {
@@ -1600,6 +1607,7 @@ const View = struct {
         self.insert_menu.wrapper.setDisplay(if (editing) .flex else .none);
         if (!editing) self.insert_menu.open.set(false);
         self.find_button.setDisplay(if (self.key != null) .flex else .none);
+        self.copy_reference_button.setDisplay(if (self.key != null and !self.search_open) .flex else .none);
         self.source_button.setDisplay(if (floating and self.key != null) .flex else .none);
         self.export_button.setDisplay(if (floating and self.key != null and !self.search_open) .flex else .none);
         self.recent_button.setDisplay(if (floating) .flex else .none);
@@ -2040,6 +2048,12 @@ const View = struct {
         return changed;
     }
 
+    fn copyReference(self: *View, key: model.NoteKey, title: []const u8) !void {
+        const link = try @import("reference.zig").markdown(self.cx.allocator, title, key);
+        defer self.cx.allocator.free(link);
+        if (!ui.platform_services.clipboardSetText(self.cx.system_sdk, link)) return error.ClipboardUnavailable;
+    }
+
     fn copyReferenceItem(self: *View, scope: *ui.Scope, key: model.NoteKey, title: []const u8) !ui.widgets.MenuItem {
         const Copy = struct {
             view: *View,
@@ -2049,9 +2063,7 @@ const View = struct {
                 const v = item.view;
                 // Use the displayed metadata only. Copying never opens or saves
                 // the document and must not consume a pending editor draft.
-                const link = @import("reference.zig").markdown(v.cx.allocator, item.title.peek(), item.key) catch |err| return v.showError(err);
-                defer v.cx.allocator.free(link);
-                if (!ui.platform_services.clipboardSetText(v.cx.system_sdk, link)) v.showError(error.ClipboardUnavailable);
+                v.copyReference(item.key, item.title.peek()) catch |err| v.showError(err);
             }
         };
         const item = try scope.createState(Copy, .{ .view = self, .key = key, .title = try scope.createText(title, .{}) });
@@ -5980,9 +5992,10 @@ pub fn mount(request: contract.ContentMount, store: *Store, documents: *sessions
         button.meta.ownership.meta.test_id = spec.id;
         // Textarea clears its selection on blur, before the click is handled.
         button.behavior.interaction.pointer_down_focus = .preserve;
-        button.setDisplay(.none);
-        self.format_buttons[i] = button;
-        try toolbar.appendChild(cx.allocator, button);
+        const wrapper = try self.toolHint(button, spec.label);
+        wrapper.setDisplay(.none);
+        self.format_buttons[i] = wrapper;
+        try toolbar.appendChild(cx.allocator, wrapper);
     }
     self.insert_menu = try self.mountInsertMenu(scope, toolbar);
     self.insert_menu.wrapper.setDisplay(.none);
@@ -6020,8 +6033,13 @@ pub fn mount(request: contract.ContentMount, store: *Store, documents: *sessions
     }).mount(scope, cx);
     for ([_]*ui.Node{ self.lock, self.unlock }) |button| {
         button.meta.ownership.meta.test_id = "notes.read-only.toggle";
-        button.setDisplay(.none);
-        try toolbar.appendChild(cx.allocator, button);
+    }
+    self.lock = try self.toolHint(self.lock, "设为只读");
+    self.unlock = try self.toolHint(self.unlock, "解除只读");
+    self.unlock.setStyleInline(cx.allocator, .{ .width = .{ .px = 76 } });
+    for ([_]*ui.Node{ self.lock, self.unlock }) |wrapper| {
+        wrapper.setDisplay(.none);
+        try toolbar.appendChild(cx.allocator, wrapper);
     }
     const document_menu = try self.mountMore(scope, toolbar, &.{
         try self.menuItem(scope, "查看源码", .toggle_source, false),
@@ -6042,6 +6060,11 @@ pub fn mount(request: contract.ContentMount, store: *Store, documents: *sessions
     self.export_button = export_menu.wrapper;
     self.find_button.setDisplay(.none);
     try toolbar.insertChildBefore(cx.allocator, self.find_button, self.lock);
+    const copy_ref = try self.actionButton(scope, .copy_note_reference, "复制笔记引用", ui.icons.copy, true, "notes.document.copy-reference");
+    copy_ref.setPointerDownFocus(.preserve);
+    self.copy_reference_button = try self.toolHint(copy_ref, "复制笔记引用");
+    self.copy_reference_button.setDisplay(.none);
+    try toolbar.appendChild(cx.allocator, self.copy_reference_button);
     self.export_button.setDisplay(.none);
     for ([_]*ui.Node{ self.source_button, self.recent_button }) |button| {
         button.setDisplay(.none);

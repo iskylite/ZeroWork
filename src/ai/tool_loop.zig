@@ -853,6 +853,10 @@ pub const Loop = struct {
                     .stage = "arguments",
                     .session_ids = @as([]const u64, &.{}),
                     .argument_issue = diagnostic,
+                    .next_step = if (std.mem.eql(u8, call.name, "host__notes_ulist") or std.mem.eql(u8, call.name, "host.notes_list"))
+                        @as(?[]const u8, "Omit folder_id to list the library root. Send only the previously returned library_id, or {} to list authorized libraries. For a subfolder use the exact folder_id returned by notes_list.")
+                    else
+                        null,
                     .side_effect_started = false,
                     .local_released = true,
                     .remote_effect_unknown = false,

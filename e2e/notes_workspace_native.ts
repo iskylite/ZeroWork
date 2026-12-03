@@ -177,6 +177,24 @@ try {
   assert(Math.abs(floating.rect.w - 960) < 2, 'float keeps prior width');
   await visible('workspace.sidebar');
   report.geometry.floating = floating.rect;
+  const referenceTool = await visible('notes.document.copy-reference');
+  assert(referenceTool.rect.x > floating.rect.x + floating.rect.w / 2);
+  assert((await h.mouseMove(referenceTool.rect.x + referenceTool.rect.w / 2, referenceTool.rect.y + referenceTool.rect.h / 2)).ok);
+  await h.sleep(750);
+  assert((await h.screenshot(join(out, '04-reference-tooltip.png'))).ok);
+  // Exercise the real button, but do not replace a user's non-text pasteboard.
+  if (process.env.ZW_RUN_CLIPBOARD_ASSERT === '1') {
+    const priorPasteboard = execFileSync('/usr/bin/pbpaste');
+    try {
+      await click('notes.document.copy-reference');
+      const copied = execFileSync('/usr/bin/pbpaste', { encoding: 'utf8' });
+      assert.match(copied, /^\[山东历城项目\]\(zerowork:\/\/note\/[0-9a-f]{32}\/[0-9a-f]{32}\)$/);
+    } finally {
+      execFileSync('/usr/bin/pbcopy', { input: priorPasteboard });
+    }
+  }
+  report.checks.push('active note exposes the direct copy-reference button beside the floating toolbar');
+
   assert((await h.screenshot(join(out, '04-floating.png'))).ok);
   report.checks.push('connection restores host rail; float retains prior geometry, document, and editor identity');
   await click('notes.floating.close'); await quit();

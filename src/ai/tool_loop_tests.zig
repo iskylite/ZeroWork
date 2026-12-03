@@ -387,6 +387,9 @@ test "notes new conversation retrieves committed context and old citations keep 
     const wire = try tools.providerDefinitions(&table, table.arena.allocator());
     try std.testing.expectEqual(@as(usize, 3), wire.len);
     try std.testing.expect(table.lookup("host__notes_uread_uimage") == null);
+    const list_name = table.lookup("host__notes_ulist").?.provider_name;
+    const list_root = try std.json.Stringify.valueAlloc(scratch, .{ .library_id = note.library_id }, .{});
+    const list_invalid = try std.fmt.allocPrint(scratch, "{{\"library_id\":\"{s}\",\"folder_id\":\"root\"}}", .{std.fmt.bytesToHex(note.library_id.bytes, .lower)});
     const search_name = table.lookup("host__notes_usearch").?.provider_name;
     const read_name = table.lookup("host__notes_uread").?.provider_name;
     const prompt = try @import("session_prompt.zig").build(scratch, .auto, wire);
@@ -418,6 +421,8 @@ test "notes new conversation retrieves committed context and old citations keep 
     var script: Script = .{ .rounds = &.{
         .{ .calls = &.{.{ .id = "notes-search", .name = search_name, .arguments = "{\"query\":\"证书\",\"limit\":1}" }} },
         .{ .calls = &.{
+            .{ .id = "notes-bad-root", .name = list_name, .arguments = list_invalid },
+            .{ .id = "notes-list-root", .name = list_name, .arguments = list_root },
             read_call,
             .{ .id = "notes-empty", .name = search_name, .arguments = "{\"query\":\"不存在的搜索词\"}" },
             .{ .id = "notes-denied", .name = read_name, .arguments = private_args },
@@ -435,7 +440,14 @@ test "notes new conversation retrieves committed context and old citations keep 
     const request: provider.ChatRequest = .{ .model = "fixture", .system = prompt, .messages = &.{.{ .content = "按照之前约定，证书应提前多久续期？" }}, .tools = wire, .tool_table = &table };
     _ = try manager.run(script.interface(), request);
     try std.testing.expectEqual(@as(usize, 3), script.requests.items.len);
-    try std.testing.expectEqual(@as(usize, 5), gateway.calls);
+    try std.testing.expectEqual(@as(usize, 6), gateway.calls);
+    const invalid = try notesWireResult(scratch, script.requests.items[2], "notes-bad-root");
+    try std.testing.expectEqualStrings("InvalidToolArguments", invalid.object.get("error_code").?.string);
+    try std.testing.expect(std.mem.indexOf(u8, invalid.object.get("next_step").?.string, "Omit folder_id") != null);
+    const listed = try notesWireContent(scratch, try notesWireResult(scratch, script.requests.items[2], "notes-list-root"));
+    const root_entries = listed.object.get("entries").?.array.items;
+    try std.testing.expectEqual(@as(usize, 1), root_entries.len);
+    try std.testing.expectEqualStrings("部署约定", root_entries[0].object.get("name").?.string);
     const search = try notesWireResult(scratch, script.requests.items[1], "notes-search");
     const hits = (try notesWireContent(scratch, search)).object.get("entries").?.array.items;
     try std.testing.expectEqual(@as(usize, 1), hits.len);

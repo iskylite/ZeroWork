@@ -164,7 +164,9 @@ pub const View = struct {
         try window_tools.appendChild(cx.allocator, open_hint.wrapper);
         const close = try ui.widgets.Button(.{ .a11y_label = "收起笔记", .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.x, .icon_size = @as(f32, 16), .base_style = S.tool(), .on_click = cx.on(View, self, requestHide) }).mount(scope, cx);
         close.meta.ownership.meta.test_id = "notes.floating.close";
-        try window_tools.appendChild(cx.allocator, close);
+        const close_hint = try ui.widgets.Tooltip(.{ .text = "收起笔记" }).mount(scope, cx);
+        try close_hint.trigger.appendChild(cx.allocator, close);
+        try window_tools.appendChild(cx.allocator, close_hint.wrapper);
         input.protect(cx, root);
         try clip.appendChild(cx.allocator, root);
         self.surface = try Surface.mount(cx, scope, clip, .{ .coverage = root });

@@ -10,6 +10,7 @@ const Binding = struct {
     ranges: std.ArrayList(Range) = .empty,
     armed: ?[]const u8 = null,
     opener: ?ui.Handler([]const u8) = null,
+    note_opener: ?ui.Handler([]const u8) = null,
     fn release(self: *Binding) void {
         self.ranges.deinit(self.cx.allocator);
     }
@@ -17,6 +18,10 @@ const Binding = struct {
         const self: *Binding = @ptrCast(@alignCast(raw));
         const url = self.armed orelse return;
         self.armed = null;
+        if (isNoteDestination(url)) {
+            if (self.note_opener) |handler| handler.call(url);
+            return;
+        }
         if (self.opener) |handler| {
             handler.call(url);
             return;
@@ -34,7 +39,10 @@ fn binding(node: *ui.Node) ?*Binding {
 }
 pub fn destination(node: *ui.Node, byte: usize) ?[]const u8 {
     const state = binding(node) orelse return null;
-    for (state.ranges.items) |range| if (byte >= range.start and byte < range.end) return range.url;
+    for (state.ranges.items) |range| if (byte >= range.start and byte < range.end) {
+        if (isNoteDestination(range.url) and state.note_opener == null) return null;
+        return range.url;
+    };
     return null;
 }
 pub fn activate(node: *ui.Node, byte: usize) void {
@@ -46,6 +54,15 @@ pub fn activate(node: *ui.Node, byte: usize) void {
 pub fn setOpener(root: *ui.Node, opener: ui.Handler([]const u8)) void {
     if (binding(root)) |state| state.opener = opener;
     for (root.children.items) |child| setOpener(child, opener);
+}
+pub fn setNoteOpener(root: *ui.Node, opener: ui.Handler([]const u8)) void {
+    if (binding(root)) |state| state.note_opener = opener;
+    for (root.children.items) |child| setNoteOpener(child, opener);
+}
+fn isNoteDestination(url: []const u8) bool {
+    if (!std.mem.startsWith(u8, url, "notes:")) return false;
+    _ = @import("../plugins/notes/queries.zig").SourceRef.parse(url) catch return false;
+    return true;
 }
 fn safeDestination(url: []const u8) bool {
     const colon = std.mem.indexOfScalar(u8, url, ':') orelse return false;
@@ -162,7 +179,7 @@ pub fn bind(cx: *ui.Cx, scope: *ui.Scope, root: *ui.Node, source: []const u8) !v
             }
             if (found) |start| {
                 byte_offset = start + display.len;
-                if (safeDestination(url)) {
+                if (safeDestination(url) or isNoteDestination(url)) {
                     const state = binding(node) orelse blk: {
                         const value = try scope.createState(Binding, .{ .cx = cx });
                         try scope.onCleanup(Binding, value, Binding.release);

@@ -4031,14 +4031,11 @@ const AiHost = struct {
         const width = if (self.card_box) |box| @max(160, box.globalRect().w - 30) else 540;
         const body = @import("ai/history_environment.zig").assistantText(value);
         const node = try @import("ui/ai_message_view.zig").mountWithImages(self.cx, scope, body, width, try self.markdownImages(turn));
-        try self.appendNotesCitations(scope, node, body);
+        @import("ui/ai_markdown_links.zig").setNoteOpener(node, ui.Handler([]const u8).from(AiHost, self, openNotesCitation));
         return node;
     }
-    fn appendNotesCitations(self: *AiHost, scope: *ui.Scope, node: *ui.Node, value: []const u8) !void {
-        try @import("ui/ai_notes_citations.zig").append(self.cx, scope, node, value, .{ .context = self, .open = openNotesCitation });
-    }
-    fn openNotesCitation(raw: *anyopaque, source: @import("plugins/notes/queries.zig").SourceRef) void {
-        const self: *AiHost = @ptrCast(@alignCast(raw));
+    fn openNotesCitation(self: *AiHost, url: []const u8) void {
+        const source = @import("plugins/notes/queries.zig").SourceRef.parse(url) catch return;
         const root = self.cx.root orelse return;
         if (root.behavior.events.on_event_capture != AppNavHost.onEvent) return;
         const nav: *AppNavHost = @ptrCast(@alignCast(root.behavior.events.capture_context orelse return));
@@ -4422,6 +4419,7 @@ const AiHost = struct {
                             if (row.prose == null) {
                                 row.body_scope = try row.scope.childScope();
                                 row.prose = try @import("ui/ai_message_view.zig").Retained.mount(self.cx, row.body_scope.?);
+                                row.prose.?.note_opener = ui.Handler([]const u8).from(AiHost, self, openNotesCitation);
                                 row.prose.?.root.meta.ownership.meta.test_id = "ai.response";
                                 const wrapper = try ui.box(self.cx, @import("ui/ai_assistant_styles.zig").assistantMessage(), .{});
                                 wrapper.meta.ownership.meta.test_id = "ai.message.assistant";
@@ -4431,10 +4429,6 @@ const AiHost = struct {
                             const width = if (self.card_box) |box| @max(160, box.globalRect().w - 30) else 540;
                             const message_body = @import("ai/history_environment.zig").assistantText(item.message.text.items);
                             try row.prose.?.update(message_body, width, try self.markdownImages(self.image_render_turn));
-                            if (item.message.ended_ms != null and !row.notes_citations_mounted) {
-                                try self.appendNotesCitations(row.body_scope.?, body, message_body);
-                                row.notes_citations_mounted = true;
-                            }
                         } else {
                             retained.clearBody(row);
                             row.body_scope = try row.scope.childScope();

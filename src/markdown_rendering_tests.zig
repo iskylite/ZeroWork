@@ -192,3 +192,31 @@ test "Markdown rendering long headings reflow without overlapping following text
         try std.testing.expect(heading.getLayoutOutput().artifacts.text_layout.?.total_height <= rect.h + 0.1);
     }
 }
+
+test "Markdown rendering routes note links internally without activating unknown schemes" {
+    const f = try Fixture.init();
+    defer f.deinit();
+    const note = "notes:01010101010101010101010101010101:02020202020202020202020202020202:7:2:18";
+    const Probe = struct {
+        opened: usize = 0,
+        fn open(self: *@This(), url: []const u8) void {
+            if (std.mem.eql(u8, url, note)) self.opened += 1;
+        }
+    };
+    var probe: Probe = .{};
+    const source = "[有效](" ++ note ++ ")\n\n[无效](notes:fake)\n\n| Note |\n| --- |\n| [表格](" ++ note ++ ") |";
+    const static = try f.mount(source);
+    try std.testing.expect(links.destination(textNode(static, "有效").?, 0) == null);
+    links.setNoteOpener(static, ui.Handler([]const u8).from(Probe, &probe, Probe.open));
+    links.activate(textNode(static, "有效").?, 0);
+    links.activate(textNode(static, "表格").?, 0);
+    try std.testing.expect(links.destination(textNode(static, "无效").?, 0) == null);
+    const retained = try M.Retained.mount(f.cx, f.scope);
+    try f.cx.root.?.appendChild(a, retained.root);
+    retained.note_opener = ui.Handler([]const u8).from(Probe, &probe, Probe.open);
+    try retained.update("[有效](", 540, null);
+    try retained.update(source, 540, null);
+    f.settle();
+    links.activate(textNode(retained.root, "有效").?, 0);
+    try std.testing.expectEqual(@as(usize, 3), probe.opened);
+}

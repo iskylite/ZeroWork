@@ -525,6 +525,7 @@ pub const Retained = struct {
     chunks: std.ArrayList(Chunk) = .empty,
     selection: *@import("ai_text_selection.zig").Selection = undefined,
     width: f32 = 0,
+    note_opener: ?ui.Handler([]const u8) = null,
     const Chunk = struct { root: *ui.Node, scope: *ui.Scope, source: []const u8, owned: *ui.Signal([]const u8), selection_start: usize, plain: ?*ui.Node = null, code: ?*CodeState = null };
     pub fn mount(cx: *ui.Cx, scope: *ui.Scope) !*Retained {
         const self = try scope.createState(Retained, .{ .cx = cx, .scope = scope, .root = try ui.box(cx, S.assistantMessage(), .{}) });
@@ -610,6 +611,7 @@ pub const Retained = struct {
         const owned = try scope.createText(text, .{});
         var code_state: ?*CodeState = null;
         const root = try mountContent(self.cx, scope, owned.peek(), width, images, false, &code_state, 0);
+        if (self.note_opener) |opener| @import("ai_markdown_links.zig").setNoteOpener(root, opener);
         errdefer self.cx.destroyDetached(root);
         try self.chunks.ensureUnusedCapacity(self.cx.allocator, 1);
         try self.root.appendChild(self.cx.allocator, root);
