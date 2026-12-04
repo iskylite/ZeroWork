@@ -55,6 +55,8 @@ pub const Recovery = struct {
     stage_name: [stage_name_len]u8,
     stage_identity: Identity,
     candidate_identity: Identity,
+    /// Older records keep staging next to the target's existing parent.
+    workspace: ?struct { root: Identity, directory: Identity } = null,
     // "entry" is the actual replaced item after a swap. "submitted" is
     // the immutable bytes staged before dispatch, independent of target IO.
 };
@@ -648,9 +650,24 @@ fn commitImpl(a: std.mem.Allocator, io: std.Io, proposal: *const Prepared, opera
     while (!try validateOrWait(io, gate, proposal, &locked)) {}
     try checkCurrent(a, io, proposal);
 
+    const workspace_root = try target.openRecoveryWorkspace(io);
+    defer if (workspace_root) |root| root.close(io);
+    const stage_parent = if (workspace_root) |root| blk: {
+        root.createDir(io, path.recovery_directory, @fromBackingInt(0o700)) catch |err| switch (err) {
+            error.PathAlreadyExists => {},
+            else => return err,
+        };
+        const dir = try openWorkspaceStageParent(io, root);
+        errdefer dir.close(io);
+        try syncDir(root);
+        break :blk dir;
+    } else target.parent;
+    defer if (workspace_root != null) stage_parent.close(io);
+    const stage_parent_identity = try Identity.of(stage_parent);
+    if (stage_parent_identity.device != target.parent_identity.device) return error.InvalidRecoveryDirectory;
     const stage_name = stageName(operation);
-    try target.parent.createDir(io, &stage_name, @fromBackingInt(0o700));
-    const stage = try target.parent.openDir(io, &stage_name, .{ .follow_symlinks = false });
+    try stage_parent.createDir(io, &stage_name, @fromBackingInt(0o700));
+    const stage = try stage_parent.openDir(io, &stage_name, .{ .follow_symlinks = false });
     defer stage.close(io);
     const stage_identity = try Identity.of(stage);
     var native: std.c.Stat = undefined;
@@ -666,8 +683,8 @@ fn commitImpl(a: std.mem.Allocator, io: std.Io, proposal: *const Prepared, opera
         if (target.parent_plan) |plan| {
             for (0..plan.count) |index| stage.deleteDir(io, &stagedParentName(index)) catch {};
         }
-        if (checkStage(target.parent, &stage_name, stage_identity)) |_|
-            target.parent.deleteDir(io, &stage_name) catch {}
+        if (checkStage(stage_parent, &stage_name, stage_identity)) |_|
+            stage_parent.deleteDir(io, &stage_name) catch {}
         else |_| {}
     };
     try metadata.requirePrivateDirectory(stage);
@@ -697,13 +714,14 @@ fn commitImpl(a: std.mem.Allocator, io: std.Io, proposal: *const Prepared, opera
     try writeFile(io, stage, "approved-diff.json", diff_bytes);
     const parent_chain = try prepareParents(io, stage, target);
     try syncDir(stage);
-    try syncDir(target.parent);
+    try syncDir(stage_parent);
 
     const recovery: Recovery = .{
         .parent_identity = target.parent_identity,
         .stage_name = stage_name,
         .stage_identity = stage_identity,
         .candidate_identity = candidate.state.identity,
+        .workspace = if (workspace_root) |root| .{ .root = try Identity.of(root), .directory = stage_parent_identity } else null,
     };
     const evidence: Evidence = .{
         .operation_ref = operation,
@@ -744,7 +762,7 @@ fn commitImpl(a: std.mem.Allocator, io: std.Io, proposal: *const Prepared, opera
         return rejected(journal, receipt, err);
     };
     while (true) {
-        checkStage(target.parent, &stage_name, stage_identity) catch |err| return rejected(journal, receipt, err);
+        checkRecoveryStage(workspace_root, stage_parent, recovery) catch |err| return rejected(journal, receipt, err);
         const current_staged = snapshot(a, io, stage, "entry", recovery.candidate_identity, false) catch |err|
             return rejected(journal, receipt, err);
         defer a.free(current_staged.bytes);
@@ -756,10 +774,11 @@ fn commitImpl(a: std.mem.Allocator, io: std.Io, proposal: *const Prepared, opera
         if (approved) break;
     }
     if (hooks.after_last_check) |run| run(hooks.context.?, io, proposal) catch |err| return rejected(journal, receipt, err);
+    checkRecoveryStage(workspace_root, stage_parent, recovery) catch |err| return rejected(journal, receipt, err);
 
     if (parent_chain) |chain| {
         for (0..chain.plan.count) |_| {
-            checkStage(target.parent, &stage_name, stage_identity) catch |err| return rejected(journal, receipt, err);
+            checkRecoveryStage(workspace_root, stage_parent, recovery) catch |err| return rejected(journal, receipt, err);
             publishParent(io, target, chain, stage, &receipt, hooks.rename) catch |err| {
                 if (err == error.CommitOutcomeUnknown) {
                     receipt.side_effect_started = true;
@@ -773,7 +792,7 @@ fn commitImpl(a: std.mem.Allocator, io: std.Io, proposal: *const Prepared, opera
         // The last progress append can block. Recheck the names and anchor
         // before allowing the final exclusive file rename.
         target.revalidateParent(io) catch |err| return rejected(journal, receipt, err);
-        checkStage(target.parent, &stage_name, stage_identity) catch |err| return rejected(journal, receipt, err);
+        checkRecoveryStage(workspace_root, stage_parent, recovery) catch |err| return rejected(journal, receipt, err);
         const final_candidate = snapshot(a, io, stage, "entry", recovery.candidate_identity, false) catch |err|
             return rejected(journal, receipt, err);
         defer a.free(final_candidate.bytes);
@@ -859,6 +878,11 @@ fn commitImpl(a: std.mem.Allocator, io: std.Io, proposal: *const Prepared, opera
     receipt.diff = proposal.diff;
     receipt.diff_ref = .{ .kind = .approved, .digest = evidence.approved_diff_hash.? };
     return retainAndFinish(journal, receipt);
+}
+
+fn checkRecoveryStage(workspace_root: ?std.Io.Dir, stage_parent: std.Io.Dir, recovery: Recovery) !void {
+    if (workspace_root) |root| try checkNamedDirectory(root, path.recovery_directory, recovery.workspace.?.directory);
+    try checkStage(stage_parent, &recovery.stage_name, recovery.stage_identity);
 }
 
 fn checkStage(parent: std.Io.Dir, stage_name: []const u8, expected: Identity) !void {
@@ -1044,7 +1068,14 @@ pub fn observe(a: std.mem.Allocator, io: std.Io, evidence: Evidence) !Observatio
                 std.mem.eql(u8, &current.metadata_hash, &evidence.candidate_metadata_hash);
         } else |err| observed.target_error = err;
     } else |err| observed.target_error = err;
-    const stage = openRecoveryStage(io, anchor, evidence.recovery) catch |err| {
+    const workspace_recovery = evidence.recovery.workspace != null;
+    const stage_parent = if (workspace_recovery) openRecoveryParent(io, evidence) catch |err| {
+        observed.staged_entry_error = err;
+        observed.candidate_payload_error = err;
+        return observed;
+    } else anchor;
+    defer if (workspace_recovery) stage_parent.close(io);
+    const stage = openRecoveryStage(io, stage_parent, evidence.recovery) catch |err| {
         observed.staged_entry_error = err;
         observed.candidate_payload_error = err;
         return observed;
@@ -1062,8 +1093,20 @@ pub fn observe(a: std.mem.Allocator, io: std.Io, evidence: Evidence) !Observatio
     return observed;
 }
 
-fn openRecoveryAnchor(io: std.Io, evidence: Evidence) !std.Io.Dir {
+pub fn validateRecoveryReference(evidence: Evidence) !void {
     if (!std.mem.eql(u8, &stageName(evidence.operation_ref), &evidence.recovery.stage_name)) return error.InvalidRecoveryReference;
+    if (evidence.recovery.workspace) |workspace| {
+        const base = evidence.base_directory orelse return error.InvalidRecoveryReference;
+        const relative = path.scopedRelative(base, evidence.target) orelse return error.InvalidRecoveryReference;
+        if (evidence.source != .workspace or relative.len == 0 or
+            workspace.root.inode == 0 or workspace.directory.inode == 0 or
+            workspace.root.device != evidence.recovery.parent_identity.device or
+            workspace.directory.device != workspace.root.device) return error.InvalidRecoveryReference;
+    }
+}
+
+fn openRecoveryAnchor(io: std.Io, evidence: Evidence) !std.Io.Dir {
+    try validateRecoveryReference(evidence);
     const dir_name = if (evidence.parent_chain) |chain| block: {
         try chain.validate(evidence.target, evidence.recovery.parent_identity.device);
         break :block chain.plan.prefix(evidence.target);
@@ -1071,6 +1114,34 @@ fn openRecoveryAnchor(io: std.Io, evidence: Evidence) !std.Io.Dir {
     const parent = try std.Io.Dir.openDirAbsolute(io, dir_name, .{ .follow_symlinks = false });
     errdefer parent.close(io);
     if (!std.meta.eql(try Identity.of(parent), evidence.recovery.parent_identity)) return error.SourceChanged;
+    return parent;
+}
+
+fn openWorkspaceStageParent(io: std.Io, root: std.Io.Dir) !std.Io.Dir {
+    const dir = root.openDir(io, path.recovery_directory, .{ .follow_symlinks = false }) catch |err| switch (err) {
+        error.SymLinkLoop, error.NotDir => return error.InvalidRecoveryDirectory,
+        else => return err,
+    };
+    errdefer dir.close(io);
+    var native: std.c.Stat = undefined;
+    if (std.c.fstat(dir.handle, &native) != 0 or native.uid != std.c.geteuid() or
+        native.mode & 0o777 != 0o700) return error.InvalidRecoveryDirectory;
+    try metadata.requirePrivateDirectory(dir);
+    return dir;
+}
+
+fn openRecoveryParent(io: std.Io, evidence: Evidence) !std.Io.Dir {
+    const workspace = evidence.recovery.workspace orelse return openRecoveryAnchor(io, evidence);
+    try validateRecoveryReference(evidence);
+    const root = try std.Io.Dir.openDirAbsolute(io, evidence.base_directory.?, .{ .follow_symlinks = false });
+    defer root.close(io);
+    if (!std.meta.eql(try Identity.of(root), workspace.root)) return error.SourceChanged;
+    const parent = openWorkspaceStageParent(io, root) catch |err| switch (err) {
+        error.FileNotFound => return error.ChangeContentExpired,
+        else => return err,
+    };
+    errdefer parent.close(io);
+    if (!std.meta.eql(try Identity.of(parent), workspace.directory)) return error.RecoveryDirectoryChanged;
     return parent;
 }
 
@@ -1085,7 +1156,7 @@ fn openRecoveryStage(io: std.Io, parent: std.Io.Dir, recovery: Recovery) !std.Io
 }
 
 fn openRecovery(io: std.Io, evidence: Evidence) !struct { parent: std.Io.Dir, stage: std.Io.Dir } {
-    const parent = try openRecoveryAnchor(io, evidence);
+    const parent = try openRecoveryParent(io, evidence);
     errdefer parent.close(io);
     return .{ .parent = parent, .stage = try openRecoveryStage(io, parent, evidence.recovery) };
 }
@@ -1353,15 +1424,19 @@ test "managed local write verifies swapped contents and retains the replaced des
     defer arena.deinit();
     const a = arena.allocator();
     const io = std.testing.io;
-    try writeFile(io, tmp.dir, "target", "\xef\xbb\xbfport=80\r\n");
-    const original = try tmp.dir.openFile(io, "target", .{ .mode = .read_write });
+    try tmp.dir.createDir(io, "sub", .default_dir);
+    const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+    const workspace = try @import("local_workspace.zig").inspect(a, io, root);
+    const options: path.Options = .{ .path = "sub/target", .workspace = workspace, .scoped_workspace = true };
+    try writeFile(io, tmp.dir, "sub/target", "\xef\xbb\xbfport=80\r\n");
+    const original = try tmp.dir.openFile(io, "sub/target", .{ .mode = .read_write });
     defer original.close(io);
     const Xattr = struct {
         extern "c" fn fsetxattr(c_int, [*:0]const u8, [*]const u8, usize, u32, c_int) c_int;
     };
     try std.testing.expectEqual(@as(c_int, 0), Xattr.fsetxattr(original.handle, "com.zerowork.fixture", "attribute", 9, 0, 0));
     try original.setPermissions(io, @fromBackingInt(0o640));
-    const target = try fixtureTarget(a, io, tmp.dir, .file);
+    const target = try path.resolve(a, io, options, .file);
     defer target.deinit(a, io);
     const version = try readVersion(a, io, &target);
     const plan = try prepare(a, io, &target, .{
@@ -1377,18 +1452,20 @@ test "managed local write verifies swapped contents and retains the replaced des
     try std.testing.expectEqual(@as(?usize, 1), receipt.diff.?.added);
     try std.testing.expectEqual(@as(?usize, 1), receipt.diff.?.removed);
     try std.testing.expectEqual(@as(u32, 2), f.validations);
-    try assertFile(a, io, tmp.dir, "target", "\xef\xbb\xbfport=90\r\n");
-    const after_target = try fixtureTarget(a, io, tmp.dir, .file);
+    try assertFile(a, io, tmp.dir, "sub/target", "\xef\xbb\xbfport=90\r\n");
+    const after_target = try path.resolve(a, io, options, .file);
     defer after_target.deinit(a, io);
     try std.testing.expectEqual(receipt.submitted_after_version.?, try readVersion(a, io, &after_target));
-    const stage = try tmp.dir.openDir(io, &receipt.recovery.?.stage_name, .{});
+    const recovery = try tmp.dir.openDir(io, path.recovery_directory, .{});
+    defer recovery.close(io);
+    const stage = try recovery.openDir(io, &receipt.recovery.?.stage_name, .{});
     defer stage.close(io);
     try assertFile(a, io, stage, "entry", "\xef\xbb\xbfport=80\r\n");
     // External editors may retain a writable fd to the old inode.
     try original.writePositionalAll(io, "late", 0);
     try std.testing.expectError(error.RecoveryMaterialChanged, expireRecovery(io, f.evidence.?));
     try assertFile(a, io, stage, "entry", "lateort=80\r\n");
-    try assertFile(a, io, tmp.dir, "target", "\xef\xbb\xbfport=90\r\n");
+    try assertFile(a, io, tmp.dir, "sub/target", "\xef\xbb\xbfport=90\r\n");
 }
 
 test "managed local write retains the actual external save after the last version check" {

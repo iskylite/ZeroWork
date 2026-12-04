@@ -8,10 +8,12 @@ pub const Identity = workspace.Identity;
 pub const Source = enum { fixed_reference, absolute, explicit_base, workspace, local_cwd };
 pub const Mode = enum { file, create, directory };
 pub const max_create_parents = 16;
+pub const recovery_directory = ".clusclaw";
 pub const recovery_prefix = ".zerowork-file-";
 pub const recovery_suffix = ".tmp";
 
 pub fn isRecoveryName(name: []const u8) bool {
+    if (std.ascii.eqlIgnoreCase(name, recovery_directory)) return true;
     if (name.len != recovery_prefix.len + 32 + recovery_suffix.len or
         !std.mem.startsWith(u8, name, recovery_prefix) or
         !std.mem.endsWith(u8, name, recovery_suffix)) return false;
@@ -194,6 +196,14 @@ pub const Resolved = struct {
     pub fn existingParentPath(self: Resolved) []const u8 {
         if (self.scoped_workspace and std.mem.eql(u8, self.absolute, self.base_directory.?)) return self.base_directory.?;
         return if (self.parent_plan) |plan| plan.prefix(self.absolute) else parentName(self.absolute);
+    }
+
+    pub fn openRecoveryWorkspace(self: Resolved, io: std.Io) !?std.Io.Dir {
+        const anchor = self.workspace_anchor orelse return null;
+        const root = self.base_directory.?;
+        if (scopedRelative(root, self.existingParentPath()) == null or anchor.identity.device != self.parent_identity.device) return null;
+        try verifyWorkspace(io, anchor.selected, root, anchor.identity);
+        return try openScopedParent(io, root, anchor.identity, root);
     }
 
     pub fn plannedParents(self: Resolved, out: *[max_create_parents][]const u8) []const []const u8 {
@@ -485,7 +495,7 @@ pub fn resolve(allocator: std.mem.Allocator, io: std.Io, options: Options, mode:
     return resolveWithNotesBoundary(allocator, io, options, mode, boundary);
 }
 
-fn scopedRelative(root: []const u8, path: []const u8) ?[]const u8 {
+pub fn scopedRelative(root: []const u8, path: []const u8) ?[]const u8 {
     if (std.mem.eql(u8, root, path)) return "";
     if (std.mem.eql(u8, root, "/")) return if (std.fs.path.isAbsolute(path)) path[1..] else null;
     if (!std.mem.startsWith(u8, path, root) or path.len <= root.len or path[root.len] != '/') return null;

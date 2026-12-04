@@ -64,16 +64,21 @@ test "managed local file journal persists evidence, deduplicates both entrances 
     defer if (owner) |value| value.release();
     var input = request();
     const file_request: commit.Request = .{ .kind = .create, .text = "submitted data\n" };
-    input.canonical_hash = try operations.canonicalHash(a, .{ .path = "f" }, root, file_request);
+    input.canonical_hash = try operations.canonicalHash(a, .{ .path = "sub/f" }, root, file_request);
 
     var first = try operations.Transaction.claim(owner.?, input);
     try std.testing.expect(!first.handle.reused);
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
     const ar = arena.allocator();
-    const target = try paths.resolve(ar, io, .{ .path = "f", .base_directory = root }, .create);
+    try tmp.dir.createDir(io, "sub", .default_dir);
+    const workspace = try @import("../host/local_workspace.zig").inspect(ar, io, root);
+    const target = try paths.resolve(ar, io, .{ .path = "sub/f", .workspace = workspace, .scoped_workspace = true }, .create);
     defer target.deinit(ar, io);
     const plan = try commit.prepare(ar, io, &target, file_request);
+    try tmp.dir.symLink(io, "sub", paths.recovery_directory, .{ .is_directory = true });
+    try std.testing.expectError(error.InvalidRecoveryDirectory, commit.commit(ar, io, &plan, first.handle.operation_ref, try first.callbacks(), .{ .context = &first, .validate = allow }));
+    try tmp.dir.deleteFile(io, paths.recovery_directory);
     const receipt = try commit.commit(ar, io, &plan, first.handle.operation_ref, try first.callbacks(), .{ .context = &first, .validate = allow });
     try std.testing.expect(receipt.verified and receipt.committed and !receipt.journal_outcome_unknown);
 
@@ -98,7 +103,14 @@ test "managed local file journal persists evidence, deduplicates both entrances 
     try std.testing.expectEqualStrings("submitted data\n", diff.value.lines[0].text);
     const evidence = record.local_file_evidence.?;
     const diff_ref = record.local_file_result.?.diff_ref.?;
-    const stage = try tmp.dir.openDir(io, &evidence.recovery.stage_name, .{});
+    try std.testing.expect(evidence.recovery.workspace != null);
+    const sub = try tmp.dir.openDir(io, "sub", .{});
+    defer sub.close(io);
+    try std.testing.expectError(error.FileNotFound, sub.statFile(io, &evidence.recovery.stage_name, .{}));
+    try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(io, &evidence.recovery.stage_name, .{}));
+    const recovery = try tmp.dir.openDir(io, paths.recovery_directory, .{});
+    defer recovery.close(io);
+    const stage = try recovery.openDir(io, &evidence.recovery.stage_name, .{});
     defer stage.close(io);
     try stage.writeFile(io, .{ .sub_path = "approved-diff.json", .data = "{}" });
     try std.testing.expectError(error.RecoveryMaterialChanged, commit.readDiff(a, io, evidence, diff_ref));
@@ -235,7 +247,8 @@ test "managed local file history expiry reclaims a durably rejected write and pr
         defer arena.deinit();
         const ar = arena.allocator();
         const file_request: commit.Request = .{ .kind = .create, .text = "never written", .create_parents = true };
-        const target = try paths.resolve(ar, io, .{ .path = "missing/sub/file", .base_directory = root, .create_parents = true }, .create);
+        const workspace = try @import("../host/local_workspace.zig").inspect(ar, io, root);
+        const target = try paths.resolve(ar, io, .{ .path = "missing/sub/file", .workspace = workspace, .scoped_workspace = true, .create_parents = true }, .create);
         defer target.deinit(ar, io);
         const proposal = try commit.prepare(ar, io, &target, file_request);
         var transaction = try operations.Transaction.claim(owner, input);
@@ -252,7 +265,9 @@ test "managed local file history expiry reclaims a durably rejected write and pr
         try std.testing.expect(!receipt.side_effect_started and !receipt.journal_outcome_unknown);
 
         const stage_name = commit.stageName(receipt.operation_ref);
-        const stage = try tmp.dir.openDir(io, &stage_name, .{});
+        const recovery = try tmp.dir.openDir(io, paths.recovery_directory, .{});
+        defer recovery.close(io);
+        const stage = try recovery.openDir(io, &stage_name, .{});
         defer stage.close(io);
         try stage.writeFile(io, .{ .sub_path = "parent-00/external-file", .data = "preserve" });
         const unsafe = try owner.expireLocalFiles(input.context.conversation_id);
@@ -265,7 +280,7 @@ test "managed local file history expiry reclaims a durably rejected write and pr
         const expired = try owner.expireLocalFiles(input.context.conversation_id);
         try std.testing.expectEqual(@as(usize, 1), expired.expired);
         try std.testing.expectEqual(@as(usize, 0), expired.failed);
-        try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(io, &stage_name, .{}));
+        try std.testing.expectError(error.FileNotFound, recovery.statFile(io, &stage_name, .{}));
         try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(io, "missing", .{}));
         break :blk receipt.operation_ref;
     };

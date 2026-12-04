@@ -954,8 +954,11 @@ test "local scan skips managed recovery material even through a directory alias"
     const stage = ".zerowork-file-00112233445566778899aabbccddeeff.tmp";
     try tmp.dir.createDirPath(io, "project/" ++ stage);
     try tmp.dir.writeFile(io, .{ .sub_path = "project/" ++ stage ++ "/entry", .data = "needle in recovery" });
+    try tmp.dir.createDirPath(io, "project/" ++ paths.recovery_directory);
+    try tmp.dir.writeFile(io, .{ .sub_path = "project/" ++ paths.recovery_directory ++ "/entry", .data = "needle in workspace recovery" });
     try tmp.dir.writeFile(io, .{ .sub_path = "project/visible.txt", .data = "needle in project" });
     try tmp.dir.symLink(io, stage, "project/recovery-alias", .{ .is_directory = true });
+    try tmp.dir.symLink(io, paths.recovery_directory, "project/workspace-recovery-alias", .{ .is_directory = true });
     const root_path = try tmp.dir.realPathFileAlloc(io, "project", a);
     const root = try paths.resolve(a, io, .{
         .path = root_path,
@@ -971,6 +974,8 @@ test "local scan skips managed recovery material even through a directory alias"
     try std.testing.expect(result.complete);
     try std.testing.expectEqual(@as(usize, 1), result.matches.len);
     try std.testing.expect(std.mem.endsWith(u8, result.matches[0].path, "/visible.txt"));
-    const alias_file = try std.fs.path.join(a, &.{ root_path, "recovery-alias", "entry" });
-    try std.testing.expectError(error.ManagedRecoveryMaterial, paths.resolve(a, io, .{ .path = alias_file }, .file));
+    for ([_][]const u8{ "recovery-alias", "workspace-recovery-alias" }) |alias_name| {
+        const alias_file = try std.fs.path.join(a, &.{ root_path, alias_name, "entry" });
+        try std.testing.expectError(error.ManagedRecoveryMaterial, paths.resolve(a, io, .{ .path = alias_file }, .file));
+    }
 }

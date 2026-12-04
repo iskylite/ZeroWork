@@ -659,12 +659,12 @@ fn validateLocalFileRecord(record: Record) !void {
         if (!value.operation_ref.eql(record.operation_ref) or
             !validFilePath(value.target) or !std.fs.path.isAbsolute(value.target) or
             !validFilePath(value.request_path) or
-            !std.mem.eql(u8, &file_commit.stageName(value.operation_ref), &value.recovery.stage_name) or
             value.reserved_bytes == 0 or value.reserved_bytes > max_recovery_bytes)
             return error.InvalidJournal;
         if (value.base_directory) |base| {
             if (!validFilePath(base) or !std.fs.path.isAbsolute(base)) return error.InvalidJournal;
         }
+        file_commit.validateRecoveryReference(value) catch return error.InvalidJournal;
         if ((value.kind == .create) != (value.approved_version == null) or
             (value.source == .workspace) != (value.workspace_revision != null))
             return error.InvalidJournal;
