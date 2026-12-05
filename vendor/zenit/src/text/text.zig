@@ -26,6 +26,11 @@ pub const FontSystem = Backend.FontSystem;
 pub const FontManager = Backend.FontManager;
 pub const Font = Backend.Font;
 pub const TextShaper = Backend.TextShaper;
+
+pub fn shapeWithLigatures(shaper: *TextShaper, content: []const u8, font: *Font, italic: bool, ligatures: ?bool) ![]ShapedGlyph {
+    if (@hasDecl(TextShaper, "shapeWithLigatures")) return shaper.shapeWithLigatures(content, font, italic, ligatures);
+    return shaper.shapeWithOptions(content, font, italic);
+}
 pub const takeShapeStats = Backend.takeShapeStats;
 pub const releaseFallbackFontRef = Backend.releaseFallbackFontRef;
 pub const retainFallbackFontRef = Backend.retainFallbackFontRef;

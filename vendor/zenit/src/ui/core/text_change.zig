@@ -32,7 +32,7 @@ pub fn signature(text: ?types.TextProps) Signature {
         const content_hash = std.hash.Wyhash.hash(0, t.content);
         hashValue(&layout, content_hash);
         hashValue(&paint, content_hash);
-        inline for (.{ "font_size", "font_weight", "font_family", "line_height", "wrap", "max_lines", "baseline_ratio", "use_symbols_font", "use_monospace_font", "use_italic_font", "monospace_char_width", "spans_affect_layout" }) |field| {
+        inline for (.{ "font_size", "font_weight", "font_family", "line_height", "wrap", "max_lines", "baseline_ratio", "use_symbols_font", "use_monospace_font", "use_italic_font", "font_ligatures", "monospace_char_width", "spans_affect_layout" }) |field| {
             hashValue(&layout, @field(t, field));
         }
         inline for (@import("zenit_reflection").fields(types.TextProps)) |f| {

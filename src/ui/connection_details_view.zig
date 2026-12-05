@@ -447,7 +447,7 @@ pub const View = struct {
     fn iconAction(self: *View, scope: *ui.Scope, kind: ActionKind, asset: ui.SvgAsset, name: []const u8, id: []const u8, disabled: bool, owner: ?identity.AssetOwner, size: f32, surface: bool) !*ui.Node {
         const context = try self.action(scope, kind);
         context.asset_owner = owner;
-        const button = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = name, .disabled = disabled, .base_style = S.action(size, surface), .hover_style = S.hover(), .on_click = self.cx.on(Action, context, Action.click) }).mount(scope, self.cx);
+        const button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .a11y_label = name, .disabled = disabled, .base_style = S.action(size, surface), .hover_style = S.hover(), .on_click = self.cx.on(Action, context, Action.click) }).mount(scope, self.cx);
         button.meta.ownership.meta.test_id = id;
         try button.appendChild(self.cx.allocator, try ui.iconTint(self.cx, asset, if (disabled) S.theme.current().fg_3 else S.theme.current().fg_2, S.icon(S.chain_icon_size)));
         if (kind == .copy) self.copy_feedback = try @import("copy_button.zig").Button.attach(self.cx, scope, button);

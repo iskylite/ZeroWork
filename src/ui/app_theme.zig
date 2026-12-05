@@ -206,22 +206,38 @@ pub fn paintSignal(comptime Value: type, cx: *ui.Cx, scope: *ui.Scope, comptime 
     return value;
 }
 
-/// Button forwards geometry/fill overrides but omits gradient and shadows.
-/// Keep the V3 primary paint on the native node without replacing its control state.
+/// Keep the app's semantic primary tint on controls with custom base paint.
 pub fn stylePrimary(cx: *ui.Cx, scope: *ui.Scope, button: *ui.Node, disabled: ?*ui.Signal(bool)) !void {
-    try scope.createEffect(.{ .cx = cx, .node = button, .disabled = disabled, .hovered = try ui.hooks.useHover(scope, button), .pressed = try ui.hooks.usePressed(scope, cx, button), .focused = (try ui.hooks.useFocusState(scope, cx, button)).focused, .publication = try cx.themeSignal(scope) }, struct {
+    try scope.createEffect(.{
+        .cx = cx,
+        .node = button,
+        .disabled = disabled,
+        .hovered = try ui.hooks.useHover(scope, button),
+        .pressed = try ui.hooks.usePressed(scope, cx, button),
+        .focused = (try ui.hooks.useFocusState(scope, cx, button)).focused,
+        .publication = try cx.themeSignal(scope),
+        .a11y = try cx.a11yPreferencesSignal(scope),
+    }, struct {
         fn paint(ctx: anytype) void {
             _ = ctx.publication.get();
+            _ = ctx.a11y.get();
             const unavailable = if (ctx.disabled) |value| value.get() else if (ctx.node.behavior.interaction.a11y) |attrs| attrs.disabled else false;
-            const recipe = @import("shell_styles.zig").emptyButton(true);
+            if (unavailable) {
+                ctx.node.unsetStyleInline(.{ .glass = .{}, .border_width = 0, .border_color = ui.Color.TRANSPARENT, .scale_x = 1, .scale_y = 1 });
+                return;
+            }
             const s = states();
-            const pressed = ctx.pressed.get() and ctx.hovered.get();
-            const hot = ctx.hovered.get() or ctx.focused.get();
-            ctx.node.setStyle(ctx.cx.allocator, .gradient, if (unavailable) null else .{ .from = if (pressed) s.primary_pressed else if (hot) s.primary_hover else s.primary, .to = if (pressed) s.primary_pressed_to else if (hot) s.primary_hover_to else s.primary_to, .direction = .diagonal });
-            ctx.node.setStyleInline(ctx.cx.allocator, .{
-                .shadow = if (unavailable) .{ .blur = 0, .color = ui.Color.TRANSPARENT } else recipe.shadow,
-                .inset_shadow = if (unavailable) .{ .blur = 0, .color = ui.Color.TRANSPARENT } else recipe.inset_shadow,
-            });
+            const hovered = ctx.hovered.get();
+            const pressed = ctx.pressed.get() and hovered;
+            const state: ui.widgets.button_material.State = if (pressed) .pressed else if (hovered or ctx.focused.get()) .hover else .idle;
+            const accent = switch (state) {
+                .idle => s.primary,
+                .hover => s.primary_hover,
+                .pressed => s.primary_pressed,
+            };
+            var style = ui.widgets.button_material.paint(.tinted, accent, s.primary_ink, state, buttonGlassSkin());
+            style.background = null;
+            ctx.node.setStyleInline(ctx.cx.allocator, style);
         }
     }.paint);
 }
@@ -314,9 +330,13 @@ pub fn floatingShadow() ui.Shadow {
     return .{ .offset_y = 8, .blur = 24, .color = current().shadow };
 }
 
-/// Separate floating surfaces with material and shadow, without perimeter lines.
+pub fn floatingPaneShadow() ui.Shadow {
+    return .{ .offset_y = 14, .blur = 32, .color = current().shadow };
+}
+
+/// Shared popover optics. The component keeps its own corner geometry.
 pub fn overlayPaint() ui.BoxStyle {
-    return .{ .glass = overlayGlass(), .outline = .{ .width = 0, .color = ui.Color.TRANSPARENT } };
+    return .{ .glass = popoverGlass(), .outline = .{ .width = 0, .color = ui.Color.TRANSPARENT } };
 }
 /// App-owned field paint survives widget focus/disabled recipes and theme publication.
 /// The Input keeps its editing, focus, accessibility and composition handlers.
@@ -427,8 +447,148 @@ test "input text selection stays visible and follows retained theme changes" {
     try std.testing.expect(contrast(fallback_span.bg_color.?, input.input_container.getBackground()) >= 1.5);
     try std.testing.expect(contrast(fallback_span.bg_color.?, fallback_span.color.?) >= 4.5);
 }
-pub fn overlayGlass() ui.GlassParams {
-    return .{ .backdrop_blur = @max(12, material_blur), .capture_current_target = false, .glass_intensity = 0, .specular_opacity = 0, .refraction_level = 0, .warp_gain = 0 };
+pub const SurfaceStyle = @import("../config/background_asset.zig").SurfaceStyle;
+const Density = @import("../config/config.zig").Density;
+var selected_surface_style: SurfaceStyle = .blend_theme;
+var selected_density: Density = .comfortable;
+var window_active: bool = true;
+
+pub fn setSurfacePreferences(style: SurfaceStyle, layout_density: Density, active: bool) void {
+    selected_surface_style = style;
+    selected_density = layout_density;
+    window_active = active;
+}
+
+pub fn density() Density {
+    return selected_density;
+}
+
+pub fn windowActive() bool {
+    return window_active;
+}
+
+pub fn surfaceStyle() SurfaceStyle {
+    return if (ui.a11y.preferences.reduceTransparency()) .use_theme else selected_surface_style;
+}
+
+pub fn glassRimWidth() f32 {
+    return if (ui.a11y.preferences.increaseContrast()) 1 else 0.75;
+}
+
+pub fn glassRim() ui.Color {
+    if (ui.a11y.preferences.increaseContrast()) return actionForeground(baseColors().surface_1);
+    const light = contrast(baseColors().app, ui.Color.BLACK) > contrast(baseColors().app, ui.Color.WHITE);
+    const color = if (light) ui.Color.BLACK.withAlpha(15) else ui.Color.WHITE.withAlpha(20);
+    return if (window_active) color else color.withAlpha(color.a / 2);
+}
+
+const GlassLayer = enum { sidebar, content_card, chrome, tab_selection, floating_pane, popover, toast };
+
+fn glass(layer: GlassLayer) ui.GlassParams {
+    const c = baseColors();
+    // Zenit scales the bezel with the short axis. Large panels use the minimum
+    // width to leave the edge highlight narrow while chrome keeps its depth.
+    var result: ui.GlassParams = switch (layer) {
+        .sidebar => .{ .backdrop_blur = @max(18, material_blur), .glass_tint = c.surface_1.withAlpha(110), .glass_intensity = 0.62, .refraction_level = 0.25, .specular_opacity = 0.22, .warp_gain = 0.35, .bezel_width = 0.04 },
+        .content_card => .{ .backdrop_blur = @max(20, material_blur), .glass_tint = c.terminal.withAlpha(124), .glass_intensity = 0.45, .refraction_level = 0.15, .specular_opacity = 0.16, .warp_gain = 0.20, .bezel_width = 0.04 },
+        .chrome => .{ .backdrop_blur = @max(16, material_blur), .glass_tint = c.overlay.withAlpha(78), .glass_intensity = 0.78, .refraction_level = 0.50, .specular_opacity = 0.30, .warp_gain = 0.60 },
+        .tab_selection => .{ .backdrop_blur = @max(16, material_blur), .glass_tint = c.tab_on.withAlpha(118), .glass_intensity = 0.70, .refraction_level = 0.38, .specular_opacity = 0.26, .warp_gain = 0.36 },
+        .floating_pane => .{ .backdrop_blur = @max(24, material_blur), .glass_tint = c.overlay.withAlpha(120), .glass_intensity = 0.75, .refraction_level = 0.38, .specular_opacity = 0.28, .warp_gain = 0.44, .bezel_width = 0.04 },
+        .popover => .{ .backdrop_blur = @max(18, material_blur), .glass_tint = c.overlay.withAlpha(104), .glass_intensity = 0.85, .refraction_level = 0.55, .specular_opacity = 0.32, .warp_gain = 0.52, .bezel_width = 0.07 },
+        .toast => .{ .backdrop_blur = @max(18, material_blur), .glass_tint = c.overlay.withAlpha(128), .glass_intensity = 0.72, .refraction_level = 0.30, .specular_opacity = 0.30, .warp_gain = 0.30 },
+    };
+    result.tint_mode = .surface;
+    result.capture_current_target = false;
+    switch (surfaceStyle()) {
+        .modern => {
+            result.glass_tint = result.glass_tint.?.withAlpha(result.glass_tint.?.a / 2);
+            result.glass_intensity *= 1.18;
+            result.specular_opacity *= 1.2;
+            if (layer != .content_card) result.refraction_level *= 1.15;
+        },
+        .blend_theme => {},
+        .use_theme => {
+            result.glass_tint = result.glass_tint.?.withAlpha(208);
+            result.glass_intensity *= 0.40;
+            result.specular_opacity *= 0.40;
+            result.refraction_level = 0;
+            result.warp_gain = 0;
+        },
+    }
+    if (!window_active) switch (layer) {
+        .sidebar, .content_card, .chrome, .tab_selection => {
+            result.specular_opacity *= 0.35;
+            if (layer == .tab_selection) result.glass_tint = ui.Color.lerp(result.glass_tint.?, c.surface_1.withAlpha(result.glass_tint.?.a), 0.65);
+        },
+        else => {},
+    };
+    return result;
+}
+
+pub fn sidebarGlass() ui.GlassParams {
+    return glass(.sidebar);
+}
+pub fn contentCardGlass() ui.GlassParams {
+    return glass(.content_card);
+}
+pub fn chromeIslandGlass() ui.GlassParams {
+    return glass(.chrome);
+}
+pub fn tabSelectionGlass() ui.GlassParams {
+    return glass(.tab_selection);
+}
+pub fn floatingPaneGlass() ui.GlassParams {
+    return glass(.floating_pane);
+}
+pub fn popoverGlass() ui.GlassParams {
+    return glass(.popover);
+}
+pub fn toastGlass() ui.GlassParams {
+    return glass(.toast);
+}
+
+test "workspace glass layers use bounded optics and active-window retreat" {
+    const saved = .{ selected_surface_style, selected_density, window_active, ui.a11y.preferences.current(), materialParameters() };
+    defer {
+        setSurfacePreferences(saved[0], saved[1], saved[2]);
+        ui.a11y.preferences.set(saved[3]);
+        _ = setMaterialParameters(saved[4].transparency, saved[4].blur);
+    }
+    ui.a11y.preferences.set(.{});
+    _ = setMaterialParameters(0, 0);
+    setSurfacePreferences(.blend_theme, .comfortable, true);
+    const active = [_]ui.GlassParams{ sidebarGlass(), contentCardGlass(), chromeIslandGlass(), tabSelectionGlass(), floatingPaneGlass(), popoverGlass(), toastGlass() };
+    for (active) |layer| {
+        try std.testing.expect(!layer.capture_current_target);
+        try std.testing.expect(layer.glass_intensity > 0 and layer.specular_opacity > 0 and layer.refraction_level > 0);
+    }
+    try std.testing.expectEqual(@as(f32, 18), sidebarGlass().backdrop_blur);
+    try std.testing.expectEqual(@as(f32, 20), contentCardGlass().backdrop_blur);
+    try std.testing.expectEqual(@as(f32, 0.15), contentCardGlass().refraction_level);
+    try std.testing.expectEqual(@as(f32, 24), floatingPaneGlass().backdrop_blur);
+    try std.testing.expectEqual(@as(f32, 0.55), popoverGlass().refraction_level);
+    try std.testing.expectEqual(@as(f32, 0.04), sidebarGlass().bezel_width);
+    try std.testing.expectEqual(sidebarGlass().bezel_width, contentCardGlass().bezel_width);
+    try std.testing.expectEqual(sidebarGlass().bezel_width, floatingPaneGlass().bezel_width);
+    try std.testing.expect(floatingPaneGlass().bezel_width < popoverGlass().bezel_width);
+    try std.testing.expect(popoverGlass().bezel_width < chromeIslandGlass().bezel_width);
+
+    setSurfacePreferences(.blend_theme, .compact, false);
+    const inactive = [_]ui.GlassParams{ sidebarGlass(), contentCardGlass(), chromeIslandGlass(), tabSelectionGlass() };
+    for (inactive, active[0..4]) |layer, prior| try std.testing.expectApproxEqAbs(prior.specular_opacity * 0.35, layer.specular_opacity, 0.0001);
+    try std.testing.expect(!std.meta.eql(active[3].glass_tint, inactive[3].glass_tint));
+    try std.testing.expectEqual(active[4], floatingPaneGlass());
+
+    setSurfacePreferences(.modern, .comfortable, true);
+    try std.testing.expect(chromeIslandGlass().refraction_level > active[2].refraction_level);
+    try std.testing.expectEqual(@as(f32, 0.15), contentCardGlass().refraction_level);
+    ui.a11y.preferences.set(.{ .reduce_transparency = true });
+    try std.testing.expectEqual(SurfaceStyle.use_theme, surfaceStyle());
+    try std.testing.expectEqual(@as(f32, 0), chromeIslandGlass().refraction_level);
+    try std.testing.expectEqual(@as(f32, 0), chromeIslandGlass().warp_gain);
+    ui.a11y.preferences.set(.{ .increase_contrast = true });
+    try std.testing.expectEqual(@as(f32, 1), glassRimWidth());
+    try std.testing.expect(contrast(glassRim(), baseColors().surface_1) >= 4.5);
 }
 
 test "global material parameters and actual depth follow the slider at endpoints" {
@@ -442,11 +602,11 @@ test "global material parameters and actual depth follow the slider at endpoints
         try std.testing.expectEqual(@as(u8, @intFromFloat(@round(255 * (1 - percent / 100)))), current().surface_1.a);
         try std.testing.expect(current().surface_2.a < current().well.a);
         try std.testing.expect(current().well.a < current().overlay.a);
-        try std.testing.expectEqual(@max(12, percent * 0.5), overlayGlass().backdrop_blur);
+        try std.testing.expectEqual(@max(18, percent * 0.5), popoverGlass().backdrop_blur);
         try std.testing.expectEqual(current().overlay, widgetTheme(currentName()).tokens.color.tooltip_bg);
     }
     _ = setMaterialParameters(75, 0);
-    try std.testing.expectEqual(@as(f32, 12), overlayGlass().backdrop_blur);
+    try std.testing.expectEqual(@as(f32, 18), popoverGlass().backdrop_blur);
     try std.testing.expectEqual(@as(u8, 159), current().overlay.a);
 }
 
@@ -486,10 +646,31 @@ fn completeColors(value: Colors) Colors {
     return c;
 }
 
-/// Filled actions use a distinct background from links, marks and status inks.
-/// Imported palettes and translucent bubbles can reach middle luminance.
-/// Keep readable white actions; pure black covers the middle-luminance gap
-/// that near-black leaves below 4.5:1.
+pub fn buttonGlassSkin() ui.ThemeTokens.ButtonGlass {
+    return switch (surfaceStyle()) {
+        .modern => .modern,
+        .blend_theme => .regular,
+        .use_theme => .matte,
+    };
+}
+
+pub fn tintedGlassButton(accent: ui.Color) ui.BoxStyle {
+    const ink = actionForeground(accent);
+    return ui.widgets.button_material.paint(.tinted, accent, ink, .idle, buttonGlassSkin()).merge(.{
+        .text_color = ink,
+        .corner_radius = 10,
+    });
+}
+
+pub fn clearGlassButton() ui.BoxStyle {
+    const ink = current().fg_1;
+    return ui.widgets.button_material.paint(.clear, states().action, ink, .idle, buttonGlassSkin()).merge(.{
+        .text_color = ink,
+        .corner_radius = 999,
+    });
+}
+
+/// Pick white for readable filled actions. Pure black covers the remaining tones.
 pub fn actionForeground(background: ui.Color) ui.Color {
     return if (contrast(background, ui.Color.WHITE) >= 4.5) ui.Color.WHITE else ui.Color.BLACK;
 }
@@ -658,7 +839,10 @@ fn hex(value: u24) ui.Color {
 
 var named_widgets: [3]ui.ThemeTokens = undefined;
 pub fn widgetTheme(name: Name) *const ui.ThemeTokens {
-    if (applied_colors != null) return &applied_widgets;
+    if (applied_colors != null) {
+        applied_widgets.button_glass = buttonGlassSkin();
+        return &applied_widgets;
+    }
     named_widgets[@backingInt(name)] = widgetTokens(name);
     return &named_widgets[@backingInt(name)];
 }
@@ -671,6 +855,7 @@ fn widgetTokens(name: Name) ui.ThemeTokens {
 
 fn widgetTokensFrom(c: Colors, dark: bool) ui.ThemeTokens {
     var value = if (dark) ui.theme.dark else ui.theme.light;
+    value.button_glass = buttonGlassSkin();
     const t = &value.tokens.color;
     const s = stateColors(c);
     t.overlay = modal_barrier;
@@ -888,7 +1073,7 @@ test "legacy imported palettes derive readable filled action foreground" {
     try std.testing.expect(contrast(widget.button_primary_bg, widget.button_primary_fg) > 10);
 }
 
-test "layer hierarchy keeps fields and actions readable without perimeter outlines" {
+test "layer hierarchy keeps fields and actions readable with a thin notification rim" {
     const previous = currentName();
     const parameters = materialParameters();
     defer {
@@ -898,6 +1083,7 @@ test "layer hierarchy keeps fields and actions readable without perimeter outlin
     var registry = try @import("../config/theme_registry.zig").Registry.init(std.testing.allocator);
     defer registry.deinit();
     for (registry.records.items) |record| {
+        errdefer std.debug.print("layer hierarchy: {s}\n", .{record.id});
         selectTokens(record.ui_tokens);
         for ([_]f32{ 0, 50, 100 }) |transparency| {
             _ = setMaterialParameters(transparency, 0);
@@ -927,11 +1113,11 @@ test "layer hierarchy keeps fields and actions readable without perimeter outlin
             try std.testing.expect(contrast(tokens.input_bg, c.overlay.withAlpha(255)) >= 1.1);
             try std.testing.expect(contrast(popupSelection(), c.fg_1) >= 4.5);
             try std.testing.expect(contrast(popupSelection(), c.accent_ink) >= 4.5);
-            try std.testing.expectEqual(@as(f32, 0), @import("notification_history_styles.zig").panel().border.?.width);
-            try std.testing.expectEqual(@as(f32, 0), @import("notification_styles.zig").card(widgetTheme(currentName())).border.?.width);
+            try std.testing.expectEqual(@as(f32, 0.75), @import("notification_history_styles.zig").panel().border.?.width);
+            try std.testing.expectEqual(@as(f32, 0.75), @import("notification_styles.zig").card(widgetTheme(currentName())).border.?.width);
             try std.testing.expect(contrast(tokens.button_secondary_bg, tokens.button_secondary_fg) >= 4.5);
             try std.testing.expectEqual(@as(f32, 0), overlayPaint().outline.?.width);
-            try std.testing.expectEqual(@as(f32, 12), overlayPaint().glass.?.backdrop_blur);
+            try std.testing.expectEqual(@as(f32, 18), overlayPaint().glass.?.backdrop_blur);
         }
     }
 }
@@ -994,7 +1180,7 @@ test "builtin terminal selection preserves readable default ink through RGBA com
     for (@import("../config/theme_presets.zig").ids) |id| {
         selectTokens(@import("../config/theme_registry.zig").builtinTokens(id));
         const terminal = @import("../config/theme_presets.zig").terminalDefaults(id).?;
-        const foreground = tokenColor(terminal.foreground);
+        const selected_ink = tokenColor(terminal.selection_fg orelse terminal.foreground);
         const selection = tokenColor(terminal.selection);
         for ([_]bool{ false, true }) |image| {
             _ = setMaterialVisible(image);
@@ -1010,7 +1196,7 @@ test "builtin terminal selection preserves readable default ink through RGBA com
                     const background = patchPaint(c.surface_1, parent);
                     // Selection alpha is part of the palette, including the
                     // translucent product Dark/Light selections.
-                    const selected_contrast = contrast(foreground, patchPaint(selection, background));
+                    const selected_contrast = contrast(selected_ink, patchPaint(selection, background));
                     if (selected_contrast < 4.5) std.debug.print("selection contrast: {s}, image={}, T={d}, gray={d}: {d}\n", .{ id, image, transparency, gray, selected_contrast });
                     try std.testing.expect(selected_contrast >= 4.5);
                 }

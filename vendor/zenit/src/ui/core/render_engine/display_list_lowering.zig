@@ -48,7 +48,12 @@ fn isControlItem(item: display_list_mod.DisplayItem) bool {
 pub fn appendLoweredBoth(cx: *RenderContext, item: display_list_mod.DisplayItem) !void {
     if (cx.capture_lowered) |sink| {
         var frozen = item;
-        frozen.headerPtr().* = .{ .already_lowered = true, .transform_id = INVALID_ID, .node_id = INVALID_ID };
+        frozen.headerPtr().* = .{
+            .already_lowered = true,
+            .paint_display_p3 = item.header().paint_display_p3,
+            .transform_id = INVALID_ID,
+            .node_id = INVALID_ID,
+        };
         try sink.append(cx.allocator, frozen);
     }
     var paint_item = gpu_draw_shadow.lowerDisplayItem(item);
@@ -567,6 +572,10 @@ fn appendDisplayItemsToRenderListInternal(
                             .monospace_char_width = it.monospace_char_width * scale,
                             .use_italic_font = it.use_italic_font,
                             .font_smoothing = it.font_smoothing,
+                            .font_ligatures = it.font_ligatures,
+                            .bg_hint_rgba = it.bg_hint_rgba,
+                            .linear_correction = it.linear_correction,
+                            .display_p3 = it.display_p3,
                             .spans = it.spans,
                             .blob_id = it.blob_id,
                             .blob_content_hash = it.blob_content_hash,

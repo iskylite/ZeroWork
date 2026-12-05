@@ -148,13 +148,10 @@ pub const Document = struct {
         self.top = lo -| 1;
         self.pixel_offset = origin - rowOrigin(doc, self.top);
     }
-    /// Positive pixels move toward newer output. Only the UI document moves;
-    /// the PTY geometry and alternate-screen input protocol stay unchanged.
-    pub fn scrollPixels(self: *Document, pixels: f32) !void {
-        if (!std.math.isFinite(pixels) or pixels == 0) return;
+    fn prepareViewportScroll(self: *Document) !bool {
         var native = try self.raw.snapshot(self.allocator);
         defer native.deinit(self.allocator);
-        if (native.projection.modes.alternate_screen) return;
+        if (native.projection.modes.alternate_screen) return false;
         self.height = native.projection.rows;
         try self.rebuild(&native);
         // A preview or an older complete capture cannot establish the current
@@ -165,14 +162,51 @@ pub const Document = struct {
             self.top = @intCast(native.projection.scrollback.viewport_offset);
             self.follow = native.projection.scrollback.viewport_offset + native.projection.scrollback.viewport_rows >= native.projection.scrollback.total_rows;
         }
+        return true;
+    }
+
+    /// Positive pixels move toward newer output. The presentation document
+    /// moves independently of PTY geometry and alternate-screen input.
+    pub fn scrollPixels(self: *Document, pixels: f32) !void {
+        if (!std.math.isFinite(pixels) or pixels == 0 or !try self.prepareViewportScroll()) return;
         const doc = &self.cached.?;
         const maximum = self.maxPixelOrigin(doc);
         const previous = if (self.follow) maximum else rowOrigin(doc, self.top) + self.pixel_offset;
-        const origin = std.math.clamp(previous + pixels, 0, maximum);
+        self.moveScrollOrigin(doc, std.math.clamp(previous + pixels, 0, maximum), maximum);
+    }
+
+    pub fn scrollRows(self: *Document, delta: i32) !void {
+        if (delta == 0 or !try self.prepareViewportScroll()) return;
+        const doc = &self.cached.?;
+        const maximum = self.maxPixelOrigin(doc);
+        const target = @as(i64, @intCast(self.top)) + delta;
+        const origin = if (target >= doc.rows.len)
+            maximum
+        else
+            @min(rowOrigin(doc, @intCast(@max(0, target))), maximum);
+        self.moveScrollOrigin(doc, origin, maximum);
+    }
+
+    fn moveScrollOrigin(self: *Document, doc: *const search.Document, origin: f32, maximum: f32) void {
         self.locatePixel(doc, origin);
         self.pixel_scrolling = true;
         self.follow = origin == maximum;
     }
+
+    /// Move toward the nearest real row boundary without changing row identity
+    /// until that boundary is crossed. The follow position can itself be partial.
+    pub fn settleScroll(self: *Document, fraction: f32) bool {
+        if (!self.pixel_scrolling or self.alternate or self.follow or self.pixel_offset <= 0) return false;
+        const doc = if (self.cached) |*value| value else return false;
+        const maximum = self.maxPixelOrigin(doc);
+        const lower = rowOrigin(doc, self.top);
+        const upper = if (self.top + 1 < doc.rows.len) @min(rowOrigin(doc, self.top + 1), maximum) else maximum;
+        const current = lower + self.pixel_offset;
+        const target = if (current - lower <= upper - current) lower else upper;
+        self.moveScrollOrigin(doc, current + (target - current) * fraction, maximum);
+        return true;
+    }
+
     pub fn service(self: *Document) terminal.Service {
         return .{ .binding = self.raw.binding, .context = self, .vtable = &vtable };
     }

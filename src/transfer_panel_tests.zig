@@ -52,6 +52,7 @@ test {
     _ = @import("wizard_tests.zig");
     _ = @import("wizard_probe_tests.zig");
     _ = @import("settings_content_tests.zig");
+    _ = @import("config/settings_styles.zig");
     _ = @import("plugin_settings_v3_tests.zig");
     _ = @import("settings_transfer_budget_tests.zig");
     _ = @import("settings_transfer_defaults_tests.zig");
@@ -113,6 +114,10 @@ test {
     _ = @import("vt/ssh_worker.zig");
     _ = @import("ui/tab_rename.zig");
     _ = @import("ui/tab_picker.zig");
+    _ = @import("ui/workspace_command_palette.zig");
+    _ = @import("ui/workspace_chrome.zig");
+    _ = @import("ui/notification_placement.zig");
+    _ = @import("config/settings_navigation.zig");
     _ = @import("ui/workspace.zig");
     _ = @import("ui/application_host.zig");
     _ = @import("ui/multiwindow_test_routes.zig");

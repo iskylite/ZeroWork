@@ -8,6 +8,7 @@ const notifications = host.notifications;
 const S = @import("notification_styles.zig");
 const theme = @import("app_theme.zig");
 const layout = @import("notification_placement.zig");
+const Position = @import("../config/config.zig").NotificationPosition;
 const Countdown = @import("notification_countdown.zig").View;
 const component_name = "HostNotificationPresenter";
 
@@ -82,9 +83,21 @@ const Action = struct {
 pub const Placement = struct {
     /// App bounds (the V3 #app), independent of sidebar/content layout.
     content: ui.ComputedRect,
+    position: Position = .top_right,
     /// Already open popovers and captured-pointer areas in window coordinates.
     avoid: []const ui.ComputedRect = &.{},
 };
+fn toastActionInk(primary: bool) ui.Color {
+    const colors = theme.current();
+    return if (primary) theme.actionForeground(colors.action_accent) else colors.accent_ink;
+}
+
+fn toastActionStyle(primary: bool) ui.BoxStyle {
+    var style = @import("notification_history_styles.zig").action();
+    style.text_color = toastActionInk(primary);
+    return style;
+}
+
 pub const Presenter = struct {
     cx: *ui.Cx,
     host: *host.Host,
@@ -174,9 +187,9 @@ pub const Presenter = struct {
             card.behavior.events.on_hover = cx.on(Slot, slot, Slot.pointerChanged);
             card.behavior.events.on_leave = cx.on(Slot, slot, Slot.pointerChanged);
             inline for (&slot.actions, 0..) |*action, j| {
-                const button = try ui.widgets.Button(.{ .a11y_label = "通知操作", .variant = if (j == 0) .primary else .secondary, .size = .xs, .base_style = @import("notification_history_styles.zig").action(), .hover_style = .{ .background = theme.states().hover }, .on_click = cx.on(Action, action, Action.invoke) }).mount(scope, cx);
+                const button = try ui.widgets.Button(.{ .a11y_label = "通知操作", .variant = if (j == 0) .primary else .secondary, .size = .xs, .base_style = try theme.paintSignal(ui.BoxStyle, cx, scope, toastActionStyle, .{j == 0}), .on_click = cx.on(Action, action, Action.invoke) }).mount(scope, cx);
                 const label = try ui.textStyled(cx, S.actionLabel, "");
-                label.setTextColor(if (j == 0) theme.actionForeground(theme.current().action_accent) else theme.current().accent_ink);
+                label.setTextColor(toastActionInk(j == 0));
                 label.setStyleInline(cx.allocator, .{ .height = .{ .px = 18 }, .min_width = 0, .flex_shrink = 1 });
                 try button.appendChild(cx.allocator, label);
                 action.* = .{ .slot = slot, .index = j, .root = button, .label = label };
@@ -209,13 +222,16 @@ pub const Presenter = struct {
             slot.source.setTextColor(colors.fg_2);
             slot.detail.setTextColor(colors.fg_2);
             slot.countdown_view.retheme();
-            for (slot.actions, 0..) |action, j| action.label.setTextColor(if (j == 0) theme.actionForeground(colors.action_accent) else colors.accent_ink);
+            for (slot.actions, 0..) |action, j| action.label.setTextColor(toastActionInk(j == 0));
         };
         var records: [3]*const notifications.NotificationRecord = undefined;
         const count = self.host.coordinator.visibleNotifications(@backingInt(self.window_id), now_ms, window_focused, &records);
         const available = @max(0, placement.content.w - 2 * layout.edge);
         const width = @min(S.width, available);
         self.root.setStyle(self.cx.allocator, .width, .{ .px = width });
+        const vertical_inset = layout.verticalInset(placement.position);
+        const origin = @min(vertical_inset, @max(layout.clearance, placement.content.h - 2 * layout.clearance));
+        const available_height = @max(0, placement.content.h - origin - layout.clearance);
         for (&self.slots, 0..) |*slot, i| {
             if (i >= count or width <= 0) {
                 if (slot.fact_id != null) slot.cancelPress();
@@ -292,7 +308,7 @@ pub const Presenter = struct {
             defer self.cx.allocator.free(identified);
             try setLine(self.cx, slot.source, identified);
             slot.source.setDisplay(if (identified.len == 0) .none else .flex);
-            const card_limit = @min(@as(f32, 360), @max(1, placement.content.h - layout.top - layout.clearance));
+            const card_limit = @min(@as(f32, 360), @max(1, available_height));
             const header_height = @max(@as(f32, 18), slot.header.globalRect().h);
             const footer_height = @max(@as(f32, 30), slot.footer.globalRect().h);
             slot.root.setStyle(self.cx.allocator, .max_height, card_limit);
@@ -312,14 +328,11 @@ pub const Presenter = struct {
         for (placement.avoid[0..obstacle_count], obstacles[0..obstacle_count]) |rect, *obstacle| {
             obstacle.* = .{ .x = rect.x, .y = rect.y, .w = rect.w, .h = rect.h };
         }
-        const content = placement.content;
         // A stack can contain maximum-length facts. Preserve
         // their content behind a native scroll viewport instead of overflowing.
-        const origin = @min(layout.top, @max(layout.clearance, content.h - 2 * layout.clearance));
-        const viewport_height = @min(height, @max(0, content.h - origin - layout.clearance));
+        const viewport_height = @min(height, available_height);
         self.viewport.setStyle(self.cx.allocator, .height, .{ .px = viewport_height });
-        const position = layout.position(.{ .x = content.x, .y = content.y, .w = content.w, .h = content.h }, width, viewport_height, obstacles[0..obstacle_count]);
-        self.root.setStyle(self.cx.allocator, .inset, .{ .left = .{ .px = position.x }, .top = .{ .px = position.y } });
+        const position = S.placeOverlay(self.cx, self.root, placement.content, width, viewport_height, placement.position);
         var covered = false;
         for (obstacles[0..obstacle_count]) |obstacle| {
             if (obstacle.w > 0 and obstacle.h > 0 and !layout.separated(position, obstacle)) {
@@ -378,7 +391,7 @@ pub fn acknowledgeAt(cx: *ui.Cx, anchor: ui.ComputedRect, message: []const u8) !
     if (anchor.w <= 0 or anchor.h <= 0 or message.len == 0) return error.InvalidAcknowledgmentAnchor;
     const slot = try cx.state(LocalReceiptSlot, std.hash.Wyhash.hash(0, "ZeroWork.localFeedback"), .{});
     if (slot.value == null) {
-        const root = try ui.box(cx, .{ .position = .absolute, .direction = .row, .width = .{ .fit = .{} }, .height = .{ .fit = .{} }, .max_width = 280, .padding = .{ .left = 10, .right = 10, .top = 7, .bottom = 7 }, .background = theme.current().overlay, .glass = theme.overlayGlass(), .border = .{ .width = 0, .color = ui.Color.TRANSPARENT, .radius = 9 }, .shadow = .{ .color = theme.current().shadow, .blur = 28, .offset_y = 10 }, .hit_behavior = .pass_through, .z_index = 150 }, .{});
+        const root = try ui.box(cx, .{ .position = .absolute, .direction = .row, .width = .{ .fit = .{} }, .height = .{ .fit = .{} }, .max_width = 280, .padding = .{ .left = 10, .right = 10, .top = 7, .bottom = 7 }, .background = theme.current().overlay, .glass = theme.toastGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 9 }, .shadow = .{ .color = theme.current().shadow, .blur = 28, .offset_y = 10 }, .hit_behavior = .pass_through, .z_index = 150 }, .{});
         root.meta.ownership.meta.test_id = "notifications.local";
         root.behavior.interaction.a11y = .{ .role = .status, .live = "polite" };
         const label = try ui.textStyled(cx, S.actionLabel, "");
@@ -394,7 +407,7 @@ pub fn acknowledgeAt(cx: *ui.Cx, anchor: ui.ComputedRect, message: []const u8) !
     value.expires_ms = (try host.localClock()).monotonic_ms + 2000;
     try value.label.setTextContent(cx.allocator, message);
     value.label.setTextColor(theme.current().fg_1);
-    value.root.setStyleInline(cx.allocator, .{ .background = theme.current().overlay, .glass = theme.overlayGlass() });
+    value.root.setStyleInline(cx.allocator, .{ .background = theme.current().overlay, .glass = theme.toastGlass() });
     value.root.setDisplay(.flex);
     cx.requestRedraw();
 }

@@ -845,6 +845,20 @@ static void verifyResizeCursors(WindowWrapper *w) {
     fprintf(stderr, "PASS: native grab, grabbing, four resize axes, reset and cached macOS 14 diagonal artwork\n");
 }
 
+static void verifyDisplayP3(WindowWrapper *w) {
+    CAMetalLayer *layer = w.metalView.metalLayer;
+    assert(layer.pixelFormat == MTLPixelFormatBGRA8Unorm);
+    CGColorSpaceRef monitor = w.window.screen.colorSpace.CGColorSpace;
+    const BOOL supported = monitor && CGColorSpaceIsWideGamutRGB(monitor);
+    assert(macos_update_display_p3((__bridge void *)w, 1) == supported);
+    assert(CFEqual(CGColorSpaceGetName(layer.colorspace), supported ? kCGColorSpaceDisplayP3 : kCGColorSpaceSRGB));
+    assert(layer.pixelFormat == MTLPixelFormatBGRA8Unorm);
+    assert(macos_update_display_p3((__bridge void *)w, 0) == 0);
+    assert(CFEqual(CGColorSpaceGetName(layer.colorspace), kCGColorSpaceSRGB));
+    assert(layer.pixelFormat == MTLPixelFormatBGRA8Unorm);
+    fprintf(stderr, "PASS: actual screen %s wide gamut; forced fallback restores sRGB on BGRA8Unorm\n", supported ? "supports" : "does not support");
+}
+
 int main(int argc, const char **argv) {
     @autoreleasepool {
         testScrollDeltaUnits();
@@ -852,6 +866,12 @@ int main(int argc, const char **argv) {
         void *ptr = macos_create_window(400, 240, "zenit input pump regression");
         assert(ptr);
         WindowWrapper *w = (__bridge WindowWrapper *)ptr;
+        if (argc == 2 && strcmp(argv[1], "--color-space-only") == 0) {
+            verifyDisplayP3(w);
+            macos_destroy_window(ptr);
+            return 0;
+        }
+        verifyDisplayP3(w);
         verifyResizeCursors(w);
         if (argc == 2 && strcmp(argv[1], "--cursors-only") == 0) {
             macos_destroy_window(ptr);

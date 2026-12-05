@@ -486,6 +486,15 @@ pub fn build(b: *std.Build) void {
     const root_test_run = std.Build.Step.Run.create(b, "run unit and contract tests");
     root_test_run.addFileArg(root_test_binary);
     root_test_step.dependOn(&root_test_run.step);
+    const coretext_storage = b.addSystemCommand(&.{"bash"});
+    coretext_storage.addFileArg(zenit_dep.path("scripts/test_coretext_storage.sh"));
+    coretext_storage.addArg("--ligature-font");
+    coretext_storage.addFileArg(b.path("assets/fonts/FiraCode-Regular.ttf"));
+    coretext_storage.addFileInput(zenit_dep.path("native/macos/tests/coretext_storage_test.m"));
+    coretext_storage.addFileInput(zenit_dep.path("native/macos/coretext_bridge.m"));
+    coretext_storage.setName("CoreText storage and subpixel rasterization");
+    root_test_step.dependOn(&coretext_storage.step);
+    b.step("test-coretext", "Run native CoreText storage and rasterization tests").dependOn(&coretext_storage.step);
     // Every Security entry point is mocked: this regression cannot access a
     // user's Keychain or display authentication UI.
     const native_credentials = b.addSystemCommand(&.{ "xcrun", "clang", "-Wall", "-Wextra", "-Werror" });

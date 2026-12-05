@@ -9,6 +9,8 @@ pub const keys = [_]ConfigKey{
     .{ .page = "终端配置", .section = "ui", .key = "font_size" },
     .{ .page = "终端配置", .section = "ui", .key = "font_weight" },
     .{ .page = "终端配置", .section = "ui", .key = "line_height" },
+    .{ .page = "终端配置", .section = "ui", .key = "font_smoothing" },
+    .{ .page = "终端配置", .section = "ui", .key = "text_linear_correction" },
     .{ .page = "终端配置", .section = "ui", .key = "cursor_style" },
     .{ .page = "终端配置", .section = "ui", .key = "sidebar_collapsed" },
     .{ .page = "终端配置", .section = "ui", .key = "input_line_highlight" },
@@ -51,6 +53,8 @@ pub const keys = [_]ConfigKey{
     .{ .page = "数据与日志", .section = "log", .key = "export_format" },
     .{ .page = "终端配置", .section = "completion", .key = "enabled" },
     .{ .page = "外观主题", .section = "ui.materials", .key = "blur_px" },
+    .{ .page = "外观主题", .section = "ui.materials", .key = "surface_style" },
+    .{ .page = "外观主题", .section = "ui", .key = "density" },
     .{ .page = "外观主题", .section = "ui.materials.background", .key = "enabled" },
     .{ .page = "外观主题", .section = "ui.materials.background", .key = "path" },
     .{ .page = "外观主题", .section = "ui.materials.background", .key = "source" },
@@ -77,6 +81,16 @@ pub const keys = [_]ConfigKey{
     .{ .page = "AI 子 Agent", .section = "ai", .key = "swarm_stall_minutes" },
     .{ .page = "AI 子 Agent", .section = "ai", .key = "swarm_stall_parent_minutes" },
     .{ .page = "AI 子 Agent", .section = "ai", .key = "boost_max_rounds" },
+    .{ .page = "终端配置", .section = "ui", .key = "minimum_contrast" },
+    .{ .page = "终端配置", .section = "ui", .key = "force_theme_palette" },
+    .{ .page = "终端配置", .section = "ui", .key = "use_display_p3" },
+    .{ .page = "终端配置", .section = "ui", .key = "letter_spacing" },
+    .{ .page = "终端配置", .section = "ui", .key = "font_ligatures" },
+    .{ .page = "终端配置", .section = "ui", .key = "padding_fill" },
+    .{ .page = "终端配置", .section = "ui", .key = "copy_pulse" },
+    .{ .page = "终端配置", .section = "ui", .key = "smooth_scroll" },
+    .{ .page = "外观主题", .section = "ui", .key = "toolbar_behavior" },
+    .{ .page = "通知", .section = "notify", .key = "position" },
 };
 pub const sections = [_][]const u8{ "ui", "ui.materials", "ui.materials.background", "completion", "transfer", "ssh", "ai", "log", "notify", "updates" };
 
@@ -134,15 +148,15 @@ test "settings page map covers thirteen documented pages" {
     var buffer: [2048]u8 = undefined;
     const text = try formatPages(&buffer);
     try std.testing.expect(std.mem.indexOf(u8, text, "AI 模型服务 [ai]") != null);
-    try std.testing.expectEqual(@as(usize, 74), keys.len);
+    try std.testing.expectEqual(@as(usize, 88), keys.len);
     try std.testing.expect(keyExists("ai", "child_context_mode"));
     try std.testing.expect(keyExists("ai", "child_reuse_policy"));
     try std.testing.expect(keyExists("ai", "step_display"));
     try std.testing.expect(keyExists("ai", "follow_up_mode"));
     try std.testing.expectEqualStrings("line_height", keys[5].key);
-    try std.testing.expectEqualStrings("permission_mode", keys[20].key);
-    try std.testing.expectEqualStrings("error_hint", keys[22].key);
-    try std.testing.expectEqualStrings("checkpoint_sec", keys[24].key);
+    try std.testing.expectEqualStrings("permission_mode", keys[22].key);
+    try std.testing.expectEqualStrings("error_hint", keys[24].key);
+    try std.testing.expectEqualStrings("checkpoint_sec", keys[26].key);
     try std.testing.expect(keyExists("ai", "error_hint"));
     try std.testing.expect(!keyExists("ai", "not_a_setting"));
 }

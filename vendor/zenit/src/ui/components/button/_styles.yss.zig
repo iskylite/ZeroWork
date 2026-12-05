@@ -22,6 +22,7 @@ const ThemeTokens = core.theme.ThemeTokens;
 const ConditionalStyle = @import("../../recipe.zig").ConditionalStyle;
 const shell = @import("../control_shell/mod.zig");
 const spinner = @import("../spinner/_styles.yss.zig");
+const material = @import("material.zig");
 
 pub const ButtonVariant = shell.ControlVariant;
 pub const ButtonSize = shell.ControlSize;
@@ -31,6 +32,7 @@ pub const Shape = struct {
     variant: ButtonVariant,
     size: ButtonSize,
     icon_only: bool,
+    icon_tint: ?Color,
     leading_icon: bool,
     disabled: bool,
     block: bool,
@@ -60,16 +62,34 @@ fn conditional(s: Shape, t: *const ThemeTokens) ConditionalStyle {
 pub fn root(s: Shape, t: *const ThemeTokens) ConditionalStyle {
     const cs = conditional(s, t);
     const r = cs.resolve(.{ .is_disabled = s.disabled });
-    const radius: f32 = r.corner_radius.?;
+    const glass_kind: ?material.Kind = if (t.button_glass == .none or s.disabled or r.glass != null)
+        null
+    else switch (s.variant) {
+        .primary, .danger => .tinted,
+        .secondary => .clear,
+        .ghost => if (s.icon_only) .clear else null,
+        .link, .field => null,
+    };
+    const tinted = s.variant == .primary or s.variant == .danger;
+    const radius: f32 = if (t.button_glass != .none and tinted)
+        @max(10, s.style.corner_radius orelse 10)
+    else if (glass_kind != null and s.style.corner_radius == null)
+        999
+    else
+        r.corner_radius.?;
+    const background = if (t.button_glass != .none and s.disabled and tinted)
+        disabledTintedBackground(t)
+    else
+        r.background orelse Color.TRANSPARENT;
     var border: Border = r.border orelse .{};
     border.radius = radius;
     if (r.border_color) |c| border.color = c;
     if (r.border_width) |w| border.width = w;
-    const base: BoxStyle = .{
+    var base: BoxStyle = .{
         .width = if (s.block and !s.icon_only) .{ .grow = .{} } else r.width.?,
         .height = r.height.?,
         .direction = .row,
-        .background = r.background orelse Color.TRANSPARENT,
+        .background = background,
         .border = border,
         .padding = r.padding.?,
         .align_items = .center,
@@ -80,10 +100,30 @@ pub fn root(s: Shape, t: *const ThemeTokens) ConditionalStyle {
         .clip_shape = .{ .rounded_rect = radius },
         .opacity = r.opacity,
         .no_cross_stretch = if (s.block) null else true,
+        .glass = if (!s.disabled and t.button_glass != .none) r.glass else null,
     };
     if (s.disabled) return .{ .base = base };
     const bg = cs.bgColors();
-    return .{ .base = base, .hover = .{ .background = bg.hover }, .active = .{ .background = bg.pressed } };
+    if (glass_kind) |kind| {
+        const text_ink = r.text_color orelse t.tokens.color.fg_primary;
+        const ink = if (s.icon_only) s.icon_tint orelse text_ink else text_ink;
+        const body = bg.normal;
+        // Tool icons stay clean at rest. Their hover/press material is removed
+        // by the normal conditional-style cascade when the pointer leaves.
+        const idle = material.paint(kind, body, ink, .idle, t.button_glass);
+        if (!s.icon_only or kind == .tinted) {
+            base = base.merge(idle);
+        } else if (idle.border_width.? > 0) {
+            base = base.merge(.{ .border_width = idle.border_width, .border_color = idle.border_color });
+        }
+        var hover = material.paint(kind, if (bg.hover.a == 0) t.tokens.color.bg_hover else bg.hover, ink, .hover, t.button_glass);
+        hover.background = bg.hover;
+        var pressed = material.paint(kind, if (bg.pressed.a == 0) t.tokens.color.bg_active else bg.pressed, ink, .pressed, t.button_glass);
+        pressed.background = bg.pressed;
+        const focus = material.paint(kind, if (kind == .tinted) bg.hover else t.tokens.color.bg_focus, ink, .hover, t.button_glass);
+        return .{ .base = base, .hover = hover, .active = pressed, .focus_visible = .{ .glass = focus.glass } };
+    }
+    return .{ .base = base, .hover = .{ .background = bg.hover, .glass = if (t.button_glass == .none) null else if (s.hover_style) |style| style.glass else null }, .active = .{ .background = bg.pressed, .glass = if (t.button_glass == .none) null else if (s.pressed_style) |style| style.glass else null } };
 }
 
 /// Background transitions between normal/hover/pressed states
@@ -107,7 +147,23 @@ fn resolvedLook(l: Look, t: *const ThemeTokens) StyleOverride {
     return config.resolvedConditionalStyle(t).resolve(.{ .is_disabled = l.disabled });
 }
 
+fn disabledTintedBackground(t: *const ThemeTokens) Color {
+    return t.tokens.color.bg_secondary.withAlpha(255);
+}
+
+fn disabledTinted(l: Look, t: *const ThemeTokens) bool {
+    return t.button_glass != .none and l.disabled and (l.variant == .primary or l.variant == .danger);
+}
+
 pub fn textColor(l: Look, t: *const ThemeTokens) Color {
+    if (disabledTinted(l, t)) {
+        const background = disabledTintedBackground(t);
+        const muted = t.tokens.color.fg_tertiary;
+        if (material.contrast(muted, background) >= 4.5) return muted;
+        const foreground = t.tokens.color.fg_primary;
+        if (material.contrast(foreground, background) >= 4.5) return foreground;
+        return if (material.contrast(Color.WHITE, background) >= 4.5) Color.WHITE else Color.BLACK;
+    }
     return l.style.text_color orelse resolvedLook(l, t).text_color orelse Color.hex(0xFFFFFF);
 }
 
@@ -128,7 +184,7 @@ pub fn icon(l: Look, t: *const ThemeTokens) BoxStyle {
 
 /// Icon tint: follows text color when not explicitly provided
 pub fn iconTint(l: Look, t: *const ThemeTokens) Color {
-    return l.tint orelse textColor(l, t);
+    return if (disabledTinted(l, t)) textColor(l, t) else l.tint orelse textColor(l, t);
 }
 
 pub const Slot = struct { size: ButtonSize, icon_only: bool };

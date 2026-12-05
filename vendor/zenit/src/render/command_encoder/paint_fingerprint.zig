@@ -318,6 +318,12 @@ fn hashPaintItem(hasher: *std.hash.Wyhash, it: anytype, comptime glass_address: 
     // skips redraw.
     hasher.update(std.mem.asBytes(&it.text_font_family));
     hasher.update(std.mem.asBytes(&it.text_font_flags));
+    if (@hasField(@TypeOf(it), "paint_display_p3")) hasher.update(&.{@intFromBool(it.paint_display_p3)});
+    hasher.update(&.{@intFromBool(it.text_background_luma != null)});
+    if (it.text_background_luma) |luma| {
+        hasher.update(&.{ luma, @intFromBool(it.text_background_display_p3) });
+        if (@hasField(@TypeOf(it), "text_background_color")) hasher.update(std.mem.asBytes(&it.text_background_color));
+    }
     hasher.update(std.mem.asBytes(&it.text_raster_policy));
     // Image/icon identity. text's resource_handle is blob_id (shaping cache handle); pixels
     // determined

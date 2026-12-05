@@ -3082,6 +3082,14 @@ pub const TextProps = struct {
     /// that reproduces iOS, which draws glyphs unsmoothed (macOS smoothing put 23-46 % more ink
     /// on the iOS tab bar labels). Rendering only: layout is unchanged.
     font_smoothing: bool = true,
+    /// Control CoreText ligatures, including programming alternates. Null leaves font defaults.
+    font_ligatures: ?bool = null,
+    /// Composited background color for grayscale glyph coverage correction. Its alpha is ignored.
+    bg_hint_rgba: ?Color = null,
+    /// Opt in to background-aware linear coverage on Metal. Requires a background hint.
+    linear_correction: bool = false,
+    /// Use Display P3 luminance coefficients for the foreground and background hint.
+    display_p3: bool = false,
     /// Strikethrough
     strikethrough: bool = false,
     /// Monospace char width (>0 enables fast path: single shape pass +

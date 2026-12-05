@@ -136,9 +136,9 @@ pub const View = struct {
         try path_row.appendChild(cx.allocator, go_hint.wrapper);
         try self.surface.appendChild(cx.allocator, path_row);
         var filter = try ui.widgets.Input(.{ .value = self.filter, .placeholder = "筛选当前目录的文件名…", .on_change = cx.on(View, self, filterChanged) }).mountResult(scope, cx);
-        @import("app_theme.zig").styleInput(filter);
         filter.input_container.setStyleInline(cx.allocator, S.input());
         @import("ai_composer_controls_styles.zig").tuneInput(&filter);
+        @import("search_glass.zig").bindInput(filter);
         filter.node.meta.ownership.meta.test_id = "ai.remote.filter";
         try self.surface.appendChild(cx.allocator, filter.node);
         const list = try ui.widgets.VirtualList(.{ .item_count = self.count, .data_version = self.version, .item_height = 43, .height = 129, .overscan = 1 }).rows(self, renderRow).viewMount(scope, cx);

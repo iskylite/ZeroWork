@@ -222,7 +222,7 @@ pub const View = struct {
         self.glance = try ui.widgets.Popover(.{ .group = @import("floating_surface.zig").workspace_popup, .trigger = .manual, .position = .bottom_start, .flip = false, .shift_main_axis = false, .viewport_padding = 0, .width = @as(f32, 260), .max_width = @as(f32, 260), .constrain_width_to_viewport = false, .size_policy = .fit_content, .offset = .{ .static = 0 }, .enter_transition = .none, .exit_transition = .none, .anchor = .{ .virtual = .{ .ctx = self, .getRect = glanceAnchor } } }).mount(scope, cx);
         self.glance.trigger.setDisplay(.none);
         self.glance.content.meta.ownership.meta.test_id = "workspace.mascot.preview";
-        self.glance.content.setStyleInline(cx.allocator, .{ .width = .fill(), .padding = ui.Padding.all(12), .gap = 5, .background = theme.current().overlay, .glass = theme.overlayGlass(), .border = .{ .radius = 11 }, .shadow = .{ .offset_y = 8, .blur = 18, .color = theme.current().shadow } });
+        self.glance.content.setStyleInline(cx.allocator, .{ .width = .fill(), .padding = ui.Padding.all(12), .gap = 5, .background = theme.current().overlay, .glass = theme.popoverGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 11 }, .shadow = .{ .offset_y = 8, .blur = 18, .color = theme.current().shadow } });
         self.glance_title = try ui.text(cx, "", .{ .font_size = 13, .font_weight = 600, .color = theme.current().fg_1, .wrap = .word });
         self.glance_detail = try ui.text(cx, "", .{ .font_size = 12, .color = theme.current().fg_1, .wrap = .word });
         self.glance_meta = try ui.text(cx, "", .{ .font_size = 11, .color = theme.current().fg_2, .wrap = .word });

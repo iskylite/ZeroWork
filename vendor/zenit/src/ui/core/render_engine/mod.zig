@@ -1776,6 +1776,7 @@ fn buildNodeExecutionState(
     const auto_stabilize_text = retained_runtime.has_active_transform_animation and retained_runtime.content_flags.has_text;
 
     return .{
+        .paint_display_p3 = node.frame_state.state_bits.flags.paint_display_p3,
         .retained_runtime = retained_runtime,
         .retained_ids = retained_ids,
         .content_state = content_state,

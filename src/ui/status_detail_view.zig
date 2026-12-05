@@ -57,7 +57,7 @@ pub const View = struct {
         self.title.meta.ownership.meta.test_id = "status.detail.title";
         try head.appendChild(cx.allocator, self.title);
         try head.appendChild(cx.allocator, try ui.spacer(cx));
-        const close = try ui.widgets.Button(.{ .a11y_label = "关闭状态详情", .variant = .ghost, .base_style = styles.close(false), .hover_style = styles.hover(), .on_click = cx.on(View, self, hide) }).mount(popup.scope, cx);
+        const close = try ui.widgets.Button(.{ .icon_only = true, .a11y_label = "关闭状态详情", .variant = .ghost, .base_style = styles.close(false), .hover_style = styles.hover(), .on_click = cx.on(View, self, hide) }).mount(popup.scope, cx);
         self.close_button = close;
         self.close_icon = try ui.iconTint(cx, ui.icons.x, styles.theme.current().fg_2, styles.icon(14));
         try close.appendChild(cx.allocator, self.close_icon);

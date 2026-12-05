@@ -8,6 +8,8 @@ pub const default_id = "dark";
 pub const reset_id = "sauber";
 pub const Source = enum { builtin, imported };
 pub const Filter = enum { all, favorites, imported };
+pub const Appearance = enum { dark, light };
+pub const Category = enum { zerowork, rex, classic, imported };
 pub const UiTokens = struct {
     // Filled-action roles are independent of link/icon accents. Zero derives
     // compatible colours for imported and legacy palettes.
@@ -48,6 +50,21 @@ pub const Record = struct {
     staged_for: ?u64 = null,
     favorite: bool = false,
     revision: u64 = 1,
+
+    pub fn appearance(self: Record) Appearance {
+        if (presets.rex(self.id)) |preset| return preset.appearance;
+        const bg = self.theme.bg;
+        const weighted = (bg >> 24) * 299 + ((bg >> 16) & 255) * 587 + ((bg >> 8) & 255) * 114;
+        return if (weighted < 128000) .dark else .light;
+    }
+
+    pub fn category(self: Record) Category {
+        if (self.source_kind == .imported) return .imported;
+        if (presets.rex(self.id) != null) return .rex;
+        for (presets.legacy_ids ++ presets.classic_ids) |classic|
+            if (std.mem.eql(u8, self.id, classic)) return .classic;
+        return .zerowork;
+    }
 
     fn deinit(self: *Record, allocator: std.mem.Allocator) void {
         allocator.free(self.id);
@@ -239,10 +256,7 @@ pub const Registry = struct {
     pub fn matches(record: Record, filter: Filter, query: []const u8) bool {
         if (filter == .favorites and !record.favorite) return false;
         if (filter == .imported and record.source_kind != .imported) return false;
-        if (query.len > record.theme.name.len) return false;
-        for (0..record.theme.name.len - query.len + 1) |i|
-            if (std.ascii.eqlIgnoreCase(record.theme.name[i..][0..query.len], query)) return true;
-        return false;
+        return std.ascii.findIgnoreCase(record.theme.name, query) != null or std.ascii.findIgnoreCase(record.id, query) != null;
     }
     /// Parsing belongs on a bounded worker. The result owns every byte and may
     /// be released without touching the registry if its request became stale.
@@ -392,6 +406,8 @@ pub const LibraryState = struct {
     draft_theme_id: []const u8,
     query: []const u8 = "",
     filter: Filter = .all,
+    appearance: ?Appearance = null,
+    category: ?Category = null,
     scroll: f32 = 0,
     selected_id: []const u8,
     registry_revision: u64,
@@ -477,6 +493,7 @@ fn builtinAnsi(id: []const u8) [16]u32 {
 }
 
 fn builtinTheme(id: []const u8) importer.Theme {
+    if (presets.rex(id)) |preset| return preset.theme;
     const colors = builtinTokens(id);
     var result: importer.Theme = .{ .name = "Vanta Dark", .bg = colors.terminal, .fg = colors.fg_1, .cursor = 0x818cf8ff, .selection = colors.selection, .ansi = builtinAnsi(id) };
     if (std.mem.eql(u8, id, "light")) {
@@ -648,7 +665,8 @@ test "builtin terminal palettes keep distinct ANSI hues and canonical classic co
         try std.testing.expectEqualSlices(u32, &presets.ansi(UiTokens, id).?, &terminal.ansi);
         // A single-hue UI must still distinguish blue, magenta and cyan output.
         try std.testing.expect(terminal.ansi[4] != terminal.ansi[5]);
-        try std.testing.expect(terminal.ansi[4] != terminal.ansi[6]);
+        try std.testing.expectEqual(presets.isMonochrome(id), terminal.monochrome);
+        try std.testing.expectEqual(terminal.monochrome, terminal.ansi[4] == terminal.ansi[6]);
         try std.testing.expect(terminal.ansi[5] != terminal.ansi[6]);
     }
     try std.testing.expectEqual(@as(u32, 0xbd93f9ff), registry.get("dracula").?.theme.ansi[4]);
@@ -670,4 +688,47 @@ test "imported theme surfaces and status inks follow its palette" {
     try std.testing.expect(colors.surface_1 != builtinTokens("dark").surface_1);
     try std.testing.expect(colors.overlay != colors.surface_1);
     try std.testing.expect(colors.hover != colors.surface_2);
+}
+
+test "Rex themes preserve original terminal colors and browsing metadata" {
+    var registry = try Registry.init(std.testing.allocator);
+    defer registry.deinit();
+    try std.testing.expectEqual(@as(usize, 80), registry.counts().all);
+    try std.testing.expectEqual(@as(usize, 41), presets.rex_ids.len);
+    var dark: usize = 0;
+    var light: usize = 0;
+    for (presets.rex_ids) |id| {
+        const record = registry.get(id).?;
+        try std.testing.expectEqual(Category.rex, record.category());
+        try std.testing.expectEqualDeep(presets.rex(id).?.theme, record.theme);
+        try std.testing.expect(record.theme.cursor_text != null);
+        try std.testing.expect(record.theme.selection_fg != null);
+        try std.testing.expect(record.theme.display_p3 != null);
+        switch (record.appearance()) {
+            .dark => dark += 1,
+            .light => light += 1,
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 27), dark);
+    try std.testing.expectEqual(@as(usize, 14), light);
+    const merino = registry.get("merino-dark").?;
+    try std.testing.expect(Registry.matches(merino.*, .all, "MERINO-D"));
+    try std.testing.expect(Registry.matches(merino.*, .all, "Merino Dark"));
+    try std.testing.expect(!Registry.matches(merino.*, .favorites, "Merino Dark"));
+    try std.testing.expectEqual(Category.zerowork, registry.get("light").?.category());
+    try std.testing.expectEqual(Category.classic, registry.get("dracula").?.category());
+
+    for ([_]struct { id: []const u8, selection: u32, selection_fg: u32, cursor_text: u32 }{
+        .{ .id = "merino-dark", .selection = 0xe6edf3ff, .selection_fg = 0x0d1117ff, .cursor_text = 0xeff8ffff },
+        .{ .id = "merino-light", .selection = 0x1f2328ff, .selection_fg = 0xffffffff, .cursor_text = 0xb6d8ffff },
+        .{ .id = "silver-point-dark", .selection = 0xb4b4b4ff, .selection_fg = 0x1a1a1aff, .cursor_text = 0x1a1a1aff },
+        .{ .id = "silver-point-light", .selection = 0x1a1a1aff, .selection_fg = 0xf4f4f4ff, .cursor_text = 0xf4f4f4ff },
+    }) |expected| {
+        const record = registry.get(expected.id).?;
+        try std.testing.expectEqual(expected.selection, record.theme.selection.?);
+        try std.testing.expectEqual(expected.selection_fg, record.theme.selection_fg.?);
+        try std.testing.expectEqual(expected.cursor_text, record.theme.cursor_text.?);
+        try std.testing.expect(record.theme.selection.? != record.ui_tokens.selection);
+    }
+    try std.testing.expectEqual([3]f32{ 0.053328, 0.066193, 0.089364 }, merino.theme.display_p3.?.selection_fg);
 }

@@ -88,12 +88,12 @@ pub fn image() ui.Style {
     return .{ .position = .absolute, .width = .{ .px = 1 }, .height = .{ .px = 1 }, .flex_shrink = 0, .border = .{ .width = 0, .radius = 0 } };
 }
 pub fn popup() ui.BoxStyle {
-    return .{ .direction = .column, .gap = 0, .padding = ui.Padding.ZERO, .min_width = 0, .background = theme.current().overlay, .glass = theme.overlayGlass(), .border = .{ .width = 0, .radius = 12 }, .shadow = .{ .offset_y = 20, .blur = 50, .color = theme.current().shadow }, .hit_behavior = .@"opaque" };
+    return .{ .direction = .column, .gap = 0, .padding = ui.Padding.ZERO, .min_width = 0, .background = theme.current().overlay, .glass = theme.popoverGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 12 }, .shadow = .{ .offset_y = 20, .blur = 50, .color = theme.current().shadow }, .hit_behavior = .@"opaque" };
 }
 // Same nested menu material as the shared SSH surfaces. bg_primary is an
 // inline workspace material and must not back a Select above another popup.
 pub fn selectDropdown() ui.BoxStyle {
-    return .{ .direction = .column, .gap = 0, .padding = ui.Padding.all(5), .background = theme.layerBackground(2), .glass = theme.overlayGlass(), .border = .{ .width = 0, .radius = 10 }, .corner_radius = 10, .hit_shape = .{ .rounded_rect = 10 }, .clip_shape = .{ .rounded_rect = 10 }, .hit_behavior = .@"opaque", .shadow = .{ .offset_y = 12, .blur = 24, .color = theme.current().shadow } };
+    return .{ .direction = .column, .gap = 0, .padding = ui.Padding.all(5), .background = theme.layerBackground(2), .glass = theme.popoverGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 10 }, .corner_radius = 10, .hit_shape = .{ .rounded_rect = 10 }, .clip_shape = .{ .rounded_rect = 10 }, .hit_behavior = .@"opaque", .shadow = .{ .offset_y = 12, .blur = 24, .color = theme.current().shadow } };
 }
 pub fn selectOption() ui.BoxStyle {
     return .{ .height = .{ .px = 32 }, .min_height = 32, .padding = .{ .top = 7, .bottom = 7, .left = 9, .right = 9 }, .border = .{ .width = 0, .radius = 7 }, .corner_radius = 7, .flex_shrink = 0 };

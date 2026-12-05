@@ -14,7 +14,7 @@ pub fn panelSize(has_records: bool, measured_rows_height: f32, available_width: 
     };
 }
 pub fn panel() ui.BoxStyle {
-    return .{ .position = .absolute, .width = .{ .px = empty_width }, .height = .{ .px = empty_height }, .direction = .column, .gap = 8, .padding = ui.Padding.all(16), .background = theme.current().overlay, .glass = theme.overlayGlass(), .border = .{ .radius = 11 }, .shadow = .{ .blur = 32, .offset_y = 24, .color = theme.current().shadow }, .hit_behavior = .@"opaque", .flex_shrink = 0 };
+    return .{ .position = .absolute, .width = .{ .px = empty_width }, .height = .{ .px = empty_height }, .direction = .column, .gap = 8, .padding = ui.Padding.all(16), .background = theme.current().overlay, .glass = theme.popoverGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 11 }, .shadow = .{ .blur = 32, .offset_y = 24, .color = theme.current().shadow }, .hit_behavior = .@"opaque", .flex_shrink = 0 };
 }
 pub fn text(size: f32, weight: u16, secondary: bool) ui.TextStyle {
     return .{ .font_size = size, .font_weight = weight, .line_height = 18.0 / size, .color = if (secondary) theme.current().fg_2 else theme.current().fg_1, .selectable = false, .text_overflow = .ellipsis };

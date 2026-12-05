@@ -25,12 +25,14 @@ pub fn makeDisplayItemHeaderBorrowed(exec_state: *const NodeExecutionState) disp
         .effect_id = exec_state.retained_ids.effect_id,
         .node_id = exec_state.retained_runtime.node_id,
         .paint_order = exec_state.retained_runtime.paint_order,
+        .paint_display_p3 = exec_state.paint_display_p3,
     };
 }
 
 test "borrowed display headers preserve value API and own their snapshot" {
     // Header construction consumes only the identity fields of the render state.
     var state: NodeExecutionState = undefined;
+    state.paint_display_p3 = false;
     state.retained_ids = .{ .transform_id = 3, .clip_id = 7, .effect_id = 11 };
     state.retained_runtime.node_id = 13;
     state.retained_runtime.paint_order = 17;

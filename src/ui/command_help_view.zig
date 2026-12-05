@@ -14,7 +14,7 @@ pub fn mountCard(cx: *ui.Cx) !*ui.Node {
                 .background = theme.current().overlay,
                 .border = .{ .width = 0, .color = tok.alpha(tok.acc, 26), .radius = 12 }, // rgba(19,69,246,.1)
                 .shadow = .{ .blur = 44, .offset_y = 16, .color = ui.Color.rgba(0x0F, 0x17, 0x2A, 36) }, // rgba(15,23,42,.14)
-                .glass = theme.overlayGlass(),
+                .glass = theme.popoverGlass(),
                 .z_index = 20,
                 .overflow = .hidden,
             };

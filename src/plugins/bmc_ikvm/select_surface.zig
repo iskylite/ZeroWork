@@ -72,7 +72,7 @@ const Surface = struct {
             self.scroll.container.setStyleInline(self.cx.allocator, .{ .height = .{ .px = height } });
             changed = true;
         }
-        const glass = S.theme.overlayGlass();
+        const glass = S.theme.popoverGlass();
         if (self.select.chrome.style.backdrop_blur() != glass.backdrop_blur) {
             self.select.chrome.setStyleInline(self.cx.allocator, .{ .glass = glass });
         }

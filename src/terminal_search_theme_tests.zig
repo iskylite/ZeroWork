@@ -3,6 +3,7 @@ const std = @import("std");
 const ui = @import("ui");
 const Search = @import("ui/terminal_search.zig");
 const theme = @import("ui/app_theme.zig");
+const search_glass = @import("ui/search_glass.zig");
 const Publication = @import("ui/shell_styles.zig").ThemePublication;
 
 fn frames(cx: *ui.Cx) void {
@@ -59,10 +60,13 @@ const Receipt = struct {
 test "terminal search global publication repaints hidden and visible view without losing query selection or owner focus" {
     const old_name = theme.currentName();
     const old_material = theme.materialVisible();
+    const old_preferences = ui.a11y.preferences.current();
     defer {
         theme.select(old_name);
         _ = theme.setMaterialVisible(old_material);
+        ui.a11y.preferences.set(old_preferences);
     }
+    ui.a11y.preferences.set(.{});
     theme.select(.dark);
     _ = theme.setMaterialVisible(false);
     const cx = try ui.Cx.init(std.testing.allocator, std.testing.io);
@@ -120,10 +124,19 @@ test "terminal search global publication repaints hidden and visible view withou
         try std.testing.expectEqual(theme.current().overlay, view.root.getBackground());
         try std.testing.expectEqual(theme.current().fg_2, view.count.getText().?.color);
         try std.testing.expectEqual(theme.current().fg_2, input_state.placeholder_color.?);
-        try std.testing.expectEqual(theme.states().focus, view.input_result.input_container.getBackground());
+        const well = view.input_result.input_container;
+        const focus_paint = search_glass.style(@import("ui/terminal_search_styles.zig").field_height / 2, true);
+        try std.testing.expectEqual(focus_paint.background.?, well.getBackground());
+        try std.testing.expectEqual(focus_paint.border.?.width, well.style.border.width);
+        try std.testing.expectEqual(focus_paint.border.?.color, well.style.border.color);
+        try std.testing.expectEqual(focus_paint.border.?.radius, well.style.effectiveRadius());
+        try std.testing.expectEqual(focus_paint.glass.?, well.style.glass_params().?);
         try std.testing.expectEqual(theme.current().fg_1, input_state.text_display_node.?.getText().?.color);
         for (view.actions) |action| {
             try std.testing.expectEqual(ui.Color.TRANSPARENT, action.getBackground());
+            try std.testing.expectEqual(@as(f32, 12), action.style.effectiveRadius());
+            try std.testing.expectEqual(@as(f32, 24), action.globalRect().w);
+            try std.testing.expectEqual(@as(f32, 24), action.globalRect().h);
             try std.testing.expect(try expectIconTint(action, theme.current().fg_2) > 0);
         }
         try std.testing.expectEqualStrings("red", input_state.getText());
@@ -140,6 +153,14 @@ test "terminal search global publication repaints hidden and visible view withou
         try std.testing.expectEqualDeep(geometry, view.root.globalRect());
         try std.testing.expectEqual(@as(usize, 0), receipt.next_calls + receipt.previous_calls + receipt.close_calls);
     }
+    ui.a11y.preferences.set(.{ .reduce_transparency = true, .increase_contrast = true });
+    frames(cx);
+    const matte = view.input_result.input_container;
+    try std.testing.expect(matte.style.glass_params() == null);
+    try std.testing.expectEqual(@as(u8, 255), matte.getBackground().a);
+    try std.testing.expectEqual(@as(f32, 1), matte.style.border.width);
+    try std.testing.expectEqual(input_state, view.input_result.state);
+    try std.testing.expectEqual(anchor, input_state.selection_anchor);
     cx.handleKeyDown(.@"return", .{});
     frames(cx);
     try std.testing.expectEqual(@as(usize, 1), receipt.next_calls);

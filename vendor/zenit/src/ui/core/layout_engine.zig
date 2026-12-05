@@ -307,6 +307,7 @@ pub const DrawnTextMeasureFn = *const fn (
     font_family: u16,
     use_symbols: bool,
     monospace_char_width: f32,
+    font_ligatures: ?bool,
 ) ?f32;
 
 var g_shape_font_resolver: ?ShapeFontResolveFn = null;
@@ -398,7 +399,7 @@ pub fn beginExternalShapeMeasure(
 }
 
 fn shapeMeasureBridge(text: []const u8, font_size: f32, font_weight: u16, use_italic: bool, use_monospace: bool) f32 {
-    return shapeViaPipeline(g_active_shaping_cache, g_active_font_system, text, font_size, font_weight, use_italic, use_monospace, 0, false, 0) orelse std.math.nan(f32);
+    return shapeViaPipeline(g_active_shaping_cache, g_active_font_system, text, font_size, font_weight, use_italic, use_monospace, 0, false, 0, null) orelse std.math.nan(f32);
 }
 
 /// cx-aware variant, spans empty -> GlyphRun pipeline (cache hit direct return
@@ -427,7 +428,7 @@ fn measureIntrinsicTextWidthCtx(
     }
     // Single-line measure no spans -> GlyphRun pipeline fast path
     if (layout_spans.len == 0) {
-        if (shapeViaPipeline(cache, fs, t.content, t.font_size, t.font_weight, t.use_italic_font, t.use_monospace_font, t.font_family, t.use_symbols_font, t.monospace_char_width)) |w| {
+        if (shapeViaPipeline(cache, fs, t.content, t.font_size, t.font_weight, t.use_italic_font, t.use_monospace_font, t.font_family, t.use_symbols_font, t.monospace_char_width, t.font_ligatures)) |w| {
             return w;
         }
     }
@@ -460,6 +461,7 @@ pub fn shapeViaPipeline(
     font_family: u16,
     use_symbols: bool,
     monospace_char_width: f32,
+    font_ligatures: ?bool,
 ) ?f32 {
     if (text.len == 0) return 0;
     // This is the only answer that can be guaranteed identical to drawing:
@@ -468,7 +470,7 @@ pub fn shapeViaPipeline(
     // for bare Cx/tests and hosts that have not installed the new callback.
     if (g_drawn_text_measure) |measure| {
         if (g_drawn_text_measure_ctx) |ctx| {
-            if (measure(ctx, text, font_size, font_weight, use_italic, use_monospace, font_family, use_symbols, monospace_char_width)) |width| {
+            if (measure(ctx, text, font_size, font_weight, use_italic, use_monospace, font_family, use_symbols, monospace_char_width, font_ligatures)) |width| {
                 if (!drawn_text_measure_debug_logged and @import("zenit_environment").has("ZENIT_TEXT_MEASURE_IDENTITY_CHECK")) {
                     drawn_text_measure_debug_logged = true;
                     std.log.info("[text-measure-source] drawn-active", .{});
@@ -489,6 +491,7 @@ pub fn shapeViaPipeline(
     hasher.update(&weight_buf);
     const flag_byte: [1]u8 = .{(if (use_italic) @as(u8, 1) else 0) | (if (use_monospace) @as(u8, 2) else 0)};
     hasher.update(&flag_byte);
+    if (font_ligatures) |enabled| hasher.update(&.{@intFromBool(enabled)});
     const key = shaping_cache_mod.ShapingKey{
         .text_hash = hasher.final(),
         .text_len = @intCast(text.len),
@@ -524,7 +527,7 @@ pub fn shapeViaPipeline(
     };
     var shaper = text_module.TextShaper.init(cache.allocator) catch return null;
     defer shaper.deinit();
-    const shaped = shaper.shapeWithOptions(text, font, use_italic) catch return null;
+    const shaped = text_module.shapeWithLigatures(&shaper, text, font, use_italic, font_ligatures) catch return null;
     defer cache.allocator.free(shaped);
     defer releaseShapedFallbackFontRefs(shaped);
     const metrics = glyph_run_mod.FontMetrics{ .ascent = 0, .descent = 0, .line_gap = 0, .font_size = font_size };
@@ -561,6 +564,7 @@ test "shapeViaPipeline prefers the authoritative drawn-width callback" {
             font_family: u16,
             use_symbols: bool,
             monospace_char_width: f32,
+            font_ligatures: ?bool,
         ) ?f32 {
             calls += 1;
             std.debug.assert(std.mem.eql(u8, content, "mono span"));
@@ -571,6 +575,7 @@ test "shapeViaPipeline prefers the authoritative drawn-width callback" {
             std.debug.assert(font_family == 7);
             std.debug.assert(use_symbols);
             std.debug.assert(monospace_char_width == 8.25);
+            std.debug.assert(font_ligatures == false);
             return 123.5;
         }
     };
@@ -583,7 +588,7 @@ test "shapeViaPipeline prefers the authoritative drawn-width callback" {
     // The authoritative renderer callback must not be gated on the optional
     // local-shaper objects; otherwise a partially configured Cx bypasses the
     // correct answer and silently returns to platform measurement.
-    const width = shapeViaPipeline(null, null, "mono span", 13, 600, true, true, 7, true, 8.25);
+    const width = shapeViaPipeline(null, null, "mono span", 13, 600, true, true, 7, true, 8.25, false);
     try std.testing.expectEqual(@as(?f32, 123.5), width);
     try std.testing.expectEqual(@as(usize, 1), Bridge.calls);
 }
@@ -2980,7 +2985,7 @@ test "measureNode bounds application-provided tree depth" {
 
 test "managed font hooks clear only the active Cx owner" {
     const Bridge = struct {
-        fn measure(_: *anyopaque, _: []const u8, _: f32, _: u16, _: bool, _: bool, _: u16, _: bool, _: f32) ?f32 {
+        fn measure(_: *anyopaque, _: []const u8, _: f32, _: u16, _: bool, _: bool, _: u16, _: bool, _: f32, _: ?bool) ?f32 {
             return 42;
         }
     };
@@ -2992,13 +2997,13 @@ test "managed font hooks clear only the active Cx owner" {
     setContextFontHooks(&first, null, Bridge.measure, &shared_selector);
     setContextFontHooks(&second, null, Bridge.measure, &shared_selector);
     clearContextFontHooks(&first);
-    try std.testing.expectEqual(@as(?f32, 42), shapeViaPipeline(null, null, "sample", 16, 400, false, false, 0, false, 0));
+    try std.testing.expectEqual(@as(?f32, 42), shapeViaPipeline(null, null, "sample", 16, 400, false, false, 0, false, 0, null));
     clearContextFontHooks(&second);
-    try std.testing.expectEqual(@as(?f32, null), shapeViaPipeline(null, null, "sample", 16, 400, false, false, 0, false, 0));
+    try std.testing.expectEqual(@as(?f32, null), shapeViaPipeline(null, null, "sample", 16, 400, false, false, 0, false, 0, null));
     setContextFontHooks(&first, null, Bridge.measure, &shared_selector);
     setDrawnTextMeasure(Bridge.measure, &shared_selector); // External owner takes over.
     clearContextFontHooks(&first);
-    try std.testing.expectEqual(@as(?f32, 42), shapeViaPipeline(null, null, "sample", 16, 400, false, false, 0, false, 0));
+    try std.testing.expectEqual(@as(?f32, 42), shapeViaPipeline(null, null, "sample", 16, 400, false, false, 0, false, 0, null));
 }
 
 test "intrinsic fit gaps exclude hidden anchors and display-none captions" {

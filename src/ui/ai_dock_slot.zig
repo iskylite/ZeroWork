@@ -117,6 +117,7 @@ pub const View = struct {
         shell.flex_shrink = 0;
         shell.padding = styles.dockPadding();
         card.setStyleInline(self.cx.allocator, shell);
+        styles.dockMaterial(self.cx, card);
         card.setDisplay(.flex);
         card.setHitTestVisible(true);
         card.setOpacityRaw(1);

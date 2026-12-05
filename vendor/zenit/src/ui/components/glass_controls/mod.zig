@@ -50,10 +50,9 @@ pub const track_color_ic = Color.rgba(0, 0, 0, 90);
 pub const accent_ic = Color.rgba(0, 58, 202, 255);
 const a11y_preferences = @import("../../a11y/preferences.zig");
 
-fn contrastOutline(node: *Node, on: bool, radius: f32) void {
-    const want: f32 = if (on) 1 else 0;
-    if (node.style.border.width == want) return;
-    node.style.border = .{ .width = want, .color = Color.rgba(0, 0, 0, 255), .radius = radius };
+fn outline(node: *Node, want: f32, radius: f32, color: Color) void {
+    if (node.style.border.width == want and node.style.border.color.eql(color)) return;
+    node.style.border = .{ .width = want, .color = color, .radius = radius };
     node.markRenderDirty();
 }
 
@@ -498,15 +497,18 @@ pub const GlassKnob = struct {
     }
 
     /// Place current frame's knob centered at (cx, cy) in parent-local coordinates.
-    fn place(self: *GlassKnob, now_ms: f64, center: [2]f32) void {
+    fn place(self: *GlassKnob, now_ms: f64, center: [2]f32, reduced: bool) void {
         if (self.release_due) |due| if (now_ms >= due) {
             self.release_due = null;
             if (!self.pressed) self.applyPress(due, false);
         };
-        const k = self.size.value(now_ms);
+        const k = if (reduced) 0 else self.size.value(now_ms);
         const w = self.spec.rest[0] + (self.spec.glass[0] - self.spec.rest[0]) * k;
         const h = self.spec.rest[1] + (self.spec.glass[1] - self.spec.rest[1]) * k;
-        const white_a = self.whiteAt(now_ms);
+        const matte = reduced or a11y_preferences.reduceTransparency() or a11y_preferences.increaseContrast();
+        const glass_opacity: f32 = if (matte) 0 else 1;
+        if (self.glass.box.getOpacity() != glass_opacity) self.glass.box.setOpacity(glass_opacity);
+        const white_a = if (matte) 1 else self.whiteAt(now_ms);
         const next = [5]f32{ center[0] - w / 2, center[1] - h / 2, w, h, white_a };
         var same = true;
         for (next, self.last) |a, b| {
@@ -542,6 +544,26 @@ pub const GlassKnob = struct {
 
 // ───────────────────────────── GlassSlider ─────────────────────────────
 
+pub const ControlPaint = struct {
+    track: Color,
+    fill: Color,
+    pressed_fill: Color,
+    thumb: Color,
+    active_thumb: Color,
+    rim: Color,
+    slider_track_rim_width: f32 = 0,
+};
+
+fn reduceMotion(cx: *const Cx) bool {
+    return cx.reduced_motion or cx.renderer_reduced_motion or a11y_preferences.reduceMotion();
+}
+
+fn available(node: *Node, disabled: bool) void {
+    node.setFocusable(!disabled);
+    node.setHitTestVisible(!disabled);
+    if (node.behavior.interaction.a11y) |*semantics| semantics.disabled = disabled;
+}
+
 pub const GlassSliderProps = struct {
     min: f32 = 0,
     max: f32 = 1,
@@ -550,6 +572,8 @@ pub const GlassSliderProps = struct {
     value: Model(f32) = .{ .local = 0.5 },
     width: f32 = 240,
     on_change: ?Handler(f32) = null,
+    disabled: reactive.Source(bool) = .{ .value = false },
+    a11y_label: ?[]const u8 = null,
     test_id: ?[]const u8 = null,
     /// Platform look (macOS / iOS); null = `Cx.glass_idiom`.
     idiom: ?glass_box.GlassIdiom = null,
@@ -563,6 +587,8 @@ pub const GlassSliderRuntime = struct {
     step: f32,
     width: f32,
     on_change: ?Handler(f32),
+    disabled: reactive.Source(bool),
+    paint: ?ControlPaint = null,
     look: *const ControlLook,
     container: *Node,
     track: *Node,
@@ -573,6 +599,13 @@ pub const GlassSliderRuntime = struct {
     /// position).
     grab_dx: f32 = 0,
 
+    pub fn setPaint(self: *@This(), paint: ControlPaint) void {
+        if (self.paint) |old| if (std.meta.eql(old, paint)) return;
+        self.paint = paint;
+        self.container.markRenderDirty();
+        self.cx.needs_redraw = true;
+    }
+
     fn ratio(self: *const GlassSliderRuntime) f32 {
         if (self.max <= self.min) return 0;
         const v = self.value.readAs(false);
@@ -580,15 +613,20 @@ pub const GlassSliderRuntime = struct {
         return std.math.clamp((v - self.min) / (self.max - self.min), 0, 1);
     }
 
+    fn trackWidth(self: *const GlassSliderRuntime) f32 {
+        const actual = self.container.rectFromWorldOrFallback().w;
+        return if (actual > 0) actual else self.width;
+    }
+
     /// Knob center (container-local x): reserves idle half-width at each end.
     fn knobX(self: *const GlassSliderRuntime, r: f32) f32 {
         const half = self.knob.spec.rest[0] / 2;
-        return half + r * (self.width - 2 * half);
+        return half + r * @max(self.trackWidth() - 2 * half, 0);
     }
 
     fn ratioAtLocalX(self: *const GlassSliderRuntime, x: f32) f32 {
         const half = self.knob.spec.rest[0] / 2;
-        return std.math.clamp((x - half) / @max(self.width - 2 * half, 1), 0, 1);
+        return std.math.clamp((x - half) / @max(self.trackWidth() - 2 * half, 1), 0, 1);
     }
 
     fn propose(self: *GlassSliderRuntime, r: f32) void {
@@ -605,18 +643,44 @@ pub const GlassSliderRuntime = struct {
     fn layoutNow(self: *GlassSliderRuntime) void {
         const now = self.cx.frame_time_ms;
         const kx = self.knobX(self.ratio());
+        const w = self.trackWidth();
+        if (self.track.style.width != .px or @abs(self.track.style.width.px - w) > 1e-3) {
+            self.track.style.width = .{ .px = w };
+            self.track.markSizingDirty();
+        }
         if (self.fill.style.width != .px or @abs(self.fill.style.width.px - kx) > 1e-3) {
             self.fill.style.width = .{ .px = kx };
             self.fill.markSizingDirty();
         }
         const ic = a11y_preferences.increaseContrast();
         const lk = self.look;
-        self.fill.setBackground(if (ic) accent_ic else if (self.knob.pressed) lk.slider_accent_pressed else lk.slider_accent);
-        self.track.setBackground(if (ic) track_color_ic else lk.track);
-        contrastOutline(self.track, ic, lk.slider_track_h / 2);
-        contrastOutline(self.fill, ic, lk.slider_track_h / 2);
-        self.knob.place(now, .{ kx, lk.slider_height / 2 });
-        if (self.knob.animating(now)) self.cx.needs_redraw = true;
+        const paint = self.paint orelse ControlPaint{
+            .track = if (ic) track_color_ic else lk.track,
+            .fill = if (ic) accent_ic else lk.slider_accent,
+            .pressed_fill = if (ic) accent_ic else lk.slider_accent_pressed,
+            .thumb = Color.WHITE,
+            .active_thumb = Color.WHITE,
+            .rim = Color.BLACK,
+        };
+        self.fill.setBackground(if (self.knob.pressed) paint.pressed_fill else paint.fill);
+        self.track.setBackground(paint.track);
+        const focused = self.cx.isFocused(self.container);
+        outline(self.track, if (ic or focused) 1 else paint.slider_track_rim_width, lk.slider_track_h / 2, paint.rim);
+        outline(self.fill, if (ic) 1 else 0, lk.slider_track_h / 2, paint.rim);
+        self.knob.white.setBackground(if (self.knob.pressed) paint.active_thumb else paint.thumb);
+        const actual_height = self.container.rectFromWorldOrFallback().h;
+        const center_y = if (actual_height > 0) actual_height / 2 else lk.slider_height / 2;
+        const track_top = center_y - lk.slider_track_h / 2;
+        for ([_]*Node{ self.track, self.fill }) |node| {
+            const ext = node.style.ensureExtFallible(self.cx.allocator) catch continue;
+            if (ext.inset.top != .px or @abs(ext.inset.top.px - track_top) > 1e-3) {
+                ext.inset.top = .{ .px = track_top };
+                node.markLayoutDirty();
+            }
+        }
+        const reduced = reduceMotion(self.cx);
+        self.knob.place(now, .{ kx, center_y }, reduced);
+        if (!reduced and self.knob.animating(now)) self.cx.needs_redraw = true;
     }
 
     fn localX(self: *GlassSliderRuntime, screen_x: f32) f32 {
@@ -655,7 +719,7 @@ pub const GlassSliderBuilder = struct {
         errdefer cx.freeNode(container);
         container.meta.ownership.meta.component_name = "GlassSlider";
         if (p.test_id) |tid| container.meta.ownership.meta.test_id = tid;
-        container.behavior.interaction.a11y = .{ .role = .slider, .value_min = p.min, .value_max = p.max, .orientation = .horizontal };
+        container.behavior.interaction.a11y = .{ .role = .slider, .label = p.a11y_label, .value_min = p.min, .value_max = p.max, .orientation = .horizontal };
         try core.bindScopeToNode(my_scope, container);
         bound = true;
 
@@ -695,6 +759,7 @@ pub const GlassSliderBuilder = struct {
             .step = p.step,
             .width = p.width,
             .on_change = p.on_change,
+            .disabled = p.disabled,
             .look = lk,
             .container = container,
             .track = track,
@@ -715,13 +780,16 @@ pub const GlassSliderBuilder = struct {
         container.behavior.events.event_context = @ptrCast(rt);
         container.behavior.events.on_event = sliderEvent;
         container.on_capture_lost = sliderCaptureLost;
-        container.setFocusable(true);
+        available(container, p.disabled.peek());
         container.behavior.events.on_key_down = sliderKey;
         container.behavior.events.key_context = @ptrCast(rt);
         container.meta.per_frame.hooks.before_render.main = sliderBeforeRender;
         rt.layoutNow();
         try my_scope.createEffect(rt, struct {
             fn run(r: *GlassSliderRuntime) void {
+                const disabled = r.disabled.get();
+                available(r.container, disabled);
+                if (disabled and ownsCapture(r.cx, r.container)) r.cx.releasePointerCapture();
                 _ = r.value.readAs(true);
                 if (r.container.behavior.interaction.a11y) |*a11y| {
                     a11y.value_now = r.value.readAs(false);
@@ -737,7 +805,7 @@ pub const GlassSliderBuilder = struct {
 
 fn sliderA11ySet(context: *anyopaque, v: f32) bool {
     const rt: *GlassSliderRuntime = @ptrCast(@alignCast(context));
-    if (rt.max <= rt.min) return false;
+    if (rt.max <= rt.min or rt.disabled.peek()) return false;
     rt.propose((v - rt.min) / (rt.max - rt.min));
     return true;
 }
@@ -756,6 +824,7 @@ fn sliderCaptureLost(node: *Node) void {
 
 fn sliderEvent(event: Event, context: ?*anyopaque) EventResult {
     const rt: *GlassSliderRuntime = @ptrCast(@alignCast(context orelse return .ignored));
+    if (rt.disabled.peek()) return .ignored;
     switch (event) {
         .mouse_down => |e| {
             const lx = rt.localX(e.x);
@@ -803,6 +872,7 @@ fn ownsCapture(cx: *Cx, node: *Node) bool {
 
 fn sliderKey(key: KeyCode, _: Modifiers, context: ?*anyopaque) EventResult {
     const rt: *GlassSliderRuntime = @ptrCast(@alignCast(context orelse return .ignored));
+    if (rt.disabled.peek()) return .ignored;
     const step_r: f32 = if (rt.step > 0 and rt.max > rt.min) rt.step / (rt.max - rt.min) else 0.01;
     switch (key) {
         .right => rt.propose(rt.ratio() + step_r),
@@ -819,6 +889,8 @@ fn sliderKey(key: KeyCode, _: Modifiers, context: ?*anyopaque) EventResult {
 pub const GlassToggleProps = struct {
     on: Model(bool) = .{ .local = false },
     on_change: ?Handler(bool) = null,
+    disabled: reactive.Source(bool) = .{ .value = false },
+    a11y_label: ?[]const u8 = null,
     test_id: ?[]const u8 = null,
     /// Platform look (macOS / iOS); null = `Cx.glass_idiom`.
     idiom: ?glass_box.GlassIdiom = null,
@@ -828,6 +900,8 @@ pub const GlassToggleRuntime = struct {
     cx: *Cx,
     on: reactive.Bound(bool),
     on_change: ?Handler(bool),
+    disabled: reactive.Source(bool),
+    paint: ?ControlPaint = null,
     look: *const ControlLook,
     container: *Node,
     track: *Node,
@@ -845,6 +919,14 @@ pub const GlassToggleRuntime = struct {
     press_x: f32 = 0,
     press_travel: f32 = 0,
     shown_on: bool = false,
+
+    pub fn setPaint(self: *@This(), paint: ControlPaint) void {
+        if (self.paint) |old| if (std.meta.eql(old, paint)) return;
+        self.paint = paint;
+        self.strip_last = std.math.nan(f32);
+        self.container.markRenderDirty();
+        self.cx.needs_redraw = true;
+    }
 
     fn knobCenter(self: *const GlassToggleRuntime, t: f32) [2]f32 {
         const lk = self.look;
@@ -881,7 +963,7 @@ pub const GlassToggleRuntime = struct {
     /// Paint the strip window over the track (only when its progress changed: idle stays idle).
     fn paintStrip(self: *GlassToggleRuntime, now: f64, on_c: Color) void {
         const layer = self.strip_layer orelse return;
-        const p = std.math.clamp(self.strip.value(now), 0, 1);
+        const p = if (reduceMotion(self.cx)) self.strip.to else std.math.clamp(self.strip.value(now), 0, 1);
         if (@abs(p - self.strip_last) < 1e-4) return;
         self.strip_last = p;
         var st: [4][2]f32 = undefined;
@@ -908,19 +990,31 @@ pub const GlassToggleRuntime = struct {
         // External write (non-interactive): animate to new state.
         const want = self.on.readAs(false);
         if (!self.pressed and want != self.shown_on) self.settle(now, want);
-        const t = std.math.clamp(self.tint.value(now), 0, 1);
+        const reduced = reduceMotion(self.cx);
+        const t = if (reduced) self.tint.to else std.math.clamp(self.tint.value(now), 0, 1);
         const press = std.math.clamp(self.knob.size.value(now), 0, 1);
         const ic = a11y_preferences.increaseContrast();
         const lk = self.look;
-        const off = if (ic) track_color_ic else lerpColor(lk.toggle_off, lk.toggle_off_pressed, press);
-        const on_c = if (ic) accent_ic else lerpColor(lk.toggle_on, lk.toggle_on_pressed, press);
-        contrastOutline(self.track, ic, lk.toggle_size[1] / 2);
+        const default_off = if (ic) track_color_ic else lerpColor(lk.toggle_off, lk.toggle_off_pressed, press);
+        const default_on = if (ic) accent_ic else lerpColor(lk.toggle_on, lk.toggle_on_pressed, press);
+        const paint = self.paint orelse ControlPaint{
+            .track = default_off,
+            .fill = default_on,
+            .pressed_fill = default_on,
+            .thumb = Color.WHITE,
+            .active_thumb = Color.WHITE,
+            .rim = Color.BLACK,
+        };
+        const off = paint.track;
+        const on_c = if (self.knob.pressed) paint.pressed_fill else paint.fill;
+        outline(self.track, if (ic or self.cx.isFocused(self.container)) 1 else 0, lk.toggle_size[1] / 2, paint.rim);
         if (self.strip_layer != null) {
             self.track.setBackground(off);
             self.paintStrip(now, on_c);
         } else self.track.setBackground(lerpColor(off, on_c, t)); // Built-in dedup and mark dirty
-        self.knob.place(now, self.knobCenter(self.travel.value(now)));
-        if (self.knob.animating(now) or !self.travel.done(now) or !self.colourDone(now)) self.cx.needs_redraw = true;
+        self.knob.white.setBackground(if (self.shown_on) paint.active_thumb else paint.thumb);
+        self.knob.place(now, self.knobCenter(if (reduced) self.travel.to else self.travel.value(now)), reduced);
+        if (!reduced and (self.knob.animating(now) or !self.travel.done(now) or !self.colourDone(now))) self.cx.needs_redraw = true;
     }
 };
 
@@ -964,7 +1058,7 @@ pub const GlassToggleBuilder = struct {
         errdefer cx.freeNode(container);
         container.meta.ownership.meta.component_name = "GlassToggle";
         if (p.test_id) |tid| container.meta.ownership.meta.test_id = tid;
-        container.behavior.interaction.a11y = .{ .role = .switch_role, .checked = on0 };
+        container.behavior.interaction.a11y = .{ .role = .switch_role, .label = p.a11y_label, .checked = on0 };
         try core.bindScopeToNode(my_scope, container);
         bound = true;
 
@@ -1004,6 +1098,7 @@ pub const GlassToggleBuilder = struct {
             .cx = cx,
             .on = on,
             .on_change = p.on_change,
+            .disabled = p.disabled,
             .look = lk,
             .container = container,
             .track = track,
@@ -1027,13 +1122,16 @@ pub const GlassToggleBuilder = struct {
         container.behavior.events.event_context = @ptrCast(rt);
         container.behavior.events.on_event = toggleEvent;
         container.on_capture_lost = toggleCaptureLost;
-        container.setFocusable(true);
+        available(container, p.disabled.peek());
         container.behavior.events.on_key_down = toggleKey;
         container.behavior.events.key_context = @ptrCast(rt);
         container.meta.per_frame.hooks.before_render.main = toggleBeforeRender;
         rt.layoutNow();
         try my_scope.createEffect(rt, struct {
             fn run(r: *GlassToggleRuntime) void {
+                const disabled = r.disabled.get();
+                available(r.container, disabled);
+                if (disabled and ownsCapture(r.cx, r.container)) r.cx.releasePointerCapture();
                 const v = r.on.readAs(true);
                 if (r.container.behavior.interaction.a11y) |*a11y| a11y.checked = v;
                 r.container.markRenderDirty();
@@ -1061,8 +1159,10 @@ fn toggleCaptureLost(node: *Node) void {
 
 fn toggleEvent(event: Event, context: ?*anyopaque) EventResult {
     const rt: *GlassToggleRuntime = @ptrCast(@alignCast(context orelse return .ignored));
+    if (rt.disabled.peek()) return .ignored;
     const now = rt.cx.frame_time_ms;
     switch (event) {
+        .click => return toggleKey(.space, .{}, context),
         .mouse_down => |e| {
             const cx = rt.cx;
             const identity = cx.node_registry.handleFor(rt.container);
@@ -1070,10 +1170,13 @@ fn toggleEvent(event: Event, context: ?*anyopaque) EventResult {
             const live = cx.node_registry.resolve(identity, null) orelse return .stop;
             if (live.behavior.events.event_context != context or live.behavior.events.on_event != toggleEvent) return .stop;
             if (!ownsCapture(cx, rt.container)) return .stop;
+            // Physical clicks commit on release. The click event is also
+            // the semantic press route used by accessibility and automation.
+            cx.dispatcher.cancelClickSynthesisForActivePointer();
             rt.pressed = true;
             rt.dragged = false;
             rt.press_x = e.x;
-            rt.press_travel = rt.travel.value(now);
+            rt.press_travel = if (reduceMotion(cx)) rt.travel.to else rt.travel.value(now);
             rt.knob.setPressed(now, true);
             rt.cx.needs_redraw = true;
             return .stop;
@@ -1109,6 +1212,7 @@ fn toggleEvent(event: Event, context: ?*anyopaque) EventResult {
 
 fn toggleKey(key: KeyCode, _: Modifiers, context: ?*anyopaque) EventResult {
     const rt: *GlassToggleRuntime = @ptrCast(@alignCast(context orelse return .ignored));
+    if (rt.disabled.peek()) return .ignored;
     switch (key) {
         .space, .@"return" => {
             const target = !rt.on.readAs(false);
@@ -1206,6 +1310,15 @@ test "GlassToggle: click toggles with travel + track fade, drag past the middle 
     try std.testing.expect(r.on.?.peek()); // Data unchanged before landing
     _ = toggleEvent(.{ .mouse_up = .{ .x = 25, .y = 10, .button = .left } }, rt);
     try std.testing.expect(!r.on.?.peek());
+
+    const rect = r.wrapper.globalRect();
+    const x = rect.x + rect.w / 2;
+    const y = rect.y + rect.h / 2;
+    ctx.handleMouseDown(x, y, .{});
+    ctx.handleMouseUp(x, y);
+    try std.testing.expect(r.on.?.peek());
+    try std.testing.expectEqual(.stop, ctx.dispatcher.dispatch(.{ .click = .{ .x = x, .y = y } }, r.wrapper));
+    try std.testing.expect(!r.on.?.peek());
 }
 
 test "GlassSlider: pressing the knob turns it to glass, dragging keeps the grab offset" {
@@ -1234,6 +1347,39 @@ test "GlassSlider: pressing the knob turns it to glass, dragging keeps the grab 
     runBeforeRenderHooks(r.wrapper);
     try std.testing.expectApproxEqAbs(@as(f32, 1), rt.knob.whiteness.value(2000), 1e-4);
     try std.testing.expectApproxEqAbs(@as(f32, 20), rt.knob.glass.box.style.width.px, 0.05);
+}
+
+test "GlassSlider respects reduced transparency, increased contrast and reduced motion" {
+    const saved = a11y_preferences.current();
+    defer a11y_preferences.set(saved);
+    a11y_preferences.set(.{});
+    const a = std.testing.allocator;
+    var ctx = try Cx.init(a, std.testing.io);
+    defer ctx.deinit();
+    const root = try box(ctx, .{ .width = .{ .px = 300 }, .height = .{ .px = 100 } }, .{});
+    ctx.root = root;
+    const scope = try Scope.init(a, null, ctx.owner);
+    defer scope.dispose();
+    const slider = try GlassSlider(.{}).mount(scope, ctx);
+    try root.appendChild(a, slider.wrapper);
+    ctx.layout();
+    const rt = slider.runtime;
+    rt.knob.setPressed(1000, true);
+    ctx.frame_time_ms = 1500;
+    runBeforeRenderHooks(slider.wrapper);
+    try std.testing.expectEqual(@as(f32, 1), rt.knob.glass.box.getOpacity());
+    try std.testing.expectEqual(@as(f32, 0), rt.knob.white.getOpacity());
+    a11y_preferences.set(.{ .reduce_transparency = true });
+    runBeforeRenderHooks(slider.wrapper);
+    try std.testing.expectEqual(@as(f32, 0), rt.knob.glass.box.getOpacity());
+    try std.testing.expectEqual(@as(f32, 1), rt.knob.white.getOpacity());
+    a11y_preferences.set(.{ .increase_contrast = true });
+    runBeforeRenderHooks(slider.wrapper);
+    try std.testing.expectEqual(@as(f32, 1), rt.track.style.border.width);
+    try std.testing.expectEqual(@as(f32, 0), rt.knob.glass.box.getOpacity());
+    a11y_preferences.set(.{ .reduce_motion = true });
+    runBeforeRenderHooks(slider.wrapper);
+    try std.testing.expectEqual(rt.knob.spec.rest[0], rt.knob.white.style.width.px);
 }
 
 test "TrackStrip: the iOS track colour sweeps in from the left as the native strip slides" {

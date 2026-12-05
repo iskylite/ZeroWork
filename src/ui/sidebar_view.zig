@@ -4,6 +4,8 @@ const std = @import("std");
 const ui = @import("ui");
 pub const styles = @import("sidebar_styles.zig");
 const S = styles;
+const shell = @import("shell_styles.zig");
+const search_glass = @import("search_glass.zig");
 const T = S.theme;
 const header_icon_size: f32 = 17;
 const new_menu_width: f32 = 144;
@@ -56,6 +58,7 @@ pub const View = struct {
 
     pub fn mount(cx: *ui.Cx, scope: *ui.Scope, list: *ui.Node, actions: Actions) !*View {
         const root = try ui.boxStyled(cx, S.panel, .{});
+        shell.markGlass(root);
         root.meta.ownership.meta.test_id = "workspace.sidebar";
         const full = try ui.box(cx, S.full(), .{});
         try root.appendChild(cx.allocator, full);
@@ -83,6 +86,7 @@ pub const View = struct {
         const search = try mountSearchInput(cx, scope, search_value, actions.search_changed, "sidebar.search");
         search.node.setDisplay(.none);
         const search_box = try ui.box(cx, .{ .width = .{ .px = 24 }, .height = .{ .px = 24 }, .direction = .row, .align_items = .center, .border = .{ .radius = 8 }, .min_width = 0, .overflow = .hidden, .flex_shrink = 0 }, .{});
+        shell.markGlass(search_box);
         search_box.meta.ownership.meta.test_id = "sidebar.search.well";
         const viewport = try ui.widgets.ScrollArea(.{}).mount(scope, cx);
         viewport.container.meta.ownership.meta.test_id = "sidebar.viewport";
@@ -136,10 +140,17 @@ pub const View = struct {
             next.wrap = .word;
             explanation.setText(next);
         }
-        try empty.appendChild(cx.allocator, try ui.spacer(cx));
         try empty.appendChild(cx.allocator, try self.footerButton(scope, "sidebar.empty.new", true));
         try root.appendChild(cx.allocator, empty);
         self.empty = empty;
+        search_glass.bindInput(search);
+        const search_focus = try ui.hooks.useFocusState(scope, cx, search.input_container);
+        try scope.createEffect(.{ .view = self, .focused = search_focus.focused, .preferences = try cx.a11yPreferencesSignal(scope) }, struct {
+            fn run(ctx: anytype) void {
+                _ = ctx.preferences.get();
+                ctx.view.paintSearch(ctx.focused.get());
+            }
+        }.run);
         try scope.createEffect(.{ .view = self, .value = search_value }, struct {
             fn run(ctx: anytype) void {
                 _ = ctx.value.get();
@@ -168,9 +179,7 @@ pub const View = struct {
             self.header_leading.setStyle(self.cx.allocator, .width, .{ .grow = .{ .min = header_icon_size } });
             self.title.setDisplay(.flex);
             self.search_box.setStyle(self.cx.allocator, .width, .{ .px = 24 });
-            self.search_box.setStyle(self.cx.allocator, .height, .{ .px = 24 });
-            self.search_box.setStyle(self.cx.allocator, .padding, .{});
-            self.search_box.setBackground(ui.Color.TRANSPARENT);
+            self.paintSearch(false);
             if (self.search_value.peek().len != 0) {
                 self.search_value.set("");
                 self.actions.search_changed.call("");
@@ -194,9 +203,7 @@ pub const View = struct {
         if (self.search_open) {
             self.title.setDisplay(.none);
             self.search.node.setDisplay(.flex);
-            self.search_box.setStyle(self.cx.allocator, .height, .{ .px = 30 });
-            self.search_box.setStyle(self.cx.allocator, .padding, .{ .left = 8 });
-            self.search_box.setBackground(self.colors.well_border);
+            self.paintSearch(true);
             self.cx.setFocus(self.search.input_container);
         } else {
             if (self.search_value.peek().len != 0) {
@@ -208,6 +215,21 @@ pub const View = struct {
         }
         self.syncSearchClear();
         self.cx.scheduleRedrawAfterNs(16 * std.time.ns_per_ms);
+    }
+    fn paintSearch(self: *View, focused: bool) void {
+        const open = self.search_open or self.search_animating;
+        const height: ui.Sizing = .{ .px = if (open) 32 else 24 };
+        self.search_box.setStyleInline(self.cx.allocator, .{
+            .height = height,
+            .padding = if (open) .{ .left = 8 } else .{},
+        });
+        if (open) {
+            search_glass.paint(self.search_box, self.cx.allocator, focused);
+        } else {
+            shell.applyGlass(self.cx.allocator, self.search_box, null);
+            self.search_box.setStyleInline(self.cx.allocator, .{ .background = ui.Color.TRANSPARENT, .border = .{ .radius = 12 } });
+        }
+        self.header.setStyle(self.cx.allocator, .height, height);
     }
     fn syncSearchClear(self: *View) void {
         self.search_clear.setDisplay(if (self.search_open and self.search_value.peek().len != 0) .flex else .none);
@@ -221,7 +243,7 @@ pub const View = struct {
         if (!self.search_animating) return false;
         const target: f32 = if (self.search_open) @max(24, self.header.globalRect().w - header_icon_size - self.new_menu.wrapper.globalRect().w - 2 * self.header.style.gap) else 24;
         const elapsed = @max(0, self.cx.frame_time_ms - self.search_start_ms);
-        const progress: f32 = @floatCast(@min(1, elapsed / 200.0));
+        const progress: f32 = if (ui.a11y.preferences.reduceMotion()) 1 else @floatCast(@min(1, elapsed / 200.0));
         const eased = 1 - (1 - progress) * (1 - progress);
         const width = self.search_start_width + (target - self.search_start_width) * eased;
         const changed = @abs(width - self.search_width) > 0.01;
@@ -235,9 +257,7 @@ pub const View = struct {
                 self.header_leading.setStyle(self.cx.allocator, .width, .{ .px = header_icon_size });
                 self.search_box.setStyle(self.cx.allocator, .width, .{ .grow = .{ .min = 0 } });
             } else {
-                self.search_box.setStyle(self.cx.allocator, .height, .{ .px = 24 });
-                self.search_box.setStyle(self.cx.allocator, .padding, .{});
-                self.search_box.setBackground(ui.Color.TRANSPARENT);
+                self.paintSearch(false);
                 self.title.setDisplay(.flex);
             }
             return true;
@@ -303,7 +323,8 @@ pub const View = struct {
         self.colors = T.current();
         self.tint.set(self.colors.fg_2);
         self.hover.set(.{ .background = T.states().hover });
-        self.search_box.setBackground(if (self.search_open or self.search_animating) self.colors.well_border else ui.Color.TRANSPARENT);
+        self.full.setStyle(self.cx.allocator, .padding, S.full().padding.?);
+        self.paintSearch(self.cx.focus_manager.getFocused() == self.search.input_container);
         self.search.state.tokens = self.cx.tokens;
         self.search.state.placeholder_color = self.colors.fg_2;
         self.search.state.dirty = true;
@@ -447,6 +468,7 @@ pub const HostRow = struct {
         try self.forward.appendChild(cx.allocator, self.forward_label);
         try trailing.appendChild(cx.allocator, self.forward);
         const actions = try ui.box(cx, S.hostConnect(), .{});
+        shell.markGlass(actions);
         self.actions = actions;
         const connect_button = try iconButton(cx, scope, "play", "新标签连接", "sidebar.host.connect", S.action(S.host_connect_size), connect_tint, hover, cx.on(HostRow, self, HostRow.connect), swallowDoubleClick);
         try actions.appendChild(cx.allocator, try hint(cx, scope, connect_button, "新标签连接", .right));
@@ -489,11 +511,15 @@ pub const HostRow = struct {
                 if (ctx.self.route_label) |label| label.setTextColor(T.current().fg_2);
                 @import("session_icon.zig").refreshHostTint(ctx.self.dot);
                 ctx.self.colors = T.current();
-                ctx.self.actions.setBackground(T.current().overlay);
+                ctx.self.actions.setStyleInline(ctx.self.cx.allocator, S.hostConnect());
                 ctx.connect_tint.set(T.current().accent_ink);
                 ctx.self.hover.set(.{ .background = T.current().well });
-                ctx.self.base.set(S.host(picked, hot));
-                ctx.self.node.setStyleInline(ctx.self.cx.allocator, S.host(picked, hot));
+                var row_style = S.host(picked, hot);
+                const row_glass = row_style.glass;
+                row_style.glass = null;
+                ctx.self.base.set(row_style);
+                ctx.self.node.setStyleInline(ctx.self.cx.allocator, row_style);
+                shell.applyGlass(ctx.self.cx.allocator, ctx.self.node, row_glass);
                 setFocusRing(ctx.self.node);
                 ctx.self.hot = hot;
                 ctx.self.updateTrailing();

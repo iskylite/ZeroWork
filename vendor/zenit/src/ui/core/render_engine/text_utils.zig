@@ -25,11 +25,12 @@ pub fn measureSegmentWidthCtx(
     font_family: u16,
     use_symbols: bool,
     monospace_char_width: f32,
+    font_ligatures: ?bool,
 ) f32 {
     if (text.len == 0) return 0;
     if (cx.measure_font_fn) |measure| {
         if (cx.measure_font_context) |ctx| {
-            if (measure(ctx, text, font_size, font_weight, use_italic, use_monospace, font_family, use_symbols, monospace_char_width)) |width| return width;
+            if (measure(ctx, text, font_size, font_weight, use_italic, use_monospace, font_family, use_symbols, monospace_char_width, font_ligatures)) |width| return width;
         }
     }
     return layout_engine.shapeViaPipeline(
@@ -43,6 +44,7 @@ pub fn measureSegmentWidthCtx(
         font_family,
         use_symbols,
         monospace_char_width,
+        font_ligatures,
     ) orelse measureSegmentWidth(text, font_size, font_weight, use_italic, use_monospace);
 }
 

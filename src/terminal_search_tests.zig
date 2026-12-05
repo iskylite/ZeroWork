@@ -138,7 +138,7 @@ test "search native actions keep input composition and button keyboard activatio
     view.focus();
     try std.testing.expect(view.input_result.state.focused);
     try std.testing.expectEqual(@as(f32, 0), view.focus_ring.style.border.width);
-    try std.testing.expectEqual(@as(f32, 0), view.input_result.input_container.style.border.width);
+    try std.testing.expectEqual(@import("ui/app_theme.zig").glassRimWidth(), view.input_result.input_container.style.border.width);
     cx.handleImePreedit("ni", 2);
     try std.testing.expect(view.input_result.state.imeIsComposing());
     cx.handleKeyDown(.@"return", .{});

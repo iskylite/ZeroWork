@@ -364,14 +364,8 @@ pub const View = struct {
         try top.appendChild(self.cx.allocator, identity);
         const state = try scope.createState(Button, .{ .view = self, .action = .toggle_skill, .index = index });
         const checked = try scope.createSignal(bool, skill.enabled);
-        const toggle = try ui.widgets.Switch(.{ .checked = checked, .disabled = busy_now, .on_change = self.cx.on(Button, state, Button.toggle) }).mount(scope, self.cx);
+        const toggle = try S.glassToggle(self.cx, scope, checked, busy_now, try std.fmt.allocPrint(a, "{s}{s}", .{ if (skill.enabled) "停用 " else "启用 ", skill.name }), self.cx.on(Button, state, Button.toggle));
         toggle.meta.ownership.meta.test_id = try std.fmt.allocPrint(a, "settings.skill.{d}.toggle", .{index});
-        if (toggle.behavior.interaction.a11y) |*access| access.label = try std.fmt.allocPrint(a, "{s}{s}", .{ if (skill.enabled) "停用 " else "启用 ", skill.name });
-        try scope.createEffect(.{ .cx = self.cx, .node = toggle, .checked = checked }, struct {
-            fn run(args: anytype) void {
-                S.paintSettingsSwitch(args.cx, args.node, args.checked.get());
-            }
-        }.run);
         try top.appendChild(self.cx.allocator, toggle);
         try self.compactButton(top, if (self.skillExpanded(skill)) "收起" else "查看", .view_skill, index, try std.fmt.allocPrint(a, "settings.skill.{d}.view", .{index}));
         const items = [_]ui.widgets.MenuItem{ try self.menuItem(index, "重新导入", .reimport, ui.icons.refresh_cw, false), .{ .kind = .separator }, try self.menuItem(index, "移除", .remove_skill, ui.icons.trash, true) };
@@ -417,14 +411,8 @@ pub const View = struct {
         try top.appendChild(self.cx.allocator, identity);
         const state = try scope.createState(Button, .{ .view = self, .action = .toggle_server, .index = index });
         const checked = try scope.createSignal(bool, server.enabled);
-        const toggle = try ui.widgets.Switch(.{ .checked = checked, .disabled = busy_now, .on_change = self.cx.on(Button, state, Button.toggle) }).mount(scope, self.cx);
+        const toggle = try S.glassToggle(self.cx, scope, checked, busy_now, try std.fmt.allocPrint(a, "{s}{s}", .{ if (server.enabled) "停用 " else "启用 ", server.name }), self.cx.on(Button, state, Button.toggle));
         toggle.meta.ownership.meta.test_id = try std.fmt.allocPrint(a, "settings.mcp.{d}.toggle", .{index});
-        if (toggle.behavior.interaction.a11y) |*access| access.label = try std.fmt.allocPrint(a, "{s}{s}", .{ if (server.enabled) "停用 " else "启用 ", server.name });
-        try scope.createEffect(.{ .cx = self.cx, .node = toggle, .checked = checked }, struct {
-            fn run(args: anytype) void {
-                S.paintSettingsSwitch(args.cx, args.node, args.checked.get());
-            }
-        }.run);
         try top.appendChild(self.cx.allocator, toggle);
         const test_state = try scope.createState(Button, .{ .view = self, .action = .test_server, .index = index });
         const test_button = try ui.widgets.Button(.{ .label = "测试", .a11y_label = "测试连接", .disabled = busy_now, .variant = .ghost, .base_style = M.testAction(), .on_click = self.cx.on(Button, test_state, Button.click) }).mount(scope, self.cx);

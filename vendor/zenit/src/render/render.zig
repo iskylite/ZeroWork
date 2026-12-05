@@ -89,6 +89,7 @@ pub const font_registry = @import("font_registry.zig");
 pub const FontRegistry = font_registry.FontRegistry;
 pub const FamilyId = font_registry.FamilyId;
 pub const colorToFloat4 = command_encoder_mod.colorToFloat4;
+pub const convertOutputColor = @import("color_conversion.zig").convertOutputColor;
 
 // Path rendering (vector path fill/stroke).
 const path_tessellator_mod = @import("path_tessellator.zig");

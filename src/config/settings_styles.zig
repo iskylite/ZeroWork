@@ -1,19 +1,19 @@
 const ui = @import("ui");
 pub const theme = @import("../ui/app_theme.zig");
+const search_glass = @import("../ui/search_glass.zig");
 pub const ButtonStyle = @FieldType(ui.widgets.ControlShellConfig, "style");
 
 /// The settings header stays mounted across page rebuilds. Repaint the public
 /// Input shell after a late material/registry publication without replacing
 /// its text, selection, focus or native composition client.
 pub fn paintSearch(cx: *ui.Cx, input: *const ui.widgets.input.InputResult) void {
-    const c = theme.current();
     input.state.tokens = cx.tokens;
-    input.state.placeholder_color = c.fg_3;
     input.state.dirty = true;
-    input.input_container.setBackground(quietControl());
-    input.input_container.setBorderColor(if (input.state.focused) c.accent else input.state.restingBorderColor());
+    search_glass.paint(input.input_container, cx.allocator, input.state.focused);
     input.input_container.markRenderDirty();
 }
+
+pub const bindSearch = search_glass.bindInput;
 
 pub const geometry = struct {
     pub const panel_width = @import("../ui/v3_geometry.zig").settings_width;
@@ -69,7 +69,33 @@ pub fn footer(_: *const ui.ThemeTokens) ui.BoxStyle {
     return style;
 }
 pub fn navigationItem(selected: bool) ui.BoxStyle {
-    return .{ .width = .fill(), .height = .{ .px = geometry.nav_row_height }, .flex_shrink = 0, .direction = .row, .align_items = .center, .justify = .start, .gap = 10, .padding = .{ .left = 10, .right = 10 }, .background = if (selected) selectionBackground(false) else ui.Color.TRANSPARENT, .border = .{ .radius = 8 } };
+    const radius = geometry.nav_row_height / 2;
+    return .{
+        .width = .fill(),
+        .height = .{ .px = geometry.nav_row_height },
+        .flex_shrink = 0,
+        .direction = .row,
+        .align_items = .center,
+        .justify = .start,
+        .gap = 10,
+        .padding = .{ .left = 10, .right = 10 },
+        .background = if (selected) search_glass.readableCoat(theme.popupSelection(), 118) else ui.Color.TRANSPARENT,
+        .border = .{ .radius = radius, .width = if (selected) theme.glassRimWidth() else 0, .color = theme.glassRim() },
+        .corner_radius = radius,
+        .glass = if (selected and !search_glass.matte()) theme.tabSelectionGlass() else null,
+        .shadow = if (selected and theme.windowActive() and !search_glass.matte()) .{ .blur = 3.5, .offset_y = 1.5, .color = theme.current().shadow } else null,
+    };
+}
+
+pub fn navigationHover(selected: bool) ui.BoxStyle {
+    return .{
+        .background = if (selected) search_glass.readableCoat(theme.popupSelection(), 144) else interactionHover(),
+        .glass = if (selected and !search_glass.matte()) theme.tabSelectionGlass() else null,
+    };
+}
+
+pub fn navigationInk(selected: bool) ui.Color {
+    return if (selected) theme.current().fg_1 else secondaryInk();
 }
 pub fn title(_: *const ui.ThemeTokens) ui.TextStyle {
     return .{ .font_size = 14, .font_weight = 700, .line_height = 20.0 / 14.0, .color = theme.current().fg_1 };
@@ -184,17 +210,90 @@ pub fn paintSwitch(cx: *ui.Cx, node: *ui.Node, enabled: bool) void {
     const disabled = switchDisabled(node);
     paintSwitchSize(cx, node, enabled, geometry.switch_width, geometry.switch_height, theme.choiceBackground(enabled, disabled), theme.choiceThumb(enabled, disabled));
 }
-pub fn paintSettingsSwitch(cx: *ui.Cx, node: *ui.Node, enabled: bool) void {
-    const disabled = switchDisabled(node);
-    paintSwitchSize(cx, node, enabled, 40, 22, settingsSwitchFill(enabled, disabled), settingsSwitchThumb(enabled, disabled));
+pub fn glassToggle(
+    cx: *ui.Cx,
+    scope: *ui.Scope,
+    checked: *ui.Signal(bool),
+    disabled: anytype,
+    label_text: []const u8,
+    on_change: ui.Handler(bool),
+) !*ui.Node {
+    const toggle = try ui.widgets.GlassToggle(.{
+        .on = checked,
+        .disabled = disabled,
+        .a11y_label = label_text,
+        .on_change = on_change,
+    }).mount(scope, cx);
+    toggle.wrapper.style.flex_shrink = 0;
+    try scope.createEffect(.{ .runtime = toggle.runtime, .theme_changed = try cx.themeSignal(scope) }, struct {
+        fn paint(args: anytype) void {
+            _ = args.theme_changed.get();
+            args.runtime.setPaint(togglePaint(args.runtime.disabled.get()));
+        }
+    }.paint);
+    return toggle.wrapper;
 }
-pub fn settingsSwitchFill(enabled: bool, disabled: bool) ui.Color {
-    if (disabled or theme.currentName() == .dark) return theme.choiceBackground(enabled, disabled);
-    const c = theme.current();
-    return if (enabled) c.action_accent else ui.Color.lerp(c.fg_2, c.overlay, 0.62);
+
+pub fn styleGlassSlider(cx: *ui.Cx, scope: *ui.Scope, slider: anytype) !void {
+    try scope.createEffect(.{ .runtime = slider.runtime, .theme_changed = try cx.themeSignal(scope) }, struct {
+        fn paint(args: anytype) void {
+            _ = args.theme_changed.get();
+            args.runtime.setPaint(sliderPaint(args.runtime.disabled.get()));
+        }
+    }.paint);
 }
-pub fn settingsSwitchThumb(enabled: bool, disabled: bool) ui.Color {
-    return if (disabled or theme.currentName() == .dark) theme.choiceThumb(enabled, disabled) else ui.Color.WHITE;
+const ControlPaint = ui.widgets.glass_controls.ControlPaint;
+
+fn togglePaint(disabled: bool) ControlPaint {
+    const track = theme.choiceBackground(false, disabled);
+    const fill = theme.choiceBackground(true, disabled);
+    return .{
+        .track = track,
+        .fill = fill,
+        .pressed_fill = fill,
+        .thumb = theme.actionForeground(track),
+        .active_thumb = theme.actionForeground(fill),
+        .rim = theme.current().fg_2,
+    };
+}
+
+fn sliderPaint(disabled: bool) ControlPaint {
+    const palette = theme.states();
+    const fill = if (disabled) palette.range_disabled else palette.range_fill;
+    const pressed = if (disabled) palette.range_disabled else palette.range_drag;
+    const card = theme.settingsCard();
+    const ink = theme.actionForeground(card);
+    const quiet_rim = ui.Color.lerp(palette.range_track, ink, 0.55);
+    const contrast = @import("../ui/theme_states.zig").contrast;
+    return .{
+        .track = palette.range_track,
+        .fill = fill,
+        .pressed_fill = pressed,
+        .thumb = theme.actionForeground(fill),
+        .active_thumb = theme.actionForeground(pressed),
+        .rim = if (!ui.a11y.preferences.increaseContrast() and contrast(quiet_rim, card) >= 3) quiet_rim else ink,
+        .slider_track_rim_width = 0.75,
+    };
+}
+
+test "settings glass control contrast across every builtin theme" {
+    const std = @import("std");
+    const contrast = @import("../ui/theme_states.zig").contrast;
+    const previous = theme.currentName();
+    defer theme.select(previous);
+    for (@import("theme_presets.zig").ids) |id| {
+        errdefer std.debug.print("settings glass control contrast: {s}\n", .{id});
+        theme.selectTokens(@import("theme_registry.zig").builtinTokens(id));
+        inline for (.{ false, true }) |disabled| {
+            const toggle = togglePaint(disabled);
+            const slider = sliderPaint(disabled);
+            try std.testing.expect(contrast(toggle.thumb, toggle.track) >= 4.5);
+            try std.testing.expect(contrast(toggle.active_thumb, toggle.fill) >= 4.5);
+            try std.testing.expect(contrast(slider.thumb, slider.fill) >= 4.5);
+            try std.testing.expect(contrast(slider.active_thumb, slider.pressed_fill) >= 4.5);
+            try std.testing.expect(contrast(slider.rim, theme.settingsCard()) >= 3);
+        }
+    }
 }
 fn switchDisabled(node: *ui.Node) bool {
     return if (node.behavior.interaction.a11y) |a| a.disabled else false;

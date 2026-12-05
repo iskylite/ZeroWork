@@ -12,6 +12,7 @@ const frame = @import("../host/frame_texture_sink.zig");
 const contents = @import("plugin_content_host.zig");
 const notify = @import("../host/notification_host.zig");
 const presenter = @import("notification_presenter.zig");
+const NotificationPosition = @import("../config/config.zig").NotificationPosition;
 const challenge_presenter = @import("plugin_challenge_presenter.zig");
 const resolver = @import("../host/connection_config_resolver.zig");
 const transports = @import("../host/transport_factory.zig");
@@ -57,6 +58,7 @@ pub const Host = struct {
     notification_host: ?*notify.Host,
     notification_window: ?notify.WindowId,
     notification_presenter: ?*presenter.Presenter = null,
+    notification_position_preview: ?NotificationPosition = null,
     challenge_presenter: ?*challenge_presenter.Presenter = null,
     retainer: ?*Retainer = null,
     challenge_host: *challenges.Host = undefined,
@@ -778,7 +780,11 @@ pub const Host = struct {
                 };
                 collectNotificationObstacles(self.cx, app_root, &avoid, &count);
             }
-            try view.update(now_ms, self.cx.window_active, if (active) |owner| .{ .session = owner } else null, .{ .content = app_root.globalRect(), .avoid = avoid[0..count] });
+            try view.update(now_ms, self.cx.window_active, if (active) |owner| .{ .session = owner } else null, .{
+                .content = app_root.globalRect(),
+                .position = self.notification_position_preview orelse self.application.workspace.app_config.notify.position,
+                .avoid = avoid[0..count],
+            });
         }
     }
 };

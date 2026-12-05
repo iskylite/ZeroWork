@@ -1086,7 +1086,7 @@ test "AI composer menus keep owner based layers and title icon alignment across 
             try f.init();
             defer f.deinit();
             // The real host mounts composer inside the AI L1 floating shell.
-            f.panel.setStyleInline(a, .{ .background = theme.layerBackground(1), .glass = theme.overlayGlass() });
+            f.panel.setStyleInline(a, .{ .background = theme.layerBackground(1), .glass = theme.floatingPaneGlass() });
             try @import("ui/layer_materials.zig").Policy.mount(f.cx, f.scope);
             f.settle();
             for ([_]usize{ 1, 5, 4 }) |index| {
@@ -1105,7 +1105,7 @@ test "AI composer menus keep owner based layers and title icon alignment across 
                     try std.testing.expectEqual(ui.Color.TRANSPARENT, f.view.reasoning_card.getBackground());
                 }
                 try std.testing.expectEqual(@as(f32, 1), panel.getOpacity());
-                for (panel.style.border.resolvedWidths()) |edge| try std.testing.expectEqual(@as(f32, 0), edge);
+                for (panel.style.border.resolvedWidths()) |edge| try std.testing.expectEqual(@as(f32, 0.75), edge);
                 if (panel.style.outline()) |outline| try std.testing.expectEqual(@as(f32, 0), outline.width);
                 const title = popup.title.?;
                 const header = title.parent.?;

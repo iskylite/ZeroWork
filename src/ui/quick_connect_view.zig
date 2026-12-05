@@ -135,6 +135,7 @@ pub const View = struct {
         self.input = try ui.widgets.Input(.{ .value = query, .placeholder = "搜索本地终端、主机或输入 SSH 目标", .embedded = true, .leading_icon_asset = ui.icons.search, .on_change = cx.on(View, self, queryChanged), .on_submit = cx.on(View, self, inputSubmit) }).mountResult(popup.scope, cx);
         tune(cx, &self.input, 40, 14);
         self.input.node.meta.ownership.meta.test_id = "quick.query";
+        @import("search_glass.zig").bindInput(self.input);
         const query_row = try ui.box(cx, S.queryRow(), .{});
         try query_row.appendChild(cx.allocator, self.input.node);
         try self.body.appendChild(cx.allocator, query_row);
@@ -568,7 +569,8 @@ pub const View = struct {
         self.invalidate();
     }
     fn paintInputFocus(self: *View) void {
-        inline for (.{ "input", "host_input", "port_input", "user_input" }) |field_name| {
+        @import("search_glass.zig").paint(self.input.node, self.cx.allocator, self.input.state.focused);
+        inline for (.{ "host_input", "port_input", "user_input" }) |field_name| {
             const input = &@field(self, field_name);
             const background = if (input.state.focused) S.theme.states().focus else S.theme.popupInset();
             if (!ui.Color.eql(input.node.getBackground(), background)) input.node.setBackground(background);

@@ -144,7 +144,7 @@ pub fn mount(cx: *ui.Cx, scope: *ui.Scope, entry: Entry, hooks: Hooks, highlight
             }
         }
     }
-    const remove = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = "删除 AI 会话", .hover_style = S.actionHover(true), .on_click = cx.on(Row, state, Row.remove) }).mount(scope, cx);
+    const remove = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .a11y_label = "删除 AI 会话", .hover_style = S.actionHover(true), .on_click = cx.on(Row, state, Row.remove) }).mount(scope, cx);
     if (!entry.can_remove) remove.setDisplay(.none);
     remove.setStyleInline(cx.allocator, .{ .width = .{ .px = 24 }, .height = .{ .px = 24 }, .padding = .{} });
     remove.meta.ownership.meta.test_id = try @import("std").fmt.bufPrint(&state.delete_id, "ai.session.delete.{d}", .{entry.id});

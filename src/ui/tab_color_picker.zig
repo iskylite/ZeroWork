@@ -100,7 +100,7 @@ fn find(node: *ui.Node, id: u32) ?*ui.Node {
 }
 // Match the shared HTML popover: 14px padding without an outline.
 fn panel() ui.BoxStyle {
-    return .{ .width = .{ .px = 344 }, .height = .{ .fit = .{} }, .direction = .column, .padding = ui.Padding.all(14), .background = theme.current().overlay, .glass = theme.overlayGlass(), .border = .{ .width = 0, .radius = 11 }, .shadow = .{ .blur = 24, .offset_y = 8, .color = theme.current().shadow } };
+    return .{ .width = .{ .px = 344 }, .height = .{ .fit = .{} }, .direction = .column, .padding = ui.Padding.all(14), .background = theme.current().overlay, .glass = theme.popoverGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 11 }, .shadow = .{ .blur = 24, .offset_y = 8, .color = theme.current().shadow } };
 }
 
 fn titleStyle(_: *const ui.ThemeTokens) ui.TextStyle {

@@ -781,6 +781,104 @@ test "metal text renderer: over 40000 glyphs preserve pixels through overflow gr
     try std.testing.expectEqualSlices(u8, expected, actual);
 }
 
+test "Metal text linear coverage matches the BGRA8Unorm blend on light and dark backgrounds" {
+    const a = std.testing.allocator;
+    var instance = try gpu.Backend.Instance.init(a, .{});
+    defer instance.deinit();
+    const adapters = try instance.enumerateAdapters();
+    defer a.free(adapters);
+    if (adapters.len == 0) return error.MetalAdapterUnavailable;
+    var adapter = adapters[0];
+    defer adapter.deinit();
+    var dq = try adapter.requestDevice(a, .{});
+    defer dq.device.deinit();
+    defer dq.queue.deinit();
+    var renderer = try text_renderer_mod.TextRenderer.init(a, &dq.device);
+    defer renderer.deinit();
+    var fonts = try text.FontSystem.init(a, std.testing.io);
+    defer fonts.deinit();
+    const font = try fonts.findFont(.{ .family = "Helvetica", .size = 16 });
+    defer font.deinit();
+
+    const width = 16;
+    const height = 16;
+    var target = try dq.device.createTexture(a, .{
+        .size = .{ .width = width, .height = height },
+        .format = .bgra8_unorm,
+        .memory = .host_upload,
+        .usage = .{ .render_attachment = true, .copy_src = true },
+    });
+    defer target.destroy();
+    var pixels: [width * height * 4]u8 = undefined;
+    const Fixture = struct {
+        foreground: text_renderer_mod.Color,
+        foreground_luma: f32,
+        background_luma: u8,
+        correct: bool = true,
+        display_p3: bool = false,
+    };
+    const fixtures = [_]Fixture{
+        .{ .foreground = .BLACK, .foreground_luma = 0, .background_luma = 252, .correct = false },
+        .{ .foreground = .BLACK, .foreground_luma = 0, .background_luma = 252 },
+        .{ .foreground = .WHITE, .foreground_luma = 1, .background_luma = 15 },
+        .{ .foreground = .{ .r = 1, .g = 0, .b = 0, .a = 1 }, .foreground_luma = 0.2290, .background_luma = 180, .display_p3 = true },
+    };
+    const coverage_bytes = [_]u8{ 0, 128, 255 };
+    const toLinear = @import("color_conversion.zig").srgbToLinear;
+    for (fixtures) |fixture| {
+        renderer.beginFrame(width, height, 1);
+        renderer.setLinearCorrection(if (fixture.correct) fixture.background_luma else null, fixture.display_p3);
+        try renderer.drawTextWithOptions("A", 0, 12, font, fixture.foreground, 16, false, null, false, true, 0);
+        try std.testing.expectEqual(@as(usize, 1), renderer.instances_nearest.items.len);
+        const glyph = &renderer.instances_nearest.items[0];
+        const page = &renderer.atlas.pages[glyph.metadata.pageIndex()].?;
+        try page.texture.writeRegion(0, 4088, 4088, coverage_bytes.len, 1, &coverage_bytes, coverage_bytes.len);
+        glyph.position = .{ 2, 2 };
+        glyph.size = .{ coverage_bytes.len, 1 };
+        glyph.uv_rect = @FieldType(@TypeOf(glyph.*), "uv_rect").init(.{
+            4088.0 / 4096.0,
+            4088.0 / 4096.0,
+            4091.0 / 4096.0,
+            4089.0 / 4096.0,
+        });
+
+        const background = @as(f32, @floatFromInt(fixture.background_luma)) / 255;
+        var encoder = try gpu.Backend.CommandEncoder.init(&dq.queue);
+        errdefer encoder.deinit();
+        var view = target.binding().createView();
+        defer view.destroy();
+        var pass = try encoder.beginRenderPass(.{ .color_attachments = &.{.{
+            .view = view,
+            .load_op = .clear,
+            .store_op = .store,
+            .clear_value = .{ .r = background, .g = background, .b = background, .a = 1 },
+        }} });
+        try renderer.endFrame(&pass);
+        pass.end();
+        var cmd = try encoder.finish();
+        defer cmd.deinit();
+        cmd.submit();
+        cmd.waitUntilCompleted();
+        try target.readBgra8(width, height, &pixels, width * 4);
+
+        for (coverage_bytes, 0..) |byte, i| {
+            const coverage = @as(f32, @floatFromInt(byte)) / 255;
+            var effective = coverage;
+            if (fixture.correct and byte == 128) {
+                const target_linear = (1 - coverage) * toLinear(background) + coverage * toLinear(fixture.foreground_luma);
+                const target_encoded = 1.055 * std.math.pow(f32, target_linear, 1.0 / 2.4) - 0.055;
+                const corrected = (target_encoded - background) / (fixture.foreground_luma - background);
+                effective = 0.2 * coverage + 0.8 * corrected;
+            }
+            const start = (2 * width + 2 + i) * 4;
+            for ([_]f32{ fixture.foreground.b, fixture.foreground.g, fixture.foreground.r }, pixels[start..][0..3]) |fg, actual| {
+                const expected = (background + effective * (fg - background)) * 255;
+                try std.testing.expectApproxEqAbs(expected, @as(f32, @floatFromInt(actual)), 1.0);
+            }
+        }
+    }
+}
+
 test "metal text overflow allocation failure preserves owned buffers and retries" {
     const a = std.testing.allocator;
     var inst = try gpu.Backend.Instance.init(a, .{});
@@ -888,4 +986,61 @@ test "metal SDF icon and image overflow failures preserve owned buffers" {
     try image.init(a, &dq.device);
     defer image.deinit();
     try checkOverflowAllocationFailure(&image, &dq.device, &dq.queue);
+}
+
+test "Metal uploads convert sRGB once on a Display P3 BGRA8Unorm target" {
+    const a = std.testing.allocator;
+    var instance = try gpu.Backend.Instance.init(a, .{});
+    defer instance.deinit();
+    const adapters = try instance.enumerateAdapters();
+    defer a.free(adapters);
+    if (adapters.len == 0) return error.MetalAdapterUnavailable;
+    var adapter = adapters[0];
+    defer adapter.deinit();
+    var dq = try adapter.requestDevice(a, .{});
+    defer dq.device.deinit();
+    defer dq.queue.deinit();
+    var renderer: @import("image_renderer.zig").ImageRenderer = undefined;
+    try renderer.init(a, &dq.device);
+    defer renderer.deinit();
+    const red = try renderer.loadTexture(1, 1, &.{ 255, 0, 0, 255 });
+    const width = 16;
+    const height = 16;
+    var target = try dq.device.createTexture(a, .{
+        .size = .{ .width = width, .height = height },
+        .format = .bgra8_unorm,
+        .memory = .host_upload,
+        .usage = .{ .render_attachment = true, .copy_src = true },
+    });
+    defer target.destroy();
+
+    for ([_]bool{ false, true }) |display_p3| {
+        renderer.beginFrame(width, height, 1);
+        renderer.output_display_p3 = display_p3;
+        try renderer.addImageUV(red, 0, 0, 8, 16, .{ 0, 0, 1, 1 }, .{ 1, 1, 1, 1 }, 0, 1, 0);
+        try renderer.addImageUVPremultiplied(red, 8, 0, 8, 16, .{ 0, 0, 1, 1 }, .{ 1, 1, 1, 1 }, 0, 1, 0);
+        var encoder = try gpu.Backend.CommandEncoder.init(&dq.queue);
+        errdefer encoder.deinit();
+        var view = target.binding().createView();
+        defer view.destroy();
+        var pass = try encoder.beginRenderPass(.{ .color_attachments = &.{.{
+            .view = view,
+            .load_op = .clear,
+            .store_op = .store,
+        }} });
+        try renderer.render(&pass);
+        pass.end();
+        var cmd = try encoder.finish();
+        defer cmd.deinit();
+        cmd.submit();
+        cmd.waitUntilCompleted();
+
+        var pixels: [width * height * 4]u8 = undefined;
+        try target.readBgra8(width, height, &pixels, width * 4);
+        const converted = (8 * width + 4) * 4;
+        const unchanged = (8 * width + 12) * 4;
+        const expected: [4]u8 = if (display_p3) .{ 35, 51, 234, 255 } else .{ 0, 0, 255, 255 };
+        try std.testing.expectEqualSlices(u8, &expected, pixels[converted..][0..4]);
+        try std.testing.expectEqualSlices(u8, &.{ 0, 0, 255, 255 }, pixels[unchanged..][0..4]);
+    }
 }

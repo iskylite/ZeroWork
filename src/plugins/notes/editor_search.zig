@@ -117,6 +117,7 @@ pub const Search = struct {
             .placeholder = "搜索笔记",
             .on_change = cx.on(Search, self, changed),
         }).mountResult(scope, cx);
+        @import("../../ui/search_glass.zig").bindInput(input);
         self.input = input.input_container;
         self.input_state = input.state;
         self.input.behavior.events.on_event_capture = keyEvent;

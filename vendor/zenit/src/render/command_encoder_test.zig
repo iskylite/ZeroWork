@@ -847,6 +847,8 @@ test "retained_begin_seq stays aligned when no-op structural blocks are skipped"
         text_font_weight: u16 = 0,
         text_font_family: u16 = 0,
         text_font_flags: u8 = 0,
+        text_background_luma: ?u8 = null,
+        text_background_display_p3: bool = false,
         text_raster_policy: u8 = 0,
         text_fade_dx0: f32 = 0,
         text_fade_dx1: f32 = 0,
@@ -998,6 +1000,8 @@ const DamageMock = struct {
         text_font_weight: u16 = 0,
         text_font_family: u16 = 0,
         text_font_flags: u8 = 0,
+        text_background_luma: ?u8 = null,
+        text_background_display_p3: bool = false,
         text_raster_policy: u8 = 0,
         text_fade_dx0: f32 = 0,
         text_fade_dx1: f32 = 0,
@@ -1572,6 +1576,19 @@ test "指纹：shape_kind 与 text fade 区间进指纹" {
     txt_b.text_fade_dx1 = 40;
     try std.testing.expect(digestOf(txt) != digestOf(txt_a));
     try std.testing.expect(digestOf(txt) != digestOf(txt_b));
+}
+
+test "paint fingerprint changes when text coverage changes" {
+    var item: DamageMock.MockItem = .{ .kind = .text, .text_content = "cell", .text_font_size = 14 };
+    const disabled = digestOf(item);
+    item.text_background_luma = 0;
+    const black_srgb = digestOf(item);
+    try std.testing.expect(disabled != black_srgb);
+    item.text_background_luma = 255;
+    const white_srgb = digestOf(item);
+    try std.testing.expect(black_srgb != white_srgb);
+    item.text_background_display_p3 = true;
+    try std.testing.expect(white_srgb != digestOf(item));
 }
 
 test "isArcCommand: 类型判据只看 arc_outer_radius，不掺可见性条件" {

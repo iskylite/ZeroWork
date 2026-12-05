@@ -4,6 +4,7 @@ const std = @import("std");
 const ui = @import("ui");
 const themes = @import("../config/theme_registry.zig");
 const S = @import("status_theme_styles.zig");
+const browser = @import("theme_browser.zig");
 
 pub const ThemeId = []const u8;
 pub const Hooks = struct {
@@ -34,6 +35,8 @@ pub const View = struct {
     scope_tag: *ui.Node = undefined,
     manage_button: *ui.Node = undefined,
     manage_icon: *ui.Node = undefined,
+    filters: *browser.Controls = undefined,
+    reset_scroll: bool = false,
     feedback_row: *ui.Node = undefined,
     feedback_label: *ui.Node = undefined,
     feedback_icon: *ui.Node = undefined,
@@ -89,20 +92,22 @@ pub const View = struct {
         self.title.setStyleInline(cx.allocator, .{ .width = .{ .px = 72 }, .height = .{ .px = 20 }, .flex_shrink = 0 });
         try self.header.appendChild(cx.allocator, self.title);
         try self.header.appendChild(cx.allocator, try ui.spacer(cx));
-        self.manage_button = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = "管理主题", .base_style = S.close(), .hover_style = S.hover(), .disabled = disabled, .on_click = cx.on(View, self, manage) }).mount(popup.scope, cx);
+        self.manage_button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .a11y_label = "管理主题", .base_style = S.close(), .hover_style = S.hover(), .disabled = disabled, .on_click = cx.on(View, self, manage) }).mount(popup.scope, cx);
         self.manage_button.setStyleInline(cx.allocator, S.close());
         self.manage_button.meta.ownership.meta.test_id = "status.theme.manage";
         self.manage_icon = try ui.iconTint(cx, ui.icons.get("settings-2").?, S.theme.current().fg_2, S.icon(14));
         try self.manage_button.appendChild(cx.allocator, self.manage_icon);
         const manage_hint = try @import("control_hint.zig").mount(cx, popup.scope, self.manage_button, "管理主题", .{ .id = "status.theme.manage.tooltip", .layout = .{ .width = .{ .px = 26 }, .height = .{ .px = 26 }, .flex_shrink = 0 } });
         try self.header.appendChild(cx.allocator, manage_hint.wrapper);
-        const close = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = "关闭全局主题", .base_style = S.close(), .hover_style = S.hover(), .on_click = cx.on(View, self, hide) }).mount(popup.scope, cx);
+        const close = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .a11y_label = "关闭全局主题", .base_style = S.close(), .hover_style = S.hover(), .on_click = cx.on(View, self, hide) }).mount(popup.scope, cx);
         close.setStyleInline(cx.allocator, S.close());
         self.close_icon = try ui.iconTint(cx, ui.icons.x, S.theme.current().fg_2, S.icon(14));
         try close.appendChild(cx.allocator, self.close_icon);
         close.meta.ownership.meta.test_id = "status.theme.close";
         try self.header.appendChild(cx.allocator, close);
         try self.content.appendChild(cx.allocator, self.header);
+        self.filters = try browser.Controls.mount(cx, popup.scope, "status.theme", "", .{}, cx.on(View, self, filterChanged), cx.on(View, self, queryChanged));
+        try self.content.appendChild(cx.allocator, self.filters.root);
         self.body = try ui.box(cx, S.body(), .{});
         try self.content.appendChild(cx.allocator, self.body);
         self.scope_row = try ui.box(cx, S.passiveRow(), .{});
@@ -223,10 +228,18 @@ pub const View = struct {
             self.rows.clearRetainingCapacity();
             const rows_scope = try self.scope.childScope();
             self.row_scope = rows_scope;
+            const query = self.filters.input.state.getText();
             for (self.registry.records.items) |*record| {
-                if (record.staged_for != null) continue;
+                if (record.staged_for != null or !self.filters.filter.matches(record.*, query)) continue;
                 try self.appendRow(rows_scope, record, std.mem.eql(u8, record.id, self.current));
             }
+            if (self.rows.items.len == 0) {
+                const empty = try ui.text(self.cx, "没有匹配主题", S.label());
+                empty.setStyleInline(self.cx.allocator, S.passiveRow());
+                empty.meta.ownership.meta.test_id = "status.theme.empty";
+                try self.scroll.content.appendChild(self.cx.allocator, empty);
+            }
+            self.filters.paint();
             // Popover owns the measured width and placement after opening.
             // Retheming must not restore .fill and restart native remeasurement.
             const panel_style = S.panel();
@@ -245,15 +258,20 @@ pub const View = struct {
             self.paint_revision = self.cx.theme_version;
             self.dirty = false;
         }
-        const count = @min(S.visible_rows, self.rows.items.len);
-        const desired = if (count == 0) 0 else @as(f32, @floatFromInt(count)) * S.row_height + @as(f32, @floatFromInt(count - 1)) * S.row_gap;
+        const count = @min(S.visible_rows, @max(1, self.rows.items.len));
+        const desired = @as(f32, @floatFromInt(count)) * S.row_height + @as(f32, @floatFromInt(count - 1)) * S.row_gap;
         const available = @max(0, (if (self.status_top < self.cx.viewport.height / 2) self.cx.viewport.height - self.status_top - self.anchor_rect.h else @min(self.status_top, self.cx.viewport.height - 8)) - 6 - 8 - S.fixed_height);
         const list_height = @min(340, @min(desired, available));
         if (self.list_height != list_height) {
             self.list_height = list_height;
             self.scroll.container.setStyle(self.cx.allocator, .height, .{ .px = list_height });
         }
-        const total_height = if (self.rows.items.len == 0) 0 else @as(f32, @floatFromInt(self.rows.items.len)) * S.row_height + @as(f32, @floatFromInt(self.rows.items.len - 1)) * S.row_gap;
+        const content_rows = @max(1, self.rows.items.len);
+        const total_height = @as(f32, @floatFromInt(content_rows)) * S.row_height + @as(f32, @floatFromInt(content_rows - 1)) * S.row_gap;
+        if (self.reset_scroll) {
+            self.reset_scroll = false;
+            ui.widgets.scroll_area.setScrollY(self.scroll.state, self.scroll.content, 0);
+        }
         if (self.focus_current) {
             self.focus_current = false;
             for (self.rows.items, 0..) |row, index| {
@@ -266,7 +284,7 @@ pub const View = struct {
                 ui.widgets.scroll_area.setScrollY(self.scroll.state, self.scroll.content, y - (list_height - S.row_height) / 2);
                 self.cx.setFocus(row.button);
                 break;
-            }
+            } else self.cx.setFocus(self.filters.input.input_container);
         }
         const width = @min(S.width, @max(0, self.cx.viewport.width - 16));
         const center = self.anchor_rect.x + self.anchor_rect.w / 2;
@@ -309,22 +327,35 @@ pub const View = struct {
         row.button = button;
         const text = if (current) try std.fmt.allocPrint(self.cx.allocator, "{s} · 当前", .{record.theme.name}) else try self.cx.allocator.dupe(u8, record.theme.name);
         defer self.cx.allocator.free(text);
-        _ = try self.rowContent(button, ui.icons.palette, text);
-        if (current) button.setBackground(S.theme.popupSelection());
+        try self.rowContent(button, record, text);
+        if (current) {
+            button.setStyleInline(self.cx.allocator, .{ .background = S.theme.popupSelection(), .glass = S.theme.tabSelectionGlass(), .border_width = 0.75, .border_color = S.theme.glassRim() });
+        }
         try self.scroll.content.appendChild(self.cx.allocator, button);
         try self.rows.append(self.cx.allocator, row);
     }
-    const Content = struct { icon: *ui.Node, label: *ui.Node };
-    fn rowContent(self: *View, button: *ui.Node, icon: ui.SvgAsset, text: []const u8) !Content {
+    fn rowContent(self: *View, button: *ui.Node, record: *const themes.Record, text: []const u8) !void {
         const content = try ui.box(self.cx, S.rowContent(), .{});
         try button.appendChild(self.cx.allocator, content);
-        const icon_node = try ui.iconTint(self.cx, icon, S.theme.current().fg_2, S.icon(14));
-        try content.appendChild(self.cx.allocator, icon_node);
+        const swatches = try ui.box(self.cx, S.swatchStrip(), .{});
+        for (browser.swatches(record)) |color| try swatches.appendChild(self.cx.allocator, try ui.box(self.cx, S.swatch(color), .{}));
+        try content.appendChild(self.cx.allocator, swatches);
         const label = try ui.text(self.cx, text, S.label());
         label.setStyleInline(self.cx.allocator, S.labelBox());
         try content.appendChild(self.cx.allocator, label);
-        return .{ .label = label, .icon = icon_node };
+        try content.appendChild(self.cx.allocator, try ui.text(self.cx, browser.appearanceLabel(record.appearance()), S.appearanceLabel()));
     }
+
+    fn filterChanged(self: *View, _: browser.Filter) void {
+        self.dirty = true;
+        self.reset_scroll = true;
+        self.cx.requestRedraw();
+    }
+
+    fn queryChanged(self: *View, _: []const u8) void {
+        self.filterChanged(self.filters.filter);
+    }
+
     fn feedbackText(self: *View, text: []const u8, failure: bool) !void {
         if (!std.mem.eql(u8, self.feedback_label.getText().?.content, text)) try self.feedback_label.setTextContent(self.cx.allocator, text);
         const color = if (failure) S.theme.current().danger_ink else S.theme.current().fg_1;
@@ -643,4 +674,61 @@ test "global theme keyboard selection retains app scope and escape returns the o
     try std.testing.expect(!view.isOpen());
     try std.testing.expect(cx.isFocused(trigger));
     try std.testing.expectEqual(@as(usize, 0), recorder.managed);
+}
+
+test "global theme search and filters retain input focus and expose matching Rex rows" {
+    const a = std.testing.allocator;
+    var registry = try themes.Registry.init(a);
+    defer registry.deinit();
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(860, 480);
+    cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    const trigger = try ui.widgets.Button(.{ .label = "主题" }).mount(scope, cx);
+    trigger.setStyleInline(a, .{ .position = .absolute, .inset = .{ .left = .{ .px = 790 }, .top = .{ .px = 443 } }, .width = .{ .px = 28 }, .height = .{ .px = 26 } });
+    try cx.root.?.appendChild(a, trigger);
+    var recorder: TestHooks = .{};
+    const view = try View.mount(cx, scope, &registry, recorder.hooks());
+    try cx.root.?.appendChild(a, view.root);
+    try view.update("dark", registry.revision, 1);
+    cx.layout();
+    _ = cx.render();
+    try view.show(trigger, 440);
+    testFrame(cx);
+    const search = view.filters.input.input_container;
+    try std.testing.expectEqual(@as(f32, browser.search_height / 2), search.style.effectiveRadius());
+    try std.testing.expect(!search.style.glass_params().?.capture_current_target);
+    const all_tones = view.filters.choices[0].button;
+    const dark_tones = view.filters.choices[1].button;
+    try std.testing.expect(all_tones.parent.?.getBackground().a != 0);
+    try std.testing.expect(!all_tones.style.glass_params().?.capture_current_target);
+    try std.testing.expect(dark_tones.style.glass_params() == null);
+    click(cx, search);
+    cx.handleTextInput("ALPINE-MILK");
+    try view.flush();
+    testFrame(cx);
+    try std.testing.expect(cx.isFocused(search));
+    try std.testing.expectEqual(@as(usize, 1), view.rows.items.len);
+    try std.testing.expectEqualStrings("alpine-milk", view.rows.items[0].id);
+
+    // The dark filter removes this light result without selecting a theme.
+    click(cx, dark_tones);
+    try view.flush();
+    testFrame(cx);
+    try std.testing.expect(!dark_tones.style.glass_params().?.capture_current_target);
+    try std.testing.expect(all_tones.style.glass_params() == null);
+    try std.testing.expectEqual(@as(usize, 0), view.rows.items.len);
+    try std.testing.expectEqualStrings("status.theme.empty", view.scroll.content.children.items[0].meta.ownership.meta.test_id.?);
+    click(cx, view.filters.choices[2].button);
+    try view.flush();
+    testFrame(cx);
+    try std.testing.expectEqual(@as(usize, 1), view.rows.items.len);
+    try std.testing.expectEqual(@as(usize, 0), recorder.calls);
+    click(cx, view.rows.items[0].button);
+    try std.testing.expectEqualStrings("alpine-milk", recorder.selected[0..recorder.selected_len]);
+    try std.testing.expectEqual(@as(usize, 1), recorder.calls);
+    view.hide();
+    try std.testing.expect(cx.isFocused(trigger));
 }

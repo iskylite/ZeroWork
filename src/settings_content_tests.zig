@@ -147,10 +147,11 @@ test "auto shell integration global toggle edits settings without affecting live
     const mounted = try f.mount();
     const toggle = byId(mounted.root, "settings.field.auto_shell_integration").?;
     try std.testing.expect(f.controller.model.value.ssh.auto_shell_integration);
-    clickButton(toggle);
+    f.cx.setFocus(toggle);
+    f.cx.handleKeyDown(.space, .{});
     try std.testing.expect(!f.controller.model.value.ssh.auto_shell_integration);
     try std.testing.expect(f.controller.model.dirty and f.controller.canSave());
-    clickButton(toggle);
+    f.cx.handleKeyDown(.space, .{});
     try std.testing.expect(f.controller.model.value.ssh.auto_shell_integration);
     try std.testing.expect(!f.controller.model.dirty);
 }
@@ -232,6 +233,7 @@ const AppearanceFixture = struct {
     context: @import("config/appearance_ui_context.zig").Context,
     busy: bool = false,
     font_problem: ?[]const u8 = null,
+    font_cell_width: f32 = 0,
     last_command: ?@import("config/appearance_ui_context.zig").Command = null,
     rebuilds: usize = 0,
     fn init(self: *AppearanceFixture) !void {
@@ -261,7 +263,7 @@ const AppearanceFixture = struct {
     }
     fn fontStatus(raw: *anyopaque) @import("config/appearance_ui_context.zig").FontStatus {
         const self: *AppearanceFixture = @ptrCast(@alignCast(raw));
-        return .{ .problem = self.font_problem };
+        return .{ .problem = self.font_problem, .cell_width = self.font_cell_width };
     }
     fn rebuild(raw: *anyopaque) void {
         const self: *AppearanceFixture = @ptrCast(@alignCast(raw));
@@ -734,7 +736,7 @@ test "appearance footer reports failed replacement even with clean configuration
     try std.testing.expect(f.controller.background.problem != null);
 }
 
-test "appearance legacy library state cannot replace V3 inline theme selection" {
+test "appearance legacy library state keeps the inline theme browser and applies its query" {
     var f: AppearanceFixture = undefined;
     try f.init();
     defer f.deinit();
@@ -748,13 +750,25 @@ test "appearance legacy library state cannot replace V3 inline theme selection" 
     try std.testing.expect(byId(mounted.root, "settings.theme.grid") == null);
     try std.testing.expect(byId(mounted.root, "settings.theme.library.open") == null);
     try std.testing.expect(byId(mounted.root, "settings.theme.library.close") == null);
+
     const light = byId(mounted.root, "settings.theme.light").?;
+    const empty = byId(mounted.root, "settings.theme.empty").?;
+    try std.testing.expectEqual(@as(f32, 0), light.globalRect().w);
+    try std.testing.expect(empty.isDisplayedInTree());
+
+    const search = inputFor(mounted, "settings.theme.search");
+    try std.testing.expectEqualStrings("zz-no-match", search.getText());
+    inputEvent(search, .{ .key_down = .{ .key = .a, .modifiers = .{ .super = true } } });
+    inputEvent(search, .{ .text_input = .{ .text = "VANTA LIGHT" } });
+    _ = f.cx.render();
+    f.cx.layout();
+    try std.testing.expect(!empty.isDisplayedInTree());
     try std.testing.expectApproxEqAbs(@as(f32, 151), light.globalRect().w, 0.1);
     try std.testing.expectApproxEqAbs(@as(f32, 73), light.globalRect().h, 0.1);
     clickButton(light);
     try std.testing.expectEqualStrings("light", f.controller.model.value.ui.theme);
     try std.testing.expectEqual(@as(u16, 21), f.controller.model.value.ui.font_size);
-    try std.testing.expectEqualStrings("zz-no-match", f.controller.theme_library.query);
+    try std.testing.expectEqualStrings("VANTA LIGHT", f.controller.theme_library.query);
 }
 
 test "appearance numeric input keeps invalid raw and composition while footer tracks host readiness" {
@@ -913,8 +927,9 @@ test "global material settings keep flat sections and shared chooser roles while
         const select: *ui.widgets.select.SelectState = @ptrCast(@alignCast(family.behavior.events.event_context.?));
         try std.testing.expectEqual(theme.current().overlay, select.panel.getBackground());
         try std.testing.expect(mounted.consumeEscape());
-        try std.testing.expectEqual(theme.current().action_accent, mounted.save_button.getBackground());
-        try std.testing.expectEqual(@as(u8, 255), mounted.save_button.getBackground().a);
+        const button_glass = mounted.save_button.style.glass_params().?;
+        try std.testing.expectEqual(theme.current().action_accent, button_glass.glass_tint);
+        try std.testing.expect(!button_glass.capture_current_target);
         try std.testing.expect(!mounted.save_button.behavior.interaction.a11y.?.disabled);
         const size = inputFor(mounted, "settings.field.font_size");
         inputEvent(size, .{ .key_down = .{ .key = .a, .modifiers = .{ .super = true } } });
@@ -927,6 +942,20 @@ test "global material settings keep flat sections and shared chooser roles while
         try std.testing.expectEqual(@as(u16, 15), f.controller.model.value.ui.font_size);
         try std.testing.expectEqual(ui.Color.TRANSPARENT, rebuilt.root.getBackground());
         try std.testing.expect(!rebuilt.save_button.behavior.interaction.a11y.?.disabled);
+    }
+}
+
+fn expectSettingsSearchGlass(node: *ui.Node) !void {
+    const theme = @import("ui/app_theme.zig");
+    const contrast = @import("ui/theme_states.zig").contrast;
+    const glass = node.style.glass_params().?;
+    try std.testing.expect(!glass.capture_current_target);
+    try std.testing.expect(node.style.effectiveRadius() >= 15);
+    try std.testing.expectEqual(glass.glass_tint, node.getBackground());
+    for ([_]ui.Color{ ui.Color.BLACK, ui.Color.WHITE }) |backdrop| {
+        const fill = theme.patchPaint(node.getBackground(), backdrop);
+        try std.testing.expect(contrast(theme.current().fg_1, fill) >= 4.5);
+        try std.testing.expect(contrast(theme.current().fg_2, fill) >= 4.5);
     }
 }
 
@@ -960,7 +989,8 @@ test "settings search repaints its retained translucent input after material rea
         cx.layout();
         const rect = input.node.globalRect();
         const id = input.input_container.id;
-        try std.testing.expectEqual(theme.popupInset().a, input.input_container.getBackground().a);
+        view.styles.bindSearch(input);
+        try expectSettingsSearchGlass(input.input_container);
         cx.setFocus(input.input_container);
         inputEvent(input.state, .{ .ime_preedit = .{ .text = "ni", .cursor_utf8_offset = 2 } });
         const cursor = input.state.cursor_pos;
@@ -971,8 +1001,7 @@ test "settings search repaints its retained translucent input after material rea
         publication.publish(cx, theme.widgetTheme(name));
         view.styles.paintSearch(cx, &input);
         cx.layout();
-        try std.testing.expectEqual(view.styles.footerButton().background.?, input.input_container.getBackground());
-        try std.testing.expectEqual(if (name == .dark) theme.current().well.a else theme.current().overlay.a, input.input_container.getBackground().a);
+        try expectSettingsSearchGlass(input.input_container);
         try std.testing.expectEqual(id, input.input_container.id);
         try std.testing.expectEqual(rect, input.node.globalRect());
         try std.testing.expectEqualStrings("背景", query.peek());
@@ -984,8 +1013,7 @@ test "settings search repaints its retained translucent input after material rea
         _ = theme.setMaterialParameters(0, 0);
         publication.publish(cx, theme.widgetTheme(name));
         view.styles.paintSearch(cx, &input);
-        try std.testing.expectEqual(view.styles.footerButton().background.?, input.input_container.getBackground());
-        try std.testing.expectEqual(if (name == .dark) theme.current().well.a else theme.current().overlay.a, input.input_container.getBackground().a);
+        try expectSettingsSearchGlass(input.input_container);
         try std.testing.expect(input.state.imeIsComposing());
     }
 }
@@ -1123,10 +1151,11 @@ test "native settings reconnect off and zero disable dependencies while retainin
     try std.testing.expectEqualStrings("[1,2]", backoff.getText());
     try std.testing.expectEqual([5]u8{ 1, 2, 4, 8, 16 }, f.controller.model.value.ssh.reconnect_backoff);
     try std.testing.expect(textNode(mounted.root, "自动重连与输入缓存") != null);
-    clickButton(byId(mounted.root, "settings.field.auto_reconnect").?);
+    f.cx.setFocus(byId(mounted.root, "settings.field.auto_reconnect").?);
+    f.cx.handleKeyDown(.space, .{});
     try std.testing.expect(!f.controller.model.value.ssh.auto_reconnect);
     try std.testing.expect(max.disabled);
-    clickButton(byId(mounted.root, "settings.field.auto_reconnect").?);
+    f.cx.handleKeyDown(.space, .{});
     try std.testing.expect(!max.disabled);
     try std.testing.expect(backoff.disabled);
     replaceInput(max, "5");
@@ -1459,6 +1488,155 @@ test "settings section cards explicitly suppress inherited outline on every edge
     for (card.style.border.resolvedWidths()) |edge| try std.testing.expectEqual(@as(f32, 0), edge);
 }
 
+test "appearance material and density segments edit and restore the same draft" {
+    var f: AppearanceFixture = undefined;
+    try f.init();
+    defer f.deinit();
+    try std.testing.expectEqual(@as(?usize, 0), @import("config/settings_search.zig").firstPage("surface_style"));
+    try std.testing.expectEqual(@as(?usize, 0), @import("config/settings_search.zig").firstPage("紧凑"));
+
+    const mounted = try f.mount();
+    const material = byId(mounted.root, "settings.segment.surface_style.modern").?;
+    const density = byId(mounted.root, "settings.segment.density.compact").?;
+    try std.testing.expect(byId(mounted.root, "settings.segment.surface_style.blend_theme").?.behavior.interaction.a11y.?.selected);
+    try std.testing.expect(byId(mounted.root, "settings.segment.density.comfortable").?.behavior.interaction.a11y.?.selected);
+    try std.testing.expect(material.globalRect().w > 35 and density.globalRect().w > 50);
+    const thumbnail = byId(mounted.root, "settings.material.sample.modern").?;
+    const blend = byId(mounted.root, "settings.material.sample.blend_theme").?;
+    const original = byId(mounted.root, "settings.material.sample.use_theme").?;
+    try std.testing.expect(!ui.Color.eql(thumbnail.getBackground(), blend.getBackground()));
+    try std.testing.expect(!ui.Color.eql(blend.getBackground(), original.getBackground()));
+    try std.testing.expect(thumbnail.globalRect().w > 45 and thumbnail.globalRect().h == 52);
+    try std.testing.expectEqual(@as(usize, 2), thumbnail.children.items.len);
+    f.cx.setFocus(material);
+    f.cx.handleKeyDown(.space, .{});
+    f.cx.setFocus(density);
+    f.cx.handleKeyDown(.space, .{});
+    try std.testing.expectEqual(.modern, f.controller.model.value.ui.materials.surface_style);
+    try std.testing.expectEqual(.compact, f.controller.model.value.ui.density);
+    try std.testing.expect(f.controller.canSave());
+    try std.testing.expect(density.behavior.interaction.a11y.?.selected);
+    try std.testing.expect(f.cx.focused_node == density);
+    try std.testing.expectEqual(@as(usize, 0), f.rebuilds);
+
+    try f.controller.setSearch("density");
+    const rebuilt = try f.mount();
+    const selected = byId(rebuilt.root, "settings.segment.density.compact").?;
+    try std.testing.expect(selected.behavior.interaction.a11y.?.selected);
+    try std.testing.expect(!selected.style.glass_params().?.capture_current_target);
+    try std.testing.expect(byId(rebuilt.root, "settings.toggle.enabled") == null);
+}
+
+test "advanced terminal settings edit spacing and contrast on the retained draft" {
+    var f: AppearanceFixture = undefined;
+    try f.init();
+    defer f.deinit();
+    f.controller.folded_sections = 0;
+    f.controller.model.selectPage(1);
+    const mounted = try f.mount();
+    const spacing = byId(mounted.root, "settings.slider.letter_spacing").?;
+    f.cx.setFocus(spacing);
+    f.cx.handleKeyDown(.right, .{});
+    try std.testing.expectEqual(@as(f32, 0.25), f.controller.model.value.ui.letter_spacing);
+
+    for ([_][]const u8{ "minimum_contrast", "force_theme_palette", "use_display_p3", "font_ligatures" }) |key| {
+        try f.controller.setSearch(key);
+        const searched = try f.mount();
+        var test_id: [80]u8 = undefined;
+        const control = byId(searched.root, try std.fmt.bufPrint(&test_id, "settings.toggle.{s}", .{key})).?;
+        f.cx.setFocus(control);
+        f.cx.handleKeyDown(.space, .{});
+    }
+    const draft = f.controller.model.value.ui;
+    try std.testing.expectEqual(@as(f32, 4.5), draft.minimum_contrast);
+    try std.testing.expect(draft.force_theme_palette and !draft.use_display_p3 and !draft.font_ligatures);
+    try std.testing.expectEqual(@as(f32, 0.25), draft.letter_spacing);
+}
+
+test "settings terminal preview follows the draft and drawable without replacing focused controls" {
+    var f: AppearanceFixture = undefined;
+    try f.init();
+    defer f.deinit();
+    f.font_cell_width = 8;
+    f.cx.window_scale = 2;
+    f.controller.folded_sections = 0;
+    f.controller.model.selectPage(1);
+    try f.controller.editKey("ui", "theme", .{ .text = "abyssal-trench" });
+    const source = f.registry.get("abyssal-trench").?.theme;
+    const mounted = try f.mount();
+    const preview = byId(mounted.root, "settings.font.preview").?;
+    const command = byId(preview, "settings.font.preview.command").?;
+    const prompt = byId(preview, "settings.font.preview.prompt").?;
+    const warning = byId(preview, "settings.font.preview.warning").?;
+    const diagnostic = byId(preview, "settings.font.preview.diagnostic").?;
+    const failure = byId(preview, "settings.font.preview.error").?;
+    const success = byId(preview, "settings.font.preview.success").?;
+    const row0 = byId(preview, "settings.font.preview.line.0").?;
+    const row1 = byId(preview, "settings.font.preview.line.1").?;
+    const row2 = byId(preview, "settings.font.preview.line.2").?;
+    try std.testing.expectEqual(@as(f32, 108), preview.globalRect().h);
+    try std.testing.expectEqual(@as(f32, 10), preview.style.effectiveRadius());
+    try std.testing.expect(row0.globalRect().y < row1.globalRect().y and row1.globalRect().y < row2.globalRect().y);
+    try std.testing.expectEqualStrings("~/zerowork main $ ", prompt.getText().?.content);
+    try std.testing.expectEqualStrings("zig build test", command.getText().?.content);
+    try std.testing.expectEqualStrings("All 80 themes passed!", success.getText().?.content);
+    try std.testing.expect(warning.getText().?.use_italic_font);
+    try std.testing.expectEqual(command.getText().?.font_weight + 300, success.getText().?.font_weight);
+    try std.testing.expect(!ui.Color.eql(warning.getText().?.color, failure.getText().?.color));
+    try std.testing.expectEqual(@as(f32, 8), command.getText().?.monospace_char_width);
+
+    const font_size = inputFor(mounted, "settings.field.font_size");
+    f.cx.setFocus(font_size.input_container_node);
+    replaceInput(font_size, "17");
+    try std.testing.expectEqual(@as(f32, 17), command.getText().?.font_size);
+    f.cx.handleKeyDown(.@"return", .{});
+    try std.testing.expect(f.cx.focused_node == font_size.input_container_node);
+    const cursor = font_size.cursor_pos;
+    inputEvent(font_size, .{ .ime_preedit = .{ .text = "ni", .cursor_utf8_offset = 2 } });
+    try f.controller.editKey("ui", "line_height", .{ .decimal = 1.75 });
+    mounted.refreshFooter();
+    try std.testing.expectEqual(@as(f32, 30.0 / 17.0), command.getText().?.line_height);
+    try std.testing.expect(font_size.imeIsComposing());
+    try std.testing.expectEqual(cursor, font_size.cursor_pos);
+    inputEvent(font_size, .{ .ime_preedit = .{ .text = "", .cursor_utf8_offset = 0 } });
+
+    const spacing = byId(mounted.root, "settings.slider.letter_spacing").?;
+    f.cx.setFocus(spacing);
+    f.cx.handleKeyDown(.right, .{});
+    try std.testing.expectEqual(@as(f32, 8.5), command.getText().?.monospace_char_width);
+    try std.testing.expect(f.cx.focused_node == spacing);
+    const unsnapped = diagnostic.getText().?.color;
+    for ([_][]const u8{ "font_smoothing", "text_linear_correction", "font_ligatures", "force_theme_palette" }) |key| {
+        var buffer: [80]u8 = undefined;
+        const control = byId(mounted.root, try std.fmt.bufPrint(&buffer, "settings.toggle.{s}", .{key})).?;
+        f.cx.setFocus(control);
+        f.cx.handleKeyDown(.space, .{});
+        try std.testing.expect(f.cx.focused_node == control);
+    }
+    try std.testing.expect(command.getText().?.font_smoothing);
+    try std.testing.expect(!command.getText().?.linear_correction);
+    try std.testing.expectEqual(false, command.getText().?.font_ligatures.?);
+    try std.testing.expect(!ui.Color.eql(unsnapped, diagnostic.getText().?.color));
+
+    const terminal_colors = @import("ui/terminal_colors.zig");
+    const raw = diagnostic.getText().?.color;
+    try f.controller.editKey("ui", "minimum_contrast", .{ .decimal = 14 });
+    mounted.refreshFooter();
+    try std.testing.expectEqual(terminal_colors.ensureContrast(raw, preview.getBackground(), 14, false), diagnostic.getText().?.color);
+    try std.testing.expect(!command.getText().?.display_p3);
+    f.cx.window_display_p3 = true;
+    _ = f.cx.render();
+    const wide_background = @import("ui/terminal_surface.zig").p3Color(source.display_p3.?.bg, 255);
+    try std.testing.expectEqual(wide_background, command.getText().?.bg_hint_rgba.?);
+    try std.testing.expectEqual(wide_background, preview.getBackground());
+    try std.testing.expect(command.getText().?.display_p3);
+    const p3 = byId(mounted.root, "settings.toggle.use_display_p3").?;
+    f.cx.setFocus(p3);
+    f.cx.handleKeyDown(.space, .{});
+    try std.testing.expect(!command.getText().?.display_p3);
+    try std.testing.expectEqual(@as(usize, 0), f.rebuilds);
+}
+
 test "appearance transparency uses tenths for display submission and slider keyboard" {
     var f: AppearanceFixture = undefined;
     try f.init();
@@ -1472,6 +1650,7 @@ test "appearance transparency uses tenths for display submission and slider keyb
     f.cx.handleKeyDown(.@"return", .{});
     try std.testing.expectApproxEqAbs(@as(f32, 74.5), f.controller.model.value.ui.materials.background.transparency, 0.0001);
     const slider = byId(mounted.root, "settings.slider.transparency").?;
+    try std.testing.expectEqualStrings("GlassSlider", slider.meta.ownership.meta.component_name.?);
     f.cx.setFocus(slider);
     f.cx.handleKeyDown(.right, .{});
     try std.testing.expectApproxEqAbs(@as(f32, 74.6), f.controller.model.value.ui.materials.background.transparency, 0.0001);
@@ -1486,12 +1665,24 @@ test "command info global toggle participates in the saved appearance draft" {
     f.controller.model.selectPage(1);
     const mounted = try f.mount();
     const toggle = byId(mounted.root, "settings.toggle.command_info").?;
+    try std.testing.expectEqualStrings("GlassToggle", toggle.meta.ownership.meta.component_name.?);
     try std.testing.expect(f.controller.model.value.ui.command_info);
-    clickButton(toggle);
+    try std.testing.expectEqual(true, toggle.behavior.interaction.a11y.?.checked.?);
+    f.cx.setFocus(toggle);
+    f.cx.handleKeyDown(.space, .{});
     try std.testing.expect(!f.controller.model.value.ui.command_info);
+    try std.testing.expectEqual(false, toggle.behavior.interaction.a11y.?.checked.?);
     try std.testing.expect(f.controller.model.dirty and f.controller.canSave());
     try std.testing.expect(f.controller.model.value.ssh.auto_shell_integration);
-    clickButton(toggle);
+    f.busy = true;
+    mounted.refreshFooter();
+    try std.testing.expect(toggle.behavior.interaction.a11y.?.disabled);
+    f.cx.handleKeyDown(.space, .{});
+    try std.testing.expect(!f.controller.model.value.ui.command_info);
+    f.busy = false;
+    mounted.refreshFooter();
+    f.cx.setFocus(toggle);
+    f.cx.handleKeyDown(.space, .{});
     try std.testing.expect(f.controller.model.value.ui.command_info);
     try std.testing.expect(!f.controller.model.dirty);
 }
@@ -1589,4 +1780,43 @@ test "settings folds respect reduced motion without remounting" {
     try std.testing.expectApproxEqAbs(open_height, content.globalRect().h, 0.1);
     try std.testing.expectApproxEqAbs(@as(f32, 64), header.globalRect().h, 0.1);
     try std.testing.expectEqual(@as(usize, 0), f.rebuilds);
+}
+
+test "notification position 6-corner picker supports radiogroup keyboard navigation and draft restore" {
+    var f: AppearanceFixture = undefined;
+    try f.init();
+    defer f.deinit();
+    const notify_page = @import("config/settings_search.zig").firstPage("弹出位置").?;
+    f.controller.model.selectPage(notify_page);
+    f.controller.folded_sections = 0;
+    const mounted = try f.mount();
+
+    const group = byId(mounted.root, "settings.notifications.position").?;
+    try std.testing.expectEqual(.radiogroup, group.behavior.interaction.a11y.?.role);
+    const top_right = byId(mounted.root, "settings.notifications.position.top_right").?;
+    const bottom_right = byId(mounted.root, "settings.notifications.position.bottom_right").?;
+    const bottom_left = byId(mounted.root, "settings.notifications.position.bottom_left").?;
+    try std.testing.expectEqual(.radio, top_right.behavior.interaction.a11y.?.role);
+    try std.testing.expect(top_right.behavior.interaction.a11y.?.checked.?);
+    try std.testing.expectEqual(.top_right, f.controller.model.value.notify.position);
+
+    // Down arrow moves from top_right (index 2) to bottom_right (index 5).
+    f.cx.setFocus(top_right);
+    f.cx.handleKeyDown(.down, .{});
+    try std.testing.expectEqual(.bottom_right, f.controller.model.value.notify.position);
+    try std.testing.expect(bottom_right.behavior.interaction.a11y.?.checked.?);
+    try std.testing.expect(!top_right.behavior.interaction.a11y.?.checked.?);
+    try std.testing.expect(f.cx.isFocused(bottom_right));
+
+    // Clicking bottom_left selects it in the draft.
+    const rect = bottom_left.globalRect();
+    f.cx.handleMouseDown(rect.x + rect.w / 2, rect.y + rect.h / 2, .{});
+    f.cx.handleMouseUp(rect.x + rect.w / 2, rect.y + rect.h / 2);
+    try std.testing.expectEqual(.bottom_left, f.controller.model.value.notify.position);
+    try std.testing.expect(bottom_left.behavior.interaction.a11y.?.checked.?);
+    try std.testing.expect(f.controller.canSave());
+
+    // Discarding restores the default top_right.
+    f.controller.discard();
+    try std.testing.expectEqual(.top_right, f.controller.model.value.notify.position);
 }

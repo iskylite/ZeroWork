@@ -248,7 +248,7 @@ pub const TextContext = struct {
         const shaped = if (@hasDecl(TextShaper, "shapeWithRanges"))
             try shaper.shapeWithRanges(opts.text, native_font, opts.use_italic, ranges)
         else
-            try shaper.shapeWithOptions(opts.text, font, opts.use_italic);
+            try text_module.shapeWithLigatures(&shaper, opts.text, font, opts.use_italic, opts.font_ligatures);
         defer self.allocator.free(shaped);
         defer releaseShapedFallbackFontRefs(shaped);
 
@@ -329,6 +329,8 @@ pub const TextContext = struct {
         defer self.allocator.free(native_stops);
         const metrics = if (@hasDecl(text_module.Font, "lineCaretStopsWithRanges"))
             try native_font.lineCaretStopsWithRanges(opts.text, boundaries, native_stops, ranges)
+        else if (@hasDecl(text_module.Font, "lineCaretStopsWithLigatures"))
+            try font.lineCaretStopsWithLigatures(opts.text, boundaries, native_stops, opts.font_ligatures)
         else
             try font.lineCaretStops(opts.text, boundaries, native_stops);
         var stop_count: usize = boundary_count;

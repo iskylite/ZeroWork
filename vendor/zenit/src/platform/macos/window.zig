@@ -27,6 +27,7 @@ pub const MacOSWindow = struct {
     extern fn macos_get_metal_view(window_ptr: *anyopaque) ?*anyopaque;
     extern fn macos_get_metal_layer(view_ptr: *anyopaque) ?*anyopaque;
     extern fn macos_get_metal_device(view_ptr: *anyopaque) ?*anyopaque;
+    extern fn macos_update_display_p3(window_ptr: *anyopaque, requested: c_int) c_int;
     extern fn macos_poll_events(window_ptr: *anyopaque) c_int;
     extern fn macos_get_window_size(window_ptr: *anyopaque, width: *c_int, height: *c_int) void;
     extern fn macos_set_window_size(window_ptr: *anyopaque, width: c_int, height: c_int) void;
@@ -322,6 +323,10 @@ pub const MacOSWindow = struct {
     /// Diagnostic count from the native window registry.
     pub fn liveWindowCount() u32 {
         return macos_live_window_count();
+    }
+
+    pub fn updateDisplayP3(self: *MacOSWindow, requested: bool) bool {
+        return macos_update_display_p3(self.window_ptr, @intFromBool(requested)) != 0;
     }
 
     pub fn getDrawableSize(self: *MacOSWindow) [2]u32 {

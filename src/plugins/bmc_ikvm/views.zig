@@ -1017,7 +1017,7 @@ pub const View = struct {
             if (self.log_bounds) |old| if (std.meta.eql(old, bounds)) return changed;
             self.log_bounds = bounds;
             self.bounds_layout_pending = true;
-            modal.dialog.setStyleInline(cx.allocator, .{ .width = .{ .px = width }, .height = .{ .fit = .{ .max = height } }, .flex_shrink = 0, .background = S.theme.current().overlay, .glass = S.theme.overlayGlass(), .border = .{ .radius = 14 } });
+            modal.dialog.setStyleInline(cx.allocator, .{ .width = .{ .px = width }, .height = .{ .fit = .{ .max = height } }, .flex_shrink = 0, .background = S.theme.current().overlay, .glass = S.theme.floatingPaneGlass(), .border = .{ .width = 0.75, .color = S.theme.glassRim(), .radius = 14 } });
             if (modal.dialog.children.items.len != 0) modal.dialog.children.items[0].setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .fit = .{} }, .padding = if (compact) .{ .left = 18, .right = 18, .top = 12, .bottom = 12 } else .{ .left = 20, .right = 20, .top = 14, .bottom = 14 }, .flex_shrink = 0 });
             modal.body.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .fit = .{} }, .padding = if (compact) .{ .left = 18, .right = 34, .bottom = 12 } else .{ .left = 24, .right = 40, .bottom = 20 }, .gap = 0, .min_height = 0, .flex_shrink = 0 });
             if (self.log_footer) |footer| footer.setStyleInline(cx.allocator, S.logFooter(compact));
@@ -1210,7 +1210,7 @@ pub const View = struct {
                 self.fit_style.set(S.segment(self.mode == .fit));
                 self.original_style.set(S.segment(self.mode == .original));
                 for (self.menus) |maybe| if (maybe) |popup| popup.chrome.setStyleInline(alloc, S.popup());
-                if (self.order_modal) |modal| modal.dialog.setStyleInline(alloc, .{ .background = S.theme.current().overlay, .glass = S.theme.overlayGlass() });
+                if (self.order_modal) |modal| modal.dialog.setStyleInline(alloc, .{ .background = S.theme.current().overlay, .glass = S.theme.floatingPaneGlass() });
                 self.bounds_layout_pending = true;
             }
         }
@@ -1810,6 +1810,7 @@ pub fn mount(_: ?*anyopaque, request: contract.ContentMount) !contract.RendererI
     state.root = root;
     const bar = try ui.hstackStyled(cx, S.toolbar, .{});
     bar.meta.ownership.meta.test_id = "bmc.toolbar";
+    bar.meta.ownership.meta.component_name = "WorkspaceGlass";
     try root.appendChild(cx.allocator, bar);
     state.toolbar = bar;
     const identity = try ui.hstackStyled(cx, S.connectionIdentity, .{});
@@ -1864,7 +1865,7 @@ pub fn mount(_: ?*anyopaque, request: contract.ContentMount) !contract.RendererI
         try popup.chrome.appendChild(cx.allocator, menu_scroll.container);
         try head.appendChild(cx.allocator, if (is_display) try ui.textStyled(cx, S.displayTitle, name) else try ui.textStyled(cx, S.title, name));
         try head.appendChild(cx.allocator, try ui.spacer(cx));
-        const close = try ui.widgets.Button(.{ .variant = .ghost, .icon_asset = ui.icons.x, .icon_size = @as(f32, 14), .a11y_label = "关闭菜单", .base_style = S.close(), .on_click = cx.on(MenuAction, action, MenuAction.close) }).mount(popup.scope, cx);
+        const close = try ui.widgets.Button(.{ .variant = .ghost, .icon_asset = ui.icons.x, .icon_size = @as(f32, 14), .icon_only = true, .a11y_label = "关闭菜单", .base_style = S.close(), .on_click = cx.on(MenuAction, action, MenuAction.close) }).mount(popup.scope, cx);
         if (is_display) close.setStyleInline(cx.allocator, .{ .width = .{ .px = 28 }, .height = .{ .px = 28 }, .border = .{ .width = 0, .radius = 14 } });
         close.meta.ownership.meta.test_id = try scopedId(scope, id, ".close");
         try head.appendChild(cx.allocator, close);
@@ -2367,7 +2368,7 @@ fn mountMenu(state: *View, menu: Menu, popup: Popover) !void {
                 const header = modal.dialog.children.items[0];
                 if (header.children.items.len != 0) header.children.items[header.children.items.len - 1].meta.ownership.meta.test_id = "bmc.boot.order_close";
             }
-            modal.dialog.setStyleInline(cx.allocator, .{ .background = S.theme.current().overlay, .glass = S.theme.overlayGlass() });
+            modal.dialog.setStyleInline(cx.allocator, .{ .background = S.theme.current().overlay, .glass = S.theme.floatingPaneGlass() });
             state.order_modal = modal;
             state.order_mapping_warning = try mappingWarning(state, modal.body, "bmc.boot.order_mapping_warning");
             state.order_mapping_warning.?.setStyleInline(cx.allocator, .{ .margin = .{ .bottom = 12 } });

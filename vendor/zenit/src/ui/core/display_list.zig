@@ -57,6 +57,7 @@ pub const ClipPolygon = struct {
 pub const ItemHeader = struct {
     /// Frozen snapshot geometry has no dependency on the current property tree.
     already_lowered: bool = false,
+    paint_display_p3: bool = false,
     transform_id: u32,
     clip_id: u32 = INVALID_ID,
     effect_id: u32 = INVALID_ID,
@@ -180,6 +181,10 @@ pub const DisplayItem = union(enum) {
         use_italic_font: bool = false,
         /// TextProps.font_smoothing
         font_smoothing: bool = true,
+        font_ligatures: ?bool = null,
+        bg_hint_rgba: ?Color = null,
+        linear_correction: bool = false,
+        display_p3: bool = false,
         spans: ?[]const TextSpan = null,
         /// Phase L3: associated TextLayoutBlob (INVALID_ID = none)
         blob_id: u32 = INVALID_ID,

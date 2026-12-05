@@ -66,7 +66,6 @@ pub const View = struct {
     primary_text: *ui.Signal([]const u8),
     cancel_text: *ui.Signal([]const u8),
     primary: *ui.Node,
-    primary_label: *ui.Node,
     cancel: *ui.Node,
     cancel_label: *ui.Node,
     release: *ui.Node,
@@ -100,13 +99,13 @@ pub const View = struct {
         const heading = try text(cx, header, "应用更新", 16, 22, 700);
         heading.meta.ownership.meta.test_id = "update.title";
         const help_text = try scope.createText("", .{});
-        const help_button = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = "更新说明", .base_style = S.helpButton() }).mount(scope, cx);
+        const help_button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .a11y_label = "更新说明", .base_style = S.helpButton() }).mount(scope, cx);
         help_button.meta.ownership.meta.test_id = "update.help";
         const help_icon = try ui.iconTint(cx, ui.icons.circle_alert, S.theme.current().fg_2, .{ .width = .{ .px = 16 }, .height = .{ .px = 16 } });
         try help_button.appendChild(cx.allocator, help_icon);
         const help = try @import("control_hint.zig").mount(cx, scope, help_button, help_text, .{ .id = "update.help.tooltip", .width = 300, .visible = open, .layout = .{ .width = .{ .px = 24 }, .height = .{ .px = 24 }, .flex_shrink = 0 } });
         try header.appendChild(cx.allocator, help.wrapper);
-        const close_button = try ui.widgets.Button(.{ .variant = .ghost, .disabled = cancel_disabled, .a11y_label = "关闭更新窗口", .on_click = cx.on(View, self, cancelClicked), .base_style = ui.BoxStyle{ .width = .{ .px = 28 }, .height = .{ .px = 28 }, .margin = .{ .top = -4, .right = -4, .bottom = -4 }, .padding = .ZERO, .flex_shrink = 0 } }).mount(scope, cx);
+        const close_button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .disabled = cancel_disabled, .a11y_label = "关闭更新窗口", .on_click = cx.on(View, self, cancelClicked), .base_style = ui.BoxStyle{ .width = .{ .px = 28 }, .height = .{ .px = 28 }, .margin = .{ .top = -4, .right = -4, .bottom = -4 }, .padding = .ZERO, .flex_shrink = 0 } }).mount(scope, cx);
         close_button.meta.ownership.meta.test_id = "update.close";
         const close_icon = try ui.iconTint(cx, ui.icons.x, S.theme.current().fg_2, .{ .width = .{ .px = 18 }, .height = .{ .px = 18 } });
         try close_button.appendChild(cx.allocator, close_icon);
@@ -168,9 +167,8 @@ pub const View = struct {
         try actions.appendChild(cx.allocator, cancel);
         const primary = try ui.widgets.Button(.{ .label = primary_text, .variant = primary_variant, .disabled = disabled, .on_click = cx.on(View, self, primaryClicked), .base_style = primary_base, .hover_style = primary_interaction, .pressed_style = primary_interaction }).mount(scope, cx);
         primary.meta.ownership.meta.test_id = "update.primary";
-        const primary_label = firstText(primary).?;
         try actions.appendChild(cx.allocator, primary);
-        self.* = .{ .cx = cx, .hooks = hooks, .open = open, .disabled = disabled, .cancel_disabled = cancel_disabled, .dialog = modal.dialog, .overlay = modal.overlay, .binding = binding, .body = modal.body, .scroll = scroll.container, .actions = actions, .content = content, .heading = heading, .heading_icon = heading_icon, .description = description, .help = help.wrapper, .help_icon = help_icon, .help_text = help_text, .progress = progress, .progress_value = progress_value, .summary = summary, .summary_text = summary_text, .message = message, .footer = footer, .row_nodes = row_nodes, .row_labels = row_labels, .row_values = row_values, .row_icons = row_icons, .primary_interaction = primary_interaction, .primary_base = primary_base, .cancel_base = cancel_base, .release_base = release_base, .primary_variant = primary_variant, .primary_text = primary_text, .cancel_text = cancel_text, .primary = primary, .primary_label = primary_label, .cancel = cancel, .cancel_label = cancel_label, .release = release, .release_label = release_label, .close = close_button, .close_icon = close_icon, .colors = S.theme.current() };
+        self.* = .{ .cx = cx, .hooks = hooks, .open = open, .disabled = disabled, .cancel_disabled = cancel_disabled, .dialog = modal.dialog, .overlay = modal.overlay, .binding = binding, .body = modal.body, .scroll = scroll.container, .actions = actions, .content = content, .heading = heading, .heading_icon = heading_icon, .description = description, .help = help.wrapper, .help_icon = help_icon, .help_text = help_text, .progress = progress, .progress_value = progress_value, .summary = summary, .summary_text = summary_text, .message = message, .footer = footer, .row_nodes = row_nodes, .row_labels = row_labels, .row_values = row_values, .row_icons = row_icons, .primary_interaction = primary_interaction, .primary_base = primary_base, .cancel_base = cancel_base, .release_base = release_base, .primary_variant = primary_variant, .primary_text = primary_text, .cancel_text = cancel_text, .primary = primary, .cancel = cancel, .cancel_label = cancel_label, .release = release, .release_label = release_label, .close = close_button, .close_icon = close_icon, .colors = S.theme.current() };
         try scope.onCleanup(View, self, cleanup);
         try cx.addAfterLayoutHook(self, frame);
         self.retheme();
@@ -294,7 +292,6 @@ pub const View = struct {
         self.footer.setTextColor(c.fg_2);
         self.cancel_label.setTextColor(c.fg_1);
         self.release_label.setTextColor(c.accent_ink);
-        self.primary_label.setTextColor(ui.Color.WHITE);
         const asset = if (self.warning or self.danger) ui.icons.triangle_alert else ui.icons.refresh_cw;
         if (asset.icon_id) |id| if (asset.pickRep(18)) |rep| self.heading_icon.setIcon(.{ .icon_id = id, .rep = rep, .tint = if (self.warning or self.danger) c.warn_ink else c.accent_ink });
         _ = self.close_icon.setTint(c.fg_2);
@@ -323,10 +320,6 @@ pub const View = struct {
         self.primary_variant.set(if (self.danger) .danger else .primary);
         self.primary_base.set(S.button(true, self.danger, self.primary_width));
         self.primary_interaction.set(S.button(true, self.danger, self.primary_width));
-        // Match the app's primary paint path. The retained Button recipe owns
-        // its animated background; explicit paint keeps the approved action
-        // role visible across theme/hover transitions, without changing tokens.
-        self.primary.setStyle(self.cx.allocator, .gradient, if (self.disabled.peek()) null else if (self.danger) .{ .from = c.action_danger, .to = c.action_danger, .direction = .diagonal } else @import("shell_styles.zig").emptyButton(true).gradient);
 
         self.cancel_base.set(S.button(false, false, self.cancel_width));
         self.release_base.set(S.button(false, false, 72));

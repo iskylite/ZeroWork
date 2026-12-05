@@ -33,6 +33,7 @@ pub const View = struct {
     close_style: *ui.Signal(ui.BoxStyle),
     cancel_style: *ui.Signal(ui.BoxStyle),
     primary_style: *ui.Signal(ui.BoxStyle),
+    primary_variant: *ui.Signal(ui.widgets.ButtonVariant),
     focus_cancel_pending: bool = false,
 
     pub fn mount(cx: *ui.Cx, scope: *ui.Scope, hooks: Hooks) !*View {
@@ -42,6 +43,7 @@ pub const View = struct {
         const close_style = try scope.createSignal(ui.BoxStyle, styles.close());
         const cancel_style = try scope.createSignal(ui.BoxStyle, styles.button(false, false));
         const primary_style = try scope.createSignal(ui.BoxStyle, styles.button(true, true));
+        const primary_variant = try scope.createSignal(ui.widgets.ButtonVariant, .danger);
         const modal = try ui.widgets.Modal(.{ .managed_focus = hooks.overlay_owner == null, .open = open, .width = 440, .max_height = 208, .background = theme.current().overlay, .close_on_overlay = false, .on_open_change = cx.on(View, self, changed) }).mount(scope, cx);
         if (hooks.overlay_owner) |owner| {
             _ = try @import("scoped_modal.zig").bind(cx, scope, modal, .{ .owner = .{ .node = owner } });
@@ -88,14 +90,14 @@ pub const View = struct {
         try cancel.appendChild(cx.allocator, cancel_label);
         try actions.appendChild(cx.allocator, cancel);
         try actions.appendChild(cx.allocator, try ui.spacer(cx));
-        const primary = try ui.widgets.Button(.{ .variant = .danger, .a11y_label = "清空已结束会话记录", .base_style = primary_style, .on_click = cx.on(View, self, activate) }).mount(scope, cx);
+        const primary = try ui.widgets.Button(.{ .variant = primary_variant, .a11y_label = "清空已结束会话记录", .base_style = primary_style, .on_click = cx.on(View, self, activate) }).mount(scope, cx);
         primary.setStyleInline(cx.allocator, styles.button(true, true));
         primary.meta.ownership.meta.test_id = "settings.record-cleanup.confirm";
         const primary_label = try ui.text(cx, "清空", styles.text(12, 18, 500));
         try primary.appendChild(cx.allocator, primary_label);
         try actions.appendChild(cx.allocator, primary);
         try modal.body.appendChild(cx.allocator, actions);
-        self.* = .{ .cx = cx, .hooks = hooks, .open = open, .dialog = modal.dialog, .content_stack = stack, .title = title, .title_icon = icon, .headline = headline, .detail = detail, .receipt = receipt, .close = close, .close_icon = close_icon, .cancel = cancel, .cancel_label = cancel_label, .primary = primary, .primary_label = primary_label, .colors = theme.current(), .close_style = close_style, .cancel_style = cancel_style, .primary_style = primary_style };
+        self.* = .{ .cx = cx, .hooks = hooks, .open = open, .dialog = modal.dialog, .content_stack = stack, .title = title, .title_icon = icon, .headline = headline, .detail = detail, .receipt = receipt, .close = close, .close_icon = close_icon, .cancel = cancel, .cancel_label = cancel_label, .primary = primary, .primary_label = primary_label, .colors = theme.current(), .close_style = close_style, .cancel_style = cancel_style, .primary_style = primary_style, .primary_variant = primary_variant };
         try scope.onCleanup(View, self, cleanup);
         try cx.addAfterLayoutHook(self, afterLayout);
         return self;
@@ -186,8 +188,10 @@ pub const View = struct {
         self.close_style.set(styles.close());
         self.cancel_style.set(styles.button(false, false));
         self.cancel_label.setTextColor(c.fg_2);
-        self.primary_style.set(styles.button(true, self.mode == .confirm));
-        self.primary_label.setTextColor(if (self.mode == .confirm) ui.Color.WHITE else c.accent_ink);
+        const primary_paint = styles.button(true, self.mode == .confirm);
+        self.primary_variant.set(if (self.mode == .confirm) .danger else .primary);
+        self.primary_style.set(primary_paint);
+        self.primary_label.setTextColor(theme.actionForeground(primary_paint.background.?));
         _ = self.title_icon.setTint(if (self.mode == .confirm or self.mode == .failed) styles.warning() else c.accent);
         _ = self.close_icon.setTint(c.fg_2);
         self.colors = c;

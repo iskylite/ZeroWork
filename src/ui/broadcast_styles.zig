@@ -4,7 +4,7 @@ pub const width: f32 = 344;
 pub const maximum_height: f32 = 360;
 pub const fixed_height: f32 = 108;
 pub fn panel() ui.BoxStyle {
-    return .{ .position = .absolute, .width = .{ .px = width }, .height = .{ .px = maximum_height }, .direction = .column, .padding = ui.Padding.all(14), .gap = 10, .background = theme.current().overlay, .glass = theme.overlayGlass(), .border = .{ .radius = 14 }, .hit_behavior = .@"opaque" };
+    return .{ .position = .absolute, .width = .{ .px = width }, .height = .{ .px = maximum_height }, .direction = .column, .padding = ui.Padding.all(14), .gap = 10, .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .shadow = theme.floatingPaneShadow(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 14 }, .hit_behavior = .@"opaque" };
 }
 pub fn row() ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .px = 32 }, .direction = .row, .align_items = .center, .gap = 8, .flex_shrink = 0 };

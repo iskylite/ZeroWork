@@ -32,7 +32,8 @@ struct GlyphInstance {
     packed_float4 color; // glyph color RGBA
     packed_float4 rect_clip; // x, y, w, h (logical pixels); 0-size = disabled
     float skew_x; // synthetic italic x offset (logical pixels)
-    // Exact metadata: page[0..7], color mode[8..9], pixel snap[10].
+    // Page[0..7], color mode[8..9], snap[10], correction[11], P3 luma[12],
+    // background luma[13..20], convert color atlas from sRGB to P3[21].
     uint metadata;
 };
 static_assert(sizeof(GlyphInstance) == 64, "Metal glyph wire stride must match Zig (UV compressed to packed_ushort4)");
@@ -238,6 +239,36 @@ vertex VertexOutput text_vertex_main(
 // Fragment shader
 // ============================================================================
 
+constant uint FLAG_GAMMA_CORRECT = 1u << 11;
+constant uint FLAG_DISPLAY_P3 = 1u << 12;
+constant uint FLAG_COLOR_ATLAS_TO_P3 = 1u << 21;
+
+float srgb_to_linear_text(float value) {
+    return value <= 0.04045f ? value / 12.92f : powr((value + 0.055f) / 1.055f, 2.4f);
+}
+
+float linear_to_srgb_text(float value) {
+    return value <= 0.0031308f ? value * 12.92f : 1.055f * powr(value, 1.0f / 2.4f) - 0.055f;
+}
+
+float linear_coverage_text(float coverage, float3 foreground, uint metadata) {
+    const float3 weights = (metadata & FLAG_DISPLAY_P3) != 0
+        ? float3(0.2290f, 0.6917f, 0.0793f)
+        : float3(0.2126f, 0.7152f, 0.0722f);
+    const float fg_luma = dot(foreground, weights);
+    const float bg_luma = float((metadata >> 13) & 255u) / 255.0f;
+    const float delta = fg_luma - bg_luma;
+    if (abs(delta) < 0.0001f) {
+        return coverage;
+    }
+
+    // Solve for the coverage that yields the linear-light blend on BGRA8Unorm.
+    const float target = linear_to_srgb_text(mix(srgb_to_linear_text(bg_luma), srgb_to_linear_text(fg_luma), coverage));
+    const float corrected = saturate((target - bg_luma) / delta);
+    // Keep a little of the original edge weight for small glyphs.
+    return mix(coverage, corrected, 0.8f);
+}
+
 fragment float4 text_fragment_main(
     VertexOutput in [[stage_in]],
     constant Uniforms& uniforms [[buffer(0)]],
@@ -254,7 +285,10 @@ fragment float4 text_fragment_main(
         // color glyphs (emoji): BGRA page already stores premultiplied final color. **must not**
         // multiply by inst.color -- emoji has its own color, multiplying by text color would
         // recolor to monochrome, wasted. here only apply clip alpha and overall opacity.
-        const float4 texel = glyph_atlas_color.sample(atlas_sampler, in.uv);
+        float4 texel = glyph_atlas_color.sample(atlas_sampler, in.uv);
+        if ((inst.metadata & FLAG_COLOR_ATLAS_TO_P3) != 0 && texel.a > 0.0) {
+            texel.rgb = srgb_to_display_p3(saturate(texel.rgb / texel.a)) * texel.a;
+        }
         const float a = clip_a * inst.color.a;
         result = texel * a; // texel premultiplied, scale globally preserves premultiplied invariant
         if (result.a < 0.001) {
@@ -263,9 +297,11 @@ fragment float4 text_fragment_main(
         return result;
     }
 
-    // grayscale glyphs: single channel as coverage, multiply by text color (original logic,
-    // unchanged)
+    // Grayscale coverage is corrected before applying clip and text opacity.
     float alpha = glyph_atlas.sample(atlas_sampler, in.uv).r;
+    if ((inst.metadata & FLAG_GAMMA_CORRECT) != 0 && alpha > 0.0f && alpha < 1.0f) {
+        alpha = linear_coverage_text(alpha, inst.color.rgb, inst.metadata);
+    }
 
     result = inst.color;
     result.a *= alpha * clip_a;

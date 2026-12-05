@@ -687,3 +687,59 @@ test "full line-height precision survives persistence without rounded writeback"
     try std.testing.expectApproxEqAbs(@as(f32, 22), loaded.value.ui.line_height * 14, 0.00001);
     try std.testing.expectError(error.OutOfRange, runtime.updateSetting(std.testing.io, tmp.dir, "ui", "line_height", .{ .decimal = std.math.inf(f32) }));
 }
+
+test "terminal text rendering settings persist through runtime edits" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var runtime = try RuntimeConfig.loadOrDefault(std.testing.io, tmp.dir, std.testing.allocator, "config.toml");
+    defer runtime.deinit();
+    try runtime.updateSetting(std.testing.io, tmp.dir, "ui", "font_smoothing", .{ .boolean = true });
+    try runtime.updateSetting(std.testing.io, tmp.dir, "ui", "text_linear_correction", .{ .boolean = false });
+    var restarted = try RuntimeConfig.loadOrDefault(std.testing.io, tmp.dir, std.testing.allocator, "config.toml");
+    defer restarted.deinit();
+    try std.testing.expect(restarted.value.ui.font_smoothing);
+    try std.testing.expect(!restarted.value.ui.text_linear_correction);
+}
+
+test "advanced terminal settings round trip through the runtime settings schema" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var runtime = try RuntimeConfig.loadOrDefault(std.testing.io, tmp.dir, std.testing.allocator, "config.toml");
+    defer runtime.deinit();
+    const ui = runtime.value.ui;
+    try std.testing.expectEqual(@as(f32, 1), ui.minimum_contrast);
+    try std.testing.expectEqual(@as(f32, 0), ui.letter_spacing);
+    try std.testing.expect(!ui.force_theme_palette and ui.use_display_p3 and ui.font_ligatures);
+
+    try runtime.updateSetting(std.testing.io, tmp.dir, "ui", "minimum_contrast", .{ .decimal = 4.5 });
+    try runtime.updateSetting(std.testing.io, tmp.dir, "ui", "letter_spacing", .{ .decimal = -0.75 });
+    try runtime.updateSetting(std.testing.io, tmp.dir, "ui", "force_theme_palette", .{ .boolean = true });
+    try runtime.updateSetting(std.testing.io, tmp.dir, "ui", "use_display_p3", .{ .boolean = false });
+    try runtime.updateSetting(std.testing.io, tmp.dir, "ui", "font_ligatures", .{ .boolean = false });
+    try std.testing.expectError(error.OutOfRange, runtime.updateSetting(std.testing.io, tmp.dir, "ui", "minimum_contrast", .{ .decimal = 21.25 }));
+    try std.testing.expectError(error.OutOfRange, runtime.updateSetting(std.testing.io, tmp.dir, "ui", "letter_spacing", .{ .decimal = -1.25 }));
+
+    var restarted = try RuntimeConfig.loadOrDefault(std.testing.io, tmp.dir, std.testing.allocator, "config.toml");
+    defer restarted.deinit();
+    const saved = restarted.value.ui;
+    try std.testing.expectEqual(@as(f32, 4.5), saved.minimum_contrast);
+    try std.testing.expectEqual(@as(f32, -0.75), saved.letter_spacing);
+    try std.testing.expect(saved.force_theme_palette and !saved.use_display_p3 and !saved.font_ligatures);
+}
+
+test "workspace glass preferences persist and merge without losing blur" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var runtime = try RuntimeConfig.loadOrDefault(std.testing.io, tmp.dir, std.testing.allocator, "config.toml");
+    defer runtime.deinit();
+    try std.testing.expectEqual(.comfortable, runtime.value.ui.density);
+    try std.testing.expectEqual(.blend_theme, runtime.value.ui.materials.surface_style);
+    try runtime.updateSetting(std.testing.io, tmp.dir, "ui.materials", "blur_px", .{ .unsigned = 28 });
+    try runtime.updateSetting(std.testing.io, tmp.dir, "ui.materials", "surface_style", .{ .text = "modern" });
+    try runtime.updateSetting(std.testing.io, tmp.dir, "ui", "density", .{ .text = "compact" });
+    var restarted = try RuntimeConfig.loadOrDefault(std.testing.io, tmp.dir, std.testing.allocator, "config.toml");
+    defer restarted.deinit();
+    try std.testing.expectEqual(.compact, restarted.value.ui.density);
+    try std.testing.expectEqual(.modern, restarted.value.ui.materials.surface_style);
+    try std.testing.expectEqual(@as(u8, 28), restarted.value.ui.materials.blur_px);
+}

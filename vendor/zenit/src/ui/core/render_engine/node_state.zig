@@ -87,6 +87,7 @@ pub const NodeContentRenderState = struct {
 // ---------------------------------------------------------------------
 
 pub const NodeExecutionState = struct {
+    paint_display_p3: bool = false,
     retained_runtime: scene_runtime_mod.SceneNodeRuntime,
     retained_ids: RetainedIds,
     content_state: NodeContentRenderState,

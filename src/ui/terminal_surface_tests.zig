@@ -347,9 +347,9 @@ test "terminal surface binds real owned VT projection and preserves over sixty r
     try std.testing.expectEqual(@as(usize, 70), surface.rows.items.len);
     const glyph = surface.rows.items[0].glyphs.items[0].node;
     const stamp = surface.rows.items[0].time.?;
-    try std.testing.expectApproxEqAbs(@as(f32, 8), stamp.globalRect().x, 0.001);
+    try std.testing.expectApproxEqAbs(surface.contentPadding().left, stamp.globalRect().x, 0.001);
     try std.testing.expectApproxEqAbs(@as(f32, 12), glyph.globalRect().x - stamp.globalRect().x - stamp.globalRect().w, 0.001);
-    try std.testing.expectEqual(@as(f32, 8), glyph.globalRect().y);
+    try std.testing.expectEqual(surface.contentPadding().top, glyph.globalRect().y);
     try std.testing.expectEqual(@as(u8, 0), glyph.getText().?.color.r);
     try std.testing.expectEqualStrings("界", surface.rows.items[0].glyphs.items[1].node.getText().?.content);
     try std.testing.expectEqualStrings("e\u{301}", surface.rows.items[0].glyphs.items[2].node.getText().?.content);
@@ -368,7 +368,7 @@ test "terminal surface fractional viewport keeps clipped history selection and b
     try transport.controller.feedOutput(owner, 1, "old\r\none\r\ntwo\r\n$ ", 1);
     const cx = try ui.Cx.init(a, std.testing.io);
     defer cx.deinit();
-    cx.setViewport(300, 93); // 3 complete 22px rows plus 11px, and 8px insets.
+    cx.setViewport(300, 97); // Three 22pt rows, 11pt of history and two 10pt insets.
     var view = try View.mount(cx);
     cx.root = view.root;
     defer view.releaseBuffers(cx);
@@ -382,7 +382,7 @@ test "terminal surface fractional viewport keeps clipped history selection and b
     try std.testing.expectEqual(@as(usize, 4), surface.rows.items.len);
     try std.testing.expectApproxEqAbs(viewport.y - 11, surface.rows.items[0].root.globalRect().y, 0.001);
     const bottom = surface.rows.items[3].root.globalRect();
-    try std.testing.expectApproxEqAbs(surface.root.globalRect().y + 85, bottom.y + bottom.h, 0.001);
+    try std.testing.expectApproxEqAbs(surface.root.globalRect().y + surface.root.globalRect().h - surface.contentPadding().bottom, bottom.y + bottom.h, 0.001);
     const x = surface.rows.items[0].root.globalRect().x + surface.bodyX();
     // The visible lower half of the historical row still selects its original text.
     cx.handleMouseDownEx(x, viewport.y + 2, .left, .{});
@@ -443,6 +443,140 @@ test "terminal surface waits for actual theme receipt before adopting effective 
     try std.testing.expectEqual(ui.Color.hex(0xabcdef), surface.rows.items[0].glyphs.items[0].node.getText().?.color);
     try std.testing.expectEqual(ui.Color.hex(0x12ab34), surface.rows.items[0].glyphs.items[1].node.getText().?.color);
     try std.testing.expectError(error.StaleTheme, view.setTerminalTheme(first));
+}
+
+test "terminal surface Rex inverse selection and block cursor use distinct ink" {
+    var registry = try @import("../config/theme_registry.zig").Registry.init(a);
+    defer registry.deinit();
+    for ([_][]const u8{ "merino-dark", "merino-light", "silver-point-dark", "silver-point-light" }) |id| {
+        const theme = registry.get(id).?.theme;
+        var transport: FakeTransport = undefined;
+        try transport.init(3, 16);
+        defer transport.deinit();
+        try transport.controller.feedOutput(owner, 1, "ABCD\x1b[1;2H", 1);
+        const cx = try ui.Cx.init(a, std.testing.io);
+        defer cx.deinit();
+        cx.setViewport(600, 160);
+        cx.window_active = true;
+        var view = try View.mount(cx);
+        cx.root = view.root;
+        defer view.releaseBuffers(cx);
+        try view.setTerminalTheme(.{
+            .revision = 1,
+            .cursor_blinking = false,
+            .foreground = theme.fg,
+            .background = theme.bg,
+            .cursor = theme.cursor,
+            .selection = theme.selection.?,
+            .selection_fg = theme.selection_fg,
+            .cursor_text = theme.cursor_text,
+            .ansi = theme.ansi,
+        });
+        try view.bindTerminalService(transport.service());
+        cx.setFocus(view.root);
+        for (0..3) |_| {
+            _ = cx.render();
+            _ = try view.refreshTerminalService(owner, true);
+        }
+        _ = cx.render();
+        const surface = view.terminal_surface.?;
+        const row_rect = surface.rows.items[0].root.globalRect();
+        const ink = surface.caret_glyph.?.getText().?;
+        try std.testing.expectEqualStrings("B", ink.content);
+        try std.testing.expectEqual(ui.Color.hex(@intCast(theme.cursor_text.? >> 8)), ink.color);
+        try std.testing.expectEqual(ui.Color.hex(@intCast(theme.cursor >> 8)), surface.caret.getBackground());
+
+        const pitch = surface.options.cell_width;
+        const x = row_rect.x + surface.bodyX();
+        const y = row_rect.y + row_rect.h / 2;
+        cx.handleMouseDownEx(x + pitch, y, .left, .{});
+        cx.handleMouseMoveEx(x + 3 * pitch, y, .{});
+        try std.testing.expect(surface.selection != null);
+        try std.testing.expectEqual(@as(?[2]u16, .{ 1, 3 }), surface.rows.items[0].selected_columns);
+        _ = try view.refreshTerminalService(owner, true);
+        const row = &surface.rows.items[0];
+        try std.testing.expectEqual(@as(?[2]u16, .{ 1, 3 }), row.selected_columns);
+        try std.testing.expect(row.glyphs.items.len >= 3);
+        const selected = row.glyphs.items[1].node.getText().?;
+        try std.testing.expectEqualStrings("BC", selected.content);
+        try std.testing.expectEqual(ui.Color.hex(@intCast(theme.selection_fg.? >> 8)), selected.color);
+        try std.testing.expectEqual(row.selected.getBackground(), selected.bg_hint_rgba.?);
+        try std.testing.expectEqual(ui.Color.hex(@intCast(theme.fg >> 8)), row.glyphs.items[0].node.getText().?.color);
+        const copied = (try surface.copySelectionText(a)).?;
+        defer a.free(copied);
+        try std.testing.expectEqualStrings("BC", copied);
+        surface.clearSelection();
+        _ = try view.refreshTerminalService(owner, true);
+        try std.testing.expectEqualStrings("ABCD", row.glyphs.items[0].node.getText().?.content);
+    }
+}
+
+test "terminal advanced colors use display capability and preserve raw VT colors" {
+    const math = @import("terminal_colors.zig");
+    var registry = try @import("../config/theme_registry.zig").Registry.init(a);
+    defer registry.deinit();
+    const theme = registry.get("merino-dark").?.theme;
+    const wide = theme.display_p3.?;
+    var transport: FakeTransport = undefined;
+    try transport.init(3, 16);
+    defer transport.deinit();
+    try transport.controller.feedOutput(owner, 1, "D\x1b[38;5;196mI\x1b[38;2;255;60;30mT\x1b[38;2;16;16;16mC\x1b[0m", 1);
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(600, 160);
+    var view = try View.mount(cx);
+    cx.root = view.root;
+    defer view.releaseBuffers(cx);
+    try view.setTerminalThemeWithPalette(.{
+        .revision = 1,
+        .foreground = theme.fg,
+        .background = theme.bg,
+        .cursor = theme.cursor,
+        .selection = theme.selection.?,
+        .selection_fg = theme.selection_fg,
+        .cursor_text = theme.cursor_text,
+        .ansi = theme.ansi,
+    }, wide);
+    try view.bindTerminalService(transport.service());
+    for (0..3) |_| {
+        _ = cx.render();
+        _ = try view.refreshTerminalService(owner, true);
+    }
+    const surface = view.terminal_surface.?;
+    const row = &surface.rows.items[0];
+    const literal = ui.Color.rgb(255, 60, 30);
+    try std.testing.expectEqual(ui.Color.TRANSPARENT, surface.root.getBackground());
+    try std.testing.expectEqual(ui.Color.hex(@intCast(theme.fg >> 8)), row.glyphs.items[0].node.getText().?.color);
+    try std.testing.expectEqual(literal, row.glyphs.items[2].node.getText().?.color);
+    try std.testing.expect(!row.glyphs.items[0].node.getText().?.display_p3);
+
+    cx.window_display_p3 = true;
+    _ = try view.refreshTerminalService(owner, true);
+    const terminal_surface = @import("terminal_surface.zig");
+    const foreground = row.glyphs.items[0].node.getText().?;
+    try std.testing.expect(foreground.display_p3);
+    try std.testing.expectEqual(terminal_surface.p3Color(wide.fg, 255), foreground.color);
+    try std.testing.expectEqual(terminal_surface.p3Color(wide.bg, 255), foreground.bg_hint_rgba.?);
+    try std.testing.expectEqual(math.toDisplayP3(literal), row.glyphs.items[2].node.getText().?.color);
+
+    view.setTextRendering(.{ .use_display_p3 = false, .force_theme_palette = true });
+    _ = try view.refreshTerminalService(owner, true);
+    var ansi: [16]ui.Color = undefined;
+    for (&ansi, theme.ansi) |*out, value| out.* = ui.Color.hex(@intCast(value >> 8));
+    const palette = math.Palette.init(ansi);
+    try std.testing.expectEqual(palette.closest(ui.Color.rgb(255, 0, 0)), row.glyphs.items[1].node.getText().?.color);
+    try std.testing.expectEqual(palette.closest(literal), row.glyphs.items[2].node.getText().?.color);
+    try std.testing.expect(!row.glyphs.items[0].node.getText().?.display_p3);
+
+    cx.window_display_p3 = false;
+    view.setTextRendering(.{ .minimum_contrast = 4.5 });
+    _ = try view.refreshTerminalService(owner, true);
+    const ink = row.glyphs.items[3].node.getText().?;
+    try std.testing.expect(@import("theme_states.zig").contrast(ink.color, ink.bg_hint_rgba.?) >= 4.5);
+    try std.testing.expectEqual(ui.Color.TRANSPARENT, surface.root.getBackground());
+    const cells = surface.snapshot.?.projection.cells;
+    try std.testing.expectEqual(@as(u8, 196), cells[1].foreground.indexed);
+    try std.testing.expectEqual(@as(u24, 0xff3c1e), cells[2].foreground.rgb);
 }
 
 test "terminal surface row query ids stay owned across pool growth shrink and teardown" {
@@ -538,7 +672,7 @@ test "terminal surface edge drag scrolls stationary selection and copies offscre
     const cx = try ui.Cx.init(a, std.testing.io);
     defer cx.deinit();
     cx.setSystemSdk(&sdk);
-    cx.setViewport(600, 96); // Preserve the 80px text viewport with 8px insets.
+    cx.setViewport(600, 100); // Preserve the 80pt text viewport with 10pt insets.
     var view = try View.mount(cx);
     cx.root = view.root;
     defer view.releaseBuffers(cx);
@@ -643,7 +777,7 @@ test "terminal surface scrolling retains glyph nodes for overlapping document ro
     }
 }
 
-test "terminal surface fractional wheel pixels move retained rows and keep selection aligned" {
+test "terminal surface fractional trackpad pixels move retained rows and keep selection aligned" {
     var transport: FakeTransport = undefined;
     try transport.init(6, 32);
     defer transport.deinit();
@@ -678,8 +812,8 @@ test "terminal surface fractional wheel pixels move retained rows and keep selec
     const wheel_x = bounds.x + bounds.w * 0.6;
     const wheel_y = bounds.y + bounds.h * 0.5;
     var displacement: f32 = 0;
-    for ([_]f32{ 0.5, 0.25, 3, 7, -2.25 }) |pixels| {
-        cx.handleScroll(.{ .x = wheel_x, .y = wheel_y, .dx = 0, .dy = pixels });
+    for ([_]f32{ 0.5, 0.25, 3, 7, -2.25 }, 0..) |pixels, index| {
+        cx.handleScroll(.{ .x = wheel_x, .y = wheel_y, .dx = 0, .dy = pixels, .phase = if (index == 0) .began else .changed });
         _ = try view.refreshTerminalService(owner, false);
         _ = cx.render();
         try history.replaceLatestProjection(&surface.snapshot.?.projection);
@@ -702,30 +836,52 @@ test "terminal surface fractional wheel pixels move retained rows and keep selec
     try std.testing.expect(std.mem.startsWith(u8, copied, "ROW_"));
     try std.testing.expectEqual(@as(usize, 7), copied.len);
     // Boundaries consume excess wheel distance, so reversing reacts at once.
-    cx.handleScroll(.{ .x = wheel_x, .y = wheel_y, .dx = 0, .dy = -100000 });
+    cx.handleScroll(.{ .x = wheel_x, .y = wheel_y, .dx = 0, .dy = -100000, .phase = .changed });
     _ = try view.refreshTerminalService(owner, false);
     _ = cx.render();
     try std.testing.expect(surface.composite.follow);
     try std.testing.expectEqual(@as(f32, 0), surface.composite.pixel_offset);
-    cx.handleScroll(.{ .x = wheel_x, .y = wheel_y, .dx = 0, .dy = 0.5 });
+    cx.handleScroll(.{ .x = wheel_x, .y = wheel_y, .dx = 0, .dy = 0.5, .phase = .changed });
     _ = try view.refreshTerminalService(owner, false);
     _ = cx.render();
     try std.testing.expectApproxEqAbs(surface.options.row_height - 0.5, surface.composite.pixel_offset, 0.001);
-    cx.handleScroll(.{ .x = wheel_x, .y = wheel_y, .dx = 0, .dy = 100000 });
+    cx.handleScroll(.{ .x = wheel_x, .y = wheel_y, .dx = 0, .dy = 100000, .phase = .changed });
     _ = try view.refreshTerminalService(owner, false);
     try std.testing.expectEqual(@as(usize, 0), surface.composite.top);
     try std.testing.expectEqual(@as(f32, 0), surface.composite.pixel_offset);
-    cx.handleScroll(.{ .x = wheel_x, .y = wheel_y, .dx = 0, .dy = -0.5 });
+    cx.handleScroll(.{ .x = wheel_x, .y = wheel_y, .dx = 0, .dy = -0.5, .phase = .changed });
     _ = try view.refreshTerminalService(owner, false);
     try std.testing.expectApproxEqAbs(@as(f32, 0.5), surface.composite.pixel_offset, 0.001);
     transport.snapshot_error = error.WorkerBusy;
-    cx.handleScroll(.{ .x = wheel_x, .y = wheel_y, .dx = 0, .dy = -0.25 });
+    cx.handleScroll(.{ .x = wheel_x, .y = wheel_y, .dx = 0, .dy = -0.25, .phase = .changed });
     _ = try view.refreshTerminalService(owner, false);
     try std.testing.expect(surface.pending_scroll != 0);
     transport.snapshot_error = null;
     _ = try view.refreshTerminalService(owner, false);
     try std.testing.expectEqual(@as(f32, 0), surface.pending_scroll);
     try std.testing.expectApproxEqAbs(@as(f32, 0.75), surface.composite.pixel_offset, 0.001);
+
+    const settled_top = surface.composite.top;
+    cx.frame_time_ms = 100;
+    cx.handleScroll(.{ .x = wheel_x, .y = wheel_y, .dx = 0, .dy = 0, .phase = .ended });
+    _ = try view.refreshTerminalService(owner, false);
+    cx.frame_time_ms = 145;
+    _ = try view.refreshTerminalService(owner, false);
+    try std.testing.expect(surface.composite.pixel_offset > 0 and surface.composite.pixel_offset < 0.75);
+    cx.frame_time_ms = 190;
+    _ = try view.refreshTerminalService(owner, false);
+    try std.testing.expectEqual(@as(f32, 0), surface.composite.pixel_offset);
+    try std.testing.expectEqual(settled_top, surface.composite.top);
+
+    cx.handleScroll(.{ .x = wheel_x, .y = wheel_y, .dx = 0, .dy = -0.5 });
+    _ = try view.refreshTerminalService(owner, false);
+    try std.testing.expectEqual(settled_top + 1, surface.composite.top);
+    try std.testing.expectEqual(@as(f32, 0), surface.composite.pixel_offset);
+    cx.reduced_motion = true;
+    cx.handleScroll(.{ .x = wheel_x, .y = wheel_y, .dx = 0, .dy = -0.5, .phase = .began });
+    _ = try view.refreshTerminalService(owner, false);
+    try std.testing.expectEqual(settled_top + 1, surface.composite.top);
+    try std.testing.expectEqual(@as(f32, 0), surface.composite.pixel_offset);
     try std.testing.expectEqual(@as(usize, 0), transport.scroll_calls);
 }
 
@@ -769,7 +925,9 @@ test "terminal surface prepared registry face keeps glyph IME metrics and grid s
     try std.testing.expect(provider.calls > previous_calls);
     try std.testing.expectEqual(@as(u16, 42), provider.family_id);
     try std.testing.expect(!provider.semantic_mono);
-    const cell_width = face.measureWidth("M");
+    const measured_width = face.measureWidth("M");
+    try std.testing.expectApproxEqAbs(measured_width, view.measured_cell_width, 0.001);
+    const cell_width = @round(measured_width * cx.window_scale) / cx.window_scale;
     try std.testing.expectApproxEqAbs(cell_width, view.cell_width, 0.001);
     view.setTimestampGutter(true);
     try view.bindTerminalService(transport.service());
@@ -1366,6 +1524,59 @@ test "terminal surface public Cx drag release copies and right click always past
     try std.testing.expectEqualStrings("复制失败：剪贴板不可用。", surface.error_message.?);
 }
 
+test "terminal surface selection copy draws one clipped sheen for 240 ms and respects Reduce Motion" {
+    var transport: FakeTransport = undefined;
+    try transport.init(3, 16);
+    defer transport.deinit();
+    try transport.controller.feedOutput(owner, 1, "ABCDEF", 1);
+    var clipboard: TestClipboard = .{};
+    var sdk = TestSdk.init(a, &clipboard, &TestClipboard.vtable, .{ .clipboard = true });
+    defer sdk.deinit();
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    cx.setSystemSdk(&sdk);
+    cx.setViewport(600, 160);
+    cx.window_active = true;
+    var view = try View.mount(cx);
+    cx.root = view.root;
+    defer view.releaseBuffers(cx);
+    try view.bindTerminalService(transport.service());
+    for (0..3) |_| {
+        _ = cx.render();
+        _ = try view.refreshTerminalService(owner, false);
+    }
+    const surface = view.terminal_surface.?;
+    const row = &surface.rows.items[0];
+    const rect = row.root.globalRect();
+    const cell = surface.options.cell_width;
+    const x = rect.x + surface.bodyX();
+    const y = rect.y + rect.h * 0.5;
+    cx.setFocus(view.root);
+    cx.handleMouseDownEx(x + cell, y, .left, .{});
+    cx.handleMouseMoveEx(x + 3 * cell, y, .{});
+    cx.frame_time_ms = 100;
+    cx.handleMouseUpEx(x + 3 * cell, y, .left, .{});
+    try std.testing.expectEqualStrings("BC", clipboard.text);
+    try std.testing.expectEqual(@as(f64, 100), surface.copy_sheen.?.start);
+    cx.frame_time_ms = 220;
+    _ = try view.refreshTerminalService(owner, false);
+    const sheen = row.sheen.?;
+    try std.testing.expectEqual(.flex, sheen.style.display);
+    try std.testing.expect(row.selected.style.overflow_hidden);
+    try std.testing.expectEqual([4]f32{ 4, 4, 4, 4 }, row.selected.style.effectiveRadii());
+    try std.testing.expectEqual(.none, surface.message_root.style.display);
+    try std.testing.expect(sheen.children.items[0].style.rotate() != 0);
+    cx.frame_time_ms = 340;
+    _ = try view.refreshTerminalService(owner, false);
+    try std.testing.expectEqual(.none, sheen.style.display);
+    try std.testing.expect(surface.copy_sheen == null);
+
+    cx.reduced_motion = true;
+    try surface.copySelectionToClipboard("BC");
+    try std.testing.expect(surface.copy_sheen == null);
+    try std.testing.expectEqualStrings("BC", clipboard.text);
+}
+
 test "terminal surface copy stays quiet while errors retain original owner feedback" {
     const Feedback = struct {
         count: usize = 0,
@@ -1918,7 +2129,56 @@ test "terminal surface visible grouped inactive pane resizes but hidden group do
     _ = cx.render();
     _ = try view.refreshTerminalService(owner, false);
     try std.testing.expectEqual(@as(usize, 2), transport.resize_calls);
-    try std.testing.expectEqual(@as(u16, 22), transport.controller.geometry.rows);
+    try std.testing.expectEqual(@as(u16, 21), transport.controller.geometry.rows);
+}
+
+test "terminal surface fills TUI edge runs and corners from the actual ANSI and P3 cell backgrounds" {
+    var registry = try @import("../config/theme_registry.zig").Registry.init(a);
+    defer registry.deinit();
+    const theme = registry.get("merino-dark").?.theme;
+    const wide = theme.display_p3.?;
+    var transport: FakeTransport = undefined;
+    try transport.init(3, 6);
+    defer transport.deinit();
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    cx.window_display_p3 = true;
+    cx.setViewport(600, 160);
+    var view = try View.mount(cx);
+    cx.root = view.root;
+    defer view.releaseBuffers(cx);
+    try view.setTerminalThemeWithPalette(.{
+        .revision = 1,
+        .foreground = theme.fg,
+        .background = theme.bg,
+        .cursor = theme.cursor,
+        .selection = theme.selection.?,
+        .ansi = theme.ansi,
+    }, wide);
+    try view.bindTerminalService(transport.service());
+    _ = cx.render();
+    _ = try view.refreshTerminalService(owner, false);
+    const surface = view.terminal_surface.?;
+    for (surface.edge_strips ++ surface.edge_corners) |node| try std.testing.expectEqual(.none, node.style.display);
+    try transport.controller.feedOutput(owner, 1, "\x1b[?1049h\x1b[1;1H\x1b[41mA\x1b[1;6H\x1b[42mB\x1b[3;6H\x1b[43mC\x1b[3;1H\x1b[44mD\x1b[0m", 1);
+    surface.force_snapshot = true;
+    _ = try view.refreshTerminalService(owner, false);
+    _ = cx.render();
+    const native_surface = @import("terminal_surface.zig");
+    for (surface.edge_corners, 1..) |node, index| {
+        try std.testing.expectEqual(.flex, node.style.display);
+        try std.testing.expectEqual(native_surface.p3Color(wide.ansi[index], 255), node.getBackground());
+        try std.testing.expect(node.frame_state.state_bits.flags.paint_display_p3);
+        try std.testing.expectEqual(.pass_through, node.style.hit_behavior());
+    }
+    const strip = surface.edge_strips[0];
+    try std.testing.expectEqual(@as(usize, 3), strip.children.items.len);
+    try std.testing.expectEqual(native_surface.p3Color(wide.bg, 255), strip.children.items[1].getBackground());
+    try std.testing.expectEqual(native_surface.p3Color(wide.bg, 255), surface.viewport.getBackground());
+    view.setTextRendering(.{ .padding_fill = false });
+    _ = try view.refreshTerminalService(owner, false);
+    for (surface.edge_strips ++ surface.edge_corners) |node| try std.testing.expectEqual(.none, node.style.display);
+    try std.testing.expectEqual(ui.Color.TRANSPARENT, surface.viewport.getBackground());
 }
 
 test "global backdrop survives OSC default backgrounds while explicit ANSI cells keep their color" {

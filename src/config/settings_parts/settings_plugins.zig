@@ -178,15 +178,9 @@ fn preferenceRow(cx: *ui.Cx, bound: *binding.Binding, plugin_id: []const u8, fie
     switch (field.kind) {
         .boolean => {
             const checked = try bound.scope.createSignal(bool, std.mem.eql(u8, current, "true"));
-            const node = try ui.widgets.Switch(.{ .checked = checked, .disabled = bound.saving, .on_change = cx.on(PreferenceControl, state, PreferenceControl.toggle) }).mount(bound.scope, cx);
+            const node = try S.glassToggle(cx, bound.scope, checked, bound.saving, field.label, cx.on(PreferenceControl, state, PreferenceControl.toggle));
             node.meta.ownership.meta.test_id = test_id;
-            if (node.behavior.interaction.a11y) |*a11y| a11y.label = field.label;
             try row.appendChild(cx.allocator, node);
-            try bound.scope.createEffect(.{ .cx = cx, .node = node, .checked = checked }, struct {
-                fn run(args: anytype) void {
-                    S.paintSwitch(args.cx, args.node, args.checked.get());
-                }
-            }.run);
         },
         .string => {
             const value = try bound.scope.createText(current, .{});

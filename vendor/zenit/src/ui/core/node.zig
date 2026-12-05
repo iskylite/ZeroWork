@@ -669,7 +669,8 @@ pub const NodeFlags = packed struct(u16) {
     /// A wrong guarantee shows as ghosting/double composite, not a crash; validate with per-frame
     /// pixel-by-pixel acceptance. Escape valve: ZENIT_DISABLE_HOOK_SELF_SCOPE.
     before_render_hook_affects_self_only: bool = false,
-    _reserved: u2 = 0,
+    paint_display_p3: bool = false,
+    _reserved: u1 = 0,
 };
 
 /// core dirty bits (v0.5: layout/subtree_layout/render/subtree_render 4 bool collapsed -> 1 packed
@@ -1419,6 +1420,14 @@ pub const Node = struct {
         if (self.frame_state.frame_local.runtime.transitions.?.getOrCreate(prop)) |slot| {
             slot.spec = spec;
         }
+    }
+
+    /// The node's own solid paint and custom drawing colors are encoded Display P3.
+    /// Text runs use their independent TextProps.display_p3 field.
+    pub fn setPaintDisplayP3(self: *Node, enabled: bool) void {
+        if (self.frame_state.state_bits.flags.paint_display_p3 == enabled) return;
+        self.frame_state.state_bits.flags.paint_display_p3 = enabled;
+        self.markRenderDirty();
     }
 
     /// Set background color (auto-interpolate if a transition is configured).

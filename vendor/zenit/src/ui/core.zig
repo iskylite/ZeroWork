@@ -575,6 +575,9 @@ pub const Cx = struct {
     safe_area_left: f32 = 0,
     safe_area_right: f32 = 0,
     window_scale: f32 = 1.0,
+    /// Only the native window runtime publishes an active Display P3 surface.
+    window_display_p3: bool = false,
+    display_p3_requested: bool = false,
 
     /// Current system cursor shape (avoid repeated platform API calls)
     current_cursor: CursorShape = .default,
@@ -2069,6 +2072,12 @@ pub const Cx = struct {
 
     // ---- Viewport ----
 
+    pub fn requestDisplayP3(self: *Cx, enabled: bool) void {
+        if (self.display_p3_requested == enabled) return;
+        self.display_p3_requested = enabled;
+        self.requestRedraw();
+    }
+
     pub fn setWindowMetrics(self: *Cx, width: f32, height: f32, scale: f32) void {
         self.viewport = Size.init(width, height);
         self.window_scale = if (scale > 0) scale else 1.0;
@@ -2111,16 +2120,10 @@ pub const Cx = struct {
         for (n.children.items) |c| invalidateForA11yPreferences(c);
     }
 
-    /// Accessibility preference Signal (lazy-created, lifetime rules match themeSignal). Components
-    /// use to switch high-contrast tokens, non-color graphic markers, etc.
-    pub fn a11yPreferencesSignal(self: *Cx, scope: *Scope) !*Signal(a11y_preferences.Preferences) {
+    /// A window-wide preference source remains available to retained subscribers after a panel closes.
+    pub fn a11yPreferencesSignal(self: *Cx, _: *Scope) !*Signal(a11y_preferences.Preferences) {
         if (self.a11y_prefs_signal) |sig| return sig;
-        const sig = try scope.createSignal(a11y_preferences.Preferences, a11y_preferences.current());
-        try scope.onCleanup(Cx, self, struct {
-            fn unbind(cx: *Cx) void {
-                cx.a11y_prefs_signal = null;
-            }
-        }.unbind);
+        const sig = try Signal(a11y_preferences.Preferences).create(self.owner, a11y_preferences.current());
         self.a11y_prefs_signal = sig;
         return sig;
     }
@@ -2179,38 +2182,10 @@ pub const Cx = struct {
         }
     }
 
-    /// Get (lazy-create) theme Signal. Lifetime tied to the passed scope (typically app root);
-    /// invalid
-    /// after scope.dispose(). The cache must invalidate with **the Scope that created it**:
-    /// `createSignal`
-    /// builds the Signal on the passed scope (`createInScope`), but `theme_signal` is a **global**
-    /// Cx cache
-    /// and the first subscriber is often a component/panel scope; once it closes the cache dangles
-    /// and
-    /// both `get()` and `setTheme()` are UAF. Registers a resource on the same scope whose dispose
-    /// clears
-    /// the cache. Registration comes after the last fallible op; if it fails, don't cache (rebuild
-    /// next
-    /// time; see [[register-must-follow-last-fallible-step]]).
-    pub fn themeSignal(self: *Cx, scope: *Scope) !*Signal(*const theme.ThemeTokens) {
+    /// The window theme is shared by independent scopes, including retained panels and portals.
+    pub fn themeSignal(self: *Cx, _: *Scope) !*Signal(*const theme.ThemeTokens) {
         if (self.theme_signal) |sig| return sig;
-        const sig = try scope.createSignal(*const theme.ThemeTokens, self.tokens);
-
-        // Use **onCleanup (disposeNow step 2) not registerResource (step 5)**. disposeNow order:
-        //   1 child scopes -> 2 cleanups -> 3 effects -> 4 **destroy signals** -> 5 resources
-        // Resource cleanup happens after Signal destruction. Steps 3-4 run user callbacks (effect
-        // destroy, etc.); any re-calls themeSignal hit unflushed cache -> dangling pointer.
-        // Cross-review (glm-5.3) identified this transient window; order confirmed on measured
-        // disposeNow sequence.
-        try scope.onCleanup(Cx, self, struct {
-            fn unbind(cx: *Cx) void {
-                // Identity check: clear cache only if still pointing to ours. Current mechanism:
-                // cache non-null -> early return, never overwritten; this branch unreachable. Kept
-                // as future safeguard if explicit rebuild allowed.
-                cx.theme_signal = null;
-            }
-        }.unbind);
-
+        const sig = try Signal(*const theme.ThemeTokens).create(self.owner, self.tokens);
         self.theme_signal = sig;
         return sig;
     }

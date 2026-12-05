@@ -17,6 +17,7 @@ pub const Command = union(enum) {
 pub const FontStatus = struct {
     /// Resolved native registry family used by the editable terminal preview.
     family_id: u16 = 0,
+    cell_width: f32 = 0,
     actual_family: []const u8 = "",
     fallback: bool = false,
     problem: ?[]const u8 = null,

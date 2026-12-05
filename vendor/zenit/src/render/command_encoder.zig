@@ -78,8 +78,6 @@ test {
     _ = @import("command_encoder/pixel_domain.zig");
 }
 pub const colorToFloat4 = color_conversion.toFloat4;
-const colorToRenderColor = color_conversion.toRenderColor;
-const byteToShader = color_conversion.byteToShader;
 // FontSelector and encoder have zero coupling, extracted; re-export here keeps render.zig's public
 // surface stable.
 pub const FontSelector = @import("command_encoder/font_selector.zig").FontSelector;
@@ -331,6 +329,7 @@ pub const RenderCommandEncoder = struct {
     io: ?std.Io = null,
     visual_quality: @import("visual_quality.zig").Quality = .full,
     retained_enabled: bool = true,
+    output_display_p3: bool = false,
     sdf_renderer: *SdfRenderer,
     text_renderer: *TextRenderer,
     image_renderer: ?*ImageRenderer = null,
@@ -604,7 +603,11 @@ pub const RenderCommandEncoder = struct {
         self.rounded_clip_overflow_depth = 0;
         self.sdf_renderer.beginFrame(width, height, scale, @truncate(self.frame_index));
         self.text_renderer.beginFrame(width, height, scale);
-        if (self.image_renderer) |ir| ir.beginFrame(width, height, scale);
+        self.text_renderer.output_display_p3 = self.output_display_p3;
+        if (self.image_renderer) |ir| {
+            ir.beginFrame(width, height, scale);
+            ir.output_display_p3 = self.output_display_p3;
+        }
         if (self.icon_renderer) |ir| ir.beginFrame(width, height, scale);
         if (self.persistent.path_renderer) |*pr| pr.beginFrame(width, height, scale);
         self.clip_depth = 0;
@@ -820,12 +823,15 @@ pub const RenderCommandEncoder = struct {
                     const raster = wire_types.textRasterControls(it.text_raster_policy);
                     self.text_renderer.smooth_fonts = (it.text_font_flags & 8) == 0;
                     defer self.text_renderer.smooth_fonts = true;
+                    self.text_renderer.font_ligatures = wire_types.textFontLigatures(it.text_font_flags);
+                    defer self.text_renderer.font_ligatures = null;
                     if (it.text_spans) |s| {
                         try self.encodeTextWithSpans(
                             it.geom.x + ox,
                             it.geom.y + oy,
                             it.text_content,
                             it.color,
+                            sourceDisplayP3(it),
                             it.text_font_size,
                             it.text_font_weight,
                             it.text_font_family,
@@ -843,6 +849,7 @@ pub const RenderCommandEncoder = struct {
                             it.geom.y + oy,
                             it.text_content,
                             it.color,
+                            sourceDisplayP3(it),
                             it.text_font_size,
                             it.text_font_weight,
                             it.text_font_family,
@@ -1344,6 +1351,21 @@ pub const RenderCommandEncoder = struct {
         return state.allowsLCD(self.text_backdrop.any_opaque);
     }
 
+    fn sourceDisplayP3(it: anytype) bool {
+        return if (@hasField(@TypeOf(it), "paint_display_p3")) it.paint_display_p3 else false;
+    }
+
+    fn outputColor(self: *const RenderCommandEncoder, color: anytype, source_display_p3: bool) [4]f32 {
+        const encoded = colorToFloat4(color);
+        if (comptime gpu.backend_kind != .metal) return encoded;
+        return color_conversion.convertOutputColor(encoded, source_display_p3, self.output_display_p3);
+    }
+
+    fn outputTextColor(self: *const RenderCommandEncoder, color: anytype, source_display_p3: bool) @import("text_renderer.zig").Color {
+        const c = self.outputColor(color, source_display_p3);
+        return .{ .r = c[0], .g = c[1], .b = c[2], .a = c[3] };
+    }
+
     fn dispatchCommand(self: *RenderCommandEncoder, it: anytype) !void {
         if (comptime @import("builtin").os.tag == .windows) {
             if (it.kind == .control) switch (it.control_kind) {
@@ -1432,7 +1454,7 @@ pub const RenderCommandEncoder = struct {
                         it.geom.y + oy,
                         w,
                         h,
-                        colorToFloat4(it.color),
+                        self.outputColor(it.color, sourceDisplayP3(it)),
                         @fromBackingInt(@intCast(it.noise_mode)),
                         it.noise_scale,
                         it.noise_intensity,
@@ -1459,9 +1481,9 @@ pub const RenderCommandEncoder = struct {
                         if (it.stroke_width > 0 or any_border_width)
                             .{ 0, 0, 0, 0 }
                         else
-                            colorToFloat4(it.color),
+                            self.outputColor(it.color, sourceDisplayP3(it)),
                         if (it.stroke_width > 0 or any_border_width)
-                            colorToFloat4(it.color)
+                            self.outputColor(it.color, sourceDisplayP3(it))
                         else
                             .{ 0, 0, 0, 0 },
                         it.stroke_width,
@@ -1476,7 +1498,7 @@ pub const RenderCommandEncoder = struct {
                         w,
                         h,
                         .{ 0, 0, 0, 0 },
-                        colorToFloat4(it.color),
+                        self.outputColor(it.color, sourceDisplayP3(it)),
                         it.border_widths,
                         radii,
                     );
@@ -1490,7 +1512,7 @@ pub const RenderCommandEncoder = struct {
                         w,
                         h,
                         .{ 0, 0, 0, 0 },
-                        colorToFloat4(it.color),
+                        self.outputColor(it.color, sourceDisplayP3(it)),
                         it.stroke_width,
                         radii,
                     );
@@ -1502,7 +1524,7 @@ pub const RenderCommandEncoder = struct {
                     it.geom.y + oy,
                     w,
                     h,
-                    colorToFloat4(it.color),
+                    self.outputColor(it.color, sourceDisplayP3(it)),
                     radii,
                 );
             },
@@ -1530,6 +1552,15 @@ pub const RenderCommandEncoder = struct {
                 // TextFontFlag.no_smoothing (TextProps.font_smoothing = false)
                 self.text_renderer.smooth_fonts = (it.text_font_flags & 8) == 0;
                 defer self.text_renderer.smooth_fonts = true;
+                self.text_renderer.font_ligatures = wire_types.textFontLigatures(it.text_font_flags);
+                defer self.text_renderer.font_ligatures = null;
+                if (it.text_background_luma != null and self.output_display_p3 != it.text_background_display_p3 and @hasField(@TypeOf(it), "text_background_color")) {
+                    const background = self.outputColor(it.text_background_color, it.text_background_display_p3);
+                    self.text_renderer.setLinearCorrection(color_conversion.encodedLumaByte(background, self.output_display_p3), self.output_display_p3);
+                } else {
+                    self.text_renderer.setLinearCorrection(it.text_background_luma, it.text_background_display_p3);
+                }
+                defer self.text_renderer.setLinearCorrection(null, false);
                 // Right-edge fade mask: convert to absolute x for renderer, set per-command and
                 // reset (same pattern as clip_x_*; fade affects alpha only, not glyph atlas).
                 if (it.text_fade_dx1 > it.text_fade_dx0) {
@@ -1546,6 +1577,7 @@ pub const RenderCommandEncoder = struct {
                         it.geom.y + oy,
                         it.text_content,
                         it.color,
+                        sourceDisplayP3(it),
                         it.text_font_size,
                         it.text_font_weight,
                         it.text_font_family,
@@ -1563,6 +1595,7 @@ pub const RenderCommandEncoder = struct {
                         it.geom.y + oy,
                         it.text_content,
                         it.color,
+                        sourceDisplayP3(it),
                         it.text_font_size,
                         it.text_font_weight,
                         it.text_font_family,
@@ -1591,7 +1624,7 @@ pub const RenderCommandEncoder = struct {
                             it.geom.y + oy,
                             w,
                             h,
-                            colorToFloat4(it.icon_tint),
+                            self.outputColor(it.icon_tint, false),
                             it.icon_corner_clip_radius,
                             it.image_opacity,
                             it.rotate,
@@ -1623,7 +1656,7 @@ pub const RenderCommandEncoder = struct {
                     // Drop only decoration, never the underlying control body.
                     if ((it.shadow_secondary_color.a > 0 or it.shadow2_color.a > 0) and it.color.a > 0) {
                         try self.flushIfTextPending();
-                        try self.sdf_renderer.addRoundedRect(it.geom.x + ox, it.geom.y + oy, it.geom.w, it.geom.h, colorToFloat4(it.color), it.radii.toArray());
+                        try self.sdf_renderer.addRoundedRect(it.geom.x + ox, it.geom.y + oy, it.geom.w, it.geom.h, self.outputColor(it.color, sourceDisplayP3(it)), it.radii.toArray());
                     }
                     return;
                 }
@@ -1639,13 +1672,13 @@ pub const RenderCommandEncoder = struct {
                         it.geom.y + oy,
                         w,
                         h,
-                        colorToFloat4(it.color),
-                        colorToFloat4(it.shadow_secondary_color),
+                        self.outputColor(it.color, sourceDisplayP3(it)),
+                        self.outputColor(it.shadow_secondary_color, sourceDisplayP3(it)),
                         it.shadow_blur,
                         it.shadow_offset_x,
                         it.shadow_offset_y,
                         sdf.ShadowParam{
-                            .color = colorToFloat4(it.shadow2_color),
+                            .color = self.outputColor(it.shadow2_color, sourceDisplayP3(it)),
                             .blur = it.shadow2_blur,
                             .offset_x = it.shadow2_offset_x,
                             .offset_y = it.shadow2_offset_y,
@@ -1661,8 +1694,8 @@ pub const RenderCommandEncoder = struct {
                         it.geom.y + oy,
                         w,
                         h,
-                        colorToFloat4(it.color),
-                        colorToFloat4(it.shadow_secondary_color),
+                        self.outputColor(it.color, sourceDisplayP3(it)),
+                        self.outputColor(it.shadow_secondary_color, sourceDisplayP3(it)),
                         it.shadow_blur,
                         it.shadow_offset_x,
                         it.shadow_offset_y,
@@ -1678,7 +1711,7 @@ pub const RenderCommandEncoder = struct {
                     w,
                     h,
                     .{ 0, 0, 0, 0 },
-                    colorToFloat4(it.color),
+                    self.outputColor(it.color, sourceDisplayP3(it)),
                     it.shadow_blur,
                     it.shadow_offset_x,
                     it.shadow_offset_y,
@@ -1704,7 +1737,7 @@ pub const RenderCommandEncoder = struct {
                     const cnt = @min(@as(usize, it.mg_stop_count), 16);
                     for (0..cnt) |i| {
                         stops_buf[i] = .{
-                            .color = colorToFloat4(it.mg_stop_colors[i]),
+                            .color = self.outputColor(it.mg_stop_colors[i], sourceDisplayP3(it)),
                             .position = it.mg_stop_positions[i],
                         };
                     }
@@ -1731,8 +1764,8 @@ pub const RenderCommandEncoder = struct {
                     it.geom.y + oy,
                     w,
                     h,
-                    it.color,
-                    it.gradient_to_color,
+                    self.outputColor(it.color, sourceDisplayP3(it)),
+                    self.outputColor(it.gradient_to_color, sourceDisplayP3(it)),
                     gradientDirToSDFFromU8(it.gradient_direction),
                     radii,
                     it.gradient_radial_center_x,
@@ -1755,7 +1788,7 @@ pub const RenderCommandEncoder = struct {
                         it.stroke_width,
                         it.arc_start_angle,
                         it.arc_end_angle,
-                        colorToFloat4(it.color),
+                        self.outputColor(it.color, sourceDisplayP3(it)),
                     );
                     return;
                 }
@@ -2075,7 +2108,7 @@ pub const RenderCommandEncoder = struct {
                                 .h = sh.h,
                                 .radius = sh.radius,
                                 .lens = .{ m.lens_bezel_px, m.lens_height_px, m.lens_base_px, m.lens_edge_blur },
-                                .tint = m.glass_tint,
+                                .tint = color_conversion.convertOutputColor(m.glass_tint, false, self.output_display_p3),
                                 .specular_opacity = m.specular_opacity,
                                 .rim = .{ m.native_rim_offset, m.native_rim_luma, m.native_rim_chroma, m.native_rim_ratio },
                                 .tint_response = .{ m.native_tint_mode, m.native_tint_dark, m.native_tint_chroma_base, m.native_tint_chroma_slope },
@@ -2110,7 +2143,7 @@ pub const RenderCommandEncoder = struct {
                     .blur_radius = g.backdrop_blur,
                     .corner_radius = @max(@max(it.radii.tl, it.radii.tr), @max(it.radii.br, it.radii.bl)),
                     .corner_radii = it.radii.toArray(),
-                    .glass_tint = g.glass_tint,
+                    .glass_tint = color_conversion.convertOutputColor(g.glass_tint, false, self.output_display_p3),
                     .tint_mode = g.tint_mode,
                     .base_veil = g.base_veil,
                     .veil_curve = g.veil_curve,
@@ -2217,14 +2250,8 @@ pub const RenderCommandEncoder = struct {
         const ox = it.geom.x + off[0];
         const oy = it.geom.y + off[1];
 
-        const c = it.color;
-        const a = @as(f32, @floatFromInt(c.a)) / 255.0 * it.image_opacity;
-        const color = [4]f32{
-            byteToShader(c.r),
-            byteToShader(c.g),
-            byteToShader(c.b),
-            a,
-        };
+        var color = self.outputColor(it.color, sourceDisplayP3(it));
+        color[3] *= it.image_opacity;
 
         // Vector fill+stroke use **same** adaptive tessellation pipeline (tess.flatten by
         // FLATNESS_THRESHOLD/scale, no point limit), only correct form: previously fast path for
@@ -2247,12 +2274,7 @@ pub const RenderCommandEncoder = struct {
             for (0..cnt) |i| {
                 const sc = it.mg_stop_colors[i];
                 grad_stops[i] = .{
-                    .color = .{
-                        byteToShader(sc.r),
-                        byteToShader(sc.g),
-                        byteToShader(sc.b),
-                        @as(f32, @floatFromInt(sc.a)) / 255.0,
-                    },
+                    .color = self.outputColor(sc, sourceDisplayP3(it)),
                     .position = it.mg_stop_positions[i],
                 };
             }
@@ -2303,14 +2325,8 @@ pub const RenderCommandEncoder = struct {
 
         if (geo.commands.len == 0) return;
 
-        const c = it.color;
-        const a = @as(f32, @floatFromInt(c.a)) / 255.0 * it.image_opacity;
-        const color = [4]f32{
-            byteToShader(c.r),
-            byteToShader(c.g),
-            byteToShader(c.b),
-            a,
-        };
+        var color = self.outputColor(it.color, sourceDisplayP3(it));
+        color[3] *= it.image_opacity;
 
         const PathLineJoin = @import("path_renderer.zig").LineJoin;
         const line_join: PathLineJoin = @fromBackingInt(@intCast(it.path_line_join));
@@ -2403,6 +2419,7 @@ pub const RenderCommandEncoder = struct {
         y: f32,
         content: []const u8,
         color: anytype,
+        source_display_p3: bool,
         font_size: f32,
         font_weight: u16,
         font_family: u16,
@@ -2447,7 +2464,7 @@ pub const RenderCommandEncoder = struct {
                     }
                 }
             }
-            const render_color = colorToRenderColor(color);
+            const render_color = self.outputTextColor(color, source_display_p3);
             const cjk_fallback = resolved.fallback;
             const fixed_advance = fixedMonospaceAdvance(content, use_monospace_font, monospace_char_width);
             self.text_renderer.drawTextWithOptions(
@@ -2478,6 +2495,7 @@ pub const RenderCommandEncoder = struct {
         y: f32,
         content: []const u8,
         color: anytype,
+        source_display_p3: bool,
         font_size: f32,
         font_weight: u16,
         font_family: u16,
@@ -2521,7 +2539,7 @@ pub const RenderCommandEncoder = struct {
                     }
                 }
             }
-            const render_color = colorToRenderColor(color);
+            const render_color = self.outputTextColor(color, source_display_p3);
             const cjk_fallback = resolved.fallback;
             const fixed_advance = fixedMonospaceAdvance(content, use_monospace_font, monospace_char_width);
 
@@ -2532,7 +2550,7 @@ pub const RenderCommandEncoder = struct {
                 render_spans_buf[i] = .{
                     .start = s.start,
                     .end = s.end,
-                    .color = if (s.color) |c| colorToRenderColor(c) else render_color,
+                    .color = if (s.color) |c| self.outputTextColor(c, source_display_p3) else render_color,
                 };
             }
 
@@ -2599,8 +2617,8 @@ pub const RenderCommandEncoder = struct {
         y: f32,
         w: f32,
         h: f32,
-        from: anytype,
-        to: anytype,
+        from: [4]f32,
+        to: [4]f32,
         dir: GradientDir,
         radius: [4]f32,
         radial_center_x: f32,
@@ -2614,8 +2632,8 @@ pub const RenderCommandEncoder = struct {
                 y,
                 w,
                 h,
-                colorToFloat4(from),
-                colorToFloat4(to),
+                from,
+                to,
                 radius,
                 radial_center_x,
                 radial_center_y,
@@ -2626,8 +2644,8 @@ pub const RenderCommandEncoder = struct {
                 y,
                 w,
                 h,
-                colorToFloat4(from),
-                colorToFloat4(to),
+                from,
+                to,
                 radius,
                 conic_start_angle,
                 extend_mode,
@@ -2640,8 +2658,8 @@ pub const RenderCommandEncoder = struct {
                     y,
                     w,
                     h,
-                    colorToFloat4(from),
-                    colorToFloat4(to),
+                    from,
+                    to,
                     dir,
                     radius,
                     extend_mode,

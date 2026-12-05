@@ -2,9 +2,9 @@
 //! plus a 12px gap, with 11px text on the terminal row baseline.
 const ui = @import("ui");
 const theme = @import("app_theme.zig");
-// Final workspace CSS: .terminal-scroll and .pane-group .terminal-scroll.
 pub fn contentPadding(_: bool) ui.Padding {
-    return ui.Padding.all(8);
+    const metrics = @import("shell_styles.zig").layoutMetrics();
+    return .{ .left = metrics.terminal_h, .right = metrics.terminal_h, .top = metrics.terminal_v, .bottom = metrics.terminal_v };
 }
 pub const timestamp_gap: f32 = 12;
 pub const timestamp_x: f32 = 0;
@@ -16,12 +16,12 @@ pub const body_height: f32 = 22;
 
 /// Match the timestamp painter: regular 11px text in the selected terminal
 /// family, without the terminal body's forced cell advance. Digits are tabular.
-pub fn timestampWidth(cx: *ui.Cx, family_id: u16) f32 {
+pub fn timestampWidth(cx: *ui.Cx, family_id: u16, ligatures: bool) f32 {
     const sample = "00:00:00";
     if (cx.text.font_props_measure_fn) |measure| if (cx.text.font_resolve_ctx) |context| {
-        if (measure(context, sample, timestamp_size, 400, false, family_id == 0, family_id, false, 0)) |width| return width;
+        if (measure(context, sample, timestamp_size, 400, false, family_id == 0, family_id, false, 0, ligatures)) |width| return width;
     };
-    const run = cx.text.shapeText(.{ .text = sample, .font_family = "system", .font_family_id = family_id, .font_size = timestamp_size, .font_weight = 400, .use_monospace = family_id == 0 }) catch return sample.len * timestamp_size * 0.6;
+    const run = cx.text.shapeText(.{ .text = sample, .font_family = "system", .font_family_id = family_id, .font_size = timestamp_size, .font_weight = 400, .use_monospace = family_id == 0, .font_ligatures = ligatures }) catch return sample.len * timestamp_size * 0.6;
     return run.total_advance;
 }
 
@@ -77,7 +77,7 @@ pub const message_close_size: f32 = 20;
 
 pub fn copiedMessage(_: *const ui.ThemeTokens) ui.BoxStyle {
     const c = theme.current();
-    return .{ .position = .absolute, .inset = .{ .right = .{ .px = message_inset }, .top = .{ .px = message_inset } }, .width = .{ .px = message_width }, .height = .{ .px = message_height }, .direction = .row, .align_items = .center, .gap = 4, .padding = ui.Padding.all(message_inset), .background = c.overlay, .border = .{ .radius = 14 }, .hit_behavior = .@"opaque", .z_index = 8, .flex_shrink = 0 };
+    return .{ .position = .absolute, .inset = .{ .right = .{ .px = message_inset }, .top = .{ .px = message_inset } }, .width = .{ .px = message_width }, .height = .{ .px = message_height }, .direction = .row, .align_items = .center, .gap = 4, .padding = ui.Padding.all(message_inset), .background = c.overlay, .glass = theme.toastGlass(), .border = .{ .width = theme.glassRimWidth(), .radius = 14, .color = theme.glassRim() }, .hit_behavior = .@"opaque", .z_index = 8, .flex_shrink = 0 };
 }
 pub fn errorMessage(x: f32, width: f32, y: f32, height: f32, background: ui.Color) ui.BoxStyle {
     return .{ .position = .absolute, .inset = .{ .left = .{ .px = x }, .top = .{ .px = y } }, .width = .{ .px = width }, .height = .{ .px = height }, .direction = .row, .align_items = .center, .gap = 0, .padding = .ZERO, .background = background.withAlpha(@min(background.a, 64)), .border = .{ .radius = 0 }, .hit_behavior = .pass_through, .z_index = 8, .flex_shrink = 0 };

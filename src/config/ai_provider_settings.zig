@@ -548,17 +548,9 @@ pub const ProviderView = struct {
         try result.item.appendChild(self.cx.allocator, badge);
         const toggle_click = try self.click(.toggle_provider, i, 0);
         const checked = try self.render_scope.?.createSignal(bool, p.enabled);
-        const toggle = try ui.widgets.Switch(.{ .checked = checked, .disabled = self.disabled, .on_change = self.cx.on(Click, toggle_click, Click.toggle) }).mount(self.render_scope.?, self.cx);
+        const toggle = try S.glassToggle(self.cx, self.render_scope.?, checked, self.disabled, "启用服务提供方", self.cx.on(Click, toggle_click, Click.toggle));
         toggle.setStyleInline(self.cx.allocator, .{ .position = .absolute, .inset = .{ .right = .{ .px = 12 }, .top = .{ .px = 16.5 } } });
-        if (toggle.behavior.interaction.a11y) |*a11y| {
-            a11y.label = "启用服务提供方";
-        }
         toggle.meta.ownership.meta.test_id = try self.id(i, null, "enabled");
-        try self.render_scope.?.createEffect(.{ .cx = self.cx, .node = toggle, .checked = checked }, struct {
-            fn run(args: anytype) void {
-                S.paintSettingsSwitch(args.cx, args.node, args.checked.get());
-            }
-        }.run);
         try result.item.appendChild(self.cx.allocator, toggle);
         result.body.setStyleInline(self.cx.allocator, .{ .width = .fill(), .direction = .column, .padding = .{ .left = 14, .right = 14, .top = 8, .bottom = 10 }, .gap = 0, .min_width = 0 });
         const fields = try ui.box(self.cx, .{ .width = .fill(), .direction = .column, .gap = 12, .padding = .{ .bottom = 15 }, .min_width = 0, .flex_shrink = 0 }, .{});

@@ -171,6 +171,7 @@ pub const DisplayItem = struct {
     geom: RectGeom = .{},
     /// Primary color (rect/stroke/shadow/text)
     color: RGBA = .{},
+    paint_display_p3: bool = false,
     /// Corner radius (rect/stroke)
     radii: CornerRadii = .{},
 
@@ -213,8 +214,12 @@ pub const DisplayItem = struct {
     text_font_weight: u16 = 400,
     /// text font family id (render.FontRegistry). 0 = default family.
     text_font_family: u16 = 0,
-    /// text font flags packed: bit 0 = italic, bit 1 = monospace, bit 2 = symbols
+    /// Packed TextFontFlag values.
     text_font_flags: u8 = 0,
+    /// Encoded background luma byte. Null means coverage correction is disabled.
+    text_background_luma: ?u8 = null,
+    text_background_color: RGBA = .{},
+    text_background_display_p3: bool = false,
     /// monospace character width (0 = non-monospace or auto)
     text_monospace_char_width: f32 = 0,
     /// blob byte range start (for sub-string render)
@@ -367,6 +372,8 @@ pub const TextFontFlag = struct {
     pub const symbols: u8 = 4;
     /// Rasterize without platform font smoothing (TextProps.font_smoothing = false)
     pub const no_smoothing: u8 = 8;
+    pub const ligatures_on: u8 = 16;
+    pub const ligatures_off: u8 = 32;
 };
 
 /// Paint chunk for a single element.

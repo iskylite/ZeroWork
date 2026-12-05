@@ -30,7 +30,7 @@ pub fn grab() ui.BoxStyle {
 
 pub fn rail() ui.BoxStyle {
     const c = theme.current();
-    return .{ .position = .absolute, .padding = .{}, .background = c.overlay, .glass = theme.overlayGlass(), .border = .{ .radius = 14 }, .shadow = .{ .offset_y = 4, .blur = 12, .color = c.shadow }, .hit_behavior = .pass_through };
+    return .{ .position = .absolute, .padding = .{}, .background = c.overlay, .glass = theme.popoverGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 14 }, .shadow = .{ .offset_y = 4, .blur = 12, .color = c.shadow }, .hit_behavior = .pass_through };
 }
 
 pub fn slot() ui.BoxStyle {

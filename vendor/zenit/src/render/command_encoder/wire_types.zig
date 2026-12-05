@@ -51,6 +51,15 @@ pub fn textRasterControls(policy_byte: u8) TextRasterControls {
     };
 }
 
+/// Decode the ligature override from the UI TextFontFlag bits.
+pub fn textFontLigatures(flags: u8) ?bool {
+    return switch (flags & 48) {
+        16 => true,
+        32 => false,
+        else => null,
+    };
+}
+
 pub fn gradientExtendMode(mode: u8) sdf.GradientExtendMode {
     return switch (mode) {
         0 => .pad,

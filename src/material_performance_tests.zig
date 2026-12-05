@@ -57,7 +57,7 @@ fn workload(mode: Mode, enabled: bool) !void {
     const label = try ui.text(cx, "frame0000", .{ .font_size = 12 });
     try cx.root.?.appendChild(a, label);
     const nested = mode == .ai_results or mode == .hidden_ai or mode == .floats;
-    const pane = try ui.box(cx, .{ .position = .absolute, .inset = .{ .left = .{ .px = 350 }, .top = .{ .px = 60 } }, .width = .{ .px = 600 }, .height = .{ .px = 456 }, .direction = .column, .background = if (nested) theme.current().overlay else ui.Color.TRANSPARENT, .glass = if (nested) theme.overlayGlass() else null, .border = .{ .radius = 14 }, .overflow = if (mode == .floats) .visible else .hidden }, .{});
+    const pane = try ui.box(cx, .{ .position = .absolute, .inset = .{ .left = .{ .px = 350 }, .top = .{ .px = 60 } }, .width = .{ .px = 600 }, .height = .{ .px = 456 }, .direction = .column, .background = if (nested) theme.current().overlay else ui.Color.TRANSPARENT, .glass = if (nested) theme.floatingPaneGlass() else null, .border = .{ .radius = 14 }, .overflow = if (mode == .floats) .visible else .hidden }, .{});
     try cx.root.?.appendChild(a, pane);
     var scroll: ?ui.widgets.ScrollAreaResult = null;
     var expanded: [30]bool = @splat(true);
@@ -69,7 +69,7 @@ fn workload(mode: Mode, enabled: bool) !void {
     } else if (mode == .floats) {
         var parent = pane;
         for (0..2) |_| {
-            const box = try ui.box(cx, .{ .position = .absolute, .inset = .{ .left = .{ .px = 420 }, .top = .{ .px = 80 } }, .width = .{ .px = 300 }, .height = .{ .px = 220 }, .background = theme.current().overlay, .glass = theme.overlayGlass(), .border = .{ .radius = 12 } }, .{});
+            const box = try ui.box(cx, .{ .position = .absolute, .inset = .{ .left = .{ .px = 420 }, .top = .{ .px = 80 } }, .width = .{ .px = 300 }, .height = .{ .px = 220 }, .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .border = .{ .radius = 12 } }, .{});
             try parent.appendChild(a, box);
             parent = box;
         }
@@ -158,7 +158,7 @@ test "material destroyed surfaces release retained background records" {
     try material.Policy.mount(cx, scope);
     const policy: *material.Policy = @ptrCast(@alignCast(cx.after_layout_hooks.items[cx.after_layout_hooks.items.len - 1].ctx));
     for (0..12) |_| {
-        const dialog = try ui.box(cx, .{ .position = .absolute, .inset = .{ .left = .{ .px = 200 }, .top = .{ .px = 100 } }, .width = .{ .px = 300 }, .height = .{ .px = 200 }, .background = theme.current().overlay, .glass = theme.overlayGlass() }, .{});
+        const dialog = try ui.box(cx, .{ .position = .absolute, .inset = .{ .left = .{ .px = 200 }, .top = .{ .px = 100 } }, .width = .{ .px = 300 }, .height = .{ .px = 200 }, .background = theme.current().overlay, .glass = theme.floatingPaneGlass() }, .{});
         try cx.root.?.appendChild(a, dialog);
         _ = tick(cx);
         _ = tick(cx);

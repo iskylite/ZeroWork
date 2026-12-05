@@ -5,16 +5,26 @@ const ui = @import("ui");
 const S = @import("shell_styles.zig");
 const Workspace = @import("workspace.zig").Workspace;
 const tab_layout = @import("tab_strip_layout.zig");
+const ToolbarBehavior = @import("../config/config.zig").ToolbarBehavior;
+const reveal_ms = 180.0;
+const top_hot_zone = 16;
 pub const View = struct {
     cx: *ui.Cx,
     workspace: *Workspace,
     bar: *ui.Node,
+    host_bar: ?*ui.Node = null,
     tabs: *ui.Node,
     tools: *ui.Node,
     groups: [1]*ui.Node,
     more: *ui.Node,
     expanded: bool = false,
     compact: bool = false,
+    toolbar_behavior: ToolbarBehavior = .always,
+    reveal_until: f64 = 0,
+    reveal_started: f64 = 0,
+    reveal_from: f32 = 0,
+    reveal_amount: f32 = 0,
+    revealing: bool = false,
     opened_frame: f64 = -1,
     owned: [16]?*ui.Signal(bool) = @splat(null),
     owned_count: usize = 0,
@@ -35,7 +45,10 @@ pub const View = struct {
     }
     pub fn mount(cx: *ui.Cx, scope: *ui.Scope, workspace: *Workspace, bar: *ui.Node, tabs: *ui.Node, tools: *ui.Node, groups: [1]*ui.Node) !*View {
         const self = try scope.createState(View, .{ .cx = cx, .workspace = workspace, .bar = bar, .tabs = tabs, .tools = tools, .groups = groups, .more = undefined });
+        S.markGlass(tabs);
+        for (groups) |group| S.markGlass(group);
         const capsule = try ui.boxStyled(cx, S.titleFloating, .{});
+        S.markGlass(capsule);
         capsule.setStyleInline(cx.allocator, .{ .width = .{ .px = 36 }, .justify = .center });
         capsule.meta.ownership.meta.test_id = "toolbar.compact";
         const button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.ellipsis, .icon_size = @as(f32, 16), .a11y_label = "展开全部工具", .on_click = cx.on(View, self, expand) }).mount(scope, cx);
@@ -64,6 +77,105 @@ pub const View = struct {
         self.owned[self.owned_count] = open;
         self.owned_count += 1;
     }
+    fn chromeBar(self: *const View) *ui.Node {
+        return self.host_bar orelse self.bar;
+    }
+
+    pub fn setToolbarBehavior(self: *View, behavior: ToolbarBehavior) void {
+        if (self.toolbar_behavior == behavior) return;
+        self.toolbar_behavior = behavior;
+        const immersive = behavior == .on_hover;
+        const chrome = self.chromeBar();
+        chrome.setStyleInline(self.cx.allocator, .{
+            .position = if (immersive) .absolute else .relative,
+            .inset = if (immersive) .{ .top = .{ .px = 0 }, .left = .{ .px = 0 }, .right = .{ .px = 0 } } else .{},
+            .margin = if (immersive) .{} else .{ .bottom = S.layoutMetrics().title_gap },
+            .z_index = if (immersive) 35 else 0,
+            .opacity = if (immersive) 0 else 1,
+            .translate_y = 0,
+        });
+        self.reveal_amount = 0;
+        self.revealing = false;
+        self.reveal_until = 0;
+        chrome.setDisplay(if (immersive) .none else .flex);
+        self.cx.requestRedraw();
+    }
+
+    pub fn revealAfterTabSwitch(self: *View) void {
+        if (self.toolbar_behavior != .on_hover) return;
+        self.reveal_until = self.cx.frame_time_ms + 850;
+        self.cx.scheduleRedrawAfterNs(850 * std.time.ns_per_ms);
+        self.cx.requestRedraw();
+    }
+
+    fn hasToolbarPopup(self: *const View) bool {
+        if (self.workspace.active_tab) |index| {
+            if (index < self.workspace.tabs.items.len) {
+                if (self.workspace.tabs.items[index].plugin_renderer) |renderer| {
+                    if (renderer.vtable.connection_details_open) |open| if (open(renderer.context)) return true;
+                }
+            }
+        }
+        for (self.owned[0..self.owned_count]) |open| if (open.?.peek()) return true;
+        for (self.panels[0..self.panel_count]) |panel| {
+            const node = panel.?;
+            const rect = node.globalRect();
+            if (!node.isDisplayedInTree() or rect.w <= 0 or rect.h <= 0) continue;
+            var visible = true;
+            var ancestor: ?*ui.Node = node;
+            while (ancestor) |current| : (ancestor = current.parent) {
+                if (current.getOpacity() <= 0.001) {
+                    visible = false;
+                    break;
+                }
+            }
+            if (visible) return true;
+        }
+        return false;
+    }
+
+    fn updateImmersiveToolbar(self: *View) bool {
+        if (self.toolbar_behavior == .always) return false;
+        const cx = self.cx;
+        const chrome = self.chromeBar();
+        var layout_changed = false;
+        if (chrome.style.position != .absolute or chrome.style.margin.bottom != 0) {
+            chrome.setStyleInline(cx.allocator, .{
+                .position = .absolute,
+                .inset = .{ .top = .{ .px = 0 }, .left = .{ .px = 0 }, .right = .{ .px = 0 } },
+                .margin = .{},
+                .z_index = 35,
+            });
+            layout_changed = true;
+        }
+        const pointer_known = cx.mouse_x != 0 or cx.mouse_y != 0;
+        const near_top = pointer_known and cx.mouse_x >= 0 and cx.mouse_x < cx.viewport.width and cx.mouse_y >= 0 and cx.mouse_y <= top_hot_zone;
+        const in_bar = chrome.style.display != .none and contains(chrome.globalRect(), cx.mouse_x, cx.mouse_y);
+        const focused = if (cx.focus_manager.getFocused()) |node| node.isDescendantOf(chrome) else false;
+        const show = near_top or in_bar or focused or self.hasToolbarPopup() or cx.frame_time_ms < self.reveal_until;
+        const target: f32 = if (show) 1 else 0;
+        if (show != self.revealing) {
+            self.revealing = show;
+            self.reveal_from = self.reveal_amount;
+            self.reveal_started = cx.frame_time_ms;
+        }
+        const motion_off = cx.reduced_motion or cx.renderer_reduced_motion or ui.a11y.preferences.reduceMotion();
+        const progress: f32 = if (motion_off) 1 else @floatCast(std.math.clamp((cx.frame_time_ms - self.reveal_started) / reveal_ms, 0, 1));
+        const eased = 1 - std.math.pow(f32, 1 - progress, 3);
+        const amount = self.reveal_from + (target - self.reveal_from) * eased;
+        const shown = self.revealing or amount > 0;
+        if (shown != (chrome.style.display != .none)) {
+            chrome.setDisplay(if (shown) .flex else .none);
+            layout_changed = true;
+        }
+        if (amount != self.reveal_amount or layout_changed) {
+            self.reveal_amount = amount;
+            chrome.setStyleInline(cx.allocator, .{ .opacity = amount, .translate_y = -12 * (1 - amount) });
+        }
+        if (amount != target) cx.scheduleRedrawAfterNs(16 * std.time.ns_per_ms);
+        return layout_changed;
+    }
+
     fn expand(self: *View) void {
         if (self.expanded) return;
         self.expanded = true;
@@ -73,6 +185,8 @@ pub const View = struct {
     }
     fn afterLayout(raw: *anyopaque, _: u8, _: bool) ui.AfterLayoutResult {
         const self: *View = @ptrCast(@alignCast(raw));
+        const immersive_changed = self.updateImmersiveToolbar();
+        if (self.chromeBar().style.display == .none) return if (immersive_changed) .needs_layout else .done;
         if (self.workspace.active_tab) |index| {
             if (index < self.workspace.tabs.items.len) {
                 const local = self.workspace.isLocalSession(self.workspace.tabs.items[index].id);
@@ -123,7 +237,7 @@ pub const View = struct {
             if (i > 0) natural_tabs += tab_layout.gap;
         }
         const compact = width < 850 or natural_tabs > @max(0, width - tools_width - 16 - 40);
-        var changed = widths_changed or self.compact != compact;
+        var changed = immersive_changed or widths_changed or self.compact != compact;
         // An empty zero-width strip must not leave a gap before the sole +.
         const tab_gap: f32 = if (self.workspace.model.tabs.items.len == 0) 0 else 4;
         if (self.tabs.style.gap != tab_gap) {
@@ -143,30 +257,7 @@ pub const View = struct {
             // Expanded state hides the ellipsis entirely; the island itself is the hot zone.
             const region: ui.ComputedRect = r;
             const inside = contains(region, self.cx.mouse_x, self.cx.mouse_y);
-            var popup = false;
-            if (self.workspace.active_tab) |index| {
-                if (index < self.workspace.tabs.items.len) {
-                    if (self.workspace.tabs.items[index].plugin_renderer) |renderer| {
-                        if (renderer.vtable.connection_details_open) |open| popup = open(renderer.context);
-                    }
-                }
-            }
-            for (self.owned[0..self.owned_count]) |open| if (open.?.peek()) {
-                popup = true;
-            };
-            for (self.panels[0..self.panel_count]) |panel| {
-                const node = panel.?;
-                const rect = node.globalRect();
-                var shown = node.isDisplayedInTree();
-                var ancestor: ?*ui.Node = node;
-                while (ancestor) |current| : (ancestor = current.parent) {
-                    if (current.getOpacity() <= 0.001) {
-                        shown = false;
-                        break;
-                    }
-                }
-                if (shown and rect.w > 0 and rect.h > 0) popup = true;
-            }
+            const popup = self.hasToolbarPopup();
             if (!inside and !popup) {
                 self.expanded = false;
                 changed = true;
@@ -229,4 +320,118 @@ pub fn iconOnly(cx: *ui.Cx, button: *ui.Node, icon: *ui.Node, label: ?*ui.Node) 
 }
 pub fn retainLegacy(cx: *ui.Cx, bar: *ui.Node) void {
     bar.setStyleInline(cx.allocator, .{ .position = .absolute, .width = .{ .px = 0 }, .height = .{ .px = 0 }, .min_height = 0, .padding = .{}, .overflow = .hidden, .shadow = .{ .color = ui.Color.TRANSPARENT } });
+}
+
+test "immersive toolbar expands content, reveals on top hot zone and tab switch, and keeps content geometry fixed" {
+    const a = std.testing.allocator;
+    const old_prefs = ui.a11y.preferences.current();
+    defer ui.a11y.preferences.set(old_prefs);
+    ui.a11y.preferences.set(.{});
+
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(1000, 640);
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+
+    const root = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .direction = .column }, .{});
+    cx.root = root;
+    const title_bar = try ui.boxStyled(cx, S.title, .{});
+    const controls = try ui.box(cx, .{ .width = .fill(), .direction = .row, .align_items = .center, .gap = 6 }, .{});
+    const tabs = try ui.boxStyled(cx, S.tabCapsule, .{});
+    const tab_strip = try ui.box(cx, .{ .direction = .row }, .{});
+    try tabs.appendChild(a, tab_strip);
+    const actions = try ui.hstack(cx, .{ .gap = 8, .height = .{ .px = 36 }, .align_items = .center, .flex_shrink = 0 }, .{});
+    const group = try ui.boxStyled(cx, S.titleFloating, .{});
+    const btn = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.settings, .a11y_label = "设置" }).mount(scope, cx);
+    try group.appendChild(a, btn);
+    try actions.appendChild(a, group);
+    try controls.appendChild(a, tabs);
+    try controls.appendChild(a, try ui.spacer(cx));
+    try controls.appendChild(a, actions);
+    try title_bar.appendChild(a, controls);
+    const content = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .flex = 1 }, .{});
+    const sidebar = try ui.box(cx, .{ .display = .none }, .{});
+    const empty = try ui.box(cx, .{ .display = .none }, .{});
+    try root.appendChild(a, title_bar);
+    try root.appendChild(a, content);
+    try root.appendChild(a, sidebar);
+    try root.appendChild(a, empty);
+
+    var settings: @import("../config/config.zig").Config = .{};
+    const workspace = try Workspace.init(a, cx, scope, std.testing.io, &settings, "", sidebar, tab_strip, content, empty);
+
+    const view = try View.mount(cx, scope, workspace, controls, tabs, actions, .{group});
+    view.host_bar = title_bar;
+    const popup_open = try scope.createSignal(bool, false);
+    view.own(popup_open);
+
+    // Default .always keeps title bar in flow.
+    cx.frame_time_ms = 100;
+    _ = cx.render();
+    const docked_content = content.globalRect();
+    try std.testing.expectEqual(.flex, title_bar.style.display);
+    try std.testing.expect(docked_content.y > 40);
+
+    // Switching to .on_hover expands content upward and hides title bar.
+    view.setToolbarBehavior(.on_hover);
+    cx.mouse_x = 500;
+    cx.mouse_y = 300;
+    _ = cx.render();
+    const hidden_content = content.globalRect();
+    try std.testing.expectEqual(.none, title_bar.style.display);
+    try std.testing.expectApproxEqAbs(@as(f32, 0), hidden_content.y, 0.5);
+    try std.testing.expect(hidden_content.h > docked_content.h);
+
+    // Pointer in top 16pt hot zone reveals over 180ms without moving content.
+    cx.mouse_y = 10;
+    cx.frame_time_ms = 200;
+    _ = cx.render();
+    try std.testing.expectEqual(.flex, title_bar.style.display);
+    try std.testing.expectEqualDeep(hidden_content, content.globalRect());
+    cx.frame_time_ms = 290;
+    _ = cx.render();
+    try std.testing.expect(view.reveal_amount > 0.1 and view.reveal_amount < 1.0);
+    cx.frame_time_ms = 400;
+    _ = cx.render();
+    try std.testing.expectApproxEqAbs(@as(f32, 1.0), view.reveal_amount, 0.01);
+    try std.testing.expectEqualDeep(hidden_content, content.globalRect());
+
+    // Open popup keeps bar revealed when pointer leaves.
+    popup_open.set(true);
+    cx.mouse_y = 300;
+    cx.frame_time_ms = 700;
+    _ = cx.render();
+    try std.testing.expectEqual(.flex, title_bar.style.display);
+    try std.testing.expectApproxEqAbs(@as(f32, 1.0), view.reveal_amount, 0.01);
+
+    // Closing popup hides bar back to .none.
+    popup_open.set(false);
+    cx.frame_time_ms = 750;
+    _ = cx.render();
+    cx.frame_time_ms = 1000;
+    _ = cx.render();
+    try std.testing.expectEqual(.none, title_bar.style.display);
+
+    // Tab switch shortcut briefly reveals bar, then hides after 850ms.
+    view.revealAfterTabSwitch();
+    cx.frame_time_ms = 1200;
+    _ = cx.render();
+    try std.testing.expectEqual(.flex, title_bar.style.display);
+    cx.frame_time_ms = 2200;
+    _ = cx.render();
+    cx.frame_time_ms = 2500;
+    _ = cx.render();
+    try std.testing.expectEqual(.none, title_bar.style.display);
+
+    // Reduce Motion snaps immediately and narrow width (<850) keeps compact ellipsis rule.
+    cx.reduced_motion = true;
+    cx.setViewport(780, 640);
+    cx.mouse_y = 8;
+    cx.frame_time_ms = 2600;
+    _ = cx.render();
+    try std.testing.expectEqual(.flex, title_bar.style.display);
+    try std.testing.expectApproxEqAbs(@as(f32, 1.0), view.reveal_amount, 0.001);
+    try std.testing.expect(view.compact);
+    try std.testing.expectEqual(.flex, view.more.style.display);
 }

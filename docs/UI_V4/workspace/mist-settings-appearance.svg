@@ -1,0 +1,195 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="640" viewBox="0 0 900 640" fill="none"><title>偏好设置 · 外观主题</title>
+<defs><filter id="mist-raised" x="-50%" y="-60%" width="200%" height="240%"><feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#18181B" flood-opacity=".07"/></filter><linearGradient id="mist-pane" x2="0" y2="1"><stop stop-color="#FAFAFC"/><stop offset="1" stop-color="#FFFFFF"/></linearGradient><linearGradient id="mist-glass" x2="0" y2="1"><stop stop-color="#FFFFFF" stop-opacity=".98"/><stop offset="1" stop-color="#F2F2F7" stop-opacity=".81"/></linearGradient><linearGradient id="mist-selection" x2="0" y2="1"><stop stop-color="#F6F7FF"/><stop offset=".22" stop-color="#EAEDFD"/><stop offset="1" stop-color="#DFE3FB"/></linearGradient><symbol id="patch-arrow-down" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M12 5v14" />
+  <path d="m19 12-7 7-7-7" />
+</g></symbol><symbol id="patch-arrow-up" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="m5 12 7-7 7 7" />
+  <path d="M12 19V5" />
+</g></symbol><symbol id="patch-bell" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M10.268 21a2 2 0 0 0 3.464 0" />
+  <path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326" />
+</g></symbol><symbol id="patch-bot" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M12 8V4H8" />
+  <rect width="16" height="12" x="4" y="8" rx="2" />
+  <path d="M2 14h2" />
+  <path d="M20 14h2" />
+  <path d="M15 13v2" />
+  <path d="M9 13v2" />
+</g></symbol><symbol id="patch-chevron-left" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="m15 18-6-6 6-6" />
+</g></symbol><symbol id="patch-chevron-right" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="m9 18 6-6-6-6" />
+</g></symbol><symbol id="patch-download" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M12 15V3" />
+  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+  <path d="m7 10 5 5 5-5" />
+</g></symbol><symbol id="patch-file-text" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" />
+  <path d="M14 2v5a1 1 0 0 0 1 1h5" />
+  <path d="M10 9H8" />
+  <path d="M16 13H8" />
+  <path d="M16 17H8" />
+</g></symbol><symbol id="patch-folder" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
+</g></symbol><symbol id="patch-info" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <circle cx="12" cy="12" r="10" />
+  <path d="M12 16v-4" />
+  <path d="M12 8h.01" />
+</g></symbol><symbol id="patch-keyboard" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M10 8h.01" />
+  <path d="M12 12h.01" />
+  <path d="M14 8h.01" />
+  <path d="M16 12h.01" />
+  <path d="M18 8h.01" />
+  <path d="M6 8h.01" />
+  <path d="M7 16h10" />
+  <path d="M8 12h.01" />
+  <rect width="20" height="16" x="2" y="4" rx="2" />
+</g></symbol><symbol id="patch-layers" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z" />
+  <path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12" />
+  <path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17" />
+</g></symbol><symbol id="patch-messages-square" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M16 10a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 14.286V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+  <path d="M20 9a2 2 0 0 1 2 2v10.286a.71.71 0 0 1-1.212.502l-2.202-2.202A2 2 0 0 0 17.172 19H10a2 2 0 0 1-2-2v-1" />
+</g></symbol><symbol id="patch-network" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <rect x="16" y="16" width="6" height="6" rx="1" />
+  <rect x="2" y="16" width="6" height="6" rx="1" />
+  <rect x="9" y="2" width="6" height="6" rx="1" />
+  <path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3" />
+  <path d="M12 12V8" />
+</g></symbol><symbol id="patch-palette" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z" />
+  <circle cx="13.5" cy="6.5" r=".5" fill="currentColor" />
+  <circle cx="17.5" cy="10.5" r=".5" fill="currentColor" />
+  <circle cx="6.5" cy="12.5" r=".5" fill="currentColor" />
+  <circle cx="8.5" cy="7.5" r=".5" fill="currentColor" />
+</g></symbol><symbol id="patch-puzzle" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z" />
+</g></symbol><symbol id="patch-search" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="m21 21-4.34-4.34" />
+  <circle cx="11" cy="11" r="8" />
+</g></symbol><symbol id="patch-server" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <rect width="20" height="8" x="2" y="2" rx="2" ry="2" />
+  <rect width="20" height="8" x="2" y="14" rx="2" ry="2" />
+  <line x1="6" x2="6.01" y1="6" y2="6" />
+  <line x1="6" x2="6.01" y1="18" y2="18" />
+</g></symbol><symbol id="patch-settings" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" />
+  <circle cx="12" cy="12" r="3" />
+</g></symbol><symbol id="patch-terminal" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M12 19h8" />
+  <path d="m4 17 6-6-6-6" />
+</g></symbol><symbol id="patch-user-round" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <circle cx="12" cy="8" r="5" />
+  <path d="M20 21a8 8 0 0 0-16 0" />
+</g></symbol><symbol id="patch-x" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M18 6 6 18" />
+  <path d="m6 6 12 12" />
+</g></symbol><symbol id="patch-up" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="m5 12 7-7 7 7" />
+  <path d="M12 19V5" />
+</g></symbol><symbol id="patch-down" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M12 5v14" />
+  <path d="m19 12-7 7-7-7" />
+</g></symbol><filter id="mist-modal-shadow" x="-12%" y="-12%" width="124%" height="130%"><feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#18181B" flood-opacity=".18"/></filter><style>text{font-family:system-ui,"PingFang SC",sans-serif}.mono{font-family:Monaco,"PingFang SC",monospace}</style></defs>
+<rect id="settings.panel" x="0.375" y="0.375" width="899.25" height="639.25" rx="16" fill="url(#mist-pane)" stroke="#D6D7E1" stroke-width=".75"/>
+<use href="#patch-settings" x="20" y="21" width="17" height="17" color="#4F5ED9"/>
+<text x="47" y="35" font-size="13.5" fill="#18181B" font-weight="700" >偏好设置</text>
+<rect id="settings.history" x="224" y="15" width="60" height="30" rx="15" fill="url(#mist-glass)" stroke="#E0E0E8" stroke-width=".75"/>
+<use href="#patch-chevron-left" x="232" y="22" width="16" height="16" color="#5B5B65"/>
+<use href="#patch-chevron-right" x="260" y="22" width="16" height="16" color="#A2A2AD"/>
+<rect id="settings.close" x="852" y="16" width="28" height="28" rx="14" fill="url(#mist-glass)" />
+<use href="#patch-x" x="858.5" y="22.5" width="15" height="15" color="#5B5B65"/>
+<rect id="settings.navigation" x="8" y="68" width="192" height="564" rx="12" fill="url(#mist-glass)" filter="url(#mist-raised)" stroke="#FFFFFF" stroke-width=".75"/>
+<rect id="settings.search" x="18" y="82" width="172" height="32" rx="16" fill="#E4E5ED" fill-opacity=".74"/>
+<use href="#patch-search" x="28" y="90" width="16" height="16" color="#5B5B65"/>
+<text x="50" y="102" font-size="12" fill="#5B5B65" font-weight="400" >搜索设置…</text>
+<rect id="settings.nav.appearance" x="18" y="124" width="172" height="34" rx="17" fill="url(#mist-selection)" filter="url(#mist-raised)" stroke="#FFFFFF" stroke-width=".75"/>
+<use href="#patch-palette" x="28" y="133" width="16" height="16" color="#4352C7"/>
+<text x="54" y="145" font-size="12" fill="#18181B" font-weight="600" >外观主题</text>
+<use href="#patch-terminal" x="28" y="169" width="16" height="16" color="#5B5B65"/>
+<text x="54" y="181" font-size="12" fill="#18181B" font-weight="400" >终端配置</text>
+<use href="#patch-keyboard" x="28" y="205" width="16" height="16" color="#5B5B65"/>
+<text x="54" y="217" font-size="12" fill="#18181B" font-weight="400" >快捷键</text>
+<use href="#patch-network" x="28" y="241" width="16" height="16" color="#5B5B65"/>
+<text x="54" y="253" font-size="12" fill="#18181B" font-weight="400" >SSH 与网络</text>
+<use href="#patch-download" x="28" y="277" width="16" height="16" color="#5B5B65"/>
+<text x="54" y="289" font-size="12" fill="#18181B" font-weight="400" >文件传输</text>
+<use href="#patch-bot" x="28" y="313" width="16" height="16" color="#5B5B65"/>
+<text x="54" y="325" font-size="12" fill="#18181B" font-weight="400" >AI 模型服务</text>
+<use href="#patch-messages-square" x="28" y="349" width="16" height="16" color="#5B5B65"/>
+<text x="54" y="361" font-size="12" fill="#18181B" font-weight="400" >AI 助手行为</text>
+<use href="#patch-user-round" x="28" y="385" width="16" height="16" color="#5B5B65"/>
+<text x="54" y="397" font-size="12" fill="#18181B" font-weight="400" >AI 子 Agent</text>
+<use href="#patch-layers" x="28" y="421" width="16" height="16" color="#5B5B65"/>
+<text x="54" y="433" font-size="12" fill="#18181B" font-weight="400" >AI 上下文</text>
+<use href="#patch-puzzle" x="28" y="457" width="16" height="16" color="#5B5B65"/>
+<text x="54" y="469" font-size="12" fill="#18181B" font-weight="400" >协议插件</text>
+<use href="#patch-bell" x="28" y="493" width="16" height="16" color="#5B5B65"/>
+<text x="54" y="505" font-size="12" fill="#18181B" font-weight="400" >通知</text>
+<use href="#patch-file-text" x="28" y="529" width="16" height="16" color="#5B5B65"/>
+<text x="54" y="541" font-size="12" fill="#18181B" font-weight="400" >数据与日志</text>
+<use href="#patch-info" x="28" y="565" width="16" height="16" color="#5B5B65"/>
+<text x="54" y="577" font-size="12" fill="#18181B" font-weight="400" >关于与更新</text>
+<text x="232" y="92" font-size="18" fill="#18181B" font-weight="700" >外观主题</text>
+<text x="232" y="112" font-size="11.5" fill="#5B5B65" font-weight="400" >应用图标、主题与背景设置；保存后全局生效</text>
+<rect x="232" y="596" width="108" height="34" rx="17" fill="url(#mist-glass)" stroke="#E0E0E8" stroke-width=".75"/>
+<text x="286.0" y="617" font-size="12" fill="#5B5B65" font-weight="500" text-anchor="middle">恢复默认…</text>
+<rect x="654" y="596" width="106" height="34" rx="17" fill="url(#mist-glass)" stroke="#E0E0E8" stroke-width=".75"/>
+<text x="707.0" y="617" font-size="12" fill="#5B5B65" font-weight="500" text-anchor="middle">撤销更改</text>
+<rect x="768" y="596" width="108" height="34" rx="17" fill="url(#mist-glass)" stroke="#E0E0E8" stroke-width=".75"/>
+<text x="822.0" y="617" font-size="12" fill="#5B5B65" font-weight="500" text-anchor="middle">保存更改</text>
+<text x="232" y="154" font-size="13" fill="#18181B" font-weight="600" >材质风格</text>
+<rect id="settings.segment.surface_style.modern" x="232" y="168" width="210" height="86" rx="10" fill="url(#mist-glass)" stroke="#FFFFFF" stroke-width=".75"/>
+<rect id="settings.material.sample.modern" x="240" y="177" width="194" height="52" rx="6" fill="#EBEDFA" />
+<rect x="245" y="182" width="184" height="9" rx="4" fill="#FDFDFF" />
+<circle cx="251" cy="186.5" r="2" fill="#5B5B65" />
+<rect x="257" y="185" width="60" height="3" rx="1.5" fill="#4F5ED9" />
+<rect x="245" y="195" width="54" height="29" rx="4" fill="#F9F9FC" />
+<rect x="303" y="195" width="126" height="29" rx="4" fill="#FDFDFF" />
+<rect x="312" y="201" width="42" height="2" rx="1" fill="#A6A9C6" />
+<rect x="312" y="208" width="65" height="2" rx="1" fill="#A6A9C6" />
+<rect x="312" y="215" width="42" height="2" rx="1" fill="#A6A9C6" />
+<text x="337" y="246" font-size="12" fill="#18181B" font-weight="500" text-anchor="middle">现代玻璃</text>
+<rect id="settings.segment.surface_style.blend_theme" x="449" y="168" width="210" height="86" rx="10" fill="url(#mist-selection)" stroke="#FFFFFF" stroke-width=".75"/>
+<rect id="settings.material.sample.blend_theme" x="457" y="177" width="194" height="52" rx="6" fill="#E9E8F4" />
+<rect x="462" y="182" width="184" height="9" rx="4" fill="#FDFDFF" />
+<circle cx="468" cy="186.5" r="2" fill="#5B5B65" />
+<rect x="474" y="185" width="60" height="3" rx="1.5" fill="#4F5ED9" />
+<rect x="462" y="195" width="54" height="29" rx="4" fill="#F9F9FC" />
+<rect x="520" y="195" width="126" height="29" rx="4" fill="#FDFDFF" />
+<rect x="529" y="201" width="42" height="2" rx="1" fill="#A6A9C6" />
+<rect x="529" y="208" width="65" height="2" rx="1" fill="#A6A9C6" />
+<rect x="529" y="215" width="42" height="2" rx="1" fill="#A6A9C6" />
+<text x="554" y="246" font-size="12" fill="#18181B" font-weight="500" text-anchor="middle">融合主题</text>
+<rect id="settings.segment.surface_style.use_theme" x="666" y="168" width="210" height="86" rx="10" fill="url(#mist-glass)" stroke="#FFFFFF" stroke-width=".75"/>
+<rect id="settings.material.sample.use_theme" x="674" y="177" width="194" height="52" rx="6" fill="#F2F2F5" />
+<rect x="679" y="182" width="184" height="9" rx="4" fill="#FDFDFF" />
+<circle cx="685" cy="186.5" r="2" fill="#5B5B65" />
+<rect x="691" y="185" width="60" height="3" rx="1.5" fill="#4F5ED9" />
+<rect x="679" y="195" width="54" height="29" rx="4" fill="#F9F9FC" />
+<rect x="737" y="195" width="126" height="29" rx="4" fill="#FDFDFF" />
+<rect x="746" y="201" width="42" height="2" rx="1" fill="#A6A9C6" />
+<rect x="746" y="208" width="65" height="2" rx="1" fill="#A6A9C6" />
+<rect x="746" y="215" width="42" height="2" rx="1" fill="#A6A9C6" />
+<text x="771" y="246" font-size="12" fill="#18181B" font-weight="500" text-anchor="middle">原始主题</text>
+<text x="232" y="290" font-size="13" fill="#18181B" font-weight="400" >界面密度</text>
+<rect x="666" y="270" width="210" height="32" rx="16" fill="#E7E7F0" />
+<rect x="669" y="273" width="102" height="26" rx="13" fill="url(#mist-selection)" filter="url(#mist-raised)"/>
+<text x="720" y="290" font-size="12" fill="#18181B" font-weight="500" text-anchor="middle">舒展</text>
+<text x="822" y="290" font-size="12" fill="#18181B" font-weight="500" text-anchor="middle">紧凑</text>
+<text x="232" y="334" font-size="13" fill="#18181B" font-weight="400" >顶栏工具</text>
+<rect x="666" y="314" width="210" height="32" rx="16" fill="#E7E7F0" />
+<rect x="669" y="317" width="102" height="26" rx="13" fill="url(#mist-selection)" filter="url(#mist-raised)"/>
+<text x="720" y="334" font-size="12" fill="#18181B" font-weight="500" text-anchor="middle">常驻</text>
+<text x="822" y="334" font-size="12" fill="#18181B" font-weight="500" text-anchor="middle">悬停显示</text>
+<text x="248" y="401" font-size="13" fill="#18181B" font-weight="400" >透明度</text>
+<rect x="610" y="394" width="162" height="4" rx="2" fill="#D0D1E1" />
+<rect x="602" y="388" width="26" height="16" rx="8" fill="url(#mist-glass)" stroke="#FFFFFF" stroke-width=".75"/>
+<text x="852" y="401" font-size="12" fill="#5B5B65" font-weight="400" text-anchor="end">0%</text>
+<text x="248" y="451" font-size="13" fill="#18181B" font-weight="400" >模糊</text>
+<rect x="610" y="444" width="162" height="4" rx="2" fill="#D0D1E1" />
+<rect x="602" y="438" width="26" height="16" rx="8" fill="url(#mist-glass)" stroke="#FFFFFF" stroke-width=".75"/>
+<text x="852" y="451" font-size="12" fill="#5B5B65" font-weight="400" text-anchor="end">0 pt</text>
+</svg>

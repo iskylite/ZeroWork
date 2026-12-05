@@ -126,6 +126,7 @@ pub const View = struct {
             if (node.behavior.interaction.a11y) |*a| a.role = .menuitem;
             self.buttons[index] = node;
             const highlight = try ui.box(cx, S.highlight(), .{});
+            highlight.meta.ownership.meta.component_name = "GlassHighlight";
             try node.appendChild(cx.allocator, highlight);
             self.highlights[index] = highlight;
             const content = try ui.box(cx, S.rowContent(), .{});
@@ -234,7 +235,7 @@ pub const View = struct {
     fn paintSelection(self: *View) void {
         for (self.saved_rows.items, 0..) |row, index| row.button.setBackground(if (self.selected_saved == index) S.theme.popupSelection() else ui.Color.TRANSPARENT);
         for (self.highlights, 0..) |highlight, index| {
-            highlight.setBackground(S.theme.popupSelection());
+            highlight.setStyleInline(self.cx.allocator, S.highlight());
             highlight.setDisplay(if (!self.selected_more_trigger and self.selected_saved == null and index == @backingInt(self.selected)) .flex else .none);
         }
     }

@@ -18,7 +18,8 @@ pub fn toolbar() ui.BoxStyle {
         .gap = 4,
         .padding = .{ .left = 8, .right = 8 },
         .background = colors.surface_1,
-        .border = .{ .width = 1, .radius = 16, .color = colors.border },
+        .glass = theme.chromeIslandGlass(),
+        .border = .{ .width = theme.glassRimWidth(), .radius = 16, .color = theme.glassRim() },
     };
 }
 

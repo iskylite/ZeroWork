@@ -162,6 +162,11 @@ pub fn problemMessage(problem: anyerror) []const u8 {
     };
 }
 
+/// Letter spacing adjusts the logical cell advance before physical-pixel snapping.
+pub fn cellAdvance(measured: f32, letter_spacing: f32) f32 {
+    return measured + letter_spacing;
+}
+
 pub const FallbackReason = enum { family_not_installed };
 
 pub const Request = struct {

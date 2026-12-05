@@ -222,7 +222,8 @@ test "sidebar native chrome gives host names the unused width and keeps route ba
     h.cx.handleMouseMove(rect.x + 20, rect.y + 12);
     h.frames();
     try std.testing.expectEqual(@as(@TypeOf(row.route.style.display), .flex), row.route.style.display);
-    try std.testing.expectEqual(T.current().overlay, row.actions.getBackground());
+    try std.testing.expectEqual(V.styles.hostConnect().background.?, row.actions.getBackground());
+    try std.testing.expect(!row.actions.style.glass_params().?.capture_current_target);
     try std.testing.expect(find(row.node, "sidebar.host.protocol") == null);
     try std.testing.expectApproxEqAbs(before - V.styles.host_connect_size - V.styles.host_action_gap, row.name.globalRect().w, 0.1);
     try std.testing.expectApproxEqAbs(route_x, row.route.globalRect().x, 0.1);
@@ -553,15 +554,15 @@ test "sidebar native retained chrome and rows follow three themes and global mat
         try std.testing.expectEqual(T.current().fg_2, count.getText().?.color);
         try std.testing.expect(@import("ui/theme_states.zig").contrast(T.current().surface_1.withAlpha(255), count.getText().?.color) >= 4.5);
         try std.testing.expectEqual(node_id, row.node.id);
-        try std.testing.expectEqual(ui.Color.TRANSPARENT, find(v.root, "sidebar.footer.new").?.getBackground());
-        try std.testing.expectEqual(ui.Color.TRANSPARENT, find(v.root, "sidebar.empty.new").?.getBackground());
+        try std.testing.expectEqual(V.styles.footer().background.?, find(v.root, "sidebar.footer.new").?.getBackground());
+        try std.testing.expectEqual(V.styles.emptyFooter().background.?, find(v.root, "sidebar.empty.new").?.getBackground());
     }
     _ = T.setMaterialVisible(true);
     publication.publish(h.cx, T.widgetTheme(T.currentName()));
     h.frames();
     try std.testing.expect(v.root.getBackground().a < 255);
-    try std.testing.expectEqual(ui.Color.TRANSPARENT, find(v.root, "sidebar.footer.new").?.getBackground());
-    try std.testing.expectEqual(ui.Color.TRANSPARENT, find(v.root, "sidebar.empty.new").?.getBackground());
+    try std.testing.expectEqual(V.styles.footer().background.?, find(v.root, "sidebar.footer.new").?.getBackground());
+    try std.testing.expectEqual(V.styles.emptyFooter().background.?, find(v.root, "sidebar.empty.new").?.getBackground());
     try std.testing.expect(v.search_box.getBackground().a < 255);
     try std.testing.expectEqual(T.current().fg_1, row.name.getText().?.color);
 }
@@ -601,7 +602,11 @@ test "sidebar search expands in header with saved hosts" {
         try std.testing.expectApproxEqAbs(new_action.x - 6, search.x + search.w, 0.1);
         try std.testing.expectApproxEqAbs(header.x + header.w, new_action.x + new_action.w, 0.1);
     }
-    try std.testing.expectEqual(T.current().well_border, v.search_box.getBackground());
+    try std.testing.expectEqual(@import("ui/search_glass.zig").style(16, true).background.?, v.search_box.getBackground());
+    try std.testing.expectEqual(@as(f32, 32), v.search_box.globalRect().h);
+    try std.testing.expectEqual(@as(f32, 16), v.search_box.style.border.radius);
+    try std.testing.expectEqual(T.current().accent.withAlpha(112), v.search_box.style.border.color);
+    try std.testing.expect(!v.search_box.style.glass_params().?.capture_current_target);
     v.search_value.set("demo");
     h.frames();
     const clear = find(v.full, "sidebar.search.clear").?;
@@ -642,6 +647,22 @@ test "sidebar native precise empty state keeps new host footer at bottom" {
     try std.testing.expectEqual(@as(usize, 1), capture.new_host);
     try std.testing.expect(find(v.empty, "sidebar.empty.collapse") == null);
     try std.testing.expectEqual(@as(usize, 0), capture.collapsed);
+
+    // The guide wraps when a populated workspace is resized to its minimum
+    // width. The button stays inside the card and keeps the same hit target.
+    const id = button.id;
+    h.cx.setViewport(860, 480);
+    v.root.setStyle(h.cx.allocator, .width, .{ .px = 220 });
+    h.frames();
+    const card = v.root.globalRect();
+    const narrow = button.globalRect();
+    try std.testing.expect(explanation.globalRect().h > 18);
+    try std.testing.expectEqual(id, button.id);
+    try std.testing.expectApproxEqAbs(@as(f32, 34), narrow.h, 0.1);
+    try std.testing.expectApproxEqAbs(@as(f32, 204), narrow.w, 0.1);
+    try std.testing.expectApproxEqAbs(@as(f32, 2), card.y + card.h - narrow.y - narrow.h, 0.1);
+    h.click(button);
+    try std.testing.expectEqual(@as(usize, 2), capture.new_host);
 }
 
 test "sidebar native workspace actual groups search captured assets and collapsed host details" {
@@ -791,14 +812,14 @@ test "main workspace sidebar follows V4 measured group search and footer geometr
         const footer = find(view.root, "sidebar.footer.new").?;
         try std.testing.expect(find(footer.parent.?, "sidebar.footer.frame") == null);
         try std.testing.expectApproxEqAbs(@as(f32, 218), footer.globalRect().w, 0.1);
-        try std.testing.expectEqual(ui.Color.TRANSPARENT, footer.getBackground());
+        try std.testing.expectEqual(V.styles.footer().background.?, footer.getBackground());
         try std.testing.expectApproxEqAbs(@as(f32, 750), footer.globalRect().y, 0.1);
         try std.testing.expectApproxEqAbs(@as(f32, 34), footer.globalRect().h, 0.1);
         try std.testing.expectApproxEqAbs(@as(f32, 10), view.root.globalRect().h - footer.globalRect().y - footer.globalRect().h, 0.1);
     }
 }
 
-test "sidebar production mount keeps a centered borderless new connection action" {
+test "sidebar production mount keeps a centered glass new connection action" {
     const h = try H.init();
     defer h.deinit();
     // The production app does not install a runtime SVG texture loader.
@@ -812,10 +833,12 @@ test "sidebar production mount keeps a centered borderless new connection action
     h.frames();
     const footer = find(view.root, "sidebar.footer.new").?;
     try std.testing.expect(find(footer.parent.?, "sidebar.footer.frame") == null);
-    try std.testing.expectEqual(ui.Color.TRANSPARENT, footer.getBackground());
+    try std.testing.expectEqual(V.styles.footer().background.?, footer.getBackground());
     const focus: *ui.hooks.FocusRingAnimState = @ptrCast(@alignCast(footer.meta.per_frame.hooks.slots.focus_ring_anim.?));
     try std.testing.expect(focus.surface_cx == null);
-    try std.testing.expectEqual(@as(f32, 0), footer.style.border.width);
+    try std.testing.expectEqual(@as(f32, 0.75), footer.style.border.width);
+    try std.testing.expectEqual(@as(f32, 10), footer.style.border.radius);
+    try std.testing.expect(!footer.style.glass_params().?.capture_current_target);
     try std.testing.expectEqual(@as(f32, 0), focus.focus_width);
     const rect = footer.globalRect();
     const icon = firstIcon(footer).?.globalRect();
@@ -873,9 +896,9 @@ test "sidebar new connection retains theme states and input semantics in all pal
             publication.publish(h.cx, T.widgetTheme(T.currentName()));
             h.frames();
             try std.testing.expectEqual(node_id, footer.id);
-            try std.testing.expectEqual(ui.Color.TRANSPARENT, footer.getBackground());
+            try std.testing.expectEqual(V.styles.footer().background.?, footer.getBackground());
             try std.testing.expectEqual(T.current().fg_2, label.getText().?.color);
-            try std.testing.expectEqual(@as(f32, 0), footer.style.border.width);
+            try std.testing.expectEqual(@as(f32, 0.75), footer.style.border.width);
             const rect = footer.globalRect();
             h.cx.handleMouseMove(rect.x + rect.w / 2, rect.y + rect.h / 2);
             h.frames();
@@ -900,7 +923,7 @@ test "sidebar new connection retains theme states and input semantics in all pal
             h.cx.focus_manager.setFocusWithVisibility(footer, .programmatic, .show);
             h.frames();
             try std.testing.expectEqual(T.states().focus.a, footer.getBackground().a);
-            try std.testing.expectEqual(@as(f32, 0), footer.style.border.width);
+            try std.testing.expectEqual(@as(f32, 0.75), footer.style.border.width);
             if (footer.style.outline()) |outline| {
                 try std.testing.expectEqual(@as(f32, 0), outline.width);
                 try std.testing.expectEqual(@as(u8, 0), outline.color.a);
@@ -911,7 +934,7 @@ test "sidebar new connection retains theme states and input semantics in all pal
             h.cx.handleKeyDown(.@"return", .{});
             h.frames();
             try std.testing.expectEqual(@as(usize, 0), capture.new_host);
-            try std.testing.expectEqual(ui.Color.TRANSPARENT, footer.getBackground());
+            try std.testing.expectEqual(V.styles.footer().background.?, footer.getBackground());
             view.setBridge(capture.bridge());
         }
     }
@@ -1187,6 +1210,7 @@ test "sidebar theme state selection acquired after focus survives focused paint 
         h.frames();
         try std.testing.expectEqual(T.states().selected_hover, row.node.getBackground());
         try std.testing.expect(row.node.behavior.interaction.a11y.?.selected);
+        try std.testing.expect(!row.node.style.glass_params().?.capture_current_target);
         try std.testing.expect(!ui.Color.eql(focused, row.node.getBackground()));
         h.cx.setFocus(row.route);
         h.frames();
@@ -1200,6 +1224,9 @@ test "sidebar theme state selection acquired after focus survives focused paint 
         const surface = ui.Color.lerp(T.baseColors().surface_1.withAlpha(255), selection.withAlpha(255), opacity);
         try std.testing.expect(@import("ui/theme_states.zig").contrast(surface, T.current().fg_1) >= 4.5);
         try std.testing.expectEqual(@as(usize, 0), capture.connected);
+        row.setSelected(false);
+        h.frames();
+        try std.testing.expect(row.node.style.glass_params() == null);
     }
 }
 

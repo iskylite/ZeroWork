@@ -4,12 +4,26 @@
 //! theme import is a local settings action and must not execute XML code.
 const std = @import("std");
 
+pub const DisplayP3Palette = struct {
+    bg: [3]f32,
+    fg: [3]f32,
+    cursor: [3]f32,
+    cursor_text: [3]f32,
+    selection: [3]f32,
+    selection_fg: [3]f32,
+    ansi: [16][3]f32,
+};
+
 pub const Theme = struct {
     name: []const u8,
     bg: u32,
     fg: u32,
     cursor: u32,
     selection: ?u32 = null,
+    cursor_text: ?u32 = null,
+    selection_fg: ?u32 = null,
+    monochrome: bool = false,
+    display_p3: ?DisplayP3Palette = null,
     ansi: [16]u32,
 
     pub fn deinit(self: *Theme, allocator: std.mem.Allocator) void {

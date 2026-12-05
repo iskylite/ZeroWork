@@ -2,7 +2,7 @@
 const ui = @import("ui");
 const theme = @import("app_theme.zig");
 pub fn popup(_: *const ui.ThemeTokens) ui.BoxStyle {
-    return .{ .background = theme.current().overlay, .glass = theme.overlayGlass(), .border = .{ .radius = 12 }, .padding = ui.Padding.all(8), .shadows = ui.ShadowList.of(&.{theme.floatingShadow()}) };
+    return .{ .background = theme.current().overlay, .glass = theme.popoverGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 12 }, .padding = ui.Padding.all(8), .shadows = ui.ShadowList.of(&.{theme.floatingShadow()}) };
 }
 pub fn panelWidth(viewport: ui.Size) f32 {
     return if (viewport.width < 1000) 360 else 560;
@@ -58,7 +58,7 @@ pub fn status(_: *const ui.ThemeTokens) ui.TextStyle {
 }
 
 pub fn settings(_: *const ui.ThemeTokens) ui.BoxStyle {
-    return .{ .background = theme.current().overlay, .glass = theme.overlayGlass(), .border = .{ .width = 0, .radius = 11 }, .direction = .column, .padding = .{}, .overflow_hidden = true, .shadows = ui.ShadowList.of(&.{theme.floatingShadow()}) };
+    return .{ .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 11 }, .direction = .column, .padding = .{}, .overflow_hidden = true, .shadow = theme.floatingPaneShadow() };
 }
 
 pub fn settingsBody(viewport_height: f32) ui.BoxStyle {

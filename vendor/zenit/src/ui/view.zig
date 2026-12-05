@@ -528,7 +528,7 @@ fn Media(comptime Props: type, comptime Res: type, comptime kind: enum { icon, i
             fn start(props: Props, scope: *Scope, cx: *Cx, node: *Node) !void {
                 // First get the maybe-failing theme signal, then allocate state: no failure point
                 // allowed between create and adoptResource.
-                const theme_sig = try cx.themeSignal(rootScopeOf(scope));
+                const theme_sig = try cx.themeSignal(scope);
                 const st = try scope.allocator.create(@This());
                 st.* = .{ .node = node, .cx = cx, .src = props.tint.src, .theme = theme_sig };
                 try scope.adoptResource(@ptrCast(st), destroy);
@@ -2495,13 +2495,22 @@ pub fn statesBy(src: anytype, comptime f: anytype) StatesBy(@TypeOf(src), f) {
     return .{ .src = src };
 }
 
+pub fn statesByWithFocusVisible(src: anytype, comptime f: anytype) StatesByOptions(@TypeOf(src), f, true) {
+    return .{ .src = src };
+}
+
 pub fn StatesBy(comptime Src: type, comptime f_value: anytype) type {
+    return StatesByOptions(Src, f_value, false);
+}
+
+fn StatesByOptions(comptime Src: type, comptime f_value: anytype, comptime focus_visible_: bool) type {
     const info = @typeInfo(@TypeOf(f_value)).@"fn";
     if (@import("zenit_reflection").paramsInfo(info).len != 2 or @import("zenit_reflection").paramsInfo(info)[1].type != *const ThemeTokens or info.return_type != recipe_entry.ConditionalStyle)
         @compileError("ui.view.statesBy: f must be fn (T, *const ThemeTokens) ConditionalStyle");
     return struct {
         src: Src,
         pub const zenit_style_part = .states_by;
+        pub const focus_visible = focus_visible_;
         pub const f = f_value;
         pub const Arg = @import("zenit_reflection").paramsInfo(info)[0].type.?;
     };
@@ -2630,7 +2639,8 @@ fn specThemed(comptime T: type) bool {
 fn specConditions(comptime T: type) css_mod.StateConditions {
     if (partKind(T)) |k| return switch (k) {
         .when => specConditions(@TypeOf(T.part)),
-        .hover, .style_by, .loop, .states_by, .param => .{},
+        .hover, .style_by, .loop, .param => .{},
+        .states_by => .{ .focus_visible = T.focus_visible },
         .css => T.state_conditions,
         .cva => T.R.state_conditions,
         else => unreachable,
@@ -2749,6 +2759,7 @@ fn resolveBox(spec: anytype, t: *const ThemeTokens, comptime tracked: bool, ix: 
                 var s = cs.base;
                 if (ix.hover(tracked)) s = s.merge(cs.hover orelse .{});
                 if (ix.active(tracked)) s = s.merge(cs.active orelse .{});
+                if (T.focus_visible and Interact.readFlag(ix.focus_visible, tracked)) s = s.merge(cs.focus_visible orelse .{});
                 return s;
             },
             .css => {
@@ -3528,7 +3539,7 @@ fn BoxRuntime(comptime Spec: type, comptime dir: ?Direction, comptime capture_ba
         fn start(spec: Spec, scope: *Scope, cx: *Cx, node: *Node, sources: ConditionSources) !void {
             // Include inactive branches and every recipe variant before entering the void effect.
             if (specNeedsExt(spec)) _ = try node.style.ensureExtFallible(cx.allocator);
-            const theme_sig = if (comptime specThemed(Spec)) try cx.themeSignal(rootScopeOf(scope)) else null;
+            const theme_sig = if (comptime specThemed(Spec)) try cx.themeSignal(scope) else null;
             const hovered = if (specHoverNow(spec, cx.tokens)) try hooks.useHover(scope, node) else null;
             const pressed = if (specActiveNow(spec, cx.tokens)) try hooks.usePressed(scope, cx, node) else null;
             const conds = comptime specConditions(Spec);
@@ -4042,7 +4053,7 @@ fn TextPlan(comptime Props: type) type {
                             allocator.destroy(@as(*@This(), @ptrCast(@alignCast(ptr))));
                         }
                     };
-                    const theme_sig = try cx.themeSignal(rootScopeOf(scope));
+                    const theme_sig = try cx.themeSignal(scope);
                     // Style has _hover: build hover signal on text node (link hover color).
                     const hovered: ?*Signal(bool) = if (comptime textHover(Spec)) try hooks.useHover(scope, node) else null;
                     const st = try scope.allocator.create(State);
@@ -4578,14 +4589,6 @@ fn requireSingle(comptime T: type, comptime who: []const u8) void {
     if (isComponent(T)) return;
     if (isStringLike(T)) @compileError(who ++ ": wrap the string in v.text(...)");
     @compileError(who ++ ": needs a single-node element, got " ++ @typeName(T));
-}
-
-/// Scope tree root: theme signal hangs here, lifecycle cover all subscriber
-/// (cx.themeSignal cache release with scope making it, hang short-live child scope dangle).
-fn rootScopeOf(scope: *Scope) *Scope {
-    var s = scope;
-    while (s.parent) |p| s = p;
-    return s;
 }
 
 test {

@@ -503,6 +503,8 @@ test "mascot connection-chain popup stays on either side of all tools" {
         try std.testing.expect(f.view.isVisible() and f.view.chrome.isDisplayedInTree() and f.view.chrome.getOpacity() >= 0.99);
         if (side == 1) try std.testing.expect(rect.x + rect.w + 11.9 < tools.x) else try std.testing.expect(rect.x >= tools.x + tools.w + 11.9);
         const action = findId(f.view.chrome, "connection.details.sample").?;
-        try std.testing.expectEqual(theme.states().primary_to, action.style.gradient().?.to);
+        const glass = action.style.glass_params().?;
+        try std.testing.expectEqual(theme.states().primary.withAlpha(255), glass.glass_tint.?);
+        try std.testing.expect(glass.tint_mode == .absorption and !glass.capture_current_target);
     }
 }

@@ -97,13 +97,13 @@ const ProcessWindows = struct {
         const app = try self.runtime.createWindowWith(.{
             .io = self.io,
             .font = .{ .fallback_families = @import("platform/ui_fonts.zig").families },
-            .window = .{ .width = 1440, .height = 900, .min_width = 860, .min_height = 480, .title = "ZeroWork", .titlebar = .custom_inset, .titlebar_height = shell_styles.outer + shell_styles.title_height, .titlebar_drag_right_inset = 150 },
+            .window = .{ .width = 1440, .height = 900, .min_width = 860, .min_height = 480, .title = "ZeroWork", .titlebar = .custom_inset, .titlebar_height = shell_styles.layoutMetrics().outer + shell_styles.title_height, .titlebar_drag_right_inset = 150 },
         }, mountUI);
         // A mounted native window still belongs to this request if later
         // attachment/factory validation fails. Close it through its owner at
         // the next runtime boundary instead of leaving an orphan empty view.
         errdefer _ = self.runtime.closeWindow(app.windowId());
-        app.win.setTrafficLightsLayout(shell_styles.outer + 18, shell_styles.outer + shell_styles.title_height / 2, 12);
+        app.win.setTrafficLightsLayout(shell_styles.layoutMetrics().outer + 18, shell_styles.layoutMetrics().outer + shell_styles.title_height / 2, 12);
         installMonospaceFonts(app);
         app.setFontRegistry(registry);
         if (application_test_mode) try verifyUiFontPaths(app);
@@ -116,6 +116,7 @@ const ProcessWindows = struct {
             applog.err(.app, "plugin window services initialization: {s}", .{@errorName(err)});
             return err;
         };
+        nav.plugin_window = plugin_window;
         if (nav.wizard) |wizard| wizard.probe_host = plugin_window.probes.?;
         if (nav.ai) |ai| if (ai.images_view) |view| {
             view.app = app;
@@ -5161,7 +5162,9 @@ const AiHost = struct {
         } else {
             self.panel.appendChild(self.cx.allocator, card) catch return false;
             slot.setOpen(false);
-            card.setStyleInline(self.cx.allocator, @import("ui/ai_assistant_styles.zig").panel(self.cx.tokens));
+            const styles = @import("ui/ai_assistant_styles.zig");
+            card.setStyleInline(self.cx.allocator, styles.panel(self.cx.tokens));
+            styles.panelMaterial(self.cx, card, false);
             self.force_float_geometry = true;
         }
         self.docked = docked;
@@ -5196,7 +5199,9 @@ const AiHost = struct {
         } else {
             self.panel.appendChild(self.cx.allocator, card) catch return;
             slot.setOpen(false);
-            card.setStyleInline(self.cx.allocator, @import("ui/ai_assistant_styles.zig").panel(self.cx.tokens));
+            const styles = @import("ui/ai_assistant_styles.zig");
+            card.setStyleInline(self.cx.allocator, styles.panel(self.cx.tokens));
+            styles.panelMaterial(self.cx, card, false);
             self.force_float_geometry = true;
         }
         self.dock_maximized = !self.dock_maximized;
@@ -5283,9 +5288,13 @@ const AiHost = struct {
             const workspace = self.workspace orelse break :region null;
             const title = self.dock_titlebar orelse break :region null;
             var rect = (self.strip_layout_owner orelse workspace.terminal_area).globalRect();
-            const title_rect = title.globalRect();
-            rect.y = title_rect.y;
-            rect.h = title_rect.h;
+            if (title.style.display != .none) {
+                const title_rect = title.globalRect();
+                rect.y = title_rect.y;
+                rect.h = title_rect.h;
+            } else {
+                rect.h = 0;
+            }
             break :region rect;
         } else null;
         // File workspaces keep their unobstructed header; use the AI shortcut.
@@ -11492,7 +11501,7 @@ const AiHost = struct {
             if (host.painted_colors == null or !std.meta.eql(host.painted_colors.?, colors)) {
                 const styles = @import("ui/ai_assistant_styles.zig");
                 if (host.child_identity == null) if (host.card_box) |card| {
-                    styles.panelMaterial(host.cx, card, false);
+                    if (host.isSideBySide()) styles.dockMaterial(host.cx, card) else styles.panelMaterial(host.cx, card, false);
                 };
                 if (host.window_base) |base| base.set(styles.windowControl());
                 for (host.window_hovers, 0..) |hover, index| if (hover) |value| value.set(styles.controlHover(switch (index) {
@@ -13491,6 +13500,9 @@ const SettingsHost = struct {
     picker_nodes: std.ArrayList(*ui.Node) = .empty,
     card: ?*ui.Node = null,
     search_input: ?ui.widgets.input.InputResult = null,
+    navigation_history: @import("config/settings_navigation.zig").History = .{},
+    back_disabled: ?*ui.Signal(bool) = null,
+    forward_disabled: ?*ui.Signal(bool) = null,
     picker: ?*ui.Node = null,
     providers: ?*@import("config/ai_provider_settings.zig").ProviderView = null,
     pending_ai_problem: ?@import("config/settings_ai_draft.zig").Address = null,
@@ -13585,7 +13597,7 @@ const SettingsHost = struct {
     }
     fn fontStatus(raw: *anyopaque) @import("config/appearance_ui_context.zig").FontStatus {
         const self: *SettingsHost = @ptrCast(@alignCast(raw));
-        return .{ .family_id = if (self.font_result) |font| font.family_id else 0, .actual_family = if (self.font_result) |font| font.actual_family else "", .fallback = if (self.font_result) |font| font.fallback_reason != null else false, .problem = if (self.font_problem) |problem| @import("config/appearance_font.zig").problemMessage(problem) else null };
+        return .{ .family_id = if (self.font_result) |font| font.family_id else 0, .actual_family = if (self.font_result) |font| font.actual_family else "", .cell_width = if (self.font_result) |font| font.cell_width else 0, .fallback = if (self.font_result) |font| font.fallback_reason != null else false, .problem = if (self.font_problem) |problem| @import("config/appearance_font.zig").problemMessage(problem) else null };
     }
     fn validateFont(self: *SettingsHost) void {
         const registry = app_font_registry orelse {
@@ -13972,6 +13984,8 @@ const SettingsHost = struct {
             self.cx.overlay_stack.dismissGroup(workspace_popup, null);
             self.cx.overlay_stack.dismissUnownedPopovers(self.panel);
             self.open = true;
+            self.navigation_history.reset(self.allocator);
+            self.recordNavigation(false);
             self.validateFont();
             self.loadCurrentBackground();
             self.cx.dispatcher.cancelScrollGesture();
@@ -14018,6 +14032,51 @@ const SettingsHost = struct {
             self.refresh(@errorName(err));
             return;
         };
+        self.recordNavigation(true);
+        self.pending_rebuild = true;
+        self.cx.requestRedraw();
+    }
+
+    fn updateNavigationButtons(self: *SettingsHost) void {
+        if (self.back_disabled) |signal| signal.set(self.navigation_history.target(false) == null);
+        if (self.forward_disabled) |signal| signal.set(self.navigation_history.target(true) == null);
+    }
+
+    fn recordNavigation(self: *SettingsHost, refine_search: bool) void {
+        if (!self.open) return;
+        self.navigation_history.record(self.allocator, .{ .page = self.controller.model.page_index, .query = self.controller.search_query }, refine_search) catch |err| {
+            self.refresh(@errorName(err));
+        };
+        self.updateNavigationButtons();
+    }
+
+    fn back(self: *SettingsHost) void {
+        self.navigateHistory(false);
+    }
+
+    fn forward(self: *SettingsHost) void {
+        self.navigateHistory(true);
+    }
+
+    fn navigateHistory(self: *SettingsHost, go_forward: bool) void {
+        if (self.busy()) return;
+        if (self.extensions_view) |view| if (view.busy() or view.hasEditor()) return;
+        if (self.mounted_page) |page| if (page.isComposing()) return;
+        const index = self.navigation_history.target(go_forward) orelse return;
+        const location = self.navigation_history.entries.items[index];
+        self.rememberScroll();
+        self.controller.setSearch("") catch return;
+        self.controller.model.selectPage(location.page);
+        self.controller.model.selectKey(0);
+        self.controller.setSearch(location.query) catch |err| {
+            self.refresh(@errorName(err));
+            return;
+        };
+        if (self.search_input) |input| {
+            if (input.value) |value| value.set(location.query) else _ = input.state.setText(location.query);
+        }
+        self.navigation_history.index = index;
+        self.updateNavigationButtons();
         self.pending_rebuild = true;
         self.cx.requestRedraw();
     }
@@ -14051,6 +14110,7 @@ const SettingsHost = struct {
         }
         self.controller.model.selectPage(index);
         self.controller.model.selectKey(0);
+        self.recordNavigation(false);
         self.pending_rebuild = true;
         self.status.setDisplay(.none);
     }
@@ -14252,10 +14312,12 @@ const SettingsHost = struct {
             for (workspace.tabs.items) |tab| {
                 if (tab.terminal == null) continue;
                 // Timestamp visibility follows current preferences in archives too.
+                tab.terminal.?.setTextRendering(setting);
                 tab.terminal.?.setTimestampGutter(setting.timestamp_gutter);
                 // Archive typography/layout belongs to the recording. Theme
                 // colors are published separately through refreshAppearance.
                 if (tab.archived) continue;
+                tab.terminal.?.setLetterSpacing(setting.letter_spacing);
                 tab.terminal.?.setTypographyFamily(setting.font_size, setting.line_height, font.weight, font.actual_family, font.family_id) catch {};
                 tab.terminal.?.setCursorStyle(if (std.mem.eql(u8, setting.cursor_style, "bar")) .bar else if (std.mem.eql(u8, setting.cursor_style, "underline")) .underline else .block);
                 tab.terminal.?.setInputLineHighlight(setting.input_line_highlight) catch {};
@@ -14541,7 +14603,6 @@ const SettingsHost = struct {
         }
         const nav_scope = try self.scope.childScope();
         self.nav_scope = nav_scope;
-        const c = app_theme.current();
         const current = self.controller.model.page_index;
         const settings_styles = @import("config/settings_styles.zig");
         const icons = [_]ui.SvgAsset{ ui.icons.palette, ui.icons.terminal, ui.icons.keyboard, ui.icons.network, ui.icons.arrow_down_up, ui.icons.sparkles, ui.icons.get("messages-square").?, ui.icons.get("users").?, ui.icons.get("layers").?, ui.icons.plug, ui.icons.bell, ui.icons.database, ui.icons.refresh_cw };
@@ -14551,9 +14612,10 @@ const SettingsHost = struct {
             click.* = .{ .host = self, .page_index = index };
             try nav_scope.onCleanup(SettingsNavClick, click, SettingsNavClick.cleanup);
             const recipe = settings_styles.navigationItem(selected);
-            const btn = try ui.widgets.Button(.{ .a11y_label = page.name, .variant = .ghost, .disabled = self.controller.state() == .saving, .on_click = self.cx.on(SettingsNavClick, click, SettingsNavClick.activate), .base_style = recipe, .hover_style = settings_styles.selectionHover(selected), .pressed_style = settings_styles.selectionHover(selected) }).mount(nav_scope, self.cx);
+            const btn = try ui.widgets.Button(.{ .a11y_label = page.name, .variant = .ghost, .disabled = self.controller.state() == .saving, .on_click = self.cx.on(SettingsNavClick, click, SettingsNavClick.activate), .base_style = recipe, .hover_style = settings_styles.navigationHover(selected), .pressed_style = settings_styles.navigationHover(selected) }).mount(nav_scope, self.cx);
             btn.setStyleInline(self.cx.allocator, recipe);
-            const ink = if (!selected) settings_styles.secondaryInk() else if (app_theme.currentName() == .dark) c.fg_1 else c.accent_ink;
+            if (btn.behavior.interaction.a11y) |*attrs| attrs.selected = selected;
+            const ink = settings_styles.navigationInk(selected);
             try btn.appendChild(self.cx.allocator, try ui.iconTint(self.cx, icons[index], ink, .{ .width = .{ .px = 15 }, .height = .{ .px = 15 }, .flex_shrink = 0 }));
             try btn.appendChild(self.cx.allocator, try ui.text(self.cx, page.name, .{ .font_size = 12.5, .font_weight = if (selected) @as(u16, 600) else 500, .color = ink }));
             const test_ids = [_][]const u8{ "settings.nav.appearance", "settings.nav.terminal", "settings.nav.keys", "settings.nav.ssh", "settings.nav.transfer", "settings.nav.ai.models", "settings.nav.ai", "settings.nav.ai.children", "settings.nav.ai.context", "settings.nav.plugins", "settings.nav.notifications", "settings.nav.data", "settings.nav.updates" };
@@ -15505,6 +15567,7 @@ const SettingsHost = struct {
             if (self.resource_dir) |directory| directory.close(self.io);
         }
         self.picker_nodes.deinit(self.allocator);
+        self.navigation_history.reset(self.allocator);
         self.controller.deinit();
         self.allocator.destroy(self);
     }
@@ -15563,10 +15626,14 @@ fn onSettingsToggleClick(raw: *anyopaque) void {
 
 /// Root-level keyboard shortcuts and workspace navigation.
 const MistChrome = @import("ui/workspace_chrome.zig");
+const WorkspaceCommands = @import("ui/workspace_command_palette.zig");
 const keybindings = @import("config/keybindings.zig");
 const AppNavHost = struct {
     hosts_import_picker: ?FileSheet = null,
     mist: ?*MistChrome.View = null,
+    command_palette: ?*WorkspaceCommands.View = null,
+    command_theme_preview: ?[]u8 = null,
+    plugin_window: ?*@import("ui/plugin_window_host.zig").Host = null,
     mist_transfer: ?*@import("ui/transfer_toolbar_view.zig").View = null,
     startup_view: ?*@import("ui/startup_view.zig").View = null,
     file_application: ?*file_application_mod.Host = null,
@@ -15642,8 +15709,10 @@ const AppNavHost = struct {
     local_status_revision: u64 = 0,
     background_view: ?*@import("ui/background_layers.zig").View = null,
     shell_root: ?*ui.Node = null,
-    material_pane: ?*ui.Node = null,
+    chrome_density: ?@import("config/config.zig").Density = null,
     appearance_ui_hash: ?u64 = null,
+    appearance_window_active: ?bool = null,
+    appearance_a11y_version: ?u32 = null,
     appearance_theme: *shell_styles.ThemePublication = undefined,
     empty_choose_label: ?*ui.Signal([]const u8) = null,
     empty_choose_icon: ?*ui.Signal(?ui.SvgAsset) = null,
@@ -16154,7 +16223,7 @@ const AppNavHost = struct {
         const max_width = @import("ui/sidebar_model.zig").maximum_width;
         const dock = self.ai_dock orelse return max_width;
         if (dock.root.style.display == .none) return max_width;
-        const layout_width = viewport_width - 2 * shell_styles.outer - shell_styles.gap;
+        const layout_width = viewport_width - 2 * shell_styles.layoutMetrics().outer - shell_styles.layoutMetrics().gap;
         return @min(max_width, @max(@import("ui/sidebar_model.zig").minimum_width, layout_width - @import("ui/ai_dock_slot.zig").min_row_width));
     }
 
@@ -16318,6 +16387,12 @@ const AppNavHost = struct {
             }
             if (self.workspace) |workspace| applyCommandInfoSettings(workspace, settings.runtime.value.ui.command_info);
         }
+        if (self.plugin_window) |window| {
+            window.notification_position_preview = if (self.settings) |settings| if (settings.open) settings.controller.model.value.notify.position else null else null;
+        }
+        if (self.command_palette) |palette| if (palette.isOpen()) {
+            palette.flush() catch |err| applog.warn(.ui, "command palette: {s}", .{@errorName(err)});
+        };
         var appearance_published = true;
         self.refreshAppearance() catch |err| {
             appearance_published = false;
@@ -16544,7 +16619,7 @@ const AppNavHost = struct {
             if (self.local_status_view) |view| {
                 view.root.setDisplay(if (self.mist == null and local_active) .flex else .none);
                 view.setSidebarCollapsed(self.quick.sidebar.collapsed);
-                view.layoutForWidth(@max(0, self.cx.viewport.width - 2 * shell_styles.outer));
+                view.layoutForWidth(@max(0, self.cx.viewport.width - 2 * shell_styles.layoutMetrics().outer));
             }
             if (self.mist == null) if (self.collapsed_sidebar) |restore| {
                 const destination = if (local_active and self.local_status_view != null) self.local_status_view.?.root else self.status_bar;
@@ -16616,7 +16691,7 @@ const AppNavHost = struct {
     fn zoomFromTitlebar(self: *AppNavHost, click: ui.events.ClickEvent) ui.events.EventResult {
         const shell = self.shell_root orelse return .ignored;
         if (self.cx.dispatcher.mouseDownNode() != shell) return .ignored;
-        if (click.x < 5 or click.x >= self.cx.viewport.width - 5 or click.y < 0 or click.y >= shell_styles.outer + shell_styles.title_height) return .ignored;
+        if (click.x < 5 or click.x >= self.cx.viewport.width - 5 or click.y < 0 or click.y >= shell_styles.layoutMetrics().outer + shell_styles.title_height) return .ignored;
         if (self.mist) |chrome| {
             for ([_]*ui.Node{ chrome.tabs, chrome.tools, chrome.more }) |node| {
                 if (node.isDisplayedInTree() and node.globalRect().contains(click.x, click.y)) return .ignored;
@@ -16669,6 +16744,11 @@ const AppNavHost = struct {
                 }
                 if (self.ime_composing) return .ignored;
                 const configured_action = if (self.workspace) |workspace| workspace.app_config.keys.match(key.key, key.modifiers) else null;
+                if (self.command_palette) |palette| if (palette.isOpen()) {
+                    const result = palette.handleKey(key.key, key.modifiers);
+                    if (result != .ignored) return result;
+                    return .ignored;
+                };
                 if (key.key == .escape) {
                     if (self.transfer_host) |transfer| if (transfer.manager_panel) |panel| if (panel.root.style.display != .none) {
                         transfer.closeManagerPopover();
@@ -16719,7 +16799,10 @@ const AppNavHost = struct {
                 if (self.workspace) |workspace| {
                     if (configured_action == null and key.key == .l and key.modifiers.super and !key.modifiers.shift and !key.modifiers.ctrl and !key.modifiers.alt and workspace.focusActiveAddress()) return .stop;
                     const handled = workspace.handleTabKey(key.key, key.modifiers);
-                    if (handled != .ignored) return handled;
+                    if (handled != .ignored) {
+                        if (self.mist) |mist| mist.revealAfterTabSwitch();
+                        return handled;
+                    }
                 }
                 if (key.key == .escape) {
                     if (self.socks_host) |socks| if (socks.info) |info| if (info.root.style.display != .none) {
@@ -16859,14 +16942,24 @@ const AppNavHost = struct {
                         .tab_1, .tab_2, .tab_3, .tab_4, .tab_5, .tab_6, .tab_7, .tab_8, .tab_9 => {
                             const index = @backingInt(action) - @backingInt(keybindings.Action.tab_1);
                             workspace.selectTabOrdinal(index);
+                            if (self.mist) |mist| mist.revealAfterTabSwitch();
                             return .handled;
                         },
                         .previous_tab, .next_tab => {
                             workspace.selectAdjacentTab(action == .next_tab);
+                            if (self.mist) |mist| mist.revealAfterTabSwitch();
                             return .handled;
                         },
                         else => {},
                     };
+                }
+                if (configured_action == null and key.key == .k and !key.modifiers.alt and !key.modifiers.shift and !key.modifiers.ctrl and !self.modalOwnsInput()) {
+                    if (self.command_palette) |palette| {
+                        palette.show() catch |err| {
+                            if (self.workspace) |workspace| workspace.statusFailure(@errorName(err));
+                        };
+                        return .stop;
+                    }
                 }
                 if (configured_action == null and key.key == .n and !key.modifiers.alt and !key.modifiers.shift and !key.modifiers.ctrl) {
                     if (self.wizard) |wizard| wizard.show();
@@ -16974,6 +17067,7 @@ const AppNavHost = struct {
     }
 
     fn cleanup(self: *AppNavHost) void {
+        if (self.command_theme_preview) |id| self.allocator.free(id);
         if (self.hosts_import_picker) |sheet| sheet.deinit();
         if (self.app_runtime) |app| if (self.ai_logo_texture) |id| app.renderer.image_renderer.unloadTexture(id);
         if (self.app_runtime) |app| if (self.empty_logo_texture) |id| app.renderer.image_renderer.unloadTexture(id);
@@ -17073,6 +17167,101 @@ const AppNavHost = struct {
         return .stop;
     }
 
+    fn collectCommands(raw: *anyopaque, collector: *WorkspaceCommands.Collector) !void {
+        const self: *AppNavHost = @ptrCast(@alignCast(raw));
+        if (self.workspace) |workspace| {
+            for (workspace.registry.hosts) |host| {
+                var id: [24]u8 = undefined;
+                try collector.add(.{
+                    .kind = .host,
+                    .id = try std.fmt.bufPrint(&id, "{d}", .{@backingInt(host.connection_id)}),
+                    .title = host.name,
+                    .detail = host.host,
+                    .keywords = host.user,
+                    .icon = ui.icons.get("server"),
+                });
+            }
+            for (0..workspace.model.visibleCount()) |ordinal| {
+                const index = workspace.model.visibleAt(ordinal) orelse continue;
+                const tab = workspace.model.tabs.items[index];
+                var id: [24]u8 = undefined;
+                var shortcut: [8]u8 = undefined;
+                try collector.add(.{
+                    .kind = .tab,
+                    .id = try std.fmt.bufPrint(&id, "{d}", .{@backingInt(tab.id)}),
+                    .title = tab.name(),
+                    .detail = tab.details,
+                    .shortcut = if (ordinal < 9) try std.fmt.bufPrint(&shortcut, "⌘{d}", .{ordinal + 1}) else "",
+                    .icon = ui.icons.terminal,
+                });
+            }
+        }
+        if (self.settings) |settings| {
+            for (settings.registry.records.items) |record| {
+                if (settings.registry.get(record.id) == null) continue;
+                try collector.add(.{ .kind = .theme, .id = record.id, .title = record.theme.name, .icon = ui.icons.palette });
+            }
+            const pages = @import("config/settings_pages.zig").pages;
+            const terms = @import("config/settings_search.zig").page_terms;
+            for (pages, terms, 0..) |page, keywords, index| {
+                var id: [12]u8 = undefined;
+                try collector.add(.{ .kind = .settings, .id = try std.fmt.bufPrint(&id, "{d}", .{index}), .title = page.name, .keywords = keywords, .icon = ui.icons.settings });
+            }
+        }
+        try collector.add(.{ .kind = .settings, .id = "local-terminal", .title = "打开本地终端", .keywords = "local terminal shell", .icon = ui.icons.terminal });
+        try collector.add(.{ .kind = .settings, .id = "new-connection", .title = "新建连接", .keywords = "new connection", .shortcut = "⌘N", .icon = ui.icons.plus });
+        try collector.add(.{ .kind = .settings, .id = "toggle-sidebar", .title = "切换侧栏", .keywords = "toggle sidebar", .shortcut = "⌘B" });
+    }
+
+    fn activateCommand(raw: *anyopaque, item: WorkspaceCommands.Item) void {
+        const self: *AppNavHost = @ptrCast(@alignCast(raw));
+        self.runCommand(item) catch |err| {
+            if (self.workspace) |workspace| workspace.statusFailure(@errorName(err));
+        };
+    }
+
+    fn runCommand(self: *AppNavHost, item: WorkspaceCommands.Item) !void {
+        const workspace = self.workspace orelse return error.WorkspaceUnavailable;
+        switch (item.kind) {
+            .host => {
+                const id = try std.fmt.parseInt(u64, item.id, 10);
+                for (workspace.registry.hosts, 0..) |host, index| {
+                    if (@backingInt(host.connection_id) == id) return workspace.openSession(index);
+                }
+                return error.UnknownHost;
+            },
+            .tab => {
+                const id: @import("host/identity.zig").TabId = @fromBackingInt(try std.fmt.parseInt(u64, item.id, 10));
+                workspace.activateTabId(id);
+                if (self.mist) |mist| mist.revealAfterTabSwitch();
+            },
+            .theme => try selectGlobalTheme(self, item.id),
+            .settings => {
+                if (std.mem.eql(u8, item.id, "local-terminal")) return workspace.newLocalSession(null);
+                if (std.mem.eql(u8, item.id, "new-connection")) {
+                    if (self.wizard) |wizard| wizard.show();
+                    return;
+                }
+                if (std.mem.eql(u8, item.id, "toggle-sidebar")) {
+                    self.toggleSidebar();
+                    return;
+                }
+                const index = try std.fmt.parseInt(usize, item.id, 10);
+                const settings = self.settings orelse return error.SettingsUnavailable;
+                if (!settings.open) settings.toggle();
+                if (settings.open) settings.selectPage(index);
+            },
+        }
+    }
+
+    fn previewCommandTheme(raw: *anyopaque, id: ?[]const u8) void {
+        const self: *AppNavHost = @ptrCast(@alignCast(raw));
+        const next = if (id) |name| self.allocator.dupe(u8, name) catch return else null;
+        if (self.command_theme_preview) |previous| self.allocator.free(previous);
+        self.command_theme_preview = next;
+        self.cx.requestRedraw();
+    }
+
     fn globalThemeBusy(raw: *anyopaque) bool {
         const self: *AppNavHost = @ptrCast(@alignCast(raw));
         return if (self.settings) |settings| settings.busy() else true;
@@ -17130,12 +17319,24 @@ const AppNavHost = struct {
         if (!settings.appearance_initialized) return;
         const runtime = settings.runtime.value;
         const record = settings.registry.get(runtime.ui.theme) orelse return;
+        const visual_record = if (self.command_theme_preview) |id| settings.registry.get(id) orelse record else record;
+        self.cx.requestDisplayP3(runtime.ui.use_display_p3 and record.theme.display_p3 != null);
         if (self.connection_details_host) |host| if (host.ssh_status.controls) |controls| {
             try controls.setThemeName(self.cx, record.theme.name);
         };
         if (self.local_status_view) |view| try view.setThemeName(record.theme.name);
         const preview = settings.appearance_context.preview_active;
-        const materials = if (preview) settings.controller.model.value.ui.materials else runtime.ui.materials;
+        const appearance = if (preview) settings.controller.model.value.ui else runtime.ui;
+        const materials = appearance.materials;
+        if (self.mist) |mist| mist.setToolbarBehavior(runtime.ui.toolbar_behavior);
+        const active = self.cx.window_active;
+        const window_changed = self.appearance_window_active != active;
+        const a11y_version = ui.a11y.preferences.version();
+        const a11y_changed = self.appearance_a11y_version != a11y_version;
+        app_theme.setSurfacePreferences(materials.surface_style, appearance.density, active);
+        self.appearance_window_active = active;
+        self.appearance_a11y_version = a11y_version;
+        self.syncChromeDensity(appearance.density);
         const texture = if (preview) settings.draft_texture orelse settings.committed_texture else settings.committed_texture;
         const image: ?@import("ui/background_layers.zig").Image = if (texture) |value| .{ .id = value.id, .width = value.width, .height = value.height, .repeating = value.repeating } else null;
         const showing = materials.background.enabled and image != null;
@@ -17147,12 +17348,18 @@ const AppNavHost = struct {
         }
         var hash = std.hash.Wyhash.init(0);
         hash.update(record.id);
-        std.hash.autoHash(&hash, record.ui_tokens);
+        std.hash.autoHash(&hash, visual_record.ui_tokens);
         std.hash.autoHash(&hash, showing);
-        std.hash.autoHash(&hash, .{ @as(u32, @bitCast(materials.background.transparency)), materials.blur_px });
+        std.hash.autoHash(&hash, .{
+            @as(u32, @bitCast(materials.background.transparency)),
+            materials.blur_px,
+            materials.surface_style,
+            appearance.density,
+        });
         const fingerprint = hash.final();
-        if (self.appearance_ui_hash != fingerprint) {
-            app_theme.selectTokens(record.ui_tokens);
+        const appearance_changed = self.appearance_ui_hash != fingerprint;
+        if (appearance_changed) {
+            app_theme.selectTokens(visual_record.ui_tokens);
             self.appearance_theme.publish(self.cx, app_theme.widgetTheme(app_theme.currentName()));
             if (settings.open) settings.pending_rebuild = true;
             self.rethemeChrome();
@@ -17178,7 +17385,14 @@ const AppNavHost = struct {
             }
             if (self.collapsed_sidebar) |collapsed| try collapsed.refresh();
             self.appearance_ui_hash = fingerprint;
+        } else if (window_changed or a11y_changed) {
+            self.appearance_theme.publish(self.cx, app_theme.widgetTheme(app_theme.currentName()));
+            if (self.workspace) |workspace| workspace.repaintTabGlass();
+            self.cx.requestRedraw();
         }
+        if (appearance_changed or window_changed or a11y_changed) if (self.ai) |host| if (host.card_box) |card| {
+            if (host.isSideBySide()) @import("ui/ai_assistant_styles.zig").dockMaterial(self.cx, card);
+        };
         const theme_revision = settings.appearance_state.theme_revision +| runtime.config_revision;
         if (self.workspace) |workspace| for (workspace.tabs.items) |tab| {
             if (tab.terminal == null) continue;
@@ -17186,18 +17400,36 @@ const AppNavHost = struct {
                 tab.terminal.?.root.behavior.events.on_drop = ui.Cx.dropHandlerFrom(AppNavHost, self, localDropMarker);
                 tab.terminal.?.root.markLayoutDirty();
             }
-            tab.terminal.?.setTerminalTheme(.{ .revision = theme_revision, .cursor_shape = std.meta.stringToEnum(@FieldType(@import("vt/theme.zig").Theme, "cursor_shape"), runtime.ui.cursor_style) orelse .bar, .foreground = record.theme.fg, .background = record.theme.bg, .cursor = record.theme.cursor, .selection = record.theme.selection orelse record.ui_tokens.selection, .ansi = record.theme.ansi }) catch |err| {
+            tab.terminal.?.setTerminalThemeWithPalette(.{ .revision = theme_revision, .cursor_shape = std.meta.stringToEnum(@FieldType(@import("vt/theme.zig").Theme, "cursor_shape"), runtime.ui.cursor_style) orelse .bar, .foreground = record.theme.fg, .background = record.theme.bg, .cursor = record.theme.cursor, .selection = record.theme.selection orelse record.ui_tokens.selection, .ansi = record.theme.ansi, .selection_fg = record.theme.selection_fg, .cursor_text = record.theme.cursor_text }, record.theme.display_p3) catch |err| {
                 if (err != error.WorkerBusy) return err;
             };
         };
-        if (self.background_view) |view| try view.update(image, materials, self.cx.viewport.width, self.cx.viewport.height);
+        if (self.background_view) |view| {
+            const terminal_active = if (self.workspace) |workspace| active_terminal: {
+                const id = workspace.foregroundSession() orelse break :active_terminal false;
+                const tab = workspace.sessionTab(id) orelse break :active_terminal false;
+                break :active_terminal tab.terminal != null;
+            } else false;
+            const wide = if (runtime.ui.use_display_p3 and self.cx.window_display_p3 and terminal_active) visual_record.theme.display_p3 else null;
+            view.setTerminalP3Backing(if (wide) |palette| @import("ui/terminal_surface.zig").p3Color(palette.bg, 255) else null);
+            try view.update(image, materials, self.cx.viewport.width, self.cx.viewport.height);
+        }
         if (self.shell_root) |root| if (root.getBackground().a != 0) root.setBackground(ui.Color.TRANSPARENT);
-        // Its opaque fill belongs to the shared canvas background group.
-        if (self.material_pane) |pane| if (pane.getBackground().a != 0) pane.setBackground(ui.Color.TRANSPARENT);
         if (self.workspace) |workspace| for (workspace.tabs.items) |tab| {
             if (tab.root.getBackground().a != 0) tab.root.setBackground(ui.Color.TRANSPARENT);
             if (tab.terminal) |*terminal| if (terminal.root.getBackground().a != 0) terminal.root.setBackground(ui.Color.TRANSPARENT);
         };
+    }
+
+    fn syncChromeDensity(self: *AppNavHost, value: @import("config/config.zig").Density) void {
+        if (self.chrome_density == value) return;
+        if (self.sidebar_grip) |grip| grip.setStyleInline(self.allocator, .{ .margin = shell_styles.gripMargin() });
+        self.applySidebar();
+        const app = self.app_runtime orelse return;
+        const outer = shell_styles.layoutMetrics().outer;
+        app.win.setTitlebarDragHeight(outer + shell_styles.title_height);
+        app.win.setTrafficLightsLayout(outer + 18, outer + shell_styles.title_height / 2, 12);
+        self.chrome_density = value;
     }
 
     /// Retained plain nodes do not replay styles when the widget theme changes.
@@ -17221,8 +17453,7 @@ const AppNavHost = struct {
         };
         if (self.chrome.sidebar_title) |node| node.setTextColor(c.fg_1);
         if (self.chrome.sidebar_search) |node| {
-            node.setBackground(c.well);
-            node.setBorderColor(c.well_border);
+            node.setStyleInline(self.allocator, @import("ui/sidebar_styles.zig").search());
         }
         if (self.chrome.sidebar_search_icon) |node| node.setTextColor(c.fg_3);
         if (self.chrome.sidebar_search_input) |input| {
@@ -17233,8 +17464,7 @@ const AppNavHost = struct {
             input.input_container.markRenderDirty();
         }
         if (self.chrome.sidebar_footer) |node| {
-            node.setBackground(c.well);
-            node.setBorderColor(c.border);
+            node.setStyleInline(self.allocator, @import("ui/sidebar_styles.zig").footer());
         }
         if (self.chrome.sidebar_footer_label) |node| node.setTextColor(c.fg_2);
         if (self.chrome.sidebar_empty_label) |node| node.setTextColor(c.fg_3);
@@ -18536,6 +18766,7 @@ fn mountTitleBar(cx: *ui.Cx, scope: *ui.Scope, p: Palette, settings_host: *Setti
     const transfer_anchor = try transferIcon(cx, scope, icon_tint, nav_host, onNavClick, @ptrCast(xfer_click));
     nav_host.transfer_anchor = transfer_anchor;
     nav_host.mist = try MistChrome.View.mount(cx, scope, workspace, controls, tabs, actions, groups);
+    nav_host.mist.?.host_bar = bar;
     return bar;
 }
 
@@ -18991,16 +19222,20 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     const settings_header = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = @import("ui/v3_geometry.zig").settings_header }, .flex_shrink = 0, .direction = .row, .align_items = .center, .padding = .{ .left = 20, .right = 20 }, .gap = 10 }, .{});
     const settings_header_icon = try ui.iconTint(cx, ui.icons.settings, app_theme.current().accent, .{ .width = .{ .px = 17 }, .height = .{ .px = 17 } });
     settings_header_icon.meta.ownership.meta.test_id = "settings.header.icon";
-    try settings_header.appendChild(cx.allocator, settings_header_icon);
+    const settings_identity = try ui.box(cx, .{ .width = .{ .px = 176 }, .direction = .row, .align_items = .center, .gap = 10, .flex_shrink = 0 }, .{});
+    try settings_identity.appendChild(cx.allocator, settings_header_icon);
     const settings_header_title = try ui.text(cx, "偏好设置", .{ .font_size = 13.5, .font_weight = 700, .color = app_theme.current().fg_1 });
     settings_header_title.meta.ownership.meta.test_id = "settings.header.title";
-    try settings_header.appendChild(cx.allocator, settings_header_title);
-    try settings_header.appendChild(cx.allocator, try ui.spacer(cx));
+    try settings_identity.appendChild(cx.allocator, settings_header_title);
+    try settings_header.appendChild(cx.allocator, settings_identity);
+    const settings_history = try ui.box(cx, app_theme.clearGlassButton().merge(.{ .direction = .row, .align_items = .center, .height = .{ .px = 30 }, .gap = 2, .padding = .{ .left = 2, .right = 2 } }), .{});
+    try settings_header.appendChild(cx.allocator, settings_history);
     try settings_card.appendChild(cx.allocator, settings_header);
     const settings_body = try ui.boxStyled(cx, shell_styles.settingsBody, .{});
     try settings_card.appendChild(cx.allocator, settings_body);
     const settings_nav = try ui.boxStyled(cx, shell_styles.settingsNavigation, .{});
     settings_nav.meta.ownership.meta.test_id = "settings.navigation";
+    shell_styles.markGlass(settings_nav);
     try settings_body.appendChild(cx.allocator, settings_nav);
 
     const settings_nav_scroll = try ui.widgets.ScrollArea(.{ .direction = .vertical }).mount(scope, cx);
@@ -19021,18 +19256,32 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     settings_host.navigation = settings_nav;
     settings_host.header_title = settings_header_title;
     settings_host.header_icon = settings_header_icon;
+    settings_host.back_disabled = try scope.createSignal(bool, true);
+    settings_host.forward_disabled = try scope.createSignal(bool, true);
+    const history_disabled = [_]*ui.Signal(bool){ settings_host.back_disabled.?, settings_host.forward_disabled.? };
+    inline for (.{
+        .{ .id = "settings.navigation.back", .label = "返回上一页", .icon = "chevron-left", .action = SettingsHost.back },
+        .{ .id = "settings.navigation.forward", .label = "前往下一页", .icon = "chevron-right", .action = SettingsHost.forward },
+    }, 0..) |entry, index| {
+        const style: ui.BoxStyle = .{ .width = .{ .px = 28 }, .height = .{ .px = 28 }, .padding = .ZERO, .corner_radius = 14 };
+        const button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.get(entry.icon).?, .icon_size = @as(f32, 15), .a11y_label = entry.label, .disabled = history_disabled[index], .on_click = cx.on(SettingsHost, settings_host, entry.action), .base_style = style }).mount(scope, cx);
+        button.meta.ownership.meta.test_id = entry.id;
+        try settings_history.appendChild(cx.allocator, button);
+    }
+    try settings_header.appendChild(cx.allocator, try ui.spacer(cx));
     settings_host.content = settings_content;
     settings_host.card = settings_card;
-    const settings_search_result = try ui.widgets.Input(.{ .placeholder = "搜索设置…", .leading_icon_asset = ui.icons.search, .width = @as(f32, 220), .on_change = cx.on(SettingsHost, settings_host, SettingsHost.searchChanged) }).mountResult(scope, cx);
+    const settings_search_result = try ui.widgets.Input(.{ .placeholder = "搜索设置…", .leading_icon_asset = ui.icons.search, .on_change = cx.on(SettingsHost, settings_host, SettingsHost.searchChanged) }).mountResult(scope, cx);
     settings_host.search_input = settings_search_result;
     const settings_search = settings_search_result.node;
-    settings_search.style.height = .{ .px = 32 };
-    settings_search_result.input_container.setStyleInline(cx.allocator, .{ .height = .{ .px = 32 }, .padding = .{ .left = 10, .right = 10 }, .border = .{ .radius = 8 } });
+    settings_search.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .px = 32 }, .flex_shrink = 0 });
+    settings_search_result.input_container.setStyleInline(cx.allocator, .{ .height = .{ .px = 32 }, .padding = .{ .left = 10, .right = 10 }, .border = .{ .radius = 16 } });
     settings_content_view.styles.tuneInput(&settings_search_result);
+    settings_content_view.styles.bindSearch(settings_search_result);
     settings_content_view.styles.paintSearch(cx, &settings_search_result);
     settings_search.meta.ownership.meta.test_id = "settings.search";
-    try settings_header.appendChild(cx.allocator, settings_search);
-    const settings_close = try ui.widgets.Button(.{ .icon_asset = ui.icons.x, .icon_size = @as(f32, 15), .icon_only = true, .a11y_label = "关闭偏好设置", .variant = .ghost, .base_style = ui.BoxStyle{ .width = .{ .px = 28 }, .height = .{ .px = 28 }, .padding = .ZERO, .flex_shrink = 0, .corner_radius = 7 }, .on_click = cx.on(SettingsHost, settings_host, SettingsHost.toggle) }).mount(scope, cx);
+    try settings_nav.insertChildBefore(cx.allocator, settings_search, settings_nav_scroll.container);
+    const settings_close = try ui.widgets.Button(.{ .icon_asset = ui.icons.x, .icon_size = @as(f32, 15), .icon_only = true, .a11y_label = "关闭偏好设置", .variant = .ghost, .base_style = ui.BoxStyle{ .width = .{ .px = 28 }, .height = .{ .px = 28 }, .padding = .ZERO, .flex_shrink = 0, .corner_radius = 14 }, .on_click = cx.on(SettingsHost, settings_host, SettingsHost.toggle) }).mount(scope, cx);
     settings_close.meta.ownership.meta.test_id = "settings.close";
     try settings_header.appendChild(cx.allocator, settings_close);
     try scope.onCleanup(SettingsHost, settings_host, SettingsHost.cleanup);
@@ -19099,6 +19348,7 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     try content_stack.appendChild(cx.allocator, content_row);
     const terminal_area = try ui.boxStyled(cx, shell_styles.pane, .{});
     terminal_area.meta.ownership.meta.test_id = "workspace.pane";
+    shell_styles.markGlass(terminal_area);
     terminal_area.setStyleInline(cx.allocator, .{ .hit_roles = .{ .pointer = true } });
     terminal_area.style.flex_shrink = 1;
     try content_row.appendChild(cx.allocator, terminal_area);
@@ -19130,7 +19380,7 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     const empty_btns = try ui.boxStyled(cx, shell_styles.emptyActions, .{});
     const empty_local_style = try scope.createSignal(ui.BoxStyle, shell_styles.emptyButton(true));
     const empty_choose_style = try scope.createSignal(ui.BoxStyle, shell_styles.emptyButton(false));
-    const empty_local = try ui.widgets.Button(.{ .label = "本地终端", .icon_asset = ui.icons.terminal, .icon_size = @as(f32, 17), .icon_tint = ui.Color.WHITE, .variant = .primary, .base_style = empty_local_style }).mount(scope, cx);
+    const empty_local = try ui.widgets.Button(.{ .label = "本地终端", .icon_asset = ui.icons.terminal, .icon_size = @as(f32, 17), .variant = .primary, .base_style = empty_local_style }).mount(scope, cx);
     empty_local.setStyleInline(cx.allocator, shell_styles.emptyButton(true));
     empty_local.meta.ownership.meta.test_id = "workspace.empty.local";
     @import("ui/sidebar_view.zig").setFocusRing(empty_local);
@@ -19196,6 +19446,9 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
 
     const nav_host = try cx.allocator.create(AppNavHost);
     nav_host.* = .{ .allocator = cx.allocator, .cx = cx, .quick = QuickConnect.init(cx.allocator), .quick_panel = quick_panel, .settings = settings_host, .ai = ai_host, .roster = @import("ui/group_model.zig").Roster.init(cx.allocator) };
+    const command_palette = try WorkspaceCommands.View.mount(cx, scope, .{ .context = nav_host, .collect = AppNavHost.collectCommands, .activate = AppNavHost.activateCommand, .preview_theme = AppNavHost.previewCommandTheme });
+    nav_host.command_palette = command_palette;
+    try cx.root.?.appendChild(cx.allocator, command_palette.root);
     if (app_config.value.ui.sidebar_width) |width| {
         const available = if (cx.viewport.width > 0) @min(480, @max(220, cx.viewport.width - 480)) else 480;
         nav_host.quick.sidebar.expanded_width = @min(width, available);
@@ -19216,7 +19469,6 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     nav_host.workspace = workspace;
     nav_host.bindGroupWorkspace(workspace);
     nav_host.shell_root = root;
-    nav_host.material_pane = terminal_area;
     settings_host.preview_viewport = terminal_area;
     ai_host.images_view.?.preview_content = terminal_area;
     ai_host.attachments_view.?.preview_content = terminal_area;
@@ -19300,7 +19552,7 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     nav_host.workspace_rail_slot = workspace_rail;
     try main_row.appendChild(cx.allocator, workspace_rail);
     // Keep the 8pt hit target while cancelling the extra flex gap it introduces.
-    const sidebar_grip = try ui.box(cx, .{ .width = .{ .px = 8 }, .height = .fill(), .margin = .{ .left = -shell_styles.gap, .right = -8 }, .flex_shrink = 0, .cursor = .ew_resize, .hit_behavior = .@"opaque" }, .{});
+    const sidebar_grip = try ui.box(cx, .{ .width = .{ .px = 8 }, .height = .fill(), .margin = shell_styles.gripMargin(), .flex_shrink = 0, .cursor = .ew_resize, .hit_behavior = .@"opaque" }, .{});
     sidebar_grip.meta.ownership.meta.test_id = "sidebar.resize";
     _ = try ui.interaction.drag.Binding.attach(scope, cx, sidebar_grip, .{ .axis = .horizontal, .activation_distance = 1, .active_cursor = .ew_resize }, AppNavHost.resizeSidebar, nav_host);
     nav_host.sidebar_grip = sidebar_grip;
@@ -22596,10 +22848,10 @@ fn runApplication(startup: *@import("platform/startup_alert.zig").StartupAlert) 
     const app = try windows.createWindow(.{
         .io = io_threaded.io(),
         .font = .{ .fallback_families = @import("platform/ui_fonts.zig").families },
-        .window = .{ .width = 1440, .height = 900, .min_width = 860, .min_height = 480, .title = "ZeroWork", .titlebar = .custom_inset, .titlebar_height = shell_styles.outer + shell_styles.title_height, .titlebar_drag_right_inset = 150 },
+        .window = .{ .width = 1440, .height = 900, .min_width = 860, .min_height = 480, .title = "ZeroWork", .titlebar = .custom_inset, .titlebar_height = shell_styles.layoutMetrics().outer + shell_styles.title_height, .titlebar_drag_right_inset = 150 },
     });
     process.primary = app;
-    app.win.setTrafficLightsLayout(shell_styles.outer + 18, shell_styles.outer + shell_styles.title_height / 2, 12);
+    app.win.setTrafficLightsLayout(shell_styles.layoutMetrics().outer + 18, shell_styles.layoutMetrics().outer + shell_styles.title_height / 2, 12);
     installMonospaceFonts(app);
     registry.setFontSystem(&process.font_system.?);
     app.setFontRegistry(&registry);
@@ -22621,6 +22873,7 @@ fn runApplication(startup: *@import("platform/startup_alert.zig").StartupAlert) 
         applog.err(.app, "plugin window services initialization: {s}", .{@errorName(err)});
         return err;
     };
+    nav.plugin_window = plugin_window;
     if (nav.wizard) |wizard| wizard.probe_host = plugin_window.probes.?;
     if (nav.ai) |ai| if (ai.images_view) |view| {
         view.app = app;

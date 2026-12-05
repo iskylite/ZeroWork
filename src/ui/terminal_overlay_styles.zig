@@ -18,7 +18,7 @@ pub const catalogue_chrome_height: f32 = 2 * catalogue_padding + 2 * catalogue_g
 
 pub fn cataloguePanel() ui.BoxStyle {
     const c = theme.current();
-    return .{ .position = .absolute, .width = .{ .px = catalogue_width }, .direction = .column, .gap = catalogue_gap, .padding = ui.Padding.all(catalogue_padding), .background = c.overlay, .glass = theme.overlayGlass(), .border = .{ .width = 0, .color = ui.Color.TRANSPARENT, .radius = 14 }, .shadow = .{ .color = c.shadow, .blur = 28, .offset_y = 10 }, .overflow_hidden = true, .min_width = 0, .min_height = 0, .z_index = 30, .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 } } };
+    return .{ .position = .absolute, .width = .{ .px = catalogue_width }, .direction = .column, .gap = catalogue_gap, .padding = ui.Padding.all(catalogue_padding), .background = c.overlay, .glass = theme.popoverGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 14 }, .shadow = .{ .color = c.shadow, .blur = 28, .offset_y = 10 }, .overflow_hidden = true, .min_width = 0, .min_height = 0, .z_index = 30, .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 } } };
 }
 pub fn catalogueHeader() ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .px = catalogue_header_height }, .direction = .row, .align_items = .center, .gap = catalogue_gap, .flex_shrink = 0, .min_width = 0 };
@@ -63,7 +63,7 @@ pub fn catalogueDescription() ui.TextStyle {
 
 pub fn panelPaint() ui.BoxStyle {
     const c = theme.current();
-    return .{ .background = c.overlay, .glass = theme.overlayGlass(), .border_color = c.border, .shadow = .{ .color = c.shadow, .blur = 28, .offset_x = 0, .offset_y = 10 } };
+    return .{ .background = c.overlay, .glass = theme.popoverGlass(), .border_color = c.border, .shadow = .{ .color = c.shadow, .blur = 28, .offset_x = 0, .offset_y = 10 } };
 }
 
 pub fn rowBackground(selected: bool) ui.Color {

@@ -326,14 +326,13 @@ test "global material component roles preserve readable bubble paints and materi
             try std.testing.expectEqual(theme.layerAlpha(2), paint.from.a);
             try std.testing.expectEqual(theme.layerAlpha(2), paint.to.a);
             try std.testing.expectEqual(ui.Color.TRANSPARENT, recent.recent().background);
-            // The compact AI strip keeps the palette overlay at fixed alpha,
-            // without a second local glass layer or transparency multiplier.
-            try std.testing.expectEqual(theme.baseColors().overlay.withAlpha(120), strip.lip(theme.widgetTheme(theme.currentName())).background);
-            try std.testing.expect(strip.lip(theme.widgetTheme(theme.currentName())).glass == null);
-            for ([_]bool{ false, true }) |active| {
-                try std.testing.expectEqual(theme.baseColors().overlay.withAlpha(120), strip.activeLip(active).background);
-                try std.testing.expect(strip.activeLip(active).gradient == null);
-            }
+            const lip = strip.lip(theme.widgetTheme(theme.currentName()));
+            const resting = strip.activeLip(false);
+            const active = strip.activeLip(true);
+            try std.testing.expectEqual(resting.background, lip.background);
+            try std.testing.expectEqual(theme.chromeIslandGlass(), resting.glass.?);
+            try std.testing.expect(!active.glass.?.capture_current_target);
+            try std.testing.expect(active.glass.?.specular_opacity > resting.glass.?.specular_opacity);
             // Destructive actions retain a separate theme warning hue, at full fill.
             try std.testing.expectEqual(c.action_danger, close.button(112, true).background);
             try std.testing.expectEqual(c.action_danger, sessions.control(true).background);
@@ -395,7 +394,7 @@ test "material retained tab and recorder overlays update alpha and blur independ
         _ = frame(cx);
         for ([_]*ui.Node{ color.chrome, rename.dialog, dialog }) |node| {
             try std.testing.expectEqual(theme.current().overlay, node.getBackground());
-            try std.testing.expectEqual(@max(12, b), node.style.backdrop_blur());
+            try std.testing.expectEqual(@max(18, b), node.style.backdrop_blur());
         }
         try std.testing.expectEqual(theme.current().well, well.getBackground());
         try std.testing.expectEqual(ink, label.getText().?.color);
@@ -437,11 +436,14 @@ test "native primary paint follows all builtins and removes emphasis while disab
         publication.publish(cx, theme.widgetTheme(theme.currentName()));
         disabled.set(false);
         _ = frame(cx);
-        try std.testing.expectEqual(theme.current().action_accent, button.style.gradient().?.from);
-        try std.testing.expectEqual(theme.current().action_accent_2, button.style.gradient().?.to);
+        const glass = button.style.glass_params().?;
+        try std.testing.expectEqual(theme.current().action_accent.withAlpha(255), glass.glass_tint.?);
+        try std.testing.expect(glass.tint_mode == .absorption and !glass.capture_current_target);
+        try std.testing.expect(button.style.gradient() == null);
         disabled.set(true);
         _ = frame(cx);
         try std.testing.expect(button.style.gradient() == null);
+        try std.testing.expect(button.style.glass_params() == null);
         try std.testing.expect(button.behavior.interaction.a11y.?.disabled);
     }
 }

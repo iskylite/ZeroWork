@@ -9,5 +9,5 @@ pub fn bounds(cx: *ui.Cx, content: ?*ui.Node) ui.ComputedRect {
 pub fn panel(rect: ui.ComputedRect, centered: bool) ui.BoxStyle {
     const theme = @import("app_theme.zig");
     // Reapplied on resize: the modal/material policy owns the background fill.
-    return .{ .position = if (centered) .relative else .absolute, .inset = if (centered) .{} else .{ .left = .{ .px = rect.x }, .top = .{ .px = rect.y } }, .width = .{ .px = rect.w }, .height = .{ .px = rect.h }, .max_height = rect.h, .padding = .{}, .gap = 0, .direction = .column, .flex_shrink = 0, .glass = theme.overlayGlass(), .border = .{ .width = 0, .color = ui.Color.TRANSPARENT, .radius = 14 }, .shadow = .{ .offset_y = 16, .blur = 40, .color = theme.current().shadow }, .overflow = .hidden };
+    return .{ .position = if (centered) .relative else .absolute, .inset = if (centered) .{} else .{ .left = .{ .px = rect.x }, .top = .{ .px = rect.y } }, .width = .{ .px = rect.w }, .height = .{ .px = rect.h }, .max_height = rect.h, .padding = .{}, .gap = 0, .direction = .column, .flex_shrink = 0, .glass = theme.floatingPaneGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 14 }, .shadow = theme.floatingPaneShadow(), .overflow = .hidden };
 }

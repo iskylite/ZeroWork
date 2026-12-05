@@ -7343,6 +7343,97 @@ test "render: font_smoothing = false reaches the encoder as TextFontFlag.no_smoo
     try std.testing.expectEqual(@as(u8, 3), seen);
 }
 
+test "render: ligature overrides reach the paint table without changing default UI text" {
+    var cx = try Cx.init(std.testing.allocator, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(320, 200);
+    const root = try box(cx, .{ .width = .{ .px = 320 }, .height = .{ .px = 200 } }, .{});
+    const ligatures = [_]?bool{ null, true, false };
+    const labels = [_][]const u8{ "default", "enabled", "disabled" };
+    for (labels, ligatures) |label, value| {
+        try root.appendChild(cx.allocator, try text(cx, label, .{ .font_ligatures = value }));
+    }
+    cx.root = root;
+    cx.layout();
+    _ = cx.render();
+    const flags = @import("paint_table.zig").TextFontFlag;
+    const expected = [_]u8{ 0, flags.ligatures_on, flags.ligatures_off };
+    var seen: usize = 0;
+    for (cx.lowerForEncoderPaintTable()) |cmd| {
+        if (!cmd.isText()) continue;
+        try std.testing.expectEqualStrings(labels[seen], cmd.text_content);
+        try std.testing.expectEqual(expected[seen], cmd.text_font_flags & (flags.ligatures_on | flags.ligatures_off));
+        seen += 1;
+    }
+    try std.testing.expectEqual(labels.len, seen);
+}
+
+test "render: linear coverage hints survive display-list lowering and update without layout" {
+    var cx = try Cx.init(std.testing.allocator, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(320, 200);
+    const root = try box(cx, .{ .width = .{ .px = 320 }, .height = .{ .px = 200 } }, .{});
+    const terminal = try text(cx, "cell", .{
+        .bg_hint_rgba = .{ .r = 255, .g = 0, .b = 0, .a = 255 },
+        .linear_correction = true,
+    });
+    try root.appendChild(cx.allocator, terminal);
+    try root.appendChild(cx.allocator, try text(cx, "interface", .{ .bg_hint_rgba = Color.WHITE }));
+    cx.root = root;
+    cx.layout();
+    for ([_]bool{ false, true }) |display_p3| {
+        var props = terminal.getText().?;
+        props.display_p3 = display_p3;
+        terminal.setText(props);
+        _ = cx.render();
+        var seen: u8 = 0;
+        for (cx.lowerForEncoderPaintTable()) |cmd| {
+            if (!cmd.isText()) continue;
+            if (std.mem.eql(u8, cmd.text_content, "cell")) {
+                try std.testing.expectEqual(@as(?u8, if (display_p3) 58 else 54), cmd.text_background_luma);
+                try std.testing.expectEqual(display_p3, cmd.text_background_display_p3);
+                seen |= 1;
+            } else if (std.mem.eql(u8, cmd.text_content, "interface")) {
+                try std.testing.expectEqual(@as(?u8, null), cmd.text_background_luma);
+                seen |= 2;
+            }
+        }
+        try std.testing.expectEqual(@as(u8, 3), seen);
+    }
+}
+
+test "render: Display P3 is scoped to marked paint nodes and text runs" {
+    var cx = try Cx.init(std.testing.allocator, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(140, 100);
+    const root = try box(cx, .{ .width = .fill(), .height = .fill(), .background = Color.rgb(0, 0, 255) }, .{});
+    const terminal = try box(cx, .{ .width = .fill(), .height = .{ .px = 60 }, .background = Color.rgb(255, 0, 0) }, .{});
+    const content = try text(cx, "terminal", .{ .display_p3 = true, .color = Color.rgb(0, 255, 0) });
+    try terminal.appendChild(cx.allocator, content);
+    try root.appendChild(cx.allocator, terminal);
+    cx.root = root;
+    cx.layout();
+    for ([_]bool{ true, false }) |marked| {
+        terminal.setPaintDisplayP3(marked);
+        _ = cx.render();
+        var seen: u8 = 0;
+        for (cx.lowerForEncoderPaintTable()) |item| {
+            if (item.isText() and std.mem.eql(u8, item.text_content, "terminal")) {
+                try std.testing.expect(item.paint_display_p3);
+                try std.testing.expectEqual(@as(u8, 255), item.color.g);
+                seen |= 1;
+            } else if (item.kind == .rect and item.color.r == 255) {
+                try std.testing.expectEqual(marked, item.paint_display_p3);
+                seen |= 2;
+            } else if (item.kind == .rect and item.color.b == 255) {
+                try std.testing.expect(!item.paint_display_p3);
+                seen |= 4;
+            }
+        }
+        try std.testing.expectEqual(@as(u8, 7), seen);
+    }
+}
+
 test "render: transform-animated text subtree auto stabilizes raster policy" {
     var cx = try Cx.init(std.testing.allocator, std.testing.io);
     defer cx.deinit();

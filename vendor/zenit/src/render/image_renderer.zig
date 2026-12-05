@@ -503,6 +503,7 @@ pub const ImageRenderer = struct {
     device: *gpu.Backend.Device,
     pipeline: gpu.Backend.RenderPipeline,
     unmasked_pipeline: ?gpu.Backend.RenderPipeline = null,
+    output_display_p3: bool = false,
     /// Triple-buffered uniform buffers must rotate per-frame like instance
     /// buffers. Previously single buffer resetting uniform_write_offset per frame:
     /// with 3 frames in flight, frame N+1 overwrites N's viewport/clip/scale still
@@ -563,6 +564,7 @@ pub const ImageRenderer = struct {
     pub fn init(self: *ImageRenderer, allocator: std.mem.Allocator, device: *gpu.Backend.Device) !void {
         self.solid_fallback_texture = null;
         self.unmasked_pipeline = null;
+        self.output_display_p3 = false;
         self.uniform_write_offset = 0;
         self.uniform_overflow_count = 0;
         self.current_buffer = 0;
@@ -915,7 +917,9 @@ pub const ImageRenderer = struct {
             .corner_radius = corner_radius,
             .opacity = opacity,
             .source_premultiplied = if (source_premultiplied) 1 else 0,
-            ._rect_clip_padding = .{ slot.sampling_max[0], slot.sampling_max[1], 0 },
+            // Offscreen composites are already in the target gamut. Native
+            // image uploads enter Zenit as ordinary sRGB.
+            ._rect_clip_padding = .{ slot.sampling_max[0], slot.sampling_max[1], if (self.output_display_p3 and !source_premultiplied) 1 else 0 },
             .rect_clip = self.current_rect_clip,
         });
         self.instance_textures.appendAssumeCapacity(.{ .binding = slot.binding, .view = slot.binding.createView() });

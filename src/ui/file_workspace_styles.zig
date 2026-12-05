@@ -19,7 +19,7 @@ pub fn card(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{ .width = .fill(), .height = .fill(), .flex = 1, .min_width = 0, .min_height = 0, .direction = .column, .gap = 0, .padding = .{}, .background = theme.current().overlay, .shadow = @import("shell_styles.zig").floating(theme.widgetTheme(theme.currentName())).shadow, .border = .{ .radius = 16, .width = 0, .color = theme.current().border }, .overflow = .hidden, .overflow_hidden = true };
 }
 pub fn toolbar(_: *const ui.ThemeTokens) ui.BoxStyle {
-    return .{ .width = .fill(), .height = .{ .fit = .{} }, .flex_shrink = 0, .direction = .column, .gap = 8, .padding = .{ .top = 6, .right = 16, .bottom = 12, .left = 16 }, .border = .{ .width = 0, .color = ui.Color.TRANSPARENT } };
+    return .{ .width = .fill(), .height = .{ .fit = .{} }, .flex_shrink = 0, .direction = .column, .gap = 8, .padding = .{ .top = 6, .right = 16, .bottom = 12, .left = 16 }, .glass = theme.chromeIslandGlass(), .border = .{ .width = theme.glassRimWidth(), .radius = 14, .color = theme.glassRim() } };
 }
 pub fn footer(_: *const ui.ThemeTokens) ui.BoxStyle {
     var value = line(44);
@@ -134,5 +134,5 @@ pub fn dragPreview(_: *const ui.ThemeTokens) ui.BoxStyle {
 }
 
 pub fn dragGhost() ui.BoxStyle {
-    return .{ .position = .absolute, .width = .{ .px = 220 }, .height = .{ .px = 36 }, .padding = ui.Padding.all(8), .background = theme.current().overlay, .glass = theme.overlayGlass(), .border = .{ .radius = 8 }, .shadow = .{ .blur = 16, .offset_y = 4, .color = theme.current().shadow }, .z_index = 80, .hit_behavior = .pass_through };
+    return .{ .position = .absolute, .width = .{ .px = 220 }, .height = .{ .px = 36 }, .padding = ui.Padding.all(8), .background = theme.current().overlay, .glass = theme.toastGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 8 }, .shadow = .{ .blur = 16, .offset_y = 4, .color = theme.current().shadow }, .z_index = 80, .hit_behavior = .pass_through };
 }

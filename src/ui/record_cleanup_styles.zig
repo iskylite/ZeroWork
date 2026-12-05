@@ -2,7 +2,7 @@
 const ui = @import("ui");
 const theme = @import("app_theme.zig");
 pub fn dialog(has_receipt: bool) ui.BoxStyle {
-    return .{ .width = .{ .px = 440 }, .height = .{ .px = if (has_receipt) 172 else 146 }, .padding = .ZERO, .background = theme.current().overlay, .glass = theme.overlayGlass(), .border = .{ .width = 0, .radius = 14 }, .shadow = .{ .offset_y = 24, .blur = 32, .color = theme.current().shadow } };
+    return .{ .width = .{ .px = 440 }, .height = .{ .px = if (has_receipt) 172 else 146 }, .padding = .ZERO, .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 14 }, .shadow = theme.floatingPaneShadow() };
 }
 pub fn body() ui.BoxStyle {
     return .{ .width = .fill(), .height = .fill(), .direction = .column, .padding = .{ .left = 12, .right = 12, .top = 12, .bottom = 12 }, .gap = 8 };

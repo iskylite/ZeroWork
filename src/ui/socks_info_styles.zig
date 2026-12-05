@@ -31,8 +31,8 @@ pub fn panel() ui.BoxStyle {
 
         // Filter the existing window backdrop locally so workspace text does
         // not compete with foreground content; the global image is drawn once.
-        .glass = theme.overlayGlass(),
-        .border = .{ .width = 0, .color = c.border, .radius = 11 },
+        .glass = theme.popoverGlass(),
+        .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 11 },
         .shadow = .{ .blur = 32, .offset_y = 24, .color = c.shadow },
     };
 }
@@ -49,13 +49,9 @@ pub fn buttonPaint(role: ButtonRole) ButtonPaint {
     return switch (role) {
         .primary => .{ .normal = s.primary, .hover = s.primary_hover, .pressed = s.primary_pressed, .ink = s.primary_ink },
         .secondary => materialButtonPaint(s.action, s.hover, s.pressed, c.fg_2),
-        .destructive => blk: {
-            const hover = ui.Color.lerp(s.tag_danger, s.danger, 0.14);
-            const pressed = ui.Color.lerp(s.tag_danger, s.danger, 0.25);
-            break :blk materialButtonPaint(s.tag_danger, hover, pressed, c.danger_ink);
-        },
+        .destructive => .{ .normal = s.danger, .hover = s.danger_hover, .pressed = s.danger_pressed, .ink = s.danger_ink },
         .disabled => materialButtonPaint(s.disabled, s.disabled, s.disabled, c.fg_3),
-        .icon => .{ .normal = s.action, .hover = s.hover, .pressed = s.pressed, .ink = c.fg_2 },
+        .icon => .{ .normal = ui.Color.TRANSPARENT, .hover = s.hover, .pressed = s.pressed, .ink = c.fg_2 },
     };
 }
 fn materialButtonPaint(normal: ui.Color, hover: ui.Color, pressed: ui.Color, ink: ui.Color) ButtonPaint {
@@ -69,7 +65,7 @@ fn materialButtonPaint(normal: ui.Color, hover: ui.Color, pressed: ui.Color, ink
 pub const width: f32 = 380;
 pub const minimum_width: f32 = 288;
 pub const button_height: f32 = 30;
-pub const button_radius: f32 = 8;
+pub const button_radius: f32 = 10;
 pub const logs_width: f32 = 560;
 pub const logs_height: f32 = 420;
 pub const normal_height: f32 = 451;

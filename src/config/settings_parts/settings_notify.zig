@@ -3,10 +3,16 @@ const ui = @import("ui");
 const binding = @import("../settings_content_view.zig");
 const config = @import("../config.zig");
 const controls = @import("settings_controls.zig");
+const theme = controls.S.theme;
+const Position = config.NotificationPosition;
 
 pub fn mountContent(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
     const page = try controls.Page.create(cx, bound, "settings.notifications");
     const query = bound.controller.search_query;
+    if (binding.matches(query, "通知 弹出位置 通知位置 角落 左上 顶部居中 右上 左下 底部居中 右下 position")) {
+        const section = try page.section("弹出位置", "", ui.icons.app_window, 60, "settings.notifications.placement", null);
+        try section.body.appendChild(cx.allocator, try PositionPicker.mount(cx, bound));
+    }
     if (binding.matches(query, "事件提醒 通知 传输完成 断线 重连 AI 助手 回合 结束 终端 Bell 声音 transfer_done reconnect ai_ready bell")) {
         const section = try page.section("事件提醒", "后台事件与终端声音", ui.icons.bell, 48, "settings.notifications.events", null);
         try section.toggle(.{ .section = "notify", .key = "transfer_done" }, "后台传输完成", "仅离开应用时提醒。", null);
@@ -48,6 +54,138 @@ pub fn mountContent(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
     }
     return page.finish();
 }
+
+const PositionPicker = struct {
+    const choices = [_]struct { value: Position, label: []const u8, id: []const u8 }{
+        .{ .value = .top_left, .label = "左上", .id = "settings.notifications.position.top_left" },
+        .{ .value = .top_center, .label = "顶部居中", .id = "settings.notifications.position.top_center" },
+        .{ .value = .top_right, .label = "右上", .id = "settings.notifications.position.top_right" },
+        .{ .value = .bottom_left, .label = "左下", .id = "settings.notifications.position.bottom_left" },
+        .{ .value = .bottom_center, .label = "底部居中", .id = "settings.notifications.position.bottom_center" },
+        .{ .value = .bottom_right, .label = "右下", .id = "settings.notifications.position.bottom_right" },
+    };
+
+    const Choice = struct {
+        picker: *PositionPicker,
+        index: usize,
+        button: *ui.Node,
+        dot: *ui.Node,
+
+        fn activate(self: *Choice) void {
+            self.picker.choose(self.index);
+        }
+
+        fn onEvent(event: ui.events.Event, context: ?*anyopaque) ui.events.EventResult {
+            const self: *Choice = @ptrCast(@alignCast(context orelse return .ignored));
+            const key = switch (event) {
+                .key_down => |key| key.key,
+                else => return .ignored,
+            };
+            const step: usize = switch (key) {
+                .left => choices.len - 1,
+                .right => 1,
+                .up, .down => 3,
+                else => return .ignored,
+            };
+            self.picker.choose((self.index + step) % choices.len);
+            return .stop;
+        }
+    };
+
+    bound: *binding.Binding,
+    selected: *ui.Signal(Position),
+    items: [choices.len]Choice = undefined,
+
+    fn mount(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
+        const self = try bound.scope.allocator.create(PositionPicker);
+        bound.scope.adoptResource(@ptrCast(self), struct {
+            fn destroy(raw: *anyopaque, allocator: std.mem.Allocator) void {
+                allocator.destroy(@as(*PositionPicker, @ptrCast(@alignCast(raw))));
+            }
+        }.destroy) catch |err| {
+            bound.scope.allocator.destroy(self);
+            return err;
+        };
+        self.* = .{ .bound = bound, .selected = try bound.scope.createSignal(Position, bound.controller.model.value.notify.position) };
+        const frame = try ui.boxStyled(cx, frameStyle, .{});
+        frame.meta.ownership.meta.test_id = "settings.notifications.position";
+        frame.behavior.interaction.a11y = .{ .role = .radiogroup, .label = "通知弹出位置" };
+        try frame.appendChild(cx.allocator, try ui.boxStyled(cx, windowBar, .{}));
+        for (0..2) |row_index| {
+            const row = try ui.box(cx, .{ .width = .fill(), .direction = .row, .justify = .space_between }, .{});
+            for (row_index * 3..(row_index + 1) * 3) |index| {
+                const choice = choices[index];
+                const item = &self.items[index];
+                item.* = .{ .picker = self, .index = index, .button = undefined, .dot = undefined };
+                item.button = try ui.widgets.Button(.{
+                    .a11y_label = choice.label,
+                    .variant = .ghost,
+                    .icon_only = true,
+                    .base_style = .{ .width = .{ .px = 29 }, .height = .{ .px = 29 }, .padding = ui.Padding.ZERO, .gap = 0, .justify = .center, .corner_radius = 7, .background = ui.Color.TRANSPARENT },
+                    .on_click = cx.on(Choice, item, Choice.activate),
+                    .on_event = &Choice.onEvent,
+                    .event_context = @as(*anyopaque, item),
+                }).mount(bound.scope, cx);
+                item.button.meta.ownership.meta.test_id = choice.id;
+                item.dot = try ui.box(cx, .{ .hit_behavior = .pass_through }, .{});
+                item.dot.meta.ownership.meta.component_name = "WorkspaceGlass";
+                try item.button.appendChild(cx.allocator, item.dot);
+                try row.appendChild(cx.allocator, item.button);
+            }
+            try frame.appendChild(cx.allocator, row);
+        }
+        try bound.scope.createEffect(.{ .picker = self, .publication = try cx.themeSignal(bound.scope) }, struct {
+            fn run(ctx: anytype) void {
+                _ = ctx.publication.get();
+                ctx.picker.refresh();
+            }
+        }.run);
+        return frame;
+    }
+
+    fn choose(self: *PositionPicker, index: usize) void {
+        if (self.bound.appearance_disabled.peek()) return;
+        const value = choices[index].value;
+        if (self.bound.controller.model.value.notify.position != value) {
+            self.bound.controller.editKey("notify", "position", .{ .text = @tagName(value) }) catch return;
+            self.selected.set(value);
+            self.bound.valuesChanged();
+        }
+        self.bound.cx.setFocus(self.items[index].button);
+    }
+
+    fn refresh(self: *PositionPicker) void {
+        const selected = self.selected.get();
+        const disabled = self.bound.appearance_disabled.get();
+        const colors = theme.current();
+        const states = theme.states();
+        for (&self.items, choices) |*item, choice| {
+            const checked = selected == choice.value;
+            item.button.behavior.interaction.a11y = .{ .role = .radio, .label = choice.label, .checked = checked, .disabled = disabled };
+            item.button.setTabIndex(if (checked) null else -1);
+            item.button.setFocusable(!disabled);
+            item.button.markInteractionDirty();
+            const fill = if (checked) (if (disabled) states.choice_disabled_on else states.choice_on) else colors.surface_2;
+            item.dot.setStyleInline(self.bound.cx.allocator, .{
+                .width = .{ .px = if (checked) 16 else 10 },
+                .height = .{ .px = 10 },
+                .background = fill,
+                .glass = if (checked) theme.tabSelectionGlass() else theme.chromeIslandGlass(),
+                .border = .{ .width = theme.glassRimWidth(), .color = if (checked) theme.glassRim() else colors.fg_2.withAlpha(160), .radius = 5 },
+                .flex_shrink = 0,
+            });
+        }
+    }
+
+    fn frameStyle(_: *const ui.ThemeTokens) ui.BoxStyle {
+        return .{ .width = .{ .px = 158 }, .height = .{ .px = 94 }, .direction = .column, .justify = .space_between, .align_items = .center, .padding = .{ .left = 8, .right = 8, .top = 8, .bottom = 6 }, .background = theme.current().well, .border = .{ .width = theme.glassRimWidth(), .color = theme.current().well_border, .radius = 10 } };
+    }
+
+    fn windowBar(_: *const ui.ThemeTokens) ui.BoxStyle {
+        return .{ .width = .{ .px = 28 }, .height = .{ .px = 3 }, .background = theme.current().fg_2.withAlpha(120), .border = .{ .radius = 1.5 }, .hit_behavior = .pass_through };
+    }
+};
+
 fn quietSummary(value: config.Config, buffer: []u8) ![]const u8 {
     const time = value.notify.quiet_hours;
     if (time.len != 11) return time;

@@ -36,6 +36,7 @@ pub const TextStyleKey = struct {
     use_italic: bool = false,
     use_monospace: bool = false,
     use_symbols: bool = false,
+    font_ligatures: ?bool = null,
     wrap: TextWrap = .none,
     max_lines: u16 = 0,
 };
@@ -71,6 +72,7 @@ fn eqlStyleKey(a: TextStyleKey, b: TextStyleKey) bool {
         a.use_italic == b.use_italic and
         a.use_monospace == b.use_monospace and
         a.use_symbols == b.use_symbols and
+        a.font_ligatures == b.font_ligatures and
         a.wrap == b.wrap and
         a.max_lines == b.max_lines;
 }
@@ -98,6 +100,7 @@ fn hashBlobFingerprint(blob: TextLayoutBlob) u64 {
     hasher.update(std.mem.asBytes(&blob.style_key.use_italic));
     hasher.update(std.mem.asBytes(&blob.style_key.use_monospace));
     hasher.update(std.mem.asBytes(&blob.style_key.use_symbols));
+    if (blob.style_key.font_ligatures) |enabled| hasher.update(&.{@intFromBool(enabled)});
     const wrap_tag: u8 = @backingInt(blob.style_key.wrap);
     hasher.update(std.mem.asBytes(&wrap_tag));
     hasher.update(std.mem.asBytes(&blob.style_key.max_lines));

@@ -76,6 +76,7 @@ pub const TextFontProps = struct {
     /// normal glyph advances. It is part of measurement identity even though
     /// it does not affect font selection.
     monospace_char_width: f32 = 0,
+    font_ligatures: ?bool = null,
     /// Renderer can switch whole segment to symbols_font (Menlo, for arrows/tabs etc).
     use_symbols: bool = false,
     /// During zoom, use *Stable variant (avoid jitter from switching buckets every frame).
@@ -627,7 +628,11 @@ pub const FontSelector = struct {
         const fixed_advance = script_detect.fixedMonospaceAdvance(text, props.use_monospace, props.monospace_char_width);
         if (fixed_advance > 0) return @as(f32, @floatFromInt(text.len)) * fixed_advance;
         const text_scale = props.font_size / font.pixelSize();
-        return font.measureWidth(text) * text_scale;
+        const width = if (@hasDecl(Font, "measureWidthWithLigatures"))
+            font.measureWidthWithLigatures(text, props.font_ligatures)
+        else
+            font.measureWidth(text);
+        return width * text_scale;
     }
 
     /// Monospace text measure (fast path for monospace fonts)

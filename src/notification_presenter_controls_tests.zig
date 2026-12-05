@@ -4,6 +4,41 @@ const host = @import("host/notification_host.zig");
 const Presenter = @import("ui/notification_presenter.zig").Presenter;
 const a = std.testing.allocator;
 
+test "notification position moves an admitted toast without remounting or restarting it" {
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(860, 480);
+    cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    var notice: host.Host = .{ .allocator = a, .activity = .{ .allocator = a }, .driver = undefined, .coordinator = try host.notifications.Coordinator.init(a, .{ .quiet_hours = "00:00-00:00" }, .{}) };
+    defer {
+        scope.dispose();
+        notice.coordinator.deinit();
+        notice.activity.deinit();
+    }
+    const view = try Presenter.mount(cx, scope, &notice, @fromBackingInt(1));
+    _ = try notice.coordinator.publishNotification(.{ .definition_id = "host.feedback", .owner = .{ .window_id = 1, .content = .{ .session = .{ .session_id = @fromBackingInt(1) } } }, .operation_id = 1, .event_revision = 1, .phase = .failed, .title = "Global risk", .attention = .{ .kind = .application_risk, .requires_action = true, .time_sensitive = true } }, .{ .monotonic_ms = 0, .local_minute = 0 });
+    const content: ui.ComputedRect = .{ .x = 0, .y = 0, .w = 860, .h = 480 };
+    for (0..3) |_| {
+        try view.update(0, true, null, .{ .content = content });
+        cx.layout();
+    }
+    const card = view.slots[0].root;
+    const fact_id = view.slots[0].fact_id.?;
+    const before = card.globalRect();
+    try std.testing.expectEqual(@as(f32, 500), before.x);
+    try std.testing.expectEqual(@as(f32, 62), before.y);
+    for (0..3) |_| {
+        try view.update(100, true, null, .{ .content = content, .position = .bottom_center });
+        cx.layout();
+    }
+    const after = card.globalRect();
+    try std.testing.expectEqual(card, view.slots[0].root);
+    try std.testing.expectEqual(fact_id, view.slots[0].fact_id.?);
+    try std.testing.expectEqual(@as(f32, 260), after.x);
+    try std.testing.expectApproxEqAbs(@as(f32, 436), after.y + after.h, 0.5);
+}
+
 test "notification closed history badge does not request another idle frame" {
     const cx = try ui.Cx.init(a, std.testing.io);
     defer cx.deinit();
@@ -164,8 +199,13 @@ test "notification replacement and action revision cancel an old press before di
 }
 
 test "notification presenter bounds longest admitted content and all actions at minimum window" {
+    const theme = @import("ui/app_theme.zig");
+    const previous = theme.currentName();
+    defer theme.select(previous);
+    theme.selectTokens(@import("config/theme_registry.zig").builtinTokens("merino-dark"));
     const cx = try ui.Cx.init(a, std.testing.io);
     defer cx.deinit();
+    cx.setTheme(theme.widgetTheme(theme.currentName()));
     cx.setViewport(860, 480);
     cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
     const scope = try ui.Scope.init(a, null, cx.owner);
@@ -205,13 +245,21 @@ test "notification presenter bounds longest admitted content and all actions at 
     try std.testing.expect(view.content.globalRect().h <= view.viewport.globalRect().h + 0.5);
     for (view.slots[0..1]) |slot| {
         const card = slot.root.globalRect();
-        for (slot.actions) |action| {
+        for (slot.actions, 0..) |action, i| {
             const button = action.root.globalRect();
             const label = action.label.globalRect();
             try std.testing.expect(button.x >= card.x and button.x + button.w <= card.x + card.w);
             try std.testing.expect(label.x >= button.x and label.x + label.w <= button.x + button.w + 0.5);
             try std.testing.expect(label.y >= button.y and label.y + label.h <= button.y + button.h + 0.5);
             try std.testing.expectEqualStrings(&action_label, action.label.getText().?.content);
+            const glass = action.root.style.glass_params().?;
+            try std.testing.expect(!glass.capture_current_target);
+            try std.testing.expectEqual(i == 0, glass.tint_mode == .absorption);
+            const material = ui.widgets.button_material;
+            const coat = glass.base_veil orelse glass.glass_tint.?;
+            for (material.bodyBounds(coat, if (i == 0) glass.tint_amount else 0)) |background| {
+                try std.testing.expect(material.contrast(action.label.getText().?.color, background) >= 4.5);
+            }
         }
         try std.testing.expectEqualStrings(&detail, slot.detail.getText().?.content);
         try std.testing.expectEqual(ui.TextWrap.word, slot.detail.getText().?.wrap);
@@ -648,7 +696,7 @@ test "notification history background blur follows material changes without repl
     try cx.root.?.appendChild(a, trigger);
     const view = try @import("ui/notification_history.zig").View.mount(cx, scope, &notice, trigger);
     const root_id = view.root.id;
-    try std.testing.expectEqual(@as(f32, 12), view.root.style.backdrop_blur());
+    try std.testing.expectEqual(@as(f32, 18), view.root.style.backdrop_blur());
     view.open.set(true);
     for ([_]f32{ 0, 8, 24, 0 }) |blur| {
         _ = theme.setMaterialParameters(0, blur);
@@ -656,7 +704,7 @@ test "notification history background blur follows material changes without repl
             cx.layout();
             _ = cx.render();
         }
-        try std.testing.expectEqual(@max(12, blur), view.root.style.backdrop_blur());
+        try std.testing.expectEqual(@max(18, blur), view.root.style.backdrop_blur());
         // Popover positioning must retain the panel's rounded child clip;
         // material compensation patches otherwise paint square corners.
         try std.testing.expect(view.root.style.overflow_hidden);

@@ -28,6 +28,12 @@ pub fn writePngRgba(path: [:0]const u8, rgba: []const u8, width: u32, height: u3
     return metal_bindings.macos_write_png_from_rgba(path.ptr, rgba.ptr, width, height, bytes_per_row) == 0;
 }
 
+pub fn writePngRgbaDisplayP3(path: [:0]const u8, rgba: []const u8, width: u32, height: u32, bytes_per_row: u32) bool {
+    const required = @as(usize, bytes_per_row) * @as(usize, height);
+    if (width == 0 or height == 0 or bytes_per_row < width * 4 or rgba.len < required) return false;
+    return metal_bindings.macos_write_png_from_rgba_color_space(path.ptr, rgba.ptr, width, height, bytes_per_row, 1) == 0;
+}
+
 /// Explicit backend escape hatch for borrowing an externally owned Metal
 /// texture. Renderer-owned images should use `Texture.binding()` instead.
 pub fn importTextureBinding(texture: *metal_bindings.MTLTexture) TextureBinding {

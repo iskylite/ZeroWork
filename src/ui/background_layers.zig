@@ -22,8 +22,9 @@ pub const View = struct {
     tiles: std.ArrayList(*ui.Node) = .empty,
     group_paints: std.ArrayList(*ui.Node) = .empty,
     fingerprint: ?u64 = null,
-    shell_sources: [6]?*ui.Node = @splat(null),
-    shell_paints: [6]?*ui.Node = @splat(null),
+    shell_sources: [5]?*ui.Node = @splat(null),
+    shell_paints: [5]?*ui.Node = @splat(null),
+    terminal_p3_backing: ?ui.Color = null,
 
     pub fn mount(cx: *ui.Cx, scope: *ui.Scope) !*View {
         const self = try cx.allocator.create(View);
@@ -55,10 +56,6 @@ pub const View = struct {
     pub fn bindLocalStatus(self: *View, source: *ui.Node) !void {
         try self.bindShellSource(4, source);
     }
-    /// The AI entry is a fifth visible L0 shape, with foreground dots above it.
-    pub fn bindAiEntry(self: *View, source: *ui.Node) !void {
-        try self.bindShellSource(5, source);
-    }
     fn bindShellSource(self: *View, index: usize, source: *ui.Node) !void {
         self.shell_sources[index] = source;
         source.addBeforeRenderScoped(clearShellFill, .self);
@@ -79,6 +76,13 @@ pub const View = struct {
         }
         for (node.children.items) |child| try collectGroupPanes(allocator, child, result);
     }
+    /// Reuse the existing canvas fill beneath the workspace's focal glass rim.
+    pub fn setTerminalP3Backing(self: *View, color: ?ui.Color) void {
+        if (std.meta.eql(self.terminal_p3_backing, color)) return;
+        self.terminal_p3_backing = color;
+        self.cx.requestRedraw();
+    }
+
     fn clearShellFill(node: *ui.Node) void {
         // Retained theme and status hooks may repaint between layout and render.
         if (node.getBackground().a != 0) node.setBackground(ui.Color.TRANSPARENT);
@@ -116,7 +120,8 @@ pub const View = struct {
             const source = maybe orelse continue;
             const fill = paint_maybe.?;
             const rect = source.globalRect();
-            var visible = rect.w > 0 and rect.h > 0 and index != 0 and index != 2;
+            const wide = if (index == 2) self.terminal_p3_backing else null;
+            var visible = rect.w > 0 and rect.h > 0 and index != 0 and (index != 2 or wide != null);
             var ancestor: ?*ui.Node = source;
             while (ancestor) |node| : (ancestor = node.parent) {
                 if (node.style.display == .none) visible = false;
@@ -136,7 +141,8 @@ pub const View = struct {
                 needs_layout = true;
                 fill.setStyleInline(self.cx.allocator, .{ .width = .{ .px = rect.w }, .height = .{ .px = rect.h }, .inset = .{ .left = .{ .px = rect.x - origin.x }, .top = .{ .px = rect.y - origin.y } } });
             }
-            const color = theme.baseColors().surface_1.withAlpha(255);
+            const color = wide orelse theme.baseColors().surface_1.withAlpha(255);
+            fill.setPaintDisplayP3(wide != null);
             if (!ui.Color.eql(fill.getBackground(), color)) fill.setBackground(color);
             if (fill.style.effectiveRadius() != source.style.effectiveRadius()) fill.setStyle(self.cx.allocator, .corner_radius, .{ .all = source.style.effectiveRadius() });
             if (source.getBackground().a != 0) source.setBackground(ui.Color.TRANSPARENT);
@@ -154,12 +160,19 @@ pub const View = struct {
     /// Its own text and controls render afterward; no image/floor nodes,
     /// layout hooks or target borrows are retained by the global material.
     pub fn isolate(self: *View, scope: *ui.Scope, target: *ui.Node) !void {
-        @import("layer_materials.zig").overlay(target);
+        const layers = @import("layer_materials.zig");
+        layers.overlay(target);
         @import("floating_input.zig").protect(self.cx, target);
-        try scope.createEffect(.{ .cx = self.cx, .target = target, .publication = try self.cx.themeSignal(scope) }, struct {
+        const kind = if (target.style.glass_params()) |glass|
+            layers.GlassKind.current(glass) orelse return
+        else if (std.mem.eql(u8, target.meta.ownership.meta.component_name orelse "", "MaterialSurface.overlay"))
+            layers.GlassKind.popover
+        else
+            return;
+        try scope.createEffect(.{ .cx = self.cx, .target = target, .kind = kind, .publication = try self.cx.themeSignal(scope) }, struct {
             fn paint(ctx: anytype) void {
                 _ = ctx.publication.get();
-                ctx.target.setStyleInline(ctx.cx.allocator, theme.overlayPaint());
+                ctx.target.setStyleInline(ctx.cx.allocator, .{ .glass = ctx.kind.params(), .border_width = 0.75, .border_color = theme.glassRim() });
             }
         }.paint);
     }
@@ -331,7 +344,6 @@ test "global material composites opaque shell fills before applying canvas trans
     try view.bindShell(sources);
     const entry = try ui.box(cx, @import("ai_strip_styles.zig").lip(theme.widgetTheme(theme.currentName())), .{});
     try view.root.appendChild(cx.allocator, entry);
-    try view.bindAiEntry(entry);
     var materials: material.Materials = .{ .background = .{ .enabled = true, .path = "/fixture", .fit = .fit } };
     for (std.enums.values(theme.Name)) |name| {
         theme.select(name);
@@ -345,10 +357,9 @@ test "global material composites opaque shell fills before applying canvas trans
             cx.layout();
             try std.testing.expectEqual(1 - percent / 100, view.veil.getOpacity());
             try std.testing.expect(view.veil.style.composited_group());
-            try std.testing.expectEqual(@as(u8, 0), entry.getBackground().a);
-            try std.testing.expectEqual(@as(f32, 0), entry.style.backdrop_blur());
-            try std.testing.expectEqual(@as(u8, 255), view.shell_paints[5].?.getBackground().a);
-            try std.testing.expect(view.shell_paints[5].?.parent == view.veil);
+            try std.testing.expectEqual(@as(u8, 88), entry.getBackground().a);
+            try std.testing.expect(!entry.style.glass_params().?.capture_current_target);
+            try std.testing.expect(entry.style.backdrop_blur() > 0);
             for (sources, view.shell_paints[0..4], 0..) |source, paint, index| {
                 try std.testing.expectEqual(@as(u8, 0), source.getBackground().a);
                 if (index == 0 or index == 2) {
@@ -387,7 +398,7 @@ test "global material publication updates retained popup blur including zero wit
         _ = theme.setMaterialParameters(75, blur);
         publication.publish(cx, theme.widgetTheme(theme.currentName()));
         _ = cx.render();
-        try std.testing.expectEqual(@max(12, blur), popup.style.backdrop_blur());
+        try std.testing.expectEqual(theme.popoverGlass().backdrop_blur, popup.style.backdrop_blur());
     }
 }
 
@@ -430,6 +441,21 @@ test "group canvas paints each member and leaves gutters on base canvas" {
         try std.testing.expectEqual(@as(u8, 255), paint.getBackground().a);
         try std.testing.expectEqual(@as(f32, 11), paint.style.effectiveRadius());
     }
+    const wide = ui.Color.rgb(9, 15, 26);
+    sources[2].setStyleInline(a, .{ .corner_radius = 14 });
+    view.setTerminalP3Backing(wide);
+    _ = View.syncShell(view, 0, false);
+    cx.layout();
+    const backing = view.shell_paints[2].?;
+    try std.testing.expectEqual(.flex, backing.style.display);
+    try std.testing.expectEqual(wide, backing.getBackground());
+    try std.testing.expect(backing.frame_state.state_bits.flags.paint_display_p3);
+    try std.testing.expectEqual(@as(f32, 14), backing.style.effectiveRadius());
+    try std.testing.expectEqual(sources[2].globalRect().w, backing.globalRect().w);
+    try std.testing.expect(backing.parent == view.veil);
+    try std.testing.expectEqual(ui.Color.TRANSPARENT, sources[2].getBackground());
+
+    view.setTerminalP3Backing(null);
     group.setDisplay(.none);
     for (0..2) |_| {
         cx.layout();

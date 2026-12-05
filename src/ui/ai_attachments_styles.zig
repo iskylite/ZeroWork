@@ -57,7 +57,7 @@ pub fn invisibleWrapper() ui.BoxStyle {
     return .{ .position = .absolute, .width = .{ .px = 0 }, .height = .{ .px = 0 } };
 }
 pub fn previewPanel() ui.BoxStyle {
-    return .{ .width = .{ .px = preview_width }, .height = .{ .px = preview_height }, .direction = .column, .gap = 4, .padding = .{}, .background = theme.current().overlay, .glass = theme.overlayGlass(), .border = .{ .radius = 11, .width = 0 }, .hit_behavior = .@"opaque" };
+    return .{ .width = .{ .px = preview_width }, .height = .{ .px = preview_height }, .direction = .column, .gap = 4, .padding = .{}, .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .shadow = theme.floatingPaneShadow(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 11 }, .hit_behavior = .@"opaque" };
 }
 pub fn inlinePreview(_: *const ui.ThemeTokens) ui.BoxStyle {
     return inlinePanel();

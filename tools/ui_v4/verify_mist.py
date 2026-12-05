@@ -1,4 +1,5 @@
 """Measure reviewed SVG in Chrome and check layout/function-preservation boundaries."""
+from argparse import ArgumentParser
 from pathlib import Path
 import subprocess,tempfile,re,json,html,xml.etree.ElementTree as ET
 REPO=Path(__file__).resolve().parents[2]
@@ -43,20 +44,32 @@ def audit(name):
  strip=next(e for e in root.iter() if e.get('id')=='ai.status-strip')
  assert len(strip.findall('s:circle',ns))==3 and not strip.findall('s:text',ns) and not strip.findall('s:use',ns)
  required=['sidebar.search.toggle','sidebar.new','sidebar.footer.new']
- if contract['toolbar']['compact_state']!='collapsed':
-  required+=['session.command-history','global.logs','global.notifications','global.transfer','global.theme','assistant.open','global.settings','session.route','session.forward']
- required+=['tabs.new']
- if contract['toolbar']['compact_state']=='collapsed':required+=['toolbar.compact-toggle.button']
+ visibility=contract['toolbar']['visibility']
+ if visibility!='hidden':
+  required+=['tabs.new']
+  if contract['toolbar']['compact_state']!='collapsed':
+   required+=['session.command-history','global.logs','global.notifications','global.transfer','global.theme','assistant.open','global.settings','session.route','session.forward']
+  else:
+   required+=['toolbar.compact-toggle.button']
  for i in required:assert i in ids,i
  with tempfile.TemporaryDirectory(prefix='zerowork-mist-audit-') as d:
   f=Path(d)/'audit.svg';f.write_text(raw.replace('</svg>','<script><![CDATA['+JS+']]></script></svg>'))
   out=subprocess.run([CHROME,'--headless','--no-sandbox','--disable-gpu','--no-first-run','--allow-file-access-from-files','--user-data-dir='+d+'/profile','--virtual-time-budget=2000','--dump-dom',f.as_uri()],capture_output=True,text=True,timeout=20)
   m=re.search(r'data-layout-audit="([^"]+)"',out.stdout);assert m,'No browser measurements'
   r=json.loads(html.unescape(m.group(1)))
- w,h=r['size'];near(r['sidebar']['x'],12);near(r['sidebar']['y'],12);near(h-r['sidebar']['bottom'],12)
+ w,h=r['size']
+ outer,gap,title_gap,radius,pad_x,pad_y={
+  'comfortable':(10,12,10,14,12,10),
+  'compact':(6,8,6,10,8,6),
+ }[contract['window']['density']]
+ near(r['sidebar']['x'],outer);near(r['sidebar']['y'],outer);near(h-r['sidebar']['bottom'],outer)
+ for ident in ['sidebar.surface','terminal.viewport']:
+  surface=next(element for element in root.iter() if element.get('id')==ident)
+  assert float(surface.get('rx'))==radius
  caps=([r['tabs']] if r['tabs'] else [])+[g['bounds'] for g in r['tools']]+([r['compactToggle']] if r['compactToggle'] else [])
- for c in caps:near(c['y'],12);near(c['h'],36)
- near(w-caps[-1]['right'],12)
+ for c in caps:near(c['y'],outer);near(c['h'],36)
+ if caps:near(w-caps[-1]['right'],outer)
+ assert bool(caps)==(visibility!='hidden')
  if r['tabs']:
   assert caps[1]['x']-caps[0]['right'] >= 16-.1
   near(r['tabs']['right']-r['tabItems'][-1]['bounds']['right'],36)
@@ -73,10 +86,12 @@ def audit(name):
   buttons=group['buttons']
   for b in buttons:near(b['w'],28);near(b['h'],28);inside(b,group['bounds'],4)
   for a,b in zip(buttons,buttons[1:]):near(b['x']-a['x'],32)
- near(r['terminalViewport']['x']-r['sidebar']['right'],24)
- near(w-r['terminalViewport']['right'],12);near(h-r['terminalViewport']['bottom'],12)
- for name in ['x','y']:near(r['terminalText'][name]-r['terminalViewport'][name],16)
- near(r['terminalViewport']['right']-r['terminalText']['right'],16);near(r['terminalViewport']['bottom']-r['terminalText']['bottom'],16)
+ near(r['terminalViewport']['x']-r['sidebar']['right'],gap)
+ near(w-r['terminalViewport']['right'],outer);near(h-r['terminalViewport']['bottom'],outer)
+ near(r['terminalText']['x']-r['terminalViewport']['x'],pad_x)
+ near(r['terminalText']['y']-r['terminalViewport']['y'],pad_y)
+ near(r['terminalViewport']['right']-r['terminalText']['right'],pad_x)
+ near(r['terminalViewport']['bottom']-r['terminalText']['bottom'],pad_y)
  near(r['firstLine']['x'],r['terminalText']['x']);near(r['firstLine']['y'],r['terminalText']['y'])
  for line in r['terminalLines']:inside(line,r['terminalText'])
  inside(r['cursor'],r['terminalText'])
@@ -99,12 +114,14 @@ def audit(name):
  inside(r['footerContent'],r['footer'])
  near(r['footerContent']['x']+r['footerContent']['w']/2,r['footer']['x']+r['footer']['w']/2,1)
  near(r['footerContent']['y']+r['footerContent']['h']/2,r['footer']['y']+r['footer']['h']/2,1)
- near(r['footer']['x'],22);near(r['footer']['right'],r['sidebar']['right']-10)
+ near(r['footer']['x'],outer+10);near(r['footer']['right'],r['sidebar']['right']-10)
+ near(r['footer']['h'],34);near(r['sidebar']['bottom']-r['footer']['bottom'],10)
  near(r['ai']['w'],120);near(r['ai']['h'],6);near(r['aiHit']['w'],120);near(r['aiHit']['h'],6)
  near(r['ai']['x']+60,(r['terminalViewport']['x']+r['terminalViewport']['right'])/2)
- near(r['ai']['y']+r['ai']['h']/2,(caps[0]['bottom']+r['firstLine']['y'])/2)
+ bar_bottom=caps[0]['bottom'] if visibility=='docked' else outer
+ near(r['ai']['y']+r['ai']['h']/2,(bar_bottom+r['firstLine']['y'])/2)
  assert r['ai']['bottom'] < r['terminalText']['y']
- near(r['terminalViewport']['y']-caps[0]['bottom'],12)
+ near(r['terminalViewport']['y'],bar_bottom+(title_gap if visibility=='docked' else 0))
  for id in ['headerNew','sidebarCollapse']:near(r[id]['right'],r['footer']['right'])
  near(r['headerNew']['x']-r['headerSearch']['right'],6)
  assert not any(t.text in ['SSH','SFTP','KVM'] for t in root.findall('.//s:text',ns))
@@ -112,12 +129,18 @@ def audit(name):
  return r
 
 if __name__=='__main__':
+ parser=ArgumentParser(description=__doc__)
+ parser.add_argument('--report',type=Path)
+ args=parser.parse_args()
  forbidden=[p for p in BASE.rglob('*') if p.is_file() and p.suffix.lower() not in {'.svg','.md'}]
  assert not forbidden, 'UI_V4 only accepts SVG and Markdown: '+str(forbidden)
  report={}
- for n in ['mist-workspace','mist-workspace-compact','mist-workspace-compact-expanded']:
+ for n in ['mist-workspace','mist-workspace-compact','mist-workspace-compact-expanded',
+           'mist-workspace-immersive','mist-workspace-immersive-revealed']:
   report[n]=audit(n);print(n+': complete layout/functional-entry/AI-strip audit passed')
  for key in ['sidebar','terminalViewport','terminalText','firstLine','ai','aiHit']:
   assert report['mist-workspace-compact'][key]==report['mist-workspace-compact-expanded'][key],key+' moved when opening compact tools'
- output=REPO/'artifacts/ui-v4';output.mkdir(parents=True,exist_ok=True)
- (output/'spacing-measurements.json').write_text(json.dumps(report,ensure_ascii=False,indent=2)+'\n')
+ for key in ['sidebar','terminalViewport','terminalText','firstLine','ai','aiHit']:
+  assert report['mist-workspace-immersive'][key]==report['mist-workspace-immersive-revealed'][key],key+' moved when revealing immersive tools'
+ if args.report:
+  args.report.write_text(json.dumps(report,ensure_ascii=False,indent=2)+'\n')

@@ -589,8 +589,10 @@ pub const Panel = struct {
         try p.counts_row.appendChild(cx.allocator, p.browse_spacer);
         p.tools_row = try ui.box(cx, .{ .height = .{ .px = 28 }, .direction = .row, .align_items = .center, .gap = 6, .flex_shrink = 0 }, .{});
         try p.counts_row.appendChild(cx.allocator, p.tools_row);
-        p.search_node = try ui.widgets.Input(.{ .value = p.search, .placeholder = "搜索文件名、路径或会话", .on_change = cx.on(Panel, p, searchChanged) }).mount(scope, cx);
+        const search_input = try ui.widgets.Input(.{ .value = p.search, .placeholder = "搜索文件名、路径或会话", .on_change = cx.on(Panel, p, searchChanged) }).mountResult(scope, cx);
+        p.search_node = search_input.node;
         p.search_node.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .px = 30 }, .flex_shrink = 0 });
+        @import("search_glass.zig").bindInput(search_input);
         p.search_node.meta.ownership.meta.test_id = "transfer.search";
         try p.root.appendChild(cx.allocator, p.search_node);
         const filter_result = try ui.widgets.Select(.{ .options = &[_]ui.widgets.SelectOption{

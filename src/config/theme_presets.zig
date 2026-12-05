@@ -1,11 +1,23 @@
 //! Semantic UI and terminal palettes for the application.
 //! Source terminal palettes are independent of UI contrast and material adjustments.
 const std = @import("std");
+const rex_presets = @import("rex_theme_presets.zig");
+pub const rex = rex_presets.get;
 pub const product_ids = [_][]const u8{ "dark", "light", "sauber", "reference-light", "mist", "midnight", "forest", "ocean", "plum", "ember", "graphite", "paper", "sand", "ice" };
 pub const legacy_ids = [_][]const u8{ "catppuccin-mocha", "dracula", "dark-pro", "solarized-dark", "nord" };
 pub const classic_ids = [_][]const u8{ "catppuccin-latte", "catppuccin-frappe", "catppuccin-macchiato", "tokyo-night", "gruvbox-dark", "gruvbox-light", "one-dark", "solarized-light", "rose-pine", "vesper", "flexoki-light", "flexoki-dark", "everforest-dark", "everforest-light", "kanagawa-wave", "kanagawa-dragon", "kanagawa-lotus", "ayu-light", "ayu-mirage", "ayu-dark" };
-pub const ids = product_ids ++ legacy_ids ++ classic_ids;
+pub const rex_ids = rex_presets.ids;
+pub const ids = product_ids ++ legacy_ids ++ classic_ids ++ rex_ids;
+pub fn isMonochrome(id: []const u8) bool {
+    return std.mem.eql(u8, id, "silver-point-dark") or std.mem.eql(u8, id, "silver-point-light");
+}
 pub fn tokens(comptime T: type, id: []const u8) ?T {
+    if (rex(id)) |preset| {
+        var result: T = undefined;
+        inline for (@typeInfo(T).@"struct".field_names) |field|
+            @field(result, field) = @field(preset.tokens, field);
+        return result;
+    }
     if (std.mem.eql(u8, id, "reference-light")) return .{
         .app = 0xffffffff,
         .surface_1 = 0xf6f6f7ff,
@@ -1102,6 +1114,7 @@ pub fn tokens(comptime T: type, id: []const u8) ?T {
 }
 /// Opaque ANSI 0–15; indexed 16–255 and truecolor remain owned by the VT engine.
 pub fn ansi(comptime T: type, id: []const u8) ?[16]u32 {
+    if (rex(id)) |preset| return preset.theme.ansi;
     if (std.mem.eql(u8, id, "reference-light")) return .{ 0x18181bff, 0xb44558ff, 0x146d58ff, 0x896013ff, 0x4f5ed9ff, 0x8756a0ff, 0x26758aff, 0x6c6c76ff, 0x797980ff, 0xbb4c62ff, 0x24846cff, 0x90691aff, 0x526fb5ff, 0x925da9ff, 0x2f7c91ff, 0x5b5b65ff };
     if (std.mem.eql(u8, id, "mist")) return .{ 0x302d3dff, 0xb44558ff, 0x187e65ff, 0x896013ff, 0x4568aaff, 0x8756a0ff, 0x26758aff, 0x706a7dff, 0x797184ff, 0xbb4c62ff, 0x24846cff, 0x90691aff, 0x526fb5ff, 0x925da9ff, 0x2f7c91ff, 0x5e586cff };
     _ = T;
@@ -1145,6 +1158,7 @@ pub fn ansi(comptime T: type, id: []const u8) ?[16]u32 {
     return null;
 }
 pub fn name(id: []const u8) []const u8 {
+    if (rex(id)) |preset| return preset.theme.name;
     if (std.mem.eql(u8, id, "reference-light")) return "晴霜";
     if (std.mem.eql(u8, id, "mist")) return "雾紫 · Mist";
     if (std.mem.eql(u8, id, "midnight")) return "午夜蓝";
@@ -1178,8 +1192,14 @@ pub fn name(id: []const u8) []const u8 {
     if (std.mem.eql(u8, id, "ayu-dark")) return "Ayu Dark";
     return id;
 }
-pub const TerminalDefaults = struct { foreground: u32, cursor: u32, selection: u32 };
+pub const TerminalDefaults = struct { foreground: u32, cursor: u32, selection: u32, selection_fg: ?u32 = null };
 pub fn terminalDefaults(id: []const u8) ?TerminalDefaults {
+    if (rex(id)) |preset| return .{
+        .foreground = preset.theme.fg,
+        .cursor = preset.theme.cursor,
+        .selection = preset.theme.selection.?,
+        .selection_fg = preset.theme.selection_fg,
+    };
     if (std.mem.eql(u8, id, "reference-light")) return .{ .foreground = 0x5b5b65ff, .cursor = 0x4f5ed9ff, .selection = 0xeaedfdff };
     if (std.mem.eql(u8, id, "mist")) return .{ .foreground = 0x625c70ff, .cursor = 0x6c5bd5ff, .selection = 0xe8e3faff };
     if (std.mem.eql(u8, id, "dark")) return .{ .foreground = 0xf4f4f5ff, .cursor = 0x9597f5ff, .selection = 0x6366f124 };

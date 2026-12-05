@@ -129,6 +129,7 @@ pub fn appendTextBlobForNode(
             .use_italic = t.use_italic_font,
             .use_monospace = t.use_monospace_font,
             .use_symbols = t.use_symbols_font,
+            .font_ligatures = t.font_ligatures,
             .wrap = t.wrap,
             .max_lines = t.max_lines,
         },
@@ -148,7 +149,7 @@ pub fn appendTextBlobForNode(
         blob.max_line_width = layout.max_line_width;
         blob.wrap_width = if (wrap_width > 0) wrap_width else layout.cached_available_width;
     } else {
-        const width = text_utils.measureSegmentWidthCtx(cx, t.content, t.font_size, t.font_weight, t.use_italic_font, t.use_monospace_font, t.font_family, t.use_symbols_font, t.monospace_char_width);
+        const width = text_utils.measureSegmentWidthCtx(cx, t.content, t.font_size, t.font_weight, t.use_italic_font, t.use_monospace_font, t.font_family, t.use_symbols_font, t.monospace_char_width, t.font_ligatures);
         blob.lines[0] = .{
             .byte_start = 0,
             .byte_end = @intCast(t.content.len),
@@ -189,16 +190,17 @@ test "single-line text blob keeps the renderer's font family and glyph options" 
         mono: bool = false,
         symbols: bool = false,
         cell: f32 = 0,
-        fn measure(raw: *anyopaque, content: []const u8, size: f32, weight: u16, italic: bool, mono: bool, family: u16, symbols: bool, cell: f32) ?f32 {
+        font_ligatures: ?bool = null,
+        fn measure(raw: *anyopaque, content: []const u8, size: f32, weight: u16, italic: bool, mono: bool, family: u16, symbols: bool, cell: f32, font_ligatures: ?bool) ?f32 {
             const self: *@This() = @ptrCast(@alignCast(raw));
             self.calls += 1;
-            self.valid = self.valid and std.mem.eql(u8, content, "本地 · zsh") and family == self.family and size == self.size and weight == self.weight and italic == self.italic and mono == self.mono and symbols == self.symbols and cell == self.cell;
+            self.valid = self.valid and std.mem.eql(u8, content, "本地 · zsh") and family == self.family and size == self.size and weight == self.weight and italic == self.italic and mono == self.mono and symbols == self.symbols and cell == self.cell and font_ligatures == self.font_ligatures;
             return 52.676;
         }
     };
     for ([_]Fixture{
         .{ .family = 7, .size = 12, .weight = 500 },
-        .{ .family = 19, .size = 14.5, .weight = 700, .italic = true, .mono = true, .symbols = true, .cell = 8.25 },
+        .{ .family = 19, .size = 14.5, .weight = 700, .italic = true, .mono = true, .symbols = true, .cell = 8.25, .font_ligatures = false },
     }) |value| {
         var fixture = value;
         const cx = try core.Cx.init(std.testing.allocator, std.testing.io);
@@ -207,7 +209,7 @@ test "single-line text blob keeps the renderer's font family and glyph options" 
         cx.text.font_resolve_ctx = &fixture;
         cx.setViewport(100, 40);
         cx.root = try core.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
-        const label = try core.text(cx, "本地 · zsh", .{ .font_family = fixture.family, .font_size = fixture.size, .font_weight = fixture.weight, .use_italic_font = fixture.italic, .use_monospace_font = fixture.mono, .use_symbols_font = fixture.symbols, .monospace_char_width = fixture.cell, .text_overflow = .ellipsis });
+        const label = try core.text(cx, "本地 · zsh", .{ .font_family = fixture.family, .font_size = fixture.size, .font_weight = fixture.weight, .use_italic_font = fixture.italic, .use_monospace_font = fixture.mono, .use_symbols_font = fixture.symbols, .monospace_char_width = fixture.cell, .font_ligatures = fixture.font_ligatures, .text_overflow = .ellipsis });
         label.setStyleInline(cx.allocator, .{ .width = .{ .px = 53 }, .height = .{ .px = 24 } });
         try cx.root.?.appendChild(cx.allocator, label);
         cx.layout();
@@ -216,6 +218,7 @@ test "single-line text blob keeps the renderer's font family and glyph options" 
         try std.testing.expectEqual(@as(usize, 1), cx.text_blob_store.blobs.items.len);
         const blob = cx.text_blob_store.get(0).?;
         try std.testing.expectEqual(fixture.family, blob.style_key.font_family);
+        try std.testing.expectEqual(fixture.font_ligatures, blob.style_key.font_ligatures);
         try std.testing.expectEqual(@as(f32, 52.676), blob.max_line_width);
         var saw_full_text = false;
         for (cx.display_list.items.items) |item| switch (item) {
@@ -233,7 +236,7 @@ test "single-line text blob retains measurement fallback without a drawn width" 
     const core = @import("../../core.zig");
     const Fixture = struct {
         calls: usize = 0,
-        fn measure(raw: *anyopaque, _: []const u8, _: f32, _: u16, _: bool, _: bool, _: u16, _: bool, _: f32) ?f32 {
+        fn measure(raw: *anyopaque, _: []const u8, _: f32, _: u16, _: bool, _: bool, _: u16, _: bool, _: f32, _: ?bool) ?f32 {
             const self: *@This() = @ptrCast(@alignCast(raw));
             self.calls += 1;
             return null;
@@ -496,7 +499,7 @@ pub fn appendDisplayLineWithSpans(
     }
     if (visual_only_spans) {
         const line_text = content[line_byte_start..line_byte_end];
-        if (cx.visualLine(line_text, font_size, base_fw, t.use_italic_font, t.font_family, t.use_monospace_font, t.use_symbols_font)) |visual_line| {
+        if (cx.visualLine(line_text, font_size, base_fw, t.use_italic_font, t.font_family, t.use_monospace_font, t.use_symbols_font, t.font_ligatures)) |visual_line| {
             const rect_storage = try cx.frame_allocator.alloc(@import("text_core").text_coordinates.SelectionRect, @max(visual_line.caret_stops.len, 1));
             const local_spans = try cx.frame_allocator.alloc(types.TextSpan, spans.len);
             var local_span_count: usize = 0;
@@ -548,6 +551,10 @@ pub fn appendDisplayLineWithSpans(
                     .font_family = t.font_family,
                     .use_symbols_font = t.use_symbols_font,
                     .font_smoothing = t.font_smoothing,
+                    .font_ligatures = t.font_ligatures,
+                    .bg_hint_rgba = t.bg_hint_rgba,
+                    .linear_correction = t.linear_correction,
+                    .display_p3 = t.display_p3,
                     .use_monospace_font = false,
                     .monospace_char_width = 0,
                     .use_italic_font = t.use_italic_font,
@@ -601,6 +608,7 @@ pub fn appendDisplayLineWithSpans(
             spans_inner: []const types.TextSpan,
             extra_advance: f32,
             fixed_monospace_char_width: f32,
+            font_ligatures: ?bool,
         ) f32 {
             if (seg_start >= seg_end) return 0;
             // Monospace + pure ASCII fast path, hits 99% in fixed-width scenarios.
@@ -630,6 +638,7 @@ pub fn appendDisplayLineWithSpans(
                         font_family_inner,
                         use_symbols_inner,
                         fixed_monospace_char_width,
+                        font_ligatures,
                     ) + extra_advance;
                 }
             }
@@ -643,7 +652,9 @@ pub fn appendDisplayLineWithSpans(
                 font_family_inner,
                 use_symbols_inner,
                 fixed_monospace_char_width,
+                font_ligatures,
             ) + extra_advance;
+            if (font_ligatures != null) return fallback;
             const start_w = text_layout.measurePrefixWidthRangeCached(
                 node_id,
                 content_version_inner,
@@ -703,6 +714,7 @@ pub fn appendDisplayLineWithSpans(
                 spans,
                 0,
                 t.monospace_char_width,
+                t.font_ligatures,
             );
             chunks[chunk_count] = .{
                 .kind = .gap,
@@ -742,6 +754,7 @@ pub fn appendDisplayLineWithSpans(
             spans,
             box_metrics.totalHorizontalAdvance(),
             t.monospace_char_width,
+            t.font_ligatures,
         );
         const seg_text_w = @max(0, seg_w - box_metrics.totalHorizontalAdvance());
         chunks[chunk_count] = .{
@@ -800,6 +813,7 @@ pub fn appendDisplayLineWithSpans(
             spans,
             0,
             t.monospace_char_width,
+            t.font_ligatures,
         );
         chunks[chunk_count] = .{
             .kind = .gap,
@@ -906,6 +920,10 @@ pub fn appendDisplayLineWithSpans(
                 .font_family = t.font_family,
                 .use_symbols_font = t.use_symbols_font,
                 .font_smoothing = t.font_smoothing,
+                .font_ligatures = t.font_ligatures,
+                .bg_hint_rgba = t.bg_hint_rgba,
+                .linear_correction = t.linear_correction,
+                .display_p3 = t.display_p3,
                 .use_monospace_font = head.use_monospace,
                 .monospace_char_width = t.monospace_char_width,
                 .use_italic_font = head.use_italic,
@@ -983,7 +1001,7 @@ pub fn appendDisplayEllipsisText(
     const font_weight = t.font_weight;
     const use_italic = t.use_italic_font;
     const ellipsis = "\xe2\x80\xa6";
-    const ellipsis_w = text_utils.measureSegmentWidthCtx(cx, ellipsis, font_size, font_weight, use_italic, t.use_monospace_font, t.font_family, t.use_symbols_font, t.monospace_char_width);
+    const ellipsis_w = text_utils.measureSegmentWidthCtx(cx, ellipsis, font_size, font_weight, use_italic, t.use_monospace_font, t.font_family, t.use_symbols_font, t.monospace_char_width, t.font_ligatures);
 
     var suffix: []const u8 = "";
     var suffix_start: u32 = @intCast(content.len);
@@ -1001,7 +1019,7 @@ pub fn appendDisplayEllipsisText(
         if (dot_pos) |dp| {
             suffix = content[dp..];
             suffix_start = @intCast(dp);
-            suffix_w = text_utils.measureSegmentWidthCtx(cx, suffix, font_size, font_weight, use_italic, t.use_monospace_font, t.font_family, t.use_symbols_font, t.monospace_char_width);
+            suffix_w = text_utils.measureSegmentWidthCtx(cx, suffix, font_size, font_weight, use_italic, t.use_monospace_font, t.font_family, t.use_symbols_font, t.monospace_char_width, t.font_ligatures);
         }
     }
 
@@ -1050,7 +1068,7 @@ pub fn appendDisplayEllipsisText(
         while (lo < hi) {
             const mid = lo + ((hi - lo + 1) / 2);
             const candidate_end: usize = boundaries[mid];
-            const w = text_utils.measureSegmentWidthCtx(cx, content[0..candidate_end], font_size, font_weight, use_italic, t.use_monospace_font, t.font_family, t.use_symbols_font, t.monospace_char_width);
+            const w = text_utils.measureSegmentWidthCtx(cx, content[0..candidate_end], font_size, font_weight, use_italic, t.use_monospace_font, t.font_family, t.use_symbols_font, t.monospace_char_width, t.font_ligatures);
             if (w <= prefix_budget) {
                 lo = mid;
             } else if (mid == 0) {
@@ -1060,11 +1078,11 @@ pub fn appendDisplayEllipsisText(
             }
         }
         prefix_end = boundaries[lo];
-        prefix_w = text_utils.measureSegmentWidthCtx(cx, content[0..prefix_end], font_size, font_weight, use_italic, t.use_monospace_font, t.font_family, t.use_symbols_font, t.monospace_char_width);
+        prefix_w = text_utils.measureSegmentWidthCtx(cx, content[0..prefix_end], font_size, font_weight, use_italic, t.use_monospace_font, t.font_family, t.use_symbols_font, t.monospace_char_width, t.font_ligatures);
     }
     if (prefix_end == 0 and prefix_range_end > 0 and content.len > 0) {
         prefix_end = @min(text_utils.nextUtf8Boundary(content, 0), prefix_range_end);
-        prefix_w = text_utils.measureSegmentWidthCtx(cx, content[0..prefix_end], font_size, font_weight, use_italic, t.use_monospace_font, t.font_family, t.use_symbols_font, t.monospace_char_width);
+        prefix_w = text_utils.measureSegmentWidthCtx(cx, content[0..prefix_end], font_size, font_weight, use_italic, t.use_monospace_font, t.font_family, t.use_symbols_font, t.monospace_char_width, t.font_ligatures);
     }
 
     const prefix = content[0..prefix_end];
@@ -1084,6 +1102,10 @@ pub fn appendDisplayEllipsisText(
                 .font_family = t.font_family,
                 .use_symbols_font = t.use_symbols_font,
                 .font_smoothing = t.font_smoothing,
+                .font_ligatures = t.font_ligatures,
+                .bg_hint_rgba = t.bg_hint_rgba,
+                .linear_correction = t.linear_correction,
+                .display_p3 = t.display_p3,
                 .use_monospace_font = t.use_monospace_font,
                 .monospace_char_width = t.monospace_char_width,
                 .use_italic_font = use_italic,
@@ -1106,6 +1128,10 @@ pub fn appendDisplayEllipsisText(
             .font_weight = font_weight,
             .use_symbols_font = false,
             .font_smoothing = t.font_smoothing,
+            .font_ligatures = t.font_ligatures,
+            .bg_hint_rgba = t.bg_hint_rgba,
+            .linear_correction = t.linear_correction,
+            .display_p3 = t.display_p3,
             .use_monospace_font = t.use_monospace_font,
             .monospace_char_width = t.monospace_char_width,
             .use_italic_font = use_italic,
@@ -1130,6 +1156,10 @@ pub fn appendDisplayEllipsisText(
                 .font_family = t.font_family,
                 .use_symbols_font = t.use_symbols_font,
                 .font_smoothing = t.font_smoothing,
+                .font_ligatures = t.font_ligatures,
+                .bg_hint_rgba = t.bg_hint_rgba,
+                .linear_correction = t.linear_correction,
+                .display_p3 = t.display_p3,
                 .use_monospace_font = t.use_monospace_font,
                 .monospace_char_width = t.monospace_char_width,
                 .use_italic_font = use_italic,
@@ -1216,6 +1246,10 @@ pub fn appendDisplayTextItemBorrowed(
                         .font_family = t.font_family,
                         .use_symbols_font = t.use_symbols_font,
                         .font_smoothing = t.font_smoothing,
+                        .font_ligatures = t.font_ligatures,
+                        .bg_hint_rgba = t.bg_hint_rgba,
+                        .linear_correction = t.linear_correction,
+                        .display_p3 = t.display_p3,
                         .use_monospace_font = t.use_monospace_font,
                         .monospace_char_width = t.monospace_char_width,
                         .use_italic_font = t.use_italic_font,
@@ -1243,7 +1277,7 @@ pub fn appendDisplayTextItemBorrowed(
     const avail_w = exec_state.render_w - exec_state.pad_left - exec_state.pad_right;
     const need_ellipsis = t.text_overflow != .clip and t.content.len > 0 and t.spans.len == 0;
     if (need_ellipsis) {
-        const full_w = if (cx.text_blob_store.get(blob_id)) |blob| blob.max_line_width else text_utils.measureSegmentWidthCtx(cx, t.content, t.font_size, t.font_weight, t.use_italic_font, t.use_monospace_font, t.font_family, t.use_symbols_font, t.monospace_char_width);
+        const full_w = if (cx.text_blob_store.get(blob_id)) |blob| blob.max_line_width else text_utils.measureSegmentWidthCtx(cx, t.content, t.font_size, t.font_weight, t.use_italic_font, t.use_monospace_font, t.font_family, t.use_symbols_font, t.monospace_char_width, t.font_ligatures);
         if (full_w > avail_w) {
             try appendDisplayEllipsisText(
                 cx,
@@ -1262,7 +1296,7 @@ pub fn appendDisplayTextItemBorrowed(
     // Single line (no wrapping) also offsets per text_align; returns alignLineOffset = 0 on
     // overflow (ellipsis handled above).
     const single_x = if (t.text_align == .start or t.content.len == 0) exec_state.pad_left else blk: {
-        const full_w = if (cx.text_blob_store.get(blob_id)) |blob| blob.max_line_width else text_utils.measureSegmentWidthCtx(cx, t.content, t.font_size, t.font_weight, t.use_italic_font, t.use_monospace_font, t.font_family, t.use_symbols_font, t.monospace_char_width);
+        const full_w = if (cx.text_blob_store.get(blob_id)) |blob| blob.max_line_width else text_utils.measureSegmentWidthCtx(cx, t.content, t.font_size, t.font_weight, t.use_italic_font, t.use_monospace_font, t.font_family, t.use_symbols_font, t.monospace_char_width, t.font_ligatures);
         break :blk exec_state.pad_left + text_layout.alignLineOffset(t.text_align, avail_w, full_w);
     };
     if (t.spans.len > 0) {
@@ -1298,6 +1332,10 @@ pub fn appendDisplayTextItemBorrowed(
             .font_family = t.font_family,
             .use_symbols_font = t.use_symbols_font,
             .font_smoothing = t.font_smoothing,
+            .font_ligatures = t.font_ligatures,
+            .bg_hint_rgba = t.bg_hint_rgba,
+            .linear_correction = t.linear_correction,
+            .display_p3 = t.display_p3,
             .use_monospace_font = t.use_monospace_font,
             .monospace_char_width = t.monospace_char_width,
             .use_italic_font = t.use_italic_font,

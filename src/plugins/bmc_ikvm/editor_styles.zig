@@ -38,7 +38,7 @@ pub fn action(primary: bool) ui.BoxStyle {
     var value = host.button(0, 34, primary);
     value.width = .{ .fit = .{} };
     value.padding = .{ .left = 14, .right = 14, .top = 8, .bottom = 8 };
-    value.border.?.radius = 8;
+    value.corner_radius = 8;
     value.font_size = 12;
     value.font_weight = 500;
     value.text_color = if (primary) host.action(true).color else theme.current().fg_2;

@@ -1684,7 +1684,7 @@ pub const Workspace = struct {
             };
             advance.* = @ceil(line.width);
         }
-        self.header_width = @max(0, self.cx.viewport.width - 2 * @import("shell_styles.zig").outer);
+        self.header_width = @max(0, self.cx.viewport.width - 2 * @import("shell_styles.zig").layoutMetrics().outer);
         self.strip_geometry = try tab_layout.calculateBudget(self.tab_budget orelse @max(0, self.header_width - 272), self.strip_advances.items, self.strip_widths.items, self.strip_offset);
         if (self.reveal_active) {
             if (self.model.active) |id| {
@@ -1791,6 +1791,7 @@ pub const Workspace = struct {
             tooltip.trigger.style.width = .fill();
             tooltip.trigger.style.height = .fill();
             const tab_box = try ui.box(self.cx, tab_styles.tab(width, active, ordinal == 0 and !overflow), .{});
+            @import("shell_styles.zig").markGlass(tab_box);
             if (group_id) |id| {
                 const marker = try ui.box(self.cx, tab_styles.groupMarker(self.groupTabColor(id) orelse app_theme.current().accent), .{});
                 marker.meta.ownership.meta.test_id = "tabs.group_marker";
@@ -2044,7 +2045,7 @@ pub const Workspace = struct {
         const shell = @import("shell_styles.zig");
         // Keep the trigger's horizontal anchor, with the popup below the
         // title card (Figma 259:238985 y62 = title bottom54 + offset8).
-        return .{ .x = rect.x, .y = rect.y, .w = rect.w, .h = @max(rect.h, shell.outer + shell.title_height - rect.y) };
+        return .{ .x = rect.x, .y = rect.y, .w = rect.w, .h = @max(rect.h, shell.layoutMetrics().outer + shell.title_height - rect.y) };
     }
     fn pickerActivate(context: *anyopaque, id: identity.TabId) void {
         const self: *Workspace = @ptrCast(@alignCast(context));
@@ -2184,10 +2185,23 @@ pub const Workspace = struct {
             node.close.setOpacity(if (show) 1 else 0);
             node.close.setHitTestVisible(show);
             node.close.setFocusable(show);
-            node.node.setBackground(if (self.model.active == node.tab_id) app_theme.current().selection else if (cell.hovered) app_theme.states().hover else ui.Color.TRANSPARENT);
+            node.node.setBackground(tab_styles.tabBackground(self.model.active == node.tab_id, cell.hovered));
             return;
         };
     }
+    /// Focus changes only repaint existing capsules; drag and focus ownership
+    /// remain on the existing nodes.
+    pub fn repaintTabGlass(self: *Workspace) void {
+        for (self.tab_nodes.items) |entry| {
+            const active = self.model.active == entry.tab_id;
+            const style = tab_styles.tab(entry.node.style.width.px, active, false);
+            entry.node.setBackground(tab_styles.tabBackground(active, entry.select_ctx.hovered));
+            @import("shell_styles.zig").applyGlass(self.allocator, entry.node, style.glass);
+            const shadows: ui.ShadowList = if (style.shadow) |shadow| ui.ShadowList.of(&.{shadow}) else .{};
+            entry.node.setStyleInline(self.allocator, .{ .border = style.border, .shadows = shadows });
+        }
+    }
+
     /// Context menus own the pointer until dismissed; a stationary pointer
     /// must leave and re-enter its tab before showing another hover hint.
     pub fn setTabMenuOpen(self: *Workspace, open: bool) void {
@@ -2791,7 +2805,7 @@ pub const Workspace = struct {
         if (self.group_tab_menu == null) {
             const state = try self.scope.createState(GroupTabMenu, .{ .workspace = self, .open = try self.scope.createSignal(bool, false) });
             const popup = try ui.widgets.Popover(.{ .open = state.open, .trigger = .manual, .position = .bottom_start, .width = 208, .group = @import("floating_surface.zig").workspace_popup, .anchor = .{ .virtual = .{ .ctx = state, .getRect = GroupTabMenu.rect } } }).mount(self.scope, self.cx);
-            popup.content.setStyleInline(self.allocator, .{ .padding = ui.Padding.all(6), .gap = 2, .background = app_theme.current().overlay, .glass = app_theme.overlayGlass(), .border = .{ .radius = 10 } });
+            popup.content.setStyleInline(self.allocator, .{ .padding = ui.Padding.all(6), .gap = 2, .background = app_theme.current().overlay, .glass = app_theme.popoverGlass(), .border = .{ .radius = 10 } });
             popup.content.meta.ownership.meta.test_id = "groups.tab.menu";
             inline for (.{ .{ "重命名会话组", "groups.tab.rename", GroupTabMenu.rename }, .{ "页签颜色", "groups.tab.color", GroupTabMenu.color }, .{ "全部左右排列", "groups.tab.side", GroupTabMenu.side }, .{ "全部上下排列", "groups.tab.stack", GroupTabMenu.stack }, .{ "断开并关闭会话组…", "groups.tab.close", GroupTabMenu.close } }) |item| {
                 const button = try ui.widgets.Button(.{ .label = item[0], .variant = .ghost, .base_style = @as(ui.BoxStyle, .{ .width = .fill(), .height = .{ .px = 30 }, .font_size = 12 }), .on_click = self.cx.on(GroupTabMenu, state, item[2]) }).mount(popup.scope, self.cx);
@@ -4327,7 +4341,7 @@ pub const Workspace = struct {
         const card = modal.dialog;
         card.setStyleInline(cx.allocator, .{
             .background = app_theme.current().overlay,
-            .glass = app_theme.overlayGlass(),
+            .glass = app_theme.popoverGlass(),
             .border = .{ .width = 0, .color = ui.Color.rgba(19, 69, 246, 26), .radius = 12 },
             .shadow = .{ .blur = 44, .offset_y = 16, .color = ui.Color.rgba(15, 23, 42, 36) },
         });
@@ -4828,7 +4842,7 @@ pub const Workspace = struct {
         const card = modal.dialog;
         card.setStyleInline(cx.allocator, .{
             .background = app_theme.current().overlay,
-            .glass = app_theme.overlayGlass(),
+            .glass = app_theme.popoverGlass(),
             .border = .{ .width = 0, .color = p.border, .radius = 12 },
             .shadow = .{ .blur = 28, .offset_y = 10, .color = ui.Color.rgba(15, 23, 42, 70) },
         });
@@ -5210,6 +5224,8 @@ pub const Workspace = struct {
     /// Presentation only; SessionHost has already assigned this exact owner.
     /// No HostConfig or process creation is allowed in this path.
     fn applyTerminalTypography(self: *Workspace, terminal: *TerminalViewNode) !void {
+        terminal.setTextRendering(self.app_config.ui);
+        terminal.setLetterSpacing(self.app_config.ui.letter_spacing);
         if (self.terminal_typography_resolver) |resolve| return resolve(terminal, self.app_config.ui);
         try terminal.setTypographyFamily(self.app_config.ui.font_size, self.app_config.ui.line_height, fontWeight(self.app_config.ui.font_weight), self.app_config.ui.font_family, if (self.font_family_resolver) |resolve| resolve(self.app_config.ui.font_family) else 0);
     }
@@ -6481,7 +6497,7 @@ pub const Workspace = struct {
             workspace.drainCloseReceipts();
             if (workspace.pollGroupWorkspace()) return .needs_layout;
             if ((workspace.close_others_keep != null or workspace.window_close_request != null) and (workspace.confirming_id == null or workspace.window_close_reconcile)) workspace.continueCloseOthers();
-            if (workspace.header_width != @max(0, workspace.cx.viewport.width - 2 * @import("shell_styles.zig").outer)) {
+            if (workspace.header_width != @max(0, workspace.cx.viewport.width - 2 * @import("shell_styles.zig").layoutMetrics().outer)) {
                 workspace.reveal_active = true;
                 workspace.tab_rebuild_pending = true;
             }
@@ -8599,7 +8615,7 @@ test "mixed tab group identity unifies drag cursor rollback ordinals picker and 
     try std.testing.expectEqual(ui.Color.TRANSPARENT, workspace.tab_nodes.items[1].node.getBackground());
     Workspace.tabLeave(workspace.tab_nodes.items[1].select_ctx);
     try std.testing.expectEqual(ui.Color.TRANSPARENT, workspace.tab_nodes.items[1].node.getBackground());
-    try std.testing.expectEqual(app_theme.current().selection, workspace.tab_nodes.items[2].node.getBackground());
+    try std.testing.expectEqual(tab_styles.tabBackground(true, false), workspace.tab_nodes.items[2].node.getBackground());
     workspace.activateTabId(group_tab);
     try workspace.renderTabBar();
     cx.layout();
@@ -8936,7 +8952,8 @@ test "material workspace confirmation cards retain overlay alpha and blur across
             _ = cx.render();
             for ([_]*ui.Node{ workspace.confirm_card.?, workspace.host_key_card.? }) |card| {
                 try std.testing.expectEqual(app_theme.current().overlay, card.getBackground());
-                try std.testing.expectEqual(@max(12, b), card.style.backdrop_blur());
+                try std.testing.expectEqual(app_theme.popoverGlass().backdrop_blur, card.style.backdrop_blur());
+                try std.testing.expect(!card.style.glass_params().?.capture_current_target);
             }
             try std.testing.expectEqual(ids, .{ workspace.confirm_card.?.id, workspace.host_key_card.?.id });
         }

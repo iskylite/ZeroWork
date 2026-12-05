@@ -449,10 +449,27 @@ static CTFontRef createPreferredSymbolFallbackFontForBaseFont(CTFontRef baseFont
     return createFontWithWeight(fontSize, fontWeight);
 }
 
-static NSAttributedString* createAttributedStringWithPreferredSymbolFallback(NSString *text, CTFontRef baseFont) {
-    NSDictionary *attrs = @{
-        (id)kCTFontAttributeName: (__bridge id)baseFont
-    };
+// Programming fonts such as Fira Code and JetBrains Mono use OpenType contextual
+// alternates. kCTLigatureAttributeName alone leaves those substitutions enabled.
+static CTFontRef copyFontWithoutContextualLigatures(CTFontRef font) {
+    NSArray *features = @[
+        @{ (id)kCTFontOpenTypeFeatureTag: @"calt", (id)kCTFontOpenTypeFeatureValue: @0 },
+        @{ (id)kCTFontOpenTypeFeatureTag: @"clig", (id)kCTFontOpenTypeFeatureValue: @0 },
+    ];
+    CTFontDescriptorRef descriptor = CTFontDescriptorCreateWithAttributes(
+        (__bridge CFDictionaryRef)@{ (id)kCTFontFeatureSettingsAttribute: features });
+    CTFontRef result = CTFontCreateCopyWithAttributes(font, 0, NULL, descriptor);
+    CFRelease(descriptor);
+    return result;
+}
+
+static NSAttributedString* createAttributedStringWithPreferredSymbolFallback(NSString *text, CTFontRef baseFont, int ligatures) {
+    CTFontRef configuredFont = ligatures == 0 ? copyFontWithoutContextualLigatures(baseFont) : NULL;
+    id fontAttribute = (__bridge id)(configuredFont ?: baseFont);
+    NSDictionary *attrs = ligatures < 0
+        ? @{ (id)kCTFontAttributeName: fontAttribute }
+        : @{ (id)kCTFontAttributeName: fontAttribute, (id)kCTLigatureAttributeName: @(ligatures) };
+    if (configuredFont) CFRelease(configuredFont);
     NSMutableAttributedString *attr = [[NSMutableAttributedString alloc] initWithString:text
                                                                              attributes:attrs];
 
@@ -539,7 +556,7 @@ static NSAttributedString* createAttributedStringWithPreferredSymbolFallback(NSS
 }
 
 /// Measure UTF-8 text width using an existing CTFontRef (no font creation/release)
-float coretext_measure_text_width_with_font(void* font_ptr, const char* text, int len) {
+float coretext_measure_text_width_with_font(void* font_ptr, const char* text, int len, int ligatures) {
     @autoreleasepool {
         if (!font_ptr || !text || len <= 0) return 0.0f;
 
@@ -547,7 +564,7 @@ float coretext_measure_text_width_with_font(void* font_ptr, const char* text, in
         if (!nsText || nsText.length == 0) return 0.0f;
 
         CTFontRef font = (CTFontRef)font_ptr;
-        NSAttributedString *attr = createAttributedStringWithPreferredSymbolFallback(nsText, font);
+        NSAttributedString *attr = createAttributedStringWithPreferredSymbolFallback(nsText, font, ligatures);
         CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)attr);
         double width = CTLineGetTypographicBounds(line, NULL, NULL, NULL);
 
@@ -779,7 +796,7 @@ int coretext_rasterize_glyph_ex(
         *out_height = height;
         // Bearings are in physical pixels (match bitmap + 1px padding)
         *out_bearing_x = (int)origin_x_px_floor - 1;
-        // bearing_y = height - baseline_y; baseline_y = 1 - origin_y_px_floor
+        // Keep the bearing relative to the integer origin; the phase is in the bitmap.
         *out_bearing_y = (int)height - 1 + (int)origin_y_px_floor;
 
         // Color glyphs use BGRA premultiplied context: DeviceGray + AlphaNone only
@@ -840,10 +857,9 @@ int coretext_rasterize_glyph_ex(
         CGContextSetShouldSubpixelQuantizeFonts(ctx, false);
 
         // Position glyph (in logical coordinates; CTM handles scaling).
-        // R6: subpixel offset passed via precise positioning to CoreText
         CGPoint position = CGPointMake(
-            (-origin_x_px_floor + 1.0f) / scale,
-            (-origin_y_px_floor + 1.0f) / scale
+            (-origin_x_px_floor + subpixel_offset_x + 1.0f) / scale,
+            (-origin_y_px_floor + subpixel_offset_y + 1.0f) / scale
         );
 
         // Draw glyph
@@ -962,7 +978,8 @@ int coretext_line_caret_stops(
     const unsigned int* boundaries,
     unsigned int boundary_count,
     CoreTextCaretStop* out_stops,
-    CoreTextLineMetrics* out_metrics
+    CoreTextLineMetrics* out_metrics,
+    int ligatures
 ) {
     @autoreleasepool {
         if (!font_ptr || !text || !boundaries || !out_stops || !out_metrics || boundary_count == 0) {
@@ -971,7 +988,7 @@ int coretext_line_caret_stops(
 
         NSString *nsText = zenitCTStringFromUTF8(text, text_len);
         if (!nsText) return -1;
-        NSAttributedString *attr = createAttributedStringWithPreferredSymbolFallback(nsText, (CTFontRef)font_ptr);
+        NSAttributedString *attr = createAttributedStringWithPreferredSymbolFallback(nsText, (CTFontRef)font_ptr, ligatures);
         CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)attr);
         if (!line) return -1;
 
@@ -1040,7 +1057,8 @@ int coretext_shape_text(
     unsigned int text_len,
     CoreTextShapedGlyph** out_glyphs,
     unsigned int* out_count,
-    int synthetic_italic
+    int synthetic_italic,
+    int ligatures
 ) {
     @autoreleasepool {
         CTFontRef font = (CTFontRef)font_ptr;
@@ -1053,7 +1071,7 @@ int coretext_shape_text(
             return -1;
         }
 
-        NSAttributedString *attrStr = createAttributedStringWithPreferredSymbolFallback(nsText, font);
+        NSAttributedString *attrStr = createAttributedStringWithPreferredSymbolFallback(nsText, font, ligatures);
 
         // Create line and get glyph runs
         CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)attrStr);

@@ -148,6 +148,7 @@ pub fn mount(cx: *ui.Cx, scope: *ui.Scope, model: *Model, hooks: Hooks) !View {
     qctx.original_blur = input.input_container.behavior.events.on_blur;
     input.input_container.behavior.events.on_focus = .{ .callback = QueryCtx.focused, .context = qctx };
     input.input_container.behavior.events.on_blur = .{ .callback = QueryCtx.blurred, .context = qctx };
+    try @import("search_glass.zig").bindWell(cx, scope, input.input_container, input);
     try row.appendChild(cx.allocator, input.node);
     const count = try ui.text(cx, "0/0", styles.counter());
     count.setStyleInline(cx.allocator, styles.counterBox());

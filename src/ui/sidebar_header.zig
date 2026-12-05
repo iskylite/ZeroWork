@@ -4,6 +4,8 @@ const ui = @import("ui");
 const host = @import("sidebar_view.zig");
 const S = host.styles;
 const T = S.theme;
+const search_glass = @import("search_glass.zig");
+const shell = @import("shell_styles.zig");
 const icon_size: f32 = 17;
 
 pub const Config = struct {
@@ -56,6 +58,7 @@ pub const View = struct {
         const hover = try scope.createSignal(?ui.BoxStyle, .{ .background = T.states().hover });
         const query = config.value orelse try scope.createText("", .{});
         const input = try mountSearchInput(cx, scope, query, config.on_search_changed, config.search_placeholder);
+        search_glass.bindInput(input);
         input.node.meta.ownership.meta.test_id = try testId(scope, config.id_prefix, ".search");
         input.node.setDisplay(.none);
         const search_box = try ui.box(cx, .{ .width = .{ .px = 24 }, .height = .{ .px = 24 }, .direction = .row, .align_items = .center, .border = .{ .radius = 8 }, .min_width = 0, .overflow = .hidden, .flex_shrink = 0 }, .{});
@@ -78,6 +81,13 @@ pub const View = struct {
             fn run(ctx: anytype) void {
                 _ = ctx.value.get();
                 ctx.view.syncSearchClear();
+            }
+        }.run);
+        const search_focus = try ui.hooks.useFocusState(scope, cx, input.input_container);
+        try scope.createEffect(.{ .view = self, .focused = search_focus.focused, .preferences = try cx.a11yPreferencesSignal(scope) }, struct {
+            fn run(ctx: anytype) void {
+                _ = ctx.preferences.get();
+                ctx.view.paintSearch(ctx.focused.get());
             }
         }.run);
         try scope.createEffect(.{ .view = self, .theme = try cx.themeSignal(scope) }, struct {
@@ -112,7 +122,7 @@ pub const View = struct {
             self.search_input.node.setDisplay(.flex);
             self.search_box.setStyle(self.cx.allocator, .height, .{ .px = 30 });
             self.search_box.setStyle(self.cx.allocator, .padding, .{ .left = 8 });
-            self.search_box.setBackground(self.colors.well_border);
+            self.paintSearch(true);
             self.cx.setFocus(self.search_input.input_container);
         } else {
             if (self.query.peek().len != 0) {
@@ -143,11 +153,20 @@ pub const View = struct {
         self.search_clear.setDisplay(if (self.expanded and self.query.peek().len != 0) .flex else .none);
     }
 
+    fn paintSearch(self: *View, focused: bool) void {
+        if (self.expanded or self.animating) {
+            search_glass.paint(self.search_box, self.cx.allocator, focused);
+        } else {
+            shell.applyGlass(self.cx.allocator, self.search_box, null);
+            self.search_box.setStyleInline(self.cx.allocator, .{ .background = ui.Color.TRANSPARENT, .border = .{ .radius = 8 } });
+        }
+    }
+
     fn animateSearch(self: *View) bool {
         if (!self.animating) return false;
         const target: f32 = if (self.expanded) @max(24, self.header.globalRect().w - icon_size - self.create_slot.globalRect().w - 2 * self.header.style.gap) else 24;
         const elapsed = @max(0, self.cx.frame_time_ms - self.start_ms);
-        const progress: f32 = @floatCast(@min(1, elapsed / 200.0));
+        const progress: f32 = if (ui.a11y.preferences.reduceMotion()) 1 else @floatCast(@min(1, elapsed / 200.0));
         const eased = 1 - (1 - progress) * (1 - progress);
         const width = self.start_width + (target - self.start_width) * eased;
         const changed = @abs(width - self.search_width) > 0.01;
@@ -163,7 +182,7 @@ pub const View = struct {
             } else {
                 self.search_box.setStyle(self.cx.allocator, .height, .{ .px = 24 });
                 self.search_box.setStyle(self.cx.allocator, .padding, .{});
-                self.search_box.setBackground(ui.Color.TRANSPARENT);
+                self.paintSearch(false);
                 self.title.setDisplay(.flex);
             }
             return true;
@@ -186,7 +205,7 @@ pub const View = struct {
         self.colors = T.current();
         self.tint.set(self.colors.fg_2);
         self.hover.set(.{ .background = T.states().hover });
-        self.search_box.setBackground(if (self.expanded or self.animating) self.colors.well_border else ui.Color.TRANSPARENT);
+        self.paintSearch(self.search_input.state.focused);
         self.search_input.state.tokens = self.cx.tokens;
         self.search_input.state.placeholder_color = self.colors.fg_2;
         self.search_input.state.dirty = true;

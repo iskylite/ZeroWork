@@ -9,7 +9,7 @@ pub fn selectedFill() ui.Color {
     return theme.popupSelection();
 }
 pub fn panel() ui.BoxStyle {
-    return .{ .width = .{ .px = width }, .height = .{ .fit = .{} }, .direction = .column, .padding = .{}, .background = theme.current().overlay, .glass = theme.overlayGlass(), .border = .{ .width = 0, .radius = 14 }, .shadow = .{ .offset_y = 24, .blur = 48, .color = theme.current().shadow }, .overflow = .hidden, .flex_shrink = 0 };
+    return .{ .width = .{ .px = width }, .height = .{ .fit = .{} }, .direction = .column, .padding = .{}, .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .border = .{ .width = 0.75, .color = theme.glassRim(), .radius = 14 }, .shadow = theme.floatingPaneShadow(), .overflow = .hidden, .flex_shrink = 0 };
 }
 pub fn header() ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .px = 48 }, .padding = .{ .left = 16, .right = 14 }, .direction = .row, .align_items = .center, .gap = 6, .flex_shrink = 0 };

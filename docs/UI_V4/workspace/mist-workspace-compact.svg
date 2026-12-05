@@ -10,20 +10,24 @@
   "preview_scale": 2,
   "theme": "reference-light",
   "specification": "mist-design.md",
-  "measurements": "../../../artifacts/ui-v4/spacing-measurements.json",
   "requirements": "../standards/DESIGN_REQUIREMENTS.md",
   "style_guide": "../standards/STYLE_GUIDE.md",
   "native_implementation_changed": true,
   "visible_annotations": false,
   "window": {
-    "outer_margin": 12,
+    "density": "compact",
+    "outer_margin": 6,
     "sidebar_width": 220,
-    "sidebar_to_workspace": 24
+    "sidebar_to_workspace": 8,
+    "card_radius": 10
   },
   "toolbar": {
-    "top": 12,
+    "top": 6,
     "height": 36,
     "radius": 18,
+    "gap_to_content": 6,
+    "behavior": "always",
+    "visibility": "docked",
     "button_hit": [
       28,
       28
@@ -77,25 +81,24 @@
   },
   "terminal": {
     "viewport": [
-      256,
-      60,
-      592,
-      408
+      234,
+      48,
+      620,
+      426
     ],
     "text_bounds": [
-      272,
-      76,
-      560,
-      376
+      242,
+      54,
+      604,
+      414
     ],
     "padding": [
-      16,
-      16,
-      16,
-      16
+      6,
+      8,
+      6,
+      8
     ],
-    "toolbar_to_viewport_gap": 12,
-    "first_visible_glyph_top": 76,
+    "first_visible_glyph_top": 54,
     "scroll": "existing_terminal_document",
     "font_preferences": "preserve_existing_user_settings"
   },
@@ -106,8 +109,8 @@
     ],
     "dot_diameter": 3,
     "dot_gap": 4,
-    "center_x": 552.0,
-    "center_y": 62.0,
+    "center_x": 544.0,
+    "center_y": 48.0,
     "placement": "center_between_visible_toolbar_bottom_and_first_terminal_glyph_top",
     "flow": "absolute_overlay_no_reserved_row",
     "material": "existing_transparent_glass",
@@ -123,6 +126,9 @@
     "host_row_height": 36,
     "host_row_pitch": 37,
     "footer_height": 34,
+    "footer_radius": 10,
+    "search_height": 32,
+    "search_radius": 16,
     "route_badge": "always_visible_count_in_icon_corner",
     "operations": "preserve_existing_search_creation_grouping_and_connection_actions"
   },
@@ -200,23 +206,114 @@ text{font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Helvetica Neue'
   <path d="m6 9 6 6 6-6" />
 </g></symbol><symbol id="sidebar-chevron" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
   <path d="m9 18 6-6-6-6" />
-</g></symbol><filter id="mist-raised" x="-50%" y="-60%" width="200%" height="240%"><feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#18181B" flood-opacity=".07"/></filter><filter id="mist-sidebar-shadow" x="-12%" y="-3%" width="130%" height="108%"><feDropShadow dx="1" dy="2" stdDeviation="5" flood-color="#18181B" flood-opacity=".055"/></filter><clipPath id="window.clip"><rect width="860" height="480" rx="18"/></clipPath><clipPath id="sidebar.list.clip"><rect x="22" y="114" width="200" height="286"/></clipPath><clipPath id="terminal.text.clip"><rect x="272" y="76" width="560" height="376"/></clipPath></defs><g clip-path="url(#window.clip)">
+</g></symbol><filter id="mist-raised" x="-50%" y="-60%" width="200%" height="240%"><feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#18181B" flood-opacity=".07"/></filter><filter id="mist-sidebar-shadow" x="-12%" y="-3%" width="130%" height="108%"><feDropShadow dx="1" dy="2" stdDeviation="5" flood-color="#18181B" flood-opacity=".055"/></filter><linearGradient id="mist-pane" x2="0" y2="1"><stop stop-color="#FAFAFC"/><stop offset="1" stop-color="#FFFFFF"/></linearGradient><linearGradient id="mist-glass" x2="0" y2="1"><stop stop-color="#FFFFFF" stop-opacity=".98"/><stop offset="1" stop-color="#F2F2F7" stop-opacity=".81"/></linearGradient><linearGradient id="mist-selection" x2="0" y2="1"><stop stop-color="#F6F7FF"/><stop offset=".22" stop-color="#EAEDFD"/><stop offset="1" stop-color="#DFE3FB"/></linearGradient><symbol id="patch-arrow-down" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M12 5v14" />
+  <path d="m19 12-7 7-7-7" />
+</g></symbol><symbol id="patch-arrow-up" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="m5 12 7-7 7 7" />
+  <path d="M12 19V5" />
+</g></symbol><symbol id="patch-bell" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M10.268 21a2 2 0 0 0 3.464 0" />
+  <path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326" />
+</g></symbol><symbol id="patch-bot" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M12 8V4H8" />
+  <rect width="16" height="12" x="4" y="8" rx="2" />
+  <path d="M2 14h2" />
+  <path d="M20 14h2" />
+  <path d="M15 13v2" />
+  <path d="M9 13v2" />
+</g></symbol><symbol id="patch-chevron-left" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="m15 18-6-6 6-6" />
+</g></symbol><symbol id="patch-chevron-right" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="m9 18 6-6-6-6" />
+</g></symbol><symbol id="patch-download" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M12 15V3" />
+  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+  <path d="m7 10 5 5 5-5" />
+</g></symbol><symbol id="patch-file-text" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" />
+  <path d="M14 2v5a1 1 0 0 0 1 1h5" />
+  <path d="M10 9H8" />
+  <path d="M16 13H8" />
+  <path d="M16 17H8" />
+</g></symbol><symbol id="patch-folder" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
+</g></symbol><symbol id="patch-info" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <circle cx="12" cy="12" r="10" />
+  <path d="M12 16v-4" />
+  <path d="M12 8h.01" />
+</g></symbol><symbol id="patch-keyboard" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M10 8h.01" />
+  <path d="M12 12h.01" />
+  <path d="M14 8h.01" />
+  <path d="M16 12h.01" />
+  <path d="M18 8h.01" />
+  <path d="M6 8h.01" />
+  <path d="M7 16h10" />
+  <path d="M8 12h.01" />
+  <rect width="20" height="16" x="2" y="4" rx="2" />
+</g></symbol><symbol id="patch-layers" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z" />
+  <path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12" />
+  <path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17" />
+</g></symbol><symbol id="patch-messages-square" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M16 10a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 14.286V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+  <path d="M20 9a2 2 0 0 1 2 2v10.286a.71.71 0 0 1-1.212.502l-2.202-2.202A2 2 0 0 0 17.172 19H10a2 2 0 0 1-2-2v-1" />
+</g></symbol><symbol id="patch-network" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <rect x="16" y="16" width="6" height="6" rx="1" />
+  <rect x="2" y="16" width="6" height="6" rx="1" />
+  <rect x="9" y="2" width="6" height="6" rx="1" />
+  <path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3" />
+  <path d="M12 12V8" />
+</g></symbol><symbol id="patch-palette" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z" />
+  <circle cx="13.5" cy="6.5" r=".5" fill="currentColor" />
+  <circle cx="17.5" cy="10.5" r=".5" fill="currentColor" />
+  <circle cx="6.5" cy="12.5" r=".5" fill="currentColor" />
+  <circle cx="8.5" cy="7.5" r=".5" fill="currentColor" />
+</g></symbol><symbol id="patch-puzzle" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z" />
+</g></symbol><symbol id="patch-search" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="m21 21-4.34-4.34" />
+  <circle cx="11" cy="11" r="8" />
+</g></symbol><symbol id="patch-server" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <rect width="20" height="8" x="2" y="2" rx="2" ry="2" />
+  <rect width="20" height="8" x="2" y="14" rx="2" ry="2" />
+  <line x1="6" x2="6.01" y1="6" y2="6" />
+  <line x1="6" x2="6.01" y1="18" y2="18" />
+</g></symbol><symbol id="patch-settings" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" />
+  <circle cx="12" cy="12" r="3" />
+</g></symbol><symbol id="patch-terminal" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M12 19h8" />
+  <path d="m4 17 6-6-6-6" />
+</g></symbol><symbol id="patch-user-round" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <circle cx="12" cy="8" r="5" />
+  <path d="M20 21a8 8 0 0 0-16 0" />
+</g></symbol><symbol id="patch-x" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M18 6 6 18" />
+  <path d="m6 6 12 12" />
+</g></symbol><symbol id="patch-up" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="m5 12 7-7 7 7" />
+  <path d="M12 19V5" />
+</g></symbol><symbol id="patch-down" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M12 5v14" />
+  <path d="m19 12-7 7-7-7" />
+</g></symbol><filter id="mist-modal-shadow" x="-12%" y="-12%" width="124%" height="130%"><feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#18181B" flood-opacity=".18"/></filter><clipPath id="window.clip"><rect width="860" height="480" rx="18"/></clipPath><clipPath id="sidebar.list.clip"><rect x="22" y="114" width="200" height="331"/></clipPath><clipPath id="terminal.text.clip"><rect x="242" y="54" width="604" height="414"/></clipPath></defs><g clip-path="url(#window.clip)">
 <rect id="window.background" x="0" y="0" width="860" height="480" rx="0" fill="#FFFFFF" />
-<!-- workspace.sidebar：x12 y12 w220 h456；搜索/新建沿用已有行为，协议文字 Tag 不显示。 -->
 <g id="workspace.sidebar" >
-<rect id="sidebar.surface" x="12" y="12" width="220" height="456" rx="16" fill="#F6F6F7" filter="url(#mist-sidebar-shadow)"/>
-<rect x="12.5" y="12.5" width="219" height="455" rx="15.5" fill="none" stroke="#FFFFFF" stroke-width="1"/>
-<g id="window.native-controls" >
+<rect id="sidebar.surface" x="6" y="6" width="220" height="468" rx="10" fill="#F6F6F7" filter="url(#mist-sidebar-shadow)" stroke="#FFFFFF" stroke-width=".75"/>
+<g id="window.native-controls" transform="translate(0 -6)">
 <circle cx="40" cy="30" r="6" fill="#FF5F57" />
 <circle cx="60" cy="30" r="6" fill="#FEBC2E" />
 <circle cx="80" cy="30" r="6" fill="#28C840" />
 </g>
-<g id="sidebar.collapse" >
+<g id="sidebar.collapse" transform="translate(-6 -6)">
 <title>隐藏侧栏 ⌘B</title>
 <rect id="sidebar.collapse.hit" x="198" y="18" width="24" height="24" rx="0" fill="transparent" data-role="hit-area"/>
 <use href="#sidebar" x="200.5" y="20.5" width="19" height="19" color="#5B5B65"/>
 </g>
-<g id="sidebar.header" >
+<g id="sidebar.header" transform="translate(-6 -25)">
 <use id="sidebar.header.icon" href="#sidebar-server" x="22" y="81.5" width="17" height="17" color="#4F5ED9"/>
 <text x="45" y="95" font-size="13" fill="#18181B" font-weight="700" >主机与连接</text>
 <g id="sidebar.search.toggle" >
@@ -230,7 +327,7 @@ text{font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Helvetica Neue'
 <use href="#sidebar-plus" x="202" y="82" width="16" height="16" color="#5B5B65"/>
 </g>
 </g>
-<g id="sidebar.hosts" clip-path="url(#sidebar.list.clip)">
+<g id="sidebar.hosts" transform="translate(-6 -25)" clip-path="url(#sidebar.list.clip)">
 <g id="host-group.生产环境" >
 <rect id="host-group.生产环境.hit" x="22" y="114" width="200" height="28" rx="0" fill="transparent" data-role="hit-area"/>
 <use id="host-group.生产环境.chevron" href="#sidebar-down" x="22" y="122" width="12" height="12" color="#5B5B65"/>
@@ -240,7 +337,7 @@ text{font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Helvetica Neue'
 <path id="host-group.生产环境.guide" d="M28 151 V277" stroke="#D9D9DD" stroke-width="1" stroke-linecap="round"/>
 </g>
 <g id="host.prod-web-01" >
-<rect id="host.prod-web-01.hit" x="34" y="148" width="188" height="36" rx="8" fill="#EAEDFD" data-role="hit-area"/>
+<rect id="host.prod-web-01.hit" x="34" y="148" width="188" height="36" rx="10" fill="url(#mist-selection)" data-role="hit-area" stroke="#FFFFFF" stroke-opacity=".73" stroke-width=".75"/>
 <use href="#os-ubuntu" x="43" y="157" width="18" height="18" color="#676771"/>
 <circle cx="61" cy="157" r="3" fill="#15B8A6" stroke="#F6F6F7" stroke-width="1.2"/>
 <text id="host.prod-web-01.name" x="70" y="171" font-size="12" fill="#18181B" font-weight="600" >prod-web-01</text>
@@ -248,21 +345,21 @@ text{font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Helvetica Neue'
 <text id="host.prod-web-01.hops" x="211" y="163" font-size="8.5" fill="#5B5B65" font-weight="600" text-anchor="middle" style="font-family:Menlo,monospace">0</text>
 </g>
 <g id="host.prod-web-02" >
-<rect id="host.prod-web-02.hit" x="34" y="185" width="188" height="36" rx="8" fill="transparent" data-role="hit-area"/>
+<rect id="host.prod-web-02.hit" x="34" y="185" width="188" height="36" rx="10" fill="transparent" data-role="hit-area" />
 <use href="#os-ubuntu" x="43" y="194" width="18" height="18" color="#676771"/>
 <text id="host.prod-web-02.name" x="70" y="208" font-size="12" fill="#18181B" font-weight="500" >prod-web-02</text>
 <use id="host.prod-web-02.route-icon" href="#sidebar-route" x="193" y="195" width="16" height="16" color="#5B5B65"/>
 <text id="host.prod-web-02.hops" x="211" y="200" font-size="8.5" fill="#5B5B65" font-weight="600" text-anchor="middle" style="font-family:Menlo,monospace">0</text>
 </g>
 <g id="host.prod-db-01" >
-<rect id="host.prod-db-01.hit" x="34" y="222" width="188" height="36" rx="8" fill="transparent" data-role="hit-area"/>
+<rect id="host.prod-db-01.hit" x="34" y="222" width="188" height="36" rx="10" fill="transparent" data-role="hit-area" />
 <use href="#os-debian" x="43" y="231" width="18" height="18" color="#676771"/>
 <text id="host.prod-db-01.name" x="70" y="245" font-size="12" fill="#18181B" font-weight="500" >prod-db-01</text>
 <use id="host.prod-db-01.route-icon" href="#sidebar-route" x="193" y="232" width="16" height="16" color="#5B5B65"/>
 <text id="host.prod-db-01.hops" x="211" y="237" font-size="8.5" fill="#5B5B65" font-weight="600" text-anchor="middle" style="font-family:Menlo,monospace">1</text>
 </g>
 <g id="host.prod-bastion" >
-<rect id="host.prod-bastion.hit" x="34" y="259" width="188" height="36" rx="8" fill="transparent" data-role="hit-area"/>
+<rect id="host.prod-bastion.hit" x="34" y="259" width="188" height="36" rx="10" fill="transparent" data-role="hit-area" />
 <use href="#os-debian" x="43" y="268" width="18" height="18" color="#676771"/>
 <text id="host.prod-bastion.name" x="70" y="282" font-size="12" fill="#18181B" font-weight="500" >prod-bastion</text>
 <use id="host.prod-bastion.route-icon" href="#sidebar-route" x="193" y="269" width="16" height="16" color="#5B5B65"/>
@@ -277,7 +374,7 @@ text{font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Helvetica Neue'
 <path id="host-group.开发环境.guide" d="M28 347 V436" stroke="#D9D9DD" stroke-width="1" stroke-linecap="round"/>
 </g>
 <g id="host.dev-api-01" >
-<rect id="host.dev-api-01.hit" x="34" y="344" width="188" height="36" rx="8" fill="transparent" data-role="hit-area"/>
+<rect id="host.dev-api-01.hit" x="34" y="344" width="188" height="36" rx="10" fill="transparent" data-role="hit-area" />
 <use href="#os-fedora" x="43" y="353" width="18" height="18" color="#676771"/>
 <circle cx="61" cy="353" r="3" fill="#15B8A6" stroke="#F6F6F7" stroke-width="1.2"/>
 <text id="host.dev-api-01.name" x="70" y="367" font-size="12" fill="#18181B" font-weight="500" >dev-api-01</text>
@@ -285,14 +382,14 @@ text{font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Helvetica Neue'
 <text id="host.dev-api-01.hops" x="211" y="359" font-size="8.5" fill="#5B5B65" font-weight="600" text-anchor="middle" style="font-family:Menlo,monospace">0</text>
 </g>
 <g id="host.项目文件" >
-<rect id="host.项目文件.hit" x="34" y="381" width="188" height="36" rx="8" fill="transparent" data-role="hit-area"/>
+<rect id="host.项目文件.hit" x="34" y="381" width="188" height="36" rx="10" fill="transparent" data-role="hit-area" />
 <use href="#folder" x="43" y="390" width="18" height="18" color="#676771"/>
 <text id="host.项目文件.name" x="70" y="404" font-size="12" fill="#18181B" font-weight="500" >项目文件</text>
 <use id="host.项目文件.route-icon" href="#sidebar-route" x="193" y="391" width="16" height="16" color="#5B5B65"/>
 <text id="host.项目文件.hops" x="211" y="396" font-size="8.5" fill="#5B5B65" font-weight="600" text-anchor="middle" style="font-family:Menlo,monospace">0</text>
 </g>
 <g id="host.dev-cache-01" >
-<rect id="host.dev-cache-01.hit" x="34" y="418" width="188" height="36" rx="8" fill="transparent" data-role="hit-area"/>
+<rect id="host.dev-cache-01.hit" x="34" y="418" width="188" height="36" rx="10" fill="transparent" data-role="hit-area" />
 <use href="#os-debian" x="43" y="427" width="18" height="18" color="#676771"/>
 <text id="host.dev-cache-01.name" x="70" y="441" font-size="12" fill="#18181B" font-weight="500" >dev-cache-01</text>
 <use id="host.dev-cache-01.route-icon" href="#sidebar-route" x="193" y="428" width="16" height="16" color="#5B5B65"/>
@@ -306,68 +403,65 @@ text{font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Helvetica Neue'
 <text id="host-group.硬件管理.count" x="217" y="487" font-size="10" fill="#5B5B65" font-weight="400" text-anchor="end">2</text>
 </g>
 </g>
-<rect x="220" y="151" width="2" height="102" rx="1" fill="#C4C4CC" />
+<rect x="229.0" y="151" width="2" height="102" rx="1" fill="#C4C4CC" />
 <g id="sidebar.footer.new" >
-<rect id="sidebar.footer.surface" x="22" y="424" width="200" height="34" rx="8" fill="transparent" data-role="hit-area"/>
+<rect id="sidebar.footer.surface" x="16" y="430" width="200" height="34" rx="10" fill="url(#mist-glass)" data-role="hit-area" stroke="#FFFFFF" stroke-width=".75"/>
 <g id="sidebar.footer.content" >
-<use href="#sidebar-plus" x="88.0" y="434" width="14" height="14" color="#5B5B65"/>
-<text x="108.0" y="445" font-size="12" fill="#5B5B65" font-weight="500" >新建连接</text>
+<use href="#sidebar-plus" x="82.0" y="440" width="14" height="14" color="#5B5B65"/>
+<text x="102.0" y="451" font-size="12" fill="#5B5B65" font-weight="500" >新建连接</text>
 </g>
 </g>
 </g>
-<!-- workspace.toolbar：y12 h36；默认显示全部工具，窄窗或Tab过多收为三点，悬停220ms向左展开并保留三点，展开时Tab按实际剩余空间收缩并留16点间距，移出收回并恢复Tab宽度；不推移终端或AI条。 -->
-<g id="workspace.toolbar" >
+<g id="workspace.terminal" >
+<rect id="terminal.viewport" x="234" y="48" width="620" height="426" rx="10" fill="url(#mist-pane)" data-role="viewport-bounds" filter="url(#mist-raised)" stroke="#E5E5EA" stroke-width=".75"/>
+<rect id="terminal.text.bounds" x="242" y="54" width="604" height="414" rx="0" fill="transparent" data-role="text-bounds"/>
+<g id="terminal.content" clip-path="url(#terminal.text.clip)">
+<text id="terminal.first-line" x="242" y="67" font-size="13" fill="#676771" font-weight="400" class="mono">Last login: Fri Nov  6 09:41:22 2026</text>
+<text x="242" y="107" font-size="13" class="mono"><tspan fill="#146D58">admin@prod-web-01</tspan><tspan fill="#676771">:</tspan><tspan fill="#4352C7">/srv/zerowork</tspan><tspan fill="#18181B">$ nginx -t</tspan></text>
+<text x="242" y="147" font-size="13" fill="#5B5B65" font-weight="400" class="mono">nginx: the configuration file</text>
+<text x="242" y="167" font-size="13" fill="#5B5B65" font-weight="400" class="mono">/etc/nginx/nginx.conf syntax is ok</text>
+<text x="242" y="187" font-size="13" fill="#146D58" font-weight="400" class="mono">nginx: configuration test is successful</text>
+<text x="242" y="247" font-size="13" class="mono"><tspan fill="#146D58">admin@prod-web-01</tspan><tspan fill="#676771">:</tspan><tspan fill="#4352C7">/srv/zerowork</tspan><tspan fill="#18181B">$ curl -I https://localhost</tspan></text>
+<text x="242" y="287" font-size="13" fill="#146D58" font-weight="400" class="mono">HTTP/2 200</text>
+<text x="242" y="307" font-size="13" fill="#5B5B65" font-weight="400" class="mono">server: nginx/1.24.0</text>
+<text x="242" y="327" font-size="13" fill="#5B5B65" font-weight="400" class="mono">content-type: text/html</text>
+<text id="terminal.current-prompt" x="242" y="387" font-size="13" class="mono"><tspan fill="#146D58">admin@prod-web-01</tspan><tspan fill="#676771">:</tspan><tspan fill="#4352C7">/srv/zerowork</tspan><tspan fill="#18181B">$ </tspan></text>
+<rect id="terminal.cursor" x="499.4" y="374" width="7.8" height="18" rx="1" fill="#4F5ED9" />
+</g>
+</g>
+<g id="ai.status-strip" data-owner="active-ai-binding">
+<title>打开 AI 助手</title>
+<rect id="ai.status-strip.hit" x="484.0" y="45.0" width="120" height="6" rx="0" fill="transparent" data-role="hit-area"/>
+<rect id="ai.status-strip.surface" x="484.0" y="45.0" width="120" height="6" rx="3" fill="url(#ai-strip-glass)" filter="url(#ai-strip-shadow)" stroke="#FFFFFF" stroke-opacity=".65" stroke-width=".6"/>
+<circle id="ai.status-strip.dot.0" cx="537.0" cy="48.0" r="1.5" fill="#D98A00" opacity=".37255"/>
+<circle id="ai.status-strip.dot.1" cx="544.0" cy="48.0" r="1.5" fill="#D98A00" />
+<circle id="ai.status-strip.dot.2" cx="551.0" cy="48.0" r="1.5" fill="#D98A00" opacity=".37255"/>
+</g>
+<g id="workspace.toolbar" transform="translate(0 -6)">
 <g id="toolbar.tabs" >
-<rect id="toolbar.tabs.surface" x="256" y="12" width="204" height="36" rx="18" fill="#FFFFFF" filter="url(#mist-raised)"/>
+<rect id="toolbar.tabs.surface" x="234" y="12" width="204" height="36" rx="18" fill="url(#mist-glass)" filter="url(#mist-raised)" stroke="#FFFFFF" stroke-opacity=".85" stroke-width=".75"/>
 <g id="tab.prod-web-01" >
-<path id="tab.prod-web-01.hit" d="M 274 16 H 417 A 7 7 0 0 1 424 23 V 37 A 7 7 0 0 1 417 44 H 274 A 14 14 0 0 1 260 30 A 14 14 0 0 1 274 16 Z" fill="#EAEDFD" data-role="hit-area"/>
-<rect x="268" y="23" width="2.5" height="14" rx="1.25" fill="#4F5ED9" />
-<use href="#terminal" x="279" y="22" width="16" height="16" color="#4352C7"/>
-<circle cx="293" cy="22" r="3.7" fill="#15B8A6" stroke="#FFFFFF" stroke-width="1.2"/>
-<text id="tab.prod-web-01.name" x="303" y="34" font-size="12.5" fill="#18181B" font-weight="550" >prod-web-01</text>
-<rect id="tab.prod-web-01.close.hit" x="396" y="20" width="20" height="20" rx="0" fill="transparent" data-role="hit-area"/>
-<use href="#close" x="400" y="24" width="12" height="12" color="#676771"/>
+<path id="tab.prod-web-01.hit" d="M 252 16 H 395 A 7 7 0 0 1 402 23 V 37 A 7 7 0 0 1 395 44 H 252 A 14 14 0 0 1 238 30 A 14 14 0 0 1 252 16 Z" fill="url(#mist-selection)" data-role="hit-area"/>
+<rect x="246" y="23" width="2.5" height="14" rx="1.25" fill="#4F5ED9" />
+<use href="#terminal" x="257" y="22" width="16" height="16" color="#4352C7"/>
+<circle cx="271" cy="22" r="3.7" fill="#15B8A6" stroke="#FFFFFF" stroke-width="1.2"/>
+<text id="tab.prod-web-01.name" x="281" y="34" font-size="12.5" fill="#18181B" font-weight="550" >prod-web-01</text>
+<rect id="tab.prod-web-01.close.hit" x="374" y="20" width="20" height="20" rx="0" fill="transparent" data-role="hit-area"/>
+<use href="#close" x="378" y="24" width="12" height="12" color="#676771"/>
 </g>
 <g id="tabs.new" >
 <title>新建会话</title>
-<rect id="tabs.new.hit" x="428" y="16" width="28" height="28" rx="14" fill="transparent" data-role="hit-area"/>
-<use id="tabs.new.icon" href="#plus" x="434" y="22" width="16" height="16" color="#676771"/>
+<rect id="tabs.new.hit" x="406" y="16" width="28" height="28" rx="14" fill="transparent" data-role="hit-area"/>
+<use id="tabs.new.icon" href="#plus" x="412" y="22" width="16" height="16" color="#676771"/>
 </g>
 </g>
 <g id="toolbar.compact-toggle" >
-<rect id="toolbar.compact-toggle.surface" x="812" y="12" width="36" height="36" rx="18" fill="#FFFFFF" filter="url(#mist-raised)"/>
+<rect id="toolbar.compact-toggle.surface" x="818" y="12" width="36" height="36" rx="18" fill="url(#mist-glass)" filter="url(#mist-raised)" stroke="#FFFFFF" stroke-opacity=".85" stroke-width=".75"/>
 <g id="toolbar.compact-toggle.button" >
 <title>悬停向左展开全部功能按钮</title>
-<rect id="toolbar.compact-toggle.button.hit" x="816" y="16" width="28" height="28" rx="14" fill="transparent" data-role="hit-area"/>
-<use id="toolbar.compact-toggle.button.icon" href="#more" x="822" y="22" width="16" height="16" color="#676771"/>
+<rect id="toolbar.compact-toggle.button.hit" x="822" y="16" width="28" height="28" rx="14" fill="transparent" data-role="hit-area"/>
+<use id="toolbar.compact-toggle.button.icon" href="#more" x="828" y="22" width="16" height="16" color="#676771"/>
 </g>
-</g>
-</g>
-<!-- ai.status-strip：绝对悬浮，不占布局；中心y=(组件真实下沿48+首行字形上沿76)/2=62，上沿59。三点及原交互不变。 -->
-<g id="ai.status-strip" data-owner="active-ai-binding">
-<title>打开 AI 助手</title>
-<rect id="ai.status-strip.hit" x="492.0" y="59.0" width="120" height="6" rx="0" fill="transparent" data-role="hit-area"/>
-<rect id="ai.status-strip.surface" x="492.0" y="59.0" width="120" height="6" rx="3" fill="url(#ai-strip-glass)" filter="url(#ai-strip-shadow)" stroke="#FFFFFF" stroke-opacity=".65" stroke-width=".6"/>
-<circle id="ai.status-strip.dot.0" cx="545.0" cy="62.0" r="1.5" fill="#D98A00" opacity=".37255"/>
-<circle id="ai.status-strip.dot.1" cx="552.0" cy="62.0" r="1.5" fill="#D98A00" />
-<circle id="ai.status-strip.dot.2" cx="559.0" cy="62.0" r="1.5" fill="#D98A00" opacity=".37255"/>
-</g>
-<!-- workspace.terminal：视口x256 y60；文字x272 y76，四边内距16，窗口右/下留白12。浮条不参与间距计算。 -->
-<g id="workspace.terminal" >
-<rect id="terminal.viewport" x="256" y="60" width="592" height="408" rx="0" fill="transparent" data-role="viewport-bounds"/>
-<rect id="terminal.text.bounds" x="272" y="76" width="560" height="376" rx="0" fill="transparent" data-role="text-bounds"/>
-<g id="terminal.content" clip-path="url(#terminal.text.clip)">
-<text id="terminal.first-line" x="272" y="89" font-size="13" fill="#676771" font-weight="400" class="mono">Last login: Fri Nov  6 09:41:22 2026</text>
-<text x="272" y="129" font-size="13" class="mono"><tspan fill="#146D58">admin@prod-web-01</tspan><tspan fill="#676771">:</tspan><tspan fill="#4352C7">/srv/zerowork</tspan><tspan fill="#18181B">$ nginx -t</tspan></text>
-<text x="272" y="169" font-size="13" fill="#5B5B65" font-weight="400" class="mono">nginx: the configuration file</text>
-<text x="272" y="189" font-size="13" fill="#5B5B65" font-weight="400" class="mono">/etc/nginx/nginx.conf syntax is ok</text>
-<text x="272" y="209" font-size="13" fill="#146D58" font-weight="400" class="mono">nginx: configuration test is successful</text>
-<text x="272" y="269" font-size="13" class="mono"><tspan fill="#146D58">admin@prod-web-01</tspan><tspan fill="#676771">:</tspan><tspan fill="#4352C7">/srv/zerowork</tspan><tspan fill="#18181B">$ curl -I https://localhost</tspan></text>
-<text x="272" y="309" font-size="13" fill="#146D58" font-weight="400" class="mono">HTTP/2 200</text>
-<text x="272" y="329" font-size="13" fill="#5B5B65" font-weight="400" class="mono">server: nginx/1.24.0</text>
-<text x="272" y="349" font-size="13" fill="#5B5B65" font-weight="400" class="mono">content-type: text/html</text>
-<text id="terminal.current-prompt" x="272" y="409" font-size="13" class="mono"><tspan fill="#146D58">admin@prod-web-01</tspan><tspan fill="#676771">:</tspan><tspan fill="#4352C7">/srv/zerowork</tspan><tspan fill="#18181B">$ </tspan></text>
-<rect id="terminal.cursor" x="529.4" y="396" width="7.8" height="18" rx="1" fill="#4F5ED9" />
 </g>
 </g>
 </g>

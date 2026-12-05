@@ -1550,7 +1550,10 @@ const View = struct {
             slots.document.appendChild(a, self.toolbar) catch unreachable;
             slots.directory.appendChild(a, self.directory_add) catch unreachable;
             slots.directory.appendChild(a, self.outline_hint) catch unreachable;
-            self.toolbar.setStyleInline(a, .{ .width = .{ .fit = .{} }, .height = .{ .px = S.floating_island_height }, .gap = 2, .padding = .{} });
+            // The hosting island owns the material after reparenting.
+            self.toolbar.style.ensureExtPanic(a).glass = null;
+            self.toolbar.markRenderDirty();
+            self.toolbar.setStyleInline(a, .{ .width = .{ .fit = .{} }, .height = .{ .px = S.floating_island_height }, .gap = 2, .padding = .{}, .background = ui.Color.TRANSPARENT, .border_width = 0 });
             self.toggle.setDisplay(.none);
             self.directory_header.setDisplay(.none);
             self.directory_shield.setStyle(a, .inset, .{ .top = .{ .px = 0 }, .left = .{ .px = 0 }, .right = .{ .px = 0 }, .bottom = .{ .px = 0 } });
@@ -1582,7 +1585,7 @@ const View = struct {
             self.main.insertChildBefore(a, self.toolbar, self.banner) catch unreachable;
             self.directory_header.appendChild(a, self.directory_add) catch unreachable;
             self.toolbar.appendChild(a, self.outline_hint) catch unreachable;
-            self.toolbar.setStyleInline(a, .{ .width = .fill(), .height = .{ .px = S.toolbar_height }, .gap = 8 });
+            self.toolbar.setStyleInline(a, S.workspaceToolbar());
             self.toggle.setDisplay(.flex);
             self.directory_header.setDisplay(.flex);
             self.tree.setStyleInline(a, .{ .shadows = .{}, .padding = .{} });
@@ -5940,8 +5943,18 @@ pub fn mount(request: contract.ContentMount, store: *Store, documents: *sessions
     self.main = try ui.box(cx, S.main(), .{});
     try self.root.appendChild(cx.allocator, self.main);
 
-    const toolbar = try ui.box(cx, S.row(S.toolbar_height, 8), .{});
+    const toolbar = try ui.box(cx, S.workspaceToolbar(), .{});
+    toolbar.meta.ownership.meta.component_name = "WorkspaceGlass";
     self.toolbar = toolbar;
+    try scope.createEffect(.{ .view = self, .publication = try cx.themeSignal(scope) }, struct {
+        fn paint(ctx: anytype) void {
+            _ = ctx.publication.get();
+            const view = ctx.view;
+            if (view.floating_header != null) return;
+            const style = S.workspaceToolbar();
+            view.toolbar.setStyleInline(view.cx.allocator, .{ .background = style.background, .glass = style.glass, .border = style.border });
+        }
+    }.paint);
     toolbar.meta.ownership.meta.test_id = "notes.document.toolbar";
     try self.main.appendChild(cx.allocator, toolbar);
     self.search_back_button = try self.actionButton(scope, .search, "返回搜索结果", ui.icons.arrow_left, true, "notes.search.return");

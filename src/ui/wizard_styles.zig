@@ -21,7 +21,7 @@ pub fn availableModalHeight(window_height: f32, compact: bool) f32 {
 }
 
 pub fn panel(_: *const ui.ThemeTokens) ui.BoxStyle {
-    return .{ .width = .{ .px = width }, .height = .{ .px = max_height }, .max_height = max_height, .padding = .{}, .gap = 0, .direction = .column, .background = theme.current().overlay, .glass = theme.overlayGlass(), .border = .{ .radius = 14 }, .overflow_hidden = true, .flex_shrink = 0 };
+    return .{ .width = .{ .px = width }, .height = .{ .px = max_height }, .max_height = max_height, .padding = .{}, .gap = 0, .direction = .column, .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .shadow = theme.floatingPaneShadow(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 14 }, .overflow_hidden = true, .flex_shrink = 0 };
 }
 pub fn editorSlot(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{ .width = .fill(), .height = .fill(), .min_height = 0, .flex = 1, .flex_shrink = 1, .direction = .column, .gap = 0 };
@@ -154,7 +154,7 @@ pub fn groupPicker() ui.BoxStyle {
     return style;
 }
 pub fn button(w: f32, h: f32, primary: bool) ui.BoxStyle {
-    return .{ .width = .{ .px = w }, .height = .{ .px = h }, .padding = .{}, .direction = .row, .align_items = .center, .justify = .center, .gap = 6, .background = if (primary) theme.current().action_accent else theme.popupInset(), .gradient = if (primary) .{ .from = theme.current().action_accent, .to = theme.current().action_accent_2, .direction = .diagonal } else null, .border = .{ .radius = 8 }, .flex_shrink = 0 };
+    return .{ .width = .{ .px = w }, .height = .{ .px = h }, .padding = .{}, .direction = .row, .align_items = .center, .justify = .center, .gap = 6, .background = if (primary) theme.current().action_accent else theme.popupInset(), .corner_radius = if (primary) 10 else 999, .flex_shrink = 0 };
 }
 pub fn disclosure() ui.BoxStyle {
     var style = row(18);

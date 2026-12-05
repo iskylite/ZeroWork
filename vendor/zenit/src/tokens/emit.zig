@@ -114,7 +114,7 @@ const Emitter = struct {
             try e.tree(f.name ++ ".", .refs, null);
             try e.put(";\n");
         }
-        try e.put("};\npub const Values = struct { name: []const u8, scheme: sv.ColorScheme, tokens: Tokens };\n");
+        try e.put("};\npub const Values = struct { pub const ButtonGlass = enum { none, regular, modern, matte }; name: []const u8, scheme: sv.ColorScheme, tokens: Tokens, button_glass: ButtonGlass = .none };\n");
         try e.put("pub fn resolve(comptime category: Category, ref: Token(category), t: *const Values) sv.Value(category) {\n");
         if (e.doc.tokens.len == 0) try e.put("_ = t;\n");
         try e.put("return switch (category) {\n");

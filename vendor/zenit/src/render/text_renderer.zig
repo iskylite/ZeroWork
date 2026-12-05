@@ -47,7 +47,8 @@ comptime {
         @compileError("DirectWrite runtime uniforms do not match text.hlsl cbuffer layout");
 }
 
-/// Packed 32-bit glyph metadata for Metal: bits 0..7 page, 8..9 color mode, 10 snap, 11..31 zero.
+/// Metal glyph metadata: page[0..7], color mode[8..9], snap[10],
+/// linear coverage[11], Display P3[12], encoded background luma[13..20].
 const MetalGlyphMetadata = extern struct {
     flags: u32 = 0,
 
@@ -55,6 +56,11 @@ const MetalGlyphMetadata = extern struct {
         return .{
             .flags = @as(u32, page) | (@as(u32, color_mode) << 8) | (@as(u32, @intFromBool(snap)) << 10),
         };
+    }
+
+    fn linearCorrectionBits(background_luma: ?u8, display_p3: bool) u32 {
+        const luma = background_luma orelse return 0;
+        return (1 << 11) | (@as(u32, @intFromBool(display_p3)) << 12) | (@as(u32, luma) << 13);
     }
 
     pub fn pageIndex(self: MetalGlyphMetadata) u8 {
@@ -228,7 +234,7 @@ const MAX_SEGMENT_GLYPHS = 32;
 const SegmentCacheKey = struct {
     content_hash: u64, // Wyhash(segment text).
     font_ptr: usize, // Font pointer.
-    flags: u8, // bit0: use_italic
+    flags: u8, // bit 0: italic, bit 1: ligatures on, bit 2: ligatures off
 };
 
 /// Exact-size shaped slice. The cache adopts the shaper allocation without copying.
@@ -306,6 +312,7 @@ const WidthCache = struct {
         scale: u32,
         advance: u32,
         italic: bool,
+        ligatures: ?bool,
     };
     const Entry = struct { text: []u8, width: f32 };
     entries: std.AutoHashMapUnmanaged(Key, Entry) = .{},
@@ -811,6 +818,9 @@ pub const TextRenderer = struct {
     /// Font smoothing for the glyphs being emitted (set per text command by the encoder from
     /// TextFontFlag.no_smoothing, reset after it)
     smooth_fonts: bool = true,
+    font_ligatures: ?bool = null,
+    linear_correction_bits: u32 = 0,
+    output_display_p3: bool = false,
     cleartype_enabled: bool = false,
     raster_context: ?*anyopaque = null,
     dwrite_params: [8]f32 = @splat(0),
@@ -1030,6 +1040,22 @@ pub const TextRenderer = struct {
             // same address. prewarm skip baseline cannot cross this point; force next frame rerun.
             self.prewarm_signature_valid = false;
         }
+    }
+
+    /// Per-draw Metal coverage correction. Null keeps the ordinary glyph blend.
+    pub fn setLinearCorrection(self: *TextRenderer, background_luma: ?u8, display_p3: bool) void {
+        if (comptime gpu.backend_kind == .metal) {
+            self.linear_correction_bits = MetalGlyphMetadata.linearCorrectionBits(background_luma, display_p3);
+        }
+    }
+
+    fn glyphMetadata(self: *const TextRenderer, page: u8, color_mode: u2, snap: bool) GlyphMetadata {
+        var metadata = GlyphMetadata.init(page, color_mode, snap);
+        if (comptime gpu.backend_kind == .metal) {
+            if (color_mode == 0) metadata.flags |= self.linear_correction_bits;
+            if (color_mode == 1 and self.output_display_p3) metadata.flags |= 1 << 21;
+        }
+        return metadata;
     }
 
     /// Update viewport size only (used when offscreen composite render pass switches).
@@ -1642,7 +1668,7 @@ pub const TextRenderer = struct {
                 }),
                 .color = glyph_color.toArray(),
                 .rect_clip = self.current_rect_clip,
-                .metadata = GlyphMetadata.init(region.page_index, if (region.is_color) 1 else if (region.is_cleartype) 2 else 0, p.shader_snap),
+                .metadata = self.glyphMetadata(region.page_index, if (region.is_color) 1 else if (region.is_cleartype) 2 else 0, p.shader_snap),
             });
         } else {
             const region = try self.atlas.getOrInsert(render_font, glyph.glyph_index);
@@ -1678,7 +1704,7 @@ pub const TextRenderer = struct {
                 .color = glyph_color.toArray(),
                 .rect_clip = self.current_rect_clip,
                 .skew_x = if (glyph.is_synthetic_italic) p.synthetic_skew else 0,
-                .metadata = GlyphMetadata.init(region.page_index, if (region.is_color) 1 else if (region.is_cleartype) 2 else 0, p.shader_snap),
+                .metadata = self.glyphMetadata(region.page_index, if (region.is_color) 1 else if (region.is_cleartype) 2 else 0, p.shader_snap),
             });
         }
 
@@ -1706,12 +1732,14 @@ pub const TextRenderer = struct {
         seg_text: []const u8,
         font: *Font,
         use_italic: bool,
+        ligatures: ?bool,
     ) !SegmentGlyphs {
-        const italic_flag: u8 = if (use_italic) 1 else 0;
+        const italic_flag: u8 = @intFromBool(use_italic);
+        const flags = italic_flag | if (ligatures) |enabled| @as(u8, if (enabled) 2 else 4) else 0;
         const cache_key = SegmentCacheKey{
-            .content_hash = std.hash.Wyhash.hash(@as(u64, italic_flag), seg_text),
+            .content_hash = std.hash.Wyhash.hash(flags, seg_text),
             .font_ptr = @intFromPtr(font),
-            .flags = italic_flag,
+            .flags = flags,
         };
 
         if (self.segment_cache.getPtr(cache_key)) |entry| {
@@ -1727,7 +1755,7 @@ pub const TextRenderer = struct {
 
         // cache miss, shape this segment
         self.segment_cache_misses += 1;
-        const shaped = try self.shaper.shapeWithOptions(seg_text, font, use_italic);
+        const shaped = try text_module.shapeWithLigatures(&self.shaper, seg_text, font, use_italic, ligatures);
 
         // When inline capacity exceeded, try bounded long-segment cache; failure still hands
         // caller ownership.
@@ -1777,6 +1805,7 @@ pub const TextRenderer = struct {
         requested_size: f32,
         use_italic: bool,
         fixed_advance: f32,
+        ligatures: ?bool,
     ) !f32 {
         if (text.len == 0) return 0;
         const font_physical_size = font.pixelSize();
@@ -1788,6 +1817,7 @@ pub const TextRenderer = struct {
             .scale = @bitCast(self.scale_factor),
             .advance = @bitCast(fixed_advance),
             .italic = use_italic,
+            .ligatures = ligatures,
         };
         if (self.width_cache.get(width_key, text)) |width| return width;
         const text_scale: f32 = if (requested_size > 0 and font_physical_size > 0)
@@ -1814,7 +1844,7 @@ pub const TextRenderer = struct {
                     requested_size / seg_px
                 else
                     text_scale;
-                const shaped = try self.lookupOrShapeSegment(seg_text, seg_font, use_italic);
+                const shaped = try self.lookupOrShapeSegment(seg_text, seg_font, use_italic, ligatures);
                 defer if (shaped.owned) {
                     releaseGlyphFallbackFontRefs(shaped.glyphs);
                     self.allocator.free(shaped.glyphs);
@@ -2040,7 +2070,7 @@ pub const TextRenderer = struct {
         // (see selectSegmentFont).
         const seg_font = self.selectSegmentFont(seg_text, font, p.requested_size);
         const seg_p = if (seg_font != font) emitParamsForSegmentFont(p, seg_font) else p;
-        const seg = try self.lookupOrShapeSegment(seg_text, seg_font, use_italic);
+        const seg = try self.lookupOrShapeSegment(seg_text, seg_font, use_italic, self.font_ligatures);
         defer if (seg.owned) {
             releaseGlyphFallbackFontRefs(seg.glyphs);
             self.allocator.free(seg.glyphs);
@@ -2215,7 +2245,7 @@ pub const TextRenderer = struct {
         const seg_font = self.selectSegmentFont(seg_text, font, p.requested_size);
         const seg_p = if (seg_font != font) emitParamsForSegmentFont(p, seg_font) else p;
         // Shape: cache-borrowed or this-time-owned, owned -> this function releases.
-        const seg = try self.lookupOrShapeSegment(seg_text, seg_font, use_italic);
+        const seg = try self.lookupOrShapeSegment(seg_text, seg_font, use_italic, self.font_ligatures);
         defer if (seg.owned) {
             releaseGlyphFallbackFontRefs(seg.glyphs);
             self.allocator.free(seg.glyphs);
@@ -2931,10 +2961,54 @@ test "subpixel glyph placement counts the pen fraction once" {
     try std.testing.expectEqual(@as(f32, 0), atlas_mod.subpixelOffset(0));
 }
 
+test "CoreText ligature changes invalidate segment and width caches without moving the cell grid" {
+    // This checks a real CoreText ligature that covers more than one source cell.
+    if (builtin.os.tag != .macos) return error.SkipZigTest;
+    const allocator = std.testing.allocator;
+    var fs = try text_module.FontSystem.init(allocator, std.testing.io);
+    defer fs.deinit();
+    const font = try fs.findFont(.{ .family = "Helvetica", .size = 16 });
+    defer font.deinit();
+
+    var renderer: TextRenderer = undefined;
+    renderer.allocator = allocator;
+    renderer.shaper = try TextShaper.init(allocator);
+    defer renderer.shaper.deinit();
+    renderer.segment_cache = std.AutoHashMap(SegmentCacheKey, SegmentCacheEntry).init(allocator);
+    defer {
+        var entries = renderer.segment_cache.valueIterator();
+        while (entries.next()) |entry| TextRenderer.releaseSegmentEntry(allocator, entry.*);
+        renderer.segment_cache.deinit();
+    }
+    renderer.segment_cache_hits = 0;
+    renderer.segment_cache_misses = 0;
+    renderer.current_frame = 1;
+    renderer.cache_long_segments = false;
+    renderer.fallback_stack = null;
+    renderer.scale_factor = 2;
+    renderer.width_cache = .{};
+    defer renderer.width_cache.deinit(allocator);
+
+    const input = "fi!";
+    const fixed_advance = 10;
+    try std.testing.expectEqual(@as(f32, 30), try renderer.measureTextWidthAsDrawn(input, font, 16, false, fixed_advance, true));
+    try std.testing.expectEqual(@as(f32, 30), try renderer.measureTextWidthAsDrawn(input, font, 16, false, fixed_advance, false));
+    try std.testing.expectEqual(@as(usize, 2), renderer.width_cache.entries.count());
+    const first = try renderer.lookupOrShapeSegment(input, font, false, true);
+    const second = try renderer.lookupOrShapeSegment(input, font, false, false);
+    try std.testing.expect(!first.owned and !second.owned);
+    try std.testing.expectEqual(@as(usize, 2), first.glyphs.len);
+    try std.testing.expectEqual(@as(usize, 3), second.glyphs.len);
+    try std.testing.expectEqual(@as(u32, 0), first.glyphs[0].cluster);
+    try std.testing.expectEqual(@as(u32, 2), first.glyphs[1].cluster);
+    try std.testing.expectEqual(@as(u32, 2), TextRenderer.clusterSpanAt(first.glyphs, 0, input.len));
+    try std.testing.expectEqual(@as(u32, 1), TextRenderer.clusterSpanAt(second.glyphs, 0, input.len));
+}
+
 test "frame width cache owns text, rejects collisions and clears results" {
     var cache: WidthCache = .{};
     defer cache.deinit(std.testing.allocator);
-    const key: WidthCache.Key = .{ .hash = 1, .font = 2, .size = 3, .physical_size = 4, .scale = 5, .advance = 6, .italic = false };
+    const key: WidthCache.Key = .{ .hash = 1, .font = 2, .size = 3, .physical_size = 4, .scale = 5, .advance = 6, .italic = false, .ligatures = null };
     var text = [_]u8{ 'a', 'b' };
     cache.put(std.testing.allocator, key, &text, 12.5);
     text[0] = 'x';
@@ -3046,6 +3120,23 @@ test "glyph metadata preserves Metal and legacy backend wire contracts" {
             try t.expectEqual(@as(f32, if (snap) 1 else 0), m.shader_snap);
         }
     };
+}
+
+test "Metal glyph metadata adds linear coverage without disturbing atlas flags" {
+    const t = std.testing;
+    if (comptime gpu.backend_kind != .metal) return error.SkipZigTest;
+    var renderer: TextRenderer = undefined;
+    renderer.setLinearCorrection(0, false);
+    try t.expectEqual(@as(u32, 1 << 11), renderer.glyphMetadata(0, 0, false).flags);
+    renderer.setLinearCorrection(214, true);
+    const grayscale = renderer.glyphMetadata(247, 0, true);
+    try t.expectEqual(@as(u32, 247 | (1 << 10) | (1 << 11) | (1 << 12) | (214 << 13)), grayscale.flags);
+    try t.expectEqual(@as(u8, 247), grayscale.pageIndex());
+    try t.expect(grayscale.snaps());
+    const emoji = renderer.glyphMetadata(162, 1, true);
+    try t.expectEqual(MetalGlyphMetadata.init(162, 1, true).flags, emoji.flags);
+    renderer.setLinearCorrection(null, true);
+    try t.expectEqual(MetalGlyphMetadata.init(247, 0, true).flags, renderer.glyphMetadata(247, 0, true).flags);
 }
 
 test "glyph UV wire round trips every 4096 atlas texel boundary exactly" {

@@ -12,7 +12,7 @@ pub const action_size: f32 = 24;
 pub const action_icon_size: f32 = 16;
 
 pub fn panelPaint() ui.BoxStyle {
-    return .{ .background = theme.current().overlay, .glass = theme.overlayGlass(), .border_color = ui.Color.TRANSPARENT, .shadow = .{ .blur = 32, .offset_y = 12, .color = theme.current().shadow } };
+    return .{ .background = theme.current().overlay, .glass = theme.toastGlass(), .border_width = 0.75, .border_color = theme.glassRim(), .shadow = .{ .blur = 32, .offset_y = 12, .color = theme.current().shadow } };
 }
 pub fn panel() ui.BoxStyle {
     var value = panelPaint();
@@ -20,7 +20,7 @@ pub fn panel() ui.BoxStyle {
     value.inset = .{ .top = .{ .px = pane_top }, .right = .{ .px = pane_right } };
     value.width = .{ .px = panel_width };
     value.height = .{ .px = panel_height };
-    value.border = .{ .width = 0, .color = ui.Color.TRANSPARENT, .radius = 14 };
+    value.border = .{ .width = 0.75, .color = theme.glassRim(), .radius = 14 };
     value.padding = ui.Padding.all(padding);
     value.z_index = 30;
     return value;
@@ -44,7 +44,8 @@ pub fn button() ui.BoxStyle {
     value.padding = ui.Padding.ZERO;
     value.align_items = .center;
     value.justify = .center;
-    value.border = .{ .width = 0, .color = ui.Color.TRANSPARENT, .radius = 8 };
+    value.corner_radius = action_size / 2;
+    value.border = .{ .width = 0, .color = ui.Color.TRANSPARENT, .radius = action_size / 2 };
     value.flex_shrink = 0;
     return value;
 }
@@ -74,8 +75,7 @@ pub fn paintInput(cx: *ui.Cx, input: ui.widgets.input.InputResult, focus_ring: *
     input.state.tokens = cx.tokens;
     input.state.placeholder_color = c.fg_2;
     input.state.dirty = true;
-    input.input_container.setBackground(if (input.state.focused) theme.states().focus else theme.states().control);
-    input.input_container.setBorderColor(ui.Color.TRANSPARENT);
+    @import("search_glass.zig").paint(input.input_container, cx.allocator, input.state.focused);
     focus_ring.setStyleInline(cx.allocator, .{ .border = .{ .width = 0, .color = ui.Color.TRANSPARENT, .radius = 8 } });
     input.input_container.markRenderDirty();
 }

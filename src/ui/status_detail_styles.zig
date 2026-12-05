@@ -5,7 +5,7 @@ pub const ButtonStyle = @FieldType(ui.widgets.ControlShellConfig, "style");
 
 pub fn panel() ui.BoxStyle {
     const c = theme.current();
-    return .{ .width = .fill(), .direction = .column, .padding = ui.Padding.all(12), .gap = 6, .background = c.overlay, .glass = theme.overlayGlass(), .border = .{ .width = 0, .color = c.border, .radius = 14 }, .shadow = .{ .offset_y = 24, .blur = 32, .color = c.shadow } };
+    return .{ .width = .fill(), .direction = .column, .padding = ui.Padding.all(12), .gap = 6, .background = c.overlay, .glass = theme.popoverGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 14 }, .shadow = .{ .offset_y = 24, .blur = 32, .color = c.shadow } };
 }
 pub fn header() ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .px = 28 }, .flex_shrink = 0, .direction = .row, .align_items = .center, .gap = 6 };

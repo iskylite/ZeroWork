@@ -82,7 +82,7 @@ extern fn metal_glass_clock_trace_frame(buffer: *anyopaque, drawable: *anyopaque
 fn measureWidthAsDrawn(ctx: *anyopaque, text: []const u8, font: *render.Font, props: TextFontProps) ?f32 {
     const text_renderer: *TextRenderer = @ptrCast(@alignCast(ctx));
     var fixed_advance: f32 = 0;
-    if (props.use_monospace and props.monospace_char_width > 0) {
+    if ((props.use_monospace or props.font_ligatures != null) and props.monospace_char_width > 0) {
         var all_ascii = true;
         for (text) |byte| {
             if (byte >= 0x80) {
@@ -98,6 +98,7 @@ fn measureWidthAsDrawn(ctx: *anyopaque, text: []const u8, font: *render.Font, pr
         props.font_size,
         props.use_italic,
         fixed_advance,
+        props.font_ligatures,
     ) catch null;
 }
 
@@ -335,6 +336,7 @@ pub const AppRenderer = struct {
     retained_w: u32 = 0,
     retained_h: u32 = 0,
     retained_valid: bool = false,
+    output_display_p3: bool = false,
     /// Host-only entry preparation: copy hidden background from its presented
     /// frame, then render visible caret commands only into the small targets.
     last_frame_presented: bool = false,
@@ -452,6 +454,7 @@ pub const AppRenderer = struct {
         // retain the same conservative aging too. Otherwise mixed use loses
         // both wallclock maintenance and the manual encoder's frame sweeps.
         enc.external_pool_aging = self.has_external_encoder;
+        enc.output_display_p3 = self.output_display_p3;
         // Reset frame-internal cursors (uniform ring write offset etc), keep pipeline/buffers.
         self.persistent_gpu.beginFrame();
         // Frame counter carried by AppRenderer (encoder per-frame new, self-increment zeroes each
@@ -489,6 +492,16 @@ pub const AppRenderer = struct {
         const quality = if ((comptime gpu.is_direct3d) and self.persistent_gpu.blur_pipeline_failed) .basic else render.visual_quality.resolve(requested, if (comptime gpu.is_direct3d) self.device.isSoftware() else false);
         if (self.visual_quality == quality) return;
         self.visual_quality = quality;
+        self.frame_damage.invalidate();
+        self.background_damage.invalidate();
+        self.background_valid = false;
+        self.retained_valid = false;
+        self.offscreen_pool.invalidateRetainedContents();
+    }
+
+    pub fn setOutputDisplayP3(self: *AppRenderer, enabled: bool) void {
+        if (self.output_display_p3 == enabled) return;
+        self.output_display_p3 = enabled;
         self.frame_damage.invalidate();
         self.background_damage.invalidate();
         self.background_valid = false;
@@ -558,7 +571,7 @@ pub const AppRenderer = struct {
         @memcpy(path_z[0..path_slice.len], path_slice);
         path_z[path_slice.len] = 0;
 
-        return gpu.Backend.writePngRgba(&path_z, rgba, width, height, bytes_per_row);
+        return self.writePng(&path_z, rgba, width, height, bytes_per_row);
     }
 
     /// Read any BGRA8 texture -> RGBA8 -> write PNG (same pipeline as captureSurfaceToPng, but path
@@ -597,7 +610,14 @@ pub const AppRenderer = struct {
         var path_z: [512:0]u8 = undefined;
         @memcpy(path_z[0..path.len], path);
         path_z[path.len] = 0;
-        return gpu.Backend.writePngRgba(&path_z, rgba, width, height, bytes_per_row);
+        return self.writePng(&path_z, rgba, width, height, bytes_per_row);
+    }
+
+    fn writePng(self: *const AppRenderer, path: [:0]const u8, rgba: []const u8, width: u32, height: u32, bytes_per_row: u32) bool {
+        if (comptime gpu.backend_kind == .metal) {
+            if (self.output_display_p3) return gpu.Backend.writePngRgbaDisplayP3(path, rgba, width, height, bytes_per_row);
+        }
+        return gpu.Backend.writePngRgba(path, rgba, width, height, bytes_per_row);
     }
 
     /// E2E screenshot **preferred path**: read retained copy of last true-presented frame. Return
@@ -1167,13 +1187,14 @@ pub const AppRenderer = struct {
         defer texture_view.destroy();
 
         const cc = self.config.clear_color;
+        const output_clear = render.convertOutputColor(.{ cc.r, cc.g, cc.b, cc.a }, false, self.output_display_p3);
         var render_pass = try gpu_encoder.beginRenderPass(.{
             .color_attachments = &[_]gpu.RenderPassColorAttachment{
                 .{
                     .view = texture_view,
                     .load_op = if (damage != null or reuse_background or background_update != null) .load else .clear,
                     .store_op = .store,
-                    .clear_value = .{ .r = cc.r, .g = cc.g, .b = cc.b, .a = cc.a },
+                    .clear_value = .{ .r = output_clear[0], .g = output_clear[1], .b = output_clear[2], .a = output_clear[3] },
                 },
             },
         });

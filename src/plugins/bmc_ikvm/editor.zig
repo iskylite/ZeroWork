@@ -997,7 +997,6 @@ pub const EditorView = struct {
             if (button.kind == .cancel and self.step != 1) style.background = ui.Color.TRANSPARENT;
             const is_disabled = button.disabled.peek();
             style.opacity = if (is_disabled) 0.4 else 1;
-            if (primary and is_disabled) style.gradient = .{ .from = style.background.?, .to = style.background.?, .direction = .diagonal };
             button.style.set(style);
             button.node.setStyleInline(cx.allocator, style);
             button.label.setTextColor(S.host.action(primary).color);

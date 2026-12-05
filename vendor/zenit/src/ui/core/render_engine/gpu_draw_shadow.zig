@@ -44,7 +44,11 @@ pub fn lowerDisplayItem(item: DisplayItem) PaintItem {
         else => 0,
     };
     // geom + color + radii + local_bounds: rect-family kind extracts full geometry/color
-    var out: PaintItem = .{ .kind = kind, .resource_handle = resource };
+    var out: PaintItem = .{
+        .kind = kind,
+        .resource_handle = resource,
+        .paint_display_p3 = item.header().paint_display_p3,
+    };
     switch (item) {
         .fill_rect => |r| {
             out.local_bounds = .{ .min_x = r.x, .min_y = r.y, .max_x = r.x + r.w, .max_y = r.y + r.h };
@@ -107,7 +111,23 @@ pub fn lowerDisplayItem(item: DisplayItem) PaintItem {
             if (t.use_monospace_font) flags |= paint_table_mod.TextFontFlag.monospace;
             if (t.use_symbols_font) flags |= paint_table_mod.TextFontFlag.symbols;
             if (!t.font_smoothing) flags |= paint_table_mod.TextFontFlag.no_smoothing;
+            if (t.font_ligatures) |enabled| {
+                flags |= if (enabled) paint_table_mod.TextFontFlag.ligatures_on else paint_table_mod.TextFontFlag.ligatures_off;
+            }
             out.text_font_flags = flags;
+            out.paint_display_p3 = t.display_p3;
+            if (t.linear_correction) {
+                if (t.bg_hint_rgba) |bg| {
+                    const weights: @Vector(3, f32) = if (t.display_p3)
+                        .{ 0.2290, 0.6917, 0.0793 }
+                    else
+                        .{ 0.2126, 0.7152, 0.0722 };
+                    const rgb: @Vector(3, u8) = .{ bg.r, bg.g, bg.b };
+                    out.text_background_luma = @intFromFloat(@round(@reduce(.Add, @as(@Vector(3, f32), @floatFromInt(rgb)) * weights)));
+                    out.text_background_display_p3 = t.display_p3;
+                    out.text_background_color = .{ .r = bg.r, .g = bg.g, .b = bg.b, .a = 255 };
+                }
+            }
             out.text_monospace_char_width = t.monospace_char_width;
             out.text_blob_byte_start = t.blob_byte_start;
             out.text_blob_byte_end = t.blob_byte_end;

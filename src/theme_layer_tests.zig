@@ -9,7 +9,7 @@ const publication = @import("ui/shell_styles.zig").ThemePublication;
 const Close = @import("ui/local_close_view.zig");
 const Transfer = @import("ui/transfer_panel.zig");
 
-test "floating shadows unify tooltip popover modal and retained panels" {
+test "floating glass differentiates pane, popover and tooltip without elevating inline bodies" {
     const previous = theme.currentName();
     defer theme.select(previous);
     const w = try Window.init();
@@ -42,7 +42,12 @@ test "floating shadows unify tooltip popover modal and retained panels" {
             for ([_]*ui.Node{ panel, popup.chrome, hint.content, modal.dialog }) |node| {
                 const shadows = node.style.shadowSlice();
                 try std.testing.expectEqual(@as(usize, 1), shadows.len);
-                try std.testing.expectEqual(theme.floatingShadow(), shadows[0]);
+                const pane = node == panel or node == modal.dialog;
+                const expected = if (pane) theme.floatingPaneGlass() else theme.popoverGlass();
+                try std.testing.expectEqual(expected, node.style.glass_params().?);
+                try std.testing.expectEqual(theme.glassRim(), node.style.border.color);
+                try std.testing.expectEqual(@as(f32, 0.75), node.style.border.width);
+                try std.testing.expectEqual(if (pane) theme.floatingPaneShadow() else theme.floatingShadow(), shadows[0]);
             }
             try std.testing.expectEqual(@as(usize, 0), card.style.shadowSlice().len);
             try std.testing.expectEqual(@as(usize, 0), modal.body.style.shadowSlice().len);
@@ -115,7 +120,7 @@ test "floating material follows portaled owners rather than widget kinds" {
     const w = try Window.init();
     defer w.deinit();
     try @import("ui/layer_materials.zig").Policy.mount(w.cx, w.scope);
-    const shell = try ui.box(w.cx, .{ .width = .{ .px = 600 }, .height = .{ .px = 456 }, .background = theme.current().overlay, .glass = theme.overlayGlass() }, .{});
+    const shell = try ui.box(w.cx, .{ .width = .{ .px = 600 }, .height = .{ .px = 456 }, .background = theme.current().overlay, .glass = theme.floatingPaneGlass() }, .{});
     try w.cx.root.?.appendChild(w.cx.allocator, shell);
     const open = try w.scope.createSignal(bool, true);
     const menu = try ui.widgets.Popover(.{ .open = open, .trigger = .manual, .enter_transition = .none, .exit_transition = .none, .width = 336 }).mount(w.scope, w.cx);
@@ -143,11 +148,11 @@ test "floating material follows portaled owners rather than widget kinds" {
             try std.testing.expectEqual(theme.layerBackground(3), hint.content.getBackground());
             try std.testing.expectEqual(theme.layerBackground(1), root_hint.content.getBackground());
             try std.testing.expectEqual(theme.layerBackground(1), independent.chrome.getBackground());
-            try std.testing.expectEqual(ui.Color.TRANSPARENT, menu.chrome.style.border.color);
+            try std.testing.expectEqual(theme.glassRim(), menu.chrome.style.border.color);
             try std.testing.expectEqual(@as(f32, 0), menu.chrome.style.outline().?.width);
             try std.testing.expect(menu.chrome.getBackground().a >= shell.getBackground().a);
             try std.testing.expect(hint.content.getBackground().a >= menu.chrome.getBackground().a);
-            try std.testing.expectEqual(@as(f32, 12), hint.content.style.glass_params().?.backdrop_blur);
+            try std.testing.expectEqual(@as(f32, 18), hint.content.style.glass_params().?.backdrop_blur);
         }
     }
     // Reopening the retained nested surface keeps its real L3 owner chain.
@@ -659,7 +664,7 @@ test "material floating identity survives stale palette RGB and ignores backgrou
     const w = try Window.init();
     defer w.deinit();
     try @import("ui/layer_materials.zig").Policy.mount(w.cx, w.scope);
-    const stale = try ui.box(w.cx, .{ .width = .{ .px = 300 }, .height = .{ .px = 160 }, .background = theme.colors(.light).overlay, .glass = theme.overlayGlass() }, .{});
+    const stale = try ui.box(w.cx, .{ .width = .{ .px = 300 }, .height = .{ .px = 160 }, .background = theme.colors(.light).overlay, .glass = theme.floatingPaneGlass() }, .{});
     try w.cx.root.?.appendChild(w.cx.allocator, stale);
     const capture = try ui.box(w.cx, .{ .width = .{ .px = 300 }, .height = .{ .px = 100 }, .background = ui.Color.TRANSPARENT, .glass = .{ .backdrop_blur = 24, .capture_current_target = true } }, .{});
     try w.cx.root.?.appendChild(w.cx.allocator, capture);

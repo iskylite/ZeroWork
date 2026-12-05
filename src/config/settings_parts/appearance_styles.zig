@@ -20,6 +20,71 @@ pub const g = struct {
     pub const material_label: f32 = 140;
     pub const material_number: f32 = 100;
 };
+pub fn terminalPreview() ui.BoxStyle {
+    return .{
+        .width = .fill(),
+        .height = .{ .px = 108 },
+        .min_width = 0,
+        .flex_shrink = 0,
+        .direction = .column,
+        .border = .{ .width = 1, .radius = 10 },
+        .overflow = .hidden,
+        .overflow_hidden = true,
+    };
+}
+pub fn materialChoice() ButtonStyle {
+    return .{
+        .width = .{ .grow = .{} },
+        .height = .{ .px = 90 },
+        .padding = ui.Padding.all(6),
+        .corner_radius = 10,
+        .border_width = 1,
+    };
+}
+
+pub fn materialChoicePaint(selected: bool) ui.BoxStyle {
+    const c = theme.current();
+    return .{
+        .background = if (selected) theme.popupSelection() else theme.states().control,
+        .border = .{ .radius = 10, .width = if (selected) 1.25 else 1, .color = if (selected) c.accent_ink else c.well_border },
+    };
+}
+
+const MaterialPreviewColors = struct {
+    window: ui.Color,
+    toolbar: ui.Color,
+    sidebar: ui.Color,
+    terminal: ui.Color,
+    edge: ui.Color,
+    ink: ui.Color,
+    accent: ui.Color,
+    radius: f32,
+};
+
+pub fn materialPreviewColors(tokens: @import("../theme_registry.zig").UiTokens, mode: theme.SurfaceStyle) MaterialPreviewColors {
+    const window = ui.Color.hex(@intCast(tokens.app >> 8));
+    const sidebar = ui.Color.hex(@intCast(tokens.surface_1 >> 8));
+    const toolbar = ui.Color.hex(@intCast(tokens.surface_2 >> 8));
+    const terminal = ui.Color.hex(@intCast(tokens.terminal >> 8));
+    const accent = ui.Color.hex(@intCast(tokens.accent >> 8));
+    const ink = ui.Color.hex(@intCast(tokens.fg_2 >> 8));
+    const edge = ui.Color.hex(@intCast(tokens.border >> 8));
+    const tint: f32 = switch (mode) {
+        .modern => 0.27,
+        .blend_theme => 0.10,
+        .use_theme => 0,
+    };
+    return .{
+        .window = ui.Color.lerp(window, accent, tint),
+        .toolbar = ui.Color.lerp(toolbar, ink, tint * 0.65),
+        .sidebar = ui.Color.lerp(sidebar, accent, tint * 0.6),
+        .terminal = ui.Color.lerp(terminal, accent, tint * 0.3),
+        .edge = ui.Color.lerp(edge, ink, tint),
+        .ink = ink,
+        .accent = accent,
+        .radius = if (mode == .use_theme) 2 else 4,
+    };
+}
 pub fn column(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .gap = g.gap, .flex_shrink = 0, .min_width = 0 };
 }
@@ -71,7 +136,7 @@ pub fn notice(_: *const ui.ThemeTokens) ui.BoxStyle {
 }
 pub const tuneInput = base.tuneInput;
 pub fn thumbnail(background: ui.Color) ui.BoxStyle {
-    return .{ .width = .{ .px = g.thumbnail_width }, .height = .{ .px = g.thumbnail_height }, .direction = .row, .align_items = .center, .gap = 3, .padding = .{ .left = 6 }, .background = background, .border = .{ .radius = 5 }, .flex_shrink = 0 };
+    return .{ .width = .{ .px = g.thumbnail_width }, .height = .{ .px = g.thumbnail_height }, .direction = .row, .align_items = .center, .gap = 2, .padding = .{ .left = 3, .right = 3 }, .background = background, .border = .{ .radius = 5 }, .flex_shrink = 0 };
 }
 pub fn dismissedTheme(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .px = 44 }, .direction = .row, .align_items = .center, .gap = 8, .padding = .{ .left = 8, .right = 8 }, .background = theme.current().surface_2, .border = .{ .radius = 7 }, .flex_shrink = 0 };
@@ -96,12 +161,6 @@ pub fn tileTitle(_: *const ui.ThemeTokens) ui.TextStyle {
 pub fn tileIdentity(_: *const ui.ThemeTokens) ui.TextStyle {
     return .{ .font_size = 9.5, .line_height = 14.0 / 9.5, .color = theme.current().fg_2, .text_overflow = .ellipsis };
 }
-pub fn toggle(enabled: bool, disabled: bool) ButtonStyle {
-    return .{ .width = .{ .px = 40 }, .height = .{ .px = 22 }, .direction = .row, .align_items = .center, .justify = if (enabled) .end else .start, .padding = .{ .left = 2, .right = 2 }, .background = base.settingsSwitchFill(enabled, disabled), .corner_radius = 11, .border_width = 0, .gap = 0 };
-}
-pub fn toggleKnob(enabled: bool, disabled: bool) ui.BoxStyle {
-    return .{ .width = .{ .px = 18 }, .height = .{ .px = 18 }, .background = base.settingsSwitchThumb(enabled, disabled), .border = .{ .radius = 9 }, .flex_shrink = 0 };
-}
 pub fn materialRow(_: *const ui.ThemeTokens) ui.BoxStyle {
     var s = row(undefined);
     s.height = .{ .px = 32 };
@@ -119,4 +178,18 @@ pub fn backgroundPair(_: *const ui.ThemeTokens) ui.BoxStyle {
 }
 pub fn backgroundField(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{ .width = .{ .px = 280 }, .height = .{ .px = 32 }, .flex_shrink = 0, .direction = .row, .align_items = .center, .gap = 8 };
+}
+
+pub fn stripSwatches() ui.BoxStyle {
+    return .{ .width = .fill(), .height = .fill(), .direction = .row, .align_items = .center, .gap = 3, .min_width = 0 };
+}
+pub fn stripSwatch(color: ui.Color) ui.BoxStyle {
+    return .{ .width = .{ .px = 12 }, .height = .{ .px = 18 }, .background = color, .border = .{ .width = 0.5, .color = theme.current().border, .radius = 2 }, .flex_shrink = 0 };
+}
+
+pub fn stripFavorite(selected: bool) ButtonStyle {
+    var style = plainButton(18, 18, selected);
+    style.background = if (selected) theme.popupSelection() else theme.current().well;
+    style.corner_radius = 5;
+    return style;
 }

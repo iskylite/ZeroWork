@@ -9,6 +9,7 @@ const vt = @import("../vt/snapshot.zig");
 const TextSlot = @import("../vt/text_slot.zig").TextSlot;
 const S = @import("terminal_styles.zig");
 const cell_graphics = @import("terminal_cell_graphics.zig");
+const colors_math = @import("terminal_colors.zig");
 const records_style = @import("builtin_records_styles.zig");
 const input = @import("terminal_surface_input.zig");
 const annotations = @import("command_annotations.zig");
@@ -26,6 +27,7 @@ pub const Options = struct {
     family_id: u16,
     family_name: []const u8,
     weight: u16 = 400,
+    text_rendering: TextRendering = .{},
     foreground: ui.Color,
     background: ui.Color,
     cursor: ui.Color,
@@ -33,6 +35,120 @@ pub const Options = struct {
     highlight: bool,
     cursor_style: enum { block, bar, underline },
 };
+pub const TextRendering = struct {
+    font_smoothing: bool = false,
+    linear_correction: bool = true,
+    font_ligatures: bool = true,
+    minimum_contrast: f32 = 1,
+    force_theme_palette: bool = false,
+    use_display_p3: bool = true,
+    padding_fill: bool = true,
+    copy_pulse: bool = true,
+    smooth_scroll: bool = true,
+
+    pub fn apply(self: TextRendering, props: *ui.types.TextProps, background: ui.Color) void {
+        props.font_smoothing = self.font_smoothing;
+        props.linear_correction = self.linear_correction;
+        props.font_ligatures = self.font_ligatures;
+        props.bg_hint_rgba = background;
+    }
+};
+
+pub fn snapToPhysicalPixel(logical: f32, scale: f32) f32 {
+    const s = if (scale > 0 and std.math.isFinite(scale)) scale else 1.0;
+    return @max(1.0 / s, @round(logical * s) / s);
+}
+
+pub const DisplayP3Palette = @import("../config/imported_theme.zig").DisplayP3Palette;
+
+pub fn p3Color(components: [3]f32, alpha: u8) ui.Color {
+    var channel: [3]u8 = undefined;
+    for (&channel, components) |*out, value| out.* = @intFromFloat(@round(std.math.clamp(value, 0, 1) * 255));
+    return ui.Color.rgba(channel[0], channel[1], channel[2], alpha);
+}
+
+const PaintColors = struct {
+    vt_colors: *const vt.Colors,
+    theme: ?terminal.Theme,
+    p3: ?DisplayP3Palette,
+    nearest: ?colors_math.Palette = null,
+
+    fn init(vt_colors: *const vt.Colors, theme: ?terminal.Theme, p3: ?DisplayP3Palette, force: bool) PaintColors {
+        var result: PaintColors = .{ .vt_colors = vt_colors, .theme = theme, .p3 = p3 };
+        if (force) {
+            var entries: [16]ui.Color = undefined;
+            for (&entries, 0..) |*entry, index| {
+                entry.* = if (p3) |wide| p3Color(wide.ansi[index], 255) else if (theme) |base| rgba(base.ansi[index]) else ui.Color.hex(vt_colors.palette[index]);
+            }
+            result.nearest = if (p3 != null) colors_math.Palette.initDisplayP3(entries) else colors_math.Palette.init(entries);
+        }
+        return result;
+    }
+
+    fn fromSrgb(self: *const PaintColors, color: ui.Color) ui.Color {
+        return if (self.p3 != null) colors_math.toDisplayP3(color) else color;
+    }
+
+    fn defaultInk(self: *const PaintColors, foreground: bool) ui.Color {
+        const value = if (foreground) self.vt_colors.foreground else self.vt_colors.background;
+        if (self.p3) |wide| if (self.theme) |base| {
+            const original = if (foreground) base.foreground else base.background;
+            if (value == original >> 8) return p3Color(if (foreground) wide.fg else wide.bg, 255);
+        };
+        return self.fromSrgb(ui.Color.hex(value));
+    }
+
+    fn ansi(self: *const PaintColors, index: u8) ui.Color {
+        const value = self.vt_colors.palette[index];
+        if (index < 16) if (self.p3) |wide| if (self.theme) |base| {
+            if (value == base.ansi[index] >> 8) return p3Color(wide.ansi[index], 255);
+        };
+        return self.fromSrgb(ui.Color.hex(value));
+    }
+
+    fn resolve(self: *const PaintColors, value: vt.Color, fallback: ui.Color) ui.Color {
+        const color = switch (value) {
+            .default => return fallback,
+            .ansi => |index| return self.ansi(index),
+            .indexed => |index| self.ansi(index),
+            .rgb => |rgb| self.fromSrgb(ui.Color.hex(rgb)),
+        };
+        return if (self.nearest) |*palette| palette.closest(color) else color;
+    }
+
+    fn selectionBackground(self: *const PaintColors, fallback: ui.Color) ui.Color {
+        const base = self.theme orelse return self.fromSrgb(fallback);
+        const color = rgba(base.selection);
+        return if (self.p3) |wide| p3Color(wide.selection, color.a) else color;
+    }
+
+    fn selectionInk(self: *const PaintColors, fallback: ui.Color) ui.Color {
+        const base = self.theme orelse return fallback;
+        const ink = rgba(base.selection_fg orelse return fallback);
+        return if (self.p3) |wide| p3Color(wide.selection_fg, ink.a) else ink;
+    }
+
+    fn cursorBackground(self: *const PaintColors, fallback: ui.Color) ui.Color {
+        const value = self.vt_colors.cursor orelse return self.fromSrgb(fallback);
+        if (self.p3) |wide| if (self.theme) |base| {
+            if (value == base.cursor >> 8) return p3Color(wide.cursor, 255);
+        };
+        return self.fromSrgb(ui.Color.hex(value));
+    }
+
+    fn cursorInk(self: *const PaintColors) ?ui.Color {
+        const base = self.theme orelse return null;
+        const ink = rgba(base.cursor_text orelse return null);
+        return if (self.p3) |wide| p3Color(wide.cursor_text, ink.a) else ink;
+    }
+
+    fn prepareText(self: *const PaintColors, settings: TextRendering, props: *ui.types.TextProps, background: ui.Color) void {
+        props.color = colors_math.ensureContrast(props.color, background, settings.minimum_contrast, self.p3 != null);
+        settings.apply(props, background);
+        props.display_p3 = self.p3 != null;
+    }
+};
+
 const Glyph = struct {
     node: *ui.Node,
     background: ?*ui.Node = null,
@@ -47,6 +163,8 @@ const Row = struct {
     time: ?*ui.Node = null,
     record_time: ?*ui.Node = null,
     selected: *ui.Node,
+    selected_columns: ?[2]u16 = null,
+    sheen: ?*ui.Node = null,
     marker: ?*ui.Node = null,
     status_icon: ?*ui.Node = null,
     command_info: ?*ui.Node = null,
@@ -62,6 +180,11 @@ const Row = struct {
     pending_col: usize = 0,
     pending_glyphs: usize = 0,
     content_id: ?vt.RowId = null,
+
+    fn isSelected(self: Row, column: usize, width: usize) bool {
+        const range = self.selected_columns orelse return false;
+        return column < range[1] and column + width > range[0];
+    }
 };
 const Pending = union(enum) { bytes: []u8, protocol: []u8, key: terminal.KeyEvent, mouse: terminal.MouseRequest };
 
@@ -85,6 +208,8 @@ pub const Surface = struct {
     host: *ui.Node,
     root: *ui.Node,
     viewport: *ui.Node,
+    edge_strips: [4]*ui.Node,
+    edge_corners: [4]*ui.Node,
     service: terminal.Service,
     composite: @import("terminal_document.zig").Document,
     owner: identity.SessionHandle,
@@ -120,6 +245,9 @@ pub const Surface = struct {
     command_timer_ms: f64 = 0,
     requested_theme: ?terminal.Theme = null,
     displayed_theme: ?terminal.Theme = null,
+    requested_p3: ?DisplayP3Palette = null,
+    displayed_p3: ?DisplayP3Palette = null,
+    painting_p3: bool = false,
     sent_theme_revision: u64 = 0,
     theme_error_seen: ?[]const u8 = null,
     snapshot: ?terminal.TerminalSnapshot = null,
@@ -155,6 +283,8 @@ pub const Surface = struct {
     message: *ui.Node,
     message_root: *ui.Node,
     caret: *ui.Node,
+    caret_glyph: ?*ui.Node = null,
+    caret_drawing: cell_graphics.Drawing = .{},
     preedit_node: *ui.Node,
     preedit: []u8 = &.{},
     preedit_cursor: u32 = 0,
@@ -162,6 +292,8 @@ pub const Surface = struct {
     document: std.ArrayList(u8) = .empty,
     caret_byte: u32 = 0,
     selection: ?terminal.Selection = null,
+    copy_sheen: ?struct { selection: terminal.Selection, start: f64 } = null,
+    sheen_visible: bool = false,
     released_anchors: std.ArrayList(terminal.Anchor) = .empty,
     dragging: bool = false,
     drag_origin: ui.Point = .{ .x = 0, .y = 0 },
@@ -172,6 +304,9 @@ pub const Surface = struct {
     reported_button: @FieldType(terminal.MouseEvent, "button") = .none,
     wheel_remainder: f32 = 0,
     pending_scroll: f32 = 0,
+    pending_scroll_rows: i32 = 0,
+    viewport_wheel_remainder: f32 = 0,
+    scroll_settle: ?struct { start: f64, elapsed: f64 = 0 } = null,
     scrollbar: ?*ui.Node = null,
     scrollbar_until: f64 = 0,
     pending_paste: ?terminal.Paste = null,
@@ -193,12 +328,22 @@ pub const Surface = struct {
         const self = try cx.allocator.create(Surface);
         errdefer cx.allocator.destroy(self);
         var owned_options = options;
+        owned_options.cell_width = snapToPhysicalPixel(options.cell_width, cx.window_scale);
+        owned_options.row_height = snapToPhysicalPixel(options.row_height, cx.window_scale);
         owned_options.family_name = try cx.allocator.dupe(u8, options.family_name);
         errdefer cx.allocator.free(owned_options.family_name);
         const root = try ui.boxStyled(cx, S.surface, .{});
         errdefer cx.destroyDetached(root);
         root.meta.ownership.meta.test_id = "terminal.surface";
         @import("layer_materials.zig").variableBackdrop(root);
+        const edge_strips = try mountPaddingNodes(cx, root, .{
+            "terminal.surface.edge_top",  "terminal.surface.edge_bottom",
+            "terminal.surface.edge_left", "terminal.surface.edge_right",
+        });
+        const edge_corners = try mountPaddingNodes(cx, root, .{
+            "terminal.surface.edge_top_left",     "terminal.surface.edge_top_right",
+            "terminal.surface.edge_bottom_right", "terminal.surface.edge_bottom_left",
+        });
         const viewport = try ui.box(cx, .{ .position = .absolute, .overflow = .hidden, .overflow_hidden = true, .hit_behavior = .pass_through }, .{});
         viewport.meta.ownership.meta.test_id = "terminal.surface.viewport";
         try root.appendChild(cx.allocator, viewport);
@@ -207,7 +352,10 @@ pub const Surface = struct {
         (try caret.style.ensureExtFallible(cx.allocator)).z_index = 5;
         try viewport.appendChild(cx.allocator, caret);
         const preedit = try ui.text(cx, "", .{ .font_size = options.font_size, .font_family = options.family_id, .use_monospace_font = options.family_id == 0, .selectable = false });
-        try absolute(cx, preedit, 0, 0, 0, options.row_height);
+        var preedit_props = preedit.getText().?;
+        options.text_rendering.apply(&preedit_props, options.background);
+        preedit.setText(preedit_props);
+        try absolute(cx, preedit, 0, 0, 0, owned_options.row_height);
         (try preedit.style.ensureExtFallible(cx.allocator)).z_index = 6;
         preedit.setDisplay(.none);
         try viewport.appendChild(cx.allocator, preedit);
@@ -221,7 +369,7 @@ pub const Surface = struct {
         try message_root.appendChild(cx.allocator, message);
         message_root.setDisplay(.none);
         message.setDisplay(.none);
-        self.* = .{ .cx = cx, .host = host, .root = root, .viewport = viewport, .service = service, .owner = owner, .options = owned_options, .timestamp_width = S.timestampWidth(cx, options.family_id), .composite = @import("terminal_document.zig").Document.init(cx.allocator, service, owner), .caret = caret, .preedit_node = preedit, .staging_instance = next_staging_instance.fetchAdd(1, .monotonic), .message = message, .message_root = message_root };
+        self.* = .{ .cx = cx, .host = host, .root = root, .viewport = viewport, .edge_strips = edge_strips, .edge_corners = edge_corners, .service = service, .owner = owner, .options = owned_options, .timestamp_width = S.timestampWidth(cx, options.family_id, options.text_rendering.font_ligatures), .composite = @import("terminal_document.zig").Document.init(cx.allocator, service, owner), .caret = caret, .preedit_node = preedit, .staging_instance = next_staging_instance.fetchAdd(1, .monotonic), .message = message, .message_root = message_root };
         self.service = self.composite.service();
         if (service.textSlot()) |slot| {
             slot.bindPresentationTarget(@import("../platform/presentation_wakeup.zig").targetForWindow(@intFromPtr(cx)));
@@ -364,29 +512,36 @@ pub const Surface = struct {
     }
     pub fn configure(self: *Surface, options: Options) void {
         if (self.composite.setColors(records_style.colors())) self.force_snapshot = true;
-        if (self.composite.setCellWidth(options.cell_width)) self.force_snapshot = true;
-        if (self.composite.setRowHeight(options.row_height)) self.force_snapshot = true;
         var next = options;
+        next.cell_width = snapToPhysicalPixel(options.cell_width, self.cx.window_scale);
+        next.row_height = snapToPhysicalPixel(options.row_height, self.cx.window_scale);
+        if (self.composite.setCellWidth(next.cell_width)) self.force_snapshot = true;
+        if (self.composite.setRowHeight(next.row_height)) self.force_snapshot = true;
         next.family_name = self.options.family_name;
         if (std.meta.eql(self.options, next) and std.mem.eql(u8, options.family_name, next.family_name)) return;
         const family = self.cx.allocator.dupe(u8, options.family_name) catch return;
         self.cx.allocator.free(self.options.family_name);
         next.family_name = family;
         self.options = next;
-        self.timestamp_width = S.timestampWidth(self.cx, next.family_id);
+        self.timestamp_width = S.timestampWidth(self.cx, next.family_id, next.text_rendering.font_ligatures);
         for (self.rows.items) |*row| row.hash = 0;
         self.force_snapshot = true;
     }
     pub fn setTheme(self: *Surface, theme: terminal.Theme) !void {
+        return self.setThemeWithPalette(theme, null);
+    }
+
+    pub fn setThemeWithPalette(self: *Surface, theme: terminal.Theme, p3: ?DisplayP3Palette) !void {
         if (theme.revision == 0) return error.InvalidTheme;
         if (self.requested_theme) |previous| {
             if (theme.revision < previous.revision) return error.StaleTheme;
             if (theme.revision == previous.revision) {
-                if (!std.meta.eql(theme, previous)) return error.ConflictingTheme;
+                if (!std.meta.eql(theme, previous) or !std.meta.eql(p3, self.requested_p3)) return error.ConflictingTheme;
                 return;
             }
         }
         self.requested_theme = theme;
+        self.requested_p3 = p3;
         self.theme_error_seen = null;
         self.force_snapshot = true;
         self.cx.scheduleRedrawAfterNs(16 * std.time.ns_per_ms);
@@ -419,12 +574,25 @@ pub const Surface = struct {
                 self.force_snapshot = true;
             }
         }
+        if (self.pending_scroll_rows != 0) {
+            if (self.composite.scrollRows(self.pending_scroll_rows)) {
+                self.pending_scroll_rows = 0;
+                self.force_snapshot = true;
+            } else |err| {
+                if (err != error.WorkerBusy and err != error.SnapshotUnavailable and err != error.StaleProjection) {
+                    self.pending_scroll_rows = 0;
+                    self.showError(err);
+                }
+                self.cx.scheduleRedrawAfterNs(8 * std.time.ns_per_ms);
+            }
+        }
+        self.advanceScrollSettle();
         const activated = active and !self.active;
         self.active = active;
         if (activated) self.paint_pending = true;
         // The public preferences reader is fed by the native NSWorkspace
         // accessibility notification. Host/renderer overrides also apply.
-        const reduced = ui.a11y.preferences.reduceMotion() or self.cx.reduced_motion or self.cx.renderer_reduced_motion;
+        const reduced = self.motionReduced();
         const reduced_changed = self.reduced_motion != reduced;
         self.reduced_motion = reduced;
         const focused = self.cx.focus_manager.getFocused();
@@ -518,6 +686,7 @@ pub const Surface = struct {
             self.snapshot = next;
             self.command_snapshot_ns = @import("../platform/realtime.zig").monotonicNs();
             self.displayed_theme = self.requested_theme;
+            self.displayed_p3 = self.requested_p3;
             self.next_input = @max(self.next_input, next.input_revision +| 1);
             self.next_geometry = @max(self.next_geometry, next.geometry_revision +| 1);
             self.force_snapshot = false;
@@ -544,6 +713,11 @@ pub const Surface = struct {
             return changed;
         }
         const snapshot = self.snapshot.?;
+        const display_p3 = self.effectiveP3() != null;
+        if (self.painting_p3 != display_p3) {
+            self.painting_p3 = display_p3;
+            self.paint_pending = true;
+        }
         if (!snapshot.projection.modes.focus_events or snapshot.read_only or self.control_grant != null) {
             self.reported_focus = protocol_focused;
         } else if (self.pending_paste == null and self.paste_requested == null and self.reported_focus != protocol_focused) {
@@ -609,6 +783,7 @@ pub const Surface = struct {
             self.paint_pending = false;
         }
         if (changed and self.dragging) input.refreshDragSelection(self);
+        try self.paintCopySheen();
         self.updateCommandHover();
         if (blink_running) {
             const remaining = @max(1, blink_half_period_ms - (self.cx.frame_time_ms - self.last_blink));
@@ -616,6 +791,31 @@ pub const Surface = struct {
         }
         return changed;
     }
+    pub fn motionReduced(self: *const Surface) bool {
+        return ui.a11y.preferences.reduceMotion() or self.cx.reduced_motion or self.cx.renderer_reduced_motion;
+    }
+
+    fn advanceScrollSettle(self: *Surface) void {
+        if (self.pending_scroll != 0) return;
+        if (!self.options.text_rendering.smooth_scroll or self.motionReduced()) {
+            self.scroll_settle = null;
+            // Drag autoscroll keeps its own accumulated movement while captured.
+            if (!self.dragging and self.composite.settleScroll(1)) self.force_snapshot = true;
+            return;
+        }
+        if (self.scroll_settle) |*settle| {
+            const duration = 90;
+            const elapsed = std.math.clamp(self.cx.frame_time_ms - settle.start, 0, duration);
+            if (elapsed <= settle.elapsed) return;
+            const fraction: f32 = if (elapsed >= duration) 1 else @floatCast(1 - @exp(-4 * (elapsed - settle.elapsed) / duration));
+            settle.elapsed = elapsed;
+            if (self.composite.settleScroll(fraction)) self.force_snapshot = true;
+            if (elapsed >= duration or self.composite.pixel_offset == 0 or self.composite.follow) {
+                self.scroll_settle = null;
+            } else self.cx.scheduleRedrawAfterNs(8 * std.time.ns_per_ms);
+        }
+    }
+
     fn resize(self: *Surface) !void {
         if (self.snapshot.?.read_only or (!self.active and !self.visibleGrouped())) return;
         const rect = self.root.rectFromWorldOrFallback();
@@ -646,6 +846,105 @@ pub const Surface = struct {
     pub fn bodyX(self: *const Surface) f32 {
         return if (self.options.timestamps) self.timestamp_width + S.timestamp_gap else 0;
     }
+    fn effectiveP3(self: *const Surface) ?DisplayP3Palette {
+        return if (self.options.text_rendering.use_display_p3 and self.cx.window_display_p3) self.displayed_p3 else null;
+    }
+
+    fn paintPadding(self: *Surface, projection: *const vt.Projection, paint: *const PaintColors, width: f32, height: f32, padding: ui.Padding) !void {
+        const enabled = self.options.text_rendering.padding_fill;
+        const alternate = projection.modes.alternate_screen;
+        self.viewport.setBackground(if (enabled and alternate) paint.defaultInk(projection.modes.reverse_colors) else ui.Color.TRANSPARENT);
+        self.viewport.setPaintDisplayP3(enabled and alternate and paint.p3 != null);
+        const bottom = @max(padding.top, height - padding.bottom);
+        const right = @max(padding.left, width - padding.right);
+        if (!enabled or right <= padding.left or bottom <= padding.top) {
+            for (self.edge_strips ++ self.edge_corners) |node| node.setDisplay(.none);
+            return;
+        }
+
+        const Context = struct {
+            surface: *Surface,
+            projection: *const vt.Projection,
+            paint: *const PaintColors,
+
+            fn color(ctx: @This(), cells: []const vt.Cell, index: usize) ui.Color {
+                var cell = cells[index];
+                if (cell.width == .wide_tail and index > 0) cell = cells[index - 1];
+                const reverse = ctx.projection.modes.reverse_colors;
+                if (cell.attributes & (1 << 4) != 0) return ctx.paint.resolve(cell.foreground, ctx.paint.defaultInk(!reverse));
+                if (cell.background == .default and !reverse and !ctx.projection.modes.alternate_screen) return ui.Color.TRANSPARENT;
+                return ctx.paint.resolve(cell.background, ctx.paint.defaultInk(reverse));
+            }
+
+            fn cellsFor(ctx: @This(), row: vt.Row) []const vt.Cell {
+                return ctx.projection.cells[row.cell_start .. row.cell_start + row.cell_count];
+            }
+
+            fn horizontal(ctx: @This(), row: vt.Row, strip: *ui.Node, y: f32, extension: f32, start: f32, end: f32) !void {
+                const cells = ctx.cellsFor(row);
+                const cw = ctx.surface.options.cell_width;
+                const base = start + ctx.surface.bodyX() + row.presentation.shift_x;
+                var used: usize = 0;
+                var run_start: usize = 0;
+                while (run_start < cells.len) {
+                    const ink = ctx.color(cells, run_start);
+                    var run_end = run_start + 1;
+                    while (run_end < cells.len and ui.Color.eql(ink, ctx.color(cells, run_end))) : (run_end += 1) {}
+                    const x = if (run_start == 0) start else std.math.clamp(base + @as(f32, @floatFromInt(run_start)) * cw, start, end);
+                    const stop = if (run_end == cells.len) end else std.math.clamp(base + @as(f32, @floatFromInt(run_end)) * cw, start, end);
+                    try paintPaddingRun(ctx.surface.cx, strip, &used, ink, ctx.paint.p3 != null, x, y, stop - x, extension);
+                    run_start = run_end;
+                }
+                hideUnusedPadding(strip, used);
+            }
+        };
+        for (self.edge_strips) |strip| try absolute(self.cx, strip, 0, 0, width, height);
+        const ctx: Context = .{ .surface = self, .projection = projection, .paint = paint };
+        var first: ?vt.Row = null;
+        var last: ?vt.Row = null;
+        var left_used: usize = 0;
+        var right_used: usize = 0;
+        for (projection.visible_rows) |row| {
+            if (row.cell_count == 0) continue;
+            const row_top = padding.top + self.presentationY(row.viewport_y);
+            const y = @max(padding.top, row_top);
+            const stop = @min(bottom, row_top + self.options.row_height);
+            if (stop <= y) continue;
+            if (first == null) first = row;
+            last = row;
+            const cells = ctx.cellsFor(row);
+            const base = padding.left + self.bodyX() + row.presentation.shift_x;
+            const left_width = std.math.clamp(base, padding.left, right);
+            const end = std.math.clamp(base + @as(f32, @floatFromInt(cells.len)) * self.options.cell_width, padding.left, right);
+            try paintPaddingRun(self.cx, self.edge_strips[2], &left_used, ctx.color(cells, 0), paint.p3 != null, 0, y, left_width, stop - y);
+            try paintPaddingRun(self.cx, self.edge_strips[3], &right_used, ctx.color(cells, cells.len - 1), paint.p3 != null, end, y, width - end, stop - y);
+        }
+        hideUnusedPadding(self.edge_strips[2], left_used);
+        hideUnusedPadding(self.edge_strips[3], right_used);
+        if (first) |top_row| {
+            const bottom_row = last.?;
+            const top_end = @max(padding.top, padding.top + self.presentationY(top_row.viewport_y));
+            const bottom_start = @min(bottom, padding.top + self.presentationY(bottom_row.viewport_y) + self.options.row_height);
+            try ctx.horizontal(top_row, self.edge_strips[0], 0, top_end, padding.left, right);
+            try ctx.horizontal(bottom_row, self.edge_strips[1], bottom_start, height - bottom_start, padding.left, right);
+            const top_cells = ctx.cellsFor(top_row);
+            const bottom_cells = ctx.cellsFor(bottom_row);
+            const inks = [_]ui.Color{ ctx.color(top_cells, 0), ctx.color(top_cells, top_cells.len - 1), ctx.color(bottom_cells, bottom_cells.len - 1), ctx.color(bottom_cells, 0) };
+            const corner_bounds = [_][4]f32{
+                .{ 0, 0, padding.left, top_end },
+                .{ right, 0, width - right, top_end },
+                .{ right, bottom_start, width - right, height - bottom_start },
+                .{ 0, bottom_start, padding.left, height - bottom_start },
+            };
+            for (self.edge_corners, inks, corner_bounds) |node, ink, rect| {
+                try paintPaddingBlock(self.cx, node, ink, paint.p3 != null, rect[0], rect[1], rect[2], rect[3]);
+            }
+        } else {
+            for (self.edge_strips[0..2]) |node| node.setDisplay(.none);
+            for (self.edge_corners) |node| node.setDisplay(.none);
+        }
+    }
+
     fn render(self: *Surface, _: i64) !void {
         if (self.glyph_budget_frame != self.cx.frame_count) {
             self.glyph_budget_frame = self.cx.frame_count;
@@ -656,11 +955,14 @@ pub const Surface = struct {
         self.glyphs_pending = false;
         defer if (self.glyphs_pending) self.cx.scheduleRedrawAfterNs(8 * std.time.ns_per_ms);
         const projection = &self.snapshot.?.projection;
-        // OSC default-background changes affect cell color resolution, while the
-        // terminal canvas always exposes the shared application background.
+        const paint = PaintColors.init(&projection.colors, self.displayed_theme, self.effectiveP3(), self.options.text_rendering.force_theme_palette);
+        // The window material supplies the canvas fill. Cell and OSC
+        // background colors still belong to the terminal projection.
         if (self.root.getBackground().a != 0) self.root.setBackground(ui.Color.TRANSPARENT);
         const bounds = self.root.rectFromWorldOrFallback();
-        try absolute(self.cx, self.viewport, 0, self.contentPadding().top, bounds.w, @max(0, bounds.h - self.contentPadding().top - self.contentPadding().bottom));
+        const padding = self.contentPadding();
+        try absolute(self.cx, self.viewport, 0, padding.top, bounds.w, @max(0, bounds.h - padding.top - padding.bottom));
+        try self.paintPadding(projection, &paint, bounds.w, bounds.h, padding);
         const row_width = @max(0, bounds.w - self.contentPadding().left - self.contentPadding().right);
         while (self.rows.items.len < projection.visible_rows.len) {
             try self.rows.ensureUnusedCapacity(self.cx.allocator, 1);
@@ -669,7 +971,9 @@ pub const Surface = struct {
             const root = try ui.boxStyled(self.cx, S.row, .{});
             errdefer self.cx.destroyDetached(root);
             root.meta.ownership.meta.test_id = test_id;
-            const selected = try leaf(self.cx, S.selection(self.cx.tokens));
+            const selected = try ui.box(self.cx, .{ .position = .absolute, .background = S.selection(self.cx.tokens), .overflow = .hidden, .overflow_hidden = true, .hit_behavior = .pass_through }, .{});
+            errdefer self.cx.destroyDetached(selected);
+            selected.setDisplay(.none);
             // Paint the selection before glyphs: opaque terminal theme colors
             // must remain a background rather than covering the selected ink.
             try root.appendChild(self.cx.allocator, selected);
@@ -697,6 +1001,13 @@ pub const Surface = struct {
                 };
             }
         }
+        for (projection.visible_rows) |value| self.rows.items[value.viewport_y].layout = value.presentation;
+        try input.renderSelection(self);
+        var color_digest = std.hash.Wyhash.init(0);
+        std.hash.autoHash(&color_digest, .{ projection.colors, projection.modes.reverse_colors, paint.p3 != null });
+        if (paint.p3) |wide| color_digest.update(std.mem.asBytes(&wide));
+        if (paint.theme) |theme| if (paint.nearest != null) std.hash.autoHash(&color_digest, theme.ansi);
+        const color_hash = color_digest.final();
         for (projection.visible_rows) |value| {
             const row = &self.rows.items[value.viewport_y];
             row.content_id = value.id;
@@ -705,8 +1016,8 @@ pub const Surface = struct {
                 2, 3, 4 => "terminal.command.output",
                 else => row.test_id,
             };
-            if (self.displayed_theme) |theme| row.selected.setBackground(rgba(theme.selection));
-            row.layout = value.presentation;
+            row.selected.setBackground(paint.selectionBackground(S.selection(self.cx.tokens)));
+            row.selected.setPaintDisplayP3(paint.p3 != null);
             const row_y = self.presentationY(value.viewport_y);
             try absolute(self.cx, row.root, self.contentPadding().left, row_y, row_width, self.options.row_height);
             if (value.presentation.donation_qr) |slice| {
@@ -740,16 +1051,17 @@ pub const Surface = struct {
                 std.meta.eql(value.logical_start_id orelse value.id, line.logical_start_id orelse line.id)
             else
                 false;
-            try self.renderTime(row, if (has_text and !pending_input and (value.application_record_id == 0 or header)) stamp else null);
+            try self.renderTime(row, if (has_text and !pending_input and (value.application_record_id == 0 or header)) stamp else null, &paint);
             if (header and stamp != null) {
                 const time = try self.rowText(row, "record_time", records_style.recordTime, "", "terminal.command.time");
                 time.setDisplay(.flex);
                 var clock: [19]u8 = undefined;
                 const text = try input.localDateTimestamp(&clock, stamp.?);
                 try time.setTextContent(self.cx.allocator, text);
-                time.setTextColor(@import("app_theme.zig").current().fg_3);
                 var time_props = time.getText().?;
+                time_props.color = paint.fromSrgb(@import("app_theme.zig").current().fg_3);
                 time_props.line_height = self.options.row_height / time_props.font_size;
+                paint.prepareText(self.options.text_rendering, &time_props, self.textBackdrop(&paint));
                 time.setText(time_props);
                 try absolute(self.cx, time, @max(self.bodyX(), row_width - 160), 0, 160, self.options.row_height);
             } else if (row.record_time) |time| time.setDisplay(.none);
@@ -792,8 +1104,11 @@ pub const Surface = struct {
             }
             std.hash.autoHash(&hash, .{ @as(u32, @bitCast(row_width)), row.record_time != null and row.record_time.?.style.display != .none });
             std.hash.autoHash(&hash, @as(u32, @bitCast(value.presentation.shift_x)));
-            std.hash.autoHash(&hash, projection.colors);
-            std.hash.autoHash(&hash, projection.modes.reverse_colors);
+            std.hash.autoHash(&hash, color_hash);
+            std.hash.autoHash(&hash, row.selected_columns);
+            if (self.displayed_theme) |theme| {
+                if (row.selected_columns != null) std.hash.autoHash(&hash, .{ theme.selection, theme.selection_fg });
+            }
             std.hash.autoHash(&hash, .{ @as(u32, @bitCast(self.options.font_size)), @as(u32, @bitCast(self.options.row_height)), @as(u32, @bitCast(self.options.cell_width)), self.options.family_id, self.options.weight, self.options.foreground, self.options.background, self.options.timestamps });
             if (row.hash != hash.final() or row.pending_hash != null) {
                 if (row.pending_hash != hash.final()) {
@@ -801,13 +1116,12 @@ pub const Surface = struct {
                     row.pending_col = 0;
                     row.pending_glyphs = 0;
                 }
-                if (try self.renderGlyphs(row, cells, projection)) {
+                if (try self.renderGlyphs(row, cells, projection, &paint)) {
                     row.hash = hash.final();
                     row.pending_hash = null;
                 }
             }
         }
-        try self.renderSelection();
         try self.renderCommands();
         try self.renderCaret();
         try self.buildDocument();
@@ -930,7 +1244,11 @@ pub const Surface = struct {
             node.setDisplay(if (visible) .flex else .none);
         };
     }
-    fn renderTime(self: *Surface, row: *Row, timestamp: ?i64) !void {
+    fn textBackdrop(self: *const Surface, paint: *const PaintColors) ui.Color {
+        return if (paint.p3 != null) paint.defaultInk(false) else self.options.background;
+    }
+
+    fn renderTime(self: *Surface, row: *Row, timestamp: ?i64, paint: *const PaintColors) !void {
         if (!self.options.timestamps or timestamp == null) {
             if (row.time) |time| time.setDisplay(.none);
             return;
@@ -941,14 +1259,12 @@ pub const Surface = struct {
         const stamp = try input.localTimestamp(&bytes, timestamp.?);
         if (time.getText()) |props| if (!std.mem.eql(u8, props.content, stamp)) try time.setTextContent(self.cx.allocator, stamp);
         var props = time.getText().?;
-        if (props.font_family != self.options.family_id or props.use_monospace_font != (self.options.family_id == 0)) {
-            props.font_family = self.options.family_id;
-            props.use_monospace_font = self.options.family_id == 0;
-            time.setText(props);
-        }
-        var aligned = time.getText().?;
-        aligned.line_height = self.options.row_height / aligned.font_size;
-        time.setText(aligned);
+        props.font_family = self.options.family_id;
+        props.use_monospace_font = self.options.family_id == 0;
+        props.line_height = self.options.row_height / props.font_size;
+        props.color = paint.fromSrgb(self.cx.tokens.tokens.color.fg_secondary);
+        paint.prepareText(self.options.text_rendering, &props, self.textBackdrop(paint));
+        time.setText(props);
         try absolute(self.cx, time, S.timestamp_x, S.timestamp_y, self.timestamp_width, self.options.row_height);
     }
     fn rowText(self: *Surface, row: *Row, comptime field: []const u8, comptime style: anytype, content: []const u8, test_id: []const u8) !*ui.Node {
@@ -968,7 +1284,7 @@ pub const Surface = struct {
         for (row.glyphs.items) |glyph| if (glyph.drawing) |drawing| self.cx.allocator.destroy(drawing);
         row.glyphs.deinit(self.cx.allocator);
     }
-    fn renderGlyphs(self: *Surface, row: *Row, cells: []const vt.Cell, projection: *const vt.Projection) !bool {
+    fn renderGlyphs(self: *Surface, row: *Row, cells: []const vt.Cell, projection: *const vt.Projection, paint: *const PaintColors) !bool {
         var used = row.pending_glyphs;
         var col = row.pending_col;
         var complete = true;
@@ -979,6 +1295,7 @@ pub const Surface = struct {
             if (row.record_time != null and row.record_time.?.style.display != .none and self.bodyX() + row.layout.shift_x + @as(f32, @floatFromInt(start + 1)) * self.options.cell_width > row.root.style.width.px - 164) continue;
             if (cell.width == .wide_tail) continue;
             var text = projection.grapheme(cell);
+            const selected = row.isSelected(start, if (cell.width == .wide_lead) 2 else 1);
             if (text.len == 0 and cell.background == .default and cell.attributes == 0 and !projection.modes.reverse_colors) continue;
             // Keep complex graphemes at their exact VT columns. Adjacent ASCII
             // cells share one native text run instead of two nodes per cell.
@@ -988,7 +1305,7 @@ pub const Surface = struct {
                 ascii[0] = text[0];
                 while (col < cells.len and col - start < ascii.len) : (col += 1) {
                     const next = cells[col];
-                    if (!asciiCell(next, projection) or !sameCellStyle(cell, next)) break;
+                    if (!asciiCell(next, projection) or !sameCellStyle(cell, next) or row.isSelected(col, 1) != selected) break;
                     if (row.record_time != null and row.record_time.?.style.display != .none and self.bodyX() + row.layout.shift_x + @as(f32, @floatFromInt(col + 1)) * self.options.cell_width > row.root.style.width.px - 164) break;
                     ascii[col - start] = projection.grapheme(next)[0];
                 }
@@ -1012,12 +1329,12 @@ pub const Surface = struct {
                 row.glyphs.appendAssumeCapacity(.{ .node = node });
             }
             const glyph = &row.glyphs.items[used];
-            var fg = resolveColor(cell.foreground, ui.Color.hex(if (projection.modes.reverse_colors) projection.colors.background else projection.colors.foreground), projection.colors);
-            var bg = resolveColor(cell.background, ui.Color.hex(if (projection.modes.reverse_colors) projection.colors.foreground else projection.colors.background), projection.colors);
+            var fg = paint.resolve(cell.foreground, paint.defaultInk(!projection.modes.reverse_colors));
+            var bg = paint.resolve(cell.background, paint.defaultInk(projection.modes.reverse_colors));
             if (cell.attributes & (1 << 4) != 0) std.mem.swap(ui.Color, &fg, &bg);
+            if (selected) fg = paint.selectionInk(fg);
             if (cell.attributes & (1 << 6) != 0) fg.a = @intCast(@as(u16, fg.a) / 2);
-            const hide_ink = cell.attributes & (1 << 7) != 0 or
-                (cell.attributes & (1 << 3) != 0 and self.focused and !self.reduced_motion and !self.blink);
+            const hide_ink = self.cellInkHidden(cell);
             if (hide_ink) fg.a = 0;
             var props = glyph.node.getText().?;
             const decorated = cell.attributes & (1 << 5) != 0 or (cell.underline != 0 and cell.underline != 2);
@@ -1034,7 +1351,11 @@ pub const Surface = struct {
             props.monospace_char_width = self.options.cell_width;
             props.strikethrough = cell.attributes & (1 << 5) != 0;
             props.color = fg;
-            if (spans.len > 0) spans[0] = .{ .start = 0, .end = @intCast(props.content.len), .strikethrough = props.strikethrough, .underline = cell.underline != 0 and cell.underline != 2, .underline_color = if (hide_ink) ui.Color.TRANSPARENT else resolveColor(cell.underline_color, fg, projection.colors), .underline_style = switch (cell.underline) {
+            const selection_bg = row.selected.getBackground();
+            const background_hint = if (selected) ui.Color.lerp(bg, selection_bg.withAlpha(255), @as(f32, @floatFromInt(selection_bg.a)) / 255) else bg;
+            paint.prepareText(self.options.text_rendering, &props, background_hint);
+            fg = props.color;
+            if (spans.len > 0) spans[0] = .{ .start = 0, .end = @intCast(props.content.len), .strikethrough = props.strikethrough, .underline = cell.underline != 0 and cell.underline != 2, .underline_color = if (hide_ink) ui.Color.TRANSPARENT else paint.resolve(cell.underline_color, fg), .underline_style = switch (cell.underline) {
                 3 => .wavy,
                 4 => .dotted,
                 5 => .dashed,
@@ -1050,6 +1371,7 @@ pub const Surface = struct {
                 glyph.node.setCustomDraw(cell_graphics.Drawing.draw, drawing);
             }
             if (glyph.drawing) |drawing| {
+                glyph.node.setPaintDisplayP3(paint.p3 != null);
                 drawing.* = .{ .cp = graphic orelse 0, .color = fg, .font_size = self.options.font_size, .scale = self.cx.window_scale };
                 // Keep the source grapheme and cell bounds; only replace its ink.
                 if (graphic != null) props.color = ui.Color.TRANSPARENT;
@@ -1073,6 +1395,7 @@ pub const Surface = struct {
             if (glyph.background) |background| {
                 background.setDisplay(if (has_background) .flex else .none);
                 background.setBackground(bg);
+                background.setPaintDisplayP3(paint.p3 != null);
                 try absolute(self.cx, background, x, 0, width, self.options.row_height);
             }
             if (cell.attributes & (1 << 8) != 0 and glyph.overline == null) {
@@ -1084,6 +1407,7 @@ pub const Surface = struct {
             if (glyph.overline) |line| {
                 line.setDisplay(if (cell.attributes & (1 << 8) != 0) .flex else .none);
                 line.setBackground(fg);
+                line.setPaintDisplayP3(paint.p3 != null);
                 try absolute(self.cx, line, x, 1, width, 1);
             }
             if (cell.underline == 2 and glyph.double_underline == null) {
@@ -1094,7 +1418,8 @@ pub const Surface = struct {
             }
             if (glyph.double_underline) |line| {
                 line.setDisplay(if (cell.underline == 2) .flex else .none);
-                const color = if (hide_ink) ui.Color.TRANSPARENT else resolveColor(cell.underline_color, fg, projection.colors);
+                line.setPaintDisplayP3(paint.p3 != null);
+                const color = if (hide_ink) ui.Color.TRANSPARENT else paint.resolve(cell.underline_color, fg);
                 line.setStyleInline(self.cx.allocator, .{ .border_top_width = 1, .border_bottom_width = 1, .border_top_color = color, .border_bottom_color = color });
                 try absolute(self.cx, line, x, self.options.row_height - 5, width, 4);
             }
@@ -1128,11 +1453,12 @@ pub const Surface = struct {
         var width = self.options.cell_width;
         var height = self.options.row_height;
         if (self.preedit.len != 0) x += self.measured(self.preedit[0..self.preedit_cursor]);
-        switch (if (self.displayed_theme != null) cursor.shape else switch (self.options.cursor_style) {
-            .block => @as(@FieldType(@import("../vt/engine.zig").Cursor, "shape"), .block),
+        const shape: @TypeOf(cursor.shape) = if (self.displayed_theme != null) cursor.shape else switch (self.options.cursor_style) {
+            .block => .block,
             .bar => .bar,
             .underline => .underline,
-        }) {
+        };
+        switch (shape) {
             .block, .hollow => {},
             .bar => width = 2,
             .underline => {
@@ -1140,22 +1466,74 @@ pub const Surface = struct {
                 y += self.options.row_height - height;
             },
         }
-        const cursor_color = if (value.projection.colors.cursor) |color| ui.Color.hex(color) else self.options.cursor;
-        self.caret.setBackground(cursor_color.withAlpha(if (self.focused) 160 else 65));
+        const paint = PaintColors.init(&value.projection.colors, self.displayed_theme, self.effectiveP3(), false);
+        const cursor_color = paint.cursorBackground(self.options.cursor);
+        if (self.caret_glyph) |glyph| glyph.setDisplay(.none);
+        const cursor_text = paint.cursorInk();
+        const solid_block = self.focused and shape == .block and cursor_text != null;
+        if (solid_block and self.preedit.len == 0 and self.command_caret_advance == 0) {
+            const row = value.projection.visible_rows[cursor.row];
+            const cells = value.projection.cells[row.cell_start..][0..row.cell_count];
+            if (cursor.col < cells.len) {
+                var column = cursor.col;
+                if (cells[column].width == .wide_tail) column -|= 1;
+                const cell = cells[column];
+                if (cell.width == .wide_lead) width *= 2;
+                x -= @as(f32, @floatFromInt(cursor.col - column)) * self.options.cell_width;
+                try self.paintCaretGlyph(cell, value.projection.grapheme(cell), cursor_text.?, cursor_color, width, height, &paint);
+            }
+        }
+        self.caret.setPaintDisplayP3(paint.p3 != null);
+        self.caret.setBackground(cursor_color.withAlpha(if (solid_block) 255 else if (self.focused) 160 else 65));
         try absolute(self.cx, self.caret, x, y, width, height);
         try self.renderPreedit();
     }
+    fn cellInkHidden(self: *const Surface, cell: vt.Cell) bool {
+        return cell.attributes & (1 << 7) != 0 or
+            (cell.attributes & (1 << 3) != 0 and self.focused and !self.reduced_motion and !self.blink);
+    }
+
+    fn paintCaretGlyph(self: *Surface, cell: vt.Cell, text: []const u8, ink: ui.Color, background: ui.Color, width: f32, height: f32, paint: *const PaintColors) !void {
+        if (text.len == 0 or self.cellInkHidden(cell)) return;
+        const glyph = self.caret_glyph orelse node: {
+            const node = try ui.text(self.cx, "", .{ .selectable = false });
+            errdefer self.cx.destroyDetached(node);
+            (try node.style.ensureExtFallible(self.cx.allocator)).hit_behavior = .pass_through;
+            try self.caret.appendChild(self.cx.allocator, node);
+            node.setCustomDraw(cell_graphics.Drawing.draw, &self.caret_drawing);
+            self.caret_glyph = node;
+            break :node node;
+        };
+        if (!std.mem.eql(u8, glyph.getText().?.content, text)) try glyph.setTextContent(self.cx.allocator, text);
+        var props = glyph.getText().?;
+        props.font_size = self.options.font_size;
+        props.line_height = self.options.row_height / self.options.font_size;
+        props.font_weight = if (cell.attributes & 1 != 0) @min(@as(u16, 900), self.options.weight +| 300) else self.options.weight;
+        props.font_family = self.options.family_id;
+        props.use_monospace_font = self.options.family_id == 0;
+        props.use_italic_font = cell.attributes & 2 != 0;
+        props.monospace_char_width = self.options.cell_width;
+        props.color = ink;
+        paint.prepareText(self.options.text_rendering, &props, background);
+        self.caret_drawing = .{ .cp = cell_graphics.codepoint(text) orelse 0, .color = props.color, .font_size = self.options.font_size, .scale = self.cx.window_scale };
+        if (self.caret_drawing.cp != 0) props.color = ui.Color.TRANSPARENT;
+        glyph.setPaintDisplayP3(paint.p3 != null);
+        glyph.setTextFixedBounds(props);
+        glyph.setDisplay(.flex);
+        try absolute(self.cx, glyph, 0, 0, width, height);
+    }
+
     pub fn measured(self: *Surface, bytes: []const u8) f32 {
         // Use the painter's own font/segment loop, including explicit grid
         // advances and fallback fonts in mixed CJK/emoji preedit text.
         if (self.cx.text.font_props_measure_fn) |measure| if (self.cx.text.font_resolve_ctx) |context| {
-            if (measure(context, bytes, self.options.font_size, self.options.weight, false, self.options.family_id == 0, self.options.family_id, false, self.options.cell_width)) |width| return width;
+            if (measure(context, bytes, self.options.font_size, self.options.weight, false, self.options.family_id == 0, self.options.family_id, false, self.options.cell_width, self.options.text_rendering.font_ligatures)) |width| return width;
         };
         const ascii = for (bytes) |byte| {
             if (byte >= 0x80) break false;
         } else true;
         if (ascii) return @as(f32, @floatFromInt(bytes.len)) * self.options.cell_width;
-        if (self.cx.text.shapeText(.{ .text = bytes, .font_family = self.options.family_name, .font_family_id = self.options.family_id, .font_size = self.options.font_size, .font_weight = self.options.weight, .use_monospace = self.options.family_id == 0 })) |run| return run.total_advance else |_| return 0;
+        if (self.cx.text.shapeText(.{ .text = bytes, .font_family = self.options.family_name, .font_family_id = self.options.family_id, .font_size = self.options.font_size, .font_weight = self.options.weight, .use_monospace = self.options.family_id == 0, .font_ligatures = self.options.text_rendering.font_ligatures })) |run| return run.total_advance else |_| return 0;
     }
     pub fn setPreedit(self: *Surface, bytes: []const u8) void {
         if (self.control_grant != null and bytes.len != 0) return;
@@ -1184,13 +1562,17 @@ pub const Surface = struct {
         props.use_monospace_font = self.options.family_id == 0;
         props.font_weight = self.options.weight;
         props.line_height = self.options.row_height / self.options.font_size;
-        props.color = self.options.foreground;
+        const paint = PaintColors.init(&self.snapshot.?.projection.colors, self.displayed_theme, self.effectiveP3(), false);
+        props.color = paint.fromSrgb(self.options.foreground);
+        const background = self.textBackdrop(&paint);
+        paint.prepareText(self.options.text_rendering, &props, background);
         spans[0] = .{ .start = 0, .end = @intCast(self.preedit.len), .underline = true };
         props.spans = spans;
         props.spans_owned = true;
         self.preedit_node.setText(props);
         published = true;
-        self.preedit_node.setBackground(self.options.background.withAlpha(@min(self.options.background.a, 64)));
+        self.preedit_node.setPaintDisplayP3(paint.p3 != null);
+        self.preedit_node.setBackground(background.withAlpha(@min(background.a, 64)));
         try absolute(self.cx, self.preedit_node, self.contentPadding().left + self.bodyX() + @as(f32, @floatFromInt(cursor.col)) * self.options.cell_width + self.command_caret_advance, self.presentationY(cursor.row), @max(self.options.cell_width, self.measured(self.preedit)), self.options.row_height);
     }
     fn bytePayload(item: Pending) ?[]u8 {
@@ -1360,7 +1742,92 @@ pub const Surface = struct {
         const status = try self.service.status();
         if (!status.owner.eql(self.owner)) return error.StaleOwner;
         if (!ui.platform_services.clipboardSetText(self.cx.system_sdk, text)) return error.ClipboardUnavailable;
+        if (!self.options.text_rendering.copy_pulse or self.motionReduced()) return;
+        if (self.selection) |selection| {
+            self.copy_sheen = .{ .selection = selection, .start = self.cx.frame_time_ms };
+            self.cx.requestRedraw();
+        }
     }
+
+    fn paintCopySheen(self: *Surface) !void {
+        const duration = 240;
+        const progress: ?f32 = if (self.copy_sheen) |pulse| blk: {
+            const age = @max(0, self.cx.frame_time_ms - pulse.start);
+            if (!self.options.text_rendering.copy_pulse or self.motionReduced() or
+                age >= duration or !std.meta.eql(self.selection, @as(?terminal.Selection, pulse.selection)))
+            {
+                self.copy_sheen = null;
+                break :blk null;
+            }
+            break :blk @floatCast(age / duration);
+        } else null;
+        if (progress == null and !self.sheen_visible) return;
+        self.sheen_visible = progress != null;
+        const stripe_width = 30;
+        const tilt = 0.30;
+        const Edge = struct { left: f32, right: f32, first_y: f32, last_y: f32 };
+        var extents: ?Edge = null;
+        if (progress != null) for (self.rows.items, 0..) |row, index| {
+            const columns = row.selected_columns orelse continue;
+            const x = row.layout.shift_x + @as(f32, @floatFromInt(columns[0])) * self.options.cell_width;
+            const right = row.layout.shift_x + @as(f32, @floatFromInt(columns[1])) * self.options.cell_width;
+            const y = self.presentationY(index);
+            if (extents) |*edge| {
+                edge.left = @min(edge.left, x);
+                edge.right = @max(edge.right, right);
+                edge.last_y = @max(edge.last_y, y);
+            } else extents = .{ .left = x, .right = right, .first_y = y, .last_y = y };
+        };
+        for (self.rows.items, 0..) |*row, index| {
+            const columns = row.selected_columns orelse {
+                if (row.sheen) |node| node.setDisplay(.none);
+                continue;
+            };
+            const edge = extents orelse {
+                if (row.sheen) |node| node.setDisplay(.none);
+                continue;
+            };
+            const sheen = row.sheen orelse try self.mountSheen(row);
+            const phase = progress.?;
+            const width = @as(f32, @floatFromInt(columns[1] - columns[0])) * self.options.cell_width;
+            sheen.setDisplay(.flex);
+            sheen.setOpacity(@sin(phase * std.math.pi));
+            try absolute(self.cx, sheen, 0, 0, width, self.options.row_height);
+            const local_x = row.layout.shift_x + @as(f32, @floatFromInt(columns[0])) * self.options.cell_width;
+            const span = edge.right - edge.left + 2 * stripe_width + (edge.last_y - edge.first_y) * tilt;
+            const x = edge.left - stripe_width + phase * span - (self.presentationY(index) - edge.first_y) * tilt - local_x;
+            const strip = sheen.children.items[0];
+            try absolute(self.cx, strip, 0, -self.options.row_height * 0.5, stripe_width, self.options.row_height * 2);
+            strip.setTranslateX(x);
+        }
+        if (progress != null) self.cx.scheduleRedrawAfterNs(8 * std.time.ns_per_ms);
+    }
+
+    fn mountSheen(self: *Surface, row: *Row) !*ui.Node {
+        const node = try passiveLeaf(self.cx);
+        errdefer self.cx.destroyDetached(node);
+        node.meta.ownership.meta.test_id = "terminal.surface.selection_sheen";
+        node.setBackground(ui.Color.WHITE.withAlpha(10));
+        const stripe = try ui.box(self.cx, .{
+            .position = .absolute,
+            .hit_behavior = .pass_through,
+            .rotate = 0.30,
+            .multi_gradient = ui.MultiGradient.fromSlice(&.{
+                .{ .position = 0, .color = ui.Color.WHITE.withAlpha(0) },
+                .{ .position = 0.46, .color = ui.Color.WHITE.withAlpha(65) },
+                .{ .position = 0.53, .color = ui.Color.WHITE.withAlpha(45) },
+                .{ .position = 1, .color = ui.Color.WHITE.withAlpha(0) },
+            }, .horizontal),
+        }, .{});
+        node.appendChild(self.cx.allocator, stripe) catch |err| {
+            self.cx.destroyDetached(stripe);
+            return err;
+        };
+        try row.selected.appendChild(self.cx.allocator, node);
+        row.sheen = node;
+        return node;
+    }
+
     fn publishFeedback(_: ?*anyopaque, cx: *ui.Cx, owner: identity.SessionHandle, summary: []const u8) !void {
         try @import("plugin_window_host.zig").Host.publishFailure(cx, owner, summary);
     }
@@ -1487,8 +1954,13 @@ pub const Surface = struct {
     fn cancelPaste(self: *Surface) void {
         input.cancelPaste(self);
     }
-    fn renderSelection(self: *Surface) !void {
-        try input.renderSelection(self);
+    pub fn setSelectionColumns(self: *Surface, row_index: usize, columns: ?[2]u16) void {
+        const row = &self.rows.items[row_index];
+        if (!std.meta.eql(row.selected_columns, columns)) {
+            row.selected_columns = columns;
+            self.paint_pending = true;
+        }
+        row.selected.setDisplay(if (columns != null) .flex else .none);
     }
     fn buildDocument(self: *Surface) !void {
         const version = if (self.snapshot) |value| value.projection.version else return;
@@ -1563,14 +2035,6 @@ fn sameCellStyle(a: vt.Cell, b: vt.Cell) bool {
         std.meta.eql(a.underline_color, b.underline_color);
 }
 
-pub fn resolveColor(value: vt.Color, fallback: ui.Color, colors: vt.Colors) ui.Color {
-    return switch (value) {
-        .default => fallback,
-        .rgb => |rgb| ui.Color.hex(rgb),
-        .ansi => |index| ui.Color.hex(colors.palette[index]),
-        .indexed => |index| ui.Color.hex(colors.palette[index]),
-    };
-}
 fn rgba(value: u32) ui.Color {
     return .{ .r = @truncate(value >> 24), .g = @truncate(value >> 16), .b = @truncate(value >> 8), .a = @truncate(value) };
 }
@@ -1584,8 +2048,64 @@ pub fn absolute(cx: *ui.Cx, node: *ui.Node, x: f32, y: f32, w: f32, h: f32) !voi
     node.style.height = .{ .px = h };
     node.markLayoutDirty();
 }
+fn passiveLeaf(cx: *ui.Cx) !*ui.Node {
+    const node = try ui.box(cx, .{ .position = .absolute, .hit_behavior = .pass_through }, .{});
+    node.setDisplay(.none);
+    return node;
+}
+
+fn mountPaddingNodes(cx: *ui.Cx, root: *ui.Node, test_ids: [4][]const u8) ![4]*ui.Node {
+    var nodes: [4]*ui.Node = undefined;
+    for (test_ids, &nodes) |test_id, *out| {
+        const node = try passiveLeaf(cx);
+        errdefer cx.destroyDetached(node);
+        node.meta.ownership.meta.test_id = test_id;
+        try absolute(cx, node, 0, 0, 0, 0);
+        try root.appendChild(cx.allocator, node);
+        out.* = node;
+    }
+    return nodes;
+}
+
+fn paintPaddingBlock(cx: *ui.Cx, node: *ui.Node, color: ui.Color, p3: bool, x: f32, y: f32, w: f32, h: f32) !void {
+    const visible = color.a != 0 and w > 0 and h > 0;
+    node.setDisplay(if (visible) .flex else .none);
+    if (!visible) return;
+    node.setBackground(color);
+    node.setPaintDisplayP3(p3);
+    try absolute(cx, node, x, y, w, h);
+}
+
+fn paintPaddingRun(cx: *ui.Cx, strip: *ui.Node, used: *usize, color: ui.Color, p3: bool, x: f32, y: f32, w: f32, h: f32) !void {
+    if (color.a == 0 or w <= 0 or h <= 0) return;
+    const node = if (used.* < strip.children.items.len) strip.children.items[used.*] else new: {
+        const leaf_node = try passiveLeaf(cx);
+        errdefer cx.destroyDetached(leaf_node);
+        try strip.appendChild(cx.allocator, leaf_node);
+        break :new leaf_node;
+    };
+    try paintPaddingBlock(cx, node, color, p3, x, y, w, h);
+    used.* += 1;
+}
+
+fn hideUnusedPadding(strip: *ui.Node, used: usize) void {
+    strip.setDisplay(if (used == 0) .none else .flex);
+    for (strip.children.items[used..]) |child| child.setDisplay(.none);
+}
+
 fn leaf(cx: *ui.Cx, color: ui.Color) !*ui.Node {
     const node = try ui.box(cx, .{ .position = .absolute, .background = color }, .{});
     node.setDisplay(.none);
     return node;
+}
+
+test "terminal text rendering uses integer physical grid advances" {
+    for ([_]f32{ 1, 1.25, 1.5, 2, 3 }) |scale| {
+        const width = snapToPhysicalPixel(7.8, scale);
+        const height = snapToPhysicalPixel(13 * 1.5, scale);
+        try std.testing.expectApproxEqAbs(@round(width * scale), width * scale, 0.0001);
+        try std.testing.expectApproxEqAbs(@round(height * scale), height * scale, 0.0001);
+    }
+    try std.testing.expectEqual(@as(f32, 1), snapToPhysicalPixel(0, 0));
+    try std.testing.expectEqual(@as(f32, 8), snapToPhysicalPixel(7.8, std.math.inf(f32)));
 }

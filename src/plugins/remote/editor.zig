@@ -2697,7 +2697,6 @@ pub const RemoteEditor = struct {
             var style = S.button(button.width, button.height, false);
             const is_disabled = if (button.disabled) |disabled| disabled.peek() else false;
             style.opacity = if (is_disabled) 0.4 else 1;
-            if (is_disabled and button.primary) style.gradient = .{ .from = style.background.?, .to = style.background.?, .direction = .diagonal };
             button.style.set(style);
             button.node.setStyleInline(self.alloc, style);
             if (button.icon) |icon| icon.setDisplay(.flex);
@@ -2862,7 +2861,6 @@ pub const RemoteEditor = struct {
             if (button.quiet or (self.step != .form and button.node == self.cancel_btn)) style.background = ui.Color.TRANSPARENT;
             const is_disabled = if (button.disabled) |disabled| disabled.peek() else false;
             style.opacity = if (is_disabled) 0.4 else 1;
-            if (button.node == self.next1_btn or (is_disabled and button.primary)) style.gradient = .{ .from = style.background.?, .to = style.background.?, .direction = .diagonal };
             button.style.set(style);
             button.node.setStyleInline(self.alloc, style);
             if (button.label) |label| label.setTextColor(if (button.width == 0) self.advancedInk() else S.action(button.primary).color);

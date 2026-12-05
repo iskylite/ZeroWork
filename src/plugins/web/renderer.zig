@@ -943,6 +943,7 @@ fn buildToolbar(self: *View) !void {
     const scope = self.request.scope;
     self.toolbar = try ui.box(cx, S.toolbar(), .{});
     self.toolbar.meta.ownership.meta.test_id = "web.toolbar";
+    self.toolbar.meta.ownership.meta.component_name = "WorkspaceGlass";
     try self.root.appendChild(cx.allocator, self.toolbar);
     try self.toolbar.appendChild(cx.allocator, try iconButton(cx, scope, "web.back", "后退", ui.icons.arrow_left, self.back_disabled, @as(?ui.Color, null), cx.on(View, self, View.back)));
     try self.toolbar.appendChild(cx.allocator, try iconButton(cx, scope, "web.forward", "前进", ui.icons.arrow_right, self.forward_disabled, @as(?ui.Color, null), cx.on(View, self, View.forward)));

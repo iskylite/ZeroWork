@@ -97,7 +97,7 @@ pub const View = struct {
         try header.appendChild(cx.allocator, self.header_icon);
         self.title = try self.label(header, "创建资产分组", 20, S.text(13, 700, false));
         self.title.setStyleInline(cx.allocator, .{ .flex = 1, .min_width = 0 });
-        const close = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = "关闭分组操作", .base_style = S.close(), .hover_style = self.hover_style, .on_click = cx.on(View, self, hide) }).mount(scope, cx);
+        const close = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .a11y_label = "关闭分组操作", .base_style = S.close(), .hover_style = self.hover_style, .on_click = cx.on(View, self, hide) }).mount(scope, cx);
         close.meta.ownership.meta.test_id = "asset.group.close";
         self.close_icon = try ui.iconTint(cx, ui.icons.x, S.theme.current().fg_2, S.icon(16));
         try close.appendChild(cx.allocator, self.close_icon);

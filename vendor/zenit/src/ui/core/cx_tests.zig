@@ -783,82 +783,64 @@ test "theme Signal 化: themeSignal 惰性创建 + setTheme 驱动 set" {
     try testing.expectEqualStrings("light", sig.get().name);
 }
 
-// Reproduces a failure: **Cx.theme_signal caches a Signal owned by the "first caller's
-// Scope", and the Scope is destroyed with no unbind**, so the cache points to freed memory.
-// The theme signal is global, but the first subscriber is often a component/panel scope
-// (e.g., popover). When that panel closes (scope.dispose) the cache on Cx dangles; the
-// next themeSignal caller gets a wild pointer and setTheme writes through it.
-test "themeSignal 的缓存必须随创建它的 Scope 一起失效（故障复现）" {
+test "window theme and accessibility observers survive the first subscriber scope" {
     const testing = std.testing;
+    const preferences = @import("../a11y/preferences.zig");
+    const saved = preferences.current();
+    defer preferences.set(saved);
+    preferences.set(.{});
 
-    var cx = try Cx.init(testing.allocator, std.testing.io);
+    var cx = try Cx.init(testing.allocator, testing.io);
     defer cx.deinit();
-
-    // Long-lived scope: represents window root.
-    const root_scope = try Scope.init(testing.allocator, null, cx.owner);
-    defer root_scope.dispose();
-
-    {
-        // Short-lived scope: represents popover/panel, happens first to subscribe
-        // theme.
-        const panel_scope = try Scope.init(testing.allocator, null, cx.owner);
-        const sig = try cx.themeSignal(panel_scope);
-        try testing.expectEqualStrings("dark", sig.get().name);
-        panel_scope.dispose();
-    }
-
-    // After panel closes: cache must invalidate, themeSignal should rebuild on
-    // root_scope. Before fix returned freed Signal, get()/setTheme both UAF.
-    const sig2 = try cx.themeSignal(root_scope);
-    try testing.expectEqualStrings("dark", sig2.get().name);
-    cx.setTheme(&theme.light);
-    try testing.expectEqualStrings("light", sig2.get().name);
-}
-
-// There is a **transient window**: disposeNow order is 1 child scope -> 2 cleanups ->
-// 3 effects -> 4 destroy signals -> 5 resources. If unbind were registered as a resource
-// (step 5) it would run after the Signal is freed (step 4), and steps 3/4 run user
-// callbacks, so any themeSignal call hits the uncleaned cache and gets a wild pointer.
-// So unbind must register as cleanup (step 2). This test calls themeSignal in a cleanup to
-// pin this order: it must get a live (rebuilt on another scope) Signal, not one being
-// destroyed.
-test "dispose 期间回调里再取 themeSignal 不得拿到野指针" {
-    const testing = std.testing;
-
-    var cx = try Cx.init(testing.allocator, std.testing.io);
-    defer cx.deinit();
-
-    const root_scope = try Scope.init(testing.allocator, null, cx.owner);
-    defer root_scope.dispose();
-
-    // Probe registered as resource: resources run at step 5, signals are destroyed at
-    // step 4 already. Reverse execution => later registration runs first, so the probe
-    // ranks before themeSignal's own unbind registration, exactly the worst case. If unbind were
-    // also a resource (bug), the cache would still point at the freed Signal and the probe's
-    // get() is a UAF; with unbind registered as cleanup (correct, step 2) the cache is already
-    // cleared and the probe rebuilds live on root_scope.
+    const retained = try Scope.init(testing.allocator, null, cx.owner);
+    defer retained.dispose();
     const Probe = struct {
+        dark: bool = false,
+        reduced_motion: bool = false,
+        runs: usize = 0,
+        teardown_reads: usize = 0,
         cx: *Cx,
-        root: *Scope,
-        name: []const u8 = "",
+        retained: *Scope,
 
-        fn destroy(ptr: *anyopaque, _: std.mem.Allocator) void {
-            const self: *@This() = @ptrCast(@alignCast(ptr));
-            const sig = self.cx.themeSignal(self.root) catch return;
-            self.name = sig.get().name;
+        fn teardown(raw: *anyopaque, _: std.mem.Allocator) void {
+            const self: *@This() = @ptrCast(@alignCast(raw));
+            const appearance = self.cx.themeSignal(self.retained) catch return;
+            const accessibility = self.cx.a11yPreferencesSignal(self.retained) catch return;
+            if (std.mem.eql(u8, appearance.get().name, "dark") and !accessibility.get().reduce_motion) self.teardown_reads += 1;
         }
     };
-    var probe = Probe{ .cx = cx, .root = root_scope };
+    var observed: Probe = .{ .cx = cx, .retained = retained };
+    const theme_source, const preferences_source = blk: {
+        const panel = try Scope.init(testing.allocator, null, cx.owner);
+        defer panel.dispose();
+        const appearance = try cx.themeSignal(panel);
+        const accessibility = try cx.a11yPreferencesSignal(panel);
+        try panel.registerResource(@ptrCast(&observed), Probe.teardown);
+        try retained.createEffect(.{
+            .theme_source = try cx.themeSignal(retained),
+            .preferences_source = try cx.a11yPreferencesSignal(retained),
+            .observed = &observed,
+        }, struct {
+            fn apply(ctx: anytype) void {
+                ctx.observed.dark = std.mem.eql(u8, ctx.theme_source.get().name, "dark");
+                ctx.observed.reduced_motion = ctx.preferences_source.get().reduce_motion;
+                ctx.observed.runs += 1;
+            }
+        }.apply);
+        try testing.expect(observed.dark and !observed.reduced_motion);
+        try testing.expectEqual(@as(usize, 1), observed.runs);
+        break :blk .{ appearance, accessibility };
+    };
 
-    {
-        const panel_scope = try Scope.init(testing.allocator, null, cx.owner);
-        _ = try cx.themeSignal(panel_scope);
-        try panel_scope.registerResource(@ptrCast(&probe), Probe.destroy);
-        panel_scope.dispose();
-    }
-
-    // Probe must get live Signal content, not wild pointer garbage.
-    try testing.expectEqualStrings("dark", probe.name);
+    try testing.expectEqual(@as(usize, 1), observed.teardown_reads);
+    try testing.expectEqual(theme_source, try cx.themeSignal(retained));
+    try testing.expectEqual(preferences_source, try cx.a11yPreferencesSignal(retained));
+    cx.setTheme(&theme.light);
+    try testing.expect(!observed.dark);
+    preferences.set(.{ .reduce_motion = true });
+    cx.syncA11yPreferences();
+    try testing.expect(observed.reduced_motion);
+    try testing.expectEqual(@as(usize, 3), observed.runs);
 }
 
 test "boxStyled/textStyled: setTheme 重放具名样式函数（含 paint_state 背景路径）" {

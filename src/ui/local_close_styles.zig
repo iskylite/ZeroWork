@@ -12,7 +12,7 @@ pub fn dialog() ui.BoxStyle {
 }
 pub fn dialogPaint() ui.BoxStyle {
     const c = theme.current();
-    return .{ .background = c.overlay, .glass = theme.overlayGlass(), .shadow = .{ .offset_y = 24, .blur = 32, .color = c.shadow } };
+    return .{ .background = c.overlay, .glass = theme.floatingPaneGlass(), .shadow = theme.floatingPaneShadow() };
 }
 pub fn body(compact: bool) ui.BoxStyle {
     return .{ .width = .fill(), .height = .fill(), .min_height = 0, .direction = .column, .gap = if (compact) 4 else 6, .padding = ui.Padding.all(if (compact) 8 else 12) };

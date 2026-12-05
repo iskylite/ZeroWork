@@ -36,7 +36,7 @@ struct ImageInstanceData {
     float source_premultiplied; // Whether source is premultiplied alpha texture (offscreen layer composite).
     float sampling_max_u;
     float sampling_max_v;
-    float sampling_padding;
+    float convert_to_display_p3;
     float4 rect_clip; // x, y, w, h (logical pixels); zero-size = disabled.
 };
 
@@ -260,6 +260,7 @@ fragment float4 image_fragment_main(
 
     // Apply tint.
     color *= inst.tint_color;
+    if (inst.convert_to_display_p3 > 0.5) color.rgb = srgb_to_display_p3(color.rgb);
 
     float coverage = 1.0;
 

@@ -1965,6 +1965,17 @@ pub const App = struct {
 
     /// Detect window size change, reconfigure surface and viewport as needed.
     pub fn maybeReconfigureSurface(self: *App) !void {
+        if (comptime builtin.os.tag == .macos) {
+            if (self.cx.display_p3_requested or self.cx.window_display_p3) {
+                const active = self.win.updateDisplayP3(self.cx.display_p3_requested);
+                if (active != self.cx.window_display_p3) {
+                    self.exitCaretFlip();
+                    self.cx.window_display_p3 = active;
+                    self.renderer.setOutputDisplayP3(active);
+                    self.cx.requestRedraw();
+                }
+            }
+        }
         const new_drawable = self.win.getDrawableSize();
         if (new_drawable[0] != self.current_drawable_w or new_drawable[1] != self.current_drawable_h) {
             // Stop phase flips before changing the surface's pixel grid. Keep
@@ -3039,6 +3050,7 @@ fn measureShapeTextAsDrawn(
     font_family: u16,
     use_symbols: bool,
     monospace_char_width: f32,
+    font_ligatures: ?bool,
 ) ?f32 {
     const fs: *FontSelector = @ptrCast(@alignCast(ctx));
     return fs.measureTextWidthWithProps(content, .{
@@ -3049,6 +3061,7 @@ fn measureShapeTextAsDrawn(
         .use_monospace = use_monospace,
         .use_symbols = use_symbols,
         .monospace_char_width = monospace_char_width,
+        .font_ligatures = font_ligatures,
     });
 }
 

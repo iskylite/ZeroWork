@@ -11,10 +11,26 @@ pub fn trigger() ui.BoxStyle {
     return .{ .position = .absolute, .width = .{ .px = width }, .height = .{ .px = height }, .padding = .{}, .background = ui.Color.TRANSPARENT, .align_items = .center, .justify = .center, .gap = 0, .z_index = 199, .corner_radius = 3, .flex_shrink = 0 };
 }
 pub fn lip(_: *const ui.ThemeTokens) ui.BoxStyle {
-    return .{ .width = .{ .px = width }, .height = .{ .px = height }, .padding = .{}, .direction = .row, .justify = .center, .align_items = .center, .gap = 4, .background = T.baseColors().overlay.withAlpha(120), .shadow = .{ .blur = 3, .offset_y = 1, .color = T.baseColors().shadow.withAlpha(16) }, .border = .{ .width = 0, .radius = 3 }, .flex_shrink = 0 };
+    var paint = activeLip(false);
+    paint.width = .{ .px = width };
+    paint.height = .{ .px = height };
+    paint.padding = .{};
+    paint.direction = .row;
+    paint.justify = .center;
+    paint.align_items = .center;
+    paint.gap = 4;
+    paint.flex_shrink = 0;
+    return paint;
 }
-pub fn activeLip(_: bool) ui.BoxStyle {
-    return .{ .background = T.baseColors().overlay.withAlpha(120) };
+pub fn activeLip(active: bool) ui.BoxStyle {
+    var glass = T.chromeIslandGlass();
+    if (active) glass.specular_opacity *= 1.2;
+    return .{
+        .background = T.baseColors().overlay.withAlpha(if (active) 124 else 88),
+        .glass = glass,
+        .border = .{ .width = T.glassRimWidth(), .color = T.glassRim(), .radius = 3 },
+        .shadow = .{ .blur = 3, .offset_y = 1, .color = T.baseColors().shadow.withAlpha(16) },
+    };
 }
 pub fn dot(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{ .width = .{ .px = 3 }, .height = .{ .px = 3 }, .background = T.current().accent_ink, .border = .{ .radius = 2 }, .flex_shrink = 0 };

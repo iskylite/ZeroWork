@@ -17,9 +17,10 @@ pub fn mount(cx: *ui.Cx, scope: *ui.Scope, slot: *ui.Node, id: []const u8, empty
     button.meta.ownership.meta.test_id = id;
     button.applyTransition(cx.allocator, &(comptime ui.transition("background 160ms ease")));
     try slot.appendChild(cx.allocator, button);
-    try scope.createEffect(.{ .base = base, .interaction = interaction, .tint = tint, .empty = empty, .disabled = disabled, .hovered = try ui.hooks.useHover(scope, button), .pressed = try ui.hooks.usePressed(scope, cx, button), .focused = (try ui.hooks.useFocusState(scope, cx, button)).visible, .publication = try cx.themeSignal(scope) }, struct {
+    try scope.createEffect(.{ .cx = cx, .button = button, .base = base, .interaction = interaction, .tint = tint, .empty = empty, .disabled = disabled, .hovered = try ui.hooks.useHover(scope, button), .pressed = try ui.hooks.usePressed(scope, cx, button), .focused = (try ui.hooks.useFocusState(scope, cx, button)).visible, .publication = try cx.themeSignal(scope), .a11y = try cx.a11yPreferencesSignal(scope) }, struct {
         fn paint(ctx: anytype) void {
             _ = ctx.publication.get();
+            _ = ctx.a11y.get();
             const unavailable = ctx.disabled.get();
             const hot = !unavailable and (ctx.hovered.get() or ctx.focused.get());
             const down = !unavailable and ctx.pressed.get() and ctx.hovered.get();
@@ -31,9 +32,16 @@ pub fn mount(cx: *ui.Cx, scope: *ui.Scope, slot: *ui.Node, id: []const u8, empty
             else if (hot)
                 sidebarFill(T.current().hover, T.material_transparency_base.hover)
             else
-                ui.Color.TRANSPARENT;
-            style.text_color = T.current().fg_2;
+                style.background;
+            const ink = T.current().fg_2;
+            const material = ui.widgets.button_material;
+            const state: material.State = if (down) .pressed else if (hot) .hover else .idle;
+            const optical = material.paint(.clear, if (hot) style.background.? else T.states().action, ink, state, T.buttonGlassSkin());
+            style.text_color = ink;
+            style.glass = if (unavailable) null else optical.glass;
+            if (ui.a11y.preferences.increaseContrast()) style.border.?.color = ink;
             ctx.base.set(style);
+            ctx.button.setStyleInline(ctx.cx.allocator, .{ .scale_x = optical.scale_x, .scale_y = optical.scale_y });
             ctx.interaction.set(.{ .background = style.background });
             ctx.tint.set(style.text_color);
         }

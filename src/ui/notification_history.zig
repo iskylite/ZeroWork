@@ -319,7 +319,7 @@ pub const View = struct {
     fn update(self: *View) !void {
         // Blur-only changes do not change palette equality. Keep the retained
         // popover in sync without rebuilding its content or blurring foreground.
-        const glass = theme.overlayGlass();
+        const glass = theme.popoverGlass();
         if (self.root.style.backdrop_blur() != glass.backdrop_blur)
             self.root.setStyleInline(self.cx.allocator, .{ .glass = glass });
         const colors = theme.current();

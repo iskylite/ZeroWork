@@ -313,7 +313,7 @@ pub const View = struct {
         action.* = .{ .view = self, .key = self.source.?.key, .kind = kind };
         try scope.onCleanup(Action, action, Action.cleanup);
         const disabled_signal = disabled orelse try scope.createSignal(bool, false);
-        const button_node = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = name, .base_style = S.action(size, surface), .hover_style = S.hover(), .disabled = disabled_signal, .on_click = self.cx.on(Action, action, Action.click) }).mount(scope, self.cx);
+        const button_node = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .a11y_label = name, .base_style = S.action(size, surface), .hover_style = S.hover(), .disabled = disabled_signal, .on_click = self.cx.on(Action, action, Action.click) }).mount(scope, self.cx);
         button_node.meta.ownership.meta.test_id = test_id;
         try button_node.appendChild(self.cx.allocator, try ui.iconTint(self.cx, asset, S.theme.current().fg_2, S.icon(if (kind == .close) 14 else 16)));
         try parent.appendChild(self.cx.allocator, try @import("connection_details_view.zig").iconTooltip(self.cx, scope, button_node, name));

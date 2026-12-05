@@ -57,6 +57,8 @@ pub const rows = [_]Row{
     .{ .label = "字体族", .section = "ui", .key = "font_family" },
     .{ .label = "字体大小", .section = "ui", .key = "font_size" },
     .{ .label = "行间距", .section = "ui", .key = "line_height" },
+    .{ .label = "字体平滑", .section = "ui", .key = "font_smoothing" },
+    .{ .label = "线性抗锯齿校正", .section = "ui", .key = "text_linear_correction" },
     .{ .label = "光标样式", .section = "ui", .key = "cursor_style" },
     .{ .label = "时间戳侧栏", .section = "ui", .key = "timestamp_gutter" },
     .{ .label = "命令信息", .section = "ui", .key = "command_info" },
@@ -357,10 +359,10 @@ pub const Binding = struct {
     save_tint: *ui.Signal(?ui.Color),
     save_style: *ui.Signal(styles.ButtonStyle),
     saving: *ui.Signal(bool),
+    appearance_disabled: *ui.Signal(bool),
     status_label: ?*ui.Node = null,
     font_status_label: ?*ui.Node = null,
-    font_preview_texts: [3]?*ui.Node = @splat(null),
-    font_preview_caret: ?*ui.Node = null,
+    refresh_font_preview: ?ui.Handler(void) = null,
     ime_clients: std.ArrayList(*ui.widgets.input.TextInputState) = .empty,
     popovers: std.ArrayList(struct { open: ui.Source(bool), close: ui.Handler(void) }) = .empty,
     tooltips: std.ArrayList(*ui.Signal(bool)) = .empty,
@@ -368,17 +370,16 @@ pub const Binding = struct {
     fn init(cx: *ui.Cx, scope: *ui.Scope, controller: *Controller, hooks: Hooks) !*Binding {
         const self = try scope.allocator.create(Binding);
         errdefer scope.allocator.destroy(self);
-        self.* = .{ .controller = controller, .hooks = hooks, .scope = scope, .cx = cx, .save_disabled = try scope.createSignal(bool, true), .revert_disabled = try scope.createSignal(bool, true), .save_tint = try scope.createSignal(?ui.Color, styles.theme.current().fg_2), .save_style = try scope.createSignal(styles.ButtonStyle, saveButtonStyle(false)), .saving = try scope.createSignal(bool, controller.state() == .saving) };
+        self.* = .{ .controller = controller, .hooks = hooks, .scope = scope, .cx = cx, .save_disabled = try scope.createSignal(bool, true), .revert_disabled = try scope.createSignal(bool, true), .save_tint = try scope.createSignal(?ui.Color, styles.theme.current().fg_2), .save_style = try scope.createSignal(styles.ButtonStyle, saveButtonStyle(false)), .saving = try scope.createSignal(bool, controller.state() == .saving), .appearance_disabled = try scope.createSignal(bool, false) };
         try scope.onCleanup(Binding, self, Binding.cleanup);
         self.refreshFooter();
         return self;
     }
     fn saveButtonStyle(available: bool) styles.ButtonStyle {
         var result = styles.footerButton();
-        result.background = styles.theme.current().action_accent;
-        result.gradient = .{ .from = styles.theme.current().action_accent, .to = styles.theme.current().action_accent_2, .direction = .diagonal };
-        result.text_color = styles.theme.actionForeground(styles.theme.current().action_accent);
-        result.opacity = if (available) 1 else 0.4;
+        const fill = if (available) styles.theme.current().action_accent else styles.theme.states().disabled;
+        result.background = fill;
+        result.text_color = styles.theme.actionForeground(fill);
         return result;
     }
     fn cleanup(self: *Binding) void {
@@ -435,9 +436,10 @@ pub const Binding = struct {
     pub fn refreshFooter(self: *Binding) void {
         // Invalid drafts keep a working action: the host reveals the error
         // without attempting a disk write. Only clean/busy drafts are inert.
-        var available = self.controller.model.dirty and self.controller.state() != .saving;
+        const controls_disabled = self.controller.state() == .saving or if (self.hooks.appearance) |host| host.isBusy() else false;
+        self.appearance_disabled.set(controls_disabled);
+        var available = self.controller.model.dirty and !controls_disabled;
         if (self.hooks.appearance) |host| {
-            if (host.isBusy()) available = false;
             if (host.font_status) |read_font| {
                 const font = read_font(host.context);
                 if (font.problem != null) available = false;
@@ -449,7 +451,7 @@ pub const Binding = struct {
                 }
             }
         }
-        self.revert_disabled.set(!self.controller.model.dirty or self.controller.state() == .saving or if (self.hooks.appearance) |host| host.isBusy() else false);
+        self.revert_disabled.set(!self.controller.model.dirty or controls_disabled);
         self.save_style.set(saveButtonStyle(available));
         self.save_disabled.set(!available);
         self.save_tint.set(styles.theme.actionForeground(styles.theme.current().action_accent));
@@ -463,6 +465,7 @@ pub const Binding = struct {
             }
         }
         if (self.status_label) |label| label.setTextContent(self.cx.allocator, message) catch {};
+        if (self.refresh_font_preview) |refresh| refresh.invoke();
     }
 
     pub fn valuesChanged(self: *Binding) void {
@@ -576,25 +579,11 @@ pub const Binding = struct {
         style.background = if (primary) styles.theme.current().action_accent else ui.Color.TRANSPARENT;
         style.text_color = if (primary) styles.theme.actionForeground(styles.theme.current().action_accent) else styles.theme.current().fg_2;
         if (action == .reset_defaults or action == .revert or action == .save) style = styles.footerButton();
-        const node = try ui.widgets.Button(.{ .label = label, .icon_asset = if (action == .reset_defaults or action == .revert or action == .save) null else icon, .icon_size = @as(f32, 14), .icon_tint = if (primary) self.save_tint else try self.scope.createSignal(?ui.Color, styles.theme.current().fg_2), .a11y_label = label, .variant = @as(ui.widgets.ButtonVariant, if (primary) .primary else .secondary), .disabled = if (primary) self.save_disabled else if (action == .revert) self.revert_disabled else self.saving, .loading = if (primary) self.saving else try self.scope.createSignal(bool, false), .on_click = cx.on(ActionClick, click, ActionClick.activate), .base_style = @as(ui.Source(styles.ButtonStyle), if (primary) .{ .signal = self.save_style } else .{ .value = style }), .hover_style = @as(?ui.BoxStyle, if (primary) .{ .background = styles.theme.current().action_accent } else styles.buttonHover()), .pressed_style = @as(?ui.BoxStyle, if (primary) .{ .background = styles.theme.current().action_accent } else null) }).mount(self.scope, cx);
+        const node = try ui.widgets.Button(.{ .label = label, .icon_asset = if (action == .reset_defaults or action == .revert or action == .save) null else icon, .icon_size = @as(f32, 14), .icon_tint = if (primary) self.save_tint else try self.scope.createSignal(?ui.Color, styles.theme.current().fg_2), .a11y_label = label, .variant = @as(ui.widgets.ButtonVariant, if (primary) .primary else .secondary), .disabled = if (primary) self.save_disabled else if (action == .revert) self.revert_disabled else self.saving, .loading = if (primary) self.saving else try self.scope.createSignal(bool, false), .on_click = cx.on(ActionClick, click, ActionClick.activate), .base_style = @as(ui.Source(styles.ButtonStyle), if (primary) .{ .signal = self.save_style } else .{ .value = style }), .hover_style = @as(?ui.BoxStyle, if (primary) .{ .background = styles.theme.states().primary_hover } else styles.buttonHover()), .pressed_style = @as(?ui.BoxStyle, if (primary) .{ .background = styles.theme.states().primary_pressed } else null) }).mount(self.scope, cx);
         node.meta.ownership.meta.test_id = id;
         if (action == .revert) try self.scope.createEffect(.{ .node = node, .disabled = self.revert_disabled }, struct {
             fn run(args: anytype) void {
                 args.node.setOpacity(if (args.disabled.get()) 0.65 else 1);
-            }
-        }.run);
-        if (primary) try self.scope.createEffect(.{ .bound = self, .node = node, .footer = std.mem.eql(u8, id, "settings.save"), .hovered = try ui.hooks.useHover(self.scope, node), .pressed = try ui.hooks.usePressed(self.scope, cx, node), .publication = try cx.themeSignal(self.scope) }, struct {
-            fn run(args: anytype) void {
-                _ = args.publication.get();
-                const disabled = args.bound.save_disabled.get();
-                const hovered = args.hovered.get();
-                const pressed = args.pressed.get();
-                const state_colors = styles.theme.states();
-                const down = !disabled and pressed and hovered;
-                const hot = !disabled and hovered;
-                const from = if (down) state_colors.primary_pressed else if (hot) state_colors.primary_hover else if (args.footer) styles.theme.current().action_accent else state_colors.primary;
-                const to = if (down) state_colors.primary_pressed_to else if (hot) state_colors.primary_hover_to else state_colors.primary_to;
-                args.node.setStyleInline(args.bound.cx.allocator, .{ .background = from, .gradient = if (args.footer) null else .{ .from = from, .to = to, .direction = .diagonal }, .opacity = if (disabled) @as(f32, 0.4) else @as(f32, 1) });
             }
         }.run);
         return .{ .wrapper = node, .button = node };

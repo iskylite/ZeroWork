@@ -1,3 +1,4 @@
+const std = @import("std");
 const ui = @import("ui");
 const S = @import("ai_strip_styles.zig");
 pub const State = S.State;
@@ -17,6 +18,7 @@ pub const View = struct {
         const lip = try ui.boxStyled(cx, S.lip, .{});
         self.lip = lip;
         lip.meta.ownership.meta.test_id = "ai.strip.lip";
+        lip.meta.ownership.meta.component_name = "WorkspaceGlass";
         try root.appendChild(cx.allocator, lip);
         for (&self.dots, 0..) |*dot, index| {
             dot.* = try ui.boxStyled(cx, S.dot, .{});
@@ -46,7 +48,9 @@ pub const View = struct {
             self.root.markLayoutDirty();
             self.root.markRenderDirty();
         }
-        if (S.activeLip(expanded or self.hovered.get()).background) |paint| if (!ui.Color.eql(self.lip.getBackground(), paint)) self.lip.setBackground(paint);
+        const lip_paint = S.activeLip(expanded or self.hovered.get());
+        if (!std.meta.eql(self.lip.style.glass_params(), lip_paint.glass) or !ui.Color.eql(self.lip.getBackground(), lip_paint.background.?))
+            self.lip.setStyleInline(self.cx.allocator, lip_paint);
         if (self.root.behavior.interaction.a11y) |*attrs| attrs.label = if (state == .unknown) "打开 AI 助手，执行结果仍待核实" else "打开 AI 助手";
         for (self.dots, 0..) |dot, index| {
             const paint = S.color(state, index, phase);

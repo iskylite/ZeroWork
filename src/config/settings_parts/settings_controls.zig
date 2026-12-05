@@ -296,20 +296,14 @@ pub const Section = struct {
         if (!self.matchesField(label, key.key, help)) return;
         const field = try Field.create(self.page, key, label, help, enabled);
         field.checked = try self.page.bound.scope.createSignal(bool, values.read(self.page.bound.controller.model.value, key.section, key.key).?.boolean);
-        const node = try ui.widgets.Switch(.{ .checked = field.checked.?, .disabled = field.disabled, .on_change = self.page.cx.on(Field, field, Field.toggle) }).mount(self.page.bound.scope, self.page.cx);
-        field.row.setStyleInline(self.page.cx.allocator, .{ .min_height = 42, .padding = .{ .top = 10, .bottom = 10 } });
+        const node = try S.glassToggle(self.page.cx, self.page.bound.scope, field.checked.?, field.disabled, label, self.page.cx.on(Field, field, Field.toggle));
+        const row_height = 42;
+        const pad = @max((row_height - node.style.height.px) / 2, 0);
+        field.row.setStyleInline(self.page.cx.allocator, .{ .min_height = row_height, .padding = .{ .top = pad, .bottom = pad } });
         node.meta.ownership.meta.test_id = try stableId(self.page.bound.scope, "settings.field.", key.key);
-        if (node.behavior.interaction.a11y) |*a11y| a11y.label = label;
         field.control = node;
         try field.row.appendChild(self.page.cx.allocator, node);
         try self.body.appendChild(self.page.cx.allocator, field.root);
-        try self.page.bound.scope.createEffect(.{ .field = field }, struct {
-            fn run(ctx: anytype) void {
-                _ = ctx.field.checked.?.get();
-                _ = ctx.field.disabled.get();
-                S.paintSettingsSwitch(ctx.field.page.cx, ctx.field.control.?, ctx.field.checked.?.peek());
-            }
-        }.run);
         field.refresh();
     }
     pub fn select(self: *Section, key: Key, label: []const u8, help: []const u8, options: []const ui.widgets.SelectOption, enabled: ?Enabled) !void {

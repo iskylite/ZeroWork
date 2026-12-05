@@ -19,7 +19,8 @@ const completion_input = @import("completion_input.zig");
 const local_command_state = @import("local_command_state.zig");
 const terminal_service = @import("../host/terminal_service.zig");
 const SessionHandle = @import("../host/identity.zig").SessionHandle;
-const TerminalSurface = @import("terminal_surface.zig").Surface;
+const terminal_surface = @import("terminal_surface.zig");
+const TerminalSurface = terminal_surface.Surface;
 const OperationKey = @import("../host/operation.zig").OperationKey;
 pub const TerminalStatus = @import("terminal_status_snapshot.zig");
 
@@ -105,6 +106,7 @@ pub const TerminalViewNode = struct {
     command_history_revision: u64 = 0,
     legacy_document: ?*@import("terminal_document.zig").Document = null,
     terminal_theme: ?terminal_service.Theme = null,
+    terminal_p3: ?terminal_surface.DisplayP3Palette = null,
     terminal_menu_handler: ?TerminalSurface.MenuHandler = null,
     terminal_takeover_handler: ?TakeoverHandler = null,
     worker_menu_owner: ?SessionHandle = null,
@@ -134,6 +136,10 @@ pub const TerminalViewNode = struct {
     /// pitch = font_size × line_height per Zenit's text layout). These anchor
     /// the cursor/selection overlays AND the PTY resize math.
     cell_width: f32 = 7.8,
+    measured_cell_width: f32 = 7.8,
+    letter_spacing: f32 = 0,
+    grid_scale: f32 = 1,
+    text_rendering: terminal_surface.TextRendering = .{},
     cell_height: f32 = terminal_row_height_default,
     terminal_grouped: bool = false,
     terminal_font_size: f32 = 13,
@@ -1143,6 +1149,7 @@ pub const TerminalViewNode = struct {
                 var properties = old;
                 properties.color = if (current) app_theme.states().search_current_ink else app_theme.states().search_match_ink;
                 properties.font_size = self.terminal_font_size;
+                self.text_rendering.apply(&properties, mark.getBackground());
                 text.setText(properties);
             }
             mark.setDisplay(.flex);
@@ -1251,7 +1258,8 @@ pub const TerminalViewNode = struct {
                 props.font_family = self.terminal_font_family_id;
                 props.use_monospace_font = self.terminal_font_family_id == 0;
                 props.monospace_char_width = self.cell_width;
-                props.line_height = self.terminal_line_height;
+                props.line_height = self.cell_height / self.terminal_font_size;
+                self.text_rendering.apply(&props, mark.getBackground());
                 label.setText(props);
                 @import("builtin_records_styles.zig").place(self.cx, label, 0, 0, @as(f32, @floatFromInt(width)) * self.cell_width, self.cell_height);
                 mark.setDisplay(.flex);
@@ -1303,7 +1311,8 @@ pub const TerminalViewNode = struct {
                     var props = old;
                     props.color = if (index == self.search.current) app_theme.states().search_current_ink else app_theme.states().search_match_ink;
                     props.font_size = self.terminal_font_size;
-                    props.line_height = self.terminal_line_height;
+                    props.line_height = self.cell_height / self.terminal_font_size;
+                    self.text_rendering.apply(&props, mark.getBackground());
                     text.setText(props);
                 }
                 mark.setDisplay(.flex);
@@ -1416,6 +1425,8 @@ pub const TerminalViewNode = struct {
         })) |run| {
             if (run.total_advance > 0) cell_width = run.total_advance;
         } else |_| {}
+        const measured_cell_width = cell_width;
+        cell_width = terminal_surface.snapToPhysicalPixel(cell_width, cx.window_scale);
         // Ghostty-style row pool: the content area is a column of fixed-height
         // text nodes, one per VT grid row. Row nodes are created lazily as
         // frames arrive; unchanged rows are skipped entirely on consume.
@@ -1447,6 +1458,10 @@ pub const TerminalViewNode = struct {
             .color = c.accent_ink,
             .use_monospace_font = true,
             .monospace_char_width = cell_width,
+            .font_smoothing = false,
+            .font_ligatures = true,
+            .linear_correction = true,
+            .bg_hint_rgba = c.terminal,
             .wrap = .none,
         });
         local_input_node.meta.ownership.meta.test_id = "terminal.command.input";
@@ -1460,7 +1475,7 @@ pub const TerminalViewNode = struct {
 
         const completion_nodes = try makeCompletionNodes(cx);
         try root.appendChild(cx.allocator, completion_nodes.panel);
-        const ghost_node = try ui.text(cx, "", .{ .font_size = terminal_font_size_default, .line_height = terminal_line_height_default, .color = c.fg_3, .use_monospace_font = true, .monospace_char_width = cell_width, .wrap = .none });
+        const ghost_node = try ui.text(cx, "", .{ .font_size = terminal_font_size_default, .line_height = terminal_line_height_default, .color = c.fg_3, .use_monospace_font = true, .monospace_char_width = cell_width, .wrap = .none, .font_smoothing = false, .font_ligatures = true, .linear_correction = true, .bg_hint_rgba = c.terminal });
         ghost_node.style.position = .absolute;
         const ghost_ext = try ghost_node.style.ensureExtFallible(cx.allocator);
         ghost_ext.inset = .{ .top = .{ .px = 0 }, .left = .{ .px = 0 } };
@@ -1484,7 +1499,9 @@ pub const TerminalViewNode = struct {
             .focus_border_color = cx.tokens.tokens.color.accent,
             .idle_border_color = cx.tokens.tokens.color.border,
             .cell_width = cell_width,
-            .cell_height = terminal_row_height_default,
+            .measured_cell_width = measured_cell_width,
+            .grid_scale = cx.window_scale,
+            .cell_height = terminal_surface.snapToPhysicalPixel(terminal_font_size_default * terminal_line_height_default, cx.window_scale),
             .terminal_font_size = terminal_font_size_default,
             .terminal_line_height = terminal_line_height_default,
             .cursor_overlay = cursor_overlay,
@@ -1513,6 +1530,7 @@ pub const TerminalViewNode = struct {
                 if (node.getText()) |props| {
                     var next = props;
                     next.color = base_fg;
+                    self.text_rendering.apply(&next, self.textBackground());
                     node.setText(next);
                     node.markRenderDirty();
                 }
@@ -1821,14 +1839,60 @@ pub const TerminalViewNode = struct {
         self.cx.requestRedraw();
     }
 
+    pub fn setTextRendering(self: *TerminalViewNode, setting: @import("../config/config.zig").Ui) void {
+        const rendering: terminal_surface.TextRendering = .{
+            .font_smoothing = setting.font_smoothing,
+            .linear_correction = setting.text_linear_correction,
+            .font_ligatures = setting.font_ligatures,
+            .minimum_contrast = setting.minimum_contrast,
+            .force_theme_palette = setting.force_theme_palette,
+            .use_display_p3 = setting.use_display_p3,
+            .padding_fill = setting.padding_fill,
+            .copy_pulse = setting.copy_pulse,
+            .smooth_scroll = setting.smooth_scroll,
+        };
+        if (std.meta.eql(self.text_rendering, rendering)) return;
+        self.text_rendering = rendering;
+        const input_nodes = [_]?*ui.Node{ self.ghost_node, self.local_input_node };
+        for ([_][]const ?*ui.Node{ &self.row_nodes, &self.timestamp_nodes, &input_nodes }) |nodes| {
+            for (nodes) |maybe| {
+                const node = maybe orelse continue;
+                var props = node.getText() orelse continue;
+                rendering.apply(&props, self.textBackground());
+                node.setText(props);
+            }
+        }
+        if (self.terminal_surface) |surface| surface.configure(self.surfaceOptions());
+        self.cx.requestRedraw();
+    }
+
+    pub fn setLetterSpacing(self: *TerminalViewNode, spacing: f32) void {
+        if (self.letter_spacing == spacing) return;
+        self.letter_spacing = spacing;
+        self.refreshGridScale();
+    }
+
+    fn refreshGridScale(self: *TerminalViewNode) void {
+        self.grid_scale = self.cx.window_scale;
+        self.cell_width = terminal_surface.snapToPhysicalPixel(@import("../config/appearance_font.zig").cellAdvance(self.measured_cell_width, self.letter_spacing), self.grid_scale);
+        self.cell_height = terminal_surface.snapToPhysicalPixel(self.terminal_font_size * self.terminal_line_height, self.grid_scale);
+        self.applyGridTypography();
+    }
+
     pub fn setTypography(self: *TerminalViewNode, size: f32, line_height: f32, weight: u16) void {
         self.terminal_font_size = size;
         self.terminal_font_weight = weight;
         self.terminal_line_height = line_height;
-        self.cell_height = size * line_height;
         if (self.cx.text.shapeText(.{ .text = "M", .font_family = self.terminal_font_family orelse "system", .font_family_id = self.terminal_font_family_id, .font_size = size, .font_weight = weight, .use_monospace = self.terminal_font_family_id == 0 })) |run| {
-            if (run.total_advance > 0) self.cell_width = run.total_advance;
+            if (run.total_advance > 0) self.measured_cell_width = run.total_advance;
         } else |_| {}
+        self.refreshGridScale();
+    }
+
+    fn applyGridTypography(self: *TerminalViewNode) void {
+        const size = self.terminal_font_size;
+        const weight = self.terminal_font_weight;
+        const line_height = self.cell_height / size;
         for (self.row_nodes) |maybe| if (maybe) |node| {
             var props = node.getText() orelse continue;
             props.font_size = size;
@@ -1879,7 +1943,11 @@ pub const TerminalViewNode = struct {
             .font_weight = self.terminal_font_weight,
             .font_family = self.terminal_font_family_id,
             .use_monospace_font = self.terminal_font_family_id == 0,
-            .line_height = self.terminal_line_height,
+            .line_height = self.cell_height / self.terminal_font_size,
+            .font_smoothing = self.text_rendering.font_smoothing,
+            .linear_correction = self.text_rendering.linear_correction,
+            .font_ligatures = self.text_rendering.font_ligatures,
+            .bg_hint_rgba = self.textBackground(),
             .color = self.base_fg,
             .wrap = .none,
             .monospace_char_width = self.cell_width,
@@ -3344,13 +3412,13 @@ pub const TerminalViewNode = struct {
         const size = style.font_size orelse text.font_size;
         const weight = style.font_weight orelse text.font_weight;
         if (self.cx.text.font_props_measure_fn) |measure| if (self.cx.text.font_resolve_ctx) |context| {
-            if (measure(context, bytes, size, weight, text.use_italic_font, text.use_monospace_font, text.font_family, text.use_symbols_font, text.monospace_char_width)) |width| return width;
+            if (measure(context, bytes, size, weight, text.use_italic_font, text.use_monospace_font, text.font_family, text.use_symbols_font, text.monospace_char_width, text.font_ligatures)) |width| return width;
         };
         const ascii = for (bytes) |byte| {
             if (byte >= 0x80) break false;
         } else true;
         if (ascii and text.monospace_char_width > 0) return @as(f32, @floatFromInt(bytes.len)) * text.monospace_char_width;
-        const run = self.cx.text.shapeText(.{ .text = bytes, .font_family = "system", .font_family_id = text.font_family, .font_size = size, .font_weight = weight, .use_monospace = text.use_monospace_font, .use_italic = text.use_italic_font }) catch return @as(f32, @floatFromInt(displayCellWidth(bytes))) * self.metrics.cell_width;
+        const run = self.cx.text.shapeText(.{ .text = bytes, .font_family = "system", .font_family_id = text.font_family, .font_size = size, .font_weight = weight, .use_monospace = text.use_monospace_font, .use_italic = text.use_italic_font, .font_ligatures = text.font_ligatures }) catch return @as(f32, @floatFromInt(displayCellWidth(bytes))) * self.metrics.cell_width;
         return run.total_advance;
     }
 
@@ -3578,7 +3646,7 @@ pub const TerminalViewNode = struct {
         surface.shell_observer = .{ .context = self, .accepted = serviceShellAccepted, .paste_stamp = servicePasteStamp };
         surface.enhancement = .{ .context = self, .key = serviceEditKey, .text = serviceEditText, .event = serviceHistoryEvent };
         self.terminal_surface = surface;
-        if (self.terminal_theme) |theme| try surface.setTheme(theme);
+        if (self.terminal_theme) |theme| try surface.setThemeWithPalette(theme, self.terminal_p3);
         self.root.setStyle(self.cx.allocator, .padding, ui.Padding{});
         self.rows_box.setDisplay(.none);
         self.cursor_overlay.setDisplay(.none);
@@ -3873,6 +3941,7 @@ pub const TerminalViewNode = struct {
         self.profile_refresh_calls += 1;
         defer self.profile_refresh_us += (@import("terminal_document.zig").Document.profileNow() -| started) / 1000;
         const surface = self.terminal_surface orelse return false;
+        if (self.grid_scale != self.cx.window_scale) self.refreshGridScale();
         surface.configure(self.surfaceOptions());
         const changed = try surface.refresh(expected_owner, active);
         if (surface.composite.sourceRetryDelayNs()) |delay| self.cx.scheduleRedrawAfterNs(@max(8 * std.time.ns_per_ms, delay));
@@ -3961,10 +4030,14 @@ pub const TerminalViewNode = struct {
         return value;
     }
     pub fn setTerminalTheme(self: *TerminalViewNode, theme: terminal_service.Theme) !void {
+        return self.setTerminalThemeWithPalette(theme, null);
+    }
+
+    pub fn setTerminalThemeWithPalette(self: *TerminalViewNode, theme: terminal_service.Theme, p3: ?terminal_surface.DisplayP3Palette) !void {
         if (theme.revision == 0) return error.InvalidTheme;
         if (self.terminal_theme) |previous| {
             if (theme.revision < previous.revision) return error.StaleTheme;
-            if (theme.revision == previous.revision and !std.meta.eql(theme, previous)) return error.ConflictingTheme;
+            if (theme.revision == previous.revision and (!std.meta.eql(theme, previous) or !std.meta.eql(p3, self.terminal_p3))) return error.ConflictingTheme;
             // Appearance is reconciled after every layout. An already applied
             // theme must not request another frame and keep an idle shell busy.
             if (std.meta.eql(theme, previous)) {
@@ -3974,8 +4047,9 @@ pub const TerminalViewNode = struct {
                 return;
             }
         }
-        if (self.terminal_surface) |surface| try surface.setTheme(theme);
+        if (self.terminal_surface) |surface| try surface.setThemeWithPalette(theme, p3);
         self.terminal_theme = theme;
+        self.terminal_p3 = p3;
         if (self.history.selected != null) {
             self.setThemeColors(packedToColor(theme.foreground), self.idle_border_color, self.focus_border_color);
             const selection = self.selection;
@@ -4132,9 +4206,13 @@ pub const TerminalViewNode = struct {
         defer self.cx.allocator.free(bytes);
         try surface.requestPaste(bytes);
     }
-    fn surfaceOptions(self: *TerminalViewNode) @import("terminal_surface.zig").Options {
+    fn textBackground(self: *const TerminalViewNode) ui.Color {
         const background = self.root.getBackground();
-        return .{ .grouped = self.terminal_grouped, .font_size = self.terminal_font_size, .row_height = self.cell_height, .cell_width = self.cell_width, .family_id = self.terminal_font_family_id, .family_name = self.terminal_font_family orelse "system", .weight = self.terminal_font_weight, .foreground = self.base_fg, .background = if (background.a == 0) @import("app_theme.zig").current().terminal else background, .cursor = self.focus_border_color, .timestamps = self.local_state.timestamp_gutter, .highlight = self.input_line_highlight, .cursor_style = switch (self.cursor_style) {
+        return if (background.a == 0) app_theme.current().terminal else background;
+    }
+
+    fn surfaceOptions(self: *TerminalViewNode) terminal_surface.Options {
+        return .{ .grouped = self.terminal_grouped, .font_size = self.terminal_font_size, .row_height = self.cell_height, .cell_width = self.cell_width, .family_id = self.terminal_font_family_id, .family_name = self.terminal_font_family orelse "system", .weight = self.terminal_font_weight, .foreground = self.base_fg, .background = self.textBackground(), .text_rendering = self.text_rendering, .cursor = self.focus_border_color, .timestamps = self.local_state.timestamp_gutter, .highlight = self.input_line_highlight, .cursor_style = switch (self.cursor_style) {
             .block => .block,
             .bar => .bar,
             .underline => .underline,
@@ -4664,6 +4742,7 @@ pub const TerminalViewNode = struct {
             const self: *FrameHook = @ptrCast(@alignCast(ctx));
             const view = self.view;
             const t0 = wallClockMs();
+            if (view.grid_scale != self.cx.window_scale) view.refreshGridScale();
 
             // 1. Consume any freshly published frame. Text-side errors only
             //    stall the display for one frame; they must never be confused
@@ -5018,7 +5097,7 @@ pub const TerminalViewNode = struct {
         return if (self.terminal_surface == null or self.history.selected != null) @import("terminal_styles.zig").contentPadding(self.terminal_grouped) else .ZERO;
     }
     fn legacyGutterWidth(self: *const TerminalViewNode) f32 {
-        return if ((self.terminal_surface == null or self.history.selected != null) and self.local_state.timestamp_gutter and !self.remote_input_context.alternate_screen) (@import("terminal_styles.zig").timestampWidth(self.cx, self.terminal_font_family_id) + @import("terminal_styles.zig").timestamp_gap) else 0;
+        return if ((self.terminal_surface == null or self.history.selected != null) and self.local_state.timestamp_gutter and !self.remote_input_context.alternate_screen) (@import("terminal_styles.zig").timestampWidth(self.cx, self.terminal_font_family_id, self.text_rendering.font_ligatures) + @import("terminal_styles.zig").timestamp_gap) else 0;
     }
     fn refreshLegacyTimestamps(self: *TerminalViewNode) void {
         if (self.terminal_surface != null and self.history.selected == null) return;
@@ -5052,6 +5131,7 @@ pub const TerminalViewNode = struct {
             props.use_monospace_font = self.terminal_font_family_id == 0;
             props.color = app_theme.current().fg_3;
             props.line_height = self.cell_height / props.font_size;
+            self.text_rendering.apply(&props, self.textBackground());
             node.setText(props);
             const timestamp_width = width - @import("terminal_styles.zig").timestamp_gap;
             node.style.width = .{ .px = timestamp_width };
@@ -5563,6 +5643,7 @@ pub const TerminalViewNode = struct {
                 var props = clock.getText().?;
                 props.line_height = self.cell_height / props.font_size;
                 props.color = app_theme.current().fg_3;
+                self.text_rendering.apply(&props, self.textBackground());
                 clock.setText(props);
                 const right = self.root.rectFromWorldOrFallback().w - self.rows_box.style.padding.right;
                 styles.place(self.cx, clock, @max(x, right - 160), y, 160, self.cell_height);
@@ -7197,6 +7278,44 @@ test "terminal typography owns family and keeps new rows and SGR spans in sync" 
     try std.testing.expectEqual(@as(?u16, 400), spans[0].font_weight);
 }
 
+test "terminal text rendering settings update retained and new nodes at Retina scale" {
+    const cx = try ui.Cx.init(std.testing.allocator, std.testing.io);
+    defer cx.deinit();
+    cx.window_scale = 2;
+    var view = try TerminalViewNode.mount(cx);
+    cx.root = view.root;
+    defer view.releaseBuffers(cx);
+    const row = try view.ensureRowNode(cx, 0);
+    const label = try ui.text(cx, "UI", .{});
+    try view.root.appendChild(cx.allocator, label);
+    try std.testing.expect(!row.getText().?.font_smoothing);
+    try std.testing.expect(row.getText().?.linear_correction);
+    try std.testing.expect(label.getText().?.font_smoothing);
+    try std.testing.expect(!label.getText().?.linear_correction);
+    try std.testing.expectEqual(@as(?bool, null), label.getText().?.font_ligatures);
+    try std.testing.expectEqual(@as(?bool, true), row.getText().?.font_ligatures);
+    try std.testing.expectEqual(@as(f32, 19.5), view.cell_height);
+    const measured = view.measured_cell_width;
+    view.setLetterSpacing(0.75);
+    try std.testing.expectEqual(@round((measured + 0.75) * 2) / 2, view.cell_width);
+    try std.testing.expectEqual(view.cell_width, row.getText().?.monospace_char_width);
+
+    view.setTextRendering(.{ .font_smoothing = true, .text_linear_correction = false, .font_ligatures = false });
+    const new_row = try view.ensureRowNode(cx, 1);
+    for ([_]*ui.Node{ row, new_row, view.local_input_node, view.ghost_node }) |node| {
+        const props = node.getText().?;
+        try std.testing.expect(props.font_smoothing);
+        try std.testing.expect(!props.linear_correction);
+        try std.testing.expectEqual(@as(?bool, false), props.font_ligatures);
+        try std.testing.expectEqual(view.textBackground(), props.bg_hint_rgba.?);
+    }
+    cx.window_scale = 1;
+    view.refreshGridScale();
+    try std.testing.expectEqual(@as(f32, 20), view.cell_height);
+    try std.testing.expectEqual(@as(f32, 20), row.style.height.px);
+    try std.testing.expectEqual(@round(measured + 0.75), view.cell_width);
+}
+
 test "terminal cursor settings change overlay geometry and highlight is conditional" {
     const cx = try ui.Cx.init(std.testing.allocator, std.testing.io);
     defer cx.deinit();
@@ -7451,8 +7570,8 @@ test "SSH clipboard nested pane maps native window coordinates to its actual VT 
     const content = view.rows_box.globalRect();
     try std.testing.expectApproxEqAbs(@as(f32, 238), content.x, 0.01);
     try std.testing.expectApproxEqAbs(@as(f32, 66), content.y, 0.01);
-    try std.testing.expectApproxEqAbs(content.x + 8, view.metrics.origin_x, 0.01);
-    try std.testing.expectApproxEqAbs(content.y + 8, view.metrics.origin_y, 0.01);
+    try std.testing.expectApproxEqAbs(content.x + 12, view.metrics.origin_x, 0.01);
+    try std.testing.expectApproxEqAbs(content.y + 10, view.metrics.origin_y, 0.01);
     const x = view.metrics.origin_x + view.cell_width * 0.25;
     const y = view.metrics.origin_y + view.cell_height * 0.5;
     const end = x + view.cell_width * 2;
@@ -8256,7 +8375,7 @@ test "custom command input sizes its text and caret advance with the actual pain
     defer view.releaseBuffers(cx);
     const Painter = struct {
         calls: usize = 0,
-        fn measure(raw: *anyopaque, content: []const u8, _: f32, _: u16, _: bool, _: bool, _: u16, _: bool, _: f32) ?f32 {
+        fn measure(raw: *anyopaque, content: []const u8, _: f32, _: u16, _: bool, _: bool, _: u16, _: bool, _: f32, _: ?bool) ?f32 {
             const self: *@This() = @ptrCast(@alignCast(raw));
             if (!std.mem.eql(u8, content, "Wi中😀")) return null;
             self.calls += 1;

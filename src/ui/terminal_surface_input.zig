@@ -213,9 +213,7 @@ pub fn onEvent(self: *Surface, event: ui.events.Event) ui.events.EventResult {
             self.scrollbar_until = self.cx.frame_time_ms + 900;
             if (self.snapshot == null) return .stop;
             if (!self.snapshot.?.projection.modes.alternate_screen and (!reportsMouse(self) or wheel.modifiers.alt)) {
-                self.pending_scroll -= wheel.dy;
-                self.force_snapshot = true;
-                self.cx.requestRedraw();
+                scrollViewport(self, wheel);
                 return .stop;
             }
             // Zenit preserves AppKit's positive-up delta (as ScrollArea does);
@@ -239,6 +237,31 @@ pub fn onEvent(self: *Surface, event: ui.events.Event) ui.events.EventResult {
     }
     return .ignored;
 }
+fn scrollViewport(self: *Surface, wheel: ui.events.ScrollEvent) void {
+    if (!std.math.isFinite(wheel.dy)) return;
+    const trackpad = wheel.isTrackpad();
+    const ended = wheel.phaseEnded() or wheel.momentum == .ended;
+    if (trackpad and self.options.text_rendering.smooth_scroll and !self.motionReduced()) {
+        if (wheel.dy != 0) self.pending_scroll -= wheel.dy;
+        self.scroll_settle = if (ended) .{ .start = self.cx.frame_time_ms } else null;
+        if (ended) self.cx.scheduleRedrawAfterNs(8 * std.time.ns_per_ms);
+    } else {
+        self.scroll_settle = null;
+        const rows = -wheel.dy / self.options.row_height;
+        if (trackpad) {
+            self.viewport_wheel_remainder += rows;
+            const whole = @trunc(self.viewport_wheel_remainder);
+            self.pending_scroll_rows +|= @intFromFloat(std.math.clamp(whole, -100000, 100000));
+            self.viewport_wheel_remainder = if (ended) 0 else self.viewport_wheel_remainder - whole;
+        } else if (wheel.dy != 0) {
+            self.viewport_wheel_remainder = 0;
+            self.pending_scroll_rows +|= @intFromFloat(std.math.sign(rows) * std.math.clamp(@round(@abs(rows)), 1, 100000));
+        }
+    }
+    if (self.pending_scroll != 0 or self.pending_scroll_rows != 0) self.force_snapshot = true;
+    self.cx.requestRedraw();
+}
+
 fn reportsMouse(self: *Surface) bool {
     return self.control_grant == null and self.snapshot != null and !self.snapshot.?.read_only and self.snapshot.?.projection.modes.mouse_tracking != .none;
 }
@@ -403,7 +426,7 @@ pub fn clearSelection(self: *Surface) void {
     self.selection = null;
     if (self.dragging) self.cx.releasePointerCapture();
     self.dragging = false;
-    for (self.rows.items) |row| row.selected.setDisplay(.none);
+    for (0..self.rows.items.len) |index| self.setSelectionColumns(index, null);
 }
 const ResolvedSelection = struct { selection: terminal.Selection, start: terminal.AnchorPosition, end: terminal.AnchorPosition };
 fn resolveSelection(self: *Surface) !?ResolvedSelection {
@@ -446,32 +469,65 @@ pub fn hasSelection(self: *Surface) !bool {
     return selected != null;
 }
 pub fn renderSelection(self: *Surface) !void {
-    for (self.rows.items) |row| row.selected.setDisplay(.none);
-    const selected = (resolveSelection(self) catch |err| {
+    const snapshot = self.snapshot orelse return;
+    const selected = resolveSelection(self) catch |err| {
         if (err == error.WorkerBusy) return;
         return err;
-    }) orelse return;
-    const selection = selected.selection;
-    const start = selected.start;
-    const end = selected.end;
-    const snapshot = self.snapshot orelse return;
-    if (start.source_version != snapshot.projection.version or end.source_version != snapshot.projection.version) {
-        self.force_snapshot = true;
-        return;
+    };
+    var range = selected;
+    if (range) |*selection| {
+        if (selection.start.source_version != snapshot.projection.version or selection.end.source_version != snapshot.projection.version) {
+            self.force_snapshot = true;
+            range = null;
+        } else if (selection.end.row < selection.start.row or (selection.end.row == selection.start.row and selection.end.col < selection.start.col)) {
+            std.mem.swap(terminal.AnchorPosition, &selection.start, &selection.end);
+        }
     }
-    var a = start;
-    var b = end;
-    if (b.row < a.row or (b.row == a.row and b.col < a.col)) std.mem.swap(terminal.AnchorPosition, &a, &b);
     const offset = snapshot.projection.scrollback.viewport_offset;
     for (self.rows.items, 0..) |row, index| {
-        const absolute_row = offset + index;
-        if (absolute_row < a.row or absolute_row > b.row) continue;
-        const left = if (selection.rectangle) @min(a.col, b.col) else if (absolute_row == a.row) a.col else 0;
-        const right = if (selection.rectangle) @max(a.col, b.col) else if (absolute_row == b.row) b.col else snapshot.projection.cols;
-        if (right <= left) continue;
-        try absolute(self.cx, row.selected, self.bodyX() + row.layout.shift_x + @as(f32, @floatFromInt(left)) * self.options.cell_width, 0, @as(f32, @floatFromInt(right - left)) * self.options.cell_width, self.options.row_height);
-        row.selected.setDisplay(.flex);
+        const columns = if (range) |selection| selectionColumns(selection, offset + index, snapshot.projection.cols) else null;
+        self.setSelectionColumns(index, columns);
+        if (columns) |bounds| {
+            try absolute(self.cx, row.selected, self.bodyX() + row.layout.shift_x + @as(f32, @floatFromInt(bounds[0])) * self.options.cell_width, 0, @as(f32, @floatFromInt(bounds[1] - bounds[0])) * self.options.cell_width, self.options.row_height);
+        }
     }
+    // Both boundaries must be read after publishing the whole selection so
+    // recycled viewport rows never infer corners from a previous frame.
+    for (self.rows.items, 0..) |row, index| {
+        const current = row.selected_columns orelse continue;
+        const y = self.presentationY(index);
+        const before = if (index > 0 and @abs(y - self.presentationY(index - 1) - self.options.row_height) < 0.01)
+            self.rows.items[index - 1].selected_columns
+        else
+            null;
+        const after = if (index + 1 < self.rows.items.len and @abs(self.presentationY(index + 1) - y - self.options.row_height) < 0.01)
+            self.rows.items[index + 1].selected_columns
+        else
+            null;
+        const radii = selectionCorners(current, before, after);
+        if (!std.meta.eql(row.selected.style.corner_radius(), @as(?ui.types.CornerRadius, .{ .each = radii }))) {
+            row.selected.setStyleInline(self.cx.allocator, .{ .corner_radii = .{ .each = radii } });
+        }
+    }
+}
+
+fn selectionCorners(current: [2]u16, before: ?[2]u16, after: ?[2]u16) [4]f32 {
+    const Upper = struct {
+        fn left(other: ?[2]u16, x: u16) f32 {
+            return if (other) |span| if (span[0] <= x and x < span[1]) 0 else 4 else 4;
+        }
+        fn right(other: ?[2]u16, x: u16) f32 {
+            return if (other) |span| if (span[0] < x and x <= span[1]) 0 else 4 else 4;
+        }
+    };
+    return .{ Upper.left(before, current[0]), Upper.right(before, current[1]), Upper.right(after, current[1]), Upper.left(after, current[0]) };
+}
+
+fn selectionColumns(range: ResolvedSelection, row: usize, cols: u16) ?[2]u16 {
+    if (row < range.start.row or row > range.end.row) return null;
+    const left = if (range.selection.rectangle) @min(range.start.col, range.end.col) else if (row == range.start.row) range.start.col else 0;
+    const right = if (range.selection.rectangle) @max(range.start.col, range.end.col) else if (row == range.end.row) range.end.col else cols;
+    return if (right > left) .{ left, right } else null;
 }
 pub fn copySelection(self: *Surface) !void {
     const text = (try copySelectionText(self, self.cx.allocator)) orelse return error.NoSelection;
@@ -816,4 +872,11 @@ fn numpadFromRaw(code: u16) ?@import("../vt/input_event.zig").Key {
         92 => .numpad_9,
         else => null,
     };
+}
+
+test "terminal selection joins aligned corners and rounds protruding ends" {
+    try std.testing.expectEqual([4]f32{ 4, 4, 4, 4 }, selectionCorners(.{ 2, 7 }, null, null));
+    try std.testing.expectEqual([4]f32{ 4, 4, 0, 0 }, selectionCorners(.{ 2, 7 }, null, .{ 2, 7 }));
+    try std.testing.expectEqual([4]f32{ 0, 4, 4, 0 }, selectionCorners(.{ 2, 7 }, .{ 0, 4 }, .{ 1, 4 }));
+    try std.testing.expectEqual([4]f32{ 0, 0, 4, 4 }, selectionCorners(.{ 2, 7 }, .{ 0, 8 }, null));
 }

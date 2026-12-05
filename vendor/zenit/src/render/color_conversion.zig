@@ -76,6 +76,39 @@ pub fn srgbToLinear(v: f32) f32 {
     return srgbToLinearExact(v);
 }
 
+/// Convert between the two D65 RGB spaces. The render target keeps its
+/// encoded BGRA8Unorm storage and the alpha channel stays in coverage space.
+pub fn convertOutputColor(value: [4]f32, source_p3: bool, output_p3: bool) [4]f32 {
+    if (source_p3 == output_p3 or (value[0] == value[1] and value[1] == value[2])) return value;
+    const r = srgbToLinear(value[0]);
+    const g = srgbToLinear(value[1]);
+    const b = srgbToLinear(value[2]);
+    const rgb: [3]f32 = if (output_p3)
+        .{
+            0.822462 * r + 0.177538 * g,
+            0.033194 * r + 0.966806 * g,
+            0.017083 * r + 0.072397 * g + 0.910520 * b,
+        }
+    else
+        .{
+            1.224940 * r - 0.224940 * g,
+            -0.042057 * r + 1.042057 * g,
+            -0.019638 * r - 0.078636 * g + 1.098274 * b,
+        };
+    return .{ encodeChannel(rgb[0]), encodeChannel(rgb[1]), encodeChannel(rgb[2]), value[3] };
+}
+
+fn encodeChannel(linear: f32) f32 {
+    const v = std.math.clamp(linear, 0, 1);
+    return if (v <= 0.0031308) 12.92 * v else 1.055 * std.math.pow(f32, v, 1.0 / 2.4) - 0.055;
+}
+
+pub fn encodedLumaByte(value: [4]f32, display_p3: bool) u8 {
+    const weights: [3]f32 = if (display_p3) .{ 0.2290, 0.6917, 0.0793 } else .{ 0.2126, 0.7152, 0.0722 };
+    const luma = value[0] * weights[0] + value[1] * weights[1] + value[2] * weights[2];
+    return @intFromFloat(@round(std.math.clamp(luma, 0, 1) * 255));
+}
+
 // ============================================================================
 // Tests
 // ============================================================================
@@ -116,4 +149,20 @@ test "toFloat4 passes sRGB-encoded channels straight through (blend in encoded s
     // brighter—AppKit reads 128)
     try testing.expectApproxEqAbs(@as(f32, 128.0 / 255.0), f[2], 1e-6);
     try testing.expectApproxEqAbs(@as(f32, 64.0 / 255.0), f[3], 1e-6);
+}
+
+test "Display P3 preserves common-gamut color and native wide-gamut bytes" {
+    const srgb_red: [4]f32 = .{ 1, 0, 0, 0.66 };
+    const converted = convertOutputColor(srgb_red, false, true);
+    try testing.expectApproxEqAbs(@as(f32, 0.91749), converted[0], 0.0001);
+    try testing.expectApproxEqAbs(@as(f32, 0.20029), converted[1], 0.0001);
+    try testing.expectApproxEqAbs(@as(f32, 0.13856), converted[2], 0.0001);
+    const restored = convertOutputColor(converted, true, false);
+    for (srgb_red, restored) |expected, component| try testing.expectApproxEqAbs(expected, component, 0.0001);
+
+    const p3_green: [4]f32 = .{ 0, 1, 0, 1 };
+    try testing.expectEqual(p3_green, convertOutputColor(p3_green, true, true));
+    try testing.expect(convertOutputColor(p3_green, false, true)[0] > 0.4);
+    const clipped = convertOutputColor(p3_green, true, false);
+    for (p3_green, clipped) |expected, component| try testing.expectApproxEqAbs(expected, component, 1e-6);
 }

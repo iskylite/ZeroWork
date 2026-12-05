@@ -5326,6 +5326,30 @@ double macos_get_scale_factor(void* window_ptr) {
 }
 
 // get drawable size (considers retina scale)
+int macos_update_display_p3(void *window_ptr, int requested) {
+    @autoreleasepool {
+        WindowWrapper *wrapper = (__bridge WindowWrapper *)window_ptr;
+        MetalView *view = wrapper.metalView;
+        CAMetalLayer *layer = view.metalLayer;
+        if (!layer) return 0;
+        CGColorSpaceRef profile = requested ? wrapper.window.screen.colorSpace.CGColorSpace : NULL;
+        const BOOL active = profile && CGColorSpaceIsWideGamutRGB(profile);
+        CFStringRef desired = active ? kCGColorSpaceDisplayP3 : kCGColorSpaceSRGB;
+        CGColorSpaceRef current = layer.colorspace;
+        CFStringRef currentName = current ? CGColorSpaceGetName(current) : NULL;
+        if (currentName && CFEqual(currentName, desired)) return active;
+
+        CGColorSpaceRef colorSpace = CGColorSpaceCreateWithName(desired);
+        if (!colorSpace) return 0;
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        layer.colorspace = colorSpace;
+        [CATransaction commit];
+        CGColorSpaceRelease(colorSpace);
+        return active;
+    }
+}
+
 void macos_get_drawable_size(void* view_ptr, int* width, int* height) {
     @autoreleasepool {
         MetalView *view = (__bridge MetalView*)view_ptr;

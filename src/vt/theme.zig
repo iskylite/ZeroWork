@@ -9,4 +9,7 @@ pub const Theme = struct {
     cursor: u32,
     selection: u32,
     ansi: [16]u32,
+    // Presentation-only ink; the VT still owns its runtime color overrides.
+    selection_fg: ?u32 = null,
+    cursor_text: ?u32 = null,
 };

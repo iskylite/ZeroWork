@@ -59,7 +59,12 @@ pub fn fieldEqual(a: config.Config, b: config.Config, index: usize) bool {
     if (index == providers_index) return a.ai.provider_count == b.ai.provider_count and same(a.ai.providers, b.ai.providers);
     if (index >= fields.len) return false;
     const entry = fields[index];
-    if (std.mem.eql(u8, entry.section, "ui.materials")) return same(a.ui.materials.blur_px, b.ui.materials.blur_px);
+    if (std.mem.eql(u8, entry.section, "ui.materials")) {
+        inline for (.{ "blur_px", "surface_style" }) |field| {
+            if (std.mem.eql(u8, entry.key, field)) return same(@field(a.ui.materials, field), @field(b.ui.materials, field));
+        }
+        unreachable;
+    }
     if (std.mem.eql(u8, entry.section, "ui.materials.background")) {
         inline for (@typeInfo(config.material.Background).@"struct".field_names) |field| {
             if (std.mem.eql(u8, entry.key, field)) return same(@field(a.ui.materials.background, field), @field(b.ui.materials.background, field));
@@ -85,7 +90,9 @@ pub fn merge(latest: config.Config, draft: config.Config, dirty: FieldSet) confi
     for (fields, 0..) |entry, index| {
         if (!dirty.isSet(index)) continue;
         if (std.mem.eql(u8, entry.section, "ui.materials")) {
-            result.ui.materials.blur_px = draft.ui.materials.blur_px;
+            inline for (.{ "blur_px", "surface_style" }) |field| {
+                if (std.mem.eql(u8, entry.key, field)) @field(result.ui.materials, field) = @field(draft.ui.materials, field);
+            }
             continue;
         }
         if (std.mem.eql(u8, entry.section, "ui.materials.background")) {

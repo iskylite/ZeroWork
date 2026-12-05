@@ -1895,7 +1895,7 @@ test "transfer projection V3 scope menu keeps theme material density and anchor 
         const bounds = menu.globalRect();
         const anchor = trigger.globalRect();
         try std.testing.expectEqual(theme.current().overlay, menu.getBackground());
-        try std.testing.expectEqual(@as(f32, 12), menu.style.backdrop_blur());
+        try std.testing.expectEqual(@as(f32, 18), menu.style.backdrop_blur());
         try std.testing.expectApproxEqAbs(anchor.x, bounds.x, 0.1);
         try std.testing.expectApproxEqAbs(anchor.y + anchor.h + 4, bounds.y, 0.1);
         try std.testing.expect(bounds.w >= 160 and bounds.w <= 320);

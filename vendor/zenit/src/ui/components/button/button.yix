@@ -46,7 +46,7 @@ pub fn Button(
     const has_texture = computed(iconAsset == null and icon != null);
     const icon_slot = computed(iconAsset != null or icon != null or loading);
     const content_slot = computed(label.len != 0 or !icon_slot);
-    const shape = computed(S.Shape{ .variant = variant, .size = size, .icon_only = iconOnly, .leading_icon = !iconOnly and icon_slot and label.len != 0, .disabled = disabled, .block = block, .style = baseStyle, .hover_style = hoverStyle, .pressed_style = pressedStyle });
+    const shape = computed(S.Shape{ .variant = variant, .size = size, .icon_only = iconOnly, .icon_tint = iconTint, .leading_icon = !iconOnly and icon_slot and label.len != 0, .disabled = disabled, .block = block, .style = baseStyle, .hover_style = hoverStyle, .pressed_style = pressedStyle });
     const look = computed(S.Look{ .variant = variant, .size = size, .disabled = disabled, .style = baseStyle, .tint = iconTint, .icon_size = iconSize });
     const slot = computed(S.Slot{ .size = size, .icon_only = iconOnly });
     const semantics = computed(a11yOf(a11yLabel, label, disabled, loading));
@@ -55,7 +55,7 @@ pub fn Button(
     const events = computed(if (disabled) null else onEvent);
     return (
         <row
-            style={.{ ui.view.statesBy(shape, S.root), S.fade }}
+            style={.{ ui.view.statesByWithFocusVisible(shape, S.root), S.fade }}
             focusable={enabled}
             focusRing={focusRing}
             a11y={semantics}

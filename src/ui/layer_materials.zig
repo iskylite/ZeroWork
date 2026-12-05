@@ -6,6 +6,7 @@ const theme = @import("app_theme.zig");
 const geometry = @import("material_geometry.zig");
 const LayerSlots = @FieldType(@FieldType(ui.Cx, "overlay_stack"), "layers");
 const Layer = @typeInfo(@typeInfo(LayerSlots).array.child).optional.child;
+const LayerKind = @FieldType(@FieldType(Layer, "config"), "kind");
 const Rect = ui.ComputedRect;
 pub const CardRole = enum { overlay, surface_1, surface_2, well, action, control, settings_card, custom, global_notification };
 pub fn card(node: *ui.Node, comptime role: CardRole) void {
@@ -33,7 +34,65 @@ pub const Stats = struct {
     geometry_builds: usize = 0,
     visible_surfaces: usize = 0,
 };
-const Entry = struct { node: *ui.Node, owner: ?*ui.Node, level: usize, portal_root: bool };
+pub const GlassKind = enum {
+    floating_pane,
+    popover,
+    toast,
+
+    pub fn params(self: GlassKind) ui.GlassParams {
+        return switch (self) {
+            .floating_pane => theme.floatingPaneGlass(),
+            .popover => theme.popoverGlass(),
+            .toast => theme.toastGlass(),
+        };
+    }
+
+    pub fn current(params_: ui.GlassParams) ?GlassKind {
+        return GlassRecipes.current().kind(params_);
+    }
+};
+
+const GlassRecipes = struct {
+    floating_pane: ui.GlassParams,
+    popover: ui.GlassParams,
+    toast: ui.GlassParams,
+
+    fn current() GlassRecipes {
+        return .{
+            .floating_pane = theme.floatingPaneGlass(),
+            .popover = theme.popoverGlass(),
+            .toast = theme.toastGlass(),
+        };
+    }
+
+    fn matches(value: ui.GlassParams, recipe_: ui.GlassParams) bool {
+        // Tint RGB and blur follow the live theme. A closed retained portal
+        // can miss multiple publications without changing its optical role.
+        const tint = value.glass_tint orelse return false;
+        var comparable = value;
+        comparable.glass_tint = recipe_.glass_tint.?.withAlpha(tint.a);
+        comparable.backdrop_blur = recipe_.backdrop_blur;
+        return std.meta.eql(comparable, recipe_);
+    }
+
+    fn kind(self: GlassRecipes, value: ui.GlassParams) ?GlassKind {
+        if (matches(value, self.floating_pane)) return .floating_pane;
+        if (matches(value, self.popover)) return .popover;
+        if (matches(value, self.toast)) return .toast;
+        return null;
+    }
+
+    fn recipe(self: GlassRecipes, which: GlassKind) ui.GlassParams {
+        return switch (which) {
+            .floating_pane => self.floating_pane,
+            .popover => self.popover,
+            .toast => self.toast,
+        };
+    }
+};
+
+const Entry = struct { node: *ui.Node, owner: ?*ui.Node, level: usize, portal_kind: ?LayerKind };
+
 const Snapshot = geometry.Snapshot;
 pub const Policy = struct {
     cx: *ui.Cx,
@@ -53,6 +112,7 @@ pub const Policy = struct {
     stats: Stats = .{},
     last_colors: ?theme.Colors = null,
     last_transparency: ?f32 = null,
+    glass_recipes: [@typeInfo(theme.SurfaceStyle).@"enum".field_names.len]?GlassRecipes = @splat(null),
     readability_cache: ?struct { overlay: ui.Color, fg_1: ui.Color, fg_2: ui.Color, alpha: u8 } = null,
 
     pub fn mount(cx: *ui.Cx, scope: *ui.Scope) !void {
@@ -96,6 +156,8 @@ pub const Policy = struct {
         return node.getBackground();
     }
     fn floating(node: *ui.Node) bool {
+        const component = node.meta.ownership.meta.component_name orelse "";
+        if (std.mem.eql(u8, component, "WorkspaceGlass") or std.mem.eql(u8, component, "Button") or std.mem.eql(u8, component, "Input") or std.mem.eql(u8, component, "GlassHighlight")) return false;
         const glass = node.style.glass_params() orelse return false;
         // Surface identity must survive a missed palette publication. Canvas
         // capture/blur nodes are image processing, not floating UI surfaces.
@@ -122,19 +184,20 @@ pub const Policy = struct {
         }
         return hash.final();
     }
-    fn collect(self: *Policy, node: *ui.Node, depth: usize, owner: ?*ui.Node, portal_root: bool) !void {
+    fn collect(self: *Policy, node: *ui.Node, depth: usize, owner: ?*ui.Node, portal_kind: ?LayerKind) !void {
+        const portal_root = portal_kind != null;
         if (node.meta.ownership.meta.test_id) |id| if (std.mem.eql(u8, id, "appearance.background") or std.mem.eql(u8, id, "appearance.material.compensation")) return;
         if (!portal_root) if (self.portal(node)) |layer| {
             if (layer.suspended) return;
             const anchor = trigger(self.cx, layer.*);
-            return self.collect(node, 1 + self.ownerLevel(anchor, 32), self.nearest(anchor), true);
+            return self.collect(node, 1 + self.ownerLevel(anchor, 32), self.nearest(anchor), layer.config.kind);
         };
         if (std.mem.eql(u8, node.meta.ownership.meta.component_name orelse "", "MaterialBackdrop.variable"))
             try self.variable_backdrops.append(self.cx.allocator, node);
         const boundary = portal_root or marked(node) or floating(node);
         const level = fixedLevel(node) orelse depth + @as(usize, if (boundary and !portal_root) 1 else 0);
         if (boundary) {
-            try self.entries.append(self.cx.allocator, .{ .node = node, .owner = owner, .level = level, .portal_root = portal_root });
+            try self.entries.append(self.cx.allocator, .{ .node = node, .owner = owner, .level = level, .portal_kind = portal_kind });
             try self.scene_ids.put(self.cx.allocator, node.id, node);
         }
         var ordered = false;
@@ -143,7 +206,7 @@ pub const Policy = struct {
             break;
         };
         if (!ordered) {
-            for (node.children.items) |child| try self.collect(child, level, if (boundary) node else owner, false);
+            for (node.children.items) |child| try self.collect(child, level, if (boundary) node else owner, null);
         } else {
             const Child = struct { node: *ui.Node, index: usize };
             const children = try self.cx.allocator.alloc(Child, node.children.items.len);
@@ -156,7 +219,7 @@ pub const Policy = struct {
                     return if (az == bz) a.index < b.index else az < bz;
                 }
             }.less);
-            for (children) |child| try self.collect(child.node, level, if (boundary) node else owner, false);
+            for (children) |child| try self.collect(child.node, level, if (boundary) node else owner, null);
         }
     }
     fn nearest(self: *Policy, node: ?*ui.Node) ?*ui.Node {
@@ -168,7 +231,7 @@ pub const Policy = struct {
         self.entries.clearRetainingCapacity();
         self.variable_backdrops.clearRetainingCapacity();
         self.scene_ids.clearRetainingCapacity();
-        if (self.cx.root) |root| try self.collect(root, 0, null, false);
+        if (self.cx.root) |root| try self.collect(root, 0, null, null);
         self.scene_revision = self.structureRevision();
         self.portal_revision = portal_key;
         self.scene_root = self.cx.root;
@@ -210,6 +273,14 @@ pub const Policy = struct {
     fn structureRevision(self: *Policy) u64 {
         return self.cx.world.structure_revision;
     }
+    fn knownGlassKind(self: *const Policy, latest: GlassRecipes, value: ui.GlassParams) ?GlassKind {
+        if (latest.kind(value)) |kind| return kind;
+        for (self.glass_recipes) |known| if (known) |recipes| {
+            if (recipes.kind(value)) |kind| return kind;
+        };
+        return null;
+    }
+
     pub fn sync(self: *Policy) void {
         const portal_key = self.portalKey();
         // Topology is checked before reading indexed pointers: a disposed Scope
@@ -220,34 +291,49 @@ pub const Policy = struct {
         const material_changed = self.last_colors == null or !std.meta.eql(self.last_colors.?, colors) or self.last_transparency != transparency;
         self.last_colors = colors;
         self.last_transparency = transparency;
+        const recipes = GlassRecipes.current();
+        self.glass_recipes[@backingInt(theme.surfaceStyle())] = recipes;
         self.underlays.clearRetainingCapacity();
         self.stats.visible_surfaces = 0;
         for (self.entries.items) |entry| {
             const node = entry.node;
-            // Portal chrome includes Tooltip (which clears its default shadow),
-            // Popover and Modal (which otherwise retain different shadow lists).
-            // Non-portaled floating panels already declare elevation. Keep
-            // shadowless inline material cards/bodies flat inside their owner.
-            const existing = node.style.shadowSlice();
-            const elevated = for (existing) |shadow| {
-                if (shadow.color.a != 0) break true;
-            } else false;
-            if (entry.portal_root or (floating(node) and (entry.owner == null or elevated)) or fixedLevel(node) != null) {
-                const shadow = theme.floatingShadow();
-                if (existing.len != 1 or !std.meta.eql(existing[0], shadow)) {
-                    node.setStyleInline(self.cx.allocator, .{ .shadows = ui.ShadowList.of(&.{shadow}) });
+            const existing_glass = node.style.glass_params();
+            const kind: ?GlassKind = if (existing_glass) |value|
+                self.knownGlassKind(recipes, value)
+            else if (entry.portal_kind) |portal_kind| switch (portal_kind) {
+                .modal => GlassKind.floating_pane,
+                .non_modal => GlassKind.popover,
+                .toast => GlassKind.toast,
+            } else if (entry.owner == null and std.mem.eql(u8, node.meta.ownership.meta.component_name orelse "", "MaterialSurface.overlay"))
+                .popover
+            else
+                null;
+            if (kind) |which| {
+                const recipe = recipes.recipe(which);
+                if (existing_glass == null or !std.meta.eql(existing_glass.?, recipe))
+                    node.setStyleInline(self.cx.allocator, .{ .glass = recipe });
+                const rim = theme.glassRim();
+                const rim_width = theme.glassRimWidth();
+                if (node.style.border.width != rim_width or !ui.Color.eql(node.style.border.color, rim))
+                    node.setStyleInline(self.cx.allocator, .{ .border_width = rim_width, .border_color = rim });
+                if (node.style.outline()) |outline| if (outline.width != 0)
+                    node.setStyle(self.cx.allocator, .outline, .{ .width = 0, .color = ui.Color.TRANSPARENT });
+                // A material body remains flat inside its own floating frame.
+                const existing = node.style.shadowSlice();
+                const elevated = for (existing) |shadow| {
+                    if (shadow.color.a != 0) break true;
+                } else false;
+                if (entry.portal_kind != null or entry.owner == null or elevated or fixedLevel(node) != null) {
+                    const shadow = if (which == .floating_pane) theme.floatingPaneShadow() else theme.floatingShadow();
+                    if (existing.len != 1 or !std.meta.eql(existing[0], shadow)) {
+                        node.setStyleInline(self.cx.allocator, .{ .shadows = ui.ShadowList.of(&.{shadow}) });
+                    }
                 }
-            }
-            if (entry.portal_root or std.mem.eql(u8, node.meta.ownership.meta.component_name orelse "", "MaterialSurface.overlay")) {
-                const glass = theme.overlayGlass();
-                if (node.style.glass_params() == null or !std.meta.eql(node.style.glass_params().?, glass)) node.setStyleInline(self.cx.allocator, .{ .glass = glass });
-                if (node.style.border.color.a != 0) node.setBorderColor(ui.Color.TRANSPARENT);
-                if (node.style.outline()) |outline| if (outline.width != 0) node.setStyle(self.cx.allocator, .outline, .{ .width = 0, .color = ui.Color.TRANSPARENT });
             }
             const sample = geometry.snapshot(self.cx, node) orelse {
                 // Retained hidden/zero-size content gets palette updates only
                 // on publication; scrolling never records its background.
-                if (material_changed) background(node, (if (entry.portal_root) theme.baseColors().overlay else cardColor(node)).withAlpha(theme.layerAlpha(entry.level)));
+                if (material_changed) background(node, (if (entry.portal_kind != null) theme.baseColors().overlay else cardColor(node)).withAlpha(theme.layerAlpha(entry.level)));
                 if (transparency == 0) self.discard(node);
                 continue;
             };
@@ -301,13 +387,13 @@ pub const Policy = struct {
     }
     fn compensate(self: *Policy, entry: Entry, sample: Snapshot) !void {
         const node = entry.node;
-        const nominal = (if (entry.portal_root) theme.baseColors().overlay else cardColor(node)).withAlpha(theme.layerAlpha(entry.level));
+        const nominal = (if (entry.portal_kind != null) theme.baseColors().overlay else cardColor(node)).withAlpha(theme.layerAlpha(entry.level));
         if (theme.materialParameters().transparency == 0) {
             background(node, nominal);
             self.discard(node);
             return;
         }
-        if (entry.portal_root) for (self.variable_backdrops.items) |backdrop| {
+        if (entry.portal_kind != null) for (self.variable_backdrops.items) |backdrop| {
             const behind = geometry.snapshot(self.cx, backdrop) orelse continue;
             if (geometry.overlaps(sample.visible, behind.visible)) {
                 background(node, nominal.withAlpha(@max(nominal.a, self.readableAlpha())));

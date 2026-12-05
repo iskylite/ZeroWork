@@ -7,6 +7,10 @@ const values = @import("../settings_values.zig");
 const schema = @import("../settings_schema.zig");
 const S = @import("appearance_styles.zig");
 const controls = @import("settings_controls.zig");
+const browser = @import("../../ui/theme_browser.zig");
+const terminal_surface = @import("../../ui/terminal_surface.zig");
+const terminal_colors = @import("../../ui/terminal_colors.zig");
+const appearance_font = @import("../appearance_font.zig");
 
 fn disabled(bound: *binding.Binding) bool {
     return bound.controller.state() == .saving or if (bound.hooks.appearance) |host| host.isBusy() else false;
@@ -91,7 +95,7 @@ const Click = struct {
     text: []const u8 = "",
     key: binding.Key = .{ .section = "ui", .key = "theme" },
     close: ?ui.Handler(void) = null,
-    const Kind = enum { open_library, close_library, select_theme, favorite, remove_theme, import_theme, choose_image, remove_image, toggle, choice, custom_font, preview_material, return_material, restore_material };
+    const Kind = enum { open_library, close_library, select_theme, favorite, remove_theme, import_theme, choose_image, remove_image, choice, custom_font, preview_material, return_material, restore_material };
     fn create(scope: *ui.Scope, bound: *binding.Binding, kind: Kind, text: []const u8) !*Click {
         const self = try scope.allocator.create(Click);
         self.* = .{ .bound = bound, .scope = scope, .kind = kind, .text = try owned(scope, text) };
@@ -146,13 +150,6 @@ const Click = struct {
                 bound.valuesChanged();
                 changed(bound);
             },
-            .toggle => {
-                const current = values.read(c.model.value, self.key.section, self.key.key) orelse return;
-                if (current != .boolean) return;
-                c.editKey(self.key.section, self.key.key, .{ .boolean = !current.boolean }) catch return;
-                bound.valuesChanged();
-                changed(bound);
-            },
             .choice => {
                 const next: values.Value = if (std.mem.eql(u8, self.key.section, "ui.materials.background") and std.mem.eql(u8, self.key.key, "interval_minutes")) .{ .unsigned = std.fmt.parseInt(u32, self.text, 10) catch return } else .{ .text = self.text };
                 c.editKey(self.key.section, self.key.key, next) catch return;
@@ -198,7 +195,7 @@ fn textAction(cx: *ui.Cx, bound: *binding.Binding, kind: Click.Kind, stable_id: 
 }
 fn thumbnail(cx: *ui.Cx, record: *const themes.Record) !*ui.Node {
     const root = try ui.box(cx, S.thumbnail(rgba(record.theme.bg)), .{});
-    for ([_]u32{ record.ui_tokens.accent, record.theme.ansi[2], record.theme.ansi[4], record.theme.ansi[1] }) |color| try root.appendChild(cx.allocator, try ui.box(cx, .{ .width = .{ .px = 4 }, .height = .{ .px = 16 }, .background = rgba(color), .border = .{ .radius = 1 }, .flex_shrink = 0 }, .{}));
+    for (browser.swatches(record)) |color| try root.appendChild(cx.allocator, try ui.box(cx, .{ .width = .{ .px = 4 }, .height = .{ .px = 16 }, .background = color, .border = .{ .radius = 1 }, .flex_shrink = 0 }, .{}));
     return root;
 }
 fn rgba(value: u32) ui.Color {
@@ -210,6 +207,7 @@ pub fn mountContent(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
     const root = try ui.boxStyled(cx, S.base.sectionColumn, .{});
     root.meta.ownership.meta.test_id = "settings.appearance";
     const query = bound.controller.search_query;
+    if (query.len == 0 or binding.matches(query, surface_preferences_terms)) try root.appendChild(cx.allocator, try surfacePreferences(cx, bound));
     if (query.len == 0 or binding.matches(query, "应用图标 透明背景 黑底 白底 Dock icon_background")) try root.appendChild(cx.allocator, try appIconSection(cx, bound));
     if (query.len == 0 or binding.matches(query, "外观 主题 theme 主题库")) try root.appendChild(cx.allocator, try themeSection(cx, bound));
     if (query.len == 0 or binding.matches(query, "背景 图片 目录 轮播 顺序 随机 间隔 source order interval_minutes 材质 模糊 透明度 fit 对齐 blur_px background enabled path alignment_x alignment_y transparency")) try root.appendChild(cx.allocator, try materialSection(cx, bound));
@@ -222,8 +220,8 @@ pub fn mountTerminalContent(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
     const root = try ui.boxStyled(cx, S.base.sectionColumn, .{});
     root.meta.ownership.meta.test_id = "settings.terminal";
     const query = bound.controller.search_query;
-    if (query.len == 0 or binding.matches(query, "字体 字号 行高 光标 font cursor font_family font_size font_weight line_height cursor_style")) try root.appendChild(cx.allocator, try fontSection(cx, bound));
-    if (query.len == 0 or binding.matches(query, "终端 工作区 最大显示行数 回滚 scrollback_limit 时间戳 侧栏 高亮 补全 timestamp_gutter sidebar_collapsed input_line_highlight command_info 命令信息 AI 返回码 耗时 completion enabled")) try root.appendChild(cx.allocator, try aidsSection(cx, bound));
+    if (query.len == 0 or binding.matches(query, "字体 字号 行高 光标 font cursor font_family font_size font_weight line_height cursor_style 字体平滑 线性抗锯齿校正 字距 字体连字 增强文本对比度 强制主题色板 Display P3 广色域 font_smoothing text_linear_correction letter_spacing font_ligatures minimum_contrast force_theme_palette use_display_p3")) try root.appendChild(cx.allocator, try fontSection(cx, bound));
+    if (query.len == 0 or binding.matches(query, "终端 工作区 最大显示行数 回滚 scrollback_limit 时间戳 侧栏 高亮 补全 timestamp_gutter sidebar_collapsed input_line_highlight command_info 命令信息 AI 返回码 耗时 completion enabled 内边距填充 复制闪光 平滑滚动 padding_fill copy_pulse smooth_scroll")) try root.appendChild(cx.allocator, try aidsSection(cx, bound));
     if (root.children.items.len == 0) try root.appendChild(cx.allocator, try ui.textStyled(cx, S.note, "没有匹配的设置"));
     return root;
 }
@@ -276,16 +274,29 @@ fn terminalPalette(cx: *ui.Cx, record: *const themes.Record) !*ui.Node {
     return root;
 }
 
-/// V3 keeps all theme choices in the card; legacy library state cannot replace it.
+/// Settings keeps theme choices inline and updates the retained strip on search.
 fn themeStrip(cx: *ui.Cx, bound: *binding.Binding, host: *Context) !*ui.Node {
     const scroll = try ui.widgets.ScrollArea(.{ .direction = .horizontal, .rubber_band_x = false }).mount(bound.scope, cx);
     scroll.container.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .px = 85 }, .min_width = 0, .flex_shrink = 0 });
     scroll.container.meta.ownership.meta.test_id = "settings.theme.strip";
     scroll.content.setStyleInline(cx.allocator, .{ .width = .{ .fit = .{} }, .height = .{ .px = 85 }, .direction = .row, .gap = 8, .padding = .{ .top = 4, .bottom = 8 } });
-    var selected_index: usize = 0;
-    for (host.registry.records.items, 0..) |*record, record_index| {
+    const empty = try ui.textStyled(cx, S.label, "没有匹配主题");
+    empty.meta.ownership.meta.test_id = "settings.theme.empty";
+    empty.setStyleInline(cx.allocator, .{ .height = .{ .px = 73 }, .padding = .{ .top = 26, .left = 8 }, .flex_shrink = 0 });
+    const entries = try cx.allocator.alloc(ThemeStrip.Entry, host.registry.records.items.len);
+    var adopted = false;
+    errdefer if (!adopted) cx.allocator.free(entries);
+    const strip = try cx.allocator.create(ThemeStrip);
+    errdefer if (!adopted) cx.allocator.destroy(strip);
+    strip.* = .{ .cx = cx, .bound = bound, .host = host, .scroll = scroll, .entries = entries, .empty = empty };
+    try bound.scope.onCleanup(ThemeStrip, strip, ThemeStrip.cleanup);
+    adopted = true;
+    const library = &bound.controller.theme_library;
+    const filters = try browser.Controls.mount(cx, bound.scope, "settings.theme", library.query, browser.Filter.load(library), cx.on(ThemeStrip, strip, ThemeStrip.filterChanged), cx.on(ThemeStrip, strip, ThemeStrip.queryChanged));
+    try bound.registerInput(filters.input.state);
+    const root = try ui.boxStyled(cx, S.column, .{ filters.root, scroll.container });
+    for (host.registry.records.items, entries) |*record, *entry| {
         const selected = std.mem.eql(u8, bound.controller.model.value.ui.theme, record.id);
-        if (selected) selected_index = record_index;
         const choose = try Click.create(bound.scope, bound, .select_theme, record.id);
         const button = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = record.theme.name, .disabled = disabled(bound), .on_click = cx.on(Click, choose, Click.activate), .base_style = .{ .width = .{ .px = 151 }, .height = .{ .px = 73 }, .padding = ui.Padding.all(6), .background = if (selected) S.base.selectionBackground(false) else S.theme.current().well, .corner_radius = 8, .border_width = 0 }, .hover_style = S.base.selectionHover(selected), .pressed_style = S.base.selectionHover(selected) }).mount(bound.scope, cx);
         button.setStyleInline(cx.allocator, .{ .direction = .column, .align_items = .stretch, .justify = .start, .gap = 5, .flex_shrink = 0 });
@@ -296,14 +307,15 @@ fn themeStrip(cx: *ui.Cx, bound: *binding.Binding, host: *Context) !*ui.Node {
         }
         const preview = try ui.box(cx, .{ .position = .absolute, .inset = .{ .left = .{ .px = 6 }, .top = .{ .px = 6 } }, .width = .{ .px = 139 }, .height = .{ .px = 40 }, .direction = .row, .padding = ui.Padding.all(5), .gap = 4, .background = rgba(record.theme.bg), .border = .{ .radius = 5 }, .flex_shrink = 0 }, .{});
         try preview.appendChild(cx.allocator, try ui.box(cx, .{ .width = .{ .px = 16 }, .height = .fill(), .background = rgba(record.ui_tokens.surface_2), .border = .{ .radius = 3 } }, .{}));
-        const lines = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .direction = .column, .gap = 4 }, .{});
-        for ([_]f32{ 52, 70, 38 }, [_]ui.Color{ rgba(record.ui_tokens.accent), rgba(record.theme.ansi[2]), rgba(record.theme.fg).withAlpha(110) }) |width, color| try lines.appendChild(cx.allocator, try ui.box(cx, .{ .width = .{ .px = width }, .height = .{ .px = 4 }, .background = color, .border = .{ .radius = 2 } }, .{}));
-        try preview.appendChild(cx.allocator, lines);
+        const colors = try ui.box(cx, S.stripSwatches(), .{});
+        for (browser.swatches(record)) |color| try colors.appendChild(cx.allocator, try ui.box(cx, S.stripSwatch(color), .{}));
+        try preview.appendChild(cx.allocator, colors);
         try button.appendChild(cx.allocator, preview);
         const caption = try ui.box(cx, .{ .position = .absolute, .inset = .{ .left = .{ .px = 6 }, .top = .{ .px = 51 } }, .width = .{ .px = 139 }, .height = .{ .px = 16 }, .direction = .row, .align_items = .center, .gap = 4 }, .{});
         const name = try ui.text(cx, record.theme.name, .{ .font_size = 11, .font_weight = 500, .color = S.theme.current().fg_1, .text_overflow = .ellipsis, .selectable = false });
         name.setStyleInline(cx.allocator, .{ .width = .fill(), .flex = 1, .min_width = 0, .overflow_hidden = true });
         try caption.appendChild(cx.allocator, name);
+        try caption.appendChild(cx.allocator, try ui.textStyled(cx, S.tileIdentity, browser.appearanceLabel(record.appearance())));
         if (selected) try caption.appendChild(cx.allocator, try ui.iconTint(cx, ui.icons.check, S.theme.current().accent_ink, .{ .width = .{ .px = 12 }, .height = .{ .px = 12 } }));
         try button.appendChild(cx.allocator, caption);
         if (record.source_kind == .imported) {
@@ -336,18 +348,36 @@ fn themeStrip(cx: *ui.Cx, bound: *binding.Binding, host: *Context) !*ui.Node {
             button.behavior.events.on_event_capture = ThemeContextMenu.event;
             button.behavior.events.capture_context = trigger;
             try menu.trigger.appendChild(cx.allocator, button);
-            try scroll.content.appendChild(cx.allocator, menu.wrapper);
-        } else try scroll.content.appendChild(cx.allocator, button);
+            entry.* = .{ .id = choose.text, .node = menu.wrapper };
+        } else entry.* = .{ .id = choose.text, .node = button };
+        const tile = try ui.box(cx, .{ .width = .{ .px = 151 }, .height = .{ .px = 73 }, .flex_shrink = 0 }, .{});
+        try tile.appendChild(cx.allocator, entry.node);
+        const favorite = try Click.create(bound.scope, bound, .favorite, record.id);
+        const favorite_button = try ui.widgets.Button(.{
+            .a11y_label = if (record.favorite) "取消收藏" else "收藏主题",
+            .icon_only = true,
+            .icon_asset = ui.icons.star,
+            .icon_size = @as(f32, 12),
+            .icon_tint = if (record.favorite) S.theme.current().accent_ink else S.theme.current().fg_2,
+            .variant = .ghost,
+            .disabled = disabled(bound),
+            .on_click = cx.on(Click, favorite, Click.activate),
+            .base_style = S.stripFavorite(record.favorite),
+            .hover_style = S.base.buttonHover(),
+        }).mount(bound.scope, cx);
+        favorite_button.meta.ownership.meta.test_id = try id(bound.scope, "settings.theme.favorite.", record.id);
+        if (favorite_button.behavior.interaction.a11y) |*access| access.pressed = record.favorite;
+        favorite_button.setStyleInline(cx.allocator, .{ .position = .absolute, .inset = .{ .right = .{ .px = 8 }, .top = .{ .px = 8 } } });
+        try tile.appendChild(cx.allocator, favorite_button);
+        entry.node = tile;
+        try scroll.content.appendChild(cx.allocator, tile);
     }
-    const reveal = try bound.scope.allocator.create(ThemeStripSelection);
-    reveal.* = .{ .cx = cx, .scope = bound.scope, .scroll = scroll, .selected_index = selected_index, .count = host.registry.records.items.len };
-    try bound.scope.onCleanup(ThemeStripSelection, reveal, ThemeStripSelection.cleanup);
-    try cx.addAfterLayoutHook(reveal, ThemeStripSelection.afterLayout);
-    return scroll.container;
+    try scroll.content.appendChild(cx.allocator, empty);
+    strip.filterEntries();
+    try cx.addAfterLayoutHook(strip, ThemeStrip.afterLayout);
+    return root;
 }
 
-/// Restore the selected card once after a page remount. Subsequent user scroll
-/// gestures remain in control; this hook never snaps a live strip back.
 const ThemeContextMenu = struct {
     scope: *ui.Scope,
     open: *ui.Signal(bool),
@@ -368,27 +398,77 @@ const ThemeContextMenu = struct {
     }
 };
 
-const ThemeStripSelection = struct {
+const ThemeStrip = struct {
+    const Entry = struct { id: []const u8, node: *ui.Node };
+
     cx: *ui.Cx,
-    scope: *ui.Scope,
+    bound: *binding.Binding,
+    host: *Context,
     scroll: ui.widgets.scroll_area.ScrollAreaResult,
-    selected_index: usize,
-    count: usize,
-    pending: bool = true,
-    fn cleanup(self: *ThemeStripSelection) void {
+    entries: []Entry,
+    empty: *ui.Node,
+    pending: bool = false,
+    reveal_selected: bool = true,
+
+    fn cleanup(self: *ThemeStrip) void {
         self.cx.removeAfterLayoutHook(self);
-        self.scope.allocator.destroy(self);
+        self.cx.allocator.free(self.entries);
+        self.cx.allocator.destroy(self);
     }
+
+    fn filterChanged(self: *ThemeStrip, filter: browser.Filter) void {
+        filter.store(&self.bound.controller.theme_library);
+        self.pending = true;
+        self.cx.requestRedraw();
+    }
+
+    fn queryChanged(self: *ThemeStrip, query: []const u8) void {
+        const controller = self.bound.controller;
+        controller.theme_library.setQuery(controller.allocator, query) catch return;
+        self.pending = true;
+        self.cx.requestRedraw();
+    }
+
+    fn filterEntries(self: *ThemeStrip) void {
+        const library = &self.bound.controller.theme_library;
+        const filter = browser.Filter.load(library);
+        var any = false;
+        for (self.entries) |entry| {
+            const record = self.host.registry.get(entry.id);
+            const visible = if (record) |item| filter.matches(item.*, library.query) else false;
+            entry.node.setDisplay(if (visible) .flex else .none);
+            any = any or visible;
+        }
+        self.empty.setDisplay(if (any) .none else .flex);
+    }
+
     fn afterLayout(raw: *anyopaque, _: u8, _: bool) ui.AfterLayoutResult {
-        const self: *ThemeStripSelection = @ptrCast(@alignCast(raw));
-        if (!self.pending) return .done;
+        const self: *ThemeStrip = @ptrCast(@alignCast(raw));
         const width = self.scroll.container.globalRect().w;
         if (width <= 0) return .done;
-        self.pending = false;
-        const selected_right = @as(f32, @floatFromInt(self.selected_index)) * 159 + 151;
-        const content_width = @as(f32, @floatFromInt(self.count)) * 159 - 8;
-        self.scroll.state.scroll_x = std.math.clamp(selected_right - width, 0, @max(0, content_width - width));
-        self.scroll.content.setStyle(self.cx.allocator, .translate_x, self.scroll.state.contentTranslateX());
+        if (self.pending) {
+            self.pending = false;
+            self.reveal_selected = false;
+            self.filterEntries();
+            self.scroll.state.scroll_x = 0;
+            self.scroll.content.setStyle(self.cx.allocator, .translate_x, self.scroll.state.contentTranslateX());
+            return .needs_layout;
+        }
+        if (!self.reveal_selected) return .done;
+        self.reveal_selected = false;
+        // Reveal the selected card once after a page remount. User scrolling
+        // and filtering then remain in control.
+        var index: usize = 0;
+        for (self.entries) |entry| {
+            if (entry.node.style.display == .none) continue;
+            if (std.mem.eql(u8, self.bound.controller.model.value.ui.theme, entry.id)) {
+                const selected_right = @as(f32, @floatFromInt(index)) * 159 + 151;
+                self.scroll.state.scroll_x = @max(0, selected_right - width);
+                self.scroll.content.setStyle(self.cx.allocator, .translate_x, self.scroll.state.contentTranslateX());
+                break;
+            }
+            index += 1;
+        }
         return .done;
     }
 };
@@ -471,38 +551,19 @@ const ThemeGrid = struct {
     host: *Context,
     root: *ui.Node,
     grid: *ui.Node,
-    input: ui.widgets.input.InputResult,
+    filters: *browser.Controls,
     row_scope: ?*ui.Scope = null,
     pending: bool = true,
     last_width: f32 = 0,
-    filters: [3]*ui.Node = undefined,
     fn mount(cx: *ui.Cx, bound: *binding.Binding, host: *Context) !*ThemeGrid {
         const self = try bound.scope.allocator.create(ThemeGrid);
         const root = try ui.boxStyled(cx, S.column, .{});
-        self.* = .{ .cx = cx, .bound = bound, .host = host, .root = root, .grid = undefined, .input = undefined };
+        self.* = .{ .cx = cx, .bound = bound, .host = host, .root = root, .grid = undefined, .filters = undefined };
         try bound.scope.onCleanup(ThemeGrid, self, cleanup);
-        const categories = try ui.boxStyled(cx, S.materialRow, .{});
-        categories.style.height = .{ .px = 28 };
-        const counts = host.registry.counts();
-        for ([_]themes.Filter{ .all, .favorites, .imported }, [_][]const u8{ "全部", "收藏", "已导入" }, [_]usize{ counts.all, counts.favorites, counts.imported }, 0..) |filter, label, count, i| {
-            const choice = try bound.scope.allocator.create(FilterClick);
-            choice.* = .{ .grid = self, .filter = filter };
-            try bound.scope.onCleanup(FilterClick, choice, FilterClick.cleanup);
-            var buffer: [64]u8 = undefined;
-            const button = try ui.widgets.Button(.{ .label = try owned(bound.scope, try std.fmt.bufPrint(&buffer, "{s} {d}", .{ label, count })), .variant = .ghost, .on_click = cx.on(FilterClick, choice, FilterClick.activate), .base_style = S.plainButton(110, 28, bound.controller.theme_library.filter == filter), .hover_style = S.base.buttonHover() }).mount(bound.scope, cx);
-            button.meta.ownership.meta.test_id = try id(bound.scope, "settings.theme.filter.", @tagName(filter));
-            self.filters[i] = button;
-            try categories.appendChild(cx.allocator, button);
-        }
-        try root.appendChild(cx.allocator, categories);
-        self.input = try ui.widgets.Input(.{ .value = bound.controller.theme_library.query, .placeholder = "搜索主题…", .append_icon_asset = ui.icons.search, .on_change = cx.on(ThemeGrid, self, queryChanged) }).mountResult(bound.scope, cx);
-        @import("../../ui/app_theme.zig").styleInput(self.input);
-        self.input.input_container.setStyleInline(cx.allocator, S.field(580, 32));
-        self.input.input_container.style.width = .fill();
-        S.tuneInput(&self.input);
-        self.input.input_container.meta.ownership.meta.test_id = "settings.theme.search";
-        try bound.registerInput(self.input.state);
-        try root.appendChild(cx.allocator, self.input.node);
+        const library = &bound.controller.theme_library;
+        self.filters = try browser.Controls.mount(cx, bound.scope, "settings.theme", library.query, browser.Filter.load(library), cx.on(ThemeGrid, self, filterChanged), cx.on(ThemeGrid, self, queryChanged));
+        try bound.registerInput(self.filters.input.state);
+        try root.appendChild(cx.allocator, self.filters.root);
         self.grid = try ui.box(cx, .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .row, .flex_wrap = .wrap, .gap = 6, .flex_shrink = 0, .min_width = 0 }, .{});
         self.grid.meta.ownership.meta.test_id = "settings.theme.grid";
         try root.appendChild(cx.allocator, self.grid);
@@ -514,6 +575,11 @@ const ThemeGrid = struct {
         self.cx.removeAfterLayoutHook(self);
         self.row_scope = null;
         self.bound.scope.allocator.destroy(self);
+    }
+    fn filterChanged(self: *ThemeGrid, filter: browser.Filter) void {
+        filter.store(&self.bound.controller.theme_library);
+        self.pending = true;
+        self.cx.requestRedraw();
     }
     fn queryChanged(self: *ThemeGrid, text: []const u8) void {
         self.bound.controller.theme_library.setQuery(self.bound.controller.allocator, text) catch return;
@@ -531,20 +597,22 @@ const ThemeGrid = struct {
     fn flush(self: *ThemeGrid, width: f32) !void {
         self.pending = false;
         self.last_width = width;
-        if (self.row_scope) |old| old.dispose();
-        self.row_scope = null;
         while (self.grid.children.items.len > 0) {
             const old = self.grid.children.items[0];
             self.cx.detachChild(self.grid, old);
             self.cx.destroyDetached(old);
         }
+        if (self.row_scope) |old| old.dispose();
+        self.row_scope = null;
         const scope = try self.bound.scope.childScope();
         self.row_scope = scope;
         const columns: usize = if (width >= 552) 3 else if (width >= 366) 2 else 1;
         const tile_width = @floor((width - 6 * @as(f32, @floatFromInt(columns - 1))) / @as(f32, @floatFromInt(columns)));
         var matches: usize = 0;
+        const library = &self.bound.controller.theme_library;
+        const filter = browser.Filter.load(library);
         for (self.host.registry.records.items) |*record| {
-            if (!themes.Registry.matches(record.*, self.bound.controller.theme_library.filter, self.bound.controller.theme_library.query)) continue;
+            if (!filter.matches(record.*, library.query)) continue;
             matches += 1;
             try self.grid.appendChild(self.cx.allocator, try self.tile(scope, record, tile_width));
         }
@@ -553,7 +621,6 @@ const ThemeGrid = struct {
             empty.meta.ownership.meta.test_id = "settings.theme.empty";
             try self.grid.appendChild(self.cx.allocator, empty);
         }
-        for (self.filters, [_]themes.Filter{ .all, .favorites, .imported }) |button, filter| button.setBackground(if (self.bound.controller.theme_library.filter == filter) S.theme.popupSelection() else ui.Color.TRANSPARENT);
     }
     fn tile(self: *ThemeGrid, scope: *ui.Scope, record: *const themes.Record, width: f32) !*ui.Node {
         const cx = self.cx;
@@ -577,7 +644,9 @@ const ThemeGrid = struct {
         textFill(text);
         try text.appendChild(cx.allocator, try ui.textStyled(cx, S.tileTitle, record.theme.name));
         const identity = if (std.mem.eql(u8, self.host.runtime.value.ui.theme, record.id)) "使用中" else if (selected) "预览中" else if (record.source_kind == .builtin) "内置" else if (record.staged_for != null) "已导入 · 未保存" else "已导入";
-        try text.appendChild(cx.allocator, try ui.textStyled(cx, S.tileIdentity, identity));
+        const tone = browser.appearanceLabel(record.appearance());
+        var status: [80]u8 = undefined;
+        try text.appendChild(cx.allocator, try ui.textStyled(cx, S.tileIdentity, try std.fmt.bufPrint(&status, "{s} · {s}", .{ tone, identity })));
         try button.appendChild(cx.allocator, text);
         try wrapper.appendChild(cx.allocator, button);
         const favorite = try iconButton(cx, scope, self.bound, .favorite, record.id, ui.icons.star, if (record.favorite) "取消收藏" else "收藏主题", try id(scope, "settings.theme.favorite.", record.id), 24, disabled(self.bound));
@@ -603,19 +672,6 @@ const ThemeGrid = struct {
         return wrapper;
     }
 };
-const FilterClick = struct {
-    grid: *ThemeGrid,
-    filter: themes.Filter,
-    fn cleanup(self: *FilterClick) void {
-        self.grid.bound.scope.allocator.destroy(self);
-    }
-    fn activate(self: *FilterClick) void {
-        self.grid.bound.controller.theme_library.filter = self.filter;
-        self.grid.pending = true;
-        self.grid.cx.requestRedraw();
-    }
-};
-
 const Field = struct {
     bound: *binding.Binding,
     cx: *ui.Cx,
@@ -667,7 +723,6 @@ const Field = struct {
         self.refresh();
         self.syncSlider();
         self.bound.valuesChanged();
-        if (std.mem.eql(u8, self.key.key, "font_weight")) refreshWeightPreview(self.bound);
     }
     fn submit(self: *Field, _: []const u8) void {
         if (self.input.state.imeIsComposing()) return;
@@ -684,20 +739,14 @@ const Field = struct {
         self.refresh();
         self.syncSlider();
         self.bound.valuesChanged();
-        self.refreshFontPreview();
+        self.finishEdit();
     }
-    fn refreshFontPreview(self: *Field) void {
-        if (!std.mem.eql(u8, self.key.section, "ui")) return;
-        if (std.mem.eql(u8, self.key.key, "font_weight")) {
-            self.edited = false;
-            refreshWeightPreview(self.bound);
-            return;
-        }
-        if (!std.mem.eql(u8, self.key.key, "font_family") and !std.mem.eql(u8, self.key.key, "font_size") and !std.mem.eql(u8, self.key.key, "line_height") and !std.mem.eql(u8, self.key.key, "font_weight")) return;
+    fn finishEdit(self: *Field) void {
+        if (!self.edited) return;
         self.edited = false;
-        // The host schedules its rebuild at the safe layout hook. Never destroy
-        // this input's Scope from its own submit/blur callback or during IME.
-        changed(self.bound);
+        // Only the family can change the shape of the neighboring weight
+        // control. Schedule that rebuild after text entry has finished.
+        if (std.mem.eql(u8, self.key.section, "ui") and std.mem.eql(u8, self.key.key, "font_family")) changed(self.bound);
     }
     fn syncSlider(self: *Field) void {
         if (self.slider) |slider| if (values.read(self.bound.controller.model.value, self.key.section, self.key.key)) |value| switch (value) {
@@ -738,7 +787,7 @@ const Field = struct {
         const self: *Field = @ptrCast(@alignCast(raw orelse return .ignored));
         if (self.input.state.imeIsComposing()) return .ignored;
         if (event == .blur) {
-            if (self.edited) self.refreshFontPreview();
+            self.finishEdit();
             return .ignored;
         }
         if (event != .key_down) return .ignored;
@@ -770,6 +819,7 @@ fn fieldProblem(key: binding.Key, problem: anyerror) []const u8 {
     if (std.mem.eql(u8, key.key, "font_family")) return @import("../appearance_font.zig").problemMessage(error.InvalidFamily);
     if (std.mem.eql(u8, key.key, "font_weight")) return @import("../appearance_font.zig").problemMessage(problem);
     if (std.mem.eql(u8, key.key, "line_height")) return "请输入 1.0–3.0 的有限数值，不含单位。";
+    if (std.mem.eql(u8, key.key, "letter_spacing")) return "请输入 −1.0–4.0 的有限数值，不含单位。";
     return @errorName(problem);
 }
 
@@ -966,8 +1016,26 @@ fn fontSection(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
         try section.body.appendChild(cx.allocator, try fieldRow(cx, bound, "行高倍率", null, line.input.node));
         try section.body.appendChild(cx.allocator, line.error_box);
     }
+    if (matchesFontField(query, "letter_spacing", "字距", "")) {
+        const spacing = try sliderRow(cx, bound, "字距", .{ .section = "ui", .key = "letter_spacing" }, c.model.value.ui.letter_spacing, -1, 4, 0.25);
+        try section.body.appendChild(cx.allocator, spacing.row);
+        try section.body.appendChild(cx.allocator, spacing.field.error_box);
+    }
+    for ([_]struct { key: []const u8, label: []const u8 }{
+        .{ .key = "font_smoothing", .label = "字体平滑" },
+        .{ .key = "text_linear_correction", .label = "线性抗锯齿校正" },
+        .{ .key = "font_ligatures", .label = "字体连字" },
+        .{ .key = "minimum_contrast", .label = "增强文本对比度" },
+        .{ .key = "force_theme_palette", .label = "强制主题色板" },
+        .{ .key = "use_display_p3", .label = "Display P3 广色域" },
+    }) |field| {
+        if (matchesFontField(query, field.key, field.label, "")) {
+            const control = try toggle(cx, bound, .{ .section = "ui", .key = field.key }, field.label, false);
+            try section.body.appendChild(cx.allocator, try fieldRow(cx, bound, field.label, null, control));
+        }
+    }
     try section.body.appendChild(cx.allocator, try cursorField(cx, bound));
-    try section.body.appendChild(cx.allocator, try fontPreview(cx, bound));
+    try section.body.appendChild(cx.allocator, try FontPreview.mount(cx, bound, section.heading.summary));
     const status = try ui.textStyled(cx, S.errorNote, "");
     status.meta.ownership.meta.test_id = "settings.font.status";
     status.setDisplay(.none);
@@ -1120,129 +1188,283 @@ fn cursorField(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
     try row.appendChild(cx.allocator, group);
     return row;
 }
-fn fontPreview(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
-    const setting = bound.controller.model.value.ui;
-    const status: @import("../appearance_ui_context.zig").FontStatus = if (bound.hooks.appearance) |host| if (host.font_status) |read| read(host.context) else .{} else .{};
-    const family: u16 = if (@hasField(@TypeOf(status), "family_id")) status.family_id else 0;
-    const actual = if (status.actual_family.len != 0) status.actual_family else "系统等宽字体";
-    const root = try ui.box(cx, .{ .width = .fill(), .direction = .column, .gap = 6, .padding = ui.Padding.all(12), .background = S.theme.current().well, .border = .{ .radius = 8 }, .flex_shrink = 0 }, .{});
-    root.meta.ownership.meta.test_id = "settings.font.preview";
-    const heading = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 16 }, .direction = .row, .gap = 6, .align_items = .center }, .{});
-    try heading.appendChild(cx.allocator, try ui.iconTint(cx, ui.icons.terminal, S.theme.current().fg_2, .{ .width = .{ .px = 13 }, .height = .{ .px = 13 } }));
-    try heading.appendChild(cx.allocator, try ui.textStyled(cx, S.note, "终端预览"));
-    try heading.appendChild(cx.allocator, try ui.spacer(cx));
-    var buffer: [256]u8 = undefined;
-    try heading.appendChild(cx.allocator, try ui.textStyled(cx, S.note, try owned(bound.scope, try std.fmt.bufPrint(&buffer, "{s} · {d} pt", .{ actual, setting.font_size }))));
-    try root.appendChild(cx.allocator, heading);
-    if (status.fallback) {
-        var message_buffer: [512]u8 = undefined;
-        const message = try owned(bound.scope, try std.fmt.bufPrint(&message_buffer, "请求字体 {s} 当前不可用，预览使用 {s}。", .{ setting.font_family, actual }));
-        try root.appendChild(cx.allocator, try ui.text(cx, message, .{ .font_size = 11, .line_height = 17.0 / 11.0, .color = S.theme.current().warn_ink, .wrap = .word }));
-    }
-    const code = try ui.box(cx, .{ .width = .fill(), .min_height = 48, .direction = .column, .gap = 4, .flex_shrink = 0 }, .{});
-    const line_height = @as(f32, @floatFromInt(setting.font_size)) * setting.line_height;
-    const weight = @backingInt(@import("../appearance_font.zig").parseWeight(setting.font_weight) orelse .regular);
-    const first = try ui.text(cx, "user@ZeroWork ~", .{ .font_size = @floatFromInt(setting.font_size), .font_weight = weight, .font_family = family, .use_monospace_font = family == 0, .line_height = setting.line_height, .color = S.theme.current().ok_ink });
-    first.meta.ownership.meta.test_id = "settings.font.preview.prompt";
-    try code.appendChild(cx.allocator, first);
-    const command = try ui.box(cx, .{ .height = .{ .px = line_height }, .direction = .row, .align_items = .center, .gap = 2 }, .{});
-    const command_text = try ui.text(cx, "$ ssh prod-web-01", .{ .font_size = @floatFromInt(setting.font_size), .font_weight = weight, .font_family = family, .use_monospace_font = family == 0, .line_height = setting.line_height, .color = S.theme.current().fg_1 });
-    command_text.meta.ownership.meta.test_id = "settings.font.preview.command";
-    try command.appendChild(cx.allocator, command_text);
-    const caret = try cursorShape(cx, setting.cursor_style);
-    // Preview cursor uses the same selected font measurement and row pitch as
-    // terminal text, so changing size/family does not leave a fixed 9×16 cursor.
-    const run = cx.text.shapeText(.{ .text = "M", .font_family = actual, .font_family_id = family, .font_size = @floatFromInt(setting.font_size), .font_weight = weight, .use_monospace = family == 0 }) catch null;
-    const cell_width: f32 = if (run) |shaped| shaped.total_advance else @as(f32, @floatFromInt(setting.font_size)) * 0.6;
-    caret.setStyleInline(cx.allocator, .{ .width = .{ .px = if (std.mem.eql(u8, setting.cursor_style, "bar")) 2 else cell_width }, .height = .{ .px = if (std.mem.eql(u8, setting.cursor_style, "underline")) 2 else line_height } });
-    caret.meta.ownership.meta.test_id = "settings.font.preview.caret";
-    try CursorBlink.mount(cx, bound.scope, root, caret);
-    try command.appendChild(cx.allocator, caret);
-    try code.appendChild(cx.allocator, command);
-    const multilingual = try ui.text(cx, "中文终端 · Aa 0O 1Il", .{ .font_size = @floatFromInt(setting.font_size), .font_weight = weight, .font_family = family, .use_monospace_font = family == 0, .line_height = setting.line_height, .color = S.theme.current().fg_2 });
-    multilingual.meta.ownership.meta.test_id = "settings.font.preview.multilingual";
-    bound.font_preview_texts = .{ first, command_text, multilingual };
-    bound.font_preview_caret = caret;
-    try code.appendChild(cx.allocator, multilingual);
-    try root.appendChild(cx.allocator, code);
-    return root;
-}
-
-fn refreshWeightPreview(bound: *binding.Binding) void {
-    const fonts = @import("../appearance_font.zig");
-    const setting = bound.controller.model.value.ui;
-    const weight = @backingInt(fonts.parseWeight(setting.font_weight) orelse return);
-    for (bound.font_preview_texts) |maybe| if (maybe) |text| {
-        var props = text.getText() orelse continue;
-        props.font_weight = weight;
-        text.setText(props);
+const FontPreview = struct {
+    const Ink = union(enum) { foreground, ansi: u4, rgb: ui.Color };
+    const Run = struct {
+        text: []const u8,
+        id: []const u8,
+        ink: Ink = .foreground,
+        bold: bool = false,
+        italic: bool = false,
     };
-    const host = bound.hooks.appearance orelse return;
-    const read = host.font_status orelse return;
-    const status = read(host.context);
-    if (status.problem != null) return;
-    if (bound.font_preview_caret) |caret| {
-        if (std.mem.eql(u8, setting.cursor_style, "bar")) return;
-        const run = bound.cx.text.shapeText(.{ .text = "M", .font_family = status.actual_family, .font_family_id = status.family_id, .font_size = @floatFromInt(setting.font_size), .font_weight = weight, .use_monospace = status.family_id == 0 }) catch return;
-        caret.setStyleInline(bound.cx.allocator, .{ .width = .{ .px = run.total_advance } });
-    }
-}
+    const samples = .{
+        [_]Run{
+            .{ .text = "~/zerowork main $ ", .id = "prompt", .ink = .{ .ansi = 6 } },
+            .{ .text = "zig build test", .id = "command" },
+        },
+        [_]Run{
+            .{ .text = "warning: ", .id = "warning", .ink = .{ .ansi = 3 }, .italic = true },
+            .{ .text = "deprecated => ", .id = "diagnostic", .ink = .{ .rgb = ui.Color.rgb(116, 123, 141) } },
+            .{ .text = "exit 1", .id = "error", .ink = .{ .ansi = 1 }, .bold = true },
+        },
+        [_]Run{
+            .{ .text = "All 80 themes passed!", .id = "success", .ink = .{ .ansi = 2 }, .bold = true },
+            .{ .text = " (1.24 sec) · 中文", .id = "multilingual" },
+        },
+    };
+    const run_count = samples[0].len + samples[1].len + samples[2].len;
+    const PreviewPalette = struct {
+        background: ui.Color,
+        border: ui.Color,
+        foreground: ui.Color,
+        cursor: ui.Color,
+        ansi: [16]ui.Color,
+        p3: bool,
 
-// A single timed wakeup per half-period, removed with the settings page Scope.
-const CursorBlink = struct {
-    cx: *ui.Cx,
-    scope: *ui.Scope,
+        fn init(record: ?*const themes.Record, p3_enabled: bool) PreviewPalette {
+            const c = S.theme.baseColors();
+            const fallback_ansi = [16]ui.Color{
+                c.terminal, c.danger,     c.ok,     c.warn,     c.accent, c.accent, c.accent_ink, c.fg_2,
+                c.fg_3,     c.danger_ink, c.ok_ink, c.warn_ink, c.accent, c.accent, c.accent_ink, c.fg_1,
+            };
+            const current = record orelse return .{ .background = c.terminal, .border = c.border, .foreground = c.fg_1, .cursor = c.accent_ink, .ansi = fallback_ansi, .p3 = false };
+            const source = current.theme;
+            if (p3_enabled) if (source.display_p3) |wide| {
+                var ansi: [16]ui.Color = undefined;
+                for (&ansi, wide.ansi) |*color, value| color.* = terminal_surface.p3Color(value, 255);
+                return .{
+                    .background = terminal_surface.p3Color(wide.bg, 255),
+                    .border = terminal_colors.toDisplayP3(rgba(current.ui_tokens.border)).withAlpha(255),
+                    .foreground = terminal_surface.p3Color(wide.fg, 255),
+                    .cursor = terminal_surface.p3Color(wide.cursor, 255),
+                    .ansi = ansi,
+                    .p3 = true,
+                };
+            };
+            var ansi: [16]ui.Color = undefined;
+            for (&ansi, source.ansi) |*color, value| color.* = rgba(value).withAlpha(255);
+            return .{
+                .background = rgba(source.bg).withAlpha(255),
+                .border = rgba(current.ui_tokens.border).withAlpha(255),
+                .foreground = rgba(source.fg).withAlpha(255),
+                .cursor = rgba(source.cursor).withAlpha(255),
+                .ansi = ansi,
+                .p3 = false,
+            };
+        }
+    };
+    const PaintState = struct {
+        palette: PreviewPalette,
+        rendering: terminal_surface.TextRendering,
+        font_size: f32,
+        line_height: f32,
+        spacing: f32,
+        weight: u16,
+        family: u16,
+        width: f32,
+        scale: f32,
+        cursor: enum { block, bar, underline },
+    };
+
+    bound: *binding.Binding,
     root: *ui.Node,
-    caret: *ui.Node,
+    summary: *ui.Node,
+    rows: [samples.len]*ui.Node = undefined,
+    runs: [run_count]*ui.Node = undefined,
+    caret: *ui.Node = undefined,
+    previous: ?PaintState = null,
+    target_p3: bool = false,
     epoch_ms: f64,
-    visible: bool = true,
-    fn mount(cx: *ui.Cx, scope: *ui.Scope, root: *ui.Node, caret: *ui.Node) !void {
-        const self = try scope.allocator.create(CursorBlink);
-        self.* = .{ .cx = cx, .scope = scope, .root = root, .caret = caret, .epoch_ms = cx.eventTimeMs() };
-        try scope.onCleanup(CursorBlink, self, cleanup);
+    cursor_visible: bool = true,
+
+    fn mount(cx: *ui.Cx, bound: *binding.Binding, summary: *ui.Node) !*ui.Node {
+        const root = try ui.box(cx, S.terminalPreview(), .{});
+        root.meta.ownership.meta.test_id = "settings.font.preview";
+        const scroll = try ui.widgets.ScrollArea(.{ .direction = .both, .rubber_band_x = false, .rubber_band_y = false, .padding = ui.Padding.all(10) }).mount(bound.scope, cx);
+        scroll.container.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .fill(), .min_width = 0, .min_height = 0 });
+        scroll.content.setStyleInline(cx.allocator, .{ .min_width = 0, .gap = 0, .direction = .column });
+        try root.appendChild(cx.allocator, scroll.container);
+        const self = try bound.scope.createState(FontPreview, .{ .bound = bound, .root = root, .summary = summary, .epoch_ms = cx.eventTimeMs() });
+        var n: usize = 0;
+        inline for (samples, 0..) |line, i| {
+            const row = try ui.box(cx, .{ .width = .{ .fit = .{} }, .direction = .row, .align_items = .center, .flex_shrink = 0 }, .{});
+            row.meta.ownership.meta.test_id = "settings.font.preview.line." ++ std.fmt.comptimePrint("{d}", .{i});
+            self.rows[i] = row;
+            inline for (line) |run| {
+                const text = try ui.text(cx, run.text, .{});
+                text.style.flex_shrink = 0;
+                text.meta.ownership.meta.test_id = "settings.font.preview." ++ run.id;
+                try row.appendChild(cx.allocator, text);
+                self.runs[n] = text;
+                n += 1;
+            }
+            if (i == 0) {
+                self.caret = try ui.box(cx, .{ .flex_shrink = 0 }, .{});
+                self.caret.meta.ownership.meta.test_id = "settings.font.preview.caret";
+                try row.appendChild(cx.allocator, self.caret);
+            }
+            try scroll.content.appendChild(cx.allocator, row);
+        }
         try cx.addAfterLayoutHook(self, afterLayout);
-        cx.scheduleRedrawAfterNs(550 * std.time.ns_per_ms);
+        errdefer cx.removeAfterLayoutHook(self);
+        try bound.scope.onCleanup(FontPreview, self, unregister);
+        bound.refresh_font_preview = cx.on(FontPreview, self, refresh);
+        self.refresh();
+        return root;
     }
-    fn cleanup(self: *CursorBlink) void {
-        self.cx.removeAfterLayoutHook(self);
-        self.scope.allocator.destroy(self);
+
+    fn unregister(self: *FontPreview) void {
+        self.bound.cx.removeAfterLayoutHook(self);
     }
+
+    fn refresh(self: *FontPreview) void {
+        const cx = self.bound.cx;
+        const setting = self.bound.controller.model.value.ui;
+        const host = self.bound.hooks.appearance;
+        const record = if (host) |h| h.registry.get(setting.theme) else null;
+        const status: @import("../appearance_ui_context.zig").FontStatus = if (host) |h| if (h.font_status) |read| read(h.context) else .{} else .{};
+        const size: f32 = @floatFromInt(setting.font_size);
+        const next: PaintState = .{
+            .palette = .init(record, setting.use_display_p3 and cx.window_display_p3),
+            .rendering = .{
+                .font_smoothing = setting.font_smoothing,
+                .linear_correction = setting.text_linear_correction,
+                .font_ligatures = setting.font_ligatures,
+                .minimum_contrast = setting.minimum_contrast,
+                .force_theme_palette = setting.force_theme_palette,
+                .use_display_p3 = setting.use_display_p3,
+            },
+            .font_size = size,
+            .line_height = setting.line_height,
+            .spacing = setting.letter_spacing,
+            .weight = @backingInt(appearance_font.parseWeight(setting.font_weight) orelse .regular),
+            .family = status.family_id,
+            .width = status.cell_width,
+            .scale = cx.window_scale,
+            .cursor = std.meta.stringToEnum(@FieldType(PaintState, "cursor"), setting.cursor_style) orelse .bar,
+        };
+        self.target_p3 = cx.window_display_p3;
+        var label_buffer: [256]u8 = undefined;
+        if (std.fmt.bufPrint(&label_buffer, "{s} · {d} pt", .{ setting.font_family, setting.font_size })) |summary| {
+            if (self.summary.getText()) |text| if (!std.mem.eql(u8, text.content, summary)) self.summary.setTextContent(cx.allocator, summary) catch {};
+        } else |_| {}
+        if (self.previous) |prev| if (std.meta.eql(prev, next)) return;
+        self.previous = next;
+
+        const measured = if (next.width > 0) next.width else blk: {
+            const run = cx.text.shapeText(.{ .text = "M", .font_family = status.actual_family, .font_family_id = next.family, .font_size = size, .font_weight = next.weight, .use_monospace = next.family == 0 }) catch break :blk size * 0.6;
+            break :blk run.total_advance;
+        };
+        const advance = terminal_surface.snapToPhysicalPixel(appearance_font.cellAdvance(measured, next.spacing), next.scale);
+        const pitch = terminal_surface.snapToPhysicalPixel(size * next.line_height, next.scale);
+        const p = next.palette;
+        const nearest: ?terminal_colors.Palette = if (!next.rendering.force_theme_palette) null else if (p.p3) .initDisplayP3(p.ansi) else .init(p.ansi);
+        self.root.setPaintDisplayP3(p.p3);
+        self.root.setBackground(p.background);
+        self.root.setBorderColor(p.border);
+        var n: usize = 0;
+        inline for (samples, 0..) |line, i| {
+            self.rows[i].setStyleInline(cx.allocator, .{ .height = .{ .px = pitch } });
+            inline for (line) |run| {
+                const node = self.runs[n];
+                var props = node.getText().?;
+                props.font_size = size;
+                props.line_height = pitch / size;
+                props.font_weight = if (run.bold) @min(@as(u16, 900), next.weight +| 300) else next.weight;
+                props.font_family = next.family;
+                props.use_monospace_font = next.family == 0;
+                props.use_italic_font = run.italic;
+                props.monospace_char_width = advance;
+                props.display_p3 = p.p3;
+                props.selectable = false;
+                const raw = switch (run.ink) {
+                    .foreground => p.foreground,
+                    .ansi => |index| p.ansi[index],
+                    .rgb => |color| if (p.p3) terminal_colors.toDisplayP3(color) else color,
+                };
+                const mapped = if (run.ink != .foreground and nearest != null) nearest.?.closest(raw) else raw;
+                props.color = terminal_colors.ensureContrast(mapped, p.background, next.rendering.minimum_contrast, p.p3);
+                next.rendering.apply(&props, p.background);
+                node.setText(props);
+                n += 1;
+            }
+        }
+        self.caret.setPaintDisplayP3(p.p3);
+        self.caret.setBackground(p.cursor);
+        self.caret.setStyleInline(cx.allocator, .{
+            .width = .{ .px = if (next.cursor == .bar) 2 else advance },
+            .height = .{ .px = if (next.cursor == .underline) 2 else pitch },
+            .align_self = if (next.cursor == .underline) .end else .center,
+        });
+    }
+
     fn afterLayout(raw: *anyopaque, _: u8, _: bool) ui.AfterLayoutResult {
-        const self: *CursorBlink = @ptrCast(@alignCast(raw));
-        const preview = self.root.globalRect();
+        const self: *FontPreview = @ptrCast(@alignCast(raw));
+        const cx = self.bound.cx;
+        if (self.target_p3 != cx.window_display_p3 or self.previous.?.scale != cx.window_scale) {
+            self.refresh();
+            return .needs_layout;
+        }
+        const visible_bounds = self.root.globalRect();
         var ancestor: ?*ui.Node = self.root;
         while (ancestor) |node| : (ancestor = node.parent) {
             if (node.style.display == .none) return .done;
             if (node.style.overflow_hidden or node.style.overflow == .hidden) {
                 const clip = node.globalRect();
-                if (preview.x >= clip.x + clip.w or preview.x + preview.w <= clip.x or preview.y >= clip.y + clip.h or preview.y + preview.h <= clip.y) return .done;
+                if (visible_bounds.x >= clip.x + clip.w or visible_bounds.x + visible_bounds.w <= clip.x or visible_bounds.y >= clip.y + clip.h or visible_bounds.y + visible_bounds.h <= clip.y) return .done;
             }
         }
-        const elapsed = @max(@as(f64, 0), self.cx.eventTimeMs() - self.epoch_ms);
-        const visible = @mod(@floor(elapsed / 550), 2) == 0;
-        if (visible != self.visible) {
-            self.visible = visible;
+        const elapsed = @max(@as(f64, 0), cx.eventTimeMs() - self.epoch_ms);
+        const steady = cx.reduced_motion or ui.a11y.preferences.reduceMotion();
+        const visible = steady or @mod(@floor(elapsed / 550), 2) == 0;
+        if (visible != self.cursor_visible) {
+            self.cursor_visible = visible;
             self.caret.setOpacity(if (visible) 1 else 0);
         }
-        self.cx.scheduleRedrawAfterNs(@intFromFloat(@max(@as(f64, 1), 550 - @mod(elapsed, 550)) * std.time.ns_per_ms));
+        if (!steady) cx.scheduleRedrawAfterNs(@intFromFloat(@max(@as(f64, 1), 550 - @mod(elapsed, 550)) * std.time.ns_per_ms));
         return .done;
     }
 };
 
-fn toggle(cx: *ui.Cx, bound: *binding.Binding, key: binding.Key, label: []const u8) !*ui.Node {
-    const current = values.read(bound.controller.model.value, key.section, key.key).?.boolean;
-    const click = try Click.create(bound.scope, bound, .toggle, "");
-    click.key = key;
-    const button = try ui.widgets.Button(.{ .a11y_label = label, .variant = .ghost, .disabled = disabled(bound), .on_click = cx.on(Click, click, Click.activate), .base_style = S.toggle(current, disabled(bound)) }).mount(bound.scope, cx);
-    button.setStyleInline(cx.allocator, S.toggle(current, disabled(bound)));
-    button.meta.ownership.meta.test_id = try id(bound.scope, "settings.toggle.", key.key);
-    if (button.behavior.interaction.a11y) |*a| {
-        a.role = .switch_role;
-        a.checked = current;
+const ToggleEdit = struct {
+    bound: *binding.Binding,
+    key: binding.Key,
+    checked: *ui.Signal(bool),
+    rebuild: bool,
+
+    fn change(self: *ToggleEdit, next: bool) void {
+        const c = self.bound.controller;
+        if (disabled(self.bound)) {
+            self.checked.set(!next);
+            return;
+        }
+        const current = values.read(c.model.value, self.key.section, self.key.key).?;
+        const value: values.Value = if (current == .decimal) .{ .decimal = if (next) 4.5 else 1 } else .{ .boolean = next };
+        c.editKey(self.key.section, self.key.key, value) catch {
+            self.checked.set(isChecked(current));
+            return;
+        };
+        self.bound.valuesChanged();
+        if (self.rebuild) changed(self.bound);
     }
-    try button.appendChild(cx.allocator, try ui.box(cx, S.toggleKnob(current, disabled(bound)), .{}));
-    return button;
+    fn isChecked(value: values.Value) bool {
+        return switch (value) {
+            .decimal => |ratio| ratio > 1,
+            .boolean => |checked| checked,
+            else => unreachable,
+        };
+    }
+};
+
+fn toggle(cx: *ui.Cx, bound: *binding.Binding, key: binding.Key, label: []const u8, rebuild: bool) !*ui.Node {
+    const value = values.read(bound.controller.model.value, key.section, key.key).?;
+    const checked = try bound.scope.createSignal(bool, ToggleEdit.isChecked(value));
+    const action = try bound.scope.createState(ToggleEdit, .{ .bound = bound, .key = key, .checked = checked, .rebuild = rebuild });
+    const node = try S.base.glassToggle(cx, bound.scope, checked, bound.appearance_disabled, label, cx.on(ToggleEdit, action, ToggleEdit.change));
+    node.meta.ownership.meta.test_id = try id(bound.scope, "settings.toggle.", key.key);
+    return node;
 }
+
 fn aidsSection(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
     const section = try card(cx, bound, "终端与工作区", "辅助显示、回滚缓冲与侧栏", ui.icons.terminal, 3, "settings.appearance.aids");
     for ([_]struct { label: []const u8, key: binding.Key, help: ?[]const u8 }{
@@ -1251,9 +1473,12 @@ fn aidsSection(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
         .{ .label = "应用命令补全", .key = .{ .section = "completion", .key = "enabled" }, .help = null },
         .{ .label = "输入行相对高亮", .key = .{ .section = "ui", .key = "input_line_highlight" }, .help = null },
         .{ .label = "默认隐藏侧栏", .key = .{ .section = "ui", .key = "sidebar_collapsed" }, .help = "保存侧栏显示偏好；⌘B 随时显示或隐藏。" },
+        .{ .label = "内边距填充", .key = .{ .section = "ui", .key = "padding_fill" }, .help = null },
+        .{ .label = "复制闪光", .key = .{ .section = "ui", .key = "copy_pulse" }, .help = null },
+        .{ .label = "平滑滚动", .key = .{ .section = "ui", .key = "smooth_scroll" }, .help = null },
     }) |field| {
-        const control = try ui.box(cx, .{ .width = .{ .px = 40 }, .height = .{ .px = 22 }, .direction = .row, .align_items = .center, .justify = .end, .flex_shrink = 0 }, .{});
-        try control.appendChild(cx.allocator, try toggle(cx, bound, field.key, field.label));
+        const control = try ui.box(cx, .{ .width = .{ .fit = .{} }, .height = .{ .fit = .{} }, .direction = .row, .align_items = .center, .justify = .end, .flex_shrink = 0 }, .{});
+        try control.appendChild(cx.allocator, try toggle(cx, bound, field.key, field.label, true));
         const row = try fieldRow(cx, bound, field.label, field.help, control);
         row.setStyleInline(cx.allocator, .{ .min_height = 42 });
         try section.body.appendChild(cx.allocator, row);
@@ -1265,6 +1490,183 @@ fn aidsSection(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
     return section.root;
 }
 
+const surface_preferences_terms = @import("../settings_search.zig").surface_preferences_terms ++ " 顶栏工具 常驻 悬停显示 toolbar_behavior";
+const Segment = struct { label: []const u8, value: []const u8 };
+const PreferenceChoice = struct {
+    bound: *binding.Binding,
+    key: binding.Key,
+    value: []const u8,
+    button: *ui.Node = undefined,
+
+    fn activate(self: *PreferenceChoice) void {
+        if (disabled(self.bound)) return;
+        const track = self.button.parent orelse return;
+        self.bound.controller.editKey(self.key.section, self.key.key, .{ .text = self.value }) catch return;
+        const material = std.mem.eql(u8, self.key.key, "surface_style");
+        for (track.children.items) |child| paintPreferenceChoice(child, self.bound.cx.allocator, child == self.button, material);
+        self.bound.valuesChanged();
+    }
+};
+
+fn paintPreferenceChoice(button: *ui.Node, allocator: std.mem.Allocator, selected: bool, material: bool) void {
+    if (button.behavior.interaction.a11y) |*access| {
+        access.selected = selected;
+        access.pressed = selected;
+    }
+    if (material) {
+        button.setStyleInline(allocator, S.materialChoicePaint(selected));
+    } else {
+        browser.paintSegment(button, allocator, selected);
+    }
+}
+
+fn surfacePreferences(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
+    const root = try ui.boxStyled(cx, S.column, .{});
+    try root.appendChild(cx.allocator, try materialChoices(cx, bound));
+    try root.appendChild(cx.allocator, try preferenceRow(cx, bound, "界面密度", .{ .section = "ui", .key = "density" }, &.{
+        .{ .label = "舒展", .value = "comfortable" },
+        .{ .label = "紧凑", .value = "compact" },
+    }));
+    try root.appendChild(cx.allocator, try preferenceRow(cx, bound, "顶栏工具", .{ .section = "ui", .key = "toolbar_behavior" }, &.{
+        .{ .label = "常驻", .value = "always" },
+        .{ .label = "悬停显示", .value = "on_hover" },
+    }));
+    return root;
+}
+
+fn materialChoices(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
+    const settings = bound.controller.model.value.ui;
+    const group = try ui.boxStyled(cx, S.column, .{});
+    try group.appendChild(cx.allocator, try ui.textStyled(cx, S.label, "材质风格"));
+    const track = try ui.box(cx, .{ .width = .fill(), .min_width = 0, .direction = .row, .gap = 8, .flex_shrink = 0 }, .{});
+    track.meta.ownership.meta.test_id = "settings.field.surface_style";
+    const tokens = if (bound.hooks.appearance) |host| if (host.registry.get(settings.theme)) |record| record.ui_tokens else themes.builtinTokens(settings.theme) else themes.builtinTokens(settings.theme);
+    inline for ([_]S.theme.SurfaceStyle{ .modern, .blend_theme, .use_theme }, [_][]const u8{ "现代玻璃", "融合主题", "原始主题" }) |style, label| {
+        const action = try bound.scope.createState(PreferenceChoice, .{ .bound = bound, .key = .{ .section = "ui.materials", .key = "surface_style" }, .value = @tagName(style) });
+        const btn = try ui.widgets.Button(.{
+            .a11y_label = label,
+            .variant = .ghost,
+            .disabled = bound.appearance_disabled,
+            .on_click = cx.on(PreferenceChoice, action, PreferenceChoice.activate),
+            .base_style = S.materialChoice(),
+        }).mount(bound.scope, cx);
+        btn.meta.ownership.meta.test_id = "settings.segment.surface_style." ++ @tagName(style);
+        action.button = btn;
+        for (btn.children.items) |child| child.setDisplay(.none);
+        btn.setStyleInline(cx.allocator, .{ .direction = .column, .align_items = .stretch, .justify = .center, .gap = 6, .min_width = 0 });
+        const sample = try materialThumbnail(cx, tokens, style);
+        sample.meta.ownership.meta.test_id = "settings.material.sample." ++ @tagName(style);
+        try btn.appendChild(cx.allocator, sample);
+        const caption = try ui.textStyled(cx, S.label, label);
+        caption.style.width = .fill();
+        if (caption.getText()) |props| {
+            var centered = props;
+            centered.text_align = .center;
+            caption.setText(centered);
+        }
+        try btn.appendChild(cx.allocator, caption);
+        paintPreferenceChoice(btn, cx.allocator, settings.materials.surface_style == style, true);
+        try track.appendChild(cx.allocator, btn);
+    }
+    try group.appendChild(cx.allocator, track);
+    return group;
+}
+
+fn materialThumbnail(cx: *ui.Cx, tokens: themes.UiTokens, mode: S.theme.SurfaceStyle) !*ui.Node {
+    const palette = S.materialPreviewColors(tokens, mode);
+    const window = try ui.box(cx, .{
+        .width = .fill(),
+        .height = .{ .px = 52 },
+        .flex_shrink = 0,
+        .direction = .column,
+        .padding = ui.Padding.all(5),
+        .gap = 4,
+        .background = palette.window,
+        .border = .{ .width = 1, .radius = 6, .color = palette.edge },
+        .overflow = .hidden,
+    }, .{});
+    const toolbar = try ui.box(cx, .{
+        .width = .fill(),
+        .height = .{ .px = 9 },
+        .direction = .row,
+        .gap = 3,
+        .align_items = .center,
+        .padding = .{ .left = 3 },
+        .background = palette.toolbar,
+        .border = .{ .radius = palette.radius },
+    }, .{});
+    try toolbar.appendChild(cx.allocator, try ui.box(cx, .{ .width = .{ .px = 4 }, .height = .{ .px = 4 }, .background = palette.ink, .border = .{ .radius = 2 } }, .{}));
+    try toolbar.appendChild(cx.allocator, try ui.box(cx, .{ .width = .pct(34), .height = .{ .px = 3 }, .background = palette.accent, .border = .{ .radius = 1.5 } }, .{}));
+    try window.appendChild(cx.allocator, toolbar);
+
+    const body = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .direction = .row, .gap = 4 }, .{});
+    for ([_]bool{ true, false }) |sidebar| {
+        const panel = try ui.box(cx, .{
+            .width = if (sidebar) .pct(30) else .{ .grow = .{} },
+            .height = .fill(),
+            .direction = .column,
+            .gap = 3,
+            .padding = ui.Padding.all(4),
+            .background = if (sidebar) palette.sidebar else palette.terminal,
+            .border = .{ .radius = palette.radius, .width = if (mode == .use_theme) 0 else 0.75, .color = palette.edge },
+        }, .{});
+        for ([_]f32{ 66, 47, 55 }, 0..) |width, i| {
+            try panel.appendChild(cx.allocator, try ui.box(cx, .{
+                .width = .pct(width),
+                .height = .{ .px = 2 },
+                .background = if (i == 0 and !sidebar) palette.accent else palette.ink,
+                .border = .{ .radius = 1 },
+            }, .{}));
+        }
+        try body.appendChild(cx.allocator, panel);
+    }
+    try window.appendChild(cx.allocator, body);
+    return window;
+}
+
+fn preferenceRow(cx: *ui.Cx, bound: *binding.Binding, label: []const u8, comptime key: binding.Key, comptime options: []const Segment) !*ui.Node {
+    const chosen = values.read(bound.controller.model.value, key.section, key.key).?.text;
+    const height = browser.filter_height + 4;
+    var track_style = browser.segmentTrack();
+    track_style.border.?.radius = height / 2;
+    const track = try ui.box(cx, track_style.merge(.{
+        .width = .{ .px = 220 },
+        .height = .{ .px = height },
+        .direction = .row,
+        .align_items = .center,
+        .padding = ui.Padding.all(2),
+        .gap = 2,
+        .flex_shrink = 0,
+    }), .{});
+    track.meta.ownership.meta.test_id = "settings.field." ++ key.key;
+    inline for (options) |option| {
+        const selected = std.mem.eql(u8, option.value, chosen);
+        const action = try bound.scope.createState(PreferenceChoice, .{ .bound = bound, .key = key, .value = option.value });
+        const btn = try ui.widgets.Button(.{
+            .label = option.label,
+            .variant = .ghost,
+            .disabled = bound.appearance_disabled,
+            .on_click = cx.on(PreferenceChoice, action, PreferenceChoice.activate),
+            .base_style = S.ButtonStyle{
+                .width = .{ .grow = .{} },
+                .height = .{ .px = browser.filter_height },
+                .padding = .{ .left = 3, .right = 3 },
+                .background = ui.Color.TRANSPARENT,
+                .font_size = 11,
+                .text_color = S.theme.current().fg_1,
+                .corner_radius = browser.filter_height / 2,
+                .border_width = 0,
+            },
+            .hover_style = @as(?ui.BoxStyle, if (selected) null else .{ .background = S.theme.states().hover }),
+        }).mount(bound.scope, cx);
+        btn.meta.ownership.meta.test_id = "settings.segment." ++ key.key ++ "." ++ option.value;
+        action.button = btn;
+        paintPreferenceChoice(btn, cx.allocator, selected, false);
+        try track.appendChild(cx.allocator, btn);
+    }
+    return fieldRow(cx, bound, label, null, track);
+}
+
 fn materialSection(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
     const c = bound.controller;
     const background = c.model.value.ui.materials.background;
@@ -1272,7 +1674,7 @@ fn materialSection(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
     defer bound.scope.allocator.free(summary);
     const section = try card(cx, bound, "背景图片", summary, ui.icons.image, 1, "settings.appearance.materials");
     section.header.meta.ownership.meta.test_id = "settings.materials.header";
-    const toggle_node = try toggle(cx, bound, .{ .section = "ui.materials.background", .key = "enabled" }, "开启背景图片");
+    const toggle_node = try toggle(cx, bound, .{ .section = "ui.materials.background", .key = "enabled" }, "开启背景图片", true);
     // The enable control is a sibling of the Accordion trigger. Its click must
     // not bubble into folding; both controls keep their stock keyboard handling.
     section.root.setStyleInline(cx.allocator, .{ .position = .relative });
@@ -1403,7 +1805,8 @@ fn sliderRow(cx: *ui.Cx, bound: *binding.Binding, label: []const u8, key: bindin
     const slider = try bound.scope.allocator.create(SliderEdit);
     slider.* = .{ .field = number, .integer = step >= 1 };
     try bound.scope.onCleanup(SliderEdit, slider, SliderEdit.cleanup);
-    const result = try ui.widgets.Slider(.{ .value = signal, .min = min, .max = max, .step = step, .width = @as(f32, 220), .track_height = @as(f32, 4), .thumb_size = @as(f32, 14), .disabled = disabled(bound), .on_change = cx.on(SliderEdit, slider, SliderEdit.change), .test_id = try id(bound.scope, "settings.slider.", key.key) }).mount(bound.scope, cx);
+    const result = try ui.widgets.GlassSlider(.{ .value = signal, .min = min, .max = max, .step = step, .width = @as(f32, 220), .disabled = bound.appearance_disabled, .a11y_label = label, .on_change = cx.on(SliderEdit, slider, SliderEdit.change), .test_id = try id(bound.scope, "settings.slider.", key.key) }).mount(bound.scope, cx);
+    try S.base.styleGlassSlider(cx, bound.scope, result);
     result.wrapper.setStyleInline(cx.allocator, .{ .width = .fill(), .flex = 1, .height = .{ .px = 32 }, .min_width = 0, .align_items = .center });
     try controls_group.appendChild(cx.allocator, result.wrapper);
     try controls_group.appendChild(cx.allocator, number.input.node);
@@ -1420,12 +1823,15 @@ const SliderEdit = struct {
         var buffer: [64]u8 = undefined;
         const font_weight = std.mem.eql(u8, field.key.key, "font_weight");
         const next: values.Value = if (font_weight) .{ .text = std.fmt.bufPrint(&buffer, "{d}", .{@as(u16, @intFromFloat(@round(value)))}) catch return } else if (self.integer) .{ .unsigned = @intFromFloat(value) } else .{ .decimal = value };
+        if (disabled(field.bound)) {
+            field.syncSlider();
+            return;
+        }
         field.bound.controller.editKey(field.key.section, field.key.key, next) catch return;
         const text = fieldDisplay(&buffer, values.read(field.bound.controller.model.value, field.key.section, field.key.key).?, field.key) catch return;
         field.text.set(text);
         field.refresh();
         field.bound.valuesChanged();
-        if (font_weight) refreshWeightPreview(field.bound);
     }
 };
 

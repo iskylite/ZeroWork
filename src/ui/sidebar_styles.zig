@@ -5,6 +5,7 @@ pub fn dropMarker() ui.BoxStyle {
     return .{ .position = .absolute, .height = .{ .px = 2 }, .background = theme.current().accent, .hit_behavior = .pass_through };
 }
 pub const theme = @import("app_theme.zig");
+const shell = @import("shell_styles.zig");
 pub const expanded_width: f32 = @import("sidebar_model.zig").default_width;
 pub const collapsed_width: f32 = 48;
 pub const host_height: f32 = 36;
@@ -21,18 +22,26 @@ pub fn kvmIconInk() ui.Color {
     return ui.Color.hex(if (theme.currentName() == .dark) 0x88b4ff else 0x2d5ca8);
 }
 
-pub fn panel(_: *const ui.ThemeTokens) ui.BoxStyle {
-    return .{ .width = .{ .px = expanded_width }, .height = .fill(), .direction = .column, .flex_shrink = 0, .background = theme.current().surface_1, .shadow = @import("shell_styles.zig").cardShadow(), .inset_shadow = @import("shell_styles.zig").cardHighlight(), .border = .{ .radius = 16 }, .overflow = .hidden };
+pub fn panel(tokens: *const ui.ThemeTokens) ui.BoxStyle {
+    return shell.sidebar(tokens);
 }
 pub fn full() ui.BoxStyle {
     // Align the sidebar title's visible top with the first terminal line.
-    return .{ .width = .fill(), .height = .fill(), .direction = .column, .min_height = 0, .padding = .{ .top = 55, .left = 10, .right = 10, .bottom = 10 }, .gap = 12 };
+    const metrics = shell.layoutMetrics();
+    return .{ .width = .fill(), .height = .fill(), .direction = .column, .min_height = 0, .padding = .{ .top = shell.title_height + metrics.title_gap + metrics.terminal_v - 1, .left = 10, .right = 10, .bottom = 10 }, .gap = 12 };
 }
 pub fn header() ui.BoxStyle {
     return .{ .height = .{ .px = 24 }, .direction = .row, .align_items = .center, .gap = 6, .padding = .{}, .flex_shrink = 0 };
 }
 pub fn search() ui.BoxStyle {
-    return .{ .height = .{ .px = 34 }, .direction = .row, .align_items = .center, .padding = .{ .left = 9, .right = 9 }, .gap = 7, .background = theme.current().well, .border = .{ .radius = 8 }, .flex_shrink = 0 };
+    var result = @import("search_glass.zig").style(16, false);
+    result.height = .{ .px = 32 };
+    result.direction = .row;
+    result.align_items = .center;
+    result.padding = .{ .left = 9, .right = 9 };
+    result.gap = 7;
+    result.flex_shrink = 0;
+    return result;
 }
 pub fn viewport() ui.BoxStyle {
     return .{ .width = .fill(), .height = .fill(), .flex = 1, .min_height = 0 };
@@ -55,20 +64,22 @@ pub fn groupGuide() ui.BoxStyle {
     return .{ .position = .absolute, .inset = .{ .left = .{ .px = 5.5 }, .top = .{ .px = 9 }, .bottom = .{ .px = 18 } }, .width = .{ .px = 1 }, .height = .fill(), .background = groupGuideColor(), .border = .{ .radius = 0.5 }, .hit_behavior = .pass_through, .hit_roles = .{ .pointer = false, .scroll = false, .inspect = false } };
 }
 pub fn footer() ui.BoxStyle {
-    return .{ .width = .fill(), .height = .{ .px = 34 }, .padding = .{ .left = 10, .right = 10 }, .direction = .row, .align_items = .center, .justify = .center, .gap = 6, .background = ui.Color.TRANSPARENT, .border = .{ .radius = 8 }, .font_size = 12, .font_weight = 500, .text_color = theme.current().fg_2, .flex_shrink = 0 };
+    return .{ .width = .fill(), .height = .{ .px = 34 }, .padding = .{ .left = 10, .right = 10 }, .direction = .row, .align_items = .center, .justify = .center, .gap = 6, .background = theme.current().well.withAlpha(48), .glass = theme.clearGlassButton().glass, .corner_radius = 10, .border = .{ .width = theme.glassRimWidth(), .radius = 10, .color = theme.glassRim() }, .font_size = 12, .font_weight = 500, .text_color = theme.current().fg_2, .flex_shrink = 0 };
 }
 pub fn footerSlot(empty: bool) ui.BoxStyle {
-    // Current Figma: workspace 233:334511 ends 8px above the panel;
-    // empty state 392:1835642 ends 2px above it. Both wells are 34px high.
-    return .{ .width = .fill(), .height = .{ .px = 34 }, .margin = if (empty) .{ .left = 8, .right = 8, .bottom = 2 } else .{}, .direction = .row, .flex_shrink = 0 };
+    var style: ui.BoxStyle = .{ .width = .fill(), .height = .{ .px = 34 }, .direction = .row, .flex_shrink = 0 };
+    if (empty) {
+        // Rewrapping the guide must not move the bottom action.
+        style.position = .absolute;
+        style.inset = .{ .left = .{ .px = 8 }, .right = .{ .px = 8 }, .bottom = .{ .px = 2 } };
+    }
+    return style;
 }
 pub fn footerFrame() ui.Style {
     return .{ .position = .absolute, .width = .{ .px = 208 }, .height = .{ .px = 34 } };
 }
 pub fn emptyFooter() ui.BoxStyle {
-    var value = footer();
-    value.border.?.radius = 9;
-    return value;
+    return footer();
 }
 pub fn headerAction() ui.BoxStyle {
     var value = action(24);
@@ -85,6 +96,7 @@ pub fn action(size: f32) ui.BoxStyle {
 }
 pub fn hostSelection() ui.Color {
     const colors = theme.current();
+    if (!theme.windowActive()) return colors.surface_2.withAlpha(@min(96, colors.surface_2.a));
     var selection = colors.selection;
     const transparency = theme.materialParameters().transparency / 100;
     const start_alpha: f32 = @floatFromInt(selection.a);
@@ -96,8 +108,20 @@ pub fn hostSelection() ui.Color {
     return selection;
 }
 pub fn host(selected: bool, hot: bool) ui.BoxStyle {
-    const selection = hostSelection();
-    return .{ .width = .fill(), .height = .{ .px = host_height }, .direction = .row, .align_items = .center, .gap = 9, .padding = .{ .left = 9, .right = 9 }, .background = if (selected) (if (hot) theme.states().selected_hover else selection) else if (hot) theme.states().hover else ui.Color.TRANSPARENT, .border = .{ .radius = 9 }, .flex_shrink = 0, .min_width = 0 };
+    return .{
+        .width = .fill(),
+        .height = .{ .px = host_height },
+        .direction = .row,
+        .align_items = .center,
+        .gap = 9,
+        .padding = .{ .left = 9, .right = 9 },
+        .background = if (selected) (if (hot and theme.windowActive()) theme.states().selected_hover else hostSelection()) else if (hot) theme.current().fg_1.withAlpha(18) else ui.Color.TRANSPARENT,
+        .glass = if (selected) subtleGlass() else null,
+        .corner_radius = 10,
+        .border = .{ .width = if (selected) 0.75 else 0, .radius = 10, .color = theme.glassRim() },
+        .flex_shrink = 0,
+        .min_width = 0,
+    };
 }
 pub fn content() ui.BoxStyle {
     return .{ .position = .absolute, .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 } }, .width = .fill(), .height = .fill(), .direction = .row, .align_items = .center, .gap = 9, .padding = .{ .left = 9, .right = 5 }, .min_width = 0 };
@@ -113,9 +137,21 @@ pub fn groupTrailing() ui.BoxStyle {
 }
 pub fn hostConnect() ui.BoxStyle {
     var value = action(host_connect_size);
-    value.background = theme.current().overlay;
-    value.border = .{ .radius = host_connect_size / 2 };
+    value.background = theme.current().overlay.withAlpha(@min(148, theme.current().overlay.a));
+    const ink = theme.current().fg_2;
+    const glass = ui.widgets.button_material.paint(.clear, value.background.?, ink, .idle, theme.buttonGlassSkin());
+    value.glass = glass.glass;
+    value.border = .{ .width = theme.glassRimWidth(), .radius = host_connect_size / 2, .color = if (ui.a11y.preferences.increaseContrast()) ink else theme.glassRim() };
     return value;
+}
+fn subtleGlass() ui.GlassParams {
+    var glass = theme.chromeIslandGlass();
+    glass.glass_intensity *= 0.55;
+    glass.specular_opacity *= 0.75;
+    glass.refraction_level *= 0.42;
+    glass.warp_gain *= 0.42;
+    if (glass.glass_tint) |tint| glass.glass_tint = tint.withAlpha(tint.a / 3);
+    return glass;
 }
 pub fn route() ui.BoxStyle {
     return .{ .width = .{ .px = 24 }, .height = .{ .px = 24 }, .flex_shrink = 0 };

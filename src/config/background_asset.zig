@@ -25,9 +25,12 @@ pub const Background = struct {
         return self.transparency / 100;
     }
 };
+pub const SurfaceStyle = enum { modern, blend_theme, use_theme };
+
 pub const Materials = struct {
     background: Background = .{},
     blur_px: u8 = 0,
+    surface_style: SurfaceStyle = .blend_theme,
 
     pub fn validate(self: Materials) error{ OutOfRange, InvalidValue }!void {
         if (!std.math.isFinite(self.background.transparency) or self.background.transparency < 0 or self.background.transparency > 100 or self.blur_px > 96) return error.OutOfRange;

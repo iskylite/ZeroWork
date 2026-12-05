@@ -10,7 +10,7 @@ pub fn overlay() ui.BoxStyle {
     return .{ .position = .absolute, .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 }, .right = .{ .px = 0 }, .bottom = .{ .px = 0 } }, .width = .fill(), .height = .fill(), .display = .none, .z_index = 80, .align_items = .center, .justify = .center, .background = theme.modal_barrier, .hit_behavior = .@"opaque" };
 }
 pub fn panel() ui.BoxStyle {
-    return .{ .width = .{ .px = width }, .direction = .column, .gap = 0, .background = theme.current().overlay, .glass = theme.overlayGlass(), .border = .{ .radius = 14 }, .shadow = .{ .blur = 32, .offset_y = 24, .color = theme.current().shadow }, .flex_shrink = 0 };
+    return .{ .width = .{ .px = width }, .direction = .column, .gap = 0, .background = theme.current().overlay, .glass = theme.popoverGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 14 }, .shadow = .{ .blur = 32, .offset_y = 24, .color = theme.current().shadow }, .flex_shrink = 0 };
 }
 pub fn row(height: f32) ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .px = height }, .direction = .row, .gap = 6, .align_items = .center, .flex_shrink = 0 };

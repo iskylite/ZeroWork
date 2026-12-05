@@ -111,10 +111,13 @@ pub const View = struct {
         }
     }
     fn refreshActionPaint(self: *View) void {
-        self.primary_style.set(S.button(!self.disabled.peek()));
-        var paint = S.primaryPaint(!self.disabled.peek());
-        paint.gradient = null; // Theme state binding owns both gradient endpoints.
-        self.allow_once.setStyleInline(self.cx.allocator, paint);
+        const disabled = self.disabled.peek();
+        self.primary_style.set(S.button(!disabled));
+        if (disabled) {
+            self.allow_once.setStyleInline(self.cx.allocator, .{ .background = theme.popupAction() });
+        } else {
+            self.allow_once.unsetStyleInline(.{ .background = ui.Color.TRANSPARENT });
+        }
     }
     fn cancelPress(self: *View) void {
         if (self.cx.pressed_node) |pressed| if (pressed == self.root or pressed.isDescendantOf(self.root)) self.cx.cancelPointerInteractions(.explicit);

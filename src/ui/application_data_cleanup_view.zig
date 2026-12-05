@@ -179,8 +179,9 @@ pub const View = struct {
         self.message.setTextColor(if (self.mode == .failed or self.blocked) S.warning() else c.fg_2);
         self.cancel.setStyleInline(self.cx.allocator, S.button(false, self.busy.peek()));
         self.cancel_label.setTextColor(c.fg_2);
-        self.primary.setStyleInline(self.cx.allocator, S.button(true, self.disabled.peek()));
-        self.primary_label.setTextColor(ui.Color.WHITE);
+        const primary_paint = S.button(true, self.disabled.peek());
+        self.primary.setStyleInline(self.cx.allocator, primary_paint);
+        self.primary_label.setTextColor(S.theme.actionForeground(primary_paint.background.?));
         self.colors = c;
     }
     fn afterLayout(raw: *anyopaque, _: u8, _: bool) ui.AfterLayoutResult {

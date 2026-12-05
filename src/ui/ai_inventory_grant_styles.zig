@@ -37,18 +37,6 @@ pub fn button(primary: bool) approval.ButtonStyle {
     value.width = .{ .px = 76 };
     return value;
 }
-/// Button's public frame forwards dimensions/background but omits gradient and
-/// shadow. Apply the existing V3 primary paint directly to its native node.
-pub fn primaryPaint(enabled: bool) ui.BoxStyle {
-    const value = @import("shell_styles.zig").emptyButton(true);
-    return .{
-        .background = if (enabled) theme.current().action_accent else theme.popupAction(),
-        .gradient = if (enabled) value.gradient else .{ .from = theme.popupAction(), .to = theme.popupAction(), .direction = .diagonal },
-        .shadow = if (enabled) value.shadow else .{ .blur = 0, .color = ui.Color.TRANSPARENT },
-        .inset_shadow = if (enabled) value.inset_shadow else .{ .blur = 0, .color = ui.Color.TRANSPARENT },
-    };
-}
-
 pub fn hover() ?ButtonStyle {
     return .{ .background = theme.popupSelection() };
 }

@@ -165,6 +165,7 @@ pub extern fn coretext_shape_text(
     out_glyphs: *?[*]CoreTextShapedGlyph,
     out_count: *c_uint,
     synthetic_italic: c_int,
+    ligatures: c_int, // -1: platform default; 0: off; 1: standard ligatures
 ) c_int;
 
 pub extern fn coretext_free_shaped_glyphs(glyphs: ?[*]CoreTextShapedGlyph) void;
@@ -180,7 +181,8 @@ pub extern fn coretext_line_caret_stops(
     boundary_count: c_uint,
     out_stops: [*]CoreTextCaretStop,
     out_metrics: *CoreTextLineMetrics,
+    ligatures: c_int,
 ) c_int;
 
 // Text measurement with existing font
-pub extern fn coretext_measure_text_width_with_font(font: *anyopaque, text: [*]const u8, len: c_int) f32;
+pub extern fn coretext_measure_text_width_with_font(font: *anyopaque, text: [*]const u8, len: c_int, ligatures: c_int) f32;

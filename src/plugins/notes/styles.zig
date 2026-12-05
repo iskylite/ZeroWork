@@ -117,12 +117,21 @@ pub fn floatingIsland() ui.BoxStyle {
     style.width = .{ .fit = .{} };
     style.padding = .{ .left = 4, .right = 4 };
     style.background = floatingIslandFill();
-    style.border = .{ .radius = floating_island_height / 2, .width = 0.7, .color = floatingDivider() };
+    style.glass = theme.chromeIslandGlass();
+    style.border = .{ .radius = floating_island_height / 2, .width = 0.75, .color = theme.glassRim() };
     return style;
 }
 
 pub fn floatingIslandFill() ui.Color {
     return theme.current().fg_1.withAlpha(12);
+}
+
+pub fn workspaceToolbar() ui.BoxStyle {
+    var style = row(toolbar_height, 8);
+    style.background = floatingIslandFill();
+    style.glass = theme.chromeIslandGlass();
+    style.border = .{ .radius = 14, .width = 0.75, .color = theme.glassRim() };
+    return style;
 }
 
 pub fn row(height: f32, gap: f32) ui.BoxStyle {

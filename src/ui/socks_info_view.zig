@@ -50,7 +50,7 @@ pub fn mount(cx: *ui.Cx, scope: *ui.Scope, hooks: Hooks) !*View {
 /// status chip keeps its original automatic top/bottom placement.
 pub fn mountAnchored(cx: *ui.Cx, scope: *ui.Scope, hooks: Hooks, dock_to_rail: bool) !*View {
     const self = try cx.allocator.create(View);
-    self.* = .{ .dock_to_rail = dock_to_rail, .cx = cx, .scope = scope, .hooks = hooks, .root = undefined, .body = undefined, .header = undefined, .footer = undefined, .status = undefined, .address = undefined, .bind_note = undefined, .exit = undefined, .route = undefined, .statistics = undefined, .message = undefined, .control_text = undefined, .test_button = undefined, .copy_button = undefined, .config_button = undefined, .control_button = undefined, .pointer = undefined, .protocol = undefined, .owner = undefined, .title_icon = undefined, .close_button = undefined, .test_disabled = try scope.createSignal(bool, true), .control_disabled = try scope.createSignal(bool, false), .control_primary_hidden = try scope.createSignal(bool, true), .config_primary_hidden = try scope.createSignal(bool, true) };
+    self.* = .{ .dock_to_rail = dock_to_rail, .cx = cx, .scope = scope, .hooks = hooks, .root = undefined, .body = undefined, .header = undefined, .footer = undefined, .status = undefined, .address = undefined, .bind_note = undefined, .exit = undefined, .route = undefined, .statistics = undefined, .message = undefined, .control_text = undefined, .test_button = undefined, .copy_button = undefined, .config_button = undefined, .control_button = undefined, .pointer = undefined, .protocol = undefined, .owner = undefined, .title_icon = undefined, .close_button = undefined, .test_disabled = try scope.createSignal(bool, true), .control_disabled = try scope.createSignal(bool, false) };
     try scope.onCleanup(View, self, View.cleanup);
     const focus_guard = try scope.childScope();
     self.open = try scope.createSignal(bool, false);
@@ -284,8 +284,6 @@ pub const View = struct {
     endpoint: *ui.Node = undefined,
     test_disabled: *ui.Signal(bool),
     control_disabled: *ui.Signal(bool),
-    control_primary_hidden: *ui.Signal(bool),
-    config_primary_hidden: *ui.Signal(bool),
     logs_text: *ui.Node = undefined,
     logs_visible: bool = false,
     logs_root: *ui.Node = undefined,
@@ -503,23 +501,36 @@ pub const View = struct {
         const labels = [_]*ui.Node{ self.test_text, self.config_text, self.control_text };
         for (buttons, labels, [_]Action{ .test_proxy, .config, .start }) |node, label, a| {
             const role = self.buttonRole(a);
-            if (a == .start) self.control_primary_hidden.set(role != .primary);
-            if (a == .config) self.config_primary_hidden.set(role != .primary);
             const skin = S.buttonPaint(role);
-            self.paintActionFill(node, skin, role != .disabled);
+            self.paintActionFill(node, role, skin, role != .disabled);
             setColor(label, skin.ink);
         }
         const icon = S.buttonPaint(.icon);
-        self.paintActionFill(self.copy_button, icon, !self.test_disabled.peek());
-        self.paintActionFill(self.logs_button, icon, true);
+        self.paintActionFill(self.copy_button, .icon, icon, !self.test_disabled.peek());
+        self.paintActionFill(self.logs_button, .icon, icon, true);
     }
-    fn paintActionFill(self: *View, node: *ui.Node, skin: S.ButtonPaint, enabled: bool) void {
+    fn paintActionFill(self: *View, node: *ui.Node, role: S.ButtonRole, skin: S.ButtonPaint, enabled: bool) void {
         const hover = enabled and if (self.cx.hovered_node) |hovered|
             hovered.isDescendantOf(node) and node.globalRect().contains(self.cx.mouse_x, self.cx.mouse_y)
         else
             false;
         const press = hover and if (self.cx.pressed_node) |pressed| pressed.isDescendantOf(node) else false;
         const color = if (press) skin.pressed else if (hover) skin.hover else skin.normal;
+        const material = ui.widgets.button_material;
+        const state: material.State = if (press) .pressed else if (hover) .hover else .idle;
+        const tinted = role == .primary or role == .destructive;
+        const style = if (enabled and (role != .icon or hover)) material.paint(if (tinted) .tinted else .clear, color, skin.ink, state, S.theme.buttonGlassSkin()) else ui.BoxStyle{};
+        @import("shell_styles.zig").applyGlass(self.cx.allocator, node, style.glass);
+        if (node.style.scale_x() != (style.scale_x orelse 1) or
+            node.style.border.width != (style.border_width orelse 0))
+        {
+            node.setStyleInline(self.cx.allocator, .{
+                .scale_x = style.scale_x orelse 1,
+                .scale_y = style.scale_y orelse 1,
+                .border_width = style.border_width orelse 0,
+                .border_color = style.border_color orelse ui.Color.TRANSPARENT,
+            });
+        }
         if (!ui.Color.eql(color, node.getBackground())) {
             node.setBackgroundRaw(color);
             node.markRenderDirty();
@@ -786,12 +797,6 @@ fn button(self: *View, parent: *ui.Node, label: []const u8, action: Action) !*ui
         .disabled = if (disabled) |signal| ui.Source(bool){ .signal = signal } else ui.Source(bool){ .value = false },
         .on_click = self.cx.on(Click, click, Click.invoke),
     }).mount(self.scope, self.cx);
-    // Use the same themed primary treatment as “测试全链路”. A retained
-    // footer action changes role; its primary material must switch off for
-    // Stop/Cancel/disabled without changing the real button interaction.
-    if (action == .start or action == .config) {
-        try S.theme.stylePrimary(self.cx, self.scope, node, if (action == .start) self.control_primary_hidden else self.config_primary_hidden);
-    }
     if (icon_only) {
         try node.appendChild(self.cx.allocator, try ui.iconTint(self.cx, ui.icons.get(if (action == .copy_export) "copy" else "file-text").?, S.theme.current().fg_2, S.icon(16)));
     } else {

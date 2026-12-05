@@ -66,7 +66,7 @@ pub const Editor = struct {
         if (hooks.overlay_owner) |owner| _ = try @import("../ui/scoped_modal.zig").bind(cx, scope, self.modal, .{ .owner = .{ .node = owner } });
         self.modal.overlay.meta.ownership.meta.test_id = "settings.ai.model.overlay";
         self.modal.dialog.meta.ownership.meta.test_id = "settings.ai.model.dialog";
-        self.modal.dialog.setStyleInline(cx.allocator, .{ .width = .{ .px = 480 }, .height = .{ .px = 550 }, .padding = .{}, .direction = .column, .gap = 0, .background = S.theme.current().overlay, .glass = S.theme.overlayGlass(), .border = .{ .radius = 14 }, .overflow_hidden = true });
+        self.modal.dialog.setStyleInline(cx.allocator, .{ .width = .{ .px = 480 }, .height = .{ .px = 550 }, .padding = .{}, .direction = .column, .gap = 0, .background = S.theme.current().overlay, .glass = S.theme.floatingPaneGlass(), .border = .{ .width = 0.75, .color = S.theme.glassRim(), .radius = 14 }, .overflow_hidden = true });
         self.modal.body.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .fill(), .min_height = 0, .flex = 1, .direction = .column, .gap = 0, .padding = .{} });
         const header = try ui.box(cx, S.modelDialogHeader(), .{});
         header.setStyleInline(cx.allocator, .{ .gap = 8 });
@@ -196,7 +196,7 @@ pub const Editor = struct {
     pub fn resize(self: *Editor) void {
         if (self.save_button) |button| {
             const colors = S.theme.current();
-            button.setStyleInline(self.cx.allocator, .{ .background = colors.action_accent, .gradient = .{ .from = colors.action_accent, .to = colors.action_accent_2, .direction = .diagonal }, .text_color = S.theme.actionForeground(colors.action_accent) });
+            button.setStyleInline(self.cx.allocator, .{ .background = colors.action_accent, .text_color = S.theme.actionForeground(colors.action_accent) });
             paintTextColor(button, S.theme.actionForeground(colors.action_accent));
         }
         if (self.test_signature) |signature| if (signature != self.testSignature()) {
@@ -295,11 +295,11 @@ pub const Editor = struct {
         popup.content.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .gap = 4 });
         self.catalog_query = try popup.scope.createText("", .{});
         var search = try ui.widgets.Input(.{ .value = self.catalog_query.?, .placeholder = "搜索模型或输入模型 ID", .on_change = cx.on(Editor, self, filterCandidates), .on_submit = cx.on(Editor, self, commitQuery) }).mountResult(popup.scope, cx);
-        @import("../ui/app_theme.zig").styleInput(search);
         search.input_container.setStyleInline(cx.allocator, S.providerInput(0, 32));
         search.input_container.meta.ownership.meta.test_id = "settings.ai.model.id";
         search.node.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .px = 32 }, .flex_shrink = 0 });
         S.tuneInput(&search);
+        @import("../ui/search_glass.zig").bindInput(search);
         search.node.behavior.events.capture_context = self;
         search.node.behavior.events.on_event_capture = catalogKey;
         self.inputs[0] = search;

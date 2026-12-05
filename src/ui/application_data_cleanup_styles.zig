@@ -6,7 +6,7 @@ pub const width: f32 = 520;
 pub const height: f32 = 300;
 pub const max_height: f32 = 360;
 pub fn dialog(viewport_width: f32) ui.BoxStyle {
-    return .{ .width = .{ .px = @min(width, @max(1, viewport_width - 32)) }, .height = .{ .px = height }, .padding = .ZERO, .background = theme.current().overlay, .glass = theme.overlayGlass(), .border = .{ .width = 0, .radius = 14 }, .shadow = .{ .offset_y = 24, .blur = 32, .color = theme.current().shadow } };
+    return .{ .width = .{ .px = @min(width, @max(1, viewport_width - 32)) }, .height = .{ .px = height }, .padding = .ZERO, .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 14 }, .shadow = theme.floatingPaneShadow() };
 }
 pub fn body() ui.BoxStyle {
     return .{ .width = .fill(), .height = .fill(), .direction = .column, .padding = .{ .left = 12, .right = 12, .top = 12, .bottom = 12 }, .gap = 8 };
@@ -22,7 +22,11 @@ pub fn text(size: f32, line: f32, weight: u16) ui.TextStyle {
 }
 pub fn button(primary: bool, disabled: bool) ui.BoxStyle {
     var result = record.button(primary, primary);
-    if (disabled) result.opacity = 0.45;
+    if (disabled) {
+        if (primary) {
+            result.background = theme.states().disabled.withAlpha(255);
+        } else result.opacity = 0.45;
+    }
     return result;
 }
 pub fn warning() ui.Color {

@@ -334,7 +334,7 @@ pub const View = struct {
             if (index == 1 or index == 4 or index == 5 or index == 6) self.selector_hints[index] = try scope.createText(names[index], .{});
             const accessible_name: ui.Source([]const u8) = if (self.selector_hints[index]) |hint| .{ .signal = hint } else .{ .value = names[index] };
             const toggle_context = try scope.createState(Toggle, .{ .view = self, .kind = @fromBackingInt(@intCast(index)) });
-            const button = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = accessible_name, .disabled = self.disabled[index], .base_style = self.button_styles[index], .hover_style = self.hover_style, .on_click = cx.on(Toggle, toggle_context, Toggle.click) }).mount(scope, cx);
+            const button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = index == 0, .a11y_label = accessible_name, .disabled = self.disabled[index], .base_style = self.button_styles[index], .hover_style = self.hover_style, .on_click = cx.on(Toggle, toggle_context, Toggle.click) }).mount(scope, cx);
             prepareCustomButton(button, if (index == 0) .center else .start, cx.allocator);
             button.setStyleInline(cx.allocator, .{ .flex_shrink = 0 });
             button.meta.ownership.meta.test_id = switch (index) {

@@ -27,6 +27,7 @@ pub const ShapeTextOpts = struct {
     font_family_id: u16 = 0,
     use_monospace: bool = false,
     use_symbols: bool = false,
+    font_ligatures: ?bool = null,
 };
 
 /// Trim to the longest complete UTF-8/WTF-8 storage prefix.
@@ -57,6 +58,7 @@ pub fn shapingKey(opts: ShapeTextOpts) ShapingKey {
     hasher.update(&weight_buf);
     const italic_byte: [1]u8 = .{if (opts.use_italic) 1 else 0};
     hasher.update(&italic_byte);
+    if (opts.font_ligatures) |enabled| hasher.update(&.{@intFromBool(enabled)});
     var fam_hasher = std.hash.Wyhash.init(0x46414d49); // "FAMI"
     fam_hasher.update(opts.font_family);
     fam_hasher.update(std.mem.asBytes(&opts.font_family_id));
@@ -175,4 +177,15 @@ test "validUtf8Prefix: WTF8 storage remains complete for native projection" {
     try std.testing.expectEqualStrings(stored, validUtf8Prefix(stored));
     try std.testing.expectEqualStrings(stored, validUtf8Prefix(stored ++ "\xed\xa0"));
     try std.testing.expect(!utf8.isValid(stored));
+}
+
+test "shapingKey distinguishes default and explicitly enabled or disabled ligatures" {
+    const base = ShapeTextOpts{ .text = "fi", .font_family = "Times New Roman", .font_size = 16 };
+    var enabled = base;
+    enabled.font_ligatures = true;
+    var disabled = base;
+    disabled.font_ligatures = false;
+    try std.testing.expect(!ShapingKey.eq(shapingKey(base), shapingKey(enabled)));
+    try std.testing.expect(!ShapingKey.eq(shapingKey(base), shapingKey(disabled)));
+    try std.testing.expect(!ShapingKey.eq(shapingKey(enabled), shapingKey(disabled)));
 }

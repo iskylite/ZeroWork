@@ -85,7 +85,6 @@ pub const Host = struct {
         const close_hint = try @import("control_hint.zig").mount(cx, scope, close_button, "关闭历史列表（Esc）", .{ .id = "history.close.tooltip", .layout = .{ .width = .{ .px = 22 }, .height = .{ .px = 22 }, .flex_shrink = 0 } });
         try head.appendChild(cx.allocator, close_hint.wrapper);
         const query_input = try ui.widgets.Input(.{ .placeholder = "搜索主机、用户或地址", .leading_icon_asset = ui.icons.search, .on_change = cx.on(Host, self, queryChanged), .on_submit = cx.on(Host, self, submit) }).mountResult(scope, cx);
-        theme.styleInput(query_input);
         query_input.state.font_size = 13;
         query_input.state.line_height = 19.5;
         query_input.state.char_width = 7.8;
@@ -100,6 +99,7 @@ pub const Host = struct {
         query_input.input_container.meta.ownership.meta.test_id = "history.search";
         query_input.node.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .px = 36 }, .flex_shrink = 0 });
         query_input.input_container.setStyleInline(cx.allocator, .{ .height = .{ .px = 36 }, .background = theme.popupInset(), .border = .{ .width = 0, .radius = 8 } });
+        @import("search_glass.zig").bindInput(query_input);
         try card.appendChild(cx.allocator, query_input.node);
         const filters = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 28 }, .margin = .{ .top = 10 }, .direction = .row, .align_items = .center, .gap = 4, .flex_shrink = 0 }, .{});
         try card.appendChild(cx.allocator, filters);
@@ -633,7 +633,7 @@ pub const Host = struct {
             self.colors = theme.current();
             if (self.message_warning) self.message.setTextColor(historyWarningInk());
         }
-        const glass = theme.overlayGlass();
+        const glass = theme.floatingPaneGlass();
         if (self.card.style.glass_params() == null or self.card.style.glass_params().?.backdrop_blur != glass.backdrop_blur) self.card.setStyleInline(self.allocator, .{ .glass = glass });
         if (self.viewport_width != self.cx.viewport.width or self.viewport_height != self.cx.viewport.height) self.resize();
         if (self.needs_rebuild) self.rebuild() catch |err| self.report(err);

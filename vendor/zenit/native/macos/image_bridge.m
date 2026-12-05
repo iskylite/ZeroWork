@@ -94,12 +94,13 @@ void macos_free_image_data(uint8_t* data) {
 }
 
 /// write RGBA8 pixels to PNG file. returns 0 success, -1 param error, -2 encode fail, -3 disk fail.
-int macos_write_png_from_rgba(
+int macos_write_png_from_rgba_color_space(
     const char* path_cstr,
     const uint8_t* rgba,
     uint32_t width,
     uint32_t height,
-    uint32_t bytes_per_row
+    uint32_t bytes_per_row,
+    int display_p3
 ) {
     @autoreleasepool {
         if (!path_cstr || !rgba || width == 0 || height == 0 || bytes_per_row < width * 4) return -1;
@@ -125,7 +126,8 @@ int macos_write_png_from_rgba(
         // decode side (macos_decode_image_file) outputs sRGB pixels; must tag sRGB here too, else
         // decode->encode roundtrip stacks one GenericRGB<->sRGB conversion, pixel values drift
         // (image fades). retag only changes tag, not pixels.
-        rep = [rep bitmapImageRepByRetaggingWithColorSpace:[NSColorSpace sRGBColorSpace]];
+        NSColorSpace *colorSpace = display_p3 ? NSColorSpace.displayP3ColorSpace : NSColorSpace.sRGBColorSpace;
+        rep = [rep bitmapImageRepByRetaggingWithColorSpace:colorSpace];
         if (!rep) return -2;
 
         NSDictionary *props = @{};
@@ -135,6 +137,12 @@ int macos_write_png_from_rgba(
         if (![png writeToFile:path atomically:YES]) return -3;
         return 0;
     }
+}
+
+int macos_write_png_from_rgba(
+    const char *path, const uint8_t *rgba, uint32_t width, uint32_t height, uint32_t bytes_per_row
+) {
+    return macos_write_png_from_rgba_color_space(path, rgba, width, height, bytes_per_row, 0);
 }
 
 // ===== async download + file decode (background thread) =====

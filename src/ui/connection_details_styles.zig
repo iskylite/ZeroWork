@@ -19,7 +19,7 @@ pub fn height(hops: usize) f32 {
 }
 pub fn panel(h: f32, viewport_width: f32) ui.BoxStyle {
     const c = theme.current();
-    return .{ .width = .{ .px = @min(width, @max(0, viewport_width - margin * 2)) }, .height = .{ .px = h }, .direction = .column, .padding = ui.Padding.all(16), .gap = 0, .background = c.overlay, .glass = theme.overlayGlass(), .border = .{ .radius = 11 }, .shadow = .{ .offset_y = 24, .blur = 32, .color = c.shadow } };
+    return .{ .width = .{ .px = @min(width, @max(0, viewport_width - margin * 2)) }, .height = .{ .px = h }, .direction = .column, .padding = ui.Padding.all(16), .gap = 0, .background = c.overlay, .glass = theme.popoverGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 11 }, .shadow = .{ .offset_y = 24, .blur = 32, .color = c.shadow } };
 }
 pub fn wrapper() ui.BoxStyle {
     return .{ .position = .absolute, .width = .{ .px = 0 }, .height = .{ .px = 0 } };
@@ -128,7 +128,7 @@ pub fn fade() ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .px = 72 }, .position = .absolute, .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 } }, .gradient = .{ .from = c.well_border.withAlpha(48), .to = ui.Color.lerp(c.surface_1, c.overlay, 0.6) }, .border = .{ .radius = 14 }, .hit_behavior = .pass_through, .z_index = -1 };
 }
 pub fn nodePanel(viewport: ui.Size) ui.BoxStyle {
-    return .{ .width = .{ .px = @min(node_width, @max(160, viewport.width - margin * 2)) }, .height = .{ .px = @min(node_height, @max(160, viewport.height - margin * 2)) }, .direction = .column, .gap = 0, .padding = .{}, .background = theme.current().overlay, .glass = theme.overlayGlass(), .border = .{ .radius = 14 }, .overflow_hidden = true };
+    return .{ .width = .{ .px = @min(node_width, @max(160, viewport.width - margin * 2)) }, .height = .{ .px = @min(node_height, @max(160, viewport.height - margin * 2)) }, .direction = .column, .gap = 0, .padding = .{}, .background = theme.current().overlay, .glass = theme.popoverGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 14 }, .overflow_hidden = true };
 }
 // Figma 358:1349121 (route status action): 28×26, r7,
 // 14×14 network icon at (7,6). Default is transparent; hover is theme well.

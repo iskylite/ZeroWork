@@ -288,6 +288,7 @@ pub const View = struct {
         S.repaint(self.root, self.paint_colors);
         self.paint_colors = S.theme.current();
         for (self.panes) |pane| {
+            pane.toolbar.setStyleInline(self.cx.allocator, S.toolbar(self.cx.tokens));
             pane.stale_notice.setTextColor(S.theme.current().warn_ink);
             pane.stale_notice.setStyleInline(self.cx.allocator, S.staleNotice());
             pane.paint.set(pane.paint.peek() +% 1);
@@ -559,6 +560,7 @@ pub const Pane = struct {
         self.root.meta.ownership.meta.test_id = if (side == .local) "files.local" else "files.remote";
         self.toolbar = try ui.boxStyled(cx, S.toolbar, .{});
         self.toolbar.meta.ownership.meta.test_id = "files.toolbar";
+        self.toolbar.meta.ownership.meta.component_name = "WorkspaceGlass";
         try self.root.appendChild(cx.allocator, self.toolbar);
         const top = try ui.box(cx, S.line(32), .{});
         try self.toolbar.appendChild(cx.allocator, top);
@@ -634,6 +636,7 @@ pub const Pane = struct {
         self.filter.input_container.setStyleInline(cx.allocator, S.pathInput());
         self.filter.input_container.meta.ownership.meta.test_id = "files.filter";
         try filter_field.appendChild(cx.allocator, self.filter.node);
+        try @import("search_glass.zig").bindWell(cx, scope, filter_field, self.filter);
         _ = try self.button(filter_row, "plus", "新建文件夹", .new_folder, self.mkdir_disabled, 32);
         self.context_button = try self.button(filter_row, "ellipsis", "当前文件操作", .context, null, 32);
         self.stale_notice = try label(cx, self.root, S.staleText, "上次列表 · 已过期");

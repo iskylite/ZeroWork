@@ -187,7 +187,7 @@ pub const View = struct {
         self.cx.scheduleRedrawAfterNs(500 * std.time.ns_per_ms);
         if (self.signature != hasher.final() or self.active_id != id or !std.meta.eql(self.colors, S.theme.current())) {
             self.colors = S.theme.current();
-            self.root.setStyleInline(self.cx.allocator, .{ .background = self.colors.overlay, .glass = S.theme.overlayGlass() });
+            self.root.setStyleInline(self.cx.allocator, .{ .background = self.colors.overlay, .glass = S.theme.popoverGlass() });
             self.signature = hasher.final();
             self.active_id = id;
             try self.rebuild(terminal_node, commands, tab.titleSlice());

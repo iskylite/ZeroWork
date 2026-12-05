@@ -32,6 +32,7 @@ pub const ControlSize = control_shell.ControlSize;
 // Primitives.
 pub const button = @import("button/mod.zig");
 pub const Button = button.Button;
+pub const button_material = @import("button/material.zig");
 pub const ButtonVariant = ControlVariant;
 pub const ButtonSize = ControlSize;
 

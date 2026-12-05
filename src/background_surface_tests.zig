@@ -325,7 +325,7 @@ test "global background remains the only image through floating card move resize
     _ = w.cx.render();
     try std.testing.expectEqual(children, w.card.children.items.len);
     try std.testing.expectEqual(hooks, w.cx.after_layout_hooks.items.len);
-    try std.testing.expectEqual(@as(f32, 16), w.card.style.backdrop_blur());
+    try std.testing.expectEqual(theme.floatingPaneGlass().backdrop_blur, w.card.style.backdrop_blur());
     try std.testing.expect(!w.card.style.glass_params().?.capture_current_target);
     try std.testing.expect(find(w.card, "appearance.surface") == null);
     for ([_]assets.Fit{ .fill, .fit, .center, .tile }) |fit| {

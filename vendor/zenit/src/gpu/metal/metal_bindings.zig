@@ -406,6 +406,7 @@ pub extern "c" fn metal_texture_read_bgra8(texture: *MTLTexture, out_bytes: [*]u
 // Write image (image_bridge.m): encode RGBA8 pixels as PNG to disk. Return 0 on
 // success, negative on failure. Used for e2e screenshot verification.
 pub extern "c" fn macos_write_png_from_rgba(path_cstr: [*:0]const u8, rgba: [*]const u8, width: c_uint, height: c_uint, bytes_per_row: c_uint) c_int;
+pub extern "c" fn macos_write_png_from_rgba_color_space(path_cstr: [*:0]const u8, rgba: [*]const u8, width: c_uint, height: c_uint, bytes_per_row: c_uint, display_p3: c_int) c_int;
 
 // Command Queue
 pub extern "c" fn metal_command_queue_command_buffer(queue: *MTLCommandQueue) ?*MTLCommandBuffer;

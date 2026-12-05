@@ -20,6 +20,10 @@ pub fn takeShapeStats() ShapeStats {
 pub const GlyphBitmap = types.GlyphBitmap;
 pub const ShapedGlyph = types.ShapedGlyph;
 
+fn nativeLigatures(value: ?bool) c_int {
+    return if (value) |enabled| @intFromBool(enabled) else -1;
+}
+
 pub fn releaseFallbackFontRef(font_ref: *anyopaque) void {
     ct.coretext_release_font(font_ref);
 }
@@ -358,6 +362,16 @@ pub const Font = struct {
         boundaries: []const u32,
         out: []types.LineCaretStop,
     ) !types.LineMetrics {
+        return self.lineCaretStopsWithLigatures(text, boundaries, out, null);
+    }
+
+    pub fn lineCaretStopsWithLigatures(
+        self: *const Font,
+        text: []const u8,
+        boundaries: []const u32,
+        out: []types.LineCaretStop,
+        ligatures: ?bool,
+    ) !types.LineMetrics {
         if (boundaries.len == 0 or out.len < boundaries.len) return error.InvalidCaretBuffer;
         const native = try self.allocator.alloc(ct.CoreTextCaretStop, boundaries.len);
         defer self.allocator.free(native);
@@ -370,6 +384,7 @@ pub const Font = struct {
             @intCast(boundaries.len),
             native.ptr,
             &metrics,
+            nativeLigatures(ligatures),
         ) != 0) return error.TextCaretExtractionFailed;
         for (native, 0..) |stop, i| {
             out[i] = .{
@@ -390,8 +405,12 @@ pub const Font = struct {
 
     /// Measure text width using this Font's CTFontRef (perfectly matches rendering).
     pub fn measureWidth(self: *const Font, text: []const u8) f32 {
+        return self.measureWidthWithLigatures(text, null);
+    }
+
+    pub fn measureWidthWithLigatures(self: *const Font, text: []const u8, ligatures: ?bool) f32 {
         if (text.len == 0) return 0;
-        return ct.coretext_measure_text_width_with_font(self.ct_font, text.ptr, @intCast(text.len));
+        return ct.coretext_measure_text_width_with_font(self.ct_font, text.ptr, @intCast(text.len), nativeLigatures(ligatures));
     }
 };
 
@@ -424,6 +443,16 @@ pub const TextShaper = struct {
         font: *Font,
         use_italic: bool,
     ) ![]ShapedGlyph {
+        return self.shapeWithLigatures(text, font, use_italic, null);
+    }
+
+    pub fn shapeWithLigatures(
+        self: *TextShaper,
+        text: []const u8,
+        font: *Font,
+        use_italic: bool,
+        ligatures: ?bool,
+    ) ![]ShapedGlyph {
         var c_glyphs: ?[*]ct.CoreTextShapedGlyph = null;
         var c_count: c_uint = 0;
 
@@ -441,7 +470,8 @@ pub const TextShaper = struct {
             @intCast(text.len),
             &c_glyphs,
             &c_count,
-            if (use_italic) @as(c_int, 1) else @as(c_int, 0),
+            @intFromBool(use_italic),
+            nativeLigatures(ligatures),
         );
 
         if (result != 0) {

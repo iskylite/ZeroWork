@@ -41,7 +41,10 @@ pub fn writeConfig(value: *config.Config, section: []const u8, key: []const u8, 
     }
     if (std.mem.eql(u8, section, "updates") and std.mem.eql(u8, key, "auto_check")) return setBool(&value.updates.auto_check, next);
     if (std.mem.eql(u8, section, "completion") and std.mem.eql(u8, key, "enabled")) return setBool(&value.completion.enabled, next);
-    if (std.mem.eql(u8, section, "ui.materials") and std.mem.eql(u8, key, "blur_px")) return setUnsigned(&value.ui.materials.blur_px, next, 0, 96);
+    if (std.mem.eql(u8, section, "ui.materials")) {
+        if (std.mem.eql(u8, key, "blur_px")) return setUnsigned(&value.ui.materials.blur_px, next, 0, 96);
+        if (std.mem.eql(u8, key, "surface_style")) return setEnum(config.material.SurfaceStyle, &value.ui.materials.surface_style, next);
+    }
     if (std.mem.eql(u8, section, "ui.materials.background")) {
         const background = &value.ui.materials.background;
         if (std.mem.eql(u8, key, "source")) return setEnum(config.material.Source, &background.source, next);
@@ -74,6 +77,18 @@ pub fn writeConfig(value: *config.Config, section: []const u8, key: []const u8, 
         if (std.mem.eql(u8, key, "font_size")) return setUnsigned(&value.ui.font_size, next, 8, 48);
         if (std.mem.eql(u8, key, "font_family")) return setText(&value.ui.font_family, next);
         if (std.mem.eql(u8, key, "line_height")) return setDecimal(&value.ui.line_height, next, 1.0, 3.0);
+        if (std.mem.eql(u8, key, "font_smoothing")) return setBool(&value.ui.font_smoothing, next);
+        if (std.mem.eql(u8, key, "text_linear_correction")) return setBool(&value.ui.text_linear_correction, next);
+        if (std.mem.eql(u8, key, "minimum_contrast")) return setDecimal(&value.ui.minimum_contrast, next, 1, 21);
+        if (std.mem.eql(u8, key, "force_theme_palette")) return setBool(&value.ui.force_theme_palette, next);
+        if (std.mem.eql(u8, key, "use_display_p3")) return setBool(&value.ui.use_display_p3, next);
+        if (std.mem.eql(u8, key, "letter_spacing")) return setDecimal(&value.ui.letter_spacing, next, -1, 4);
+        if (std.mem.eql(u8, key, "font_ligatures")) return setBool(&value.ui.font_ligatures, next);
+        if (std.mem.eql(u8, key, "padding_fill")) return setBool(&value.ui.padding_fill, next);
+        if (std.mem.eql(u8, key, "copy_pulse")) return setBool(&value.ui.copy_pulse, next);
+        if (std.mem.eql(u8, key, "smooth_scroll")) return setBool(&value.ui.smooth_scroll, next);
+        if (std.mem.eql(u8, key, "toolbar_behavior")) return setEnum(config.ToolbarBehavior, &value.ui.toolbar_behavior, next);
+        if (std.mem.eql(u8, key, "density")) return setEnum(config.Density, &value.ui.density, next);
     } else if (std.mem.eql(u8, section, "ssh")) {
         if (std.mem.eql(u8, key, "connect_timeout_sec")) return setUnsigned(&value.ssh.connect_timeout_sec, next, 1, 65535);
         if (std.mem.eql(u8, key, "term")) return setText(&value.ssh.term, next);
@@ -143,6 +158,7 @@ pub fn writeConfig(value: *config.Config, section: []const u8, key: []const u8, 
         if (std.mem.eql(u8, key, "reconnect")) return setBool(&value.notify.reconnect, next);
         if (std.mem.eql(u8, key, "ai_ready")) return setBool(&value.notify.ai_ready, next);
         if (std.mem.eql(u8, key, "bell")) return setBool(&value.notify.bell, next);
+        if (std.mem.eql(u8, key, "position")) return setEnum(config.NotificationPosition, &value.notify.position, next);
         if (std.mem.eql(u8, key, "tab_dot")) return setBool(&value.notify.tab_dot, next);
         if (std.mem.eql(u8, key, "quiet_hours")) return setText(&value.notify.quiet_hours, next);
     }
@@ -197,7 +213,10 @@ fn setBackoff(target: *[5]u8, next: Value) WriteError!void {
 }
 
 pub fn read(value: config.Config, section: []const u8, key: []const u8) ?Value {
-    if (std.mem.eql(u8, section, "ui.materials") and std.mem.eql(u8, key, "blur_px")) return .{ .unsigned = value.ui.materials.blur_px };
+    if (std.mem.eql(u8, section, "ui.materials")) {
+        if (std.mem.eql(u8, key, "blur_px")) return .{ .unsigned = value.ui.materials.blur_px };
+        if (std.mem.eql(u8, key, "surface_style")) return .{ .text = @tagName(value.ui.materials.surface_style) };
+    }
     if (std.mem.eql(u8, section, "ui.materials.background")) {
         const background = value.ui.materials.background;
         if (std.mem.eql(u8, key, "source")) return .{ .text = @tagName(background.source) };
@@ -225,6 +244,18 @@ pub fn read(value: config.Config, section: []const u8, key: []const u8) ?Value {
         if (std.mem.eql(u8, key, "font_size")) return .{ .unsigned = value.ui.font_size };
         if (std.mem.eql(u8, key, "font_family")) return .{ .text = value.ui.font_family };
         if (std.mem.eql(u8, key, "line_height")) return .{ .decimal = value.ui.line_height };
+        if (std.mem.eql(u8, key, "font_smoothing")) return .{ .boolean = value.ui.font_smoothing };
+        if (std.mem.eql(u8, key, "text_linear_correction")) return .{ .boolean = value.ui.text_linear_correction };
+        if (std.mem.eql(u8, key, "minimum_contrast")) return .{ .decimal = value.ui.minimum_contrast };
+        if (std.mem.eql(u8, key, "force_theme_palette")) return .{ .boolean = value.ui.force_theme_palette };
+        if (std.mem.eql(u8, key, "use_display_p3")) return .{ .boolean = value.ui.use_display_p3 };
+        if (std.mem.eql(u8, key, "letter_spacing")) return .{ .decimal = value.ui.letter_spacing };
+        if (std.mem.eql(u8, key, "font_ligatures")) return .{ .boolean = value.ui.font_ligatures };
+        if (std.mem.eql(u8, key, "padding_fill")) return .{ .boolean = value.ui.padding_fill };
+        if (std.mem.eql(u8, key, "copy_pulse")) return .{ .boolean = value.ui.copy_pulse };
+        if (std.mem.eql(u8, key, "smooth_scroll")) return .{ .boolean = value.ui.smooth_scroll };
+        if (std.mem.eql(u8, key, "toolbar_behavior")) return .{ .text = @tagName(value.ui.toolbar_behavior) };
+        if (std.mem.eql(u8, key, "density")) return .{ .text = @tagName(value.ui.density) };
     } else if (std.mem.eql(u8, section, "ssh")) {
         if (std.mem.eql(u8, key, "connect_timeout_sec")) return .{ .unsigned = value.ssh.connect_timeout_sec };
         if (std.mem.eql(u8, key, "term")) return .{ .text = value.ssh.term };
@@ -282,6 +313,7 @@ pub fn read(value: config.Config, section: []const u8, key: []const u8) ?Value {
         if (std.mem.eql(u8, key, "reconnect")) return .{ .boolean = value.notify.reconnect };
         if (std.mem.eql(u8, key, "ai_ready")) return .{ .boolean = value.notify.ai_ready };
         if (std.mem.eql(u8, key, "bell")) return .{ .boolean = value.notify.bell };
+        if (std.mem.eql(u8, key, "position")) return .{ .text = @tagName(value.notify.position) };
         if (std.mem.eql(u8, key, "tab_dot")) return .{ .boolean = value.notify.tab_dot };
         if (std.mem.eql(u8, key, "quiet_hours")) return .{ .text = value.notify.quiet_hours };
     }

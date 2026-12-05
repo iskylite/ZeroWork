@@ -647,7 +647,7 @@ fn ensureBeforeRenderTicked(self: *Cx) void {
     self.before_render_time_ms = self.frame_time_ms;
 }
 
-fn renderVisualLine(context: *anyopaque, content: []const u8, font_size: f32, font_weight: u16, italic: bool, family: u16, mono: bool, symbols: bool) ?text_core_module.VisualLine {
+fn renderVisualLine(context: *anyopaque, content: []const u8, font_size: f32, font_weight: u16, italic: bool, family: u16, mono: bool, symbols: bool, font_ligatures: ?bool) ?text_core_module.VisualLine {
     const self: *Cx = @ptrCast(@alignCast(context));
     return self.text.visualLine(.{
         .text = content,
@@ -658,5 +658,6 @@ fn renderVisualLine(context: *anyopaque, content: []const u8, font_size: f32, fo
         .font_family_id = family,
         .use_monospace = mono,
         .use_symbols = symbols,
+        .font_ligatures = font_ligatures,
     }) catch null;
 }

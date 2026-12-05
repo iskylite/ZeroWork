@@ -4,7 +4,7 @@ const theme = @import("app_theme.zig");
 const float = @import("../ai/float_model.zig");
 pub const ButtonStyle = @FieldType(ui.widgets.ControlShellConfig, "style");
 pub fn panel(_: *const ui.ThemeTokens) ui.BoxStyle {
-    return .{ .hit_behavior = .@"opaque", .width = .{ .px = 600 }, .height = .{ .px = float.default_height }, .direction = .column, .padding = ui.Padding.all(1), .background = theme.current().overlay, .glass = theme.overlayGlass(), .border = .{ .width = 0, .radius = 14 }, .shadows = ui.ShadowList.of(&.{.{ .color = ui.Color.rgba(0, 0, 0, 119), .blur = 48, .offset_y = 18 }}), .overflow = .hidden };
+    return .{ .hit_behavior = .@"opaque", .width = .{ .px = 600 }, .height = .{ .px = float.default_height }, .direction = .column, .padding = ui.Padding.all(1), .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 14 }, .shadow = theme.floatingPaneShadow(), .overflow = .hidden };
 }
 /// The same retained panel moves between a floating overlay and an inline
 /// workspace page. Move its *material role* with it; otherwise the material
@@ -19,11 +19,25 @@ pub fn panelMaterial(cx: *ui.Cx, node: *ui.Node, embedded: bool) void {
             node.style.ensureExtPanic(cx.allocator).glass = null;
             node.markRenderDirty();
         }
-        node.setStyleInline(cx.allocator, .{ .background = theme.current().surface_1, .shadows = ui.ShadowList.of(&.{}), .shadow = .{ .color = ui.Color.TRANSPARENT } });
+        node.setStyleInline(cx.allocator, .{ .background = theme.current().surface_1, .border_width = 0, .shadows = ui.ShadowList.of(&.{}), .shadow = .{ .color = ui.Color.TRANSPARENT } });
     } else {
         layers.card(node, .overlay);
-        node.setStyleInline(cx.allocator, .{ .background = theme.current().overlay, .glass = theme.overlayGlass(), .shadows = ui.ShadowList.of(&.{theme.floatingShadow()}) });
+        node.setStyleInline(cx.allocator, .{ .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 14 }, .shadows = ui.ShadowList.of(&.{theme.floatingPaneShadow()}) });
     }
+}
+pub fn dockMaterial(cx: *ui.Cx, node: *ui.Node) void {
+    const name = "WorkspaceGlass";
+    if (node.meta.ownership.meta.component_name == null or !@import("std").mem.eql(u8, node.meta.ownership.meta.component_name.?, name)) {
+        node.meta.ownership.meta.component_name = name;
+        node.invalidateTreeStructure();
+    }
+    const c = theme.current();
+    node.setStyleInline(cx.allocator, .{
+        .background = c.surface_1,
+        .glass = theme.sidebarGlass(),
+        .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = if (theme.density() == .compact) 10 else 14 },
+        .shadows = ui.ShadowList.of(&.{.{ .blur = 8, .offset_y = 3, .color = c.shadow }}),
+    });
 }
 pub fn dockPadding() ui.Padding {
     // Reserve the floating header's top breathing room without its move handle.
@@ -264,5 +278,5 @@ pub fn workspaceDetails(_: *const ui.ThemeTokens) ui.TextStyle {
     return .{ .font_size = 11, .line_height = 16.0 / 11.0, .color = theme.current().fg_2, .wrap = .char };
 }
 pub fn workspacePopup(_: *const ui.ThemeTokens) ui.BoxStyle {
-    return .{ .background = theme.current().overlay, .glass = theme.overlayGlass(), .border = .{ .radius = 11 }, .shadow = .{ .offset_y = 12, .blur = 24, .color = theme.current().shadow } };
+    return .{ .background = theme.current().overlay, .glass = theme.popoverGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 11 }, .shadow = .{ .offset_y = 12, .blur = 24, .color = theme.current().shadow } };
 }

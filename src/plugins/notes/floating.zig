@@ -89,6 +89,7 @@ pub const View = struct {
         breadcrumb_style.gap = 6;
         breadcrumb_style.padding = .{ .left = 8, .right = 8 };
         const breadcrumb = try ui.box(cx, breadcrumb_style, .{});
+        breadcrumb.meta.ownership.meta.component_name = "WorkspaceGlass";
         breadcrumb.meta.ownership.meta.test_id = "notes.floating.breadcrumb";
         try breadcrumb.children.ensureUnusedCapacity(cx.allocator, 4);
         try header_row.appendChild(cx.allocator, breadcrumb);
@@ -112,11 +113,13 @@ pub const View = struct {
         }, .{});
         actions.meta.ownership.meta.test_id = "notes.floating.actions";
         const editing = try ui.box(cx, S.floatingIsland(), .{});
+        editing.meta.ownership.meta.component_name = "WorkspaceGlass";
         editing.meta.ownership.meta.test_id = "notes.floating.editing";
         editing.setDisplay(.none);
         try editing.children.ensureUnusedCapacity(cx.allocator, 6);
         try actions.appendChild(cx.allocator, editing);
         const document = try ui.box(cx, S.floatingIsland(), .{});
+        document.meta.ownership.meta.component_name = "WorkspaceGlass";
         document.meta.ownership.meta.test_id = "notes.floating.document";
         try actions.appendChild(cx.allocator, document);
         const document_tools = try ui.box(cx, .{ .direction = .row, .align_items = .center }, .{});
@@ -126,9 +129,11 @@ pub const View = struct {
         try directory_tools.children.ensureUnusedCapacity(cx.allocator, 2);
         try document.appendChild(cx.allocator, directory_tools);
         const window_tools = try ui.box(cx, S.floatingIsland(), .{});
+        window_tools.meta.ownership.meta.component_name = "WorkspaceGlass";
         window_tools.meta.ownership.meta.test_id = "notes.floating.window";
         try actions.appendChild(cx.allocator, window_tools);
         const more = try ui.box(cx, S.floatingIsland(), .{});
+        more.meta.ownership.meta.component_name = "WorkspaceGlass";
         more.setDisplay(.none);
         try header_row.appendChild(cx.allocator, more);
         try header_row.appendChild(cx.allocator, actions);
@@ -501,7 +506,8 @@ pub const View = struct {
                         ui.Color.lerp(colors.overlay.withAlpha(255), colors.fg_1, 12.0 / 255.0)
                     else
                         S.floatingIslandFill(),
-                    .border = .{ .radius = S.floating_island_height / 2, .width = 0.7, .color = S.floatingDivider() },
+                    .glass = theme.chromeIslandGlass(),
+                    .border = .{ .radius = S.floating_island_height / 2, .width = 0.75, .color = theme.glassRim() },
                 });
             }
         }

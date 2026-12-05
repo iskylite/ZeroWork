@@ -430,7 +430,7 @@ pub const App = struct {
         return selector.resolveFonts(content, .{ .stack_mode_override = if (self.fallback_stack != null) true else null, .font_size = size, .font_weight = weight, .use_italic = italic, .use_monospace = mono, .font_family = family }).shapingFont();
     }
 
-    fn measureFontProps(raw: *anyopaque, content: []const u8, size: f32, weight: u16, italic: bool, mono: bool, family: u16, symbols: bool, cell: f32) ?f32 {
+    fn measureFontProps(raw: *anyopaque, content: []const u8, size: f32, weight: u16, italic: bool, mono: bool, family: u16, symbols: bool, cell: f32, _: ?bool) ?f32 {
         const self: *App = @ptrCast(@alignCast(raw));
         const selector = self.painter.fonts orelse &self.font_selector;
         if (self.cx.text.font_ranges_fn != null) {

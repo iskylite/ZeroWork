@@ -64,6 +64,7 @@ pub const RoutePicker = struct {
             .on_change = cx.on(RoutePicker, self, queryChanged),
             .on_submit = cx.on(RoutePicker, self, submit),
         }).mountResult(popup.scope, cx);
+        @import("../../ui/search_glass.zig").bindInput(self.input);
         self.input.input_container.meta.ownership.meta.test_id = "wizard.route.search";
         try popup.content.appendChild(cx.allocator, self.input.node);
         self.list = try ui.widgets.ScrollArea(.{ .direction = .vertical, .rubber_band_y = false }).mount(popup.scope, cx);
