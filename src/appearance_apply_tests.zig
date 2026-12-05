@@ -34,10 +34,10 @@ test "appearance publishes revisions once after shared Save and merges an immedi
     immediate_value.ui.theme = "light";
     var immediate = try target.prepare(immediate_value);
     defer immediate.deinit();
-    var preview = try appearance.prepare(std.testing.allocator, &registry, &immediate, null, metrics(14), null, null);
+    var preview = try appearance.prepare(std.testing.allocator, &registry, &immediate, null, metrics(13), null, null);
     defer preview.deinit();
     try std.testing.expect(state.snapshot == null);
-    try std.testing.expectApproxEqAbs(@as(f32, 21), preview.layout.line_pixels, 0.00001);
+    try std.testing.expectApproxEqAbs(@as(f32, 19.5), preview.layout.line_pixels, 0.00001);
     try state.commit(std.testing.io, tmp.dir, &registry, &target, &immediate, &preview, null);
     const theme_revision = state.theme_revision;
     const material_revision = state.material_revision;
@@ -75,7 +75,7 @@ test "appearance Save disk failure retains draft resources and does not publish"
     defer save.deinit();
     var state: appearance.State = .{ .allocator = std.testing.allocator };
     defer state.deinit();
-    var prepared = try appearance.prepare(std.testing.allocator, &registry, &save.prepared, null, metrics(14), null, null);
+    var prepared = try appearance.prepare(std.testing.allocator, &registry, &save.prepared, null, metrics(13), null, null);
     defer prepared.deinit();
     try std.testing.expectError(error.NotDir, state.completeSettings(std.testing.io, tmp.dir, &registry, &draft, &target, &save, &prepared, null));
     try std.testing.expect(state.snapshot == null);
@@ -105,7 +105,7 @@ test "appearance image preflight failure and enabled unprepared assets cannot co
         }
     };
     var context: u8 = 0;
-    try std.testing.expectError(error.TextureAllocationFailed, appearance.prepare(std.testing.allocator, &registry, &prepared, null, metrics(14), &asset, .{ .context = &context, .check = Reject.check }));
+    try std.testing.expectError(error.TextureAllocationFailed, appearance.prepare(std.testing.allocator, &registry, &prepared, null, metrics(13), &asset, .{ .context = &context, .check = Reject.check }));
     try std.testing.expectEqual(@as(usize, 4), asset.image.pixels.len);
     try std.testing.expect(!prepared.background_ready);
     try std.testing.expect(!target.value.ui.materials.background.enabled);
@@ -125,7 +125,7 @@ test "appearance prepared image and config publish together and keep image alpha
     var asset = try testAsset(1, 2, candidate.ui.materials.background.path);
     var asset_owned = true;
     defer if (asset_owned) asset.deinit(std.testing.allocator);
-    var projection = try appearance.prepare(std.testing.allocator, &registry, &prepared, null, metrics(14), &asset, null);
+    var projection = try appearance.prepare(std.testing.allocator, &registry, &prepared, null, metrics(13), &asset, null);
     asset_owned = false;
     defer projection.deinit();
     var state: appearance.State = .{ .allocator = std.testing.allocator };
@@ -186,7 +186,7 @@ test "appearance materials preserve precise defaults escaped path axes and fract
     var value: config.Config = .{};
     try std.testing.expectEqualStrings("dark", value.ui.theme);
     try std.testing.expectEqualStrings("Monaco", value.ui.font_family);
-    try std.testing.expectEqual(@as(u8, 14), value.ui.font_size);
+    try std.testing.expectEqual(@as(u8, 13), value.ui.font_size);
     try std.testing.expectEqual(@as(f32, 1.5), value.ui.line_height);
     try std.testing.expectEqualStrings("sauber", config.resetDefaults().ui.theme);
     value.ui.materials = .{ .blur_px = 96, .background = .{ .path = "/tmp/图;#\"\\\n.png", .fit = .tile, .alignment_x = .right, .alignment_y = .bottom, .transparency = 12.5 } };
@@ -195,7 +195,7 @@ test "appearance materials preserve precise defaults escaped path axes and fract
     defer loaded.deinit(std.testing.allocator);
     try std.testing.expectEqualDeep(value.ui.materials, loaded.value.ui.materials);
     try std.testing.expectEqual(value.ui.line_height, loaded.value.ui.line_height);
-    try std.testing.expectApproxEqAbs(@as(f32, 21), @as(f32, 14) * loaded.value.ui.line_height, 0.00001);
+    try std.testing.expectApproxEqAbs(@as(f32, 19.5), @as(f32, @floatFromInt(loaded.value.ui.font_size)) * loaded.value.ui.line_height, 0.00001);
 }
 
 fn themeSource() ![]u8 {
@@ -270,7 +270,7 @@ test "appearance staged import requires worker installation before atomic config
     candidate.ui.theme = id;
     var prepared = try target.prepare(candidate);
     defer prepared.deinit();
-    var projection = try appearance.prepare(std.testing.allocator, &registry, &prepared, null, metrics(14), null, null);
+    var projection = try appearance.prepare(std.testing.allocator, &registry, &prepared, null, metrics(13), null, null);
     defer projection.deinit();
     var state: appearance.State = .{ .allocator = std.testing.allocator };
     defer state.deinit();

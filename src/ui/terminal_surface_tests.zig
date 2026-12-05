@@ -2972,3 +2972,159 @@ test "input conflict arbitration pins the exact discardable draft and preserves 
     try std.testing.expectEqual(@as(usize, 1), surface.pending.items.len);
     try std.testing.expectEqual(@as(usize, 0), transport.written.items.len);
 }
+
+test "terminal surface multiline paste in vim focus-reporting mode commits without stale focus-out error" {
+    var transport: FakeTransport = undefined;
+    try transport.init(6, 32);
+    defer transport.deinit();
+    // Exact modes enabled by Vim on startup: alternate screen, bracketed paste, focus events.
+    try transport.controller.feedOutput(owner, 1, "\x1b[?1049h\x1b[?2004h\x1b[?1004halpha\r\nbeta\r\ngamma", 1);
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    var clipboard: TestClipboard = .{};
+    var sdk = TestSdk.init(a, &clipboard, &TestClipboard.vtable, .{ .clipboard = true });
+    cx.system_sdk = &sdk;
+    cx.setViewport(800, 320);
+    const root = try ui.box(cx, .{ .width = .{ .px = 800 }, .height = .{ .px = 320 } }, .{});
+    const portal = try ui.box(cx, .{ .position = .absolute, .width = .{ .px = 800 }, .height = .{ .px = 320 }, .hit_behavior = .pass_through }, .{});
+    var view = try View.mount(cx);
+    try root.appendChild(a, view.root);
+    try root.appendChild(a, portal);
+    cx.root = root;
+    cx.popover_portal_root = portal;
+    defer view.releaseBuffers(cx);
+    try view.bindTerminalService(transport.service());
+    _ = cx.render();
+    cx.setFocus(view.root);
+    _ = try view.refreshTerminalService(owner, true);
+    _ = try view.refreshTerminalService(owner, true);
+    const surface = view.terminal_surface.?;
+    try std.testing.expect(surface.snapshot.?.projection.modes.alternate_screen);
+    try std.testing.expect(surface.snapshot.?.projection.modes.bracketed_paste);
+    try std.testing.expect(surface.snapshot.?.projection.modes.focus_events);
+    transport.written.clearRetainingCapacity();
+
+    const Finder = struct {
+        fn byTestId(node: *ui.Node, id: []const u8) ?*ui.Node {
+            if (node.meta.ownership.meta.test_id) |found| if (std.mem.eql(u8, found, id)) return node;
+            for (node.children.items) |child| if (byTestId(child, id)) |hit| return hit;
+            return null;
+        }
+    };
+
+    // 1. Multi-line copy in alternate screen (Vim) succeeds without error.
+    _ = cx.render();
+    const origin_x = surface.root.globalRect().x + surface.contentPadding().left + surface.bodyX();
+    const origin_y = surface.root.globalRect().y + surface.contentPadding().top;
+    cx.handleMouseDownEx(origin_x, origin_y + 0.5 * surface.options.row_height, .left, .{});
+    cx.handleMouseMoveEx(origin_x + 4 * surface.options.cell_width, origin_y + 1.5 * surface.options.row_height, .{});
+    cx.handleMouseUpEx(origin_x + 4 * surface.options.cell_width, origin_y + 1.5 * surface.options.row_height, .left, .{});
+    try std.testing.expect(surface.error_message == null);
+    try std.testing.expectEqualStrings("alpha\nbeta", clipboard.copied[0..clipboard.copied_len]);
+
+    // 2. Multi-line paste opens scoped modal; layout moves focus to the confirm button.
+    // Refreshing while the modal is open must NOT send FocusOut (\x1b[O]) and invalidate the paste.
+    try view.pasteTerminalText(owner, "first\nsecond");
+    try std.testing.expect(surface.pending_paste != null and surface.modal_open.?.get());
+    for (0..5) |_| {
+        cx.frame_count += 1;
+        cx.frame_time_ms += 16;
+        _ = cx.render();
+    }
+    const confirm_btn = Finder.byTestId(surface.modal.?.dialog, "terminal.paste.confirm").?;
+    try std.testing.expect(cx.focus_manager.getFocused().?.isDescendantOf(surface.modal.?.overlay));
+    _ = try view.refreshTerminalService(owner, true);
+    try std.testing.expectEqualStrings("", transport.written.items);
+    // Clicking "确认插入" commits the paste without StaleInput or error notification.
+    const btn_rect = confirm_btn.globalRect();
+    cx.handleMouseDownEx(btn_rect.x + btn_rect.w * 0.5, btn_rect.y + btn_rect.h * 0.5, .left, .{});
+    cx.handleMouseUpEx(btn_rect.x + btn_rect.w * 0.5, btn_rect.y + btn_rect.h * 0.5, .left, .{});
+    try std.testing.expect(surface.error_message == null);
+    try std.testing.expectEqualStrings("first\nsecond", transport.written.items);
+    try std.testing.expect(surface.pending_paste == null and !surface.modal_open.?.get());
+    // Refreshing before modal focus restoration finishes must not emit spurious FocusOut/FocusIn.
+    _ = try view.refreshTerminalService(owner, true);
+    try std.testing.expectEqualStrings("first\nsecond", transport.written.items);
+    for (0..5) |_| {
+        cx.frame_count += 1;
+        cx.frame_time_ms += 16;
+        _ = cx.render();
+    }
+    try std.testing.expectEqual(@as(?*ui.Node, view.root), cx.focus_manager.getFocused());
+    _ = try view.refreshTerminalService(owner, true);
+    try std.testing.expectEqualStrings("first\nsecond", transport.written.items);
+
+    // 3. Deactivating and reactivating the window while the paste modal is open still commits cleanly.
+    try view.pasteTerminalText(owner, "third\nfourth");
+    for (0..5) |_| {
+        cx.frame_count += 1;
+        cx.frame_time_ms += 16;
+        _ = cx.render();
+    }
+    cx.window_active = false;
+    _ = try view.refreshTerminalService(owner, true);
+    cx.window_active = true;
+    _ = try view.refreshTerminalService(owner, true);
+    try std.testing.expectEqualStrings("first\nsecond", transport.written.items);
+    const btn_rect2 = confirm_btn.globalRect();
+    cx.handleMouseDownEx(btn_rect2.x + btn_rect2.w * 0.5, btn_rect2.y + btn_rect2.h * 0.5, .left, .{});
+    cx.handleMouseUpEx(btn_rect2.x + btn_rect2.w * 0.5, btn_rect2.y + btn_rect2.h * 0.5, .left, .{});
+    try std.testing.expect(surface.error_message == null);
+    try std.testing.expectEqualStrings("first\nsecondthird\nfourth", transport.written.items);
+    for (0..5) |_| {
+        cx.frame_count += 1;
+        cx.frame_time_ms += 16;
+        _ = cx.render();
+    }
+    try std.testing.expectEqual(@as(?*ui.Node, view.root), cx.focus_manager.getFocused());
+    _ = try view.refreshTerminalService(owner, true);
+    try std.testing.expectEqualStrings("first\nsecondthird\nfourth", transport.written.items);
+
+    // 3b. Pressing Enter while the paste modal has focus also confirms and commits cleanly.
+    try view.pasteTerminalText(owner, "enter\nconfirm");
+    for (0..5) |_| {
+        cx.frame_count += 1;
+        cx.frame_time_ms += 16;
+        _ = cx.render();
+    }
+    _ = try view.refreshTerminalService(owner, true);
+    cx.handleKeyDown(.@"return", .{});
+    try std.testing.expect(surface.error_message == null);
+    try std.testing.expectEqualStrings("first\nsecondthird\nfourthenter\nconfirm", transport.written.items);
+    for (0..5) |_| {
+        cx.frame_count += 1;
+        cx.frame_time_ms += 16;
+        _ = cx.render();
+    }
+    _ = try view.refreshTerminalService(owner, true);
+    try std.testing.expectEqualStrings("first\nsecondthird\nfourthenter\nconfirm", transport.written.items);
+
+    // 4. Canceling the paste modal does not emit spurious FocusOut/FocusIn either.
+    try view.pasteTerminalText(owner, "cancel\nme");
+    for (0..5) |_| {
+        cx.frame_count += 1;
+        cx.frame_time_ms += 16;
+        _ = cx.render();
+    }
+    _ = try view.refreshTerminalService(owner, true);
+    const cancel_btn = Finder.byTestId(surface.modal.?.dialog, "terminal.paste.cancel").?;
+    const cancel_rect = cancel_btn.globalRect();
+    cx.handleMouseDownEx(cancel_rect.x + cancel_rect.w * 0.5, cancel_rect.y + cancel_rect.h * 0.5, .left, .{});
+    cx.handleMouseUpEx(cancel_rect.x + cancel_rect.w * 0.5, cancel_rect.y + cancel_rect.h * 0.5, .left, .{});
+    _ = try view.refreshTerminalService(owner, true);
+    for (0..5) |_| {
+        cx.frame_count += 1;
+        cx.frame_time_ms += 16;
+        _ = cx.render();
+    }
+    _ = try view.refreshTerminalService(owner, true);
+    try std.testing.expectEqualStrings("first\nsecondthird\nfourthenter\nconfirm", transport.written.items);
+
+    // 5. Genuine focus loss/gain outside the paste modal still reports \x1b[O] and \x1b[I].
+    cx.setFocus(null);
+    _ = try view.refreshTerminalService(owner, true);
+    try std.testing.expectEqualStrings("first\nsecondthird\nfourthenter\nconfirm\x1b[O", transport.written.items);
+    cx.setFocus(view.root);
+    _ = try view.refreshTerminalService(owner, true);
+    try std.testing.expectEqualStrings("first\nsecondthird\nfourthenter\nconfirm\x1b[O\x1b[I", transport.written.items);
+}

@@ -120,7 +120,7 @@ test "default reset is a draft change and discard restores the saved baseline" {
     model.value.ui.font_size = 22;
     model.original = model.value;
     model.resetDefaults();
-    try std.testing.expectEqual(@as(u8, 14), model.value.ui.font_size);
+    try std.testing.expectEqual(@as(u8, 13), model.value.ui.font_size);
     try std.testing.expectEqual(@as(u8, 22), model.original.ui.font_size);
     try std.testing.expect(model.dirty);
     model.discard();

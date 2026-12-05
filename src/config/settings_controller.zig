@@ -861,7 +861,7 @@ test "settings controller tracks edit errors and discards to its owned baseline"
     try std.testing.expect(controller.last_error == null);
     try std.testing.expectError(error.OutOfRange, controller.editKey("ui", "font_size", .{ .unsigned = 2 }));
     try std.testing.expectEqualStrings("OutOfRange", controller.last_error.?);
-    try std.testing.expectEqual(@as(u8, 14), controller.model.value.ui.font_size);
+    try std.testing.expectEqual(@as(u8, 13), controller.model.value.ui.font_size);
 }
 
 test "settings save uses runtime non-default path and reloads independently of controller" {
@@ -974,23 +974,23 @@ test "restore defaults can be discarded or saved and becomes the new baseline" {
     var controller = try Controller.init(std.testing.allocator, target.value);
     defer controller.deinit();
     controller.resetDefaults();
-    try std.testing.expectEqual(@as(u8, 14), controller.model.value.ui.font_size);
+    try std.testing.expectEqual(@as(u8, 13), controller.model.value.ui.font_size);
     try std.testing.expect(controller.model.dirty);
     try std.testing.expectEqual(@as(u8, 22), target.value.ui.font_size);
     controller.discard();
     try std.testing.expectEqual(@as(u8, 22), controller.model.value.ui.font_size);
     controller.resetDefaults();
     try controller.save(std.testing.io, tmp.dir, &target);
-    try std.testing.expectEqual(@as(u8, 14), target.value.ui.font_size);
+    try std.testing.expectEqual(@as(u8, 13), target.value.ui.font_size);
     try std.testing.expectEqualStrings("Monaco", target.value.ui.font_family);
     try std.testing.expectEqual(@as(f32, 1.5), target.value.ui.line_height);
     try std.testing.expectEqualStrings("bar", target.value.ui.cursor_style);
     try controller.editKey("ui", "font_size", .{ .unsigned = 30 });
     controller.discard();
-    try std.testing.expectEqual(@as(u8, 14), controller.model.value.ui.font_size);
+    try std.testing.expectEqual(@as(u8, 13), controller.model.value.ui.font_size);
     var restarted = try runtime.RuntimeConfig.loadOrDefault(std.testing.io, tmp.dir, std.testing.allocator, "config.toml");
     defer restarted.deinit();
-    try std.testing.expectEqual(@as(u8, 14), restarted.value.ui.font_size);
+    try std.testing.expectEqual(@as(u8, 13), restarted.value.ui.font_size);
 }
 
 test "recorded key map saves in config and default reset remains discardable" {
@@ -1083,7 +1083,7 @@ test "invalid raw stays dirty with last valid preview and reverting becomes clea
     const index = schema.find("ui", "font_size").?;
     try std.testing.expectError(error.InvalidValue, c.editRaw("ui", "font_size", "fourteen"));
     try std.testing.expectEqualStrings("fourteen", c.raw_fields[index].input.?);
-    try std.testing.expectEqual(@as(u8, 14), c.model.value.ui.font_size);
+    try std.testing.expectEqual(@as(u8, 13), c.model.value.ui.font_size);
     try std.testing.expectEqual(State.dirty_invalid, c.state());
     try std.testing.expect(c.model.dirty);
     try std.testing.expect(!c.canSave());
@@ -1093,7 +1093,7 @@ test "invalid raw stays dirty with last valid preview and reverting becomes clea
     try std.testing.expectEqualStrings("fourteen", c.raw_fields[index].input.?);
     try c.editRaw("ui", "font_size", "18");
     try std.testing.expectEqual(State.dirty_valid, c.state());
-    try c.editRaw("ui", "font_size", "14");
+    try c.editRaw("ui", "font_size", "13");
     try std.testing.expectEqual(State.clean, c.state());
     try std.testing.expect(!c.model.dirty);
     try std.testing.expectEqualStrings("font", c.search_query);
@@ -1200,7 +1200,7 @@ test "external commit after save preparation rejects stale revision and retry me
     defer request.deinit();
     try target.updateSetting(std.testing.io, tmp.dir, "ssh", "term", .{ .text = "vt100" });
     try std.testing.expectError(error.StaleConfigRevision, c.completeSave(std.testing.io, tmp.dir, &target, &request));
-    try std.testing.expectEqual(@as(u8, 14), target.value.ui.font_size);
+    try std.testing.expectEqual(@as(u8, 13), target.value.ui.font_size);
     try std.testing.expectEqual(@as(u8, 18), c.model.value.ui.font_size);
     try c.save(std.testing.io, tmp.dir, &target);
     try std.testing.expectEqualStrings("vt100", target.value.ssh.term);
@@ -1268,7 +1268,7 @@ test "external Provider config reload retains last good values and protects othe
     try dir.writeFile(io, .{ .sub_path = file, .data = mixed });
     try std.testing.expect(try target.reloadProviders(io, dir));
     try std.testing.expectEqualStrings("new", target.value.ai.providers[0].name);
-    try std.testing.expectEqual(@as(u8, 14), target.value.ui.font_size);
+    try std.testing.expectEqual(@as(u8, 13), target.value.ui.font_size);
     try std.testing.expectError(error.ConfigFileConflict, target.updateSetting(io, dir, "ui", "font_size", .{ .unsigned = 18 }));
     const untouched = try dir.readFileAlloc(io, file, allocator, .limited(4096));
     defer allocator.free(untouched);

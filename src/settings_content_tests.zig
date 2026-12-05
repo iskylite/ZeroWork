@@ -768,7 +768,7 @@ test "appearance numeric input keeps invalid raw and composition while footer tr
     inputEvent(size, .{ .key_down = .{ .key = .a, .modifiers = .{ .super = true } } });
     inputEvent(size, .{ .text_input = .{ .text = "97" } });
     try std.testing.expectEqualStrings("97", size.getText());
-    try std.testing.expectEqual(@as(u16, 14), f.controller.model.value.ui.font_size);
+    try std.testing.expectEqual(@as(u16, 13), f.controller.model.value.ui.font_size);
     try std.testing.expect(!mounted.save_button.behavior.interaction.a11y.?.disabled);
     try std.testing.expectEqual(@as(usize, 0), f.rebuilds);
     inputEvent(size, .{ .ime_preedit = .{ .text = "ni", .cursor_utf8_offset = 2 } });
@@ -780,7 +780,7 @@ test "appearance numeric input keeps invalid raw and composition while footer tr
     inputEvent(size, .{ .ime_preedit = .{ .text = "", .cursor_utf8_offset = 0 } });
     try std.testing.expect(mounted.consumeEscape());
     try std.testing.expect(!mounted.consumeEscape());
-    try std.testing.expectEqualStrings("14", size.getText());
+    try std.testing.expectEqualStrings("13", size.getText());
     try f.controller.editKey("ui", "font_size", .{ .unsigned = 15 });
     mounted.refreshFooter();
     try std.testing.expect(!mounted.save_button.behavior.interaction.a11y.?.disabled);

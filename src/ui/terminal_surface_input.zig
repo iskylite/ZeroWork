@@ -540,7 +540,7 @@ pub fn pumpPaste(self: *Surface) !void {
             return error.StaleMode;
         };
         const admitted = self.service.commitPaste(paste, self.next_input, self.paste_confirmed) catch |err| {
-            if (err == error.WorkerBusy or err == error.InputQueueFull or err == error.ReceiptQueueFull) return;
+            if (err == error.WorkerBusy or err == error.InputFull or err == error.InputQueueFull or err == error.ReceiptQueueFull) return;
             cancelPaste(self);
             return err;
         };
@@ -575,7 +575,10 @@ fn approveClick(self: *Surface) void {
     self.cx.setFocus(self.host);
 }
 fn modalChanged(self: *Surface, open: bool) void {
-    if (!open and !self.paste_confirmed) cancelPaste(self);
+    if (!open and !self.paste_confirmed) {
+        cancelPaste(self);
+        if (self.focusInsidePasteModal(self.cx.focus_manager.getFocused())) self.cx.setFocus(self.host);
+    }
 }
 fn showPasteModal(self: *Surface) !void {
     if (self.modal == null) {

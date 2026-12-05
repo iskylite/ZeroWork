@@ -671,7 +671,7 @@ test "exhausted revision refuses persistence and retains runtime" {
     defer runtime.deinit();
     try std.testing.expectError(error.RevisionExhausted, runtime.updateSetting(std.testing.io, tmp.dir, "ui", "font_size", .{ .unsigned = 18 }));
     try std.testing.expectEqual(std.math.maxInt(u64), runtime.value.config_revision);
-    try std.testing.expectEqual(@as(u8, 14), runtime.value.ui.font_size);
+    try std.testing.expectEqual(@as(u8, 13), runtime.value.ui.font_size);
 }
 
 test "full line-height precision survives persistence without rounded writeback" {

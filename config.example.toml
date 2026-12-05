@@ -2,7 +2,7 @@
 [ui]
 theme = "sauber"
 font_family = "JetBrains Mono"
-font_size = 14
+font_size = 13
 font_weight = "regular"
 line_height = 1.50
 cursor_style = "block"

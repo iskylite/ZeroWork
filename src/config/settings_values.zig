@@ -319,7 +319,7 @@ test "settings value reader exposes mapped config values" {
     var buffer: [64]u8 = undefined;
     var writer = std.Io.Writer.fixed(&buffer);
     try writeValue(&writer, read(value, "ui", "font_size").?);
-    try std.testing.expectEqualStrings("14", writer.buffered());
+    try std.testing.expectEqualStrings("13", writer.buffered());
     var escaped: [64]u8 = undefined;
     var escaped_writer = std.Io.Writer.fixed(&escaped);
     try writeValue(&escaped_writer, .{ .text = "a\"b" });

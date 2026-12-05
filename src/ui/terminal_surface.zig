@@ -141,6 +141,7 @@ pub const Surface = struct {
     paint_pending: bool = true,
     active: bool = false,
     focused: bool = false,
+    reported_focus: bool = false,
     blink: bool = true,
     blink_running: bool = false,
     glyphs_pending: bool = false,
@@ -428,12 +429,14 @@ pub const Surface = struct {
         self.reduced_motion = reduced;
         const focused = self.cx.focus_manager.getFocused();
         const was_focused = self.focused;
+        const modal_open = self.modal_open != null and self.modal_open.?.get();
         self.focused = active and self.cx.window_active and focused != null and focused.? == self.host;
+        const protocol_focused = active and self.cx.window_active and (self.focused or self.focusInsidePasteModal(focused));
         if (was_focused and !self.focused) {
             self.setPreedit("");
             if (self.dragging) self.cx.releasePointerCapture();
             self.dragging = false;
-            if (self.modal_open == null or !self.modal_open.?.get()) self.cancelPaste();
+            if (!modal_open) self.cancelPaste();
         }
         if (!active) {
             self.cancelPaste();
@@ -536,9 +539,20 @@ pub const Surface = struct {
             self.pending.clearRetainingCapacity();
             self.pending_bytes = 0;
         }
-        if (self.snapshot == null) return changed;
-        if (was_focused != self.focused and self.snapshot.?.projection.modes.focus_events and !self.snapshot.?.read_only) {
-            self.queueProtocolText(if (self.focused) "\x1b[I" else "\x1b[O") catch |err| self.showError(err);
+        if (self.snapshot == null) {
+            self.reported_focus = protocol_focused;
+            return changed;
+        }
+        const snapshot = self.snapshot.?;
+        if (!snapshot.projection.modes.focus_events or snapshot.read_only or self.control_grant != null) {
+            self.reported_focus = protocol_focused;
+        } else if (self.pending_paste == null and self.paste_requested == null and self.reported_focus != protocol_focused) {
+            // Do not emit FocusOut/FocusIn while a paste confirmation modal is
+            // active; sending \x1b[O] advances the backend input sequence and
+            // turns commitPaste into error.StaleInput for focus-reporting apps
+            // such as Vim.
+            self.reported_focus = protocol_focused;
+            self.queueProtocolText(if (protocol_focused) "\x1b[I" else "\x1b[O") catch |err| self.showError(err);
         }
         try self.pump();
         // Retain fresh input/mode/notification facts for hidden group members,
@@ -1371,6 +1385,11 @@ pub const Surface = struct {
         self.dragging = false;
         self.mouse_reporting = false;
         self.reported_button = .none;
+    }
+    pub fn focusInsidePasteModal(self: *const Surface, focused: ?*ui.Node) bool {
+        const modal = self.modal orelse return false;
+        const node = focused orelse return false;
+        return node == modal.overlay or node.isDescendantOf(modal.overlay);
     }
     pub fn releaseAnchorLater(self: *Surface, anchor: terminal.Anchor) void {
         self.service.releaseAnchor(anchor) catch |err| {

@@ -716,7 +716,7 @@ fn validPreferenceId(value: []const u8) bool {
 }
 
 pub const IconBackground = enum { transparent, light, dark };
-pub const Ui = struct { scrollback_limit: u32 = 25000, icon_background: IconBackground = .transparent, theme: []const u8 = "dark", font_family: []const u8 = "Monaco", font_size: u8 = 14, font_weight: []const u8 = "regular", line_height: f32 = 1.5, cursor_style: []const u8 = "bar", sidebar_collapsed: bool = false, sidebar_width: ?f32 = null, ai_dock_width: f32 = @import("workspace_layout.zig").default_ai_dock_width, ai_dock_preferred: bool = false, mascot_anchor_x: f32 = 1, mascot_anchor_y: f32 = 1, input_line_highlight: bool = true, timestamp_gutter: bool = false, command_info: bool = true, materials: material.Materials = .{} };
+pub const Ui = struct { scrollback_limit: u32 = 25000, icon_background: IconBackground = .transparent, theme: []const u8 = "dark", font_family: []const u8 = "Monaco", font_size: u8 = 13, font_weight: []const u8 = "regular", line_height: f32 = 1.5, cursor_style: []const u8 = "bar", sidebar_collapsed: bool = false, sidebar_width: ?f32 = null, ai_dock_width: f32 = @import("workspace_layout.zig").default_ai_dock_width, ai_dock_preferred: bool = false, mascot_anchor_x: f32 = 1, mascot_anchor_y: f32 = 1, input_line_highlight: bool = true, timestamp_gutter: bool = false, command_info: bool = true, materials: material.Materials = .{} };
 pub fn resetDefaults() Config {
     var value: Config = .{};
     value.ui.theme = "sauber";
@@ -1290,7 +1290,7 @@ fn parseBackoff(value: []const u8) ParseError![5]u8 {
 
 test "default config matches the product baseline" {
     const cfg: Config = .{};
-    try std.testing.expectEqual(@as(u8, 14), cfg.ui.font_size);
+    try std.testing.expectEqual(@as(u8, 13), cfg.ui.font_size);
     try std.testing.expectEqual(@as(u8, 16), cfg.transfer.window_chunks);
     try std.testing.expectEqual(PermissionMode.confirm, cfg.ai.permission_mode);
 }
@@ -1298,6 +1298,7 @@ test "default config matches the product baseline" {
 test "config parses and round trips the documented subset" {
     const source = "[ui]\ntheme = \"sauber\"\nfont_family = \"JetBrains Mono\"\nfont_size = 14\nfont_weight = \"regular\"\nline_height = 1.50\ncursor_style = \"block\"\nsidebar_collapsed = false\ninput_line_highlight = true\n\n[completion]\nenabled = true\n\n[transfer]\ndedicated_connection = true\nwindow_chunks = 16\nchunk_kb = 64\ndownload_dir = \"~/Downloads\"\nverify_md5 = false\nshared_pacing_kbps = 2048\n\n[ssh]\nkeepalive_sec = 30\nreconnect_max = 5\nreconnect_backoff = [1,2,4,8,16]\n\n[ai]\ndefault_provider = \"anthropic\"\npermission_mode = \"confirm\"\nredact_ip = false\nerror_hint = true\n\n[log]\nring_mb = 64\ncheckpoint_sec = 30\n";
     const first = try Config.parse(source);
+    try std.testing.expectEqual(@as(u8, 14), first.ui.font_size);
     var buffer: [4096]u8 = undefined;
     const encoded = try first.format(&buffer);
     const second = try Config.parse(encoded);
