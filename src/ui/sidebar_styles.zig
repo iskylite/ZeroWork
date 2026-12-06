@@ -150,6 +150,9 @@ fn subtleGlass() ui.GlassParams {
     glass.specular_opacity *= 0.75;
     glass.refraction_level *= 0.42;
     glass.warp_gain *= 0.42;
+    glass.lens_bezel_px = 6.0;
+    glass.lens_height_px = 4.0;
+    glass.lens_base_px = 10.0;
     if (glass.glass_tint) |tint| glass.glass_tint = tint.withAlpha(tint.a / 3);
     return glass;
 }

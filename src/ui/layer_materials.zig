@@ -66,12 +66,16 @@ const GlassRecipes = struct {
     }
 
     fn matches(value: ui.GlassParams, recipe_: ui.GlassParams) bool {
-        // Tint RGB and blur follow the live theme. A closed retained portal
-        // can miss multiple publications without changing its optical role.
+        // Tint RGB, blur, and theme-tuned native rim follow the live theme. A
+        // closed retained portal can miss multiple publications without changing its optical role.
         const tint = value.glass_tint orelse return false;
         var comparable = value;
         comparable.glass_tint = recipe_.glass_tint.?.withAlpha(tint.a);
         comparable.backdrop_blur = recipe_.backdrop_blur;
+        comparable.native_rim_offset = recipe_.native_rim_offset;
+        comparable.native_rim_luma = recipe_.native_rim_luma;
+        comparable.native_rim_chroma = recipe_.native_rim_chroma;
+        comparable.native_rim_ratio = recipe_.native_rim_ratio;
         return std.meta.eql(comparable, recipe_);
     }
 

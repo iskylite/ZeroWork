@@ -486,18 +486,109 @@ const GlassLayer = enum { sidebar, content_card, chrome, tab_selection, floating
 
 fn glass(layer: GlassLayer) ui.GlassParams {
     const c = baseColors();
-    // Zenit scales the bezel with the short axis. Large panels use the minimum
-    // width to leave the edge highlight narrow while chrome keeps its depth.
+    const light = contrast(c.app, ui.Color.BLACK) > contrast(c.app, ui.Color.WHITE);
+    // Use Zenit's calibrated plate optics (native_glass) so large cards and
+    // capsules get a crisp 1pt hairline rim instead of a wide milky bevel.
     var result: ui.GlassParams = switch (layer) {
-        .sidebar => .{ .backdrop_blur = @max(18, material_blur), .glass_tint = c.surface_1.withAlpha(110), .glass_intensity = 0.62, .refraction_level = 0.25, .specular_opacity = 0.22, .warp_gain = 0.35, .bezel_width = 0.04 },
-        .content_card => .{ .backdrop_blur = @max(20, material_blur), .glass_tint = c.terminal.withAlpha(124), .glass_intensity = 0.45, .refraction_level = 0.15, .specular_opacity = 0.16, .warp_gain = 0.20, .bezel_width = 0.04 },
-        .chrome => .{ .backdrop_blur = @max(16, material_blur), .glass_tint = c.overlay.withAlpha(78), .glass_intensity = 0.78, .refraction_level = 0.50, .specular_opacity = 0.30, .warp_gain = 0.60 },
-        .tab_selection => .{ .backdrop_blur = @max(16, material_blur), .glass_tint = c.tab_on.withAlpha(118), .glass_intensity = 0.70, .refraction_level = 0.38, .specular_opacity = 0.26, .warp_gain = 0.36 },
-        .floating_pane => .{ .backdrop_blur = @max(24, material_blur), .glass_tint = c.overlay.withAlpha(120), .glass_intensity = 0.75, .refraction_level = 0.38, .specular_opacity = 0.28, .warp_gain = 0.44, .bezel_width = 0.04 },
-        .popover => .{ .backdrop_blur = @max(18, material_blur), .glass_tint = c.overlay.withAlpha(104), .glass_intensity = 0.85, .refraction_level = 0.55, .specular_opacity = 0.32, .warp_gain = 0.52, .bezel_width = 0.07 },
-        .toast => .{ .backdrop_blur = @max(18, material_blur), .glass_tint = c.overlay.withAlpha(128), .glass_intensity = 0.72, .refraction_level = 0.30, .specular_opacity = 0.30, .warp_gain = 0.30 },
+        .sidebar => .{
+            .backdrop_blur = @max(18, material_blur),
+            .glass_tint = c.surface_1.withAlpha(110),
+            .glass_intensity = 0.62,
+            .refraction_level = 0.25,
+            .specular_opacity = 0.26,
+            .warp_gain = 0.35,
+            .bezel_width = 0.04,
+            .lens_bezel_px = 6.0,
+            .lens_height_px = 5.0,
+            .lens_base_px = 12.0,
+        },
+        .content_card => .{
+            .backdrop_blur = @max(20, material_blur),
+            .glass_tint = c.terminal.withAlpha(124),
+            .glass_intensity = 0.45,
+            .refraction_level = 0.15,
+            .specular_opacity = 0.22,
+            .warp_gain = 0.20,
+            .bezel_width = 0.04,
+            .lens_bezel_px = 6.0,
+            .lens_height_px = 4.0,
+            .lens_base_px = 10.0,
+        },
+        .chrome => .{
+            .backdrop_blur = @max(16, material_blur),
+            .glass_tint = c.overlay.withAlpha(78),
+            .glass_intensity = 0.78,
+            .refraction_level = 0.50,
+            .specular_opacity = 0.34,
+            .warp_gain = 0.60,
+            .lens_bezel_px = 11.0,
+            .lens_height_px = 9.0,
+            .lens_base_px = 18.0,
+        },
+        .tab_selection => .{
+            .backdrop_blur = @max(16, material_blur),
+            .glass_tint = c.tab_on.withAlpha(118),
+            .glass_intensity = 0.70,
+            .refraction_level = 0.38,
+            .specular_opacity = 0.32,
+            .warp_gain = 0.36,
+            .lens_bezel_px = 11.0,
+            .lens_height_px = 9.0,
+            .lens_base_px = 18.0,
+        },
+        .floating_pane => .{
+            .backdrop_blur = @max(24, material_blur),
+            .glass_tint = c.overlay.withAlpha(120),
+            .glass_intensity = 0.75,
+            .refraction_level = 0.38,
+            .specular_opacity = 0.28,
+            .warp_gain = 0.44,
+            .bezel_width = 0.04,
+            .lens_bezel_px = 6.0,
+            .lens_height_px = 5.0,
+            .lens_base_px = 12.0,
+        },
+        .popover => .{
+            .backdrop_blur = @max(18, material_blur),
+            .glass_tint = c.overlay.withAlpha(104),
+            .glass_intensity = 0.85,
+            .refraction_level = 0.55,
+            .specular_opacity = 0.32,
+            .warp_gain = 0.52,
+            .bezel_width = 0.07,
+            .lens_bezel_px = 8.0,
+            .lens_height_px = 7.0,
+            .lens_base_px = 15.0,
+        },
+        .toast => .{
+            .backdrop_blur = @max(18, material_blur),
+            .glass_tint = c.overlay.withAlpha(128),
+            .glass_intensity = 0.72,
+            .refraction_level = 0.30,
+            .specular_opacity = 0.30,
+            .warp_gain = 0.30,
+            .lens_bezel_px = 8.0,
+            .lens_height_px = 7.0,
+            .lens_base_px = 15.0,
+        },
     };
     result.tint_mode = .surface;
+    result.surface = .convex_plate;
+    result.bottom_surface = .flat;
+    result.bottom_bezel_width = 0.08;
+    result.blur_level = 0.9;
+    result.lens_edge_blur = 0.85;
+    if (light) {
+        result.native_rim_offset = 198.0 / 255.0;
+        result.native_rim_luma = 0.25;
+        result.native_rim_chroma = 1.40;
+        result.native_rim_ratio = 0.60;
+    } else {
+        result.native_rim_offset = 38.0 / 255.0;
+        result.native_rim_luma = 1.38;
+        result.native_rim_chroma = if (layer == .tab_selection or layer == .chrome) 2.4 else 1.8;
+        result.native_rim_ratio = 0.575;
+    }
     result.capture_current_target = false;
     switch (surfaceStyle()) {
         .modern => {
@@ -560,6 +651,8 @@ test "workspace glass layers use bounded optics and active-window retreat" {
     const active = [_]ui.GlassParams{ sidebarGlass(), contentCardGlass(), chromeIslandGlass(), tabSelectionGlass(), floatingPaneGlass(), popoverGlass(), toastGlass() };
     for (active) |layer| {
         try std.testing.expect(!layer.capture_current_target);
+        try std.testing.expect(layer.surface == .convex_plate);
+        try std.testing.expect(layer.lens_bezel_px > 0 and layer.native_rim_luma > 0);
         try std.testing.expect(layer.glass_intensity > 0 and layer.specular_opacity > 0 and layer.refraction_level > 0);
     }
     try std.testing.expectEqual(@as(f32, 18), sidebarGlass().backdrop_blur);

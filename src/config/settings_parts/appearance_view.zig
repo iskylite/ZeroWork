@@ -187,6 +187,7 @@ fn textAction(cx: *ui.Cx, bound: *binding.Binding, kind: Click.Kind, stable_id: 
     const action = try Click.create(bound.scope, bound, kind, stable_id);
     const button = try ui.widgets.Button(.{ .label = label, .variant = .secondary, .disabled = is_disabled, .on_click = cx.on(Click, action, Click.activate), .base_style = try S.theme.paintSignal(ui.BoxStyle, cx, bound.scope, textActionStyle, .{ danger, is_disabled }) }).mount(bound.scope, cx);
     button.meta.ownership.meta.test_id = test_id;
+    if (is_disabled) button.setStyleInline(cx.allocator, .{ .opacity = 1 });
     button.addBeforeRender(explanationOpacity);
     if (tooltip.len == 0 or std.mem.eql(u8, label, tooltip)) return button;
     const tip = try ui.widgets.Tooltip(.{ .text = tooltip, .open_delay_ms = 450 }).mount(bound.scope, cx);

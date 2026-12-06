@@ -19271,7 +19271,7 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     try settings_header.appendChild(cx.allocator, try ui.spacer(cx));
     settings_host.content = settings_content;
     settings_host.card = settings_card;
-    const settings_search_result = try ui.widgets.Input(.{ .placeholder = "搜索设置…", .leading_icon_asset = ui.icons.search, .on_change = cx.on(SettingsHost, settings_host, SettingsHost.searchChanged) }).mountResult(scope, cx);
+    const settings_search_result = try ui.widgets.Input(.{ .size = .sm, .placeholder = "搜索设置…", .leading_icon_asset = ui.icons.search, .on_change = cx.on(SettingsHost, settings_host, SettingsHost.searchChanged) }).mountResult(scope, cx);
     settings_host.search_input = settings_search_result;
     const settings_search = settings_search_result.node;
     settings_search.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .px = 32 }, .flex_shrink = 0 });

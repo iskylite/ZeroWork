@@ -102,8 +102,11 @@ pub fn style(radius: f32, focused: bool) ui.BoxStyle {
     var glass = theme.chromeIslandGlass();
     glass.glass_tint = fill;
     glass.bezel_width = 0.035;
+    glass.lens_bezel_px = 5.0;
+    glass.lens_height_px = 4.0;
+    glass.lens_base_px = 9.0;
     glass.refraction_level *= 0.25;
-    glass.specular_opacity *= 0.5;
+    glass.specular_opacity *= 0.55;
     glass.warp_gain *= 0.2;
     return .{
         .background = fill,

@@ -82,6 +82,7 @@ pub fn paint(kind: Kind, seed: Color, ink: Color, state: State, skin: core.theme
     };
     const reduced_motion = preferences.reduceMotion();
     const scale: f32 = if (state == .pressed and !reduced_motion) 0.98 else 1;
+    const dark_surface = luminance(coat) < 0.35;
     return .{
         .background = seed,
         .glass = .{
@@ -92,14 +93,30 @@ pub fn paint(kind: Kind, seed: Color, ink: Color, state: State, skin: core.theme
             .base_veil = if (tinted) coat else null,
             .glass_intensity = if (matte) 0.10 else 0.72,
             .specular_opacity = if (matte) 0 else gloss,
-            .specular_saturation = if (tinted and state != .idle) 7 else 6,
+            .specular_saturation = 1.0,
             .refraction_level = if (matte) 0 else if (reduced_motion) 0.25 else switch (state) {
                 .idle => 0.25,
                 .hover => 0.32,
                 .pressed => 0.19,
             },
+            .blur_level = 0.9,
             .warp_gain = if (matte) 0 else 0.18,
+            .surface = .convex_plate,
             .bezel_width = 0.13,
+            .bottom_surface = .flat,
+            .bottom_bezel_width = 0.08,
+            .lens_bezel_px = if (matte) 4.0 else 9.0,
+            .lens_height_px = if (matte) 0.0 else 7.0,
+            .lens_base_px = if (matte) 0.0 else 15.0,
+            .lens_edge_blur = 0.85,
+            .native_tint_mode = if (tinted and !matte) 1 else 0,
+            .native_tint_dark = if (dark_surface) 1.0 else 0.0,
+            .native_tint_chroma_base = if (dark_surface) 0.851218159 else 0.139988433,
+            .native_tint_chroma_slope = if (dark_surface) -0.546423593 else 0.280662395,
+            .native_rim_offset = if (matte) 0 else if (dark_surface) 38.0 / 255.0 else 198.0 / 255.0,
+            .native_rim_luma = if (matte) 0 else if (dark_surface) 1.38 else 0.25,
+            .native_rim_chroma = if (matte) 0 else if (tinted) 2.4 else if (dark_surface) 2.2 else 1.4,
+            .native_rim_ratio = if (matte) 0 else if (dark_surface) 0.575 else 0.60,
             .capture_current_target = false,
             // This recipe handles the preferences itself, preserving dark
             // semantic ink over a dark or light matte as appropriate.

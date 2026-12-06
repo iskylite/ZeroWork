@@ -20,11 +20,13 @@ fn nextValue(value: config.Config, entry: @TypeOf(schema.fields[0])) !values.Val
     const choices = [_]struct { section: []const u8, key: []const u8, text: []const u8 }{
         .{ .section = "ui", .key = "icon_background", .text = "dark" },
         .{ .section = "ui", .key = "density", .text = "compact" },
+        .{ .section = "ui", .key = "toolbar_behavior", .text = "on_hover" },
         .{ .section = "ui.materials", .key = "surface_style", .text = "modern" },
         .{ .section = "ui", .key = "theme", .text = "light" },
         .{ .section = "ui", .key = "font_family", .text = "Menlo" },
         .{ .section = "ui", .key = "font_weight", .text = "bold" },
         .{ .section = "ui", .key = "cursor_style", .text = "block" },
+        .{ .section = "notify", .key = "position", .text = "top_left" },
         .{ .section = "ssh", .key = "term", .text = "vt100" },
         .{ .section = "ssh", .key = "reconnect_backoff", .text = "[2,3,5,8,13]" },
         .{ .section = "ssh", .key = "socks_bind", .text = "0.0.0.0" },
