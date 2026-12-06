@@ -11,12 +11,32 @@ const logScroll = debug.logScroll;
 /// NSScrollView: mouse wheel to edge stops).
 pub const InputKind = enum { wheel, gesture, momentum };
 
+/// Share of a wheel step applied on the spot; the rest eases in over ~90ms. Most
+/// of the step lands immediately so a single wheel event still moves the
+/// content, while the remainder removes the visible snap.
+const wheel_immediate_share: f32 = 0.72;
+
 /// Vertical scroll: clamp normal range, overshoot damped via damping function accumulate to bonus
 pub fn applyVerticalScroll(state: *ScrollState, dy: f32, speed: f32, kind: InputKind) void {
     const raw_delta = -dy * speed;
     const max = state.maxScrollY();
     if (kind == .wheel) {
-        state.scroll_y = std.math.clamp(state.scroll_y + raw_delta, 0, max);
+        if (!state.wheel_smoothing_enabled) {
+            state.scroll_y = std.math.clamp(state.scroll_y + raw_delta, 0, max);
+            return;
+        }
+        // Wheel input moves a target and the frame loop eases toward it, but the
+        // step must also land immediately: callers read the offset right after
+        // dispatching a wheel event, and a purely deferred move would look like
+        // a dropped scroll.
+        const base = if (state.wheel_smoothing_y) state.wheel_target_y else state.scroll_y;
+        state.wheel_target_y = std.math.clamp(base + raw_delta, 0, max);
+        const applied = state.wheel_target_y - state.scroll_y;
+        // Apply most of the step now and leave the remainder to the smoother.
+        state.scroll_y = std.math.clamp(state.scroll_y + applied * wheel_immediate_share, 0, max);
+        state.wheel_smoothing_origin = state.scroll_y;
+        state.wheel_smoothing_y = @abs(state.wheel_target_y - state.scroll_y) >= 0.5;
+        if (!state.wheel_smoothing_y) state.scroll_y = state.wheel_target_y;
         return;
     }
     const delta = applyVerticalNearBoundaryResistance(state, raw_delta, max, kind == .momentum);
@@ -87,7 +107,17 @@ pub fn applyHorizontalScroll(state: *ScrollState, dx: f32, speed: f32, kind: Inp
     const raw_delta = -dx * speed;
     const max = state.maxScrollX();
     if (kind == .wheel) {
-        state.scroll_x = std.math.clamp(state.scroll_x + raw_delta, 0, max);
+        if (!state.wheel_smoothing_enabled) {
+            state.scroll_x = std.math.clamp(state.scroll_x + raw_delta, 0, max);
+            return;
+        }
+        const base = if (state.wheel_smoothing_x) state.wheel_target_x else state.scroll_x;
+        state.wheel_target_x = std.math.clamp(base + raw_delta, 0, max);
+        const applied = state.wheel_target_x - state.scroll_x;
+        state.scroll_x = std.math.clamp(state.scroll_x + applied * wheel_immediate_share, 0, max);
+        state.wheel_smoothing_origin_x = state.scroll_x;
+        state.wheel_smoothing_x = @abs(state.wheel_target_x - state.scroll_x) >= 0.5;
+        if (!state.wheel_smoothing_x) state.scroll_x = state.wheel_target_x;
         return;
     }
     const delta = applyHorizontalNearBoundaryResistance(state, raw_delta, max, kind == .momentum);

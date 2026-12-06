@@ -69,6 +69,9 @@ pub const ScrollAreaProps = struct {
     rubber_band_y: bool = true,
     /// Enable rubber band (jelly rebound) effect for horizontal direction
     rubber_band_x: bool = true,
+    /// Ease coarse wheel steps over ~90ms instead of applying them as a jump.
+    /// Off by default: a long transcript or log must track the wheel exactly.
+    wheel_smoothing: bool = false,
 };
 
 /// ScrollArea mount return value
@@ -181,7 +184,7 @@ fn mountImpl(props: ScrollAreaProps, scope: *Scope, cx: *Cx) !ScrollAreaResult {
         const state = blk: {
             const state = try my_scope.allocator.create(ScrollState);
             errdefer my_scope.allocator.destroy(state);
-            state.* = ScrollState{};
+            state.* = ScrollState{ .wheel_smoothing_enabled = p.wheel_smoothing };
             try my_scope.registerResource(@ptrCast(state), struct {
                 fn destroy(ptr: *anyopaque, alloc: std.mem.Allocator) void {
                     const s: *ScrollState = @ptrCast(@alignCast(ptr));
@@ -353,6 +356,10 @@ pub const ScrollAlign = enum {
 pub fn setScrollY(state: *ScrollState, content: *Node, y: f32) void {
     const clamped = std.math.clamp(y, 0, state.maxScrollY());
     state.scroll_y = clamped;
+    // A programmatic jump supersedes any in-flight wheel approach, otherwise the
+    // smoother would drag the content back to the previous wheel target.
+    state.wheel_target_y = clamped;
+    state.wheel_smoothing_y = false;
     // Reset momentum/rebound together; else residual inertia pushes content away next frames
     state.bonus_y = 0;
     state.bonus_velocity = 0;
@@ -1629,43 +1636,108 @@ test "ScrollState: scrollbar fade" {
         .viewport_height = 200,
     };
 
+    var now: f64 = 1000;
     state.onScrollActivity();
+    _ = state.tickScrollbar(now, false);
     try std.testing.expectEqual(@as(f32, 0.7), state.scrollbar_fade.opacity);
 
-    for (0..90) |_| _ = state.tickScrollbar();
+    // Frames at the same clock time do not fade (wall clock, not frame count).
+    for (0..90) |_| _ = state.tickScrollbar(now, false);
     try std.testing.expectEqual(@as(f32, 0.7), state.scrollbar_fade.opacity);
 
-    _ = state.tickScrollbar();
+    // Idle past the delay: the fade starts.
+    now += state.scrollbar_fade.fade_delay + 1;
+    _ = state.tickScrollbar(now, false);
     try std.testing.expect(state.scrollbar_fade.opacity < 0.7);
+    try std.testing.expect(state.scrollbar_fade.opacity > 0);
 
-    for (0..40) |_| _ = state.tickScrollbar();
+    // Long enough: fully hidden.
+    now += 10_000;
+    _ = state.tickScrollbar(now, false);
     try std.testing.expectEqual(@as(f32, 0), state.scrollbar_fade.opacity);
 
+    // Hover holds an already visible scrollbar at full opacity.
     state.onScrollActivity();
+    _ = state.tickScrollbar(now, false);
     state.scrollbar_hovered = true;
-    _ = state.tickScrollbar();
+    _ = state.tickScrollbar(now, false);
     try std.testing.expectEqual(@as(f32, 1.0), state.scrollbar_fade.opacity);
 }
 
-test "ScrollState: scrollbar fade tick stays idle while opacity is unchanged" {
+test "ScrollState: hover never wakes a hidden scrollbar, mouse leave releases it" {
+    var state = ScrollState{
+        .content_height = 500,
+        .viewport_height = 200,
+    };
+    const now: f64 = 1000;
+
+    // Pointer resting near the edge must not summon a hidden scrollbar.
+    state.scrollbar_hovered = true;
+    state.scrollbar_hovered_h = true;
+    try std.testing.expect(!state.tickScrollbar(now, false));
+    try std.testing.expectEqual(@as(f32, 0), state.scrollbar_fade.opacity);
+    try std.testing.expectEqual(@as(f32, 0), state.scrollbar_fade_h.opacity);
+
+    // Scrolling shows it; mouse leave drops the hold and lets the fade run.
+    state.onScrollActivity();
+    _ = state.tickScrollbar(now, false);
+    try std.testing.expectEqual(@as(f32, 0.7), state.scrollbar_fade.opacity);
+    state.clearScrollbarHover();
+    try std.testing.expect(!state.scrollbar_hovered);
+    try std.testing.expect(!state.scrollbar_hovered_h);
+    try std.testing.expect(state.tickScrollbar(now, false));
+    _ = state.tickScrollbar(now + state.scrollbar_fade.fade_delay + 400, false);
+    try std.testing.expect(state.scrollbar_fade.opacity < state.scrollbar_fade.active_opacity);
+
+    // A drag owns the pointer: leaving the area does not release its hover.
+    state.scrollbar_dragging = true;
+    state.scrollbar_hovered = true;
+    state.clearScrollbarHover();
+    try std.testing.expect(state.scrollbar_hovered);
+    state.scrollbar_dragging = false;
+    state.clearScrollbarHover();
+    try std.testing.expect(!state.scrollbar_hovered);
+}
+
+test "ScrollState: scrollbar fade keeps scheduling frames until it is hidden" {
     var state = ScrollState{
         .content_height = 500,
         .viewport_height = 200,
     };
 
+    var now: f64 = 1000;
+    const started = now;
     state.onScrollActivity();
-    try std.testing.expectEqual(@as(f32, 0.7), state.scrollbar_fade.opacity);
 
-    var i: usize = 0;
-    while (i < state.scrollbar_fade.fade_delay) : (i += 1) {
-        const changed = state.tickScrollbar();
-        try std.testing.expect(!changed);
-        try std.testing.expectEqual(@as(f32, 0.7), state.scrollbar_fade.opacity);
+    // Wall clock at 60fps: the tick reports work until opacity reaches 0, which
+    // is what keeps the frame loop alive long enough to finish the fade.
+    var frames: usize = 0;
+    while (frames < 10_000) : (frames += 1) {
+        if (!state.tickScrollbar(now, false)) break;
+        now += 1000.0 / 60.0;
     }
 
-    const changed = state.tickScrollbar();
-    try std.testing.expect(changed);
-    try std.testing.expect(state.scrollbar_fade.opacity < 0.7);
+    try std.testing.expectEqual(@as(f32, 0), state.scrollbar_fade.opacity);
+    try std.testing.expect(!state.scrollbar_fade.isVisible());
+    // Delay plus fade, on the clock instead of a fixed frame budget.
+    try std.testing.expect(now - started >= state.scrollbar_fade.fade_delay);
+    try std.testing.expect(now - started < state.scrollbar_fade.fade_delay + 1000);
+    // Hidden: no more frames are requested.
+    try std.testing.expect(!state.tickScrollbar(now, false));
+}
+
+test "ScrollState: reduced motion hides the scrollbar without animating" {
+    var state = ScrollState{
+        .content_height = 500,
+        .viewport_height = 200,
+    };
+    var now: f64 = 1000;
+    state.onScrollActivity();
+    try std.testing.expect(state.tickScrollbar(now, true));
+    now += state.scrollbar_fade.fade_delay + 1;
+    // Snaps straight to the end state instead of fading.
+    try std.testing.expect(!state.tickScrollbar(now, true));
+    try std.testing.expectEqual(@as(f32, 0), state.scrollbar_fade.opacity);
 }
 
 // -- Programmatic scroll API ----------------

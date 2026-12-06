@@ -109,6 +109,7 @@ pub const TextareaState = struct {
     };
     transactions: ?Transactions = null,
     read_only: bool = false,
+    hide_caret: bool = false,
     preserve_selection_on_blur: bool = false,
     writing: bool = false,
     before_override: ?Transactions.Selection = null,
@@ -1473,7 +1474,12 @@ pub const TextareaState = struct {
     }
 
     fn visualTextHeight(self: *const TextareaState, row: u32) f32 {
-        return if (self.inlineAtRow(row)) |value| value.geometry.height else self.line_height;
+        if (self.inlineAtRow(row)) |value| return value.geometry.height;
+        return self.rowDecoration(row).line_height orelse self.line_height;
+    }
+
+    fn rowTextOffsetX(self: *const TextareaState, row: usize) f32 {
+        return self.rowDecoration(row).inset_left;
     }
 
     fn rowDecoration(self: *const TextareaState, row: usize) Projection.Decoration {
@@ -1488,8 +1494,16 @@ pub const TextareaState = struct {
             };
         };
         var result = present.decoration(self.doc, info.buffer_line);
-        if (info.wrap_index != 0) result.before = 0;
-        if (safeSegRange(self.doc, info).end != self.doc.getLineEnd(info.buffer_line)) result.after = 0;
+        if (info.wrap_index != 0) {
+            result.before = 0;
+            result.radius_top = 0;
+            result.inset_left += result.hanging_indent;
+        }
+        if (safeSegRange(self.doc, info).end != self.doc.getLineEnd(info.buffer_line)) {
+            result.after = 0;
+            result.border_bottom_width = 0;
+            result.radius_bottom = 0;
+        }
         return result;
     }
 
@@ -1539,9 +1553,11 @@ pub const TextareaState = struct {
             return if (block_row.is_body) block_row.block.height + 2 * live_markdown.Presentation.block_padding else 1;
         }
         if (self.markdown) |*present| {
-            if (row < self.wrap_map.displayLineCount() and present.separator(self.doc, self.wrap_map.displayLineInfo(@intCast(row), self.doc).buffer_line)) return 1;
+            if (row < self.wrap_map.displayLineCount() and present.separator(self.doc, self.wrap_map.displayLineInfo(@intCast(row), self.doc).buffer_line)) {
+                return 1 + decoration.before + decoration.after;
+            }
         }
-        return self.line_height + self.imageHeight(row) + decoration.before + decoration.after;
+        return (decoration.line_height orelse self.line_height) + self.imageHeight(row) + decoration.before + decoration.after;
     }
 
     fn textTop(self: *const TextareaState, row: u32) f32 {
@@ -1597,14 +1613,15 @@ pub const TextareaState = struct {
                 } else |_| {}
             }
         };
+        const text_x = @max(0, target_x - self.rowTextOffsetX(dl));
         if (self.visualLineForSegment(seg.start, seg.end, dl)) |geometry| {
-            const position = geometry.line.xToPosition(.{ .value = target_x });
+            const position = geometry.line.xToPosition(.{ .value = text_x });
             self.cursor_affinity = position.affinity;
             return seg.start + position.byte.value;
         }
         self.cursor_affinity = .downstream;
         const txt = self.doc.getText();
-        return seg.start + self.hitTestInSegmentFallback(txt[seg.start..seg.end], target_x);
+        return seg.start + self.hitTestInSegmentFallback(txt[seg.start..seg.end], text_x);
     }
 
     // ===== IME =====
@@ -2577,11 +2594,60 @@ fn textareaRenderItem(item_node: *Node, index: usize, cx: *Cx, user_context: ?*a
 
 fn paintTextareaRow(state: *TextareaState, item_node: *Node, index: usize, cx: *Cx) !void {
     const decoration = state.rowDecoration(index);
+    const row_lh = decoration.line_height orelse state.line_height;
     item_node.setBackground(decoration.background orelse Color.TRANSPARENT);
+    const radii: core_ui.CornerRadius = .{ .each = .{ decoration.radius_top, decoration.radius_top, decoration.radius_bottom, decoration.radius_bottom } };
+    if (!std.meta.eql(if (item_node.style.ext) |ext| ext.corner_radius else null, @as(?core_ui.CornerRadius, radii))) {
+        item_node.setStyle(cx.allocator, .corner_radius, radii);
+    }
     if (decoration.hidden) {
         item_node.setText(.{});
         return;
     }
+    if (decoration.accent_bar_width > 0) if (decoration.accent_bar_color) |bar_color| {
+        const bar = try box(cx, .{
+            .position = .absolute,
+            .inset = .{ .top = .{ .px = 0 }, .bottom = .{ .px = 0 }, .left = .{ .px = decoration.accent_bar_offset } },
+            .width = .{ .px = decoration.accent_bar_width },
+            .hit_behavior = .pass_through,
+        }, .{});
+        errdefer cx.destroyDetached(bar);
+        bar.setBackground(bar_color);
+        bar.meta.ownership.meta.test_id = "textarea.accent-bar";
+        try item_node.appendChild(cx.allocator, bar);
+    };
+    if (decoration.border_x_width > 0) if (decoration.border_x_color) |bx_color| {
+        const left_edge = try box(cx, .{
+            .position = .absolute,
+            .inset = .{ .top = .{ .px = 0 }, .bottom = .{ .px = 0 }, .left = .{ .px = 0 } },
+            .width = .{ .px = decoration.border_x_width },
+            .hit_behavior = .pass_through,
+        }, .{});
+        errdefer cx.destroyDetached(left_edge);
+        left_edge.setBackground(bx_color);
+        try item_node.appendChild(cx.allocator, left_edge);
+        const right_edge = try box(cx, .{
+            .position = .absolute,
+            .inset = .{ .top = .{ .px = 0 }, .bottom = .{ .px = 0 }, .right = .{ .px = 0 } },
+            .width = .{ .px = decoration.border_x_width },
+            .hit_behavior = .pass_through,
+        }, .{});
+        errdefer cx.destroyDetached(right_edge);
+        right_edge.setBackground(bx_color);
+        try item_node.appendChild(cx.allocator, right_edge);
+    };
+    if (decoration.border_bottom_width > 0) if (decoration.border_bottom_color) |bb_color| {
+        const divider = try box(cx, .{
+            .position = .absolute,
+            .inset = .{ .bottom = .{ .px = 0 }, .left = .{ .px = 0 }, .right = .{ .px = 0 } },
+            .height = .{ .px = decoration.border_bottom_width },
+            .hit_behavior = .pass_through,
+        }, .{});
+        errdefer cx.destroyDetached(divider);
+        divider.setBackground(bb_color);
+        divider.meta.ownership.meta.test_id = "textarea.border-bottom";
+        try item_node.appendChild(cx.allocator, divider);
+    };
     if (state.inlineAtRow(index)) |inline_row| {
         const row = inline_row.geometry;
         const plan = inline_row.item.plan;
@@ -2634,29 +2700,17 @@ fn paintTextareaRow(state: *TextareaState, item_node: *Node, index: usize, cx: *
     }
     const dl: u32 = @intCast(index);
     const info = state.wrap_map.displayLineInfo(dl, state.doc);
-    var text_node = item_node;
-    if (decoration.before > 0 or decoration.after > 0) {
-        item_node.setText(.{});
-        text_node = try box(cx, .{ .position = .absolute, .inset = .{ .top = .{ .px = decoration.before }, .left = .{ .px = 0 } }, .width = .fill(), .height = .{ .px = state.line_height }, .hit_behavior = .pass_through }, .{});
-        try item_node.appendChild(cx.allocator, text_node);
-    }
-    if (state.imageAtRow(index)) |image| {
-        item_node.setText(.{});
-        if (image.texture) |texture| {
-            try mountLineImage(cx, item_node, image, texture);
-            if (state.markdown) |presentation| {
-                const composing = if (presentation.composing) |range| info.buffer_line >= range.start and info.buffer_line <= range.end else false;
-                if (info.buffer_line != presentation.caret_line and info.buffer_line != presentation.anchor_line and !composing) return;
-            }
-        }
-        text_node = try mountImageRowText(cx, item_node, image.height, state.line_height);
-    }
     const seg = safeSegRange(state.doc, info);
-    if (text_node == item_node and state.markdown != null and seg.start == state.doc.getLineStart(info.buffer_line) and seg.end == state.doc.getLineEnd(info.buffer_line)) {
+    if (state.imageAtRow(index) == null and state.markdown != null and seg.start == state.doc.getLineStart(info.buffer_line) and seg.end == state.doc.getLineEnd(info.buffer_line)) {
         const presentation = &state.markdown.?;
         if (presentation.separator(state.doc, info.buffer_line)) {
             item_node.setText(.{});
-            const line = try box(cx, .{ .width = .fill(), .height = .{ .px = 1 }, .hit_behavior = .pass_through }, .{});
+            const line = try box(cx, .{
+                .position = .absolute,
+                .inset = .{ .top = .{ .px = decoration.before }, .left = .{ .px = decoration.inset_left }, .right = .{ .px = decoration.inset_right } },
+                .height = .{ .px = 1 },
+                .hit_behavior = .pass_through,
+            }, .{});
             errdefer cx.destroyDetached(line);
             line.setBackground(presentation.options.rule_color);
             line.meta.ownership.meta.test_id = "textarea.separator";
@@ -2673,7 +2727,7 @@ fn paintTextareaRow(state: *TextareaState, item_node: *Node, index: usize, cx: *
                 const left = @max(0, cell.left - vp.x);
                 const right = @min(ww, cell.left + cell.width - vp.x);
                 if (right <= left) continue;
-                const child = try box(cx, .{ .position = .absolute, .inset = .{ .left = .{ .px = left }, .top = .{ .px = 0 } }, .width = .{ .px = right - left }, .height = .{ .px = state.line_height }, .overflow_hidden = true, .hit_behavior = .pass_through }, .{});
+                const child = try box(cx, .{ .position = .absolute, .inset = .{ .left = .{ .px = left }, .top = .{ .px = decoration.before } }, .width = .{ .px = right - left }, .height = .{ .px = row_lh }, .overflow_hidden = true, .hit_behavior = .pass_through }, .{});
                 errdefer cx.destroyDetached(child);
                 child.meta.ownership.meta.test_id = "textarea.cell";
                 if (cell.background) |color| child.setBackground(color);
@@ -2688,17 +2742,50 @@ fn paintTextareaRow(state: *TextareaState, item_node: *Node, index: usize, cx: *
                     break :blk line.width;
                 } else presentation.textWidth(state.doc, cell);
                 if (@abs(dx) > 0.01 or width > right - left) {
-                    const text = try box(cx, .{ .position = .absolute, .inset = .{ .left = .{ .px = dx }, .top = .{ .px = 0 } }, .width = .{ .px = @max(1, width + 1) }, .height = .{ .px = state.line_height }, .hit_behavior = .pass_through }, .{});
+                    const text = try box(cx, .{ .position = .absolute, .inset = .{ .left = .{ .px = dx }, .top = .{ .px = 0 } }, .width = .{ .px = @max(1, width + 1) }, .height = .{ .px = row_lh }, .hit_behavior = .pass_through }, .{});
                     errdefer cx.destroyDetached(text);
-                    try shown.paint(cx, text, presentation.options.text_color, state.line_height);
+                    try shown.paint(cx, text, presentation.options.text_color, row_lh);
                     try child.appendChild(cx.allocator, text);
                 } else {
-                    try shown.paint(cx, child, presentation.options.text_color, state.line_height);
+                    try shown.paint(cx, child, presentation.options.text_color, row_lh);
+                }
+                if (cell.border_right) |br_color| {
+                    const sep = try box(cx, .{
+                        .position = .absolute,
+                        .inset = .{ .top = .{ .px = 0 }, .bottom = .{ .px = 0 }, .right = .{ .px = 0 } },
+                        .width = .{ .px = 1 },
+                        .hit_behavior = .pass_through,
+                    }, .{});
+                    errdefer cx.destroyDetached(sep);
+                    sep.setBackground(br_color);
+                    try child.appendChild(cx.allocator, sep);
                 }
                 try item_node.appendChild(cx.allocator, child);
             }
             return;
         }
+    }
+    var text_node = item_node;
+    if (decoration.before > 0 or decoration.after > 0 or decoration.inset_left > 0 or decoration.inset_right > 0 or decoration.line_height != null) {
+        item_node.setText(.{});
+        text_node = try box(cx, .{
+            .position = .absolute,
+            .inset = .{ .top = .{ .px = decoration.before }, .left = .{ .px = decoration.inset_left }, .right = .{ .px = decoration.inset_right } },
+            .height = .{ .px = row_lh },
+            .hit_behavior = .pass_through,
+        }, .{});
+        try item_node.appendChild(cx.allocator, text_node);
+    }
+    if (state.imageAtRow(index)) |image| {
+        item_node.setText(.{});
+        if (image.texture) |texture| {
+            try mountLineImage(cx, item_node, image, texture);
+            if (state.markdown) |presentation| {
+                const composing = if (presentation.composing) |range| info.buffer_line >= range.start and info.buffer_line <= range.end else false;
+                if (info.buffer_line != presentation.caret_line and info.buffer_line != presentation.anchor_line and !composing) return;
+            }
+        }
+        text_node = try mountImageRowText(cx, item_node, image.height, row_lh);
     }
     const txt = state.doc.getText();
     var line_content = if (seg.start <= seg.end and seg.end <= txt.len) txt[seg.start..seg.end] else "";
@@ -2706,7 +2793,7 @@ fn paintTextareaRow(state: *TextareaState, item_node: *Node, index: usize, cx: *
         var scratch = std.heap.ArenaAllocator.init(cx.allocator);
         defer scratch.deinit();
         if (try state.richPreedit(scratch.allocator(), info.buffer_line, seg.start, seg.end, insert_offset)) |rich| {
-            try rich.segment.paint(cx, text_node, state.markdown.?.options.text_color, state.line_height);
+            try rich.segment.paint(cx, text_node, state.markdown.?.options.text_color, row_lh);
             return;
         }
         line_content = try state.composeSegmentWithImeChecked(line_content, insert_offset);
@@ -2720,7 +2807,7 @@ fn paintTextareaRow(state: *TextareaState, item_node: *Node, index: usize, cx: *
             const a = scratch.allocator();
             if (try presentation.segment(a, state.doc, info.buffer_line, seg.start, seg.end)) |projected| {
                 const erased = try projected.withPreedit(a, std.math.clamp(replacement.start, seg.start, seg.end), @min(replacement.end, seg.end), "");
-                try erased.segment.paint(cx, text_node, presentation.options.text_color, state.line_height);
+                try erased.segment.paint(cx, text_node, presentation.options.text_color, row_lh);
                 return;
             }
         }
@@ -2730,13 +2817,13 @@ fn paintTextareaRow(state: *TextareaState, item_node: *Node, index: usize, cx: *
         var scratch = std.heap.ArenaAllocator.init(cx.allocator);
         defer scratch.deinit();
         if (try presentation.segment(scratch.allocator(), state.doc, info.buffer_line, seg.start, seg.end)) |segment| {
-            try segment.paint(cx, text_node, presentation.options.text_color, state.line_height);
+            try segment.paint(cx, text_node, presentation.options.text_color, row_lh);
             return;
         }
     }
     // A recycled row can previously have held formatted spans.
     if (state.markdown != null) if (text_node.getText()) |old| if (old.spans.len > 0) text_node.setText(.{});
-    try @import("row_text.zig").setEditable(text_node, cx, line_content, textareaRowColor(state), state.font_size, state.font_weight, state.line_height);
+    try @import("row_text.zig").setEditable(text_node, cx, line_content, textareaRowColor(state), state.font_size, state.font_weight, row_lh);
 }
 
 fn mountLineImage(cx: *Cx, row: *Node, image: LineImage, texture: u32) !void {
@@ -2887,7 +2974,7 @@ fn textareaA11yGeometry(context: *anyopaque, allocator: Allocator) ![]core_ui.A1
                 .start = @intCast(start),
                 .end = @intCast(end),
                 .rect = state.inlineObjectFrame(row, start, end, scroll_y) orelse .{
-                    .x = state.container_x + state.padding_h + clipped.x,
+                    .x = state.container_x + state.padding_h + state.rowTextOffsetX(row) + clipped.x,
                     .y = state.container_y + state.padding_v + state.textTop(row) - scroll_y,
                     .width = clipped.width,
                     .height = state.visualTextHeight(row),
@@ -2970,7 +3057,7 @@ fn textareaA11yCarets(context: *anyopaque, allocator: Allocator) ![]core_ui.A11y
             try output.append(allocator, .{
                 .offset = @intCast(span.start + stop.position.byte.value),
                 .rect = .{
-                    .x = state.container_x + state.padding_h + stop.x.value,
+                    .x = state.container_x + state.padding_h + state.rowTextOffsetX(row) + stop.x.value,
                     .y = state.container_y + state.padding_v + state.textTop(row) - scroll_y,
                     .width = 0,
                     .height = state.visualTextHeight(row),
@@ -3174,7 +3261,7 @@ fn textareaBeforeRender(node: *Node) void {
 
     // Caret node
     if (state.cursor_node) |cnode| {
-        if (state.focused) {
+        if (state.focused and !state.hide_caret) {
             const fallback_dp = state.cursorDisplayPoint();
             const geometry = state.visualLineAtOffset(state.cursor.offset);
             const display_line = if (geometry) |g| g.display_line else fallback_dp.display_line;
@@ -3206,14 +3293,15 @@ fn textareaBeforeRender(node: *Node) void {
                 cursor_x = state.measurePrefix(txt[seg.start..seg.end], state.cursor.offset -| seg.start);
             }
             const cursor_y = state.textTop(display_line) - scroll_y;
+            const row_x_offset = state.rowTextOffsetX(display_line);
             const on_screen = if (geometry) |g| if (g.viewport) |limit| cursor_x >= 0 and cursor_x <= limit else true else true;
-            cnode.setLayoutRect(.{ .x = @round(container_inner_x + cursor_x), .y = @round(container_inner_y + cursor_y), .w = @as(f32, if (on_screen) 1 else 0), .h = cursor_h });
+            cnode.setLayoutRect(.{ .x = @round(container_inner_x + row_x_offset + cursor_x), .y = @round(container_inner_y + cursor_y), .w = @as(f32, if (on_screen) 1.5 else 0), .h = cursor_h });
             cnode.setBackgroundRaw(if (blink_visible and on_screen) state.tokens.tokens.color.fg_primary else Color.TRANSPARENT);
             cnode.markRenderDirty();
 
             if (state.cx_ref) |cx| {
                 const global = node.globalRect();
-                _ = cx.setImeCursorRect(global.x + @round(container_inner_x + cursor_x), global.y + @round(container_inner_y + cursor_y), 1, cursor_h);
+                _ = cx.setImeCursorRect(global.x + @round(container_inner_x + row_x_offset + cursor_x), global.y + @round(container_inner_y + cursor_y), 1, cursor_h);
             }
         } else {
             cnode.setLayoutRect(.{ .x = 0, .y = 0, .w = 0, .h = 0 });
@@ -3244,7 +3332,7 @@ fn textareaBeforeRender(node: *Node) void {
             const sel_bg = if (state.focused or !state.preserve_selection_on_blur) state.tokens.tokens.color.selection_bg else state.tokens.tokens.color.list_selection_bg;
             const first = placements.items[0];
             sel.setLayoutRect(.{
-                .x = @round(container_inner_x + first.rect.x),
+                .x = @round(container_inner_x + state.rowTextOffsetX(first.display_line) + first.rect.x),
                 .y = @round(container_inner_y + state.textTop(first.display_line) - scroll_y),
                 .w = @round(first.rect.width),
                 .h = state.visualTextHeight(first.display_line),
@@ -3255,7 +3343,7 @@ fn textareaBeforeRender(node: *Node) void {
             for (placements.items[1 .. available + 1], 0..) |placement, i| {
                 const extra = state.extra_sel_nodes.items[i];
                 extra.setLayoutRect(.{
-                    .x = @round(container_inner_x + placement.rect.x),
+                    .x = @round(container_inner_x + state.rowTextOffsetX(placement.display_line) + placement.rect.x),
                     .y = @round(container_inner_y + state.textTop(placement.display_line) - scroll_y),
                     .w = @round(placement.rect.width),
                     .h = state.visualTextHeight(placement.display_line),
@@ -3306,15 +3394,16 @@ fn textareaBeforeRender(node: *Node) void {
             const marked_height = @max(@as(f32, 12.0), state.visualTextHeight(display_line) - 2);
             const underline_y = container_inner_y + state.textTop(display_line) - scroll_y + marked_height - 1;
             const accent = Color.rgba(state.tokens.tokens.color.accent.r, state.tokens.tokens.color.accent.g, state.tokens.tokens.color.accent.b, 220);
+            const preedit_x_offset = state.rowTextOffsetX(display_line);
             if (rects.items.len > 0) {
                 const first = rects.items[0];
-                line.setLayoutRect(.{ .x = @round(container_inner_x + first.x), .y = @round(underline_y), .w = @round(@max(first.width, 1)), .h = 1.0 });
+                line.setLayoutRect(.{ .x = @round(container_inner_x + preedit_x_offset + first.x), .y = @round(underline_y), .w = @round(@max(first.width, 1)), .h = 1.0 });
                 line.setBackgroundRaw(accent);
                 ensureExtraPreeditNodes(state, rects.items.len - 1);
                 const available = @min(rects.items.len - 1, state.extra_preedit_nodes.items.len);
                 for (rects.items[1 .. available + 1], 0..) |rect, i| {
                     const extra = state.extra_preedit_nodes.items[i];
-                    extra.setLayoutRect(.{ .x = @round(container_inner_x + rect.x), .y = @round(underline_y), .w = @round(@max(rect.width, 1)), .h = 1.0 });
+                    extra.setLayoutRect(.{ .x = @round(container_inner_x + preedit_x_offset + rect.x), .y = @round(underline_y), .w = @round(@max(rect.width, 1)), .h = 1.0 });
                     extra.setBackgroundRaw(accent);
                     extra.markRenderDirty();
                 }
@@ -3505,7 +3594,7 @@ fn textareaA11yFrame(context: *anyopaque, start_utf8: u32, end_utf8: u32, out: *
         break :blk rect.y + rect.height;
     } else state.container_y + state.padding_v + state.textTop(last_row) - scroll_y + @max(state.visualTextHeight(last_row), 1);
     out.* = .{
-        .x = state.container_x + state.padding_h + range_x,
+        .x = state.container_x + state.padding_h + state.rowTextOffsetX(first_row) + range_x,
         .y = top,
         .width = range_width,
         .height = @max(1, bottom - top),

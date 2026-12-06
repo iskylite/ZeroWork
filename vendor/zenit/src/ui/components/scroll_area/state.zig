@@ -76,6 +76,24 @@ pub const ScrollState = struct {
     /// Cleared when next gesture begins.
     momentum_spent_y: bool = false,
     momentum_spent_x: bool = false,
+    /// Wheel input is applied as an exponential approach instead of a jump: a
+    /// raw mouse wheel arrives in coarse discrete steps, and assigning the offset
+    /// directly makes a settings page snap instead of scroll.
+    wheel_target_y: f32 = 0,
+    wheel_target_x: f32 = 0,
+    /// Offset the smoother itself last wrote, used to detect external writes.
+    wheel_smoothing_origin: f32 = 0,
+    wheel_smoothing_origin_x: f32 = 0,
+    /// True while the wheel target has not been reached, so the host keeps
+    /// ticking until the approach settles.
+    wheel_smoothing_y: bool = false,
+    wheel_smoothing_x: bool = false,
+    /// Time constant of the wheel approach. ~90ms reads as a smooth scroll while
+    /// still landing within one step of the target in about three frames.
+    wheel_smoothing_tau: f32 = 0.09,
+    /// Opt-in per scroll area: long transcripts and logs must track the wheel
+    /// exactly, so only surfaces that read as a page enable the easing.
+    wheel_smoothing_enabled: bool = false,
     /// Incremented each time actual user scroll input is applied (wheel/gesture/momentum/scrollbar
     /// drag).
     /// Host can compare values between frames to detect if this frame has scroll input.
@@ -101,7 +119,8 @@ pub const ScrollState = struct {
     bounce_v0_x: f32 = 0,
     bounce_active_x: bool = false,
 
-    // Vertical scrollbar animation (delegated to FadeIndicator)
+    // Vertical scrollbar animation (delegated to FadeIndicator). The scrollbar
+    // shows only while scrolling; hover just holds one that is already visible.
     scrollbar_fade: physics.FadeIndicator = .{},
     scrollbar_hovered: bool = false,
 
@@ -288,6 +307,43 @@ pub const ScrollState = struct {
         }
     }
 
+    /// Per-frame wheel approach. The target is set by wheel input and the offset
+    /// converges with an exponential decay, so coarse wheel steps read as a
+    /// smooth scroll instead of a snap. Returns true while it still owes frames.
+    pub fn tickWheelSmoothing(self: *ScrollState, dt: f64) bool {
+        var active = false;
+        if (self.wheel_smoothing_y) {
+            // An external write (setScrollY, a test, a restored offset) supersedes
+            // the in-flight wheel approach instead of being dragged back to it.
+            if (@abs(self.scroll_y - self.wheel_smoothing_origin) > 0.5) {
+                self.wheel_target_y = self.scroll_y;
+                self.wheel_smoothing_y = false;
+            }
+        }
+        if (self.wheel_smoothing_y) {
+            const step = 1 - @exp(-@as(f32, @floatCast(dt)) / @max(self.wheel_smoothing_tau, 0.001));
+            self.scroll_y += (self.wheel_target_y - self.scroll_y) * step;
+            self.wheel_smoothing_origin = self.scroll_y;
+            if (@abs(self.wheel_target_y - self.scroll_y) < 0.5) {
+                self.scroll_y = self.wheel_target_y;
+                self.wheel_smoothing_y = false;
+            } else active = true;
+        }
+        if (self.wheel_smoothing_x and @abs(self.scroll_x - self.wheel_smoothing_origin_x) > 0.5) {
+            self.wheel_target_x = self.scroll_x;
+            self.wheel_smoothing_x = false;
+        }
+        if (self.wheel_smoothing_x) {
+            const step = 1 - @exp(-@as(f32, @floatCast(dt)) / @max(self.wheel_smoothing_tau, 0.001));
+            self.scroll_x += (self.wheel_target_x - self.scroll_x) * step;
+            self.wheel_smoothing_origin_x = self.scroll_x;
+            if (@abs(self.wheel_target_x - self.scroll_x) < 0.5) {
+                self.scroll_x = self.wheel_target_x;
+                self.wheel_smoothing_x = false;
+            } else active = true;
+        }
+        return active;
+    }
     /// Horizontal rebound
     pub fn tickBonusX(self: *ScrollState, now_ms: f64) void {
         if (!self.bounce_active_x) {
@@ -364,15 +420,32 @@ pub const ScrollState = struct {
         self.rubber_band.coefficient = self.tuning().rubber_band_coeff;
     }
 
-    pub fn tickScrollbar(self: *ScrollState) bool {
-        const old_opacity = self.scrollbar_fade.opacity;
-        const old_opacity_h = self.scrollbar_fade_h.opacity;
+    /// Per-frame scrollbar fade tick, driven by the frame clock (`now_ms`).
+    ///
+    /// Returns true while a scrollbar still needs frames to finish fading. The
+    /// caller must keep scheduling redraws until then: the frame clock freezes
+    /// while the app is idle, so a fade that stops receiving frames stops
+    /// advancing and the scrollbar would stay on screen.
+    pub fn tickScrollbar(self: *ScrollState, now_ms: f64, reduced_motion: bool) bool {
+        self.scrollbar_fade.reduced_motion = reduced_motion;
+        self.scrollbar_fade_h.reduced_motion = reduced_motion;
+        // Dragging holds the thumb on screen without animating.
+        self.scrollbar_fade.held = self.scrollbar_dragging;
+        self.scrollbar_fade_h.held = self.scrollbar_dragging_h;
+        // Hover only holds a scrollbar that is already visible (FadeIndicator.tick
+        // ignores hover on a hidden one, so resting near the edge cannot summon it).
         self.scrollbar_fade.hovered = self.scrollbar_hovered;
-        self.scrollbar_fade.tick();
         self.scrollbar_fade_h.hovered = self.scrollbar_hovered_h;
-        self.scrollbar_fade_h.tick();
-        return self.scrollbar_fade.opacity != old_opacity or
-            self.scrollbar_fade_h.opacity != old_opacity_h;
+        const v_busy = self.scrollbar_fade.tick(now_ms);
+        const h_busy = self.scrollbar_fade_h.tick(now_ms);
+        return v_busy or h_busy;
+    }
+
+    /// Pointer left the scroll area: release the hover hold so the fade runs.
+    /// An in-flight drag keeps its pointer capture and hover state.
+    pub fn clearScrollbarHover(self: *ScrollState) void {
+        if (!self.scrollbar_dragging) self.scrollbar_hovered = false;
+        if (!self.scrollbar_dragging_h) self.scrollbar_hovered_h = false;
     }
 };
 

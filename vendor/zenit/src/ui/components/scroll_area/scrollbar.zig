@@ -104,6 +104,24 @@ pub fn scrollbarBeforeRender(container: *Node) void {
         needs_redraw = true;
     }
 
+    // Wheel approach: coarse wheel steps converge on their target over a few
+    // frames, so the content eases instead of snapping. The frame is kept alive
+    // while it still owes movement.
+    if (state.wheel_smoothing_y or state.wheel_smoothing_x) {
+        const old_y = content.style.translate_y;
+        const old_x = content.style.translate_x;
+        const dt_ms = render_engine.current_frame_dt_ms;
+        const dt: f64 = if (dt_ms > 0) @as(f64, dt_ms) / 1000.0 else 1.0 / 60.0;
+        const settled = !state.tickWheelSmoothing(dt);
+        content.style.translate_y = state.contentTranslateY();
+        content.style.translate_x = state.contentTranslateX();
+        if (content.style.translate_y != old_y or content.style.translate_x != old_x) content.markInteractionDirty();
+        // Keep the frame alive until the approach settles, then request one last
+        // frame so the final snapped position is painted.
+        needs_redraw = true;
+        _ = settled;
+    }
+
     // During spring-back animation enable text stable rendering (prevent subpixel variants flashing
     // in jello animation).
     const stabilize_text = state.bonus_y != 0 or state.bounce_active_y or
@@ -123,18 +141,24 @@ pub fn scrollbarBeforeRender(container: *Node) void {
         needs_redraw = true;
     }
 
-    // Scrollbar fade out.
+    // Scrollbar fade out (wall-clock driven).
     const old_v_visible = state.needsScrollbar() and state.scrollbar_fade.opacity > 0;
     const old_h_visible = state.needsHScrollbar() and state.scrollbar_fade_h.opacity > 0;
-    const scrollbar_fade_changed = state.tickScrollbar();
+    const fade_busy = state.tickScrollbar(now_ms, render_engine.current_reduced_motion);
     const v_visible = state.needsScrollbar() and state.scrollbar_fade.isVisible();
     const h_visible = state.needsHScrollbar() and state.scrollbar_fade_h.isVisible();
-    if (scrollbar_fade_changed or v_visible != old_v_visible or h_visible != old_h_visible) {
+    if (fade_busy or v_visible != old_v_visible or h_visible != old_h_visible) {
         needs_redraw = true;
     }
 
     if (needs_redraw) {
         container.markRenderDirty();
+    }
+    if (fade_busy) {
+        // Active scheduling: the fade only advances on rendered frames, so keep
+        // the next frame coming until opacity reaches 0 (and the idle clock stays
+        // unfrozen meanwhile).
+        ctx.cx.requestRedraw();
     }
     const scrollbar_h = ctx.scrollbar_h orelse return;
 
@@ -252,8 +276,15 @@ pub fn scrollbarEventHandler(event: Event, context: ?*anyopaque) EventResult {
                 applyScrollbarDrag(state, content, dy);
                 return .stop;
             }
+            // Hover only holds a scrollbar that is already visible: it never wakes
+            // a hidden one, so passing over the thumb cannot make it appear.
             state.scrollbar_hovered = true;
-            state.onScrollActivity();
+            return .ignored;
+        },
+        .mouse_leave => {
+            // Pointer left the thumb: release the hover hold so the fade runs. A
+            // drag keeps the pointer capture and must not be interrupted.
+            if (!state.scrollbar_dragging) state.scrollbar_hovered = false;
             return .ignored;
         },
         else => return .ignored,
@@ -294,8 +325,12 @@ pub fn scrollbarHEventHandler(event: Event, context: ?*anyopaque) EventResult {
                 applyHScrollbarDrag(state, content, dx);
                 return .stop;
             }
+            // See scrollbarEventHandler.mouse_move: hover never wakes the bar.
             state.scrollbar_hovered_h = true;
-            state.onScrollActivity();
+            return .ignored;
+        },
+        .mouse_leave => {
+            if (!state.scrollbar_dragging_h) state.scrollbar_hovered_h = false;
             return .ignored;
         },
         else => return .ignored,

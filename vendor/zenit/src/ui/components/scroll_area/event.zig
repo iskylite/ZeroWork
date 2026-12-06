@@ -292,18 +292,29 @@ pub fn scrollEventHandler(event: Event, context: ?*anyopaque) EventResult {
             return .stop;
         },
         .mouse_move => |move| {
-            // vertical bar hover: visual fine, but keep wider interaction hotzone.
+            // Scrollbar hover uses a wider hotzone than the thin visual bar, but it
+            // only holds a scrollbar that is already visible: hovering must never
+            // wake one, otherwise the scrollbar stays on screen whenever the
+            // pointer rests near the edge (FadeIndicator.tick ignores hover on a
+            // hidden indicator).
+            const slop = state_mod.ScrollbarVisual.hover_slop;
             const sb = ctx.scrollbar orelse return .ignored;
-            const was_hovered = state.scrollbar_hovered;
-            state.scrollbar_hovered = state.needsScrollbar() and sb.rectFromWorldOrFallback().w > 0 and
-                move.x >= sb.rectFromWorldOrFallback().x - state_mod.ScrollbarVisual.hover_slop and move.x <= sb.rectFromWorldOrFallback().x + sb.rectFromWorldOrFallback().w + state_mod.ScrollbarVisual.hover_slop;
-            if (state.scrollbar_hovered and !was_hovered) state.onScrollActivity();
+            const sb_rect = sb.rectFromWorldOrFallback();
+            state.scrollbar_hovered = state.needsScrollbar() and sb_rect.w > 0 and
+                move.x >= sb_rect.x - slop and move.x <= sb_rect.x + sb_rect.w + slop and
+                move.y >= sb_rect.y - slop and move.y <= sb_rect.y + sb_rect.h + slop;
             // horizontal bar hover: also use hotzone expansion, avoid fine bar hard-hit.
             const sb_h = ctx.scrollbar_h orelse return .ignored;
-            const was_hovered_h = state.scrollbar_hovered_h;
-            state.scrollbar_hovered_h = state.needsHScrollbar() and sb_h.rectFromWorldOrFallback().h > 0 and
-                move.y >= sb_h.rectFromWorldOrFallback().y - state_mod.ScrollbarVisual.hover_slop and move.y <= sb_h.rectFromWorldOrFallback().y + sb_h.rectFromWorldOrFallback().h + state_mod.ScrollbarVisual.hover_slop;
-            if (state.scrollbar_hovered_h and !was_hovered_h) state.onScrollActivity();
+            const sb_h_rect = sb_h.rectFromWorldOrFallback();
+            state.scrollbar_hovered_h = state.needsHScrollbar() and sb_h_rect.h > 0 and
+                move.y >= sb_h_rect.y - slop and move.y <= sb_h_rect.y + sb_h_rect.h + slop and
+                move.x >= sb_h_rect.x - slop and move.x <= sb_h_rect.x + sb_h_rect.w + slop;
+            return .ignored;
+        },
+        .mouse_leave => {
+            // Pointer left the scroll area: drop the hover hold so the fade runs.
+            // A drag keeps its pointer capture and is not interrupted.
+            state.clearScrollbarHover();
             return .ignored;
         },
         .mouse_down => {

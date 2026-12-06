@@ -41,7 +41,27 @@ pub const Projection = struct {
     pub const Decoration = struct {
         before: f32 = 0,
         after: f32 = 0,
+        /// Optional per-line text height; defaults to TextareaState.line_height.
+        line_height: ?f32 = null,
+        /// Horizontal text insets inside the row (code padding, blockquote/list indent).
+        inset_left: f32 = 0,
+        inset_right: f32 = 0,
+        /// Extra left indent applied only on soft-wrapped continuation rows (`wrap_index > 0`).
+        hanging_indent: f32 = 0,
         background: ?core.Color = null,
+        /// Optional left vertical accent bar (e.g. blockquote bar).
+        accent_bar_color: ?core.Color = null,
+        accent_bar_width: f32 = 0,
+        accent_bar_offset: f32 = 0,
+        /// Optional bottom divider (e.g. H1/H2 underline, table row border).
+        border_bottom_color: ?core.Color = null,
+        border_bottom_width: f32 = 0,
+        /// Optional left/right 1px frame border (e.g. code block or table card).
+        border_x_color: ?core.Color = null,
+        border_x_width: f32 = 0,
+        /// Optional top/bottom corner radius for multi-line block surfaces.
+        radius_top: f32 = 0,
+        radius_bottom: f32 = 0,
         hidden: bool = false,
     };
 
@@ -82,6 +102,7 @@ pub const Projection = struct {
         alignment: Alignment = .left,
         display: ?markdown.LiveLine = null,
         background: ?core.Color = null,
+        border_right: ?core.Color = null,
     };
     pub const Line = struct {
         raw: []const u8,
@@ -745,15 +766,33 @@ pub const Presentation = struct {
             return cuts;
         }
         if (self.blockRow(doc, index, width) != null or self.separator(doc, index) or try self.cells(doc, index, width) != null) return try a.alloc(u32, 0);
+        const dec = self.decoration(doc, index);
+        const first_width = @max(@as(f32, 16), width - dec.inset_left - dec.inset_right);
+        const cont_width = @max(@as(f32, 16), width - dec.inset_left - dec.hanging_indent - dec.inset_right);
         const logical_line = doc.getText()[doc.getLineStart(index)..doc.getLineEnd(index)];
-        const projected = try self.line(doc, index, logical_line) orelse return null;
+        const projected = try self.line(doc, index, logical_line) orelse {
+            if (dec.inset_left <= 0 and dec.inset_right <= 0 and dec.hanging_indent <= 0) return null;
+            var offsets: std.ArrayList(u32) = .empty;
+            errdefer offsets.deinit(a);
+            var start: u32 = 0;
+            while (start < raw.len) {
+                const row_width = if (start == 0) first_width else cont_width;
+                const proposed = layout.nextWordWrapBoundary(raw, start, row_width, self.options.base_font_size, 400, &.{});
+                start = proposed;
+                if (start >= raw.len) break;
+                if (start == 0 or (offsets.items.len > 0 and start <= offsets.items[offsets.items.len - 1])) continue;
+                try offsets.append(a, start);
+            }
+            return try offsets.toOwnedSlice(a);
+        };
         var offsets: std.ArrayList(u32) = .empty;
         errdefer offsets.deinit(a);
         var start: u32 = 0;
         while (start < projected.text.len) {
-            const proposed = layout.nextWordWrapBoundary(projected.text, start, width, projected.font_size, projected.font_weight, projected.spans);
+            const row_width = if (start == 0) first_width else cont_width;
+            const proposed = layout.nextWordWrapBoundary(projected.text, start, row_width, projected.font_size, projected.font_weight, projected.spans);
             start = if (self.native_wrap_cx) |cx|
-                if (uniformMonospace(projected)) try nativeCodeBoundary(a, cx, projected, start, proposed, width) else proposed
+                if (uniformMonospace(projected)) try nativeCodeBoundary(a, cx, projected, start, proposed, row_width) else proposed
             else
                 proposed;
             if (start >= projected.text.len) break;
