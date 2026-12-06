@@ -557,7 +557,9 @@ pub const View = struct {
             self.last_poll_ms = now;
             self.refresh(now) catch |err| self.showMessage(@errorName(err));
         }
-        self.updateGeometry();
+        // Geometry is resolved after layout (see afterLayout), where the real
+        // rect is known and a change can request another pass. Recomputing it
+        // here read the previous frame's rect and made the video jump on resize.
         for (self.tool_hints, 0..) |maybe, index| if (maybe) |open| {
             self.syncHint(open, self.tool_nodes[index].?);
         };
@@ -1017,7 +1019,7 @@ pub const View = struct {
             if (self.log_bounds) |old| if (std.meta.eql(old, bounds)) return changed;
             self.log_bounds = bounds;
             self.bounds_layout_pending = true;
-            modal.dialog.setStyleInline(cx.allocator, .{ .width = .{ .px = width }, .height = .{ .fit = .{ .max = height } }, .flex_shrink = 0, .background = S.theme.current().overlay, .glass = S.theme.floatingPaneGlass(), .border = .{ .width = 0.75, .color = S.theme.glassRim(), .radius = 14 } });
+            modal.dialog.setStyleInline(cx.allocator, .{ .width = .{ .px = width }, .height = .{ .fit = .{ .max = height } }, .flex_shrink = 0, .background = S.theme.current().overlay, .glass = S.theme.floatingPaneGlass(), .border = .{ .width = S.theme.glassRimWidth(), .color = S.theme.glassRim(), .radius = 14 } });
             if (modal.dialog.children.items.len != 0) modal.dialog.children.items[0].setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .fit = .{} }, .padding = if (compact) .{ .left = 18, .right = 18, .top = 12, .bottom = 12 } else .{ .left = 20, .right = 20, .top = 14, .bottom = 14 }, .flex_shrink = 0 });
             modal.body.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .fit = .{} }, .padding = if (compact) .{ .left = 18, .right = 34, .bottom = 12 } else .{ .left = 24, .right = 40, .bottom = 20 }, .gap = 0, .min_height = 0, .flex_shrink = 0 });
             if (self.log_footer) |footer| footer.setStyleInline(cx.allocator, S.logFooter(compact));

@@ -8,9 +8,11 @@ pub const toolbar_height: f32 = 44;
 pub const expanded_toolbar_width: f32 = 480;
 // Outer padding (22), monitor/status (58), five icons (160), six gaps (24).
 pub const icon_toolbar_width: f32 = 264;
-// Round the outer video surface only. Its 8-point black inset preserves every
-// source pixel and all edge input targets in both fit and original modes.
-pub const video_card_radius: f32 = 16;
+// Round the outer video surface only. The radius follows the shared card radius
+// so the KVM card matches every other workspace card at both densities.
+pub fn videoCardRadius() f32 {
+    return shell.layoutMetrics().card_radius;
+}
 pub const popup_width: f32 = 296;
 pub const boot_width: f32 = 312;
 pub const select_width: f32 = 180;
@@ -28,7 +30,9 @@ pub fn root(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{ .width = .fill(), .height = .fill(), .direction = .column, .gap = 0, .min_width = 0, .min_height = 0, .overflow_hidden = true };
 }
 pub fn workspaceRoot(_: *const ui.ThemeTokens) ui.BoxStyle {
-    return .{ .width = .fill(), .height = .fill(), .min_width = 0, .min_height = 0, .direction = .column, .gap = 16, .padding = .{}, .background = ui.Color.TRANSPARENT };
+    // Card spacing follows the workspace rhythm instead of a fixed 16pt, so the
+    // KVM view keeps the same gutter as the terminal and file cards.
+    return .{ .width = .fill(), .height = .fill(), .min_width = 0, .min_height = 0, .direction = .column, .gap = shell.layoutMetrics().gap, .padding = .{}, .background = ui.Color.TRANSPARENT };
 }
 pub fn toolbar(t: *const ui.ThemeTokens) ui.BoxStyle {
     var style = shell.floating(t);
@@ -79,7 +83,10 @@ pub fn videoWorkspace(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{ .width = .fill(), .height = .fill(), .min_width = 0, .min_height = 0, .padding = .{}, .gap = 0 };
 }
 pub fn videoCard(_: *const ui.ThemeTokens) ui.BoxStyle {
-    return .{ .width = .fill(), .height = .fill(), .min_width = 0, .min_height = 0, .padding = ui.Padding.all(8), .gap = 0, .background = ui.Color.BLACK, .border = .{ .width = 0, .radius = video_card_radius }, .overflow_hidden = true, .clip_shape = .{ .rounded_rect = video_card_radius } };
+    // The card keeps no black inset: the video surface already letterboxes the
+    // stream, and an extra 8pt frame read as a second, misaligned card.
+    const radius = videoCardRadius();
+    return .{ .width = .fill(), .height = .fill(), .min_width = 0, .min_height = 0, .padding = ui.Padding.ZERO, .gap = 0, .background = ui.Color.BLACK, .border = .{ .width = 0, .radius = radius }, .overflow_hidden = true, .clip_shape = .{ .rounded_rect = radius } };
 }
 pub fn video() ui.BoxStyle {
     return .{ .width = .fill(), .height = .fill(), .min_width = 0, .min_height = 0, .background = ui.Color.BLACK, .padding = ui.Padding.ZERO, .gap = 0, .border = .{ .width = 0, .radius = 0 }, .overflow_hidden = true, .clip_shape = .{ .rounded_rect = 0 }, .hit_behavior = .@"opaque" };
@@ -146,10 +153,10 @@ pub fn waiting(_: *const ui.ThemeTokens) ui.BoxStyle {
     return progressCard();
 }
 pub fn waitingTitle(_: *const ui.ThemeTokens) ui.TextStyle {
-    return .{ .font_size = 18, .font_weight = 500, .line_height = 1.4, .color = ui.arb.hex(0xf4f4f5), .text_align = .center, .wrap = .word };
+    return .{ .font_size = 18, .font_weight = 500, .line_height = 1.4, .color = theme.current().fg_1, .text_align = .center, .wrap = .word };
 }
 pub fn waitingHint(_: *const ui.ThemeTokens) ui.TextStyle {
-    return .{ .font_size = 12, .line_height = 1.5, .color = ui.arb.hex(0xa4a4ad), .text_align = .center, .wrap = .word };
+    return .{ .font_size = 12, .line_height = 1.5, .color = theme.current().fg_2, .text_align = .center, .wrap = .word };
 }
 /// Connection progress: 520px card, 20px
 /// padding, 12px gap; the header and actions stay outside its body scroller.

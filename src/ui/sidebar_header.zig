@@ -39,7 +39,6 @@ pub const View = struct {
     start_ms: f64 = 0,
     start_width: f32 = 24,
     search_width: f32 = 24,
-    colors: T.Colors,
     tint: *ui.Signal(?ui.Color),
     hover: *ui.Signal(?ui.BoxStyle),
     on_search_changed: ?ui.Handler([]const u8),
@@ -63,7 +62,7 @@ pub const View = struct {
         input.node.setDisplay(.none);
         const search_box = try ui.box(cx, .{ .width = .{ .px = 24 }, .height = .{ .px = 24 }, .direction = .row, .align_items = .center, .border = .{ .radius = 8 }, .min_width = 0, .overflow = .hidden, .flex_shrink = 0 }, .{});
         search_box.meta.ownership.meta.test_id = try testId(scope, config.id_prefix, ".search.well");
-        const self = try scope.createState(View, .{ .cx = cx, .root = header, .header = header, .leading = leading, .icon = icon, .title = title, .search_box = search_box, .search_input = input, .search_button = undefined, .search_clear = undefined, .create_button = undefined, .create_slot = undefined, .query = query, .colors = T.current(), .tint = tint, .hover = hover, .on_search_changed = config.on_search_changed });
+        const self = try scope.createState(View, .{ .cx = cx, .root = header, .header = header, .leading = leading, .icon = icon, .title = title, .search_box = search_box, .search_input = input, .search_button = undefined, .search_clear = undefined, .create_button = undefined, .create_slot = undefined, .query = query, .tint = tint, .hover = hover, .on_search_changed = config.on_search_changed });
         try search_box.appendChild(cx.allocator, input.node);
         const clear = try host.iconButton(cx, scope, "x", "清空搜索", try testId(scope, config.id_prefix, ".search.clear"), S.headerAction(), tint, hover, cx.on(View, self, View.clearSearch), null);
         clear.setDisplay(.none);
@@ -200,23 +199,32 @@ pub const View = struct {
         self.cx.removeAfterLayoutHook(self);
     }
 
+    /// Re-read every themed surface from its role in the new palette. The old
+    /// implementation remapped painted values through `S.repaint`, which
+    /// resolves a color by comparing it against the previous palette's roles in
+    /// order. A palette that aliases two roles (light paints `accent` and
+    /// `accent_ink` with the same value) therefore resolved the title icon to
+    /// whichever role came first instead of the one it was painted from. Taking
+    /// the roles directly makes the alias irrelevant.
     pub fn retheme(self: *View) void {
-        S.repaint(self.root, self.colors);
-        self.colors = T.current();
-        self.tint.set(self.colors.fg_2);
+        const c = T.current();
+        _ = self.icon.setTint(c.accent);
+        self.title.setTextColor(c.fg_1);
+        self.tint.set(c.fg_2);
         self.hover.set(.{ .background = T.states().hover });
         self.paintSearch(self.search_input.state.focused);
         self.search_input.state.tokens = self.cx.tokens;
-        self.search_input.state.placeholder_color = self.colors.fg_2;
+        self.search_input.state.placeholder_color = c.fg_2;
         self.search_input.state.dirty = true;
         if (self.search_input.state.text_display_node) |label| if (label.getText()) |old| {
             var next = old;
             next.font_size = 12;
             next.font_weight = 400;
             next.line_height = 1.5;
-            next.color = if (self.query.peek().len == 0) self.colors.fg_2 else self.colors.fg_1;
+            next.color = if (self.query.peek().len == 0) c.fg_2 else c.fg_1;
             label.setText(next);
         };
+        self.cx.requestRedraw();
     }
 };
 

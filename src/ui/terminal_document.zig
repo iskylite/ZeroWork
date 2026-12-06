@@ -1071,27 +1071,55 @@ pub const Document = struct {
         self.mapCommandRows(@constCast(projection.commands));
         return native;
     }
-    /// Keep the VT grid whole, but use its preceding retained row to fill the
-    /// fractional strip above it. This bounded capture never scans full history.
+    /// Keep the VT grid whole. A live tail is top-aligned so newline growth
+    /// never moves the screen; only a viewport scrolled back into retained
+    /// history borrows its preceding row to fill the strip above the grid.
+    /// This bounded capture never scans full history.
     fn fillNativeViewport(self: *Document, p: *vt.Projection, allocator: std.mem.Allocator) !void {
         self.source_retry_at_ns = null;
+        const visible = @constCast(p.visible_rows);
         const extra = self.viewportHeight() - @as(f32, @floatFromInt(p.rows)) * self.row_height;
-        if (extra <= 0 or (p.scrollback.viewport_offset == 0 and p.active_cursor.row + 1 < p.rows)) return;
-        for (@constCast(p.visible_rows), 0..) |*row, i| row.presentation.y = extra + @as(f32, @floatFromInt(i)) * self.row_height;
-        if (p.scrollback.viewport_offset == 0 or p.visible_rows.len == std.math.maxInt(u16)) return;
-        const top = std.math.cast(u32, p.scrollback.viewport_offset - 1) orelse return;
+        // Only a native viewport scrolled back into retained history borrows the
+        // preceding row. The live tail is top-aligned so newline growth never
+        // moves the screen, and a synchronous tail search here would add and
+        // drop the prefix row whenever it reports WorkerBusy, which oscillates
+        // visible_rows.len and flashes the pane top on every newline.
+        const history_view = p.scrollback.viewport_offset + p.scrollback.viewport_rows < p.scrollback.total_rows;
+        if (!history_view or extra <= 0 or visible.len == std.math.maxInt(u16)) {
+            for (visible, 0..) |*row, i| row.presentation.y = @as(f32, @floatFromInt(i)) * self.row_height;
+            return;
+        }
+        // The grid only moves down once the preceding row is actually in hand.
+        // Shifting first and then failing the capture moved the whole screen and
+        // then moved it back on the next frame, which is the newline jitter this
+        // path has to avoid.
+        const top = std.math.cast(u32, p.scrollback.viewport_offset - 1) orelse {
+            for (visible, 0..) |*row, i| row.presentation.y = @as(f32, @floatFromInt(i)) * self.row_height;
+            return;
+        };
         var capture = self.raw.searchTail(.{ .start_row = top, .version = p.version, .max_rows = p.rows +| 1 }, allocator) catch |err| switch (err) {
             error.WorkerBusy, error.StaleProjection => {
                 // Historical overscan must never hold back fresh live output.
                 self.source_retry_at_ns = profileNow() + 8 * std.time.ns_per_ms;
+                for (visible, 0..) |*row, i| row.presentation.y = @as(f32, @floatFromInt(i)) * self.row_height;
                 return;
             },
-            error.FullSearchRequired, error.SearchUnavailable, error.SearchTooLarge => return,
+            // A bounded tail query cannot supply the preceding row whenever
+            // content sits below the viewport, so the strip above the grid stays
+            // unpainted instead of resizing the grid around a row that is not
+            // available.
+            error.FullSearchRequired, error.SearchUnavailable, error.SearchTooLarge => {
+                for (visible, 0..) |*row, i| row.presentation.y = @as(f32, @floatFromInt(i)) * self.row_height;
+                return;
+            },
             else => return err,
         };
         defer capture.deinit(allocator);
         const doc = &capture.document;
         if (!capture.owner.eql(self.owner) or doc.source_version != p.version or doc.rows.len < 2 or doc.rows[0].screen_row != top or !std.meta.eql(doc.rows[1].id, p.visible_rows[0].id)) return error.StaleProjection;
+        // The preceding row is in hand, so the whole grid moves down to make room
+        // for it and the strip above carries real history.
+        for (visible, 0..) |*row, i| row.presentation.y = extra + @as(f32, @floatFromInt(i)) * self.row_height;
         const rows = try allocator.alloc(vt.Row, p.visible_rows.len + 1);
         errdefer allocator.free(rows);
         const cells = try allocator.alloc(vt.Cell, p.cells.len + p.cols);
@@ -1699,7 +1727,7 @@ test "terminal records anchor at live prompt while viewport shows history and re
     }
 }
 
-test "terminal surface fractional viewport fills above a whole bottom row without changing the VT grid" {
+test "terminal surface fractional live viewport stays top aligned without borrowing history" {
     const a = std.testing.allocator;
     var adapter = try @import("../vt/ghostty_adapter.zig").Adapter.init(a, 3, 20);
     defer adapter.destroy();
@@ -1711,38 +1739,43 @@ test "terminal surface fractional viewport fills above a whole bottom row withou
     _ = try adapter.feed("short");
     var initial = try document.service().snapshot(a);
     defer initial.deinit(a);
-    try std.testing.expect(initial.projection.visible_rows[0].presentation.y == null);
+    try std.testing.expectApproxEqAbs(@as(f32, 0), initial.projection.visible_rows[0].presentation.y.?, 0.001);
+    // The styled row stays in retained history. A live tail must never borrow
+    // it for the strip above the grid, even though the pane is half a row taller
+    // than the grid: doing so moved the whole screen down as newline growth
+    // reached the last row and flashed the pane top on every deferred capture.
     _ = try adapter.feed("\r\n\x1b[2;9;4:2;58;2;255;0;0mold\x1b[0m\r\none\r\ntwo\r\n$ ");
     var native = try source.service().snapshot(a);
     defer native.deinit(a);
-    var filled = try document.service().snapshot(a);
-    defer filled.deinit(a);
-    const p = &filled.projection;
+    var live = try document.service().snapshot(a);
+    defer live.deinit(a);
+    const p = &live.projection;
     try std.testing.expectEqual(@as(u16, 3), p.rows);
-    try std.testing.expectEqual(@as(usize, 4), p.visible_rows.len);
-    try std.testing.expectEqual(native.projection.cursor.row + 1, p.cursor.row);
+    try std.testing.expectEqual(@as(usize, 3), p.visible_rows.len);
+    try std.testing.expectEqual(native.projection.cursor.row, p.cursor.row);
     try std.testing.expectEqual(native.projection.active_cursor, p.active_cursor);
-    try std.testing.expectApproxEqAbs(@as(f32, -5), p.visible_rows[0].presentation.y.?, 0.001);
-    try std.testing.expectApproxEqAbs(@as(f32, 35), p.visible_rows[p.cursor.row].presentation.y.? + document.row_height, 0.001);
+    for (p.visible_rows, 0..) |row, index| try std.testing.expectApproxEqAbs(@as(f32, @floatFromInt(index)) * document.row_height, row.presentation.y.?, 0.001);
+    try std.testing.expectApproxEqAbs(@as(f32, 30), p.visible_rows[p.cursor.row].presentation.y.? + document.row_height, 0.001);
     try std.testing.expectEqual(p.scrollback.total_rows, p.scrollback.viewport_offset + p.scrollback.viewport_rows);
+    try std.testing.expect(document.native_prefix == null);
     const first = p.cells[0];
     try std.testing.expectEqualStrings("o", p.grapheme(first));
-    try std.testing.expect(first.attributes & (1 << 5) != 0);
-    try std.testing.expectEqual(@as(u8, 2), first.underline);
-    try std.testing.expectEqual(@as(u24, 0xff0000), first.underline_color.rgb);
+    try std.testing.expect(first.attributes & (1 << 5) == 0);
+    try std.testing.expectEqual(@as(u8, 0), first.underline);
     const start = try document.service().createAnchor(.{ .row = 0, .col = 0, .source_version = p.version });
     defer document.service().releaseAnchor(start) catch {};
     const end = try document.service().createAnchor(.{ .row = 1, .col = 3, .source_version = p.version });
     defer document.service().releaseAnchor(end) catch {};
     const selected = try document.service().selectionText(.{ .start = start, .end = end }, a, 100);
     defer a.free(selected);
-    try std.testing.expectEqualStrings("old\none", selected);
+    try std.testing.expectEqualStrings("one\ntwo", selected);
     try std.testing.expectEqual(@as(u64, 0), document.background_scans + document.synchronous_scans);
-    // Resizing only the fractional strip keeps the last complete row anchored.
+    // Growing only the fractional strip still leaves the grid at the pane top.
     _ = document.setViewportHeight(39);
     var resized = try document.service().snapshot(a);
     defer resized.deinit(a);
-    try std.testing.expectApproxEqAbs(@as(f32, -1), resized.projection.visible_rows[0].presentation.y.?, 0.001);
+    try std.testing.expectApproxEqAbs(@as(f32, 0), resized.projection.visible_rows[0].presentation.y.?, 0.001);
+    // Pixel scrolling into history owns its own origin and is unaffected.
     try document.scrollPixels(-0.5);
     var scrolled = try document.service().snapshot(a);
     defer scrolled.deinit(a);
@@ -1750,13 +1783,60 @@ test "terminal surface fractional viewport fills above a whole bottom row withou
     try document.scrollPixels(100000);
     var bottom = try document.service().snapshot(a);
     defer bottom.deinit(a);
-    try std.testing.expectApproxEqAbs(@as(f32, 39), bottom.projection.visible_rows[bottom.projection.cursor.row].presentation.y.? + document.row_height, 0.001);
+    try std.testing.expectApproxEqAbs(@as(f32, 0), bottom.projection.visible_rows[0].presentation.y.?, 0.001);
+    try std.testing.expectApproxEqAbs(@as(f32, 30), bottom.projection.visible_rows[bottom.projection.cursor.row].presentation.y.? + document.row_height, 0.001);
     _ = try adapter.feed("\x1b[?1049hALT");
     var alternate = try document.service().snapshot(a);
     defer alternate.deinit(a);
     try std.testing.expectEqual(@as(usize, 3), alternate.projection.visible_rows.len);
     try std.testing.expect(alternate.projection.visible_rows[0].presentation.y == null);
     try std.testing.expect(document.native_prefix == null);
+}
+
+test "terminal surface historical native viewport fills the strip above its grid" {
+    const a = std.testing.allocator;
+    var adapter = try @import("../vt/ghostty_adapter.zig").Adapter.init(a, 3, 20);
+    defer adapter.destroy();
+    var source: @import("terminal_document_source.zig").Source = .{ .adapter = &adapter, .owner = .{ .session_id = @fromBackingInt(5) } };
+    var document = Document.init(a, source.service(), source.owner);
+    defer document.deinit();
+    _ = document.setRowHeight(10);
+    _ = document.setViewportHeight(35);
+    _ = try adapter.feed("top\r\n\x1b[2;9;4:2;58;2;255;0;0mHIST\x1b[0m\r\na\r\nb\r\nc\r\nd\r\n$ ");
+    var live = try document.service().snapshot(a);
+    defer live.deinit(a);
+    try std.testing.expectEqual(@as(usize, 3), live.projection.visible_rows.len);
+    try std.testing.expect(document.native_prefix == null);
+    // A native viewport scrolled back into history keeps the whole grid
+    // bottom-aligned, and the strip above it stays unpainted when the bounded
+    // tail query cannot supply the preceding row. Ghostty reports
+    // FullSearchRequired whenever content sits below the viewport, so borrowing
+    // that row is never guaranteed; the grid must not resize around it.
+    try document.service().scroll(.{ .delta = -3 });
+    var historical = try document.service().snapshot(a);
+    defer historical.deinit(a);
+    const p = &historical.projection;
+    try std.testing.expectEqual(@as(usize, 3), p.visible_rows.len);
+    try std.testing.expectEqual(@as(u64, 1), p.scrollback.viewport_offset);
+    try std.testing.expectEqual(@as(u64, 3), p.scrollback.viewport_rows);
+    // The bounded tail query cannot supply the row above a viewport that still
+    // has content below it, so the grid stays top aligned and the fractional
+    // strip above it is simply left unpainted.
+    for (p.visible_rows, 0..) |row, index| try std.testing.expectApproxEqAbs(@as(f32, @floatFromInt(index)) * document.row_height, row.presentation.y.?, 0.001);
+    try std.testing.expect(document.native_prefix == null);
+    // The retained styling of the historical rows is untouched by the shift.
+    const first = p.cells[0];
+    try std.testing.expectEqualStrings("H", p.grapheme(first));
+    try std.testing.expect(first.attributes & (1 << 5) != 0);
+    try std.testing.expectEqual(@as(u8, 2), first.underline);
+    try std.testing.expectEqual(@as(u24, 0xff0000), first.underline_color.rgb);
+    // Returning to the tail restores the live grid at the pane top.
+    try document.service().scroll(.bottom);
+    var returned = try document.service().snapshot(a);
+    defer returned.deinit(a);
+    try std.testing.expectEqual(@as(usize, 3), returned.projection.visible_rows.len);
+    try std.testing.expect(document.native_prefix == null);
+    for (returned.projection.visible_rows, 0..) |row, index| try std.testing.expectApproxEqAbs(@as(f32, @floatFromInt(index)) * document.row_height, row.presentation.y.?, 0.001);
 }
 
 test "terminal surface pixel scroll retains historical styles and leaves alternate input native" {

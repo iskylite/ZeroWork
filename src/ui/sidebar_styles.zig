@@ -118,7 +118,7 @@ pub fn host(selected: bool, hot: bool) ui.BoxStyle {
         .background = if (selected) (if (hot and theme.windowActive()) theme.states().selected_hover else hostSelection()) else if (hot) theme.current().fg_1.withAlpha(18) else ui.Color.TRANSPARENT,
         .glass = if (selected) subtleGlass() else null,
         .corner_radius = 10,
-        .border = .{ .width = if (selected) 0.75 else 0, .radius = 10, .color = theme.glassRim() },
+        .border = .{ .width = if (selected) theme.glassRimWidth() else 0, .radius = 10, .color = theme.glassRim() },
         .flex_shrink = 0,
         .min_width = 0,
     };

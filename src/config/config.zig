@@ -301,7 +301,7 @@ pub const Config = struct {
         try writer.print("[meta]\nconfig_revision = {d}\n", .{self.config_revision});
         try self.writeUnknown(&writer, .meta, null, null, null);
         try writer.writeByte('\n');
-        try writer.print("[ui]\nicon_background = \"{s}\"\ntheme = \"{s}\"\nfont_family = \"{s}\"\nfont_size = {d}\nfont_weight = \"{s}\"\nline_height = {d}\nfont_smoothing = {}\ntext_linear_correction = {}\nminimum_contrast = {d}\nforce_theme_palette = {}\nuse_display_p3 = {}\nletter_spacing = {d}\nfont_ligatures = {}\npadding_fill = {}\ncopy_pulse = {}\nsmooth_scroll = {}\ntoolbar_behavior = \"{s}\"\ndensity = \"{s}\"\ncursor_style = \"{s}\"\nsidebar_collapsed = {}\ninput_line_highlight = {}\ntimestamp_gutter = {}\ncommand_info = {}\nscrollback_limit = {d}\n\n", .{ @tagName(self.ui.icon_background), self.ui.theme, self.ui.font_family, self.ui.font_size, self.ui.font_weight, self.ui.line_height, self.ui.font_smoothing, self.ui.text_linear_correction, self.ui.minimum_contrast, self.ui.force_theme_palette, self.ui.use_display_p3, self.ui.letter_spacing, self.ui.font_ligatures, self.ui.padding_fill, self.ui.copy_pulse, self.ui.smooth_scroll, @tagName(self.ui.toolbar_behavior), @tagName(self.ui.density), self.ui.cursor_style, self.ui.sidebar_collapsed, self.ui.input_line_highlight, self.ui.timestamp_gutter, self.ui.command_info, self.ui.scrollback_limit });
+        try writer.print("[ui]\nicon_background = \"{s}\"\ntheme = \"{s}\"\nfont_family = \"{s}\"\nfont_size = {d}\nfont_weight = \"{s}\"\nline_height = {d}\nfont_smoothing = {}\nfont_sync_terminal = {}\ntext_linear_correction = {}\nminimum_contrast = {d}\nforce_theme_palette = {}\nuse_display_p3 = {}\nletter_spacing = {d}\nfont_ligatures = {}\npadding_fill = {}\ncopy_pulse = {}\nsmooth_scroll = {}\ntoolbar_behavior = \"{s}\"\ndensity = \"{s}\"\ncursor_style = \"{s}\"\nsidebar_collapsed = {}\ninput_line_highlight = {}\ntimestamp_gutter = {}\ncommand_info = {}\nscrollback_limit = {d}\n\n", .{ @tagName(self.ui.icon_background), self.ui.theme, self.ui.font_family, self.ui.font_size, self.ui.font_weight, self.ui.line_height, self.ui.font_smoothing, self.ui.font_sync_terminal, self.ui.text_linear_correction, self.ui.minimum_contrast, self.ui.force_theme_palette, self.ui.use_display_p3, self.ui.letter_spacing, self.ui.font_ligatures, self.ui.padding_fill, self.ui.copy_pulse, self.ui.smooth_scroll, @tagName(self.ui.toolbar_behavior), @tagName(self.ui.density), self.ui.cursor_style, self.ui.sidebar_collapsed, self.ui.input_line_highlight, self.ui.timestamp_gutter, self.ui.command_info, self.ui.scrollback_limit });
         if (self.ui.sidebar_width) |width| try writer.print("sidebar_width = {d}\n\n", .{width});
         try writer.print("ai_dock_width = {d}\nai_dock_preferred = {}\nmascot_anchor_x = {d}\nmascot_anchor_y = {d}\n\n", .{ self.ui.ai_dock_width, self.ui.ai_dock_preferred, self.ui.mascot_anchor_x, self.ui.mascot_anchor_y });
         try self.writeUnknown(&writer, .ui, null, null, null);
@@ -534,7 +534,7 @@ pub const Config = struct {
                 if (eq(key, "config_revision")) self.config_revision = try parseInt(u64, value) else return error.UnknownKey;
             },
             .ui => {
-                if (eq(key, "ai_dock_width")) self.ui.ai_dock_width = try parseBoundedFloat(value, 360, 2400) else if (eq(key, "ai_dock_preferred")) self.ui.ai_dock_preferred = try parseBool(value) else if (eq(key, "mascot_anchor_x")) self.ui.mascot_anchor_x = try parseBoundedFloat(value, 0, 1) else if (eq(key, "mascot_anchor_y")) self.ui.mascot_anchor_y = try parseBoundedFloat(value, 0, 1) else if (eq(key, "scrollback_limit")) self.ui.scrollback_limit = try parseInt(u32, value) else if (eq(key, "icon_background")) self.ui.icon_background = std.meta.stringToEnum(IconBackground, try parseString(value)) orelse return error.InvalidValue else if (eq(key, "theme")) self.ui.theme = try parseString(value) else if (eq(key, "font_family")) self.ui.font_family = try parseString(value) else if (eq(key, "font_size")) self.ui.font_size = try parseInt(u8, value) else if (eq(key, "font_weight")) self.ui.font_weight = try parseString(value) else if (eq(key, "line_height")) self.ui.line_height = try parseFloat(value) else if (eq(key, "font_smoothing")) self.ui.font_smoothing = try parseBool(value) else if (eq(key, "text_linear_correction")) self.ui.text_linear_correction = try parseBool(value) else if (eq(key, "minimum_contrast")) self.ui.minimum_contrast = try parseBoundedFloat(value, 1, 21) else if (eq(key, "force_theme_palette")) self.ui.force_theme_palette = try parseBool(value) else if (eq(key, "use_display_p3")) self.ui.use_display_p3 = try parseBool(value) else if (eq(key, "letter_spacing")) self.ui.letter_spacing = try parseBoundedFloat(value, -1, 4) else if (eq(key, "font_ligatures")) self.ui.font_ligatures = try parseBool(value) else if (eq(key, "padding_fill")) self.ui.padding_fill = try parseBool(value) else if (eq(key, "copy_pulse")) self.ui.copy_pulse = try parseBool(value) else if (eq(key, "smooth_scroll")) self.ui.smooth_scroll = try parseBool(value) else if (eq(key, "toolbar_behavior")) self.ui.toolbar_behavior = std.meta.stringToEnum(ToolbarBehavior, try parseString(value)) orelse return error.InvalidValue else if (eq(key, "density")) self.ui.density = std.meta.stringToEnum(Density, try parseString(value)) orelse return error.InvalidValue else if (eq(key, "cursor_style")) self.ui.cursor_style = try parseString(value) else if (eq(key, "sidebar_collapsed")) self.ui.sidebar_collapsed = try parseBool(value) else if (eq(key, "sidebar_width")) self.ui.sidebar_width = try parseFloat(value) else if (eq(key, "input_line_highlight")) self.ui.input_line_highlight = try parseBool(value) else if (eq(key, "timestamp_gutter")) self.ui.timestamp_gutter = try parseBool(value) else if (eq(key, "command_info")) self.ui.command_info = try parseBool(value) else return error.UnknownKey;
+                if (eq(key, "ai_dock_width")) self.ui.ai_dock_width = try parseBoundedFloat(value, 360, 2400) else if (eq(key, "ai_dock_preferred")) self.ui.ai_dock_preferred = try parseBool(value) else if (eq(key, "mascot_anchor_x")) self.ui.mascot_anchor_x = try parseBoundedFloat(value, 0, 1) else if (eq(key, "mascot_anchor_y")) self.ui.mascot_anchor_y = try parseBoundedFloat(value, 0, 1) else if (eq(key, "scrollback_limit")) self.ui.scrollback_limit = try parseInt(u32, value) else if (eq(key, "icon_background")) self.ui.icon_background = std.meta.stringToEnum(IconBackground, try parseString(value)) orelse return error.InvalidValue else if (eq(key, "theme")) self.ui.theme = try parseString(value) else if (eq(key, "font_family")) self.ui.font_family = try parseString(value) else if (eq(key, "font_size")) self.ui.font_size = try parseInt(u8, value) else if (eq(key, "font_weight")) self.ui.font_weight = try parseString(value) else if (eq(key, "line_height")) self.ui.line_height = try parseFloat(value) else if (eq(key, "font_smoothing")) self.ui.font_smoothing = try parseBool(value) else if (eq(key, "font_sync_terminal")) self.ui.font_sync_terminal = try parseBool(value) else if (eq(key, "text_linear_correction")) self.ui.text_linear_correction = try parseBool(value) else if (eq(key, "minimum_contrast")) self.ui.minimum_contrast = try parseBoundedFloat(value, 1, 21) else if (eq(key, "force_theme_palette")) self.ui.force_theme_palette = try parseBool(value) else if (eq(key, "use_display_p3")) self.ui.use_display_p3 = try parseBool(value) else if (eq(key, "letter_spacing")) self.ui.letter_spacing = try parseBoundedFloat(value, -1, 4) else if (eq(key, "font_ligatures")) self.ui.font_ligatures = try parseBool(value) else if (eq(key, "padding_fill")) self.ui.padding_fill = try parseBool(value) else if (eq(key, "copy_pulse")) self.ui.copy_pulse = try parseBool(value) else if (eq(key, "smooth_scroll")) self.ui.smooth_scroll = try parseBool(value) else if (eq(key, "toolbar_behavior")) self.ui.toolbar_behavior = std.meta.stringToEnum(ToolbarBehavior, try parseString(value)) orelse return error.InvalidValue else if (eq(key, "density")) self.ui.density = std.meta.stringToEnum(Density, try parseString(value)) orelse return error.InvalidValue else if (eq(key, "cursor_style")) self.ui.cursor_style = try parseString(value) else if (eq(key, "sidebar_collapsed")) self.ui.sidebar_collapsed = try parseBool(value) else if (eq(key, "sidebar_width")) self.ui.sidebar_width = try parseFloat(value) else if (eq(key, "input_line_highlight")) self.ui.input_line_highlight = try parseBool(value) else if (eq(key, "timestamp_gutter")) self.ui.timestamp_gutter = try parseBool(value) else if (eq(key, "command_info")) self.ui.command_info = try parseBool(value) else return error.UnknownKey;
             },
             .@"ui.materials" => {
                 if (eq(key, "blur_px")) {
@@ -733,7 +733,9 @@ pub const Ui = struct {
     font_size: u8 = 13,
     font_weight: []const u8 = "regular",
     line_height: f32 = 1.5,
-    font_smoothing: bool = false,
+    font_smoothing: bool = true,
+    /// Terminal follows the global font stack and rendering switches.
+    font_sync_terminal: bool = true,
     text_linear_correction: bool = true,
     minimum_contrast: f32 = 1,
     force_theme_palette: bool = false,
@@ -750,8 +752,11 @@ pub const Ui = struct {
     sidebar_width: ?f32 = null,
     ai_dock_width: f32 = @import("workspace_layout.zig").default_ai_dock_width,
     ai_dock_preferred: bool = false,
+    /// Normalized dock position inside the terminal pane. The product default
+    /// is the right edge, a little below the vertical middle, so the badge
+    /// clears the terminal's bottom active input rows.
     mascot_anchor_x: f32 = 1,
-    mascot_anchor_y: f32 = 1,
+    mascot_anchor_y: f32 = 0.72,
     input_line_highlight: bool = true,
     timestamp_gutter: bool = false,
     command_info: bool = true,
@@ -1333,6 +1338,13 @@ test "default config matches the product baseline" {
     try std.testing.expectEqual(@as(u8, 13), cfg.ui.font_size);
     try std.testing.expectEqual(@as(u8, 16), cfg.transfer.window_chunks);
     try std.testing.expectEqual(PermissionMode.confirm, cfg.ai.permission_mode);
+    // The mascot docks at the right edge, a little below the vertical middle.
+    try std.testing.expectEqual(@as(f32, 1), cfg.ui.mascot_anchor_x);
+    try std.testing.expectEqual(@as(f32, 0.72), cfg.ui.mascot_anchor_y);
+    var buffer: [4096]u8 = undefined;
+    const round_trip = try Config.parse(try cfg.format(&buffer));
+    try std.testing.expectEqual(cfg.ui.mascot_anchor_x, round_trip.ui.mascot_anchor_x);
+    try std.testing.expectEqual(cfg.ui.mascot_anchor_y, round_trip.ui.mascot_anchor_y);
 }
 
 test "config parses and round trips the documented subset" {
@@ -1348,15 +1360,21 @@ test "config parses and round trips the documented subset" {
 }
 
 test "terminal text rendering defaults load from an older UI config" {
+    // Text rendering is now a global default-on setting, so a legacy config
+    // without those keys inherits smoothing, linear correction and terminal
+    // font sync rather than the old per-terminal opt-ins.
     const legacy = try Config.parse("[ui]\nfont_size = 14\n");
-    try std.testing.expect(!legacy.ui.font_smoothing);
+    try std.testing.expect(legacy.ui.font_smoothing);
     try std.testing.expect(legacy.ui.text_linear_correction);
+    try std.testing.expect(legacy.ui.font_sync_terminal);
+    try std.testing.expect(legacy.ui.use_display_p3);
 
-    const source = "[ui]\nfont_smoothing = true\ntext_linear_correction = false\n";
+    const source = "[ui]\nfont_smoothing = false\nfont_sync_terminal = false\ntext_linear_correction = false\n";
     const current = try Config.parse(source);
     var buffer: [4096]u8 = undefined;
     const saved = try Config.parse(try current.format(&buffer));
-    try std.testing.expect(saved.ui.font_smoothing);
+    try std.testing.expect(!saved.ui.font_smoothing);
+    try std.testing.expect(!saved.ui.font_sync_terminal);
     try std.testing.expect(!saved.ui.text_linear_correction);
 }
 

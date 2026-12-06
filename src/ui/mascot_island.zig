@@ -152,14 +152,17 @@ pub const View = struct {
     slots: [5]*ui.Node = undefined,
     dots: [5]*ui.Node = undefined,
     activity: Activity = .{},
+    // Mirrors the persisted default (config.Ui.mascot_anchor_*): the right
+    // edge, a little below the vertical middle. mount() replaces both values
+    // with the saved anchor on every window.
     anchor_x: f32 = 1,
-    anchor_y: f32 = 1,
+    anchor_y: f32 = 0.72,
     expanded: bool = false,
     pinned: bool = false,
     ignore_badge_until_leave: bool = false,
     dragging: bool = false,
     drag_start_center: [2]f32 = .{ 0, 0 },
-    drag_start_anchor: [2]f32 = .{ 1, 1 },
+    drag_start_anchor: [2]f32 = .{ 1, 0.72 },
     glance: ui.widgets.popover.PopoverResult = undefined,
     glance_kind: ?Slot = null,
     glance_title: *ui.Node = undefined,
@@ -709,6 +712,24 @@ test "mascot body anchors use safe pane edges without reserving the tool stack" 
         try std.testing.expectEqual(ny, anchorAlong(c[1], safe.y, safe.h, 0.5));
     };
     try std.testing.expectEqual(@as(f32, 0.75), anchorAlong(-200, 40, 20, 0.75));
+}
+test "default mascot anchor docks right of the pane and above the bottom input rows" {
+    const defaults: @import("../config/config.zig").Ui = .{};
+    try std.testing.expectEqual(@as(f32, 1), defaults.mascot_anchor_x);
+    try std.testing.expectEqual(@as(f32, 0.72), defaults.mascot_anchor_y);
+    // A terminal keeps 1-3 active input rows at the bottom of its pane. Three
+    // generous 24 pt rows must stay clear of the badge body at the default
+    // anchor, and the anchor must survive the drag round trip unchanged.
+    const input_rows: f32 = 3 * 24;
+    for ([_]f32{ 420, 560, 800 }) |h| {
+        const pane: ui.ComputedRect = .{ .x = 0, .y = 0, .w = 800, .h = h };
+        const c = [2]f32{ centerAlong(pane.x, pane.w, defaults.mascot_anchor_x), centerAlong(pane.y, pane.h, defaults.mascot_anchor_y) };
+        const body = boxAt(c, S.body_size, S.body_size);
+        try std.testing.expectEqual(S.body_margin, pane.x + pane.w - body.x - body.w);
+        try std.testing.expect(body.y + body.h <= pane.y + pane.h - input_rows);
+        try std.testing.expect(@abs(anchorAlong(c[0], pane.x, pane.w, 0.5) - defaults.mascot_anchor_x) < 1e-6);
+        try std.testing.expect(@abs(anchorAlong(c[1], pane.y, pane.h, 0.5) - defaults.mascot_anchor_y) < 1e-6);
+    }
 }
 test "mascot tools reverse along the same motion and respect reduced motion" {
     const partial = advance(0, true, 110, false);

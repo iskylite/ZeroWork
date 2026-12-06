@@ -419,6 +419,42 @@ test "sidebar native group menu freezes revision and never changes persistent co
         try std.testing.expectApproxEqAbs(icon.x + 20, label.x, 0.1);
     }
 }
+test "sidebar group menu ink follows every retained theme" {
+    const saved_parameters = T.materialParameters();
+    defer _ = T.setMaterialParameters(saved_parameters.transparency, saved_parameters.blur);
+    _ = T.setMaterialParameters(75, 24);
+    const original = T.currentName();
+    const material = T.materialVisible();
+    defer {
+        T.select(original);
+        _ = T.setMaterialVisible(material);
+    }
+    T.select(.dark);
+    _ = T.setMaterialVisible(false);
+    var c: Capture = .{};
+    const h = try H.init();
+    defer h.deinit();
+    const row = try V.GroupRow.mount(h.cx, h.scope, .{ .reference = .{ .id = @fromBackingInt(42), .revision = 7 }, .name = "PRODUCTION", .count = 0, .collapsed = false }, c.bridge());
+    try h.root.appendChild(h.cx.allocator, row.root);
+    row.menu.show.invoke();
+    h.frames();
+    const publication = try h.cx.bindState(@import("ui/shell_styles.zig").ThemePublication, .{});
+    const caption = row.menu.content.children.items[0];
+    // children[0] is the caption, children[1..5] the five actions in mount
+    // order; the last one deletes the empty group and keeps the danger ink.
+    const remove = row.menu.content.children.items[5];
+    for ([_]T.Name{ .light, .sauber, .dark }) |name| {
+        T.select(name);
+        publication.publish(h.cx, T.widgetTheme(name));
+        h.frames();
+        try std.testing.expectEqual(T.current().overlay, row.menu.content.getBackground());
+        try std.testing.expectEqual(T.current().fg_2, caption.getText().?.color);
+        try std.testing.expectEqual(T.current().fg_1, firstText(row.menu.content.children.items[1]).?.getText().?.color);
+        try std.testing.expectEqual(T.current().danger_ink, firstText(remove).?.getText().?.color);
+        try std.testing.expectEqual(T.current().fg_2, firstIcon(row.menu.content.children.items[1]).?.getIcon().?.tint);
+        try std.testing.expectEqual(T.current().danger_ink, firstIcon(remove).?.getIcon().?.tint);
+    }
+}
 test "sidebar group hover actions remain inside the header" {
     const h = try H.init();
     defer h.deinit();
@@ -565,6 +601,14 @@ test "sidebar native retained chrome and rows follow three themes and global mat
     try std.testing.expectEqual(V.styles.emptyFooter().background.?, find(v.root, "sidebar.empty.new").?.getBackground());
     try std.testing.expect(v.search_box.getBackground().a < 255);
     try std.testing.expectEqual(T.current().fg_1, row.name.getText().?.color);
+    try std.testing.expect(v.root.style.glass_params() != null);
+    // Turning the material back off restores the matte panel: the background
+    // becomes opaque again and the material recipe follows the switch.
+    _ = T.setMaterialVisible(false);
+    publication.publish(h.cx, T.widgetTheme(T.currentName()));
+    h.frames();
+    try std.testing.expectEqual(T.current().surface_1, v.root.getBackground());
+    try std.testing.expectEqual(T.sidebarGlass(), v.root.style.glass_params().?);
 }
 test "sidebar search expands in header with saved hosts" {
     var capture: Capture = .{};
@@ -836,7 +880,10 @@ test "sidebar production mount keeps a centered glass new connection action" {
     try std.testing.expectEqual(V.styles.footer().background.?, footer.getBackground());
     const focus: *ui.hooks.FocusRingAnimState = @ptrCast(@alignCast(footer.meta.per_frame.hooks.slots.focus_ring_anim.?));
     try std.testing.expect(focus.surface_cx == null);
-    try std.testing.expectEqual(@as(f32, 0.75), footer.style.border.width);
+    // The rim width is a theme decision (theme.glassRimWidth(): 0.75 in the
+    // matte style, 0 under native glass). Compare against the recipe the footer
+    // is built from instead of pinning one style's value.
+    try std.testing.expectEqual(V.styles.footer().border.?.width, footer.style.border.width);
     try std.testing.expectEqual(@as(f32, 10), footer.style.border.radius);
     try std.testing.expect(!footer.style.glass_params().?.capture_current_target);
     try std.testing.expectEqual(@as(f32, 0), focus.focus_width);
@@ -898,7 +945,7 @@ test "sidebar new connection retains theme states and input semantics in all pal
             try std.testing.expectEqual(node_id, footer.id);
             try std.testing.expectEqual(V.styles.footer().background.?, footer.getBackground());
             try std.testing.expectEqual(T.current().fg_2, label.getText().?.color);
-            try std.testing.expectEqual(@as(f32, 0.75), footer.style.border.width);
+            try std.testing.expectEqual(V.styles.footer().border.?.width, footer.style.border.width);
             const rect = footer.globalRect();
             h.cx.handleMouseMove(rect.x + rect.w / 2, rect.y + rect.h / 2);
             h.frames();
@@ -923,7 +970,7 @@ test "sidebar new connection retains theme states and input semantics in all pal
             h.cx.focus_manager.setFocusWithVisibility(footer, .programmatic, .show);
             h.frames();
             try std.testing.expectEqual(T.states().focus.a, footer.getBackground().a);
-            try std.testing.expectEqual(@as(f32, 0.75), footer.style.border.width);
+            try std.testing.expectEqual(V.styles.footer().border.?.width, footer.style.border.width);
             if (footer.style.outline()) |outline| {
                 try std.testing.expectEqual(@as(f32, 0), outline.width);
                 try std.testing.expectEqual(@as(u8, 0), outline.color.a);

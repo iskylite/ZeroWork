@@ -13,6 +13,14 @@ const colors_math = @import("terminal_colors.zig");
 const records_style = @import("builtin_records_styles.zig");
 const input = @import("terminal_surface_input.zig");
 const annotations = @import("command_annotations.zig");
+const app_theme = @import("app_theme.zig");
+
+/// With a translucent window material the canvas owns the terminal's default
+/// background. Painting that default solid would hide the wallpaper, so only
+/// explicitly colored cells and their edge extensions keep a fill.
+fn canvasTranslucent() bool {
+    return app_theme.materialParameters().transparency > 0;
+}
 const blink_half_period_ms = 550;
 var next_staging_instance = std.atomic.Value(u64).init(1);
 // Viewport cell arrays are large and short-lived. Keep them out of malloc's
@@ -853,8 +861,11 @@ pub const Surface = struct {
     fn paintPadding(self: *Surface, projection: *const vt.Projection, paint: *const PaintColors, width: f32, height: f32, padding: ui.Padding) !void {
         const enabled = self.options.text_rendering.padding_fill;
         const alternate = projection.modes.alternate_screen;
-        self.viewport.setBackground(if (enabled and alternate) paint.defaultInk(projection.modes.reverse_colors) else ui.Color.TRANSPARENT);
-        self.viewport.setPaintDisplayP3(enabled and alternate and paint.p3 != null);
+        const translucent = canvasTranslucent();
+        // The alternate screen only needs its own default fill while the canvas
+        // is opaque; a translucent canvas already shows the terminal base.
+        self.viewport.setBackground(if (enabled and alternate and !translucent) paint.defaultInk(projection.modes.reverse_colors) else ui.Color.TRANSPARENT);
+        self.viewport.setPaintDisplayP3(enabled and alternate and !translucent and paint.p3 != null);
         const bottom = @max(padding.top, height - padding.bottom);
         const right = @max(padding.left, width - padding.right);
         if (!enabled or right <= padding.left or bottom <= padding.top) {
@@ -866,13 +877,16 @@ pub const Surface = struct {
             surface: *Surface,
             projection: *const vt.Projection,
             paint: *const PaintColors,
+            translucent: bool,
 
             fn color(ctx: @This(), cells: []const vt.Cell, index: usize) ui.Color {
                 var cell = cells[index];
                 if (cell.width == .wide_tail and index > 0) cell = cells[index - 1];
                 const reverse = ctx.projection.modes.reverse_colors;
                 if (cell.attributes & (1 << 4) != 0) return ctx.paint.resolve(cell.foreground, ctx.paint.defaultInk(!reverse));
-                if (cell.background == .default and !reverse and !ctx.projection.modes.alternate_screen) return ui.Color.TRANSPARENT;
+                // A default background never becomes a solid fill over a
+                // translucent canvas, in any screen or reverse mode.
+                if (cell.background == .default and (ctx.translucent or (!reverse and !ctx.projection.modes.alternate_screen))) return ui.Color.TRANSPARENT;
                 return ctx.paint.resolve(cell.background, ctx.paint.defaultInk(reverse));
             }
 
@@ -899,7 +913,7 @@ pub const Surface = struct {
             }
         };
         for (self.edge_strips) |strip| try absolute(self.cx, strip, 0, 0, width, height);
-        const ctx: Context = .{ .surface = self, .projection = projection, .paint = paint };
+        const ctx: Context = .{ .surface = self, .projection = projection, .paint = paint, .translucent = translucent };
         var first: ?vt.Row = null;
         var last: ?vt.Row = null;
         var left_used: usize = 0;
@@ -1379,7 +1393,9 @@ pub const Surface = struct {
             }
             glyph.node.setTextFixedBounds(props);
             published = true;
-            const has_background = cell.background != .default or cell.attributes & (1 << 4) != 0 or projection.modes.reverse_colors;
+            // Reverse video paints the default background as an explicit fill
+            // only while the canvas is opaque.
+            const has_background = cell.background != .default or cell.attributes & (1 << 4) != 0 or (projection.modes.reverse_colors and !canvasTranslucent());
             // Cell backgrounds belong below the selection; text stays above it.
             if (has_background and glyph.background == null) {
                 const background = try leaf(self.cx, bg);

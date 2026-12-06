@@ -98,6 +98,31 @@ pub fn messageIcon() ui.Style {
     return .{ .width = .{ .px = message_icon_size }, .height = .{ .px = message_icon_size }, .flex_shrink = 0 };
 }
 
+/// History scrubber geometry. The rail is the visible groove; the track box is
+/// the pointer target and keeps its 16px height so narrowing the paint to 6px
+/// never shrinks the hit area.
+pub const history_track_height: f32 = 16;
+pub const history_rail_height: f32 = 6;
+pub const history_thumb_size: f32 = 16;
+/// Vertical inset that centers the oversized thumb on the 6px rail.
+pub const history_thumb_offset_y: f32 = (history_rail_height - history_thumb_size) / 2;
+/// Hover/drag emphasis for the positioning thumb. The thumb is a visual
+/// indicator only; the track owns focus, keyboard and drag.
+pub const history_thumb_hover_scale: f32 = 1.12;
+
+/// Positioning thumb ink. It must read as a non-text indicator (3:1) against
+/// both the terminal background and the rail groove, so walk from the strongest
+/// foreground to the accent family instead of hard-coding one role.
+pub fn historyThumbFill() ui.Color {
+    const c = theme.current();
+    const states = @import("theme_states.zig");
+    for ([_]ui.Color{ c.fg_1, c.accent, c.fg_2 }) |candidate| {
+        if (states.contrast(candidate, c.terminal) >= states.graphic_min and
+            states.contrast(candidate, c.well) >= states.graphic_min) return candidate;
+    }
+    return c.fg_1;
+}
+
 /// In-flow history controls: a fixed-height card above the terminal viewport.
 pub fn historyCard(_: *const ui.ThemeTokens) ui.BoxStyle {
     const c = theme.current();

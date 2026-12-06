@@ -305,6 +305,11 @@ pub const TerminalViewNode = struct {
     history_bar: ?*ui.Node = null,
     history_host: ?*ui.Node = null,
     history_track: ?*ui.Node = null,
+    history_rail: ?*ui.Node = null,
+    history_thumb: ?*ui.Node = null,
+    /// Cached thumb translation so repositioning skips redundant dirty marks.
+    history_thumb_x: f32 = 0,
+    history_thumb_hovered: bool = false,
     live_scrollbar: ?*ui.Node = null,
     pending_pixel_scroll: f32 = 0,
     pixel_scroll_refresh: bool = false,
@@ -391,11 +396,54 @@ pub const TerminalViewNode = struct {
         try title.appendChild(cx.allocator, title_icon);
         try title.appendChild(cx.allocator, title_text);
         try bar.appendChild(cx.allocator, title);
-        const track = try ui.box(cx, .{ .cursor = .pointer, .height = .{ .px = 12 }, .width = .fill(), .background = c.well, .border = .{ .radius = 6 } }, .{});
+        const styles = @import("terminal_styles.zig");
+        // The track box is the pointer target: it keeps the 16px height so the
+        // 6px visual rail never shrinks the click/drag area.
+        const track = try ui.box(cx, .{
+            .cursor = .pointer,
+            .height = .{ .px = styles.history_track_height },
+            .width = .fill(),
+            .direction = .column,
+            .justify = .center,
+        }, .{});
         track.meta.ownership.meta.test_id = "terminal.history.track";
-        const fill = try ui.box(cx, .{ .height = .{ .px = 12 }, .width = .{ .percent = 100 }, .background = c.accent, .border = .{ .radius = 6 } }, .{});
-        fill.setTransformOrigin(cx.allocator, .{ .x = .{ .px = 0 }, .y = .{ .px = 0 } });
-        try track.appendChild(cx.allocator, fill);
+        // Visible groove, inset from the track box on the vertical axis.
+        const rail = try ui.box(cx, .{
+            .height = .{ .px = styles.history_rail_height },
+            .width = .fill(),
+            .background = c.well,
+            .border = .{ .radius = styles.history_rail_height / 2 },
+            .hit_behavior = .pass_through,
+        }, .{});
+        rail.meta.ownership.meta.test_id = "terminal.history.rail";
+        // Replay progress paint. Anchored to the left edge and scaled so the
+        // right edge lands on the current position.
+        const fill = try ui.box(cx, .{
+            .position = .absolute,
+            .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 } },
+            .height = .{ .px = styles.history_rail_height },
+            .width = .{ .percent = 100 },
+            .background = c.accent,
+            .border = .{ .radius = styles.history_rail_height / 2 },
+            .hit_behavior = .pass_through,
+        }, .{});
+        fill.setTransformOrigin(cx.allocator, .topLeft());
+        try rail.appendChild(cx.allocator, fill);
+        // Positioning thumb: a pure indicator. It never takes pointer input, so
+        // the track keeps the only focus/drag target.
+        const thumb = try ui.box(cx, .{
+            .position = .absolute,
+            .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = styles.history_thumb_offset_y } },
+            .width = .{ .px = styles.history_thumb_size },
+            .height = .{ .px = styles.history_thumb_size },
+            .background = styles.historyThumbFill(),
+            .border = .{ .width = 0, .radius = styles.history_thumb_size / 2 },
+            .shadow = .{ .color = ui.Color.rgba(0, 0, 0, 64), .blur = 4, .offset_x = 0, .offset_y = 1 },
+            .hit_behavior = .pass_through,
+        }, .{});
+        thumb.meta.ownership.meta.test_id = "terminal.history.thumb";
+        try rail.appendChild(cx.allocator, thumb);
+        try track.appendChild(cx.allocator, rail);
         track.behavior.events.on_event = historyEvent;
         track.behavior.events.event_context = @ptrCast(self);
         track.on_capture_lost = historyCaptureLost;
@@ -413,7 +461,9 @@ pub const TerminalViewNode = struct {
         bar.setDisplay(.none);
         self.history_bar = bar;
         self.history_track = track;
+        self.history_rail = rail;
         self.history_fill = fill;
+        self.history_thumb = thumb;
         try self.setHistoryHost(self.history_host);
     }
 
@@ -444,6 +494,7 @@ pub const TerminalViewNode = struct {
         self.selection.clear();
         if (self.history_bar) |bar| bar.setDisplay(.flex);
         if (self.history_host) |host| host.setDisplay(.flex);
+        self.setHistoryThumbEmphasis(1);
         self.rows_box.style.padding.top = self.historyContentPadding().top;
         self.rows_box.style.padding.bottom = self.historyContentPadding().bottom;
         self.layoutHistoryReading();
@@ -470,6 +521,13 @@ pub const TerminalViewNode = struct {
         self.history_search_top = null;
         self.history_reading_top = null;
         self.history_dragging = false;
+        // Hiding the bar never delivers mouse_leave, so drop the hover emphasis
+        // here; a reopen must not start with an enlarged indicator.
+        self.history_thumb_hovered = false;
+        if (self.history_thumb) |thumb| {
+            thumb.snapTransition(self.cx.allocator, .scale_x, 1);
+            thumb.snapTransition(self.cx.allocator, .scale_y, 1);
+        }
         self.selection.clear();
         if (self.history_bar) |bar| bar.setDisplay(.none);
         if (self.history_host) |host| host.setDisplay(.none);
@@ -691,10 +749,39 @@ pub const TerminalViewNode = struct {
         if (spans.items.len == std.math.maxInt(u16)) return error.SearchTooLarge;
         try spans.append(allocator, .{ .start = @intCast(start), .end = @intCast(end), .color = style.color, .bg = style.bg, .flags = style.flags });
     }
+    /// Move the positioning thumb to the current replay position. The thumb is
+    /// a composite-only offset, so this never invalidates layout.
+    fn positionHistoryThumb(self: *TerminalViewNode) void {
+        const thumb = self.history_thumb orelse return;
+        // The rail is the thumb's containing block, so its width is the travel
+        // span the offset is resolved against.
+        const rail = self.history_rail orelse return;
+        const reading = if (self.history_reading) |*value| value else return;
+        const rail_width = rail.rectFromWorldOrFallback().w;
+        if (rail_width <= 0) return;
+        const travel = @max(@as(f32, 0), rail_width - @import("terminal_styles.zig").history_thumb_size);
+        const x = travel * std.math.clamp(reading.fraction(), 0, 1);
+        if (@abs(x - self.history_thumb_x) <= 0.1) return;
+        self.history_thumb_x = x;
+        thumb.setTranslateX(x);
+    }
+    /// Hover/drag emphasis for the positioning thumb. The thumb carries no
+    /// interaction of its own; the track drives this from its own hover/drag
+    /// state so the indicator never becomes a second target.
+    fn setHistoryThumbEmphasis(self: *TerminalViewNode, scale: f32) void {
+        const thumb = self.history_thumb orelse return;
+        if (@abs(thumb.style.scale_x() - scale) <= 0.001) return;
+        ui.animateNode(thumb, self.cx.allocator, .{ .prop = .scale_x, .to = scale, .duration = 0.14 });
+        ui.animateNode(thumb, self.cx.allocator, .{ .prop = .scale_y, .to = scale, .duration = 0.14 });
+    }
+    fn historyThumbRestScale(self: *const TerminalViewNode) f32 {
+        return if (self.history_dragging or self.history_thumb_hovered) @import("terminal_styles.zig").history_thumb_hover_scale else 1;
+    }
     fn updateHistoryPosition(self: *TerminalViewNode) void {
         const reading = if (self.history_reading) |*value| value else return;
         if (self.history_fill) |fill| fill.snapTransition(self.cx.allocator, .scale_x, reading.fraction());
         if (self.history_track) |track| track.behavior.interaction.focusable = reading.maximum > 0;
+        self.positionHistoryThumb();
         if (self.history_help) |help| {
             var buffer: [96]u8 = undefined;
             const time = reading.position.time_ms;
@@ -751,6 +838,9 @@ pub const TerminalViewNode = struct {
                 self.renderHistoryReading() catch {};
                 return .needs_layout;
             }
+            // The thumb offset depends on the laid-out rail width, so refresh it
+            // here as well; it is composite-only and never asks for relayout.
+            self.positionHistoryThumb();
             return .done;
         }
     };
@@ -758,11 +848,22 @@ pub const TerminalViewNode = struct {
     fn historyCaptureLost(node: *ui.Node) void {
         const self: *TerminalViewNode = @ptrCast(@alignCast(node.behavior.events.event_context orelse return));
         self.history_dragging = false;
+        self.setHistoryThumbEmphasis(self.historyThumbRestScale());
     }
 
     fn historyEvent(event: ui.events.Event, raw: ?*anyopaque) ui.events.EventResult {
         const self: *TerminalViewNode = @ptrCast(@alignCast(raw orelse return .ignored));
         switch (event) {
+            .mouse_enter => {
+                self.history_thumb_hovered = true;
+                self.setHistoryThumbEmphasis(self.historyThumbRestScale());
+                return .ignored;
+            },
+            .mouse_leave => {
+                self.history_thumb_hovered = false;
+                self.setHistoryThumbEmphasis(self.historyThumbRestScale());
+                return .ignored;
+            },
             .mouse_down => |mouse| {
                 if (mouse.button != .left) return .ignored;
                 const track = self.history_track orelse return .ignored;
@@ -770,6 +871,7 @@ pub const TerminalViewNode = struct {
                 // The cursor lease expires when the track loses capture.
                 _ = self.cx.acquireCursor(track, track.style.cursor) catch {};
                 self.history_dragging = true;
+                self.setHistoryThumbEmphasis(self.historyThumbRestScale());
                 self.seekHistory(mouse.x);
                 return .stop;
             },
@@ -782,6 +884,7 @@ pub const TerminalViewNode = struct {
                 if (!self.history_dragging) return .ignored;
                 self.seekHistory(mouse.x);
                 self.history_dragging = false;
+                self.setHistoryThumbEmphasis(self.historyThumbRestScale());
                 self.cx.releasePointerCapture();
                 return .stop;
             },
@@ -1599,8 +1702,9 @@ pub const TerminalViewNode = struct {
         if (self.history_title_text) |text| text.setTextColor(c.fg_2);
         if (self.history_help) |help| help.setTextColor(c.fg_2);
         if (self.history_notice) |notice| notice.setTextColor(c.fg_2);
-        if (self.history_track) |track| track.setBackground(c.well);
+        if (self.history_rail) |rail| rail.setBackground(c.well);
         if (self.history_fill) |fill| fill.setBackground(c.accent);
+        if (self.history_thumb) |thumb| thumb.setBackground(@import("terminal_styles.zig").historyThumbFill());
         self.local_input_node.setTextColor(c.accent_ink);
         self.ghost_node.setTextColor(c.fg_3);
         self.cursor_overlay.setBackground(c.accent);
@@ -6628,8 +6732,11 @@ test "terminal overlay global completion and replay repaint preserve retained in
         try std.testing.expectEqual(theme.current().accent_ink, label.getText().?.spans[0].color.?);
         try std.testing.expectEqual(theme.popupSelection(), row.getBackground());
         try std.testing.expectEqual(theme.current().surface_1, view.history_bar.?.getBackground());
-        try std.testing.expectEqual(theme.current().well, view.history_track.?.getBackground());
+        // The visible groove moved to the inner rail so the track box can keep
+        // its full pointer height; the thumb follows the same theme repaint.
+        try std.testing.expectEqual(theme.current().well, view.history_rail.?.getBackground());
         try std.testing.expectEqual(theme.current().accent, view.history_fill.?.getBackground());
+        try std.testing.expectEqual(@import("terminal_styles.zig").historyThumbFill(), view.history_thumb.?.getBackground());
         try std.testing.expectEqual(theme.current().accent, history_icon.getIcon().?.tint);
         try std.testing.expectEqual(theme.current().fg_2, history_title.getText().?.color);
         try std.testing.expectEqual(theme.current().fg_2, view.history_help.?.getText().?.color);
@@ -8309,6 +8416,28 @@ test "history track cursor follows window pointer coordinates and captures drag 
     try std.testing.expectApproxEqAbs(view.historyContentPadding().top, view.rows_box.style.padding.top, 0.01);
     const rect = view.history_track.?.globalRect();
     try std.testing.expect(rect.x > 240);
+    // The pointer target keeps the full 16px height while the visible rail
+    // stays 6px, so narrowing the paint never shrinks the drag area.
+    try std.testing.expectApproxEqAbs(@as(f32, 16), rect.h, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 6), view.history_rail.?.globalRect().h, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 16), view.history_thumb.?.globalRect().w, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 16), view.history_thumb.?.globalRect().h, 0.01);
+    // The thumb is a pure indicator: it never enters hit testing, so the track
+    // remains the only pointer, focus and keyboard target.
+    try std.testing.expectEqual(ui.hit.HitBehavior.pass_through, view.history_thumb.?.style.hit_behavior().?);
+    try std.testing.expect(!view.history_thumb.?.behavior.interaction.focusable);
+    try std.testing.expect(view.history_thumb.?.behavior.events.on_event == null);
+    try std.testing.expect(view.history_thumb.?.style.shadow() != null);
+    // The visual circle must read on both the terminal background and the rail.
+    const states = @import("theme_states.zig");
+    const c = app_theme.current();
+    try std.testing.expect(states.contrast(view.history_thumb.?.getBackground(), c.terminal) >= states.graphic_min);
+    try std.testing.expect(states.contrast(view.history_thumb.?.getBackground(), c.well) >= states.graphic_min);
+    // A 16px square with an 8px radius renders as a circle.
+    try std.testing.expectApproxEqAbs(@as(f32, 8), view.history_thumb.?.style.border.radius, 0.01);
+    // A point inside the thumb still resolves to the track, never the indicator.
+    const hit = cx.hitTest(rect.x + rect.w * 0.5, rect.y + rect.h / 2).?;
+    try std.testing.expect(hit == view.history_track.? or hit.isDescendantOf(view.history_track.?));
     const y = rect.y + rect.h / 2;
     cx.handleMouseMove(rect.x + rect.w * 0.25, y);
     try std.testing.expectEqual(ui.CursorShape.pointer, cx.current_cursor);
@@ -8344,6 +8473,68 @@ test "history track cursor follows window pointer coordinates and captures drag 
     try view.setHistoryHost(slot);
     try std.testing.expect(slot.style.display == .flex);
     try std.testing.expect(view.history_bar.?.parent == slot);
+}
+
+test "history thumb tracks replay position and hover emphasis without becoming a target" {
+    const a = std.testing.allocator;
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(1000, 480);
+    var view = try TerminalViewNode.mount(cx);
+    defer view.releaseBuffers(cx);
+    cx.root = view.root;
+    var wire: [text_frame.header_bytes + 1]u8 = undefined;
+    text_frame.encodeHeader(wire[0..text_frame.header_bytes], .{}, 80, 1, 0, 1);
+    wire[text_frame.header_bytes] = 'x';
+    for (0..5) |i| try view.history.append(@intCast(i), &wire);
+    try view.mountHistoryBar();
+    try std.testing.expect(view.openHistory());
+    // The after-layout hook positions the thumb once the rail has a real width.
+    _ = cx.render();
+    const rect = view.history_track.?.globalRect();
+    const rail = view.history_rail.?.globalRect();
+    const thumb = view.history_thumb.?;
+    try std.testing.expectApproxEqAbs(rect.w, rail.w, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 6), rail.h, 0.01);
+    // The indicator is purely visual: no focus, no handler, no hit behavior.
+    try std.testing.expectEqual(ui.hit.HitBehavior.pass_through, thumb.style.hit_behavior().?);
+    try std.testing.expect(!thumb.behavior.interaction.focusable);
+    try std.testing.expect(thumb.behavior.events.on_event == null);
+    const y = rect.y + rect.h / 2;
+    cx.handleMouseMove(rect.x, y);
+    cx.handleMouseDownEx(rect.x, y, .left, .{});
+    try std.testing.expectApproxEqAbs(@as(f32, 0), thumb.style.translate_x, 0.01);
+    cx.handleMouseMoveEx(rect.x + rect.w * 0.5, y, .{});
+    cx.handleMouseUpEx(rect.x + rect.w * 0.5, y, .left, .{});
+    // Travel is the rail width minus the thumb, so both ends stay inside.
+    try std.testing.expectApproxEqAbs((rail.w - 16) * 0.5, thumb.style.translate_x, 0.5);
+    // The right edge is exclusive for hit testing, so press just inside it.
+    cx.handleMouseDownEx(rect.x + rect.w - 1, y, .left, .{});
+    cx.handleMouseUpEx(rect.x + rect.w - 1, y, .left, .{});
+    try std.testing.expectApproxEqAbs(rail.w - 16, thumb.style.translate_x, 0.5);
+    // Hover emphasis scales the indicator; the track still owns the pointer.
+    try cx.setTestFrameStep(16);
+    cx.handleMouseMove(rect.x + rect.w * 0.5, y);
+    try std.testing.expect(view.history_thumb_hovered);
+    for (0..40) |_| {
+        cx.requestRedraw();
+        cx.advanceFrameClock();
+        _ = cx.render();
+        if (@abs(thumb.style.scale_x() - 1.12) < 0.01) break;
+    }
+    try std.testing.expect(thumb.style.scale_x() > 1.05);
+    try std.testing.expect(thumb.style.scale_y() > 1.05);
+    try std.testing.expectEqual(ui.CursorShape.pointer, cx.current_cursor);
+    // Leaving the track returns the indicator to rest.
+    cx.handleMouseMove(rect.x + rect.w * 0.5, rect.y - 200);
+    try std.testing.expect(!view.history_thumb_hovered);
+    for (0..40) |_| {
+        cx.requestRedraw();
+        cx.advanceFrameClock();
+        _ = cx.render();
+        if (@abs(thumb.style.scale_x() - 1.0) < 0.01) break;
+    }
+    try std.testing.expectApproxEqAbs(@as(f32, 1), thumb.style.scale_x(), 0.02);
 }
 
 test "terminal frame redraws unchanged text when inverse colors change" {

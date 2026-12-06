@@ -706,7 +706,10 @@ test "BMC view progress compact card scrolls independently and log close never c
     const card = view.waiting.?.globalRect();
     const body = view.waiting_body.?;
     const actions = view.waiting_actions.?.globalRect();
-    try std.testing.expectApproxEqAbs(@as(f32, 390) - @import("plugins/bmc_ikvm/styles.zig").toolbar_height - 16 - 16, video.h, 0.01);
+    // The toolbar and the shared card gap are the only space above the video:
+    // the card no longer adds a second black inset frame.
+    const gap = @import("ui/shell_styles.zig").layoutMetrics().gap;
+    try std.testing.expectApproxEqAbs(@as(f32, 390) - @import("plugins/bmc_ikvm/styles.zig").toolbar_height - gap, video.h, 0.01);
     try std.testing.expectApproxEqAbs(@as(f32, 520), card.w, 0.01);
     try std.testing.expect(card.h <= video.h - 23.9);
     try std.testing.expect(card.y >= video.y + 11.9 and card.y + card.h <= video.y + video.h - 11.9);
@@ -1283,13 +1286,16 @@ test "BMC view workspace aligns floating toolbar and video surface and aligns ho
         const card = card_node.globalRect();
         const viewport = view.viewport.?.globalRect();
         const image = view.image_node.?.globalRect();
+        // Toolbar height plus the shared card gap place the video card.
+        const gap = @import("ui/shell_styles.zig").layoutMetrics().gap;
         try std.testing.expectApproxEqAbs(@as(f32, 0), card.x, 0.01);
-        try std.testing.expectApproxEqAbs(@as(f32, 60), card.y, 0.01);
-        try std.testing.expectApproxEqAbs(card.x + 8, viewport.x, 0.01);
-        try std.testing.expectApproxEqAbs(card.y + 8, viewport.y, 0.01);
-        try std.testing.expectApproxEqAbs(size[0] - 16, viewport.w, 0.01);
-        try std.testing.expectApproxEqAbs(size[1] - 76, viewport.h, 0.01);
-        try std.testing.expectEqual(ui.Padding.all(8), card_node.style.padding);
+        try std.testing.expectApproxEqAbs(@import("plugins/bmc_ikvm/styles.zig").toolbar_height + gap, card.y, 0.01);
+        // The card no longer adds a black inset: the video fills it exactly.
+        try std.testing.expectApproxEqAbs(card.x, viewport.x, 0.01);
+        try std.testing.expectApproxEqAbs(card.y, viewport.y, 0.01);
+        try std.testing.expectApproxEqAbs(size[0], viewport.w, 0.01);
+        try std.testing.expectApproxEqAbs(size[1] - card.y, viewport.h, 0.01);
+        try std.testing.expectEqual(ui.Padding.ZERO, card_node.style.padding);
         try std.testing.expectEqual(ui.Padding.ZERO, findById(view.root.?, "bmc.video_workspace").?.style.padding);
         try std.testing.expectEqual(@as(f32, 0), view.root.?.style.border.radius);
         try std.testing.expectEqual(@as(f32, 0), view.viewport.?.style.border.radius);
@@ -1304,7 +1310,10 @@ test "BMC view workspace aligns floating toolbar and video surface and aligns ho
         try std.testing.expect(title.x + title.w <= status.x + 0.01);
         const last_tool = view.tool_nodes[4].?.globalRect();
         try std.testing.expectApproxEqAbs(@as(f32, 6), last_tool.y, 0.01);
-        try std.testing.expectApproxEqAbs(@as(f32, 22), card.y - last_tool.y - last_tool.h, 0.01);
+        // The toolbar row is inset 6pt inside the floating island, so the distance
+        // from its bottom edge to the card is the shared gap plus that inset.
+        const layout = @import("ui/shell_styles.zig").layoutMetrics();
+        try std.testing.expectApproxEqAbs(layout.gap + 6, card.y - last_tool.y - last_tool.h, 0.01);
         try std.testing.expectApproxEqAbs(card.x + card.w - 6, last_tool.x + last_tool.w, 0.01);
         try std.testing.expectApproxEqAbs(@as(f32, 18), icon.w, 0.01);
         try std.testing.expectApproxEqAbs(@as(f32, 22), icon.y + icon.h / 2, 0.01);

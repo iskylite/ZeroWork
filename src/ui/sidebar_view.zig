@@ -9,6 +9,8 @@ const search_glass = @import("search_glass.zig");
 const T = S.theme;
 const header_icon_size: f32 = 17;
 const new_menu_width: f32 = 144;
+const new_menu_height: f32 = 106;
+const group_menu_height: f32 = 199;
 pub const GroupRef = @import("../config/asset_actions.zig").GroupRef;
 pub const GroupAction = enum { new_host, rename, color, toggle_collapsed, delete_empty };
 pub const Bridge = struct {
@@ -34,6 +36,11 @@ pub const View = struct {
     viewport: *ui.Node,
     list_visible: bool = false,
     title: *ui.Node,
+    title_icon: *ui.Node,
+    menu_title: *ui.Node = undefined,
+    empty_icon: *ui.Node = undefined,
+    empty_title: *ui.Node = undefined,
+    empty_explanation: *ui.Node = undefined,
     search_box: *ui.Node,
     search: ui.widgets.input.InputResult,
     search_button: *ui.Node,
@@ -49,7 +56,6 @@ pub const View = struct {
     search_value: *ui.Signal([]const u8),
     footer: *ui.Node,
     new_menu: ui.widgets.popover.PopoverResult,
-    colors: T.Colors,
     actions: Actions,
     tint: *ui.Signal(?ui.Color),
     hover: *ui.Signal(?ui.BoxStyle),
@@ -68,15 +74,16 @@ pub const View = struct {
         try full.appendChild(cx.allocator, header);
         const header_leading = try ui.box(cx, .{ .width = .{ .grow = .{ .min = header_icon_size } }, .min_width = header_icon_size, .direction = .row, .align_items = .center, .gap = header.style.gap }, .{});
         try header.appendChild(cx.allocator, header_leading);
-        try header_leading.appendChild(cx.allocator, try ui.iconTint(cx, ui.icons.get("server").?, T.current().accent, S.icon(header_icon_size)));
+        const title_icon = try ui.iconTint(cx, ui.icons.get("server").?, T.current().accent, S.icon(header_icon_size));
+        try header_leading.appendChild(cx.allocator, title_icon);
         const title = try text(cx, header_leading, "主机与连接", 13, 700, false);
         title.setStyleInline(cx.allocator, .{ .width = .{ .grow = .{ .min = 0 } }, .min_width = 0 });
         const tint = try scope.createSignal(?ui.Color, T.current().fg_2);
         const hover = try scope.createSignal(?ui.BoxStyle, .{ .background = T.states().hover });
         const host_disabled = try scope.createSignal(bool, actions.bridge.new_host == null);
         const group_disabled = try scope.createSignal(bool, actions.bridge.new_group == null);
-        const new_menu = try ui.widgets.Popover(.{ .group = @import("floating_surface.zig").workspace_popup, .trigger = .click, .position = .bottom_start, .close_on_escape = true, .close_on_outside_click = true, .width = new_menu_width, .max_width = new_menu_width, .max_height = @as(f32, 106) }).mount(scope, cx);
-        var new_menu_style = S.menu(106);
+        const new_menu = try ui.widgets.Popover(.{ .group = @import("floating_surface.zig").workspace_popup, .trigger = .click, .position = .bottom_start, .close_on_escape = true, .close_on_outside_click = true, .width = new_menu_width, .max_width = new_menu_width, .max_height = @as(f32, new_menu_height) }).mount(scope, cx);
+        var new_menu_style = S.menu(new_menu_height);
         new_menu_style.width = .{ .px = new_menu_width };
         new_menu.content.setStyleInline(cx.allocator, new_menu_style);
         new_menu.content.meta.ownership.meta.test_id = "sidebar.new.menu";
@@ -95,7 +102,7 @@ pub const View = struct {
         list.setStyleInline(cx.allocator, S.list());
         try viewport.content.appendChild(cx.allocator, list);
         try full.appendChild(cx.allocator, viewport.container);
-        const self = try scope.createState(View, .{ .cx = cx, .root = root, .full = full, .empty = undefined, .list = list, .viewport = viewport.container, .title = title, .header = header, .search_box = search_box, .search = search, .search_button = undefined, .search_clear = undefined, .header_leading = header_leading, .search_value = search_value, .footer = undefined, .new_menu = new_menu, .colors = T.current(), .actions = actions, .tint = tint, .hover = hover, .host_disabled = host_disabled, .group_disabled = group_disabled });
+        const self = try scope.createState(View, .{ .cx = cx, .root = root, .full = full, .empty = undefined, .list = list, .viewport = viewport.container, .title = title, .title_icon = title_icon, .header = header, .search_box = search_box, .search = search, .search_button = undefined, .search_clear = undefined, .header_leading = header_leading, .search_value = search_value, .footer = undefined, .new_menu = new_menu, .actions = actions, .tint = tint, .hover = hover, .host_disabled = host_disabled, .group_disabled = group_disabled });
         try search_box.appendChild(cx.allocator, search.node);
         const clear = try iconButton(cx, scope, "x", "清空搜索", "sidebar.search.clear", S.headerAction(), tint, hover, cx.on(View, self, View.clearSearch), null);
         clear.setDisplay(.none);
@@ -110,7 +117,7 @@ pub const View = struct {
         try window_controls.appendChild(cx.allocator, try hint(cx, scope, collapse, "隐藏侧栏 ⌘B", .right));
         try root.appendChild(cx.allocator, window_controls);
         try header.appendChild(cx.allocator, new_menu.wrapper);
-        _ = try text(cx, new_menu.content, "新建", 10.5, 400, true);
+        self.menu_title = try text(cx, new_menu.content, "新建", 10.5, 400, true);
         try self.newItem(new_menu.scope, "新建主机", "server", false);
         try self.newItem(new_menu.scope, "新建分组", "folder-plus", true);
         try MenuKeyboard.install(cx, new_menu);
@@ -129,10 +136,12 @@ pub const View = struct {
         try empty.appendChild(cx.allocator, guide);
         const empty_header = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 24 }, .direction = .row, .align_items = .center, .flex_shrink = 0 }, .{});
         try guide.appendChild(cx.allocator, empty_header);
-        try empty_header.appendChild(cx.allocator, try ui.iconTint(cx, ui.icons.get("server").?, T.current().accent, S.icon(18)));
+        self.empty_icon = try ui.iconTint(cx, ui.icons.get("server").?, T.current().accent, S.icon(18));
+        try empty_header.appendChild(cx.allocator, self.empty_icon);
         try empty_header.appendChild(cx.allocator, try ui.spacer(cx));
-        _ = try text(cx, guide, "还没有主机", 13, 500, false);
+        self.empty_title = try text(cx, guide, "还没有主机", 13, 500, false);
         const explanation = try text(cx, guide, "添加连接配置后，主机会显示在这里。", 12, 400, true);
+        self.empty_explanation = explanation;
         explanation.meta.ownership.meta.test_id = "sidebar.empty.explanation";
         explanation.setStyleInline(cx.allocator, .{ .width = .fill() });
         if (explanation.getText()) |current| {
@@ -317,27 +326,62 @@ pub const View = struct {
         self.host_disabled.set(bridge.new_host == null);
         self.group_disabled.set(bridge.new_group == null);
     }
+    /// Repaint every surface this view owns from its recipe. Nothing is inferred
+    /// by matching a value painted with the previous palette, so two palettes
+    /// that share (or nearly share) a color can neither skip nor cross-map a
+    /// surface. Rows, group guides and their buttons repaint from their own
+    /// retained theme effects; this function covers the shell around them.
     pub fn retheme(self: *View) void {
-        S.repaint(self.root, self.colors);
-        S.repaint(self.new_menu.content, self.colors);
-        self.colors = T.current();
-        self.tint.set(self.colors.fg_2);
+        const c = T.current();
+        paint(self.root, self.cx.allocator, S.panel(self.cx.tokens));
+        paint(self.new_menu.content, self.cx.allocator, S.menu(new_menu_height));
+        _ = self.title_icon.setTint(c.accent);
+        self.title.setTextColor(c.fg_1);
+        self.menu_title.setTextColor(c.fg_2);
+        _ = self.empty_icon.setTint(c.accent);
+        self.empty_title.setTextColor(c.fg_1);
+        self.empty_explanation.setTextColor(c.fg_2);
+        self.tint.set(c.fg_2);
         self.hover.set(.{ .background = T.states().hover });
         self.full.setStyle(self.cx.allocator, .padding, S.full().padding.?);
         self.paintSearch(self.cx.focus_manager.getFocused() == self.search.input_container);
         self.search.state.tokens = self.cx.tokens;
-        self.search.state.placeholder_color = self.colors.fg_2;
+        self.search.state.placeholder_color = c.fg_2;
         self.search.state.dirty = true;
         if (self.search.state.text_display_node) |label| if (label.getText()) |old| {
             var next = old;
             next.font_size = 12;
             next.font_weight = 400;
             next.line_height = 1.5;
-            next.color = if (self.search_value.peek().len == 0) self.colors.fg_2 else self.colors.fg_1;
+            next.color = if (self.search_value.peek().len == 0) c.fg_2 else c.fg_1;
             label.setText(next);
         };
+        self.cx.requestRedraw();
     }
 };
+
+/// Menu row recipe with its ink resolved from the current palette.
+fn menuItemStyle(danger: bool) ui.BoxStyle {
+    var style = S.menuRow();
+    style.text_color = if (danger) T.current().danger_ink else T.current().fg_1;
+    style.font_size = 11.5;
+    style.font_weight = 400;
+    return style;
+}
+
+/// Re-apply the paint half of a theme recipe to a live node: surface, rim,
+/// shadow and material. Layout and geometry stay with the node, so a palette or
+/// material switch can never rewrite them.
+fn paint(node: *ui.Node, allocator: std.mem.Allocator, recipe: ui.BoxStyle) void {
+    node.setStyleInline(allocator, .{
+        .background = recipe.background,
+        .border = recipe.border,
+        .shadow = recipe.shadow,
+    });
+    // BoxStyle.applyTo only writes a non-null glass, so clearing the material
+    // (a palette that has no glass) needs the explicit setter.
+    shell.applyGlass(allocator, node, recipe.glass);
+}
 
 fn mountSearchInput(cx: *ui.Cx, scope: *ui.Scope, value: *ui.Signal([]const u8), changed: ui.Handler([]const u8), id: []const u8) !ui.widgets.input.InputResult {
     const input = try ui.widgets.Input(.{ .value = value, .placeholder = "搜索主机、标签、地址…", .placeholder_color = T.current().fg_2, .embedded = true, .on_change = changed }).mountResult(scope, cx);
@@ -378,6 +422,7 @@ pub const HostRow = struct {
     trailing: *ui.Node,
     has_jumps: bool,
     route: *ui.Node,
+    route_icon: ?*ui.Node = null,
     route_label: ?*ui.Node = null,
     chain_hint: ?ui.widgets.popover.PopoverResult = null,
     actions: *ui.Node,
@@ -393,7 +438,6 @@ pub const HostRow = struct {
     base: *ui.Signal(ui.BoxStyle),
     hover: *ui.Signal(?ui.BoxStyle),
     callbacks: HostCallbacks,
-    colors: T.Colors,
 
     pub fn mount(cx: *ui.Cx, scope: *ui.Scope, data: HostData, callbacks: HostCallbacks) !*HostRow {
         const selected = try scope.createSignal(bool, data.selected);
@@ -401,7 +445,7 @@ pub const HostRow = struct {
         const base = try scope.createSignal(ui.BoxStyle, S.host(data.selected, false));
         const hover = try scope.createSignal(?ui.BoxStyle, .{ .background = T.states().hover });
         const connect_tint = try scope.createSignal(?ui.Color, T.current().accent_ink);
-        const self = try scope.createState(HostRow, .{ .cx = cx, .node = undefined, .name = undefined, .trailing = undefined, .has_jumps = data.hops > 0, .route = undefined, .actions = undefined, .dot = undefined, .online = data.online, .forward = undefined, .forward_label = undefined, .selected = selected, .menu_open = menu_open, .base = base, .hover = hover, .callbacks = callbacks, .colors = T.current() });
+        const self = try scope.createState(HostRow, .{ .cx = cx, .node = undefined, .name = undefined, .trailing = undefined, .has_jumps = data.hops > 0, .route = undefined, .actions = undefined, .dot = undefined, .online = data.online, .forward = undefined, .forward_label = undefined, .selected = selected, .menu_open = menu_open, .base = base, .hover = hover, .callbacks = callbacks });
         const node = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = try scope.createText(data.name, .{}), .base_style = base, .hover_style = ui.BoxStyle{}, .on_click = cx.on(HostRow, self, HostRow.select), .on_event = onEvent, .event_context = @as(?*anyopaque, self) }).mount(scope, cx);
         node.meta.ownership.meta.test_id = "sidebar.host";
         node.behavior.events.on_event_capture = captureStatusClick;
@@ -444,6 +488,7 @@ pub const HostRow = struct {
         if (data.supports_route) {
             const icon = try ui.iconTintStyled(cx, ui.icons.get("route").?, T.current().fg_2, S.routeIcon());
             icon.meta.ownership.meta.test_id = "sidebar.host.route-icon";
+            self.route_icon = icon;
             try route.appendChild(cx.allocator, icon);
             const badge = try ui.box(cx, S.routeBadge(), .{});
             badge.meta.ownership.meta.test_id = "sidebar.host.route-badge";
@@ -507,10 +552,11 @@ pub const HostRow = struct {
                     ctx.last_identity_focus.* = identity_focus;
                     ctx.identity_open.set(identity_focus);
                 }
-                S.repaint(ctx.self.node, ctx.self.colors);
+                // Explicit repaint: every themed surface below is rebuilt from
+                // its recipe, never from a previous-palette color match.
+                if (ctx.self.route_icon) |icon| _ = icon.setTint(T.current().fg_2);
                 if (ctx.self.route_label) |label| label.setTextColor(T.current().fg_2);
                 @import("session_icon.zig").refreshHostTint(ctx.self.dot);
-                ctx.self.colors = T.current();
                 ctx.self.actions.setStyleInline(ctx.self.cx.allocator, S.hostConnect());
                 ctx.connect_tint.set(T.current().accent_ink);
                 ctx.self.hover.set(.{ .background = T.current().well });
@@ -668,13 +714,27 @@ pub const GroupRow = struct {
     collapsed: bool,
     disclosure: *@import("layout_motion.zig").Disclosure = undefined,
     chevron: *ui.Node,
+    name: *ui.Node,
+    identity_dot: *ui.Node,
+    color: ?ui.Color,
     menu: ui.widgets.popover.PopoverResult,
+    menu_caption: *ui.Node = undefined,
+    menu_items: [5]MenuItem = undefined,
+    menu_hover: *ui.Signal(?ui.BoxStyle),
     count: usize,
+    /// One retained menu action. Its recipe and ink live in signals so a
+    /// palette switch can restyle the row instead of leaving the color it was
+    /// mounted with.
+    pub const MenuItem = struct {
+        base: *ui.Signal(ui.BoxStyle),
+        tint: *ui.Signal(?ui.Color),
+        danger: bool,
+    };
     pub fn mount(cx: *ui.Cx, scope: *ui.Scope, data: GroupData, bridge: Bridge) !*GroupRow {
         const root = try ui.box(cx, S.groupCard(), .{});
 
         root.meta.ownership.meta.test_id = "sidebar.group.card";
-        const self = try scope.createState(GroupRow, .{ .cx = cx, .root = root, .header = undefined, .members = undefined, .actions = undefined, .reference = data.reference, .bridge = bridge, .collapsed = data.collapsed, .chevron = undefined, .menu = undefined, .count = data.count });
+        const self = try scope.createState(GroupRow, .{ .cx = cx, .root = root, .header = undefined, .members = undefined, .actions = undefined, .reference = data.reference, .bridge = bridge, .collapsed = data.collapsed, .chevron = undefined, .name = undefined, .identity_dot = undefined, .color = data.color, .menu = undefined, .menu_hover = try scope.createSignal(?ui.BoxStyle, .{ .background = T.states().hover }), .count = data.count });
         const header_hover = try scope.createSignal(?ui.BoxStyle, .{ .background = T.current().overlay });
         const header = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = try scope.createText(data.name, .{}), .base_style = S.group(), .hover_style = header_hover, .on_click = cx.on(GroupRow, self, GroupRow.toggle), .on_event = groupEvent, .event_context = @as(?*anyopaque, self) }).mount(scope, cx);
         header.meta.ownership.meta.test_id = "sidebar.group";
@@ -688,9 +748,11 @@ pub const GroupRow = struct {
         self.chevron = chevron;
         try content.appendChild(cx.allocator, chevron);
         const identity_dot = try ui.box(cx, .{ .width = .{ .px = 5 }, .height = .{ .px = 5 }, .background = data.color orelse T.current().fg_3, .border = .{ .radius = 3 }, .flex_shrink = 0 }, .{});
+        self.identity_dot = identity_dot;
         try content.appendChild(cx.allocator, identity_dot);
         const name = try text(cx, content, data.name, 11.5, 600, true);
         name.setStyleInline(cx.allocator, .{ .width = .fill(), .min_width = 0, .flex = 1 });
+        self.name = name;
 
         const tint = try scope.createSignal(?ui.Color, T.current().fg_2);
         const hover = try scope.createSignal(?ui.BoxStyle, .{ .background = T.current().well });
@@ -711,8 +773,8 @@ pub const GroupRow = struct {
         const plus = try iconButton(cx, scope, "plus", "组内新建主机", "sidebar.group.new", S.action(24), tint, hover, cx.on(GroupRow, self, GroupRow.newHost), swallowDoubleClick);
         if (bridge.new_host == null) plus.behavior.interaction.focusable = false;
         try actions.appendChild(cx.allocator, plus);
-        const menu = try ui.widgets.Popover(.{ .group = @import("floating_surface.zig").workspace_popup, .trigger = .click, .position = .bottom_start, .close_on_escape = true, .close_on_outside_click = true, .width = @as(f32, 258), .max_width = @as(f32, 258), .max_height = @as(f32, 199) }).mount(scope, cx);
-        menu.content.setStyleInline(cx.allocator, S.menu(199));
+        const menu = try ui.widgets.Popover(.{ .group = @import("floating_surface.zig").workspace_popup, .trigger = .click, .position = .bottom_start, .close_on_escape = true, .close_on_outside_click = true, .width = @as(f32, 258), .max_width = @as(f32, 258), .max_height = @as(f32, group_menu_height) }).mount(scope, cx);
+        menu.content.setStyleInline(cx.allocator, S.menu(group_menu_height));
         menu.content.meta.ownership.meta.test_id = "sidebar.group.menu";
         self.menu = menu;
         const more = try iconButton(cx, scope, "ellipsis", "更多分组操作", "sidebar.group.more", S.action(24), tint, hover, null, swallowDoubleClick);
@@ -721,17 +783,20 @@ pub const GroupRow = struct {
         try trailing.appendChild(cx.allocator, actions);
         const caption = try std.fmt.allocPrint(cx.allocator, "资产组 · {s}", .{data.name});
         defer cx.allocator.free(caption);
-        _ = try text(cx, menu.content, caption, 10.5, 400, true);
-        for ([_]GroupAction{ .new_host, .rename, .color, .toggle_collapsed, .delete_empty }, [_][]const u8{ "组内新建主机", "重命名分组", "更改组色", if (data.collapsed) "展开分组" else "折叠分组", "删除空分组" }, [_][]const u8{ "server", "pencil", "palette", if (data.collapsed) "chevron-down" else "chevron-up", "trash-2" }) |action, label, icon_name| {
+        self.menu_caption = try text(cx, menu.content, caption, 10.5, 400, true);
+        for ([_]GroupAction{ .new_host, .rename, .color, .toggle_collapsed, .delete_empty }, [_][]const u8{ "组内新建主机", "重命名分组", "更改组色", if (data.collapsed) "展开分组" else "折叠分组", "删除空分组" }, [_][]const u8{ "server", "pencil", "palette", if (data.collapsed) "chevron-down" else "chevron-up", "trash-2" }, 0..) |action, label, icon_name, index| {
             const control = try menu.scope.createState(GroupControl, .{ .group = self, .action = action });
             const enabled = if (action == .new_host) bridge.new_host != null else if (action == .toggle_collapsed and data.reference == null) true else bridge.group_action != null and data.reference != null and (action != .delete_empty or data.count == 0);
-            var item_style = S.menuRow();
-            item_style.text_color = if (action == .delete_empty) T.current().danger_ink else T.current().fg_1;
-            item_style.font_size = 11.5;
-            item_style.font_weight = 400;
-            const button = try ui.widgets.Button(.{ .label = label, .icon_asset = ui.icons.get(icon_name), .icon_size = @as(f32, 14), .icon_tint = if (action == .delete_empty) T.current().danger_ink else T.current().fg_2, .variant = .ghost, .a11y_label = label, .disabled = !enabled, .base_style = item_style, .hover_style = ui.BoxStyle{ .background = T.states().hover }, .on_click = cx.on(GroupControl, control, GroupControl.run) }).mount(menu.scope, cx);
+            const danger = action == .delete_empty;
+            // The row recipe and its ink travel through signals: the button
+            // resolves them on every theme publication, so the palette switch
+            // reaches the open menu without a per-value remap.
+            const base = try menu.scope.createSignal(ui.BoxStyle, menuItemStyle(danger));
+            const item_tint = try menu.scope.createSignal(?ui.Color, if (danger) T.current().danger_ink else T.current().fg_2);
+            const button = try ui.widgets.Button(.{ .label = label, .icon_asset = ui.icons.get(icon_name), .icon_size = @as(f32, 14), .icon_tint = item_tint, .variant = .ghost, .a11y_label = label, .disabled = !enabled, .base_style = base, .hover_style = self.menu_hover, .on_click = cx.on(GroupControl, control, GroupControl.run) }).mount(menu.scope, cx);
             button.setStyleInline(cx.allocator, .{ .justify = .start });
             if (button.behavior.interaction.a11y) |*a11y| a11y.role = .menuitem;
+            self.menu_items[index] = .{ .base = base, .tint = item_tint, .danger = danger };
             try menu.content.appendChild(cx.allocator, button);
         }
         try MenuKeyboard.install(cx, menu);
@@ -752,11 +817,28 @@ pub const GroupRow = struct {
                 const hot = ctx.hovered.get() or ctx.focused.get() or ctx.plus_focus.get() or ctx.more_focus.get() or ctx.open.get();
                 ctx.actions.setDisplay(if (hot) .flex else .none);
                 ctx.badge.setDisplay(if (hot) .none else .flex);
+                // Explicit repaint: name, chevron, identity dot, guide and the
+                // menu surface all come from their recipes, so no value from the
+                // previous palette is ever compared against the new one.
                 ctx.count_label.setTextColor(T.current().fg_3);
+                ctx.self.name.setTextColor(T.current().fg_2);
+                _ = ctx.self.chevron.setTint(T.current().fg_2);
+                ctx.self.identity_dot.setBackground(ctx.self.color orelse T.current().fg_3);
                 ctx.tint.set(T.current().fg_2);
                 ctx.hover.set(.{ .background = T.current().well });
                 ctx.header_hover.set(.{ .background = T.current().overlay });
                 ctx.guide.setBackground(S.groupGuideColor());
+                paint(ctx.self.menu.content, ctx.self.cx.allocator, S.menu(group_menu_height));
+                if (ctx.self.menu_caption.getText()) |caption_text| {
+                    var next = caption_text;
+                    next.color = T.current().fg_2;
+                    ctx.self.menu_caption.setText(next);
+                }
+                ctx.self.menu_hover.set(.{ .background = T.states().hover });
+                for (ctx.self.menu_items) |item| {
+                    item.base.set(menuItemStyle(item.danger));
+                    item.tint.set(if (item.danger) T.current().danger_ink else T.current().fg_2);
+                }
             }
         }.run);
         return self;
@@ -924,7 +1006,7 @@ fn mountHintAnchored(cx: *ui.Cx, scope: *ui.Scope, node: *ui.Node, value: []cons
     try popup.trigger.appendChild(cx.allocator, node);
     const focus = try ui.hooks.useFocusState(scope, cx, node);
     const last = try scope.createState(bool, false);
-    try scope.createEffect(.{ .focus = focus.visible, .open = popup.open.?, .last = last, .theme = try cx.themeSignal(scope), .content = popup.content, .old = try scope.createState(T.Colors, T.current()) }, struct {
+    try scope.createEffect(.{ .cx = cx, .focus = focus.visible, .open = popup.open.?, .last = last, .theme = try cx.themeSignal(scope), .content = popup.content, .label = label }, struct {
         fn run(ctx: anytype) void {
             _ = ctx.theme.get();
             const focused = ctx.focus.get();
@@ -932,8 +1014,8 @@ fn mountHintAnchored(cx: *ui.Cx, scope: *ui.Scope, node: *ui.Node, value: []cons
                 ctx.open.set(focused);
                 ctx.last.* = focused;
             }
-            S.repaint(ctx.content, ctx.old.*);
-            ctx.old.* = T.current();
+            paint(ctx.content, ctx.cx.allocator, S.hint());
+            ctx.label.setTextColor(T.current().fg_2);
         }
     }.run);
     return popup;
