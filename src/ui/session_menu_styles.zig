@@ -8,6 +8,21 @@ pub fn panel() ui.BoxStyle {
 pub fn row() ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .px = 33 }, .padding = .{ .left = 10, .right = 10 }, .direction = .row, .align_items = .center, .justify = .start, .gap = 9, .font_size = 11, .font_weight = 400, .background = ui.Color.TRANSPARENT, .border = .{ .width = 0, .radius = 7 }, .flex_shrink = 0 };
 }
+/// Selected saved row floats as the same glass thumb as the action rows, so the
+/// face survives hover instead of being reset by the ghost recipe.
+pub fn rowSelected(selected: bool) ui.BoxStyle {
+    var style = row();
+    if (!selected) return style;
+    style.background = theme.popupSelection();
+    style.glass = theme.tabSelectionGlass();
+    style.border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 7 };
+    return style;
+}
+/// Hover layer for a row: a selected row keeps its glass thumb, an idle row only
+/// takes the plain hover wash.
+pub fn rowHover(selected: bool) ?ui.BoxStyle {
+    return .{ .background = if (selected) theme.states().selected_hover else theme.states().hover, .glass = if (selected) theme.tabSelectionGlass() else null };
+}
 pub fn highlight() ui.BoxStyle {
     return .{ .position = .absolute, .inset = .{ .left = .{ .px = 0 }, .right = .{ .px = 0 }, .top = .{ .px = 0 }, .bottom = .{ .px = 0 } }, .width = .fill(), .height = .fill(), .background = theme.popupSelection(), .glass = theme.tabSelectionGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 7 }, .hit_behavior = .pass_through };
 }

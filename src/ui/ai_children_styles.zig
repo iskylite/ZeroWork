@@ -24,6 +24,12 @@ pub fn panelBody(viewport: ui.Size, has_stall: bool, has_footer: bool) ui.BoxSty
     return .{ .width = .fill(), .height = .{ .fit = .{ .max = limit } }, .max_height = limit, .min_height = 0 };
 }
 
+/// Child row: the approval face is part of the style, not an imperative
+/// setBackground, so the ghost recipe cannot erase it on hover.
+pub fn childRow(approval: bool) ui.BoxStyle {
+    return .{ .width = .fill(), .height = .{ .px = 52 }, .direction = .row, .justify = .start, .align_items = .center, .padding = ui.Padding.all(10), .gap = 10, .flex_shrink = 0, .border = .{ .radius = 8 }, .background = if (approval) theme.popupSelection() else theme.popupAction() };
+}
+
 pub fn verificationFooter() ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .px = 32 }, .flex_shrink = 0, .direction = .row, .align_items = .center, .padding = .{ .left = 8, .right = 8 }, .background = theme.popupSelection(), .border = .{ .radius = 8 } };
 }

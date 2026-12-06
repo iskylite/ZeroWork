@@ -233,7 +233,12 @@ pub const View = struct {
         }
     }
     fn paintSelection(self: *View) void {
-        for (self.saved_rows.items, 0..) |row, index| row.button.setBackground(if (self.selected_saved == index) S.theme.popupSelection() else ui.Color.TRANSPARENT);
+        for (self.saved_rows.items, 0..) |row, index| {
+            const selected = self.selected_saved == index;
+            if (row.style) |style| style.set(S.rowSelected(selected));
+            if (row.hover) |hover| hover.set(S.rowHover(selected));
+            if (row.button.behavior.interaction.a11y) |*a11y| a11y.selected = selected;
+        }
         for (self.highlights, 0..) |highlight, index| {
             highlight.setStyleInline(self.cx.allocator, S.highlight());
             highlight.setDisplay(if (!self.selected_more_trigger and self.selected_saved == null and index == @backingInt(self.selected)) .flex else .none);
@@ -255,8 +260,11 @@ pub const View = struct {
         self.saved_content.setStyle(self.cx.allocator, .translate_y, 0);
         for (entries[0..@min(entries.len, 3)]) |entry| {
             const action = try scope.createState(SavedAction, .{ .view = self, .owner = entry.owner });
-            const button = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = entry.name, .base_style = S.row(), .hover_style = self.hover_style, .on_click = self.cx.on(SavedAction, action, SavedAction.choose) }).mount(scope, self.cx);
-            button.setStyleInline(self.cx.allocator, S.row());
+            const style = try scope.createSignal(ui.BoxStyle, S.rowSelected(false));
+            const hover = try scope.createSignal(?ui.BoxStyle, S.rowHover(false));
+            // The signal carries the full row style: an inline layer here would sit above
+            // the element layer and erase the selected face again.
+            const button = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = entry.name, .base_style = style, .hover_style = hover, .on_click = self.cx.on(SavedAction, action, SavedAction.choose) }).mount(scope, self.cx);
             @import("sidebar_view.zig").setFocusRing(button);
             button.meta.ownership.meta.test_id = "session.menu.saved";
             if (button.behavior.interaction.a11y) |*a| a.role = .menuitem;
@@ -269,7 +277,7 @@ pub const View = struct {
             try content.appendChild(self.cx.allocator, label);
             try button.appendChild(self.cx.allocator, content);
             try self.saved_content.appendChild(self.cx.allocator, button);
-            try self.saved_rows.append(self.cx.allocator, .{ .owner = entry.owner, .button = button, .label = label, .icon = icon });
+            try self.saved_rows.append(self.cx.allocator, .{ .owner = entry.owner, .button = button, .label = label, .icon = icon, .style = style, .hover = hover });
         }
         if (entries.len == 0) {
             const label = try ui.text(self.cx, "暂无最近连接", S.label());
@@ -425,7 +433,9 @@ pub const View = struct {
         self.cx.allocator.destroy(self);
     }
 };
-const SavedRow = struct { owner: identity.AssetOwner, button: *ui.Node, label: *ui.Node, icon: *ui.Node };
+/// Selection paint travels through these signals: the ghost recipe resolves
+/// hover above `base`, so an imperative setBackground is erased on leave.
+const SavedRow = struct { owner: identity.AssetOwner, button: *ui.Node, label: *ui.Node, icon: *ui.Node, style: ?*ui.Signal(ui.BoxStyle) = null, hover: ?*ui.Signal(?ui.BoxStyle) = null };
 const SavedAction = struct {
     view: *View,
     owner: identity.AssetOwner,

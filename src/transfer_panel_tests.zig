@@ -32,6 +32,7 @@ comptime {
     _ = @import("ui/session_icon.zig");
     _ = @import("file_application_host_tests.zig");
     _ = @import("notification_presenter_controls_tests.zig");
+    _ = @import("ui/segmented_control.zig");
 }
 test {
     _ = @import("ui/ai_host_terminal_queries.zig");

@@ -42,6 +42,9 @@ pub const Hooks = struct {
     activate: *const fn (*anyopaque, Item) void,
     /// A null id restores the previously published appearance.
     preview_theme: *const fn (*anyopaque, ?[]const u8) void,
+    /// Builds the compact colour card shown for a theme result, so the list
+    /// previews the palette instead of a generic glyph.
+    theme_card: ?*const fn (*anyopaque, *ui.Cx, theme_id: []const u8) anyerror!*ui.Node = null,
 };
 
 pub const Mode = enum {
@@ -400,7 +403,15 @@ pub const View = struct {
             .theme => ui.icons.palette,
             .settings => ui.icons.settings,
         };
-        try button.appendChild(cx.allocator, try ui.iconTint(cx, icon, S.theme.current().fg_2, .{ .width = .{ .px = 16 }, .height = .{ .px = 16 }, .flex_shrink = 0 }));
+        // Theme results show their real colours instead of a generic palette
+        // glyph, so the list previews the theme you are about to switch to.
+        if (item.kind == .theme) if (self.hooks.theme_card) |card| {
+            try button.appendChild(cx.allocator, try card(self.hooks.context, cx, item.id));
+        } else {
+            try button.appendChild(cx.allocator, try ui.iconTint(cx, icon, S.theme.current().fg_2, .{ .width = .{ .px = 16 }, .height = .{ .px = 16 }, .flex_shrink = 0 }));
+        } else {
+            try button.appendChild(cx.allocator, try ui.iconTint(cx, icon, S.theme.current().fg_2, .{ .width = .{ .px = 16 }, .height = .{ .px = 16 }, .flex_shrink = 0 }));
+        }
         const content = try ui.box(cx, .{ .width = .fill(), .flex = 1, .direction = .column, .gap = 2, .min_width = 0, .overflow = .hidden }, .{});
         try content.appendChild(cx.allocator, try ui.text(cx, item.title, S.text(false)));
         if (item.detail.len != 0) try content.appendChild(cx.allocator, try ui.text(cx, item.detail, S.text(true)));

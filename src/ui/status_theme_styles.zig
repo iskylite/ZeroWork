@@ -64,11 +64,26 @@ pub fn scrollHint(left: f32) ui.BoxStyle {
     return .{ .width = .{ .px = 12 }, .height = .{ .px = 12 }, .position = .absolute, .inset = .{ .left = .{ .px = left }, .bottom = .{ .px = 0 } }, .hit_behavior = .pass_through };
 }
 
-pub fn swatchStrip() ui.BoxStyle {
-    return .{ .direction = .row, .align_items = .center, .gap = 2, .flex_shrink = 0 };
+/// Theme tokens are stored as 0xRRGGBBAA, the encoding the Settings
+/// theme strip decodes for its preview card.
+pub fn rgba(value: u32) ui.Color {
+    return ui.Color.rgba(@truncate(value >> 24), @truncate(value >> 16), @truncate(value >> 8), @truncate(value));
 }
-pub fn swatch(color: ui.Color) ui.BoxStyle {
-    return .{ .width = .{ .px = 9 }, .height = .{ .px = 13 }, .background = color, .border = .{ .width = 0.5, .color = theme.current().border, .radius = 2 }, .flex_shrink = 0 };
+/// Compact card mirroring the Settings theme strip: the real background, the
+/// sidebar strip and the palette bars, scaled for the 36pt row.
+pub const preview_width: f32 = 28;
+pub const preview_height: f32 = 18;
+pub fn previewCard(background: ui.Color) ui.BoxStyle {
+    return .{ .width = .{ .px = preview_width }, .height = .{ .px = preview_height }, .direction = .row, .padding = ui.Padding.all(2), .gap = 2, .background = background, .border = .{ .radius = 4 }, .overflow = .hidden, .flex_shrink = 0 };
+}
+pub fn previewSidebar(color: ui.Color) ui.BoxStyle {
+    return .{ .width = .{ .px = 5 }, .height = .fill(), .background = color, .border = .{ .radius = 1.5 }, .flex_shrink = 0 };
+}
+pub fn previewSwatches() ui.BoxStyle {
+    return .{ .width = .fill(), .height = .fill(), .flex = 1, .min_width = 0, .direction = .row, .align_items = .stretch, .gap = 1 };
+}
+pub fn previewSwatch(color: ui.Color) ui.BoxStyle {
+    return .{ .width = .fill(), .height = .fill(), .flex = 1, .min_width = 0, .background = color, .border = .{ .radius = 1 } };
 }
 pub fn appearanceLabel() ui.TextStyle {
     return .{ .font_size = 10, .line_height = 1.4, .color = theme.current().fg_2, .selectable = false };

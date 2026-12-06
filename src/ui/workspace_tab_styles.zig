@@ -1,10 +1,20 @@
 const ui = @import("ui");
 const theme = @import("app_theme.zig");
+const tab_layout = @import("tab_strip_layout.zig");
 
 pub const height: f32 = 28;
 pub const gap: f32 = 4;
 pub const title_font: f32 = 12.5;
 pub const title_weight: u16 = 500;
+/// Compact insets keep the title's left edge at 30pt: the 14pt icon slot sits
+/// at 12pt, so every compressed tab still leads with its type icon.
+pub const icon_left: f32 = 12;
+pub const title_left: f32 = 30;
+/// The close control keeps a fixed 32pt reserve, so the title slot never
+/// reflows when that control hides on a compressed tab.
+pub const title_reserve: f32 = 32;
+pub const title_top: f32 = (height - 18) / 2;
+pub const separator_height: f32 = 14;
 pub const attention_border_width: f32 = 0;
 /// One bounce burst is 480ms; an unread background tab repeats the burst every
 /// 1600ms until its content is actually read. Repeating the *presentation* of
@@ -29,6 +39,9 @@ pub const field_height: f32 = 32;
 pub fn strip() ui.BoxStyle {
     return .{ .height = .{ .px = height }, .direction = .row, .align_items = .center, .gap = gap, .flex_shrink = 0 };
 }
+/// Plan B: the outer capsule stays the strip's only glass island. The selected
+/// segment is a borderless solid fill lifted by a restrained shadow, never a
+/// second glass layer inside the first.
 pub fn tab(width: f32, active: bool, _: bool) ui.BoxStyle {
     const c = theme.current();
     return .{
@@ -38,26 +51,50 @@ pub fn tab(width: f32, active: bool, _: bool) ui.BoxStyle {
         .direction = .row,
         .align_items = .center,
         .background = tabBackground(active, false),
-        .glass = if (active) theme.tabSelectionGlass() else null,
-        .border = .{ .width = if (active) theme.glassRimWidth() else 0, .radius = height / 2, .color = theme.glassRim() },
-        .shadow = if (active and theme.windowActive()) .{ .blur = 3.5, .offset_y = 1.5, .color = c.shadow } else null,
+        .glass = null,
+        .border = .{ .width = 0, .radius = height / 2, .color = ui.Color.TRANSPARENT },
+        .shadow = if (active and theme.windowActive()) .{ .blur = 3.0, .offset_y = 1.0, .color = c.shadow } else null,
         .flex_shrink = 0,
     };
 }
 
+/// Opaque paint of the capsule the segments sit on. The selected segment
+/// composites its own role over it, which is what makes the fill solid without
+/// adding glass: the strip's translucency belongs to the capsule, not to the
+/// tab inside it.
+fn capsuleSurface() ui.Color {
+    return theme.patchPaint(@import("shell_styles.zig").tabCapsuleCoat(), theme.current().app.withAlpha(255));
+}
+
 pub fn tabBackground(active: bool, hot: bool) ui.Color {
     const c = theme.current();
-    if (active) return if (theme.windowActive()) c.tab_on else c.surface_2.withAlpha(c.tab_on.a);
-    return if (hot) c.fg_1.withAlpha(18) else ui.Color.TRANSPARENT;
+    if (active) return theme.patchPaint(if (theme.windowActive()) c.tab_on else c.surface_2.withAlpha(c.tab_on.a), capsuleSurface());
+    return if (hot) theme.states().hover else ui.Color.TRANSPARENT;
+}
+
+/// Narrow inactive tabs reclaim the close slot for their title; the control
+/// comes back on hover. The selected tab always keeps it, which is why its
+/// width never drops below the full-control floor.
+pub fn showsClose(width: f32, active: bool, hovered: bool) bool {
+    return active or hovered or width >= tab_layout.compact;
+}
+
+pub fn titleWidth(width: f32) f32 {
+    return @max(0, width - title_left - title_reserve);
+}
+
+/// Quiet 1pt divider between two adjacent inactive segments. It is drawn in
+/// the strip gap, never against the selected segment.
+pub fn separator() ui.BoxStyle {
+    return .{ .position = .absolute, .inset = .{ .left = .{ .px = -gap / 2 - 0.5 }, .top = .{ .px = (height - separator_height) / 2 } }, .width = .{ .px = 1 }, .height = .{ .px = separator_height }, .background = theme.current().fg_1.withAlpha(26), .hit_behavior = .pass_through, .flex_shrink = 0 };
 }
 
 /// Keep user-assigned color in the title; selection belongs to the fill.
 pub fn titleInk(custom: ?u32, active: bool) ui.Color {
     const c = theme.current();
     const color = custom orelse return if (active) c.fg_1 else c.fg_2;
-    const capsule = @import("shell_styles.zig").tabCapsuleCoat();
-    const surface = theme.patchPaint(capsule, c.app.withAlpha(255));
-    const selected = theme.patchPaint(tabBackground(true, false), surface);
+    const surface = capsuleSurface();
+    const selected = tabBackground(true, false);
     const hovered = theme.patchPaint(tabBackground(false, true), surface);
     return theme.patchInk(ui.Color.hex(@intCast(color)), &.{ surface, selected, hovered });
 }
@@ -65,7 +102,7 @@ pub fn title() ui.TextStyle {
     return .{ .font_size = title_font, .font_weight = title_weight, .color = theme.current().fg_1, .line_height = 1.5, .text_overflow = .ellipsis, .selectable = false };
 }
 pub fn iconSlot() ui.BoxStyle {
-    return .{ .width = .{ .px = 14 }, .height = .{ .px = 14 }, .position = .absolute, .inset = .{ .left = .{ .px = 19 }, .top = .{ .px = (height - 14) / 2 } }, .align_items = .center, .justify = .center, .flex_shrink = 0 };
+    return .{ .width = .{ .px = 14 }, .height = .{ .px = 14 }, .position = .absolute, .inset = .{ .left = .{ .px = icon_left }, .top = .{ .px = (height - 14) / 2 } }, .align_items = .center, .justify = .center, .flex_shrink = 0 };
 }
 pub fn close(width: f32) ui.BoxStyle {
     return .{ .width = .{ .px = 20 }, .height = .{ .px = 20 }, .position = .absolute, .inset = .{ .left = .{ .px = width - 26 }, .top = .{ .px = (height - 20) / 2 } }, .corner_radius = 10, .padding = ui.Padding.ZERO, .align_items = .center, .justify = .center, .gap = 0, .border = .{ .radius = 10 }, .flex_shrink = 0 };
@@ -164,7 +201,7 @@ pub fn groupTint(color: ui.Color) ui.Color {
     return color.withAlpha(20);
 }
 pub fn groupMarker(color: ui.Color) ui.BoxStyle {
-    return .{ .position = .absolute, .inset = .{ .left = .{ .px = 8 }, .top = .{ .px = (height - 5) / 2 } }, .width = .{ .px = 5 }, .height = .{ .px = 5 }, .background = color, .border = .{ .radius = 2.5 }, .flex_shrink = 0, .hit_behavior = .pass_through };
+    return .{ .position = .absolute, .inset = .{ .left = .{ .px = 6 }, .top = .{ .px = (height - 5) / 2 } }, .width = .{ .px = 5 }, .height = .{ .px = 5 }, .background = color, .border = .{ .radius = 2.5 }, .flex_shrink = 0, .hit_behavior = .pass_through };
 }
 
 // V3 #tooltip: independent floating content, max-width300, inset7/10, radius7.

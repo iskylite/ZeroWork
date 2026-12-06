@@ -329,7 +329,9 @@ pub const View = struct {
         defer self.cx.allocator.free(text);
         try self.rowContent(button, record, text);
         if (current) {
-            button.setStyleInline(self.cx.allocator, .{ .background = S.theme.popupSelection(), .glass = S.theme.tabSelectionGlass(), .border_width = 0.75, .border_color = S.theme.glassRim() });
+            // A solid coat keeps the keyboard selection visible: a glass coat
+            // would attenuate it to 0.32x and the row would disappear.
+            button.setStyleInline(self.cx.allocator, .{ .background = S.theme.popupSelection(), .glass = null, .border_width = S.theme.glassRimWidth(), .border_color = S.theme.glassRim() });
         }
         try self.scroll.content.appendChild(self.cx.allocator, button);
         try self.rows.append(self.cx.allocator, row);
@@ -337,9 +339,15 @@ pub const View = struct {
     fn rowContent(self: *View, button: *ui.Node, record: *const themes.Record, text: []const u8) !void {
         const content = try ui.box(self.cx, S.rowContent(), .{});
         try button.appendChild(self.cx.allocator, content);
-        const swatches = try ui.box(self.cx, S.swatchStrip(), .{});
-        for (browser.swatches(record)) |color| try swatches.appendChild(self.cx.allocator, try ui.box(self.cx, S.swatch(color), .{}));
-        try content.appendChild(self.cx.allocator, swatches);
+        // Compact preview card mirroring the Settings theme strip: the real
+        // background, its sidebar strip and the palette bars, sized for this
+        // 36pt row so the list geometry stays unchanged.
+        const preview = try ui.box(self.cx, S.previewCard(S.rgba(record.theme.bg)), .{});
+        try preview.appendChild(self.cx.allocator, try ui.box(self.cx, S.previewSidebar(S.rgba(record.ui_tokens.surface_2)), .{}));
+        const swatches = try ui.box(self.cx, S.previewSwatches(), .{});
+        for (browser.swatches(record)) |color| try swatches.appendChild(self.cx.allocator, try ui.box(self.cx, S.previewSwatch(color), .{}));
+        try preview.appendChild(self.cx.allocator, swatches);
+        try content.appendChild(self.cx.allocator, preview);
         const label = try ui.text(self.cx, text, S.label());
         label.setStyleInline(self.cx.allocator, S.labelBox());
         try content.appendChild(self.cx.allocator, label);

@@ -18,7 +18,7 @@ pub fn panel(w: f32, h: f32) ui.BoxStyle {
         .direction = .column,
         .background = search_glass.readableCoat(theme.current().overlay, 220),
         .glass = theme.floatingPaneGlass(),
-        .border = .{ .width = 0.75, .color = theme.glassRim(), .radius = 16 },
+        .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 16 },
         .shadows = ui.ShadowList.of(&.{theme.floatingPaneShadow()}),
         .overflow = .hidden,
         .flex_shrink = 0,
@@ -72,8 +72,11 @@ pub fn row(selected: bool) ButtonStyle {
         .align_items = .center,
         .justify = .start,
         .gap = 9,
+        // A solid readable coat keeps the selected row visible. A glass coat on
+        // top of it would attenuate the selection to a third of its alpha, which
+        // is what made the highlighted candidate disappear.
         .background = if (selected) search_glass.readableCoat(theme.popupSelection(), 225) else ui.Color.TRANSPARENT,
-        .glass = if (selected) theme.tabSelectionGlass() else null,
+        .glass = null,
         .corner_radius = 10,
         .border_width = 0,
         .min_width = 0,

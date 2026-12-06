@@ -5,6 +5,7 @@ const ui = @import("ui");
 const host = @import("../host/notification_host.zig");
 const S = @import("notification_history_styles.zig");
 const feedback = @import("notification_styles.zig");
+const Segmented = @import("segmented_control.zig");
 const theme = @import("app_theme.zig");
 const Row = struct { fact_id: u64, age: *ui.Node };
 const Expand = struct {
@@ -60,8 +61,7 @@ pub const View = struct {
     colors: theme.Colors,
     was_open: bool = false,
     pending_only: bool = true,
-    pending_button: *ui.Node = undefined,
-    recent_button: *ui.Node = undefined,
+    filters: *Segmented.Group = undefined,
 
     pub fn mount(cx: *ui.Cx, scope: *ui.Scope, notification_host: *host.Host, trigger: *ui.Node) !*View {
         const open = try scope.createSignal(bool, false);
@@ -104,14 +104,10 @@ pub const View = struct {
         self.close_button = close;
         close.meta.ownership.meta.test_id = "notifications.history.close";
         try heading.appendChild(cx.allocator, close);
-        const filters = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 32 }, .padding = .{ .left = 12, .right = 12, .bottom = 8 }, .direction = .row, .gap = 6, .flex_shrink = 0 }, .{});
+        const filters = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 32 }, .padding = .{ .left = 12, .right = 12, .bottom = 8 }, .direction = .row, .align_items = .center, .gap = 6, .flex_shrink = 0 }, .{});
         try self.root.appendChild(cx.allocator, filters);
-        self.pending_button = try ui.widgets.Button(.{ .label = "待处理", .variant = .ghost, .size = .xs, .on_click = cx.on(View, self, showPending) }).mount(self.scope, cx);
-        self.pending_button.meta.ownership.meta.test_id = "notifications.history.pending";
-        try filters.appendChild(cx.allocator, self.pending_button);
-        self.recent_button = try ui.widgets.Button(.{ .label = "最近提醒", .variant = .ghost, .size = .xs, .on_click = cx.on(View, self, showRecent) }).mount(self.scope, cx);
-        self.recent_button.meta.ownership.meta.test_id = "notifications.history.recent";
-        try filters.appendChild(cx.allocator, self.recent_button);
+        self.filters = try Segmented.mount(self.cx, self.scope, .{ .height = 24, .inset = 2, .gap = 2, .radius = 6, .font_size = 12, .padding_x = 8 }, &.{ "待处理", "最近提醒" }, &.{ "notifications.history.pending", "notifications.history.recent" }, &.{ cx.on(View, self, showPending), cx.on(View, self, showRecent) });
+        try filters.appendChild(cx.allocator, self.filters.groove);
         self.scroll = try ui.widgets.ScrollArea(.{ .direction = .vertical, .rubber_band_y = false }).mount(self.scope, cx);
         self.scroll.container.meta.ownership.meta.test_id = "notifications.history.viewport";
         self.scroll.container.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .px = 320 }, .flex_shrink = 0 });
@@ -182,8 +178,7 @@ pub const View = struct {
         const pending = self.host.coordinator.historyCount(true);
         self.clear_button.setDisplay(if (total > pending) .flex else .none);
         self.footer.setDisplay(if (total > pending) .flex else .none);
-        self.pending_button.setBackground(if (self.pending_only) theme.popupSelection() else ui.Color.TRANSPARENT);
-        self.recent_button.setBackground(if (!self.pending_only) theme.popupSelection() else ui.Color.TRANSPARENT);
+        self.filters.paint(if (self.pending_only) 0 else 1);
         var count_buffer: [16]u8 = undefined;
         try self.count.setTextContent(self.cx.allocator, try std.fmt.bufPrint(&count_buffer, "{d}", .{pending}));
         if ((if (self.pending_only) pending else total) == 0) {

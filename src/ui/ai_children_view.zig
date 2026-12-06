@@ -5,6 +5,7 @@ const theme = @import("app_theme.zig");
 const projection = @import("../ai/child_projection.zig");
 const Logo = @import("ai_child_logo.zig");
 const S = @import("ai_children_styles.zig");
+const Segmented = @import("segmented_control.zig");
 /// V0.7 §14.2: Board filter actions (cx.on needs a named outer type).
 const BoardFilterPick = struct {
     view: *View,
@@ -87,6 +88,7 @@ pub const View = struct {
     tab_board: ?*ui.Node = null,
     tab_graph: ?*ui.Node = null,
     tab_rounds: ?*ui.Node = null,
+    tab_group: ?*Segmented.Group = null,
     board_list: ?*ui.Node = null,
     graph_canvas: ?*ui.Node = null,
     rounds_list: ?*ui.Node = null,
@@ -200,14 +202,13 @@ pub const View = struct {
         try rounds.appendChild(cx.allocator, self.verification_detail);
         // V0.7 §14: page tabs (members always; Board/Graph/Rounds appear with
         // delegated children — setPages toggles their display).
-        self.tab_members = try View.mountTab(cx, popup.scope, self, "成员", "ai.children.tab.members", .members);
-        self.tab_board = try View.mountTab(cx, popup.scope, self, "留言板", "ai.children.tab.board", .board);
-        self.tab_graph = try View.mountTab(cx, popup.scope, self, "关系图", "ai.children.tab.graph", .graph);
-        self.tab_rounds = try View.mountTab(cx, popup.scope, self, "轮次", "ai.children.tab.rounds", .rounds);
-        try tab_row.appendChild(cx.allocator, self.tab_members.?);
-        try tab_row.appendChild(cx.allocator, self.tab_board.?);
-        try tab_row.appendChild(cx.allocator, self.tab_graph.?);
-        try tab_row.appendChild(cx.allocator, self.tab_rounds.?);
+        const tab_group = try Segmented.mount(cx, popup.scope, .{ .height = 28, .inset = 2, .gap = 2, .radius = 8, .font_size = 12, .padding_x = 10, .role = .tab }, &.{ "成员", "留言板", "关系图", "轮次" }, &.{ "ai.children.tab.members", "ai.children.tab.board", "ai.children.tab.graph", "ai.children.tab.rounds" }, &.{ cx.on(TabPick, try View.tabState(popup.scope, self, .members), TabPick.choose), cx.on(TabPick, try View.tabState(popup.scope, self, .board), TabPick.choose), cx.on(TabPick, try View.tabState(popup.scope, self, .graph), TabPick.choose), cx.on(TabPick, try View.tabState(popup.scope, self, .rounds), TabPick.choose) });
+        self.tab_group = tab_group;
+        self.tab_members = tab_group.segments[0].node;
+        self.tab_board = tab_group.segments[1].node;
+        self.tab_graph = tab_group.segments[2].node;
+        self.tab_rounds = tab_group.segments[3].node;
+        try tab_row.appendChild(cx.allocator, tab_group.groove);
         self.setPagesAvailable(.auto, 0, 0);
         self.applyPageVisibility();
         try scope.onCleanup(View, self, cleanup);
@@ -231,11 +232,8 @@ pub const View = struct {
         banner.setDisplay(if (task != null) .flex else .none);
         self.scroll.container.setStyleInline(self.cx.allocator, S.panelBody(self.viewport, task != null, self.page == .rounds));
     }
-    fn mountTab(cx: *ui.Cx, tab_scope: *ui.Scope, view: *View, label: []const u8, test_id: []const u8, page: Page) !*ui.Node {
-        const state = try tab_scope.createState(TabPick, .{ .view = view, .page = page });
-        const tab_button = try ui.widgets.Button(.{ .label = label, .variant = .ghost, .on_click = cx.on(TabPick, state, TabPick.choose) }).mount(tab_scope, cx);
-        tab_button.meta.ownership.meta.test_id = test_id;
-        return tab_button;
+    fn tabState(tab_scope: *ui.Scope, view: *View, page: Page) !*TabPick {
+        return tab_scope.createState(TabPick, .{ .view = view, .page = page });
     }
     fn closeGraph(self: *View) void {
         self.graph_open.set(false);
@@ -278,12 +276,7 @@ pub const View = struct {
         if (self.rounds_list) |node| node.setDisplay(if (self.page == .rounds) .flex else .none);
         self.verification_button.setDisplay(if (self.page == .rounds) .flex else .none);
         self.scroll.container.setStyleInline(self.cx.allocator, S.panelBody(self.viewport, self.stall_task != null, self.page == .rounds));
-        for ([_]?*ui.Node{ self.tab_members, self.tab_board, self.tab_graph, self.tab_rounds }, 0..) |maybe, index| {
-            const tab = maybe orelse continue;
-            const active = index == @backingInt(self.page);
-            tab.setBackground(if (active) theme.popupSelection() else ui.Color.TRANSPARENT);
-            if (tab.behavior.interaction.a11y) |*a11y| a11y.selected = active;
-        }
+        if (self.tab_group) |group| group.paint(@backingInt(self.page));
     }
 
     /// V0.7 §10.2: render the Auto-upgrade decision timeline at the top of
@@ -710,7 +703,9 @@ pub const View = struct {
             const scope = try self.scope.childScope();
             errdefer scope.dispose();
             const row = try scope.createState(Row, .{ .view = self, .agent = entry.agent, .revision = entry.revision, .group = entry.group, .scope = scope, .node = undefined, .name = undefined, .detail = undefined, .status = undefined, .spinner = undefined, .spinner_color = try scope.createSignal(?ui.Color, theme.current().accent) });
-            const node = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = entry.name, .base_style = ui.BoxStyle{ .width = .fill(), .height = .{ .px = 52 }, .direction = .row, .justify = .start, .align_items = .center, .padding = ui.Padding.all(10), .gap = 10, .flex_shrink = 0, .border = .{ .radius = 8 } }, .on_click = self.cx.on(Row, row, Row.select) }).mount(scope, self.cx);
+            row.style = try scope.createSignal(ui.BoxStyle, S.childRow(false));
+            row.hover = try scope.createSignal(?ui.BoxStyle, .{ .background = theme.states().hover });
+            const node = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = entry.name, .base_style = row.style, .hover_style = row.hover, .on_click = self.cx.on(Row, row, Row.select) }).mount(scope, self.cx);
             for (node.children.items) |slot| slot.setDisplay(.none);
             row.node = node;
             node.meta.ownership.meta.test_id = try std.fmt.bufPrint(&row.test_id, "ai.child.{s}", .{std.fmt.bytesToHex(entry.agent.bytes, .lower)});
@@ -766,6 +761,8 @@ pub const View = struct {
         a11y_label: [384]u8 = undefined,
         display_name: [64]u8 = undefined,
         node: *ui.Node,
+        style: *ui.Signal(ui.BoxStyle) = undefined,
+        hover: *ui.Signal(?ui.BoxStyle) = undefined,
         logo: *ui.Node = undefined,
         status_text: *ui.Signal([]const u8) = undefined,
         visual: Visual = .complete,
@@ -805,7 +802,7 @@ pub const View = struct {
         const Visual = enum { running, waiting, approval, attention, failed, stopped, complete };
         fn repaint(self: *Row) void {
             Logo.repaint(self.logo, self.agent);
-            self.node.setBackground(if (self.approval) theme.popupSelection() else theme.popupAction());
+            self.style.set(S.childRow(self.approval));
             const colors = theme.current();
             const running = self.visual == .running;
             self.spinner.setDisplay(if (running) .flex else .none);

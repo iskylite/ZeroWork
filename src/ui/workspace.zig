@@ -249,9 +249,24 @@ const TabNode = struct {
     close_ctx: *ClickCtx,
 };
 
-/// Danger accent of the close-confirmation card
+/// Floating confirmation shell: shared pane glass, 14pt radius and pane shadow.
+/// Both confirmation dialogs republish this from the theme publication, so a
+/// palette switch repaints them in place instead of leaving a stale card.
+fn dialogShell() ui.BoxStyle {
+    return .{ .background = app_theme.current().overlay, .glass = app_theme.floatingPaneGlass(), .border = .{ .width = app_theme.glassRimWidth(), .color = app_theme.glassRim(), .radius = 14 }, .shadow = app_theme.floatingPaneShadow() };
+}
+
+/// Cancel action of the close-confirmation card
 /// (docs/SPEC/mockups/mockup-close-confirm.png).
-const danger_red = ui.Color.rgba(0xDC, 0x26, 0x26, 255);
+fn closeCancelStyle() @FieldType(ui.widgets.ControlShellConfig, "style") {
+    return .{ .border = .{ .width = 0, .color = app_theme.current().border, .radius = 8 }, .text_color = app_theme.current().fg_2 };
+}
+
+/// Destructive action of the close-confirmation card; a quiet fill keeps the
+/// danger ink readable on every imported palette.
+fn closeForceStyle() @FieldType(ui.widgets.ControlShellConfig, "style") {
+    return .{ .background = app_theme.popupAction(), .border = .{ .width = 0, .color = app_theme.current().danger_ink.withAlpha(89), .radius = 8 }, .text_color = app_theme.current().danger_ink };
+}
 
 /// One risk row on the close-confirmation card: category label plus the
 /// detail text node. The mockup-close-confirm rule list ships all rows
@@ -572,6 +587,7 @@ pub const Workspace = struct {
     host_key_card: ?*ui.Node = null,
     host_key_detail: ?*ui.Node = null,
     host_key_changed_button: ?*ui.Node = null,
+    host_key_changed: bool = false,
     auth_job: ?*ConnectJob = null,
     authentication_ui_ready: bool = false,
     auth_generation: u64 = 0,
@@ -1685,7 +1701,10 @@ pub const Workspace = struct {
             advance.* = @ceil(line.width);
         }
         self.header_width = @max(0, self.cx.viewport.width - 2 * @import("shell_styles.zig").layoutMetrics().outer);
-        self.strip_geometry = try tab_layout.calculateBudget(self.tab_budget orelse @max(0, self.header_width - 272), self.strip_advances.items, self.strip_widths.items, self.strip_offset);
+        // The selected tab always keeps its close control, so it holds the
+        // full-control floor while its inactive neighbours compress further.
+        const active_index = if (self.model.active) |id| self.model.visibleIndexOf(id) else null;
+        self.strip_geometry = try tab_layout.calculateBudget(self.tab_budget orelse @max(0, self.header_width - 272), self.strip_advances.items, self.strip_widths.items, self.strip_offset, active_index);
         if (self.reveal_active) {
             if (self.model.active) |id| {
                 if (self.model.visibleIndexOf(id)) |index| self.strip_geometry.offset = try tab_layout.reveal(self.strip_geometry, self.strip_widths.items, index);
@@ -1758,6 +1777,7 @@ pub const Workspace = struct {
         try viewport.appendChild(self.allocator, drag_gap);
         self.drag_gap = drag_gap;
         const family = if (self.font_family_resolver) |resolve| resolve("Inter Variable") else 0;
+        var previous_inactive = false;
         for (0..self.model.visibleCount()) |ordinal| {
             const index = self.model.visibleAt(ordinal).?;
             const model_tab = &self.model.tabs.items[index];
@@ -1792,6 +1812,14 @@ pub const Workspace = struct {
             tooltip.trigger.style.height = .fill();
             const tab_box = try ui.box(self.cx, tab_styles.tab(width, active, ordinal == 0 and !overflow), .{});
             @import("shell_styles.zig").markGlass(tab_box);
+            // Two inactive neighbours share a quiet divider; the selected
+            // segment owns its edges and never carries one.
+            if (previous_inactive and !active) {
+                const divider = try ui.box(self.cx, tab_styles.separator(), .{});
+                divider.meta.ownership.meta.test_id = "tabs.divider";
+                try tab_box.appendChild(self.allocator, divider);
+            }
+            previous_inactive = !active;
             if (group_id) |id| {
                 const marker = try ui.box(self.cx, tab_styles.groupMarker(self.groupTabColor(id) orelse app_theme.current().accent), .{});
                 marker.meta.ownership.meta.test_id = "tabs.group_marker";
@@ -1827,7 +1855,7 @@ pub const Workspace = struct {
             label_style.color = tab_styles.titleInk(if (tab) |session| session.tab_color else null, active);
             const title = try ui.text(self.cx, self.model.tabs.items[index].name(), label_style);
             title.meta.ownership.meta.test_id = "tabs.title";
-            title.setStyleInline(self.allocator, .{ .position = .absolute, .inset = .{ .left = .{ .px = 43 }, .top = .{ .px = (tab_styles.height - 18) / 2 } }, .width = .{ .px = width - 75 }, .height = .{ .px = 18 }, .overflow_hidden = true });
+            title.setStyleInline(self.allocator, .{ .position = .absolute, .inset = .{ .left = .{ .px = tab_styles.title_left }, .top = .{ .px = tab_styles.title_top } }, .width = .{ .px = tab_styles.titleWidth(width) }, .height = .{ .px = 18 }, .overflow_hidden = true });
             try tab_box.appendChild(self.cx.allocator, title);
             const close_ctx = try self.newTabClickCtx(index);
             const close = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.x, .icon_size = @as(f32, 12), .icon_tint = self.palette.fg_muted, .a11y_label = if (group_id != null) "关闭组内全部会话" else "关闭页签", .base_style = tab_styles.close(width), .on_click = ui.Cx.simpleHandler(onCloseTabTrampoline, close_ctx) }).mount(scope, self.cx);
@@ -1837,9 +1865,10 @@ pub const Workspace = struct {
             close.behavior.events.capture_context = close_ctx;
             close.behavior.events.on_event_capture = onCloseControlEvent;
             try @import("icon_button_feedback.zig").Binding.attach(self.cx, scope, close);
-            close.setOpacity(1);
-            close.setHitTestVisible(true);
-            close.setFocusable(true);
+            const close_visible = tab_styles.showsClose(width, active, false);
+            close.setOpacity(if (close_visible) 1 else 0);
+            close.setHitTestVisible(close_visible);
+            close.setFocusable(close_visible);
             try tab_box.appendChild(self.cx.allocator, close);
             try tooltip.trigger.appendChild(self.cx.allocator, tab_box);
             try holder.appendChild(self.cx.allocator, tooltip.wrapper);
@@ -2181,11 +2210,18 @@ pub const Workspace = struct {
     }
     fn closeVisible(self: *Workspace, cell: *ClickCtx, _: bool) void {
         for (self.tab_nodes.items) |*node| if (node.tab_id == cell.tab_id) {
-            const show = true;
+            const active = self.model.active == node.tab_id;
+            const width = switch (node.node.style.width) {
+                .px => |value| value,
+                else => 0,
+            };
+            // A compressed inactive tab hides its close control until hover;
+            // the selected tab always keeps it.
+            const show = tab_styles.showsClose(width, active, cell.hovered);
             node.close.setOpacity(if (show) 1 else 0);
             node.close.setHitTestVisible(show);
             node.close.setFocusable(show);
-            node.node.setBackground(tab_styles.tabBackground(self.model.active == node.tab_id, cell.hovered));
+            node.node.setBackground(tab_styles.tabBackground(active, cell.hovered));
             return;
         };
     }
@@ -4339,16 +4375,12 @@ pub const Workspace = struct {
         // inside it, so the panel's own fill/shadow showed around the card as
         // a visible double layer. The body stays a transparent padded holder.
         const card = modal.dialog;
-        card.setStyleInline(cx.allocator, .{
-            .background = app_theme.current().overlay,
-            .glass = app_theme.popoverGlass(),
-            .border = .{ .width = 0, .color = ui.Color.rgba(19, 69, 246, 26), .radius = 12 },
-            .shadow = .{ .blur = 44, .offset_y = 16, .color = ui.Color.rgba(15, 23, 42, 36) },
-        });
         const body = modal.body;
         body.style.padding = .{ .top = 22, .bottom = 22, .left = 26, .right = 26 };
         body.style.gap = 10;
-        try body.appendChild(cx.allocator, try ui.text(cx, "主机密钥首连确认", .{ .font_size = 14, .font_weight = 600, .color = p.fg }));
+        const title = try ui.text(cx, "主机密钥首连确认", .{ .font_size = 14, .font_weight = 600, .color = p.fg });
+        app_theme.bindInk(title, "fg_1");
+        try body.appendChild(cx.allocator, title);
         const detail = try ui.text(cx, "", .{ .font_size = 11, .color = p.fg_secondary, .wrap = .word });
         try body.appendChild(cx.allocator, detail);
         const buttons = try ui.box(cx, .{ .direction = .row, .justify = .center, .gap = 10 }, .{});
@@ -4394,9 +4426,15 @@ pub const Workspace = struct {
         self.host_key_root = modal.overlay;
         self.host_key_card = card;
         @import("floating_input.zig").protect(cx, card);
-        try app_theme.bindMaterial(cx, self.scope, card, "overlay");
         self.host_key_detail = detail;
         self.host_key_changed_button = changed_button;
+        try self.scope.createEffect(.{ .cx = cx, .workspace = self, .card = card, .detail = detail, .publication = try cx.themeSignal(self.scope) }, struct {
+            fn paint(ctx: anytype) void {
+                _ = ctx.publication.get();
+                ctx.card.setStyleInline(ctx.cx.allocator, dialogShell());
+                ctx.detail.setTextColor(if (ctx.workspace.host_key_changed) app_theme.current().danger_ink else app_theme.current().fg_2);
+            }
+        }.paint);
     }
 
     fn hostKeyOverlayOwner(raw: *anyopaque) ?*ui.Node {
@@ -4805,7 +4843,8 @@ pub const Workspace = struct {
                 continue;
             };
             const changed = request.status == .changed;
-            self.host_key_detail.?.setTextColor(if (changed) ui.Color.rgb(0xDC, 0x4C, 0x3F) else ui.Color.rgb(0x47, 0x55, 0x69));
+            self.host_key_changed = changed;
+            self.host_key_detail.?.setTextColor(if (changed) app_theme.current().danger_ink else app_theme.current().fg_2);
             if (self.host_key_changed_button) |button| button.setDisplay(if (changed) .flex else .none);
             self.host_key_job = job;
             self.host_key_generation = request.generation;
@@ -4840,12 +4879,6 @@ pub const Workspace = struct {
         // transparent padded holder. Nesting a second filled card here made
         // the panel's fill and shadow show around it as a double layer.
         const card = modal.dialog;
-        card.setStyleInline(cx.allocator, .{
-            .background = app_theme.current().overlay,
-            .glass = app_theme.popoverGlass(),
-            .border = .{ .width = 0, .color = p.border, .radius = 12 },
-            .shadow = .{ .blur = 28, .offset_y = 10, .color = ui.Color.rgba(15, 23, 42, 70) },
-        });
         const body = modal.body;
         body.style.padding = ui.Padding.all(20);
 
@@ -4853,20 +4886,23 @@ pub const Workspace = struct {
         const title = try ui.text(cx, "关闭会话?", .{
             .font_size = 15,
             .font_weight = 700,
-            .color = danger_red,
+            .color = app_theme.current().danger_ink,
             .wrap = .word,
         });
+        app_theme.bindInk(title, "danger_ink");
         try body.appendChild(allocator, title);
 
         const subtitle = try ui.box(cx, .{
             .width = .fill(),
             .margin = .{ .top = 4, .right = 0, .bottom = 0, .left = 0 },
         }, .{});
-        try subtitle.appendChild(allocator, try ui.text(cx, "此会话仍有任务运行，关闭将影响以下内容。", .{
+        const subtitle_text = try ui.text(cx, "此会话仍有任务运行，关闭将影响以下内容。", .{
             .font_size = 11,
             .color = p.fg_secondary,
             .wrap = .word,
-        }));
+        });
+        app_theme.bindInk(subtitle_text, "fg_2");
+        try subtitle.appendChild(allocator, subtitle_text);
         try body.appendChild(allocator, subtitle);
 
         // Risk rows (category → detail, separated by spacing) — the
@@ -4894,11 +4930,13 @@ pub const Workspace = struct {
                 .padding = .{ .left = 0, .right = 0, .top = 8, .bottom = 8 },
             }, .{});
             const category = try ui.box(cx, .{ .width = .{ .px = 64 }, .flex_shrink = 0 }, .{});
-            try category.appendChild(allocator, try ui.text(cx, spec.category, .{
+            const category_text = try ui.text(cx, spec.category, .{
                 .font_size = 12,
                 .font_weight = 600,
                 .color = p.fg,
-            }));
+            });
+            app_theme.bindInk(category_text, "fg_1");
+            try category.appendChild(allocator, category_text);
             try row.appendChild(allocator, category);
             const detail = try ui.box(cx, .{ .width = .fill() }, .{});
             const detail_text = try ui.text(cx, spec.detail, .{
@@ -4906,6 +4944,7 @@ pub const Workspace = struct {
                 .color = p.fg_secondary,
                 .wrap = .word,
             });
+            app_theme.bindInk(detail_text, "fg_2");
             try detail.appendChild(allocator, detail_text);
             try row.appendChild(allocator, detail);
             try rows.appendChild(allocator, row);
@@ -4925,7 +4964,7 @@ pub const Workspace = struct {
             .label = "取消",
             .variant = .secondary,
             .a11y_label = "取消关闭会话",
-            .base_style = .{ .border = .{ .width = 0, .color = p.border, .radius = 8 }, .text_color = p.fg_secondary },
+            .base_style = try app_theme.paintSignal(@FieldType(ui.widgets.ControlShellConfig, "style"), cx, self.scope, closeCancelStyle, .{}),
             .on_click = cx.on(Workspace, self, onCancelConfirm),
         }).mount(self.scope, cx);
         cancel_button.meta.ownership.meta.test_id = "session.close.cancel";
@@ -4934,11 +4973,7 @@ pub const Workspace = struct {
             .label = "仍然关闭",
             .variant = .secondary,
             .a11y_label = "仍然关闭会话",
-            .base_style = .{
-                .background = ui.Color.WHITE,
-                .border = .{ .width = 0, .color = ui.Color.rgba(0xDC, 0x4C, 0x3F, 89), .radius = 8 },
-                .text_color = danger_red,
-            },
+            .base_style = try app_theme.paintSignal(@FieldType(ui.widgets.ControlShellConfig, "style"), cx, self.scope, closeForceStyle, .{}),
             .on_click = cx.on(Workspace, self, onConfirmForceClose),
         }).mount(self.scope, cx);
         force_button.meta.ownership.meta.test_id = "session.close.accept";
@@ -4955,7 +4990,12 @@ pub const Workspace = struct {
         self.confirm_root = modal.overlay;
         self.confirm_card = card;
         @import("floating_input.zig").protect(cx, card);
-        try app_theme.bindMaterial(cx, self.scope, card, "overlay");
+        try self.scope.createEffect(.{ .cx = cx, .card = card, .publication = try cx.themeSignal(self.scope) }, struct {
+            fn paint(ctx: anytype) void {
+                _ = ctx.publication.get();
+                ctx.card.setStyleInline(ctx.cx.allocator, dialogShell());
+            }
+        }.paint);
         self.confirm_title = title;
     }
 
@@ -8952,7 +8992,7 @@ test "material workspace confirmation cards retain overlay alpha and blur across
             _ = cx.render();
             for ([_]*ui.Node{ workspace.confirm_card.?, workspace.host_key_card.? }) |card| {
                 try std.testing.expectEqual(app_theme.current().overlay, card.getBackground());
-                try std.testing.expectEqual(app_theme.popoverGlass().backdrop_blur, card.style.backdrop_blur());
+                try std.testing.expectEqual(app_theme.floatingPaneGlass().backdrop_blur, card.style.backdrop_blur());
                 try std.testing.expect(!card.style.glass_params().?.capture_current_target);
             }
             try std.testing.expectEqual(ids, .{ workspace.confirm_card.?.id, workspace.host_key_card.?.id });

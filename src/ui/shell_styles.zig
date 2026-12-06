@@ -115,7 +115,10 @@ pub fn tabCapsule(t: *const ui.ThemeTokens) ui.BoxStyle {
 }
 pub fn tabCapsuleCoat() ui.Color {
     const coat = chromeCoat();
-    return ui.Color.lerp(coat, theme.current().well.withAlpha(coat.a), 0.16);
+    // The capsule is a trough: it leans on the recessed well role so the solid
+    // selected segment inside it reads as a highlight instead of a second
+    // glass layer.
+    return ui.Color.lerp(coat, theme.current().well.withAlpha(coat.a), 0.30);
 }
 pub fn body(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{ .width = .fill(), .height = .fill(), .flex = 1, .min_height = 0, .direction = .row, .gap = layoutMetrics().gap };
@@ -237,8 +240,13 @@ test "workspace shell density preserves glass hierarchy and terminal insets" {
     try std.testing.expectEqual(ui.Padding{ .left = -12, .right = -8 }, gripMargin());
     try std.testing.expectEqual(ui.Padding{ .left = 12, .right = 12, .top = 10, .bottom = 10 }, @import("terminal_styles.zig").contentPadding(false));
     const active_lens = @import("workspace_tab_styles.zig").tab(120, true, false);
-    try std.testing.expectEqual(@as(f32, 3.5), active_lens.shadow.?.blur);
-    try std.testing.expectEqual(@as(f32, 1.5), active_lens.shadow.?.offset_y);
+    // Plan B: the capsule is the strip's only glass layer. The selected segment
+    // is a borderless solid fill, so it carries neither glass nor a stroke, and
+    // only a restrained shadow lifts it off the capsule.
+    try std.testing.expect(active_lens.glass == null);
+    try std.testing.expectEqual(@as(f32, 0), active_lens.border.?.width);
+    try std.testing.expectEqual(@as(f32, 3.0), active_lens.shadow.?.blur);
+    try std.testing.expectEqual(@as(f32, 1.0), active_lens.shadow.?.offset_y);
 
     theme.setSurfacePreferences(.blend_theme, .compact, false);
     try std.testing.expectEqual(ui.Padding.all(6), root(tokens).padding.?);
@@ -249,14 +257,14 @@ test "workspace shell density preserves glass hierarchy and terminal insets" {
     try std.testing.expectEqual(ui.Padding{ .left = 8, .right = 8, .top = 6, .bottom = 6 }, @import("terminal_styles.zig").contentPadding(true));
     const idle_lens = @import("workspace_tab_styles.zig").tab(120, true, false);
     try std.testing.expect(idle_lens.shadow == null);
-    try std.testing.expectApproxEqAbs(active_lens.glass.?.specular_opacity * 0.35, idle_lens.glass.?.specular_opacity, 0.001);
+    try std.testing.expect(idle_lens.glass == null);
     const sidebar_styles = @import("sidebar_styles.zig");
     try std.testing.expect(sidebar_styles.host(false, true).glass == null);
     try std.testing.expectEqual(@as(f32, 16), sidebar_styles.search().border.?.radius);
     try std.testing.expectEqual(@as(f32, 32), sidebar_styles.search().height.?.px);
     try std.testing.expectEqual(@as(f32, 14), sidebar_styles.hostConnect().border.?.radius);
     try std.testing.expectEqual(@as(f32, 10), sidebar_styles.footer().border.?.radius);
-    for ([_]ui.BoxStyle{ sidebar(tokens), pane(tokens), titleFloating(tokens), tabCapsule(tokens), idle_lens, sidebar_styles.host(true, false), sidebar_styles.search(), sidebar_styles.hostConnect(), sidebar_styles.footer() }) |style| {
+    for ([_]ui.BoxStyle{ sidebar(tokens), pane(tokens), titleFloating(tokens), tabCapsule(tokens), sidebar_styles.host(true, false), sidebar_styles.search(), sidebar_styles.hostConnect(), sidebar_styles.footer() }) |style| {
         try std.testing.expect(!style.glass.?.capture_current_target);
     }
 }

@@ -7,6 +7,7 @@ const catalog = @import("history_list.zig");
 const archive_mod = @import("../vt/session_archive.zig");
 const loading = @import("history_archive.zig");
 const S = @import("history_styles.zig");
+const Segmented = @import("segmented_control.zig");
 const Action = @import("history_row.zig").Action;
 
 pub const Host = struct {
@@ -26,7 +27,7 @@ pub const Host = struct {
     close_button: *ui.Node,
     close_hint: *ui.Signal(bool),
     trigger: ?*ui.Node = null,
-    filter_buttons: [3]*ui.Node,
+    filters: *Segmented.Group,
     retry_button: *ui.Node,
     archive: archive_mod.Archive,
     archive_dir_owned: bool = true,
@@ -103,21 +104,8 @@ pub const Host = struct {
         try card.appendChild(cx.allocator, query_input.node);
         const filters = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 28 }, .margin = .{ .top = 10 }, .direction = .row, .align_items = .center, .gap = 4, .flex_shrink = 0 }, .{});
         try card.appendChild(cx.allocator, filters);
-        var filter_buttons: [3]*ui.Node = undefined;
-        inline for (.{ "全部", "SSH", "本地" }, 0..) |label, i| {
-            const button = try ui.widgets.Button(.{ .label = label, .variant = .ghost, .size = .sm, .base_style = ui.BoxStyle{ .height = .{ .px = 28 }, .padding = .{ .left = 10, .right = 10 }, .font_size = 12, .border = .{ .radius = 6 }, .flex_shrink = 0 }, .on_click = cx.on(Host, self, switch (i) {
-                0 => all,
-                1 => ssh,
-                else => local,
-            }) }).mount(scope, cx);
-            button.meta.ownership.meta.test_id = switch (i) {
-                0 => "history.filter.all",
-                1 => "history.filter.ssh",
-                else => "history.filter.local",
-            };
-            filter_buttons[i] = button;
-            try filters.appendChild(cx.allocator, button);
-        }
+        const filter_group = try Segmented.mount(cx, scope, .{ .height = 28, .inset = 2, .gap = 2, .radius = 8, .font_size = 12, .padding_x = 10 }, &.{ "全部", "SSH", "本地" }, &.{ "history.filter.all", "history.filter.ssh", "history.filter.local" }, &.{ cx.on(Host, self, all), cx.on(Host, self, ssh), cx.on(Host, self, local) });
+        try filters.appendChild(cx.allocator, filter_group.groove);
         try filters.appendChild(cx.allocator, try ui.spacer(cx));
         const clear_disabled = try scope.createSignal(bool, true);
         const actions_disabled = try scope.createSignal(bool, false);
@@ -176,7 +164,7 @@ pub const Host = struct {
             .coverage = card,
             .outside_click = true,
         });
-        self.* = .{ .allocator = cx.allocator, .cx = cx, .scope = scope, .panel = panel, .floating = floating, .card = card, .list = list, .count = count, .message = message, .query_input = query_input, .scroll = scroll, .close_button = close_button, .close_hint = close_hint.open.?, .filter_buttons = filter_buttons, .retry_button = retry_button, .archive = .{ .allocator = cx.allocator, .io = cx.io, .dir = dir }, .model = undefined, .colors = theme.current(), .confirmation = confirmation, .confirmation_open = confirmation_open, .clear_button = clear, .confirmation_text = confirmation_text, .cancel_button = cancel_button, .clear_disabled = clear_disabled, .actions_disabled = actions_disabled };
+        self.* = .{ .allocator = cx.allocator, .cx = cx, .scope = scope, .panel = panel, .floating = floating, .card = card, .list = list, .count = count, .message = message, .query_input = query_input, .scroll = scroll, .close_button = close_button, .close_hint = close_hint.open.?, .filters = filter_group, .retry_button = retry_button, .archive = .{ .allocator = cx.allocator, .io = cx.io, .dir = dir }, .model = undefined, .colors = theme.current(), .confirmation = confirmation, .confirmation_open = confirmation_open, .clear_button = clear, .confirmation_text = confirmation_text, .cancel_button = cancel_button, .clear_disabled = clear_disabled, .actions_disabled = actions_disabled };
         self.model = catalog.Model.init(cx.allocator, &self.archive);
         try cx.addAfterLayoutHook(self, frame);
         try scope.onCleanup(Host, self, cleanup);
@@ -319,7 +307,7 @@ pub const Host = struct {
         ui.widgets.setScrollY(self.scroll.state, self.scroll.content, 0);
         const rows = try self.scope.childScope();
         self.row_scope = rows;
-        for (self.filter_buttons, 0..) |button, i| button.setBackground(if (i == @backingInt(self.model.type_filter)) theme.popupSelection() else ui.Color.TRANSPARENT);
+        self.filters.paint(@backingInt(self.model.type_filter));
         var count_buffer: [64]u8 = undefined;
         try self.count.setTextContent(self.allocator, if (self.refresh_job != null) "正在读取…" else if (self.catalog_failure) "" else try std.fmt.bufPrint(&count_buffer, "{d} 条记录", .{self.model.len()}));
         self.clear_disabled.set(self.refresh_job != null or self.delete_job != null or self.model.len() == 0);
