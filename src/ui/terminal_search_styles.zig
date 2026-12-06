@@ -12,7 +12,7 @@ pub const action_size: f32 = 24;
 pub const action_icon_size: f32 = 16;
 
 pub fn panelPaint() ui.BoxStyle {
-    return .{ .background = theme.current().overlay, .glass = theme.toastGlass(), .border_width = 0.75, .border_color = theme.glassRim(), .shadow = .{ .blur = 32, .offset_y = 12, .color = theme.current().shadow } };
+    return .{ .background = theme.current().overlay, .glass = theme.toastGlass(), .border_width = theme.glassRimWidth(), .border_color = theme.glassRim(), .shadow = .{ .blur = 32, .offset_y = 12, .color = theme.current().shadow } };
 }
 pub fn panel() ui.BoxStyle {
     var value = panelPaint();
@@ -20,7 +20,7 @@ pub fn panel() ui.BoxStyle {
     value.inset = .{ .top = .{ .px = pane_top }, .right = .{ .px = pane_right } };
     value.width = .{ .px = panel_width };
     value.height = .{ .px = panel_height };
-    value.border = .{ .width = 0.75, .color = theme.glassRim(), .radius = 14 };
+    value.border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 14 };
     value.padding = ui.Padding.all(padding);
     value.z_index = 30;
     return value;

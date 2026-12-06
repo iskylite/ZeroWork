@@ -49,6 +49,7 @@ pub const Settings = struct {
         try self.popup.content.appendChild(cx.allocator, stack);
         const header = try ui.box(cx, S.row(28, 6), .{});
         const heading = try ui.text(cx, "目录设置", S.text(15, 650, S.theme.current().fg_1));
+        S.theme.bindInk(heading, "fg_1");
         heading.setStyleInline(cx.allocator, .{ .width = .fill() });
         try header.appendChild(cx.allocator, heading);
         const close = try ui.widgets.Button(.{
@@ -75,6 +76,7 @@ pub const Settings = struct {
 
         const row = try ui.box(cx, S.row(30, 8), .{});
         const label = try ui.text(cx, "允许 AI 读取", S.text(13, 550, S.theme.current().fg_1));
+        S.theme.bindInk(label, "fg_1");
         label.setStyleInline(cx.allocator, .{ .width = .fill() });
         try row.appendChild(cx.allocator, label);
         const toggle = try ui.widgets.Switch(.{
@@ -93,6 +95,7 @@ pub const Settings = struct {
 
         const write_row = try ui.box(cx, S.row(30, 8), .{});
         const write_label = try ui.text(cx, "允许 AI 创建和更新", S.text(13, 550, S.theme.current().fg_1));
+        S.theme.bindInk(write_label, "fg_1");
         write_label.setStyleInline(cx.allocator, .{ .width = .fill() });
         try write_row.appendChild(cx.allocator, write_label);
         const write_toggle = try ui.widgets.Switch(.{
@@ -111,6 +114,7 @@ pub const Settings = struct {
         try stack.appendChild(cx.allocator, write_row);
 
         self.problem = try ui.text(cx, "", S.text(12, 400, S.theme.current().warn_ink));
+        S.theme.bindInk(self.problem, "warn_ink");
         self.problem.setDisplay(.none);
         try stack.appendChild(cx.allocator, self.problem);
         return self;

@@ -9,6 +9,7 @@ pub const keys = [_]ConfigKey{
     .{ .page = "终端配置", .section = "ui", .key = "font_size" },
     .{ .page = "终端配置", .section = "ui", .key = "font_weight" },
     .{ .page = "终端配置", .section = "ui", .key = "line_height" },
+    .{ .page = "终端配置", .section = "ui", .key = "font_sync_terminal" },
     .{ .page = "终端配置", .section = "ui", .key = "font_smoothing" },
     .{ .page = "终端配置", .section = "ui", .key = "text_linear_correction" },
     .{ .page = "终端配置", .section = "ui", .key = "cursor_style" },
@@ -148,15 +149,16 @@ test "settings page map covers thirteen documented pages" {
     var buffer: [2048]u8 = undefined;
     const text = try formatPages(&buffer);
     try std.testing.expect(std.mem.indexOf(u8, text, "AI 模型服务 [ai]") != null);
-    try std.testing.expectEqual(@as(usize, 88), keys.len);
+    try std.testing.expectEqual(@as(usize, 89), keys.len);
     try std.testing.expect(keyExists("ai", "child_context_mode"));
     try std.testing.expect(keyExists("ai", "child_reuse_policy"));
     try std.testing.expect(keyExists("ai", "step_display"));
     try std.testing.expect(keyExists("ai", "follow_up_mode"));
     try std.testing.expectEqualStrings("line_height", keys[5].key);
-    try std.testing.expectEqualStrings("permission_mode", keys[22].key);
-    try std.testing.expectEqualStrings("error_hint", keys[24].key);
-    try std.testing.expectEqualStrings("checkpoint_sec", keys[26].key);
+    try std.testing.expectEqualStrings("font_sync_terminal", keys[6].key);
+    try std.testing.expectEqualStrings("permission_mode", keys[23].key);
+    try std.testing.expectEqualStrings("error_hint", keys[25].key);
+    try std.testing.expectEqualStrings("checkpoint_sec", keys[27].key);
     try std.testing.expect(keyExists("ai", "error_hint"));
     try std.testing.expect(!keyExists("ai", "not_a_setting"));
 }

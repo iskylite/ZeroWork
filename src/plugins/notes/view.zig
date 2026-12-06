@@ -223,6 +223,7 @@ const Action = union(enum) {
     append_block,
     end_block,
     toggle_source,
+    toggle_reading_mode,
     copy_note_reference,
     preview_editor_image,
     export_document: ExportRequest,
@@ -255,6 +256,58 @@ const Action = union(enum) {
     move_canvas_block: CanvasMove,
     /// Open the insert-block menu from the editor toolbar.
     open_insert_menu,
+    /// Insert a block from the inline `/` slash command palette.
+    slash_insert: editor.BlockKind,
+};
+
+const SlashSpec = struct {
+    kind: editor.BlockKind,
+    label: []const u8,
+    alias: []const u8,
+    alt_alias: []const u8,
+    hint: []const u8,
+};
+
+const slash_specs = [_]SlashSpec{
+    .{ .kind = .heading1, .label = "标题 1", .alias = "h1", .alt_alias = "heading1", .hint = "#" },
+    .{ .kind = .heading2, .label = "标题 2", .alias = "h2", .alt_alias = "heading2", .hint = "##" },
+    .{ .kind = .heading3, .label = "标题 3", .alias = "h3", .alt_alias = "heading3", .hint = "###" },
+    .{ .kind = .bullet, .label = "无序列表", .alias = "list", .alt_alias = "bullet", .hint = "-" },
+    .{ .kind = .ordered, .label = "有序列表", .alias = "num", .alt_alias = "ordered", .hint = "1." },
+    .{ .kind = .task, .label = "任务列表", .alias = "todo", .alt_alias = "task", .hint = "[]" },
+    .{ .kind = .quote, .label = "引用", .alias = "quote", .alt_alias = "blockquote", .hint = ">" },
+    .{ .kind = .code, .label = "代码块", .alias = "code", .alt_alias = "fence", .hint = "```" },
+    .{ .kind = .table, .label = "表格", .alias = "table", .alt_alias = "grid", .hint = "|" },
+    .{ .kind = .divider, .label = "分隔线", .alias = "hr", .alt_alias = "divider", .hint = "---" },
+};
+
+fn slashSpecIcon(kind: editor.BlockKind) ui.SvgAsset {
+    return switch (kind) {
+        .heading1 => ui.icons.heading_1,
+        .heading2 => ui.icons.heading_2,
+        .heading3 => ui.icons.heading_3,
+        .bullet => ui.icons.list,
+        .ordered => ui.icons.list_ordered,
+        .task => ui.icons.square_check,
+        .quote => ui.icons.quote,
+        .code => ui.icons.code_xml,
+        .table => ui.icons.table,
+        .divider => ui.icons.minus,
+    };
+}
+
+const SlashPalette = struct {
+    root: *ui.Node,
+    rows: [slash_specs.len]*ui.Node = undefined,
+    matches: [slash_specs.len]usize = undefined,
+    match_count: usize = 0,
+    selected: usize = 0,
+    open: bool = false,
+    query_start: usize = 0,
+    query_end: usize = 0,
+    revision: u64 = 0,
+    dismissed_revision: ?u64 = null,
+    dismissed_start: ?usize = null,
 };
 
 const View = struct {
@@ -316,6 +369,7 @@ const View = struct {
     folded_codes: std.ArrayList(FoldedCode) = .empty,
     unwrapped_codes: std.ArrayList(usize) = .empty,
     code_headers: std.ArrayList(*CodeHeader) = .empty,
+    code_theme: u32 = 0,
     insert_menu: MoreMenu = undefined,
     image_disabled: *ui.Signal(bool),
     image_open: *ui.Signal(bool),
@@ -355,8 +409,10 @@ const View = struct {
     outline_dirty: bool = false,
     card: Card = .none,
     layout_height: f32 = 0,
+    layout_body_width: f32 = 0,
     find_button: *ui.Node = undefined,
     source_button: *ui.Node = undefined,
+    reading_button: *ui.Node = undefined,
     recent_button: *ui.Node = undefined,
     document_menu: *ui.Node = undefined,
     find_model: terminal_search.Model,
@@ -420,6 +476,9 @@ const View = struct {
     editing: bool = false,
     reading_caret: ?usize = null,
     source_mode: bool = false,
+    reading_mode: bool = false,
+    selection_bar: ?*ui.Node = null,
+    slash_palette: ?*SlashPalette = null,
     editor_offset: ?usize = null,
     input: ?ui.widgets.input.TextareaResult = null,
     title: ?ui.widgets.EditableTextResult = null,
@@ -489,6 +548,7 @@ const View = struct {
         self.reading_caret = null;
         self.editor_offset = if (next_lease) |lease| (try self.documents.state(lease)).selection.head else 0;
         self.source_mode = false;
+        self.reading_mode = false;
         self.source_range = null;
         self.title_invalid = false;
         self.title_rejected = false;
@@ -514,6 +574,7 @@ const View = struct {
         self.reading_caret = null;
         self.editing = true;
         self.source_mode = false;
+        self.reading_mode = false;
         self.focus_pending = true;
         self.body_dirty = true;
         self.redraw();
@@ -565,6 +626,7 @@ const View = struct {
                 if (self.editing_row != null) {
                     const input = self.input.?;
                     self.source_mode = !self.source_mode;
+                    if (self.source_mode) self.reading_mode = false;
                     if (self.body_mode) |*mode| mode.source = self.source_mode;
                     if (self.source_mode) {
                         self.suspendSyntax();
@@ -572,6 +634,7 @@ const View = struct {
                         for (self.images.items) |image| image.pause();
                         _ = try input.state.setLineImages(&.{});
                     }
+                    if (self.body_mode) |mode| self.applyDocumentPermission(mode);
                     input.state.invalidateProjection();
                     self.syncDocumentTools();
                     self.cx.setFocus(input.input);
@@ -579,10 +642,28 @@ const View = struct {
                 }
                 const offset = if (self.input) |input| input.state.cursor.offset else null;
                 self.source_mode = !self.source_mode;
+                if (self.source_mode) self.reading_mode = false;
                 self.editing = false;
                 if (self.source_mode) self.editor_offset = offset else self.reading_caret = offset;
                 self.focus_pending = true;
                 self.body_dirty = true;
+            },
+            .toggle_reading_mode => {
+                if (self.key == null) return;
+                try self.finishInput();
+                self.showCard(.none);
+                self.reading_mode = !self.reading_mode;
+                if (self.reading_mode and self.source_mode) {
+                    self.source_mode = false;
+                    if (self.body_mode) |*mode| mode.source = false;
+                }
+                if (self.body_mode) |mode| self.applyDocumentPermission(mode);
+                if (self.input) |input| {
+                    input.state.invalidateProjection();
+                    self.cx.setFocus(input.input);
+                }
+                self.syncDocumentTools();
+                self.redraw();
             },
             .copy_note_reference => {
                 const key = self.key orelse return;
@@ -877,6 +958,20 @@ const View = struct {
             },
             .move_canvas_block => |move| try self.moveCanvasBlock(move),
             .open_insert_menu => self.insert_menu.open.set(!self.insert_menu.open.peek()),
+            .slash_insert => |kind| {
+                const palette = self.slash_palette orelse return;
+                const input = self.input orelse return;
+                if (self.source_mode or self.reading_mode or input.state.read_only or input.state.imeIsComposing()) return;
+                if (input.state.doc.revision != palette.revision) return;
+                const body = input.state.getText();
+                if (palette.query_start > palette.query_end or palette.query_end > body.len) return;
+                const snippet = editor.blockSnippet(kind);
+                const target = palette.query_start + snippet.caret;
+                try input.state.replaceRangeWithSelection(palette.query_start, palette.query_end, snippet.text, .{ .anchor = target, .head = target });
+                palette.open = false;
+                palette.root.setDisplay(.none);
+                self.cx.setFocus(input.input);
+            },
         }
     }
 
@@ -1207,8 +1302,10 @@ const View = struct {
         var changed = self.manager.tick();
         if (self.fitImageViewer()) changed = true;
         const height = self.root.globalRect().h;
-        if (self.compact != compact or self.layout_dirty or height != self.layout_height) {
+        const main_width = self.main.globalRect().w;
+        if (self.compact != compact or self.layout_dirty or height != self.layout_height or @abs(main_width - self.layout_body_width) >= 0.5) {
             self.layout_height = height;
+            self.layout_body_width = main_width;
             self.applyLayout(compact);
             changed = true;
         }
@@ -1335,6 +1432,8 @@ const View = struct {
         }
         if (self.syncCodeTools()) changed = true;
         if (self.syncCodeHeaders() catch false) changed = true;
+        if (self.syncSlashPalette()) changed = true;
+        if (self.syncSelectionBar()) changed = true;
         if (self.updateCanvasHandle()) changed = true;
         if (self.focus_name) {
             self.focus_name = false;
@@ -1466,13 +1565,21 @@ const View = struct {
         });
         self.directory_shield.setDisplay(if (covered or tree_popup or (compact and self.card == .outline)) .flex else .none);
         const edge = self.documentInset();
-        self.body.setStyle(a, .padding, .{ .left = edge, .right = edge, .top = 4, .bottom = edge });
+        const side = self.documentHorizontalInset(edge);
+        self.body.setStyle(a, .padding, .{ .left = side, .right = side, .top = 4, .bottom = edge });
         if (self.editing_row) |row| row.node.setStyle(a, .margin, .{ .top = self.documentBodyMargin() });
     }
 
     fn documentInset(self: *const View) f32 {
         if (self.floating_header != null) return S.floating_title_left;
         return if (self.compact == true) 24 else S.floating_title_left;
+    }
+
+    fn documentHorizontalInset(self: *const View, min_edge: f32) f32 {
+        if (self.floating_header != null or self.compact == true) return min_edge;
+        const available = self.main.globalRect().w;
+        if (available <= S.readable_line_width + min_edge * 2) return min_edge;
+        return @floor((available - S.readable_line_width) * 0.5);
     }
 
     fn documentBodyMargin(self: *const View) f32 {
@@ -1604,11 +1711,13 @@ const View = struct {
         self.search_button.setDisplay(if (!floating and self.search_origin == null) .flex else .none);
         self.search_back_button.setDisplay(if (!floating and self.search_origin != null) .flex else .none);
         self.image_button.setDisplay(if (!floating and self.key != null) .flex else .none);
-        const editing = if (self.input) |input| !self.source_mode and !input.state.read_only else false;
+        const editing = if (self.input) |input| !self.source_mode and !self.reading_mode and !input.state.read_only else false;
         if (self.floating_header) |slots| slots.editing.setDisplay(if (editing and !self.search_open) .flex else .none);
         for (self.format_buttons) |btn| btn.setDisplay(if (editing) .flex else .none);
         self.insert_menu.wrapper.setDisplay(if (editing) .flex else .none);
         if (!editing) self.insert_menu.open.set(false);
+        self.reading_button.setDisplay(if (self.key != null and !self.search_open) .flex else .none);
+        self.reading_button.setStyle(self.cx.allocator, .background, if (self.reading_mode) S.theme.current().selection else ui.Color.TRANSPARENT);
         self.find_button.setDisplay(if (self.key != null) .flex else .none);
         self.copy_reference_button.setDisplay(if (self.key != null and !self.search_open) .flex else .none);
         self.source_button.setDisplay(if (floating and self.key != null) .flex else .none);
@@ -1642,7 +1751,13 @@ const View = struct {
         const a = self.cx.allocator;
         const header = try scope.createState(CodeHeader, .{ .view = self });
         header.root = try ui.box(self.cx, S.row(26, 4), .{});
-        header.root.setStyleInline(a, .{ .position = .absolute, .background = S.theme.current().well, .padding = .{ .left = 10, .right = 4 }, .z_index = 2 });
+        header.root.setStyleInline(a, .{
+            .position = .absolute,
+            .background = S.theme.current().well,
+            .padding = .{ .left = 14, .right = 6 },
+            .border = .{ .radius = 8, .width = 1, .color = S.codeBorderColor() },
+            .z_index = 2,
+        });
         header.root.meta.ownership.meta.test_id = "notes.code.header";
         header.root.setDisplay(.none);
         header.root.behavior.interaction.pointer_down_focus = .preserve;
@@ -1651,6 +1766,7 @@ const View = struct {
         icon.meta.ownership.meta.test_id = "notes.code.icon";
         try header.root.appendChild(a, icon);
         header.language = try ui.text(self.cx, "text", S.text(11, 550, S.theme.current().fg_2));
+        S.theme.bindInk(header.language, "fg_2");
         header.language.meta.ownership.meta.test_id = "notes.code.language";
         header.language.setStyleInline(a, .{ .width = .fill(), .min_width = 0 });
         try header.root.appendChild(a, header.language);
@@ -1677,16 +1793,28 @@ const View = struct {
     }
 
     fn syncCodeHeaders(self: *View) !bool {
-        const input = self.input orelse return false;
-        const tree = self.syntax_cache.get(input.state.doc.revision) orelse return false;
-        const row = self.editing_row orelse return false;
+        var changed = false;
+        if (self.code_theme != self.cx.theme_version) {
+            // Retained headers keep their geometry, so a publication has to
+            // repaint their fills instead of waiting for the next placement.
+            self.code_theme = self.cx.theme_version;
+            for (self.code_headers.items) |header| {
+                header.root.setStyleInline(self.cx.allocator, .{ .background = S.theme.current().well, .border_color = S.codeBorderColor() });
+                if (header.wrap.behavior.interaction.a11y) |*a11y| {
+                    header.wrap.setStyle(self.cx.allocator, .background, if (a11y.pressed) S.theme.current().selection else ui.Color.TRANSPARENT);
+                }
+                changed = true;
+            }
+        }
+        const input = self.input orelse return changed;
+        const tree = self.syntax_cache.get(input.state.doc.revision) orelse return changed;
+        const row = self.editing_row orelse return changed;
         const viewport = input.state.vl_state.?.container_node.globalRect();
-        const semantics = input.input.behavior.interaction.a11y orelse return false;
-        const editable = semantics.editable_text orelse return false;
-        const frame = editable.frame_for_range orelse return false;
+        const semantics = input.input.behavior.interaction.a11y orelse return changed;
+        const editable = semantics.editable_text orelse return changed;
+        const frame = editable.frame_for_range orelse return changed;
         const source = input.state.getText();
         var used: usize = 0;
-        var changed = false;
         const visible = input.state.visibleSourceOffsets();
         var line = tree.lineAt(visible.start) orelse 0;
         const last = @min(tree.lines.len, (tree.lineAt(visible.end) orelse line) + 1);
@@ -1710,8 +1838,16 @@ const View = struct {
             const top = rect.y - row.node.globalRect().y;
             const left = viewport.x + input.state.padding_h - row.node.globalRect().x;
             const width = viewport.w - 2 * input.state.padding_h - S.editor_scrollbar_gutter;
-            if (header.root.style.display == .none or @abs(header.root.style.inset().top.px - top) > 0.25 or header.root.style.width != .px or @abs(header.root.style.width.px - width) > 0.25) {
-                header.root.setStyleInline(self.cx.allocator, .{ .display = .flex, .inset = .{ .top = .{ .px = top }, .left = .{ .px = left } }, .width = .{ .px = @max(0, width) }, .background = S.theme.current().well });
+            const header_radii: ui.CornerRadius = .{ .each = .{ 8, 8, if (folded) 8 else 0, if (folded) 8 else 0 } };
+            if (header.root.style.display == .none or @abs(header.root.style.inset().top.px - top) > 0.25 or header.root.style.width != .px or @abs(header.root.style.width.px - width) > 0.25 or !std.meta.eql(if (header.root.style.ext) |ext| ext.corner_radius else null, @as(?ui.CornerRadius, header_radii))) {
+                header.root.setStyleInline(self.cx.allocator, .{
+                    .display = .flex,
+                    .inset = .{ .top = .{ .px = top }, .left = .{ .px = left } },
+                    .width = .{ .px = @max(0, width) },
+                    .background = S.theme.current().well,
+                    .border_color = S.codeBorderColor(),
+                });
+                header.root.setStyle(self.cx.allocator, .corner_radius, header_radii);
                 changed = true;
             }
             if (!std.mem.eql(u8, header.language.getText().?.content, label)) {
@@ -2110,23 +2246,14 @@ const View = struct {
     /// Insert-block menu (slash-command equivalent): a `+` trigger listing the
     /// block skeletons the editor can insert at the caret.
     fn mountInsertMenu(self: *View, scope: *ui.Scope, parent: *ui.Node) !MoreMenu {
-        const specs = [_]struct { kind: editor.BlockKind, label: []const u8 }{
-            .{ .kind = .heading1, .label = "标题 1" },
-            .{ .kind = .heading2, .label = "标题 2" },
-            .{ .kind = .heading3, .label = "标题 3" },
-            .{ .kind = .bullet, .label = "无序列表" },
-            .{ .kind = .ordered, .label = "有序列表" },
-            .{ .kind = .task, .label = "任务列表" },
-            .{ .kind = .quote, .label = "引用" },
-            .{ .kind = .code, .label = "代码块" },
-            .{ .kind = .table, .label = "表格" },
-            .{ .kind = .divider, .label = "分隔线" },
-        };
-        var items: [specs.len]ui.widgets.MenuItem = undefined;
-        inline for (specs, 0..) |spec, i| {
-            items[i] = try self.menuItem(scope, spec.label, .{ .insert_block = spec.kind }, false);
+        var items: [slash_specs.len]ui.widgets.MenuItem = undefined;
+        inline for (slash_specs, 0..) |spec, i| {
+            var item = try self.menuItem(scope, spec.label, .{ .insert_block = spec.kind }, false);
+            item.icon_asset = slashSpecIcon(spec.kind);
+            item.shortcut = spec.hint;
+            items[i] = item;
         }
-        const menu = try ui.widgets.Menu(.{ .items = &items, .position = .bottom_start, .width = 160 }).mount(scope, self.cx);
+        const menu = try ui.widgets.Menu(.{ .items = &items, .position = .bottom_start, .width = 188 }).mount(scope, self.cx);
         const button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.plus, .a11y_label = "插入块", .base_style = S.tool() }).mount(scope, self.cx);
         button.meta.ownership.meta.test_id = "notes.insert.menu";
         try menu.trigger.appendChild(self.cx.allocator, button);
@@ -2246,6 +2373,7 @@ const View = struct {
         self.reading_caret = null;
         self.editor_offset = null;
         self.source_mode = false;
+        self.reading_mode = false;
         self.source_range = null;
         self.search_origin = null;
         self.showSearch(false);
@@ -2287,6 +2415,8 @@ const View = struct {
         self.canvas_source = null;
         self.canvas_drag = null;
         self.canvas_press = null;
+        self.selection_bar = null;
+        self.slash_palette = null;
         self.input = null;
         self.import_notice = null;
     }
@@ -2407,15 +2537,19 @@ const View = struct {
     }
 
     fn applyDocumentPermission(self: *View, mode: BodyMode) void {
+        const effective_ro = mode.read_only or self.reading_mode;
         self.lock.setDisplay(if (mode.can_lock and !mode.read_only) .flex else .none);
         self.unlock.setDisplay(if (mode.can_lock and mode.read_only) .flex else .none);
-        self.image_disabled.set(mode.read_only);
-        if (self.input) |input| input.state.setReadOnly(mode.read_only);
+        self.image_disabled.set(effective_ro);
+        if (self.input) |input| {
+            input.state.setReadOnly(effective_ro);
+            input.state.hide_caret = effective_ro;
+        }
         if (self.title) |title| {
-            if (mode.read_only) title.setEditing(self.cx, false);
-            title.state.editable_click_activation = !mode.read_only;
-            title.node.setFocusable(!mode.read_only);
-            if (title.node.behavior.interaction.a11y) |*semantics| semantics.readonly = mode.read_only;
+            if (effective_ro) title.setEditing(self.cx, false);
+            title.state.editable_click_activation = !effective_ro;
+            title.node.setFocusable(!effective_ro);
+            if (title.node.behavior.interaction.a11y) |*semantics| semantics.readonly = effective_ro;
         }
     }
 
@@ -2843,6 +2977,7 @@ const View = struct {
                         return try rich_projection.build(a, line.raw, line.options, .{ .size = line.options.code_font_size }, &.{}, &.{.{ .range = .{ .start = 0, .end = line.raw.len } }});
                 }
                 var display = (try rich_projection.projectParsedLine(a, mapped.tree, mapped.index, descriptor.raw.start, line.raw, line.options, .{
+                    .reading_mode = self.reading_mode,
                     .caret = projectedCaret(line.caret, line.start, line.raw.len, descriptor.raw.start),
                     .anchor = projectedCaret(line.anchor, line.start, line.raw.len, descriptor.raw.start),
                 })) orelse return null;
@@ -2865,6 +3000,7 @@ const View = struct {
         }
         var projected = (try rich_projection.projectParsedLine(a, tree, line.index, line.start, line.raw, line.options, .{
             .source_mode = self.source_mode,
+            .reading_mode = self.reading_mode,
             .caret = line.caret,
             .anchor = line.anchor,
         })) orelse return null;
@@ -2874,6 +3010,7 @@ const View = struct {
     }
 
     fn editingCodeOpening(self: *const View, start: usize, end: usize) bool {
+        if (self.reading_mode) return false;
         const input = self.input orelse return false;
         if (self.cx.focus_manager.getFocused() != input.input) return false;
         const source = input.state.getText();
@@ -3085,6 +3222,27 @@ const View = struct {
         if (changed) input.invalidateProjection();
     }
 
+    fn headingDecoration(level: u8) NativeTextarea.Projection.Decoration {
+        return switch (level) {
+            1 => .{
+                .before = 24,
+                .after = 12,
+                .line_height = 36,
+                .border_bottom_color = S.headingRuleColor(),
+                .border_bottom_width = 1,
+            },
+            2 => .{
+                .before = 20,
+                .after = 10,
+                .line_height = 30,
+                .border_bottom_color = S.headingRuleColor(),
+                .border_bottom_width = 1,
+            },
+            3 => .{ .before = 16, .after = 8, .line_height = 28 },
+            else => .{ .before = 12, .after = 6, .line_height = 26 },
+        };
+    }
+
     fn decorateNoteLine(raw: *anyopaque, line: NativeTextarea.Projection.Line) NativeTextarea.Projection.Decoration {
         const self: *View = @ptrCast(@alignCast(raw));
         if (self.source_mode) return .{};
@@ -3098,28 +3256,111 @@ const View = struct {
                     index = mapped.index;
                     break :mapped mapped.tree;
                 }
-                if (mapped.code) return .{ .background = S.theme.current().well };
+                if (mapped.code) return .{
+                    .background = S.theme.current().well,
+                    .line_height = S.code_line_height_px,
+                    .inset_left = 14,
+                    .inset_right = 14,
+                    .border_x_color = S.codeBorderColor(),
+                    .border_x_width = 1,
+                };
                 if (self.boundedTypingTree(line.raw, line.revision, line.index)) |local| if (local.nodes[0].first_child) |slot| {
                     const node = local.nodes[slot];
-                    if (node.kind == .heading) return .{ .before = if (node.heading_level <= 2) 14 else 10, .after = 8 };
+                    if (node.kind == .heading) return headingDecoration(node.heading_level);
                 };
                 return .{};
             }
             if (self.typing_context) |proof| if (proof.revision == line.revision and proof.index == line.index) {
-                if (proof.code) return .{ .background = S.theme.current().well };
-                if (proof.heading_level > 0) return .{ .before = if (proof.heading_level <= 2) 14 else 10, .after = 8 };
+                if (proof.code) return .{
+                    .background = S.theme.current().well,
+                    .line_height = S.code_line_height_px,
+                    .inset_left = 14,
+                    .inset_right = 14,
+                    .border_x_color = S.codeBorderColor(),
+                    .border_x_width = 1,
+                };
+                if (proof.heading_level > 0) return headingDecoration(proof.heading_level);
             };
             return .{};
         };
         if (index >= tree.lines.len) return .{};
         const descriptor = tree.lines[index];
-        const block = tree.nodes[descriptor.block orelse return .{}];
-        if (block.kind == .heading) return .{ .before = if (block.heading_level <= 2) 14 else 10, .after = 8 };
+        const block_id = descriptor.block orelse return .{};
+        const block = tree.nodes[block_id];
+        if (block.kind == .heading) return headingDecoration(block.heading_level);
+        if (block.kind == .thematic_break) return .{ .before = 14, .after = 14 };
+        if (block.kind == .table_row) {
+            return .{
+                .line_height = S.table_row_height_px,
+                .background = if (block.header) S.tableHeaderBg() else null,
+                .border_bottom_color = S.tableBorderColor(),
+                .border_bottom_width = 1,
+                .border_x_color = S.tableBorderColor(),
+                .border_x_width = 1,
+                .radius_top = if (block.header) 6 else 0,
+            };
+        }
         if (block.kind == .fenced_code or block.kind == .indented_code) {
             if (self.isMermaidLine(tree, index)) return .{};
             const start = block.range.start;
             const folded = self.foldedCode(start) != null;
-            return .{ .background = S.theme.current().well, .hidden = (folded and descriptor.role != .fence_open) or descriptor.role == .fence_close, .before = if (descriptor.role == .fence_open) 4 else 0, .after = if (descriptor.role == .fence_open) 4 else 0 };
+            const hidden = (folded and descriptor.role != .fence_open) or descriptor.role == .fence_close;
+            if (descriptor.role == .fence_open) {
+                return .{
+                    .background = S.theme.current().well,
+                    .line_height = 26,
+                    .before = 6,
+                    .after = 0,
+                    .radius_top = 8,
+                    .radius_bottom = if (folded) 8 else 0,
+                    .border_x_color = S.codeBorderColor(),
+                    .border_x_width = 1,
+                    .border_bottom_color = if (folded) S.codeBorderColor() else null,
+                    .border_bottom_width = if (folded) 1 else 0,
+                };
+            }
+            const first_body = index > 0 and tree.lines[index - 1].role == .fence_open and tree.lines[index - 1].block == block_id;
+            const last_body = (index + 1 < tree.lines.len and tree.lines[index + 1].role == .fence_close and tree.lines[index + 1].block == block_id) or
+                (block.kind == .indented_code and (index + 1 >= tree.lines.len or tree.lines[index + 1].block != block_id));
+            const unwrapped = !self.wrap_code or std.mem.indexOfScalar(usize, self.unwrapped_codes.items, start) != null;
+            return .{
+                .background = S.theme.current().well,
+                .hidden = hidden,
+                .line_height = S.code_line_height_px,
+                .before = if (first_body) 8 else 0,
+                .after = if (last_body) 8 else 0,
+                .inset_left = if (unwrapped) 0 else 14,
+                .inset_right = if (unwrapped) 0 else 14,
+                .radius_bottom = if (last_body) 8 else 0,
+                .border_x_color = S.codeBorderColor(),
+                .border_x_width = 1,
+                .border_bottom_color = if (last_body) S.codeBorderColor() else null,
+                .border_bottom_width = if (last_body) 1 else 0,
+            };
+        }
+        const q_depth = rich_projection.quoteDepth(tree, block_id);
+        if (q_depth > 0) {
+            const prev_quoted = index > 0 and rich_projection.quoteDepth(tree, tree.lines[index - 1].block) > 0;
+            const next_quoted = index + 1 < tree.lines.len and rich_projection.quoteDepth(tree, tree.lines[index + 1].block) > 0;
+            return .{
+                .background = S.quoteBgColor(),
+                .accent_bar_color = S.quoteBarColor(),
+                .accent_bar_width = 3,
+                .accent_bar_offset = 0,
+                .inset_left = 16 + 12 * @as(f32, @floatFromInt(q_depth - 1)),
+                .inset_right = 12,
+                .before = if (!prev_quoted) 4 else 0,
+                .after = if (!next_quoted) 4 else 0,
+                .radius_top = if (!prev_quoted) 4 else 0,
+                .radius_bottom = if (!next_quoted) 4 else 0,
+            };
+        }
+        const l_depth = rich_projection.listDepth(tree, block_id);
+        if (l_depth > 0) {
+            return .{
+                .inset_left = 4 + 18 * @as(f32, @floatFromInt(l_depth - 1)),
+                .hanging_indent = 16,
+            };
         }
         return .{};
     }
@@ -3375,11 +3616,11 @@ const View = struct {
         const plan = try rich_projection.layoutColumns(a, width, preferred);
         const cells = try a.alloc(NativeTextarea.Projection.Cell, preferred.len);
         var it = row.cells(tree);
-        for (cells, plan) |*cell, column| {
+        for (cells, plan, 0..) |*cell, column, col_idx| {
             const node = it.next() orelse return null;
             if (node.content.start < line.start or node.content.end > line.start + line.raw.len) return null;
             const content = node.content.text(source);
-            const display = try rich_projection.projectTableCell(a, tree, line.index, node, content, line.options, .{ .caret = line.caret, .anchor = line.anchor });
+            const display = try rich_projection.projectTableCell(a, tree, line.index, node, content, line.options, .{ .reading_mode = self.reading_mode, .caret = line.caret, .anchor = line.anchor });
             const inner = column.width - 2 * rich_projection.cell_padding_x;
             cell.* = .{
                 .start = node.content.start,
@@ -3387,7 +3628,8 @@ const View = struct {
                 .left = column.left + rich_projection.cell_padding_x,
                 .width = inner,
                 .display = display,
-                .background = if (node.header) S.theme.current().well else null,
+                .background = if (node.header) S.tableHeaderBg() else null,
+                .border_right = if (col_idx + 1 < cells.len) S.tableBorderColor() else null,
                 .alignment = switch (node.alignment) {
                     .left, .none => .left,
                     .center => .center,
@@ -3417,7 +3659,7 @@ const View = struct {
         const shaped = self.cx.text.visualLine(.{ .text = text, .font_family = "system", .font_size = line.options.code_font_size, .font_weight = 400, .use_monospace = true }) catch null;
         const measured = if (shaped) |item| item.width else @as(f32, @floatFromInt(text.len)) * line.options.code_font_size * 0.75;
         const cells = try a.alloc(NativeTextarea.Projection.Cell, 1);
-        cells[0] = .{ .start = line.start + prefix, .end = line.start + line.raw.len - suffix, .left = 0, .width = @max(width, measured + 8), .display = display, .background = line.options.live_code_block_bg };
+        cells[0] = .{ .start = line.start + prefix, .end = line.start + line.raw.len - suffix, .left = 14, .width = @max(width - 28, measured + 8), .display = display, .background = S.theme.current().well };
         return .{ .cells = cells, .group = group };
     }
 
@@ -3442,10 +3684,10 @@ const View = struct {
         cells[0] = .{
             .start = range.start,
             .end = range.end,
-            .left = 0,
-            .width = @max(width, measured + 8),
+            .left = 14,
+            .width = @max(@max(width - 28, 16), measured + 8),
             .display = display,
-            .background = line.options.live_code_block_bg,
+            .background = S.theme.current().well,
         };
         return .{ .cells = cells, .group = tree.nodes[block].range.start };
     }
@@ -3477,19 +3719,88 @@ const View = struct {
         if (self.paintedImageAt(input.state, x, y)) |id| return .{ .image = id };
         const tree = self.syntax_cache.get(input.state.doc.revision) orelse return null;
         const offset = canvasOffsetAt(input.state, x, y);
+        const allow_plain_link = command or self.reading_mode or input.state.read_only;
         return switch (rich_projection.hitAt(tree, input.state.getText(), offset) orelse return null) {
             .task => |task| if (!input.state.read_only and !command and hitPaintedRange(input, task.glyph_source.start, task.glyph_source.end, x, y)) .{ .task = task } else null,
-            .link => |link| if (command and link.label != null and hitPaintedRange(input, link.label.?.start, link.label.?.end, x, y)) .{ .link = link } else null,
+            .link => |link| if (allow_plain_link and link.label != null and hitPaintedRange(input, link.label.?.start, link.label.?.end, x, y)) .{ .link = link } else null,
+        };
+    }
+
+    fn wrapPairForInput(ch: u8) ?struct { open: []const u8, close: []const u8 } {
+        return switch (ch) {
+            '*' => .{ .open = "*", .close = "*" },
+            '_' => .{ .open = "_", .close = "_" },
+            '`' => .{ .open = "`", .close = "`" },
+            '~' => .{ .open = "~", .close = "~" },
+            '(' => .{ .open = "(", .close = ")" },
+            '[' => .{ .open = "[", .close = "]" },
+            '"' => .{ .open = "\"", .close = "\"" },
+            else => null,
         };
     }
 
     fn noteCanvasEvent(event: ui.events.Event, raw: ?*anyopaque) ui.events.EventResult {
         const self: *View = @ptrCast(@alignCast(raw.?));
+        const input = self.input orelse return .ignored;
+        switch (event) {
+            .key_down => |key| {
+                if (self.slash_palette) |palette| {
+                    if (palette.open and palette.match_count > 0 and !key.modifiers.super and !key.modifiers.ctrl and !key.modifiers.alt) {
+                        switch (key.key) {
+                            .up => {
+                                palette.selected = if (palette.selected == 0) palette.match_count - 1 else palette.selected - 1;
+                                self.paintSlashPaletteSelection();
+                                return .stop;
+                            },
+                            .down => {
+                                palette.selected = (palette.selected + 1) % palette.match_count;
+                                self.paintSlashPaletteSelection();
+                                return .stop;
+                            },
+                            .@"return", .tab => if (!key.modifiers.shift) {
+                                const spec_index = palette.matches[palette.selected];
+                                self.enqueue(.{ .slash_insert = slash_specs[spec_index].kind });
+                                return .stop;
+                            },
+                            .escape => {
+                                palette.dismissed_revision = input.state.doc.revision;
+                                palette.dismissed_start = palette.query_start;
+                                palette.open = false;
+                                palette.root.setDisplay(.none);
+                                return .stop;
+                            },
+                            else => {},
+                        }
+                    }
+                }
+                return .ignored;
+            },
+            .text_input => |text_ev| {
+                if (self.source_mode or self.reading_mode or !self.acceptsNewEdits() or input.state.read_only or input.state.imeIsComposing()) return .ignored;
+                if (text_ev.text.len == 1) {
+                    if (input.state.cursor.selection()) |sel| if (sel.start < sel.end) {
+                        if (wrapPairForInput(text_ev.text[0])) |pair| {
+                            const source = input.state.getText();
+                            if (sel.end <= source.len) {
+                                const wrapped = std.mem.concat(self.cx.allocator, u8, &.{ pair.open, source[sel.start..sel.end], pair.close }) catch return .ignored;
+                                defer self.cx.allocator.free(wrapped);
+                                input.state.replaceRangeWithSelection(sel.start, sel.end, wrapped, .{
+                                    .anchor = sel.start + pair.open.len,
+                                    .head = sel.end + pair.open.len,
+                                }) catch return .ignored;
+                                return .stop;
+                            }
+                        }
+                    };
+                }
+                return .ignored;
+            },
+            .mouse_down, .mouse_up => {},
+            else => return .ignored,
+        }
         if (event == .mouse_down) self.canvas_press = null;
-        if (event != .mouse_down and event != .mouse_up) return .ignored;
         const mouse = if (event == .mouse_down) event.mouse_down else event.mouse_up;
         if (mouse.button != .left) return .ignored;
-        const input = self.input orelse return .ignored;
         if (self.source_mode or !self.acceptsNewEdits() or input.state.imeIsComposing()) return .ignored;
         if (event == .mouse_down) {
             // Determine the target before the Textarea moves the caret. Active
@@ -4090,12 +4401,308 @@ const View = struct {
             self.canvas_handle = null;
         }
         try self.mountCanvasHandle(scope, node);
+        try self.mountSelectionBar(scope, node);
+        try self.mountSlashPalette(scope, node);
         try self.body_content.appendChild(a, node);
         self.editing_row = .{ .node = node, .scope = scope };
         if (self.scroll_restore == null) self.scroll_restore = 0;
         // This editor was mounted after its first before-render traversal.
         // Even an empty note needs one frame to land its initial caret.
         self.cx.scheduleRedrawAfterNs(1);
+    }
+
+    fn mountSelectionBar(self: *View, scope: *ui.Scope, parent: *ui.Node) !void {
+        const cx = self.cx;
+        const a = cx.allocator;
+        const colors = S.theme.current();
+        const bar = try ui.box(cx, .{
+            .position = .absolute,
+            .inset = .{ .top = .{ .px = 0 }, .left = .{ .px = 0 } },
+            .height = .{ .px = 32 },
+            .width = .{ .fit = .{} },
+            .direction = .row,
+            .align_items = .center,
+            .gap = 2,
+            .padding = .{ .left = 4, .right = 4 },
+            .background = colors.overlay,
+            .border = .{ .radius = 10, .width = 0.75, .color = S.floatingDivider() },
+            .shadow = .{ .blur = 14, .offset_y = 4, .color = colors.shadow },
+            .z_index = 4,
+            .flex_shrink = 0,
+        }, .{});
+        errdefer cx.destroyDetached(bar);
+        bar.meta.ownership.meta.test_id = "notes.selection.toolbar";
+        bar.behavior.interaction.pointer_down_focus = .preserve;
+        bar.setDisplay(.none);
+        const specs = [_]struct { action: Action, label: []const u8, asset: ui.SvgAsset, id: []const u8 }{
+            .{ .action = .{ .format_inline = .bold }, .label = "加粗", .asset = ui.icons.bold, .id = "notes.selection.bold" },
+            .{ .action = .{ .format_inline = .italic }, .label = "斜体", .asset = ui.icons.italic, .id = "notes.selection.italic" },
+            .{ .action = .{ .format_inline = .strikethrough }, .label = "删除线", .asset = ui.icons.strikethrough, .id = "notes.selection.strike" },
+            .{ .action = .{ .format_inline = .code }, .label = "行内代码", .asset = ui.icons.code_xml, .id = "notes.selection.code" },
+            .{ .action = .insert_link, .label = "插入链接", .asset = ui.icons.link_2, .id = "notes.selection.link" },
+        };
+        for (specs) |spec| {
+            const click = try scope.createState(Click, .{ .view = self, .action = spec.action });
+            const btn = try ui.widgets.Button(.{
+                .variant = .ghost,
+                .icon_only = true,
+                .icon_asset = spec.asset,
+                .icon_size = @as(f32, 15),
+                .a11y_label = spec.label,
+                .base_style = ui.BoxStyle{ .width = .{ .px = 26 }, .height = .{ .px = 26 }, .padding = .{}, .border = .{ .radius = 7 }, .flex_shrink = 0 },
+                .on_click = cx.on(Click, click, Click.invoke),
+            }).mount(scope, cx);
+            btn.meta.ownership.meta.test_id = spec.id;
+            btn.behavior.interaction.pointer_down_focus = .preserve;
+            try bar.appendChild(a, btn);
+        }
+        try parent.appendChild(a, bar);
+        self.selection_bar = bar;
+    }
+
+    fn syncSelectionBar(self: *View) bool {
+        const bar = self.selection_bar orelse return false;
+        const input = self.input orelse {
+            if (bar.style.display != .none) {
+                bar.setDisplay(.none);
+                return true;
+            }
+            return false;
+        };
+        const slash_open = if (self.slash_palette) |p| p.open else false;
+        const sel = input.state.cursor.selection();
+        const show = !self.source_mode and !self.reading_mode and !self.search_open and
+            self.acceptsNewEdits() and !input.state.read_only and !input.state.imeIsComposing() and
+            !input.state.is_dragging and !slash_open and
+            self.cx.focus_manager.getFocused() == input.input and
+            sel != null and sel.?.start < sel.?.end;
+        if (!show) {
+            if (bar.style.display != .none) {
+                bar.setDisplay(.none);
+                return true;
+            }
+            return false;
+        }
+        const row = self.editing_row orelse return false;
+        const list = input.state.vl_state orelse return false;
+        const viewport = list.container_node.globalRect();
+        const semantics = input.input.behavior.interaction.a11y orelse return false;
+        const editable = semantics.editable_text orelse return false;
+        const frame = editable.frame_for_range orelse return false;
+        var rect: ui.A11yRect = undefined;
+        if (!frame(editable.context, @intCast(sel.?.start), @intCast(sel.?.start), &rect)) {
+            if (bar.style.display != .none) {
+                bar.setDisplay(.none);
+                return true;
+            }
+            return false;
+        }
+        if (rect.y + rect.height < viewport.y or rect.y > viewport.y + viewport.h) {
+            if (bar.style.display != .none) {
+                bar.setDisplay(.none);
+                return true;
+            }
+            return false;
+        }
+        const row_rect = row.node.globalRect();
+        const bar_w: f32 = 148;
+        const bar_h: f32 = 32;
+        const min_left = viewport.x - row_rect.x + 8;
+        const max_left = @max(min_left, viewport.x + viewport.w - row_rect.x - bar_w - S.editor_scrollbar_gutter - 4);
+        const raw_left = rect.x - row_rect.x - 12;
+        const left = std.math.clamp(raw_left, min_left, max_left);
+        const above_y = rect.y - row_rect.y - bar_h - 6;
+        const below_y = rect.y - row_rect.y + rect.height + 6;
+        const top = if (rect.y - viewport.y >= bar_h + 10) above_y else below_y;
+        const colors = S.theme.current();
+        const changed = bar.style.display == .none or
+            @abs(bar.style.inset().top.px - top) > 0.5 or
+            @abs(bar.style.inset().left.px - left) > 0.5;
+        if (changed) {
+            bar.setStyleInline(self.cx.allocator, .{
+                .display = .flex,
+                .inset = .{ .top = .{ .px = top }, .left = .{ .px = left } },
+                .background = colors.overlay,
+                .border_color = S.floatingDivider(),
+            });
+        }
+        return changed;
+    }
+
+    fn mountSlashPalette(self: *View, scope: *ui.Scope, parent: *ui.Node) !void {
+        const cx = self.cx;
+        const a = cx.allocator;
+        const colors = S.theme.current();
+        const palette = try scope.createState(SlashPalette, .{
+            .root = try ui.box(cx, .{
+                .position = .absolute,
+                .inset = .{ .top = .{ .px = 0 }, .left = .{ .px = 0 } },
+                .width = .{ .px = 212 },
+                .height = .{ .fit = .{} },
+                .direction = .column,
+                .gap = 2,
+                .padding = .{ .top = 6, .bottom = 6, .left = 6, .right = 6 },
+                .background = colors.overlay,
+                .border = .{ .radius = 10, .width = 0.75, .color = S.floatingDivider() },
+                .shadow = .{ .blur = 16, .offset_y = 6, .color = colors.shadow },
+                .z_index = 5,
+                .flex_shrink = 0,
+            }, .{}),
+        });
+        errdefer cx.destroyDetached(palette.root);
+        palette.root.meta.ownership.meta.test_id = "notes.slash.menu";
+        palette.root.behavior.interaction.pointer_down_focus = .preserve;
+        palette.root.setDisplay(.none);
+        for (slash_specs, 0..) |spec, i| {
+            const click = try scope.createState(Click, .{ .view = self, .action = .{ .slash_insert = spec.kind } });
+            const row = try ui.widgets.Button(.{
+                .variant = .ghost,
+                .a11y_label = spec.label,
+                .base_style = ui.BoxStyle{
+                    .width = .fill(),
+                    .height = .{ .px = 28 },
+                    .direction = .row,
+                    .align_items = .center,
+                    .justify = .start,
+                    .gap = 8,
+                    .padding = .{ .left = 8, .right = 8 },
+                    .border = .{ .radius = 6 },
+                    .flex_shrink = 0,
+                },
+                .on_click = cx.on(Click, click, Click.invoke),
+            }).mount(scope, cx);
+            row.behavior.interaction.pointer_down_focus = .preserve;
+            row.meta.ownership.meta.test_id = "notes.slash.item";
+            const icon = try ui.iconTint(cx, slashSpecIcon(spec.kind), colors.fg_2, .{ .width = .{ .px = 14 }, .height = .{ .px = 14 }, .flex_shrink = 0 });
+            S.theme.bindInk(icon, "fg_2");
+            try row.appendChild(a, icon);
+            var label_style = S.text(12.5, 500, colors.fg_1);
+            label_style.selectable = false;
+            const label = try ui.text(cx, spec.label, label_style);
+            S.theme.bindInk(label, "fg_1");
+            label.setStyleInline(a, .{ .width = .fill(), .min_width = 0 });
+            try row.appendChild(a, label);
+            var hint_style = S.text(11, 500, colors.fg_3);
+            hint_style.selectable = false;
+            const hint = try ui.text(cx, spec.hint, hint_style);
+            S.theme.bindInk(hint, "fg_3");
+            hint.setStyleInline(a, .{ .flex_shrink = 0 });
+            try row.appendChild(a, hint);
+            palette.rows[i] = row;
+            try palette.root.appendChild(a, row);
+        }
+        try parent.appendChild(a, palette.root);
+        self.slash_palette = palette;
+    }
+
+    fn containsAsciiFold(haystack: []const u8, needle: []const u8) bool {
+        if (needle.len == 0) return true;
+        if (needle.len > haystack.len) return false;
+        var i: usize = 0;
+        while (i + needle.len <= haystack.len) : (i += 1) {
+            if (std.ascii.eqlIgnoreCase(haystack[i .. i + needle.len], needle)) return true;
+        }
+        return false;
+    }
+
+    fn slashQueryAtCaret(source: []const u8, caret: usize) ?struct { start: usize, end: usize, query: []const u8 } {
+        if (caret == 0 or caret > source.len) return null;
+        const line_start = if (std.mem.lastIndexOfScalar(u8, source[0..caret], '\n')) |nl| nl + 1 else 0;
+        const prefix = source[line_start..caret];
+        const trimmed = std.mem.trimStart(u8, prefix, " \t");
+        if (trimmed.len == 0 or trimmed[0] != '/' or trimmed.len > 17) return null;
+        const query = trimmed[1..];
+        if (std.mem.indexOfAny(u8, query, " \t\r/") != null) return null;
+        const slash_offset = line_start + (prefix.len - trimmed.len);
+        return .{ .start = slash_offset, .end = caret, .query = query };
+    }
+
+    fn paintSlashPaletteSelection(self: *View) void {
+        const palette = self.slash_palette orelse return;
+        const sel_bg = S.theme.current().selection;
+        for (0..palette.match_count) |m| {
+            const row = palette.rows[palette.matches[m]];
+            row.setStyle(self.cx.allocator, .background, if (m == palette.selected) sel_bg else ui.Color.TRANSPARENT);
+        }
+    }
+
+    fn syncSlashPalette(self: *View) bool {
+        const palette = self.slash_palette orelse return false;
+        const close = struct {
+            fn hide(p: *SlashPalette) bool {
+                if (!p.open and p.root.style.display == .none) return false;
+                p.open = false;
+                p.match_count = 0;
+                p.root.setDisplay(.none);
+                return true;
+            }
+        }.hide;
+        const input = self.input orelse return close(palette);
+        if (self.source_mode or self.reading_mode or self.search_open or
+            !self.acceptsNewEdits() or input.state.read_only or input.state.imeIsComposing() or
+            input.state.cursor.selection() != null or self.cx.focus_manager.getFocused() != input.input)
+        {
+            return close(palette);
+        }
+        const source = input.state.getText();
+        const caret = input.state.cursor.offset;
+        const match = slashQueryAtCaret(source, caret) orelse return close(palette);
+        if (palette.dismissed_revision == input.state.doc.revision and palette.dismissed_start == match.start) {
+            return close(palette);
+        }
+        if (self.syntax_cache.get(input.state.doc.revision)) |tree| {
+            if (rich_projection.codeAncestor(tree, caret) != null) return close(palette);
+        }
+        var count: usize = 0;
+        for (slash_specs, 0..) |spec, i| {
+            const ok = match.query.len == 0 or
+                containsAsciiFold(spec.alias, match.query) or
+                containsAsciiFold(spec.alt_alias, match.query) or
+                std.mem.indexOf(u8, spec.label, match.query) != null;
+            palette.rows[i].setDisplay(if (ok) .flex else .none);
+            if (ok) {
+                palette.matches[count] = i;
+                count += 1;
+            }
+        }
+        if (count == 0) return close(palette);
+        const query_changed = !palette.open or palette.query_start != match.start or palette.query_end != match.end;
+        palette.open = true;
+        palette.match_count = count;
+        palette.query_start = match.start;
+        palette.query_end = match.end;
+        palette.revision = input.state.doc.revision;
+        if (query_changed or palette.selected >= count) palette.selected = 0;
+        self.paintSlashPaletteSelection();
+
+        const row = self.editing_row orelse return close(palette);
+        const list = input.state.vl_state orelse return close(palette);
+        const viewport = list.container_node.globalRect();
+        const semantics = input.input.behavior.interaction.a11y orelse return close(palette);
+        const editable = semantics.editable_text orelse return close(palette);
+        const frame = editable.frame_for_range orelse return close(palette);
+        var rect: ui.A11yRect = undefined;
+        if (!frame(editable.context, @intCast(match.start), @intCast(match.start), &rect)) return close(palette);
+        const row_rect = row.node.globalRect();
+        const palette_w: f32 = 212;
+        const est_h: f32 = 12 + @as(f32, @floatFromInt(count)) * 30;
+        const min_left = viewport.x - row_rect.x + 8;
+        const max_left = @max(min_left, viewport.x + viewport.w - row_rect.x - palette_w - S.editor_scrollbar_gutter - 4);
+        const left = std.math.clamp(rect.x - row_rect.x, min_left, max_left);
+        const below_y = rect.y - row_rect.y + rect.height + 4;
+        const above_y = rect.y - row_rect.y - est_h - 4;
+        const top = if (rect.y + rect.height + est_h + 8 <= viewport.y + viewport.h or rect.y - viewport.y < est_h + 8) below_y else above_y;
+        const colors = S.theme.current();
+        const changed = palette.root.style.display == .none or query_changed or
+            @abs(palette.root.style.inset().top.px - top) > 0.5 or
+            @abs(palette.root.style.inset().left.px - left) > 0.5;
+        palette.root.setStyleInline(self.cx.allocator, .{
+            .display = .flex,
+            .inset = .{ .top = .{ .px = top }, .left = .{ .px = left } },
+            .background = colors.overlay,
+            .border_color = S.floatingDivider(),
+        });
+        return changed;
     }
 
     fn mountCanvasHandle(self: *View, scope: *ui.Scope, parent: *ui.Node) !void {
@@ -5057,8 +5664,10 @@ const View = struct {
         errdefer cx.destroyDetached(notice);
         notice.meta.ownership.meta.test_id = "notes.image.import";
         notice.setStyleInline(cx.allocator, .{ .padding = .{ .left = 10, .right = 4 }, .background = S.theme.current().well, .border = .{ .radius = 8 } });
+        try S.theme.bindMaterial(cx, scope, notice, "well");
         notice.setDisplay(.none);
         const message = try ui.text(cx, "", S.text(12, 400, S.theme.current().fg_2));
+        S.theme.bindInk(message, "fg_2");
         message.setStyleInline(cx.allocator, .{ .width = .fill(), .min_width = 0 });
         message.behavior.interaction.a11y = .{ .role = .status, .live = "polite" };
         try notice.appendChild(cx.allocator, message);
@@ -5232,7 +5841,40 @@ const View = struct {
         if (self.cx.focus_manager.getFocused()) |focused| if (focused.isDescendantOf(self.tree)) {
             if (focused.behavior.interaction.a11y) |a11y| if (a11y.editable_text != null and !(key == .f and mods.super and !mods.shift and !mods.ctrl and !mods.alt)) return .ignored;
         };
+        if (self.slash_palette) |palette| if (palette.open and palette.match_count > 0 and !mods.super and !mods.ctrl and !mods.alt) {
+            if (self.input) |input| if (self.cx.focus_manager.getFocused() == input.input and !input.state.imeIsComposing()) {
+                switch (key) {
+                    .up => {
+                        palette.selected = if (palette.selected == 0) palette.match_count - 1 else palette.selected - 1;
+                        self.paintSlashPaletteSelection();
+                        return .stop;
+                    },
+                    .down => {
+                        palette.selected = (palette.selected + 1) % palette.match_count;
+                        self.paintSlashPaletteSelection();
+                        return .stop;
+                    },
+                    .@"return", .tab => if (!mods.shift) {
+                        const spec_index = palette.matches[palette.selected];
+                        self.enqueue(.{ .slash_insert = slash_specs[spec_index].kind });
+                        return .stop;
+                    },
+                    .escape => {
+                        palette.dismissed_revision = input.state.doc.revision;
+                        palette.dismissed_start = palette.query_start;
+                        palette.open = false;
+                        palette.root.setDisplay(.none);
+                        return .stop;
+                    },
+                    else => {},
+                }
+            };
+        };
         if (self.routeDocumentKey(key, mods)) return .stop;
+        if (key == .e and mods.super and !mods.shift and !mods.ctrl and !mods.alt and !self.search_open and self.key != null) {
+            self.enqueue(.toggle_reading_mode);
+            return .stop;
+        }
         if (key == .v and mods.super and !mods.shift and !mods.ctrl and !mods.alt and !self.search_open) {
             if (self.pasteRichMarkdown() or self.pasteImage()) return .stop;
         }
@@ -5387,8 +6029,17 @@ const View = struct {
         table_only: bool,
     ) bool {
         if (key == .tab) {
-            const range = rich_projection.adjacentTableCell(tree, caret, mods.shift) orelse return false;
-            return self.revealEditorRange(.{ .start = range.start, .end = range.end }, false);
+            if (rich_projection.adjacentTableCell(tree, caret, mods.shift)) |range| {
+                return self.revealEditorRange(.{ .start = range.start, .end = range.end }, false);
+            }
+            if (input.cursor.selection() == null) {
+                if (rich_projection.tabIndent(self.cx.allocator, tree, source, caret, mods.shift) catch null) |command| {
+                    defer command.deinit(self.cx.allocator);
+                    applySourceCommand(input, command) catch |err| self.showError(err);
+                    return true;
+                }
+            }
+            return false;
         }
         return self.applyParsedReturn(input, tree, source, caret, table_only) catch |err| {
             self.showError(err);
@@ -5549,10 +6200,19 @@ const View = struct {
         }).mount(scope, cx);
         modal.dialog.meta.ownership.meta.test_id = "notes.read-only.import-choice";
         modal.dialog.setStyleInline(cx.allocator, .{ .border = .{ .radius = 14 } });
+        // The dialog keeps its mount-time fill, so publications repaint it here.
+        try scope.createEffect(.{ .dialog = modal.dialog, .publication = try cx.themeSignal(scope) }, struct {
+            fn paint(ctx: anytype) void {
+                _ = ctx.publication.get();
+                ctx.dialog.setBackground(S.theme.current().overlay);
+            }
+        }.paint);
         if (!modal.portaled) try self.root.appendChild(cx.allocator, modal.overlay);
         _ = try scoped_modal.bind(cx, scope, modal, .{ .owner = .{ .node = self.root } });
         modal.body.setStyleInline(cx.allocator, .{ .padding = ui.Padding.all(24), .gap = 16 });
-        try modal.body.appendChild(cx.allocator, try ui.text(cx, "这篇笔记有尚未完成的图片导入。", S.text(14, 400, S.theme.current().fg_2)));
+        const message = try ui.text(cx, "这篇笔记有尚未完成的图片导入。", S.text(14, 400, S.theme.current().fg_2));
+        S.theme.bindInk(message, "fg_2");
+        try modal.body.appendChild(cx.allocator, message);
         const actions = try ui.box(cx, S.row(34, 8), .{});
         actions.setStyleInline(cx.allocator, .{ .justify = .end });
         try actions.appendChild(cx.allocator, try self.actionButton(scope, .cancel_import_and_lock, "取消导入并设为只读", null, false, "notes.read-only.cancel-import"));
@@ -5952,7 +6612,7 @@ pub fn mount(request: contract.ContentMount, store: *Store, documents: *sessions
             const view = ctx.view;
             if (view.floating_header != null) return;
             const style = S.workspaceToolbar();
-            view.toolbar.setStyleInline(view.cx.allocator, .{ .background = style.background, .glass = style.glass, .border = style.border });
+            view.toolbar.setStyleInline(view.cx.allocator, .{ .background = style.background, .glass = style.glass, .border = style.border, .shadow = style.shadow });
         }
     }.paint);
     toolbar.meta.ownership.meta.test_id = "notes.document.toolbar";
@@ -6041,7 +6701,11 @@ pub fn mount(request: contract.ContentMount, store: *Store, documents: *sessions
         .icon_asset = ui.icons.lock,
         .icon_size = @as(f32, 16),
         .disabled = self.edit_disabled,
-        .base_style = ui.BoxStyle{ .width = .{ .px = 76 }, .height = .{ .px = 28 }, .padding = .{}, .border = .{ .radius = 14 }, .background = S.theme.current().selection },
+        .base_style = try S.theme.paintSignal(ui.BoxStyle, cx, scope, struct {
+            fn paint() ui.BoxStyle {
+                return .{ .width = .{ .px = 76 }, .height = .{ .px = 28 }, .padding = .{}, .border = .{ .radius = 14 }, .background = S.theme.current().selection };
+            }
+        }.paint, .{}),
         .on_click = cx.on(Click, lock_click, Click.invoke),
     }).mount(scope, cx);
     for ([_]*ui.Node{ self.lock, self.unlock }) |button| {
@@ -6055,6 +6719,7 @@ pub fn mount(request: contract.ContentMount, store: *Store, documents: *sessions
         try toolbar.appendChild(cx.allocator, wrapper);
     }
     const document_menu = try self.mountMore(scope, toolbar, &.{
+        try self.menuItem(scope, "切换阅读模式", .toggle_reading_mode, false),
         try self.menuItem(scope, "查看源码", .toggle_source, false),
         try self.menuItem(scope, "查看当前图片", .preview_editor_image, false),
         try self.menuItem(scope, "导出 HTML…", .{ .export_document = .{ .format = .html } }, false),
@@ -6064,6 +6729,12 @@ pub fn mount(request: contract.ContentMount, store: *Store, documents: *sessions
     }, "notes.document.toolbar.more");
     document_menu.button.behavior.interaction.pointer_down_focus = .preserve;
     self.document_menu = document_menu.wrapper;
+    const reading_btn = try self.actionButton(scope, .toggle_reading_mode, "切换阅读模式 (⌘E)", ui.icons.book_open, true, "notes.document.reading");
+    reading_btn.behavior.interaction.pointer_down_focus = .preserve;
+    self.reading_button = try self.toolHint(reading_btn, "切换阅读模式 (⌘E)");
+    self.reading_button.setStyle(cx.allocator, .corner_radius, .{ .all = 14 });
+    self.reading_button.setDisplay(.none);
+    try toolbar.insertChildBefore(cx.allocator, self.reading_button, self.lock);
     self.find_button = try self.toolHint(try self.actionButton(scope, .find_document, "搜索当前文档", ui.icons.search, true, "notes.find.open"), "搜索当前文档");
     self.source_button = try self.toolHint(try self.actionButton(scope, .toggle_source, "切换 Markdown 源码", ui.icons.file_code, true, "notes.document.source"), "切换 Markdown 源码");
     self.source_button.behavior.interaction.pointer_down_focus = .preserve;
@@ -6747,7 +7418,7 @@ test "notes renderer preserves the live Textarea and blocks navigation on save f
     try std.testing.expectEqual(@as(f32, 904), view.main.globalRect().w);
     try std.testing.expectEqual(view.root.globalRect().x, view.tree.globalRect().x);
     try std.testing.expectEqual(view.tree.globalRect().x + view.tree.globalRect().w + S.directory_gap, view.main.globalRect().x);
-    try std.testing.expectApproxEqAbs(S.floating_header_height, view.toolbar.globalRect().h, 0.01);
+    try std.testing.expectApproxEqAbs(S.toolbar_height, view.toolbar.globalRect().h, 0.01);
     try std.testing.expectApproxEqAbs(view.main.globalRect().x + S.floating_header_padding, view.path_library_icon.globalRect().x, 0.01);
     try std.testing.expectApproxEqAbs(view.main.globalRect().x + S.floating_title_left, view.path_library.globalRect().x, 0.01);
     const root_directory = view.tree_content.children.items[0];
@@ -7791,7 +8462,7 @@ test "notes native incremental markup stays stable at each input and undo bounda
         &.{ .{ .typed = "-", .shown = "-" }, .{ .typed = " ", .shown = "• " }, .{ .typed = "项", .shown = "• 项" } },
         &.{ .{ .typed = "+", .shown = "+" }, .{ .typed = " ", .shown = "• " } },
         &.{ .{ .typed = "1", .shown = "1" }, .{ .typed = ".", .shown = "1." }, .{ .typed = " 项", .shown = "1. 项" } },
-        &.{ .{ .typed = ">", .shown = ">" }, .{ .typed = " ", .shown = "> " }, .{ .typed = "引文", .shown = "> 引文" } },
+        &.{ .{ .typed = ">", .shown = ">" }, .{ .typed = " ", .shown = "> " }, .{ .typed = "引文", .shown = "引文" } },
         &.{ .{ .typed = "`", .shown = "`" }, .{ .typed = "`", .shown = "``" }, .{ .typed = "`", .shown = "```" }, .{ .typed = "zig", .shown = "```zig" } },
         &.{ .{ .typed = "[", .shown = "[" }, .{ .typed = "例]", .shown = "[例]" }, .{ .typed = "(url", .shown = "[例](url" }, .{ .typed = ")", .shown = "例" } },
         &.{ .{ .typed = "#", .shown = "#" }, .{ .typed = "tag", .shown = "#tag" } },
@@ -9379,4 +10050,85 @@ test "notes native Mermaid uses the same painted block accessibility and edit ge
     try t.expectEqual(input.input, view.input.?.input);
     try t.expectEqual(revision, input.state.doc.revision);
     try t.expectEqualStrings(body, (try documents.snapshot(view.lease.?)).body_md);
+}
+
+test "notes reading mode, selection toolbar, wrap-on-selection, and slash command palette" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    var store = try Store.init(a, io, temporary.dir);
+    defer store.deinit();
+    var documents = sessions.Sessions.init(a, &store);
+    defer documents.deinit();
+    const library = try store.createLibrary("体验测试");
+    const key = try store.createNote(library, null, "笔记");
+    const body = "# 标题\n\n点击 **重点** 词汇\n\n";
+    _ = try store.changeNote(key, 1, .{ .save = .{ .title = "笔记", .body_md = body } });
+
+    const cx = try ui.Cx.init(a, io);
+    defer cx.deinit();
+    cx.setViewport(1200, 800);
+    cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    const instance = try mount(.{
+        .cx = cx,
+        .scope = scope,
+        .slot = cx.root.?,
+        .owner = .{ .session_id = @fromBackingInt(19), .generation = 1 },
+        .connection = .{ .protocol_id = "notes", .name = "笔记", .payload_version = 1, .payload = "{}" },
+    }, &store, &documents);
+    defer instance.vtable.unmount(instance.context);
+    const view = from(instance).?;
+    instance.vtable.presentation_changed.?(instance.context, .active);
+    try std.testing.expect(openNote(instance, key));
+    layoutTestFrames(cx);
+
+    const input = view.input.?;
+    cx.setFocus(input.input);
+    layoutTestFrames(cx);
+
+    // 1. Selection bar visibility & wrap-on-selection
+    const word_start = std.mem.indexOf(u8, body, "词汇").?;
+    const word_end = word_start + "词汇".len;
+    try std.testing.expect(input.state.setAccessibilitySelection(@intCast(word_start), @intCast(word_end)));
+    layoutTestFrames(cx);
+    try std.testing.expect(view.selection_bar != null and view.selection_bar.?.style.display != .none);
+    cx.handleTextInput("*");
+    try std.testing.expectEqualStrings("# 标题\n\n点击 **重点** *词汇*\n\n", input.state.getText());
+    const inner_sel = input.state.cursor.selection().?;
+    try std.testing.expectEqual(word_start + 1, inner_sel.start);
+    try std.testing.expectEqual(word_end + 1, inner_sel.end);
+
+    // 2. Slash command palette on '/' + filter + Return
+    const tail = input.state.getText().len;
+    try std.testing.expect(input.state.setAccessibilitySelection(@intCast(tail), @intCast(tail)));
+    layoutTestFrames(cx);
+    try std.testing.expect(view.selection_bar.?.style.display == .none);
+    cx.handleTextInput("/code");
+    layoutTestFrames(cx);
+    try std.testing.expect(view.slash_palette != null and view.slash_palette.?.open);
+    try std.testing.expectEqual(@as(usize, 1), view.slash_palette.?.match_count);
+    cx.handleKeyDown(.@"return", .{});
+    layoutTestFrames(cx);
+    try std.testing.expect(!view.slash_palette.?.open);
+    try std.testing.expect(std.mem.endsWith(u8, input.state.getText(), "```\n\n```"));
+
+    // 3. Reading mode via Cmd+E hides caret and keeps syntax markers collapsed
+    const bold_open = std.mem.indexOf(u8, input.state.getText(), "**重点**").? + 1;
+    try std.testing.expect(input.state.setAccessibilitySelection(@intCast(bold_open), @intCast(bold_open)));
+    layoutTestFrames(cx);
+    try NotePaintFrames.expect(cx, input.input, "点击 **重点** 词汇");
+    cx.handleKeyDown(.e, .{ .super = true });
+    layoutTestFrames(cx);
+    try std.testing.expect(view.reading_mode);
+    try std.testing.expect(input.state.read_only);
+    try std.testing.expect(input.state.hide_caret);
+    try NotePaintFrames.expect(cx, input.input, "点击 重点 词汇");
+    cx.handleKeyDown(.e, .{ .super = true });
+    layoutTestFrames(cx);
+    try std.testing.expect(!view.reading_mode);
+    try std.testing.expect(!input.state.read_only);
+    try std.testing.expect(!input.state.hide_caret);
 }

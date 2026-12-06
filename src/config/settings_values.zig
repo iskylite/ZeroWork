@@ -78,6 +78,7 @@ pub fn writeConfig(value: *config.Config, section: []const u8, key: []const u8, 
         if (std.mem.eql(u8, key, "font_family")) return setText(&value.ui.font_family, next);
         if (std.mem.eql(u8, key, "line_height")) return setDecimal(&value.ui.line_height, next, 1.0, 3.0);
         if (std.mem.eql(u8, key, "font_smoothing")) return setBool(&value.ui.font_smoothing, next);
+        if (std.mem.eql(u8, key, "font_sync_terminal")) return setBool(&value.ui.font_sync_terminal, next);
         if (std.mem.eql(u8, key, "text_linear_correction")) return setBool(&value.ui.text_linear_correction, next);
         if (std.mem.eql(u8, key, "minimum_contrast")) return setDecimal(&value.ui.minimum_contrast, next, 1, 21);
         if (std.mem.eql(u8, key, "force_theme_palette")) return setBool(&value.ui.force_theme_palette, next);
@@ -245,6 +246,7 @@ pub fn read(value: config.Config, section: []const u8, key: []const u8) ?Value {
         if (std.mem.eql(u8, key, "font_family")) return .{ .text = value.ui.font_family };
         if (std.mem.eql(u8, key, "line_height")) return .{ .decimal = value.ui.line_height };
         if (std.mem.eql(u8, key, "font_smoothing")) return .{ .boolean = value.ui.font_smoothing };
+        if (std.mem.eql(u8, key, "font_sync_terminal")) return .{ .boolean = value.ui.font_sync_terminal };
         if (std.mem.eql(u8, key, "text_linear_correction")) return .{ .boolean = value.ui.text_linear_correction };
         if (std.mem.eql(u8, key, "minimum_contrast")) return .{ .decimal = value.ui.minimum_contrast };
         if (std.mem.eql(u8, key, "force_theme_palette")) return .{ .boolean = value.ui.force_theme_palette };

@@ -1498,7 +1498,8 @@ test "appearance material and density segments edit and restore the same draft" 
     const mounted = try f.mount();
     const material = byId(mounted.root, "settings.segment.surface_style.modern").?;
     const density = byId(mounted.root, "settings.segment.density.compact").?;
-    try std.testing.expect(byId(mounted.root, "settings.segment.surface_style.blend_theme").?.behavior.interaction.a11y.?.selected);
+    // The product default surface is now .modern; blend_theme is the alternative.
+    try std.testing.expect(byId(mounted.root, "settings.segment.surface_style.modern").?.behavior.interaction.a11y.?.selected);
     try std.testing.expect(byId(mounted.root, "settings.segment.density.comfortable").?.behavior.interaction.a11y.?.selected);
     try std.testing.expect(material.globalRect().w > 35 and density.globalRect().w > 50);
     const thumbnail = byId(mounted.root, "settings.material.sample.modern").?;
@@ -1613,7 +1614,8 @@ test "settings terminal preview follows the draft and drawable without replacing
         f.cx.handleKeyDown(.space, .{});
         try std.testing.expect(f.cx.focused_node == control);
     }
-    try std.testing.expect(command.getText().?.font_smoothing);
+    // Smoothing now defaults on, so toggling it in the test turns it off.
+    try std.testing.expect(!command.getText().?.font_smoothing);
     try std.testing.expect(!command.getText().?.linear_correction);
     try std.testing.expectEqual(false, command.getText().?.font_ligatures.?);
     try std.testing.expect(!ui.Color.eql(unsnapped, diagnostic.getText().?.color));

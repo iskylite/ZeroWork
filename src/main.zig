@@ -13884,13 +13884,28 @@ const SettingsHost = struct {
         cx: *ui.Cx,
         frame: *ui.Node,
         view: *@import("ui/background_layers.zig").View,
+        /// Last (texture, materials, size) the preview was rebuilt from. The hook
+        /// runs after every layout pass, so without this the preview rebuilt its
+        /// texture on each frame of a scroll.
+        cache_texture: ?u32 = null,
+        cache_materials: ?@import("config/background_asset.zig").Materials = null,
+        cache_width: f32 = 0,
+        cache_height: f32 = 0,
         fn run(raw: *anyopaque, _: u8, _: bool) ui.AfterLayoutResult {
             const self: *@This() = @ptrCast(@alignCast(raw));
             const rect = self.frame.globalRect();
             if (rect.w <= 0 or rect.h <= 0) return .done;
             const texture = self.host.draft_texture orelse self.host.committed_texture;
+            const texture_id: ?u32 = if (texture) |value| value.id else null;
+            const materials = self.host.controller.model.value.ui.materials;
+            if (self.cache_texture == texture_id and self.cache_width == rect.w and self.cache_height == rect.h and
+                self.cache_materials != null and std.meta.eql(self.cache_materials.?, materials)) return .done;
+            self.cache_texture = texture_id;
+            self.cache_materials = materials;
+            self.cache_width = rect.w;
+            self.cache_height = rect.h;
             const image: ?@import("ui/background_layers.zig").Image = if (texture) |value| .{ .id = value.id, .width = value.width, .height = value.height, .repeating = value.repeating } else null;
-            self.view.update(image, self.host.controller.model.value.ui.materials, rect.w, rect.h) catch {};
+            self.view.update(image, materials, rect.w, rect.h) catch {};
             return .done;
         }
         fn cleanup(self: *@This()) void {
@@ -19004,6 +19019,21 @@ fn projectsGraphicalHost(raw: *anyopaque) bool {
     return host.projectsGraphicalSession();
 }
 
+/// Command-help scrim: a theme-owned veil over the terminal area, replayed with
+/// the rest of the shell whenever the global palette changes.
+fn helpOverlayStyle(_: *const ui.ThemeTokens) ui.BoxStyle {
+    return .{
+        .position = .absolute,
+        .width = .fill(),
+        .height = .fill(),
+        .direction = .column,
+        .align_items = .center,
+        .justify = .center,
+        .background = app_theme.current().overlay.withAlpha(102),
+        .z_index = 250,
+    };
+}
+
 fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     const presentation_window = try scope.allocator.create(PresentationWindow);
     presentation_window.* = .{ .context = @intFromPtr(cx), .target = @import("platform/presentation_wakeup.zig").registerWindow(@intFromPtr(cx)) };
@@ -19066,27 +19096,37 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
         try scope.createSignal(?ai_styles.ButtonStyle, ai_styles.controlHover(.close)),
     };
     const ai_header_view = try @import("ui/ai_assistant_header.zig").mount(cx, ai_card_box, "");
+    // The header's leading sparkles glyph is mounted by ai_assistant_header; bind
+    // its ink here so a palette switch repaints it with the rest of the float chrome.
+    for (ai_header_view.bar.children.items) |child| if (child.getIcon()) |icon| {
+        if (icon.icon_id == ui.icons.sparkles.icon_id) app_theme.bindInk(child, "accent");
+    };
     const ai_workspace_view = try AiHost.WorkspaceUI.View.mount(cx, scope, ai_header_view, .{ .context = ai_host, .action = AiHost.workspaceAction });
     const ai_header = ai_header_view.bar;
     const ai_status = ai_header_view.owner;
     const ai_children = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = "子智能体，0 个运行中", .base_style = ai_window_base, .hover_style = ai_window_hovers[0] }).mount(scope, cx);
     ai_children.meta.ownership.meta.test_id = "ai.children";
     ai_children.setStyleInline(cx.allocator, .{ .position = .relative });
-    try ai_children.appendChild(cx.allocator, try ui.iconTint(cx, ui.icons.get("bot").?, app_theme.current().fg_2, ai_styles.icon()));
+    const ai_children_icon = try ui.iconTint(cx, ui.icons.get("bot").?, app_theme.current().fg_2, ai_styles.icon());
+    app_theme.bindInk(ai_children_icon, "fg_2");
+    try ai_children.appendChild(cx.allocator, ai_children_icon);
     try ai_header.appendChild(cx.allocator, ai_children);
     const ai_new = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = "新建 AI 会话", .base_style = ai_window_base, .hover_style = ai_window_hovers[0], .on_click = cx.on(AiHost, ai_host, AiHost.newConversation) }).mount(scope, cx);
     ai_new.meta.ownership.meta.test_id = "ai.session.new";
     const ai_new_icon = try ui.iconTint(cx, ui.icons.plus, app_theme.current().fg_2, ai_styles.icon());
+    app_theme.bindInk(ai_new_icon, "fg_2");
     try ai_new.appendChild(cx.allocator, ai_new_icon);
     const ai_sessions = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = "AI 会话列表", .base_style = ai_window_base, .hover_style = ai_window_hovers[0], .on_click = cx.on(AiHost, ai_host, AiHost.showConversations) }).mount(scope, cx);
     ai_sessions.meta.ownership.meta.test_id = "ai.sessions";
     const ai_sessions_icon = try ui.iconTint(cx, ui.icons.get("messages-square").?, app_theme.current().fg_2, ai_styles.icon());
+    app_theme.bindInk(ai_sessions_icon, "fg_2");
     try ai_sessions.appendChild(cx.allocator, ai_sessions_icon);
     try ai_header.appendChild(cx.allocator, ai_sessions);
     try ai_header.appendChild(cx.allocator, ai_new);
     const ai_dock_button = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = "固定到右侧", .base_style = ai_window_base, .hover_style = ai_window_hovers[0], .on_click = cx.on(AiHost, ai_host, AiHost.toggleDock) }).mount(scope, cx);
     ai_dock_button.meta.ownership.meta.test_id = "ai.dock_right";
     const ai_dock_icon = try ui.iconTint(cx, ui.icons.get("panel-right").?, app_theme.current().fg_2, ai_styles.windowIcon());
+    app_theme.bindInk(ai_dock_icon, "fg_2");
     try ai_dock_button.appendChild(cx.allocator, ai_dock_icon);
     try ai_header.appendChild(cx.allocator, ai_dock_button);
     ai_host.dock_button = ai_dock_button;
@@ -19567,16 +19607,7 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     nav_host.collapsed_sidebar = collapsed_sidebar;
 
     try main_row.appendChild(cx.allocator, content_stack);
-    const help_overlay = try ui.box(cx, .{
-        .position = .absolute,
-        .width = .fill(),
-        .height = .fill(),
-        .direction = .column,
-        .align_items = .center,
-        .justify = .center,
-        .background = ui.Color.rgba(236, 255, 244, 102),
-        .z_index = 250,
-    }, .{});
+    const help_overlay = try ui.boxStyled(cx, helpOverlayStyle, .{});
     @import("ui/floating_input.zig").protect(cx, help_overlay);
     try help_overlay.appendChild(cx.allocator, try @import("ui/command_help_view.zig").mountCard(cx));
     help_overlay.setDisplay(.none);

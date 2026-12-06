@@ -79,6 +79,7 @@ pub const Wizard = struct {
     protocol_icon: ?*ui.Node = null,
     protocol_picker: ?*ui.Node = null,
     protocol_select: ?ui.widgets.SelectResult = null,
+    close_tint: ?*ui.Signal(?ui.Color) = null,
     painted_colors: ?S.theme.Colors = null,
     open: ?*ui.Signal(bool) = null,
     locked: ?*ui.Signal(bool) = null,
@@ -166,7 +167,9 @@ pub const Wizard = struct {
         const protocol = try self.mountHeaderProtocol(cx, scope);
         try header.appendChild(self.alloc, protocol);
         try header.appendChild(self.alloc, try ui.spacer(cx));
-        const close = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.x, .icon_size = @as(f32, 14), .icon_tint = S.theme.current().fg_2, .base_style = .{ .width = .{ .px = 28 }, .height = .{ .px = 28 }, .padding = .{}, .background = ui.Color.TRANSPARENT, .corner_radius = 7 }, .a11y_label = "关闭向导", .on_click = cx.on(Wizard, self, cancel) }).mount(scope, cx);
+        const close_tint = try scope.createSignal(?ui.Color, S.theme.current().fg_2);
+        self.close_tint = close_tint;
+        const close = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.x, .icon_size = @as(f32, 14), .icon_tint = close_tint, .base_style = .{ .width = .{ .px = 28 }, .height = .{ .px = 28 }, .padding = .{}, .background = ui.Color.TRANSPARENT, .corner_radius = 7 }, .a11y_label = "关闭向导", .on_click = cx.on(Wizard, self, cancel) }).mount(scope, cx);
         close.meta.ownership.meta.test_id = "wizard.close";
         try header.appendChild(self.alloc, close);
         try modal.body.appendChild(self.alloc, header);
@@ -380,9 +383,11 @@ pub const Wizard = struct {
     fn refreshAppearance(self: *Wizard) void {
         const colors = S.theme.current();
         self.painted_colors = colors;
-        if (self.modal) |node| node.setStyleInline(self.alloc, .{ .background = colors.overlay });
+        if (self.modal) |node| node.setStyleInline(self.alloc, S.panelSurface());
         if (self.footer) |footer| footer.setBackground(S.footer().background.?);
         if (self.title) |node| node.setTextColor(colors.fg_1);
+        if (self.plugin_error) |node| node.setTextColor(colors.fg_2);
+        if (self.close_tint) |tint| tint.set(colors.fg_2);
         if (self.protocol_select) |select| {
             var style = S.input();
             style.height = .{ .px = 30 };

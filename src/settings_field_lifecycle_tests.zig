@@ -21,7 +21,8 @@ fn nextValue(value: config.Config, entry: @TypeOf(schema.fields[0])) !values.Val
         .{ .section = "ui", .key = "icon_background", .text = "dark" },
         .{ .section = "ui", .key = "density", .text = "compact" },
         .{ .section = "ui", .key = "toolbar_behavior", .text = "on_hover" },
-        .{ .section = "ui.materials", .key = "surface_style", .text = "modern" },
+        // The product default is now .modern, so the audit must edit away from it.
+        .{ .section = "ui.materials", .key = "surface_style", .text = "blend_theme" },
         .{ .section = "ui", .key = "theme", .text = "light" },
         .{ .section = "ui", .key = "font_family", .text = "Menlo" },
         .{ .section = "ui", .key = "font_weight", .text = "bold" },

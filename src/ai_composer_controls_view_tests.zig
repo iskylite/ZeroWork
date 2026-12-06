@@ -1105,7 +1105,9 @@ test "AI composer menus keep owner based layers and title icon alignment across 
                     try std.testing.expectEqual(ui.Color.TRANSPARENT, f.view.reasoning_card.getBackground());
                 }
                 try std.testing.expectEqual(@as(f32, 1), panel.getOpacity());
-                for (panel.style.border.resolvedWidths()) |edge| try std.testing.expectEqual(@as(f32, 0.75), edge);
+                // Glass surfaces drop the flat hard stroke and rely on the native
+                // optical rim, so the border follows the shared rim width.
+                for (panel.style.border.resolvedWidths()) |edge| try std.testing.expectEqual(theme.glassRimWidth(), edge);
                 if (panel.style.outline()) |outline| try std.testing.expectEqual(@as(f32, 0), outline.width);
                 const title = popup.title.?;
                 const header = title.parent.?;

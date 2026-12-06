@@ -66,7 +66,7 @@ pub const Editor = struct {
         if (hooks.overlay_owner) |owner| _ = try @import("../ui/scoped_modal.zig").bind(cx, scope, self.modal, .{ .owner = .{ .node = owner } });
         self.modal.overlay.meta.ownership.meta.test_id = "settings.ai.model.overlay";
         self.modal.dialog.meta.ownership.meta.test_id = "settings.ai.model.dialog";
-        self.modal.dialog.setStyleInline(cx.allocator, .{ .width = .{ .px = 480 }, .height = .{ .px = 550 }, .padding = .{}, .direction = .column, .gap = 0, .background = S.theme.current().overlay, .glass = S.theme.floatingPaneGlass(), .border = .{ .width = 0.75, .color = S.theme.glassRim(), .radius = 14 }, .overflow_hidden = true });
+        self.modal.dialog.setStyleInline(cx.allocator, .{ .width = .{ .px = 480 }, .height = .{ .px = 550 }, .padding = .{}, .direction = .column, .gap = 0, .background = S.theme.current().overlay, .glass = S.theme.floatingPaneGlass(), .border = .{ .width = S.theme.glassRimWidth(), .color = S.theme.glassRim(), .radius = 14 }, .overflow_hidden = true });
         self.modal.body.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .fill(), .min_height = 0, .flex = 1, .direction = .column, .gap = 0, .padding = .{} });
         const header = try ui.box(cx, S.modelDialogHeader(), .{});
         header.setStyleInline(cx.allocator, .{ .gap = 8 });

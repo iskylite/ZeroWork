@@ -1,3 +1,4 @@
+const std = @import("std");
 const ui = @import("ui");
 pub const theme = @import("../ui/app_theme.zig");
 const search_glass = @import("../ui/search_glass.zig");
@@ -277,7 +278,6 @@ fn sliderPaint(disabled: bool) ControlPaint {
 }
 
 test "settings glass control contrast across every builtin theme" {
-    const std = @import("std");
     const contrast = @import("../ui/theme_states.zig").contrast;
     const previous = theme.currentName();
     defer theme.select(previous);
@@ -420,13 +420,80 @@ pub fn interactionHover() ui.Color {
     const dark = @as(u32, c.app.r) * 299 + @as(u32, c.app.g) * 587 + @as(u32, c.app.b) * 114 < 128000;
     return (if (dark) ui.Color.WHITE else ui.Color.BLACK).withAlpha(16);
 }
+/// Card hover sits under row text, so a bright accent at a fixed low alpha can
+/// wash the ink out. Walk the wash toward the card until fg_2 stays readable.
 pub fn cardHover() ui.Color {
-    return theme.current().accent.withAlpha(32);
-}
-pub fn selectionBackground(hovered: bool) ui.Color {
+    const states = @import("../ui/theme_states.zig");
     const c = theme.current();
-    if (theme.currentName() == .dark) return ui.Color.lerp(c.overlay.withAlpha(255), c.accent, if (hovered) 0.9 else 0.7).withAlpha(c.tab_on.a);
-    return ui.Color.lerp(c.overlay, c.action_accent, if (hovered) 0.20 else 0.12).withAlpha(c.overlay.a);
+    const card = theme.patchPaint(theme.settingsCard().withAlpha(theme.layerAlpha(2)), c.overlay.withAlpha(255));
+    // Hover must lift the card and keep both inks readable on the result.
+    var alpha: u16 = 32;
+    while (alpha > 0) : (alpha -= 2) {
+        const wash = c.accent.withAlpha(@intCast(alpha));
+        const paint = theme.patchPaint(wash, card);
+        if (states.contrast(paint, card) >= 1.05 and
+            states.contrast(paint, c.fg_1) >= states.text_min and
+            states.contrast(paint, c.fg_2) >= states.text_min) return wash;
+    }
+    return c.accent.withAlpha(0);
+}
+/// Selection must stay visible at the alpha it actually renders with, not only
+/// at full opacity: the materialized coat is composited over the page parent
+/// and raised until it clears the selected-state contrast floor.
+pub fn selectionBackground(hovered: bool) ui.Color {
+    const states = @import("../ui/theme_states.zig");
+    const c = theme.current();
+    const parent = c.overlay.withAlpha(255);
+    const dark = theme.currentName() == .dark;
+    const accent = (if (dark) c.accent else c.action_accent).withAlpha(255);
+    const alpha: u8 = if (dark) c.tab_on.a else c.overlay.a;
+    // The role alpha caps how much of the accent can survive compositing, so a
+    // low tab_on/overlay alpha cannot reach the selected floor no matter how
+    // strong the fill is. The ladder therefore solves both the fill and, when
+    // needed, the alpha: what the user sees is the composite, and that is what
+    // must clear the floor.
+    const selected = fillStep(parent, accent, alpha, parent, parent, states.selected_min * 1.02);
+    if (!hovered) return selected;
+    // Both coats render over the page, so hover must clear the selected coat
+    // *as painted on the page*, not as a stack the user never sees.
+    const selected_paint = theme.patchPaint(selected, parent);
+    return fillStep(selected, accent, @max(alpha, selected.a), parent, selected_paint, states.selected_hover_min * 1.02);
+}
+
+/// Walk the fill from `start` toward `toward` until its composite over `over`
+/// clears `floor` against `reference`. Judging the composite is what keeps the
+/// rendered coat distinguishable at its real material alpha.
+fn fillStep(start: ui.Color, toward: ui.Color, alpha: u8, over: ui.Color, reference: ui.Color, floor: f64) ui.Color {
+    const contrast = @import("../ui/theme_states.zig").contrast;
+    // Both inks land on this coat (row label and secondary detail), so the
+    // search has to keep the stricter of the two readable.
+    const primary = theme.current().fg_1;
+    const secondary = theme.current().fg_2;
+    const text_floor = @import("../ui/theme_states.zig").text_min;
+    var level = alpha;
+    while (true) {
+        // Try both directions: toward the accent for a tinted selection, and
+        // toward the page for one that keeps its ink readable. A bright accent
+        // can satisfy visibility while destroying the text, so neither
+        // direction alone is always valid.
+        var t: f32 = 0.06;
+        while (t <= 1) : (t += 0.02) {
+            for ([_]f32{ t, -t }) |signed| {
+                var candidate = ui.Color.lerp(start, toward, @max(signed, 0));
+                if (signed < 0) candidate = ui.Color.lerp(start, over, -signed);
+                candidate.a = level;
+                const paint = theme.patchPaint(candidate, over);
+                if (contrast(paint, reference) >= floor and
+                    contrast(paint, primary) >= text_floor and contrast(paint, secondary) >= text_floor) return candidate;
+            }
+        }
+        // Saturating the fill did not clear the floor: raise the coat instead.
+        if (level >= 255) break;
+        level = @intCast(@min(255, @as(u16, level) + 16));
+    }
+    var fallback = ui.Color.lerp(start, toward, 1);
+    fallback.a = level;
+    return fallback;
 }
 pub fn selectionHover(selected: bool) ui.BoxStyle {
     return .{ .background = if (selected) selectionBackground(true) else interactionHover() };

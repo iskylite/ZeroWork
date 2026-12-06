@@ -221,7 +221,7 @@ pub fn mountTerminalContent(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
     const root = try ui.boxStyled(cx, S.base.sectionColumn, .{});
     root.meta.ownership.meta.test_id = "settings.terminal";
     const query = bound.controller.search_query;
-    if (query.len == 0 or binding.matches(query, "字体 字号 行高 光标 font cursor font_family font_size font_weight line_height cursor_style 字体平滑 线性抗锯齿校正 字距 字体连字 增强文本对比度 强制主题色板 Display P3 广色域 font_smoothing text_linear_correction letter_spacing font_ligatures minimum_contrast force_theme_palette use_display_p3")) try root.appendChild(cx.allocator, try fontSection(cx, bound));
+    if (query.len == 0 or binding.matches(query, "字体 字号 行高 光标 font cursor font_family font_size font_weight line_height cursor_style 字体平滑 线性抗锯齿校正 字距 字体连字 增强文本对比度 强制主题色板 Display P3 广色域 终端字体与全局同步 font_sync_terminal font_smoothing text_linear_correction letter_spacing font_ligatures minimum_contrast force_theme_palette use_display_p3")) try root.appendChild(cx.allocator, try fontSection(cx, bound));
     if (query.len == 0 or binding.matches(query, "终端 工作区 最大显示行数 回滚 scrollback_limit 时间戳 侧栏 高亮 补全 timestamp_gutter sidebar_collapsed input_line_highlight command_info 命令信息 AI 返回码 耗时 completion enabled 内边距填充 复制闪光 平滑滚动 padding_fill copy_pulse smooth_scroll")) try root.appendChild(cx.allocator, try aidsSection(cx, bound));
     if (root.children.items.len == 0) try root.appendChild(cx.allocator, try ui.textStyled(cx, S.note, "没有匹配的设置"));
     return root;
@@ -988,9 +988,15 @@ fn fontSection(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
         }
     }
     if (matchesFontField(query, "font_size", "字体大小", "")) {
-        const size = try Field.create(cx, bound, .{ .section = "ui", .key = "font_size" }, 220, 32);
-        try section.body.appendChild(cx.allocator, try fieldRow(cx, bound, "字体大小", null, size.input.node));
-        try section.body.appendChild(cx.allocator, size.error_box);
+        // A smooth slider replaces the numeric box: 8-48pt is a continuous
+        // range and typing integers made the preview feel coarse.
+        const size = try sliderRow(cx, bound, "字体大小", .{ .section = "ui", .key = "font_size" }, @floatFromInt(c.model.value.ui.font_size), 8, 48, 1);
+        try section.body.appendChild(cx.allocator, size.row);
+        try section.body.appendChild(cx.allocator, size.field.error_box);
+    }
+    if (matchesFontField(query, "font_sync_terminal", "终端字体与全局同步", "关闭后终端可使用独立字体设置。")) {
+        const control = try toggle(cx, bound, .{ .section = "ui", .key = "font_sync_terminal" }, "终端字体与全局同步", true);
+        try section.body.appendChild(cx.allocator, try fieldRow(cx, bound, "终端字体与全局同步", "开启时终端跟随上面的全局字体、字号与渲染设置。", control));
     }
     if (matchesFontField(query, "font_weight", "基准字重", "仅显示当前字体支持的字重；切换字体时保留可用字重，否则自动使用常规字重或首个可用字重。")) {
         const supported = @import("../appearance_font.zig").supportedWeights(c.model.value.ui.font_family);
@@ -1522,17 +1528,19 @@ fn paintPreferenceChoice(button: *ui.Node, allocator: std.mem.Allocator, selecte
 }
 
 fn surfacePreferences(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
-    const root = try ui.boxStyled(cx, S.column, .{});
-    try root.appendChild(cx.allocator, try materialChoices(cx, bound));
-    try root.appendChild(cx.allocator, try preferenceRow(cx, bound, "界面密度", .{ .section = "ui", .key = "density" }, &.{
+    // These preferences live in the same card as every other settings section:
+    // a bare column made this block read as ungrouped chrome above the cards.
+    const section = try card(cx, bound, "外观材质", "材质风格、界面密度与顶栏工具", ui.icons.palette, 4, "settings.appearance.surface");
+    try section.body.appendChild(cx.allocator, try materialChoices(cx, bound));
+    try section.body.appendChild(cx.allocator, try preferenceRow(cx, bound, "界面密度", .{ .section = "ui", .key = "density" }, &.{
         .{ .label = "舒展", .value = "comfortable" },
         .{ .label = "紧凑", .value = "compact" },
     }));
-    try root.appendChild(cx.allocator, try preferenceRow(cx, bound, "顶栏工具", .{ .section = "ui", .key = "toolbar_behavior" }, &.{
+    try section.body.appendChild(cx.allocator, try preferenceRow(cx, bound, "顶栏工具", .{ .section = "ui", .key = "toolbar_behavior" }, &.{
         .{ .label = "常驻", .value = "always" },
         .{ .label = "悬停显示", .value = "on_hover" },
     }));
-    return root;
+    return section.root;
 }
 
 fn materialChoices(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
@@ -1782,8 +1790,16 @@ fn materialInlinePreview(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
     const code = try ui.box(cx, .{ .position = .absolute, .inset = .{ .left = .{ .px = 10 }, .bottom = .{ .px = 10 } }, .direction = .column, .gap = 2, .background = S.theme.current().overlay, .padding = .{ .left = 8, .right = 8, .top = 6, .bottom = 6 }, .border = .{ .radius = 6 } }, .{});
     for ([_][]const u8{ "user@ZeroWork ~", "$ ssh prod-web-01" }) |line| try code.appendChild(cx.allocator, try ui.text(cx, line, .{ .font_size = 11.5, .use_monospace_font = true, .line_height = 17.0 / 11.5, .color = S.theme.current().fg_1 }));
     try root.appendChild(cx.allocator, code);
+    // The tooltip wrapper is only a positioning shell: styling it would move the
+    // button itself off the preview corner, so the shell stays transparent and
+    // the button keeps its own chrome.
+    // The tooltip wrapper is only a positioning shell: styling it would move the
+    // button itself off the preview corner, so the shell stays transparent and
+    // the button keeps its own chrome.
     const preview = try textAction(cx, bound, .preview_material, "", "全窗口预览", "使用整个工作区预览当前材质草稿", "settings.materials.preview.full", false, disabled(bound));
-    preview.setStyleInline(cx.allocator, .{ .position = .absolute, .inset = .{ .right = .{ .px = 10 }, .top = .{ .px = 10 } }, .height = .{ .px = 26 }, .background = S.theme.current().overlay, .padding = .{ .left = 12, .right = 12 }, .border = .{ .radius = 8 } });
+    preview.setStyleInline(cx.allocator, .{ .position = .absolute, .inset = .{ .right = .{ .px = 10 }, .top = .{ .px = 10 } }, .width = .{ .fit = .{} }, .height = .{ .fit = .{} }, .padding = .{}, .background = ui.Color.TRANSPARENT });
+    const preview_button = preview.children.items[0].children.items[0];
+    preview_button.setStyleInline(cx.allocator, .{ .height = .{ .px = 26 }, .background = S.theme.current().overlay, .padding = .{ .left = 12, .right = 12 }, .border = .{ .radius = 8 } });
     try root.appendChild(cx.allocator, preview);
     return root;
 }

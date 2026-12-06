@@ -2,12 +2,15 @@ const ui = @import("ui");
 const std = @import("std");
 pub const theme = @import("../../ui/app_theme.zig");
 const sidebar = @import("../../ui/sidebar_styles.zig");
+const shell = @import("../../ui/shell_styles.zig");
 
 pub const directory_width: f32 = sidebar.expanded_width;
 pub const directory_gap: f32 = 12;
 pub const compact_width: f32 = 780;
 pub const directory_header_height: f32 = 44;
-pub const toolbar_height: f32 = floating_header_height;
+/// L0 content-page toolbar height, shared with shell_styles.floating.
+pub const toolbar_height: f32 = 44;
+/// L1 floating window header row height; the shell owns the blur, not this row.
 pub const floating_header_height: f32 = 52;
 pub const floating_header_padding: f32 = 22;
 pub const floating_header_icon_size: f32 = 16;
@@ -24,6 +27,11 @@ pub const outline_row_gap: f32 = 2;
 pub const outline_padding: f32 = 6;
 pub const floating_card_top: f32 = 4;
 pub const editor_scrollbar_gutter: f32 = 14;
+/// Maximum readable line length for centered document layout on wide windows.
+pub const readable_line_width: f32 = 820;
+pub const code_line_height_px: f32 = 21;
+pub const table_row_height_px: f32 = 34;
+pub const body_line_height_px: f32 = 26;
 
 pub fn bodyFontSize(compact: bool) f32 {
     return if (compact) 14 else 15;
@@ -35,17 +43,46 @@ pub fn markdownOptions(compact: bool) ui.widgets.MarkdownOptions {
     const colors = theme.current();
     return .{
         .base_font_size = bodyFontSize(compact),
-        .code_font_size = 13,
+        .code_font_size = 13.5,
         .text_color = colors.fg_1,
         .code_color = colors.fg_1,
         .code_bg = colors.well,
         .live_code_block_bg = theme.popupInset(),
-        .rule_color = colors.fg_2,
+        .rule_color = colors.border,
         .link_color = colors.accent_ink,
-        .paragraph_gap = 8,
-        .code_line_height = 2.1,
+        .paragraph_gap = 10,
+        .line_height = 1.65,
+        .code_line_height = 1.5,
         .standalone_tasks = true,
     };
+}
+
+pub fn syntaxMutedColor() ui.Color {
+    return theme.current().fg_3.withAlpha(165);
+}
+
+pub fn quoteBarColor() ui.Color {
+    return theme.current().accent_ink.withAlpha(150);
+}
+
+pub fn quoteBgColor() ui.Color {
+    return theme.current().fg_1.withAlpha(8);
+}
+
+pub fn codeBorderColor() ui.Color {
+    return theme.current().border.withAlpha(160);
+}
+
+pub fn tableHeaderBg() ui.Color {
+    return theme.current().fg_1.withAlpha(12);
+}
+
+pub fn tableBorderColor() ui.Color {
+    return theme.current().border.withAlpha(150);
+}
+
+pub fn headingRuleColor() ui.Color {
+    return theme.current().border.withAlpha(120);
 }
 
 pub fn root() ui.BoxStyle {
@@ -97,12 +134,14 @@ pub fn workspaceNavigation() ui.BoxStyle {
     return panel;
 }
 
+/// L1 floating window shell: one blurred plate owns the window material, its
+/// rim and its shadow. Nothing inside this surface may re-blur the backdrop.
 pub fn floatingSurface() ui.BoxStyle {
-    const colors = theme.current();
     return .{
-        .background = colors.overlay,
-        .border = .{ .radius = 12, .width = 0.7, .color = floatingDivider() },
-        .shadow = .{ .blur = 16, .offset_x = -3, .color = colors.shadow },
+        .background = theme.current().overlay,
+        .glass = theme.floatingPaneGlass(),
+        .border = .{ .radius = 14, .width = theme.glassRimWidth(), .color = theme.glassRim() },
+        .shadow = theme.floatingPaneShadow(),
     };
 }
 
@@ -112,25 +151,44 @@ pub fn floatingDivider() ui.Color {
     return color;
 }
 
+/// Header strip of an L1 floating shell: flat, separated from the content by a
+/// hairline instead of a second glass plate.
+pub fn floatingHeader() ui.BoxStyle {
+    return .{
+        .width = .fill(),
+        .direction = .column,
+        .flex_shrink = 0,
+        .z_index = 4,
+        .border_bottom_width = 1,
+        .border_bottom_color = floatingDivider(),
+    };
+}
+
+/// Passive chip inside an L1 floating header. The shell already blurs, so this
+/// stays a quiet flat fill.
 pub fn floatingIsland() ui.BoxStyle {
     var style = row(floating_island_height, 2);
     style.width = .{ .fit = .{} };
     style.padding = .{ .left = 4, .right = 4 };
-    style.background = floatingIslandFill();
-    style.glass = theme.chromeIslandGlass();
-    style.border = .{ .radius = floating_island_height / 2, .width = 0.75, .color = theme.glassRim() };
+    style.background = theme.popupInset();
+    style.border = .{ .radius = floating_island_height / 2 };
     return style;
 }
 
-pub fn floatingIslandFill() ui.Color {
-    return theme.current().fg_1.withAlpha(12);
+/// Tool cluster inside an L1 floating header; flat action fill, never glass.
+pub fn floatingIslandAction() ui.BoxStyle {
+    var style = floatingIsland();
+    style.background = theme.popupAction();
+    return style;
 }
 
+/// L0 content-page toolbar: the same single chrome island the workspace and
+/// KVM toolbars use, so a notes tab never nests glass inside glass.
 pub fn workspaceToolbar() ui.BoxStyle {
-    var style = row(toolbar_height, 8);
-    style.background = floatingIslandFill();
-    style.glass = theme.chromeIslandGlass();
-    style.border = .{ .radius = 14, .width = 0.75, .color = theme.glassRim() };
+    var style = shell.floating(theme.widgetTheme(theme.currentName()));
+    style.width = .fill();
+    style.min_width = 0;
+    style.padding = .{ .left = floating_header_padding, .right = 8 };
     return style;
 }
 

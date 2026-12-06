@@ -149,6 +149,14 @@ pub const Search = struct {
         scroll.content.style.flex_shrink = 0;
         try scroll.content.appendChild(cx.allocator, self.list);
         try self.root.appendChild(cx.allocator, scroll.container);
+        // Retained result rows keep their selection fill across publications.
+        try scope.createEffect(.{ .search = self, .publication = try cx.themeSignal(scope) }, struct {
+            fn paint(ctx: anytype) void {
+                _ = ctx.publication.get();
+                const search = ctx.search;
+                for (search.result_rows.items) |row| row.style.set(rowStyle(search.selected_row == row));
+            }
+        }.paint);
         return self;
     }
 
@@ -351,6 +359,7 @@ pub const Search = struct {
     fn drawMessage(self: *Search, message: []const u8) void {
         self.clearRows();
         const text = ui.text(self.cx, message, S.text(13, 400, S.theme.current().fg_2)) catch return;
+        S.theme.bindInk(text, "fg_2");
         self.list.appendChild(self.cx.allocator, text) catch return;
         if (self.active) self.cx.requestRedraw();
     }
@@ -387,11 +396,13 @@ pub const Search = struct {
             try contents.appendChild(cx.allocator, icon);
             const entry = try ui.box(cx, S.stack(6), .{});
             const title = try ui.text(cx, "", S.text(16, 600, S.theme.current().fg_1));
+            S.theme.bindInk(title, "fg_1");
             try title.setTextContent(cx.allocator, hit.title);
             try entry.appendChild(cx.allocator, title);
             const path = try std.mem.join(cx.allocator, "  ›  ", hit.path);
             defer cx.allocator.free(path);
             const location = try ui.text(cx, "", S.text(12, 400, S.theme.current().fg_3));
+            S.theme.bindInk(location, "fg_3");
             try location.setTextContent(cx.allocator, path);
             try entry.appendChild(cx.allocator, location);
             if (hit.excerpt.len != 0) {
@@ -399,6 +410,7 @@ pub const Search = struct {
                 style.wrap = .word;
                 style.max_lines = 2;
                 const excerpt = try ui.text(cx, "", style);
+                S.theme.bindInk(excerpt, "fg_2");
                 try excerpt.setTextContent(cx.allocator, hit.excerpt);
                 try entry.appendChild(cx.allocator, excerpt);
             }

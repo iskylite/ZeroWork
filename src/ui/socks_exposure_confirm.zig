@@ -71,7 +71,13 @@ pub const View = struct {
         self.portaled = modal.portaled;
         self.root.meta.ownership.meta.test_id = "forward.exposure";
         self.card.meta.ownership.meta.test_id = "forward.exposure.card";
-        self.card.setStyleInline(cx.allocator, .{ .width = .{ .px = 430 }, .direction = .column, .background = theme.current().overlay, .border = .{ .radius = 14 } });
+        self.card.setStyleInline(cx.allocator, .{ .width = .{ .px = 430 }, .direction = .column });
+        try scope.createEffect(.{ .cx = cx, .card = self.card, .publication = try cx.themeSignal(scope) }, struct {
+            fn paint(ctx: anytype) void {
+                _ = ctx.publication.get();
+                ctx.card.setStyleInline(ctx.cx.allocator, shellStyle());
+            }
+        }.paint);
         self.frame.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .fill(), .min_height = 0, .direction = .column, .gap = 0 });
         self.frame.setStyleInline(cx.allocator, .{ .padding = ui.Padding.all(20) });
         self.card.behavior.interaction.focusable = true;
@@ -84,6 +90,7 @@ pub const View = struct {
             .color = theme.current().danger_ink,
             .wrap = .word,
         });
+        theme.bindInk(heading, "danger_ink");
         self.heading = heading;
         self.body = try ui.widgets.ScrollArea(.{ .direction = .vertical }).mount(scope, cx);
         self.body.container.style.width = .fill();
@@ -92,7 +99,7 @@ pub const View = struct {
         self.body.content.style.flex_shrink = 0;
         try self.frame.appendChild(cx.allocator, self.body.container);
         const title_row = try ui.box(cx, .{ .width = .fill(), .direction = .row, .align_items = .center, .gap = 8, .flex_shrink = 0 }, .{});
-        try title_row.appendChild(cx.allocator, try ui.iconTint(cx, ui.icons.shield_alert, theme.current().danger_ink, .{ .width = .{ .px = 18 }, .height = .{ .px = 18 }, .flex_shrink = 0 }));
+        try title_row.appendChild(cx.allocator, try theme.icon(cx, ui.icons.shield_alert, "danger_ink", .{ .width = .{ .px = 18 }, .height = .{ .px = 18 }, .flex_shrink = 0 }));
         try title_row.appendChild(cx.allocator, heading);
         try self.body.content.appendChild(cx.allocator, title_row);
         const intro = try ui.text(cx, "转发将绑定到 0.0.0.0。局域网内的其他设备可以访问此监听端口。", .{
@@ -101,11 +108,13 @@ pub const View = struct {
             .wrap = .word,
             .line_height = 1.45,
         });
+        theme.bindInk(intro, "fg_2");
         self.intro = intro;
         intro.style.margin = .{ .top = 8, .bottom = 0, .left = 0, .right = 0 };
         try self.body.content.appendChild(cx.allocator, intro);
 
         self.bind_text = try ui.text(cx, "绑定地址：0.0.0.0", .{ .font_size = 11.5, .color = theme.current().fg_1, .use_monospace_font = true });
+        theme.bindInk(self.bind_text, "fg_1");
         if (self.bind_text.getText()) |copy| {
             var wrapped = copy;
             wrapped.wrap = .word;
@@ -247,8 +256,21 @@ pub const View = struct {
     }
 };
 
+/// Floating pane shell: shared pane glass, 14pt radius and pane shadow. Republished
+/// from the theme publication so a palette switch repaints this dialog in place.
+fn shellStyle() ui.BoxStyle {
+    return .{ .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 14 }, .shadow = theme.floatingPaneShadow() };
+}
+
+/// Action recipe; the danger fill keeps a readable ink on every imported palette.
+fn actionStyle(danger: bool) @FieldType(ui.widgets.ControlShellConfig, "style") {
+    const fill = if (danger) theme.current().danger_ink else theme.current().well;
+    return .{ .width = .{ .px = 112 }, .height = .{ .px = 34 }, .background = fill, .text_color = if (danger) theme.actionForeground(fill) else theme.current().fg_1, .font_size = 12, .corner_radius = 8, .border_width = 0 };
+}
+
 fn button(self: *View, parent: *ui.Node, label: []const u8, comptime danger: bool) !*ui.Node {
-    const node = try ui.widgets.Button(.{ .label = label, .variant = @as(ui.widgets.ButtonVariant, if (danger) .danger else .secondary), .base_style = .{ .width = .{ .px = 112 }, .height = .{ .px = 34 }, .background = if (danger) theme.current().danger_ink else theme.current().well, .text_color = if (danger) ui.Color.WHITE else theme.current().fg_1, .font_size = 12, .corner_radius = 8, .border_width = 0 }, .on_click = self.cx.on(View, self, if (danger) View.onConfirmClick else View.onCancelClick), .on_event = if (danger) pointerOnly else null }).mount(self.scope, self.cx);
+    const base_style = try theme.paintSignal(@FieldType(ui.widgets.ControlShellConfig, "style"), self.cx, self.scope, actionStyle, .{danger});
+    const node = try ui.widgets.Button(.{ .label = label, .variant = @as(ui.widgets.ButtonVariant, if (danger) .danger else .secondary), .base_style = base_style, .on_click = self.cx.on(View, self, if (danger) View.onConfirmClick else View.onCancelClick), .on_event = if (danger) pointerOnly else null }).mount(self.scope, self.cx);
     node.meta.ownership.meta.test_id = if (danger) "forward.exposure.confirm" else "forward.exposure.cancel";
     try parent.appendChild(self.cx.allocator, node);
     return node;

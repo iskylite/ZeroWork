@@ -4,8 +4,10 @@ const ui = @import("ui");
 const theme = @import("app_theme.zig");
 pub const width: f32 = 288;
 pub const ButtonStyle = @FieldType(ui.widgets.ControlShellConfig, "style");
+/// Floating confirmation shell: the shared pane optics, radius and shadow, so a
+/// theme switch repaints this popup exactly like every other floating surface.
 pub fn chrome(_: *const ui.ThemeTokens) ui.BoxStyle {
-    return .{ .background = theme.current().overlay.withAlpha(255), .border = .{ .width = 0, .radius = 10 }, .corner_radius = 10, .padding = .{}, .shadows = ui.ShadowList.of(&.{ .{ .offset_y = 8, .blur = 24, .color = ui.arb.hexA(0x000000, 0.13) }, .{ .offset_y = 2, .blur = 6, .color = ui.arb.hexA(0x000000, 0.13) } }) };
+    return .{ .background = theme.current().overlay.withAlpha(255), .glass = theme.floatingPaneGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 14 }, .corner_radius = 14, .clip_shape = .{ .rounded_rect = 14 }, .hit_shape = .{ .rounded_rect = 14 }, .padding = .{}, .shadows = ui.ShadowList.of(&.{theme.floatingPaneShadow()}) };
 }
 pub fn panel(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .fit = .{} }, .min_width = 0, .direction = .column, .padding = ui.Padding.all(12), .gap = 4, .flex_shrink = 0 };

@@ -209,7 +209,9 @@ pub fn mountPage(cx: *ui.Cx, scope: *ui.Scope, controller: *Controller, hooks: H
     try help.trigger.appendChild(cx.allocator, help_button);
     try header.appendChild(cx.allocator, help.wrapper);
     try root.appendChild(cx.allocator, header);
-    const scroll = try ui.widgets.ScrollArea(.{ .direction = .vertical, .rubber_band_y = false }).mount(scope, cx);
+    // Settings read as a page, so wheel steps ease in instead of snapping. The
+    // flag stays off elsewhere: transcripts and logs must track the wheel.
+    const scroll = try ui.widgets.ScrollArea(.{ .direction = .vertical, .rubber_band_y = false, .wheel_smoothing = true }).mount(scope, cx);
     scroll.container.style.flex = 1;
     scroll.container.style.flex_shrink = 1;
     scroll.container.meta.ownership.meta.test_id = "settings.viewport";

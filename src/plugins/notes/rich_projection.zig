@@ -23,6 +23,8 @@ pub const MarkKind = enum {
     inline_code,
     code_body,
     syntax,
+    quote_text,
+    completed_task,
 };
 
 pub const Mark = struct { range: Range, kind: MarkKind };
@@ -174,19 +176,32 @@ fn attributes(options: Options, marks: MarkCount) TextSpan {
     const inline_code = marks[@backingInt(MarkKind.inline_code)] != 0;
     const code_body = marks[@backingInt(MarkKind.code_body)] != 0;
     const link = marks[@backingInt(MarkKind.link)] != 0;
+    const completed_task = marks[@backingInt(MarkKind.completed_task)] != 0;
+    const quote_text = marks[@backingInt(MarkKind.quote_text)] != 0;
     style.use_italic_font = marks[@backingInt(MarkKind.emphasis)] != 0;
-    style.strikethrough = marks[@backingInt(MarkKind.strikethrough)] != 0;
-    style.font_weight = if (marks[@backingInt(MarkKind.strong)] != 0) 650 else null;
+    style.strikethrough = marks[@backingInt(MarkKind.strikethrough)] != 0 or completed_task;
+    style.font_weight = if (marks[@backingInt(MarkKind.strong)] != 0) 700 else null;
     style.underline = link;
     style.use_monospace_font = inline_code or code_body;
-    style.color = if (marks[@backingInt(MarkKind.syntax)] != 0) options.rule_color else if (inline_code or code_body) options.code_color else if (link) options.link_color else null;
+    style.color = if (marks[@backingInt(MarkKind.syntax)] != 0)
+        options.text_color.withAlpha(90)
+    else if (completed_task)
+        options.text_color.withAlpha(130)
+    else if (inline_code or code_body)
+        options.code_color
+    else if (link)
+        options.link_color
+    else if (quote_text)
+        options.text_color.withAlpha(185)
+    else
+        null;
     if (inline_code) {
         style.bg_color = options.code_bg;
-        style.inline_box_padding_left = 3;
-        style.inline_box_padding_right = 3;
+        style.inline_box_padding_left = 5;
+        style.inline_box_padding_right = 5;
         style.inline_box_inset_top = 1;
         style.inline_box_inset_bottom = 1;
-        style.inline_box_corner_radius = 3;
+        style.inline_box_corner_radius = 4;
     }
     return style;
 }
@@ -252,6 +267,7 @@ pub fn deinit(line: LiveLine, a: std.mem.Allocator) void {
 
 pub const Interaction = struct {
     source_mode: bool = false,
+    reading_mode: bool = false,
     /// A physical line containing marked input must use native composition
     /// geometry without hiding any source characters.
     composing: ?Range = null,
@@ -386,6 +402,7 @@ fn localize(range: anytype, line: Range) ?Range {
 }
 
 fn revealed(range: anytype, interaction: Interaction) bool {
+    if (interaction.reading_mode) return false;
     // A fully typed construct should immediately look formatted at its end.
     // Reveal delimiters when moving into them, or selecting part of them;
     // a selection of the whole construct need not alter its visual layout.
@@ -480,6 +497,28 @@ fn contains(range: markdown.Range, byte: usize) bool {
     return byte >= range.start and byte < range.end;
 }
 
+pub fn quoteDepth(parsed: *const markdown.Parsed, block: ?usize) usize {
+    var depth: usize = 0;
+    var ancestor = block;
+    while (ancestor) |index| {
+        const node = parsed.nodes[index];
+        if (node.kind == .block_quote) depth += 1;
+        ancestor = node.parent;
+    }
+    return depth;
+}
+
+pub fn listDepth(parsed: *const markdown.Parsed, block: ?usize) usize {
+    var depth: usize = 0;
+    var ancestor = block;
+    while (ancestor) |index| {
+        const node = parsed.nodes[index];
+        if (node.kind == .list_item) depth += 1;
+        ancestor = node.parent;
+    }
+    return depth;
+}
+
 fn itemForLine(parsed: *const markdown.Parsed, block: ?usize, extent: Range) ?markdown.Node {
     var ancestor = block;
     while (ancestor) |index| {
@@ -534,6 +573,11 @@ fn projectListMarker(a: std.mem.Allocator, parsed: *const markdown.Parsed, item:
             try markSyntax(a, marks, replacements, extent, span, true);
         } else if (localize(span, extent)) |range| {
             try replacements.append(a, .{ .range = range, .visible = if (item.task_checked) "☑" else "☐" });
+        }
+        if (item.task_checked) {
+            if (localize(.{ .start = marker.end, .end = extent.end }, extent)) |rest| {
+                try marks.append(a, .{ .range = rest, .kind = .completed_task });
+            }
         }
         return;
     }
@@ -921,6 +965,43 @@ pub const SourceCommand = struct {
         a.free(self.insert);
     }
 };
+
+/// Tab / Shift+Tab indentation for list items and code blocks.
+pub fn tabIndent(a: std.mem.Allocator, parsed: *const markdown.Parsed, source: []const u8, caret: usize, backwards: bool) !?SourceCommand {
+    const index = parsed.lineAt(caret) orelse return null;
+    const line = parsed.lines[index];
+    const block_id = line.block orelse return null;
+    const block = parsed.nodes[block_id];
+    const in_code = line.role == .fence_body or block.kind == .indented_code;
+    const in_list = !in_code and listDepth(parsed, block_id) > 0;
+    if (!in_code and !in_list) return null;
+
+    const line_start = line.content.start;
+    if (backwards) {
+        const raw = line.content.text(source);
+        var remove: usize = 0;
+        if (raw.len > 0 and raw[0] == '\t') {
+            remove = 1;
+        } else {
+            while (remove < 2 and remove < raw.len and raw[remove] == ' ') remove += 1;
+        }
+        if (remove == 0) return null;
+        const next_caret = if (caret > line_start + remove) caret - remove else line_start;
+        return .{
+            .range = .{ .start = line_start, .end = line_start + remove },
+            .insert = try a.alloc(u8, 0),
+            .caret = next_caret,
+        };
+    }
+
+    const insert_at = if (in_list) line_start else caret;
+    const spaces = try a.dupe(u8, "  ");
+    return .{
+        .range = .{ .start = insert_at, .end = insert_at },
+        .insert = spaces,
+        .caret = caret + spaces.len,
+    };
+}
 
 /// Enter in a live table creates a row instead of tearing the current cell
 /// into unrelated paragraphs. Preserve the table's physical EOL and outer
@@ -1409,6 +1490,22 @@ pub fn projectParsedLine(
             if (descriptor.role == .fence_open or descriptor.role == .fence_close) font.size = options.code_font_size;
         },
         else => {
+            const q_depth = quoteDepth(parsed, descriptor.block);
+            if (q_depth > 0) {
+                const quote_prefix_end = if (itemForLine(parsed, descriptor.block, extent)) |item|
+                    item.syntax.opening.?.start
+                else
+                    descriptor.visible.start;
+                if (quote_prefix_end > descriptor.content.start) {
+                    const q_span: markdown.Range = .{ .start = descriptor.content.start, .end = quote_prefix_end };
+                    const caret_on_prefix = !interaction.reading_mode and if (interaction.caret) |caret| caret >= q_span.start and caret <= q_span.end else false;
+                    const anchor_on_prefix = !interaction.reading_mode and if (interaction.anchor) |anchor| anchor >= q_span.start and anchor <= q_span.end else false;
+                    try markSyntax(a, &marks, &replacements, extent, q_span, caret_on_prefix or anchor_on_prefix);
+                }
+                if (localize(descriptor.visible, extent)) |vis| {
+                    try marks.append(a, .{ .range = vis, .kind = .quote_text });
+                }
+            }
             if (itemForLine(parsed, descriptor.block, extent)) |item| {
                 try projectListMarker(a, parsed, item, extent, raw_line, interaction, &marks, &replacements);
             } else if (options.standalone_tasks and descriptor.role == .normal) {
@@ -1419,6 +1516,11 @@ pub fn projectParsedLine(
                         } else if (localize(task.marker, extent)) |range| {
                             try replacements.append(a, .{ .range = range, .visible = if (task.checked) "☑" else "☐" });
                         }
+                        if (task.checked) {
+                            if (localize(.{ .start = task.marker.end, .end = extent.end }, extent)) |rest| {
+                                try marks.append(a, .{ .range = rest, .kind = .completed_task });
+                            }
+                        }
                     };
                 };
             }
@@ -1426,17 +1528,19 @@ pub fn projectParsedLine(
                 const node = parsed.nodes[slot];
                 switch (node.kind) {
                     .heading => {
-                        const scale = [_]f32{ 1.0, 1.45, 1.28, 1.18, 1.12, 1.06, 1.0 };
+                        const scale = [_]f32{ 1.0, 1.85, 1.50, 1.28, 1.14, 1.04, 1.0 };
                         // An ATX marker at the insertion point is editable text,
                         // even when the whole line is just "#" or "## ". Its end
                         // is exactly the caret position after typing. A strict
                         // interior hit would hide what the user has just typed.
-                        const typing_open = if (node.syntax.opening) |open|
-                            if (interaction.caret) |caret| caret >= open.start and caret <= open.end else false
-                        else
-                            false;
+                        const typing_open = if (!interaction.reading_mode) blk: {
+                            break :blk if (node.syntax.opening) |open|
+                                if (interaction.caret) |caret| caret >= open.start and caret <= open.end else false
+                            else
+                                false;
+                        } else false;
                         if (!(typing_open and node.content.len() == 0))
-                            font = .{ .size = options.base_font_size * scale[node.heading_level], .weight = 650 };
+                            font = .{ .size = options.base_font_size * scale[node.heading_level], .weight = 700 };
                         if (typing_open) {
                             if (node.syntax.opening) |open| try markSyntax(a, &marks, &replacements, extent, open, true);
                             if (node.syntax.closing) |close| try markSyntax(a, &marks, &replacements, extent, close, revealed(close, interaction));
@@ -1468,7 +1572,7 @@ test "rich projection uses the Note parser and preserves source during IME" {
     defer deinit(heading, a);
     try std.testing.expectEqualStrings("研究 数据", heading.text);
     try std.testing.expect(heading.font_size > options.base_font_size);
-    try std.testing.expectEqual(@as(?u16, 650), heading.spans[0].font_weight);
+    try std.testing.expectEqual(@as(?u16, 700), heading.spans[0].font_weight);
     const doc_link = (try projectParsedLine(a, &parsed, 2, head.len + 2, link, options, .{})).?;
     defer deinit(doc_link, a);
     try std.testing.expectEqualStrings("文档 与 [无效][missing]", doc_link.text);
@@ -1606,7 +1710,7 @@ test "rich projection flattens nested marks without moving UTF-8 source" {
     defer deinit(line, a);
     try std.testing.expectEqualStrings("中🧪文", line.text);
     try std.testing.expectEqual(@as(usize, 3), line.spans.len);
-    try std.testing.expectEqual(@as(?u16, 650), line.spans[1].font_weight);
+    try std.testing.expectEqual(@as(?u16, 700), line.spans[1].font_weight);
     try std.testing.expect(line.spans[1].use_italic_font);
     try std.testing.expectEqual(@as(usize, 3), line.sourceToDisplay(6));
     try std.testing.expectEqual(@as(usize, 6), line.displayToSource(3));
@@ -1707,4 +1811,38 @@ test "notes math recognition keeps formula syntax visible as source in the curre
     const literal = (try projectParsedLine(a, &parsed, 3, block.content.start, original_body, .{}, .{})).?;
     defer deinit(literal, a);
     try std.testing.expectEqualStrings("\\frac{1}{\\sqrt{2}}", literal.text);
+}
+
+test "rich projection supports blockquote hiding, completed task strike, and tab indentation" {
+    const a = std.testing.allocator;
+    const source = "> 引用正文\n\n- [x] 已完成\n- 列表项\n\n```zig\nconst x = 1;\n```\n";
+    var parsed = try markdown.parse(a, source, .{});
+    defer parsed.deinit();
+
+    const quote_line = (try projectParsedLine(a, &parsed, 0, 0, "> 引用正文", .{}, .{})).?;
+    defer deinit(quote_line, a);
+    try std.testing.expectEqualStrings("引用正文", quote_line.text);
+    try std.testing.expectEqual(@as(usize, 1), quoteDepth(&parsed, parsed.lines[0].block));
+
+    const task_start = parsed.lines[2].raw.start;
+    const task_line = (try projectParsedLine(a, &parsed, 2, task_start, "- [x] 已完成", .{}, .{})).?;
+    defer deinit(task_line, a);
+    try std.testing.expectEqualStrings("☑ 已完成", task_line.text);
+    var has_strike = false;
+    for (task_line.spans) |span| if (span.strikethrough) {
+        has_strike = true;
+    };
+    try std.testing.expect(has_strike);
+
+    const list_caret = parsed.lines[3].visible.start;
+    const indent_list = (try tabIndent(a, &parsed, source, list_caret, false)).?;
+    defer indent_list.deinit(a);
+    try std.testing.expectEqualStrings("  ", indent_list.insert);
+    try std.testing.expectEqual(parsed.lines[3].content.start, indent_list.range.start);
+
+    const code_caret = parsed.lines[6].visible.start;
+    const indent_code = (try tabIndent(a, &parsed, source, code_caret, false)).?;
+    defer indent_code.deinit(a);
+    try std.testing.expectEqualStrings("  ", indent_code.insert);
+    try std.testing.expectEqual(code_caret, indent_code.range.start);
 }

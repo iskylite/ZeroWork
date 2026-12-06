@@ -213,13 +213,25 @@ pub const View = struct {
         self.pending = try ui.widgets.Button(.{ .variant = .secondary, .a11y_label = "继续处理待办请求", .base_style = S.pending(), .on_click = cx.on(View, self, reopen) }).mount(scope, cx);
         for (self.pending.children.items) |child| child.setDisplay(.none);
         self.pending.meta.ownership.meta.test_id = "ai.interaction.pending";
-        self.pending.setStyleInline(cx.allocator, .{ .position = .absolute, .inset = .{ .right = .{ .px = 14 }, .bottom = .{ .percent = 100 } }, .margin = .{ .bottom = 8 }, .height = .{ .px = 26 }, .width = .{ .fit = .{} }, .max_width = 332, .direction = .row, .align_items = .center, .gap = 6, .padding = .{ .left = 8, .right = 8 }, .background = S.theme.current().surface_2, .border = .{ .radius = 8 }, .z_index = 2, .shadows = ui.ShadowList.of(&.{.{ .color = ui.Color.rgba(0, 0, 0, 64), .blur = 12, .offset_y = 4 }}) });
+        self.pending.setStyleInline(cx.allocator, pendingChrome());
         try self.pending.appendChild(cx.allocator, try ui.iconTint(cx, ui.icons.clock, S.theme.current().accent, S.icon(13)));
         self.pending_label = try self.label(self.pending, "", S.text(11, 16, 400, false));
         self.pending_label.setStyleInline(cx.allocator, .{ .width = .{ .fit = .{} }, .flex = 0 });
         try self.pending.appendChild(cx.allocator, try ui.iconTint(cx, ui.icons.chevron_right, S.theme.current().fg_2, S.icon(12)));
+        // The retained subtree repaints from the theme publication, so a palette
+        // switch lands here even while no request is being updated.
+        try scope.createEffect(.{ .view = self, .publication = try cx.themeSignal(scope) }, struct {
+            fn paint(ctx: anytype) void {
+                _ = ctx.publication.get();
+                ctx.view.paint();
+            }
+        }.paint);
         self.show();
         return self;
+    }
+    /// Postponed-request chip chrome; its elevation colour follows the theme.
+    fn pendingChrome() ui.BoxStyle {
+        return .{ .position = .absolute, .inset = .{ .right = .{ .px = 14 }, .bottom = .{ .percent = 100 } }, .margin = .{ .bottom = 8 }, .height = .{ .px = 26 }, .width = .{ .fit = .{} }, .max_width = 332, .direction = .row, .align_items = .center, .gap = 6, .padding = .{ .left = 8, .right = 8 }, .background = S.theme.current().surface_2, .border = .{ .radius = 8 }, .z_index = 2, .shadows = ui.ShadowList.of(&.{.{ .color = S.theme.current().shadow, .blur = 12, .offset_y = 4 }}) };
     }
     fn label(self: *View, parent: *ui.Node, value: []const u8, style: ui.TextStyle) !*ui.Node {
         const node = try ui.text(self.cx, "", style);
@@ -476,7 +488,7 @@ pub const View = struct {
         self.command.setBackground(colors.surface_2);
         self.impact.setTextColor(colors.fg_2);
         self.error_label.setTextColor(colors.danger_ink);
-        self.pending.setBackground(colors.surface_2);
+        self.pending.setStyleInline(self.cx.allocator, pendingChrome());
         self.custom.node.setBackground(colors.surface_2);
     }
     fn release(self: *View) void {

@@ -30,6 +30,13 @@ pub const Callbacks = struct {
 
 const Item = struct { target: Target, revision: u64, title: []const u8, path: []const u8, parent: ?model.FolderId, deleted_at: ?i64 };
 
+/// Scrim behind the management dialog; derived from the live palette on every
+/// publication instead of a captured mount-time color.
+fn barrierColor() ui.Color {
+    const colors = S.theme.current();
+    return ui.Color.rgba(colors.fg_1.r, colors.fg_1.g, colors.fg_1.b, 26);
+}
+
 fn folderPath(a: std.mem.Allocator, library: model.Library, folder: ?model.FolderId) ![]const u8 {
     const id = folder orelse return a.dupe(u8, library.name);
     const entry = library.folders[library.folderIndex(id) orelse return error.Unavailable];
@@ -144,11 +151,20 @@ pub const Manager = struct {
             .width = @as(f32, 420),
             .managed_focus = false,
             .background = colors.overlay,
-            .overlay_color = ui.Color.rgba(colors.fg_1.r, colors.fg_1.g, colors.fg_1.b, 26),
+            .overlay_color = barrierColor(),
             .close_on_overlay = false,
             .enter_transition = .none,
             .exit_transition = .none,
         }).mount(scope, cx);
+        // The dialog and its barrier keep their mount-time fills, so publications
+        // repaint both here.
+        try scope.createEffect(.{ .dialog = modal.dialog, .barrier = modal.overlay, .publication = try cx.themeSignal(scope) }, struct {
+            fn paint(ctx: anytype) void {
+                _ = ctx.publication.get();
+                ctx.dialog.setBackground(S.theme.current().overlay);
+                ctx.barrier.setBackground(barrierColor());
+            }
+        }.paint);
         self.dialog = modal.dialog;
         modal.dialog.meta.ownership.meta.test_id = "notes.management";
         if (!modal.portaled) try root.appendChild(cx.allocator, modal.overlay);
@@ -159,6 +175,7 @@ pub const Manager = struct {
         const content = try ui.box(cx, S.stack(12), .{});
         try modal.body.appendChild(a, content);
         self.heading = try ui.text(cx, "", S.text(18, 650, colors.fg_1));
+        S.theme.bindInk(self.heading, "fg_1");
         self.heading.setStyleInline(a, .{ .width = .fill(), .padding = .{ .right = 28 } });
         try content.appendChild(a, self.heading);
         const close = try ui.widgets.Button(.{
@@ -174,6 +191,7 @@ pub const Manager = struct {
         close.meta.ownership.meta.test_id = "notes.management.close";
         try modal.dialog.appendChild(a, close);
         self.description = try ui.text(cx, "", S.text(14, 400, colors.fg_2));
+        S.theme.bindInk(self.description, "fg_2");
         try content.appendChild(a, self.description);
         const name = try ui.widgets.Input(.{ .value = self.name, .label_text = "名称", .growable = true, .on_submit = cx.on(Manager, self, submitted) }).mountResult(scope, cx);
         self.name_box = name.node;
@@ -181,6 +199,7 @@ pub const Manager = struct {
         self.name_input.setStyleInline(a, .{ .height = .{ .px = 38 }, .border = .{ .radius = 7 } });
         try content.appendChild(a, self.name_box);
         self.restore_hint = try ui.text(cx, "不会覆盖现有目录。", S.text(12, 400, colors.fg_3));
+        S.theme.bindInk(self.restore_hint, "fg_3");
         try content.appendChild(a, self.restore_hint);
         self.scroll = try ui.widgets.ScrollArea(.{ .rubber_band_y = false }).mount(scope, cx);
         self.list_box = self.scroll.container;
@@ -189,6 +208,7 @@ pub const Manager = struct {
         try self.scroll.content.appendChild(a, self.list);
         try content.appendChild(a, self.list_box);
         self.problem = try ui.text(cx, "", S.text(12, 400, S.theme.current().warn_ink));
+        S.theme.bindInk(self.problem, "warn_ink");
         self.problem.meta.ownership.meta.test_id = "notes.management.error";
         try content.appendChild(a, self.problem);
         const footer = try ui.box(cx, S.row(34, 12), .{});
@@ -388,7 +408,9 @@ pub const Manager = struct {
     }
 
     fn addEmpty(self: *Manager, message: []const u8) !void {
-        try self.list.appendChild(self.cx.allocator, try ui.text(self.cx, message, S.text(13, 400, S.theme.current().fg_2)));
+        const text = try ui.text(self.cx, message, S.text(13, 400, S.theme.current().fg_2));
+        S.theme.bindInk(text, "fg_2");
+        try self.list.appendChild(self.cx.allocator, text);
     }
 
     fn showError(self: *Manager, err: anyerror) void {

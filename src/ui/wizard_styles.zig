@@ -20,8 +20,22 @@ pub fn availableModalHeight(window_height: f32, compact: bool) f32 {
     return @max(1, window_height - @as(f32, if (compact) 48 else 32));
 }
 
+/// Theme-owned shell fields. The shell republishes exactly these when the global
+/// palette changes, so its geometry stays owned by the viewport projection.
+pub fn panelSurface() ui.BoxStyle {
+    return .{ .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .shadow = theme.floatingPaneShadow(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 14 } };
+}
 pub fn panel(_: *const ui.ThemeTokens) ui.BoxStyle {
-    return .{ .width = .{ .px = width }, .height = .{ .px = max_height }, .max_height = max_height, .padding = .{}, .gap = 0, .direction = .column, .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .shadow = theme.floatingPaneShadow(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 14 }, .overflow_hidden = true, .flex_shrink = 0 };
+    var style = panelSurface();
+    style.width = .{ .px = width };
+    style.height = .{ .px = max_height };
+    style.max_height = max_height;
+    style.padding = .{};
+    style.gap = 0;
+    style.direction = .column;
+    style.overflow_hidden = true;
+    style.flex_shrink = 0;
+    return style;
 }
 pub fn editorSlot(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{ .width = .fill(), .height = .fill(), .min_height = 0, .flex = 1, .flex_shrink = 1, .direction = .column, .gap = 0 };

@@ -68,8 +68,11 @@ pub const View = struct {
             .overflow = .hidden,
         }, .{});
         root.setStyleInline(cx.allocator, S.floatingSurface());
+        // The shell is the one L1 material owner; the policy keeps its glass,
+        // rim, shadow and layer alpha on every publication.
+        @import("../../ui/layer_materials.zig").card(root, .overlay);
         root.meta.ownership.meta.test_id = "notes.floating";
-        const header = try ui.box(cx, .{ .width = .fill(), .direction = .column, .flex_shrink = 0, .z_index = 4 }, .{});
+        const header = try ui.box(cx, S.floatingHeader(), .{});
         header.meta.ownership.meta.test_id = "notes.floating.header";
         try header.children.ensureUnusedCapacity(cx.allocator, 2);
         try root.appendChild(cx.allocator, header);
@@ -112,13 +115,13 @@ pub const View = struct {
             .flex_shrink = 0,
         }, .{});
         actions.meta.ownership.meta.test_id = "notes.floating.actions";
-        const editing = try ui.box(cx, S.floatingIsland(), .{});
+        const editing = try ui.box(cx, S.floatingIslandAction(), .{});
         editing.meta.ownership.meta.component_name = "WorkspaceGlass";
         editing.meta.ownership.meta.test_id = "notes.floating.editing";
         editing.setDisplay(.none);
         try editing.children.ensureUnusedCapacity(cx.allocator, 6);
         try actions.appendChild(cx.allocator, editing);
-        const document = try ui.box(cx, S.floatingIsland(), .{});
+        const document = try ui.box(cx, S.floatingIslandAction(), .{});
         document.meta.ownership.meta.component_name = "WorkspaceGlass";
         document.meta.ownership.meta.test_id = "notes.floating.document";
         try actions.appendChild(cx.allocator, document);
@@ -128,11 +131,11 @@ pub const View = struct {
         const directory_tools = try ui.box(cx, .{ .direction = .row, .gap = 2, .align_items = .center, .flex_shrink = 0 }, .{});
         try directory_tools.children.ensureUnusedCapacity(cx.allocator, 2);
         try document.appendChild(cx.allocator, directory_tools);
-        const window_tools = try ui.box(cx, S.floatingIsland(), .{});
+        const window_tools = try ui.box(cx, S.floatingIslandAction(), .{});
         window_tools.meta.ownership.meta.component_name = "WorkspaceGlass";
         window_tools.meta.ownership.meta.test_id = "notes.floating.window";
         try actions.appendChild(cx.allocator, window_tools);
-        const more = try ui.box(cx, S.floatingIsland(), .{});
+        const more = try ui.box(cx, S.floatingIslandAction(), .{});
         more.meta.ownership.meta.component_name = "WorkspaceGlass";
         more.setDisplay(.none);
         try header_row.appendChild(cx.allocator, more);
@@ -450,6 +453,11 @@ pub const View = struct {
                     .right = .{ .px = S.floating_header_gap },
                 } else .{},
                 .flex_wrap = if (compact) .wrap else .no_wrap,
+                // Compact tools float over the document, so the row keeps a flat
+                // plate from the theme instead of a forced opaque overlay.
+                .background = if (compact) theme.current().overlay else ui.Color.TRANSPARENT,
+                .padding = if (compact) .{ .left = 6, .right = 6, .top = 6, .bottom = 6 } else .{},
+                .border = .{ .radius = if (compact) 14 else 0, .width = 0, .color = ui.Color.TRANSPARENT },
             });
             changed = true;
         }
@@ -498,18 +506,18 @@ pub const View = struct {
             self.theme_version = self.cx.theme_version;
             const colors = theme.current();
             self.root.setStyleInline(self.cx.allocator, S.floatingSurface());
+            self.header.setStyleInline(self.cx.allocator, S.floatingHeader());
             self.title.setTextColor(colors.fg_2);
             _ = self.title_icon.setTint(colors.accent);
-            for ([_]*ui.Node{ breadcrumb, self.more, self.header_slots.editing, self.header_slots.document.parent.?, self.window_tools }) |island| {
-                island.setStyleInline(self.cx.allocator, .{
-                    .background = if (compact and island.parent == self.actions)
-                        ui.Color.lerp(colors.overlay.withAlpha(255), colors.fg_1, 12.0 / 255.0)
-                    else
-                        S.floatingIslandFill(),
-                    .glass = theme.chromeIslandGlass(),
-                    .border = .{ .radius = S.floating_island_height / 2, .width = 0.75, .color = theme.glassRim() },
-                });
-            }
+            // Flat header controls: the shell owns the only glass plate.
+            for ([_]struct { node: *ui.Node, style: ui.BoxStyle }{
+                .{ .node = breadcrumb, .style = S.floatingIsland() },
+                .{ .node = self.more, .style = S.floatingIslandAction() },
+                .{ .node = self.header_slots.editing, .style = S.floatingIslandAction() },
+                .{ .node = self.header_slots.document.parent.?, .style = S.floatingIslandAction() },
+                .{ .node = self.window_tools, .style = S.floatingIslandAction() },
+            }) |island| island.node.setStyleInline(self.cx.allocator, .{ .background = island.style.background, .border = island.style.border });
+            self.actions.setStyleInline(self.cx.allocator, .{ .background = if (compact) colors.overlay else ui.Color.TRANSPARENT });
         }
         return changed;
     }
