@@ -733,7 +733,7 @@ test "workspace glass preferences persist and merge without losing blur" {
     var runtime = try RuntimeConfig.loadOrDefault(std.testing.io, tmp.dir, std.testing.allocator, "config.toml");
     defer runtime.deinit();
     try std.testing.expectEqual(.comfortable, runtime.value.ui.density);
-    try std.testing.expectEqual(.blend_theme, runtime.value.ui.materials.surface_style);
+    try std.testing.expectEqual(.modern, runtime.value.ui.materials.surface_style);
     try runtime.updateSetting(std.testing.io, tmp.dir, "ui.materials", "blur_px", .{ .unsigned = 28 });
     try runtime.updateSetting(std.testing.io, tmp.dir, "ui.materials", "surface_style", .{ .text = "modern" });
     try runtime.updateSetting(std.testing.io, tmp.dir, "ui", "density", .{ .text = "compact" });

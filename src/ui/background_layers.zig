@@ -121,7 +121,9 @@ pub const View = struct {
             const fill = paint_maybe.?;
             const rect = source.globalRect();
             const wide = if (index == 2) self.terminal_p3_backing else null;
-            var visible = rect.w > 0 and rect.h > 0 and index != 0 and (index != 2 or wide != null);
+            // The terminal content area always owns its own canvas fill. Leaving
+            // it hidden would expose the veil's app base through the card.
+            var visible = rect.w > 0 and rect.h > 0 and index != 0;
             var ancestor: ?*ui.Node = source;
             while (ancestor) |node| : (ancestor = node.parent) {
                 if (node.style.display == .none) visible = false;
@@ -141,7 +143,9 @@ pub const View = struct {
                 needs_layout = true;
                 fill.setStyleInline(self.cx.allocator, .{ .width = .{ .px = rect.w }, .height = .{ .px = rect.h }, .inset = .{ .left = .{ .px = rect.x - origin.x }, .top = .{ .px = rect.y - origin.y } } });
             }
-            const color = wide orelse theme.baseColors().surface_1.withAlpha(255);
+            // The terminal content area is the only fill that owns the card's
+            // base color; its P3 backing replaces the palette terminal color.
+            const color = wide orelse (if (index == 2) theme.baseColors().terminal else theme.baseColors().surface_1).withAlpha(255);
             fill.setPaintDisplayP3(wide != null);
             if (!ui.Color.eql(fill.getBackground(), color)) fill.setBackground(color);
             if (fill.style.effectiveRadius() != source.style.effectiveRadius()) fill.setStyle(self.cx.allocator, .corner_radius, .{ .all = source.style.effectiveRadius() });
@@ -172,7 +176,7 @@ pub const View = struct {
         try scope.createEffect(.{ .cx = self.cx, .target = target, .kind = kind, .publication = try self.cx.themeSignal(scope) }, struct {
             fn paint(ctx: anytype) void {
                 _ = ctx.publication.get();
-                ctx.target.setStyleInline(ctx.cx.allocator, .{ .glass = ctx.kind.params(), .border_width = 0.75, .border_color = theme.glassRim() });
+                ctx.target.setStyleInline(ctx.cx.allocator, .{ .glass = ctx.kind.params(), .border_width = theme.glassRimWidth(), .border_color = theme.glassRim() });
             }
         }.paint);
     }
@@ -181,7 +185,10 @@ pub const View = struct {
         try materials.validate();
         const background = materials.background;
         var hash = std.hash.Wyhash.init(0);
-        std.hash.autoHash(&hash, .{ if (texture) |image| image.id else @as(u32, 0), if (texture) |image| image.width else @as(u32, 0), if (texture) |image| image.height else @as(u32, 0), if (texture) |image| image.repeating else null, background.enabled, @as(u32, @bitCast(width)), @as(u32, @bitCast(height)), background.fit, background.alignment_x, background.alignment_y, @as(u32, @bitCast(background.transparency)), materials.blur_px, theme.baseColors().app });
+        // Shell fills repaint from surface_1/terminal, and glass recipes follow
+        // the surface style; a palette or style change must repaint the canvas.
+        const base = theme.baseColors();
+        std.hash.autoHash(&hash, .{ if (texture) |image| image.id else @as(u32, 0), if (texture) |image| image.width else @as(u32, 0), if (texture) |image| image.height else @as(u32, 0), if (texture) |image| image.repeating else null, background.enabled, @as(u32, @bitCast(width)), @as(u32, @bitCast(height)), background.fit, background.alignment_x, background.alignment_y, @as(u32, @bitCast(background.transparency)), materials.blur_px, materials.surface_style, base.app, base.surface_1, base.terminal });
         const fingerprint = hash.final();
         if (self.fingerprint == fingerprint) return;
         // Apply the one canvas alpha only when effective material changes.
@@ -193,6 +200,7 @@ pub const View = struct {
             self.blur.setDisplay(.none);
             self.veil.setDisplay(.flex);
             self.fingerprint = fingerprint;
+            self.repaintShell();
             return;
         }
         const image = texture.?;
@@ -237,7 +245,13 @@ pub const View = struct {
         // Only this background group is translucent; image blur is shared once.
         self.root.setDisplay(.flex);
         self.fingerprint = fingerprint;
+        self.repaintShell();
         self.cx.requestRedraw();
+    }
+    /// The canvas fill owns the shell colors as well, so a material or palette
+    /// publication repaints them without waiting for the next layout pass.
+    fn repaintShell(self: *View) void {
+        if (syncShell(self, 0, false) == .needs_layout) self.cx.requestRedraw();
     }
     fn layer() ui.BoxStyle {
         return .{ .hit_behavior = .pass_through, .hit_roles = .{ .pointer = false, .scroll = false, .inspect = false }, .position = .absolute, .inset = .{ .left = .{ .px = 0 }, .right = .{ .px = 0 }, .top = .{ .px = 0 }, .bottom = .{ .px = 0 } }, .width = .fill(), .height = .fill() };
@@ -362,9 +376,15 @@ test "global material composites opaque shell fills before applying canvas trans
             try std.testing.expect(entry.style.backdrop_blur() > 0);
             for (sources, view.shell_paints[0..4], 0..) |source, paint, index| {
                 try std.testing.expectEqual(@as(u8, 0), source.getBackground().a);
-                if (index == 0 or index == 2) {
+                // The title bar keeps the canvas; every other card, including the
+                // terminal content area, owns one opaque fill inside the group.
+                if (index == 0) {
                     try std.testing.expectEqual(.none, paint.?.style.display);
-                } else try std.testing.expectEqual(@as(u8, 255), paint.?.getBackground().a);
+                    continue;
+                }
+                try std.testing.expectEqual(.flex, paint.?.style.display);
+                try std.testing.expectEqual(@as(u8, 255), paint.?.getBackground().a);
+                try std.testing.expectEqual((if (index == 2) theme.baseColors().terminal else theme.baseColors().surface_1).withAlpha(255), paint.?.getBackground());
             }
             try std.testing.expectEqual(@as(f32, @floatFromInt(materials.blur_px)), view.blur.style.backdrop_blur());
             try std.testing.expect((view.blur.style.display == .none) == (materials.blur_px == 0));
@@ -432,7 +452,10 @@ test "group canvas paints each member and leaves gutters on base canvas" {
     }
     cx.layout();
     try std.testing.expectEqual(@as(usize, 2), view.group_paints.items.len);
-    try std.testing.expectEqual(.none, view.shell_paints[2].?.style.display);
+    // The terminal card base stays the content area's only fill; member panes
+    // paint over it and the gutters keep that same base instead of the veil.
+    try std.testing.expectEqual(.flex, view.shell_paints[2].?.style.display);
+    try std.testing.expectEqual(theme.baseColors().terminal.withAlpha(255), view.shell_paints[2].?.getBackground());
     const first = view.group_paints.items[0].globalRect();
     const second = view.group_paints.items[1].globalRect();
     try std.testing.expectApproxEqAbs(@as(f32, 4), second.x - first.x - first.w, 0.01);
@@ -461,6 +484,8 @@ test "group canvas paints each member and leaves gutters on base canvas" {
         cx.layout();
         _ = View.syncShell(view, 0, false);
     }
-    try std.testing.expectEqual(.none, view.shell_paints[2].?.style.display);
+    try std.testing.expectEqual(.flex, view.shell_paints[2].?.style.display);
+    try std.testing.expectEqual(theme.baseColors().terminal.withAlpha(255), view.shell_paints[2].?.getBackground());
+    try std.testing.expect(!view.shell_paints[2].?.frame_state.state_bits.flags.paint_display_p3);
     for (view.group_paints.items) |paint| try std.testing.expectEqual(.none, paint.style.display);
 }

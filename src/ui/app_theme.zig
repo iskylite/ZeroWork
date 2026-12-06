@@ -161,11 +161,29 @@ pub fn layerBackground(level: usize) ui.Color {
 /// while the material policy retains ownership of the actual layer alpha.
 pub fn settingsCard() ui.Color {
     const c = current();
-    const opacity = @as(f32, @floatFromInt(layerAlpha(2))) / 255;
-    // Light cards need only a quiet tonal difference. Compensating their tint
-    // for transparency mixes almost half the dark ink into the surface.
-    const strength = if (currentName() == .dark) @min(1, 0.12 / opacity) else 0.05;
-    return ui.Color.lerp(c.overlay.withAlpha(255), c.fg_2.withAlpha(255), strength).withAlpha(c.surface_2.a);
+    const parent = c.overlay.withAlpha(255);
+    const ink = c.fg_2.withAlpha(255);
+    // The card keeps the surface role alpha so retained repaints stay in sync.
+    // The solve still composites at the layer alpha, which is what the card
+    // actually renders at, so the tint is strong enough once attenuated.
+    const alpha = c.surface_2.a;
+    const rendered_alpha = layerAlpha(2);
+    const floor: f64 = if (currentName() == .dark) 1.18 else 1.01;
+    const text_floor = @import("theme_states.zig").text_min;
+    // Solve the tint against what the card actually renders as: the fill is
+    // attenuated by its material alpha, so a fixed strength that looks right at
+    // 255 can collapse below the separation floor once composited.
+    var strength: f32 = if (currentName() == .dark) 0.12 else 0.05;
+    while (true) {
+        const fill = ui.Color.lerp(parent, ink, strength).withAlpha(alpha);
+        var rendered = fill;
+        rendered.a = rendered_alpha;
+        const paint = patchPaint(rendered, parent);
+        if (strength >= 1) return fill;
+        if (@import("theme_states.zig").contrast(paint, parent) >= floor and
+            @import("theme_states.zig").contrast(paint, c.fg_1) >= text_floor) return fill;
+        strength = @min(1, strength + 0.01);
+    }
 }
 /// Keep retained surface paint in sync with the same publication as widget tokens.
 /// Only overlay surfaces filter the backdrop; foreground opacity is untouched.
@@ -449,7 +467,7 @@ test "input text selection stays visible and follows retained theme changes" {
 }
 pub const SurfaceStyle = @import("../config/background_asset.zig").SurfaceStyle;
 const Density = @import("../config/config.zig").Density;
-var selected_surface_style: SurfaceStyle = .blend_theme;
+var selected_surface_style: SurfaceStyle = .modern;
 var selected_density: Density = .comfortable;
 var window_active: bool = true;
 
@@ -471,12 +489,17 @@ pub fn surfaceStyle() SurfaceStyle {
     return if (ui.a11y.preferences.reduceTransparency()) .use_theme else selected_surface_style;
 }
 
+/// Outer containers carry no flat stroke in glass modes: the native 1pt optical
+/// rim and the soft shadow define their edge. Only the matte style (no glass)
+/// and Increase Contrast keep a drawn border.
 pub fn glassRimWidth() f32 {
-    return if (ui.a11y.preferences.increaseContrast()) 1 else 0.75;
+    if (ui.a11y.preferences.increaseContrast()) return 1;
+    return if (surfaceStyle() == .use_theme) 0.75 else 0;
 }
 
 pub fn glassRim() ui.Color {
     if (ui.a11y.preferences.increaseContrast()) return actionForeground(baseColors().surface_1);
+    if (surfaceStyle() != .use_theme) return ui.Color.TRANSPARENT;
     const light = contrast(baseColors().app, ui.Color.BLACK) > contrast(baseColors().app, ui.Color.WHITE);
     const color = if (light) ui.Color.BLACK.withAlpha(15) else ui.Color.WHITE.withAlpha(20);
     return if (window_active) color else color.withAlpha(color.a / 2);
@@ -484,14 +507,58 @@ pub fn glassRim() ui.Color {
 
 const GlassLayer = enum { sidebar, content_card, chrome, tab_selection, floating_pane, popover, toast };
 
+/// Zenit's measured native plate rim alpha (glass_box.nativeRim, untinted
+/// regular): the first pixel keeps most of the rim target. The shader multiplies
+/// that alpha by glass_intensity, which is what erased the Rex edge when the
+/// blend-theme pair was only scaled.
+const native_rim_alpha = struct {
+    pub const dark: f32 = 0.80;
+    pub const light: f32 = 0.94;
+};
+
+/// Zenit's measured plate bevel (19.75 / 27 / 37.5 logical px at full size)
+/// scaled per role. Panels keep a wide bevel with a low refraction level, so
+/// only the outer band warps and body text stays straight; capsules keep the
+/// short-axis scale of their measured size.
+const modern_lens = struct {
+    pub const sidebar: [3]f32 = .{ 16.0, 22.0, 30.0 };
+    pub const content_card: [3]f32 = .{ 12.0, 16.0, 24.0 };
+    pub const capsule: [3]f32 = .{ 11.0, 15.0, 21.0 };
+    pub const floating_pane: [3]f32 = .{ 18.0, 25.0, 34.0 };
+    pub const popover: [3]f32 = .{ 12.0, 16.0, 22.0 };
+    pub const toast: [3]f32 = .{ 10.0, 14.0, 19.0 };
+};
+
+/// Measured large-panel dual-scale bank (glass_box.nativeBlurFamily): the
+/// compact component keeps edge detail, the ambient one averages whatever is
+/// behind a floating surface. Only layers that already carry a blur floor use
+/// it; the shell cards must keep the configured blur exactly.
+const modern_dual_blur = struct {
+    pub const fine_sigma: f32 = 4.0;
+    pub const fine_weight: f32 = 0.18;
+    pub const coarse_sigma: f32 = 128.5;
+    pub const coarse_weight: f32 = 0.28;
+};
+
+/// A floating menu can sit over arbitrary dark content, where the modern
+/// halving alone leaves too little veil for its own text. layer_materials
+/// raises it further over dark variable backdrops.
+const modern_popover_alpha_floor: u8 = 152;
+
+/// Cap for the chroma restored against the veil; beyond it the boost clips.
+const max_backdrop_saturation: f32 = 1.6;
+
 fn glass(layer: GlassLayer) ui.GlassParams {
     const c = baseColors();
     const light = contrast(c.app, ui.Color.BLACK) > contrast(c.app, ui.Color.WHITE);
     // Use Zenit's calibrated plate optics (native_glass) so large cards and
     // capsules get a crisp 1pt hairline rim instead of a wide milky bevel.
     var result: ui.GlassParams = switch (layer) {
+        // The two shell cards follow the slider exactly: a 0px setting must not
+        // be forced into a blur, or the wallpaper reads sharp in the terminal
+        // and soft behind the sidebar.
         .sidebar => .{
-            .backdrop_blur = @max(18, material_blur),
+            .backdrop_blur = material_blur,
             .glass_tint = c.surface_1.withAlpha(110),
             .glass_intensity = 0.62,
             .refraction_level = 0.25,
@@ -503,7 +570,7 @@ fn glass(layer: GlassLayer) ui.GlassParams {
             .lens_base_px = 12.0,
         },
         .content_card => .{
-            .backdrop_blur = @max(20, material_blur),
+            .backdrop_blur = material_blur,
             .glass_tint = c.terminal.withAlpha(124),
             .glass_intensity = 0.45,
             .refraction_level = 0.15,
@@ -514,6 +581,9 @@ fn glass(layer: GlassLayer) ui.GlassParams {
             .lens_height_px = 4.0,
             .lens_base_px = 10.0,
         },
+        // Capsules and floating layers sit over arbitrary app and terminal
+        // pixels, so their floor suppresses lower-layer text ghosting even when
+        // the configured background blur is zero.
         .chrome => .{
             .backdrop_blur = @max(16, material_blur),
             .glass_tint = c.overlay.withAlpha(78),
@@ -590,14 +660,46 @@ fn glass(layer: GlassLayer) ui.GlassParams {
         result.native_rim_ratio = 0.575;
     }
     result.capture_current_target = false;
+    // The canvas group paints the terminal card's own base fill
+    // (background_layers shell_paints[2]) with alpha linear in the slider, so a
+    // second solid tint here would double that veil and hide the wallpaper.
+    const canvas_owns_fill = layer == .content_card and material_visible and material_transparency > 0;
     switch (surfaceStyle()) {
         .modern => {
             result.glass_tint = result.glass_tint.?.withAlpha(result.glass_tint.?.a / 2);
-            result.glass_intensity *= 1.18;
-            result.specular_opacity *= 1.2;
+            if (layer == .popover) result.glass_tint = result.glass_tint.?.withAlpha(@max(result.glass_tint.?.a, modern_popover_alpha_floor));
+            if (canvas_owns_fill) result.glass_tint = result.glass_tint.?.withAlpha(0);
+            // The plate calibrates its rim and bevel at full intensity; below 1
+            // the shader gates the rim alpha and the edge refraction.
+            result.glass_intensity = 1.0;
+            result.specular_opacity = if (light) native_rim_alpha.light else native_rim_alpha.dark;
+            result.bezel_width = 0.5;
+            const lens: [3]f32 = switch (layer) {
+                .sidebar => modern_lens.sidebar,
+                .content_card => modern_lens.content_card,
+                .chrome, .tab_selection => modern_lens.capsule,
+                .floating_pane => modern_lens.floating_pane,
+                .popover => modern_lens.popover,
+                .toast => modern_lens.toast,
+            };
+            result.lens_bezel_px = lens[0];
+            result.lens_height_px = lens[1];
+            result.lens_base_px = lens[2];
             if (layer != .content_card) result.refraction_level *= 1.15;
+            // The veil scales the transmitted chroma by (1 - alpha); restore it
+            // so a modern surface keeps the colour of what it covers.
+            const tint_alpha = @as(f32, @floatFromInt(result.glass_tint.?.a)) / 255;
+            result.backdrop_saturation = @min(max_backdrop_saturation, 1.0 / @max(1.0 - tint_alpha, 0.05));
+            if (layer == .floating_pane or layer == .popover or layer == .toast) {
+                result.native_fine_sigma = modern_dual_blur.fine_sigma;
+                result.native_fine_weight = modern_dual_blur.fine_weight;
+                result.native_coarse_sigma = modern_dual_blur.coarse_sigma;
+                result.native_coarse_weight = modern_dual_blur.coarse_weight;
+            }
         },
-        .blend_theme => {},
+        .blend_theme => {
+            if (canvas_owns_fill) result.glass_tint = result.glass_tint.?.withAlpha(0);
+        },
         .use_theme => {
             result.glass_tint = result.glass_tint.?.withAlpha(208);
             result.glass_intensity *= 0.40;
@@ -639,14 +741,16 @@ pub fn toastGlass() ui.GlassParams {
 }
 
 test "workspace glass layers use bounded optics and active-window retreat" {
-    const saved = .{ selected_surface_style, selected_density, window_active, ui.a11y.preferences.current(), materialParameters() };
+    const saved = .{ selected_surface_style, selected_density, window_active, ui.a11y.preferences.current(), materialParameters(), material_visible };
     defer {
         setSurfacePreferences(saved[0], saved[1], saved[2]);
         ui.a11y.preferences.set(saved[3]);
         _ = setMaterialParameters(saved[4].transparency, saved[4].blur);
+        _ = setMaterialVisible(saved[5]);
     }
     ui.a11y.preferences.set(.{});
     _ = setMaterialParameters(0, 0);
+    _ = setMaterialVisible(false);
     setSurfacePreferences(.blend_theme, .comfortable, true);
     const active = [_]ui.GlassParams{ sidebarGlass(), contentCardGlass(), chromeIslandGlass(), tabSelectionGlass(), floatingPaneGlass(), popoverGlass(), toastGlass() };
     for (active) |layer| {
@@ -655,8 +759,11 @@ test "workspace glass layers use bounded optics and active-window retreat" {
         try std.testing.expect(layer.lens_bezel_px > 0 and layer.native_rim_luma > 0);
         try std.testing.expect(layer.glass_intensity > 0 and layer.specular_opacity > 0 and layer.refraction_level > 0);
     }
-    try std.testing.expectEqual(@as(f32, 18), sidebarGlass().backdrop_blur);
-    try std.testing.expectEqual(@as(f32, 20), contentCardGlass().backdrop_blur);
+    // The two shell cards follow the configured blur exactly; only capsules and
+    // floating layers keep a floor against lower-layer text ghosting.
+    try std.testing.expectEqual(@as(f32, 0), sidebarGlass().backdrop_blur);
+    try std.testing.expectEqual(@as(f32, 0), contentCardGlass().backdrop_blur);
+    try std.testing.expectEqual(@as(f32, 16), chromeIslandGlass().backdrop_blur);
     try std.testing.expectEqual(@as(f32, 0.15), contentCardGlass().refraction_level);
     try std.testing.expectEqual(@as(f32, 24), floatingPaneGlass().backdrop_blur);
     try std.testing.expectEqual(@as(f32, 0.55), popoverGlass().refraction_level);
@@ -665,6 +772,9 @@ test "workspace glass layers use bounded optics and active-window retreat" {
     try std.testing.expectEqual(sidebarGlass().bezel_width, floatingPaneGlass().bezel_width);
     try std.testing.expect(floatingPaneGlass().bezel_width < popoverGlass().bezel_width);
     try std.testing.expect(popoverGlass().bezel_width < chromeIslandGlass().bezel_width);
+    // Glass modes draw no flat stroke; the native rim and the shadow own it.
+    try std.testing.expectEqual(@as(f32, 0), glassRimWidth());
+    try std.testing.expectEqual(ui.Color.TRANSPARENT, glassRim());
 
     setSurfacePreferences(.blend_theme, .compact, false);
     const inactive = [_]ui.GlassParams{ sidebarGlass(), contentCardGlass(), chromeIslandGlass(), tabSelectionGlass() };
@@ -672,13 +782,47 @@ test "workspace glass layers use bounded optics and active-window retreat" {
     try std.testing.expect(!std.meta.eql(active[3].glass_tint, inactive[3].glass_tint));
     try std.testing.expectEqual(active[4], floatingPaneGlass());
 
+    // Modern restores the calibrated Rex edge: full intensity, the measured rim
+    // alpha, a real bevel and the chroma a lighter veil would wash out.
     setSurfacePreferences(.modern, .comfortable, true);
     try std.testing.expect(chromeIslandGlass().refraction_level > active[2].refraction_level);
     try std.testing.expectEqual(@as(f32, 0.15), contentCardGlass().refraction_level);
+    for ([_]ui.GlassParams{ sidebarGlass(), contentCardGlass(), chromeIslandGlass(), tabSelectionGlass(), floatingPaneGlass(), popoverGlass(), toastGlass() }) |layer| {
+        try std.testing.expectEqual(@as(f32, 1.0), layer.glass_intensity);
+        try std.testing.expect(layer.specular_opacity >= native_rim_alpha.dark);
+        try std.testing.expectEqual(@as(f32, 0.5), layer.bezel_width);
+        try std.testing.expect(layer.lens_bezel_px >= 10 and layer.lens_height_px > 0 and layer.lens_base_px > 0);
+        try std.testing.expect(layer.backdrop_saturation > 1.0 and layer.backdrop_saturation <= max_backdrop_saturation);
+    }
+    try std.testing.expectEqual(@as(f32, 0), sidebarGlass().backdrop_blur);
+    try std.testing.expectEqual(@as(f32, 0), contentCardGlass().backdrop_blur);
+    try std.testing.expectEqual(modern_popover_alpha_floor, popoverGlass().glass_tint.?.a);
+    try std.testing.expectEqual(@as(u8, 55), sidebarGlass().glass_tint.?.a);
+    try std.testing.expectEqual(@as(u8, 62), contentCardGlass().glass_tint.?.a);
+    // Only the floating layers take the dual-scale bank; the shell cards keep
+    // the configured blur exactly.
+    try std.testing.expectEqual(@as(f32, 0), contentCardGlass().native_coarse_sigma);
+    try std.testing.expectEqual(@as(f32, 0), sidebarGlass().native_coarse_sigma);
+    try std.testing.expectEqual(modern_dual_blur.coarse_sigma, popoverGlass().native_coarse_sigma);
+    try std.testing.expectEqual(modern_dual_blur.fine_sigma, floatingPaneGlass().native_fine_sigma);
+    // The canvas group owns the terminal fill once a wallpaper is visible.
+    _ = setMaterialVisible(true);
+    _ = setMaterialParameters(50, 12);
+    try std.testing.expectEqual(@as(u8, 0), contentCardGlass().glass_tint.?.a);
+    try std.testing.expectEqual(@as(f32, 12), contentCardGlass().backdrop_blur);
+    try std.testing.expectEqual(@as(u8, 55), sidebarGlass().glass_tint.?.a);
+    _ = setMaterialParameters(0, 12);
+    try std.testing.expectEqual(@as(u8, 62), contentCardGlass().glass_tint.?.a);
+    _ = setMaterialParameters(0, 0);
+    _ = setMaterialVisible(false);
+
     ui.a11y.preferences.set(.{ .reduce_transparency = true });
     try std.testing.expectEqual(SurfaceStyle.use_theme, surfaceStyle());
     try std.testing.expectEqual(@as(f32, 0), chromeIslandGlass().refraction_level);
     try std.testing.expectEqual(@as(f32, 0), chromeIslandGlass().warp_gain);
+    // The matte style has no optical rim, so it keeps its drawn border.
+    try std.testing.expectEqual(@as(f32, 0.75), glassRimWidth());
+    try std.testing.expect(glassRim().a > 0);
     ui.a11y.preferences.set(.{ .increase_contrast = true });
     try std.testing.expectEqual(@as(f32, 1), glassRimWidth());
     try std.testing.expect(contrast(glassRim(), baseColors().surface_1) >= 4.5);
@@ -696,10 +840,15 @@ test "global material parameters and actual depth follow the slider at endpoints
         try std.testing.expect(current().surface_2.a < current().well.a);
         try std.testing.expect(current().well.a < current().overlay.a);
         try std.testing.expectEqual(@max(18, percent * 0.5), popoverGlass().backdrop_blur);
+        // The shell cards never force a blur the user did not ask for.
+        try std.testing.expectEqual(percent * 0.5, contentCardGlass().backdrop_blur);
+        try std.testing.expectEqual(percent * 0.5, sidebarGlass().backdrop_blur);
         try std.testing.expectEqual(current().overlay, widgetTheme(currentName()).tokens.color.tooltip_bg);
     }
     _ = setMaterialParameters(75, 0);
     try std.testing.expectEqual(@as(f32, 18), popoverGlass().backdrop_blur);
+    try std.testing.expectEqual(@as(f32, 0), contentCardGlass().backdrop_blur);
+    try std.testing.expectEqual(@as(f32, 0), sidebarGlass().backdrop_blur);
     try std.testing.expectEqual(@as(u8, 159), current().overlay.a);
 }
 
@@ -1206,8 +1355,8 @@ test "layer hierarchy keeps fields and actions readable with a thin notification
             try std.testing.expect(contrast(tokens.input_bg, c.overlay.withAlpha(255)) >= 1.1);
             try std.testing.expect(contrast(popupSelection(), c.fg_1) >= 4.5);
             try std.testing.expect(contrast(popupSelection(), c.accent_ink) >= 4.5);
-            try std.testing.expectEqual(@as(f32, 0.75), @import("notification_history_styles.zig").panel().border.?.width);
-            try std.testing.expectEqual(@as(f32, 0.75), @import("notification_styles.zig").card(widgetTheme(currentName())).border.?.width);
+            try std.testing.expectEqual(glassRimWidth(), @import("notification_history_styles.zig").panel().border.?.width);
+            try std.testing.expectEqual(glassRimWidth(), @import("notification_styles.zig").card(widgetTheme(currentName())).border.?.width);
             try std.testing.expect(contrast(tokens.button_secondary_bg, tokens.button_secondary_fg) >= 4.5);
             try std.testing.expectEqual(@as(f32, 0), overlayPaint().outline.?.width);
             try std.testing.expectEqual(@as(f32, 18), overlayPaint().glass.?.backdrop_blur);

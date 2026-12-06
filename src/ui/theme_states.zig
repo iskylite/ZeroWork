@@ -4,8 +4,16 @@ const std = @import("std");
 const ui = @import("ui");
 
 pub const text_min: f64 = 4.5;
-pub const state_min: f64 = 1.12;
+/// Four-step interaction ladder. Each floor is measured on the colour that
+/// actually renders: state fills carry their material alpha, so a ratio checked
+/// at 255 and then attenuated by 18-36% is not the ratio a user sees.
+pub const hover_min: f64 = 1.18;
+pub const pressed_min: f64 = 1.28;
+pub const selected_min: f64 = 1.35;
+pub const selected_hover_min: f64 = 1.03;
 pub const focus_min: f64 = 1.15;
+/// Legacy floor kept for callers that only need "distinguishable at all".
+pub const state_min: f64 = 1.12;
 pub const hover_amount: f32 = 0.09;
 pub const pressed_amount: f32 = 0.18;
 pub const graphic_min: f64 = 3.0;

@@ -34,6 +34,9 @@ pub const Stats = struct {
     geometry_builds: usize = 0,
     visible_surfaces: usize = 0,
 };
+/// Glass attenuates a node's flat fill at render time, so a floating surface
+/// over a variable backdrop carries its readable plate in the tint itself.
+const variable_backdrop_tint_floor: u8 = 215;
 pub const GlassKind = enum {
     floating_pane,
     popover,
@@ -103,6 +106,8 @@ pub const Policy = struct {
     entries: std.ArrayList(Entry) = .empty,
     variable_backdrops: std.ArrayList(*ui.Node) = .empty,
     scene_ids: std.AutoHashMapUnmanaged(u32, *ui.Node) = .empty,
+    /// Minimum glass tint alpha per floating node over a variable backdrop.
+    tint_floors: std.AutoHashMapUnmanaged(u32, u8) = .empty,
     paints: std.ArrayList(*Compensation) = .empty,
     paint_ids: std.AutoHashMapUnmanaged(u32, *Compensation) = .empty,
     underlays: std.ArrayList(geometry.Shape) = .empty,
@@ -134,6 +139,7 @@ pub const Policy = struct {
         self.entries.deinit(self.cx.allocator);
         self.variable_backdrops.deinit(self.cx.allocator);
         self.scene_ids.deinit(self.cx.allocator);
+        self.tint_floors.deinit(self.cx.allocator);
         self.underlays.deinit(self.cx.allocator);
         self.candidates.deinit(self.cx.allocator);
     }
@@ -235,6 +241,8 @@ pub const Policy = struct {
         self.entries.clearRetainingCapacity();
         self.variable_backdrops.clearRetainingCapacity();
         self.scene_ids.clearRetainingCapacity();
+        // Floors are recomputed from live geometry on the next compensation.
+        self.tint_floors.clearRetainingCapacity();
         if (self.cx.root) |root| try self.collect(root, 0, null, null);
         self.scene_revision = self.structureRevision();
         self.portal_revision = portal_key;
@@ -313,7 +321,14 @@ pub const Policy = struct {
             else
                 null;
             if (kind) |which| {
-                const recipe = recipes.recipe(which);
+                var recipe = recipes.recipe(which);
+                // A readable plate over a variable backdrop outranks the recipe's
+                // translucent tint; never repaint it back to the low alpha.
+                if (self.tint_floors.get(node.id)) |floor| {
+                    if (recipe.glass_tint) |tint| {
+                        if (tint.a < floor) recipe.glass_tint = tint.withAlpha(floor);
+                    }
+                }
                 if (existing_glass == null or !std.meta.eql(existing_glass.?, recipe))
                     node.setStyleInline(self.cx.allocator, .{ .glass = recipe });
                 const rim = theme.glassRim();
@@ -389,22 +404,43 @@ pub const Policy = struct {
         self.readability_cache = .{ .overlay = fill, .fg_1 = fg_1, .fg_2 = fg_2, .alpha = result };
         return result;
     }
+    /// Lift the node's own glass tint to the readable floor immediately; sync()
+    /// keeps it there on later passes through tint_floors.
+    fn raiseTint(self: *Policy, node: *ui.Node, floor: u8) void {
+        const glass = node.style.glass_params() orelse return;
+        const tint = glass.glass_tint orelse return;
+        if (tint.a >= floor) return;
+        var raised = glass;
+        raised.glass_tint = tint.withAlpha(floor);
+        node.setStyleInline(self.cx.allocator, .{ .glass = raised });
+    }
     fn compensate(self: *Policy, entry: Entry, sample: Snapshot) !void {
         const node = entry.node;
         const nominal = (if (entry.portal_kind != null) theme.baseColors().overlay else cardColor(node)).withAlpha(theme.layerAlpha(entry.level));
+        // A variable backdrop changes under a floating surface at any time, so
+        // its readable plate applies at every transparency, including T=0.
+        var floor: u8 = 0;
+        if (entry.portal_kind != null) for (self.variable_backdrops.items) |backdrop| {
+            const behind = geometry.snapshot(self.cx, backdrop) orelse continue;
+            if (geometry.overlaps(sample.visible, behind.visible)) {
+                floor = @max(variable_backdrop_tint_floor, self.readableAlpha());
+                break;
+            }
+        };
+        if (floor == 0) {
+            _ = self.tint_floors.remove(node.id);
+        } else {
+            try self.tint_floors.put(self.cx.allocator, node.id, floor);
+            self.raiseTint(node, floor);
+            background(node, nominal.withAlpha(@max(nominal.a, self.readableAlpha())));
+            self.discard(node);
+            return;
+        }
         if (theme.materialParameters().transparency == 0) {
             background(node, nominal);
             self.discard(node);
             return;
         }
-        if (entry.portal_kind != null) for (self.variable_backdrops.items) |backdrop| {
-            const behind = geometry.snapshot(self.cx, backdrop) orelse continue;
-            if (geometry.overlaps(sample.visible, behind.visible)) {
-                background(node, nominal.withAlpha(@max(nominal.a, self.readableAlpha())));
-                self.discard(node);
-                return;
-            }
-        };
         const blur = node.style.backdrop_blur();
         const reach = Rect.init(sample.visible.x - 3 * blur, sample.visible.y - 3 * blur, sample.visible.w + 6 * blur, sample.visible.h + 6 * blur);
         var needed = entry.level > 1;
