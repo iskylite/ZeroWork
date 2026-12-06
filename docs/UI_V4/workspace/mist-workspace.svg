@@ -329,78 +329,78 @@ text{font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Helvetica Neue'
 </g>
 <g id="sidebar.hosts" transform="translate(-2 -13)" clip-path="url(#sidebar.list.clip)">
 <g id="host-group.生产环境" >
-<rect id="host-group.生产环境.hit" x="22" y="114" width="218" height="28" rx="0" fill="transparent" data-role="hit-area"/>
-<use id="host-group.生产环境.chevron" href="#sidebar-down" x="22" y="122" width="12" height="12" color="#5B5B65"/>
-<circle cx="42.5" cy="128" r="2.5" fill="#8C7CC5" />
-<text x="51" y="132" font-size="11.5" fill="#5B5B65" font-weight="600" >生产环境</text>
-<text id="host-group.生产环境.count" x="235" y="132" font-size="10" fill="#5B5B65" font-weight="400" text-anchor="end">4</text>
-<path id="host-group.生产环境.guide" d="M28 151 V277" stroke="#D9D9DD" stroke-width="1" stroke-linecap="round"/>
+<rect id="host-group.生产环境.hit" x="22" y="114" width="218" height="24" rx="0" fill="transparent" data-role="hit-area"/>
+<use id="host-group.生产环境.chevron" href="#sidebar-down" x="22" y="120" width="12" height="12" color="#5B5B65"/>
+<circle cx="42.5" cy="126" r="2.5" fill="#8C7CC5" />
+<text x="51" y="130" font-size="11.5" fill="#5B5B65" font-weight="600" >生产环境</text>
+<text id="host-group.生产环境.count" x="235" y="130" font-size="10" fill="#5B5B65" font-weight="400" text-anchor="end">4</text>
+<path id="host-group.生产环境.guide" d="M28 147 V264" stroke="#D9D9DD" stroke-width="1" stroke-linecap="round"/>
 </g>
 <g id="host.prod-web-01" >
-<rect id="host.prod-web-01.hit" x="34" y="148" width="206" height="36" rx="10" fill="url(#mist-selection)" data-role="hit-area" stroke="#FFFFFF" stroke-opacity=".73" stroke-width=".75"/>
-<use href="#os-ubuntu" x="43" y="157" width="18" height="18" color="#676771"/>
+<rect id="host.prod-web-01.hit" x="34" y="144" width="206" height="30" rx="10" fill="url(#mist-selection)" data-role="hit-area" stroke="#FFFFFF" stroke-opacity=".73" stroke-width=".75"/>
+<use href="#os-ubuntu" x="43" y="151.5" width="15" height="15" color="#676771"/>
 <circle cx="61" cy="157" r="3" fill="#15B8A6" stroke="#F6F6F7" stroke-width="1.2"/>
-<text id="host.prod-web-01.name" x="70" y="171" font-size="12" fill="#18181B" font-weight="600" >prod-web-01</text>
-<use id="host.prod-web-01.route-icon" href="#sidebar-route" x="211" y="158" width="16" height="16" color="#5B5B65"/>
-<text id="host.prod-web-01.hops" x="229" y="163" font-size="8.5" fill="#5B5B65" font-weight="600" text-anchor="middle" style="font-family:Menlo,monospace">0</text>
+<text id="host.prod-web-01.name" x="70" y="164" font-size="12" fill="#18181B" font-weight="600" >prod-web-01</text>
+<use id="host.prod-web-01.route-icon" href="#sidebar-route" x="211" y="151" width="16" height="16" color="#5B5B65"/>
+<text id="host.prod-web-01.hops" x="229" y="156" font-size="8.5" fill="#5B5B65" font-weight="600" text-anchor="middle" style="font-family:Menlo,monospace">0</text>
 </g>
 <g id="host.prod-web-02" >
-<rect id="host.prod-web-02.hit" x="34" y="185" width="206" height="36" rx="10" fill="transparent" data-role="hit-area" />
-<use href="#os-ubuntu" x="43" y="194" width="18" height="18" color="#676771"/>
-<text id="host.prod-web-02.name" x="70" y="208" font-size="12" fill="#18181B" font-weight="500" >prod-web-02</text>
-<use id="host.prod-web-02.route-icon" href="#sidebar-route" x="211" y="195" width="16" height="16" color="#5B5B65"/>
-<text id="host.prod-web-02.hops" x="229" y="200" font-size="8.5" fill="#5B5B65" font-weight="600" text-anchor="middle" style="font-family:Menlo,monospace">0</text>
+<rect id="host.prod-web-02.hit" x="34" y="175" width="206" height="30" rx="10" fill="transparent" data-role="hit-area" />
+<use href="#os-ubuntu" x="43" y="182.5" width="15" height="15" color="#676771"/>
+<text id="host.prod-web-02.name" x="70" y="195" font-size="12" fill="#18181B" font-weight="500" >prod-web-02</text>
+<use id="host.prod-web-02.route-icon" href="#sidebar-route" x="211" y="182" width="16" height="16" color="#5B5B65"/>
+<text id="host.prod-web-02.hops" x="229" y="187" font-size="8.5" fill="#5B5B65" font-weight="600" text-anchor="middle" style="font-family:Menlo,monospace">0</text>
 </g>
 <g id="host.prod-db-01" >
-<rect id="host.prod-db-01.hit" x="34" y="222" width="206" height="36" rx="10" fill="transparent" data-role="hit-area" />
-<use href="#os-debian" x="43" y="231" width="18" height="18" color="#676771"/>
-<text id="host.prod-db-01.name" x="70" y="245" font-size="12" fill="#18181B" font-weight="500" >prod-db-01</text>
-<use id="host.prod-db-01.route-icon" href="#sidebar-route" x="211" y="232" width="16" height="16" color="#5B5B65"/>
-<text id="host.prod-db-01.hops" x="229" y="237" font-size="8.5" fill="#5B5B65" font-weight="600" text-anchor="middle" style="font-family:Menlo,monospace">1</text>
+<rect id="host.prod-db-01.hit" x="34" y="206" width="206" height="30" rx="10" fill="transparent" data-role="hit-area" />
+<use href="#os-debian" x="43" y="213.5" width="15" height="15" color="#676771"/>
+<text id="host.prod-db-01.name" x="70" y="226" font-size="12" fill="#18181B" font-weight="500" >prod-db-01</text>
+<use id="host.prod-db-01.route-icon" href="#sidebar-route" x="211" y="213" width="16" height="16" color="#5B5B65"/>
+<text id="host.prod-db-01.hops" x="229" y="218" font-size="8.5" fill="#5B5B65" font-weight="600" text-anchor="middle" style="font-family:Menlo,monospace">1</text>
 </g>
 <g id="host.prod-bastion" >
-<rect id="host.prod-bastion.hit" x="34" y="259" width="206" height="36" rx="10" fill="transparent" data-role="hit-area" />
-<use href="#os-debian" x="43" y="268" width="18" height="18" color="#676771"/>
-<text id="host.prod-bastion.name" x="70" y="282" font-size="12" fill="#18181B" font-weight="500" >prod-bastion</text>
-<use id="host.prod-bastion.route-icon" href="#sidebar-route" x="211" y="269" width="16" height="16" color="#5B5B65"/>
-<text id="host.prod-bastion.hops" x="229" y="274" font-size="8.5" fill="#5B5B65" font-weight="600" text-anchor="middle" style="font-family:Menlo,monospace">0</text>
+<rect id="host.prod-bastion.hit" x="34" y="237" width="206" height="30" rx="10" fill="transparent" data-role="hit-area" />
+<use href="#os-debian" x="43" y="244.5" width="15" height="15" color="#676771"/>
+<text id="host.prod-bastion.name" x="70" y="257" font-size="12" fill="#18181B" font-weight="500" >prod-bastion</text>
+<use id="host.prod-bastion.route-icon" href="#sidebar-route" x="211" y="244" width="16" height="16" color="#5B5B65"/>
+<text id="host.prod-bastion.hops" x="229" y="249" font-size="8.5" fill="#5B5B65" font-weight="600" text-anchor="middle" style="font-family:Menlo,monospace">0</text>
 </g>
 <g id="host-group.开发环境" >
-<rect id="host-group.开发环境.hit" x="22" y="310" width="218" height="28" rx="0" fill="transparent" data-role="hit-area"/>
-<use id="host-group.开发环境.chevron" href="#sidebar-down" x="22" y="318" width="12" height="12" color="#5B5B65"/>
-<circle cx="42.5" cy="324" r="2.5" fill="#75A99A" />
-<text x="51" y="328" font-size="11.5" fill="#5B5B65" font-weight="600" >开发环境</text>
-<text id="host-group.开发环境.count" x="235" y="328" font-size="10" fill="#5B5B65" font-weight="400" text-anchor="end">3</text>
-<path id="host-group.开发环境.guide" d="M28 347 V436" stroke="#D9D9DD" stroke-width="1" stroke-linecap="round"/>
+<rect id="host-group.开发环境.hit" x="22" y="280" width="218" height="24" rx="0" fill="transparent" data-role="hit-area"/>
+<use id="host-group.开发环境.chevron" href="#sidebar-down" x="22" y="286" width="12" height="12" color="#5B5B65"/>
+<circle cx="42.5" cy="292" r="2.5" fill="#75A99A" />
+<text x="51" y="296" font-size="11.5" fill="#5B5B65" font-weight="600" >开发环境</text>
+<text id="host-group.开发环境.count" x="235" y="296" font-size="10" fill="#5B5B65" font-weight="400" text-anchor="end">3</text>
+<path id="host-group.开发环境.guide" d="M28 313 V399" stroke="#D9D9DD" stroke-width="1" stroke-linecap="round"/>
 </g>
 <g id="host.dev-api-01" >
-<rect id="host.dev-api-01.hit" x="34" y="344" width="206" height="36" rx="10" fill="transparent" data-role="hit-area" />
-<use href="#os-fedora" x="43" y="353" width="18" height="18" color="#676771"/>
+<rect id="host.dev-api-01.hit" x="34" y="310" width="206" height="30" rx="10" fill="transparent" data-role="hit-area" />
+<use href="#os-fedora" x="43" y="317.5" width="15" height="15" color="#676771"/>
 <circle cx="61" cy="353" r="3" fill="#15B8A6" stroke="#F6F6F7" stroke-width="1.2"/>
-<text id="host.dev-api-01.name" x="70" y="367" font-size="12" fill="#18181B" font-weight="500" >dev-api-01</text>
-<use id="host.dev-api-01.route-icon" href="#sidebar-route" x="211" y="354" width="16" height="16" color="#5B5B65"/>
-<text id="host.dev-api-01.hops" x="229" y="359" font-size="8.5" fill="#5B5B65" font-weight="600" text-anchor="middle" style="font-family:Menlo,monospace">0</text>
+<text id="host.dev-api-01.name" x="70" y="330" font-size="12" fill="#18181B" font-weight="500" >dev-api-01</text>
+<use id="host.dev-api-01.route-icon" href="#sidebar-route" x="211" y="317" width="16" height="16" color="#5B5B65"/>
+<text id="host.dev-api-01.hops" x="229" y="322" font-size="8.5" fill="#5B5B65" font-weight="600" text-anchor="middle" style="font-family:Menlo,monospace">0</text>
 </g>
 <g id="host.项目文件" >
-<rect id="host.项目文件.hit" x="34" y="381" width="206" height="36" rx="10" fill="transparent" data-role="hit-area" />
-<use href="#folder" x="43" y="390" width="18" height="18" color="#676771"/>
-<text id="host.项目文件.name" x="70" y="404" font-size="12" fill="#18181B" font-weight="500" >项目文件</text>
-<use id="host.项目文件.route-icon" href="#sidebar-route" x="211" y="391" width="16" height="16" color="#5B5B65"/>
-<text id="host.项目文件.hops" x="229" y="396" font-size="8.5" fill="#5B5B65" font-weight="600" text-anchor="middle" style="font-family:Menlo,monospace">0</text>
+<rect id="host.项目文件.hit" x="34" y="341" width="206" height="30" rx="10" fill="transparent" data-role="hit-area" />
+<use href="#folder" x="43" y="348.5" width="15" height="15" color="#676771"/>
+<text id="host.项目文件.name" x="70" y="361" font-size="12" fill="#18181B" font-weight="500" >项目文件</text>
+<use id="host.项目文件.route-icon" href="#sidebar-route" x="211" y="348" width="16" height="16" color="#5B5B65"/>
+<text id="host.项目文件.hops" x="229" y="353" font-size="8.5" fill="#5B5B65" font-weight="600" text-anchor="middle" style="font-family:Menlo,monospace">0</text>
 </g>
 <g id="host.dev-cache-01" >
-<rect id="host.dev-cache-01.hit" x="34" y="418" width="206" height="36" rx="10" fill="transparent" data-role="hit-area" />
-<use href="#os-debian" x="43" y="427" width="18" height="18" color="#676771"/>
-<text id="host.dev-cache-01.name" x="70" y="441" font-size="12" fill="#18181B" font-weight="500" >dev-cache-01</text>
-<use id="host.dev-cache-01.route-icon" href="#sidebar-route" x="211" y="428" width="16" height="16" color="#5B5B65"/>
-<text id="host.dev-cache-01.hops" x="229" y="433" font-size="8.5" fill="#5B5B65" font-weight="600" text-anchor="middle" style="font-family:Menlo,monospace">0</text>
+<rect id="host.dev-cache-01.hit" x="34" y="372" width="206" height="30" rx="10" fill="transparent" data-role="hit-area" />
+<use href="#os-debian" x="43" y="379.5" width="15" height="15" color="#676771"/>
+<text id="host.dev-cache-01.name" x="70" y="392" font-size="12" fill="#18181B" font-weight="500" >dev-cache-01</text>
+<use id="host.dev-cache-01.route-icon" href="#sidebar-route" x="211" y="379" width="16" height="16" color="#5B5B65"/>
+<text id="host.dev-cache-01.hops" x="229" y="384" font-size="8.5" fill="#5B5B65" font-weight="600" text-anchor="middle" style="font-family:Menlo,monospace">0</text>
 </g>
 <g id="host-group.硬件管理" >
-<rect id="host-group.硬件管理.hit" x="22" y="469" width="218" height="28" rx="0" fill="transparent" data-role="hit-area"/>
-<use id="host-group.硬件管理.chevron" href="#sidebar-chevron" x="22" y="477" width="12" height="12" color="#5B5B65"/>
-<circle cx="42.5" cy="483" r="2.5" fill="#BEA06B" />
-<text x="51" y="487" font-size="11.5" fill="#5B5B65" font-weight="600" >硬件管理</text>
-<text id="host-group.硬件管理.count" x="235" y="487" font-size="10" fill="#5B5B65" font-weight="400" text-anchor="end">2</text>
+<rect id="host-group.硬件管理.hit" x="22" y="415" width="218" height="24" rx="0" fill="transparent" data-role="hit-area"/>
+<use id="host-group.硬件管理.chevron" href="#sidebar-chevron" x="22" y="421" width="12" height="12" color="#5B5B65"/>
+<circle cx="42.5" cy="427" r="2.5" fill="#BEA06B" />
+<text x="51" y="431" font-size="11.5" fill="#5B5B65" font-weight="600" >硬件管理</text>
+<text id="host-group.硬件管理.count" x="235" y="431" font-size="10" fill="#5B5B65" font-weight="400" text-anchor="end">2</text>
 </g>
 </g>
 <g id="sidebar.footer.new" >
@@ -461,7 +461,7 @@ text{font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Helvetica Neue'
 <g id="toolbar.tabs" >
 <rect id="toolbar.tabs.surface" x="260" y="12" width="732" height="36" rx="18" fill="url(#mist-glass)" filter="url(#mist-raised)" stroke="#FFFFFF" stroke-opacity=".85" stroke-width=".75"/>
 <g id="tab.prod-web-01" >
-<path id="tab.prod-web-01.hit" d="M 278 16 H 421 A 7 7 0 0 1 428 23 V 37 A 7 7 0 0 1 421 44 H 278 A 14 14 0 0 1 264 30 A 14 14 0 0 1 278 16 Z" fill="url(#mist-selection)" data-role="hit-area"/>
+<path id="tab.prod-web-01.hit" d="M 278 16 H 421 A 7 7 0 0 1 428 23 V 37 A 7 7 0 0 1 421 44 H 278 A 14 14 0 0 1 264 30 A 14 14 0 0 1 278 16 Z" fill="url(#mist-selection)" filter="url(#tab-shadow)" data-role="hit-area"/>
 <rect x="272" y="23" width="2.5" height="14" rx="1.25" fill="#4F5ED9" />
 <use href="#terminal" x="283" y="22" width="16" height="16" color="#4352C7"/>
 <circle cx="297" cy="22" r="3.7" fill="#15B8A6" stroke="#FFFFFF" stroke-width="1.2"/>
@@ -469,6 +469,7 @@ text{font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Helvetica Neue'
 <rect id="tab.prod-web-01.close.hit" x="400" y="20" width="20" height="20" rx="0" fill="transparent" data-role="hit-area"/>
 <use href="#close" x="404" y="24" width="12" height="12" color="#676771"/>
 </g>
+<rect x="432" y="23" width="0.5" height="12" fill="#18181B" fill-opacity=".045" data-role="divider"/>
 <g id="tab.本地" >
 <rect id="tab.本地.hit" x="432" y="16" width="100" height="28" rx="7" fill="transparent" data-role="hit-area"/>
 <rect x="440" y="23" width="2.5" height="14" rx="1.25" fill="#98909F" />
@@ -477,6 +478,7 @@ text{font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Helvetica Neue'
 <rect id="tab.本地.close.hit" x="504" y="20" width="20" height="20" rx="0" fill="transparent" data-role="hit-area"/>
 <use href="#close" x="508" y="24" width="12" height="12" color="#676771"/>
 </g>
+<rect x="536" y="23" width="0.5" height="12" fill="#18181B" fill-opacity=".045" data-role="divider"/>
 <g id="tab.项目文件" >
 <rect id="tab.项目文件.hit" x="536" y="16" width="128" height="28" rx="7" fill="transparent" data-role="hit-area"/>
 <rect x="544" y="23" width="2.5" height="14" rx="1.25" fill="#5D9F8E" />
@@ -485,6 +487,7 @@ text{font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Helvetica Neue'
 <rect id="tab.项目文件.close.hit" x="636" y="20" width="20" height="20" rx="0" fill="transparent" data-role="hit-area"/>
 <use href="#close" x="640" y="24" width="12" height="12" color="#676771"/>
 </g>
+<rect x="668" y="23" width="0.5" height="12" fill="#18181B" fill-opacity=".045" data-role="divider"/>
 <g id="tab.BMC 控制台" >
 <rect id="tab.BMC 控制台.hit" x="668" y="16" width="144" height="28" rx="7" fill="transparent" data-role="hit-area"/>
 <rect x="676" y="23" width="2.5" height="14" rx="1.25" fill="#B0925D" />
@@ -493,6 +496,7 @@ text{font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Helvetica Neue'
 <rect id="tab.BMC 控制台.close.hit" x="784" y="20" width="20" height="20" rx="0" fill="transparent" data-role="hit-area"/>
 <use href="#close" x="788" y="24" width="12" height="12" color="#676771"/>
 </g>
+<rect x="816" y="23" width="0.5" height="12" fill="#18181B" fill-opacity=".045" data-role="divider"/>
 <g id="tab.部署会话组" >
 <rect id="tab.部署会话组.hit" x="816" y="16" width="140" height="28" rx="7" fill="transparent" data-role="hit-area"/>
 <rect x="824" y="23" width="2.5" height="14" rx="1.25" fill="#A586B6" />
