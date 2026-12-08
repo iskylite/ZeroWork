@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="436" viewBox="0 0 820 436" fill="none" role="img" aria-labelledby="title desc">
+<title id="title">会话组状态气泡</title>
+<desc id="desc">悬停会话组页签图标时，显示组内全部会话的连接状态、地址与延迟。</desc>
+<defs>
+<style>text{font-family:Menlo,"SFMono-Regular","PingFang SC",monospace;text-rendering:optimizeLegibility}</style>
+<filter id="popover-shadow" x="-25%" y="-25%" width="150%" height="170%"><feDropShadow dx="0" dy="8" stdDeviation="9" flood-color="#050505" flood-opacity=".16"/></filter>
+<filter id="tab-shadow" x="-10%" y="-30%" width="120%" height="160%"><feDropShadow dx="0" dy="1" stdDeviation="1" flood-color="#050505" flood-opacity=".10"/></filter>
+<symbol id="icon-terminal" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/></g></symbol>
+<symbol id="icon-monitor" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="13" rx="2"/><path d="M8 21h8m-4-5v5m4-13 4-4m-4 0h4v4"/></g></symbol>
+<symbol id="icon-layers" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 10 5-10 5L2 8l10-5ZM2 12l10 5 10-5M2 16l10 5 10-5"/></g></symbol>
+<symbol id="icon-plug" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v5m8-5v5M5 8h14v4a7 7 0 0 1-14 0V8Zm7 11v3"/></g></symbol>
+<symbol id="icon-close" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m7 7 10 10M17 7 7 17"/></g></symbol>
+<symbol id="icon-plus" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></g></symbol>
+</defs>
+<rect id="workspace.surface" width="820" height="436" fill="#EEF3E8"/>
+<g id="workspace.tabs">
+  <rect width="820" height="44" fill="#E7EBE3"/>
+  <rect id="workspace.tabs.island" x="8" y="2" width="604" height="40" rx="20" fill="#EFF4EA" stroke="#FFFFFF" stroke-opacity=".7"/>
+  <g id="tabs.local">
+    <use href="#icon-terminal" x="22" y="15" width="14" height="14" color="#576453"/>
+    <circle cx="32" cy="13.5" r="2.5" fill="#4F9440"/>
+    <text x="42" y="27" font-size="12.5" fill="#4B5946">Local Terminal</text>
+    <use href="#icon-close" x="152" y="16" width="12" height="12" color="#576453"/>
+  </g>
+  <rect x="182" y="16" width="1" height="12" fill="#3A4A35" fill-opacity=".07"/>
+  <g id="tabs.bmc">
+    <use href="#icon-monitor" x="194" y="15" width="14" height="14" color="#576453"/>
+    <circle cx="203" cy="14" r="2.5" fill="#4F9440"/>
+    <text x="214" y="27" font-size="12.5" fill="#4B5946">ScaleX40-A01-BMC</text>
+    <use href="#icon-close" x="348" y="16" width="12" height="12" color="#576453"/>
+  </g>
+  <g id="tabs.group">
+    <rect x="378" y="8" width="200" height="28" rx="14" fill="#F7FBF2" stroke="#FFFFFF" stroke-opacity=".9" stroke-width=".75" filter="url(#tab-shadow)"/>
+    <circle id="tabs.group.trigger" cx="396" cy="22" r="14" fill="#FFFFFF" fill-opacity=".6"/>
+    <rect x="396" y="16.5" width="10" height="11" rx="2.5" fill="#C4CBF2" stroke="#F7FBF2" stroke-width="1"/>
+    <rect x="392" y="15.5" width="11" height="12" rx="3" fill="#8C97E4" stroke="#F7FBF2" stroke-width="1"/>
+    <rect x="386" y="15" width="14" height="14" rx="4" fill="#FBFCF7" stroke="#3A4A35" stroke-opacity=".12"/>
+    <use href="#icon-plug" x="388.5" y="17.5" width="9" height="9" color="#3D63C8"/>
+    <circle id="tabs.group.connection.state" cx="402.5" cy="25.5" r="3.5" fill="#C65043" stroke="#F7FBF2" stroke-width="1.5"/>
+    <text x="416" y="27" font-size="12.5" font-weight="500" fill="#3A4A35">组 · HPCLAB-Admin</text>
+    <use href="#icon-close" x="556" y="16" width="12" height="12" color="#576453"/>
+  </g>
+  <use href="#icon-plus" x="588" y="14" width="16" height="16" color="#576453"/>
+</g>
+<g id="session-group.popover">
+  <rect x="378" y="46" width="380" height="342" rx="11" fill="#F5FAF0" stroke="#FFFFFF" stroke-opacity=".85" filter="url(#popover-shadow)"/>
+  <g id="session-group.header">
+    <use href="#icon-layers" x="394" y="62" width="16" height="16" color="#5DA24F"/>
+    <text x="418" y="76" font-size="13" font-weight="600" fill="#3A4A35">组 · HPCLAB-Admin</text>
+    <text x="418" y="94" font-size="11" fill="#4B5946">7 个会话<tspan fill="#576453"> · </tspan><tspan fill="#316027">5 在线</tspan><tspan fill="#576453"> · </tspan><tspan fill="#6B5210">1 连接中</tspan><tspan fill="#576453"> · </tspan><tspan fill="#91392F">1 已断开</tspan></text>
+    <g id="session-group.close">
+      <use href="#icon-close" x="723" y="65.5" width="13" height="13" color="#4B5946"/>
+    </g>
+  </g>
+  <g id="session-group.members">
+    <g id="session-group.row.hpclab-admin01-mn">
+      <rect x="394" y="106" width="348" height="46" rx="8" fill="#5DA24F" fill-opacity=".10"/>
+      <rect x="394" y="115" width="2" height="28" rx="1" fill="#5DA24F"/>
+      <circle cx="406" cy="119" r="3.5" fill="#4F9440"/>
+      <text x="418" y="124" font-size="12.5" font-weight="600" fill="#3A4A35">HPCLAB-Admin01-MN</text>
+      <g id="session-group.current">
+        <rect x="554" y="115" width="32" height="16" rx="4" fill="#5DA24F" fill-opacity=".14"/>
+        <text x="570" y="126" font-size="10" font-weight="600" fill="#2F5627" text-anchor="middle">当前</text>
+      </g>
+      <text x="732" y="124" font-size="11" font-weight="500" fill="#316027" text-anchor="end">在线</text>
+      <text x="418" y="141" font-size="10.5" fill="#576453">root@10.17.50.193:22</text>
+      <text x="732" y="141" font-size="10.5" fill="#576453" text-anchor="end">26 ms</text>
+    </g>
+    <g id="session-group.row.r97n0">
+      <circle cx="406" cy="167" r="3.5" fill="#C65043"/>
+      <text x="418" y="172" font-size="12.5" font-weight="600" fill="#3A4A35">R97N0</text>
+      <text x="732" y="172" font-size="11" font-weight="500" fill="#91392F" text-anchor="end">已断开</text>
+      <text x="418" y="189" font-size="10.5" fill="#576453">root@10.17.50.186:22</text>
+      <text x="732" y="189" font-size="10.5" fill="#576453" text-anchor="end">—</text>
+    </g>
+    <g id="session-group.row.scalex40-a01-bmc">
+      <circle cx="406" cy="215" r="3.5" fill="#A8831F"/>
+      <text x="418" y="220" font-size="12.5" font-weight="600" fill="#3A4A35">ScaleX40-A01-BMC</text>
+      <text x="732" y="220" font-size="11" font-weight="500" fill="#6B5210" text-anchor="end">连接中</text>
+      <text x="418" y="237" font-size="10.5" fill="#576453">https://10.17.50.201</text>
+      <text x="732" y="237" font-size="10.5" fill="#576453" text-anchor="end">—</text>
+    </g>
+    <g id="session-group.row.hpclab-admin01">
+      <circle cx="406" cy="263" r="3.5" fill="#4F9440"/>
+      <text x="418" y="268" font-size="12.5" font-weight="600" fill="#3A4A35">HPCLAB-Admin01</text>
+      <text x="732" y="268" font-size="11" font-weight="500" fill="#316027" text-anchor="end">在线</text>
+      <text x="418" y="285" font-size="10.5" fill="#576453">root@10.17.50.194:22</text>
+      <text x="732" y="285" font-size="10.5" fill="#576453" text-anchor="end">31 ms</text>
+    </g>
+    <g id="session-group.row.scalex40-v3-jump">
+      <circle cx="406" cy="311" r="3.5" fill="#4F9440"/>
+      <text x="418" y="316" font-size="12.5" font-weight="600" fill="#3A4A35">ScaleX40-V3-JUMP</text>
+      <text x="732" y="316" font-size="11" font-weight="500" fill="#316027" text-anchor="end">在线</text>
+      <text x="418" y="333" font-size="10.5" fill="#576453">root@10.17.50.180:22</text>
+      <text x="732" y="333" font-size="10.5" fill="#576453" text-anchor="end">48 ms</text>
+    </g>
+  </g>
+  <rect x="394" y="348" width="348" height="1" fill="#3A4A35" fill-opacity=".07"/>
+  <text x="394" y="370" font-size="11" fill="#576453">还有 2 个会话</text>
+</g>
+</svg>

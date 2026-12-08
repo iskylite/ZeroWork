@@ -656,7 +656,7 @@ test "graphical session identity hover stays inert until a real click" {
     try f.init();
     defer f.deinit();
     var group: Preview.Group = .{};
-    try Preview.Preview.mountVetoed(f.cx, f.scope, &group, f.bar.controls.identity_button, f.host.info.chrome, f.host.info.open, f.cx.on(@import("ui/status_connection_view.zig").View, f.host.info, @import("ui/status_connection_view.zig").View.dismiss), f.host, graphicalBlocked);
+    _ = try Preview.Preview.mountVetoed(f.cx, f.scope, &group, f.bar.controls.identity_button, f.host.info.chrome, f.host.info.open, f.cx.on(@import("ui/status_connection_view.zig").View, f.host.info, @import("ui/status_connection_view.zig").View.dismiss), f.host, graphicalBlocked);
     // The graphical projection repoints the identity trigger at the shared
     // chain action, exactly as a web/BMC tab does in the live workspace.
     try f.host.updateGraphical(.{ .state = .online, .label = "直接连接" });

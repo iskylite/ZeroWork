@@ -822,14 +822,18 @@ test "palette: reopen drops old adopted text and command suffixes require a sepa
 test "local editor keeps required parameters local until a valid Enter" {
     var editor: Editor = .{};
     defer editor.deinit(std.testing.allocator);
-    try editor.adopt(std.testing.allocator, "@grp");
+    try editor.adopt(std.testing.allocator, "@dl");
     try std.testing.expectEqual(Editor.Result.invalid, editor.key(.execute));
     try std.testing.expect(editor.active);
-    try std.testing.expect(try editor.insert(std.testing.allocator, " 生产"));
+    try std.testing.expect(try editor.insert(std.testing.allocator, " /tmp/a.log"));
     try std.testing.expectEqual(Editor.Result.execute, editor.key(.execute));
-    try std.testing.expectEqualStrings("生产", builtin.parse(editor.text.items).group);
+    try std.testing.expectEqualStrings("/tmp/a.log", builtin.parse(editor.text.items).download.remote_path);
     try std.testing.expectEqual(Editor.Result.cancel, editor.key(.escape));
     try std.testing.expect(!editor.active);
+
+    try editor.adopt(std.testing.allocator, "@grp");
+    try std.testing.expectEqual(Editor.Result.execute, editor.key(.execute));
+    try std.testing.expectEqualStrings("", builtin.parse(editor.text.items).group);
 }
 
 test "local editor supports UTF-8 caret editing and never accepts control sequences" {

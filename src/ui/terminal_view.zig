@@ -253,6 +253,8 @@ pub const TerminalViewNode = struct {
     shell_attach_pending: bool = false,
     shell_attach_record: ?u64 = null,
     shell_attach_owner: ?SessionHandle = null,
+    history_command_record: ?u64 = null,
+    history_command_owner: ?SessionHandle = null,
     line: command_palette.LineTracker = .{},
     local_input_node: *ui.Node,
     local_input_cache: OverlayCache = .{},
@@ -543,6 +545,13 @@ pub const TerminalViewNode = struct {
             for (self.timestamp_nodes) |maybe| if (maybe) |node| node.setDisplay(.none);
         } else if (self.legacy_document != null and self.legacy_document.?.composed()) {
             _ = self.refreshLegacyDocument() catch false;
+        }
+        if (self.history_command_record) |id| {
+            if (self.history_command_owner) |owner| {
+                _ = self.finishCommandRecord(owner, id, .success, "已退出会话历史");
+            }
+            self.history_command_record = null;
+            self.history_command_owner = null;
         }
         self.focus();
     }
@@ -1802,11 +1811,11 @@ pub const TerminalViewNode = struct {
                     self.command_record_retry = false;
                     return false;
                 }
-                // Finalize this record before freezing the history selection,
-                // so @log does not replay its own stale pending state.
+                // Keep this record pending with "已打开会话历史" while replay is
+                // active, then finalize it when closeHistory() exits replay.
                 if (!self.command_record_retry) {
                     if (self.active_command_record) |id| if (self.commandRecordOwner()) |owner| {
-                        _ = self.finishCommandRecord(owner, id, .success, "已打开会话历史");
+                        _ = self.finishCommandRecord(owner, id, .pending, "已打开会话历史");
                     };
                 }
                 if (self.terminal_surface) |surface| {
@@ -1827,7 +1836,10 @@ pub const TerminalViewNode = struct {
                     }
                 }
                 self.command_record_retry = false;
-                return self.openHistory();
+                if (!self.openHistory()) return false;
+                self.history_command_record = self.active_command_record;
+                self.history_command_owner = self.commandRecordOwner();
+                return true;
             },
             .timestamp => |enabled| {
                 _ = self.local_state.applyTimestamp(enabled orelse !self.local_state.timestamp_gutter);
@@ -1945,8 +1957,8 @@ pub const TerminalViewNode = struct {
 
     pub fn setTextRendering(self: *TerminalViewNode, setting: @import("../config/config.zig").Ui) void {
         const rendering: terminal_surface.TextRendering = .{
-            .font_smoothing = setting.font_smoothing,
-            .linear_correction = setting.text_linear_correction,
+            .font_smoothing = if (setting.font_sync_terminal) setting.font_smoothing else false,
+            .linear_correction = if (setting.font_sync_terminal) setting.text_linear_correction else true,
             .font_ligatures = setting.font_ligatures,
             .minimum_contrast = setting.minimum_contrast,
             .force_theme_palette = setting.force_theme_palette,
@@ -3732,6 +3744,8 @@ pub const TerminalViewNode = struct {
         }
         self.active_command_record = null;
         self.command_record_retry = false;
+        self.history_command_record = null;
+        self.history_command_owner = null;
         const surface = try TerminalSurface.create(self.cx, self.root, service, self.surfaceOptions());
         if (self.history_owner) |previous| {
             if (previous.session_id != surface.owner.session_id) {
@@ -3935,6 +3949,8 @@ pub const TerminalViewNode = struct {
         if (!surface.owner.eql(expected_owner)) return;
         self.active_command_record = null;
         self.command_record_retry = false;
+        self.history_command_record = null;
+        self.history_command_owner = null;
         self.clearServiceSearch();
         self.search.setSource("") catch {};
         if (self.search_view) |*view| view.refresh();
@@ -4213,6 +4229,8 @@ pub const TerminalViewNode = struct {
         }
         self.active_command_record = null;
         self.command_record_retry = false;
+        self.history_command_record = null;
+        self.history_command_owner = null;
     }
     pub fn selectionSourceVersion(self: *const TerminalViewNode) u64 {
         if (self.legacy_document) |doc| if (doc.composed() and !doc.alternate) return doc.revision;
@@ -4340,6 +4358,8 @@ pub const TerminalViewNode = struct {
         self.pixel_scroll_refresh = false;
         self.active_command_record = null;
         self.command_record_retry = false;
+        self.history_command_record = null;
+        self.history_command_owner = null;
         self.worker = worker;
         if (self.legacy_document) |doc| {
             doc.deinit();
@@ -5768,7 +5788,10 @@ pub const TerminalViewNode = struct {
                 const width = @min(styles.marker_width, @max(0, @as(f32, @floatFromInt(inset_cells)) * self.cell_width - styles.marker_gap));
                 styles.place(self.cx, label, x, y + 2, width, styles.marker_height);
                 label.setDisplay(.flex);
-            } else if (row.kind >= 2 and row.id[1] == (1 << 32)) {
+            } else if (row.kind == 2 or row.kind == 3) {
+                // Settled records get a glanceable result glyph. A pending record
+                // already states its phase in text, so a leading "…" would only
+                // read as a stray ellipsis in front of that line.
                 if (self.record_states[at] == null) {
                     const label = try ui.textStyled(self.cx, styles.resultText, "");
                     label.meta.ownership.meta.test_id = "terminal.command.state";
@@ -5776,11 +5799,7 @@ pub const TerminalViewNode = struct {
                     self.record_states[at] = label;
                 }
                 const label = self.record_states[at].?;
-                try label.setTextContent(self.cx.allocator, switch (row.kind) {
-                    2 => "✓",
-                    3 => "!",
-                    else => "…",
-                });
+                try label.setTextContent(self.cx.allocator, if (row.kind == 2) "✓" else "!");
                 var props = label.getText().?;
                 props.color = styles.resultColor(row.kind);
                 label.setText(props);
@@ -6369,11 +6388,11 @@ test "Figma command catalogue mounts exact card rows and viewport" {
     const icon = row.children.items[0].globalRect();
     const name = row.children.items[1].globalRect();
     const description = row.children.items[2].globalRect();
-    try std.testing.expectApproxEqAbs(first.x, icon.x, 0.01);
+    try std.testing.expectApproxEqAbs(first.x + 8, icon.x, 0.01);
     try std.testing.expectApproxEqAbs(@as(f32, 14), icon.w, 0.01);
-    try std.testing.expectApproxEqAbs(first.x + 20, name.x, 0.01);
+    try std.testing.expectApproxEqAbs(first.x + 28, name.x, 0.01);
     try std.testing.expectApproxEqAbs(@as(f32, 58), name.w, 0.01);
-    try std.testing.expectApproxEqAbs(first.x + 84, description.x, 0.01);
+    try std.testing.expectApproxEqAbs(first.x + 92, description.x, 0.01);
     try std.testing.expectEqual(@as(f32, 10.5), row.children.items[1].getText().?.font_size);
     try std.testing.expectEqual(@as(f32, 10.5), row.children.items[2].getText().?.font_size);
     // Four-pixel row gaps do not select a neighboring command. A real click
@@ -6547,9 +6566,9 @@ test "terminal overlay global command paint follows hidden and visible publicati
     try std.testing.expectEqual(theme.current().fg_1, row.children.items[2].getText().?.color);
     try std.testing.expectEqual(theme.current().accent_ink, row.children.items[1].getText().?.color);
     try std.testing.expectEqual(theme.current().fg_2, view.palette_count_text.getText().?.color);
-    try std.testing.expectEqual(theme.current().overlay, view.palette_panel.getBackground());
+    try std.testing.expectEqual(overlay_styles.panelPaint().background.?, view.palette_panel.getBackground());
     try std.testing.expectEqual(ui.Color.TRANSPARENT, first.getBackground());
-    try std.testing.expectEqual(theme.popupSelection(), row.getBackground());
+    try std.testing.expectEqual(overlay_styles.rowBackground(true), row.getBackground());
     try std.testing.expect(view.palette_panel.style.display == .none);
     view.renderCommandPalette();
     const geometry = view.palette_cache;
@@ -6557,9 +6576,9 @@ test "terminal overlay global command paint follows hidden and visible publicati
     _ = theme.setMaterialVisible(true);
     view.setThemeColors(theme.current().fg_1, theme.current().border, theme.current().accent);
     try std.testing.expectEqual(theme.current().accent, if (header_icon.getIcon()) |value| value.tint else header_icon.getImage().?.tint);
-    try std.testing.expectEqual(theme.current().overlay, view.palette_panel.getBackground());
+    try std.testing.expectEqual(overlay_styles.panelPaint().background.?, view.palette_panel.getBackground());
     try std.testing.expectEqual(theme.current().accent_ink, row.children.items[1].getText().?.color);
-    try std.testing.expectEqual(theme.popupSelection(), row.getBackground());
+    try std.testing.expectEqual(overlay_styles.rowBackground(true), row.getBackground());
     try std.testing.expectEqual(row_id, view.palette_rows.items[selected].id);
     try std.testing.expectEqual(selected, view.palette.selected);
     try std.testing.expectEqual(scroll_y, view.palette_scroll.state.scroll_y);
@@ -6569,7 +6588,7 @@ test "terminal overlay global command paint follows hidden and visible publicati
     view.palette.selected = 0;
     view.refreshCommandPaletteSelection();
     try std.testing.expectEqual(ui.Color.TRANSPARENT, row.getBackground());
-    try std.testing.expectEqual(theme.popupSelection(), first.getBackground());
+    try std.testing.expectEqual(overlay_styles.rowBackground(true), first.getBackground());
 }
 
 /// Shared headless VT fixture extended only with a trusted-editor provider.
@@ -6727,10 +6746,10 @@ test "terminal overlay global completion and replay repaint preserve retained in
         theme.select(name);
         _ = theme.setMaterialVisible(name == .sauber);
         try view.setTerminalTheme(terminal_theme);
-        try std.testing.expectEqual(theme.current().overlay, view.completion_panel.getBackground());
+        try std.testing.expectEqual(overlay_styles.panelPaint().background.?, view.completion_panel.getBackground());
         try std.testing.expectEqual(theme.current().fg_1, label.getText().?.color);
         try std.testing.expectEqual(theme.current().accent_ink, label.getText().?.spans[0].color.?);
-        try std.testing.expectEqual(theme.popupSelection(), row.getBackground());
+        try std.testing.expectEqual(overlay_styles.rowBackground(true), row.getBackground());
         try std.testing.expectEqual(theme.current().surface_1, view.history_bar.?.getBackground());
         // The visible groove moved to the inner rail so the track box can keep
         // its full pointer height; the thumb follows the same theme repaint.
@@ -8238,19 +8257,19 @@ test "builtin command whole SSH paste stays local and invalid parameters explain
     view.bindWorker(fixture.presentation());
     _ = cx.render();
     cx.setFocus(view.root);
-    try view.requestPaste("@grp");
+    try view.requestPaste("@dl");
     _ = TerminalViewNode.onWorkerKeyDown(.@"return", .{}, &view);
     try std.testing.expect(view.local_editor.active);
-    try std.testing.expectEqualStrings("@grp ", view.local_editor.text.items);
+    try std.testing.expectEqualStrings("@dl ", view.local_editor.text.items);
     try std.testing.expect(view.command_message_text == null);
     _ = TerminalViewNode.onWorkerKeyDown(.@"return", .{}, &view);
     try std.testing.expect(std.mem.indexOf(u8, view.command_message_text.?.getText().?.content, "缺少必要参数") != null);
     try std.testing.expectEqual(@as(usize, 0), fixture.worker.input.pending());
     view.setPreedit("Ver");
-    try std.testing.expectEqualStrings("@grp Ver", view.local_input_node.getText().?.content);
+    try std.testing.expectEqualStrings("@dl Ver", view.local_input_node.getText().?.content);
     view.clearPreedit();
     _ = TerminalViewNode.onWorkerEvent(.{ .text_input = .{ .text = "Verify" } }, &view);
-    try std.testing.expectEqualStrings("Verify", builtin_commands.parse(view.local_editor.text.items).group);
+    try std.testing.expectEqualStrings("Verify", builtin_commands.parse(view.local_editor.text.items).download.remote_path);
     view.cancelLocalCommand();
     try view.requestPaste("@ts");
     const before = view.local_state.timestamp_gutter;
@@ -9051,6 +9070,37 @@ test "history log waits for the current snapshot without duplicating its record"
     try std.testing.expect(!view.command_record_retry);
     try std.testing.expect(!view.local_editor.active);
     try std.testing.expect(view.history.selected == null);
+}
+
+test "builtin @log command transitions from open pending to exited success on closeHistory" {
+    const a = std.testing.allocator;
+    const Adapter = @import("../vt/ghostty_adapter.zig").Adapter;
+    const Source = @import("terminal_document_source.zig").Source;
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    var adapter = try Adapter.init(a, 6, 40);
+    defer adapter.destroy();
+    _ = try adapter.feed("prompt% ");
+    var source: Source = .{ .adapter = &adapter, .owner = .{ .session_id = @fromBackingInt(18) } };
+    var view = try TerminalViewNode.mount(cx);
+    defer view.releaseBuffers(cx);
+    cx.root = view.root;
+    try view.bindTerminalService(source.service());
+    var initial = try adapter.copyProjection(a);
+    defer initial.deinit(a);
+    try view.history.appendProjection(10, &initial);
+    try view.local_editor.adopt(a, "@log");
+    view.executeLocalCommandChecked();
+    const surface = view.terminal_surface.?;
+    try std.testing.expect(view.history.selected != null);
+    try std.testing.expectEqual(@as(usize, 1), surface.composite.records.items.len);
+    try std.testing.expectEqual(@import("terminal_document.zig").State.pending, surface.composite.records.items[0].state);
+    try std.testing.expectEqualStrings("已打开会话历史", surface.composite.records.items[0].output);
+    view.closeHistory();
+    try std.testing.expect(view.history.selected == null);
+    try std.testing.expect(view.history_command_record == null);
+    try std.testing.expectEqual(@import("terminal_document.zig").State.success, surface.composite.records.items[0].state);
+    try std.testing.expectEqualStrings("已退出会话历史", surface.composite.records.items[0].output);
 }
 
 test "history track Escape exits active reading and preserves an archive document" {

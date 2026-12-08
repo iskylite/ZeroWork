@@ -11,6 +11,9 @@ const Logs = @import("connection_logs_view.zig");
 const Progress = @import("connection_progress_view.zig");
 const Endpoint = @import("../proto/ssh/connection_details.zig").Endpoint;
 const SSH = @import("ssh_status_host.zig");
+const Details = @import("connection_details_view.zig");
+const GroupStatus = @import("group_status_view.zig");
+const Preview = @import("status_hover_preview.zig");
 
 pub const Host = struct {
     cx: *ui.Cx,
@@ -35,6 +38,12 @@ pub const Host = struct {
     feedback_label: *ui.Node = undefined,
     feedback_until_ms: ?f64 = null,
     editor: ?struct { context: *anyopaque, open: *const fn (*anyopaque, AssetOwner) anyerror!void } = null,
+    /// Group overview bubble. Only the active group tab projects into it; the
+    /// single-session identity card stays untouched for session tabs.
+    group: *GroupStatus.View = undefined,
+    group_id: ?u32 = null,
+    group_mode: bool = false,
+    group_refresh_at: ?f64 = null,
 
     pub fn bindEditor(self: *Host, context: *anyopaque, open: *const fn (*anyopaque, AssetOwner) anyerror!void) void {
         self.editor = .{ .context = context, .open = open };
@@ -67,6 +76,8 @@ pub const Host = struct {
         self.view.node_owner = owner;
         try cx.root.?.appendChild(cx.allocator, self.view.root);
         self.ssh_status = try SSH.Host.mount(cx, scope, .{ .context = self, .capture = captureStatus, .copy = copy, .logs = openLogs, .reconnect = reconnect, .hide_chain = hideChain });
+        self.group = try GroupStatus.View.mount(cx, scope, .{ .context = self, .select = selectMember });
+        try cx.root.?.appendChild(cx.allocator, self.group.root);
         try cx.addAfterLayoutHook(self, hook);
         trigger.behavior.events.on_click = .{ .context = self, .callback = clicked };
         return self;
@@ -114,6 +125,14 @@ pub const Host = struct {
     }
 
     fn refreshStatus(self: *Host) !void {
+        // The model's active tab is the group tab itself; the session index
+        // below points at its focused member, which must not be projected.
+        if (self.workspace.model.active) |active_id| if (self.workspace.groupIdByTab(active_id)) |group_id| {
+            self.enterGroup(group_id);
+            self.refreshGroupData();
+            return;
+        };
+        self.leaveGroup();
         const index = self.workspace.active_tab orelse {
             try self.ssh_status.updateActive(null);
             return;
@@ -161,6 +180,120 @@ pub const Host = struct {
         try self.ssh_status.updateActive(active);
     }
 
+    fn enterGroup(self: *Host, group_id: u32) void {
+        if (self.group_mode and self.group_id == group_id) return;
+        if (self.group_mode) self.group.hide();
+        self.group_mode = true;
+        self.group_id = group_id;
+        self.group_refresh_at = null;
+        self.ssh_status.enterGroup();
+        self.view.dismiss();
+        self.logs.hide();
+        if (self.ssh_status.controls) |controls| controls.identity_button.behavior.events.on_click = .{ .context = self, .callback = groupClicked };
+    }
+    fn leaveGroup(self: *Host) void {
+        if (!self.group_mode) return;
+        self.group_mode = false;
+        self.group_id = null;
+        self.group_refresh_at = null;
+        self.group.hide();
+    }
+    /// Member rows are a snapshot; refresh them while the bubble stays open.
+    fn refreshGroupData(self: *Host) void {
+        if (!self.group.isVisible()) return;
+        const group_id = self.group_id orelse return;
+        if (self.group_refresh_at) |deadline| if (self.cx.frame_time_ms < deadline) return;
+        const snapshot = self.groupSnapshot(group_id) catch return;
+        self.group.update(snapshot) catch {};
+        self.group_refresh_at = self.cx.frame_time_ms + 500;
+        self.cx.scheduleRedrawAfterNs(500 * std.time.ns_per_ms);
+    }
+    fn groupClicked(raw: *anyopaque) void {
+        const self: *Host = @ptrCast(@alignCast(raw));
+        const group_id = self.group_id orelse return;
+        if (self.group.isVisible()) {
+            self.group.hide();
+            return;
+        }
+        const controls = self.ssh_status.controls orelse return;
+        const snapshot = self.groupSnapshot(group_id) catch return;
+        self.view.dismiss();
+        self.logs.hide();
+        self.ssh_status.info.dismiss();
+        self.group.show(snapshot, controls.identity_button, controls.bar.globalRect().y) catch {};
+        self.group_refresh_at = self.cx.frame_time_ms + 500;
+    }
+    /// The tab identity trigger opens the projection of whatever is active.
+    pub fn identityTarget(raw: *anyopaque) Preview.Target {
+        const self: *Host = @ptrCast(@alignCast(raw));
+        if (self.group_mode) return .{ .panel = self.group.chrome, .open = self.group.open, .close = self.cx.on(GroupStatus.View, self.group, GroupStatus.View.dismiss) };
+        const Info = @import("status_connection_view.zig");
+        return .{ .panel = self.ssh_status.info.chrome, .open = self.ssh_status.info.open, .close = self.cx.on(Info.View, self.ssh_status.info, Info.View.dismiss) };
+    }
+    fn selectMember(raw: *anyopaque, pane_id: u64) void {
+        const self: *Host = @ptrCast(@alignCast(raw));
+        const tab = self.workspace.sessionTab(pane_id) orelse return;
+        self.workspace.activateTabId(tab.tab_id);
+    }
+    fn groupSnapshot(self: *Host, group_id: u32) !GroupStatus.Snapshot {
+        const roster = self.workspace.group_roster orelse return error.UnknownGroup;
+        const group = roster.findById(group_id) orelse return error.UnknownGroup;
+        var snapshot: GroupStatus.Snapshot = .{ .group_id = group_id, .name = GroupStatus.textOf(group.name) };
+        const focused = if (self.workspace.groupView(group_id)) |view| view.focused else null;
+        for (group.members.items) |member| {
+            if (snapshot.count == GroupStatus.max_members) break;
+            if (!member.active) continue;
+            const tab = self.workspace.sessionTab(member.pane_id) orelse continue;
+            if (tab.closing or tab.archived) continue;
+            var entry: GroupStatus.Member = .{ .pane_id = member.pane_id, .current = focused != null and focused.? == member.pane_id };
+            entry.name = GroupStatus.textOf(if (tab.titleSlice().len != 0) tab.titleSlice() else "会话");
+            entry.state = switch (Workspace.groupConnectionState(tab)) {
+                .online => .online,
+                .connecting => .connecting,
+                else => .offline,
+            };
+            self.memberEndpoint(tab, &entry);
+            switch (entry.state) {
+                .online => snapshot.online += 1,
+                .connecting => snapshot.connecting += 1,
+                .offline => snapshot.offline += 1,
+            }
+            snapshot.members[snapshot.count] = entry;
+            snapshot.count += 1;
+        }
+        return snapshot;
+    }
+    fn memberEndpoint(self: *Host, tab: *const @import("workspace.zig").SessionTab, entry: *GroupStatus.Member) void {
+        if (!tab.local and tab.content_owner == .session) {
+            if (self.application.sshConnectionDetails(tab.content_owner.session)) |snapshot| {
+                if (snapshot.hop_count > 0 and snapshot.hop_count <= snapshot.hops.len) {
+                    const endpoint = snapshot.hops[snapshot.hop_count - 1].endpoint;
+                    var buffer: [640]u8 = undefined;
+                    const host = endpoint.host.slice();
+                    const user = if (endpoint.user.slice().len == 0) "—" else endpoint.user.slice();
+                    const text = if (std.mem.indexOfScalar(u8, host, ':') != null)
+                        std.fmt.bufPrint(&buffer, "{s}@[{s}]:{d}", .{ user, host, endpoint.port }) catch ""
+                    else
+                        std.fmt.bufPrint(&buffer, "{s}@{s}:{d}", .{ user, host, endpoint.port }) catch "";
+                    if (text.len != 0) entry.address = GroupStatus.textOf(text);
+                }
+                if (Details.usableTarget(snapshot)) |sample| {
+                    if (sample.duration_ms) |milliseconds| entry.latency_ms = milliseconds;
+                }
+            } else |_| {}
+        }
+        if (entry.address.slice().len != 0) return;
+        if (tab.local) {
+            entry.address = GroupStatus.textOf("本机");
+            return;
+        }
+        if (tab.host_snapshot) |saved| {
+            var buffer: [640]u8 = undefined;
+            const value = saved.value;
+            const text = if (value.host.len == 0) value.name else std.fmt.bufPrint(&buffer, "{s}@{s}:{d}", .{ value.user, value.host, value.port }) catch "";
+            if (text.len != 0) entry.address = GroupStatus.textOf(text);
+        }
+    }
     fn captureLogs(self: *Host, key: OperationKey) void {
         const source = self.workspace.connectionProgress(key) orelse return;
         var changed = self.log_count != source.log_count or self.log_dropped != source.dropped;
@@ -259,7 +392,13 @@ pub const Host = struct {
             self.logs.retheme() catch {};
             self.feedback.content.setStyleInline(self.cx.allocator, @import("sidebar_styles.zig").hint());
             self.feedback_label.setTextColor(theme.current().fg_1);
+            self.group.retheme() catch {};
             self.colors = colors;
+        }
+        if (self.group.isVisible()) {
+            if (self.ssh_status.controls) |controls| self.group.reanchor(controls.bar.globalRect().y);
+            self.group.flush() catch {};
+            self.cx.scheduleRedrawAfterNs(33 * std.time.ns_per_ms);
         }
         if (!self.view.isVisible() and !self.logs.isVisible() and !self.ssh_status.info.isVisible()) return .done;
         const key = self.key orelse return .done;

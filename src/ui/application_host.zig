@@ -2635,7 +2635,7 @@ pub const ApplicationHost = struct {
             // workspace with no worker to wake the next frame.
             if (self.windowClosePending()) pending = true;
         }
-        if (pending) self.workspace.cx.scheduleRedrawAfterNs(33 * std.time.ns_per_ms);
+        if (pending) self.workspace.cx.scheduleRedrawAfterNs(12 * std.time.ns_per_ms);
         return pending;
     }
 
@@ -3239,7 +3239,17 @@ pub const ApplicationHost = struct {
         return switch (state.lifecycle) {
             .closed => .released,
             .cleanup_unknown => .unknown,
-            else => .awaiting,
+            else => {
+                if (self.workspace.sessionTab(mapping.legacy_id)) |tab| {
+                    if (tab.terminal != null and !tab.hidden_for_transfer) {
+                        self.workspace.hideClosingTerminalTab(tab_id, owner) catch {};
+                        if (!self.sessions.tabTransfersDraining(mapping.handle)) {
+                            self.workspace.status("正在关闭会话，等待已启动的操作收尾。");
+                        }
+                    }
+                }
+                return .awaiting;
+            },
         };
     }
 

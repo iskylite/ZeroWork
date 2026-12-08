@@ -24,7 +24,7 @@ pub const entries = [_]Entry{
     .{ .name = "@ai", .usage = "@ai [问题]", .description = "打开 AI 助手，问题保留为草稿", .example = "@ai 连接为何失败", .icon = "✨" },
     .{ .name = "@new", .usage = "@new [主机名|--pick]", .description = "新建会话·可选择主机·组内自动入组", .example = "@new", .icon = "🖥️" },
     .{ .name = "@dup", .usage = "@dup", .description = "镜像复制会话（含当前目录）", .example = "@dup", .icon = "⧉" },
-    .{ .name = "@grp", .usage = "@grp <组名>", .description = "加入/创建终端组", .example = "@grp prod", .icon = "👥", .requires_arguments = true },
+    .{ .name = "@grp", .usage = "@grp [组名]", .description = "加入/创建终端组（省略组名时使用当前会话名）", .palette_description = "加入/创建终端组", .example = "@grp prod", .icon = "👥" },
     .{ .name = "@pin", .usage = "@pin", .description = "组内置顶会话（AI/斜杠锚点）", .example = "@pin", .icon = "📌" },
     .{ .name = "@sync", .usage = "@sync on|off", .description = "本会话广播开关", .example = "@sync on", .icon = "🔁", .requires_arguments = true },
     .{ .name = "@ts", .usage = "@ts [on|off]", .description = "切换时间戳侧栏（无参数自动开关）", .example = "@ts", .icon = "🕐" },

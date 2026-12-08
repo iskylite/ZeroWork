@@ -460,7 +460,7 @@ fn find(node: *ui.Node, id: u32) ?*ui.Node {
     return null;
 }
 
-fn tabAt(node: *ui.Node, trigger: ui.ComputedRect) ?*ui.Node {
+pub fn tabAt(node: *ui.Node, trigger: ui.ComputedRect) ?*ui.Node {
     if (node.meta.ownership.meta.test_id) |id| if (std.mem.startsWith(u8, id, "tabs.tab.") and node.isDisplayedInTree()) {
         const r = node.globalRect();
         const x = trigger.x + trigger.w / 2;

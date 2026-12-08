@@ -9,7 +9,9 @@ pub const title_weight: u16 = 500;
 /// Compact insets keep the title's left edge at 30pt: the 14pt icon slot sits
 /// at 12pt, so every compressed tab still leads with its type icon.
 pub const icon_left: f32 = 12;
+pub const group_icon_left: f32 = 10;
 pub const title_left: f32 = 30;
+pub const group_title_left: f32 = 36;
 /// The close control keeps a fixed 32pt reserve, so the title slot never
 /// reflows when that control hides on a compressed tab.
 pub const title_reserve: f32 = 32;
@@ -79,8 +81,14 @@ pub fn showsClose(width: f32, active: bool, hovered: bool) bool {
     return active or hovered or width >= tab_layout.compact;
 }
 
+pub fn titleLeft(is_group: bool) f32 {
+    return if (is_group) group_title_left else title_left;
+}
 pub fn titleWidth(width: f32) f32 {
     return @max(0, width - title_left - title_reserve);
+}
+pub fn groupTitleWidth(width: f32) f32 {
+    return @max(0, width - group_title_left - title_reserve);
 }
 
 /// Quiet 1pt divider between two adjacent inactive segments. It is drawn in
@@ -104,6 +112,9 @@ pub fn title() ui.TextStyle {
 pub fn iconSlot() ui.BoxStyle {
     return .{ .width = .{ .px = 14 }, .height = .{ .px = 14 }, .position = .absolute, .inset = .{ .left = .{ .px = icon_left }, .top = .{ .px = (height - 14) / 2 } }, .align_items = .center, .justify = .center, .flex_shrink = 0 };
 }
+pub fn groupIconSlot() ui.BoxStyle {
+    return .{ .width = .{ .px = 22 }, .height = .{ .px = 16 }, .position = .absolute, .inset = .{ .left = .{ .px = group_icon_left }, .top = .{ .px = (height - 16) / 2 } }, .align_items = .center, .justify = .center, .flex_shrink = 0 };
+}
 pub fn close(width: f32) ui.BoxStyle {
     return .{ .width = .{ .px = 20 }, .height = .{ .px = 20 }, .position = .absolute, .inset = .{ .left = .{ .px = width - 26 }, .top = .{ .px = (height - 20) / 2 } }, .corner_radius = 10, .padding = ui.Padding.ZERO, .align_items = .center, .justify = .center, .gap = 0, .border = .{ .radius = 10 }, .flex_shrink = 0 };
 }
@@ -112,7 +123,7 @@ pub fn control(width: f32) ui.BoxStyle {
 }
 pub fn panel() ui.BoxStyle {
     const c = theme.current();
-    return .{ .direction = .column, .padding = .{ .left = picker_padding, .right = picker_padding, .top = picker_padding, .bottom = picker_padding }, .gap = 8, .background = c.overlay, .glass = theme.popoverGlass(), .border = .{ .width = 0, .color = c.border, .radius = 14 }, .shadow = .{ .blur = 32, .offset_y = 12, .color = c.shadow } };
+    return .{ .direction = .column, .padding = .{ .left = picker_padding, .right = picker_padding, .top = picker_padding, .bottom = picker_padding }, .gap = 8, .background = c.overlay, .glass = theme.popoverGlass(), .border = .{ .width = 0, .color = c.border, .radius = 14 }, .shadow = .{ .blur = 32, .offset_y = 12, .color = c.shadow }, .overflow_hidden = true };
 }
 pub fn pickerRow(selected: bool) ui.BoxStyle {
     const c = theme.current();
@@ -141,7 +152,7 @@ pub fn tuneInput(input: *ui.widgets.input.InputResult) void {
 // Figma Local Bridge 236:547754: anchored 320x172 editor, header36,
 // content at12,40, input at0,21, footer at0,89.
 pub fn renameDialog(has_error: bool) ui.BoxStyle {
-    return .{ .width = .{ .px = rename_width }, .height = .{ .px = rename_height + @as(f32, if (has_error) 24 else 0) }, .padding = ui.Padding.all(0), .background = theme.current().overlay, .glass = theme.popoverGlass(), .border = .{ .radius = 11 }, .shadow = .{ .offset_y = 12, .blur = 24, .color = theme.current().shadow } };
+    return .{ .width = .{ .px = rename_width }, .height = .{ .px = rename_height + @as(f32, if (has_error) 24 else 0) }, .padding = ui.Padding.all(0), .background = theme.current().overlay, .glass = theme.popoverGlass(), .border = .{ .radius = 11 }, .shadow = .{ .offset_y = 12, .blur = 24, .color = theme.current().shadow }, .overflow_hidden = true };
 }
 pub fn renameBody() ui.BoxStyle {
     return .{ .padding = ui.Padding.all(0), .width = .fill(), .height = .fill(), .direction = .column, .gap = 0 };

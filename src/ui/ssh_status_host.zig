@@ -294,7 +294,7 @@ pub const Host = struct {
     revision: u64 = 0,
     theme_hook: ?struct { context: *anyopaque, show: *const fn (*anyopaque, *ui.Node) void } = null,
     colors: ?S.theme.Colors = null,
-    projection_kind: enum { initial, terminal, file, graphical } = .initial,
+    projection_kind: enum { initial, terminal, file, graphical, group } = .initial,
     graphical: ?@import("../host/plugin_ui_contract.zig").ConnectionStatus = null,
     layout_metrics: [3]f32 = @splat(-1),
 
@@ -464,6 +464,27 @@ pub const Host = struct {
         self.graphical = next;
         self.projection_kind = .graphical;
         self.layout_metrics = metrics;
+    }
+    /// A group tab owns the identity trigger: the shared bar no longer projects
+    /// one session, and the host swaps the click action to its group overview.
+    pub fn enterGroup(self: *Host) void {
+        if (self.projection_kind != .group) {
+            self.info.dismiss();
+            self.detail.hide();
+            self.projection_kind = .group;
+        }
+        if (self.active) |source| self.info.invalidate(source.details.key);
+        self.active = null;
+        self.file_active = null;
+        self.graphical = null;
+        if (self.controls) |controls| {
+            controls.disabled.set(false);
+            controls.progress_slot.setDisplay(.flex);
+            if (controls.identity_button.behavior.interaction.a11y) |*props| {
+                props.label = "会话组状态";
+                props.description = null;
+            }
+        }
     }
     fn layoutMetrics(self: *Host) [3]f32 {
         const controls = self.controls orelse return @splat(-1);

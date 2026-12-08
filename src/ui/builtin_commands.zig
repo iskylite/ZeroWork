@@ -120,7 +120,7 @@ pub fn parse(line: []const u8) Command {
         return invalid(name, .unexpected_parameter);
     }
     if (eq(name, "@ai")) return .{ .ai = args };
-    if (eq(name, "@grp")) return .{ .group = unquote(args) orelse return invalid(name, .invalid_path) };
+    if (eq(name, "@grp")) return .{ .group = if (args.len == 0) "" else unquote(args) orelse return invalid(name, .invalid_path) };
     if (eq(name, "@theme")) return .{ .theme = if (args.len == 0) null else unquote(args) orelse return invalid(name, .invalid_path) };
     if (eq(name, "@ts") and args.len == 0) return .{ .timestamp = null };
     if (eq(name, "@history")) return .{ .command_history = if (args.len == 0) null else parseSwitch(args) orelse return invalid(name, .invalid_switch) };
@@ -229,7 +229,7 @@ test "old invented aliases and invalid parameters do not become actions" {
     try std.testing.expectEqualStrings("echo @up", parse("echo @up").not_command);
     try std.testing.expectEqual(Invalid.Reason.unexpected_parameter, parse("@log export.cast").invalid.reason);
     try std.testing.expectEqualStrings("db", parse("@new db").new_session);
-    try std.testing.expectEqual(Invalid.Reason.missing_parameter, parse("@grp").invalid.reason);
+    try std.testing.expectEqualStrings("", parse("@grp").group);
     try std.testing.expectEqual(Invalid.Reason.missing_parameter, parse("@dl").invalid.reason);
     try std.testing.expectEqual(Invalid.Reason.invalid_switch, parse("@sync yes").invalid.reason);
     try std.testing.expectEqual(Invalid.Reason.invalid_port, parse("@socks on 0").invalid.reason);

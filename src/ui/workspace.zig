@@ -1820,11 +1820,6 @@ pub const Workspace = struct {
                 try tab_box.appendChild(self.allocator, divider);
             }
             previous_inactive = !active;
-            if (group_id) |id| {
-                const marker = try ui.box(self.cx, tab_styles.groupMarker(self.groupTabColor(id) orelse app_theme.current().accent), .{});
-                marker.meta.ownership.meta.test_id = "tabs.group_marker";
-                try tab_box.appendChild(self.allocator, marker);
-            }
             select_ctx.node = tab_box;
             tab_box.meta.ownership.meta.test_id = try std.fmt.bufPrint(&select_ctx.test_id, "tabs.tab.{d}", .{@backingInt(model_tab.id)});
             tab_box.behavior.interaction.focusable = true;
@@ -1836,26 +1831,80 @@ pub const Workspace = struct {
             tab_box.behavior.events.on_leave = .{ .callback = tabLeave, .context = select_ctx };
             tab_box.behavior.events.on_focus = .{ .callback = tabFocus, .context = select_ctx };
             tab_box.behavior.events.on_blur = .{ .callback = tabLeave, .context = select_ctx };
-            const icon_slot = try ui.box(self.cx, tab_styles.iconSlot(), .{});
-            const tab_icon_asset = if (group_id != null) ui.icons.get("panels-top-left").? else self.tabIcon(tab.?);
+            const icon_slot = try ui.box(self.cx, if (group_id != null) tab_styles.groupIconSlot() else tab_styles.iconSlot(), .{});
+            const tab_icon_asset = if (group_id) |id| self.groupTabIcon(id) else self.tabIcon(tab.?);
             const icon_color = session_icon.tabTint(.normal, tab_icon_asset);
-            const type_icon = try ui.iconTint(self.cx, tab_icon_asset, icon_color, .{ .width = .{ .px = 14 }, .height = .{ .px = 14 } });
-            try icon_slot.appendChild(self.cx.allocator, type_icon);
-            const connection_dot = try ui.box(self.cx, .{ .position = .absolute, .inset = .{ .left = .{ .px = 10 }, .top = .{ .px = -2 } }, .width = .{ .px = 6 }, .height = .{ .px = 6 }, .background = self.tabConnectionColor(model_tab.id), .border = .{ .width = 1, .color = app_theme.baseColors().overlay, .radius = 3 }, .hit_behavior = .pass_through }, .{});
-            connection_dot.meta.ownership.meta.test_id = "tabs.connection.state";
-            try icon_slot.appendChild(self.cx.allocator, connection_dot);
             const number = try ui.text(self.cx, "", .{ .font_size = 10, .font_weight = 500, .color = app_theme.current().fg_2, .selectable = false });
             number.meta.ownership.meta.test_id = "tabs.ordinal";
-            type_icon.meta.ownership.meta.test_id = "tabs.type_icon";
             number.setDisplay(.none);
-            try icon_slot.appendChild(self.cx.allocator, number);
+            var type_icon: *ui.Node = undefined;
+            var connection_dot: ?*ui.Node = null;
+            if (group_id) |id| {
+                const group_color = self.groupTabColor(id) orelse app_theme.current().accent;
+                const back_border = app_theme.baseColors().overlay;
+                const back_far = try ui.box(self.cx, .{
+                    .position = .absolute,
+                    .inset = .{ .left = .{ .px = 10 }, .top = .{ .px = 2 } },
+                    .width = .{ .px = 11 },
+                    .height = .{ .px = 12 },
+                    .background = group_color.withAlpha(115),
+                    .border = .{ .width = 1, .color = back_border, .radius = 3 },
+                    .hit_behavior = .pass_through,
+                }, .{});
+                back_far.meta.ownership.meta.test_id = "tabs.group_stack_far";
+                try icon_slot.appendChild(self.cx.allocator, back_far);
+                const back_mid = try ui.box(self.cx, .{
+                    .position = .absolute,
+                    .inset = .{ .left = .{ .px = 6 }, .top = .{ .px = 1.5 } },
+                    .width = .{ .px = 12 },
+                    .height = .{ .px = 13 },
+                    .background = group_color,
+                    .border = .{ .width = 1, .color = back_border, .radius = 3.5 },
+                    .hit_behavior = .pass_through,
+                }, .{});
+                back_mid.meta.ownership.meta.test_id = "tabs.group_stack_back";
+                try icon_slot.appendChild(self.cx.allocator, back_mid);
+                const front_card = try ui.box(self.cx, .{
+                    .position = .absolute,
+                    .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 1 } },
+                    .width = .{ .px = 14 },
+                    .height = .{ .px = 14 },
+                    .background = app_theme.current().surface_1.withAlpha(255),
+                    .border = .{ .width = 1, .color = app_theme.current().border, .radius = 4 },
+                    .align_items = .center,
+                    .justify = .center,
+                    .hit_behavior = .pass_through,
+                }, .{});
+                front_card.meta.ownership.meta.test_id = "tabs.group_stack_front";
+                type_icon = try ui.iconTint(self.cx, tab_icon_asset, icon_color, .{ .width = .{ .px = 10 }, .height = .{ .px = 10 } });
+                type_icon.meta.ownership.meta.test_id = "tabs.type_icon";
+                try front_card.appendChild(self.cx.allocator, type_icon);
+                try front_card.appendChild(self.cx.allocator, number);
+                try icon_slot.appendChild(self.cx.allocator, front_card);
+                // Aggregate health badge on the stack's lower-right corner.
+                const group_dot = try ui.box(self.cx, .{ .position = .absolute, .inset = .{ .left = .{ .px = 15 }, .top = .{ .px = 8 } }, .width = .{ .px = 7 }, .height = .{ .px = 7 }, .background = self.tabConnectionColor(model_tab.id), .border = .{ .width = 1, .color = app_theme.baseColors().overlay, .radius = 3.5 }, .hit_behavior = .pass_through }, .{});
+                group_dot.meta.ownership.meta.test_id = "tabs.group.connection.state";
+                try icon_slot.appendChild(self.cx.allocator, group_dot);
+                connection_dot = group_dot;
+            } else {
+                type_icon = try ui.iconTint(self.cx, tab_icon_asset, icon_color, .{ .width = .{ .px = 14 }, .height = .{ .px = 14 } });
+                type_icon.meta.ownership.meta.test_id = "tabs.type_icon";
+                try icon_slot.appendChild(self.cx.allocator, type_icon);
+                const state_dot = try ui.box(self.cx, .{ .position = .absolute, .inset = .{ .left = .{ .px = 10 }, .top = .{ .px = -2 } }, .width = .{ .px = 6 }, .height = .{ .px = 6 }, .background = self.tabConnectionColor(model_tab.id), .border = .{ .width = 1, .color = app_theme.baseColors().overlay, .radius = 3 }, .hit_behavior = .pass_through }, .{});
+                state_dot.meta.ownership.meta.test_id = "tabs.connection.state";
+                try icon_slot.appendChild(self.cx.allocator, state_dot);
+                connection_dot = state_dot;
+                try icon_slot.appendChild(self.cx.allocator, number);
+            }
             try tab_box.appendChild(self.cx.allocator, icon_slot);
             var label_style = tab_styles.title();
             label_style.font_family = family;
             label_style.color = tab_styles.titleInk(if (tab) |session| session.tab_color else null, active);
             const title = try ui.text(self.cx, self.model.tabs.items[index].name(), label_style);
             title.meta.ownership.meta.test_id = "tabs.title";
-            title.setStyleInline(self.allocator, .{ .position = .absolute, .inset = .{ .left = .{ .px = tab_styles.title_left }, .top = .{ .px = tab_styles.title_top } }, .width = .{ .px = tab_styles.titleWidth(width) }, .height = .{ .px = 18 }, .overflow_hidden = true });
+            const title_left = tab_styles.titleLeft(group_id != null);
+            const title_width = if (group_id != null) tab_styles.groupTitleWidth(width) else tab_styles.titleWidth(width);
+            title.setStyleInline(self.allocator, .{ .position = .absolute, .inset = .{ .left = .{ .px = title_left }, .top = .{ .px = tab_styles.title_top } }, .width = .{ .px = title_width }, .height = .{ .px = 18 }, .overflow_hidden = true });
             try tab_box.appendChild(self.cx.allocator, title);
             const close_ctx = try self.newTabClickCtx(index);
             const close = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.x, .icon_size = @as(f32, 12), .icon_tint = self.palette.fg_muted, .a11y_label = if (group_id != null) "关闭组内全部会话" else "关闭页签", .base_style = tab_styles.close(width), .on_click = ui.Cx.simpleHandler(onCloseTabTrampoline, close_ctx) }).mount(scope, self.cx);
@@ -1986,6 +2035,9 @@ pub const Workspace = struct {
 
     fn tabConnectionColor(self: *Workspace, id: identity.TabId) ui.Color {
         const c = app_theme.current();
+        // A group tab carries the aggregate health of its members, never one
+        // member's state: any failure outranks a pending connection.
+        if (self.groupIdByTab(id)) |group| return self.groupConnectionColor(group);
         const index = self.tabIndexById(id) orelse return c.fg_3;
         const tab = self.tabs.items[index];
         if (tab.archived or tab.closing) return c.fg_3;
@@ -2038,6 +2090,7 @@ pub const Workspace = struct {
         const button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = icon, .icon_size = @as(f32, 14), .icon_tint = self.palette.fg_secondary, .a11y_label = label, .disabled = disabled, .base_style = tab_styles.control(width), .on_click = self.cx.on(Workspace, self, callback) }).mount(scope, self.cx);
         button.meta.ownership.meta.test_id = test_id;
         try parent.appendChild(self.cx.allocator, button);
+        _ = try @import("control_hint.zig").attach(self.cx, scope, button, label, .{});
         return button;
     }
 
@@ -2588,7 +2641,7 @@ pub const Workspace = struct {
         if (@backingInt(request.tab) == id) _ = self.cancelRenameTab();
     }
 
-    fn groupConnectionState(tab: *const SessionTab) @FieldType(plugin_ui.ConnectionStatus, "state") {
+    pub fn groupConnectionState(tab: *const SessionTab) @FieldType(plugin_ui.ConnectionStatus, "state") {
         if (tab.closing) return .ended;
         if (tab.failed) return .degraded;
         if (tab.local) return switch (tab.local_state) {
@@ -2866,7 +2919,7 @@ pub const Workspace = struct {
         return null;
     }
 
-    fn groupIdByTab(self: *const Workspace, id: identity.TabId) ?u32 {
+    pub fn groupIdByTab(self: *const Workspace, id: identity.TabId) ?u32 {
         const at = self.model.indexOf(id) orelse return null;
         const owner = self.model.tabs.items[at].owner;
         return if (owner == .group) @intCast(@backingInt(owner.group.id)) else null;
@@ -2900,18 +2953,46 @@ pub const Workspace = struct {
         return ui.Color.hex(@truncate(group.color));
     }
 
-    fn groupTabStatusColor(self: *Workspace, id: u32) ui.Color {
-        const roster = self.group_roster orelse return self.palette.fg_muted;
-        const group = roster.findById(id) orelse return self.palette.fg_muted;
+    fn groupTabIcon(self: *Workspace, id: u32) ui.SvgAsset {
+        const fallback = ui.icons.get("terminal").?;
+        const roster = self.group_roster orelse return fallback;
+        const group = roster.findById(id) orelse return fallback;
+        if (self.groupView(id)) |view| {
+            if (view.focused) |focused_id| if (self.sessionTab(focused_id)) |tab| return self.tabIcon(tab);
+        }
+        for (group.members.items) |member| {
+            if (self.sessionTab(member.pane_id)) |tab| return self.tabIcon(tab);
+        }
+        return fallback;
+    }
+
+    /// Badge decision shared by the group tab and its hover bubble: any failure
+    /// outranks a pending member, and an empty group stays neutral.
+    pub fn aggregateHealthColor(members: usize, pending: bool, failed: bool) ui.Color {
+        const c = app_theme.current();
+        if (members == 0) return c.fg_3;
+        return if (failed) c.danger else if (pending) c.warn else c.ok;
+    }
+
+    /// Aggregate member health for the group tab badge and its hover bubble.
+    pub fn groupConnectionColor(self: *Workspace, id: u32) ui.Color {
+        const c = app_theme.current();
+        const roster = self.group_roster orelse return c.fg_3;
+        const group = roster.findById(id) orelse return c.fg_3;
+        var members: usize = 0;
         var pending = false;
         var failed = false;
-        for (group.members.items) |member| if (self.sessionTab(member.pane_id)) |tab| {
-            const state = groupConnectionState(tab);
-            if (state == .online) return self.palette.green;
-            pending = pending or state == .connecting;
-            failed = failed or state == .degraded;
-        };
-        return if (pending) app_theme.current().warn_ink else if (failed) self.palette.red else self.palette.fg_muted;
+        for (group.members.items) |member| {
+            if (!member.active) continue;
+            const tab = self.sessionTab(member.pane_id) orelse continue;
+            members += 1;
+            switch (groupConnectionState(tab)) {
+                .online => {},
+                .connecting => pending = true,
+                .degraded, .ended => failed = true,
+            }
+        }
+        return aggregateHealthColor(members, pending, failed);
     }
 
     pub fn activateTabId(self: *Workspace, id: identity.TabId) void {
@@ -3304,6 +3385,7 @@ pub const Workspace = struct {
         const button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = icon, .icon_size = @as(f32, 14), .a11y_label = label, .base_style = group_styles.control(), .on_click = self.cx.on(GroupCell, cell, GroupCell.act) }).mount(scope, self.cx);
         button.meta.ownership.meta.test_id = try std.fmt.bufPrint(&cell.test_id, "{s}.{d}", .{ test_id, session });
         try parent.appendChild(self.allocator, button);
+        _ = try @import("control_hint.zig").attach(self.cx, scope, button, label, .{});
     }
 
     const GroupHeader = struct {
@@ -4343,7 +4425,7 @@ pub const Workspace = struct {
             self.picker.update(self.allocator, &self.model, self.picker.query.items) catch {};
             view.dirty = true;
         };
-        self.rebuildTabBar() catch return;
+        if (!hidden_for_transfer) self.rebuildTabBar() catch return;
         // 会话关闭 → 主机可能回到离线，状态点重算。
         self.rebuildSidebar() catch {};
         if (self.active_group_view) |group| {
@@ -5361,7 +5443,7 @@ pub const Workspace = struct {
         const mount_renderer = renderer.mount orelse return error.ContentRendererUnavailable;
         const scope = try self.scope.childScope();
         errdefer scope.dispose();
-        const pane = try ui.box(self.cx, local_styles.pane(), .{});
+        const pane = try ui.box(self.cx, local_styles.pluginSlot(value.protocol_id), .{});
         errdefer self.cx.destroyDetached(pane);
         pane.meta.ownership.meta.test_id = "workspace.plugin.content";
         const services = if (self.content_services) |factory| try factory.create(factory.context, owner) else plugin_ui.ContentServices{};
@@ -5442,7 +5524,7 @@ pub const Workspace = struct {
         const mount_renderer = renderer.mount orelse return error.ContentRendererUnavailable;
         const scope = try self.scope.childScope();
         errdefer scope.dispose();
-        const pane = try ui.box(self.cx, local_styles.pane(), .{});
+        const pane = try ui.box(self.cx, local_styles.pluginSlot(value.protocol_id), .{});
         errdefer self.cx.destroyDetached(pane);
         pane.meta.ownership.meta.test_id = "workspace.plugin.content";
         const services = if (self.content_services) |factory| try factory.create(factory.context, owner) else plugin_ui.ContentServices{};
@@ -8660,16 +8742,24 @@ test "mixed tab group identity unifies drag cursor rollback ordinals picker and 
     try workspace.renderTabBar();
     cx.layout();
     const group_node = workspace.tab_nodes.items[1].node;
-    var color_dot: ?*ui.Node = null;
+    var stack_back: ?*ui.Node = null;
+    var stack_front: ?*ui.Node = null;
     for (group_node.children.items) |child| {
-        const test_id = child.meta.ownership.meta.test_id orelse continue;
+        const test_id = child.meta.ownership.meta.test_id orelse "";
         try std.testing.expect(!std.mem.eql(u8, test_id, "tabs.active_underline"));
-        if (std.mem.eql(u8, test_id, "tabs.group_marker")) color_dot = child;
+        try std.testing.expect(!std.mem.eql(u8, test_id, "tabs.group_marker"));
+        for (child.children.items) |grandchild| {
+            const inner_id = grandchild.meta.ownership.meta.test_id orelse continue;
+            try std.testing.expect(!std.mem.eql(u8, inner_id, "tabs.connection.state"));
+            if (std.mem.eql(u8, inner_id, "tabs.group_stack_back")) stack_back = grandchild;
+            if (std.mem.eql(u8, inner_id, "tabs.group_stack_front")) stack_front = grandchild;
+        }
     }
-    const marker = color_dot orelse return error.MissingGroupColorDot;
+    const marker = stack_back orelse return error.MissingGroupStackBack;
+    try std.testing.expect(stack_front != null);
     try std.testing.expectEqual(ui.Color.hex(0x67b88b), marker.getBackground());
-    try std.testing.expectApproxEqAbs(@as(f32, 5), marker.globalRect().w, 0.01);
-    try std.testing.expectApproxEqAbs(@as(f32, 5), marker.globalRect().h, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 12), marker.globalRect().w, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 13), marker.globalRect().h, 0.01);
     // Actual pointer events must reach the holder's drag binding through the tab.
     const source_rect = workspace.tab_nodes.items[2].node.globalRect();
     const group_rect = group_node.globalRect();
@@ -9481,3 +9571,4 @@ test "group pane forwards escape to focused content and preserves member subfocu
     cx.handleKeyDown(.escape, .{});
     try std.testing.expect(!view.dialog_open.?.peek());
 }
+
