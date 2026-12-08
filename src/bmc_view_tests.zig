@@ -715,7 +715,7 @@ test "BMC view progress compact card scrolls independently and log close never c
     try std.testing.expect(card.y >= video.y + 11.9 and card.y + card.h <= video.y + video.h - 11.9);
     try std.testing.expect(body.state.maxScrollY() > 0);
     try std.testing.expect(actions.y >= card.y and actions.y + actions.h <= card.y + card.h);
-    try std.testing.expectApproxEqAbs(@as(f32, 32), view.cancel_node.?.globalRect().h, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 28), view.cancel_node.?.globalRect().h, 0.01);
     _ = body.container.behavior.events.on_event_capture.?(.{ .key_down = .{ .key = .end } }, view);
     renderFrames(cx, 3);
     const route = view.progress_route.?.globalRect();

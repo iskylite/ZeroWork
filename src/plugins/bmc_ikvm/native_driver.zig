@@ -228,6 +228,7 @@ pub const NativeDriver = struct {
     video_channel: ?Channel = null,
     discovery: ?redfish.Discovery = null,
     web_session: ?auth.WebSession = null,
+    web_authenticated: std.atomic.Value(bool) = .init(false),
     kvm_session: ?auth.KvmSession = null,
     transaction: ?Transaction = null,
     completed: ?Transaction = null,
@@ -477,6 +478,7 @@ pub const NativeDriver = struct {
         self.progressResponse(.web_session, login_doc.status, login_doc.validity);
         if (login_response.response.headerCount("X-Auth-Token") != 1 or login_response.response.headerCount("Location") != 1) return error.InvalidWebSessionHeaders;
         self.web_session = try auth.acceptWebSession(self.allocator, self.discovery.?.origin, self.context.owner, login_doc, login_response.response.header("X-Auth-Token").?, login_response.response.header("Location").?);
+        self.web_authenticated.store(true, .release);
         self.diagnostics.web_logout = .awaiting;
         self.progressNote(.{ .code = .web_authenticated, .resource = .web_session });
         // Actual Manager firmware is mandatory when public material selected

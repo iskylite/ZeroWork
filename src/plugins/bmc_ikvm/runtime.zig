@@ -39,6 +39,8 @@ pub const ChallengeBridge = struct {
     request_id: u64 = 0,
     deadline: u64 = 0,
     offered: bool = false,
+    allow_save_password: bool = false,
+    pending_save_password: ?auth.Secret = null,
     management_policy: svc.ManagementPolicy = .read_only,
 
     pub fn init(a: std.mem.Allocator, owner: svc.identity.SessionHandle, operation: svc.OperationKey, host: ?*challenges.Host) ChallengeBridge {
@@ -46,6 +48,19 @@ pub const ChallengeBridge = struct {
     }
     pub fn callbacks(self: *ChallengeBridge) native.Callbacks {
         return .{ .context = self, .trust_reply = trustReply, .password_reply = passwordReply, .capability = managementCapability };
+    }
+    pub fn takePendingSavePassword(self: *ChallengeBridge) ?auth.Secret {
+        while (!self.mutex.tryLock()) std.atomic.spinLoopHint();
+        defer self.mutex.unlock();
+        const secret = self.pending_save_password;
+        self.pending_save_password = null;
+        return secret;
+    }
+    pub fn clearPendingSavePassword(self: *ChallengeBridge) void {
+        while (!self.mutex.tryLock()) std.atomic.spinLoopHint();
+        defer self.mutex.unlock();
+        if (self.pending_save_password) |*secret| secret.deinit();
+        self.pending_save_password = null;
     }
     pub fn cancel(self: *ChallengeBridge) void {
         while (!self.mutex.tryLock()) std.atomic.spinLoopHint();
@@ -55,6 +70,8 @@ pub const ChallengeBridge = struct {
         self.offered = false;
         if (self.response) |*response| if (response.* == .password) response.password.deinit();
         self.response = null;
+        if (self.pending_save_password) |*secret| secret.deinit();
+        self.pending_save_password = null;
         self.state = .cancelled;
     }
     pub fn deinit(self: *ChallengeBridge) void {
@@ -78,7 +95,12 @@ pub const ChallengeBridge = struct {
         if (!self.offered) {
             const request = self.request.?;
             switch (request) {
-                .password => try host.offer(self.owner, self.request_id, self.owner.generation, .secret_input, .{ .title = "BMC · 本次连接密码", .detail = "密码仅用于本次 BMC 认证，不写入连接配置。", .source_name = "BMC · iKVM" }, self.deadline),
+                .password => try host.offer(self.owner, self.request_id, self.owner.generation, .secret_input, .{
+                    .allow_save_password = self.allow_save_password,
+                    .title = if (self.allow_save_password) "BMC · 连接密码" else "BMC · 本次连接密码",
+                    .detail = if (self.allow_save_password) "输入 BMC 管理密码；勾选下方选项可保存，下次连接自动使用。" else "密码仅用于本次 BMC 认证，不写入连接配置。",
+                    .source_name = "BMC · iKVM",
+                }, self.deadline),
                 .trust => |challenge| {
                     const material = try trustMaterial(self.allocator, challenge);
                     defer self.allocator.free(material);
@@ -112,7 +134,17 @@ pub const ChallengeBridge = struct {
             self.offered = false;
             self.response = switch (self.request.?) {
                 .trust => .{ .trust = if (answer.value == .choice and std.mem.eql(u8, answer.value.choice, "once")) .once else if (answer.value == .choice and std.mem.eql(u8, answer.value.choice, "persistent")) .persistent else .reject },
-                .password => if (answer.value == .secret_input and answer.value.secret_input.len != 0) .{ .password = try auth.Secret.init(self.allocator, answer.value.secret_input) } else null,
+                .password => blk: {
+                    if (answer.value == .secret_input and answer.value.secret_input.len != 0) {
+                        if (self.pending_save_password) |*old| old.deinit();
+                        self.pending_save_password = if (self.allow_save_password and answer.save_password)
+                            try auth.Secret.init(self.allocator, answer.value.secret_input)
+                        else
+                            null;
+                        break :blk .{ .password = try auth.Secret.init(self.allocator, answer.value.secret_input) };
+                    }
+                    break :blk null;
+                },
             };
             self.state = if (self.response != null) .answered else .cancelled;
             return true;
@@ -201,6 +233,10 @@ fn trustMaterial(a: std.mem.Allocator, challenge: tls.Challenge) ![]u8 {
     return material.toOwnedSlice();
 }
 
+pub const SavePasswordCallback = struct {
+    context: ?*anyopaque = null,
+    save: *const fn (?*anyopaque, svc.identity.ConnectionId, u64, []const u8) anyerror!void,
+};
 pub const Resources = struct { frame_budget: *budgets.Budget, journal: *ledger.Journal, management_policy: svc.ManagementPolicy = .user_approved };
 pub const Runtime = struct {
     const Review = struct {
@@ -214,6 +250,9 @@ pub const Runtime = struct {
     allocator: std.mem.Allocator,
     owner: svc.identity.SessionHandle,
     operation: svc.OperationKey,
+    connection_id: svc.identity.ConnectionId = @fromBackingInt(0),
+    connection_revision: u64 = 0,
+    save_password_callback: ?SavePasswordCallback = null,
     context: contexts.HostContext,
     name: []u8,
     target: []u8,
@@ -314,7 +353,8 @@ pub const Runtime = struct {
         errdefer a.free(route_summary);
         const self = try a.create(Runtime);
         errdefer a.destroy(self);
-        self.* = .{ .allocator = a, .owner = request.handle, .operation = request.key, .context = context, .name = name, .target = target, .route_summary = route_summary, .controller = control, .ai_control = ai.Service.init(request.handle, &control.framebuffer, &control.remote_input), .bridge = ChallengeBridge.init(a, request.handle, request.key, context.challenges), .management_policy = policy };
+        self.* = .{ .allocator = a, .owner = request.handle, .operation = request.key, .connection_id = envelope.id, .connection_revision = envelope.revision, .context = context, .name = name, .target = target, .route_summary = route_summary, .controller = control, .ai_control = ai.Service.init(request.handle, &control.framebuffer, &control.remote_input), .bridge = ChallengeBridge.init(a, request.handle, request.key, context.challenges), .management_policy = policy };
+        self.bridge.allow_save_password = @backingInt(envelope.id) != 0;
         self.bridge.management_policy = policy;
         self.ai_control.refresh = .{ .context = self, .request = requestAiRefresh };
         self.ai_control.asynchronous_encoding = true;
@@ -403,6 +443,16 @@ pub const Runtime = struct {
                 error.FrameQueueFull => false,
                 else => return err,
             };
+        }
+        const authenticated = if (self.backend) |backend| backend.web_authenticated.load(.acquire) else (state.video == .streaming);
+        if (authenticated and !self.stopping) {
+            if (self.bridge.takePendingSavePassword()) |taken| {
+                var secret = taken;
+                defer secret.deinit();
+                if (@backingInt(self.connection_id) != 0) if (self.save_password_callback) |cb| {
+                    cb.save(cb.context, self.connection_id, self.connection_revision, secret.bytes) catch {};
+                };
+            }
         }
         if (state.video == .streaming and !self.notified_streaming) {
             self.notified_streaming = true;

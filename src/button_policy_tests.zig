@@ -122,7 +122,7 @@ fn iconInk(node: *ui.Node) ?ui.Color {
 
 fn expectBody(node: *ui.Node, ink: ui.Color, minimum: f64) !ui.GlassParams {
     const glass = node.style.glass_params() orelse return error.ExpectedGlass;
-    try std.testing.expect(!glass.capture_current_target);
+    try std.testing.expect(glass.capture_current_target);
     const coating = glass.base_veil orelse glass.glass_tint.?;
     const absorption = if (glass.tint_mode == .absorption) glass.tint_amount else 0;
     for (ui.widgets.button_material.bodyBounds(coating, absorption)) |background| {
@@ -256,7 +256,7 @@ test "button policy glass accessibility preferences remove refraction and streng
                 try std.testing.expectEqual(ui.Color.WHITE, paint.border_color.?);
                 try std.testing.expect(M.contrast(paint.border_color.?, glass.base_veil orelse glass.glass_tint.?) >= 3);
             }
-            try std.testing.expect(!glass.capture_current_target);
+            try std.testing.expect(glass.capture_current_target);
         }
     }
 }

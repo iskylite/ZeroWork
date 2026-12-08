@@ -550,3 +550,113 @@ test "BMC plugin runtime preserves read tools and cannot enable management write
     try T.expect(!h.plugin.renderer().supports_window_transfer);
     _ = tools.definitions;
 }
+
+test "BMC runtime offers save password only for saved connections and saves after authentication" {
+    const SavedProbe = struct {
+        calls: usize = 0,
+        id: svc.identity.ConnectionId = @fromBackingInt(0),
+        revision: u64 = 0,
+        saved_len: usize = 0,
+        saved_buf: [64]u8 = undefined,
+
+        fn onSave(raw: ?*anyopaque, id: svc.identity.ConnectionId, revision: u64, password: []const u8) !void {
+            const self: *@This() = @ptrCast(@alignCast(raw.?));
+            self.calls += 1;
+            self.id = id;
+            self.revision = revision;
+            self.saved_len = @min(self.saved_buf.len, password.len);
+            @memcpy(self.saved_buf[0..self.saved_len], password[0..self.saved_len]);
+        }
+    };
+
+    const h = try Harness.create();
+    defer h.destroy();
+    // Temporary envelope (id = 0) never offers save password.
+    try T.expect(!h.runtime().bridge.allow_save_password);
+
+    var budget = budgets.Budget.init(budgets.application_bytes);
+    defer budget.deinit() catch unreachable;
+    var backend: journal.MemoryBackend = .{ .allocator = a };
+    defer backend.deinit();
+    var challenge_host = challenges.Host.init(a);
+    defer challenge_host.deinit();
+    var fixture = try Fixture.init();
+    defer fixture.deinit();
+    fixture.trust_challenge = true;
+    var probe: SavedProbe = .{};
+    var plugin = try plugin_api.Plugin.init(a, .{
+        .frame_budget = &budget,
+        .journal_backend = backend.backend(),
+        .probe_challenges = &challenge_host,
+        .save_password_context = &probe,
+        .save_password = SavedProbe.onSave,
+    });
+    plugin.test_driver = fixture.driver();
+    var manifest = plugin.manifest();
+    manifest.dependencies = &.{.{ .id = "host", .major = 2 }};
+    var host = try sessions.SessionHost.initPlugins(a, &.{manifest}, &.{plugin.renderer()});
+    defer {
+        fixture.allow_begin.store(true, .release);
+        fixture.cleanup_unknown.store(false, .release);
+        const deinit_deadline = runtime_api.monotonicMs() + 5000;
+        while (true) {
+            plugin.deinit() catch |err| {
+                if (err != error.BmcCleanupPending or runtime_api.monotonicMs() >= deinit_deadline) @panic("BMC fixture cleanup did not release");
+                _ = host.pollControllers() catch false;
+                pause();
+                continue;
+            };
+            break;
+        }
+        host.deinit();
+    }
+    const Ctx = struct {
+        ch: *challenges.Host,
+        fn create(raw: *anyopaque, owner: svc.identity.SessionHandle, key: svc.OperationKey, destination: contexts.Target) !contexts.HostContext {
+            const self: *@This() = @ptrCast(@alignCast(raw));
+            return .{ .owner = owner, .operation = key, .target = destination, .challenges = self.ch };
+        }
+    };
+    var ctx: Ctx = .{ .ch = &challenge_host };
+    host.setContextFactory(.{ .context = &ctx, .create = Ctx.create });
+    var saved_envelope = envelope;
+    saved_envelope.id = @fromBackingInt(42);
+    saved_envelope.revision = 7;
+    const accepted = try host.open(saved_envelope, .{ .request_key = 11, .target = target });
+    const runtime = plugin.runtimeFor(accepted.handle).?;
+    fixture.runtime = runtime;
+    try T.expect(runtime.bridge.allow_save_password);
+    fixture.allow_begin.store(true, .release);
+
+    const deadline = runtime_api.monotonicMs() + 3000;
+    var answered_trust = false;
+    var answered_password = false;
+    while (probe.calls == 0) {
+        if (runtime_api.monotonicMs() >= deadline) return error.FixtureTimeout;
+        _ = try host.pollControllers();
+        if (challenge_host.snapshot(0, null)) |view| {
+            if (view.kind == .choice and !answered_trust) {
+                try challenge_host.submitAnswer(view.owner, view.request_id, view.generation, .{ .choice = "once" }, runtime_api.monotonicMs());
+                answered_trust = true;
+            } else if (view.kind == .secret_input and !answered_password) {
+                try T.expect(view.payload.allow_save_password);
+                try challenge_host.submitPasswordAnswer(view.owner, view.request_id, view.generation, .{ .secret_input = "bmc-secret-42" }, runtime_api.monotonicMs(), true);
+                fixture.allow_frame.store(true, .release);
+                answered_password = true;
+            }
+        }
+        pause();
+    }
+    try T.expectEqual(@as(usize, 1), probe.calls);
+    try T.expectEqual(@as(u64, 42), @backingInt(probe.id));
+    try T.expectEqual(@as(u64, 7), probe.revision);
+    try T.expectEqualStrings("bmc-secret-42", probe.saved_buf[0..probe.saved_len]);
+    _ = try host.requestClose(accepted.handle, .{});
+    const close_deadline = runtime_api.monotonicMs() + 3000;
+    while (plugin.runtimeFor(accepted.handle)) |rt| {
+        if (rt.receipt() == .released) break;
+        if (runtime_api.monotonicMs() >= close_deadline) return error.FixtureTimeout;
+        _ = try host.pollControllers();
+        pause();
+    }
+}

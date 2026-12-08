@@ -1,8 +1,15 @@
+const std = @import("std");
 const ui = @import("ui");
 const theme = @import("app_theme.zig");
 
 pub fn pane() ui.BoxStyle {
     return .{ .width = .fill(), .height = .fill(), .direction = .column, .gap = 0, .background = theme.current().terminal, .border = .{ .radius = 11 } };
+}
+pub fn pluginSlot(protocol_id: []const u8) ui.BoxStyle {
+    if (std.mem.eql(u8, protocol_id, "bmc_ikvm")) {
+        return .{ .width = .fill(), .height = .fill(), .direction = .column, .gap = 0, .background = ui.Color.TRANSPARENT };
+    }
+    return pane();
 }
 pub fn banner(starting: bool) ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .px = 64 }, .direction = .row, .align_items = .center, .gap = 12, .padding = .{ .left = 16, .right = 16 }, .position = if (starting) .absolute else .relative, .inset = if (starting) .{ .left = .{ .px = 16 }, .right = .{ .px = 16 }, .top = .{ .px = 16 } } else .{}, .z_index = if (starting) 1 else 0, .background = theme.current().surface_2, .border = .{ .radius = 9 }, .flex_shrink = 0 };

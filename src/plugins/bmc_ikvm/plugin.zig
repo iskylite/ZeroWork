@@ -31,6 +31,8 @@ pub const Options = struct {
     /// Composition tracks the new attempt for its existing attach flow.
     retry_context: ?*anyopaque = null,
     retry_accepted: ?*const fn (?*anyopaque, sessions.Accepted) anyerror!void = null,
+    save_password_context: ?*anyopaque = null,
+    save_password: ?*const fn (?*anyopaque, svc.identity.ConnectionId, u64, []const u8) anyerror!void = null,
 };
 pub const declared_services = [_]registry.ServiceDefinition{ runtime_api.lifecycle_definition, console.definition, @import("framebuffer.zig").definition, @import("remote_input.zig").definition, svc.power_definition, svc.boot_definition, @import("ai_control.zig").definition };
 pub const dependencies = [_]registry.Dependency{
@@ -152,6 +154,9 @@ pub const Plugin = struct {
             try runtime_api.Runtime.prepareForTest(self.allocator, request, resources, driver)
         else
             try runtime_api.Runtime.prepare(self.allocator, request, resources);
+        if (self.options.save_password) |callback| {
+            runtime.save_password_callback = .{ .context = self.options.save_password_context, .save = callback };
+        }
         self.runtimes.appendAssumeCapacity(runtime);
     }
     pub fn poll(raw: *anyopaque, host: *sessions.SessionHost) !bool {

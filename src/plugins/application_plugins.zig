@@ -73,6 +73,12 @@ pub fn Bundle(comptime acceptance_plugins: bool) type {
         pub fn frameBudget(self: *Self) *frames.Budget {
             return &self.resources.?.frame_budget;
         }
+        pub fn setBmcSavePasswordCallback(self: *Self, context: ?*anyopaque, callback: *const fn (?*anyopaque, @import("../host/identity.zig").ConnectionId, u64, []const u8) anyerror!void) void {
+            const resources = self.resources orelse return;
+            const plugin = resources.plugin orelse return;
+            plugin.options.save_password_context = context;
+            plugin.options.save_password = callback;
+        }
         /// Pending/unknown cleanup retains the actual resource owner, including
         /// the plugin and its borrowed journal/budget, for a later drain/retry.
         pub fn deinit(self: *Self) !void {

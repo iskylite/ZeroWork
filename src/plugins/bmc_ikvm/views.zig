@@ -151,6 +151,11 @@ pub const View = struct {
     log_anchor: ?struct { sequence: u64, inside: f32, fallback: f32 } = null,
     log_sequences: [vm.log_capacity]u64 = @splat(0),
     log_count: usize = 0,
+    last_geo_rect_w: f32 = 0,
+    last_geo_rect_h: f32 = 0,
+    last_geo_dw: f32 = 0,
+    last_geo_dh: f32 = 0,
+    last_geo_mode: ?mapping.Mode = null,
     waiting_bounds: ?WaitingBounds = null,
     log_bounds: ?LogBounds = null,
     bounds_layout_pending: bool = false,
@@ -1152,6 +1157,14 @@ pub const View = struct {
         if (g) |geometry_value| {
             const dw = geometry_value.image.width;
             const dh = geometry_value.image.height;
+            if (self.last_geo_rect_w != rect.w or self.last_geo_rect_h != rect.h or self.last_geo_dw != dw or self.last_geo_dh != dh or self.last_geo_mode != self.mode) {
+                self.last_geo_rect_w = rect.w;
+                self.last_geo_rect_h = rect.h;
+                self.last_geo_dw = dw;
+                self.last_geo_dh = dh;
+                self.last_geo_mode = self.mode;
+                self.bounds_layout_pending = true;
+            }
             area.content.setStyleInline(alloc, .{ .width = .{ .px = @max(rect.w, dw) }, .height = .{ .px = @max(rect.h, dh) }, .flex_shrink = 0 });
             if (self.image_node) |node| node.setStyleInline(alloc, .{ .width = .{ .px = dw }, .height = .{ .px = dh }, .position = .absolute, .inset = .{ .left = .{ .px = @max(0, (rect.w - dw) / 2) }, .top = .{ .px = @max(0, (rect.h - dh) / 2) } } });
             if (self.mode == .fit) {
@@ -1162,7 +1175,17 @@ pub const View = struct {
                 ui.widgets.scroll_area.setScrollY(area.state, area.content, 0);
                 area.content.setStyleInline(alloc, .{ .translate_x = 0, .translate_y = 0 });
             }
-        } else area.content.setStyleInline(alloc, .{ .width = .{ .px = @max(1, rect.w) }, .height = .{ .px = @max(1, rect.h) } });
+        } else {
+            if (self.last_geo_rect_w != rect.w or self.last_geo_rect_h != rect.h or self.last_geo_dw != 0 or self.last_geo_dh != 0 or self.last_geo_mode != null) {
+                self.last_geo_rect_w = rect.w;
+                self.last_geo_rect_h = rect.h;
+                self.last_geo_dw = 0;
+                self.last_geo_dh = 0;
+                self.last_geo_mode = null;
+                self.bounds_layout_pending = true;
+            }
+            area.content.setStyleInline(alloc, .{ .width = .{ .px = @max(1, rect.w) }, .height = .{ .px = @max(1, rect.h) } });
+        }
         if (self.waiting) |node| {
             const width = @min(@max(rect.w - 32, 0), S.progress_width);
             const height = @min(@max(rect.h - 24, 0), S.progress_height);
@@ -1828,7 +1851,7 @@ pub fn mount(_: ?*anyopaque, request: contract.ContentMount) !contract.RendererI
     state.connection_title = connection_title;
     const disconnect = try ui.widgets.Button(.{ .label = state.connection_label, .icon_only = state.disconnect_icon_only, .variant = .ghost, .icon_asset = state.connection_symbol, .icon_tint = state.connection_tint, .icon_size = @as(f32, 14), .a11y_label = state.connection_hint, .base_style = state.disconnect_style, .hover_style = state.tool_hover, .on_click = cx.on(View, state, View.disconnectConnection) }).mount(scope, cx);
     disconnect.meta.ownership.meta.test_id = "bmc.disconnect";
-    const connection_tooltip = try @import("../../ui/control_hint.zig").mount(cx, scope, disconnect, state.connection_hint, .{ .id = "bmc.disconnect.tooltip", .enabled = state.tool_icon_only });
+    const connection_tooltip = try @import("../../ui/control_hint.zig").mount(cx, scope, disconnect, state.connection_hint, .{ .id = "bmc.disconnect.tooltip", .layout = .{ .flex_shrink = 0 }, .enabled = state.tool_icon_only });
     state.disconnect_hint = connection_tooltip.open;
     try bar.appendChild(cx.allocator, connection_tooltip.wrapper);
     state.disconnect_node = disconnect;
@@ -1855,7 +1878,7 @@ pub fn mount(_: ?*anyopaque, request: contract.ContentMount) !contract.RendererI
         const button = try ui.widgets.Button(.{ .label = state.tool_labels[index], .a11y_label = name, .icon_only = state.tool_icon_only, .variant = .ghost, .icon_asset = icon, .icon_size = @as(f32, 16), .base_style = state.tool_styles[index], .hover_style = state.tool_hover, .pressed_style = state.tool_hover, .on_click = cx.on(MenuAction, action, MenuAction.toggle) }).mount(scope, cx);
         button.meta.ownership.meta.test_id = id;
         state.tool_nodes[index] = button;
-        const tooltip = try @import("../../ui/control_hint.zig").mount(cx, scope, button, name, .{ .id = try scopedId(scope, id, ".tooltip"), .enabled = state.tool_icon_only });
+        const tooltip = try @import("../../ui/control_hint.zig").mount(cx, scope, button, name, .{ .id = try scopedId(scope, id, ".tooltip"), .layout = .{ .flex_shrink = 0 }, .enabled = state.tool_icon_only });
         state.tool_hints[index] = tooltip.open;
         try popup.trigger.appendChild(cx.allocator, tooltip.wrapper);
         try bar.appendChild(cx.allocator, popup.wrapper);
@@ -1984,7 +2007,7 @@ fn mountDisconnectConfirmation(state: *View) !void {
     const actions = try ui.hstackStyled(cx, S.actions, .{});
     actions.setStyleInline(cx.allocator, .{ .margin = .{ .top = 8 } });
     try modal.body.appendChild(cx.allocator, actions);
-    const back = try ui.widgets.Button(.{ .label = "返回", .variant = .secondary, .base_style = S.action(), .on_click = cx.on(View, state, View.dismissDisconnect) }).mount(scope, cx);
+    const back = try ui.widgets.Button(.{ .label = "返回", .variant = .secondary, .base_style = S.actionSecondary(), .on_click = cx.on(View, state, View.dismissDisconnect) }).mount(scope, cx);
     back.meta.ownership.meta.test_id = "bmc.disconnect.return";
     try actions.appendChild(cx.allocator, back);
     state.disconnect_confirm_return = back;
@@ -2242,7 +2265,7 @@ fn mountMenu(state: *View, menu: Menu, popup: Popover) !void {
             try state.control_request_row.?.appendChild(cx.allocator, try ui.textStyled(cx, S.hint, "另一个客户端请求控制权"));
             for ([_]console.ControlReply{ .full_control, .video_only, .reject }, [_][]const u8{ "移交完整控制", "允许仅观看", "拒绝请求" }, [_][]const u8{ "bmc.control.grant", "bmc.control.video_only", "bmc.control.reject" }) |reply, label, id| {
                 const action = try cx.bindState(ReplyAction, .{ .view = state, .reply = reply });
-                const button = try ui.widgets.Button(.{ .label = label, .variant = .secondary, .base_style = S.action(), .on_click = cx.on(ReplyAction, action, ReplyAction.send) }).mount(scope, cx);
+                const button = try ui.widgets.Button(.{ .label = label, .variant = .secondary, .base_style = S.actionSecondary(), .on_click = cx.on(ReplyAction, action, ReplyAction.send) }).mount(scope, cx);
                 button.meta.ownership.meta.test_id = id;
                 try state.control_request_row.?.appendChild(cx.allocator, button);
             }
@@ -2397,7 +2420,7 @@ fn mountMenu(state: *View, menu: Menu, popup: Popover) !void {
 }
 
 fn actionButton(state: *View, scope: *ui.Scope, parent: *ui.Node, label: []const u8, id: []const u8, disabled: ?*ui.Signal(bool), comptime action: fn (*View) void) !*ui.Node {
-    const button = try ui.widgets.Button(.{ .label = label, .variant = .secondary, .disabled = if (disabled) |signal| ui.Source(bool){ .signal = signal } else ui.Source(bool){ .value = false }, .base_style = S.action(), .focus_ring = ui.FocusRingConfig{ .width = 0 }, .on_click = state.mount_request.cx.on(View, state, action) }).mount(scope, state.mount_request.cx);
+    const button = try ui.widgets.Button(.{ .label = label, .variant = .secondary, .disabled = if (disabled) |signal| ui.Source(bool){ .signal = signal } else ui.Source(bool){ .value = false }, .base_style = S.actionSecondary(), .focus_ring = ui.FocusRingConfig{ .width = 0 }, .on_click = state.mount_request.cx.on(View, state, action) }).mount(scope, state.mount_request.cx);
     button.meta.ownership.meta.test_id = id;
     if (std.mem.eql(u8, id, "bmc.control.capture")) {
         const hint = try @import("../../ui/control_hint.zig").mount(state.mount_request.cx, scope, button, "点击画面后路由键鼠。Command 映射为远端 Super。", .{ .id = "bmc.control.capture.tooltip", .width = 300, .visible = state.open[@backingInt(Menu.control)] });

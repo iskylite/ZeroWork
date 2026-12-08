@@ -23,7 +23,7 @@ pub const progress_height: f32 = 441;
 pub const progress_header_height: f32 = 26;
 pub const progress_padding: f32 = 20;
 pub const progress_gap: f32 = 12;
-pub const progress_action_height: f32 = 32;
+pub const progress_action_height: f32 = 28;
 pub const log_width: f32 = 760;
 
 pub fn root(_: *const ui.ThemeTokens) ui.BoxStyle {
@@ -138,7 +138,18 @@ pub fn actions(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{ .width = .fill(), .direction = .row, .justify = .end, .align_items = .center, .gap = 8, .flex_shrink = 0 };
 }
 pub fn action() ui.BoxStyle {
-    return .{ .width = .{ .fit = .{ .min = 78 } }, .height = .{ .px = 30 }, .min_height = 30, .padding = .{ .left = 12, .right = 12, .top = 3, .bottom = 3 }, .border = .{ .radius = 7 }, .font_size = 12 };
+    // Dialog/menu action button: same 28pt height as every other dialog action
+    // in the app. The border stays explicitly empty: the secondary variant would
+    // otherwise inherit the recipe's 1px stroke, which no action button uses.
+    return .{ .width = .{ .fit = .{ .min = 78 } }, .height = .{ .px = 28 }, .min_height = 28, .padding = .{ .left = 12, .right = 12, .top = 3, .bottom = 3 }, .corner_radius = 10, .border = .{ .width = 0, .color = ui.Color.TRANSPARENT, .radius = 10 }, .font_size = 12 };
+}
+/// Secondary action button: the recipe's own secondary fill equals the dialog
+/// surface once the glass material samples that surface, so give it the inset
+/// surface every other dialog uses. Danger keeps its own brand fill.
+pub fn actionSecondary() ui.BoxStyle {
+    var style = action();
+    style.background = theme.current().surface_2;
+    return style;
 }
 pub fn close() ui.BoxStyle {
     return .{ .width = .{ .px = 27.9140625 }, .height = .{ .px = 31.5 }, .padding = ui.Padding.ZERO, .border = .{ .radius = 7 }, .background = ui.Color.TRANSPARENT };
@@ -173,7 +184,7 @@ pub fn progressCard() ui.BoxStyle {
 pub fn progressSurface(_: *const ui.ThemeTokens) ui.BoxStyle {
     // This card can cover arbitrary video pixels, so its text needs a stable
     // theme surface independent of the global wallpaper transparency.
-    return .{ .width = .fill(), .height = .fill(), .direction = .column, .align_items = .stretch, .gap = progress_gap, .padding = ui.Padding.all(progress_padding), .min_width = 0, .min_height = 0, .background = theme.current().overlay.withAlpha(255), .border = .{ .width = 0, .radius = 12 } };
+    return .{ .width = .fill(), .height = .fill(), .direction = .column, .align_items = .stretch, .gap = progress_gap, .padding = ui.Padding.all(progress_padding), .min_width = 0, .min_height = 0, .background = theme.current().overlay.withAlpha(255), .border = .{ .width = 0, .radius = 12 }, .overflow_hidden = true };
 }
 pub fn progressSecondary() ui.Color {
     return theme.current().fg_2;
@@ -230,7 +241,7 @@ pub fn progressActions(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .row, .justify = .end, .align_items = .center, .gap = 8, .min_width = 0, .flex_shrink = 0 };
 }
 pub fn progressAction() ui.BoxStyle {
-    return .{ .width = .{ .px = 76 }, .height = .{ .px = progress_action_height }, .min_height = progress_action_height, .padding = .{ .left = 14, .right = 14, .top = 6, .bottom = 6 }, .font_size = 12, .font_weight = 500, .border = .{ .radius = 7 }, .flex_shrink = 0 };
+    return .{ .width = .{ .px = 76 }, .height = .{ .px = progress_action_height }, .min_height = progress_action_height, .padding = .{ .left = 14, .right = 14, .top = 5, .bottom = 5 }, .font_size = 12, .font_weight = 500, .corner_radius = 10, .border = .{ .width = 0, .color = ui.Color.TRANSPARENT, .radius = 10 }, .flex_shrink = 0 };
 }
 pub fn logText(_: *const ui.ThemeTokens) ui.TextStyle {
     return .{ .font_size = 11, .line_height = 1.7, .color = theme.current().fg_1, .wrap = .word, .selectable = false, .use_monospace_font = true };
@@ -239,7 +250,7 @@ pub fn logFooter(compact: bool) ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .row, .justify = .end, .align_items = .center, .padding = if (compact) .{ .top = 10, .bottom = 10, .left = 18, .right = 18 } else .{ .top = 14, .bottom = 14, .left = 24, .right = 24 }, .background = theme.current().surface_2, .min_width = 0, .flex_shrink = 0 };
 }
 pub fn logClose() ui.BoxStyle {
-    return .{ .width = .{ .fit = .{} }, .height = .{ .px = 34 }, .min_height = 34, .padding = .{ .left = 14, .right = 14, .top = 8, .bottom = 8 }, .font_size = 12, .font_weight = 500, .border = .{ .radius = 7 }, .flex_shrink = 0 };
+    return .{ .width = .{ .fit = .{} }, .height = .{ .px = 28 }, .min_height = 28, .padding = .{ .left = 14, .right = 14, .top = 5, .bottom = 5 }, .font_size = 12, .font_weight = 500, .corner_radius = 10, .border = .{ .width = 0, .color = ui.Color.TRANSPARENT, .radius = 10 }, .flex_shrink = 0 };
 }
 pub fn inputHint(_: *const ui.ThemeTokens) ui.TextStyle {
     return .{ .font_size = 11, .line_height = 1.5, .color = ui.arb.hex(0xf4f4f5), .wrap = .word, .selectable = false };
