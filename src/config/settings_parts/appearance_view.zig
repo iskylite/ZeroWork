@@ -183,9 +183,15 @@ fn iconButton(cx: *ui.Cx, scope: *ui.Scope, bound: *binding.Binding, kind: Click
 fn textActionStyle(danger: bool, is_disabled: bool) ui.BoxStyle {
     return .{ .height = .{ .px = 28 }, .padding = .{ .left = 12, .right = 12 }, .background = S.theme.current().well, .font_size = 11, .font_weight = 400, .text_color = if (is_disabled) S.theme.current().fg_3 else if (danger) S.theme.current().danger_ink else S.theme.current().fg_1, .border = .{ .width = 0, .radius = 8 }, .opacity = 1 };
 }
-fn textAction(cx: *ui.Cx, bound: *binding.Binding, kind: Click.Kind, stable_id: []const u8, label: []const u8, tooltip: []const u8, test_id: []const u8, danger: bool, is_disabled: bool) !*ui.Node {
+fn previewActionStyle(danger: bool, is_disabled: bool) ui.BoxStyle {
+    var style = textActionStyle(danger, is_disabled);
+    style.height = .{ .px = 26 };
+    style.background = S.theme.current().overlay;
+    return style;
+}
+fn textActionWithStyle(cx: *ui.Cx, bound: *binding.Binding, kind: Click.Kind, stable_id: []const u8, label: []const u8, tooltip: []const u8, test_id: []const u8, danger: bool, is_disabled: bool, comptime style_fn: fn (bool, bool) ui.BoxStyle) !*ui.Node {
     const action = try Click.create(bound.scope, bound, kind, stable_id);
-    const button = try ui.widgets.Button(.{ .label = label, .variant = .secondary, .disabled = is_disabled, .on_click = cx.on(Click, action, Click.activate), .base_style = try S.theme.paintSignal(ui.BoxStyle, cx, bound.scope, textActionStyle, .{ danger, is_disabled }) }).mount(bound.scope, cx);
+    const button = try ui.widgets.Button(.{ .label = label, .variant = .secondary, .disabled = is_disabled, .on_click = cx.on(Click, action, Click.activate), .base_style = try S.theme.paintSignal(ui.BoxStyle, cx, bound.scope, style_fn, .{ danger, is_disabled }) }).mount(bound.scope, cx);
     button.meta.ownership.meta.test_id = test_id;
     if (is_disabled) button.setStyleInline(cx.allocator, .{ .opacity = 1 });
     button.addBeforeRender(explanationOpacity);
@@ -193,6 +199,9 @@ fn textAction(cx: *ui.Cx, bound: *binding.Binding, kind: Click.Kind, stable_id: 
     const tip = try ui.widgets.Tooltip(.{ .text = tooltip, .open_delay_ms = 450 }).mount(bound.scope, cx);
     try tip.trigger.appendChild(cx.allocator, button);
     return tip.wrapper;
+}
+fn textAction(cx: *ui.Cx, bound: *binding.Binding, kind: Click.Kind, stable_id: []const u8, label: []const u8, tooltip: []const u8, test_id: []const u8, danger: bool, is_disabled: bool) !*ui.Node {
+    return textActionWithStyle(cx, bound, kind, stable_id, label, tooltip, test_id, danger, is_disabled, textActionStyle);
 }
 fn thumbnail(cx: *ui.Cx, record: *const themes.Record) !*ui.Node {
     const root = try ui.box(cx, S.thumbnail(rgba(record.theme.bg)), .{});
@@ -368,8 +377,16 @@ fn themeStrip(cx: *ui.Cx, bound: *binding.Binding, host: *Context) !*ui.Node {
         }).mount(bound.scope, cx);
         favorite_button.meta.ownership.meta.test_id = try id(bound.scope, "settings.theme.favorite.", record.id);
         if (favorite_button.behavior.interaction.a11y) |*access| access.pressed = record.favorite;
-        favorite_button.setStyleInline(cx.allocator, .{ .position = .absolute, .inset = .{ .right = .{ .px = 8 }, .top = .{ .px = 8 } } });
+        // The hint wrapper owns the absolute slot so the star keeps its corner.
+        favorite_button.setStyleInline(cx.allocator, .{ .position = .relative, .inset = .{} });
         try tile.appendChild(cx.allocator, favorite_button);
+        _ = try @import("../../ui/control_hint.zig").attach(cx, bound.scope, favorite_button, if (record.favorite) "取消收藏" else "收藏主题", .{ .layout = .{
+            .position = .absolute,
+            .inset = .{ .right = .{ .px = 8 }, .top = .{ .px = 8 } },
+            .width = .{ .px = 18 },
+            .height = .{ .px = 18 },
+            .flex_shrink = 0,
+        } });
         entry.node = tile;
         try scroll.content.appendChild(cx.allocator, tile);
     }
@@ -1499,21 +1516,59 @@ fn aidsSection(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
 
 const surface_preferences_terms = @import("../settings_search.zig").surface_preferences_terms ++ " 顶栏工具 常驻 悬停显示 toolbar_behavior";
 const Segment = struct { label: []const u8, value: []const u8 };
+const PreferenceGroup = struct {
+    choices: [4]?*PreferenceChoice = .{ null, null, null, null },
+    count: usize = 0,
+};
 const PreferenceChoice = struct {
     bound: *binding.Binding,
     key: binding.Key,
     value: []const u8,
     button: *ui.Node = undefined,
+    base_signal: ?*ui.Signal(S.ButtonStyle) = null,
+    hover_signal: ?*ui.Signal(?ui.BoxStyle) = null,
+    group: ?*PreferenceGroup = null,
 
     fn activate(self: *PreferenceChoice) void {
         if (disabled(self.bound)) return;
         const track = self.button.parent orelse return;
         self.bound.controller.editKey(self.key.section, self.key.key, .{ .text = self.value }) catch return;
         const material = std.mem.eql(u8, self.key.key, "surface_style");
-        for (track.children.items) |child| paintPreferenceChoice(child, self.bound.cx.allocator, child == self.button, material);
+        if (self.group) |group| {
+            for (group.choices[0..group.count]) |maybe_choice| {
+                const choice = maybe_choice orelse continue;
+                const selected = choice == self;
+                paintPreferenceChoice(choice.button, self.bound.cx.allocator, selected, material);
+                if (choice.base_signal) |sig| sig.set(preferenceSegmentStyle(selected));
+                if (choice.hover_signal) |sig| sig.set(preferenceSegmentHover(selected));
+            }
+        } else {
+            for (track.children.items) |child| paintPreferenceChoice(child, self.bound.cx.allocator, child == self.button, material);
+        }
         self.bound.valuesChanged();
     }
 };
+
+fn preferenceSegmentStyle(selected: bool) S.ButtonStyle {
+    return .{
+        .width = .{ .grow = .{} },
+        .height = .{ .px = browser.filter_height },
+        .padding = .{ .left = 3, .right = 3 },
+        // Same coat as paintSegment paints: a theme replay re-applies this base
+        // style, so a raw selection fill would drop the glass thumb.
+        .background = if (selected) @import("../../ui/search_glass.zig").readableCoat(S.theme.popupSelection(), 225) else ui.Color.TRANSPARENT,
+        .font_size = 11,
+        .font_weight = if (selected) 600 else 400,
+        .text_color = if (selected) S.theme.current().fg_1 else S.theme.current().fg_2,
+        .corner_radius = browser.filter_height / 2,
+        .border_width = if (selected) S.theme.glassRimWidth() else 0,
+        .border_color = if (selected) S.theme.glassRim() else ui.Color.TRANSPARENT,
+    };
+}
+
+fn preferenceSegmentHover(selected: bool) ?ui.BoxStyle {
+    return .{ .background = if (selected) S.theme.states().selected_hover else S.theme.states().hover };
+}
 
 fn paintPreferenceChoice(button: *ui.Node, allocator: std.mem.Allocator, selected: bool, material: bool) void {
     if (button.behavior.interaction.a11y) |*access| {
@@ -1648,25 +1703,27 @@ fn preferenceRow(cx: *ui.Cx, bound: *binding.Binding, label: []const u8, comptim
         .flex_shrink = 0,
     }), .{});
     track.meta.ownership.meta.test_id = "settings.field." ++ key.key;
-    inline for (options) |option| {
+    const group = try bound.scope.createState(PreferenceGroup, .{ .count = options.len });
+    inline for (options, 0..) |option, idx| {
         const selected = std.mem.eql(u8, option.value, chosen);
-        const action = try bound.scope.createState(PreferenceChoice, .{ .bound = bound, .key = key, .value = option.value });
+        const base_sig = try bound.scope.createSignal(S.ButtonStyle, preferenceSegmentStyle(selected));
+        const hover_sig = try bound.scope.createSignal(?ui.BoxStyle, preferenceSegmentHover(selected));
+        const action = try bound.scope.createState(PreferenceChoice, .{
+            .bound = bound,
+            .key = key,
+            .value = option.value,
+            .base_signal = base_sig,
+            .hover_signal = hover_sig,
+            .group = group,
+        });
+        group.choices[idx] = action;
         const btn = try ui.widgets.Button(.{
             .label = option.label,
             .variant = .ghost,
             .disabled = bound.appearance_disabled,
             .on_click = cx.on(PreferenceChoice, action, PreferenceChoice.activate),
-            .base_style = S.ButtonStyle{
-                .width = .{ .grow = .{} },
-                .height = .{ .px = browser.filter_height },
-                .padding = .{ .left = 3, .right = 3 },
-                .background = ui.Color.TRANSPARENT,
-                .font_size = 11,
-                .text_color = S.theme.current().fg_1,
-                .corner_radius = browser.filter_height / 2,
-                .border_width = 0,
-            },
-            .hover_style = @as(?ui.BoxStyle, if (selected) null else .{ .background = S.theme.states().hover }),
+            .base_style = base_sig,
+            .hover_style = hover_sig,
         }).mount(bound.scope, cx);
         btn.meta.ownership.meta.test_id = "settings.segment." ++ key.key ++ "." ++ option.value;
         action.button = btn;
@@ -1792,14 +1849,9 @@ fn materialInlinePreview(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
     try root.appendChild(cx.allocator, code);
     // The tooltip wrapper is only a positioning shell: styling it would move the
     // button itself off the preview corner, so the shell stays transparent and
-    // the button keeps its own chrome.
-    // The tooltip wrapper is only a positioning shell: styling it would move the
-    // button itself off the preview corner, so the shell stays transparent and
-    // the button keeps its own chrome.
-    const preview = try textAction(cx, bound, .preview_material, "", "全窗口预览", "使用整个工作区预览当前材质草稿", "settings.materials.preview.full", false, disabled(bound));
+    // the button keeps its own reactive overlay chrome via previewActionStyle.
+    const preview = try textActionWithStyle(cx, bound, .preview_material, "", "全窗口预览", "使用整个工作区预览当前材质草稿", "settings.materials.preview.full", false, disabled(bound), previewActionStyle);
     preview.setStyleInline(cx.allocator, .{ .position = .absolute, .inset = .{ .right = .{ .px = 10 }, .top = .{ .px = 10 } }, .width = .{ .fit = .{} }, .height = .{ .fit = .{} }, .padding = .{}, .background = ui.Color.TRANSPARENT });
-    const preview_button = preview.children.items[0].children.items[0];
-    preview_button.setStyleInline(cx.allocator, .{ .height = .{ .px = 26 }, .background = S.theme.current().overlay, .padding = .{ .left = 12, .right = 12 }, .border = .{ .radius = 8 } });
     try root.appendChild(cx.allocator, preview);
     return root;
 }
@@ -1839,7 +1891,7 @@ const SliderEdit = struct {
         const field = self.field;
         var buffer: [64]u8 = undefined;
         const font_weight = std.mem.eql(u8, field.key.key, "font_weight");
-        const next: values.Value = if (font_weight) .{ .text = std.fmt.bufPrint(&buffer, "{d}", .{@as(u16, @intFromFloat(@round(value)))}) catch return } else if (self.integer) .{ .unsigned = @intFromFloat(value) } else .{ .decimal = value };
+        const next: values.Value = if (font_weight) .{ .text = std.fmt.bufPrint(&buffer, "{d}", .{@as(u16, @intFromFloat(@round(value)))}) catch return } else if (self.integer) .{ .unsigned = @intFromFloat(@round(value)) } else .{ .decimal = value };
         if (disabled(field.bound)) {
             field.syncSlider();
             return;
@@ -1877,6 +1929,7 @@ fn alignmentChooser(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
             const button = try ui.widgets.Button(.{ .a11y_label = names[vertical][horizontal], .icon_only = true, .icon_asset = ui.icons.circle, .icon_size = @as(f32, 6), .variant = .ghost, .disabled = disabled(bound), .base_style = S.plainButton(32, 32, chosen), .on_click = cx.on(AlignmentClick, choice, AlignmentClick.activate) }).mount(popover.scope, cx);
             button.meta.ownership.meta.test_id = try id(popover.scope, "settings.alignment.", names[vertical][horizontal]);
             try row.appendChild(cx.allocator, button);
+            _ = try @import("../../ui/control_hint.zig").attach(cx, popover.scope, button, names[vertical][horizontal], .{});
         }
         try popover.content.appendChild(cx.allocator, row);
     }

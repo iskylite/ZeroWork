@@ -49,12 +49,13 @@ pub fn modeTray() ui.BoxStyle {
 }
 
 pub fn modeButton(selected: bool) ButtonStyle {
-    var paint: ButtonStyle = if (selected) theme.clearGlassButton() else .{ .background = ui.Color.TRANSPARENT };
+    var paint: ButtonStyle = if (selected) .{ .background = theme.popupSelection(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 15 } } else .{ .background = ui.Color.TRANSPARENT };
     paint.height = .{ .px = mode_height };
     paint.padding = .{ .left = 9, .right = 9 };
     paint.corner_radius = 15;
     paint.font_size = 11.5;
-    paint.text_color = theme.current().fg_1;
+    paint.font_weight = if (selected) 600 else 400;
+    paint.text_color = if (selected) theme.current().fg_1 else theme.current().fg_2;
     paint.flex_shrink = 0;
     return paint;
 }

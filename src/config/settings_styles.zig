@@ -80,18 +80,16 @@ pub fn navigationItem(selected: bool) ui.BoxStyle {
         .justify = .start,
         .gap = 10,
         .padding = .{ .left = 10, .right = 10 },
-        .background = if (selected) search_glass.readableCoat(theme.popupSelection(), 118) else ui.Color.TRANSPARENT,
+        .background = if (selected) search_glass.readableCoat(theme.popupSelection(), 225) else ui.Color.TRANSPARENT,
         .border = .{ .radius = radius, .width = if (selected) theme.glassRimWidth() else 0, .color = theme.glassRim() },
         .corner_radius = radius,
-        .glass = if (selected and !search_glass.matte()) theme.tabSelectionGlass() else null,
         .shadow = if (selected and theme.windowActive() and !search_glass.matte()) .{ .blur = 3.5, .offset_y = 1.5, .color = theme.current().shadow } else null,
     };
 }
 
 pub fn navigationHover(selected: bool) ui.BoxStyle {
     return .{
-        .background = if (selected) search_glass.readableCoat(theme.popupSelection(), 144) else interactionHover(),
-        .glass = if (selected and !search_glass.matte()) theme.tabSelectionGlass() else null,
+        .background = if (selected) theme.states().selected_hover else interactionHover(),
     };
 }
 

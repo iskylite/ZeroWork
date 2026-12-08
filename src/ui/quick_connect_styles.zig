@@ -6,7 +6,7 @@ pub const row_height: f32 = 44;
 pub const row_gap: f32 = 6;
 /// Selection follows the shared state material without replacing its tint.
 pub fn selectedFill() ui.Color {
-    return theme.popupSelection();
+    return @import("search_glass.zig").readableCoat(theme.popupSelection(), 225);
 }
 pub fn panel() ui.BoxStyle {
     return .{ .width = .{ .px = width }, .height = .{ .fit = .{} }, .direction = .column, .padding = .{}, .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 14 }, .shadow = theme.floatingPaneShadow(), .overflow = .hidden, .flex_shrink = 0 };

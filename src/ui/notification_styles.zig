@@ -16,7 +16,7 @@ pub fn placeOverlay(cx: *ui.Cx, root: *ui.Node, content: ui.ComputedRect, stack_
     return rect;
 }
 pub fn card(_: *const ui.ThemeTokens) ui.BoxStyle {
-    return .{ .width = .fill(), .height = .{ .fit = .{} }, .max_height = 360, .min_height = 0, .direction = .column, .align_items = .stretch, .padding = .{ .left = 16, .right = 16, .top = 12, .bottom = 12 }, .gap = 8, .background = theme.current().overlay, .glass = theme.toastGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = ui.arb.px(12) }, .shadow = .{ .offset_y = 16, .blur = 40, .color = theme.current().shadow }, .hit_behavior = .@"opaque", .flex_shrink = 0 };
+    return .{ .width = .fill(), .height = .{ .fit = .{} }, .max_height = 360, .min_height = 0, .direction = .column, .align_items = .stretch, .padding = .{ .left = 16, .right = 16, .top = 12, .bottom = 12 }, .gap = 8, .background = theme.current().overlay, .glass = theme.toastGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = ui.arb.px(12) }, .shadow = .{ .offset_y = 16, .blur = 40, .color = theme.current().shadow }, .overflow_hidden = true, .hit_behavior = .@"opaque", .flex_shrink = 0 };
 }
 pub fn body(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .fit = .{} }, .min_width = 0, .direction = .column, .padding = .{ .left = 22 }, .gap = 4, .flex_shrink = 0 };

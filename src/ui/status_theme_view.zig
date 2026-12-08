@@ -322,6 +322,7 @@ pub const View = struct {
         try scope.onCleanup(Row, row, Row.cleanup);
         adopted = true;
         const button = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = row.name, .disabled = self.disabled, .base_style = S.row(), .hover_style = S.hover(), .on_click = self.cx.on(Row, row, Row.choose) }).mount(scope, self.cx);
+        for (button.children.items) |child| child.setDisplay(.none);
         button.setStyleInline(self.cx.allocator, S.row());
         button.meta.ownership.meta.test_id = row.test_id;
         row.button = button;
@@ -331,7 +332,7 @@ pub const View = struct {
         if (current) {
             // A solid coat keeps the keyboard selection visible: a glass coat
             // would attenuate it to 0.32x and the row would disappear.
-            button.setStyleInline(self.cx.allocator, .{ .background = S.theme.popupSelection(), .glass = null, .border_width = S.theme.glassRimWidth(), .border_color = S.theme.glassRim() });
+            button.setStyleInline(self.cx.allocator, .{ .background = @import("search_glass.zig").readableCoat(S.theme.popupSelection(), 225), .glass = null, .border_width = S.theme.glassRimWidth(), .border_color = S.theme.glassRim() });
         }
         try self.scroll.content.appendChild(self.cx.allocator, button);
         try self.rows.append(self.cx.allocator, row);
@@ -342,11 +343,7 @@ pub const View = struct {
         // Compact preview card mirroring the Settings theme strip: the real
         // background, its sidebar strip and the palette bars, sized for this
         // 36pt row so the list geometry stays unchanged.
-        const preview = try ui.box(self.cx, S.previewCard(S.rgba(record.theme.bg)), .{});
-        try preview.appendChild(self.cx.allocator, try ui.box(self.cx, S.previewSidebar(S.rgba(record.ui_tokens.surface_2)), .{}));
-        const swatches = try ui.box(self.cx, S.previewSwatches(), .{});
-        for (browser.swatches(record)) |color| try swatches.appendChild(self.cx.allocator, try ui.box(self.cx, S.previewSwatch(color), .{}));
-        try preview.appendChild(self.cx.allocator, swatches);
+        const preview = try S.previewThumbnail(self.cx, record);
         try content.appendChild(self.cx.allocator, preview);
         const label = try ui.text(self.cx, text, S.label());
         label.setStyleInline(self.cx.allocator, S.labelBox());
@@ -711,7 +708,8 @@ test "global theme search and filters retain input focus and expose matching Rex
     const all_tones = view.filters.choices[0].button;
     const dark_tones = view.filters.choices[1].button;
     try std.testing.expect(all_tones.parent.?.getBackground().a != 0);
-    try std.testing.expect(!all_tones.style.glass_params().?.capture_current_target);
+    try std.testing.expect(all_tones.style.glass_params() == null);
+    try std.testing.expectEqual(@import("search_glass.zig").readableCoat(S.theme.popupSelection(), 225), all_tones.getBackground());
     try std.testing.expect(dark_tones.style.glass_params() == null);
     click(cx, search);
     cx.handleTextInput("ALPINE-MILK");
@@ -725,7 +723,8 @@ test "global theme search and filters retain input focus and expose matching Rex
     click(cx, dark_tones);
     try view.flush();
     testFrame(cx);
-    try std.testing.expect(!dark_tones.style.glass_params().?.capture_current_target);
+    try std.testing.expect(dark_tones.style.glass_params() == null);
+    try std.testing.expectEqual(@import("search_glass.zig").readableCoat(S.theme.popupSelection(), 225), dark_tones.getBackground());
     try std.testing.expect(all_tones.style.glass_params() == null);
     try std.testing.expectEqual(@as(usize, 0), view.rows.items.len);
     try std.testing.expectEqualStrings("status.theme.empty", view.scroll.content.children.items[0].meta.ownership.meta.test_id.?);

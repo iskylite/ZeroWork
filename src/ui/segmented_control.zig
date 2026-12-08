@@ -134,8 +134,7 @@ fn face(spec: Spec, active: bool) ui.BoxStyle {
         .font_weight = if (active) 600 else 400,
         .text_color = if (active) colors.fg_1 else colors.fg_2,
         .corner_radius = radius,
-        .background = if (active) theme.popupSelection() else ui.Color.TRANSPARENT,
-        .glass = if (active) theme.tabSelectionGlass() else null,
+        .background = if (active) @import("search_glass.zig").readableCoat(theme.popupSelection(), 225) else ui.Color.TRANSPARENT,
         .border = .{ .width = if (active) theme.glassRimWidth() else 0, .color = theme.glassRim(), .radius = radius },
         .flex_shrink = 0,
     };
@@ -151,9 +150,7 @@ fn interactionFace(active: bool, pressed: bool) ?ui.BoxStyle {
         states.pressed
     else
         states.hover;
-    // The recipe declares `glass` on these layers too, so the thumb has to carry
-    // it explicitly or the glass would drop out while the pointer is inside.
-    return ui.BoxStyle{ .background = background, .glass = if (active) theme.tabSelectionGlass() else null };
+    return ui.BoxStyle{ .background = background };
 }
 
 fn firstText(node: *ui.Node) ?*ui.Node {
@@ -183,7 +180,7 @@ test "segmented control keeps the selected face inside the style signal" {
     cx.layout();
     _ = cx.render();
     try std.testing.expectEqual(theme.popupInset(), group.groove.getBackground());
-    try std.testing.expectEqual(theme.popupSelection(), group.segments[0].node.getBackground());
+    try std.testing.expectEqual(@import("search_glass.zig").readableCoat(theme.popupSelection(), 225), group.segments[0].node.getBackground());
     try std.testing.expectEqual(ui.Color.TRANSPARENT, group.segments[1].node.getBackground());
     // The selected segment's hover layer must stay a selection tint: the ghost recipe
     // hover wash would otherwise erase the thumb the moment the pointer enters.
@@ -197,7 +194,7 @@ test "segmented control keeps the selected face inside the style signal" {
         _ = cx.render();
     }
     try std.testing.expectEqual(ui.Color.TRANSPARENT, group.segments[0].node.getBackground());
-    try std.testing.expectEqual(theme.popupSelection(), group.segments[1].node.getBackground());
+    try std.testing.expectEqual(@import("search_glass.zig").readableCoat(theme.popupSelection(), 225), group.segments[1].node.getBackground());
     try std.testing.expectEqual(false, group.segments[0].node.behavior.interaction.a11y.?.selected);
     try std.testing.expectEqual(true, group.segments[1].node.behavior.interaction.a11y.?.selected);
     try std.testing.expectEqualStrings("最近提醒", group.segments[1].node.behavior.interaction.a11y.?.label.?);
@@ -219,6 +216,6 @@ test "segmented control keeps the selected face inside the style signal" {
         _ = cx.render();
     }
     try std.testing.expectEqual(theme.popupInset(), group.groove.getBackground());
-    try std.testing.expectEqual(theme.popupSelection(), group.segments[1].node.getBackground());
+    try std.testing.expectEqual(@import("search_glass.zig").readableCoat(theme.popupSelection(), 225), group.segments[1].node.getBackground());
     try std.testing.expectEqual(ui.Color.TRANSPARENT, group.segments[0].node.getBackground());
 }

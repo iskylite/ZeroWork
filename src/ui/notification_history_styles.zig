@@ -3,7 +3,7 @@ const theme = @import("app_theme.zig");
 pub const width: f32 = 360;
 pub const collapsed_height: f32 = 152;
 pub fn panel() ui.BoxStyle {
-    return .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .padding = .ZERO, .gap = 0, .background = theme.current().overlay, .glass = theme.popoverGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 10 }, .shadow = .{ .offset_y = 16, .blur = 40, .color = theme.current().shadow }, .hit_behavior = .@"opaque", .overflow = .hidden };
+    return .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .padding = .ZERO, .gap = 0, .background = theme.current().overlay, .glass = theme.popoverGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 10 }, .shadow = .{ .offset_y = 16, .blur = 40, .color = theme.current().shadow }, .hit_behavior = .@"opaque", .overflow = .hidden, .overflow_hidden = true };
 }
 pub fn row() ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .gap = 4, .padding = .{ .top = 12, .bottom = 12, .left = 16, .right = 16 }, .background = theme.popupInset(), .border = .{ .width = 0, .radius = 9 }, .flex_shrink = 0 };

@@ -929,7 +929,8 @@ test "global material settings keep flat sections and shared chooser roles while
         try std.testing.expect(mounted.consumeEscape());
         const button_glass = mounted.save_button.style.glass_params().?;
         try std.testing.expectEqual(theme.current().action_accent, button_glass.glass_tint);
-        try std.testing.expect(!button_glass.capture_current_target);
+        // Buttons sample the surface they sit on, never the window backdrop.
+        try std.testing.expect(button_glass.capture_current_target);
         try std.testing.expect(!mounted.save_button.behavior.interaction.a11y.?.disabled);
         const size = inputFor(mounted, "settings.field.font_size");
         inputEvent(size, .{ .key_down = .{ .key = .a, .modifiers = .{ .super = true } } });
@@ -1524,7 +1525,8 @@ test "appearance material and density segments edit and restore the same draft" 
     const rebuilt = try f.mount();
     const selected = byId(rebuilt.root, "settings.segment.density.compact").?;
     try std.testing.expect(selected.behavior.interaction.a11y.?.selected);
-    try std.testing.expect(!selected.style.glass_params().?.capture_current_target);
+    try std.testing.expect(selected.style.glass_params() == null);
+    try std.testing.expectEqual(@import("ui/search_glass.zig").readableCoat(settings_styles.theme.popupSelection(), 225), selected.getBackground());
     try std.testing.expect(byId(rebuilt.root, "settings.toggle.enabled") == null);
 }
 
@@ -1539,6 +1541,10 @@ test "advanced terminal settings edit spacing and contrast on the retained draft
     f.cx.setFocus(spacing);
     f.cx.handleKeyDown(.right, .{});
     try std.testing.expectEqual(@as(f32, 0.25), f.controller.model.value.ui.letter_spacing);
+    const font_size = byId(mounted.root, "settings.slider.font_size").?;
+    f.cx.setFocus(font_size);
+    f.cx.handleKeyDown(.right, .{});
+    try std.testing.expectEqual(@as(u8, 14), f.controller.model.value.ui.font_size);
 
     for ([_][]const u8{ "minimum_contrast", "force_theme_palette", "use_display_p3", "font_ligatures" }) |key| {
         try f.controller.setSearch(key);

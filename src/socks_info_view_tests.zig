@@ -250,7 +250,7 @@ test "socks card action buttons share geometry and preserve accessible state col
         try std.testing.expectEqualStrings("", view.intro.getText().?.content);
         const primary_glass = view.control_button.style.glass_params().?;
         try std.testing.expectEqual(theme.states().primary.withAlpha(255), primary_glass.glass_tint.?);
-        try std.testing.expect(primary_glass.tint_mode == .absorption and !primary_glass.capture_current_target);
+        try std.testing.expect(primary_glass.tint_mode == .absorption and primary_glass.capture_current_target);
         try std.testing.expect(view.config_button.style.glass_params().?.tint_mode == .surface);
         try std.testing.expect(view.test_button.style.glass_params() == null);
         const test_at = center(view.test_button.globalRect());
@@ -278,7 +278,7 @@ test "socks card action buttons share geometry and preserve accessible state col
         try std.testing.expectEqual(S.buttonPaint(.destructive).ink, view.control_text.getText().?.color);
         const danger_glass = view.control_button.style.glass_params().?;
         try std.testing.expectEqual(theme.states().danger.withAlpha(255), danger_glass.glass_tint.?);
-        try std.testing.expect(danger_glass.tint_mode == .absorption and !danger_glass.capture_current_target);
+        try std.testing.expect(danger_glass.tint_mode == .absorption and danger_glass.capture_current_target);
         try std.testing.expect(view.test_button.behavior.interaction.focusable);
         try view.update(.{ .state = .stopping, .host = "db", .port = 1080 });
         settle(cx);

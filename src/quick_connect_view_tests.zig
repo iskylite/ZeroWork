@@ -385,7 +385,7 @@ test "quick connect native theme material changes preserve active draft and sele
         try std.testing.expectEqual(well.border.?.radius, input.node.style.effectiveRadius());
         try std.testing.expectEqual(well.glass.?, input.node.style.glass_params().?);
         try std.testing.expectEqual(V.styles.selectedFill(), view.scroll.content.children.items[0].getBackground());
-        try std.testing.expectEqual(T.popupSelection(), view.scroll.content.children.items[0].getBackground());
+        try std.testing.expectEqual(@import("ui/search_glass.zig").readableCoat(T.popupSelection(), 225), view.scroll.content.children.items[0].getBackground());
         try std.testing.expect(view.scroll.content.children.items[0].getBackground().a < 255);
         try std.testing.expectEqual(V.styles.actionFill(), view.primary.getBackground());
         try std.testing.expect(view.chrome.getBackground().a < 255);

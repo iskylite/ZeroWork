@@ -44,7 +44,7 @@ var material_transparency: f32 = 0;
 var material_blur: f32 = 0;
 
 pub const StateColors = @import("theme_states.zig").Palette;
-const StateCache = struct { colors: Colors, states: StateColors };
+const StateCache = struct { colors: Colors, alphas: @import("theme_states.zig").MaterialAlphas, states: StateColors };
 var state_cache: [2]?StateCache = .{ null, null };
 /// L1 tonal state backgrounds follow their material roles; semantic foregrounds
 /// and primary/danger actions retain their original opacity.
@@ -55,12 +55,19 @@ fn stateColors(colors_: Colors) StateColors {
     var normalized = colors_;
     inline for (@typeInfo(Colors).@"struct".field_names) |role|
         @field(normalized, role).a = 255;
-    for (state_cache) |cached| if (cached) |entry| {
-        if (std.meta.eql(entry.colors, normalized)) return @import("theme_states.zig").materialize(entry.states, colors_);
+    const alphas: @import("theme_states.zig").MaterialAlphas = .{
+        .surface_2 = colors_.surface_2.a,
+        .well = colors_.well.a,
+        .overlay = colors_.overlay.a,
+        .hover = colors_.hover.a,
+        .tab_on = colors_.tab_on.a,
     };
-    const result = @import("theme_states.zig").derive(normalized);
+    for (state_cache) |cached| if (cached) |entry| {
+        if (std.meta.eql(entry.colors, normalized) and std.meta.eql(entry.alphas, alphas)) return @import("theme_states.zig").materialize(entry.states, colors_);
+    };
+    const result = @import("theme_states.zig").deriveWithAlphas(normalized, alphas);
     state_cache[1] = state_cache[0];
-    state_cache[0] = .{ .colors = normalized, .states = result };
+    state_cache[0] = .{ .colors = normalized, .alphas = alphas, .states = result };
     return @import("theme_states.zig").materialize(result, colors_);
 }
 
@@ -168,7 +175,7 @@ pub fn settingsCard() ui.Color {
     // actually renders at, so the tint is strong enough once attenuated.
     const alpha = c.surface_2.a;
     const rendered_alpha = layerAlpha(2);
-    const floor: f64 = if (currentName() == .dark) 1.18 else 1.01;
+    const floor: f64 = if (currentName() == .dark) 1.18 else 1.06;
     const text_floor = @import("theme_states.zig").text_min;
     // Solve the tint against what the card actually renders as: the fill is
     // attenuated by its material alpha, so a fixed strength that looks right at
@@ -543,7 +550,7 @@ const modern_dual_blur = struct {
 /// A floating menu can sit over arbitrary dark content, where the modern
 /// halving alone leaves too little veil for its own text. layer_materials
 /// raises it further over dark variable backdrops.
-const modern_popover_alpha_floor: u8 = 152;
+const modern_popover_alpha_floor: u8 = 204;
 
 /// Cap for the chroma restored against the veil; beyond it the boost clips.
 const max_backdrop_saturation: f32 = 1.6;
@@ -708,6 +715,16 @@ fn glass(layer: GlassLayer) ui.GlassParams {
             result.warp_gain = 0;
         },
     }
+    if (surfaceStyle() != .use_theme and (layer == .sidebar or layer == .content_card) and material_blur < 0.5) {
+        // Zenit skips the entire optical glass pass (including native_rim)
+        // when backdrop_blur < 0.5. Keep a minimal 1px gate with zero blur
+        // mix and thickness so sharp wallpapers transmit cleanly while the
+        // outer rim and bevel still render.
+        result.backdrop_blur = 1.0;
+        result.blur_level = 0;
+        result.lens_edge_blur = 0;
+        result.center_thickness = 0;
+    }
     if (!window_active) switch (layer) {
         .sidebar, .content_card, .chrome, .tab_selection => {
             result.specular_opacity *= 0.35;
@@ -759,10 +776,17 @@ test "workspace glass layers use bounded optics and active-window retreat" {
         try std.testing.expect(layer.lens_bezel_px > 0 and layer.native_rim_luma > 0);
         try std.testing.expect(layer.glass_intensity > 0 and layer.specular_opacity > 0 and layer.refraction_level > 0);
     }
-    // The two shell cards follow the configured blur exactly; only capsules and
-    // floating layers keep a floor against lower-layer text ghosting.
-    try std.testing.expectEqual(@as(f32, 0), sidebarGlass().backdrop_blur);
-    try std.testing.expectEqual(@as(f32, 0), contentCardGlass().backdrop_blur);
+    // When blur is 0 in glass modes, shell cards keep a minimal 1px gate with
+    // zero blur mix so the optical rim renders without blurring the wallpaper;
+    // capsules and floating layers keep a floor against lower-layer text ghosting.
+    try std.testing.expectEqual(@as(f32, 1.0), sidebarGlass().backdrop_blur);
+    try std.testing.expectEqual(@as(f32, 0), sidebarGlass().blur_level);
+    try std.testing.expectEqual(@as(f32, 0), sidebarGlass().lens_edge_blur);
+    try std.testing.expectEqual(@as(f32, 0), sidebarGlass().center_thickness);
+    try std.testing.expectEqual(@as(f32, 1.0), contentCardGlass().backdrop_blur);
+    try std.testing.expectEqual(@as(f32, 0), contentCardGlass().blur_level);
+    try std.testing.expectEqual(@as(f32, 0), contentCardGlass().lens_edge_blur);
+    try std.testing.expectEqual(@as(f32, 0), contentCardGlass().center_thickness);
     try std.testing.expectEqual(@as(f32, 16), chromeIslandGlass().backdrop_blur);
     try std.testing.expectEqual(@as(f32, 0.15), contentCardGlass().refraction_level);
     try std.testing.expectEqual(@as(f32, 24), floatingPaneGlass().backdrop_blur);
@@ -794,8 +818,10 @@ test "workspace glass layers use bounded optics and active-window retreat" {
         try std.testing.expect(layer.lens_bezel_px >= 10 and layer.lens_height_px > 0 and layer.lens_base_px > 0);
         try std.testing.expect(layer.backdrop_saturation > 1.0 and layer.backdrop_saturation <= max_backdrop_saturation);
     }
-    try std.testing.expectEqual(@as(f32, 0), sidebarGlass().backdrop_blur);
-    try std.testing.expectEqual(@as(f32, 0), contentCardGlass().backdrop_blur);
+    try std.testing.expectEqual(@as(f32, 1.0), sidebarGlass().backdrop_blur);
+    try std.testing.expectEqual(@as(f32, 0), sidebarGlass().blur_level);
+    try std.testing.expectEqual(@as(f32, 1.0), contentCardGlass().backdrop_blur);
+    try std.testing.expectEqual(@as(f32, 0), contentCardGlass().blur_level);
     try std.testing.expectEqual(modern_popover_alpha_floor, popoverGlass().glass_tint.?.a);
     try std.testing.expectEqual(@as(u8, 55), sidebarGlass().glass_tint.?.a);
     try std.testing.expectEqual(@as(u8, 62), contentCardGlass().glass_tint.?.a);
@@ -810,6 +836,7 @@ test "workspace glass layers use bounded optics and active-window retreat" {
     _ = setMaterialParameters(50, 12);
     try std.testing.expectEqual(@as(u8, 0), contentCardGlass().glass_tint.?.a);
     try std.testing.expectEqual(@as(f32, 12), contentCardGlass().backdrop_blur);
+    try std.testing.expectEqual(@as(f32, 0.9), contentCardGlass().blur_level);
     try std.testing.expectEqual(@as(u8, 55), sidebarGlass().glass_tint.?.a);
     _ = setMaterialParameters(0, 12);
     try std.testing.expectEqual(@as(u8, 62), contentCardGlass().glass_tint.?.a);
@@ -818,6 +845,8 @@ test "workspace glass layers use bounded optics and active-window retreat" {
 
     ui.a11y.preferences.set(.{ .reduce_transparency = true });
     try std.testing.expectEqual(SurfaceStyle.use_theme, surfaceStyle());
+    try std.testing.expectEqual(@as(f32, 0), sidebarGlass().backdrop_blur);
+    try std.testing.expectEqual(@as(f32, 0), contentCardGlass().backdrop_blur);
     try std.testing.expectEqual(@as(f32, 0), chromeIslandGlass().refraction_level);
     try std.testing.expectEqual(@as(f32, 0), chromeIslandGlass().warp_gain);
     // The matte style has no optical rim, so it keeps its drawn border.
@@ -840,15 +869,22 @@ test "global material parameters and actual depth follow the slider at endpoints
         try std.testing.expect(current().surface_2.a < current().well.a);
         try std.testing.expect(current().well.a < current().overlay.a);
         try std.testing.expectEqual(@max(18, percent * 0.5), popoverGlass().backdrop_blur);
-        // The shell cards never force a blur the user did not ask for.
-        try std.testing.expectEqual(percent * 0.5, contentCardGlass().backdrop_blur);
-        try std.testing.expectEqual(percent * 0.5, sidebarGlass().backdrop_blur);
+        // The shell cards never force visible blur when the slider is 0, keeping
+        // only the 1px rim gate with blur_level = 0 in glass modes.
+        const expected_card_blur: f32 = if (percent * 0.5 < 0.5 and surfaceStyle() != .use_theme) 1.0 else percent * 0.5;
+        const expected_card_blur_level: f32 = if (percent * 0.5 < 0.5 and surfaceStyle() != .use_theme) 0 else 0.9;
+        try std.testing.expectEqual(expected_card_blur, contentCardGlass().backdrop_blur);
+        try std.testing.expectEqual(expected_card_blur_level, contentCardGlass().blur_level);
+        try std.testing.expectEqual(expected_card_blur, sidebarGlass().backdrop_blur);
+        try std.testing.expectEqual(expected_card_blur_level, sidebarGlass().blur_level);
         try std.testing.expectEqual(current().overlay, widgetTheme(currentName()).tokens.color.tooltip_bg);
     }
     _ = setMaterialParameters(75, 0);
     try std.testing.expectEqual(@as(f32, 18), popoverGlass().backdrop_blur);
-    try std.testing.expectEqual(@as(f32, 0), contentCardGlass().backdrop_blur);
-    try std.testing.expectEqual(@as(f32, 0), sidebarGlass().backdrop_blur);
+    try std.testing.expectEqual(@as(f32, if (surfaceStyle() != .use_theme) 1.0 else 0), contentCardGlass().backdrop_blur);
+    try std.testing.expectEqual(@as(f32, if (surfaceStyle() != .use_theme) 0 else 0.9), contentCardGlass().blur_level);
+    try std.testing.expectEqual(@as(f32, if (surfaceStyle() != .use_theme) 1.0 else 0), sidebarGlass().backdrop_blur);
+    try std.testing.expectEqual(@as(f32, if (surfaceStyle() != .use_theme) 0 else 0.9), sidebarGlass().blur_level);
     try std.testing.expectEqual(@as(u8, 159), current().overlay.a);
 }
 
@@ -908,7 +944,7 @@ pub fn clearGlassButton() ui.BoxStyle {
     const ink = current().fg_1;
     return ui.widgets.button_material.paint(.clear, states().action, ink, .idle, buttonGlassSkin()).merge(.{
         .text_color = ink,
-        .corner_radius = 999,
+        .corner_radius = 10,
     });
 }
 
@@ -1355,6 +1391,7 @@ test "layer hierarchy keeps fields and actions readable with a thin notification
             try std.testing.expect(contrast(tokens.input_bg, c.overlay.withAlpha(255)) >= 1.1);
             try std.testing.expect(contrast(popupSelection(), c.fg_1) >= 4.5);
             try std.testing.expect(contrast(popupSelection(), c.accent_ink) >= 4.5);
+            try std.testing.expect(contrast(@import("search_glass.zig").readableCoat(popupSelection(), 225), c.overlay.withAlpha(255)) >= 1.12);
             try std.testing.expectEqual(glassRimWidth(), @import("notification_history_styles.zig").panel().border.?.width);
             try std.testing.expectEqual(glassRimWidth(), @import("notification_styles.zig").card(widgetTheme(currentName())).border.?.width);
             try std.testing.expect(contrast(tokens.button_secondary_bg, tokens.button_secondary_fg) >= 4.5);

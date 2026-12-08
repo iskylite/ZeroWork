@@ -95,6 +95,14 @@ pub const material_roles = .{
     .{ "feedback_warn", "well" },
     .{ "feedback_danger", "well" },
 };
+pub const MaterialAlphas = struct {
+    surface_2: u8 = 255,
+    well: u8 = 255,
+    overlay: u8 = 255,
+    hover: u8 = 255,
+    tab_on: u8 = 255,
+};
+
 pub fn materialize(base: Palette, colors: anytype) Palette {
     var value = base;
     inline for (material_roles) |mapping| @field(value, mapping[0]).a = @field(colors, mapping[1]).a;
@@ -102,6 +110,16 @@ pub fn materialize(base: Palette, colors: anytype) Palette {
 }
 
 pub fn derive(c: anytype) Palette {
+    return deriveWithAlphas(c, .{
+        .surface_2 = c.surface_2.a,
+        .well = c.well.a,
+        .overlay = c.overlay.a,
+        .hover = c.hover.a,
+        .tab_on = c.tab_on.a,
+    });
+}
+
+pub fn deriveWithAlphas(c: anytype, alphas: MaterialAlphas) Palette {
     const overlay = c.overlay.withAlpha(255);
     const well = c.well.withAlpha(255);
     const blended = ui.Color.lerp(overlay, well, 0.3);
@@ -110,14 +128,14 @@ pub fn derive(c: anytype) Palette {
     const disabled = separate(action, &.{control}, &.{c.fg_3}, state_min);
     const inks = [_]ui.Color{ c.fg_1, c.fg_2 };
     const selected_inks = [_]ui.Color{ c.fg_1, c.fg_2, c.fg_3, c.accent_ink };
-    const hover = separate(c.hover.withAlpha(255), &.{ overlay, action }, &inks, state_min);
-    const pressed = separate(hover, &.{hover}, &inks, state_min);
+    const hover = separateRendered(c.hover.withAlpha(255), overlay, alphas.hover, &.{ overlay, action }, &inks, c.fg_1, c.fg_2, false, hover_min, 1.12);
+    const pressed = separateRendered(hover, overlay, alphas.well, &.{hover}, &inks, c.fg_1, c.fg_2, false, pressed_min, 1.18);
     const dark = @as(u32, c.app.r) * 299 + @as(u32, c.app.g) * 587 + @as(u32, c.app.b) * 114 < 128000;
     const seed = ui.Color.lerp(overlay, c.accent.withAlpha(255), if (dark) 0.16 else 0.10);
-    const selected = separate(seed, &.{overlay}, &selected_inks, state_min);
-    const focus = separate(seed, &.{control}, &inks, focus_min);
-    const selected_hover = separate(selected, &.{selected}, &selected_inks, state_min);
-    const drop_target = separate(ui.Color.lerp(overlay, c.accent.withAlpha(255), 0.28), &.{selected}, &inks, focus_min);
+    const selected = separateRendered(seed, overlay, alphas.tab_on, &.{overlay}, &selected_inks, c.fg_1, c.fg_2, true, selected_min, 1.22);
+    const focus = separateRendered(seed, overlay, alphas.tab_on, &.{control}, &inks, c.fg_1, c.fg_2, false, focus_min, 1.15);
+    const selected_hover = separateRendered(selected, overlay, alphas.well, &.{selected}, &selected_inks, c.fg_1, c.fg_2, false, state_min, 1.24);
+    const drop_target = separateRendered(ui.Color.lerp(overlay, c.accent.withAlpha(255), 0.28), overlay, alphas.well, &.{selected}, &inks, c.fg_1, c.fg_2, false, focus_min, 1.22);
     const primary_ink = foreground(c.action_accent);
     const primary_pole = if (ui.Color.eql(primary_ink, ui.Color.WHITE)) ui.Color.BLACK else ui.Color.WHITE;
     const danger_ink = foreground(c.action_danger);
@@ -215,6 +233,70 @@ fn readableInk(seed: ui.Color, primary: ui.Color, backgrounds: []const ui.Color)
         if (readable) return candidate;
     }
     return primary;
+}
+
+fn compositeOver(fg: ui.Color, bg: ui.Color, alpha: u8) ui.Color {
+    if (alpha == 255) return fg.withAlpha(255);
+    if (alpha == 0) return bg.withAlpha(255);
+    var out = fg;
+    const a: u32 = alpha;
+    inline for (.{ "r", "g", "b" }) |channel| {
+        const mixed = @as(u32, @field(fg, channel)) * a + @as(u32, @field(bg, channel)) * (255 - a);
+        @field(out, channel) = @intCast((mixed + 127) / 255);
+    }
+    out.a = 255;
+    return out;
+}
+
+fn passesWithTiers(color: ui.Color, references: []const ui.Color, inks: []const ui.Color, fg_1: ui.Color, fg_2: ui.Color, strict_tiers: bool, minimum: f64) bool {
+    if (!passes(color, references, inks, minimum)) return false;
+    if (strict_tiers and (contrast(color, fg_1) < 6.2 or contrast(color, fg_2) < 5.4)) return false;
+    return true;
+}
+
+/// Solve the smallest adjustment toward either pole that satisfies both the
+/// raw contrast invariants and the composited visibility at `alpha`.
+fn separateRendered(
+    seed: ui.Color,
+    parent: ui.Color,
+    alpha: u8,
+    references: []const ui.Color,
+    inks: []const ui.Color,
+    fg_1: ui.Color,
+    fg_2: ui.Color,
+    strict_tiers: bool,
+    rgb_min: f64,
+    rendered_min: f64,
+) ui.Color {
+    var best_strict: ?ui.Color = null;
+    var best_strict_rendered: f64 = -1;
+    var best_relaxed: ?ui.Color = null;
+    var best_relaxed_rendered: f64 = -1;
+
+    for (0..256) |step| {
+        const amount: f32 = @as(f32, @floatFromInt(step)) / 255;
+        const poles = if (step == 0) [2]ui.Color{ seed, seed } else [2]ui.Color{ ui.Color.BLACK, ui.Color.WHITE };
+        const count: usize = if (step == 0) 1 else 2;
+        for (poles[0..count]) |pole| {
+            const candidate = if (step == 0) seed else ui.Color.lerp(seed, pole, amount);
+            const rendered = compositeOver(candidate, parent, alpha);
+            const rendered_ok = passes(rendered, &.{}, inks, text_min);
+            const vis = contrast(rendered, parent);
+            if (passesWithTiers(candidate, references, inks, fg_1, fg_2, strict_tiers, rgb_min)) {
+                if (rendered_ok and vis >= rendered_min) return candidate;
+                if (rendered_ok and vis > best_strict_rendered) {
+                    best_strict_rendered = vis;
+                    best_strict = candidate;
+                }
+            } else if (passesWithTiers(candidate, references, inks, fg_1, fg_2, strict_tiers, 1.0)) {
+                if (rendered_ok and vis > best_relaxed_rendered) {
+                    best_relaxed_rendered = vis;
+                    best_relaxed = candidate;
+                }
+            }
+        }
+    }
+    return best_strict orelse best_relaxed orelse separate(seed, references, inks, rgb_min);
 }
 
 /// Make the smallest RGB adjustment toward either pole that satisfies the

@@ -81,14 +81,14 @@ test "socks global material paints retained foreground from every theme with loc
         try std.testing.expectEqual(ForwardColors.buttonPaint(.secondary).normal, view.config_button.getBackground());
         const config_glass = view.config_button.style.glass_params().?;
         try std.testing.expectEqual(.surface, config_glass.tint_mode);
-        try std.testing.expect(!config_glass.capture_current_target);
+        try std.testing.expect(config_glass.capture_current_target);
         try std.testing.expectEqual(c.fg_1, view.address.getText().?.color);
         try std.testing.expectEqual(c.fg_2, view.route.getText().?.color);
         try std.testing.expectEqual(ForwardColors.text(.success), view.status.getText().?.color);
         try std.testing.expectEqual(ForwardColors.buttonPaint(.destructive).normal, view.control_button.getBackground());
         const control_glass = view.control_button.style.glass_params().?;
         try std.testing.expectEqual(.absorption, control_glass.tint_mode);
-        try std.testing.expect(!control_glass.capture_current_target);
+        try std.testing.expect(control_glass.capture_current_target);
         try std.testing.expectEqual(ForwardColors.buttonPaint(.destructive).ink, view.control_text.getText().?.color);
         try std.testing.expectEqual(c.fg_2, view.message.getText().?.color);
         try std.testing.expectEqual(@as(f32, 18), view.root.style.backdrop_blur());

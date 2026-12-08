@@ -95,8 +95,7 @@ pub fn segmentTrack() ui.BoxStyle {
 }
 
 pub fn paintSegment(node: *ui.Node, allocator: std.mem.Allocator, selected: bool) void {
-    shell.markGlass(node);
-    const fill = if (selected) search_glass.readableCoat(theme.popupSelection(), 118) else ui.Color.TRANSPARENT;
+    const fill = if (selected) search_glass.readableCoat(theme.popupSelection(), 225) else ui.Color.TRANSPARENT;
     const rim = if (selected) theme.glassRim() else ui.Color.TRANSPARENT;
     const width = if (selected) theme.glassRimWidth() else 0;
     const radius = if (node.style.height == .px) node.style.height.px / 2 else filter_height / 2;
@@ -104,11 +103,7 @@ pub fn paintSegment(node: *ui.Node, allocator: std.mem.Allocator, selected: bool
         node.setStyleInline(allocator, .{ .border = .{ .width = width, .radius = radius, .color = rim }, .corner_radius = radius });
     }
     if (!ui.Color.eql(node.getBackground(), fill)) node.setBackground(fill);
-    var glass = theme.tabSelectionGlass();
-    // The lens keeps the tab's optics; the coat bounds the sampled backdrop
-    // behind the compact filter labels.
-    glass.glass_tint = fill;
-    shell.applyGlass(allocator, node, if (selected and !search_glass.matte()) glass else null);
+    shell.applyGlass(allocator, node, null);
     const shadow: ui.Shadow = if (selected and theme.windowActive() and !search_glass.matte())
         .{ .blur = 3.5, .offset_y = 1.5, .color = theme.current().shadow }
     else
@@ -183,7 +178,16 @@ pub const Controls = struct {
                 .group => |group| self.filter.group == group,
                 .appearance => |appearance| self.filter.appearance == appearance,
             };
-            paintSegment(chip.button, self.scope.allocator, selected);
+            if (chip.base_signal) |sig| sig.set(chipStyle(selected));
+            if (chip.hover_signal) |sig| sig.set(.{ .background = if (selected) theme.states().selected_hover else theme.states().hover });
+            shell.applyGlass(self.scope.allocator, chip.button, null);
+            const shadow: ui.Shadow = if (selected and theme.windowActive() and !search_glass.matte())
+                .{ .blur = 3.5, .offset_y = 1.5, .color = theme.current().shadow }
+            else
+                .{ .color = ui.Color.TRANSPARENT };
+            if (!std.meta.eql(chip.button.style.shadow() orelse ui.Shadow{ .color = ui.Color.TRANSPARENT }, shadow)) {
+                chip.button.setStyleInline(self.scope.allocator, .{ .shadow = shadow });
+            }
             if (chip.button.behavior.interaction.a11y) |*access| {
                 access.selected = selected;
                 access.pressed = selected;
@@ -191,23 +195,35 @@ pub const Controls = struct {
         }
     }
 
-    fn mountChip(self: *Controls, cx: *ui.Cx, parent: *ui.Node, index: usize, choice: Chip.Choice, label: []const u8, test_id: []const u8) !void {
-        const chip = &self.choices[index];
-        chip.* = .{ .controls = self, .choice = choice, .button = undefined };
-        const style: @FieldType(ui.widgets.ControlShellConfig, "style") = .{
+    fn chipStyle(selected: bool) ui.BoxStyle {
+        return .{
             .height = .{ .px = filter_height },
             .padding = .{ .left = 6, .right = 6 },
             .flex_shrink = 0,
-            .background = ui.Color.TRANSPARENT,
+            .background = if (selected) search_glass.readableCoat(theme.popupSelection(), 225) else ui.Color.TRANSPARENT,
             .corner_radius = filter_height / 2,
-            .border_width = 0,
+            .border_width = if (selected) theme.glassRimWidth() else 0,
+            .border_color = if (selected) theme.glassRim() else ui.Color.TRANSPARENT,
             .font_size = 10.5,
+            .font_weight = if (selected) 600 else 400,
+            .text_color = if (selected) theme.current().fg_1 else theme.current().fg_2,
         };
+    }
+
+    fn mountChip(self: *Controls, cx: *ui.Cx, parent: *ui.Node, index: usize, choice: Chip.Choice, label: []const u8, test_id: []const u8) !void {
+        const chip = &self.choices[index];
+        const selected = switch (choice) {
+            .group => |group| self.filter.group == group,
+            .appearance => |appearance| self.filter.appearance == appearance,
+        };
+        const base_signal = try self.scope.createSignal(ui.BoxStyle, chipStyle(selected));
+        const hover_signal = try self.scope.createSignal(?ui.BoxStyle, .{ .background = if (selected) theme.states().selected_hover else theme.states().hover });
+        chip.* = .{ .controls = self, .choice = choice, .button = undefined, .base_signal = base_signal, .hover_signal = hover_signal };
         chip.button = try ui.widgets.Button(.{
             .label = label,
             .variant = .ghost,
-            .base_style = style,
-            .hover_style = .{ .background = theme.states().hover },
+            .base_style = base_signal,
+            .hover_style = hover_signal,
             .on_click = cx.on(Chip, chip, Chip.activate),
         }).mount(self.scope, cx);
         chip.button.meta.ownership.meta.test_id = test_id;
@@ -220,6 +236,8 @@ const Chip = struct {
     controls: *Controls,
     choice: Choice,
     button: *ui.Node,
+    base_signal: ?*ui.Signal(ui.BoxStyle) = null,
+    hover_signal: ?*ui.Signal(?ui.BoxStyle) = null,
 
     fn activate(self: *Chip) void {
         switch (self.choice) {

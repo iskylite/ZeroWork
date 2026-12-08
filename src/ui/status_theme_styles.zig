@@ -11,7 +11,7 @@ pub const fixed_height: f32 = 78 + 9 + @import("theme_browser.zig").fixed_height
 
 pub fn panel() ui.BoxStyle {
     const c = theme.current();
-    return .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .padding = ui.Padding.all(14), .background = c.overlay, .glass = theme.popoverGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 14 }, .shadow = .{ .offset_y = 24, .blur = 32, .color = c.shadow } };
+    return .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .padding = ui.Padding.all(14), .background = c.overlay, .glass = theme.popoverGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 14 }, .shadow = .{ .offset_y = 24, .blur = 32, .color = c.shadow }, .overflow_hidden = true };
 }
 pub fn content() ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .gap = 9, .min_height = 0 };
@@ -84,6 +84,14 @@ pub fn previewSwatches() ui.BoxStyle {
 }
 pub fn previewSwatch(color: ui.Color) ui.BoxStyle {
     return .{ .width = .fill(), .height = .fill(), .flex = 1, .min_width = 0, .background = color, .border = .{ .radius = 1 } };
+}
+pub fn previewThumbnail(cx: *ui.Cx, record: *const @import("../config/theme_registry.zig").Record) !*ui.Node {
+    const preview = try ui.box(cx, previewCard(rgba(record.theme.bg)), .{});
+    try preview.appendChild(cx.allocator, try ui.box(cx, previewSidebar(rgba(record.ui_tokens.surface_2)), .{}));
+    const swatches = try ui.box(cx, previewSwatches(), .{});
+    for (@import("theme_browser.zig").swatches(record)) |color| try swatches.appendChild(cx.allocator, try ui.box(cx, previewSwatch(color), .{}));
+    try preview.appendChild(cx.allocator, swatches);
+    return preview;
 }
 pub fn appearanceLabel() ui.TextStyle {
     return .{ .font_size = 10, .line_height = 1.4, .color = theme.current().fg_2, .selectable = false };

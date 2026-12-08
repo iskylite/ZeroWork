@@ -503,6 +503,7 @@ fn remap(value: ui.Color, old: S.theme.Colors) ui.Color {
 }
 fn repaint(node: *ui.Node, old: S.theme.Colors) void {
     node.setBackground(remap(node.getBackground(), old));
+    node.setBorderColor(remap(node.style.border.color, old));
     if (node.getText()) |value| node.setTextColor(S.theme.remapUiInk(value.color, old));
     if (node.getIcon()) |value| _ = node.setTint(S.theme.remapUiInk(value.tint, old));
     for (node.children.items) |child| repaint(child, old);
