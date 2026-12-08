@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="420" viewBox="0 0 1200 420" fill="none" xml:lang="zh-CN">
+<title>ZeroWork 工作区</title>
+<desc>主机列表与终端工作区。</desc>
+<defs>
+<style>text{font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Helvetica Neue',sans-serif;text-rendering:optimizeLegibility}.mono{font-family:Menlo,'SF Mono',monospace}.num{font-family:Menlo,'SF Mono',monospace;font-weight:600}</style>
+<filter id="raised" x="-8%" y="-45%" width="116%" height="210%"><feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#0F172A" flood-opacity=".10"/></filter>
+<filter id="seg" x="-20%" y="-60%" width="140%" height="240%"><feDropShadow dx="0" dy="1" stdDeviation="1.4" flood-color="#0F172A" flood-opacity=".10"/></filter>
+<filter id="card" x="-6%" y="-3%" width="112%" height="108%"><feDropShadow dx="0" dy="2" stdDeviation="5" flood-color="#0F172A" flood-opacity=".055"/></filter>
+<linearGradient id="trough" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F3F3F6"/><stop offset="1" stop-color="#ECECF1"/></linearGradient>
+<symbol id="i-close" viewBox="0 0 16 16"><path d="M4.7 4.7l6.6 6.6M11.3 4.7l-6.6 6.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+<symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3.4v9.2M3.4 8h9.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+<symbol id="i-rail" viewBox="0 0 16 16"><rect x="1.7" y="2.5" width="12.6" height="11" rx="2.3" stroke="currentColor" stroke-width="1.4"/><path d="M6.2 2.7v10.6" stroke="currentColor" stroke-width="1.4"/><path d="M11.1 6.3 9 8l2.1 1.7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-pin" viewBox="0 0 16 16"><path d="M6.2 2.3h3.6l-.5 3 2 2v1.1H4.7V7.3l2-2z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M8 8.5v4.9" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
+<symbol id="i-history" viewBox="0 0 16 16"><path d="M2.7 8a5.3 5.3 0 1 0 1.5-3.7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M2.3 2.7v3h3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 5.7v2.6l1.8 1.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+<symbol id="i-bell" viewBox="0 0 16 16"><path d="M4.5 11.1V7.4a3.5 3.5 0 1 1 7 0v3.7l1 1.2H3.5z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M6.6 13.3a1.5 1.5 0 0 0 2.8 0" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+<symbol id="i-theme" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.4" stroke="currentColor" stroke-width="1.4"/><path d="M8 2.6a5.4 5.4 0 0 1 0 10.8z" fill="currentColor"/></symbol>
+<symbol id="i-transfer" viewBox="0 0 16 16"><path d="M5 12.3V4.3M5 4.3 3.1 6.4M5 4.3l1.9 2.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M11 3.7v8M11 11.7l-1.9-2.1M11 11.7l1.9-2.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-settings" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2" stroke="currentColor" stroke-width="1.4"/><path d="M8 2.1v1.6M8 12.3v1.6M2.1 8h1.6M12.3 8h1.6M3.8 3.8l1.1 1.1M11.1 11.1l1.1 1.1M12.2 3.8l-1.1 1.1M4.9 11.1l-1.1 1.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+<symbol id="i-chevron" viewBox="0 0 12 12"><path d="M2.7 4.5 6 7.8l3.3-3.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="i-search" viewBox="0 0 16 16"><circle cx="7.1" cy="7.1" r="4.2" stroke="currentColor" stroke-width="1.5"/><path d="M10.4 10.4 13.5 13.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+<symbol id="i-server" viewBox="0 0 17 17"><rect x="1.7" y="2.1" width="13.6" height="5.1" rx="1.6" stroke="currentColor" stroke-width="1.5"/><rect x="1.7" y="9.8" width="13.6" height="5.1" rx="1.6" stroke="currentColor" stroke-width="1.5"/><path d="M4.3 4.6h1.3M4.3 12.3h1.3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+<g id="icon-linux"><circle cx="7.5" cy="7.5" r="7.5" fill="#10B981"/><path d="M7.5 3.4 11 7.4H9.1L7.5 5.7 5.9 7.4H4z" fill="#FFFFFF"/><path d="M7.5 6.7 11.9 11.3H3.1z" fill="#FFFFFF"/></g>
+<g id="icon-centos"><circle cx="7.5" cy="7.5" r="7.5" fill="#8B5CF6"/><path d="M4.2 6.6 7.5 3.3l3.3 3.3M4.2 8.4l3.3 3.3 3.3-3.3" stroke="#FFFFFF" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g id="icon-bmc"><rect x="1.6" y="2.9" width="12.4" height="8.8" rx="1.5" stroke="#2D5CA8" stroke-width="1.4"/><path d="M5.6 13.9h4.4" stroke="#2D5CA8" stroke-width="1.4" stroke-linecap="round"/><path d="M7.8 11.7v2.2" stroke="#2D5CA8" stroke-width="1.4" stroke-linecap="round"/><path d="M8.1 5.6 10.9 8.4M10.9 8.4H9.1M10.9 8.4V6.6" stroke="#2D5CA8" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g id="hops"><circle r="3.2" stroke-width="1"/></g>
+</defs>
+<rect width="1200" height="420" fill="#E6E6EA"/>
+<g id="window.native-controls"><circle cx="20" cy="28" r="6" fill="#FF5F57"/><circle cx="40" cy="28" r="6" fill="#FEBC2E"/><circle cx="60" cy="28" r="6" fill="#28C840"/></g>
+<g id="sidebar.collapse" transform="translate(13 0)"><title>隐藏侧栏 ⌘B</title><rect x="76" y="16" width="24" height="24" rx="7" fill="transparent"/><use href="#i-rail" x="80" y="20" width="16" height="16" color="#5B5B65"/></g>
+<g id="workspace.titlebar">
+<g id="workspace.tabs.capsule" transform="translate(15 0)">
+<rect x="108" y="10" width="494" height="36" rx="18" fill="url(#trough)" stroke="#FFFFFF" stroke-width=".75" filter="url(#raised)"/>
+<g id="tab.selected"><path d="M126 14H256A7 7 0 0 1 263 21V35A7 7 0 0 1 256 42H126A14 14 0 0 1 126 14Z" fill="#FFFFFF" filter="url(#seg)"/><circle cx="134" cy="28" r="3.4" fill="#22C55E"/><text x="144" y="28" font-size="12.5" font-weight="550" fill="#18181B" dominant-baseline="central">prod-web-01</text><use href="#i-close" x="240" y="20" width="16" height="16" color="#5B5B65"/></g>
+<g id="tab.local"><rect x="262" y="14" width="76" height="28" rx="7" fill="transparent"/><rect x="270" y="21" width="2.5" height="14" rx="1.25" fill="#98909F"/><text x="280" y="28" font-size="12.5" fill="#52525B" dominant-baseline="central">本地</text><use href="#i-close" x="316" y="20" width="16" height="16" color="#8A8A93"/></g>
+<g id="tab.files"><rect x="342" y="14" width="104" height="28" rx="7" fill="transparent"/><rect x="350" y="21" width="2.5" height="14" rx="1.25" fill="#5D9F8E"/><text x="360" y="28" font-size="12.5" fill="#52525B" dominant-baseline="central">项目文件</text><use href="#i-close" x="420" y="20" width="16" height="16" color="#8A8A93"/></g>
+<g id="tab.bmc"><rect x="446" y="14" width="120" height="28" rx="7" fill="transparent"/><rect x="454" y="21" width="2.5" height="14" rx="1.25" fill="#B0925D"/><text x="464" y="28" font-size="12.5" fill="#52525B" dominant-baseline="central">BMC 控制台</text><use href="#i-close" x="540" y="20" width="16" height="16" color="#8A8A93"/></g>
+<g id="tabs.new"><title>新建会话</title><rect x="570" y="14" width="28" height="28" rx="14" fill="transparent"/><use href="#i-plus" x="576" y="20" width="16" height="16" color="#5B5B65"/></g>
+</g>
+<g id="toolbar.group.global">
+<rect x="1026" y="10" width="164" height="36" rx="18" fill="#F6F6F7" stroke="#FFFFFF" stroke-width=".75" filter="url(#raised)"/>
+<g id="toolbar.window_pin"><title>窗口置顶</title><rect x="1030" y="14" width="28" height="28" rx="14" fill="transparent"/><use href="#i-pin" x="1036" y="20" width="16" height="16" color="#52525B"/></g>
+<g id="toolbar.history"><title>回看日志</title><rect x="1062" y="14" width="28" height="28" rx="14" fill="transparent"/><use href="#i-history" x="1068" y="20" width="16" height="16" color="#52525B"/></g>
+<g id="toolbar.notifications"><title>通知</title><rect x="1094" y="14" width="28" height="28" rx="14" fill="transparent"/><use href="#i-bell" x="1100" y="20" width="16" height="16" color="#52525B"/></g>
+<g id="toolbar.theme"><title>切换主题</title><rect x="1126" y="14" width="28" height="28" rx="14" fill="transparent"/><use href="#i-theme" x="1132" y="20" width="16" height="16" color="#52525B"/></g>
+<g id="toolbar.settings"><title>偏好设置</title><rect x="1158" y="14" width="28" height="28" rx="14" fill="transparent"/><use href="#i-settings" x="1164" y="20" width="16" height="16" color="#52525B"/></g>
+</g>
+</g>
+<g id="workspace.sidebar">
+<rect x="10" y="56" width="238" height="354" rx="14" fill="#F6F6F7" stroke="#FFFFFF" stroke-width=".75" filter="url(#card)"/>
+<g id="sidebar.header"><use href="#i-server" x="22" y="69" width="17" height="17" color="#4F5ED9"/><text x="45" y="79" font-size="13" font-weight="700" fill="#18181B" dominant-baseline="central">主机与连接</text><use href="#i-search" x="190" y="70" width="16" height="16" color="#5B5B65"/><use href="#i-plus" x="220" y="70" width="16" height="16" color="#5B5B65"/></g>
+<g id="group.default"><use href="#i-chevron" x="22" y="106" width="12" height="12" color="#5B5B65"/><circle cx="42.5" cy="112" r="2.5" fill="#676771"/><text x="51" y="112" font-size="11.5" font-weight="600" fill="#5B5B65" dominant-baseline="central">默认分组</text><text x="232" y="112" font-size="10" fill="#5B5B65" text-anchor="end" dominant-baseline="central">3</text></g>
+<path d="M28 124V176" stroke="#D9D9DD" stroke-width="1" stroke-linecap="round"/>
+<g id="host.centos"><use href="#icon-centos" x="43" y="131.5" width="15" height="15"/><text x="70" y="139" font-size="12.5" font-weight="500" fill="#18181B" dominant-baseline="central">CentOS8.5-Container</text></g>
+<g id="host.r97n0"><use href="#icon-linux" x="43" y="162.5" width="15" height="15"/><text x="70" y="170" font-size="12.5" font-weight="500" fill="#18181B" dominant-baseline="central">R97N0</text></g>
+<g id="host.r97n1"><use href="#icon-linux" x="43" y="193.5" width="15" height="15"/><text x="70" y="201" font-size="12.5" font-weight="500" fill="#18181B" dominant-baseline="central">R97N1</text></g>
+<g id="group.scalex40"><use href="#i-chevron" x="22" y="230" width="12" height="12" color="#5B5B65"/><circle cx="42.5" cy="236" r="2.5" fill="#676771"/><text x="51" y="236" font-size="11.5" font-weight="600" fill="#5B5B65" dominant-baseline="central">ScaleX40</text><text x="232" y="236" font-size="10" fill="#5B5B65" text-anchor="end" dominant-baseline="central">7</text></g>
+<path d="M28 248V336" stroke="#D9D9DD" stroke-width="1" stroke-linecap="round"/>
+<g id="host.ai02"><use href="#icon-linux" x="43" y="255.5" width="15" height="15"/><text x="70" y="263" font-size="12.5" font-weight="500" fill="#18181B" dominant-baseline="central">ScaleX40-AI02</text></g>
+<g id="host.vm01"><use href="#icon-linux" x="43" y="286.5" width="15" height="15"/><text x="70" y="294" font-size="12.5" font-weight="500" fill="#18181B" dominant-baseline="central">ScaleX40-VM01</text><g color="#F6F6F7"><use href="#hops" x="58" y="286.5" fill="#DC2626"/><text class="num" x="58" y="286.5" font-size="6" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">1</text></g></g>
+<g id="host.a01bmc"><rect x="34" y="310" width="206" height="30" rx="8" fill="#EAEDFD"/><use href="#icon-bmc" x="43" y="317.5" width="15" height="15"/><text x="70" y="325" font-size="12.5" font-weight="600" fill="#18181B" dominant-baseline="central">ScaleX40-A01-BMC</text><g color="#EAEDFD"><use href="#hops" x="58" y="317.5" fill="#DC2626"/><text class="num" x="58" y="317.5" font-size="6" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">2</text></g></g>
+</g>
+<g id="workspace.content">
+<rect x="260" y="56" width="930" height="354" rx="14" fill="#FBFBFC" stroke="#FFFFFF" stroke-width=".75" filter="url(#card)"/>
+<text class="mono" x="284" y="100" font-size="12.5" fill="#18181B" dominant-baseline="central">Authorized users only. All activities may be monitored and reported.</text>
+<text class="mono" x="284" y="122" font-size="12.5" fill="#18181B" dominant-baseline="central">Activate the web console with: systemctl enable --now cockpit.socket</text>
+<text class="mono" x="284" y="166" font-size="12.5" fill="#18181B" dominant-baseline="central">Last login: Tue Dec  8 10:48:00 2026</text>
+<text class="mono" x="284" y="188" font-size="12.5" fill="#18181B" dominant-baseline="central">[root@admin01 ~]#</text>
+<text class="mono" x="284" y="210" font-size="12.5" fill="#18181B" dominant-baseline="central">[root@admin01 ~]#</text>
+</g>
+</svg>

@@ -10,7 +10,7 @@ ZeroWork 是面向 Apple Silicon Mac 的 SSH 终端，架构定义见 [总体架
 
 ## 当前基线
 
-当前版本为 **0.6.0（插件宿主 API 2）**。实现与交互契约见[设计路线](docs/DESIGN/README.md)、[AI 会话执行设计](docs/DESIGN/V0.2.6_AI_SESSION_EXECUTION.md)及[界面设计说明](docs/UI_V4/README.md)；构建与验证命令见[开发手册](docs/GUIDES/DEVELOPMENT.md)。
+当前版本为 **[0.8.2](https://github.com/iskylite/ZeroWork/releases/tag/v0.8.2)（插件宿主 API 2）**。实现与交互契约见[设计路线](docs/DESIGN/README.md)、[AI 会话执行设计](docs/DESIGN/V0.2.6_AI_SESSION_EXECUTION.md)及[界面设计说明](docs/UI_V4/README.md)；构建与验证命令见[开发手册](docs/GUIDES/DEVELOPMENT.md)。
 
 AI 助手等待用户确认、选择运行方式或授权范围时持续等待，直到用户决定或取消；等待期间暂停自动执行时间预算。原生敏感输入不设用户填写期限。网络、命令执行及提交后的传输超时保持独立。
 
@@ -94,14 +94,16 @@ node e2e/reported_ui_regressions.ts /tmp/zerowork-ui-check
 # 首次使用：创建并保存本地自签名身份，后续复用
 python3 scripts/macos_signing.py setup
 
-# 默认输出到 dist/
-sh scripts/package_macos.sh
+# 只生成本地安装包，默认输出到 dist/
+sh scripts/package_macos.sh --dmg-only
 
 # 或指定输出目录
-sh scripts/package_macos.sh /absolute/path/to/output
+sh scripts/package_macos.sh --dmg-only /absolute/path/to/output
 ```
 
-脚本在构建前检查已保存的签名身份，检查 Zenit vendor 源码，在需要时构建 SSH 静态依赖，然后以关闭测试模式的 `ReleaseFast` 构建生成 `ZeroWork.app`，加入图标和必要资源，使用长期复用的本地自签名身份签名，执行签名校验和 DMG 校验。输出为 `ZeroWork-<版本>-arm64.dmg` 及其 `.dmg.sha256` 校验文件；`.app` 位于 DMG 内，临时打包目录会在退出时清理。脚本拒绝覆盖同路径的已有 DMG，重新打包时应先清理旧包或使用另一个输出目录。
+脚本在构建前检查已保存的签名身份，检查 Zenit vendor 源码，在需要时构建 SSH 静态依赖，然后以关闭测试模式的 `ReleaseFast` 构建生成 `ZeroWork.app`，加入图标和必要资源，使用长期复用的本地自签名身份签名，执行签名校验和 DMG 校验。使用 `--dmg-only` 时，输出为 `ZeroWork-<版本>-arm64.dmg` 及其 `.dmg.sha256` 校验文件；`.app` 位于 DMG 内，临时打包目录会在退出时清理。脚本拒绝覆盖同路径的已有 DMG，重新打包时应先清理旧包或使用另一个输出目录。
+
+发布支持自动更新的正式版时，执行不带 `--dmg-only` 的 `sh scripts/package_macos.sh`。它使用与 DMG 相同的签名 App 生成更新 ZIP 和签名 `update.json`。人工安装仍使用 DMG；发布时将 ZIP 和清单一同上传，供已安装的客户端检查和安装更新。
 
 候选版本在 DMG 文件名及 `ZeroWorkReleaseVersion` 中保留完整版本。例如 `0.3.0-rc1` 对应 `CFBundleShortVersionString=0.3.0`、`CFBundleVersion=0.3.0fc1`，遵循 [Apple 的包版本格式](https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html#//apple_ref/doc/uid/TP40009249-SW1)。
 

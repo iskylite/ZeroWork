@@ -19,14 +19,6 @@ const exists = async (id: string) => (await h.query(id)).some(shown);
 const click = async (id: string) => { report.action = id; const n = await visible(id); assert((await h.clickAt(n.rect.x + n.rect.w / 2, n.rect.y + n.rect.h / 2)).ok); };
 const key = async (name: string, mods: any = {}) => assert((await h.key(name, mods)).ok);
 const rectClose = (actual: any, expected: any) => { for (const name of ['x', 'y', 'w', 'h']) assert(Math.abs(actual[name] - expected[name]) < 1, name + ': ' + JSON.stringify({ actual, expected })); };
-// Distance between the rail column and the content column, measured from the
-// rendered tabs capsule rather than assumed from the window size.
-async function railGap() {
-  const rail = (await h.query('workspace.sidebar')).find(shown) ?? (await h.query('notes.navigation')).find(shown);
-  const content = (await h.query('workspace.pane')).find(shown);
-  assert(rail && content, 'rail and content are both laid out');
-  return content.rect.x - (rail.rect.x + rail.rect.w);
-}
 const report: any = { status: 'running', prefix, scenes: [], checks: [] };
 let app: ReturnType<typeof spawn> | undefined, exited: Promise<void> | undefined, log = '';
 let width = 1440, height = 900;
@@ -43,7 +35,6 @@ async function scene(name: string, kind: 'host' | 'note') {
   const bar = await visible('workspace.titlebar');
   const outer = bar.rect.x;
   const barHeight = bar.rect.h;
-  const gap = await railGap();
   const expectedWidth = width < 1000 ? 220 : 238;
   // The content card is the reference line: every column below the fixed bar
   // starts on its top edge, so the rail has to match it exactly.
@@ -61,15 +52,21 @@ async function scene(name: string, kind: 'host' | 'note') {
   // inside the card instead of clearing a title bar that no longer overlaps it.
   const header = await visible(headerId);
   assert(Math.abs(header.rect.y - (rail.rect.y + 9)) < 1 && Math.abs(header.rect.h - 28) < 1, 'rail header sits its own inner padding below the card top: ' + headerId + ' ' + JSON.stringify(header.rect));
+  const capsule = await visible('sidebar.collapse.capsule');
+  assert(Math.abs(capsule.rect.x - (outer + 79)) < 1 && Math.abs(capsule.rect.y - outer) < 1 && Math.abs(capsule.rect.w - 36) < 1 && Math.abs(capsule.rect.h - barHeight) < 1, 'rail toggle island matches top-bar island size and follows native controls');
   const collapse = await visible(collapseId);
-  assert(Math.abs(collapse.rect.y + collapse.rect.h / 2 - (outer + barHeight / 2)) < 1, 'rail toggle stays on the fixed title bar');
-  assert(Math.abs(collapse.rect.x + collapse.rect.w / 2 - (outer + expectedWidth - 22)) < 1, 'same collapse-button right inset');
+  assert(Math.abs(collapse.rect.w - 28) < 1 && Math.abs(collapse.rect.h - 28) < 1, 'rail toggle button matches 28x28 top-bar button size');
+  assert(Math.abs(collapse.rect.x - (capsule.rect.x + 4)) < 1 && Math.abs(collapse.rect.y - (capsule.rect.y + 4)) < 1, 'rail toggle button stays centered inside its island');
   assert(!await exists('notes.navigation.toggle'), 'a hosted plugin rail keeps no duplicate toggle in its card');
   const titlebar = await visible('workspace.titlebar');
   assert(Math.abs(titlebar.rect.x - outer) < 1, 'title bar spans the whole window row');
   assert(Math.abs(titlebar.rect.y - outer) < 1, 'title bar is the top-most row');
   const tabs = await visible('workspace.tabs.capsule');
-  assert(Math.abs(tabs.rect.x - (outer + expectedWidth + gap)) < 1, 'tabs start on the content column');
+  const titleGap = bodyTop - (bar.rect.y + barHeight);
+  assert(Math.abs(tabs.rect.x - (capsule.rect.x + capsule.rect.w) - titleGap) < 1, 'tab capsule immediately follows the toggle island regardless of rail width');
+  const island = (await h.query('toolbar.compact')).find(shown) ?? await visible('toolbar.group.global');
+  assert(Math.abs(island.rect.h - barHeight) < 1 && Math.abs(island.rect.x + island.rect.w - (bar.rect.x + bar.rect.w)) < 1, 'full or compact tools retain their own right-aligned, full-height island');
+  assert(island.rect.x > tabs.rect.x + tabs.rect.w, 'unpainted drag gap separates the tab capsule from the tool island');
   assert(Math.abs(tabs.rect.y - outer) < 1, 'tabs stay on the title bar row');
   if (kind === 'host') assert(!await exists('workspace.plugin.rail'));
   else { await visible('workspace.plugin.rail'); assert(!await exists('workspace.sidebar')); }

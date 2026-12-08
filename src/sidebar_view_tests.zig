@@ -54,19 +54,21 @@ test "background SOCKS sidebar badge preserves row geometry route actions and co
     try std.testing.expectEqualStrings(":65535后台", row.forward_label.getText().?.content);
     try std.testing.expect(row.forward.style.display == .flex and row.actions.style.display == .none);
     const name_with_forward = row.name.globalRect();
-    // One jump: the bare digit sits above the host icon's top-right corner and
-    // never covers the artwork, so the badge paints no chip behind it.
+    // One jump: the red dot is centred on the icon's top-right diagonal, so it
+    // rests on the artwork's corner and paints its own fill over it.
     const icon_rect = row.dot.globalRect();
     const hops_rect = row.hops_badge.?.globalRect();
     try std.testing.expect(row.hops_badge.?.isDisplayedInTree());
-    // The digit hugs the corner: it reaches past the icon edge without covering
-    // the artwork, and keeps clear of the host name.
     try std.testing.expect(hops_rect.x + hops_rect.w > icon_rect.x + icon_rect.w);
-    try std.testing.expect(hops_rect.x > icon_rect.x + icon_rect.w - 1.5);
+    try std.testing.expect(hops_rect.x < icon_rect.x + icon_rect.w);
     try std.testing.expect(hops_rect.x + hops_rect.w <= row.name.globalRect().x);
     try std.testing.expect(hops_rect.y < icon_rect.y);
-    try std.testing.expect(hops_rect.y + hops_rect.h <= icon_rect.y + icon_rect.h / 2);
-    try std.testing.expectEqual(ui.Color.TRANSPARENT, row.hops_badge.?.getBackground());
+    try std.testing.expect(hops_rect.y + hops_rect.h <= icon_rect.y + icon_rect.h);
+    // Pin both axes, not just overlap: the old 1.6pt outward drift passed that test.
+    try std.testing.expectApproxEqAbs(icon_rect.x + icon_rect.w, hops_rect.x + hops_rect.w / 2, 0.05);
+    try std.testing.expectApproxEqAbs(icon_rect.y, hops_rect.y + hops_rect.h / 2, 0.05);
+    try std.testing.expect(hops_rect.y >= row.node.globalRect().y + 2);
+    try std.testing.expectEqual(T.current().danger, row.hops_badge.?.getBackground());
     try std.testing.expect(ui.Color.eql(T.current().fg_2, row.dot.getIcon().?.tint));
     try std.testing.expect(ui.Color.eql(T.current().ok_ink, row.forward_label.getText().?.color));
     row.setMenuOpen(true);
@@ -91,6 +93,33 @@ test "background SOCKS sidebar badge preserves row geometry route actions and co
     h.frames();
     try std.testing.expect(row.forward.style.display == .none and row.actions.style.display == .none);
     try std.testing.expect(row.trailing.style.display == .none);
+}
+test "compact sidebar hop badge clears all clipping ancestors and the next label" {
+    const density = T.density();
+    const surface = T.surfaceStyle();
+    const active = T.windowActive();
+    T.setSurfacePreferences(surface, .compact, active);
+    defer T.setSurfacePreferences(surface, density, active);
+    const h = try H.init();
+    defer h.deinit();
+    const list = try ui.box(h.cx, .{ .width = .{ .px = 208 }, .height = .fill(), .direction = .column, .overflow = .hidden }, .{});
+    try h.root.appendChild(h.cx.allocator, list);
+    var capture: Capture = .{};
+    const row = try V.HostRow.mount(h.cx, h.scope, .{ .name = "compact", .detail = "", .route = "jumphost", .hops = 2, .online = true, .selected = true }, .{ .context = &capture, .select = Capture.select, .connect = Capture.connect, .menu = Capture.menu, .action = Capture.hostAction });
+    try list.appendChild(h.cx.allocator, row.node);
+    h.frames();
+    const badge = row.hops_badge.?;
+    const dot = badge.globalRect();
+    const bounds = row.node.globalRect();
+    try std.testing.expectEqual(@as(f32, 26), bounds.h);
+    try std.testing.expect(dot.y - bounds.y >= 0.5);
+    try std.testing.expect(dot.x + dot.w < row.name.globalRect().x);
+    var ancestor = badge.parent;
+    while (ancestor) |node| : (ancestor = node.parent) {
+        if (!node.style.overflow_hidden) continue;
+        const clip = node.globalRect();
+        try std.testing.expect(dot.x >= clip.x and dot.y >= clip.y and dot.x + dot.w <= clip.x + clip.w and dot.y + dot.h <= clip.y + clip.h);
+    }
 }
 const Capture = struct {
     selected: usize = 0,
@@ -178,13 +207,14 @@ const H = struct {
         s.scope.dispose();
         s.cx.deinit();
     }
+    fn frame(s: H, elapsed_ms: f64) void {
+        s.cx.frame_count += 1;
+        s.cx.frame_time_ms += elapsed_ms;
+        s.cx.bindFrameClock();
+        _ = s.cx.render();
+    }
     fn frames(s: H) void {
-        for (0..12) |_| {
-            s.cx.frame_count += 1;
-            s.cx.frame_time_ms += 16;
-            s.cx.bindFrameClock();
-            _ = s.cx.render();
-        }
+        for (0..12) |_| s.frame(16);
     }
     fn click(s: H, node: *ui.Node) void {
         const r = node.globalRect();
@@ -615,9 +645,10 @@ test "sidebar native retained chrome and rows follow three themes and global mat
         try std.testing.expectEqual(V.styles.hostSelection(), row.node.getBackground());
         const badge = find(row.node, "sidebar.host.hops-badge").?;
         const count = find(row.node, "sidebar.host.hops").?;
-        try std.testing.expectEqual(ui.Color.TRANSPARENT, badge.getBackground());
-        try std.testing.expectEqual(T.current().fg_2, count.getText().?.color);
-        try std.testing.expect(@import("ui/theme_states.zig").contrast(T.current().surface_1.withAlpha(255), count.getText().?.color) >= 4.5);
+        try std.testing.expectEqual(T.current().danger, badge.getBackground());
+        try std.testing.expectEqual(T.current().surface_1, badge.style.border.color);
+        try std.testing.expectEqual(@import("ui/theme_states.zig").foreground(T.current().danger), count.getText().?.color);
+        try std.testing.expect(@import("ui/theme_states.zig").contrast(T.current().danger.withAlpha(255), count.getText().?.color) >= 4.5);
         try std.testing.expectEqual(node_id, row.node.id);
         try std.testing.expectEqual(V.styles.footer().background.?, find(v.root, "sidebar.footer.new").?.getBackground());
         try std.testing.expectEqual(V.styles.emptyFooter().background.?, find(v.root, "sidebar.empty.new").?.getBackground());
@@ -694,6 +725,191 @@ test "sidebar search expands in header with saved hosts" {
     h.frames();
     try std.testing.expect(v.search.node.style.display == .none);
     try std.testing.expectApproxEqAbs(@as(f32, 24), v.search_box.globalRect().w, 0.1);
+}
+
+const search_animation_frames = [_]f64{ 0, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 8 };
+
+const SearchGeometry = struct {
+    toggle: *ui.Node,
+    new_button: *ui.Node,
+    toggle_x: f32,
+    new_x: f32,
+
+    fn init(v: *V.View) SearchGeometry {
+        const toggle = find(v.full, "sidebar.search.toggle").?;
+        const new_button = find(v.full, "sidebar.new").?;
+        return .{ .toggle = toggle, .new_button = new_button, .toggle_x = toggle.globalRect().x, .new_x = new_button.globalRect().x };
+    }
+
+    fn check(self: SearchGeometry, v: *const V.View) !f32 {
+        const toggle = self.toggle.globalRect();
+        const new_button = self.new_button.globalRect();
+        const well = v.search_box.globalRect();
+        const tolerance: f32 = 0.01;
+        try std.testing.expectApproxEqAbs(self.toggle_x, toggle.x, tolerance);
+        try std.testing.expectApproxEqAbs(self.new_x, new_button.x, tolerance);
+        try std.testing.expectApproxEqAbs(@as(f32, 24), toggle.w, tolerance);
+        try std.testing.expect(well.x <= toggle.x + tolerance);
+        try std.testing.expect(toggle.x + toggle.w <= well.x + well.w + tolerance);
+        try std.testing.expectApproxEqAbs(well.x + well.w, toggle.x + toggle.w, tolerance);
+        try std.testing.expectApproxEqAbs(new_button.x - 6, well.x + well.w, tolerance);
+        const left_pad: f32 = if (well.w > 28) @min(8, (well.w - 28) * 0.5) else 0;
+        try std.testing.expectApproxEqAbs(left_pad, v.search_box.style.padding.left, tolerance);
+        return well.w;
+    }
+};
+
+test "sidebar search buttons and padding stay aligned for all 200ms frames in both directions" {
+    var capture: Capture = .{};
+    const h = try H.init();
+    defer h.deinit();
+    const list = try ui.box(h.cx, V.styles.list(), .{});
+    const v = try V.View.mount(h.cx, h.scope, list, .{ .context = &capture, .collapse = Capture.collapse, .search_changed = h.cx.on(Capture, &capture, Capture.search), .bridge = capture.bridge() });
+    v.empty.setDisplay(.none);
+    try h.root.appendChild(h.cx.allocator, v.root);
+    h.frames();
+
+    const geometry = SearchGeometry.init(v);
+    const origin = geometry.toggle.globalRect();
+    const x = origin.x + origin.w / 2;
+    const y = origin.y + origin.h / 2;
+    const closed_width = try geometry.check(v);
+    try std.testing.expectApproxEqAbs(@as(f32, 24), closed_width, 0.01);
+
+    var previous = closed_width;
+    for ([_]bool{ true, false }) |opening| {
+        h.cx.handleMouseDown(x, y, .{});
+        h.cx.handleMouseUp(x, y);
+        try std.testing.expectEqual(opening, v.search_open);
+        var elapsed: f64 = 0;
+        var saw_wider = false;
+        var saw_32_to_28 = false;
+        var saw_28_to_24 = false;
+        for (search_animation_frames) |ms| {
+            h.frame(ms);
+            elapsed += ms;
+            errdefer std.debug.print("sidebar search {s}, {d}ms, width={d}\n", .{ if (opening) "opening" else "closing", elapsed, v.search_box.globalRect().w });
+            const width = try geometry.check(v);
+            try std.testing.expectEqual(elapsed < 200, v.search_animating);
+            if (elapsed > 0) {
+                if (opening) {
+                    try std.testing.expect(width > previous);
+                } else {
+                    try std.testing.expect(width < previous);
+                }
+            }
+            previous = width;
+            saw_wider = saw_wider or width > 32;
+            saw_32_to_28 = saw_32_to_28 or (width <= 32 and width > 28);
+            saw_28_to_24 = saw_28_to_24 or (width <= 28 and width > 24);
+        }
+        try std.testing.expect(saw_wider);
+        if (!opening) {
+            try std.testing.expect(saw_32_to_28 and saw_28_to_24);
+            try std.testing.expectApproxEqAbs(closed_width, previous, 0.01);
+        }
+    }
+}
+
+fn expectSearchHintClosed(h: H, v: *const V.View) !void {
+    try std.testing.expect(!v.search_hint.open.?.peek());
+    try std.testing.expectEqual(@as(f32, 0), v.search_hint.content.getOpacity());
+    for (h.cx.overlay_stack.layers) |entry| if (entry) |layer| {
+        if (layer.content_node == v.search_hint.content) try std.testing.expect(layer.suspended);
+    };
+}
+
+fn expectSearchHintOpensAfterDelay(h: H, v: *const V.View, x: f32, y: f32) !void {
+    h.cx.handleMouseMove(x, y);
+    h.frame(0);
+    // The popover may lay out or register immediately, but cannot paint before
+    // its genuine 450ms hover delay. Check its opacity, not just its open signal.
+    for (0..28) |_| {
+        h.frame(16);
+        try std.testing.expectApproxEqAbs(@as(f32, 0), v.search_hint.content.getOpacity(), 0.001);
+    }
+    var matching_layer = false;
+    for (h.cx.overlay_stack.layers) |entry| if (entry) |layer| {
+        if (!layer.suspended and layer.content_node == v.search_hint.content and layer.config.tier == .tooltip) {
+            try std.testing.expectEqual(@as(f32, 450), layer.config.enter_delay_ms);
+            matching_layer = true;
+        }
+    };
+    try std.testing.expect(matching_layer);
+
+    // Allow the layer to finish its entrance after the delay and show the real label.
+    for (0..15) |_| h.frame(16);
+    try std.testing.expect(v.search_hint.open.?.peek());
+    try std.testing.expect(v.search_hint.content.getOpacity() > 0.99);
+    try std.testing.expectEqualStrings("搜索主机", firstText(v.search_hint.content).?.getText().?.content);
+}
+
+test "sidebar search hint closes immediately and only rearms after a fresh hover after animation" {
+    var capture: Capture = .{};
+    const h = try H.init();
+    defer h.deinit();
+    const list = try ui.box(h.cx, V.styles.list(), .{});
+    const v = try V.View.mount(h.cx, h.scope, list, .{ .context = &capture, .collapse = Capture.collapse, .search_changed = h.cx.on(Capture, &capture, Capture.search), .bridge = capture.bridge() });
+    v.empty.setDisplay(.none);
+    try h.root.appendChild(h.cx.allocator, v.root);
+    h.frames();
+
+    const toggle = find(v.full, "sidebar.search.toggle").?;
+    const r = toggle.globalRect();
+    const x = r.x + r.w / 2;
+    const y = r.y + r.h / 2;
+    try expectSearchHintOpensAfterDelay(h, v, x, y);
+    for ([_]bool{ true, false }) |opening| {
+        h.cx.handleMouseDown(x, y, .{});
+        h.cx.handleMouseUp(x, y);
+        try std.testing.expectEqual(opening, v.search_open);
+        try expectSearchHintClosed(h, v);
+        var elapsed: f64 = 0;
+        for (search_animation_frames) |ms| {
+            elapsed += ms;
+            if (!opening and elapsed == 16) {
+                // A genuine focus-visible edge while moving must not reshow it.
+                h.cx.focus_manager.setFocusWithVisibility(null, .programmatic, .hide);
+                h.cx.focus_manager.setFocusWithVisibility(toggle, .programmatic, .show);
+                try std.testing.expectEqual(toggle, h.cx.focus_manager.getFocused().?);
+            }
+            if (!opening and elapsed == 48) h.cx.handleMouseMove(800, 700);
+            if (!opening and elapsed == 64) h.cx.handleMouseMove(x, y);
+            h.frame(ms);
+            errdefer std.debug.print("sidebar search hint during {s}, {d}ms\n", .{ if (opening) "opening" else "closing", elapsed });
+            try expectSearchHintClosed(h, v);
+        }
+        // A parked pointer cannot open the hint again, even after more than 450ms.
+        for (0..45) |_| {
+            h.frame(16);
+            try expectSearchHintClosed(h, v);
+        }
+        h.cx.handleMouseMove(800, 700);
+        h.frame(16);
+        try expectSearchHintClosed(h, v);
+        try expectSearchHintOpensAfterDelay(h, v, x, y);
+    }
+    // With a visible hint, hiding search controls must close it immediately too.
+    v.setSearchAvailable(false);
+    try expectSearchHintClosed(h, v);
+    h.frame(16);
+    try expectSearchHintClosed(h, v);
+
+    // A click during the 450ms delay must cancel that pending entrance too.
+    v.setSearchAvailable(true);
+    h.cx.handleMouseMove(800, 700);
+    h.frame(16);
+    h.cx.handleMouseMove(x, y);
+    for (0..6) |_| h.frame(16);
+    try std.testing.expect(v.search_hint.open.?.peek());
+    try std.testing.expectApproxEqAbs(@as(f32, 0), v.search_hint.content.getOpacity(), 0.001);
+    h.cx.handleMouseDown(x, y, .{});
+    h.cx.handleMouseUp(x, y);
+    try expectSearchHintClosed(h, v);
+    for (0..45) |_| {
+        h.frame(16);
+        try expectSearchHintClosed(h, v);
+    }
 }
 
 test "sidebar native precise empty state keeps new host footer at bottom" {
@@ -1344,4 +1560,137 @@ test "sidebar host row vertically centers host name with OS icon" {
     const dot_center_y = dot_rect.y + dot_rect.h / 2;
     const name_center_y = name_rect.y + name_rect.h / 2;
     try std.testing.expect(@abs(dot_center_y - name_center_y) <= 0.5);
+}
+
+fn countIcons(node: *ui.Node) usize {
+    var total: usize = if (node.getIcon() != null) 1 else 0;
+    for (node.children.items) |child| total += countIcons(child);
+    return total;
+}
+
+test "rail toggle updates button child icon without duplicating icon on root" {
+    var c: Capture = .{};
+    const h = try H.init();
+    defer h.deinit();
+    const toggle = try V.RailToggle.mount(h.cx, h.scope, "sidebar.collapse", ui.Cx.simpleHandler(Capture.collapse, &c));
+    try h.root.appendChild(h.cx.allocator, toggle.wrapper);
+    h.frames();
+
+    try std.testing.expectEqualStrings("sidebar.collapse.capsule", toggle.wrapper.meta.ownership.meta.test_id.?);
+    const capsule_rect = toggle.wrapper.globalRect();
+    const button_rect = toggle.button.globalRect();
+    try std.testing.expectApproxEqAbs(@as(f32, 36), capsule_rect.w, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 36), capsule_rect.h, 0.01);
+    try std.testing.expectEqual(@as(f32, 18), toggle.wrapper.style.border.radius);
+    try std.testing.expectApproxEqAbs(@as(f32, 28), button_rect.w, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 28), button_rect.h, 0.01);
+    try std.testing.expectApproxEqAbs(capsule_rect.x + 4, button_rect.x, 0.01);
+    try std.testing.expectApproxEqAbs(capsule_rect.y + 4, button_rect.y, 0.01);
+
+    try std.testing.expect(toggle.button.getIcon() == null);
+    try std.testing.expectEqual(@as(usize, 1), countIcons(toggle.button));
+    try std.testing.expectEqual(ui.icons.panel_left_close.icon_id.?, firstIcon(toggle.button).?.getIcon().?.icon_id);
+
+    toggle.setShown(false);
+    h.frames();
+    try std.testing.expect(toggle.button.getIcon() == null);
+    try std.testing.expectEqual(@as(usize, 1), countIcons(toggle.button));
+    try std.testing.expectEqual(ui.icons.panel_left_open.icon_id.?, firstIcon(toggle.button).?.getIcon().?.icon_id);
+    try std.testing.expectEqualStrings("sidebar.restore", toggle.button.meta.ownership.meta.test_id.?);
+    try std.testing.expectEqualStrings("显示侧栏 ⌘B", toggle.button.behavior.interaction.a11y.?.label.?);
+
+    toggle.setShown(true);
+    h.frames();
+    try std.testing.expect(toggle.button.getIcon() == null);
+    try std.testing.expectEqual(@as(usize, 1), countIcons(toggle.button));
+    try std.testing.expectEqual(ui.icons.panel_left_close.icon_id.?, firstIcon(toggle.button).?.getIcon().?.icon_id);
+    try std.testing.expectEqualStrings("sidebar.collapse", toggle.button.meta.ownership.meta.test_id.?);
+    try std.testing.expectEqualStrings("隐藏侧栏 ⌘B", toggle.button.behavior.interaction.a11y.?.label.?);
+
+    toggle.retheme();
+    h.frames();
+    try std.testing.expect(toggle.button.getIcon() == null);
+    try std.testing.expectEqual(@as(usize, 1), countIcons(toggle.button));
+    try std.testing.expectEqual(ui.icons.panel_left_close.icon_id.?, firstIcon(toggle.button).?.getIcon().?.icon_id);
+}
+
+test "rail toggle stays free of nested glass border and outline across hover press and click" {
+    const surface = T.surfaceStyle();
+    const density = T.density();
+    const active = T.windowActive();
+    T.setSurfacePreferences(.modern, density, active);
+    defer T.setSurfacePreferences(surface, density, active);
+
+    var c: Capture = .{};
+    const h = try H.init();
+    defer h.deinit();
+    const publication = try h.cx.bindState(@import("ui/shell_styles.zig").ThemePublication, .{});
+    publication.publish(h.cx, T.widgetTheme(T.currentName()));
+    const toggle = try V.RailToggle.mount(h.cx, h.scope, "sidebar.collapse", ui.Cx.simpleHandler(Capture.collapse, &c));
+    try h.root.appendChild(h.cx.allocator, toggle.wrapper);
+    h.frames();
+
+    const button_rect = toggle.button.globalRect();
+    const icon_node = firstIcon(toggle.button).?;
+    const icon_rect = icon_node.globalRect();
+    try std.testing.expectApproxEqAbs(@as(f32, 28), button_rect.w, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 28), button_rect.h, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 16), icon_rect.w, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 16), icon_rect.h, 0.01);
+    try std.testing.expectApproxEqAbs(button_rect.x + 6, icon_rect.x, 0.01);
+    try std.testing.expectApproxEqAbs(button_rect.y + 6, icon_rect.y, 0.01);
+
+    try std.testing.expect(toggle.button.style.glass_params() == null);
+    try std.testing.expectEqual(@as(f32, 0), toggle.button.style.border.width);
+    try std.testing.expect(toggle.button.style.outline() == null);
+
+    const cx_x = button_rect.x + button_rect.w / 2;
+    const cx_y = button_rect.y + button_rect.h / 2;
+    h.cx.handleMouseMove(cx_x, cx_y);
+    h.frames();
+    try std.testing.expect(toggle.button.style.glass_params() == null);
+    try std.testing.expectEqual(@as(f32, 0), toggle.button.style.border.width);
+    try std.testing.expect(toggle.button.style.outline() == null);
+
+    h.cx.handleMouseDown(cx_x, cx_y, .{});
+    h.frames();
+    try std.testing.expect(toggle.button.style.glass_params() == null);
+    try std.testing.expectEqual(@as(f32, 0), toggle.button.style.border.width);
+    try std.testing.expect(toggle.button.style.outline() == null);
+
+    h.cx.handleMouseUp(cx_x, cx_y);
+    h.frames();
+    try std.testing.expectEqual(@as(usize, 1), c.collapsed);
+    try std.testing.expect(toggle.button.style.glass_params() == null);
+    try std.testing.expectEqual(@as(f32, 0), toggle.button.style.border.width);
+    try std.testing.expect(toggle.button.style.outline() == null);
+}
+
+test "host hop badge uses enlarged 10pt diameter and 7.5pt label without clipping or overlapping name" {
+    const surface = T.surfaceStyle();
+    const density = T.density();
+    const active = T.windowActive();
+    defer T.setSurfacePreferences(surface, density, active);
+
+    for ([_]@TypeOf(density){ .comfortable, .compact }) |mode| {
+        T.setSurfacePreferences(surface, mode, active);
+        const h = try H.init();
+        defer h.deinit();
+        const column = try ui.box(h.cx, .{ .width = .{ .px = 208 }, .height = .fill(), .direction = .column }, .{});
+        try h.root.appendChild(h.cx.allocator, column);
+        var capture: Capture = .{};
+        const row = try V.HostRow.mount(h.cx, h.scope, .{ .name = "node-01", .detail = "ops@10.0.0.1:22", .route = "local → jump → node-01", .hops = 3, .online = true }, .{ .context = &capture, .select = Capture.select, .connect = Capture.connect, .menu = Capture.menu, .action = Capture.hostAction });
+        try column.appendChild(h.cx.allocator, row.node);
+        h.frames();
+
+        const badge = row.hops_badge.?.globalRect();
+        const row_rect = row.node.globalRect();
+        const name_rect = row.name.globalRect();
+        const hops_label = row.hops_label.?.getText().?;
+        try std.testing.expectApproxEqAbs(@as(f32, 10), badge.w, 0.01);
+        try std.testing.expectApproxEqAbs(@as(f32, 10), badge.h, 0.01);
+        try std.testing.expectApproxEqAbs(@as(f32, 7.5), hops_label.font_size, 0.01);
+        try std.testing.expect(badge.y >= row_rect.y);
+        try std.testing.expect(badge.x + badge.w < name_rect.x);
+    }
 }

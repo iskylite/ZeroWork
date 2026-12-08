@@ -77,7 +77,10 @@ async function mainGeometry(label: string) {
   // Both cards sit in the same row, so their gutter is the shell's body gap.
   assert(Math.abs(workspace.rect.x - nav.rect.x - nav.rect.w - 12) < 1, 'content uses the shell body gutter: ' + JSON.stringify({ nav: nav.rect, workspace: workspace.rect }));
   assert(Math.abs(titlebar.rect.x - nav.rect.x) < 1, 'title bar spans the whole window row');
-  assert(Math.abs(tabs.rect.x - workspace.rect.x) < 1, 'tabs start in the content column');
+  const capsule = await visible('sidebar.collapse.capsule');
+  const toggle = await visible('sidebar.collapse'), titleGap = nav.rect.y - titlebar.rect.y - titlebar.rect.h;
+  assert(Math.abs(capsule.rect.x - titlebar.rect.x - 79) < 1 && Math.abs(capsule.rect.w - 36) < 1 && Math.abs(capsule.rect.h - titlebar.rect.h) < 1 && Math.abs(tabs.rect.x - capsule.rect.x - capsule.rect.w - titleGap) < 1, 'Note rail leaves the independent toggle island next to the tab capsule');
+  assert(Math.abs(toggle.rect.w - 28) < 1 && Math.abs(toggle.rect.h - 28) < 1 && Math.abs(toggle.rect.x - (capsule.rect.x + 4)) < 1 && Math.abs(toggle.rect.y - (capsule.rect.y + 4)) < 1, 'Note rail toggle button stays centered inside its 36x36 island');
   assert(Math.abs(tabs.rect.y - titlebar.rect.y) < 1, 'tabs stay on the fixed title bar row');
   const labelNode = flatten(nav).find(n => n.text === '笔记库');
   // The rail header sits its own inner padding below the card top; it no longer

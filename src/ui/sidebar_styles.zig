@@ -175,13 +175,24 @@ pub fn hostIconFrame() ui.BoxStyle {
 pub fn hostChain() ui.BoxStyle {
     return .{ .width = .{ .px = host_icon_size }, .height = .{ .px = host_icon_size }, .padding = .{}, .align_items = .center, .justify = .center, .background = ui.Color.TRANSPARENT, .border = .{ .width = 0, .radius = 4 }, .cursor = .pointer, .flex_shrink = 0 };
 }
-/// Multi-hop count is a bare superscript on the icon's top-right corner. It
-/// carries no chip: the digit sits outside the artwork so it never covers it.
+/// Diameter of the hop badge. It only ever carries one digit, so the circle is
+/// fixed instead of growing with the text.
+pub const host_hops_size: f32 = 10;
+/// Pin the centre to the top-right corner (still on the 45° diagonal).
+/// No extra outward offset: even a compact 26pt row must clear the whole rim.
+/// Multi-hop count is a red dot resting on the icon's top-right corner. The
+/// digit uses the ink that contrasts with that fill, and a 1pt rim of the row
+/// surface separates the circle from the OS artwork underneath.
 pub fn hostHopsBadge() ui.BoxStyle {
-    return .{ .position = .absolute, .inset = .{ .right = .{ .px = -4.5 }, .top = .{ .px = -6.25 } }, .width = .{ .fit = .{} }, .height = .{ .fit = .{} }, .direction = .row, .align_items = .center, .justify = .center, .background = ui.Color.TRANSPARENT, .border = .{ .width = 0 }, .flex_shrink = 0, .hit_behavior = .pass_through };
+    const radius = host_hops_size / 2;
+    return .{ .position = .absolute, .inset = .{ .right = .{ .px = -radius }, .top = .{ .px = -radius } }, .width = .{ .px = host_hops_size }, .height = .{ .px = host_hops_size }, .padding = .{}, .direction = .row, .align_items = .center, .justify = .center, .background = theme.current().danger, .border = .{ .width = 0.8, .radius = radius, .color = hostHopsRing() }, .flex_shrink = 0, .hit_behavior = .pass_through };
+}
+/// Rim colour: the row surface the badge is painted over.
+pub fn hostHopsRing() ui.Color {
+    return theme.current().surface_1;
 }
 pub fn hostHopsText() ui.TextStyle {
-    return .{ .font_size = 8.5, .font_weight = 600, .line_height = 1, .color = theme.current().fg_2, .text_align = .center, .use_monospace_font = true, .selectable = false };
+    return .{ .font_size = 7.5, .font_weight = 700, .line_height = 1, .color = @import("theme_states.zig").foreground(theme.current().danger), .text_align = .center, .use_monospace_font = true, .selectable = false };
 }
 pub fn icon(size: f32) ui.Style {
     return .{ .width = .{ .px = size }, .height = .{ .px = size }, .flex_shrink = 0 };

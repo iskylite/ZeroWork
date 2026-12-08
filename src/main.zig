@@ -16610,13 +16610,10 @@ const AppNavHost = struct {
             slot.setStyle(self.allocator, .width, sidebar_width);
             sidebar_width_changed = true;
         };
-        // The title-bar rail slot covers whichever rail owns the column and
-        // carries its show/hide control on the right edge. A hidden rail keeps
-        // the slot only as wide as the native controls plus that control, so
-        // the tabs capsule follows the column that is actually there.
+        // The title-bar rail slot is only as wide as the native controls plus
+        // the show/hide control. The adjacent tabs do not move with rail width.
         if (self.title_rail) |rail| {
-            const rail_shown = (!self.quick.sidebar.collapsed and self.host_sidebar_allowed) or self.workspace_rail_visible;
-            const rail_width: ui.Sizing = .{ .px = if (rail_shown) shell_styles.titleRailWidth(effective_sidebar_width) else shell_styles.titleRailHiddenWidth() };
+            const rail_width: ui.Sizing = .{ .px = shell_styles.titleRailHiddenWidth() };
             if (!std.meta.eql(rail.style.width, rail_width)) {
                 rail.setStyle(self.allocator, .width, rail_width);
                 sidebar_width_changed = true;
@@ -16764,9 +16761,9 @@ const AppNavHost = struct {
         const app = self.app_runtime orelse return;
         const chrome = self.mist orelse return;
         const rail_toggle = if (self.activeWorkspaceRailRenderer()) |renderer| if (renderer.vtable.workspace_rail_toggle_node) |control| control(renderer.context) else null else null;
-        // The rail toggle sits inside the native drag band, so AppKit has to
-        // treat it as a client control or pressing it starts a window drag.
-        const rail_control = if (self.rail_toggle) |toggle| toggle.button else null;
+        // The rail toggle island sits inside the native drag band, so AppKit has to
+        // treat the entire capsule as a client control or pressing it starts a window drag.
+        const rail_control = if (self.rail_toggle) |toggle| toggle.wrapper else null;
         const nodes = [_]?*ui.Node{ chrome.tabs, chrome.more, chrome.groups[0], rail_control, if (self.collapsed_sidebar) |sidebar| sidebar.root else null, rail_toggle };
         var rects: [nodes.len]@TypeOf(app.win).TitlebarClientRect = undefined;
         var count: usize = 0;
@@ -18859,10 +18856,8 @@ fn mountTitleBar(cx: *ui.Cx, scope: *ui.Scope, p: Palette, settings_host: *Setti
     nav_host.title_bar = bar;
     const icon_tint = try scope.createSignal(?ui.Color, p.fg_secondary);
     nav_host.chrome.toolbar_tint = icon_tint;
-    // The rail segment is one fixed slot above the rail column: it covers the
-    // native controls and keeps the tabs capsule on the content column. Both
-    // rail states keep the same slot, so the toggle never jumps when the rail
-    // collapses; only its icon, hint and a11y name change.
+    // The rail segment only holds the native controls and the collapse entry.
+    // The tab strip immediately follows, even while the rail itself is expanded.
     const rail = try ui.boxStyled(cx, shell_styles.titleRail, .{});
     rail.meta.ownership.meta.test_id = "workspace.titlebar.rail";
     nav_host.title_rail = rail;
@@ -18872,6 +18867,7 @@ fn mountTitleBar(cx: *ui.Cx, scope: *ui.Scope, p: Palette, settings_host: *Setti
     const rail_toggle = try @import("ui/sidebar_view.zig").RailToggle.mount(cx, scope, "sidebar.collapse", .{ .callback = AppNavHost.toggleRailOpaque, .context = nav_host });
     nav_host.rail_toggle = rail_toggle;
     try rail.appendChild(cx.allocator, rail_toggle.wrapper);
+    // Transparent drag space separates the tabs from the independent window tools.
     const controls = try ui.box(cx, .{ .width = .fill(), .direction = .row, .align_items = .center, .gap = 6 }, .{});
     nav_host.title_controls = controls;
     controls.setDisplay(.flex);

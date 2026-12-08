@@ -10,7 +10,7 @@ ZeroWork is an Apple Silicon macOS SSH terminal specified in [docs/SPEC/OVERALL_
 
 ## Current baseline
 
-The current version is **0.6.2 (plugin host API 2)**. The implementation and interaction contracts are documented in [the design roadmap](docs/DESIGN/README.md), [AI session execution](docs/DESIGN/V0.2.6_AI_SESSION_EXECUTION.md), and the [UI design guide](docs/UI_V4/README.md). Build and validation commands are in the [development guide](docs/GUIDES/DEVELOPMENT.md).
+The current version is **[0.8.2](https://github.com/iskylite/ZeroWork/releases/tag/v0.8.2) (plugin host API 2)**. The implementation and interaction contracts are documented in [the design roadmap](docs/DESIGN/README.md), [AI session execution](docs/DESIGN/V0.2.6_AI_SESSION_EXECUTION.md), and the [UI design guide](docs/UI_V4/README.md). Build and validation commands are in the [development guide](docs/GUIDES/DEVELOPMENT.md).
 
 AI approval, execution-mode and scope decisions wait until the user decides or cancels, pausing the automatic-run time budget. Native secret entry has no user-entry deadline. Network, command execution and post-submission transfer timeouts remain separate.
 
@@ -153,14 +153,16 @@ To create an installation image, run the packaging script separately:
 # First use only: create and retain a local self-signed identity
 python3 scripts/macos_signing.py setup
 
-# Write to dist/ by default
-sh scripts/package_macos.sh
+# Local installer only, in dist/
+sh scripts/package_macos.sh --dmg-only
 
 # Or specify an output directory
-sh scripts/package_macos.sh /absolute/path/to/output
+sh scripts/package_macos.sh --dmg-only /absolute/path/to/output
 ```
 
-The script checks the saved signing identity before building, verifies the Zenit vendor sources, builds the SSH static dependencies if needed, and creates `ZeroWork.app` from a `ReleaseFast` build with test mode disabled. It adds the icon and required resources, signs with the persistent local self-signed identity, and verifies both the signature and the DMG. The outputs are `ZeroWork-<version>-arm64.dmg` and its `.dmg.sha256` checksum file. The `.app` bundle is inside the DMG, and the temporary packaging directory is removed on exit. The script refuses to overwrite an existing DMG at the same path; remove the old image or use another output directory before repackaging.
+The script checks the saved signing identity before building, verifies the Zenit vendor sources, builds the SSH static dependencies if needed, and creates `ZeroWork.app` from a `ReleaseFast` build with test mode disabled. It adds the icon and required resources, signs with the persistent local self-signed identity, and verifies both the signature and the DMG. With `--dmg-only`, the outputs are `ZeroWork-<version>-arm64.dmg` and its `.dmg.sha256` checksum file. The `.app` bundle is inside the DMG, and the temporary packaging directory is removed on exit. The script refuses to overwrite an existing DMG at the same path; remove the old image or use another output directory before repackaging.
+
+For an official stable release with automatic updates, run `sh scripts/package_macos.sh` without `--dmg-only`. The release ZIP and signed `update.json` are generated from the same signed app as the DMG. Keep the DMG as the manual installer; publish the ZIP and manifest together with it so existing installations can check for and install updates.
 
 Release candidates retain the full version in the DMG name and `ZeroWorkReleaseVersion`. For example, `0.3.0-rc1` uses `CFBundleShortVersionString=0.3.0` and `CFBundleVersion=0.3.0fc1`, following [Apple's bundle version format](https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html#//apple_ref/doc/uid/TP40009249-SW1).
 

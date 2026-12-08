@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="548" height="228" viewBox="0 0 548 228" fill="none" xml:lang="zh-CN">
+<title>主机多跳角标</title>
+<desc>红底圆形角标钉在主机图标右上角对角线上，只承载一位跳数。</desc>
+<defs>
+<style>text{font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Helvetica Neue',sans-serif;text-rendering:optimizeLegibility}.num{font-family:Menlo,'SF Mono',monospace;font-weight:600}</style>
+<g id="icon-linux"><circle cx="7.5" cy="7.5" r="7.5" fill="#10B981"/><path d="M7.5 3.4 11 7.4H9.1L7.5 5.7 5.9 7.4H4z" fill="#FFFFFF"/><path d="M7.5 6.7 11.9 11.3H3.1z" fill="#FFFFFF"/></g>
+<g id="icon-bmc"><rect x="1.6" y="2.9" width="12.4" height="8.8" rx="1.5" stroke="#2D5CA8" stroke-width="1.4"/><path d="M5.6 13.9h4.4" stroke="#2D5CA8" stroke-width="1.4" stroke-linecap="round"/><path d="M7.8 11.7v2.2" stroke="#2D5CA8" stroke-width="1.4" stroke-linecap="round"/><path d="M8.1 5.6 10.9 8.4M10.9 8.4H9.1M10.9 8.4V6.6" stroke="#2D5CA8" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g id="icon-centos"><circle cx="7.5" cy="7.5" r="7.5" fill="#8B5CF6"/><path d="M4.2 6.6 7.5 3.3l3.3 3.3M4.2 8.4l3.3 3.3 3.3-3.3" stroke="#FFFFFF" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g id="hops"><circle r="3.2" stroke-width="1"/></g>
+</defs>
+<rect width="548" height="228" fill="#FFFFFF"/>
+<g id="light"><rect x="24" y="24" width="238" height="180" rx="16" fill="#FBFBFC"/>
+<g><rect x="24" y="36" width="238" height="30" rx="8" fill="transparent"/>
+<use href="#icon-linux" x="33" y="43.5" width="15" height="15"/>
+<text x="60" y="51" font-size="12.5" font-weight="500" fill="#18181B" dominant-baseline="central">ScaleX40-AI02</text>
+</g>
+<g><rect x="24" y="67" width="238" height="30" rx="8" fill="transparent"/>
+<use href="#icon-linux" x="33" y="74.5" width="15" height="15"/>
+<text x="60" y="82" font-size="12.5" font-weight="500" fill="#18181B" dominant-baseline="central">ScaleX40-VM01</text>
+<g color="#FBFBFC"><use href="#hops" x="48" y="74.5" fill="#DC2626"/><text class="num" x="48" y="74.5" font-size="6" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">1</text></g>
+</g>
+<g><rect x="24" y="98" width="238" height="30" rx="8" fill="#EAEDFD"/>
+<use href="#icon-bmc" x="33" y="105.5" width="15" height="15"/>
+<text x="60" y="113" font-size="12.5" font-weight="600" fill="#18181B" dominant-baseline="central">ScaleX40-A01-BMC</text>
+<g color="#EAEDFD"><use href="#hops" x="48" y="105.5" fill="#DC2626"/><text class="num" x="48" y="105.5" font-size="6" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">2</text></g>
+</g>
+<g><rect x="24" y="129" width="238" height="30" rx="8" fill="transparent"/>
+<use href="#icon-centos" x="33" y="136.5" width="15" height="15"/>
+<text x="60" y="144" font-size="12.5" font-weight="500" fill="#18181B" dominant-baseline="central">ScaleX40-V2-HM</text>
+<g color="#FBFBFC"><use href="#hops" x="48" y="136.5" fill="#DC2626"/><text class="num" x="48" y="136.5" font-size="6" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">3</text></g>
+</g>
+</g>
+<g id="dark"><rect x="286" y="24" width="238" height="180" rx="16" fill="#131316"/>
+<g><rect x="286" y="36" width="238" height="30" rx="8" fill="transparent"/><use href="#icon-linux" x="295" y="43.5" width="15" height="15"/><text x="322" y="51" font-size="12.5" font-weight="500" fill="#F4F4F5" dominant-baseline="central">ScaleX40-AI02</text></g>
+<g><rect x="286" y="67" width="238" height="30" rx="8" fill="#1F1F25"/><use href="#icon-linux" x="295" y="74.5" width="15" height="15"/><text x="322" y="82" font-size="12.5" font-weight="500" fill="#F4F4F5" dominant-baseline="central">ScaleX40-VM01</text><g color="#1F1F25"><use href="#hops" x="310" y="74.5" fill="#EF4444"/><text class="num" x="310" y="74.5" font-size="6" fill="#18181B" text-anchor="middle" dominant-baseline="central">1</text></g></g>
+<g><rect x="286" y="98" width="238" height="30" rx="8" fill="#383958"/><use href="#icon-bmc" x="295" y="105.5" width="15" height="15"/><text x="322" y="113" font-size="12.5" font-weight="600" fill="#F4F4F5" dominant-baseline="central">ScaleX40-A01-BMC</text><g color="#383958"><use href="#hops" x="310" y="105.5" fill="#EF4444"/><text class="num" x="310" y="105.5" font-size="6" fill="#18181B" text-anchor="middle" dominant-baseline="central">2</text></g></g>
+<g><rect x="286" y="129" width="238" height="30" rx="8" fill="transparent"/><use href="#icon-centos" x="295" y="136.5" width="15" height="15"/><text x="322" y="144" font-size="12.5" font-weight="500" fill="#F4F4F5" dominant-baseline="central">ScaleX40-V2-HM</text><g color="#131316"><use href="#hops" x="310" y="136.5" fill="#EF4444"/><text class="num" x="310" y="136.5" font-size="6" fill="#18181B" text-anchor="middle" dominant-baseline="central">3</text></g></g>
+</g>
+</svg>

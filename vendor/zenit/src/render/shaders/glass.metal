@@ -1230,8 +1230,12 @@ float4 native_glass(GlassVertexOutput in, constant GlassUniforms& u,
         // although the fixed SDF coverage and intrinsic rim still have an
         // independent curvature residual (see RIM_MODEL.md).
         float4 under = sharp_tex.sample(smp, clamp(in.uv, uv_lo, uv_hi));
+        float coverage = mask * tl_cover;
+        // A translucent capture is not the opaque destination. Leave uncovered
+        // samples to the premultiplied source-over replay instead of baking them in.
+        if (shape_count == 0 && under.a < 0.999) return float4(e * coverage, coverage);
         float3 under_gamma = clamp(under.rgb / max(under.a, 1e-3), 0.0, 1.0) * (1.0 - shadow_a);
-        e = mix(under_gamma, e, mask * tl_cover);
+        e = mix(under_gamma, e, coverage);
         return float4(e, 1.0);
     }
 

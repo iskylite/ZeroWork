@@ -46,7 +46,11 @@ pub const View = struct {
     search_box: *ui.Node,
     search: ui.widgets.input.InputResult,
     search_button: *ui.Node,
+    search_hint: ui.widgets.popover.PopoverResult,
     search_clear: *ui.Node,
+    /// While the pointer remains inside this docked slot, hover re-hit and
+    /// focus restoration must not reopen a hint dismissed by a toggle.
+    search_hint_leave_rect: ?ui.ComputedRect = null,
     header_leading: *ui.Node,
     header: *ui.Node,
     /// Immersive-chrome copy of the show/hide control. The fixed title bar owns
@@ -98,7 +102,7 @@ pub const View = struct {
         const search_value = try scope.createText("", .{});
         const search = try mountSearchInput(cx, scope, search_value, actions.search_changed, "sidebar.search");
         search.node.setDisplay(.none);
-        const search_box = try ui.box(cx, .{ .width = .{ .px = 24 }, .height = .{ .px = 24 }, .direction = .row, .align_items = .center, .border = .{ .radius = 8 }, .min_width = 0, .overflow = .hidden, .flex_shrink = 0 }, .{});
+        const search_box = try ui.box(cx, .{ .width = .{ .px = 24 }, .height = .{ .px = 24 }, .direction = .row, .align_items = .center, .justify = .end, .border = .{ .radius = 8 }, .min_width = 0, .overflow = .hidden, .flex_shrink = 0 }, .{});
         shell.markGlass(search_box);
         search_box.meta.ownership.meta.test_id = "sidebar.search.well";
         const viewport = try ui.widgets.ScrollArea(.{}).mount(scope, cx);
@@ -108,7 +112,7 @@ pub const View = struct {
         list.setStyleInline(cx.allocator, S.list());
         try viewport.content.appendChild(cx.allocator, list);
         try full.appendChild(cx.allocator, viewport.container);
-        const self = try scope.createState(View, .{ .cx = cx, .root = root, .full = full, .empty = undefined, .list = list, .viewport = viewport.container, .title = title, .title_icon = title_icon, .header = header, .window_controls = undefined, .search_box = search_box, .search = search, .search_button = undefined, .search_clear = undefined, .header_leading = header_leading, .search_value = search_value, .footer = undefined, .new_menu = new_menu, .actions = actions, .tint = tint, .hover = hover, .host_disabled = host_disabled, .group_disabled = group_disabled });
+        const self = try scope.createState(View, .{ .cx = cx, .root = root, .full = full, .empty = undefined, .list = list, .viewport = viewport.container, .title = title, .title_icon = title_icon, .header = header, .window_controls = undefined, .search_box = search_box, .search = search, .search_button = undefined, .search_hint = undefined, .search_clear = undefined, .header_leading = header_leading, .search_value = search_value, .footer = undefined, .new_menu = new_menu, .actions = actions, .tint = tint, .hover = hover, .host_disabled = host_disabled, .group_disabled = group_disabled });
         try search_box.appendChild(cx.allocator, search.node);
         const clear = try iconButton(cx, scope, "x", "清空搜索", "sidebar.search.clear", S.headerAction(), tint, hover, cx.on(View, self, View.clearSearch), null);
         // The hint shell owns the show/hide state; the button itself stays laid out.
@@ -117,7 +121,11 @@ pub const View = struct {
         try search_box.appendChild(cx.allocator, self.search_clear);
         const search_button = try iconButton(cx, scope, "search", "搜索主机", "sidebar.search.toggle", S.headerAction(), tint, hover, cx.on(View, self, View.toggleSearch), null);
         self.search_button = search_button;
-        try search_box.appendChild(cx.allocator, try hint(cx, scope, search_button, "搜索主机", .right));
+        self.search_hint = try mountHint(cx, scope, search_button, "搜索主机", .right, self);
+        self.search_hint.content.meta.ownership.meta.test_id = "sidebar.search.hint";
+        self.search_hint.wrapper.behavior.events.on_hover = cx.on(View, self, View.searchHintEnter);
+        self.search_hint.wrapper.behavior.events.on_leave = cx.on(View, self, View.searchHintLeave);
+        try search_box.appendChild(cx.allocator, self.search_hint.wrapper);
         try header.appendChild(cx.allocator, search_box);
         // Immersive chrome lifts the fixed title bar out of the flow, so the
         // rail card runs to the window top and keeps its own show/hide control
@@ -203,6 +211,7 @@ pub const View = struct {
         if (self.search_available == available) return;
         self.search_available = available;
         if (!available) {
+            self.dismissSearchHint();
             self.search_open = false;
             self.search_animating = false;
             self.search_width = 24;
@@ -218,11 +227,36 @@ pub const View = struct {
             }
         }
         self.search_box.setDisplay(if (available) .flex else .none);
+        self.releaseSearchHintAfterLeave();
     }
     pub fn focusSearchFallback(self: *View) void {
         if (self.search_available and self.full.style.display != .none) {
             self.cx.setFocus(if (self.search_open) self.search.input_container else self.search_button);
         }
+    }
+    fn searchHintCanOpen(self: *const View) bool {
+        return self.search_available and !self.search_animating and self.search_hint_leave_rect == null;
+    }
+    fn releaseSearchHintAfterLeave(self: *View) void {
+        if (self.search_hint_leave_rect) |rect| {
+            if (!rect.contains(self.cx.mouse_x, self.cx.mouse_y)) self.search_hint_leave_rect = null;
+        }
+    }
+    fn blockSearchHintForCurrentHover(self: *View) void {
+        const rect = self.search_hint.trigger.globalRect();
+        if (rect.contains(self.cx.mouse_x, self.cx.mouse_y)) self.search_hint_leave_rect = rect;
+    }
+    fn dismissSearchHint(self: *View) void {
+        self.blockSearchHintForCurrentHover();
+        self.search_hint.close.invoke();
+    }
+    fn searchHintEnter(self: *View) void {
+        if (self.search_animating) self.blockSearchHintForCurrentHover();
+        if (self.searchHintCanOpen()) self.search_hint.show.invoke();
+    }
+    fn searchHintLeave(self: *View) void {
+        self.releaseSearchHintAfterLeave();
+        self.search_hint.close.invoke();
     }
     fn toggleSearch(self: *View) void {
         self.search_width = self.search_box.globalRect().w;
@@ -232,6 +266,7 @@ pub const View = struct {
         self.search_start_width = self.search_width;
         self.search_start_ms = self.cx.eventTimeMs();
         self.search_animating = true;
+        self.dismissSearchHint();
         if (self.search_open) {
             self.title.setDisplay(.none);
             self.search.node.setDisplay(.flex);
@@ -248,13 +283,15 @@ pub const View = struct {
         self.syncSearchClear();
         self.cx.scheduleRedrawAfterNs(16 * std.time.ns_per_ms);
     }
+    fn searchPadding(width: f32) ui.Padding {
+        return .{ .left = if (width > 28) @min(8, (width - 28) * 0.5) else 0 };
+    }
     fn paintSearch(self: *View, focused: bool) void {
         const open = self.search_open or self.search_animating;
         const height: ui.Sizing = .{ .px = if (open) 26 else 24 };
-        const pad_left: f32 = if (open and self.search_width > 28) @min(8, (self.search_width - 28) * 0.5) else 0;
         self.search_box.setStyleInline(self.cx.allocator, .{
             .height = height,
-            .padding = if (pad_left > 0) .{ .left = pad_left } else .{},
+            .padding = searchPadding(self.search_width),
         });
         if (open) {
             search_glass.paint(self.search_box, self.cx.allocator, focused);
@@ -265,7 +302,10 @@ pub const View = struct {
         }
     }
     fn syncSearchClear(self: *View) void {
-        self.search_clear.setDisplay(if (self.search_open and self.search_value.peek().len != 0) .flex else .none);
+        // An immediate keystroke during opening must not put two fixed 24pt
+        // controls into a slot that can only hold one.
+        const can_fit = self.search_width - searchPadding(self.search_width).left >= 48;
+        self.search_clear.setDisplay(if (self.search_open and can_fit and self.search_value.peek().len != 0) .flex else .none);
     }
     fn clearSearch(self: *View) void {
         self.search_value.set("");
@@ -283,17 +323,14 @@ pub const View = struct {
         if (changed) {
             self.search_width = width;
             self.search_box.setStyle(self.cx.allocator, .width, .{ .px = width });
-            if (self.search_open) {
-                const pad_left: f32 = if (width > 28) @min(8, (width - 28) * 0.5) else 0;
-                self.search_box.setStyleInline(self.cx.allocator, .{ .padding = if (pad_left > 0) .{ .left = pad_left } else .{} });
-            }
+            self.search_box.setStyleInline(self.cx.allocator, .{ .padding = searchPadding(width) });
+            self.syncSearchClear();
         }
         if (progress >= 1) {
             self.search_animating = false;
             if (self.search_open) {
                 self.header_leading.setStyle(self.cx.allocator, .width, .{ .px = header_icon_size });
-                self.search_box.setStyle(self.cx.allocator, .width, .{ .grow = .{ .min = 0 } });
-                self.search_box.setStyleInline(self.cx.allocator, .{ .padding = .{ .left = 8 } });
+                self.search_box.setStyle(self.cx.allocator, .width, .{ .grow = .{ .min = 24 } });
             } else {
                 self.paintSearch(false);
                 self.title.setDisplay(.flex);
@@ -305,7 +342,17 @@ pub const View = struct {
     }
     fn afterLayout(raw: *anyopaque, _: u8, _: bool) ui.AfterLayoutResult {
         const self: *View = @ptrCast(@alignCast(raw));
-        const animated = self.animateSearch();
+        var animated = self.animateSearch();
+        self.releaseSearchHintAfterLeave();
+        if (!animated and self.search_open and !self.search_animating) {
+            const width = self.search_box.globalRect().w;
+            if (width >= 24 and @abs(width - self.search_width) > 0.01) {
+                self.search_width = width;
+                self.search_box.setStyleInline(self.cx.allocator, .{ .padding = searchPadding(width) });
+                self.syncSearchClear();
+                animated = true;
+            }
+        }
         var visible = self.full.style.display != .none and self.root.globalRect().w > 0 and self.root.globalRect().h > 0;
         var ancestor: ?*ui.Node = self.root;
         while (ancestor) |node| : (ancestor = node.parent) if (node.style.display == .none) {
@@ -442,6 +489,8 @@ pub const RailToggle = struct {
     wrapper: *ui.Node,
     label: *ui.Node,
     tint: *ui.Signal(?ui.Color),
+    icon: *ui.Signal(?ui.SvgAsset),
+    a11y_label: *ui.Signal([]const u8),
     shown: bool = true,
     labels: ?Labels = null,
 
@@ -452,12 +501,41 @@ pub const RailToggle = struct {
     pub fn mount(cx: *ui.Cx, scope: *ui.Scope, id: []const u8, click: ui.Handler(void)) !*RailToggle {
         const tint = try scope.createSignal(?ui.Color, T.current().fg_2);
         const hover = try scope.createSignal(?ui.BoxStyle, .{ .background = T.states().hover });
-        const button = try iconButton(cx, scope, "panel-left-close", "隐藏侧栏 ⌘B", id, S.railAction(24), tint, hover, click, null);
-        const popup = try mountHintAnchored(cx, scope, button, "隐藏侧栏 ⌘B", .bottom, null);
+        const icon = try scope.createSignal(?ui.SvgAsset, ui.icons.panel_left_close);
+        const a11y_label = try scope.createSignal([]const u8, "隐藏侧栏 ⌘B");
+        const button = try ui.widgets.Button(.{
+            .variant = .ghost,
+            .icon_only = false,
+            .icon_asset = icon,
+            .icon_size = @as(f32, 16),
+            .icon_tint = tint,
+            .a11y_label = a11y_label,
+            .base_style = .{
+                .width = .{ .px = 28 },
+                .height = .{ .px = 28 },
+                .padding = .{},
+                .align_items = .center,
+                .justify = .center,
+                .background = ui.Color.TRANSPARENT,
+                .corner_radius = 14,
+                .border = .{ .width = 0, .radius = 14 },
+                .flex_shrink = 0,
+            },
+            .hover_style = hover,
+            .on_click = click,
+        }).mount(scope, cx);
+        button.meta.ownership.meta.test_id = id;
+        setFocusRing(button);
+        try @import("icon_button_feedback.zig").Binding.attach(cx, scope, button);
+        const popup = try mountHintAnchored(cx, scope, button, "隐藏侧栏 ⌘B", .bottom, null, null);
         popup.content.meta.ownership.meta.test_id = "sidebar.collapse.hint";
         const label = popup.content.children.items[0];
-        popup.wrapper.setStyleInline(cx.allocator, .{ .width = .{ .px = 24 }, .height = .{ .px = 24 }, .flex_shrink = 0 });
-        return scope.createState(RailToggle, .{ .cx = cx, .button = button, .wrapper = popup.wrapper, .label = label, .tint = tint });
+        popup.wrapper.setStyleInline(cx.allocator, .{ .width = .{ .px = 28 }, .height = .{ .px = 28 }, .flex_shrink = 0 });
+        const capsule = try ui.boxStyled(cx, shell.titleFloatingSquare, .{});
+        shell.markGlass(capsule);
+        capsule.meta.ownership.meta.test_id = "sidebar.collapse.capsule";
+        try capsule.appendChild(cx.allocator, popup.wrapper);
+        return scope.createState(RailToggle, .{ .cx = cx, .button = button, .wrapper = capsule, .label = label, .tint = tint, .icon = icon, .a11y_label = a11y_label });
     }
 
     /// `shown` is the rail's current presence, not the control's own state.
@@ -486,10 +564,8 @@ pub const RailToggle = struct {
         const pair: Labels = self.labels orelse .{ .show = "显示侧栏 ⌘B", .hide = "隐藏侧栏 ⌘B" };
         const hint_text = if (self.shown) pair.hide else pair.show;
         const asset = if (self.shown) ui.icons.panel_left_close else ui.icons.panel_left_open;
-        if (asset.icon_id) |icon_id| if (asset.pickRep(16)) |rep| {
-            self.button.setIcon(.{ .icon_id = icon_id, .rep = rep, .tint = colors.fg_2 });
-        };
-        if (self.button.behavior.interaction.a11y) |*a11y| a11y.label = hint_text;
+        self.icon.set(asset);
+        self.a11y_label.set(hint_text);
         self.label.setTextContent(self.cx.allocator, hint_text) catch {};
         self.label.setTextColor(colors.fg_1);
         // One node, two roles: while the rail is visible this is the collapse
@@ -558,13 +634,15 @@ pub const HostRow = struct {
         self.dot = try ui.iconTint(cx, data.icon orelse @import("session_icon.zig").resolve(data.kind), ui.Color.WHITE, S.icon(S.host_icon_size));
         @import("session_icon.zig").refreshHostTint(self.dot);
         self.dot.meta.ownership.meta.test_id = "sidebar.host.icon";
-        // The hop count is a bare superscript on the icon's top-right corner.
-        // The badge is a sibling of the icon button so the button's rounded
-        // clip never crops it, and it paints no chip over the artwork.
+        // The hop count is a red dot on the icon's top-right corner. The badge
+        // is a sibling of the icon button so the button's rounded clip never
+        // crops it, and its centre sits on the icon's diagonal.
         const hops_badge = try ui.box(cx, S.hostHopsBadge(), .{});
         hops_badge.meta.ownership.meta.test_id = "sidebar.host.hops-badge";
         var count: [24]u8 = undefined;
-        const hops_label = try ui.text(cx, try std.fmt.bufPrint(&count, "{d}", .{data.hops}), S.hostHopsText());
+        // One digit by design: a chain longer than nine jumps is not a case the
+        // corner marker has to spell out, and the circle never grows.
+        const hops_label = try ui.text(cx, try std.fmt.bufPrint(&count, "{d}", .{@min(data.hops, 9)}), S.hostHopsText());
         hops_label.meta.ownership.meta.test_id = "sidebar.host.hops";
         try hops_badge.appendChild(cx.allocator, hops_label);
         hops_badge.setDisplay(if (data.hops > 0) .flex else .none);
@@ -656,7 +734,13 @@ pub const HostRow = struct {
                 }
                 // Explicit repaint: every themed surface below is rebuilt from
                 // its recipe, never from a previous-palette color match.
-                if (ctx.self.hops_label) |label| label.setTextColor(T.current().fg_2);
+                // The corner dot is themed: its fill, rim and digit ink are
+                // rebuilt from the current palette on every theme change.
+                if (ctx.self.hops_badge) |badge| {
+                    badge.setBackground(T.current().danger);
+                    badge.setBorderColor(S.hostHopsRing());
+                }
+                if (ctx.self.hops_label) |label| label.setTextColor(@import("theme_states.zig").foreground(T.current().danger));
                 @import("session_icon.zig").refreshHostTint(ctx.self.dot);
                 ctx.self.actions.setStyleInline(ctx.self.cx.allocator, S.hostConnect());
                 ctx.connect_tint.set(T.current().accent_ink);
@@ -1083,13 +1167,27 @@ fn swallowDoubleClick(event: ui.events.Event, _: ?*anyopaque) ui.events.EventRes
     };
 }
 pub fn hint(cx: *ui.Cx, scope: *ui.Scope, node: *ui.Node, value: []const u8, position: ui.widgets.PopoverPosition) !*ui.Node {
-    return (try mountHint(cx, scope, node, value, position)).wrapper;
+    return (try mountHint(cx, scope, node, value, position, null)).wrapper;
 }
-fn mountHint(cx: *ui.Cx, scope: *ui.Scope, node: *ui.Node, value: []const u8, position: ui.widgets.PopoverPosition) !ui.widgets.popover.PopoverResult {
-    return mountHintAnchored(cx, scope, node, value, position, null);
+fn mountHint(cx: *ui.Cx, scope: *ui.Scope, node: *ui.Node, value: []const u8, position: ui.widgets.PopoverPosition, search: ?*View) !ui.widgets.popover.PopoverResult {
+    return mountHintAnchored(cx, scope, node, value, position, null, search);
 }
-fn mountHintAnchored(cx: *ui.Cx, scope: *ui.Scope, node: *ui.Node, value: []const u8, position: ui.widgets.PopoverPosition, anchor: ?*HostHintAnchor) !ui.widgets.popover.PopoverResult {
-    const popup = try ui.widgets.Popover(.{ .trigger = .hover, .position = position, .anchor = if (anchor) |host| @as(ui.widgets.popover.Anchor, .{ .virtual = .{ .ctx = host, .getRect = HostHintAnchor.rect } }) else null, .offset = .{ .static = 8 }, .tier = .tooltip, .open_delay_ms = @as(f32, 450), .close_on_escape = false, .close_on_outside_click = false, .max_width = @as(f32, 320), .max_height = @as(?f32, if (anchor != null) null else 120), .size_policy = .fit_content }).mount(scope, cx);
+fn mountHintAnchored(cx: *ui.Cx, scope: *ui.Scope, node: *ui.Node, value: []const u8, position: ui.widgets.PopoverPosition, anchor: ?*HostHintAnchor, search: ?*View) !ui.widgets.popover.PopoverResult {
+    const props: ui.widgets.popover.PopoverProps = .{
+        .trigger = if (search != null) .manual else .hover,
+        .position = position,
+        .anchor = if (anchor) |host| @as(ui.widgets.popover.Anchor, .{ .virtual = .{ .ctx = host, .getRect = HostHintAnchor.rect } }) else null,
+        .offset = .{ .static = 8 },
+        .tier = .tooltip,
+        .open_delay_ms = @as(f32, 450),
+        .exit_transition = if (search != null) .none else .scale_fade,
+        .close_on_escape = false,
+        .close_on_outside_click = false,
+        .max_width = @as(f32, 320),
+        .max_height = if (anchor != null) null else 120,
+        .size_policy = .fit_content,
+    };
+    const popup = try ui.widgets.Popover(props).mount(scope, cx);
     popup.content.setStyleInline(cx.allocator, S.hint());
     popup.content.behavior.interaction.a11y = .{ .role = .tooltip };
     const label = try text(cx, popup.content, value, 11, 400, true);
@@ -1106,12 +1204,15 @@ fn mountHintAnchored(cx: *ui.Cx, scope: *ui.Scope, node: *ui.Node, value: []cons
     popup.wrapper.setStyleInline(cx.allocator, @import("control_hint.zig").slotStyle(node));
     const focus = try ui.hooks.useFocusState(scope, cx, node);
     const last = try scope.createState(bool, false);
-    try scope.createEffect(.{ .cx = cx, .focus = focus.visible, .open = popup.open.?, .last = last, .theme = try cx.themeSignal(scope), .content = popup.content, .label = label }, struct {
+    try scope.createEffect(.{ .cx = cx, .focus = focus.visible, .open = popup.open.?, .last = last, .search = search, .theme = try cx.themeSignal(scope), .content = popup.content, .label = label }, struct {
         fn run(ctx: anytype) void {
             _ = ctx.theme.get();
             const focused = ctx.focus.get();
             if (focused != ctx.last.*) {
-                ctx.open.set(focused);
+                const can_open = if (ctx.search) |view| view.searchHintCanOpen() else true;
+                ctx.open.set(focused and can_open);
+                // Consume the suppressed focus edge. Completing a resize is
+                // not a focus event and must not replay it.
                 ctx.last.* = focused;
             }
             paint(ctx.content, ctx.cx.allocator, S.hint());
@@ -1138,7 +1239,7 @@ const HostHintAnchor = struct {
 };
 fn mountHostHint(cx: *ui.Cx, scope: *ui.Scope, node: *ui.Node, value: []const u8, row: *ui.Node) !ui.widgets.popover.PopoverResult {
     const anchor = try scope.createState(HostHintAnchor, .{ .row = row });
-    const popup = try mountHintAnchored(cx, scope, node, value, .right, anchor);
+    const popup = try mountHintAnchored(cx, scope, node, value, .right, anchor, null);
     popup.content.meta.ownership.meta.test_id = "sidebar.host.info";
     return popup;
 }
@@ -1152,7 +1253,7 @@ fn chainHintText(allocator: std.mem.Allocator, data: HostData) ![]u8 {
 }
 fn mountHostChainHint(cx: *ui.Cx, scope: *ui.Scope, node: *ui.Node, value: []const u8, row: *ui.Node) !ui.widgets.popover.PopoverResult {
     const anchor = try scope.createState(HostHintAnchor, .{ .row = row });
-    const popup = try mountHintAnchored(cx, scope, node, value, .right, anchor);
+    const popup = try mountHintAnchored(cx, scope, node, value, .right, anchor, null);
     popup.content.meta.ownership.meta.test_id = "sidebar.host.chain-hint";
     return popup;
 }

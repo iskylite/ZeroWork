@@ -94,6 +94,15 @@ const Fixture = struct {
         try self.blurred.writeRegion(0, 0, 0, self.width, self.height, bytes, self.width * 4);
     }
 
+    fn uploadPremultipliedGray(self: *Fixture, gray: u8, alpha: u8) !void {
+        const bytes = try a.alloc(u8, self.width * self.height * 4);
+        defer a.free(bytes);
+        const premul: u8 = @intCast((@as(u16, gray) * alpha + 127) / 255);
+        for (0..self.width * self.height) |i| @memcpy(bytes[i * 4 ..][0..4], &[_]u8{ premul, premul, premul, alpha });
+        try self.sharp.writeRegion(0, 0, 0, self.width, self.height, bytes, self.width * 4);
+        try self.blurred.writeRegion(0, 0, 0, self.width, self.height, bytes, self.width * 4);
+    }
+
     fn render(self: *Fixture, queue: *gpu.Backend.Queue, u: Uniforms) ![]u8 {
         return self.renderWithScissor(queue, u, null);
     }
@@ -373,6 +382,138 @@ test "metal glass: material is DPI invariant, including colored absorption" {
     };
 }
 
+fn referenceGlassShader() !?[]u8 {
+    const path = @import("zenit_environment").getBorrowed("ZENIT_GLASS_REFERENCE_SHADER") orelse return null;
+    return try std.Io.Dir.cwd().readFileAlloc(std.testing.io, path, a, .limited(1 << 20));
+}
+
+test "metal native glass: translucent capture keeps premultiplied single-shape coverage" {
+    var inst = try gpu.Backend.Instance.init(a, .{});
+    defer inst.deinit();
+    const adapters = try inst.enumerateAdapters();
+    defer a.free(adapters);
+    if (adapters.len == 0) return error.MetalAdapterUnavailable;
+    var adapter = adapters[0];
+    defer adapter.deinit();
+    var dq = try adapter.requestDevice(a, .{});
+    defer dq.device.deinit();
+    defer dq.queue.deinit();
+    const size = 64;
+    const backdrop: u8 = 240;
+    const reference = try referenceGlassShader();
+    defer if (reference) |source| a.free(source);
+    var f = try Fixture.init(&dq.device, size, size);
+    defer f.deinit();
+    var baseline = if (reference) |source| try Fixture.initWithSource(&dq.device, size, size, source) else null;
+    defer if (baseline) |*old| old.deinit();
+
+    for ([_]f32{ 1, 2 }) |scale| {
+        for ([_][2]f32{ .{ 8, 8 }, .{ 8.25, 8.5 } }) |origin| {
+            var u = f.uniforms(scale);
+            u.rect_size = .{ 24, 24 };
+            u.content_uv = .{ origin[0] / size, origin[1] / size, 24 * scale / size, 24 * scale / size };
+            u.corner_radius = 999; // The production icon radius clamps to half its extent.
+            u.glass_intensity = 0.72;
+            u.tint_mode = 1;
+            u.glass_tint = .{ 0.94, 0.94, 0.94, 222.0 / 255.0 };
+            u.specular_params = .{ 0.30, 1, 0.19, 0.9 };
+            u.optic_params = .{ 0.18, 0, 0, 0 };
+            u.surface_params = .{ 5, 0.13, 0, 0 };
+            u.bottom_surface_params = .{ 0, 0.08, 1, 1 };
+            u.native_params = .{ 9, 7, 15, 0.85 };
+            u.native_rim = .{ 198.0 / 255.0, 0.25, 1.4, 0.60 };
+            var no_rim = u;
+            no_rim.native_rim = .{ 0, 0, 0, 0 };
+
+            // BGRA8Unorm: 128/255 is the closest byte to 0.5. 254 is the
+            // last whole texel below 0.999; 255 enters the legacy opaque path.
+            try f.uploadPremultipliedGray(backdrop, 255);
+            const solid_pixels = try f.render(&dq.queue, u);
+            defer a.free(solid_pixels);
+            const coverage = try f.render(&dq.queue, no_rim);
+            defer a.free(coverage);
+            if (baseline) |*old| {
+                try old.uploadPremultipliedGray(backdrop, 255);
+                const before = try old.render(&dq.queue, u);
+                defer a.free(before);
+                try std.testing.expectEqualSlices(u8, before, solid_pixels);
+            }
+
+            var edges: usize = 0;
+            var body: usize = 0;
+            for ([_]u8{ 0, 128, 254 }) |under_alpha| {
+                try f.uploadPremultipliedGray(backdrop, under_alpha);
+                const pixels = try f.render(&dq.queue, u);
+                defer a.free(pixels);
+                const before = if (baseline) |*old| blk: {
+                    try old.uploadPremultipliedGray(backdrop, under_alpha);
+                    break :blk try old.render(&dq.queue, u);
+                } else null;
+                defer if (before) |old| a.free(old);
+                for (0..size * size) |i| {
+                    const p = i * 4;
+                    const c = pixels[p + 3];
+                    try std.testing.expectEqual(coverage[p + 3], c);
+                    if (c != 0) try std.testing.expectEqual(@as(u8, 255), solid_pixels[p + 3]);
+                    if (c == 255) {
+                        body += 1;
+                        // A cleared capture must still render the lit button body.
+                        try std.testing.expect(pixels[p] > 180);
+                    } else if (c > 0) edges += 1;
+                    const uncovered: f32 = @as(f32, @floatFromInt(255 - c)) / 255;
+                    for (0..3) |channel| {
+                        const value = pixels[p + channel];
+                        try std.testing.expect(value <= c);
+                        const replay: f32 = @as(f32, @floatFromInt(value)) + uncovered * backdrop;
+                        if (c > 2 and c < 253) try std.testing.expect(replay > 200);
+                        if (under_alpha == 254 and solid_pixels[p + 3] == 255) {
+                            // Under the same nearly-opaque light backdrop the two
+                            // alpha bins must replay within 2 encoded RGB levels.
+                            try std.testing.expectApproxEqAbs(@as(f32, @floatFromInt(solid_pixels[p + channel])), replay, 2);
+                        }
+                        if (before) |old| if (old[p + 3] == 255 and under_alpha == 0) {
+                            // On a cleared capture the old footprint had the right
+                            // RGB contribution but incorrectly declared A=1.
+                            try std.testing.expectEqual(old[p + channel], value);
+                        };
+                    }
+                }
+            }
+            try std.testing.expect(edges > 0 and body > 0);
+
+            // GlassGroup retains the calibrated opaque body and its separate
+            // translucent shadow, even when the capture itself is transparent.
+            u.group_params = .{ 2, 4 * scale, 0, 0 };
+            for (0..2) |i| {
+                u.shape_rect[i] = .{ (if (i == 0) @as(f32, -5) else 5) * scale, 0, 6 * scale, 8 * scale };
+                u.shape_lens[i] = .{ 6, 9, 7, 15 };
+                u.shape_misc[i] = .{ 0.30, 12, 0.85, 1 };
+                u.shape_tint[i] = u.glass_tint;
+                u.shape_rim[i] = u.native_rim;
+                u.shape_level[i][0] = 1;
+                u.shape_shadow[i] = .{ 0.2, 3, 0, 2 };
+            }
+            try f.uploadPremultipliedGray(backdrop, 0);
+            const group = try f.render(&dq.queue, u);
+            defer a.free(group);
+            var shadow_pixels: usize = 0;
+            for (0..size * size) |i| {
+                const p = i * 4;
+                if (group[p] != 0) {
+                    try std.testing.expectEqual(@as(u8, 255), group[p + 3]);
+                } else if (group[p + 3] > 0 and group[p + 3] < 255) shadow_pixels += 1;
+            }
+            try std.testing.expect(shadow_pixels > 0);
+            if (baseline) |*old| {
+                try old.uploadPremultipliedGray(backdrop, 0);
+                const before = try old.render(&dq.queue, u);
+                defer a.free(before);
+                try std.testing.expectEqualSlices(u8, before, group);
+            }
+        }
+    }
+}
+
 // Optional visual QA from the same GPU fixture, without requiring WindowServer.
 // zig build test-metal -Dglass-evidence-dir=/tmp/glass
 // -Dglass-reference-shader can point to a saved shader for before/after QA.
@@ -388,10 +529,7 @@ test "metal glass: optional offscreen material evidence" {
     var dq = try adapter.requestDevice(a, .{});
     defer dq.device.deinit();
     defer dq.queue.deinit();
-    const reference = if (@import("zenit_environment").getBorrowed("ZENIT_GLASS_REFERENCE_SHADER")) |path|
-        try std.Io.Dir.cwd().readFileAlloc(std.testing.io, path, a, .limited(1 << 20))
-    else
-        null;
+    const reference = try referenceGlassShader();
     defer if (reference) |s| a.free(s);
     var f = try Fixture.initWithSource(&dq.device, 384, 256, reference orelse @embedFile("shaders/glass.metal"));
     defer f.deinit();

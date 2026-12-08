@@ -68,27 +68,23 @@ pub const sidebar_collapsed: f32 = 0;
 pub const title_controls_inset: f32 = 79;
 pub const title_content_inset: f32 = 10;
 
-/// Left segment of the fixed title bar. It covers the native traffic lights and
-/// the rail column, and carries the rail's show/hide control on its right edge.
-/// The rail card starts below this row, so the control never rides the card:
-/// only its icon, hint and a11y name follow the collapsed state.
+/// Left segment of the fixed title bar. It only covers the native traffic
+/// lights and carries the rail's show/hide control right after them, so the
+/// tab capsule starts next to it rather than at the far edge of the sidebar.
 pub fn titleRail(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{ .width = .{ .px = titleRailWidth(sidebar_width) }, .height = .{ .px = title_height }, .flex_shrink = 0, .direction = .row, .align_items = .center, .justify = .end, .padding = .{ .right = titleRailInset() } };
 }
-/// Right inset of the rail control: the body gap plus the card's own 10pt edge,
-/// so the control sits over the card's inner padding column.
+/// Right inset of the rail control: the gap the capsule starts after.
 pub fn titleRailInset() f32 {
-    return layoutMetrics().gap + 10;
+    return layoutMetrics().title_gap;
 }
-/// Rail column plus the body gap: the tabs capsule starts on the content column.
-pub fn titleRailWidth(rail_width: f32) f32 {
-    return rail_width + layoutMetrics().gap;
+/// The rail segment is independent of the rail column: the traffic lights plus
+/// the collapse control, so the tabs start at the same x in both rail states.
+pub fn titleRailWidth(_: f32) f32 {
+    return titleRailHiddenWidth();
 }
-/// A hidden rail keeps the same control on the same edge, now measured from the
-/// native controls: the segment holds the traffic-light inset, the control and
-/// its right inset, so the button never sits on top of the traffic lights.
 pub fn titleRailHiddenWidth() f32 {
-    return title_controls_inset + 24 + titleRailInset();
+    return title_controls_inset + title_height + titleRailInset();
 }
 pub fn titlePaddingForChrome(chrome: anytype) ui.Padding {
     _ = chrome;
@@ -144,6 +140,13 @@ pub fn floating(_: *const ui.ThemeTokens) ui.BoxStyle {
 /// Compact top-level chrome; content-page toolbars retain floating().
 pub fn titleFloating(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{ .height = .{ .px = title_height }, .direction = .row, .align_items = .center, .padding = ui.Padding.all(4), .gap = 4, .flex_shrink = 0, .background = chromeCoat(), .glass = theme.chromeIslandGlass(), .border = .{ .width = theme.glassRimWidth(), .radius = 18, .color = theme.glassRim() }, .shadow = .{ .blur = 8, .offset_y = 3, .color = theme.baseColors().shadow.withAlpha(20) } };
+}
+/// Square circular-pill chrome island (36×36) matching titleFloating height and optics.
+pub fn titleFloatingSquare(t: *const ui.ThemeTokens) ui.BoxStyle {
+    var style = titleFloating(t);
+    style.width = .{ .px = title_height };
+    style.justify = .center;
+    return style;
 }
 fn chromeCoat() ui.Color {
     const c = theme.current();
@@ -309,9 +312,13 @@ test "workspace shell density preserves glass hierarchy and terminal insets" {
     try std.testing.expect(sidebar_styles.hostConnect().glass == null);
     try std.testing.expectEqual(@as(u8, 0), sidebar_styles.hostConnect().background.?.a);
     try std.testing.expectEqual(@as(f32, 8), sidebar_styles.footer().border.?.radius);
-    for ([_]ui.BoxStyle{ sidebar(tokens), pane(tokens), titleFloating(tokens), tabCapsule(tokens), sidebar_styles.host(true, false), sidebar_styles.search() }) |style| {
+    for ([_]ui.BoxStyle{ sidebar(tokens), pane(tokens), titleFloating(tokens), titleFloatingSquare(tokens), tabCapsule(tokens), sidebar_styles.host(true, false), sidebar_styles.search() }) |style| {
         try std.testing.expect(!style.glass.?.capture_current_target);
     }
+    const square = titleFloatingSquare(tokens);
+    try std.testing.expectEqual(@as(f32, 36), square.width.?.px);
+    try std.testing.expectEqual(@as(f32, 36), square.height.?.px);
+    try std.testing.expectEqual(@as(f32, 18), square.border.?.radius);
     // Surfaces refract the window; the footer action is a button, so it
     // refracts the surface it sits on.
     try std.testing.expect(sidebar_styles.footer().glass.?.capture_current_target);
