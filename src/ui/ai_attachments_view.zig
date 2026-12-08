@@ -319,6 +319,7 @@ pub const View = struct {
         // The close and keep/remove icons are recolored by walking actual
         // icon nodes during theme refresh, not by mounting another window.
         try parent.appendChild(self.cx.allocator, button);
+        _ = try @import("control_hint.zig").attach(self.cx, scope, button, label, .{});
         return button;
     }
 

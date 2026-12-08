@@ -71,6 +71,7 @@ pub const View = struct {
         close.meta.ownership.meta.test_id = "terminal.command-history.close";
         try close.appendChild(cx.allocator, try S.theme.icon(cx, ui.icons.x, "fg_2", .{ .width = .{ .px = 14 }, .height = .{ .px = 14 } }));
         try header.appendChild(cx.allocator, close);
+        _ = try @import("control_hint.zig").attach(cx, scope, close, "关闭命令历史", .{});
         try root.appendChild(cx.allocator, header);
         const summary = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 18 }, .direction = .row, .align_items = .center, .gap = 8, .flex_shrink = 0 }, .{});
         summary.meta.ownership.meta.test_id = "terminal.command-history.summary";
@@ -106,7 +107,8 @@ pub const View = struct {
         trigger.meta.ownership.meta.test_id = id;
         try trigger.appendChild(self.cx.allocator, try S.theme.icon(self.cx, ui.icons.list_restart, "fg_2", .{ .width = .{ .px = 16 }, .height = .{ .px = 16 } }));
         try bar.appendChild(self.cx.allocator, trigger);
-        return trigger;
+        // Return the hint shell: status-bar show/hide drives it, not the inner button.
+        return try @import("control_hint.zig").attachOwned(self.cx, trigger, "命令历史", .{});
     }
     fn terminal(self: *View) ?*Terminal {
         const index = self.workspace.active_tab orelse return null;

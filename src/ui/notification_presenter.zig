@@ -182,7 +182,9 @@ pub const Presenter = struct {
             const action_row = try ui.boxStyled(cx, S.actions, .{});
             try footer.appendChild(cx.allocator, action_row);
             try footer.appendChild(cx.allocator, expand);
+            _ = try @import("control_hint.zig").attach(cx, scope, expand, "展开通知详情", .{});
             try footer.appendChild(cx.allocator, close);
+            _ = try @import("control_hint.zig").attach(cx, scope, close, "关闭提示", .{});
             slot.* = .{ .presenter = self, .root = card, .header = header, .message_viewport = body_scroll.container, .icons = icons, .title = title, .detail = detail, .source = source, .footer = footer, .status_tag = status_tag, .status_label = status_label, .countdown = countdown, .countdown_view = countdown_view, .close = close, .action_row = action_row, .actions = undefined, .expand = expand };
             card.behavior.events.on_hover = cx.on(Slot, slot, Slot.pointerChanged);
             card.behavior.events.on_leave = cx.on(Slot, slot, Slot.pointerChanged);

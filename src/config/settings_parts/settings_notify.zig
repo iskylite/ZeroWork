@@ -131,6 +131,7 @@ const PositionPicker = struct {
                 item.dot.meta.ownership.meta.component_name = "WorkspaceGlass";
                 try item.button.appendChild(cx.allocator, item.dot);
                 try row.appendChild(cx.allocator, item.button);
+                _ = try @import("../../ui/control_hint.zig").attach(cx, bound.scope, item.button, choice.label, .{});
             }
             try frame.appendChild(cx.allocator, row);
         }

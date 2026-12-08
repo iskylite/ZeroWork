@@ -441,7 +441,8 @@ pub const Panel = struct {
     fn iconButton(self: *Panel, parent: *ui.Node, scope: *ui.Scope, label: []const u8, test_id: []const u8, icon: []const u8, comptime callback: fn (*Panel) void) !*ui.Node {
         const node = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.get(icon), .icon_size = 16, .a11y_label = label, .base_style = S.action(22), .on_click = self.cx.on(Panel, self, callback) }).mount(scope, self.cx);
         node.meta.ownership.meta.test_id = test_id;
-        try parent.appendChild(self.cx.allocator, node);
+        const hint = try @import("control_hint.zig").mount(self.cx, scope, node, label, .{});
+        try parent.appendChild(self.cx.allocator, hint.wrapper);
         return node;
     }
     fn field(self: *Panel, parent: *ui.Node, label: []const u8, icon: []const u8, signal: *ui.Signal([]const u8), placeholder: []const u8, comptime callback: ?fn (*Panel) void) !PathField {
@@ -793,7 +794,8 @@ pub const Panel = struct {
                 }.update);
                 const remove = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.x, .a11y_label = "移除此文件", .base_style = S.action(20), .disabled = sources.len == 0, .on_click = self.cx.on(SourceControl, state, SourceControl.remove) }).mount(scope, self.cx);
                 remove.meta.ownership.meta.test_id = "transfer.source.remove";
-                try row.appendChild(self.cx.allocator, remove);
+                const remove_hint = try @import("control_hint.zig").mount(self.cx, scope, remove, "移除此文件", .{});
+                try row.appendChild(self.cx.allocator, remove_hint.wrapper);
             }
         }
         var summary: [160]u8 = undefined;

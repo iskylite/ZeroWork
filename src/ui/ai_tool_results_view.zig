@@ -159,6 +159,7 @@ pub const State = struct {
         const copy_command = self.copy_command_feedback.node;
         copy_command.meta.ownership.meta.test_id = "ai.tool.result.copy_command";
         try command_row.appendChild(cx.allocator, copy_command);
+        _ = try @import("control_hint.zig").attach(cx, scope, copy_command, if (legacy) "复制原始完整命令或路径" else "复制调用参数", .{});
         for (record.targets, 0..) |target, index| {
             const row = try scope.createState(Row, .{ .view = self, .index = index });
             var status_buf: [256]u8 = undefined;
@@ -240,11 +241,13 @@ pub const State = struct {
         self.copy_stdout_button = copy_stdout;
         copy_stdout.meta.ownership.meta.test_id = "ai.tool.result.copy_stdout";
         try self.footer.appendChild(cx.allocator, copy_stdout);
+        _ = try @import("control_hint.zig").attach(cx, scope, copy_stdout, if (legacy) "复制标准输出" else "复制结果内容", .{});
         self.copy_stderr_feedback = try @import("copy_button.zig").Button.mount(cx, scope, .{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.clipboard, .icon_size = @as(f32, 16), .a11y_label = if (legacy) "复制错误输出" else "复制错误详情", .base_style = S.button(26), .on_click = cx.on(State, self, copyStderr) });
         const copy_stderr = self.copy_stderr_feedback.node;
         self.copy_stderr_button = copy_stderr;
         copy_stderr.meta.ownership.meta.test_id = "ai.tool.result.copy_stderr";
         try self.footer.appendChild(cx.allocator, copy_stderr);
+        _ = try @import("control_hint.zig").attach(cx, scope, copy_stderr, if (legacy) "复制错误输出" else "复制错误详情", .{});
         _ = ui.clickable(header, cx.on(State, self, toggle));
         try self.select(record.selected);
         self.applyExpanded();

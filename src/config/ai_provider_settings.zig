@@ -628,6 +628,7 @@ pub const ProviderView = struct {
             key_field.eye = eye;
             key_field.eye_icon = icon;
             try input_wrapper.appendChild(self.cx.allocator, eye);
+            _ = try @import("../ui/control_hint.zig").attachOwned(self.cx, eye, "显示 API Key", .{});
         }
         try r.appendChild(self.cx.allocator, input_wrapper);
         if (self.focus_address) |target| if (target.eql(.{ .provider = i, .field = field })) {

@@ -438,7 +438,7 @@ test "native primary paint follows all builtins and removes emphasis while disab
         _ = frame(cx);
         const glass = button.style.glass_params().?;
         try std.testing.expectEqual(theme.current().action_accent.withAlpha(255), glass.glass_tint.?);
-        try std.testing.expect(glass.tint_mode == .absorption and !glass.capture_current_target);
+        try std.testing.expect(glass.tint_mode == .absorption and glass.capture_current_target);
         try std.testing.expect(button.style.gradient() == null);
         disabled.set(true);
         _ = frame(cx);

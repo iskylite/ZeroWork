@@ -30,6 +30,7 @@ pub const View = struct {
                 self.buttons[index] = button;
                 self.checks[index] = check;
                 try row.appendChild(cx.allocator, button);
+                _ = try @import("control_hint.zig").attach(cx, scope, button, names[index] ++ " " ++ labels[index], .{});
             }
         }
         return self;

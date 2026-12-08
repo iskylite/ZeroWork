@@ -578,6 +578,7 @@ pub const View = struct {
             eye.meta.ownership.meta.test_id = try std.fmt.bufPrint(&field.eye_id, "auth.challenge.reveal.{d}", .{self.field_count});
             field.eye = eye;
             try control.appendChild(self.cx.allocator, eye);
+            _ = try @import("control_hint.zig").attach(self.cx, self.content_scope.?, eye, "显示认证输入", .{});
         }
         self.field_count += 1;
         try parent.appendChild(self.cx.allocator, wrapper);

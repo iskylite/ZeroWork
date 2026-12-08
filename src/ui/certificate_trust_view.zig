@@ -56,6 +56,7 @@ pub const View = struct {
         close.meta.ownership.meta.test_id = "plugin.challenge.certificate.close";
         try close.appendChild(cx.allocator, try ui.iconTint(cx, ui.icons.x, A.theme.current().fg_2, A.icon(16)));
         try header.appendChild(cx.allocator, close);
+        _ = try @import("control_hint.zig").attach(cx, scope, close, "拒绝证书并取消连接", .{});
         try self.root.appendChild(cx.allocator, header);
         const body = try ui.box(cx, A.body(), .{});
         try self.root.appendChild(cx.allocator, body);

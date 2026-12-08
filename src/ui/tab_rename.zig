@@ -65,6 +65,7 @@ pub const Editor = struct {
         const close = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.x, .icon_size = @as(f32, 16), .a11y_label = "取消重命名", .base_style = styles.renameClose(), .on_click = cx.on(Editor, self, cancel) }).mount(scope, cx);
         close.meta.ownership.meta.test_id = "tabs.rename.close";
         try header.appendChild(cx.allocator, close);
+        _ = try @import("control_hint.zig").attach(cx, scope, close, "取消重命名", .{});
         try self.body.appendChild(cx.allocator, header);
         const body = try ui.box(cx, styles.renameContent(), .{});
         self.input = try ui.widgets.Input(.{ .value = value, .on_change = cx.on(Editor, self, change), .on_submit = cx.on(Editor, self, submit) }).mountResult(scope, cx);

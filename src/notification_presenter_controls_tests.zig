@@ -236,7 +236,9 @@ test "notification presenter bounds longest admitted content and all actions at 
         try std.testing.expect(slot.root.globalRect().h <= 360);
         try std.testing.expect(slot.footer.globalRect().y >= message_viewport.globalRect().y + message_viewport.globalRect().h);
         for (slot.actions) |action| try std.testing.expectEqual(slot.action_row, action.root.parent.?);
-        try std.testing.expectEqual(slot.footer, slot.close.parent.?);
+        // The dismiss control keeps a hover hint, so it sits inside the footer
+        // rather than being its direct child.
+        try std.testing.expect(slot.close.isDescendantOf(slot.footer));
     }
     const rect = view.root.globalRect();
 
@@ -253,7 +255,7 @@ test "notification presenter bounds longest admitted content and all actions at 
             try std.testing.expect(label.y >= button.y and label.y + label.h <= button.y + button.h + 0.5);
             try std.testing.expectEqualStrings(&action_label, action.label.getText().?.content);
             const glass = action.root.style.glass_params().?;
-            try std.testing.expect(!glass.capture_current_target);
+            try std.testing.expect(glass.capture_current_target);
             try std.testing.expectEqual(i == 0, glass.tint_mode == .absorption);
             const material = ui.widgets.button_material;
             const coat = glass.base_veil orelse glass.glass_tint.?;

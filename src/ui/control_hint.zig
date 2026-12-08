@@ -1,10 +1,15 @@
 //! Contextual help for existing controls, shared by the affected panels.
+const std = @import("std");
 const ui = @import("ui");
 const theme = @import("app_theme.zig");
 
 pub const Options = struct {
-    id: []const u8,
-    layout: ui.BoxStyle = .{ .flex_shrink = 0 },
+    /// Optional test id for the hint content; omit when the control already
+    /// carries the identity and the hint only repeats its name.
+    id: ?[]const u8 = null,
+    /// Slot style shared by the hover target and its wrapper. Null copies the
+    /// control's own style so a hint never changes the control's footprint.
+    layout: ?ui.BoxStyle = null,
     width: ?f32 = null,
     wrap: ui.TextWrap = .word,
     visible: ?*ui.Signal(bool) = null,
@@ -52,9 +57,16 @@ const Hover = struct {
 
 pub fn mount(cx: *ui.Cx, scope: *ui.Scope, control: *ui.Node, text: anytype, options: Options) !ui.widgets.TooltipResult {
     const tip = try ui.widgets.Tooltip(.{ .text = text, .open_delay_ms = 450, .position = .bottom_end, .width = options.width, .wrap = options.wrap, .font_size = 11, .background = theme.current().overlay.withAlpha(255), .text_color = theme.current().fg_1 }).mount(scope, cx);
-    tip.wrapper.setStyleInline(cx.allocator, options.layout);
-    tip.trigger.setStyleInline(cx.allocator, options.layout);
-    tip.content.meta.ownership.meta.test_id = options.id;
+    const layout = options.layout orelse slotStyle(control);
+    tip.wrapper.setStyleInline(cx.allocator, layout);
+    // An absolutely placed control keeps its offset on the wrapper; the trigger
+    // and the control then lay out inside that box instead of stacking another
+    // copy of the same inset.
+    if ((layout.position orelse .relative) != .relative) {
+        if (options.layout == null) control.setStyleInline(cx.allocator, .{ .position = .relative, .inset = .{} });
+        tip.trigger.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .fill(), .position = .relative });
+    } else tip.trigger.setStyleInline(cx.allocator, layout);
+    if (options.id) |id| tip.content.meta.ownership.meta.test_id = id;
     tip.content.meta.per_frame.hooks.on_theme = struct {
         fn paint(node: *ui.Node, _: *const ui.ThemeTokens, _: @import("std").mem.Allocator) void {
             node.setBackground(theme.current().overlay.withAlpha(255));
@@ -91,4 +103,82 @@ pub fn mount(cx: *ui.Cx, scope: *ui.Scope, control: *ui.Node, text: anytype, opt
     errdefer cx.removeAfterLayoutHook(visibility);
     try scope.onCleanup(Visibility, visibility, Visibility.release);
     return tip;
+}
+
+/// Attach a hint to a control that is already mounted under its final parent.
+/// The wrapper takes the control's slot, so callers keep append order, index
+/// bookkeeping and neighbouring geometry untouched. Returns the wrapper that
+/// now occupies that slot.
+pub fn attach(cx: *ui.Cx, scope: *ui.Scope, control: *ui.Node, text: anytype, options: Options) !*ui.Node {
+    // A hint portals into the window root; a detached subtree has nowhere to
+    // show it, so the control stays exactly as it was.
+    if (cx.root == null) return control;
+    // A hint may only wrap a control that already sits in its final parent;
+    // otherwise the caller's later append would silently drop the wrapper.
+    const parent = control.parent orelse return error.UnmountedControl;
+    const siblings = parent.children.items;
+    const index = std.mem.indexOfScalar(*ui.Node, siblings, control) orelse return error.UnmountedControl;
+    const next: ?*ui.Node = if (index + 1 < siblings.len) siblings[index + 1] else null;
+    const tip = try mount(cx, scope, control, text, options);
+    try parent.insertChildBefore(cx.allocator, tip.wrapper, next);
+    return tip.wrapper;
+}
+
+/// Box declaration for the hint wrapper. It mirrors the control's layout only
+/// (never its paint), so the wrapper keeps the exact slot the control occupied.
+pub fn slotStyle(control: *ui.Node) ui.BoxStyle {
+    const style = control.style;
+    return .{
+        .width = style.width,
+        .height = style.height,
+        .flex = style.flex,
+        .flex_shrink = style.flex_shrink,
+        .margin = style.margin,
+        .display = style.display,
+        .position = style.position,
+        .inset = style.inset(),
+    };
+}
+
+/// Same as `attach`, using the control's own owning scope for factories that
+/// never keep the scope they mounted into.
+pub fn attachOwned(cx: *ui.Cx, control: *ui.Node, text: anytype, options: Options) !*ui.Node {
+    const scope = control.meta.ownership.scope.scope orelse return error.UnmountedControl;
+    return attach(cx, scope, control, text, options);
+}
+
+/// Return the direct child of `parent` holding `node` (either `node` itself
+/// or an intermediate wrapper such as a tooltip shell), or null if unrelated.
+pub fn slotIn(parent: *ui.Node, node: *ui.Node) ?*ui.Node {
+    var cursor: ?*ui.Node = node;
+    while (cursor) |current| {
+        const current_parent = current.parent orelse return null;
+        if (current_parent == parent) return current;
+        cursor = current_parent;
+    }
+    return null;
+}
+
+test "slotIn resolves tooltip wrapper slot for parent.insertChildBefore" {
+    const a = std.testing.allocator;
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+
+    cx.root = try ui.box(cx, .{ .direction = .column }, .{});
+    const parent = try ui.box(cx, .{ .direction = .row }, .{});
+    try cx.root.?.appendChild(a, parent);
+    const button = try ui.box(cx, .{ .width = .{ .px = 28 }, .height = .{ .px = 28 } }, .{});
+    try parent.appendChild(a, button);
+
+    const wrapper = try attach(cx, scope, button, "偏好设置", .{});
+    try std.testing.expect(wrapper != button);
+    try std.testing.expectEqual(@as(?*ui.Node, wrapper), slotIn(parent, button));
+
+    const sibling = try ui.box(cx, .{ .width = .{ .px = 28 }, .height = .{ .px = 28 } }, .{});
+    try std.testing.expectError(error.InvalidAnchor, parent.insertChildBefore(a, sibling, button));
+    try parent.insertChildBefore(a, sibling, slotIn(parent, button));
+    try std.testing.expectEqual(sibling, parent.children.items[0]);
+    try std.testing.expectEqual(wrapper, parent.children.items[1]);
 }

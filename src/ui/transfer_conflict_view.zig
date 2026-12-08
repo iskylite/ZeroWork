@@ -165,6 +165,7 @@ pub const View = struct {
         self.close = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.x, .icon_size = @as(f32, 16), .a11y_label = "暂不处理，暂停原任务", .base_style = S.iconButton(22), .hover_style = S.hover(), .on_click = cx.on(View, self, dismiss) }).mount(scope, cx);
         self.close.meta.ownership.meta.test_id = "transfer.conflict.close";
         try self.header.appendChild(cx.allocator, self.close);
+        _ = try @import("control_hint.zig").attach(cx, scope, self.close, "暂不处理，暂停原任务", .{});
         try self.form.appendChild(cx.allocator, self.header);
         self.scroll = try ui.widgets.ScrollArea(.{ .direction = .vertical, .rubber_band_y = false }).mount(scope, cx);
         self.scroll.container.meta.ownership.meta.test_id = "transfer.conflict.viewport";
@@ -217,6 +218,7 @@ pub const View = struct {
         self.pause = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.pause, .icon_size = @as(f32, 16), .a11y_label = "暂不处理，暂停原任务", .base_style = S.iconButton(28), .hover_style = S.hover(), .disabled = self.disabled, .on_click = cx.on(View, self, postpone) }).mount(scope, cx);
         self.pause.meta.ownership.meta.test_id = "transfer.conflict.pause";
         try self.footer.appendChild(cx.allocator, self.pause);
+        _ = try @import("control_hint.zig").attach(cx, scope, self.pause, "暂不处理，暂停原任务", .{});
         self.back = try ui.widgets.Button(.{ .variant = .secondary, .label = "返回选择", .base_style = self.back_style, .disabled = self.disabled, .on_click = cx.on(View, self, returnToChoice) }).mount(scope, cx);
         self.back.meta.ownership.meta.test_id = "transfer.conflict.back";
         try self.footer.appendChild(cx.allocator, self.back);

@@ -190,6 +190,7 @@ pub const Manager = struct {
         close.setStyleInline(a, .{ .position = .absolute, .inset = .{ .top = .{ .px = 14 }, .right = .{ .px = 16 } } });
         close.meta.ownership.meta.test_id = "notes.management.close";
         try modal.dialog.appendChild(a, close);
+        _ = try @import("../../ui/control_hint.zig").attachOwned(cx, close, "关闭", .{});
         self.description = try ui.text(cx, "", S.text(14, 400, colors.fg_2));
         S.theme.bindInk(self.description, "fg_2");
         try content.appendChild(a, self.description);

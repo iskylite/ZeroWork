@@ -2123,6 +2123,31 @@ test "transfer projection numeric progress retains row controls scopes and toolt
     try std.testing.expect(text(p.root, "已完成") != null);
 }
 
+test "transfer projection groups the percentage with the byte count" {
+    const h = try H.init(1000, 700);
+    defer h.deinit();
+    var capture: Capture = .{};
+    const p = try h.panel(&capture, .window);
+    var task = row(1, 101, .running);
+    task.total_bytes = 128 * 1048576;
+    task.done_bytes = 85878374;
+    task.speed_bps = 820 * 1024;
+    try p.update(.{ .revision = 1, .rows = &.{task} });
+    p.show();
+    h.frames();
+    const bytes = id(p.root, "transfer.task.bytes").?.globalRect();
+    const percent = id(p.root, "transfer.task.percent").?.globalRect();
+    const speed = id(p.root, "transfer.task.speed").?.globalRect();
+    try std.testing.expectEqualStrings("81.9 MiB / 128.0 MiB", id(p.root, "transfer.task.bytes").?.getText().?.content);
+    try std.testing.expectEqualStrings("64%", id(p.root, "transfer.task.percent").?.getText().?.content);
+    // The percentage qualifies the byte count, so it sits in the next slot of
+    // the same group; the rate is a separate column after that group.
+    try std.testing.expect(percent.x >= bytes.x + bytes.w);
+    try std.testing.expect(percent.x - (bytes.x + bytes.w) <= 8);
+    try std.testing.expect(speed.x >= percent.x + percent.w);
+    try std.testing.expectEqual(@as(usize, 0), capture.calls);
+}
+
 test "transfer projection source validation label keeps acknowledged upload metrics" {
     const h = try H.init(1000, 700);
     defer h.deinit();
@@ -2178,4 +2203,51 @@ test "mascot transfer-task popover is lateral to the entire rail on both screen 
     h.cx.setViewport(240, 220);
     h.frames();
     try std.testing.expect(!p.root.isDisplayedInTree());
+}
+
+fn hintContent(node: *ui.Node, value: []const u8) bool {
+    if (node.meta.ownership.meta.component_name) |name| {
+        if (std.mem.eql(u8, name, "TooltipContent") and text(node, value) != null) return true;
+    }
+    for (node.children.items) |child| if (hintContent(child, value)) return true;
+    return false;
+}
+
+test "transfer projection every icon action keeps a hover hint in its own slot" {
+    var capture: Capture = .{};
+    const h = try H.init(1000, 700);
+    defer h.deinit();
+    const panel = try h.panel(&capture, .global_popover);
+    // A running row carries pause/cancel, a finished row carries dismiss; both
+    // must keep the same hint contract.
+    try panel.update(.{ .revision = 1, .rows = &.{ row(1, 101, .running), row(2, 102, .succeeded) } });
+    panel.show();
+    h.frames();
+    const actions = [_][]const u8{
+        "transfer.task.primary",
+        "transfer.task.copy_path",
+        "transfer.task.events",
+        "transfer.task.cancel",
+        "transfer.task.dismiss",
+        "transfer.batch",
+        "transfer.search.toggle",
+        "transfer.filter.toggle",
+        "transfer.window.close",
+    };
+    for (actions) |value| {
+        const node = id(panel.root, value) orelse return error.MissingAction;
+        const wrapper = node.parent.?.parent orelse return error.MissingHint;
+        try std.testing.expectEqualStrings("Tooltip", wrapper.meta.ownership.meta.component_name orelse "");
+        // The hint shares the action's slot: it never grows the row or the header.
+        try std.testing.expectEqual(node.globalRect().w, wrapper.globalRect().w);
+        try std.testing.expectEqual(node.globalRect().h, wrapper.globalRect().h);
+    }
+    const copy = id(panel.root, "transfer.task.copy_path").?;
+    copy.parent.?.parent.?.behavior.events.on_hover.?.invoke();
+    for (0..40) |_| {
+        h.cx.frame_count += 1;
+        h.cx.frame_time_ms += 16;
+        _ = h.cx.render();
+    }
+    try std.testing.expect(hintContent(h.cx.root.?, copy.behavior.interaction.a11y.?.label.?));
 }

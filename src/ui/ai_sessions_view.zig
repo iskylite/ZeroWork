@@ -402,6 +402,7 @@ pub const View = struct {
         close.meta.ownership.meta.test_id = "ai.sessions.close";
         try heading.appendChild(self.cx.allocator, try ui.spacer(self.cx));
         try heading.appendChild(self.cx.allocator, close);
+        _ = try @import("control_hint.zig").attach(self.cx, scope, close, "关闭 AI 会话列表", .{});
         try self.content.appendChild(self.cx.allocator, heading);
         if (entries.len == 0) {
             const empty_row = try ui.box(self.cx, .{ .width = .fill(), .height = .{ .px = 33 }, .padding = .{ .left = 8, .right = 8 }, .flex_shrink = 0 }, .{});

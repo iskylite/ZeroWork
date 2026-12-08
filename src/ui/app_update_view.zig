@@ -110,6 +110,7 @@ pub const View = struct {
         const close_icon = try ui.iconTint(cx, ui.icons.x, S.theme.current().fg_2, .{ .width = .{ .px = 18 }, .height = .{ .px = 18 } });
         try close_button.appendChild(cx.allocator, close_icon);
         try header.appendChild(cx.allocator, close_button);
+        _ = try @import("control_hint.zig").attach(cx, scope, close_button, "关闭更新窗口", .{});
         const scroll = try ui.widgets.ScrollArea(.{}).mount(scope, cx);
         scroll.container.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .fill(), .margin = .{ .top = 14, .bottom = 18 }, .overflow = .hidden });
         try modal.body.appendChild(cx.allocator, scroll.container);

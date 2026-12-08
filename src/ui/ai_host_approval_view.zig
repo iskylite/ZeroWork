@@ -140,6 +140,7 @@ pub const View = struct {
         const address_copy = self.url_copy_feedback.node;
         address_copy.meta.ownership.meta.test_id = "ai.host_approval.copy_url";
         try self.network_row.appendChild(cx.allocator, address_copy);
+        _ = try @import("control_hint.zig").attach(cx, scope, address_copy, "复制完整请求 URL", .{});
         const url_row = try ui.boxStyled(cx, summaryRowStyle, .{});
         self.summary_row = url_row;
         url_row.meta.ownership.meta.test_id = "ai.host_approval.summary_row";
@@ -162,6 +163,7 @@ pub const View = struct {
         self.copy = copy;
         copy.meta.ownership.meta.test_id = "ai.host_approval.copy";
         try url_row.appendChild(cx.allocator, copy);
+        _ = try @import("control_hint.zig").attach(cx, scope, copy, self.copy_label, .{});
         const impact = try ui.boxStyled(cx, S.impactNotice, .{});
         impact.meta.ownership.meta.test_id = "ai.host_approval.impact_notice";
         try impact.appendChild(cx.allocator, try theme.icon(cx, ui.icons.get("triangle-alert").?, "warn_ink", .{ .width = .{ .px = 12 }, .height = .{ .px = 12 }, .flex_shrink = 0 }));

@@ -189,6 +189,7 @@ pub fn mount(section: *controls.Section) !void {
     const add = try ui.widgets.Button(.{ .variant = .secondary, .icon_only = true, .icon_asset = ui.icons.plus, .icon_size = @as(f32, 14), .a11y_label = "新建模板", .base_style = .{ .width = .{ .px = 28 }, .height = .{ .px = 28 }, .padding = ui.Padding.ZERO, .background = controls.S.theme.states().control, .text_color = controls.S.theme.current().fg_1, .corner_radius = 7, .border_width = 0, .flex_shrink = 0 }, .hover_style = controls.S.buttonHover(), .on_click = cx.on(RowAction, create, RowAction.run) }).mount(bound.scope, cx);
     add.meta.ownership.meta.test_id = "settings.template.create";
     try actions.appendChild(cx.allocator, add);
+    _ = try @import("../../ui/control_hint.zig").attach(cx, bound.scope, add, "新建模板", .{});
     try section.body.appendChild(cx.allocator, actions);
     for (current, 0..) |item, index| {
         const expanded = bound.controller.role_template_editor == index;

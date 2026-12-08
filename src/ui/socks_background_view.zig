@@ -53,6 +53,7 @@ pub const View = struct {
         const close = try ui.widgets.Button(.{ .icon_only = true, .icon_asset = ui.icons.x, .icon_size = @as(f32, 18), .icon_tint = tint, .variant = .ghost, .a11y_label = "关闭后台转发列表", .base_style = S.action(22), .hover_style = hover, .on_click = self.popover.close }).mount(self.popover.scope, cx);
         close.meta.ownership.meta.test_id = "socks.background.close";
         try header.appendChild(cx.allocator, close);
+        _ = try @import("control_hint.zig").attach(cx, scope, close, "关闭后台转发列表", .{});
         try self.popover.content.appendChild(cx.allocator, header);
         self.list = try ui.widgets.ScrollArea(.{}).mount(self.popover.scope, cx);
         self.list.container.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .fill(), .flex = 1, .min_height = 0 });

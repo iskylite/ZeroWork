@@ -86,6 +86,7 @@ pub const View = struct {
             try self.rail.content.appendChild(cx.allocator, card.root);
             card.preview = try self.button(card.root, "ai.image.preview", "查看图片", ui.icons.image, cx.on(Card, card, Card.open));
             card.preview.setStyleInline(cx.allocator, S.previewSlot());
+            _ = try self.hint(card.preview, "查看图片");
             card.filename = try ui.textStyled(cx, S.filename, "");
             card.filename.setStyleInline(cx.allocator, S.filenameSlot());
             _ = ui.clickable(card.filename, cx.on(Card, card, Card.open));
@@ -99,8 +100,12 @@ pub const View = struct {
             const remove = try self.button(card.root, "ai.image.remove", "移除图片", ui.icons.x, cx.on(Card, card, Card.remove));
             card.remove_button = remove;
             remove.setStyleInline(cx.allocator, S.removeSlot());
+            _ = try self.hint(remove, "移除图片");
             card.retry_button = try self.button(card.root, "ai.image.retry", "重试附件", ui.icons.get("rotate-cw").?, cx.on(Card, card, Card.retry));
             card.retry_button.setStyleInline(cx.allocator, I.retrySlot());
+            // The slot owns the retry button's visibility, so show/hide keeps
+            // the empty slot from reserving space while hidden.
+            card.retry_button = try self.hint(card.retry_button, "重试附件");
         }
         _ = preview_parent;
         self.modal_open = try scope.createSignal(bool, false);
@@ -121,14 +126,16 @@ pub const View = struct {
         const title = try ui.textStyled(cx, S.headingText, "图片预览");
         title.setStyleInline(cx.allocator, S.fillLabel());
         try heading.appendChild(cx.allocator, title);
-        _ = try self.button(heading, "ai.image.preview.close", "关闭预览", ui.icons.x, cx.on(View, self, dismiss));
+        _ = try self.hint(try self.button(heading, "ai.image.preview.close", "关闭预览", ui.icons.x, cx.on(View, self, dismiss)), "关闭预览");
         const identity_row = try ui.boxStyled(cx, S.identity, .{});
         try self.modal.body.appendChild(cx.allocator, identity_row);
         self.identity = try ui.textStyled(cx, S.identityText, "");
         self.identity.setStyleInline(cx.allocator, S.fillLabel());
         try identity_row.appendChild(cx.allocator, self.identity);
         self.keep_button = try self.button(identity_row, "ai.image.preview.keep", "保留图片", ui.icons.check, cx.on(View, self, dismiss));
+        _ = try self.hint(self.keep_button, "保留图片");
         self.preview_remove = try self.button(identity_row, "ai.image.preview.remove", "移除图片", ui.icons.x, cx.on(View, self, removePreview));
+        _ = try self.hint(self.preview_remove, "移除图片");
         const source_row = try ui.boxStyled(cx, S.source, .{});
         try self.modal.body.appendChild(cx.allocator, source_row);
         self.metadata = try ui.textStyled(cx, S.sourceText, "");
@@ -301,6 +308,11 @@ pub const View = struct {
         try button_node.appendChild(self.cx.allocator, try S.theme.icon(self.cx, asset, "fg_2", .{ .width = .{ .px = S.icon_size }, .height = .{ .px = S.icon_size } }));
         try parent.appendChild(self.cx.allocator, button_node);
         return button_node;
+    }
+    /// Callers place the button after this factory returns, so the hint shell is
+    /// attached once the final slot is known.
+    fn hint(self: *View, node: *ui.Node, label: []const u8) !*ui.Node {
+        return @import("control_hint.zig").attach(self.cx, self.scope, node, label, .{});
     }
     fn release(self: *View) void {
         if (self.detached_wrapper) |node| self.cx.destroyDetached(node);

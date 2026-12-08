@@ -102,6 +102,7 @@ pub const View = struct {
         self.close_icon = try ui.iconTint(cx, ui.icons.x, S.theme.current().fg_2, S.icon(16));
         try close.appendChild(cx.allocator, self.close_icon);
         try header.appendChild(cx.allocator, close);
+        _ = try @import("control_hint.zig").attach(cx, scope, close, "关闭分组操作", .{});
         try content.appendChild(cx.allocator, header);
         const body = try ui.box(cx, S.body(), .{});
         try content.appendChild(cx.allocator, body);

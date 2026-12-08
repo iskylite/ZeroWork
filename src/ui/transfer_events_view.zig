@@ -47,6 +47,7 @@ pub const View = struct {
         const x = try ui.widgets.Button(.{ .icon_asset = ui.icons.x, .icon_only = true, .a11y_label = "关闭任务事件", .variant = .ghost, .on_click = cx.on(View, self, close), .base_style = S.button(22) }).mount(popover.scope, cx);
         x.meta.ownership.meta.test_id = "transfer.events.dismiss";
         try head.appendChild(cx.allocator, x);
+        _ = try @import("control_hint.zig").attach(cx, popover.scope, x, "关闭任务事件", .{});
         try body.appendChild(cx.allocator, head);
         const scroll = try ui.widgets.ScrollArea(.{ .direction = .vertical, .rubber_band_y = false }).mount(popover.scope, cx);
         scroll.container.setStyleInline(cx.allocator, S.viewport(cx.tokens));

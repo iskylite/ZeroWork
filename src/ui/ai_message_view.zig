@@ -446,10 +446,12 @@ fn appendCode(cx: *ui.Cx, scope: *ui.Scope, parent: *ui.Node, code: []const u8, 
     wrap.meta.ownership.meta.test_id = "ai.message.code.wrap";
     state.button = wrap;
     try toolbar.appendChild(cx.allocator, wrap);
+    _ = try @import("control_hint.zig").attach(cx, scope, wrap, state.wrap_label, .{});
     state.copy_button = try @import("copy_button.zig").Button.mount(cx, scope, .{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.copy, .icon_size = @as(f32, 13), .a11y_label = "复制代码", .base_style = S.windowControl(), .on_click = cx.on(CodeState, state, CodeState.copy) });
     const copy = state.copy_button.node;
     copy.meta.ownership.meta.test_id = "ai.message.code.copy";
     try toolbar.appendChild(cx.allocator, copy);
+    _ = try @import("control_hint.zig").attach(cx, scope, copy, "复制代码", .{});
     try block.appendChild(cx.allocator, toolbar);
     var count: usize = 1;
     for (code) |byte| if (byte == '\n') {

@@ -1290,7 +1290,9 @@ fn iconButton(cx: *ui.Cx, scope: *ui.Scope, id: []const u8, label: anytype, icon
         .on_click = action,
     }).mount(scope, cx);
     node.meta.ownership.meta.test_id = id;
-    return node;
+    // Icon-only toolbar actions keep their name on hover and keyboard focus.
+    const tooltip = try hint.mount(cx, scope, node, label, .{});
+    return tooltip.wrapper;
 }
 
 fn textButton(cx: *ui.Cx, scope: *ui.Scope, id: []const u8, label: []const u8, variant: ui.widgets.ButtonVariant, action: ui.Handler(void)) !*ui.Node {

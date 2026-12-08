@@ -172,6 +172,7 @@ pub const Wizard = struct {
         const close = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.x, .icon_size = @as(f32, 14), .icon_tint = close_tint, .base_style = .{ .width = .{ .px = 28 }, .height = .{ .px = 28 }, .padding = .{}, .background = ui.Color.TRANSPARENT, .corner_radius = 7 }, .a11y_label = "关闭向导", .on_click = cx.on(Wizard, self, cancel) }).mount(scope, cx);
         close.meta.ownership.meta.test_id = "wizard.close";
         try header.appendChild(self.alloc, close);
+        _ = try @import("control_hint.zig").attach(cx, scope, close, "关闭向导", .{});
         try modal.body.appendChild(self.alloc, header);
         const body = try ui.box(cx, S.body(), .{});
         body.setStyleInline(self.alloc, .{ .padding = .{}, .gap = 0, .flex = 1 });

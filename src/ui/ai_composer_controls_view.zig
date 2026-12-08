@@ -488,6 +488,7 @@ pub const View = struct {
             const close_button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.x, .icon_size = 14, .a11y_label = "关闭选项", .base_style = S.close(), .hover_style = self.hover_style, .on_click = self.cx.on(Choice, close_context, Choice.choose) }).mount(self.scope, self.cx);
             close_button.meta.ownership.meta.test_id = if (kind == .permission) "ai.permission.close" else if (kind == .execution) "ai.execution.close" else if (kind == .mode) "ai.mode.close" else "ai.usage.close";
             try header.appendChild(self.cx.allocator, close_button);
+            _ = try @import("control_hint.zig").attach(self.cx, self.scope, close_button, "关闭选项", .{});
             try result.content.appendChild(self.cx.allocator, header);
         }
         const body = if (kind == .attachment) result.content else try ui.box(self.cx, S.body(kind), .{});
@@ -700,6 +701,7 @@ pub const View = struct {
         self.model_close.setStyleInline(self.cx.allocator, .{ .width = .{ .px = 24 }, .height = .{ .px = 24 } });
         self.model_close.meta.ownership.meta.test_id = "ai.model.close";
         try header.appendChild(self.cx.allocator, self.model_close);
+        _ = try @import("control_hint.zig").attach(self.cx, self.scope, self.model_close, "关闭模型列表", .{});
         try parent.appendChild(self.cx.allocator, header);
         self.model_card = try ui.box(self.cx, S.modelListCard(192), .{});
         try parent.appendChild(self.cx.allocator, self.model_card);

@@ -52,6 +52,7 @@ pub const View = struct {
         const close_icon = try ui.iconTint(cx, ui.icons.x, theme.current().fg_2, N.closeIcon());
         try close.appendChild(cx.allocator, close_icon);
         try header.appendChild(cx.allocator, close);
+        _ = try @import("control_hint.zig").attach(cx, scope, close, "关闭命令失败提示", .{});
         const summary_box = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 40 }, .direction = .column, .gap = 4, .flex_shrink = 0 }, .{});
         try root.appendChild(cx.allocator, summary_box);
         const command = try ui.textStyled(cx, S.summary, "");

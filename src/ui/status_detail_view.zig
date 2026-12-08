@@ -63,6 +63,7 @@ pub const View = struct {
         try close.appendChild(cx.allocator, self.close_icon);
         close.meta.ownership.meta.test_id = "status.detail.close";
         try head.appendChild(cx.allocator, close);
+        _ = try @import("control_hint.zig").attach(cx, popup.scope, close, "关闭状态详情", .{});
         try self.content.appendChild(cx.allocator, head);
         self.scroll = try ui.widgets.ScrollArea(.{ .direction = .vertical, .rubber_band_y = false }).mount(popup.scope, cx);
         self.rows = self.scroll.content;

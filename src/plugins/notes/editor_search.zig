@@ -110,6 +110,7 @@ pub const Search = struct {
         }).mount(scope, cx);
         back.meta.ownership.meta.test_id = "notes.search.back";
         try toolbar.appendChild(cx.allocator, back);
+        _ = try @import("../../ui/control_hint.zig").attach(cx, scope, back, "返回笔记", .{});
 
         const input = try ui.widgets.Input(.{
             .value = self.query,
@@ -141,6 +142,7 @@ pub const Search = struct {
         }).mount(scope, cx);
         clear.meta.ownership.meta.test_id = "notes.search.clear";
         try toolbar.appendChild(cx.allocator, clear);
+        _ = try @import("../../ui/control_hint.zig").attach(cx, scope, clear, "清空搜索", .{});
 
         const scroll = try ui.widgets.ScrollArea(.{ .padding = .{ .left = 24, .right = 24, .bottom = 24 }, .rubber_band_y = false }).mount(scope, cx);
         self.scroll = scroll;

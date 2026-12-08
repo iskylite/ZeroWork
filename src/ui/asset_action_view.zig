@@ -216,6 +216,7 @@ pub const View = struct {
         self.close_button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.x, .icon_size = 16, .a11y_label = "关闭资产操作", .on_click = cx.on(View, self, close), .base_style = S.close() }).mount(scope, cx);
         self.close_button.meta.ownership.meta.test_id = "asset.action.close";
         try header.appendChild(cx.allocator, self.close_button);
+        _ = try @import("control_hint.zig").attach(cx, scope, self.close_button, "关闭资产操作", .{});
         try content.appendChild(cx.allocator, header);
         self.body = try ui.box(cx, S.body(), .{});
         try content.appendChild(cx.allocator, self.body);

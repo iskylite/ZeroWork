@@ -705,7 +705,10 @@ pub const Panel = struct {
             state.event_anchor = node;
             if (self.event_view) |events| events.reanchor(control.target.?.job, node);
         }
-        try parent.appendChild(self.cx.allocator, node);
+        // Every icon-only action keeps its short name reachable on hover and
+        // keyboard focus; the hint shares the control's slot so rows do not move.
+        const hint = try @import("control_hint.zig").mount(self.cx, scope, node, owned_label, .{});
+        try parent.appendChild(self.cx.allocator, hint.wrapper);
         return node;
     }
     pub fn update(self: *Panel, snapshot: Snapshot) !void {
@@ -962,9 +965,6 @@ pub const Panel = struct {
         const manage = try self.button(self.tools_row, scope, manage_label, "transfer.batch", if (self.batch_visible) "check" else "list-checks", .{ .panel = self, .kind = .batch }, false, 28);
         if (manage.behavior.interaction.a11y) |*a11y| a11y.pressed = self.batch_visible;
         if (self.batch_visible) manage.setBackground(S.theme.popupSelection());
-        self.tools_row.removeChild(manage);
-        const manage_hint = try @import("control_hint.zig").mount(self.cx, scope, manage, manage_label, .{ .id = "transfer.batch.tooltip", .layout = S.action(28) });
-        try self.tools_row.appendChild(self.cx.allocator, manage_hint.wrapper);
         const browse_tools = try ui.box(self.cx, .{ .height = .{ .px = 28 }, .direction = .row, .align_items = .center, .gap = 6, .flex_shrink = 0 }, .{});
         try self.tools_row.appendChild(self.cx.allocator, browse_tools);
         self.browse_tools = browse_tools;
@@ -1087,16 +1087,24 @@ pub const Panel = struct {
         const metrics = try ui.box(cx, S.row(16, if (compact) 4 else 8), .{});
         metrics.setStyleInline(cx.allocator, .{ .width = .{ .px = metrics_width }, .min_width = 0, .flex_shrink = 1, .overflow = .hidden, .overflow_hidden = true });
         try lower.appendChild(cx.allocator, metrics);
-        const bytes = try self.monoMetricLabel(metrics, "transfer.task.bytes", false);
+        // Transferred/total and the percentage describe the same quantity, so
+        // they form one tight group; speed is a different dimension and keeps
+        // its own column instead of sitting between size and percentage.
+        const stacked = compact or self.options.presentation == .session_tray;
+        const progress = try ui.box(cx, S.row(16, 4), .{});
+        try metrics.appendChild(cx.allocator, progress);
+        const bytes = try self.monoMetricLabel(progress, "transfer.task.bytes", false);
+        const percent = try self.monoMetricLabel(progress, "transfer.task.percent", false);
         const speed = try self.monoMetricLabel(metrics, "transfer.task.speed", true);
-        const percent = try self.monoMetricLabel(metrics, "transfer.task.percent", true);
-        if (compact or self.options.presentation == .session_tray) {
+        if (stacked) {
+            progress.setStyleInline(cx.allocator, .{ .width = .fill(), .flex = 1, .min_width = 0, .overflow = .hidden, .overflow_hidden = true });
             bytes.setStyleInline(cx.allocator, .{ .width = .fill(), .flex = 1, .min_width = 0, .overflow = .hidden, .overflow_hidden = true });
         } else {
+            progress.setStyleInline(cx.allocator, .{ .width = .{ .px = 178 }, .min_width = 0, .flex_shrink = 0 });
             bytes.setStyleInline(cx.allocator, .{ .width = .{ .px = 140 }, .min_width = 0, .flex_shrink = 0, .overflow = .hidden, .overflow_hidden = true });
         }
-        speed.setStyleInline(cx.allocator, .{ .width = .{ .px = if (self.options.presentation == .session_tray) 68 else 82 }, .min_width = 0, .flex_shrink = 0, .overflow = .hidden, .overflow_hidden = true });
         percent.setStyleInline(cx.allocator, .{ .width = .{ .px = 34 }, .min_width = 0, .flex_shrink = 0, .overflow = .hidden, .overflow_hidden = true });
+        speed.setStyleInline(cx.allocator, .{ .width = .{ .px = if (self.options.presentation == .session_tray) 68 else 82 }, .min_width = 0, .flex_shrink = 0, .overflow = .hidden, .overflow_hidden = true });
         const fraction = try self.applyMetrics(bytes, speed, percent, task_);
         const eta = try self.label(lower, "", 11, 400, true);
         eta.meta.ownership.meta.test_id = "transfer.task.eta";

@@ -61,6 +61,7 @@ pub const View = struct {
         const close = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.x, .icon_size = @as(f32, 14), .a11y_label = "关闭传输确认", .base_style = M.button(), .on_click = cx.on(View, self, dismiss) }).mount(scope, cx);
         close.meta.ownership.meta.test_id = "files.copy.close";
         try header.appendChild(cx.allocator, close);
+        _ = try @import("control_hint.zig").attach(cx, scope, close, "关闭传输确认", .{});
         const scroll = try ui.widgets.ScrollArea(.{ .direction = .vertical }).mount(scope, cx);
         scroll.container.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .fill(), .flex = 1, .min_height = 0 });
         scroll.content.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .fit = .{} } });

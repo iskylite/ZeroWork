@@ -163,7 +163,10 @@ pub fn mount(cx: *ui.Cx, scope: *ui.Scope, model: *Model, hooks: Hooks) !View {
     const previous = try button(cx, scope, ui.icons.chevron_up, "上一个匹配 · ⇧Enter", "terminal.search.previous", hooks.on_previous, hooks.context, navigation_enabled);
     const next = try button(cx, scope, ui.icons.chevron_down, "下一个匹配 · Enter", "terminal.search.next", hooks.on_next, hooks.context, navigation_enabled);
     const close = try button(cx, scope, ui.icons.x, "关闭搜索 · Esc", "terminal.search.close", hooks.on_close, hooks.context, null);
-    for ([_]*ui.Node{ previous, next, close }) |action| try row.appendChild(cx.allocator, action);
+    for ([_]*ui.Node{ previous, next, close }, [_][]const u8{ "上一个匹配 · ⇧Enter", "下一个匹配 · Enter", "关闭搜索 · Esc" }) |action, hint| {
+        try row.appendChild(cx.allocator, action);
+        _ = try @import("control_hint.zig").attach(cx, scope, action, hint, .{});
+    }
     try panel.appendChild(cx.allocator, row);
     var view: View = .{ .root = panel, .input = input.node, .input_result = input, .focus_ring = focus_ring, .actions = .{ previous, next, close }, .navigation_enabled = navigation_enabled, .count = count, .model = model, .cx = cx };
     view.refresh();

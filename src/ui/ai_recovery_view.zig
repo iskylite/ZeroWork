@@ -126,6 +126,7 @@ pub fn mount(cx: *ui.Cx, scope: *ui.Scope, state: Snapshot, actions: Actions) !*
         toggle.behavior.interaction.a11y.?.expanded = false;
         disclosure.button = toggle;
         try status.appendChild(cx.allocator, toggle);
+        _ = try @import("control_hint.zig").attach(cx, scope, toggle, "展开错误详情", .{});
     }
     try root.appendChild(cx.allocator, details.container);
     try root.appendChild(cx.allocator, row);

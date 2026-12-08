@@ -77,6 +77,7 @@ pub const RouteHopControl = struct {
         button.meta.ownership.meta.test_id = props.menu_id;
         menu.wrapper.setStyleInline(a, .{ .width = .{ .px = 26 }, .height = .{ .px = 26 }, .flex_shrink = 0 });
         try menu.trigger.appendChild(a, button);
+        _ = try @import("../../ui/control_hint.zig").attach(cx, scope, button, "跳板操作", .{});
         try row.appendChild(a, menu.wrapper);
         return self;
     }

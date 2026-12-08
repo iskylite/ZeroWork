@@ -64,6 +64,7 @@ pub const View = struct {
         const close_icon = try ui.iconTint(cx, ui.icons.x, theme.current().fg_2, .{ .width = .{ .px = 14 }, .height = .{ .px = 14 } });
         try close.appendChild(cx.allocator, close_icon);
         try header.appendChild(cx.allocator, close);
+        _ = try @import("control_hint.zig").attach(cx, scope, close, "返回设置", .{});
         try modal.body.appendChild(cx.allocator, header);
         const stack = try ui.box(cx, styles.stack(false), .{});
         const headline = try ui.text(cx, "", styles.text(14, 22, 700));

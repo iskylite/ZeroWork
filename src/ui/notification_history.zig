@@ -104,6 +104,7 @@ pub const View = struct {
         self.close_button = close;
         close.meta.ownership.meta.test_id = "notifications.history.close";
         try heading.appendChild(cx.allocator, close);
+        _ = try @import("control_hint.zig").attach(cx, scope, close, "关闭通知列表", .{});
         const filters = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 32 }, .padding = .{ .left = 12, .right = 12, .bottom = 8 }, .direction = .row, .align_items = .center, .gap = 6, .flex_shrink = 0 }, .{});
         try self.root.appendChild(cx.allocator, filters);
         self.filters = try Segmented.mount(self.cx, self.scope, .{ .height = 24, .inset = 2, .gap = 2, .radius = 6, .font_size = 12, .padding_x = 8 }, &.{ "待处理", "最近提醒" }, &.{ "notifications.history.pending", "notifications.history.recent" }, &.{ cx.on(View, self, showPending), cx.on(View, self, showRecent) });
@@ -241,6 +242,7 @@ pub const View = struct {
                 expand_handler.node = expand;
                 expand.behavior.interaction.a11y.?.expanded = expanded;
                 try action_footer.appendChild(self.cx.allocator, expand);
+                _ = try @import("control_hint.zig").attach(self.cx, scope, expand, if (expanded) "收起通知详情" else "展开通知详情", .{});
                 if (self.pending_detail_focus == record.fact_id) {
                     self.cx.setFocus(expand);
                     self.pending_anchor = expand;

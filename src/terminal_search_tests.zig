@@ -41,12 +41,16 @@ test "Figma terminal search mounts a 360 by 44 single row with native icon actio
     try std.testing.expectEqual(@as(f32, 11), view.count.getText().?.font_size);
     try std.testing.expectEqualStrings("1/3", view.count.getText().?.content);
     const row = view.root.children.items[0];
-    for (row.children.items[2..], 0..) |action, index| {
-        const rect = action.globalRect();
+    // Each action keeps its hint shell in the row, so the slot carries the
+    // action's geometry and the button itself stays focusable inside it.
+    for (row.children.items[2..], 0..) |slot, index| {
+        const rect = slot.globalRect();
         try std.testing.expectApproxEqAbs(panel.x + 274 + @as(f32, @floatFromInt(index)) * 28, rect.x, 0.01);
         try std.testing.expectApproxEqAbs(panel.y + 10, rect.y, 0.01);
         try std.testing.expectApproxEqAbs(@as(f32, 24), rect.w, 0.01);
         try std.testing.expectApproxEqAbs(@as(f32, 24), rect.h, 0.01);
+    }
+    for (view.actions) |action| {
         try std.testing.expectEqualStrings("Button", action.meta.ownership.meta.component_name.?);
         try std.testing.expect(action.behavior.interaction.focusable);
     }

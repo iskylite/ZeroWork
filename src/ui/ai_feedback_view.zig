@@ -41,6 +41,7 @@ pub const View = struct {
         self.dismiss_button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.x, .icon_size = @as(f32, 12), .a11y_label = "关闭提示", .base_style = S.windowControl(), .hover_style = S.controlHover(.close), .on_click = cx.on(View, self, clear) }).mount(scope, cx);
         self.dismiss_button.meta.ownership.meta.test_id = "ai.feedback.dismiss";
         try row.appendChild(cx.allocator, self.dismiss_button);
+        _ = try @import("control_hint.zig").attach(cx, scope, self.dismiss_button, "关闭提示", .{});
         return self;
     }
 

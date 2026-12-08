@@ -99,9 +99,11 @@ pub const View = struct {
         try self.root.appendChild(cx.allocator, self.cwd_row);
         try self.root.appendChild(cx.allocator, try ui.spacer(cx));
         const more = try self.action(scope, "更多终端状态", "local.status.more", ui.icons.ellipsis, false, showMore);
-        self.more_button = more.button;
-        self.more_button.setDisplay(.none);
         self.more_icon = more.icon;
+        // The hint shell owns the show/hide state so the icon keeps its name on
+        // hover without leaving a 26pt hole while hidden.
+        self.more_button = try @import("control_hint.zig").attach(cx, scope, more.button, "更多终端状态", .{});
+        self.more_button.setDisplay(.none);
         const theme = try self.action(scope, "全局主题 · 应用与全部终端", "local.status.theme", ui.icons.palette, hooks.theme == null, showTheme);
         self.theme_button = theme.button;
         self.theme_icon = theme.icon;

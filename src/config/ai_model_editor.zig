@@ -81,6 +81,7 @@ pub const Editor = struct {
         const close = try ui.widgets.Button(.{ .variant = .ghost, .hover_style = S.buttonHover(), .icon_asset = ui.icons.x, .icon_size = @as(f32, 16), .icon_only = true, .a11y_label = "关闭模型配置", .base_style = S.ButtonStyle{ .width = .{ .px = 30 }, .height = .{ .px = 30 }, .padding = .ZERO, .background = ui.Color.TRANSPARENT, .corner_radius = 7 }, .on_click = cx.on(Editor, self, cancel) }).mount(scope, cx);
         close.meta.ownership.meta.test_id = "settings.ai.model.close";
         try header.appendChild(cx.allocator, close);
+        _ = try @import("../ui/control_hint.zig").attach(cx, scope, close, "关闭模型配置", .{});
         try self.modal.body.appendChild(cx.allocator, header);
         const scroll = try ui.widgets.ScrollArea(.{ .direction = .vertical, .rubber_band_y = false }).mount(scope, cx);
         scroll.container.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .fill(), .flex = 1, .min_height = 0 });
