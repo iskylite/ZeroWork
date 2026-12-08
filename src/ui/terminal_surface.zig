@@ -1089,14 +1089,12 @@ pub const Surface = struct {
                 marker.setText(marker_props);
                 records_style.place(self.cx, marker, self.bodyX(), 2, records_style.marker_width, records_style.marker_height);
             } else if (row.marker) |marker| marker.setDisplay(.none);
-            if (value.application_kind >= 2 and value.id[1] == (1 << 32)) {
+            // Settled records show a result glyph; pending records state their
+            // phase in text, where a leading "…" reads as part of that line.
+            if ((value.application_kind == 2 or value.application_kind == 3) and value.id[1] == (1 << 32)) {
                 const icon = try self.rowText(row, "status_icon", records_style.resultText, "", "terminal.command.state");
                 icon.setDisplay(.flex);
-                try icon.setTextContent(self.cx.allocator, switch (value.application_kind) {
-                    2 => "✓",
-                    3 => "!",
-                    else => "…",
-                });
+                try icon.setTextContent(self.cx.allocator, if (value.application_kind == 2) "✓" else "!");
                 var props = icon.getText().?;
                 props.color = records_style.resultColor(value.application_kind);
                 icon.setText(props);

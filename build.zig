@@ -710,7 +710,7 @@ pub fn build(b: *std.Build) void {
     font_tests.root_module.addCSourceFile(.{ .file = b.path("src/platform/ui_fonts.m"), .flags = &.{} });
     b.step("test-font", "Resolve appearance fonts and verify actual native metrics without windows").dependOn(&b.addRunArtifact(font_tests).step);
 
-    const appearance_tests = b.addTest(.{ .root_module = b.createModule(.{
+    const appearance_tests = b.addTest(.{ .filters = if (root_test_filter) |filter| &.{filter} else &.{}, .root_module = b.createModule(.{
         .root_source_file = b.path("src/appearance_tests.zig"),
         .target = target,
         .optimize = optimize,
@@ -768,7 +768,7 @@ pub fn build(b: *std.Build) void {
     // 注释警告：C 源挂在被 exe 依赖的模块上会传播，core 挂了会让 exe 里
     // zenit .m 桥出现两份 → duplicate symbol。独立模块只在此路径挂 .m）。
     const ui_test_filter = b.option([]const u8, "ui-test-filter", "Run only matching UI tests");
-    const ui_tests = b.addTest(.{ .filters = if (ui_test_filter) |filter| &.{filter} else &.{}, .root_module = b.createModule(.{
+    const ui_tests = b.addTest(.{ .filters = if (ui_test_filter orelse root_test_filter) |filter| &.{filter} else &.{}, .root_module = b.createModule(.{
         .root_source_file = b.path("src/transfer_panel_tests.zig"),
         .target = target,
         .optimize = optimize,

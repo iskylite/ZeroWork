@@ -449,3 +449,7 @@ test {
 test {
     _ = @import("ai_limits_tests.zig");
 }
+
+test {
+    _ = @import("group_status_view_tests.zig");
+}

@@ -16,8 +16,8 @@
     <text class="owner" x="144" y="25">K8s-Node01 #101</text>
     <use href="#actions"/>
     <text class="mono" x="10" y="49">2.4 MiB / 7.6 MiB</text>
-    <text class="mono" x="240" y="49" text-anchor="end">3.6 MiB/s</text>
-    <text class="mono" x="282" y="49" text-anchor="end">32%</text>
+    <text class="mono" x="154" y="49">32%</text>
+    <text class="mono" x="268" y="49" text-anchor="end">3.6 MiB/s</text>
     <text x="390" y="49" text-anchor="end">剩余 2秒</text>
     <text class="status" x="588" y="49" text-anchor="end">传输中</text>
     <rect x="10" y="63" width="578" height="3" rx="1" fill="#3b3c46"/>
@@ -31,8 +31,8 @@
     <text class="owner" x="121" y="25">K8s-Node01 #101</text>
     <use href="#actions"/>
     <text class="mono" x="10" y="49">81.9 MiB / 128.0 MiB</text>
-    <text class="mono" x="240" y="49" text-anchor="end">820.0 KiB/s</text>
-    <text class="mono" x="282" y="49" text-anchor="end">64%</text>
+    <text class="mono" x="154" y="49">64%</text>
+    <text class="mono" x="268" y="49" text-anchor="end">820.0 KiB/s</text>
     <text x="390" y="49" text-anchor="end">剩余 58秒</text>
     <text class="status" x="588" y="49" text-anchor="end">传输中</text>
     <rect x="10" y="63" width="578" height="3" rx="1" fill="#3b3c46"/>

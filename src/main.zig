@@ -213,6 +213,36 @@ const ProcessWindows = struct {
         try AppNavHost.selectGlobalTheme(nav, id);
         for (self.runtime.windows.items) |managed| if (navFor(managed.app)) |current| try current.refreshAppearance();
     }
+    pub fn saveBmcPassword(raw: ?*anyopaque, connection_id: @import("host/identity.zig").ConnectionId, expected_revision: u64, password: []const u8) !void {
+        const self: *ProcessWindows = @ptrCast(@alignCast(raw orelse return error.Unavailable));
+        const workspace = blk: {
+            if (self.primary) |app| if (navFor(app)) |nav| if (nav.workspace) |ws_ptr| break :blk ws_ptr;
+            for (self.runtime.windows.items) |managed| {
+                if (navFor(managed.app)) |nav| if (nav.workspace) |ws_ptr| break :blk ws_ptr;
+            }
+            return error.NoWindow;
+        };
+        const bmc_model = @import("plugins/bmc_ikvm/model.zig");
+        var transaction = try @import("config/store.zig").HostsTransaction.init(std.heap.c_allocator, &workspace.registry);
+        defer transaction.deinit();
+        const candidate = &transaction.candidate.?;
+        const index = candidate.indexOf(connection_id) orelse return error.InvalidHost;
+        var host = candidate.hosts[index];
+        if (!std.mem.eql(u8, host.protocolId(), bmc_model.protocol_id) or host.revision != expected_revision) return error.RevisionConflict;
+        var parsed = try bmc_model.parse(std.heap.c_allocator, host.plugin_payload orelse "");
+        defer parsed.deinit();
+        var cred_tx = try @import("config/credential_store.zig").Transaction.init();
+        defer cred_tx.deinit();
+        const new_ref = (try cred_tx.stage(workspace.io, cred_tx.arena.allocator(), password, parsed.value().credential_ref)).?;
+        var updated = parsed.value();
+        updated.credential_ref = new_ref;
+        const next_payload = try std.json.Stringify.valueAlloc(std.heap.c_allocator, updated, .{});
+        defer std.heap.c_allocator.free(next_payload);
+        host.plugin_payload = next_payload;
+        _ = try candidate.update(host.owner(), host);
+        _ = try transaction.commitWithOptions(workspace.io, std.Io.Dir.cwd(), workspace.hosts_path, &workspace.registry, .{ .provider = workspace.credential_provider });
+        cred_tx.commit();
+    }
     pub fn updateRevision(self: *ProcessWindows) u64 {
         var hash = std.hash.Wyhash.init(0);
         std.hash.autoHash(&hash, self.pending.items.len);
@@ -3508,6 +3538,7 @@ const AiHost = struct {
         } else try ui.widgets.Button(props).mount(self.conversation_scope.?, self.cx);
         button.meta.ownership.meta.test_id = id;
         try parent.appendChild(self.allocator, button);
+        _ = try @import("ui/control_hint.zig").attach(self.cx, self.conversation_scope.?, button, label, .{});
     }
     fn appendUserMessage(self: *AiHost, parent: *ui.Node, message: HistoryMessage, index: usize, width: f32, submission: ?@import("host/identity.zig").SubmissionId) !void {
         const cx = self.cx;
@@ -6088,8 +6119,10 @@ const AiHost = struct {
         self.share_button = button;
         button.node.meta.ownership.meta.test_id = id;
         const hint = try @import("ui/control_hint.zig").mount(self.cx, scope, button.node, label, .{ .id = "ai.share.hint", .layout = .{ .width = .{ .px = 22 }, .height = .{ .px = 22 }, .flex_shrink = 0 } });
-        if (before) |anchor| {
+        if (before) |target| if (@import("ui/control_hint.zig").slotIn(header, target)) |anchor| {
             try header.insertChildBefore(self.allocator, hint.wrapper, anchor);
+        } else {
+            try header.appendChild(self.allocator, hint.wrapper);
         } else {
             try header.appendChild(self.allocator, hint.wrapper);
         }
@@ -12752,6 +12785,7 @@ const MenuHost = struct {
             const close = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.x, .a11y_label = "关闭终端操作", .on_click = self.cx.on(MenuHost, self, MenuHost.hide) }).mount(scope, self.cx);
             close.setStyleInline(self.allocator, .{ .width = .{ .px = 22 }, .height = .{ .px = 22 }, .border = .{ .radius = 7, .width = 0, .color = ui.Color.TRANSPARENT } });
             try header.appendChild(self.allocator, close);
+            _ = try @import("ui/control_hint.zig").attach(self.cx, self.scope, close, "关闭终端操作", .{});
             try self.panel.appendChild(self.allocator, header);
             try self.rows.append(self.allocator, header);
         }
@@ -14378,6 +14412,7 @@ const SettingsHost = struct {
             shell_styles.toolbarButton(self.allocator, close);
             close.setStyleInline(self.allocator, .{ .width = .{ .px = 22 }, .height = .{ .px = 22 } });
             try header.appendChild(self.allocator, close);
+            _ = try @import("ui/control_hint.zig").attach(self.cx, self.scope, close, "返回设置", .{});
             try modal.body.appendChild(self.allocator, header);
             self.decision_message_node = try ui.textFmt(self.cx, self.scope, "{s}", .{message}, .{ .font_size = 11.5, .color = app_theme.current().fg_2, .wrap = .word });
             self.decision_notice = try ui.text(self.cx, "保存失败保留草稿；恢复默认值也需保存后生效。", .{ .font_size = 10.5, .color = app_theme.current().fg_2, .wrap = .word });
@@ -15680,6 +15715,14 @@ const AppNavHost = struct {
     status_bar: ?*ui.Node = null,
     title_controls: ?*ui.Node = null,
     title_bar: ?*ui.Node = null,
+    /// Fixed title-bar segment above the rail column. It reserves the native
+    /// traffic lights and the rail's width, and owns the rail toggle, so the
+    /// rail card itself starts on the content card's top edge.
+    title_rail: ?*ui.Node = null,
+    rail_toggle: ?*@import("ui/sidebar_view.zig").RailToggle = null,
+    rail_shown: ?bool = null,
+    rail_labels: ?@import("ui/sidebar_view.zig").RailToggle.Labels = null,
+    rail_immersive: bool = false,
     transfer_anchor: ?*ui.Node = null,
     notification_anchor: ?*ui.Node = null,
     help_overlay: ?*ui.Node = null,
@@ -16144,6 +16187,13 @@ const AppNavHost = struct {
         self.cx.requestRedraw();
     }
 
+    /// Single title-bar rail control. Whichever rail owns the column - the host
+    /// list or a plugin's navigation - this toggles that rail and nothing else.
+    fn toggleRailOpaque(ctx: *anyopaque) void {
+        const self: *AppNavHost = @ptrCast(@alignCast(ctx));
+        self.toggleSidebar();
+    }
+
     /// V0.8 §3.2.1: a full-page plugin that owns the left column declares
     /// workspace_chrome.show_host_sidebar = false. Only the whole sidebar is
     /// hidden; its internal structure stays untouched.
@@ -16186,9 +16236,8 @@ const AppNavHost = struct {
         const active = self.activeWorkspaceRailRenderer();
         var changed = false;
         for (workspace.tabs.items) |tab| if (tab.plugin_renderer) |renderer| {
-            const callback = renderer.vtable.set_workspace_rail_host orelse continue;
             const selected = if (active) |current| current.context == renderer.context and current.vtable == renderer.vtable else false;
-            changed = callback(renderer.context, if (selected) slot else null) or changed;
+            if (renderer.vtable.set_workspace_rail_host) |callback| changed = callback(renderer.context, if (selected) slot else null) or changed;
         };
         const visible = for (slot.children.items) |child| {
             if (child.style.display != .none) break true;
@@ -16248,7 +16297,27 @@ const AppNavHost = struct {
         self.sidebar_panel.setDisplay(if (hidden) .none else .flex);
         self.sidebar_panel.setStyle(self.allocator, .width, .{ .px = @min(self.quick.sidebar.expanded_width, self.sidebarDockLimit(self.cx.viewport.width)) });
         if (self.sidebar_grip) |grip| grip.setDisplay(if (hidden) .none else .flex);
-        if (self.collapsed_sidebar) |collapsed| collapsed.setCollapsed(allowed and self.quick.sidebar.collapsed);
+        // Mist chrome keeps its single show/hide control on the fixed title bar;
+        // the legacy status-bar capsule would be a second restore entry.
+        if (self.mist == null) if (self.collapsed_sidebar) |collapsed| collapsed.setCollapsed(allowed and self.quick.sidebar.collapsed);
+        self.syncRailToggle(!hidden or self.workspace_rail_visible);
+    }
+
+    /// The single control above the rail column serves both rail states: it
+    /// hides the visible rail and restores the hidden one, so its icon, hint and
+    /// accessible name always describe what the next press does.
+    fn syncRailToggle(self: *AppNavHost, rail_shown: bool) void {
+        // A plugin rail names its own object and shortcut; the host list keeps
+        // the shell's wording. Both drive the same single control.
+        const labels: ?@import("ui/sidebar_view.zig").RailToggle.Labels = if (self.activeWorkspaceRailRenderer()) |renderer| blk: {
+            const text = renderer.vtable.workspace_rail_toggle_label orelse break :blk null;
+            break :blk .{ .show = text(renderer.context, false), .hide = text(renderer.context, true) };
+        } else null;
+        const same = self.rail_shown != null and self.rail_shown.? == rail_shown and std.meta.eql(self.rail_labels, labels);
+        self.rail_shown = rail_shown;
+        self.rail_labels = labels;
+        if (same) return;
+        if (self.rail_toggle) |toggle| toggle.setLabels(rail_shown, labels);
     }
 
     fn homeConnect(self: *AppNavHost) void {
@@ -16541,6 +16610,35 @@ const AppNavHost = struct {
             slot.setStyle(self.allocator, .width, sidebar_width);
             sidebar_width_changed = true;
         };
+        // The title-bar rail slot covers whichever rail owns the column and
+        // carries its show/hide control on the right edge. A hidden rail keeps
+        // the slot only as wide as the native controls plus that control, so
+        // the tabs capsule follows the column that is actually there.
+        if (self.title_rail) |rail| {
+            const rail_shown = (!self.quick.sidebar.collapsed and self.host_sidebar_allowed) or self.workspace_rail_visible;
+            const rail_width: ui.Sizing = .{ .px = if (rail_shown) shell_styles.titleRailWidth(effective_sidebar_width) else shell_styles.titleRailHiddenWidth() };
+            if (!std.meta.eql(rail.style.width, rail_width)) {
+                rail.setStyle(self.allocator, .width, rail_width);
+                sidebar_width_changed = true;
+            }
+            // Immersive chrome floats the bar over the content and hides it
+            // until the pointer reaches the top; the rail card then runs to the
+            // window top and clears the traffic lights with its own padding.
+            if (self.rail_immersive != shell_styles.immersiveChrome()) {
+                self.rail_immersive = shell_styles.immersiveChrome();
+                if (self.workspace) |workspace| if (workspace.sidebar_chrome) |chrome| chrome.setImmersive(self.rail_immersive);
+                sidebar_width_changed = true;
+            }
+            // Immersive chrome shows the bar only on reveal; the rail card then
+            // carries its own copy, so the bar copy stays out of the way.
+            if (self.rail_toggle) |toggle| {
+                const want: @TypeOf(toggle.wrapper.style.display) = if (self.rail_immersive) .none else .flex;
+                if (toggle.wrapper.style.display != want) {
+                    toggle.wrapper.setDisplay(want);
+                    sidebar_width_changed = true;
+                }
+            }
+        }
         const before = self.quick.sidebar.collapsed;
         if (self.settings) |settings| {
             self.quick.sidebar.applyCommittedPreference(settings.runtime.value.ui.sidebar_collapsed, width);
@@ -16560,6 +16658,7 @@ const AppNavHost = struct {
             }
         };
         if (before != self.quick.sidebar.collapsed) self.applySidebar();
+        self.syncRailToggle(!self.quick.sidebar.collapsed and self.host_sidebar_allowed or self.workspace_rail_visible);
 
         if (self.workspace) |workspace| {
             const no_hosts = workspace.registry.hosts.len == 0 and workspace.registry.groups.len == 0;
@@ -16626,9 +16725,9 @@ const AppNavHost = struct {
                 if (self.mascot == null) {
                     const local_status = if (local_active) self.local_status_view else null;
                     const destination = if (local_status) |view| view.root else controls.bar;
-                    const anchor = if (local_status) |view| view.theme_button else controls.chain_button;
+                    const anchor_node = if (local_status) |view| view.theme_button else controls.chain_button;
                     if (controls.broadcast_button.parent != destination)
-                        destination.insertChildBefore(self.allocator, controls.broadcast_button, anchor) catch {};
+                        destination.insertChildBefore(self.allocator, controls.broadcast_button, @import("ui/control_hint.zig").slotIn(destination, anchor_node)) catch {};
                 }
             };
             if (self.local_status_view) |view| {
@@ -16665,7 +16764,10 @@ const AppNavHost = struct {
         const app = self.app_runtime orelse return;
         const chrome = self.mist orelse return;
         const rail_toggle = if (self.activeWorkspaceRailRenderer()) |renderer| if (renderer.vtable.workspace_rail_toggle_node) |control| control(renderer.context) else null else null;
-        const nodes = [_]?*ui.Node{ chrome.tabs, chrome.more, chrome.groups[0], if (self.collapsed_sidebar) |sidebar| sidebar.root else null, rail_toggle };
+        // The rail toggle sits inside the native drag band, so AppKit has to
+        // treat it as a client control or pressing it starts a window drag.
+        const rail_control = if (self.rail_toggle) |toggle| toggle.button else null;
+        const nodes = [_]?*ui.Node{ chrome.tabs, chrome.more, chrome.groups[0], rail_control, if (self.collapsed_sidebar) |sidebar| sidebar.root else null, rail_toggle };
         var rects: [nodes.len]@TypeOf(app.win).TitlebarClientRect = undefined;
         var count: usize = 0;
         for (nodes) |maybe| {
@@ -16910,8 +17012,17 @@ const AppNavHost = struct {
                                 // The old connection can still have focus until the float mounts.
                                 return .stop;
                             }
-                            const instance = self.focusedNotes() orelse return .ignored;
-                            if (@import("plugins/notes/view.zig").toggleDirectory(instance)) return .handled;
+                            // The title-bar control moves focus off the note
+                            // view, so fall back to whichever rail owns the
+                            // column instead of dropping the shortcut.
+                            if (self.focusedNotes()) |instance| {
+                                if (@import("plugins/notes/view.zig").toggleDirectory(instance)) return .handled;
+                            }
+                            if (self.activeWorkspaceRailRenderer()) |renderer| if (renderer.vtable.toggle_workspace_rail) |toggle| {
+                                toggle(renderer.context);
+                                self.cx.requestRedraw();
+                                return .handled;
+                            };
                             return .ignored;
                         },
                         .search => {
@@ -17277,6 +17388,13 @@ const AppNavHost = struct {
         self.cx.requestRedraw();
     }
 
+    fn commandThemeCard(raw: *anyopaque, cx: *ui.Cx, id: []const u8) !*ui.Node {
+        const self: *AppNavHost = @ptrCast(@alignCast(raw));
+        const settings = self.settings orelse return error.SettingsUnavailable;
+        const record = settings.registry.get(id) orelse return error.ThemeNotFound;
+        return @import("ui/status_theme_styles.zig").previewThumbnail(cx, record);
+    }
+
     fn globalThemeBusy(raw: *anyopaque) bool {
         const self: *AppNavHost = @ptrCast(@alignCast(raw));
         return if (self.settings) |settings| settings.busy() else true;
@@ -17336,6 +17454,7 @@ const AppNavHost = struct {
         const record = settings.registry.get(runtime.ui.theme) orelse return;
         const visual_record = if (self.command_theme_preview) |id| settings.registry.get(id) orelse record else record;
         self.cx.requestDisplayP3(runtime.ui.use_display_p3 and record.theme.display_p3 != null);
+        self.cx.setGlobalTextRendering(runtime.ui.font_smoothing, runtime.ui.text_linear_correction, app_theme.baseColors().overlay);
         if (self.connection_details_host) |host| if (host.ssh_status.controls) |controls| {
             try controls.setThemeName(self.cx, record.theme.name);
         };
@@ -17344,6 +17463,10 @@ const AppNavHost = struct {
         const appearance = if (preview) settings.controller.model.value.ui else runtime.ui;
         const materials = appearance.materials;
         if (self.mist) |mist| mist.setToolbarBehavior(runtime.ui.toolbar_behavior);
+        // Immersive chrome lifts the title bar out of the flow, so the columns
+        // below run to the window top and each rail clears the traffic lights
+        // with its own inner padding instead of starting below a fixed bar.
+        shell_styles.setImmersiveChrome(runtime.ui.toolbar_behavior == .on_hover);
         const active = self.cx.window_active;
         const window_changed = self.appearance_window_active != active;
         const a11y_version = ui.a11y.preferences.version();
@@ -17439,6 +17562,7 @@ const AppNavHost = struct {
     fn syncChromeDensity(self: *AppNavHost, value: @import("config/config.zig").Density) void {
         if (self.chrome_density == value) return;
         if (self.sidebar_grip) |grip| grip.setStyleInline(self.allocator, .{ .margin = shell_styles.gripMargin() });
+        if (self.ai_dock) |dock| dock.syncDensity();
         self.applySidebar();
         const app = self.app_runtime orelse return;
         const outer = shell_styles.layoutMetrics().outer;
@@ -18396,24 +18520,31 @@ const AppNavHost = struct {
             .download => |download| if (self.transfer_host) |transfer| {
                 transfer.requestCommandTransfer(active, .download, download.remote_path) catch |err| self.commandFailure(if (err == error.FileSelectionQueueFull) "待选文件的请求太多，请先完成或取消前面的选择。" else @import("ui/builtin_commands.zig").transferFailure(err));
             } else self.commandFailure("传输面板暂不可用"),
-            .group => |name| {
-                if (name.len == 0) {
-                    workspace.status("@grp 需要组名");
-                    return;
-                }
+            .group => |raw_name| {
                 const pane_id: ws.SessionId = workspace.tabs.items[active].id;
                 self.bindGroupWorkspace(workspace);
                 if (workspace.active_group_view) |id| if (workspace.groupClosing(id)) {
                     workspace.status("组正在关闭，暂不能修改成员");
                     return;
                 };
-                if (std.ascii.eqlIgnoreCase(name, "off") or std.ascii.eqlIgnoreCase(name, "leave")) {
+                if (raw_name.len > 0 and (std.ascii.eqlIgnoreCase(raw_name, "off") or std.ascii.eqlIgnoreCase(raw_name, "leave"))) {
                     const old_group = workspace.active_group_view;
                     const removed = self.roster.leavePane(pane_id);
                     if (old_group) |id| workspace.refreshGroup(id);
                     workspace.selectTab(active);
                     self.commandSuccess(if (removed) "已退出终端组" else "当前未加入该组");
                 } else {
+                    var default_buf: [64]u8 = undefined;
+                    const name: []const u8 = if (raw_name.len > 0) raw_name else blk: {
+                        const tab_name = if (workspace.model.indexOf(workspace.tabs.items[active].tab_id)) |idx|
+                            std.mem.trim(u8, workspace.model.tabs.items[idx].name(), " \t\r\n")
+                        else
+                            "";
+                        if (tab_name.len == 0) break :blk "会话组";
+                        const copy_len = @min(tab_name.len, default_buf.len);
+                        @memcpy(default_buf[0..copy_len], tab_name[0..copy_len]);
+                        break :blk default_buf[0..copy_len];
+                    };
                     if (self.roster.find(name)) |existing| if (workspace.groupClosing(existing.id)) {
                         workspace.status("组正在关闭，暂不能修改成员");
                         return;
@@ -18726,9 +18857,21 @@ fn mountTitleBar(cx: *ui.Cx, scope: *ui.Scope, p: Palette, settings_host: *Setti
     const bar = try ui.boxStyled(cx, shell_styles.title, .{});
     bar.meta.ownership.meta.test_id = "workspace.titlebar";
     nav_host.title_bar = bar;
-    if (nav_host.collapsed_sidebar) |restore| try bar.appendChild(cx.allocator, restore.root);
     const icon_tint = try scope.createSignal(?ui.Color, p.fg_secondary);
     nav_host.chrome.toolbar_tint = icon_tint;
+    // The rail segment is one fixed slot above the rail column: it covers the
+    // native controls and keeps the tabs capsule on the content column. Both
+    // rail states keep the same slot, so the toggle never jumps when the rail
+    // collapses; only its icon, hint and a11y name change.
+    const rail = try ui.boxStyled(cx, shell_styles.titleRail, .{});
+    rail.meta.ownership.meta.test_id = "workspace.titlebar.rail";
+    nav_host.title_rail = rail;
+    try bar.appendChild(cx.allocator, rail);
+    // One control serves both rail states; the legacy status-bar restore entry
+    // stays out of the title bar so the rail never shows two toggles.
+    const rail_toggle = try @import("ui/sidebar_view.zig").RailToggle.mount(cx, scope, "sidebar.collapse", .{ .callback = AppNavHost.toggleRailOpaque, .context = nav_host });
+    nav_host.rail_toggle = rail_toggle;
+    try rail.appendChild(cx.allocator, rail_toggle.wrapper);
     const controls = try ui.box(cx, .{ .width = .fill(), .direction = .row, .align_items = .center, .gap = 6 }, .{});
     nav_host.title_controls = controls;
     controls.setDisplay(.flex);
@@ -18747,6 +18890,7 @@ fn mountTitleBar(cx: *ui.Cx, scope: *ui.Scope, p: Palette, settings_host: *Setti
     tab_add.meta.ownership.meta.test_id = "toolbar.new_session";
     nav_host.session_menu_anchor = tab_add;
     try tabs.appendChild(cx.allocator, tab_add);
+    _ = try @import("ui/control_hint.zig").attach(cx, scope, tab_add, "新建会话", .{});
     try controls.appendChild(cx.allocator, try ui.spacer(cx));
     const actions = try ui.hstack(cx, .{ .gap = 8, .height = .{ .px = 36 }, .align_items = .center, .flex_shrink = 0 }, .{});
     try controls.appendChild(cx.allocator, actions);
@@ -18759,21 +18903,25 @@ fn mountTitleBar(cx: *ui.Cx, scope: *ui.Scope, p: Palette, settings_host: *Setti
     const pin = try WindowPin.mount(cx, scope);
     nav_host.chrome.window_pin = pin;
     try groups[0].appendChild(cx.allocator, pin.button);
+    _ = try @import("ui/control_hint.zig").attach(cx, scope, pin.button, "窗口置顶", .{});
     const history_button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.history, .icon_size = @as(f32, 16), .icon_tint = icon_tint, .a11y_label = "回看日志", .on_click = cx.on(HistoryHost, history_host, openGlobalHistory) }).mount(scope, cx);
     shell_styles.titleToolbarButton(cx.allocator, history_button);
     history_button.meta.ownership.meta.test_id = "toolbar.history";
     history_host.trigger = history_button;
     try groups[0].appendChild(cx.allocator, history_button);
+    _ = try @import("ui/control_hint.zig").attach(cx, scope, history_button, "回看日志", .{});
     const notification_button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.bell, .icon_size = @as(f32, 16), .icon_tint = icon_tint, .a11y_label = "通知" }).mount(scope, cx);
     shell_styles.titleToolbarButton(cx.allocator, notification_button);
     notification_button.meta.ownership.meta.test_id = "toolbar.notifications";
     nav_host.notification_anchor = notification_button;
     try groups[0].appendChild(cx.allocator, notification_button);
+    _ = try @import("ui/control_hint.zig").attach(cx, scope, notification_button, "通知", .{});
     const settings_click = try cx.allocator.create(SettingsNavClick);
     settings_click.* = .{ .host = settings_host, .page_index = 0 };
     const settings_trigger = try titleSettingsIcon(cx, scope, icon_tint, onSettingsTitleClick, @ptrCast(settings_click));
     settings_host.focus_return = settings_trigger;
     try groups[0].appendChild(cx.allocator, settings_trigger);
+    _ = try @import("ui/control_hint.zig").attach(cx, scope, settings_trigger, "偏好设置", .{});
     // Transfer/session controls remain owned by their real hosts; the mascot
     // island reparents their existing trigger nodes later.
     const xfer_click = try cx.allocator.create(NavClick);
@@ -19021,6 +19169,19 @@ fn projectsGraphicalHost(raw: *anyopaque) bool {
 
 /// Command-help scrim: a theme-owned veil over the terminal area, replayed with
 /// the rest of the shell whenever the global palette changes.
+fn settingsHistoryStyle(_: *const ui.ThemeTokens) ui.BoxStyle {
+    return .{
+        .direction = .row,
+        .align_items = .center,
+        .height = .{ .px = 30 },
+        .gap = 2,
+        .padding = .{ .left = 2, .right = 2 },
+        .background = app_theme.popupInset(),
+        .corner_radius = 15,
+        .border = .{ .width = app_theme.glassRimWidth(), .color = app_theme.glassRim(), .radius = 15 },
+    };
+}
+
 fn helpOverlayStyle(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{
         .position = .absolute,
@@ -19268,7 +19429,7 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     settings_header_title.meta.ownership.meta.test_id = "settings.header.title";
     try settings_identity.appendChild(cx.allocator, settings_header_title);
     try settings_header.appendChild(cx.allocator, settings_identity);
-    const settings_history = try ui.box(cx, app_theme.clearGlassButton().merge(.{ .direction = .row, .align_items = .center, .height = .{ .px = 30 }, .gap = 2, .padding = .{ .left = 2, .right = 2 } }), .{});
+    const settings_history = try ui.boxStyled(cx, settingsHistoryStyle, .{});
     try settings_header.appendChild(cx.allocator, settings_history);
     try settings_card.appendChild(cx.allocator, settings_header);
     const settings_body = try ui.boxStyled(cx, shell_styles.settingsBody, .{});
@@ -19307,6 +19468,7 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
         const button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.get(entry.icon).?, .icon_size = @as(f32, 15), .a11y_label = entry.label, .disabled = history_disabled[index], .on_click = cx.on(SettingsHost, settings_host, entry.action), .base_style = style }).mount(scope, cx);
         button.meta.ownership.meta.test_id = entry.id;
         try settings_history.appendChild(cx.allocator, button);
+        _ = try @import("ui/control_hint.zig").attach(cx, scope, button, entry.label, .{});
     }
     try settings_header.appendChild(cx.allocator, try ui.spacer(cx));
     settings_host.content = settings_content;
@@ -19324,6 +19486,7 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     const settings_close = try ui.widgets.Button(.{ .icon_asset = ui.icons.x, .icon_size = @as(f32, 15), .icon_only = true, .a11y_label = "关闭偏好设置", .variant = .ghost, .base_style = ui.BoxStyle{ .width = .{ .px = 28 }, .height = .{ .px = 28 }, .padding = .ZERO, .flex_shrink = 0, .corner_radius = 14 }, .on_click = cx.on(SettingsHost, settings_host, SettingsHost.toggle) }).mount(scope, cx);
     settings_close.meta.ownership.meta.test_id = "settings.close";
     try settings_header.appendChild(cx.allocator, settings_close);
+    _ = try @import("ui/control_hint.zig").attach(cx, scope, settings_close, "关闭偏好设置", .{});
     try scope.onCleanup(SettingsHost, settings_host, SettingsHost.cleanup);
     // Kept outside replaceable page scopes; shown only on a concrete error.
     const settings_status = try ui.text(cx, "", .{ .font_size = 10.5, .color = p.fg_secondary, .wrap = .word });
@@ -19486,7 +19649,7 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
 
     const nav_host = try cx.allocator.create(AppNavHost);
     nav_host.* = .{ .allocator = cx.allocator, .cx = cx, .quick = QuickConnect.init(cx.allocator), .quick_panel = quick_panel, .settings = settings_host, .ai = ai_host, .roster = @import("ui/group_model.zig").Roster.init(cx.allocator) };
-    const command_palette = try WorkspaceCommands.View.mount(cx, scope, .{ .context = nav_host, .collect = AppNavHost.collectCommands, .activate = AppNavHost.activateCommand, .preview_theme = AppNavHost.previewCommandTheme });
+    const command_palette = try WorkspaceCommands.View.mount(cx, scope, .{ .context = nav_host, .collect = AppNavHost.collectCommands, .activate = AppNavHost.activateCommand, .preview_theme = AppNavHost.previewCommandTheme, .theme_card = AppNavHost.commandThemeCard });
     nav_host.command_palette = command_palette;
     try cx.root.?.appendChild(cx.allocator, command_palette.root);
     if (app_config.value.ui.sidebar_width) |width| {
@@ -19597,6 +19760,8 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     _ = try ui.interaction.drag.Binding.attach(scope, cx, sidebar_grip, .{ .axis = .horizontal, .activation_distance = 1, .active_cursor = .ew_resize }, AppNavHost.resizeSidebar, nav_host);
     nav_host.sidebar_grip = sidebar_grip;
     try main_row.appendChild(cx.allocator, sidebar_grip);
+    // Restore entry for the legacy status-bar layout. The Mist chrome keeps
+    // its rail control on the fixed title bar instead.
     const collapsed_sidebar = try CollapsedSidebar.mount(cx, scope, workspace, .{
         .context = @ptrCast(nav_host),
         .search = AppNavHost.collapsedSearch,
@@ -19613,10 +19778,13 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     help_overlay.setDisplay(.none);
     try terminal_area.appendChild(cx.allocator, help_overlay);
     nav_host.help_overlay = help_overlay;
-    try root.appendChild(cx.allocator, main_row);
 
+    // The title bar is a fixed window row above every column, not part of the
+    // content stack: the rail cards and the content card all start below it on
+    // the same line.
     const title_bar = try mountTitleBar(cx, scope, p, settings_host, workspace, nav_host, history_host);
-    try content_stack.insertChildBefore(cx.allocator, title_bar, history_card_host);
+    try root.appendChild(cx.allocator, title_bar);
+    try root.appendChild(cx.allocator, main_row);
     try panel_parent.appendChild(cx.allocator, settings_panel);
     ai_host.strip = try @import("ui/ai_strip_view.zig").View.mount(cx, scope, cx.on(AiHost, ai_host, AiHost.openFromStrip));
 
@@ -19741,8 +19909,8 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     try cx.addAfterLayoutHook(socks_host, Socks5Host.hookRun);
     const background_socks = try @import("ui/socks_background_host.zig").Host.mount(cx, scope, workspace, application_host, socks_host.backend);
     menu_host.background_socks = background_socks;
-    try status_bar.bar.insertChildBefore(cx.allocator, background_socks.view.remote_entry, status_bar.controls.theme_button);
-    try local_status.root.insertChildBefore(cx.allocator, background_socks.view.local_entry, local_status.theme_button);
+    try status_bar.bar.insertChildBefore(cx.allocator, background_socks.view.remote_entry, @import("ui/control_hint.zig").slotIn(status_bar.bar, status_bar.controls.theme_button));
+    try local_status.root.insertChildBefore(cx.allocator, background_socks.view.local_entry, @import("ui/control_hint.zig").slotIn(local_status.root, local_status.theme_button));
     try root.appendChild(cx.allocator, background_socks.view.popover.wrapper);
     if (!background_socks.exposure.portaled and background_socks.exposure.root.parent == null) try root.appendChild(cx.allocator, background_socks.exposure.root);
     try background_view.isolate(background_socks.view.popover.scope, background_socks.view.popover.chrome);
@@ -19804,7 +19972,8 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
         MistChrome.iconOnly(cx, c.broadcast_button, c.broadcast_icon, c.broadcast_label);
         shell_styles.titleToolbarButton(cx.allocator, command_history.buttons[0]);
         // V0.8: session/task controls live on the mascot island, not the top bar.
-        try chrome.groups[0].insertChildBefore(cx.allocator, c.theme_button, settings_host.focus_return);
+        const theme_anchor = if (settings_host.focus_return) |node| @import("ui/control_hint.zig").slotIn(chrome.groups[0], node) else null;
+        try chrome.groups[0].insertChildBefore(cx.allocator, c.theme_button, theme_anchor);
 
         // A single mascot tool presents both owner scopes. The old status-bar
         // buttons remain on hidden legacy bars, never in the workspace toolbar.
@@ -19825,6 +19994,9 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
         if (nav_host.transfer_anchor) |node| {
             try MistChrome.move(cx, mascot.slot(.transfer), node);
             fitMascotSlot(cx, node);
+            // The mascot island reparents this trigger, so its hint is attached
+            // once the final 28×28 slot is known.
+            _ = try @import("ui/control_hint.zig").attach(cx, scope, node, "全局传输管理器", .{});
         }
         try MistChrome.move(cx, mascot.slot(.forward), c.socks_button);
         fitMascotSlot(cx, c.socks_button);
@@ -19849,6 +20021,7 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
         chrome.own(theme_picker.open);
         chrome.own(details_host.view.open);
         chrome.own(details_host.ssh_status.info.open);
+        chrome.own(details_host.group.open);
         chrome.own(status_detail.open);
         chrome.own(socks_info.open);
         chrome.own(socks_info.logs_open);
@@ -19858,12 +20031,17 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     try background_view.isolate(details_host.logs.scope, details_host.logs.dialog);
     try background_view.isolate(details_host.ssh_status.info.scope, details_host.ssh_status.info.chrome);
     try background_view.isolate(details_host.ssh_status.detail.scope, details_host.ssh_status.detail.chrome);
+    try background_view.isolate(details_host.group.scope, details_host.group.chrome);
     const StatusPreview = @import("ui/status_hover_preview.zig").Preview;
     const status_previews = try scope.createState(@import("ui/status_hover_preview.zig").Group, .{});
     nav_host.status_previews = status_previews;
     // A graphical (web/BMC) session repoints the identity trigger at a sticky
     // route/details popover. Hover must stay inert there; only a real click opens it.
-    try StatusPreview.mountVetoed(cx, scope, status_previews, status_bar.controls.identity_button, details_host.ssh_status.info.chrome, details_host.ssh_status.info.open, cx.on(@import("ui/status_connection_view.zig").View, details_host.ssh_status.info, @import("ui/status_connection_view.zig").View.dismiss), details_host.ssh_status, projectsGraphicalHost);
+    if (try StatusPreview.mountVetoed(cx, scope, status_previews, status_bar.controls.identity_button, details_host.ssh_status.info.chrome, details_host.ssh_status.info.open, cx.on(@import("ui/status_connection_view.zig").View, details_host.ssh_status.info, @import("ui/status_connection_view.zig").View.dismiss), details_host.ssh_status, projectsGraphicalHost)) |identity_preview| {
+        // The tab identity trigger follows the active projection: a session
+        // opens its connection card, a group opens the roster overview.
+        identity_preview.retarget(details_host, @import("ui/connection_details_host.zig").Host.identityTarget);
+    }
     // The mascot owns the preview lifetime for these two existing popovers;
     // do not also attach the status bar hover controller to the same triggers.
     if (nav_host.mascot == null) {
@@ -22861,6 +23039,7 @@ fn runApplication(startup: *@import("platform/startup_alert.zig").StartupAlert) 
     for (domain.sessions.registry.manifests()) |manifest| for (manifest.notifications) |definition| try notifications.registerDefinition(definition);
     var windows = MultiWindowApp.init(std.heap.c_allocator, .{ .shared_gpu = true, .on_event = ProcessWindows.notesWindowEvent });
     var process: ProcessWindows = .{ .runtime = &windows, .domain = domain, .io = io_threaded.io(), .data_paths = &data_paths };
+    contributions.setBmcSavePasswordCallback(&process, ProcessWindows.saveBmcPassword);
     defer {
         process.stopAiHistory();
         domain.deinit();

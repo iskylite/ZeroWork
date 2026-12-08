@@ -59,6 +59,7 @@ pub const View = struct {
         const disclosure = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.terminal, .icon_size = @as(f32, 17), .a11y_label = "查看待批准调用详情", .base_style = try theme.paintSignal(@FieldType(ui.widgets.ControlShellConfig, "style"), cx, scope, S.disclosureButton, .{}), .on_click = cx.on(View, self, toggle) }).mount(scope, cx);
         disclosure.meta.ownership.meta.test_id = "ai.approval.disclosure";
         try header.appendChild(cx.allocator, disclosure);
+        _ = try @import("control_hint.zig").attach(cx, scope, disclosure, "查看待批准调用详情", .{});
         self.title = try ui.textStyled(cx, S.title, "工具调用");
         self.title.meta.ownership.meta.test_id = "ai.approval.title";
         self.title.setStyleInline(cx.allocator, .{ .width = .{ .fit = .{} }, .max_width = 220, .min_width = 0, .flex_shrink = 1 });
@@ -75,8 +76,10 @@ pub const View = struct {
         self.target_copy_feedback = try @import("copy_button.zig").Button.mount(cx, scope, .{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.copy, .icon_size = @as(f32, 14), .a11y_label = "复制全部目标信息", .base_style = try theme.paintSignal(@FieldType(ui.widgets.ControlShellConfig, "style"), cx, scope, S.disclosureButton, .{}), .on_click = cx.on(View, self, copyTargets) });
         self.target_copy = self.target_copy_feedback.node;
         self.target_copy.meta.ownership.meta.test_id = "ai.approval.copy_targets";
-        self.target_copy.setDisplay(.none);
         try header.appendChild(cx.allocator, self.target_copy);
+        // The hint shell owns the show/hide state so the hidden slot reserves nothing.
+        self.target_copy = try @import("control_hint.zig").attach(cx, scope, self.target_copy, "复制全部目标信息", .{});
+        self.target_copy.setDisplay(.none);
         const scroll = try ui.widgets.ScrollArea(.{ .direction = .vertical }).mount(scope, cx);
         @import("ai_card_scroll.zig").containVertical(scroll);
         self.body = scroll.container;
@@ -117,6 +120,7 @@ pub const View = struct {
         self.command_copy = copy;
         copy.meta.ownership.meta.test_id = "ai.approval.copy";
         try command_row.appendChild(cx.allocator, copy);
+        _ = try @import("control_hint.zig").attach(cx, scope, copy, self.command_copy_label, .{});
         const impact = try ui.boxStyled(cx, S.impactNotice, .{});
         impact.meta.ownership.meta.test_id = "ai.approval.impact_notice";
         try impact.appendChild(cx.allocator, try theme.icon(cx, ui.icons.get("triangle-alert").?, "warn_ink", .{ .width = .{ .px = 12 }, .height = .{ .px = 12 }, .flex_shrink = 0 }));

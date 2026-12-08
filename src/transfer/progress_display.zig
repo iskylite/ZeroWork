@@ -53,7 +53,10 @@ pub fn commandStatus(buffer: []u8, progress: transfer.Progress, direction: trans
     // complete speed label has been copied into speed_buf.
     const total_label = if (total) |size| byteLabel(&total_buf, size) else "大小未知";
     var writer: std.Io.Writer = .fixed(buffer);
-    try writer.print("{s} · {s}\n{s} / {s} · {s}", .{ phase, if (direction == .upload) "上传" else "下载", byteLabel(&done_buf, done), total_label, percent });
+    // Phase, size, percentage, rate and remaining time share one receipt line:
+    // a dedicated phase line wastes a record row and splits one transfer state
+    // into two blocks. The percentage stays next to the byte count it measures.
+    try writer.print("{s} · {s} · {s} / {s} · {s}", .{ phase, if (direction == .upload) "上传" else "下载", byteLabel(&done_buf, done), total_label, percent });
     if (state == .pending and progress.state == .running) try writer.print(" · {s} · {s}", .{ speed_label, remainingLabel(&eta_buf, remainingSeconds(done, total, speed)) });
     if (detail.len > 0) try writer.print("\n{s}", .{detail});
     try writer.print("\n{s}：{s}", .{ if (direction == .upload) "远程目录" else "保存目录", destination });
@@ -94,15 +97,13 @@ test "transfer command status stays pending through queue progress and cleanup" 
     p.speed_bps = 100;
     const running = try commandStatus(&buffer, p, .upload, "/srv", "");
     try std.testing.expectEqual(.pending, running.state);
-    try std.testing.expect(std.mem.indexOf(u8, running.text, "25%") != null);
-    try std.testing.expect(std.mem.indexOf(u8, running.text, "100 B/s") != null);
-    try std.testing.expect(std.mem.indexOf(u8, running.text, "剩余 8秒") != null);
+    // One line carries phase, size, percentage, rate and remaining time; the
+    // percentage stays attached to the byte count instead of trailing the rate.
+    try std.testing.expectEqualStrings("传输中 · 上传 · 250 B / 1000 B · 25% · 100 B/s · 剩余 8秒\n远程目录：/srv", running.text);
     p.source_read = .{ .done_bytes = 500, .total_bytes = 1000, .speed_bps = 200 };
     const reading = try commandStatus(&buffer, p, .download, "/tmp", "");
     try std.testing.expectEqual(.pending, reading.state);
-    try std.testing.expect(std.mem.indexOf(u8, reading.text, "读取源文件") != null);
-    try std.testing.expect(std.mem.indexOf(u8, reading.text, "50%") != null);
-    try std.testing.expect(std.mem.indexOf(u8, reading.text, "剩余 3秒") != null);
+    try std.testing.expectEqualStrings("读取源文件 · 下载 · 500 B / 1000 B · 50% · 200 B/s · 剩余 3秒\n保存目录：/tmp", reading.text);
     p.source_read = null;
     p.state = .paused;
     const paused = try commandStatus(&buffer, p, .upload, "/srv", "");

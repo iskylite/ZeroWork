@@ -27,20 +27,48 @@ read -r VERSION SHORT_VERSION BUILD_VERSION UPDATE_ARTIFACTS <<EOF
 $VERSION_INFO
 EOF
 DMG_ONLY=0
-if [ "${1:-}" = "--dmg-only" ]; then
-  DMG_ONLY=1
-  UPDATE_ARTIFACTS=0
-  shift
-fi
+FORCE=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dmg-only)
+      DMG_ONLY=1
+      UPDATE_ARTIFACTS=0
+      shift
+      ;;
+    --force)
+      FORCE=1
+      shift
+      ;;
+    --)
+      shift
+      break
+      ;;
+    -*)
+      echo "Unknown option: $1" >&2
+      exit 1
+      ;;
+    *)
+      break
+      ;;
+  esac
+done
 OUT="${1:-$ROOT/dist}"
 ZIP="$OUT/ZeroWork-$VERSION-arm64.zip"
 FEED="$OUT/update.json"
 if [ "$UPDATE_ARTIFACTS" -eq 1 ]; then
-  [ ! -e "$ZIP" ] && [ ! -e "$FEED" ] || { echo "Refusing to overwrite automatic update artifacts" >&2; exit 1; }
+  if [ "$FORCE" -eq 1 ]; then
+    rm -f "$ZIP" "$FEED"
+  else
+    [ ! -e "$ZIP" ] && [ ! -e "$FEED" ] || { echo "Refusing to overwrite automatic update artifacts" >&2; exit 1; }
+  fi
   python3 scripts/update_manifest.py verify-key
 fi
 DMG="$OUT/ZeroWork-$VERSION-arm64.dmg"
-[ ! -e "$DMG" ] || { echo "Refusing to overwrite $DMG" >&2; exit 1; }
+if [ "$FORCE" -eq 1 ]; then
+  rm -f "$DMG" "$DMG.sha256"
+else
+  [ ! -e "$DMG" ] || { echo "Refusing to overwrite $DMG" >&2; exit 1; }
+fi
 SIGNING_IDENTITY=$(python3 scripts/macos_signing.py identity)
 STAGING=$(mktemp -d "${TMPDIR:-/tmp}/zerowork-package.XXXXXX")
 trap 'rm -rf "$STAGING"' EXIT HUP INT TERM
