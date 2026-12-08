@@ -117,7 +117,12 @@ pub fn paint(kind: Kind, seed: Color, ink: Color, state: State, skin: core.theme
             .native_rim_luma = if (matte) 0 else if (dark_surface) 1.38 else 0.25,
             .native_rim_chroma = if (matte) 0 else if (tinted) 2.4 else if (dark_surface) 2.2 else 1.4,
             .native_rim_ratio = if (matte) 0 else if (dark_surface) 0.575 else 0.60,
-            .capture_current_target = false,
+            // A button refracts the surface it sits on, not the window behind
+            // it. Inside an overlay layer the default window-backdrop capture
+            // resolves the shape's antialiased edge against that backdrop, which
+            // paints the window content through the rounded corners of every
+            // dialog and popover button.
+            .capture_current_target = true,
             // This recipe handles the preferences itself, preserving dark
             // semantic ink over a dark or light matte as appropriate.
             .a11y_exempt = true,

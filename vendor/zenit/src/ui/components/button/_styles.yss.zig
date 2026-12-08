@@ -71,7 +71,7 @@ pub fn root(s: Shape, t: *const ThemeTokens) ConditionalStyle {
         .link, .field => null,
     };
     const tinted = s.variant == .primary or s.variant == .danger;
-    const radius: f32 = if (t.button_glass != .none and tinted)
+    const radius: f32 = if (t.button_glass != .none and (tinted or (s.variant == .secondary and !s.icon_only)))
         @max(10, s.style.corner_radius orelse 10)
     else if (glass_kind != null and s.style.corner_radius == null)
         999
@@ -127,7 +127,7 @@ pub fn root(s: Shape, t: *const ThemeTokens) ConditionalStyle {
 }
 
 /// Background transitions between normal/hover/pressed states
-pub const fade = ui.css(.{ .transition = ui.transition("background 150ms ease-out"), });
+pub const fade = ui.css(.{ .transition = ui.transition("background 70ms ease-out"), });
 
 /// Loading ring canvas fills loading indicator box (box is square per size)
 pub const spinner_canvas = ui.css(.{ .width = .fill, .height = .fill, });

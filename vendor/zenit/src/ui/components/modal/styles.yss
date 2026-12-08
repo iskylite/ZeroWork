@@ -11,6 +11,7 @@ style dialog($width: f32, $max_height: f32, $background: ?ui.Color = null) {
   background: $background ?? bg-secondary;
   direction: column;
   corner-radius: 8;
+  overflow-hidden: true;
   shadow: lg, 0 32 80 #00000019;
 }
 

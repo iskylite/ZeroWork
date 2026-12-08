@@ -218,6 +218,9 @@ pub fn render(self: *Cx) []const display_list_mod.DisplayItem {
             .measure_font_fn = self.text.font_props_measure_fn,
             .visual_line_context = self,
             .visual_line_fn = &renderVisualLine,
+            .global_font_smoothing = self.global_font_smoothing,
+            .global_linear_correction = self.global_linear_correction,
+            .global_bg_hint_rgba = self.global_bg_hint_rgba,
         };
         const render_node_start = inner_timer.read();
         render_engine.renderNode(&render_ctx, r) catch |err| {

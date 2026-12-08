@@ -578,6 +578,10 @@ pub const Cx = struct {
     /// Only the native window runtime publishes an active Display P3 surface.
     window_display_p3: bool = false,
     display_p3_requested: bool = false,
+    /// Global UI text rendering defaults (applied to non-monospace UI text).
+    global_font_smoothing: bool = true,
+    global_linear_correction: bool = false,
+    global_bg_hint_rgba: ?Color = null,
 
     /// Current system cursor shape (avoid repeated platform API calls)
     current_cursor: CursorShape = .default,
@@ -2075,6 +2079,15 @@ pub const Cx = struct {
     pub fn requestDisplayP3(self: *Cx, enabled: bool) void {
         if (self.display_p3_requested == enabled) return;
         self.display_p3_requested = enabled;
+        self.requestRedraw();
+    }
+
+    pub fn setGlobalTextRendering(self: *Cx, font_smoothing: bool, linear_correction: bool, bg_hint_rgba: ?Color) void {
+        const bg_same = if (self.global_bg_hint_rgba) |a| (if (bg_hint_rgba) |b| Color.eql(a, b) else false) else (bg_hint_rgba == null);
+        if (self.global_font_smoothing == font_smoothing and self.global_linear_correction == linear_correction and bg_same) return;
+        self.global_font_smoothing = font_smoothing;
+        self.global_linear_correction = linear_correction;
+        self.global_bg_hint_rgba = bg_hint_rgba;
         self.requestRedraw();
     }
 

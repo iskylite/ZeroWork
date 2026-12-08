@@ -107,19 +107,20 @@ pub fn scrollbarBeforeRender(container: *Node) void {
     // Wheel approach: coarse wheel steps converge on their target over a few
     // frames, so the content eases instead of snapping. The frame is kept alive
     // while it still owes movement.
+    var wheel_active = false;
     if (state.wheel_smoothing_y or state.wheel_smoothing_x) {
         const old_y = content.style.translate_y;
         const old_x = content.style.translate_x;
         const dt_ms = render_engine.current_frame_dt_ms;
         const dt: f64 = if (dt_ms > 0) @as(f64, dt_ms) / 1000.0 else 1.0 / 60.0;
-        const settled = !state.tickWheelSmoothing(dt);
+        _ = state.tickWheelSmoothing(dt);
         content.style.translate_y = state.contentTranslateY();
         content.style.translate_x = state.contentTranslateX();
         if (content.style.translate_y != old_y or content.style.translate_x != old_x) content.markInteractionDirty();
         // Keep the frame alive until the approach settles, then request one last
         // frame so the final snapped position is painted.
         needs_redraw = true;
-        _ = settled;
+        wheel_active = true;
     }
 
     // During spring-back animation enable text stable rendering (prevent subpixel variants flashing
@@ -154,10 +155,10 @@ pub fn scrollbarBeforeRender(container: *Node) void {
     if (needs_redraw) {
         container.markRenderDirty();
     }
-    if (fade_busy) {
-        // Active scheduling: the fade only advances on rendered frames, so keep
-        // the next frame coming until opacity reaches 0 (and the idle clock stays
-        // unfrozen meanwhile).
+    if (fade_busy or wheel_active) {
+        // Active scheduling: fade and wheel smoothing only advance on rendered
+        // frames, so keep requesting frames until both finish (even when the
+        // pointer hovers the scrollbar and pauses fade).
         ctx.cx.requestRedraw();
     }
     const scrollbar_h = ctx.scrollbar_h orelse return;

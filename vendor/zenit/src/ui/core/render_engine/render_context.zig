@@ -61,6 +61,9 @@ pub const RenderContext = struct {
     measure_font_fn: ?@import("../layout_engine.zig").DrawnTextMeasureFn = null,
     visual_line_context: ?*anyopaque = null,
     visual_line_fn: ?*const fn (*anyopaque, []const u8, f32, u16, bool, u16, bool, bool, ?bool) ?text_coordinates.VisualLine = null,
+    global_font_smoothing: bool = true,
+    global_linear_correction: bool = false,
+    global_bg_hint_rgba: ?types.Color = null,
 
     pub fn visualLine(self: *RenderContext, text: []const u8, font_size: f32, font_weight: u16, italic: bool, family: u16, mono: bool, symbols: bool, font_ligatures: ?bool) ?text_coordinates.VisualLine {
         const callback = self.visual_line_fn orelse return null;
