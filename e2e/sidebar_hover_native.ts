@@ -39,34 +39,40 @@ const near=(a:number,b:number,s:string)=>assert(Math.abs(a-b)<.25,`${s}: ${a} vs
 async function resting() {
  const rows = await Promise.all(names.map((_, i) => row(i)));
  assert.deepEqual(rows.map(r => part(r, 'sidebar.host.hops')?.text), [undefined, '1', '2']);
- for (const [i, r] of rows.entries()) {
-  const last = i === 0 ? identity(r) : part(r, 'sidebar.host.route').rect;
-  near(last.x + last.w, r.rect.x + r.rect.w - 5, 'idle content reaches the right inset');
+ for (const r of rows) {
+  const n = identity(r);
+  near(n.x + n.w, r.rect.x + r.rect.w - 5, 'idle content reaches the right inset');
  }
  return rows.map(identity);
 }
 async function stable(before: any[], state: string) {
  const rows = await Promise.all(names.map((_, i) => row(i)));
  const badges = rows.map(r => part(r, 'sidebar.host.hops'));
- const badgeX = badges[1].rect.x;
+ const badgeRight = badges[1].rect.x + badges[1].rect.w;
  for (const [i, r] of rows.entries()) {
   near(r.rect.h, 36, state+' row height');
   const n = identity(r);
   near(n.x, before[i].x, state+' name x');
   assert(n.w > 0, 'identity retains visible space');
-  const route = badges[i];
+  const badge = badges[i];
   const connect = part(r, 'sidebar.host.connect');
-  assert.equal(route?.text, i === 0 && !connect ? undefined : String(i));
-  if (route) near(route.rect.x, badgeX, state+' route column');
+  // The hop count rides the host icon corner and never claims row-tail width.
+  assert.equal(badge?.text, i === 0 ? undefined : String(i));
+  if (badge) {
+   const icon = part(r, 'sidebar.host.icon').rect;
+   assert(badge.rect.x + badge.rect.w > icon.x + icon.w, state+' badge reaches past the icon right edge');
+   assert(badge.rect.x > icon.x + icon.w - 1.5, state+' badge hugs the icon corner');
+   assert(badge.rect.y < icon.y, state+' badge sits above the icon middle');
+   assert(badge.rect.y + badge.rect.h <= icon.y + icon.h / 2, state+' badge never covers the artwork');
+   near(badge.rect.x + badge.rect.w, badgeRight, state+' badges share the icon corner');
+  }
   assert(!flat(r).some(node => ['sidebar.host.copy','sidebar.host.edit'].includes(node.test_id)), 'copy and edit shortcuts are absent');
   if (connect) {
    assert(n.w < before[i].w, 'the connection action only takes space while visible');
    near(connect.rect.w, 28, 'connect hit width');
    assert(connect.rect.x >= n.x+n.w, 'connect never overlaps identity');
    assert(connect.rect.x+28 <= r.rect.x+r.rect.w-4.9, 'connect remains within row');
-   const marker = part(r, 'sidebar.host.route').rect;
-   assert(connect.rect.x + connect.rect.w <= marker.x, 'connect stays left of the pinned route');
-   near(marker.x + marker.w, r.rect.x + r.rect.w - 5, state+' route stays right aligned');
+   near(connect.rect.x + connect.rect.w, r.rect.x + r.rect.w - 5, state+' connect stays right aligned');
   } else near(n.w, before[i].w, state+' idle name width');
  }
 }
@@ -79,19 +85,19 @@ try{
   if(mode==='status'){
    const sessions=await sessionCount();
    await hover(0);
-   for(const area of ['icon','count','gap']){
-    const r=await row(0),route=part(r,'sidebar.host.route'),count=part(r,'sidebar.host.hops'),connect=part(r,'sidebar.host.connect');
-    assert(route&&count&&connect);
-    const x=area==='icon'?route.rect.x+4:area==='count'?count.rect.x+count.rect.w/2:(connect.rect.x+connect.rect.w+route.rect.x)/2;
-    await h.clickAt(x,route.rect.y+route.rect.h/2);await h.sleep(120);
-    assert.equal(await sessionCount(),sessions,area+' status click must not create a session');
+   for(const area of ['icon','icon-edge','gap']){
+    const r=await row(0),chain=part(r,'sidebar.host.chain'),connect=part(r,'sidebar.host.connect');
+    assert(chain&&connect);
+    const x=area==='icon'?chain.rect.x+3:area==='icon-edge'?chain.rect.x+chain.rect.w-1:(connect.rect.x+connect.rect.w+chain.rect.x)/2;
+    await h.clickAt(x,chain.rect.y+chain.rect.h/2);await h.sleep(120);
+    assert.equal(await sessionCount(),sessions,area+' icon click must not create a session');
     await clean();
    }
    await cap(theme,'status-clicks-no-connection');
    await action(0,'connect');await h.waitFor(async()=>await sessionCount()===sessions+1||null);
    await h.sleep(200);assert.equal(await sessionCount(),sessions+1,'connect opens exactly one session');
    await cap(theme,'status-then-connect');
-   report.checks.push(theme+': route icon, count and gap create no session; explicit connect creates exactly one');
+   report.checks.push(theme+': host icon chain entry and the idle gap create no session; explicit connect creates exactly one');
    report.themes.push({theme});await stop();continue;
   }
   if(mode==='double'){const r=await row(0);await h.clickAt(r.rect.x+50,r.rect.y+r.rect.h/2,2);await h.sleep(400);assert.equal(await sessionCount(),1,'a native double click creates exactly one host session');await h.sleep(300);assert.equal(await sessionCount(),1);await cap(theme,'double-click-single-session');report.themes.push({theme,sessions:1});await stop();console.log('PASS double-click sidebar',theme);continue;}
@@ -107,6 +113,6 @@ try{
   }
   report.themes.push({theme,nameWidths:before.map(r=>r.w),states:['idle','short-hover','long-hover','identity-tooltip','compact-hover']});await stop();console.log('PASS sidebar',theme);
  }
- report.status='passed';if(mode!=='status')report.checks.push('Multi-hop badges stay right aligned, and idle names use the width available without hover controls.');
+ report.status='passed';if(mode!=='status')report.checks.push('Hop badges stay on the host icon corner, and idle names use the width available without hover controls.');
 }catch(error){report.status='failed';report.error=String(error);console.error(error);await h.screenshot(join(out,'failure.png')).catch(()=>{});}finally{await stop().catch(()=>{});await rm(base,{recursive:true,force:true});report.cleanup={isolated_removed:true};await writeFile(join(out,'report.json'),JSON.stringify(report,null,2));}
 if(report.status!=='passed')process.exitCode=1;

@@ -393,6 +393,7 @@ pub const View = struct {
             .hover_style = S.hover(),
             .on_click = cx.on(Row, row, Row.choose),
         }).mount(scope, cx);
+        for (button.children.items) |child| child.setDisplay(.none);
         const id = try std.fmt.allocPrint(cx.allocator, "command.palette.item.{s}.{s}", .{ @tagName(item.kind), item.id });
         defer cx.allocator.free(id);
         button.meta.ownership.meta.test_id = (try scope.createText(id, .{})).peek();

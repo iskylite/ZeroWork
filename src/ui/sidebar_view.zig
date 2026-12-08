@@ -22,6 +22,8 @@ pub const Bridge = struct {
 };
 pub const Actions = struct {
     context: *anyopaque,
+    /// Retained for callers that still route the shortcut; the visible control
+    /// now lives on the fixed title bar (see RailToggle).
     collapse: *const fn (*anyopaque) void,
     search_changed: ui.Handler([]const u8),
     bridge: Bridge,
@@ -47,6 +49,10 @@ pub const View = struct {
     search_clear: *ui.Node,
     header_leading: *ui.Node,
     header: *ui.Node,
+    /// Immersive-chrome copy of the show/hide control. The fixed title bar owns
+    /// the docked copy; only one of them is ever laid out.
+    window_controls: *ui.Node,
+    immersive: bool = false,
     search_open: bool = false,
     search_available: bool = true,
     search_start_ms: f64 = 0,
@@ -88,7 +94,7 @@ pub const View = struct {
         new_menu.content.setStyleInline(cx.allocator, new_menu_style);
         new_menu.content.meta.ownership.meta.test_id = "sidebar.new.menu";
         const plus = try iconButton(cx, scope, "plus", "新建", "sidebar.new", S.headerAction(), tint, hover, null, null);
-        try new_menu.trigger.appendChild(cx.allocator, plus);
+        try new_menu.trigger.appendChild(cx.allocator, try hint(cx, scope, plus, "新建", .right));
         const search_value = try scope.createText("", .{});
         const search = try mountSearchInput(cx, scope, search_value, actions.search_changed, "sidebar.search");
         search.node.setDisplay(.none);
@@ -102,26 +108,32 @@ pub const View = struct {
         list.setStyleInline(cx.allocator, S.list());
         try viewport.content.appendChild(cx.allocator, list);
         try full.appendChild(cx.allocator, viewport.container);
-        const self = try scope.createState(View, .{ .cx = cx, .root = root, .full = full, .empty = undefined, .list = list, .viewport = viewport.container, .title = title, .title_icon = title_icon, .header = header, .search_box = search_box, .search = search, .search_button = undefined, .search_clear = undefined, .header_leading = header_leading, .search_value = search_value, .footer = undefined, .new_menu = new_menu, .actions = actions, .tint = tint, .hover = hover, .host_disabled = host_disabled, .group_disabled = group_disabled });
+        const self = try scope.createState(View, .{ .cx = cx, .root = root, .full = full, .empty = undefined, .list = list, .viewport = viewport.container, .title = title, .title_icon = title_icon, .header = header, .window_controls = undefined, .search_box = search_box, .search = search, .search_button = undefined, .search_clear = undefined, .header_leading = header_leading, .search_value = search_value, .footer = undefined, .new_menu = new_menu, .actions = actions, .tint = tint, .hover = hover, .host_disabled = host_disabled, .group_disabled = group_disabled });
         try search_box.appendChild(cx.allocator, search.node);
         const clear = try iconButton(cx, scope, "x", "清空搜索", "sidebar.search.clear", S.headerAction(), tint, hover, cx.on(View, self, View.clearSearch), null);
-        clear.setDisplay(.none);
-        self.search_clear = clear;
-        try search_box.appendChild(cx.allocator, clear);
+        // The hint shell owns the show/hide state; the button itself stays laid out.
+        self.search_clear = try hint(cx, scope, clear, "清空搜索", .right);
+        self.search_clear.setDisplay(.none);
+        try search_box.appendChild(cx.allocator, self.search_clear);
         const search_button = try iconButton(cx, scope, "search", "搜索主机", "sidebar.search.toggle", S.headerAction(), tint, hover, cx.on(View, self, View.toggleSearch), null);
         self.search_button = search_button;
         try search_box.appendChild(cx.allocator, try hint(cx, scope, search_button, "搜索主机", .right));
         try header.appendChild(cx.allocator, search_box);
-        const collapse = try iconButton(cx, scope, "panel-left", "隐藏侧栏 ⌘B", "sidebar.collapse", S.headerAction(), tint, hover, ui.Cx.simpleHandler(actions.collapse, actions.context), null);
+        // Immersive chrome lifts the fixed title bar out of the flow, so the
+        // rail card runs to the window top and keeps its own show/hide control
+        // there. Docked chrome hides this copy: the title bar owns the control.
+        const collapse = try iconButton(cx, scope, "panel-left-close", "隐藏侧栏 ⌘B", "sidebar.collapse.card", S.headerAction(), tint, hover, ui.Cx.simpleHandler(actions.collapse, actions.context), null);
         const window_controls = try ui.box(cx, .{ .position = .absolute, .inset = .{ .top = .{ .px = 6 }, .right = .{ .px = 10 } }, .width = .{ .px = 24 }, .height = .{ .px = 24 } }, .{});
         try window_controls.appendChild(cx.allocator, try hint(cx, scope, collapse, "隐藏侧栏 ⌘B", .right));
+        window_controls.setDisplay(.none);
         try root.appendChild(cx.allocator, window_controls);
+        self.window_controls = window_controls;
         try header.appendChild(cx.allocator, new_menu.wrapper);
         self.menu_title = try text(cx, new_menu.content, "新建", 10.5, 400, true);
         try self.newItem(new_menu.scope, "新建主机", "server", false);
         try self.newItem(new_menu.scope, "新建分组", "folder-plus", true);
         try MenuKeyboard.install(cx, new_menu);
-        const bottom = try ui.box(cx, .{ .width = .fill(), .direction = .column, .gap = 8, .margin = .{ .top = 12 }, .flex_shrink = 0 }, .{});
+        const bottom = try ui.box(cx, .{ .width = .fill(), .direction = .column, .gap = 8, .margin = .{ .top = 10 }, .flex_shrink = 0 }, .{});
         bottom.meta.ownership.meta.test_id = "sidebar.bottom";
         const footer = try self.footerButton(scope, "sidebar.footer.new", false);
         try bottom.appendChild(cx.allocator, footer);
@@ -176,6 +188,17 @@ pub const View = struct {
         try scope.onCleanup(View, self, cleanup);
         return self;
     }
+    /// Immersive chrome hides the fixed title bar, so the rail card carries its
+    /// own show/hide control again. Docked chrome hides this copy and leaves the
+    /// control on the title bar above the rail.
+    pub fn setImmersive(self: *View, immersive: bool) void {
+        if (self.immersive == immersive) return;
+        self.immersive = immersive;
+        self.window_controls.setDisplay(if (immersive) .flex else .none);
+        self.full.setStyle(self.cx.allocator, .padding, S.full().padding.?);
+        self.cx.requestRedraw();
+    }
+
     pub fn setSearchAvailable(self: *View, available: bool) void {
         if (self.search_available == available) return;
         self.search_available = available;
@@ -207,7 +230,7 @@ pub const View = struct {
         self.header_leading.setStyle(self.cx.allocator, .width, .{ .grow = .{ .min = header_icon_size } });
         self.search_open = !self.search_open;
         self.search_start_width = self.search_width;
-        self.search_start_ms = self.cx.frame_time_ms;
+        self.search_start_ms = self.cx.eventTimeMs();
         self.search_animating = true;
         if (self.search_open) {
             self.title.setDisplay(.none);
@@ -227,18 +250,19 @@ pub const View = struct {
     }
     fn paintSearch(self: *View, focused: bool) void {
         const open = self.search_open or self.search_animating;
-        const height: ui.Sizing = .{ .px = if (open) 32 else 24 };
+        const height: ui.Sizing = .{ .px = if (open) 26 else 24 };
+        const pad_left: f32 = if (open and self.search_width > 28) @min(8, (self.search_width - 28) * 0.5) else 0;
         self.search_box.setStyleInline(self.cx.allocator, .{
             .height = height,
-            .padding = if (open) .{ .left = 8 } else .{},
+            .padding = if (pad_left > 0) .{ .left = pad_left } else .{},
         });
         if (open) {
             search_glass.paint(self.search_box, self.cx.allocator, focused);
+            self.search_box.setStyle(self.cx.allocator, .border, .{ .width = self.search_box.style.border.width, .radius = 13, .color = self.search_box.style.border.color });
         } else {
             shell.applyGlass(self.cx.allocator, self.search_box, null);
             self.search_box.setStyleInline(self.cx.allocator, .{ .background = ui.Color.TRANSPARENT, .border = .{ .radius = 12 } });
         }
-        self.header.setStyle(self.cx.allocator, .height, height);
     }
     fn syncSearchClear(self: *View) void {
         self.search_clear.setDisplay(if (self.search_open and self.search_value.peek().len != 0) .flex else .none);
@@ -251,7 +275,7 @@ pub const View = struct {
     fn animateSearch(self: *View) bool {
         if (!self.search_animating) return false;
         const target: f32 = if (self.search_open) @max(24, self.header.globalRect().w - header_icon_size - self.new_menu.wrapper.globalRect().w - 2 * self.header.style.gap) else 24;
-        const elapsed = @max(0, self.cx.frame_time_ms - self.search_start_ms);
+        const elapsed = @max(0, self.cx.eventTimeMs() - self.search_start_ms);
         const progress: f32 = if (ui.a11y.preferences.reduceMotion()) 1 else @floatCast(@min(1, elapsed / 200.0));
         const eased = 1 - (1 - progress) * (1 - progress);
         const width = self.search_start_width + (target - self.search_start_width) * eased;
@@ -259,12 +283,17 @@ pub const View = struct {
         if (changed) {
             self.search_width = width;
             self.search_box.setStyle(self.cx.allocator, .width, .{ .px = width });
+            if (self.search_open) {
+                const pad_left: f32 = if (width > 28) @min(8, (width - 28) * 0.5) else 0;
+                self.search_box.setStyleInline(self.cx.allocator, .{ .padding = if (pad_left > 0) .{ .left = pad_left } else .{} });
+            }
         }
         if (progress >= 1) {
             self.search_animating = false;
             if (self.search_open) {
                 self.header_leading.setStyle(self.cx.allocator, .width, .{ .px = header_icon_size });
                 self.search_box.setStyle(self.cx.allocator, .width, .{ .grow = .{ .min = 0 } });
+                self.search_box.setStyleInline(self.cx.allocator, .{ .padding = .{ .left = 8 } });
             } else {
                 self.paintSearch(false);
                 self.title.setDisplay(.flex);
@@ -344,6 +373,7 @@ pub const View = struct {
         self.tint.set(c.fg_2);
         self.hover.set(.{ .background = T.states().hover });
         self.full.setStyle(self.cx.allocator, .padding, S.full().padding.?);
+        self.list.setStyleInline(self.cx.allocator, S.list());
         self.paintSearch(self.cx.focus_manager.getFocused() == self.search.input_container);
         self.search.state.tokens = self.cx.tokens;
         self.search.state.placeholder_color = c.fg_2;
@@ -387,13 +417,13 @@ fn mountSearchInput(cx: *ui.Cx, scope: *ui.Scope, value: *ui.Signal([]const u8),
     const input = try ui.widgets.Input(.{ .value = value, .placeholder = "搜索主机、标签、地址…", .placeholder_color = T.current().fg_2, .embedded = true, .on_change = changed }).mountResult(scope, cx);
     input.node.meta.ownership.meta.test_id = id;
     input.node.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .fill(), .flex = 1, .min_width = 0, .justify = .center });
-    input.state.font_size = 11;
-    input.state.line_height = 16.5;
-    input.state.char_width = 11 * 0.6;
+    input.state.font_size = 12;
+    input.state.line_height = 18;
+    input.state.char_width = 12 * 0.6;
     input.state.dirty = true;
     if (input.state.text_display_node) |label| if (label.getText()) |old| {
         var next = old;
-        next.font_size = 11;
+        next.font_size = 12;
         next.font_weight = 400;
         next.line_height = 1.5;
         next.color = T.current().fg_2;
@@ -401,6 +431,73 @@ fn mountSearchInput(cx: *ui.Cx, scope: *ui.Scope, value: *ui.Signal([]const u8),
     };
     return input;
 }
+
+/// Single show/hide control for a left rail. It lives on the fixed title bar,
+/// above the rail column, so it stays put while the rail card appears and
+/// disappears; the icon, hint and accessible name always describe the action
+/// the next press performs.
+pub const RailToggle = struct {
+    cx: *ui.Cx,
+    button: *ui.Node,
+    wrapper: *ui.Node,
+    label: *ui.Node,
+    tint: *ui.Signal(?ui.Color),
+    shown: bool = true,
+    labels: ?Labels = null,
+
+    /// Rail-specific wording. The control reads out the action its next press
+    /// performs, so each rail names its own object and shortcut.
+    pub const Labels = struct { show: []const u8, hide: []const u8 };
+
+    pub fn mount(cx: *ui.Cx, scope: *ui.Scope, id: []const u8, click: ui.Handler(void)) !*RailToggle {
+        const tint = try scope.createSignal(?ui.Color, T.current().fg_2);
+        const hover = try scope.createSignal(?ui.BoxStyle, .{ .background = T.states().hover });
+        const button = try iconButton(cx, scope, "panel-left-close", "隐藏侧栏 ⌘B", id, S.railAction(24), tint, hover, click, null);
+        const popup = try mountHintAnchored(cx, scope, button, "隐藏侧栏 ⌘B", .bottom, null);
+        popup.content.meta.ownership.meta.test_id = "sidebar.collapse.hint";
+        const label = popup.content.children.items[0];
+        popup.wrapper.setStyleInline(cx.allocator, .{ .width = .{ .px = 24 }, .height = .{ .px = 24 }, .flex_shrink = 0 });
+        return scope.createState(RailToggle, .{ .cx = cx, .button = button, .wrapper = popup.wrapper, .label = label, .tint = tint });
+    }
+
+    /// `shown` is the rail's current presence, not the control's own state.
+    /// `labels` lets the owning rail supply its own wording and shortcut.
+    pub fn setShown(self: *RailToggle, shown: bool) void {
+        self.setLabels(shown, null);
+    }
+
+    pub fn setLabels(self: *RailToggle, shown: bool, labels: ?Labels) void {
+        const changed = self.shown != shown or !std.meta.eql(self.labels, labels);
+        self.shown = shown;
+        self.labels = labels;
+        if (!changed) return;
+        self.paint(T.current());
+        self.cx.requestRedraw();
+    }
+
+    pub fn retheme(self: *RailToggle) void {
+        const c = T.current();
+        self.tint.set(c.fg_2);
+        self.paint(c);
+        self.cx.requestRedraw();
+    }
+
+    fn paint(self: *RailToggle, colors: T.Colors) void {
+        const pair: Labels = self.labels orelse .{ .show = "显示侧栏 ⌘B", .hide = "隐藏侧栏 ⌘B" };
+        const hint_text = if (self.shown) pair.hide else pair.show;
+        const asset = if (self.shown) ui.icons.panel_left_close else ui.icons.panel_left_open;
+        if (asset.icon_id) |icon_id| if (asset.pickRep(16)) |rep| {
+            self.button.setIcon(.{ .icon_id = icon_id, .rep = rep, .tint = colors.fg_2 });
+        };
+        if (self.button.behavior.interaction.a11y) |*a11y| a11y.label = hint_text;
+        self.label.setTextContent(self.cx.allocator, hint_text) catch {};
+        self.label.setTextColor(colors.fg_1);
+        // One node, two roles: while the rail is visible this is the collapse
+        // entry, and while it is hidden it is the restore entry. Automation
+        // therefore never has to guess which control is on screen.
+        self.button.meta.ownership.meta.test_id = if (self.shown) "sidebar.collapse" else "sidebar.restore";
+    }
+};
 
 pub const HostAction = enum { copy, edit };
 pub const HostCallbacks = struct {
@@ -420,10 +517,11 @@ pub const HostRow = struct {
     node: *ui.Node,
     name: *ui.Node,
     trailing: *ui.Node,
-    has_jumps: bool,
-    route: *ui.Node,
-    route_icon: ?*ui.Node = null,
-    route_label: ?*ui.Node = null,
+    hops: usize,
+    icon_frame: *ui.Node,
+    chain_button: ?*ui.Node = null,
+    hops_badge: ?*ui.Node = null,
+    hops_label: ?*ui.Node = null,
     chain_hint: ?ui.widgets.popover.PopoverResult = null,
     actions: *ui.Node,
     dot: *ui.Node,
@@ -445,7 +543,7 @@ pub const HostRow = struct {
         const base = try scope.createSignal(ui.BoxStyle, S.host(data.selected, false));
         const hover = try scope.createSignal(?ui.BoxStyle, .{ .background = T.states().hover });
         const connect_tint = try scope.createSignal(?ui.Color, T.current().accent_ink);
-        const self = try scope.createState(HostRow, .{ .cx = cx, .node = undefined, .name = undefined, .trailing = undefined, .has_jumps = data.hops > 0, .route = undefined, .actions = undefined, .dot = undefined, .online = data.online, .forward = undefined, .forward_label = undefined, .selected = selected, .menu_open = menu_open, .base = base, .hover = hover, .callbacks = callbacks });
+        const self = try scope.createState(HostRow, .{ .cx = cx, .node = undefined, .name = undefined, .trailing = undefined, .hops = data.hops, .icon_frame = undefined, .actions = undefined, .dot = undefined, .online = data.online, .forward = undefined, .forward_label = undefined, .selected = selected, .menu_open = menu_open, .base = base, .hover = hover, .callbacks = callbacks });
         const node = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = try scope.createText(data.name, .{}), .base_style = base, .hover_style = ui.BoxStyle{}, .on_click = cx.on(HostRow, self, HostRow.select), .on_event = onEvent, .event_context = @as(?*anyopaque, self) }).mount(scope, cx);
         node.meta.ownership.meta.test_id = "sidebar.host";
         node.behavior.events.on_event_capture = captureStatusClick;
@@ -455,13 +553,53 @@ pub const HostRow = struct {
         self.menu_trigger = node;
         const content = try ui.box(cx, S.content(), .{});
         try node.appendChild(cx.allocator, content);
-        self.dot = try ui.iconTint(cx, data.icon orelse @import("session_icon.zig").resolve(data.kind), ui.Color.WHITE, S.icon(18));
+        const icon_frame = try ui.box(cx, S.hostIconFrame(), .{});
+        self.icon_frame = icon_frame;
+        self.dot = try ui.iconTint(cx, data.icon orelse @import("session_icon.zig").resolve(data.kind), ui.Color.WHITE, S.icon(S.host_icon_size));
         @import("session_icon.zig").refreshHostTint(self.dot);
         self.dot.meta.ownership.meta.test_id = "sidebar.host.icon";
-        try content.appendChild(cx.allocator, self.dot);
-        const metadata = try ui.box(cx, .{ .width = .{ .grow = .{ .min = 0 } }, .flex_shrink = 1, .height = .{ .px = 24 }, .direction = .row, .align_items = .center, .gap = 6, .min_width = 0 }, .{});
+        // The hop count is a bare superscript on the icon's top-right corner.
+        // The badge is a sibling of the icon button so the button's rounded
+        // clip never crops it, and it paints no chip over the artwork.
+        const hops_badge = try ui.box(cx, S.hostHopsBadge(), .{});
+        hops_badge.meta.ownership.meta.test_id = "sidebar.host.hops-badge";
+        var count: [24]u8 = undefined;
+        const hops_label = try ui.text(cx, try std.fmt.bufPrint(&count, "{d}", .{data.hops}), S.hostHopsText());
+        hops_label.meta.ownership.meta.test_id = "sidebar.host.hops";
+        try hops_badge.appendChild(cx.allocator, hops_label);
+        hops_badge.setDisplay(if (data.hops > 0) .flex else .none);
+        self.hops_badge = hops_badge;
+        self.hops_label = hops_label;
+        var chain_hint_text: []const u8 = "";
+        if (data.supports_route) {
+            // A bare 15x15 hit box, not a Button: the control shell adds its own
+            // padding and an empty content slot, which would push the artwork off
+            // the icon slot and break the corner badge geometry.
+            const chain = try ui.box(cx, S.hostChain(), .{});
+            chain.meta.ownership.meta.test_id = "sidebar.host.chain";
+            chain.setFocusable(true);
+            chain.behavior.events.on_event = chainEvent;
+            chain.behavior.events.event_context = @as(?*anyopaque, self);
+            try chain.appendChild(cx.allocator, self.dot);
+            try icon_frame.appendChild(cx.allocator, chain);
+            self.chain_button = chain;
+            const description = try chainHintText(cx.allocator, data);
+            defer cx.allocator.free(description);
+            chain_hint_text = (try scope.createText(description, .{})).peek();
+            // The host icon is the per-host entry to the live chain card; the
+            // corner badge only reports the hop count and never takes the pointer.
+            chain.behavior.interaction.a11y = .{ .role = .button, .label = "连接链路", .description = chain_hint_text };
+            const chain_hint = try mountHostChainHint(cx, scope, icon_frame, chain_hint_text, node);
+            self.chain_hint = chain_hint;
+            try content.appendChild(cx.allocator, chain_hint.wrapper);
+        } else {
+            try icon_frame.appendChild(cx.allocator, self.dot);
+            try content.appendChild(cx.allocator, icon_frame);
+        }
+        try icon_frame.appendChild(cx.allocator, hops_badge);
+        const metadata = try ui.box(cx, .{ .width = .{ .grow = .{ .min = 0 } }, .flex_shrink = 1, .height = .{ .px = 20 }, .direction = .row, .align_items = .center, .gap = 6, .min_width = 0 }, .{});
         const initial_weight: u16 = if (data.selected) 600 else 500;
-        const name = try ui.text(cx, data.name, S.text(12, initial_weight, false));
+        const name = try ui.text(cx, data.name, S.text(12.5, initial_weight, false));
         name.meta.ownership.meta.test_id = "sidebar.host.name";
         name.setStyleInline(cx.allocator, .{ .width = .{ .grow = .{ .min = 0 } }, .min_width = 0, .flex_shrink = 1, .overflow_hidden = true });
         self.name = name;
@@ -472,40 +610,12 @@ pub const HostRow = struct {
         var metadata_viewport = S.titleViewport();
         metadata_viewport.height = .{ .px = 24 };
         identity_hint.wrapper.setStyleInline(cx.allocator, metadata_viewport);
-        identity_hint.trigger.setStyleInline(cx.allocator, .{ .width = .{ .grow = .{ .min = 0 } }, .height = .fill(), .min_width = 0, .flex_shrink = 1, .overflow = .hidden });
+        identity_hint.trigger.setStyleInline(cx.allocator, .{ .width = .{ .grow = .{ .min = 0 } }, .height = .fill(), .min_width = 0, .flex_shrink = 1, .direction = .row, .align_items = .center, .overflow = .hidden });
         try content.appendChild(cx.allocator, identity_hint.wrapper);
         const trailing = try ui.box(cx, S.hostTrailing(), .{});
         self.trailing = trailing;
         trailing.meta.ownership.meta.test_id = "sidebar.host.trailing";
         try content.appendChild(cx.allocator, trailing);
-        const route = if (data.supports_route)
-            try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = "连接链路", .base_style = S.route(), .hover_style = hover, .on_event = chainEvent, .event_context = @as(?*anyopaque, self) }).mount(scope, cx)
-        else
-            try ui.box(cx, S.route(), .{});
-        self.route = route;
-        route.meta.ownership.meta.test_id = "sidebar.host.route";
-        var chain_hint_text: []const u8 = "";
-        if (data.supports_route) {
-            const icon = try ui.iconTintStyled(cx, ui.icons.get("route").?, T.current().fg_2, S.routeIcon());
-            icon.meta.ownership.meta.test_id = "sidebar.host.route-icon";
-            self.route_icon = icon;
-            try route.appendChild(cx.allocator, icon);
-            const badge = try ui.box(cx, S.routeBadge(), .{});
-            badge.meta.ownership.meta.test_id = "sidebar.host.route-badge";
-            var count: [24]u8 = undefined;
-            const hops = try ui.text(cx, try std.fmt.bufPrint(&count, "{d}", .{data.hops}), S.routeBadgeText());
-            hops.meta.ownership.meta.test_id = "sidebar.host.hops";
-            hops.setStyleInline(cx.allocator, .{ .width = .{ .px = 12 }, .height = .{ .px = 10 }, .flex_shrink = 0 });
-            try badge.appendChild(cx.allocator, hops);
-            try route.appendChild(cx.allocator, badge);
-            self.route_label = hops;
-            const description = try chainHintText(cx.allocator, data);
-            defer cx.allocator.free(description);
-            chain_hint_text = (try scope.createText(description, .{})).peek();
-            // The marker is the per-host entry to the live chain card. It stays
-            // a 24x24 transparent box; only the hit target and hint are added.
-            route.behavior.interaction.a11y = .{ .role = .button, .label = "连接链路", .description = chain_hint_text };
-        }
         self.forward = try ui.box(cx, .{ .width = .{ .px = S.forward_badge_width }, .height = .{ .px = 20 }, .direction = .row, .align_items = .center, .justify = .end, .flex_shrink = 0, .display = .none }, .{});
         self.forward.meta.ownership.meta.test_id = "sidebar.host.background";
         self.forward_label = try ui.text(cx, "", S.text(9, 500, true));
@@ -513,24 +623,16 @@ pub const HostRow = struct {
         try self.forward.appendChild(cx.allocator, self.forward_label);
         try trailing.appendChild(cx.allocator, self.forward);
         const actions = try ui.box(cx, S.hostConnect(), .{});
-        shell.markGlass(actions);
         self.actions = actions;
-        const connect_button = try iconButton(cx, scope, "play", "新标签连接", "sidebar.host.connect", S.action(S.host_connect_size), connect_tint, hover, cx.on(HostRow, self, HostRow.connect), swallowDoubleClick);
+        const connect_button = try iconButtonWithSize(cx, scope, "play", "新标签连接", "sidebar.host.connect", S.action(S.host_connect_size), 13, connect_tint, hover, cx.on(HostRow, self, HostRow.connect), swallowDoubleClick);
         try actions.appendChild(cx.allocator, try hint(cx, scope, connect_button, "新标签连接", .right));
         try trailing.appendChild(cx.allocator, actions);
-        if (data.supports_route) {
-            const chain_hint = try mountHostChainHint(cx, scope, route, chain_hint_text, node);
-            self.chain_hint = chain_hint;
-            try trailing.appendChild(cx.allocator, chain_hint.wrapper);
-        } else {
-            try trailing.appendChild(cx.allocator, route);
-        }
         const hovered = try ui.hooks.useHover(scope, node);
         const name_hover = try ui.hooks.useHover(scope, identity_hint.trigger);
         const connect_hover = try ui.hooks.useHover(scope, connect_button);
         const focus = try ui.hooks.useFocusState(scope, cx, node);
         const connect_focus = try ui.hooks.useFocusState(scope, cx, connect_button);
-        const route_focus = if (data.supports_route) (try ui.hooks.useFocusState(scope, cx, route)).focused else null;
+        const chain_focus = if (self.chain_button) |chain| (try ui.hooks.useFocusState(scope, cx, chain)).focused else null;
         if (self.chain_hint) |popup| try scope.createEffect(.{ .identity = identity_hint.open.?, .chain = popup.open.?, .was_chain = try scope.createState(bool, false) }, struct {
             fn run(ctx: anytype) void {
                 const chain = ctx.chain.get();
@@ -541,12 +643,12 @@ pub const HostRow = struct {
                 ctx.was_chain.* = chain;
             }
         }.run);
-        try scope.createEffect(.{ .self = self, .hovered = hovered, .name_hover = name_hover, .connect_hover = connect_hover, .focus = focus.focused, .focus_visible = focus.visible, .connect_focus = connect_focus.focused, .route_focus = route_focus, .connect_tint = connect_tint, .identity_open = identity_hint.open.?, .last_identity_focus = try scope.createState(bool, false), .theme = try cx.themeSignal(scope) }, struct {
+        try scope.createEffect(.{ .self = self, .hovered = hovered, .name_hover = name_hover, .connect_hover = connect_hover, .focus = focus.focused, .focus_visible = focus.visible, .connect_focus = connect_focus.focused, .chain_focus = chain_focus, .connect_tint = connect_tint, .identity_open = identity_hint.open.?, .last_identity_focus = try scope.createState(bool, false), .theme = try cx.themeSignal(scope) }, struct {
             fn run(ctx: anytype) void {
                 _ = ctx.theme.get();
                 const picked = ctx.self.selected.get();
-                const route_focused = if (ctx.route_focus) |focused| focused.get() else false;
-                const hot = ctx.hovered.get() or ctx.name_hover.get() or ctx.connect_hover.get() or ctx.focus.get() or ctx.connect_focus.get() or route_focused or ctx.self.menu_open.get();
+                const chain_focused = if (ctx.chain_focus) |focused| focused.get() else false;
+                const hot = ctx.hovered.get() or ctx.name_hover.get() or ctx.connect_hover.get() or ctx.focus.get() or ctx.connect_focus.get() or chain_focused or ctx.self.menu_open.get();
                 const identity_focus = ctx.focus_visible.get();
                 if (ctx.last_identity_focus.* != identity_focus) {
                     ctx.last_identity_focus.* = identity_focus;
@@ -554,8 +656,7 @@ pub const HostRow = struct {
                 }
                 // Explicit repaint: every themed surface below is rebuilt from
                 // its recipe, never from a previous-palette color match.
-                if (ctx.self.route_icon) |icon| _ = icon.setTint(T.current().fg_2);
-                if (ctx.self.route_label) |label| label.setTextColor(T.current().fg_2);
+                if (ctx.self.hops_label) |label| label.setTextColor(T.current().fg_2);
                 @import("session_icon.zig").refreshHostTint(ctx.self.dot);
                 ctx.self.actions.setStyleInline(ctx.self.cx.allocator, S.hostConnect());
                 ctx.connect_tint.set(T.current().accent_ink);
@@ -594,13 +695,10 @@ pub const HostRow = struct {
         if (self.node.behavior.interaction.a11y) |*props| props.description = if (badge) |value| @import("socks_background_model.zig").phaseLabel(value.phase) else null;
     }
     fn updateTrailing(self: *HostRow) void {
-        const show_route = self.chain_hint != null and (self.has_jumps or self.hot);
         const show_forward = self.forward_badge != null and !self.hot;
-        self.route.setDisplay(if (show_route) .flex else .none);
-        if (self.chain_hint) |popup| popup.wrapper.setDisplay(if (show_route) .flex else .none);
         self.forward.setDisplay(if (show_forward) .flex else .none);
         self.actions.setDisplay(if (self.hot) .flex else .none);
-        self.trailing.setDisplay(if (show_route or show_forward or self.hot) .flex else .none);
+        self.trailing.setDisplay(if (show_forward or self.hot) .flex else .none);
     }
     pub fn setOnline(self: *HostRow, online: bool) void {
         if (self.online == online) return;
@@ -627,15 +725,11 @@ pub const HostRow = struct {
             .click => |value| value,
             else => return .ignored,
         };
-        if (self.route.style.display == .none and self.forward.style.display == .none and self.actions.style.display == .none) return .ignored;
+        if (self.forward.style.display == .none and self.actions.style.display == .none) return .ignored;
         const trailing = self.trailing.globalRect();
         if (click.x < trailing.x or click.x >= trailing.x + trailing.w or click.y < trailing.y or click.y >= trailing.y + trailing.h) return .ignored;
         const actions = self.actions.globalRect();
         if (self.actions.style.display != .none and click.x >= actions.x and click.x < actions.x + actions.w and click.y >= actions.y and click.y < actions.y + actions.h) return .ignored;
-        // The chain marker owns its own click. Let the event reach it instead
-        // of swallowing it here as a generic pass-through status hit.
-        const route = self.route.globalRect();
-        if (self.route.style.display != .none and click.x >= route.x and click.x < route.x + route.w and click.y >= route.y and click.y < route.y + route.h) return .ignored;
         // A pass-through status node may hit the row itself. Capture must run
         // before Button's target on_click; a bubble handler would be too late.
         return .handled;
@@ -735,7 +829,7 @@ pub const GroupRow = struct {
 
         root.meta.ownership.meta.test_id = "sidebar.group.card";
         const self = try scope.createState(GroupRow, .{ .cx = cx, .root = root, .header = undefined, .members = undefined, .actions = undefined, .reference = data.reference, .bridge = bridge, .collapsed = data.collapsed, .chevron = undefined, .name = undefined, .identity_dot = undefined, .color = data.color, .menu = undefined, .menu_hover = try scope.createSignal(?ui.BoxStyle, .{ .background = T.states().hover }), .count = data.count });
-        const header_hover = try scope.createSignal(?ui.BoxStyle, .{ .background = T.current().overlay });
+        const header_hover = try scope.createSignal(?ui.BoxStyle, .{ .background = T.states().hover });
         const header = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = try scope.createText(data.name, .{}), .base_style = S.group(), .hover_style = header_hover, .on_click = cx.on(GroupRow, self, GroupRow.toggle), .on_event = groupEvent, .event_context = @as(?*anyopaque, self) }).mount(scope, cx);
         header.meta.ownership.meta.test_id = "sidebar.group";
         setFocusRing(header);
@@ -750,7 +844,7 @@ pub const GroupRow = struct {
         const identity_dot = try ui.box(cx, .{ .width = .{ .px = 5 }, .height = .{ .px = 5 }, .background = data.color orelse T.current().fg_3, .border = .{ .radius = 3 }, .flex_shrink = 0 }, .{});
         self.identity_dot = identity_dot;
         try content.appendChild(cx.allocator, identity_dot);
-        const name = try text(cx, content, data.name, 11.5, 600, true);
+        const name = try text(cx, content, data.name, 11, 600, true);
         name.setStyleInline(cx.allocator, .{ .width = .fill(), .min_width = 0, .flex = 1 });
         self.name = name;
 
@@ -772,13 +866,13 @@ pub const GroupRow = struct {
         self.actions = actions;
         const plus = try iconButton(cx, scope, "plus", "组内新建主机", "sidebar.group.new", S.action(24), tint, hover, cx.on(GroupRow, self, GroupRow.newHost), swallowDoubleClick);
         if (bridge.new_host == null) plus.behavior.interaction.focusable = false;
-        try actions.appendChild(cx.allocator, plus);
+        try actions.appendChild(cx.allocator, try hint(cx, scope, plus, "组内新建主机", .right));
         const menu = try ui.widgets.Popover(.{ .group = @import("floating_surface.zig").workspace_popup, .trigger = .click, .position = .bottom_start, .close_on_escape = true, .close_on_outside_click = true, .width = @as(f32, 258), .max_width = @as(f32, 258), .max_height = @as(f32, group_menu_height) }).mount(scope, cx);
         menu.content.setStyleInline(cx.allocator, S.menu(group_menu_height));
         menu.content.meta.ownership.meta.test_id = "sidebar.group.menu";
         self.menu = menu;
         const more = try iconButton(cx, scope, "ellipsis", "更多分组操作", "sidebar.group.more", S.action(24), tint, hover, null, swallowDoubleClick);
-        try menu.trigger.appendChild(cx.allocator, more);
+        try menu.trigger.appendChild(cx.allocator, try hint(cx, scope, more, "更多分组操作", .right));
         try actions.appendChild(cx.allocator, menu.wrapper);
         try trailing.appendChild(cx.allocator, actions);
         const caption = try std.fmt.allocPrint(cx.allocator, "资产组 · {s}", .{data.name});
@@ -826,7 +920,10 @@ pub const GroupRow = struct {
                 ctx.self.identity_dot.setBackground(ctx.self.color orelse T.current().fg_3);
                 ctx.tint.set(T.current().fg_2);
                 ctx.hover.set(.{ .background = T.current().well });
-                ctx.header_hover.set(.{ .background = T.current().overlay });
+                ctx.header_hover.set(.{ .background = T.states().hover });
+                ctx.self.header.setStyle(ctx.self.cx.allocator, .height, .{ .px = S.groupHeight() });
+                ctx.self.members.setStyleInline(ctx.self.cx.allocator, S.members());
+                ctx.guide.setStyleInline(ctx.self.cx.allocator, S.groupGuide());
                 ctx.guide.setBackground(S.groupGuideColor());
                 paint(ctx.self.menu.content, ctx.self.cx.allocator, S.menu(group_menu_height));
                 if (ctx.self.menu_caption.getText()) |caption_text| {
@@ -1004,6 +1101,9 @@ fn mountHintAnchored(cx: *ui.Cx, scope: *ui.Scope, node: *ui.Node, value: []cons
     }
     label.setStyleInline(cx.allocator, .{ .max_width = 300 });
     try popup.trigger.appendChild(cx.allocator, node);
+    // Keep the wrapped control's own slot so a tight row never shrinks the hint
+    // shell to zero and steals its neighbours' hit area.
+    popup.wrapper.setStyleInline(cx.allocator, @import("control_hint.zig").slotStyle(node));
     const focus = try ui.hooks.useFocusState(scope, cx, node);
     const last = try scope.createState(bool, false);
     try scope.createEffect(.{ .cx = cx, .focus = focus.visible, .open = popup.open.?, .last = last, .theme = try cx.themeSignal(scope), .content = popup.content, .label = label }, struct {

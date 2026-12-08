@@ -49,19 +49,30 @@ test "background SOCKS sidebar badge preserves row geometry route actions and co
     const row = try V.HostRow.mount(h.cx, h.scope, .{ .name = "后台主机", .detail = "root@192.0.2.1:22", .route = "本机 → 跳板 → 后台主机", .hops = 1, .online = false, .forward = .{ .port = 65535, .phase = .listening } }, .{ .context = &capture, .select = Capture.select, .connect = Capture.connect, .menu = Capture.menu, .action = Capture.hostAction });
     try column.appendChild(h.cx.allocator, row.node);
     h.frames();
-    try std.testing.expectEqual(@as(f32, 36), row.node.globalRect().h);
-    try std.testing.expectApproxEqAbs(V.styles.forward_badge_width + V.styles.host_action_gap + row.route.globalRect().w, row.trailing.globalRect().w, 0.1);
+    try std.testing.expectEqual(@as(f32, 30), row.node.globalRect().h);
+    try std.testing.expectApproxEqAbs(V.styles.forward_badge_width, row.trailing.globalRect().w, 0.1);
     try std.testing.expectEqualStrings(":65535后台", row.forward_label.getText().?.content);
-    try std.testing.expect(row.forward.style.display == .flex and row.route.style.display == .flex);
-    const route_with_forward = row.route.globalRect();
+    try std.testing.expect(row.forward.style.display == .flex and row.actions.style.display == .none);
     const name_with_forward = row.name.globalRect();
-    try std.testing.expect(row.forward.globalRect().x + row.forward.globalRect().w <= route_with_forward.x);
+    // One jump: the bare digit sits above the host icon's top-right corner and
+    // never covers the artwork, so the badge paints no chip behind it.
+    const icon_rect = row.dot.globalRect();
+    const hops_rect = row.hops_badge.?.globalRect();
+    try std.testing.expect(row.hops_badge.?.isDisplayedInTree());
+    // The digit hugs the corner: it reaches past the icon edge without covering
+    // the artwork, and keeps clear of the host name.
+    try std.testing.expect(hops_rect.x + hops_rect.w > icon_rect.x + icon_rect.w);
+    try std.testing.expect(hops_rect.x > icon_rect.x + icon_rect.w - 1.5);
+    try std.testing.expect(hops_rect.x + hops_rect.w <= row.name.globalRect().x);
+    try std.testing.expect(hops_rect.y < icon_rect.y);
+    try std.testing.expect(hops_rect.y + hops_rect.h <= icon_rect.y + icon_rect.h / 2);
+    try std.testing.expectEqual(ui.Color.TRANSPARENT, row.hops_badge.?.getBackground());
     try std.testing.expect(ui.Color.eql(T.current().fg_2, row.dot.getIcon().?.tint));
     try std.testing.expect(ui.Color.eql(T.current().ok_ink, row.forward_label.getText().?.color));
     row.setMenuOpen(true);
     h.frames();
     try std.testing.expect(row.forward.style.display == .none and row.actions.style.display == .flex);
-    try std.testing.expectApproxEqAbs(route_with_forward.x, row.route.globalRect().x, 0.1);
+    try std.testing.expectApproxEqAbs(@as(f32, V.styles.host_connect_size), row.trailing.globalRect().w, 0.1);
     try std.testing.expectApproxEqAbs(name_with_forward.w + V.styles.forward_badge_width - V.styles.host_connect_size, row.name.globalRect().w, 0.1);
     row.setMenuOpen(false);
     h.frames();
@@ -78,9 +89,8 @@ test "background SOCKS sidebar badge preserves row geometry route actions and co
     try std.testing.expectEqualStrings("连接中", row.forward_label.getText().?.content);
     row.setForwardBadge(null);
     h.frames();
-    try std.testing.expect(row.forward.style.display == .none and row.route.style.display == .flex);
-    try std.testing.expectApproxEqAbs(route_with_forward.x, row.route.globalRect().x, 0.1);
-    try std.testing.expectApproxEqAbs(row.route.globalRect().w, row.trailing.globalRect().w, 0.1);
+    try std.testing.expect(row.forward.style.display == .none and row.actions.style.display == .none);
+    try std.testing.expect(row.trailing.style.display == .none);
 }
 const Capture = struct {
     selected: usize = 0,
@@ -198,7 +208,7 @@ fn firstText(node: *ui.Node) ?*ui.Node {
     for (node.children.items) |child| if (firstText(child)) |result| return result;
     return null;
 }
-test "sidebar native chrome gives host names the unused width and keeps route badges right aligned" {
+test "sidebar native chrome gives host names the unused width and keeps hover actions right aligned" {
     var c: Capture = .{};
     const h = try H.init();
     defer h.deinit();
@@ -209,38 +219,49 @@ test "sidebar native chrome gives host names the unused width and keeps route ba
     const row = try V.HostRow.mount(h.cx, h.scope, .{ .name = "prod-eu-central-db-master-01", .detail = "root@10.0.0.1:22", .route = "本机 → 跳板 → 目标", .hops = 2, .online = true }, .{ .context = &c, .select = Capture.select, .connect = Capture.connect, .menu = Capture.menu, .action = Capture.hostAction });
     try list.appendChild(h.cx.allocator, row.node);
     h.frames();
-    try std.testing.expect(row.route.style.display == .flex);
+    try std.testing.expect(row.hops_badge.?.isDisplayedInTree());
     try std.testing.expectApproxEqAbs(@as(f32, 238), v.root.globalRect().w, 0.1);
     try std.testing.expectApproxEqAbs(@as(f32, 24), v.search_box.globalRect().h, 0.1);
-    try std.testing.expectApproxEqAbs(v.header.globalRect().y, v.search_box.globalRect().y, 0.1);
-    try std.testing.expectApproxEqAbs(@as(f32, 36), row.node.globalRect().h, 0.1);
+    try std.testing.expectApproxEqAbs(v.header.globalRect().y, v.search_box.globalRect().y - 2, 0.1);
+    try std.testing.expectApproxEqAbs(@as(f32, 30), row.node.globalRect().h, 0.1);
     const before = row.name.globalRect().w;
-    const route_x = row.route.globalRect().x;
     try std.testing.expect(find(row.node, "sidebar.host.protocol") == null);
     const rect = row.node.globalRect();
-    try std.testing.expectApproxEqAbs(rect.x + rect.w - V.styles.content().padding.?.right, route_x + row.route.globalRect().w, 0.1);
+    try std.testing.expectApproxEqAbs(rect.x + rect.w - V.styles.content().padding.?.right, row.name.globalRect().x + row.name.globalRect().w, 0.1);
     h.cx.handleMouseMove(rect.x + 20, rect.y + 12);
     h.frames();
-    try std.testing.expectEqual(@as(@TypeOf(row.route.style.display), .flex), row.route.style.display);
+    try std.testing.expectEqual(@as(@TypeOf(row.actions.style.display), .flex), row.actions.style.display);
     try std.testing.expectEqual(V.styles.hostConnect().background.?, row.actions.getBackground());
-    try std.testing.expect(!row.actions.style.glass_params().?.capture_current_target);
+    try std.testing.expectEqual(@as(u8, 0), row.actions.getBackground().a);
+    try std.testing.expect(row.actions.style.glass_params() == null);
     try std.testing.expect(find(row.node, "sidebar.host.protocol") == null);
-    try std.testing.expectApproxEqAbs(before - V.styles.host_connect_size - V.styles.host_action_gap, row.name.globalRect().w, 0.1);
-    try std.testing.expectApproxEqAbs(route_x, row.route.globalRect().x, 0.1);
+    // Idle rows carry no trailing slot, so hovering only gives up the connect
+    // action plus the content gap that the slot brings with it.
+    try std.testing.expectApproxEqAbs(before - V.styles.host_connect_size - V.styles.content().gap.?, row.name.globalRect().w, 0.1);
+    try std.testing.expectApproxEqAbs(rect.x + rect.w - V.styles.content().padding.?.right, row.trailing.globalRect().x + row.trailing.globalRect().w, 0.1);
     h.click(find(row.node, "sidebar.host.connect").?);
     try std.testing.expectEqual(@as(usize, 1), c.connected);
     try std.testing.expect(find(row.node, "sidebar.host.edit") == null);
     try std.testing.expect(find(row.node, "sidebar.host.copy") == null);
     try std.testing.expectEqual(@as(usize, 0), c.selected);
     try std.testing.expectEqual(@as(usize, 1), c.connected);
-    const collapse = find(v.root, "sidebar.collapse").?;
+    // Docked chrome keeps the single show/hide control on the fixed title bar,
+    // so the rail card no longer carries a copy of it.
+    try std.testing.expect(find(v.root, "sidebar.collapse") == null);
+    try std.testing.expect(!find(v.root, "sidebar.collapse.card").?.isDisplayedInTree());
+    v.setImmersive(true);
+    h.frames();
+    const collapse = find(v.root, "sidebar.collapse.card").?;
+    try std.testing.expect(collapse.isDisplayedInTree());
     try std.testing.expectApproxEqAbs(@as(f32, 6), collapse.globalRect().y, 0.1);
     h.click(collapse);
     try std.testing.expectEqual(@as(usize, 1), c.collapsed);
+    v.setImmersive(false);
+    h.frames();
     h.click(find(v.root, "sidebar.footer.new").?);
     try std.testing.expectEqual(@as(usize, 1), c.new_host);
 }
-test "sidebar host route status never activates the row connection" {
+test "sidebar direct host hides the hop badge and keeps the chain entry off the row tail" {
     const h = try H.init();
     defer h.deinit();
     const column = try ui.box(h.cx, .{ .width = .{ .px = 212 }, .height = .fill(), .direction = .column }, .{});
@@ -249,21 +270,24 @@ test "sidebar host route status never activates the row connection" {
     const row = try V.HostRow.mount(h.cx, h.scope, .{ .name = "ScaleX40-AI01", .detail = "root@127.0.0.1:1", .route = "本机 → 主机", .hops = 0, .online = false }, .{ .context = &capture, .select = Capture.select, .connect = Capture.connect, .menu = Capture.menu });
     try column.appendChild(h.cx.allocator, row.node);
     h.frames();
-    try std.testing.expect(!row.route.isDisplayedInTree());
+    // Zero jumps: no corner badge and no row-tail marker at rest.
+    try std.testing.expect(!row.hops_badge.?.isDisplayedInTree());
+    try std.testing.expect(row.chain_button.?.isDisplayedInTree());
+    try std.testing.expect(!row.trailing.isDisplayedInTree());
     try std.testing.expect(!row.actions.isDisplayedInTree());
     const name_width = row.name.globalRect().w;
     const r = row.node.globalRect();
     try std.testing.expectApproxEqAbs(r.x + r.w - V.styles.content().padding.?.right, row.name.globalRect().x + name_width, 0.1);
     h.cx.handleMouseMove(r.x + 20, r.y + r.h / 2);
     h.frames();
-    try std.testing.expect(row.route.style.display == .flex);
+    try std.testing.expect(row.actions.style.display == .flex);
     try std.testing.expect(name_width > row.name.globalRect().w);
-    const route = row.route.globalRect();
-    const count = find(row.node, "sidebar.host.hops").?.globalRect();
-    const action = row.actions.globalRect();
-    for ([_]f32{ route.x + 4, count.x + count.w / 2, (action.x + action.w + route.x) / 2 }) |x| {
-        h.cx.handleMouseDown(x, route.y + route.h / 2, .{});
-        h.cx.handleMouseUp(x, route.y + route.h / 2);
+    try std.testing.expect(!row.hops_badge.?.isDisplayedInTree());
+    // The host icon opens the live chain card instead of selecting the row.
+    const icon = row.chain_button.?.globalRect();
+    for ([_]f32{ icon.x + 2, icon.x + icon.w / 2, icon.x + icon.w - 1 }) |x| {
+        h.cx.handleMouseDown(x, icon.y + icon.h / 2, .{});
+        h.cx.handleMouseUp(x, icon.y + icon.h / 2);
         h.frames();
         try std.testing.expectEqual(@as(usize, 0), capture.selected);
         try std.testing.expectEqual(@as(usize, 0), capture.connected);
@@ -277,13 +301,13 @@ test "sidebar host route status never activates the row connection" {
     h.cx.setFocus(null);
     h.cx.handleMouseMove(800, 700);
     h.frames();
-    try std.testing.expect(!row.route.isDisplayedInTree());
+    try std.testing.expect(!row.actions.isDisplayedInTree());
     row.setForwardBadge(.{ .port = 8080, .phase = .listening });
     h.frames();
-    try std.testing.expect(row.forward.isDisplayedInTree() and !row.route.isDisplayedInTree());
+    try std.testing.expect(row.forward.isDisplayedInTree() and !row.actions.isDisplayedInTree());
     row.setForwardBadge(null);
     h.frames();
-    try std.testing.expect(!row.forward.isDisplayedInTree() and !row.route.isDisplayedInTree());
+    try std.testing.expect(!row.forward.isDisplayedInTree() and !row.actions.isDisplayedInTree());
 }
 
 test "sidebar host route marker names the chain and its hop count" {
@@ -298,12 +322,16 @@ test "sidebar host route marker names the chain and its hop count" {
     const direct = try V.HostRow.mount(h.cx, h.scope, .{ .name = "直连主机", .detail = "root@192.0.2.2:22", .route = "本机 → 直连主机", .hops = 0, .online = false }, callbacks);
     try column.appendChild(h.cx.allocator, direct.node);
     h.frames();
-    try std.testing.expectEqualStrings("连接链路 · 经 1 台跳板\n本机 → 跳板 → ScaleX40-AI01\n点击查看连接链路", routed.route.behavior.interaction.a11y.?.description.?);
-    try std.testing.expectEqualStrings("连接链路 · 直连\n本机 → 直连主机\n点击查看连接链路", direct.route.behavior.interaction.a11y.?.description.?);
-    try std.testing.expect(routed.route.behavior.interaction.a11y.?.role == .button);
+    try std.testing.expectEqualStrings("连接链路 · 经 1 台跳板\n本机 → 跳板 → ScaleX40-AI01\n点击查看连接链路", routed.chain_button.?.behavior.interaction.a11y.?.description.?);
+    try std.testing.expectEqualStrings("连接链路 · 直连\n本机 → 直连主机\n点击查看连接链路", direct.chain_button.?.behavior.interaction.a11y.?.description.?);
+    try std.testing.expect(routed.chain_button.?.behavior.interaction.a11y.?.role == .button);
+    // The hop count is a corner badge on the host icon, so the row tail stays empty.
+    try std.testing.expectEqualStrings("1", find(routed.node, "sidebar.host.hops").?.getText().?.content);
+    try std.testing.expect(routed.hops_badge.?.isDisplayedInTree());
+    try std.testing.expect(!direct.hops_badge.?.isDisplayedInTree());
 }
 
-test "sidebar host route marker hints on hover and opens the chain without selecting" {
+test "sidebar host icon hints on hover and opens the chain without selecting" {
     const h = try H.init();
     defer h.deinit();
     const column = try ui.box(h.cx, .{ .width = .{ .px = 212 }, .height = .fill(), .direction = .column }, .{});
@@ -312,8 +340,8 @@ test "sidebar host route marker hints on hover and opens the chain without selec
     const row = try V.HostRow.mount(h.cx, h.scope, .{ .name = "ScaleX40-AI01", .detail = "root@192.0.2.1:22", .route = "本机 → 跳板 → ScaleX40-AI01", .hops = 1, .online = true }, .{ .context = &capture, .select = Capture.select, .connect = Capture.connect, .menu = Capture.menu, .action = Capture.hostAction, .chain = Capture.chain });
     try column.appendChild(h.cx.allocator, row.node);
     h.frames();
-    const route = row.route.globalRect();
-    h.cx.handleMouseMove(route.x + route.w / 2, route.y + route.h / 2);
+    const icon = row.chain_button.?.globalRect();
+    h.cx.handleMouseMove(icon.x + icon.w / 2, icon.y + icon.h / 2);
     for (0..40) |_| h.frames();
     var tooltip_visible = false;
     for (h.cx.overlay_stack.layers) |entry| if (entry) |layer| {
@@ -322,12 +350,12 @@ test "sidebar host route marker hints on hover and opens the chain without selec
     try std.testing.expect(tooltip_visible);
     const label = firstText(row.chain_hint.?.content) orelse return error.MissingChainHint;
     try std.testing.expect(std.mem.indexOf(u8, label.getText().?.content, "点击查看连接链路") != null);
-    h.click(row.route);
+    h.click(row.chain_button.?);
     try std.testing.expectEqual(@as(usize, 1), capture.chains);
     try std.testing.expectEqual(@as(usize, 0), capture.selected);
     try std.testing.expectEqual(@as(usize, 0), capture.connected);
-    try std.testing.expect(row.route.behavior.interaction.focusable);
-    h.cx.setFocus(row.route);
+    try std.testing.expect(row.chain_button.?.behavior.interaction.focusable);
+    h.cx.setFocus(row.chain_button.?);
     h.cx.handleKeyDown(.@"return", .{});
     h.cx.handleKeyDown(.space, .{});
     h.frames();
@@ -345,13 +373,13 @@ test "sidebar chain retains long UTF8 paths and describes SFTP capability" {
     const row = try V.HostRow.mount(h.cx, h.scope, .{ .name = "数据库", .detail = "ops@db", .route = route, .hops = 3, .online = false }, .{ .context = &capture, .select = Capture.select, .connect = Capture.connect, .menu = Capture.menu });
     try h.root.appendChild(h.cx.allocator, row.node);
     h.frames();
-    const description = row.route.behavior.interaction.a11y.?.description.?;
+    const description = row.chain_button.?.behavior.interaction.a11y.?.description.?;
     try std.testing.expect(std.mem.indexOf(u8, description, route) != null);
     try std.testing.expect(std.mem.endsWith(u8, description, "点击查看连接链路"));
     const file = try V.HostRow.mount(h.cx, h.scope, .{ .protocol = "sftp", .name = "文件", .detail = "ops@files", .route = "本机 → 文件", .hops = 0, .online = true }, .{ .context = &capture, .select = Capture.select, .connect = Capture.connect, .menu = Capture.menu });
     try h.root.appendChild(h.cx.allocator, file.node);
     h.frames();
-    try std.testing.expect(std.mem.endsWith(u8, file.route.behavior.interaction.a11y.?.description.?, "SFTP 暂不支持查看实时连接链路"));
+    try std.testing.expect(std.mem.endsWith(u8, file.chain_button.?.behavior.interaction.a11y.?.description.?, "SFTP 暂不支持查看实时连接链路"));
 }
 
 test "sidebar host hover exposes only connect without activating the row" {
@@ -402,7 +430,7 @@ test "sidebar native group menu freezes revision and never changes persistent co
     row.root.setStyleInline(h.cx.allocator, .{ .width = .{ .px = 208 } });
     try h.root.appendChild(h.cx.allocator, row.root);
     h.frames();
-    try std.testing.expectApproxEqAbs(@as(f32, 28), row.header.globalRect().h, 0.1);
+    try std.testing.expectApproxEqAbs(@as(f32, 24), row.header.globalRect().h, 0.1);
     h.click(row.header);
     try std.testing.expectEqual(reference, c.group.?);
     try std.testing.expectEqual(V.GroupAction.toggle_collapsed, c.group_action.?);
@@ -574,7 +602,8 @@ test "sidebar native retained chrome and rows follow three themes and global mat
     const row = try V.HostRow.mount(h.cx, h.scope, .{ .name = "主机", .detail = "ops@10.0.0.1:22", .route = "本机 → 主机", .hops = 0, .online = false, .selected = true }, .{ .context = &capture, .select = Capture.select, .connect = Capture.connect, .menu = Capture.menu, .action = Capture.hostAction });
     try list.appendChild(h.cx.allocator, row.node);
     try std.testing.expectEqualStrings("0", find(row.node, "sidebar.host.hops").?.getText().?.content);
-    try std.testing.expect(firstIcon(row.route) != null);
+    try std.testing.expect(!row.hops_badge.?.isDisplayedInTree());
+    try std.testing.expect(firstIcon(row.chain_button.?) != null);
     const publication = try h.cx.bindState(@import("ui/shell_styles.zig").ThemePublication, .{});
     const node_id = row.node.id;
     for ([_]T.Name{ .light, .sauber, .dark }) |name| {
@@ -584,7 +613,7 @@ test "sidebar native retained chrome and rows follow three themes and global mat
         try std.testing.expectEqual(T.current().surface_1, v.root.getBackground());
         try std.testing.expectEqual(ui.Color.TRANSPARENT, v.search_box.getBackground());
         try std.testing.expectEqual(V.styles.hostSelection(), row.node.getBackground());
-        const badge = find(row.node, "sidebar.host.route-badge").?;
+        const badge = find(row.node, "sidebar.host.hops-badge").?;
         const count = find(row.node, "sidebar.host.hops").?;
         try std.testing.expectEqual(ui.Color.TRANSPARENT, badge.getBackground());
         try std.testing.expectEqual(T.current().fg_2, count.getText().?.color);
@@ -624,6 +653,8 @@ test "sidebar search expands in header with saved hosts" {
     const initial_x = toggle.globalRect().x;
     try std.testing.expect(toggle.globalRect().x < new_button.globalRect().x);
     try std.testing.expect(v.search.node.style.display == .none);
+    const header_y_before = v.header.globalRect().y;
+    const header_h_before = v.header.globalRect().h;
     const toggle_rect = toggle.globalRect();
     h.cx.handleMouseDown(toggle_rect.x + toggle_rect.w / 2, toggle_rect.y + toggle_rect.h / 2, .{});
     h.cx.handleMouseUp(toggle_rect.x + toggle_rect.w / 2, toggle_rect.y + toggle_rect.h / 2);
@@ -632,6 +663,8 @@ test "sidebar search expands in header with saved hosts" {
     h.cx.bindFrameClock();
     _ = h.cx.render();
     try std.testing.expect(v.search_box.globalRect().w > 24 and v.search_box.globalRect().w < 185);
+    try std.testing.expectApproxEqAbs(header_y_before, v.header.globalRect().y, 0.1);
+    try std.testing.expectApproxEqAbs(header_h_before, v.header.globalRect().h, 0.1);
     h.frames();
     try std.testing.expect(v.search.node.style.display == .flex);
     try std.testing.expectEqual(v.search.input_container, h.cx.focus_manager.getFocused().?);
@@ -646,9 +679,9 @@ test "sidebar search expands in header with saved hosts" {
         try std.testing.expectApproxEqAbs(new_action.x - 6, search.x + search.w, 0.1);
         try std.testing.expectApproxEqAbs(header.x + header.w, new_action.x + new_action.w, 0.1);
     }
-    try std.testing.expectEqual(@import("ui/search_glass.zig").style(16, true).background.?, v.search_box.getBackground());
-    try std.testing.expectEqual(@as(f32, 32), v.search_box.globalRect().h);
-    try std.testing.expectEqual(@as(f32, 16), v.search_box.style.border.radius);
+    try std.testing.expectEqual(@import("ui/search_glass.zig").style(13, true).background.?, v.search_box.getBackground());
+    try std.testing.expectEqual(@as(f32, 26), v.search_box.globalRect().h);
+    try std.testing.expectEqual(@as(f32, 13), v.search_box.style.border.radius);
     try std.testing.expectEqual(T.current().accent.withAlpha(112), v.search_box.style.border.color);
     try std.testing.expect(!v.search_box.style.glass_params().?.capture_current_target);
     v.search_value.set("demo");
@@ -679,9 +712,9 @@ test "sidebar native precise empty state keeps new host footer at bottom" {
     const button = find(v.empty, "sidebar.empty.new").?;
     const rect = button.globalRect();
     try std.testing.expectApproxEqAbs(@as(f32, 8), rect.x, 0.1);
-    try std.testing.expectApproxEqAbs(@as(f32, 758), rect.y, 0.1);
+    try std.testing.expectApproxEqAbs(@as(f32, 762), rect.y, 0.1);
     try std.testing.expectApproxEqAbs(@as(f32, 222), rect.w, 0.1);
-    try std.testing.expectApproxEqAbs(@as(f32, 34), rect.h, 0.1);
+    try std.testing.expectApproxEqAbs(@as(f32, 30), rect.h, 0.1);
     try std.testing.expectApproxEqAbs(@as(f32, 2), v.root.globalRect().h - rect.y - rect.h, 0.1);
     try std.testing.expect(find(button.parent.?, "sidebar.footer.frame") == null);
     const icon = firstIcon(button).?.globalRect();
@@ -702,7 +735,7 @@ test "sidebar native precise empty state keeps new host footer at bottom" {
     const narrow = button.globalRect();
     try std.testing.expect(explanation.globalRect().h > 18);
     try std.testing.expectEqual(id, button.id);
-    try std.testing.expectApproxEqAbs(@as(f32, 34), narrow.h, 0.1);
+    try std.testing.expectApproxEqAbs(@as(f32, 30), narrow.h, 0.1);
     try std.testing.expectApproxEqAbs(@as(f32, 204), narrow.w, 0.1);
     try std.testing.expectApproxEqAbs(@as(f32, 2), card.y + card.h - narrow.y - narrow.h, 0.1);
     h.click(button);
@@ -749,7 +782,7 @@ test "sidebar native workspace actual groups search captured assets and collapse
     for (workspace.group_headers.items) |group| try std.testing.expectApproxEqAbs(@as(f32, 218), group.globalRect().w, 0.1);
     for (workspace.host_rows.items) |row| {
         try std.testing.expectApproxEqAbs(@as(f32, 206), row.node.globalRect().w, 0.1);
-        try std.testing.expectApproxEqAbs(@as(f32, 36), row.node.globalRect().h, 0.1);
+        try std.testing.expectApproxEqAbs(@as(f32, 30), row.node.globalRect().h, 0.1);
         try std.testing.expect(row.name_node.globalRect().w > 0);
     }
     chrome.root.setDisplay(.none);
@@ -824,41 +857,42 @@ test "main workspace sidebar follows V4 measured group search and footer geometr
         const row = try V.HostRow.mount(h.cx, h.scope, .{ .name = "Captured target", .detail = "audit@127.0.0.1:1", .route = "本机 → Captured target", .hops = 0, .online = false }, .{ .context = &capture, .select = Capture.select, .connect = Capture.connect, .menu = Capture.menu, .action = Capture.hostAction });
         try group.members.appendChild(h.cx.allocator, row.node);
         h.frames();
-        try std.testing.expectApproxEqAbs(@as(f32, 55), view.search_box.globalRect().y, 0.1);
+        // The rail card starts on the content card's top edge, so its header
+        // only clears the card's own inner padding, not the title bar.
+        try std.testing.expectApproxEqAbs(@as(f32, 11), view.search_box.globalRect().y, 0.1);
         try std.testing.expectApproxEqAbs(@as(f32, 24), view.search_box.globalRect().w, 0.1);
         try std.testing.expect(view.search.node.style.display == .none);
         try std.testing.expectEqual(T.current().fg_2, view.search.state.placeholder_color.?);
         try std.testing.expectApproxEqAbs(@as(f32, 10), group.root.globalRect().x, 0.1);
-        try std.testing.expectApproxEqAbs(@as(f32, 91), group.root.globalRect().y, 0.1);
+        try std.testing.expectApproxEqAbs(@as(f32, 49), group.root.globalRect().y, 0.1);
         try std.testing.expectApproxEqAbs(@as(f32, 218), group.root.globalRect().w, 0.1);
         try std.testing.expectEqual(ui.Color.TRANSPARENT, group.root.getBackground());
         try std.testing.expectApproxEqAbs(firstIcon(view.header).?.globalRect().x, firstIcon(group.header).?.globalRect().x, 0.1);
         try std.testing.expectApproxEqAbs(@as(f32, 22), row.node.globalRect().x, 0.1);
         try std.testing.expectApproxEqAbs(@as(f32, 206), row.node.globalRect().w, 0.1);
-        try std.testing.expectApproxEqAbs(@as(f32, 36), row.node.globalRect().h, 0.1);
+        try std.testing.expectApproxEqAbs(@as(f32, 30), row.node.globalRect().h, 0.1);
         const guide = find(group.members, "sidebar.group.guide").?.globalRect();
         try std.testing.expectApproxEqAbs(@as(f32, 15.5), guide.x, 0.1);
-        try std.testing.expectApproxEqAbs(group.header.globalRect().y + 37, guide.y, 0.1);
-        try std.testing.expectApproxEqAbs(row.node.globalRect().y + 18, guide.y + guide.h, 0.1);
+        try std.testing.expectApproxEqAbs(group.header.globalRect().y + 31, guide.y, 0.1);
+        try std.testing.expectApproxEqAbs(row.node.globalRect().y + 15, guide.y + guide.h, 0.1);
         try std.testing.expect(find(row.node, "sidebar.host.protocol") == null);
         try std.testing.expectEqualStrings("0", find(row.node, "sidebar.host.hops").?.getText().?.content);
         try std.testing.expectEqual(T.current().fg_3, find(group.header, "sidebar.group.count").?.getText().?.color);
         try std.testing.expect(row.trailing.style.display == .none);
-        try std.testing.expect(!row.route.isDisplayedInTree());
+        try std.testing.expect(!row.hops_badge.?.isDisplayedInTree());
 
         const width = row.name.globalRect().w;
         row.setMenuOpen(true);
         h.frames();
         try std.testing.expect(row.actions.style.display == .flex);
-        try std.testing.expect(row.route.style.display == .flex);
         try std.testing.expect(width > row.name.globalRect().w);
-        try std.testing.expectApproxEqAbs(row.route.globalRect().w + V.styles.host_action_gap + V.styles.host_connect_size, row.trailing.globalRect().w, 0.1);
+        try std.testing.expectApproxEqAbs(@as(f32, V.styles.host_connect_size), row.trailing.globalRect().w, 0.1);
         const footer = find(view.root, "sidebar.footer.new").?;
         try std.testing.expect(find(footer.parent.?, "sidebar.footer.frame") == null);
         try std.testing.expectApproxEqAbs(@as(f32, 218), footer.globalRect().w, 0.1);
         try std.testing.expectEqual(V.styles.footer().background.?, footer.getBackground());
-        try std.testing.expectApproxEqAbs(@as(f32, 750), footer.globalRect().y, 0.1);
-        try std.testing.expectApproxEqAbs(@as(f32, 34), footer.globalRect().h, 0.1);
+        try std.testing.expectApproxEqAbs(@as(f32, 754), footer.globalRect().y, 0.1);
+        try std.testing.expectApproxEqAbs(@as(f32, 30), footer.globalRect().h, 0.1);
         try std.testing.expectApproxEqAbs(@as(f32, 10), view.root.globalRect().h - footer.globalRect().y - footer.globalRect().h, 0.1);
     }
 }
@@ -884,14 +918,14 @@ test "sidebar production mount keeps a centered glass new connection action" {
     // matte style, 0 under native glass). Compare against the recipe the footer
     // is built from instead of pinning one style's value.
     try std.testing.expectEqual(V.styles.footer().border.?.width, footer.style.border.width);
-    try std.testing.expectEqual(@as(f32, 10), footer.style.border.radius);
-    try std.testing.expect(!footer.style.glass_params().?.capture_current_target);
+    try std.testing.expectEqual(@as(f32, 8), footer.style.border.radius);
+    try std.testing.expect(footer.style.glass_params().?.capture_current_target);
     try std.testing.expectEqual(@as(f32, 0), focus.focus_width);
     const rect = footer.globalRect();
     const icon = firstIcon(footer).?.globalRect();
     const label = firstText(footer).?.globalRect();
     try std.testing.expectApproxEqAbs(@as(f32, 218), rect.w, 0.1);
-    try std.testing.expectApproxEqAbs(@as(f32, 34), rect.h, 0.1);
+    try std.testing.expectApproxEqAbs(@as(f32, 30), rect.h, 0.1);
     try std.testing.expectApproxEqAbs(rect.x + rect.w / 2, (icon.x + label.x + label.w) / 2, 1);
     try std.testing.expect(h.cx.svg_textures.loader == null);
 }
@@ -1022,8 +1056,8 @@ test "sidebar icons share Tab artwork and keep source colours across session sta
             row.setOnline(false);
             h.frames();
             try std.testing.expectEqual(host_ink, row.dot.getIcon().?.tint);
-            try std.testing.expectApproxEqAbs(@as(f32, 18), row.dot.globalRect().w, 0.1);
-            try std.testing.expectApproxEqAbs(@as(f32, 18), row.dot.globalRect().h, 0.1);
+            try std.testing.expectApproxEqAbs(@as(f32, 15), row.dot.globalRect().w, 0.1);
+            try std.testing.expectApproxEqAbs(@as(f32, 15), row.dot.globalRect().h, 0.1);
         }
     }
 }
@@ -1175,13 +1209,18 @@ test "reported input typography and narrow host hover geometry" {
         h.cx.handleMouseMove(rect.x + 10, rect.y + 10);
         h.frames();
         const actions = row.actions.globalRect();
-        const route = row.route.globalRect();
-        try std.testing.expect(actions.x + actions.w + 3.9 <= route.x);
         try std.testing.expect(find(row.node, "sidebar.host.protocol") == null);
-        try std.testing.expect(row.route.style.display == .flex);
+        try std.testing.expect(row.actions.style.display == .flex);
         try std.testing.expect(row.name.globalRect().w > 0);
         try std.testing.expect(row.name.globalRect().x + row.name.globalRect().w <= actions.x + 0.1);
-        try std.testing.expectApproxEqAbs(rect.x + rect.w - V.styles.content().padding.?.right, route.x + route.w, 0.1);
+        try std.testing.expectApproxEqAbs(rect.x + rect.w - V.styles.content().padding.?.right, actions.x + actions.w, 0.1);
+        // A two-digit hop count still fits the icon corner inside the row and
+        // never reaches the host name.
+        try std.testing.expect(row.hops_badge.?.isDisplayedInTree());
+        const badge = row.hops_badge.?.globalRect();
+        try std.testing.expect(badge.x + badge.w <= rect.x + rect.w);
+        try std.testing.expect(badge.y >= rect.y);
+        try std.testing.expect(badge.x + badge.w <= row.name.globalRect().x);
         h.cx.handleMouseMove(800, 700);
         h.frames();
     }
@@ -1248,10 +1287,10 @@ test "sidebar theme state selection acquired after focus survives focused paint 
         const row = try V.HostRow.mount(h.cx, h.scope, .{ .name = "主机", .detail = "fixture@192.0.2.1", .route = "本机", .hops = 0, .online = false }, .{ .context = &capture, .select = Capture.select, .connect = Capture.connect, .menu = Capture.menu, .action = Capture.hostAction });
         try h.root.appendChild(h.cx.allocator, row.node);
         h.frames();
-        try std.testing.expect(!row.route.isDisplayedInTree());
+        try std.testing.expect(!row.actions.isDisplayedInTree());
         h.cx.setFocus(row.node);
         h.frames();
-        try std.testing.expect(row.route.style.display == .flex);
+        try std.testing.expect(row.actions.style.display == .flex);
         const focused = row.node.getBackground();
         row.setSelected(true);
         h.frames();
@@ -1259,12 +1298,12 @@ test "sidebar theme state selection acquired after focus survives focused paint 
         try std.testing.expect(row.node.behavior.interaction.a11y.?.selected);
         try std.testing.expect(!row.node.style.glass_params().?.capture_current_target);
         try std.testing.expect(!ui.Color.eql(focused, row.node.getBackground()));
-        h.cx.setFocus(row.route);
+        h.cx.setFocus(row.chain_button.?);
         h.frames();
-        try std.testing.expect(row.route.isDisplayedInTree() and row.actions.isDisplayedInTree());
+        try std.testing.expect(row.actions.isDisplayedInTree());
         h.cx.clearFocus();
         h.frames();
-        try std.testing.expect(!row.route.isDisplayedInTree() and !row.actions.isDisplayedInTree());
+        try std.testing.expect(!row.actions.isDisplayedInTree());
         try std.testing.expectEqual(V.styles.hostSelection(), row.node.getBackground());
         const selection = V.styles.hostSelection();
         const opacity = @as(f32, @floatFromInt(selection.a)) / 255;
@@ -1289,4 +1328,20 @@ test "sidebar selected host follows material transparency" {
     try std.testing.expectEqual(@as(u8, 255), V.styles.hostSelection().a);
     _ = T.setMaterialParameters(100, 0);
     try std.testing.expectEqual(T.states().selected.a, V.styles.hostSelection().a);
+}
+
+test "sidebar host row vertically centers host name with OS icon" {
+    const h = try H.init();
+    defer h.deinit();
+    const column = try ui.box(h.cx, .{ .width = .{ .px = 208 }, .height = .fill(), .direction = .column }, .{});
+    try h.root.appendChild(h.cx.allocator, column);
+    var capture: Capture = .{};
+    const row = try V.HostRow.mount(h.cx, h.scope, .{ .name = "ScaleX40-AI01", .detail = "root@192.0.2.1:22", .route = "本机 → ScaleX40-AI01", .hops = 0, .online = false }, .{ .context = &capture, .select = Capture.select, .connect = Capture.connect, .menu = Capture.menu, .action = Capture.hostAction });
+    try column.appendChild(h.cx.allocator, row.node);
+    h.frames();
+    const dot_rect = row.dot.globalRect();
+    const name_rect = row.name.globalRect();
+    const dot_center_y = dot_rect.y + dot_rect.h / 2;
+    const name_center_y = name_rect.y + name_rect.h / 2;
+    try std.testing.expect(@abs(dot_center_y - name_center_y) <= 0.5);
 }

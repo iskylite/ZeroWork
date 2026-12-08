@@ -42,9 +42,22 @@ for(const theme of ['dark','light','empty']){
   await clickTestId('workspace.empty.choose');await sleep(250);await visible(theme==='empty'?'wizard.cancel':'quick.connect');await key('escape');await sleep(100);
   report.checks.push(`${theme}: home action opens ${theme==='empty'?'new connection':'original quick connection'}`);
   if(theme==='empty')continue;
-  const side=await visible('workspace.sidebar');assert.equal(side.rect.w,300);assert.equal((await query('sidebar.host')).filter(shown).length,5);
+  // The rail keeps the shared 238pt column at comfortable density.
+  const side=await visible('workspace.sidebar');assert.equal(side.rect.w,238);assert.equal((await query('sidebar.host')).filter(shown).length,5);
   const row=(await query('sidebar.host')).filter(shown)[1];await mouseMove(row.rect.x+40,row.rect.y+18);await sleep(100);await visible('sidebar.host.connect');assert.equal((await query('sidebar.host.copy')).length,0);assert.equal((await query('sidebar.host.edit')).length,0);assert.deepEqual((await query('sidebar.host.hops')).filter(shown).map(n=>n.text),['1','2']);await capture(`${theme}-hover`);
-  await clickTestId('sidebar.group');await sleep(200);assert.equal((await query('sidebar.host')).filter(shown).length,2);await clickTestId('sidebar.group');
+  // A collapsed group clips its members instead of destroying them, so the
+  // proof is that the following group moves up into the freed space. Click the
+  // retained header's own rect: the id resolves to the first retained row, which
+  // is not necessarily the one on screen after a rebuild.
+  const groupAt=async()=>(await query('sidebar.group')).filter(shown)[0].rect;
+  const secondGroupBefore=(await query('sidebar.group')).filter(shown)[1].rect.y;
+  let head=await groupAt();
+  await clickAt(head.x+head.w/2,head.y+head.h/2);await sleep(700);
+  const secondGroupAfter=(await query('sidebar.group')).filter(shown)[1].rect.y;
+  assert(secondGroupAfter < secondGroupBefore-50, `collapsing a group reclaims its members' space: ${secondGroupBefore} -> ${secondGroupAfter}`);
+  head=await groupAt();
+  await clickAt(head.x+head.w/2,head.y+head.h/2);await sleep(700);
+  assert.equal((await query('sidebar.group')).filter(shown)[1].rect.y, secondGroupBefore);
   await clickTestId('workspace.empty.local');await sleep(600);await visible('workspace.sidebar');await capture(`${theme}-local`);
   await clickTestId('sidebar.collapse');await sleep(150);assert(!(await query('workspace.sidebar')).some(shown));await clickTestId('sidebar.restore');await sleep(150);await visible('workspace.sidebar');
   report.checks.push(`${theme}: colour host fixtures, connect hover action with copy/edit shortcuts absent, independent groups, local session keeps sidebar, manual sidebar toggle`);

@@ -861,7 +861,9 @@ async function wide() {
   await h.waitFor(async () => (await visible(editorId)).rect.w < full.node.rect.w - 200 || null, 10000);
   // In compact Notes a visible library is a modal overlay, not an inert sidebar.
   if (await exists('notes.navigation.dismiss')) {
-    await click('notes.navigation.toggle');
+    // Compact Notes uses its own dismiss entry; the docked title-bar control
+    // is what collapses the whole-column rail.
+    await click(await exists('notes.navigation.toggle') ? 'notes.navigation.toggle' : 'sidebar.collapse');
     await h.waitFor(async () => !await exists('notes.navigation.dismiss') || null, 10000);
   }
   const narrowed = await visible(editorId);

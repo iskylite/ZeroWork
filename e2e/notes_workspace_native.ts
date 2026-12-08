@@ -69,23 +69,36 @@ async function openNotes() {
 async function mainGeometry(label: string) {
   const workspace = await visible('notes.workspace'), nav = await visible('notes.navigation'), scroll = await visible('notes.document.scroll');
   const titlebar = await visible('workspace.titlebar'), tabs = await visible('workspace.tabs.capsule');
-  assert(Math.abs(nav.rect.x - 12) < 1 && Math.abs(nav.rect.y - 12) < 1, 'Note rail shares full-height host bounds');
+  // Both rail and content start below the fixed title bar, on the same line.
+  assert(Math.abs(nav.rect.x - titlebar.rect.x) < 1, 'Note rail shares the host rail column');
+  assert(nav.rect.y > titlebar.rect.y + titlebar.rect.h, 'rail starts below the fixed title bar');
+  assert(Math.abs(nav.rect.y - workspace.rect.y) < 1, 'rail and content share the same top edge');
   assert(Math.abs(nav.rect.y + nav.rect.h - workspace.rect.y - workspace.rect.h) < 1, 'rail and content share bottom edge');
-  assert(Math.abs(workspace.rect.x - nav.rect.x - nav.rect.w - 24) < 1, 'content uses common host rail gutter');
-  assert(Math.abs(titlebar.rect.x - workspace.rect.x) < 1, 'tabs start in the content column beside the full-height rail');
-  assert(tabs.rect.x >= nav.rect.x + nav.rect.w + 23, 'tabs remain outside traffic-light rail');
+  // Both cards sit in the same row, so their gutter is the shell's body gap.
+  assert(Math.abs(workspace.rect.x - nav.rect.x - nav.rect.w - 12) < 1, 'content uses the shell body gutter: ' + JSON.stringify({ nav: nav.rect, workspace: workspace.rect }));
+  assert(Math.abs(titlebar.rect.x - nav.rect.x) < 1, 'title bar spans the whole window row');
+  assert(Math.abs(tabs.rect.x - workspace.rect.x) < 1, 'tabs start in the content column');
+  assert(Math.abs(tabs.rect.y - titlebar.rect.y) < 1, 'tabs stay on the fixed title bar row');
   const labelNode = flatten(nav).find(n => n.text === '笔记库');
-  assert(labelNode && Math.abs(labelNode.rect.y + labelNode.rect.h / 2 - 79) < 1, 'library title follows shared system-button safe area');
+  // The rail header sits its own inner padding below the card top; it no longer
+  // reserves a traffic-light safe area inside the card.
+  assert(labelNode && Math.abs(labelNode.rect.y + labelNode.rect.h / 2 - (nav.rect.y + 23)) < 1, 'library title sits its own header row below the card top');
   assert(!await exists('workspace.sidebar'), 'host rail hidden in Note tab');
   assert(!await exists('workspace.sidebar.restore'), 'host restore control hidden in Note tab');
   assert(Math.abs(nav.rect.w - 238) < 2, 'same default left rail width as host pages');
   assert(Math.abs(scroll.rect.x - workspace.rect.x) < 1, 'document fills the independent content column');
-  assert(Math.abs(scroll.rect.y - workspace.rect.y - 52) < 1, 'standalone breadcrumb toolbar matches floating height');
+  // The document toolbar owns its own measured row; the scroll area starts
+  // exactly below it instead of reserving a hard-coded header height.
+  const toolbar = await visible('notes.document.toolbar');
+  assert(Math.abs(scroll.rect.y - (workspace.rect.y + toolbar.rect.h)) < 1, 'document scroll starts below the toolbar row');
   const breadcrumb = await visible('notes.breadcrumb.library');
-  assert(Math.abs(breadcrumb.rect.y + breadcrumb.rect.h / 2 - workspace.rect.y - 26) < 1, 'breadcrumb shares floating vertical center');
+  assert(Math.abs(breadcrumb.rect.y + breadcrumb.rect.h / 2 - (toolbar.rect.y + toolbar.rect.h / 2)) < 1, 'breadcrumb shares the toolbar vertical center');
   if (await exists('notes.title')) {
+    // The reading column is a centered 820pt measure inside the content card,
+    // so its left edge is independent of the toolbar's own inner padding.
     const title = await visible('notes.title');
-    assert(Math.abs(title.rect.x - breadcrumb.rect.x) < 1, 'breadcrumb text and document text share left edge');
+    assert(Math.abs(title.rect.w - 820) < 2, 'document uses the readable measure');
+    assert(Math.abs(title.rect.x + title.rect.w / 2 - (workspace.rect.x + workspace.rect.w / 2)) < 2, 'document measure stays centered in the content column');
   }
   assert(scroll.rect.x + scroll.rect.w <= workspace.rect.x + workspace.rect.w + 2);
   report.geometry[label] = { workspace: workspace.rect, tree: nav.rect, document: scroll.rect, breadcrumb: breadcrumb.rect };
@@ -138,7 +151,9 @@ try {
   const editor = await visible('notes.editor.active');
   assert.equal((await h.inputState('notes.editor.active')).buffer, body);
   report.checks.push('missing last-document pointer selects most recently updated valid document');
-  await click('notes.navigation.toggle');
+  // The single title-bar control toggles whichever rail owns the column, so
+  // the notes rail no longer carries a duplicate inside its own card.
+  await click('sidebar.collapse');
   await h.waitFor(async () => !await exists('notes.navigation') || null, 5000);
   assert(!await exists('workspace.sidebar'));
   await press('b', { cmd: true, alt: true }); await visible('notes.navigation');
@@ -158,8 +173,10 @@ try {
   await h.waitFor(async () => (await visible('notes.workspace')).rect.w < 900 || null);
   if (!await exists('notes.navigation')) await press('b', { cmd: true, alt: true });
   const tight = await visible('notes.workspace'), tightNav = await visible('notes.navigation');
-  assert(Math.abs(tightNav.rect.x - 12) < 1 && Math.abs(tightNav.rect.y - 12) < 1, 'minimum-size window keeps the common full-height rail');
-  assert(Math.abs(tight.rect.x - tightNav.rect.x - tightNav.rect.w - 24) < 1, 'narrow content follows shared gutter');
+  const tightBar = await visible('workspace.titlebar');
+  assert(Math.abs(tightNav.rect.x - tightBar.rect.x) < 1 && tightNav.rect.y > tightBar.rect.y + tightBar.rect.h, 'minimum-size window keeps the rail on the fixed bar line');
+  assert(Math.abs(tight.rect.y - tightNav.rect.y) < 1, 'narrow rail and content share the same top edge');
+  assert(Math.abs(tight.rect.x - tightNav.rect.x - tightNav.rect.w - 12) < 1, 'narrow content follows the shell gutter');
   const tightDocument = await visible('notes.document.scroll');
   assert(tightDocument.rect.w > 360, 'minimum-size window retains a usable editor');
   report.geometry.compact = { workspace: tight.rect, tree: tightNav.rect };

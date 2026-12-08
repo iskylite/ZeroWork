@@ -177,6 +177,7 @@ pub const View = struct {
                         self.selected_more = if (key == .down) (self.selected_more + 1) % len else (self.selected_more + len - 1) % len;
                         const row = self.more_rows.items[self.selected_more];
                         self.cx.setFocus(row.button);
+                        self.paintSelection();
                         ui.widgets.scroll_area.scrollIntoView(self.more_scroll, self.more_content, row.button, .nearest);
                     }
                 },
@@ -235,6 +236,13 @@ pub const View = struct {
     fn paintSelection(self: *View) void {
         for (self.saved_rows.items, 0..) |row, index| {
             const selected = self.selected_saved == index;
+            if (row.style) |style| style.set(S.rowSelected(selected));
+            if (row.hover) |hover| hover.set(S.rowHover(selected));
+            if (row.button.behavior.interaction.a11y) |*a11y| a11y.selected = selected;
+        }
+        const in_more = if (self.more_popup.open) |open| open.peek() else false;
+        for (self.more_rows.items, 0..) |row, index| {
+            const selected = in_more and self.selected_more == index;
             if (row.style) |style| style.set(S.rowSelected(selected));
             if (row.hover) |hover| hover.set(S.rowHover(selected));
             if (row.button.behavior.interaction.a11y) |*a11y| a11y.selected = selected;
@@ -340,6 +348,7 @@ pub const View = struct {
         self.more_suppressed = false;
         self.selected_more = 0;
         self.more_popup.show.invoke();
+        self.paintSelection();
         if (self.more_rows.items.len > 0) self.cx.setFocus(self.more_rows.items[0].button);
     }
     pub fn setAll(self: *View, entries: []const Saved) !void {
@@ -355,12 +364,14 @@ pub const View = struct {
         ui.widgets.scroll_area.setScrollY(self.more_scroll, self.more_content, 0);
         for (entries) |entry| {
             const cell = try scope.createState(SavedAction, .{ .view = self, .owner = entry.owner });
-            const button = try ui.widgets.Button(.{ .label = try scope.createText(entry.name, .{}), .icon_asset = entry.icon, .icon_size = @as(f32, 14), .variant = .ghost, .base_style = S.row(), .hover_style = self.hover_style, .on_click = self.cx.on(SavedAction, cell, SavedAction.choose) }).mount(scope, self.cx);
-            button.setStyleInline(self.cx.allocator, S.row());
+            const style = try scope.createSignal(ui.BoxStyle, S.rowSelected(false));
+            const hover = try scope.createSignal(?ui.BoxStyle, S.rowHover(false));
+            const button = try ui.widgets.Button(.{ .label = try scope.createText(entry.name, .{}), .icon_asset = entry.icon, .icon_size = @as(f32, 14), .variant = .ghost, .base_style = style, .hover_style = hover, .on_click = self.cx.on(SavedAction, cell, SavedAction.choose) }).mount(scope, self.cx);
+            button.setStyleInline(self.cx.allocator, .{ .justify = .start });
             button.meta.ownership.meta.test_id = "session.menu.more.host";
             @import("sidebar_view.zig").setFocusRing(button);
             try self.more_content.appendChild(self.cx.allocator, button);
-            try self.more_rows.append(self.cx.allocator, .{ .owner = entry.owner, .button = button, .label = button, .icon = firstIcon(button) orelse button });
+            try self.more_rows.append(self.cx.allocator, .{ .owner = entry.owner, .button = button, .label = button, .icon = firstIcon(button) orelse button, .style = style, .hover = hover });
         }
         if (entries.len == 0) {
             const empty = try ui.text(self.cx, "暂无更多最近连接", S.label());

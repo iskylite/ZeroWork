@@ -3,7 +3,7 @@ pub const theme = @import("app_theme.zig");
 pub const width: f32 = 240;
 // HTML inset5 plus its 1px transparent border = 6 logical pixels.
 pub fn panel() ui.BoxStyle {
-    return .{ .width = .{ .px = width }, .height = .{ .fit = .{} }, .direction = .column, .gap = 0, .padding = ui.Padding.all(6), .background = theme.current().overlay, .glass = theme.popoverGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 11 }, .shadow = .{ .blur = 24, .offset_y = 8, .color = theme.current().shadow } };
+    return .{ .width = .{ .px = width }, .height = .{ .fit = .{} }, .direction = .column, .gap = 0, .padding = ui.Padding.all(6), .background = theme.current().overlay, .glass = theme.popoverGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 11 }, .shadow = .{ .blur = 24, .offset_y = 8, .color = theme.current().shadow }, .overflow_hidden = true };
 }
 pub fn row() ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .px = 33 }, .padding = .{ .left = 10, .right = 10 }, .direction = .row, .align_items = .center, .justify = .start, .gap = 9, .font_size = 11, .font_weight = 400, .background = ui.Color.TRANSPARENT, .border = .{ .width = 0, .radius = 7 }, .flex_shrink = 0 };
@@ -13,18 +13,17 @@ pub fn row() ui.BoxStyle {
 pub fn rowSelected(selected: bool) ui.BoxStyle {
     var style = row();
     if (!selected) return style;
-    style.background = theme.popupSelection();
-    style.glass = theme.tabSelectionGlass();
+    style.background = @import("search_glass.zig").readableCoat(theme.popupSelection(), 225);
     style.border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 7 };
     return style;
 }
-/// Hover layer for a row: a selected row keeps its glass thumb, an idle row only
-/// takes the plain hover wash.
+/// Hover layer for a row: a selected row keeps its selection face, an idle row
+/// only takes the plain hover wash.
 pub fn rowHover(selected: bool) ?ui.BoxStyle {
-    return .{ .background = if (selected) theme.states().selected_hover else theme.states().hover, .glass = if (selected) theme.tabSelectionGlass() else null };
+    return .{ .background = if (selected) theme.states().selected_hover else theme.states().hover };
 }
 pub fn highlight() ui.BoxStyle {
-    return .{ .position = .absolute, .inset = .{ .left = .{ .px = 0 }, .right = .{ .px = 0 }, .top = .{ .px = 0 }, .bottom = .{ .px = 0 } }, .width = .fill(), .height = .fill(), .background = theme.popupSelection(), .glass = theme.tabSelectionGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 7 }, .hit_behavior = .pass_through };
+    return .{ .position = .absolute, .inset = .{ .left = .{ .px = 0 }, .right = .{ .px = 0 }, .top = .{ .px = 0 }, .bottom = .{ .px = 0 } }, .width = .fill(), .height = .fill(), .background = @import("search_glass.zig").readableCoat(theme.popupSelection(), 225), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 7 }, .hit_behavior = .pass_through };
 }
 pub fn rowContent() ui.BoxStyle {
     return .{ .width = .fill(), .height = .fill(), .direction = .row, .align_items = .center, .gap = 9, .min_width = 0 };

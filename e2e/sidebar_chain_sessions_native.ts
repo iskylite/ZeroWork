@@ -49,8 +49,8 @@ async function marker(name: string) {
   const host = await row(name);
   await h.mouseMove(host.rect.x + 30, host.rect.y + host.rect.h / 2);
   await h.sleep(120);
-  const target = flat(await row(name)).find(n => n.test_id === 'sidebar.host.route' && shown(n));
-  assert(target?.focusable, 'The marker is a focusable native Button');
+  const target = flat(await row(name)).find(n => n.test_id === 'sidebar.host.chain' && shown(n));
+  assert(target?.focusable, 'The host icon is a focusable native Button');
   return target;
 }
 async function openChain(name: string, expectedName: string) {
@@ -143,11 +143,11 @@ try {
   const keyboardMarker = await marker('Chain-SFTP');
   await clickNode(keyboardMarker);
   await h.key('tab', {shift: true});
-  assert.notEqual((await h.focused()).test_id, 'sidebar.host.route');
+  assert.notEqual((await h.focused()).test_id, 'sidebar.host.chain');
   await h.key('tab');
-  assert.equal((await h.focused()).test_id, 'sidebar.host.route', 'Tab reaches the route marker');
+  assert.equal((await h.focused()).test_id, 'sidebar.host.chain', 'Tab reaches the host icon chain entry');
   for (const key of ['return', 'space']) {
-    assert.equal((await h.focused()).test_id, 'sidebar.host.route');
+    assert.equal((await h.focused()).test_id, 'sidebar.host.chain');
     const before = await state();
     assert((await h.key(key)).ok);
     const after = await state();

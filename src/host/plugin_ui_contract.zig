@@ -175,6 +175,10 @@ pub const RendererInstance = struct {
         /// Borrow the precise native-titlebar client control while its rail
         /// is hosted. The host never reserves the rail's traffic-light area.
         workspace_rail_toggle_node: ?*const fn (*anyopaque) ?*ui.Node = null,
+        /// Wording for the shell's single rail control while this rail owns the
+        /// column. The plugin owns its own name and shortcut; null falls back
+        /// to the host rail's wording.
+        workspace_rail_toggle_label: ?*const fn (ctx: *anyopaque, shown: bool) []const u8 = null,
     };
 };
 pub const ConnectionStatus = struct {

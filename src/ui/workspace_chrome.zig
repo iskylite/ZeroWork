@@ -55,6 +55,7 @@ pub const View = struct {
         S.titleToolbarButton(cx.allocator, button);
         button.meta.ownership.meta.test_id = "toolbar.expand";
         try capsule.appendChild(cx.allocator, button);
+        _ = try @import("control_hint.zig").attach(cx, scope, button, "展开全部工具", .{});
         try bar.appendChild(cx.allocator, capsule);
         capsule.setDisplay(.none);
         self.more = capsule;
@@ -189,8 +190,11 @@ pub const View = struct {
         if (self.chromeBar().style.display == .none) return if (immersive_changed) .needs_layout else .done;
         if (self.workspace.active_tab) |index| {
             if (index < self.workspace.tabs.items.len) {
-                const local = self.workspace.isLocalSession(self.workspace.tabs.items[index].id);
                 const active_id = self.workspace.model.active;
+                // A group tab owns the group overview, never one member's local
+                // identity card, so the remote identity trigger stays visible.
+                const grouped = if (active_id) |id| self.workspace.groupIdByTab(id) != null else false;
+                const local = !grouped and self.workspace.isLocalSession(self.workspace.tabs.items[index].id);
                 var active_rect: ?ui.ComputedRect = null;
                 for (self.workspace.tab_nodes.items) |tab| if (tab.tab_id == active_id) {
                     active_rect = tab.node.globalRect();
@@ -345,6 +349,7 @@ test "immersive toolbar expands content, reveals on top hot zone and tab switch,
     const group = try ui.boxStyled(cx, S.titleFloating, .{});
     const btn = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.settings, .a11y_label = "设置" }).mount(scope, cx);
     try group.appendChild(a, btn);
+    _ = try @import("control_hint.zig").attach(cx, scope, btn, "设置", .{});
     try actions.appendChild(a, group);
     try controls.appendChild(a, tabs);
     try controls.appendChild(a, try ui.spacer(cx));
@@ -434,4 +439,50 @@ test "immersive toolbar expands content, reveals on top hot zone and tab switch,
     try std.testing.expectApproxEqAbs(@as(f32, 1.0), view.reveal_amount, 0.001);
     try std.testing.expect(view.compact);
     try std.testing.expectEqual(.flex, view.more.style.display);
+}
+
+test "title bar chrome inserts theme trigger before hint-wrapped settings button without InvalidAnchor" {
+    const a = std.testing.allocator;
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(1000, 640);
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+
+    const root = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .direction = .column }, .{});
+    cx.root = root;
+    const title_bar = try ui.boxStyled(cx, S.title, .{});
+    const controls = try ui.box(cx, .{ .width = .fill(), .direction = .row, .align_items = .center, .gap = 6 }, .{});
+    const tabs = try ui.boxStyled(cx, S.tabCapsule, .{});
+    const tab_strip = try ui.box(cx, .{ .direction = .row }, .{});
+    try tabs.appendChild(a, tab_strip);
+    const actions = try ui.hstack(cx, .{ .gap = 8, .height = .{ .px = 36 }, .align_items = .center, .flex_shrink = 0 }, .{});
+    const group = try ui.boxStyled(cx, S.titleFloating, .{});
+    const settings_btn = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.settings, .a11y_label = "偏好设置" }).mount(scope, cx);
+    try group.appendChild(a, settings_btn);
+    const settings_wrapper = try @import("control_hint.zig").attach(cx, scope, settings_btn, "偏好设置", .{});
+    try actions.appendChild(a, group);
+    try controls.appendChild(a, tabs);
+    try controls.appendChild(a, try ui.spacer(cx));
+    try controls.appendChild(a, actions);
+    try title_bar.appendChild(a, controls);
+    const content = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .flex = 1 }, .{});
+    const sidebar = try ui.box(cx, .{ .display = .none }, .{});
+    const empty = try ui.box(cx, .{ .display = .none }, .{});
+    try root.appendChild(a, title_bar);
+    try root.appendChild(a, content);
+    try root.appendChild(a, sidebar);
+    try root.appendChild(a, empty);
+
+    const theme_btn = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.palette, .a11y_label = "全局主题" }).mount(scope, cx);
+    try std.testing.expectError(error.InvalidAnchor, group.insertChildBefore(a, theme_btn, settings_btn));
+    const anchor = @import("control_hint.zig").slotIn(group, settings_btn);
+    try group.insertChildBefore(a, theme_btn, anchor);
+    try std.testing.expectEqual(theme_btn, group.children.items[0]);
+    try std.testing.expectEqual(settings_wrapper, group.children.items[1]);
+
+    var settings: @import("../config/config.zig").Config = .{};
+    const workspace = try Workspace.init(a, cx, scope, std.testing.io, &settings, "", sidebar, tab_strip, content, empty);
+    _ = try View.mount(cx, scope, workspace, controls, tabs, actions, .{group});
+    _ = cx.render();
 }

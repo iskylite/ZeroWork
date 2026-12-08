@@ -42,6 +42,25 @@ pub const outer = comfortable.outer;
 pub const gap = comfortable.gap;
 pub const card_radius = comfortable.card_radius;
 pub const title_height: f32 = 36;
+
+/// Immersive chrome floats the title bar over the content and hides it, so the
+/// columns below run to the window top again and the rails have to clear the
+/// traffic lights with their own inner padding. The shell publishes this once
+/// per frame; every rail recipe reads it while it builds.
+var immersive_chrome: bool = false;
+
+pub fn setImmersiveChrome(value: bool) void {
+    immersive_chrome = value;
+}
+
+pub fn immersiveChrome() bool {
+    return immersive_chrome;
+}
+
+/// Extra inner top padding a rail needs when it starts at the window top.
+pub fn railTopClearance() f32 {
+    return if (immersive_chrome) title_height + layoutMetrics().title_gap else 0;
+}
 pub const status_height: f32 = @import("v3_geometry.zig").status_height;
 pub const sidebar_width: f32 = @import("sidebar_model.zig").default_width;
 pub const sidebar_collapsed: f32 = 0;
@@ -49,6 +68,28 @@ pub const sidebar_collapsed: f32 = 0;
 pub const title_controls_inset: f32 = 79;
 pub const title_content_inset: f32 = 10;
 
+/// Left segment of the fixed title bar. It covers the native traffic lights and
+/// the rail column, and carries the rail's show/hide control on its right edge.
+/// The rail card starts below this row, so the control never rides the card:
+/// only its icon, hint and a11y name follow the collapsed state.
+pub fn titleRail(_: *const ui.ThemeTokens) ui.BoxStyle {
+    return .{ .width = .{ .px = titleRailWidth(sidebar_width) }, .height = .{ .px = title_height }, .flex_shrink = 0, .direction = .row, .align_items = .center, .justify = .end, .padding = .{ .right = titleRailInset() } };
+}
+/// Right inset of the rail control: the body gap plus the card's own 10pt edge,
+/// so the control sits over the card's inner padding column.
+pub fn titleRailInset() f32 {
+    return layoutMetrics().gap + 10;
+}
+/// Rail column plus the body gap: the tabs capsule starts on the content column.
+pub fn titleRailWidth(rail_width: f32) f32 {
+    return rail_width + layoutMetrics().gap;
+}
+/// A hidden rail keeps the same control on the same edge, now measured from the
+/// native controls: the segment holds the traffic-light inset, the control and
+/// its right inset, so the button never sits on top of the traffic lights.
+pub fn titleRailHiddenWidth() f32 {
+    return title_controls_inset + 24 + titleRailInset();
+}
 pub fn titlePaddingForChrome(chrome: anytype) ui.Padding {
     _ = chrome;
     return .{};
@@ -63,13 +104,15 @@ pub fn syncTitleChrome(allocator: std.mem.Allocator, node: *ui.Node, chrome: any
     return true;
 }
 
-/// The title bar belongs to the window, not a plugin's content columns.
-/// Only reserve the native controls when the *host* sidebar is absent.
+/// The title bar is one fixed row across the window; the title rail reserves
+/// the native controls and the rail column, so the bar itself never pads for a
+/// hidden sidebar. Kept as the single reconciliation point for that invariant.
 pub fn syncWorkspaceChrome(allocator: std.mem.Allocator, node: *ui.Node, chrome: anytype, hidden_sidebar: bool) bool {
-    const controls_visible = if (chrome.controls_geometry_known) chrome.native_controls_count != 0 else !chrome.fullscreen;
-    const padding: ui.Padding = .{ .left = if (hidden_sidebar and controls_visible) 96 else 0 };
-    if (std.meta.eql(node.style.padding, padding)) return false;
-    node.setStyleInline(allocator, .{ .padding = padding });
+    _ = chrome;
+    _ = hidden_sidebar;
+    // A retained bar must not carry a previous layout's inset forward.
+    if (std.meta.eql(node.style.padding, ui.Padding{})) return false;
+    node.setStyleInline(allocator, .{ .padding = .{} });
     return true;
 }
 
@@ -260,13 +303,18 @@ test "workspace shell density preserves glass hierarchy and terminal insets" {
     try std.testing.expect(idle_lens.glass == null);
     const sidebar_styles = @import("sidebar_styles.zig");
     try std.testing.expect(sidebar_styles.host(false, true).glass == null);
-    try std.testing.expectEqual(@as(f32, 16), sidebar_styles.search().border.?.radius);
-    try std.testing.expectEqual(@as(f32, 32), sidebar_styles.search().height.?.px);
-    try std.testing.expectEqual(@as(f32, 14), sidebar_styles.hostConnect().border.?.radius);
-    try std.testing.expectEqual(@as(f32, 10), sidebar_styles.footer().border.?.radius);
-    for ([_]ui.BoxStyle{ sidebar(tokens), pane(tokens), titleFloating(tokens), tabCapsule(tokens), sidebar_styles.host(true, false), sidebar_styles.search(), sidebar_styles.hostConnect(), sidebar_styles.footer() }) |style| {
+    try std.testing.expectEqual(@as(f32, 13), sidebar_styles.search().border.?.radius);
+    try std.testing.expectEqual(@as(f32, 26), sidebar_styles.search().height.?.px);
+    try std.testing.expectEqual(@as(f32, 12), sidebar_styles.hostConnect().border.?.radius);
+    try std.testing.expect(sidebar_styles.hostConnect().glass == null);
+    try std.testing.expectEqual(@as(u8, 0), sidebar_styles.hostConnect().background.?.a);
+    try std.testing.expectEqual(@as(f32, 8), sidebar_styles.footer().border.?.radius);
+    for ([_]ui.BoxStyle{ sidebar(tokens), pane(tokens), titleFloating(tokens), tabCapsule(tokens), sidebar_styles.host(true, false), sidebar_styles.search() }) |style| {
         try std.testing.expect(!style.glass.?.capture_current_target);
     }
+    // Surfaces refract the window; the footer action is a button, so it
+    // refracts the surface it sits on.
+    try std.testing.expect(sidebar_styles.footer().glass.?.capture_current_target);
 }
 
 test "shell publishes reused registry tokens and repaints retained chrome" {
@@ -378,7 +426,7 @@ pub fn emptyIcon(_: *const ui.ThemeTokens) ui.BoxStyle {
 }
 pub fn emptyButton(primary: bool) ui.BoxStyle {
     const c = theme.current();
-    return .{ .width = .{ .px = 156 }, .height = .{ .px = 38 }, .padding = .{ .left = 14, .right = 14 }, .gap = 7, .font_size = 12, .font_weight = 500, .background = if (primary) c.action_accent else theme.states().action, .text_color = if (primary) theme.actionForeground(c.action_accent) else c.fg_1, .corner_radius = if (primary) 10 else 999, .flex_shrink = 0 };
+    return .{ .width = .{ .px = 156 }, .height = .{ .px = 38 }, .padding = .{ .left = 14, .right = 14 }, .gap = 7, .font_size = 12, .font_weight = 500, .background = if (primary) c.action_accent else theme.states().action, .text_color = if (primary) theme.actionForeground(c.action_accent) else c.fg_1, .corner_radius = 10, .flex_shrink = 0 };
 }
 
 pub fn cardHighlight() @typeInfo(@FieldType(ui.BoxStyle, "inset_shadow")).optional.child {

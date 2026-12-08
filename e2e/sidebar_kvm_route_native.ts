@@ -73,13 +73,19 @@ async function checkCounts() {
       continue;
     }
     assert.equal(count?.text, String(fixture.hops), `${fixture.name}: hop count`);
-    const icon = visibleFlat(host).find(node => node.test_id === 'sidebar.host.route-icon');
-    const badge = visibleFlat(host).find(node => node.test_id === 'sidebar.host.route-badge');
-    assert(icon && badge, `${fixture.name}: route icon and badge visible`);
-    assert(Math.abs(badge.rect.x - (icon.rect.x + 12)) < 0.5, `${fixture.name}: badge anchored to icon corner`);
-    assert(Math.abs(badge.rect.y - (icon.rect.y - 4)) < 0.5, `${fixture.name}: badge anchored above icon`);
-    if (alignedX === undefined) alignedX = badge.rect.x;
-    else assert(Math.abs(badge.rect.x - alignedX) < 0.5, `${fixture.name}: badges share a column`);
+    const icon = visibleFlat(host).find(node => node.test_id === 'sidebar.host.icon');
+    const badge = visibleFlat(host).find(node => node.test_id === 'sidebar.host.hops-badge');
+    assert(icon && badge, `${fixture.name}: host icon and hop badge visible`);
+    // The count is a bare superscript on the host icon's top-right corner: it
+    // paints no chip and never covers the artwork.
+    assert(badge.rect.x + badge.rect.w > icon.rect.x + icon.rect.w, `${fixture.name}: badge reaches past the icon right edge`);
+    assert(badge.rect.x > icon.rect.x + icon.rect.w - 1.5, `${fixture.name}: badge hugs the icon corner`);
+    assert(badge.rect.y < icon.rect.y, `${fixture.name}: badge sits above the icon middle`);
+    assert(badge.rect.y + badge.rect.h <= icon.rect.y + icon.rect.h / 2, `${fixture.name}: badge never covers the artwork`);
+    assert(badge.rect.y >= host.rect.y, `${fixture.name}: badge stays inside the row`);
+    assert(badge.rect.x + badge.rect.w <= host.rect.x + host.rect.w, `${fixture.name}: badge stays inside the row`);
+    if (alignedX === undefined) alignedX = badge.rect.x + badge.rect.w;
+    else assert(Math.abs(badge.rect.x + badge.rect.w - alignedX) < 0.5, `${fixture.name}: badges share the icon corner`);
   }
 }
 try {
@@ -95,19 +101,19 @@ try {
     const identityExpected = fixture.name.startsWith('长路径') ? fixture.name : fixture.route;
     const hint = await h.waitFor(async () => (await h.query('sidebar.host.info')).find((node: any) => shown(node) && text(node).includes(identityExpected)) ?? null);
     const count = visibleFlat(await row(fixture.name)).find(node => node.test_id === 'sidebar.host.hops');
-    if (fixture.hops === null) assert(!count, `${fixture.name}: invalid payload must not claim zero hops`);
+    if (fixture.hops === null || fixture.hops === 0) assert(!count, `${fixture.name}: direct or invalid route shows no hop badge`);
     else assert.equal(count?.text, String(fixture.hops), `${fixture.name}: hovered hop count`);
     report.checks.push({name: fixture.name, hops: fixture.hops, hint: text(hint)});
     if (fixture.name === 'KVM-multi' || fixture.name === 'KVM-missing') {
       assert((await h.screenshot(join(out, `${fixture.name}.png`))).ok);
     }
-    // The row-tail marker is its own entry: it must explain itself and the
-    // click target must never fall back to row selection. An unusable route
-    // hides the marker entirely, so it has nothing to hover.
+    // The host icon is its own entry: it must explain itself and the click
+    // target must never fall back to row selection. An unusable route keeps the
+    // icon plain, so it has nothing to hover.
     if (fixture.hops !== null) {
-      const route_icon = visibleFlat(await row(fixture.name)).find(node => node.test_id === 'sidebar.host.route-icon');
-      assert(route_icon, `${fixture.name}: route marker visible for hover`);
-      await h.mouseMove(route_icon.rect.x + route_icon.rect.w / 2, route_icon.rect.y + route_icon.rect.h / 2);
+      const chain_entry = visibleFlat(await row(fixture.name)).find(node => node.test_id === 'sidebar.host.chain');
+      assert(chain_entry, `${fixture.name}: chain entry visible for hover`);
+      await h.mouseMove(chain_entry.rect.x + chain_entry.rect.w / 2, chain_entry.rect.y + chain_entry.rect.h / 2);
       const action = fixture.name.startsWith('KVM-') ? '点击查看连接详情' : fixture.name === 'SFTP-single' ? 'SFTP 暂不支持查看实时连接链路' : '点击查看连接链路';
       const expected = fixture.hops === 0 ? '连接链路 · 直连' : `连接链路 · 经 ${fixture.hops} 台跳板`;
       const chain_hint = await h.waitFor(async () => (await h.query('sidebar.host.chain-hint')).find((node: any) => shown(node) && text(node).includes(expected)) ?? null);
@@ -124,17 +130,17 @@ try {
     await h.waitFor(async () => !(await h.query('sidebar.host.chain-hint')).some(shown) || null);
     await h.waitFor(async () => !(await h.query('sidebar.host.info')).some(shown) || null);
   }
-  // No session exists in this fixture set: the marker must report that instead
-  // of opening an invented chain. Hover first so the row's action group has
-  // already claimed its width; the marker never moves under the pointer.
+  // No session exists in this fixture set: the chain entry must report that
+  // instead of opening an invented chain. Hover first so the row's action group
+  // has already claimed its width; the icon never moves under the pointer.
   const jump_name = flat(await row('Jump-A')).find(node => node.test_id === 'sidebar.host.name');
   await h.mouseMove(jump_name.rect.x + Math.min(10, jump_name.rect.w / 2), jump_name.rect.y + jump_name.rect.h / 2);
   await h.waitFor(async () => visibleFlat(await row('Jump-A')).some(node => node.test_id === 'sidebar.host.connect') || null);
-  const marker = visibleFlat(await row('Jump-A')).find(node => node.test_id === 'sidebar.host.route-icon');
-  assert(marker, 'Jump-A: route marker visible');
+  const marker = visibleFlat(await row('Jump-A')).find(node => node.test_id === 'sidebar.host.chain');
+  assert(marker, 'Jump-A: chain entry visible');
   await h.mouseMove(marker.rect.x + marker.rect.w / 2, marker.rect.y + marker.rect.h / 2);
   await h.waitFor(async () => (await h.query('sidebar.host.chain-hint')).some(shown) || null);
-  const stable = visibleFlat(await row('Jump-A')).find(node => node.test_id === 'sidebar.host.route-icon');
+  const stable = visibleFlat(await row('Jump-A')).find(node => node.test_id === 'sidebar.host.chain');
   const before = await h.request('POST', '/zerowork/windows', {action: 'snapshot'});
   assert((await h.clickAt(stable.rect.x + stable.rect.w / 2, stable.rect.y + stable.rect.h / 2)).ok);
   // The marker consumes its own click: the hint it owns closes and the row is

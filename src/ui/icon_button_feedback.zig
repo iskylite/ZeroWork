@@ -46,7 +46,15 @@ pub const Binding = struct {
     fn capture(event: ui.events.Event, raw: ?*anyopaque) ui.events.EventResult {
         const self: *Binding = @ptrCast(@alignCast(raw orelse return .ignored));
         if (!self.disabled()) switch (event) {
-            .mouse_down => self.suppressed = false,
+            .mouse_down => {
+                self.suppressed = false;
+                const pressed_color = theme.states().pressed;
+                if (self.paint == null or !ui.Color.eql(self.paint.?, pressed_color)) {
+                    self.paint = pressed_color;
+                    self.node.setBackground(pressed_color);
+                    self.cx.requestRedraw();
+                }
+            },
             // Capture runs before the existing action can open a portal or
             // dispose the button. Never read self after invoking that action.
             .click => self.suppressed = true,

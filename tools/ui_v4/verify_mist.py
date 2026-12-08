@@ -62,12 +62,21 @@ def audit(name):
   'comfortable':(10,12,10,14,12,10),
   'compact':(6,8,6,10,8,6),
  }[contract['window']['density']]
- near(r['sidebar']['x'],outer);near(r['sidebar']['y'],outer);near(h-r['sidebar']['bottom'],outer)
+ bar_y=outer
+ bar_h=36
+ body_y=bar_y+bar_h+title_gap
+ immersive=contract['toolbar']['visibility']!='docked'
+ near(r['sidebar']['x'],outer)
+ # Docked chrome starts both cards on the same line below the fixed title bar;
+ # immersive chrome floats that bar and lets the columns run to the window top.
+ near(r['sidebar']['y'],outer if immersive else body_y)
+ near(r['sidebar']['bottom'],h-outer)
+ near(r['terminalViewport']['y'],r['sidebar']['y'])
  for ident in ['sidebar.surface','terminal.viewport']:
   surface=next(element for element in root.iter() if element.get('id')==ident)
   assert float(surface.get('rx'))==radius
  caps=([r['tabs']] if r['tabs'] else [])+[g['bounds'] for g in r['tools']]+([r['compactToggle']] if r['compactToggle'] else [])
- for c in caps:near(c['y'],outer);near(c['h'],36)
+ for c in caps:near(c['y'],bar_y);near(c['h'],bar_h)
  if caps:near(w-caps[-1]['right'],outer)
  assert bool(caps)==(visibility!='hidden')
  if r['tabs']:
@@ -100,8 +109,14 @@ def audit(name):
   inside(tab['name'],tab['bounds']);inside(tab['bounds'],r['tabs'])
   assert tab['close'] is not None, 'Every tab must show its close button'
   assert tab['name']['right']+4 <= tab['close']['x']
+ # The hop badge sits on the icon column, left of the host name, so a route
+ # marker never competes with the name for horizontal room.
  for row in r['rows']:
-  if row['route']:assert row['name']['right']+8<=row['route']['x'],row
+  if row['route']:assert row['route']['right']<=row['name']['x']-1,row
+ # The rail's header row sits its own inner padding below the card's top edge;
+ # immersive chrome adds the title bar's clearance because the card then starts
+ # at the window top.
+ near(r['headerSearch']['y']-r['sidebar']['y'],pad_y-1+(bar_h+title_gap if immersive else 0))
  near(r['firstGroup']['y']-r['headerSearch']['bottom'],12)
  near(r['firstHost']['x']-r['firstGroup']['x'],12)
  near(r['firstGroup']['right'],r['firstHost']['right'])
@@ -110,7 +125,8 @@ def audit(name):
  near(r['firstGuide']['x']-r['firstGroup']['x'],6)
  near(r['firstGuide']['y'],r['firstGroup']['y']+37)
  near(r['firstGuide']['bottom'],r['lastGroupHost']['y']+18)
- assert 'host.prod-web-01.hops' in ids and 'host.prod-db-01.hops' in ids
+ # Only a host with an actual multi-hop route shows the badge.
+ assert 'host.prod-db-01.hops' in ids and 'host.prod-web-01.hops' not in ids
  inside(r['footerContent'],r['footer'])
  near(r['footerContent']['x']+r['footerContent']['w']/2,r['footer']['x']+r['footer']['w']/2,1)
  near(r['footerContent']['y']+r['footerContent']['h']/2,r['footer']['y']+r['footer']['h']/2,1)
@@ -122,7 +138,12 @@ def audit(name):
  near(r['ai']['y']+r['ai']['h']/2,(bar_bottom+r['firstLine']['y'])/2)
  assert r['ai']['bottom'] < r['terminalText']['y']
  near(r['terminalViewport']['y'],bar_bottom+(title_gap if visibility=='docked' else 0))
- for id in ['headerNew','sidebarCollapse']:near(r[id]['right'],r['footer']['right'])
+ # The rail's single show/hide control sits on the fixed title bar in docked
+ # chrome and stays right-aligned with the rail's own action column.
+ if visibility=='docked':
+  near(r['sidebarCollapse']['y']+r['sidebarCollapse']['h']/2,bar_y+bar_h/2)
+  near(r['sidebarCollapse']['right'],r['sidebar']['right']-10)
+ for id in ['headerNew']:near(r[id]['right'],r['footer']['right'])
  near(r['headerNew']['x']-r['headerSearch']['right'],6)
  assert not any(t.text in ['SSH','SFTP','KVM'] for t in root.findall('.//s:text',ns))
  assert not any(re.search(r'设计说明|尺寸标注|逻辑像素|最终定稿', ''.join(t.itertext())) for t in root.findall('.//s:text',ns))

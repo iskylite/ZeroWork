@@ -189,7 +189,8 @@
         <path d="m10 15-3-3 3-3" />
       </g>
     </symbol>
-    <symbol id="panel-right-close" viewBox="0 0 24 24">
+    <symbol id="panel-left-close" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" /><path d="M9 3v18" /><path d="m16 15-3-3 3-3" /></g></symbol>
+      <symbol id="panel-right-close" viewBox="0 0 24 24">
       <g fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
         <rect width="18" height="18" x="3" y="3" rx="2" />
         <path d="M15 3v18" />
@@ -291,48 +292,52 @@
   </defs>
   <g id="notes.canvas" clip-path="url(#window.clip)">
     <rect id="window.background" x="0" y="0" width="1440" height="900" rx="0" fill="#FFFFFF" />
-    <g id="workspace.sidebar">
-      <rect id="sidebar.surface" x="12" y="12" width="238" height="876" rx="16" fill="#F6F6F7" />
-      <circle cx="40" cy="30" r="6" fill="#FF5F57" />
+    <g id="workspace.titlebar">
+      <g id="workspace.titlebar.rail">
+        <circle cx="40" cy="30" r="6" fill="#FF5F57" />
       <circle cx="60" cy="30" r="6" fill="#FEBC2E" />
       <circle cx="80" cy="30" r="6" fill="#28C840" />
       <g id="sidebar.collapse">
         <title>隐藏侧栏</title>
         <rect id="sidebar.collapse.hit" x="216" y="18" width="24" height="24" rx="12.0" fill="transparent" />
-        <use href="#sidebar" x="220.0" y="22.0" width="16" height="16" color="#5B5B65" />
+        <use href="#panel-left-close" x="220.0" y="22.0" width="16" height="16" color="#5B5B65" />
       </g>
-      <use href="#server" x="22" y="82" width="17" height="17" color="#4F5ED9" />
-      <text x="45" y="95" font-size="13" fill="#18181B" font-weight="650">主机与连接</text>
+      </g>
+    </g>
+    <g id="workspace.sidebar">
+      <rect id="sidebar.surface" x="12" y="51.5" width="238" height="828" rx="16" fill="#F6F6F7" />
+      <use href="#server" x="22" y="73.5" width="17" height="17" color="#4F5ED9" />
+      <text x="45" y="86.5" font-size="13" fill="#18181B" font-weight="650">主机与连接</text>
       <g id="sidebar.search">
         <title>搜索主机</title>
-        <rect id="sidebar.search.hit" x="186" y="78" width="24" height="24" rx="12.0" fill="transparent" />
-        <use href="#search" x="190.0" y="82.0" width="16" height="16" color="#5B5B65" />
+        <rect id="sidebar.search.hit" x="186" y="69.5" width="24" height="24" rx="12.0" fill="transparent" />
+        <use href="#search" x="190.0" y="73.5" width="16" height="16" color="#5B5B65" />
       </g>
       <g id="sidebar.new">
         <title>新建</title>
-        <rect id="sidebar.new.hit" x="216" y="78" width="24" height="24" rx="12.0" fill="transparent" />
-        <use href="#plus" x="220.0" y="82.0" width="16" height="16" color="#5B5B65" />
+        <rect id="sidebar.new.hit" x="216" y="69.5" width="24" height="24" rx="12.0" fill="transparent" />
+        <use href="#plus" x="220.0" y="73.5" width="16" height="16" color="#5B5B65" />
       </g>
-      <use href="#down" x="22" y="122" width="12" height="12" color="#5B5B65" />
-      <circle cx="43" cy="128" r="2.3" fill="#9381B5" />
-      <text x="52" y="132" font-size="12" fill="#5B5B65" font-weight="550">生产环境</text>
-      <use href="#server" x="44" y="158" width="16" height="16" color="#5B5B65" />
-      <text x="70" y="171" font-size="12" fill="#18181B" font-weight="400">prod-web-01</text>
-      <use href="#server" x="44" y="195" width="16" height="16" color="#5B5B65" />
-      <text x="70" y="208" font-size="12" fill="#18181B" font-weight="400">prod-web-02</text>
-      <use href="#server" x="44" y="232" width="16" height="16" color="#5B5B65" />
-      <text x="70" y="245" font-size="12" fill="#18181B" font-weight="400">prod-db-01</text>
-      <use href="#server" x="44" y="269" width="16" height="16" color="#5B5B65" />
-      <text x="70" y="282" font-size="12" fill="#18181B" font-weight="400">prod-bastion</text>
-      <use href="#down" x="22" y="319" width="12" height="12" color="#5B5B65" />
-      <circle cx="43" cy="325" r="2.3" fill="#7AA49D" />
-      <text x="52" y="329" font-size="12" fill="#5B5B65" font-weight="550">开发环境</text>
-      <use href="#server" x="44" y="355" width="16" height="16" color="#5B5B65" />
-      <text x="70" y="368" font-size="12" fill="#18181B" font-weight="400">dev-api-01</text>
-      <use href="#folder" x="44" y="392" width="16" height="16" color="#5B5B65" />
-      <text x="70" y="405" font-size="12" fill="#18181B" font-weight="400">项目文件</text>
-      <use href="#server" x="44" y="429" width="16" height="16" color="#5B5B65" />
-      <text x="70" y="442" font-size="12" fill="#18181B" font-weight="400">dev-cache-01</text>
+      <use href="#down" x="22" y="113.5" width="12" height="12" color="#5B5B65" />
+      <circle cx="43" cy="119.5" r="2.3" fill="#9381B5" />
+      <text x="52" y="123.5" font-size="12" fill="#5B5B65" font-weight="550">生产环境</text>
+      <use href="#server" x="44" y="149.5" width="16" height="16" color="#5B5B65" />
+      <text x="70" y="162.5" font-size="12" fill="#18181B" font-weight="400">prod-web-01</text>
+      <use href="#server" x="44" y="186.5" width="16" height="16" color="#5B5B65" />
+      <text x="70" y="199.5" font-size="12" fill="#18181B" font-weight="400">prod-web-02</text>
+      <use href="#server" x="44" y="223.5" width="16" height="16" color="#5B5B65" />
+      <text x="70" y="236.5" font-size="12" fill="#18181B" font-weight="400">prod-db-01</text>
+      <use href="#server" x="44" y="260.5" width="16" height="16" color="#5B5B65" />
+      <text x="70" y="273.5" font-size="12" fill="#18181B" font-weight="400">prod-bastion</text>
+      <use href="#down" x="22" y="310.5" width="12" height="12" color="#5B5B65" />
+      <circle cx="43" cy="316.5" r="2.3" fill="#7AA49D" />
+      <text x="52" y="320.5" font-size="12" fill="#5B5B65" font-weight="550">开发环境</text>
+      <use href="#server" x="44" y="346.5" width="16" height="16" color="#5B5B65" />
+      <text x="70" y="359.5" font-size="12" fill="#18181B" font-weight="400">dev-api-01</text>
+      <use href="#folder" x="44" y="383.5" width="16" height="16" color="#5B5B65" />
+      <text x="70" y="396.5" font-size="12" fill="#18181B" font-weight="400">项目文件</text>
+      <use href="#server" x="44" y="420.5" width="16" height="16" color="#5B5B65" />
+      <text x="70" y="433.5" font-size="12" fill="#18181B" font-weight="400">dev-cache-01</text>
       <use href="#plus" x="94.0" y="854" width="14" height="14" color="#5B5B65" />
       <text x="114.0" y="866" font-size="12" fill="#5B5B65" font-weight="400">新建连接</text>
     </g>

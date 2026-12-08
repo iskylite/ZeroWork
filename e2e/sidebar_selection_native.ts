@@ -47,8 +47,8 @@ try{
  assert.equal((await state()).windows[0].selected_connection,1);
  assert((await h.screenshot(join(out,'selected-without-connection.png'))).ok);
  const row=await visible('sidebar.host');await h.mouseMove(row.rect.x+20,row.rect.y+18);
- const route=await visible('sidebar.host.route');
- assert((await h.clickAt(route.rect.x+route.rect.w/2,route.rect.y+route.rect.h/2,2)).ok);
+ const chain=await visible('sidebar.host.chain');
+ assert((await h.clickAt(chain.rect.x+chain.rect.w/2,chain.rect.y+chain.rect.h/2,2)).ok);
  await expectSessions(0);
  let activeTab=0;
  for(const count of [1,2]){

@@ -9,6 +9,10 @@ pub const min_width: f32 = 360;
 pub const default_width: f32 = layout.default_ai_dock_width;
 const comfortable_width: f32 = 480;
 pub const gap: f32 = 12;
+
+pub fn dockGap() f32 {
+    return @import("shell_styles.zig").layoutMetrics().gap;
+}
 /// Even at the window minimum, reserve room for the terminal and the dock's
 /// real controls rather than letting an oversized left rail clip them.
 pub const min_row_width: f32 = 592;
@@ -25,7 +29,8 @@ fn widthRange(row_width: f32, window_width: f32) WidthRange {
     // Ask the current row (after the host rail has taken its space), not the
     // window, how much room can be shared by the terminal and the assistant.
     const terminal_room = @min(260, row_width * 0.4);
-    const max = @max(0, @min(@max(min_width, window_width * 0.60), row_width - gap - terminal_room));
+    const current_gap = dockGap();
+    const max = @max(0, @min(@max(min_width, window_width * 0.60), row_width - current_gap - terminal_room));
     return .{ .min = @min(comfortable_width, max), .max = max };
 }
 
@@ -46,7 +51,7 @@ pub const View = struct {
         const root = try ui.box(cx, .{ .height = .fill(), .flex_shrink = 0, .direction = .row, .align_items = .stretch, .gap = 0, .min_width = 0 }, .{});
         root.meta.ownership.meta.test_id = "workspace.ai_dock";
         root.setDisplay(.none);
-        const grip = try ui.box(cx, .{ .width = .{ .px = gap }, .height = .fill(), .flex_shrink = 0, .cursor = .ew_resize, .hit_behavior = .@"opaque" }, .{});
+        const grip = try ui.box(cx, .{ .width = .{ .px = dockGap() }, .height = .fill(), .flex_shrink = 0, .cursor = .ew_resize, .hit_behavior = .@"opaque" }, .{});
         grip.meta.ownership.meta.test_id = "workspace.ai_dock.grip";
         try root.appendChild(cx.allocator, grip);
         const card_slot = try ui.box(cx, .{ .height = .fill(), .min_width = 0, .direction = .column, .flex_shrink = 0 }, .{});
@@ -78,13 +83,23 @@ pub const View = struct {
         return widthRange(if (parent_width > 0) parent_width else window_width, window_width);
     }
 
+    pub fn syncDensity(self: *View) void {
+        _ = self.applyWidth();
+    }
+
     fn applyWidth(self: *View) bool {
         const range = self.limits();
+        const current_gap = dockGap();
         self.effective_width = std.math.clamp(self.preferred_width, range.min, range.max);
         self.grip.setHitTestVisible(range.max - range.min > 0.5);
+        const grip_width: ui.Sizing = .{ .px = current_gap };
         const width: ui.Sizing = .{ .px = self.effective_width };
-        const root_width: ui.Sizing = .{ .px = self.effective_width + gap };
+        const root_width: ui.Sizing = .{ .px = self.effective_width + current_gap };
         var changed = false;
+        if (!std.meta.eql(self.grip.style.width, grip_width)) {
+            self.grip.setStyleInline(self.cx.allocator, .{ .width = grip_width });
+            changed = true;
+        }
         if (!std.meta.eql(self.root.style.width, root_width)) {
             self.root.setStyleInline(self.cx.allocator, .{ .width = root_width });
             changed = true;
@@ -158,5 +173,24 @@ test "dock budget respects the actual row and retains terminal room" {
     try std.testing.expectEqual(comfortable_width, wide.min);
     try std.testing.expectEqual(@as(f32, 600), default_width);
     try std.testing.expect(wide.min <= default_width and wide.max >= default_width);
-    try std.testing.expect(wide.max + gap < 1154);
+    try std.testing.expect(wide.max + dockGap() < 1154);
+}
+
+test "dock gap tracks global shell density metrics" {
+    const app_theme = @import("app_theme.zig");
+    const shell = @import("shell_styles.zig");
+    const saved_style = app_theme.surfaceStyle();
+    const saved_density = app_theme.density();
+    const saved_active = app_theme.windowActive();
+    defer app_theme.setSurfacePreferences(saved_style, saved_density, saved_active);
+
+    app_theme.setSurfacePreferences(.blend_theme, .comfortable, true);
+    try std.testing.expectEqual(shell.layoutMetrics().gap, dockGap());
+    try std.testing.expectEqual(@as(f32, 12), dockGap());
+
+    app_theme.setSurfacePreferences(.blend_theme, .compact, true);
+    try std.testing.expectEqual(shell.layoutMetrics().gap, dockGap());
+    try std.testing.expectEqual(@as(f32, 8), dockGap());
+    const compact_range = widthRange(592, 860);
+    try std.testing.expectApproxEqAbs(@as(f32, 347.2), compact_range.max, 0.01);
 }

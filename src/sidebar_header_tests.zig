@@ -98,7 +98,7 @@ test "sidebar shared header matches the actual default host font and native geom
     try std.testing.expectApproxEqAbs(host.title.globalRect().w, view.title.globalRect().w, 0.01);
     try std.testing.expectApproxEqAbs(host.title.globalRect().h, view.title.globalRect().h, 0.01);
     try std.testing.expectApproxEqAbs(host.header.globalRect().h, view.root.globalRect().h, 0.01);
-    try std.testing.expectApproxEqAbs(@as(f32, 24), view.root.globalRect().h, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 28), view.root.globalRect().h, 0.01);
     try std.testing.expectApproxEqAbs(@as(f32, 17), view.icon.globalRect().w, 0.01);
     try std.testing.expectApproxEqAbs(@as(f32, 17), view.icon.globalRect().h, 0.01);
     try std.testing.expectApproxEqAbs(@as(f32, 6), view.header.style.gap, 0.01);
@@ -132,7 +132,7 @@ test "sidebar shared header search expands for 200ms and fills resized rails whi
     const expected = 24 + (target - 24) * (1 - (1 - progress) * (1 - progress));
     try std.testing.expect(view.animating);
     try std.testing.expectApproxEqAbs(expected, view.search_box.globalRect().w, 0.1);
-    try std.testing.expectApproxEqAbs(@as(f32, 30), view.search_box.globalRect().h, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 26), view.search_box.globalRect().h, 0.01);
     f.tick(136);
     try std.testing.expect(!view.animating);
     try std.testing.expectApproxEqAbs(button_x, view.search_button.globalRect().x, 0.1);
@@ -262,7 +262,7 @@ test "sidebar shared header retained widgets follow host theme hover and focus r
         try std.testing.expectEqual(T.states().hover, view.hover.peek().?.background.?);
         try std.testing.expect(f.cx.isFocused(view.search_input.input_container));
         const well = view.search_box;
-        const paint = search_glass.style(15, true);
+        const paint = search_glass.style(13, true);
         try std.testing.expectEqual(paint.background.?, well.getBackground());
         try std.testing.expectEqual(paint.border.?, well.style.border);
         try std.testing.expectEqual(paint.glass.?, well.style.glass_params().?);

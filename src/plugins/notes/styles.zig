@@ -3,6 +3,7 @@ const std = @import("std");
 pub const theme = @import("../../ui/app_theme.zig");
 const sidebar = @import("../../ui/sidebar_styles.zig");
 const shell = @import("../../ui/shell_styles.zig");
+pub const shell_styles = shell;
 
 pub const directory_width: f32 = sidebar.expanded_width;
 pub const directory_gap: f32 = 12;
@@ -117,6 +118,8 @@ pub fn floatingCard(width: f32, height: f32, inset: ui.Inset) ui.BoxStyle {
     return style;
 }
 
+/// Hosted whole-window rail: the shell already places this card on the content
+/// card's top edge, so it keeps the host rail's inner recipe unchanged.
 pub fn workspaceNavigation() ui.BoxStyle {
     var panel = sidebar.panel(undefined);
     const full = sidebar.full();

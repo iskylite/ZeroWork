@@ -12,11 +12,22 @@ DEFS = re.sub(r'<clipPath.*?</clipPath>', '', DEFS, flags=re.S)
 DEFS = re.sub(r'<filter id="(?:raised|sidebar-shadow|mist-raised|mist-sidebar-shadow)".*?</filter>', '', DEFS, flags=re.S)
 DEFS = re.sub(r'<symbol id="sidebar-(?:server|route|monitor|plus|search|down|chevron)".*?</symbol>', '', DEFS, flags=re.S)
 DEFS = re.sub(r'<linearGradient id="mist-(?:pane|glass|selection)".*?</linearGradient>', '', DEFS, flags=re.S)
+# The reviewed file is also this script's input, so a re-run must not stack a
+# second copy of every symbol. Keep the first definition of each id.
+def _dedupe_defs(markup):
+ seen=set()
+ def keep(match):
+  ident=re.search(r'id="([^"]+)"',match.group(0)).group(1)
+  if ident in seen:return ''
+  seen.add(ident)
+  return match.group(0)
+ return re.sub(r'<(symbol|linearGradient|radialGradient|filter|clipPath|pattern)\b[^>]*id="[^"]+"[^>]*>.*?</\1>',keep,markup,flags=re.S)
+DEFS = _dedupe_defs(DEFS)
 def sidebar_icon(filename, ident, common=False):
  raw=(REPO/'vendor/zenit/src/ui'/('icons_common' if common else 'icons_oss')/(filename+'.svg')).read_text()
  body=re.search(r'<svg\b[^>]*>(.*?)</svg>',raw,flags=re.S).group(1)
  return f'<symbol id="sidebar-{ident}" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{body}</g></symbol>'
-DEFS += ''.join(sidebar_icon(filename,ident,common) for filename,ident,common in [('server','server',False),('route','route',False),('screen-share','monitor',False),('plus','plus',True),('search','search',False),('chevron_down','down',True),('chevron_right','chevron',True)])
+DEFS += ''.join(sidebar_icon(filename,ident,common) for filename,ident,common in [('server','server',False),('route','route',False),('screen-share','monitor',False),('plus','plus',True),('search','search',False),('chevron_down','down',True),('chevron_right','chevron',True),('panel-left-close','rail-hide',False),('panel-left-open','rail-show',False)])
 DEFS += '''<filter id="mist-raised" x="-50%" y="-60%" width="200%" height="240%"><feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#18181B" flood-opacity=".07"/></filter><filter id="mist-sidebar-shadow" x="-12%" y="-3%" width="130%" height="108%"><feDropShadow dx="1" dy="2" stdDeviation="5" flood-color="#18181B" flood-opacity=".055"/></filter>'''
 DEFS += '''<linearGradient id="mist-pane" x2="0" y2="1"><stop stop-color="#FAFAFC"/><stop offset="1" stop-color="#FFFFFF"/></linearGradient><linearGradient id="mist-glass" x2="0" y2="1"><stop stop-color="#FFFFFF" stop-opacity=".98"/><stop offset="1" stop-color="#F2F2F7" stop-opacity=".81"/></linearGradient><linearGradient id="mist-selection" x2="0" y2="1"><stop stop-color="#F6F7FF"/><stop offset=".22" stop-color="#EAEDFD"/><stop offset="1" stop-color="#DFE3FB"/></linearGradient>'''
 P = {'app': '#FFFFFF', 'sidebar': '#F6F6F7', 'surface': '#FFFFFF', 'well': '#EFEFEF', 'selected': '#EAEDFD', 'fg': '#18181B', 'fg2': '#5B5B65', 'fg3': '#676771', 'accent': '#4F5ED9', 'accent_ink': '#4352C7', 'ok': '#15B8A6', 'ok_ink': '#146D58', 'warn': '#D98A00'}
@@ -55,12 +66,21 @@ class Screen(Drawing):
   self.terminal_find=terminal_find
   self.outer,self.gap,self.title_gap,self.radius,self.pad_x,self.pad_y=(6,8,6,10,8,6) if compact else (10,12,10,14,12,10)
   self.sidebar_width=220 if compact else 238
+  # The title bar is one fixed window row; every column below it - both rails
+  # and the content card - starts on the same line.
+  self.bar_y=self.outer
+  self.bar_height=36
+  self.body_y=self.bar_y+self.bar_height+self.title_gap
   self.work_x=self.outer+self.sidebar_width+self.gap
-  self.work_y=self.outer+(36+self.title_gap if immersion is None else 0)
+  # Immersive chrome floats the bar over the content, so the columns run to the
+  # window top again and each rail clears the traffic lights with its own padding.
+  self.immersive=immersion is not None
+  self.work_y=self.outer if self.immersive else self.body_y
+  self.rail_y=self.work_y
   self.work_right=w-self.outer
   self.work_bottom=h-self.outer
-  self.header_y=self.work_y+self.pad_y-1
-  if immersion is not None:self.header_y+=36+self.title_gap
+  self.rail_clearance=(self.bar_height+self.title_gap) if self.immersive else 0
+  self.header_y=self.rail_y+self.pad_y-1+self.rail_clearance
   self.list_y=self.header_y+(32 if search else 24)+12
   self.text_x=self.work_x+self.pad_x
   self.text_y=self.work_y+self.pad_y
@@ -79,8 +99,12 @@ class Screen(Drawing):
    'status':'final_design','units':'logical_px','canvas':[self.w,self.h],
    'preview_scale':2,'theme':'reference-light','specification':'mist-design.md','requirements':'../standards/DESIGN_REQUIREMENTS.md','style_guide':'../standards/STYLE_GUIDE.md',
    'native_implementation_changed':True,'visible_annotations':False,
-   'window':{'density':'compact' if self.compact else 'comfortable','outer_margin':self.outer,'sidebar_width':self.sidebar_width,'sidebar_to_workspace':self.gap,'card_radius':self.radius},
-   'toolbar':{'top':self.outer,'height':36,'radius':18,'gap_to_content':self.title_gap,'behavior':'always' if self.immersion is None else 'on_hover','visibility':self.immersion or 'docked','button_hit':[28,28],'icon':[16,16],
+   'window':{'density':'compact' if self.compact else 'comfortable','outer_margin':self.outer,'sidebar_width':self.sidebar_width,'sidebar_to_workspace':self.gap,'card_radius':self.radius,
+    'title_bar':'one_fixed_row_across_the_window','body_top':self.body_y,
+    'rail_alignment':'rail_card_top_equals_content_card_top_when_docked',
+    'rail_toggle':'single_show_hide_control_on_the_title_bar_right_edge'},
+   'toolbar':{'top':self.bar_y,'height':self.bar_height,'radius':18,'gap_to_content':self.title_gap,'behavior':'always' if self.immersion is None else 'on_hover','visibility':self.immersion or 'docked','button_hit':[28,28],'icon':[16,16],
+    'rail_toggle_states':{'visible_rail':{'icon':'panel-left-close','hint':'隐藏侧栏 ⌘B'},'hidden_rail':{'icon':'panel-left-open','hint':'显示侧栏 ⌘B'}},'rail_toggle_slot':'fixed_above_the_rail_column_in_both_states',
     'icon_feedback':{'idle':'transparent','hover':'theme_hover_circle','pressed':'theme_pressed_circle','click_end':'transparent_until_physical_leave_and_reenter','disabled':'no_feedback','keyboard_focus':'1px_accent_circle_outline_no_persistent_fill'},'button_shape':'circle','button_state_radius':14,'button_center_pitch':32,'group_gap':8,'tab_to_tools_min_gap':16,'empty_tabs':{'capsule':[36,36],'gap':0,'new_button_center':'capsule_center'},'tab_close':'always_visible','tab_width':'fit_actual_tabs_and_new_button_never_stretch',
     'compact_state':('expanded_left' if self.tools_expanded else 'collapsed') if self.compact else 'full',
     'compact_behavior':'default_show_all_tools; compact_width_or_tabs_exceed_available_width_collapses_to_ellipsis; hover_ellipsis_reveals_all_nine_buttons_left_over_220ms_and_retains_ellipsis; shrink_tab_budget_to_reserve_expanded_tools_and_16px_gap; pointer_leaves_whole_function_region_including_group_gaps_returns_to_ellipsis; opening_click_is_not_forwarded_to_new_buttons; terminal_and_ai_do_not_move',
@@ -125,14 +149,30 @@ class Screen(Drawing):
  def sidebar(self):
   sw=self.sidebar_width
   offset=self.outer-12
-  sidebar_height=self.h-2*self.outer
+  card_y=self.rail_y
+  card_h=self.h-self.outer-card_y
+  inner_left=self.outer+10
+  inner_right=self.outer+sw-10
   self.group('workspace.sidebar')
-  self.rect(self.outer,self.outer,sw,sidebar_height,P['sidebar'],self.radius,id='sidebar.surface',extra='filter="url(#mist-sidebar-shadow)" stroke="#FFFFFF" stroke-width=".75"')
-  self.group('window.native-controls',extra=f'transform="translate(0 {offset})"')
-  for x,col in [(40,'#FF5F57'),(60,'#FEBC2E'),(80,'#28C840')]:self.dot(x,30,6,col)
-  self.end()
-  self.group('sidebar.collapse',extra=f'transform="translate({offset} {offset})"');self.title('隐藏侧栏 ⌘B');self.hit('sidebar.collapse.hit',sw-22,18,24,24);self.icon('sidebar',sw-19.5,20.5,19,P['fg2']);self.end()
-  self.group('sidebar.header',extra=f'transform="translate({offset} {self.header_y-78})"')
+  self.rect(self.outer,card_y,sw,card_h,P['sidebar'],self.radius,id='sidebar.surface',extra='filter="url(#mist-sidebar-shadow)" stroke="#FFFFFF" stroke-width=".75"')
+  # The title bar is one fixed window row above both rails; the rail's single
+  # show/hide control lives on it, not inside the card.
+  if not self.immersive:
+   self.group('window.native-controls')
+   for x,col in [(40,'#FF5F57'),(60,'#FEBC2E'),(80,'#28C840')]:self.dot(x,self.bar_y+18,6,col)
+   self.end()
+   self.group('workspace.titlebar.rail')
+   self.group('sidebar.collapse')
+   self.title('隐藏侧栏 ⌘B')
+   toggle_x=inner_right-24
+   self.hit('sidebar.collapse.hit',toggle_x,self.bar_y+6,24,24)
+   self.icon('sidebar-rail-hide',toggle_x+4,self.bar_y+10,16,P['fg2'],id='sidebar.collapse.icon')
+   self.end();self.end()
+  # Immersive chrome hides the fixed title bar, so the card runs to the window
+  # top and has to clear the traffic lights with its own padding.
+  header_top=card_y+self.pad_y-1+self.rail_clearance
+  header_h=28
+  self.group('sidebar.header',extra=f'transform="translate({offset} {header_top-78})"')
   center_adjust=4 if self.sidebar_search else 0
   self.icon('sidebar-server',22,81.5+center_adjust,17,P['accent'],id='sidebar.header.icon')
   if self.sidebar_search:
@@ -154,15 +194,15 @@ class Screen(Drawing):
    if not collapsed and count:
     self.add(f'<path id="host-group.{escape(name)}.guide" d="M28 {top+37} V{top+52+(count-1)*37}" stroke="#D9D9DD" stroke-width="1" stroke-linecap="round"/>')
    self.end()
-  def host(top,name,proto='SSH',hops='0',os='ubuntu',selected=False,online=False):
+  def host(top,name,proto='SSH',hops='',os='ubuntu',selected=False,online=False):
    ident='host.'+name;self.group(ident)
    rim='stroke="#FFFFFF" stroke-opacity=".73" stroke-width=".75"' if selected else ''
    self.rect(34,top,sw-32,36,'url(#mist-selection)' if selected else 'transparent',10,id=ident+'.hit',extra=f'data-role="hit-area" {rim}')
    self.icon('os-'+os if proto=='SSH' else ('folder' if proto=='SFTP' else 'sidebar-monitor'),43,top+9,18)
    if online:self.dot(61,top+9,3,P['ok'],extra='stroke="#F6F6F7" stroke-width="1.2"')
    self.text(70,top+23,name,12,P['fg'],600 if selected else 500,id=ident+'.name')
-   self.icon('sidebar-route',sw-27,top+10,16,P['fg2'],id=ident+'.route-icon')
-   self.text(sw-9,top+15,hops,8.5,P['fg2'],600,id=ident+'.hops',extra='text-anchor="middle" style="font-family:Menlo,monospace"')
+   if hops and hops!='0':
+    self.text(63,top+7,hops,8.5,P['fg2'],600,id=ident+'.hops',extra='text-anchor="middle" style="font-family:Menlo,monospace"')
    self.end()
   group_heading(114,'生产环境',4,'#8C7CC5')
   host(148,'prod-web-01',selected=True,online=True);host(185,'prod-web-02');host(222,'prod-db-01',hops='1',os='debian');host(259,'prod-bastion',os='debian')
@@ -443,6 +483,9 @@ class SettingsScreen(Drawing):
 
 if __name__=='__main__':
  DEFS+=PATCH_DEFS
+ # The reviewed file is this script's own input, so re-running it must not stack
+ # a second copy of every symbol; keep one definition per id.
+ DEFS=_dedupe_defs(DEFS)
  Screen(1440,900).save('mist-workspace.svg')
  Screen(860,480,True).save('mist-workspace-compact.svg')
  Screen(860,480,True,tools_expanded=True).save('mist-workspace-compact-expanded.svg')

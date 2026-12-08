@@ -1541,6 +1541,8 @@ const View = struct {
         if (self.path_button_gap == null) self.path_button_gap = self.path_button.style.gap;
         self.path_button.setStyleInline(a, .{ .gap = if (floating) self.path_button_gap.? else 0 });
         if (self.floating_header == null) {
+            // A hosted rail's toggle moves to the fixed title bar, so it is
+            // hidden here; every other presentation keeps it on its own header.
             const toggle_parent = if (hosted and pinned_tree) self.tree else if (pinned_tree) self.directory_header else self.toolbar;
             if (self.toggle.parent != toggle_parent) toggle_parent.appendChild(a, self.toggle) catch |err| self.showError(err);
             self.toggle.setStyleInline(a, .{
@@ -1550,6 +1552,9 @@ const View = struct {
                 .height = .{ .px = if (hosted) 24 else 28 },
                 .border = .{ .radius = if (hosted) 8 else 14 },
                 .z_index = 3,
+                // Docked chrome puts this control on the fixed title bar; with
+                // immersive chrome that bar is gone, so the card keeps its own.
+                .display = if (hosted and pinned_tree and !S.shell_styles.immersiveChrome()) .none else .flex,
             });
             self.toolbar.setStyle(a, .padding, .{ .left = S.floating_header_padding, .right = 8 });
         }
@@ -1786,6 +1791,7 @@ const View = struct {
             if (spec.action == .fold) header.fold = button;
             if (spec.action == .wrap) header.wrap = button;
             try header.root.appendChild(a, button);
+            _ = try @import("../../ui/control_hint.zig").attachOwned(self.cx, button, spec.label, .{});
         }
         try self.editing_row.?.node.appendChild(a, header.root);
         try self.code_headers.append(a, header);
@@ -1943,10 +1949,8 @@ const View = struct {
     }
 
     fn toolHint(self: *View, button: *ui.Node, label: []const u8) !*ui.Node {
-        const tip = try ui.widgets.Tooltip(.{ .text = label }).mount(self.scope, self.cx);
-        const a = self.cx.allocator;
-        tip.wrapper.setStyleInline(a, .{ .width = .{ .px = 28 }, .height = .{ .px = 28 }, .flex_shrink = 0 });
-        try tip.trigger.appendChild(a, button);
+        // Shared 450ms hover / focus hint so Note toolbars match the rest of the app.
+        const tip = try @import("../../ui/control_hint.zig").mount(self.cx, self.scope, button, label, .{ .layout = .{ .width = .{ .px = 28 }, .height = .{ .px = 28 }, .flex_shrink = 0 } });
         return tip.wrapper;
     }
 
@@ -2153,6 +2157,7 @@ const View = struct {
         }).mount(scope, cx);
         button.meta.ownership.meta.test_id = "notes.directory.branch";
         try row.appendChild(cx.allocator, button);
+        _ = try @import("../../ui/control_hint.zig").attach(cx, scope, button, branch.label, .{});
         return button;
     }
 
@@ -2219,6 +2224,7 @@ const View = struct {
         const button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.ellipsis, .a11y_label = "更多操作", .base_style = S.tool() }).mount(scope, self.cx);
         button.meta.ownership.meta.test_id = id;
         try menu.trigger.appendChild(self.cx.allocator, button);
+        _ = try @import("../../ui/control_hint.zig").attach(self.cx, scope, button, "更多操作", .{});
         try parent.appendChild(self.cx.allocator, menu.wrapper);
         return .{ .button = button, .open = menu.open.?, .wrapper = menu.wrapper };
     }
@@ -2257,6 +2263,7 @@ const View = struct {
         const button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.plus, .a11y_label = "插入块", .base_style = S.tool() }).mount(scope, self.cx);
         button.meta.ownership.meta.test_id = "notes.insert.menu";
         try menu.trigger.appendChild(self.cx.allocator, button);
+        _ = try @import("../../ui/control_hint.zig").attach(self.cx, scope, button, "插入块", .{});
         try parent.appendChild(self.cx.allocator, menu.wrapper);
         return .{ .button = button, .open = menu.open.?, .wrapper = menu.wrapper };
     }
@@ -4425,7 +4432,8 @@ const View = struct {
             .gap = 2,
             .padding = .{ .left = 4, .right = 4 },
             .background = colors.overlay,
-            .border = .{ .radius = 10, .width = 0.75, .color = S.floatingDivider() },
+            .glass = S.theme.popoverGlass(),
+            .border = .{ .radius = 10, .width = S.theme.glassRimWidth(), .color = S.theme.glassRim() },
             .shadow = .{ .blur = 14, .offset_y = 4, .color = colors.shadow },
             .z_index = 4,
             .flex_shrink = 0,
@@ -4455,6 +4463,7 @@ const View = struct {
             btn.meta.ownership.meta.test_id = spec.id;
             btn.behavior.interaction.pointer_down_focus = .preserve;
             try bar.appendChild(a, btn);
+            _ = try @import("../../ui/control_hint.zig").attach(cx, scope, btn, spec.label, .{});
         }
         try parent.appendChild(a, bar);
         self.selection_bar = bar;
@@ -4523,7 +4532,8 @@ const View = struct {
                 .display = .flex,
                 .inset = .{ .top = .{ .px = top }, .left = .{ .px = left } },
                 .background = colors.overlay,
-                .border_color = S.floatingDivider(),
+                .border_width = S.theme.glassRimWidth(),
+                .border_color = S.theme.glassRim(),
             });
         }
         return changed;
@@ -4543,7 +4553,8 @@ const View = struct {
                 .gap = 2,
                 .padding = .{ .top = 6, .bottom = 6, .left = 6, .right = 6 },
                 .background = colors.overlay,
-                .border = .{ .radius = 10, .width = 0.75, .color = S.floatingDivider() },
+                .glass = S.theme.popoverGlass(),
+                .border = .{ .radius = 10, .width = S.theme.glassRimWidth(), .color = S.theme.glassRim() },
                 .shadow = .{ .blur = 16, .offset_y = 6, .color = colors.shadow },
                 .z_index = 5,
                 .flex_shrink = 0,
@@ -4700,7 +4711,8 @@ const View = struct {
             .display = .flex,
             .inset = .{ .top = .{ .px = top }, .left = .{ .px = left } },
             .background = colors.overlay,
-            .border_color = S.floatingDivider(),
+            .border_width = S.theme.glassRimWidth(),
+            .border_color = S.theme.glassRim(),
         });
         return changed;
     }
@@ -6281,11 +6293,29 @@ const View = struct {
         return keyEvent(event, raw);
     }
 
+    /// The shell's title-bar control toggles whichever rail owns the column, so
+    /// this rail lends its own wording and shortcut instead of a second button.
+    fn workspaceRailToggleLabel(raw: *anyopaque, shown: bool) []const u8 {
+        const self: *View = @ptrCast(@alignCast(raw));
+        _ = self;
+        return if (shown) "收起目录 ⌥⌘B" else "展开目录 ⌥⌘B";
+    }
+
+    /// Same action the rail's own toggle and ⌥⌘B perform. The shell calls this
+    /// for the title-bar control while this rail owns the column.
+    fn toggleWorkspaceRail(raw: *anyopaque) void {
+        const self: *View = @ptrCast(@alignCast(raw));
+        if (self.disposed or !self.active) return;
+        self.enqueue(.toggle_tree);
+    }
+
     fn workspaceRailToggleNode(raw: *anyopaque) ?*ui.Node {
         const self: *View = @ptrCast(@alignCast(raw));
         if (self.disposed or self.workspace_rail_host == null or self.tree.style.display == .none or self.toggle.style.display == .none) return null;
         return self.toggle;
     }
+
+
 
     fn presentationChanged(raw: *anyopaque, value: contract.ContentPresentation) void {
         const self: *View = @ptrCast(@alignCast(raw));
@@ -6494,6 +6524,8 @@ const vtable: contract.RendererInstance.VTable = .{
     .prepare_close = View.prepareClose,
     .presentation_changed = View.presentationChanged,
     .set_workspace_rail_host = View.setWorkspaceRailHost,
+    .toggle_workspace_rail = View.toggleWorkspaceRail,
+    .workspace_rail_toggle_label = View.workspaceRailToggleLabel,
     .workspace_rail_toggle_node = View.workspaceRailToggleNode,
 };
 
@@ -6640,6 +6672,7 @@ pub fn mount(request: contract.ContentMount, store: *Store, documents: *sessions
         .on_click = cx.on(View, self, View.chooseImage),
     }).mount(scope, cx);
     self.image_button.meta.ownership.meta.test_id = "notes.document.insert-image";
+    self.image_button = try self.toolHint(self.image_button, "插入图片");
     self.image_button.setDisplay(.none);
     try toolbar.appendChild(cx.allocator, self.image_button);
     const format_specs = [_]struct { mark: editor.InlineMark, label: []const u8, asset: ui.SvgAsset, id: []const u8 }{
@@ -6768,6 +6801,13 @@ pub fn mount(request: contract.ContentMount, store: *Store, documents: *sessions
     try self.main.appendChild(cx.allocator, self.banner);
     const error_icon = try ui.iconTint(cx, ui.icons.circle_alert, S.theme.current().warn_ink, .{ .width = .{ .px = 16 }, .height = .{ .px = 16 }, .flex_shrink = 0 });
     try self.banner.appendChild(cx.allocator, error_icon);
+    try scope.createEffect(.{ .banner = self.banner, .icon = error_icon, .theme = try cx.themeSignal(scope) }, struct {
+        fn run(ctx: anytype) void {
+            _ = ctx.theme.get();
+            ctx.banner.setBackground(S.theme.states().feedback_warn);
+            _ = ctx.icon.setTint(S.theme.current().warn_ink);
+        }
+    }.run);
     self.error_text = try ui.text(cx, "", S.text(13, 500, S.theme.current().warn_ink));
     S.theme.bindInk(self.error_text, "warn_ink");
     self.error_text.setStyleInline(cx.allocator, .{ .width = .fill(), .min_width = 0 });
@@ -7196,20 +7236,23 @@ test "notes window rail retains tree editor lease and selection outside the docu
     try std.testing.expect(!rail_host(instance.context, rail));
     layoutTestFrames(cx);
     try std.testing.expectEqual(rail, view.tree.parent.?);
-    try std.testing.expectEqual(view.toggle, instance.vtable.workspace_rail_toggle_node.?(instance.context).?);
+    // The fixed title bar owns the rail's show/hide control while the rail is
+    // hosted, so the card keeps no duplicate of it.
+    try std.testing.expect(instance.vtable.workspace_rail_toggle_node.?(instance.context) == null);
+    try std.testing.expect(!view.toggle.isDisplayedInTree());
     try std.testing.expectEqual(input.input, view.input.?.input);
     try std.testing.expectEqual(lease, view.lease.?);
     try std.testing.expectEqual(@as(usize, 4), input.state.cursor.offset);
     try std.testing.expectEqual(@as(?usize, 2), input.state.cursor.anchor);
+    // The card starts on the content card's top edge: only the rail's own
+    // inner padding sits above its header, not the title bar's height.
     try std.testing.expectApproxEqAbs(@as(f32, 12), view.tree.globalRect().y, 0.01);
     try std.testing.expectApproxEqAbs(@as(f32, 876), view.tree.globalRect().h, 0.01);
-    try std.testing.expectApproxEqAbs(@as(f32, 67), view.tree_header.root.globalRect().y, 0.01);
-    try std.testing.expectApproxEqAbs(@as(f32, 24), view.tree_header.root.globalRect().h, 0.01);
-    try std.testing.expectApproxEqAbs(@as(f32, 30), view.toggle.globalRect().y + view.toggle.globalRect().h / 2, 0.01);
-    try std.testing.expectApproxEqAbs(@as(f32, 79), view.tree_header.icon.globalRect().y + view.tree_header.icon.globalRect().h / 2, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 21), view.tree_header.root.globalRect().y, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 28), view.tree_header.root.globalRect().h, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 35), view.tree_header.icon.globalRect().y + view.tree_header.icon.globalRect().h / 2, 0.01);
     try std.testing.expectApproxEqAbs(@as(f32, 274), view.root.globalRect().x, 0.01);
     try std.testing.expectApproxEqAbs(@as(f32, 60), view.root.globalRect().y, 0.01);
-    cx.setFocus(view.toggle);
     try std.testing.expect(toggleDirectory(instance));
     layoutTestFrames(cx);
     try std.testing.expect(!view.tree_open);
@@ -7309,7 +7352,9 @@ test "notes directory search retains matching ancestors and restores collapsed b
     cx.handleKeyDown(.delete, .{});
     layoutTestFrames(cx);
     try std.testing.expectEqualStrings("数据", view.treeQuery());
-    view.tree_header.search_clear.behavior.events.on_click.?.invoke();
+    // The clear control lives inside its hover-hint shell.
+    const clear_button = view.tree_header.search_clear.children.items[0].children.items[0];
+    clear_button.behavior.events.on_click.?.invoke();
     layoutTestFrames(cx);
     try std.testing.expectEqualStrings("", view.treeQuery());
     try std.testing.expect(view.tree_header.expanded);
@@ -7375,6 +7420,12 @@ test "notes empty renderer stays blank and restores existing documents when reac
     try std.testing.expectEqual(@as(?usize, 3), input.state.cursor.anchor);
 }
 
+fn findTestId(node: *ui.Node, id: []const u8) ?*ui.Node {
+    if (node.meta.ownership.meta.test_id) |actual| if (std.mem.eql(u8, actual, id)) return node;
+    for (node.children.items) |child| if (findTestId(child, id)) |found| return found;
+    return null;
+}
+
 test "notes renderer preserves the live Textarea and blocks navigation on save failure" {
     const a = std.testing.allocator;
     const io = std.testing.io;
@@ -7423,7 +7474,7 @@ test "notes renderer preserves the live Textarea and blocks navigation on save f
     try std.testing.expectApproxEqAbs(view.main.globalRect().x + S.floating_title_left, view.path_library.globalRect().x, 0.01);
     const root_directory = view.tree_content.children.items[0];
     const descendants = view.tree_content.children.items[1];
-    const branch = root_directory.children.items[0];
+    const branch = findTestId(root_directory, "notes.directory.branch") orelse return error.MissingBranch;
     branch.behavior.events.on_click.?.invoke();
     try std.testing.expectEqual(.none, descendants.style.display);
     branch.behavior.events.on_click.?.invoke();

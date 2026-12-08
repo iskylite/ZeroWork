@@ -65,9 +65,10 @@ pub const View = struct {
         const self = try scope.createState(View, .{ .cx = cx, .root = header, .header = header, .leading = leading, .icon = icon, .title = title, .search_box = search_box, .search_input = input, .search_button = undefined, .search_clear = undefined, .create_button = undefined, .create_slot = undefined, .query = query, .tint = tint, .hover = hover, .on_search_changed = config.on_search_changed });
         try search_box.appendChild(cx.allocator, input.node);
         const clear = try host.iconButton(cx, scope, "x", "清空搜索", try testId(scope, config.id_prefix, ".search.clear"), S.headerAction(), tint, hover, cx.on(View, self, View.clearSearch), null);
-        clear.setDisplay(.none);
-        self.search_clear = clear;
-        try search_box.appendChild(cx.allocator, clear);
+        // The hint shell owns the show/hide state; the button itself stays laid out.
+        self.search_clear = try host.hint(cx, scope, clear, "清空搜索", .right);
+        self.search_clear.setDisplay(.none);
+        try search_box.appendChild(cx.allocator, self.search_clear);
         const toggle = try host.iconButton(cx, scope, "search", config.search_label, try testId(scope, config.id_prefix, ".search.toggle"), S.headerAction(), tint, hover, cx.on(View, self, View.toggleSearch), null);
         self.search_button = toggle;
         try search_box.appendChild(cx.allocator, try host.hint(cx, scope, toggle, config.search_label, .right));
@@ -114,13 +115,13 @@ pub const View = struct {
         self.leading.setStyle(self.cx.allocator, .width, .{ .grow = .{ .min = icon_size } });
         self.expanded = expanded;
         self.start_width = self.search_width;
-        self.start_ms = self.cx.frame_time_ms;
+        self.start_ms = self.cx.eventTimeMs();
         self.animating = true;
         if (expanded) {
             self.title.setDisplay(.none);
             self.search_input.node.setDisplay(.flex);
-            self.search_box.setStyle(self.cx.allocator, .height, .{ .px = 30 });
-            self.search_box.setStyle(self.cx.allocator, .padding, .{ .left = 8 });
+            self.search_box.setStyle(self.cx.allocator, .height, .{ .px = 26 });
+            self.search_box.setStyle(self.cx.allocator, .padding, .{});
             self.paintSearch(true);
             self.cx.setFocus(self.search_input.input_container);
         } else {
@@ -155,6 +156,7 @@ pub const View = struct {
     fn paintSearch(self: *View, focused: bool) void {
         if (self.expanded or self.animating) {
             search_glass.paint(self.search_box, self.cx.allocator, focused);
+            self.search_box.setStyle(self.cx.allocator, .border, .{ .width = self.search_box.style.border.width, .radius = 13, .color = self.search_box.style.border.color });
         } else {
             shell.applyGlass(self.cx.allocator, self.search_box, null);
             self.search_box.setStyleInline(self.cx.allocator, .{ .background = ui.Color.TRANSPARENT, .border = .{ .radius = 8 } });
@@ -164,7 +166,7 @@ pub const View = struct {
     fn animateSearch(self: *View) bool {
         if (!self.animating) return false;
         const target: f32 = if (self.expanded) @max(24, self.header.globalRect().w - icon_size - self.create_slot.globalRect().w - 2 * self.header.style.gap) else 24;
-        const elapsed = @max(0, self.cx.frame_time_ms - self.start_ms);
+        const elapsed = @max(0, self.cx.eventTimeMs() - self.start_ms);
         const progress: f32 = if (ui.a11y.preferences.reduceMotion()) 1 else @floatCast(@min(1, elapsed / 200.0));
         const eased = 1 - (1 - progress) * (1 - progress);
         const width = self.start_width + (target - self.start_width) * eased;
@@ -172,12 +174,17 @@ pub const View = struct {
         if (changed) {
             self.search_width = width;
             self.search_box.setStyle(self.cx.allocator, .width, .{ .px = width });
+            if (self.expanded) {
+                const pad_left: f32 = if (width > 28) @min(8, (width - 28) * 0.5) else 0;
+                self.search_box.setStyle(self.cx.allocator, .padding, if (pad_left > 0) .{ .left = pad_left } else .{});
+            }
         }
         if (progress >= 1) {
             self.animating = false;
             if (self.expanded) {
                 self.leading.setStyle(self.cx.allocator, .width, .{ .px = icon_size });
                 self.search_box.setStyle(self.cx.allocator, .width, .{ .grow = .{ .min = 0 } });
+                self.search_box.setStyle(self.cx.allocator, .padding, .{ .left = 8 });
             } else {
                 self.search_box.setStyle(self.cx.allocator, .height, .{ .px = 24 });
                 self.search_box.setStyle(self.cx.allocator, .padding, .{});
@@ -237,13 +244,13 @@ fn testId(scope: *ui.Scope, prefix: []const u8, suffix: []const u8) ![]const u8 
 fn mountSearchInput(cx: *ui.Cx, scope: *ui.Scope, value: *ui.Signal([]const u8), changed: ?ui.Handler([]const u8), placeholder: []const u8) !ui.widgets.input.InputResult {
     const input = try ui.widgets.Input(.{ .value = value, .placeholder = placeholder, .placeholder_color = T.current().fg_2, .embedded = true, .on_change = changed }).mountResult(scope, cx);
     input.node.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .fill(), .flex = 1, .min_width = 0, .justify = .center });
-    input.state.font_size = 11;
-    input.state.line_height = 16.5;
-    input.state.char_width = 11 * 0.6;
+    input.state.font_size = 12;
+    input.state.line_height = 18;
+    input.state.char_width = 12 * 0.6;
     input.state.dirty = true;
     if (input.state.text_display_node) |label| if (label.getText()) |old| {
         var next = old;
-        next.font_size = 11;
+        next.font_size = 12;
         next.font_weight = 400;
         next.line_height = 1.5;
         next.color = T.current().fg_2;

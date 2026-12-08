@@ -56,6 +56,10 @@ test "collapsed workspace retains children focus and window isolation across ful
     cx.root = root;
     const bar = try ui.boxStyled(cx, styles.title, .{});
     try root.appendChild(allocator, bar);
+    // The bar is one fixed row: its left segment reserves the native controls
+    // and the rail column, so the bar itself never pads for a hidden sidebar.
+    const rail = try ui.boxStyled(cx, styles.titleRail, .{});
+    try bar.appendChild(allocator, rail);
     const controls = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 30 }, .direction = .row }, .{});
     try bar.appendChild(allocator, controls);
     const tab = try ui.box(cx, .{ .width = .{ .px = 100 }, .height = .{ .px = 30 } }, .{});
@@ -72,13 +76,17 @@ test "collapsed workspace retains children focus and window isolation across ful
     hook.frame();
     other.frame();
     cx.setFocus(tab);
-    try std.testing.expectApproxEqAbs(styles.outer + 96, tab.globalRect().x, 0.01);
+    // The tabs capsule follows the rail slot; the bar adds no hidden-sidebar
+    // inset of its own.
+    try std.testing.expectApproxEqAbs(styles.outer + styles.titleRailWidth(styles.sidebar_width), tab.globalRect().x, 0.01);
     const bar_id = bar.id;
     const tab_id = tab.id;
     hook.chrome = .{ .fullscreen = true };
     cx.requestRedraw();
     hook.frame();
-    try std.testing.expectApproxEqAbs(styles.outer, tab.globalRect().x, 0.01);
+    // Fullscreen hides the native controls but keeps the rail column, so the
+    // slot - not the chrome state - decides where the tabs start.
+    try std.testing.expectApproxEqAbs(styles.outer + styles.titleRailWidth(styles.sidebar_width), tab.globalRect().x, 0.01);
     // Theme publication replays boxStyled defaults. The same safe hook must
     // restore native-state padding before the frame is presented.
     theme.select(.light);
@@ -86,16 +94,16 @@ test "collapsed workspace retains children focus and window isolation across ful
     cx.setViewport(1728, 1117);
     hook.frame();
     try std.testing.expectEqual(@as(f32, 0), bar.style.padding.left);
-    try std.testing.expectApproxEqAbs(styles.outer, tab.globalRect().x, 0.01);
+    try std.testing.expectApproxEqAbs(styles.outer + styles.titleRailWidth(styles.sidebar_width), tab.globalRect().x, 0.01);
     try std.testing.expectEqual(bar_id, bar.id);
     try std.testing.expectEqual(tab_id, controls.children.items[0].id);
     try std.testing.expectEqual(tab, cx.focused_node.?);
-    try std.testing.expectEqual(@as(f32, 96), other_bar.style.padding.left);
+    try std.testing.expectEqual(@as(f32, 0), other_bar.style.padding.left);
     try std.testing.expect(!styles.syncWorkspaceChrome(allocator, bar, hook.chrome, true));
     hook.chrome = .{ .native_controls_count = 3 };
     cx.setViewport(1440, 900);
     hook.frame();
-    try std.testing.expectApproxEqAbs(styles.outer + 96, tab.globalRect().x, 0.01);
+    try std.testing.expectApproxEqAbs(styles.outer + styles.titleRailWidth(styles.sidebar_width), tab.globalRect().x, 0.01);
     try std.testing.expectEqual(tab, cx.focused_node.?);
     try std.testing.expectEqual(tab_id, controls.children.items[0].id);
     // The second window deliberately has no tabs; its own fullscreen state
@@ -104,5 +112,5 @@ test "collapsed workspace retains children focus and window isolation across ful
     other_cx.requestRedraw();
     other.frame();
     try std.testing.expectEqual(@as(f32, 0), other_bar.style.padding.left);
-    try std.testing.expectEqual(@as(f32, 96), bar.style.padding.left);
+    try std.testing.expectEqual(@as(f32, 0), bar.style.padding.left);
 }

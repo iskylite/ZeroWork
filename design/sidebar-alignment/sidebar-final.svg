@@ -13,7 +13,7 @@ text{font-family:SidebarInter,'PingFang SC','Helvetica Neue',sans-serif;text-ren
 <linearGradient id="surface" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f4f4f6"/><stop offset="1" stop-color="#f7f7f8"/></linearGradient>
 <symbol id="sftp-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></symbol>
 </defs>
-<defs xmlns="http://www.w3.org/2000/svg"><symbol id="sidebar" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M9 4v16" /></g></symbol>
+<defs xmlns="http://www.w3.org/2000/svg"><symbol id="panel-left-close" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m16 15-3-3 3-3"/></g></symbol><symbol id="sidebar" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M9 4v16" /></g></symbol>
 
 <symbol id="plus" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14" />
   <path d="M12 5v14" />
@@ -121,68 +121,72 @@ text{font-family:SidebarInter,'PingFang SC','Helvetica Neue',sans-serif;text-ren
 </symbol>
 <symbol id="os-centos" viewBox="0 0 42.333 42.333"><g transform="matrix(1.0529 0 0 1.05289 -387.492 265.985)"><circle cx="435.079" cy="-124.144" r="20.103" style="fill:#a14f8c;fill-opacity:1;stroke:none;stroke-width:1.32292;stroke-linecap:round;stroke-miterlimit:4;stroke-dasharray:none;stroke-opacity:1;paint-order:fill markers stroke;stop-color:#000" transform="rotate(-15)" /><path d="m384.257-249.617-3.875 3.875h-5.479v5.48l-3.875 3.875 3.875 3.874v5.48h5.48l3.874 3.875 3.875-3.875h5.48v-5.48l3.874-3.874-3.875-3.875-5.48-5.48zm1.176 3.875v4.18l-1.176 1.176-1.176-1.176v-4.18zm-6.959 1.908 2.956 2.957v1.662h-1.663l-2.956-2.956zm-3.571 6.27h4.18l1.176 1.177-1.176 1.176h-4.18zm14.434 0h4.18v2.353h-4.18l-1.176-1.176zm-9.503 3.937h1.663v1.663l-2.956 2.956-1.663-1.663zm7.184 0h1.663l2.956 2.956-1.663 1.663-2.956-2.956zm-2.76 1.143 1.175 1.176v4.18h-2.352v-4.18z" style="fill:#fff;fill-opacity:1;stroke-width:7.93746;stroke-linecap:round;paint-order:fill markers stroke;stop-color:#000" transform="translate(-53.772 39.325)scale(1.15)" /><path d="m385.433-239.09-1.176 1.04-1.176-1.04v1.526h-1.526l1.039 1.177-1.04 1.176h1.527v1.526l1.176-1.04 1.176 1.04v-1.526h1.527l-1.04-1.176 1.04-1.177h-1.527z" style="fill:#efa724;fill-opacity:1;stroke-width:8.59212;stroke-linecap:round;paint-order:fill markers stroke;stop-color:#000" transform="translate(-53.772 39.325)scale(1.15)" /><path d="m388.135-245.738 1.905 1.905-2.956 2.956v1.663h1.663l2.956-2.956 1.911 1.911-.003-5.483z" style="fill:#efa724;fill-opacity:1;stroke-width:6.14231;stroke-linecap:round;paint-order:fill markers stroke;stop-color:#000" transform="translate(-53.772 39.325)scale(1.15)" /></g></symbol><symbol id="os-sugon" viewBox="0 0 72 72"><image width="72" height="72" href="data:image/png;base64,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" /></symbol></defs>
 <rect id="window.background" width="367" height="880" fill="#fcfcfd"/>
-<g id="workspace.sidebar">
-<rect id="sidebar.surface" x="8" y="5" width="236" height="864" rx="18" fill="url(#surface)" filter="url(#panel-shadow)"/>
+<g id="workspace.titlebar">
+<g id="workspace.titlebar.rail">
 <g id="window.native-controls">
 <circle id="window.close" cx="27" cy="22.5" r="7" fill="#ff6059" stroke="#e34a43" stroke-width=".5"/>
 <circle id="window.minimize" cx="47" cy="22.5" r="7" fill="#ffbd2e" stroke="#dfa020" stroke-width=".5"/>
 <circle id="window.zoom" cx="67" cy="22.5" r="7" fill="#28c840" stroke="#20ac32" stroke-width=".5"/>
 </g>
-<g id="sidebar.collapse"><title>隐藏侧栏</title><use href="#sidebar" x="214" y="15" width="15" height="15" color="#5b5b65"/></g>
+<g id="sidebar.collapse"><title>隐藏侧栏</title><use href="#panel-left-close" x="214" y="15" width="15" height="15" color="#5b5b65"/></g>
+</g>
+</g>
+<g id="workspace.sidebar">
+<rect id="sidebar.surface" x="8" y="37" width="236" height="818" rx="18" fill="url(#surface)" filter="url(#panel-shadow)"/>
 <g id="sidebar.header">
-<use href="#server" x="18.6" y="74" width="17" height="17" color="#5d5ee8"/>
-<text x="42.5" y="88" font-size="13" font-weight="650">主机与连接</text>
-<g id="sidebar.search"><title>搜索主机</title><use href="#search" x="184" y="74.5" width="15" height="15" color="#5b5b65"/></g>
-<g id="sidebar.new"><title>新建主机或分组</title><use href="#plus" x="214" y="74.5" width="15" height="15" color="#5b5b65"/></g>
+<use href="#server" x="18.6" y="60" width="17" height="17" color="#5d5ee8"/>
+<text x="42.5" y="74" font-size="13" font-weight="650">主机与连接</text>
+<g id="sidebar.search"><title>搜索主机</title><use href="#search" x="184" y="60.5" width="15" height="15" color="#5b5b65"/></g>
+<g id="sidebar.new"><title>新建主机或分组</title><use href="#plus" x="214" y="60.5" width="15" height="15" color="#5b5b65"/></g>
 </g>
 <g id="sidebar.hosts">
 <g id="group.scalex40.header" data-state="expanded">
-<use href="#down" x="19" y="114.5" width="12" height="12" color="#5b5b65"/>
-<circle cx="40" cy="120.5" r="2.5" fill="#676771"/>
-<text id="group.scalex40.name" class="group-name" x="48" y="124.75">ScaleX40</text>
-<text id="group.scalex40.count" class="group-count" x="213" text-anchor="middle" y="124.25">6</text>
+<use href="#down" x="19" y="100.5" width="12" height="12" color="#5b5b65"/>
+<circle cx="40" cy="106.5" r="2.5" fill="#676771"/>
+<text id="group.scalex40.name" class="group-name" x="48" y="110.75">ScaleX40</text>
+<text id="group.scalex40.count" class="group-count" x="213" text-anchor="middle" y="110.25">6</text>
 </g>
-<path id="group.scalex40.guide" d="M25 144V343.5" stroke="#d9d9dd" stroke-width="1"/>
+<path id="group.scalex40.guide" d="M25 130V329.5" stroke="#d9d9dd" stroke-width="1"/>
 <g id="host.scalex40-ai01" data-state="normal">
-<use href="#os-kylin" x="40" y="149.5" width="18" height="18" color="#2d5ca8"/>
-<text class="host-name" x="67.5" y="163.0">ScaleX40-AI01</text>
-<g id="host.scalex40-ai01.route"><title>连接路径 · 0 跳</title><use href="#route" x="205" y="150.5" width="16" height="16" color="#5b5b65"/><text class="route-count" x="222" y="154.5" text-anchor="middle">0</text></g>
+<use href="#os-kylin" x="40" y="135.5" width="18" height="18" color="#2d5ca8"/>
+<text class="host-name" x="67.5" y="149">ScaleX40-AI01</text>
+<g id="host.scalex40-ai01.route"><title>连接路径 · 0 跳</title><use href="#route" x="205" y="136.5" width="16" height="16" color="#5b5b65"/><text class="route-count" x="222" y="140.5" text-anchor="middle">0</text></g>
 </g>
 <g id="host.scalex40-admin02" data-state="normal">
-<use href="#os-sugon" x="40" y="186.5" width="18" height="18" color="#2d5ca8"/>
-<text class="host-name" x="67.5" y="200.0">ScaleX40-Admin02</text>
-<g id="host.scalex40-admin02.route"><title>连接路径 · 0 跳</title><use href="#route" x="205" y="187.5" width="16" height="16" color="#5b5b65"/><text class="route-count" x="222" y="191.5" text-anchor="middle">0</text></g>
+<use href="#os-sugon" x="40" y="172.5" width="18" height="18" color="#2d5ca8"/>
+<text class="host-name" x="67.5" y="186">ScaleX40-Admin02</text>
+<g id="host.scalex40-admin02.route"><title>连接路径 · 0 跳</title><use href="#route" x="205" y="173.5" width="16" height="16" color="#5b5b65"/><text class="route-count" x="222" y="177.5" text-anchor="middle">0</text></g>
 </g>
 <g id="host.p3c9-kvm" data-state="normal">
-<use href="#monitor" x="40" y="223.5" width="18" height="18" color="#2d5ca8"/>
-<text class="host-name" x="67.5" y="237.0">P3C9-KVM</text>
-<g id="host.p3c9-kvm.route"><title>连接路径 · 1 跳</title><use href="#route" x="205" y="224.5" width="16" height="16" color="#5b5b65"/><text class="route-count" x="222" y="228.5" text-anchor="middle">1</text></g>
+<use href="#monitor" x="40" y="209.5" width="18" height="18" color="#2d5ca8"/>
+<text class="host-name" x="67.5" y="223">P3C9-KVM</text>
+<g id="host.p3c9-kvm.route"><title>连接路径 · 1 跳</title><use href="#route" x="205" y="210.5" width="16" height="16" color="#5b5b65"/><text class="route-count" x="222" y="214.5" text-anchor="middle">1</text></g>
 </g>
 <g id="host.tj-sims-jump" data-state="normal">
-<use href="#os-centos" x="40" y="260.5" width="18" height="18" color="#2d5ca8"/>
-<text class="host-name" x="67.5" y="274.0">TJ-SIMS-JUMP</text>
-<g id="host.tj-sims-jump.route"><title>连接路径 · 0 跳</title><use href="#route" x="205" y="261.5" width="16" height="16" color="#5b5b65"/><text class="route-count" x="222" y="265.5" text-anchor="middle">0</text></g>
+<use href="#os-centos" x="40" y="246.5" width="18" height="18" color="#2d5ca8"/>
+<text class="host-name" x="67.5" y="260">TJ-SIMS-JUMP</text>
+<g id="host.tj-sims-jump.route"><title>连接路径 · 0 跳</title><use href="#route" x="205" y="247.5" width="16" height="16" color="#5b5b65"/><text class="route-count" x="222" y="251.5" text-anchor="middle">0</text></g>
 </g>
 <g id="host.tj-sims-v3-jump" data-state="normal">
-<use href="#os-centos" x="40" y="297.5" width="18" height="18" color="#2d5ca8"/>
-<text class="host-name" x="67.5" y="311.0">TJ-SIMS-V3-JUMP</text>
-<g id="host.tj-sims-v3-jump.route"><title>连接路径 · 0 跳</title><use href="#route" x="205" y="298.5" width="16" height="16" color="#5b5b65"/><text class="route-count" x="222" y="302.5" text-anchor="middle">0</text></g>
+<use href="#os-centos" x="40" y="283.5" width="18" height="18" color="#2d5ca8"/>
+<text class="host-name" x="67.5" y="297">TJ-SIMS-V3-JUMP</text>
+<g id="host.tj-sims-v3-jump.route"><title>连接路径 · 0 跳</title><use href="#route" x="205" y="284.5" width="16" height="16" color="#5b5b65"/><text class="route-count" x="222" y="288.5" text-anchor="middle">0</text></g>
 </g>
 <g id="host.tj-sims-v3-sftp" data-state="normal">
-<use href="#sftp-folder" x="40" y="334.5" width="18" height="18" color="#5B5B65" />
-<text class="host-name" x="67.5" y="348.0">TJ-SIMS-V3-SFTP</text>
-<g id="host.tj-sims-v3-sftp.route"><title>连接路径 · 0 跳</title><use href="#route" x="205" y="335.5" width="16" height="16" color="#5b5b65"/><text class="route-count" x="222" y="339.5" text-anchor="middle">0</text></g>
+<use href="#sftp-folder" x="40" y="320.5" width="18" height="18" color="#5B5B65" />
+<text class="host-name" x="67.5" y="334">TJ-SIMS-V3-SFTP</text>
+<g id="host.tj-sims-v3-sftp.route"><title>连接路径 · 0 跳</title><use href="#route" x="205" y="321.5" width="16" height="16" color="#5b5b65"/><text class="route-count" x="222" y="325.5" text-anchor="middle">0</text></g>
 </g>
 <g id="group.scnet-zz.header" data-state="collapsed">
-<use href="#down" x="19" y="384.5" width="12" height="12" color="#5b5b65" transform="rotate(-90 25 390.5)"/>
-<circle cx="40" cy="390.5" r="2.5" fill="#8585ff"/>
-<text id="group.scnet-zz.name" class="group-name" x="48" y="394.75">SCNet-ZZ</text>
-<text id="group.scnet-zz.count" class="group-count" x="213" text-anchor="middle" y="394.25">2</text>
+<use href="#down" x="19" y="370.5" width="12" height="12" color="#5b5b65" transform="rotate(-90 25 376.5)"/>
+<circle cx="40" cy="376.5" r="2.5" fill="#8585ff"/>
+<text id="group.scnet-zz.name" class="group-name" x="48" y="380.75">SCNet-ZZ</text>
+<text id="group.scnet-zz.count" class="group-count" x="213" text-anchor="middle" y="380.25">2</text>
 </g><g id="group.hpclab.header" data-state="collapsed">
-<use href="#down" x="19" y="427.5" width="12" height="12" color="#5b5b65" transform="rotate(-90 25 433.5)"/>
-<circle cx="40" cy="433.5" r="2.5" fill="#6c5cff"/>
-<text id="group.hpclab.name" class="group-name" x="48" y="437.75">HPCLAB</text>
-<text id="group.hpclab.count" class="group-count" x="213" text-anchor="middle" y="437.25">2</text>
+<use href="#down" x="19" y="413.5" width="12" height="12" color="#5b5b65" transform="rotate(-90 25 419.5)"/>
+<circle cx="40" cy="419.5" r="2.5" fill="#6c5cff"/>
+<text id="group.hpclab.name" class="group-name" x="48" y="423.75">HPCLAB</text>
+<text id="group.hpclab.count" class="group-count" x="213" text-anchor="middle" y="423.25">2</text>
 </g></g>
 <g id="sidebar.footer.new"><title>新建连接</title><use href="#plus" x="93" y="835" width="13" height="13" color="#5b5b65"/><text x="112" y="846.5" font-size="12" font-weight="600" style="fill:#5b5b65">新建连接</text></g>
 </g>
