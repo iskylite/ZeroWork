@@ -387,7 +387,7 @@ fn referenceGlassShader() !?[]u8 {
     return try std.Io.Dir.cwd().readFileAlloc(std.testing.io, path, a, .limited(1 << 20));
 }
 
-test "metal native glass: translucent capture keeps premultiplied single-shape coverage" {
+test "metal native glass: translucent capture keeps premultiplied single and grouped coverage" {
     var inst = try gpu.Backend.Instance.init(a, .{});
     defer inst.deinit();
     const adapters = try inst.enumerateAdapters();
@@ -481,8 +481,8 @@ test "metal native glass: translucent capture keeps premultiplied single-shape c
             }
             try std.testing.expect(edges > 0 and body > 0);
 
-            // GlassGroup retains the calibrated opaque body and its separate
-            // translucent shadow, even when the capture itself is transparent.
+            // Two overlapping native-rim shapes with a smooth bridge, the same
+            // coordinate space as GlassGroup (child offsets/half sizes in pixels).
             u.group_params = .{ 2, 4 * scale, 0, 0 };
             for (0..2) |i| {
                 u.shape_rect[i] = .{ (if (i == 0) @as(f32, -5) else 5) * scale, 0, 6 * scale, 8 * scale };
@@ -491,26 +491,96 @@ test "metal native glass: translucent capture keeps premultiplied single-shape c
                 u.shape_tint[i] = u.glass_tint;
                 u.shape_rim[i] = u.native_rim;
                 u.shape_level[i][0] = 1;
-                u.shape_shadow[i] = .{ 0.2, 3, 0, 2 };
             }
-            try f.uploadPremultipliedGray(backdrop, 0);
-            const group = try f.render(&dq.queue, u);
-            defer a.free(group);
-            var shadow_pixels: usize = 0;
-            for (0..size * size) |i| {
-                const p = i * 4;
-                if (group[p] != 0) {
-                    try std.testing.expectEqual(@as(u8, 255), group[p + 3]);
-                } else if (group[p + 3] > 0 and group[p + 3] < 255) shadow_pixels += 1;
+            try expectGroupCoverage(&f, if (baseline) |*old| old else null, &dq.queue, u);
+        }
+    }
+}
+
+fn expectGroupCoverage(f: *Fixture, baseline: ?*Fixture, queue: *gpu.Backend.Queue, u: Uniforms) !void {
+    const gray: u8 = 240;
+    var control = u; // Non-native-rim output carries the actual union SDF coverage.
+    for (0..2) |i| control.shape_rim[i] = .{ 0, 0, 0, 0 };
+    try f.uploadPremultipliedGray(gray, 0);
+    const mask = try f.render(queue, control);
+    defer a.free(mask);
+    var hard_union = control;
+    hard_union.group_params[1] = 0;
+    const hard = try f.render(queue, hard_union);
+    defer a.free(hard);
+    var with_shadow = u;
+    for (0..2) |i| with_shadow.shape_shadow[i] = .{ 0.2, 3, 0, 2 };
+    try f.uploadPremultipliedGray(gray, 255);
+    const solid_group = try f.render(queue, with_shadow);
+    defer a.free(solid_group);
+    if (baseline) |old| {
+        try old.uploadPremultipliedGray(gray, 255);
+        const previous = try old.render(queue, with_shadow);
+        defer a.free(previous);
+        try std.testing.expectEqualSlices(u8, previous, solid_group);
+    }
+    const cx: usize = @intFromFloat((u.content_uv[0] + u.content_uv[2] * 0.5) * @as(f32, @floatFromInt(f.width)));
+    const cy: usize = @intFromFloat((u.content_uv[1] + u.content_uv[3] * 0.5) * @as(f32, @floatFromInt(f.height)));
+    for ([_]u8{ 128, 0, 254 }) |alpha| {
+        try f.uploadPremultipliedGray(gray, alpha);
+        const material = try f.render(queue, u);
+        defer a.free(material);
+        const group = try f.render(queue, with_shadow);
+        defer a.free(group);
+        const old_group = if (baseline) |old| blk: {
+            try old.uploadPremultipliedGray(gray, alpha);
+            break :blk try old.render(queue, with_shadow);
+        } else null;
+        defer if (old_group) |pixels| a.free(pixels);
+        var edges: usize = 0;
+        var bridge: usize = 0;
+        var outer_shadow: usize = 0;
+        var shadowed_edge: usize = 0;
+        for (0..mask.len / 4) |i| {
+            const p = 4 * i;
+            const c = mask[p + 3];
+            const g = group[p + 3];
+            if (c > 10 and c < 245) {
+                if (edges == 0 and old_group != null and u.content_uv[0] == 0.125 and u.scale_factor == 1) {
+                    std.debug.print("Metal GlassGroup capture A={d}, edge ({d},{d}), coverage={d}, before BGRA={any}, actual BGRA={any}\n", .{ alpha, i % f.width, i / f.width, c, old_group.?[p..][0..4].*, group[p..][0..4].* });
+                }
+                edges += 1;
             }
-            try std.testing.expect(shadow_pixels > 0);
-            if (baseline) |*old| {
-                try old.uploadPremultipliedGray(backdrop, 0);
-                const before = try old.render(&dq.queue, u);
-                defer a.free(before);
-                try std.testing.expectEqualSlices(u8, before, group);
+            try std.testing.expectEqual(c, material[p + 3]);
+            if (c != 0) try std.testing.expectEqual(@as(u8, 255), solid_group[p + 3]);
+            try std.testing.expect(g >= c);
+            if (c > hard[p + 3]) bridge += 1;
+            if (g > c and c > 0) shadowed_edge += 1;
+            if (g > 0 and c == 0) outer_shadow += 1;
+            for (0..3) |ch| {
+                try std.testing.expect(material[p + ch] <= c);
+                // A black shadow adds coverage only, not RGB radiance.
+                try std.testing.expectEqual(material[p + ch], group[p + ch]);
+                if (alpha == 254 and c != 0) {
+                    // Last nonopaque UNorm bin: replay over the same gray
+                    // backdrop must match the fitted opaque branch to rounding.
+                    const replay = @as(f32, @floatFromInt(group[p + ch])) + @as(f32, gray) * @as(f32, @floatFromInt(255 - g)) / 255;
+                    try std.testing.expectApproxEqAbs(@as(f32, @floatFromInt(solid_group[p + ch])), replay, 2);
+                }
+            }
+            if (old_group) |old| {
+                // The displaced body and the smooth bridge have full coverage at
+                // their centre, but a rounded UNorm byte of 255 at the edge
+                // does not prove that the shader's floating mask was exactly 1.
+                if (old[p + 3] != 255 or (i % f.width == cx and i / f.width == cy)) {
+                    try std.testing.expectEqualSlices(u8, old[p..][0..4], group[p..][0..4]);
+                } else {
+                    // Same backdrop replay as the old gamma blend, including
+                    // the shadow's attenuation. Alpha must no longer be baked in.
+                    const b: f32 = if (alpha == 0) 0 else @floatFromInt(gray);
+                    for (0..3) |ch| {
+                        const replay = @as(f32, @floatFromInt(group[p + ch])) + b * @as(f32, @floatFromInt(255 - g)) / 255;
+                        try std.testing.expectApproxEqAbs(@as(f32, @floatFromInt(old[p + ch])), replay, 2);
+                    }
+                }
             }
         }
+        try std.testing.expect(edges > 0 and bridge > 0 and outer_shadow > 0 and shadowed_edge > 0);
     }
 }
 

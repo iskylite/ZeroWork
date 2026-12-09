@@ -1928,7 +1928,11 @@ fn tryBackdropBlur(encoder: anytype, p: BackdropBlurParams) !bool {
     // The blit origin is quantized to physical pixels. Derive this subrect from
     // that origin, not the fractional requested padding, to preserve background
     // registration and avoid filtering the already antialiased shape a second time.
-    const content_uv = capture_region.contentUv(.{ node_x + blur_off[0], node_y + blur_off[1], node_w, node_h }, cap_s);
+    // Sharp capture, bank scissors and bank UVs all address current_rt.
+    // For popped-out/cropped surfaces that origin is not the world origin.
+    const target_node: [4]f32 = .{ node_x + blur_off[0], node_y + blur_off[1], node_w, node_h };
+    const target_px: [4]f32 = .{ target_node[0] * cap_s, target_node[1] * cap_s, node_w * cap_s, node_h * cap_s };
+    const content_uv = capture_region.contentUv(target_node, cap_s);
     // GlassGroup: member shapes convert container local logical px to shader units (physical px,
     // glass rect center origin).
     // Static: snap all four sides per physical pixel like container rect.
@@ -2350,7 +2354,7 @@ fn tryBackdropBlur(encoder: anytype, p: BackdropBlurParams) !bool {
         const quarter_h = halfSize(halfSize(rt_h));
         const eighth_w = halfSize(quarter_w);
         const eighth_h = halfSize(quarter_h);
-        const need = nativeBankNeedRect(.{ node_x * cap_s, node_y * cap_s, node_w * cap_s, node_h * cap_s }, group_in, p.native_params, cap_s);
+        const need = nativeBankNeedRect(target_px, group_in, p.native_params, cap_s);
         const main_sigma = p.blur_radius * cap_s;
         const main_xy: [2]f32 = .{ nativeGridSigma(main_sigma, rt_w, quarter_w), nativeGridSigma(main_sigma, rt_h, quarter_h) };
         const alternate_xy: [2]f32 = .{ nativeBankSigma(main_sigma, rt_w, eighth_w, 8), nativeBankSigma(main_sigma, rt_h, eighth_h, 8) };
@@ -2538,7 +2542,7 @@ fn tryBackdropBlur(encoder: anytype, p: BackdropBlurParams) !bool {
                 p.tab_lens,
                 p.native_params,
                 p.native_blur,
-                .{ node_x * cap_s / @as(f32, @floatFromInt(current_rt.width)), node_y * cap_s / @as(f32, @floatFromInt(current_rt.height)), node_w * cap_s / @as(f32, @floatFromInt(current_rt.width)), node_h * cap_s / @as(f32, @floatFromInt(current_rt.height)) },
+                .{ target_px[0] / @as(f32, @floatFromInt(current_rt.width)), target_px[1] / @as(f32, @floatFromInt(current_rt.height)), target_px[2] / @as(f32, @floatFromInt(current_rt.width)), target_px[3] / @as(f32, @floatFromInt(current_rt.height)) },
                 p.native_blur_profile,
                 native_gamma,
                 p.native_rim,

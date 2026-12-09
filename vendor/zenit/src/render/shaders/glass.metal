@@ -1233,7 +1233,11 @@ float4 native_glass(GlassVertexOutput in, constant GlassUniforms& u,
         float coverage = mask * tl_cover;
         // A translucent capture is not the opaque destination. Leave uncovered
         // samples to the premultiplied source-over replay instead of baking them in.
-        if (shape_count == 0 && under.a < 0.999) return float4(e * coverage, coverage);
+        if (under.a < 0.999) {
+            // The group's black drop shadow sits behind the material and adds
+            // opacity, not radiance. Single shapes have zero shadow_a.
+            return float4(e * coverage, coverage + (1.0 - coverage) * shadow_a);
+        }
         float3 under_gamma = clamp(under.rgb / max(under.a, 1e-3), 0.0, 1.0) * (1.0 - shadow_a);
         e = mix(under_gamma, e, coverage);
         return float4(e, 1.0);

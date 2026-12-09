@@ -1044,3 +1044,153 @@ test "Metal uploads convert sRGB once on a Display P3 BGRA8Unorm target" {
         try std.testing.expectEqualSlices(u8, &.{ 0, 0, 255, 255 }, pixels[unchanged..][0..4]);
     }
 }
+
+test "Metal native glass banks and sharp capture stay registered in offset and cropped targets" {
+    const a = std.testing.allocator;
+    const t = std.testing;
+    var inst = try gpu.Backend.Instance.init(a, .{});
+    defer inst.deinit();
+    const adapters = try inst.enumerateAdapters();
+    defer a.free(adapters);
+    if (adapters.len == 0) return error.MetalAdapterUnavailable;
+    var adapter = adapters[0];
+    defer adapter.deinit();
+    var dq = try adapter.requestDevice(a, .{});
+    defer dq.device.deinit();
+    defer dq.queue.deinit();
+    var sdf = try @import("sdf_renderer.zig").SdfRenderer.init(a, &dq.device);
+    defer sdf.deinit();
+    var tr = try text_renderer_mod.TextRenderer.init(a, &dq.device);
+    defer tr.deinit();
+    var ir: @import("image_renderer.zig").ImageRenderer = undefined;
+    try ir.init(a, &dq.device);
+    defer ir.deinit();
+    var pool = @import("offscreen_texture.zig").OffscreenTexturePool{};
+    defer pool.deinit();
+    const ce = @import("command_encoder.zig");
+    var persistent = ce.PersistentGpuCache{};
+    defer persistent.deinit();
+    const side = 192;
+    const desc: gpu.TextureDescriptor = .{
+        .size = .{ .width = side, .height = side },
+        .format = .bgra8_unorm,
+        .usage = .{ .texture_binding = true, .render_attachment = true, .copy_src = true, .copy_dst = true },
+        .memory = .host_upload,
+    };
+    var source = try dq.device.createTexture(a, desc);
+    defer source.destroy();
+    var main = try dq.device.createTexture(a, desc);
+    defer main.destroy();
+    var readback = try dq.device.createTexture(a, desc);
+    defer readback.destroy();
+    const bytes = try a.alloc(u8, side * side * 4);
+    defer a.free(bytes);
+    for (0..side) |y| for (0..side) |x| {
+        // Independent X/Y ramps detect wrong UVs; a checker proves that
+        // native blur actually rendered rather than copying the input.
+        const idx = (y * side + x) * 4;
+        bytes[idx..][0..4].* = .{ @intCast(16 + x), @intCast(24 + y), if ((x + y) % 2 == 0) 30 else 220, 255 };
+    };
+    try source.writeRegion(0, 0, 0, side, side, bytes, side * 4);
+    const reference = try a.alloc(u8, side * side * 4);
+    defer a.free(reference);
+    for ([_]bool{ false, true }) |alternate| {
+        for ([_]enum { zero, layer, crop }{ .zero, .layer, .crop }) |which| {
+            var enc = ce.RenderCommandEncoder.init(&sdf, &tr, &pool, &persistent);
+            defer enc.deinit();
+            enc.image_renderer = &ir;
+            enc.beginFrame(side, side, 1);
+            var ge = try gpu.Backend.CommandEncoder.init(&dq.queue);
+            errdefer ge.deinit();
+            enc.gpu_command_encoder = &ge;
+            enc.main_render_target = main.binding();
+            var mv = main.binding().createView();
+            defer mv.destroy();
+            var pass = try ge.beginRenderPass(.{ .color_attachments = &.{.{ .view = mv, .load_op = .clear, .store_op = .store, .clear_value = .{ .r = 0, .g = 1, .b = 0, .a = 1 } }} });
+            enc.render_pass = &pass;
+            const dx: f32 = if (which == .zero) 0 else 64;
+            const dy: f32 = if (which == .zero) 0 else 40;
+            if (which == .crop) {
+                enc.root_crop_origin = .{ dx, dy };
+            } else {
+                try t.expect(try @import("opacity_layer.zig").beginOpacityLayer(&enc, dx, dy, side, side, 1, 0, dx, dy, side, side, false, .{ 1, 0, 0, 1, 0, 0 }, ce.BlendMode.normal));
+            }
+            try t.expectEqual([2]f32{ -dx, -dy }, enc.offscreenOffset());
+            const target = if (which == .crop) main.binding() else pool.binding(enc.offscreen_stack[0].texture).?;
+            enc.render_pass.?.end();
+            enc.render_pass = null;
+            var fill = try ge.beginBlitPass();
+            try fill.copyTextureRegion(source.binding(), 0, 0, side, side, target, 0, 0);
+            fill.end();
+            var tv = target.createView();
+            defer tv.destroy();
+            var active = try ge.beginRenderPass(.{ .color_attachments = &.{.{ .view = tv, .load_op = .load, .store_op = .store, .clear_value = .{ .r = 0, .g = 0, .b = 0, .a = 0 } }} });
+            enc.render_pass = &active;
+            enc.applyOffscreenTargetViewport();
+            const x = dx + 40;
+            const y = dy + 36;
+            try @import("backdrop_blur.zig").applyBackdropBlur(&enc, .{
+                .x = 0,
+                .y = 0,
+                .w = 64,
+                .h = 48,
+                .draw_x = x,
+                .draw_y = y,
+                .draw_w = 64,
+                .draw_h = 48,
+                .use_draw_transform = true,
+                .draw_transform = .{ 1, 0, 0, 1, x, y },
+                .rotate = 0,
+                .blur_radius = 10,
+                .corner_radius = 8,
+                .glass_tint = .{ 0, 0, 0, 0 },
+                .glass_intensity = 1,
+                .specular_opacity = 0,
+                .specular_saturation = 1,
+                .refraction_level = 1,
+                .blur_level = 1,
+                .warp_gain = 1,
+                .center_thickness = 2,
+                .surface_kind = 0,
+                .bezel_width = 2,
+                .bottom_surface_kind = 0,
+                .bottom_bezel_width = 2,
+                .specular_angle = 0,
+                .magnification = 1,
+                .scale_ratio = 1,
+                .edge_field_strength = 0,
+                .center_zoom_radius = 0,
+                .center_zoom_falloff = 0,
+                .backdrop_distance = 1,
+                .native_params = .{ 5, 1, 1, 1 },
+                .native_blur = .{ 2, 16, 0.1, 0.2 },
+                .native_rim = .{ 0, 0.1, 1, 0 },
+                .native_chroma = .{ 0, 0, 0, if (alternate) 0.7 else 0 },
+                .capture_current_target = true,
+            });
+            try t.expect(persistent.gaussian_pipeline != null and persistent.glass_pipeline != null);
+            try enc.flushAllPending();
+            enc.render_pass.?.end();
+            enc.render_pass = null;
+            var blit = try ge.beginBlitPass();
+            try blit.copyTextureRegion(target, 0, 0, side, side, readback.binding(), 0, 0);
+            blit.end();
+            var command = try ge.finish();
+            defer command.deinit();
+            command.submit();
+            command.waitUntilCompleted();
+            try readback.readBgra8(side, side, bytes, side * 4);
+            if (which != .crop) ir.unregisterTextureBinding(enc.offscreen_stack[0].texture_id);
+            const probe = (60 * side + 72) * 4;
+            if (which == .zero) {
+                @memcpy(reference, bytes);
+                try t.expect(bytes[probe + 2] > 65 and bytes[probe + 2] < 185);
+            } else {
+                // Compare both the untouched surrounding plane and the
+                // antialiased boundary, not just a lucky center pixel.
+                if (!std.mem.eql(u8, reference, bytes)) std.debug.print("bank registration {s}, alternate={}: center BGRA zero={any} actual={any}\n", .{ @tagName(which), alternate, reference[probe..][0..4], bytes[probe..][0..4] });
+                try t.expect(std.mem.eql(u8, reference, bytes));
+            }
+        }
+    }
+}
