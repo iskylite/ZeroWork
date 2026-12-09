@@ -3392,6 +3392,18 @@ pub const TerminalViewNode = struct {
         self.hideCommandMessage();
         self.renderLocalInput();
     }
+    /// Retryable hints stay beside the draft; a target the command can never
+    /// reach is a finished attempt, recorded in the terminal stream.
+    fn failBuiltinCompletion(self: *TerminalViewNode, err: anyerror) void {
+        if (err == error.WorkerBusy) return self.showInlineCommandMessage("远程路径补全等待 SSH 状态超时，请重试 Tab。");
+        if (self.terminal_surface == null and self.legacy_document == null) return self.showInlineCommandMessage(builtin_commands.transferFailure(err));
+        self.active_command_record = null;
+        self.hideCommandMessage();
+        self.showCommandMessage(builtin_commands.transferFailure(err));
+        self.local_editor.cancel();
+        if (self.terminal_surface) |surface| if (self.trusted_lease != 0) self.requestTrusted(.end, "") catch |e| surface.showError(e);
+        self.renderLocalInput();
+    }
     fn retryBuiltinCompletion(self: *TerminalViewNode, err: anyerror) bool {
         if (err != error.WorkerBusy or wallClockMs() -| self.builtin_completion.started_ms >= 5000) return false;
         self.cx.scheduleRedrawAfterNs(16 * std.time.ns_per_ms);
@@ -3408,7 +3420,7 @@ pub const TerminalViewNode = struct {
             self.requireBuiltinFileTarget() catch |err| {
                 if (self.retryBuiltinCompletion(err)) return;
                 state.deinit(self.cx.allocator);
-                self.showInlineCommandMessage(if (err == error.WorkerBusy) "远程路径补全等待 SSH 状态超时，请重试 Tab。" else builtin_commands.transferFailure(err));
+                self.failBuiltinCompletion(err);
                 return;
             };
             if (!self.builtin_cwd_requested) {
@@ -3445,7 +3457,7 @@ pub const TerminalViewNode = struct {
                     // poll borrows stable result bytes until closeCall. A
                     // transient lock miss must not retire this original call.
                     if (self.retryBuiltinCompletion(err)) return;
-                    self.showInlineCommandMessage(if (err == error.WorkerBusy) "远程路径补全等待 SSH 状态超时，请重试 Tab。" else builtin_commands.transferFailure(err));
+                    self.failBuiltinCompletion(err);
                     break :target false;
                 };
                 break :target true;
@@ -3548,6 +3560,8 @@ pub const TerminalViewNode = struct {
         defer self.renderParameterCandidates();
         if (self.terminal_surface) |surface| surface.setCommandCaret(self.localInputCaretAdvance());
         if (!self.local_editor.active and !self.palette.isOpen()) {
+            // Inline hints belong to the draft; never leave them over output.
+            if (self.terminal_surface != null or self.legacy_document != null) self.hideCommandMessage();
             const visible = self.local_input_node.style.display != .none;
             hideOverlay(self.local_input_node, &self.local_input_cache);
             if (visible) {
@@ -8182,8 +8196,17 @@ test "builtin command nested SSH download completion never queries the connected
     try std.testing.expect(TerminalViewNode.serviceEditKey(&view, .tab, .{}));
     try std.testing.expect(!view.builtin_completion.waiting_cwd);
     try std.testing.expect(view.builtin_completion.call == null);
-    try std.testing.expect(std.mem.indexOf(u8, view.command_message_text.?.getText().?.content, "@new") != null);
+    // The unreachable target is a finished attempt in the terminal stream,
+    // not a floating hint left over later output.
+    const records = view.terminal_surface.?.composite.records.items;
+    try std.testing.expectEqual(@as(usize, 1), records.len);
+    try std.testing.expectEqual(@import("terminal_document.zig").State.failure, records[0].state);
+    try std.testing.expectEqualStrings("@dl /srv/", records[0].command);
+    try std.testing.expect(std.mem.indexOf(u8, records[0].output, "@new") != null);
+    try std.testing.expect(!view.local_editor.active);
+    try std.testing.expect(view.command_message_text == null or view.command_message_text.?.style.display == .none);
     // A switch while waiting for cwd also invalidates the pending completion.
+    try view.local_editor.adopt(cx.allocator, "@dl /srv/");
     view.builtin_completion.draft = try cx.allocator.dupe(u8, view.local_editor.text.items);
     view.builtin_completion.waiting_cwd = true;
     view.pollBuiltinCompletion();
