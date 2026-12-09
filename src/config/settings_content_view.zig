@@ -44,6 +44,18 @@ pub fn constrainedModalHeight(page_index: usize, viewport_height: f32) f32 {
     return @max(@as(f32, 1), @min(target, available));
 }
 
+/// This retained modal and its buttons have component style hosts. Their
+/// geometry must remain authoritative when state or theme reapplies styles.
+pub fn mountDecisionModal(cx: *ui.Cx, scope: *ui.Scope, open: *ui.Signal(bool)) !ui.widgets.modal.ModalResult {
+    const modal = try ui.widgets.Modal(.{ .open = open, .managed_focus = false, .width = @as(f32, 480), .max_height = @as(f32, 208), .background = styles.theme.current().overlay, .close_on_overlay = false }).mount(scope, cx);
+    modal.dialog.setStyleInline(cx.allocator, .{ .width = .{ .px = 480 }, .height = .{ .px = 208 }, .padding = ui.Padding.ZERO });
+    return modal;
+}
+
+pub fn sizeDecisionCancel(allocator: std.mem.Allocator, cancel: *ui.Node, continue_editing: bool) void {
+    cancel.setStyleInline(allocator, .{ .width = .{ .px = if (continue_editing) @as(f32, 112) else 96 }, .height = .{ .px = 34 } });
+}
+
 test "settings modal height never becomes negative in a tiny viewport" {
     try std.testing.expectEqual(@as(f32, 1), constrainedModalHeight(0, 16));
     try std.testing.expectEqual(@as(f32, 1), constrainedModalHeight(0, 32));

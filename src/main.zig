@@ -14389,11 +14389,8 @@ const SettingsHost = struct {
             const open = try self.scope.createSignal(bool, false);
             const title = try self.scope.createText("", .{});
             const message = try self.scope.createText("", .{});
-            const modal = try ui.widgets.Modal(.{ .open = open, .managed_focus = false, .width = @as(f32, 480), .max_height = @as(f32, 208), .background = app_theme.current().overlay, .close_on_overlay = false }).mount(self.scope, self.cx);
+            const modal = try settings_content_view.mountDecisionModal(self.cx, self.scope, open);
             _ = try scoped_modal.bind(self.cx, self.scope, modal, .{ .owner = .{ .node = self.card orelse self.panel } });
-            modal.dialog.style.width = .{ .px = 480 };
-            modal.dialog.style.height = .{ .px = 208 };
-            modal.dialog.style.padding = ui.Padding.ZERO;
             modal.dialog.meta.ownership.meta.test_id = "settings.confirmation";
             if (self.record_cleanup_material) |material| try material.isolate(self.scope, modal.dialog);
             modal.body.style.width = .fill();
@@ -14422,7 +14419,6 @@ const SettingsHost = struct {
             const actions = try ui.box(self.cx, .{ .width = .fill(), .height = .{ .px = 34 }, .flex_shrink = 0, .direction = .row, .gap = 6 }, .{});
             const cancel_label = try self.scope.createText("继续编辑", .{});
             const cancel = try ui.widgets.Button(.{ .label = cancel_label, .variant = .secondary, .on_click = self.cx.on(SettingsHost, self, cancelDecision) }).mount(self.scope, self.cx);
-            cancel.setStyleInline(self.allocator, .{ .width = .{ .px = 112 }, .height = .{ .px = 34 } });
             cancel.meta.ownership.meta.test_id = "settings.confirmation.cancel";
             try actions.appendChild(self.allocator, cancel);
             try actions.appendChild(self.allocator, try ui.spacer(self.cx));
@@ -14463,7 +14459,7 @@ const SettingsHost = struct {
         self.decision_notice.?.setTextColor(colors.fg_2);
         self.decision_kind = kind;
         self.decision_cancel_label.?.set(if (kind == .close) "继续编辑" else "取消");
-        self.decision_cancel.?.setStyle(self.allocator, .width, .{ .px = if (kind == .close) @as(f32, 112) else 96 });
+        settings_content_view.sizeDecisionCancel(self.allocator, self.decision_cancel.?, kind == .close);
         self.decision_title.?.set(switch (kind) {
             .close => "未保存的设置",
             .reset => "恢复默认设置？",
@@ -19432,7 +19428,6 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     try settings_card.appendChild(cx.allocator, settings_body);
     const settings_nav = try ui.boxStyled(cx, shell_styles.settingsNavigation, .{});
     settings_nav.meta.ownership.meta.test_id = "settings.navigation";
-    shell_styles.markGlass(settings_nav);
     try settings_body.appendChild(cx.allocator, settings_nav);
 
     const settings_nav_scroll = try ui.widgets.ScrollArea(.{ .direction = .vertical }).mount(scope, cx);

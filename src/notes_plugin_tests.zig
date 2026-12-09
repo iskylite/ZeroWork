@@ -219,3 +219,139 @@ fn mountConnection(_: ?*anyopaque, request: contract.ContentMount) !contract.Ren
 fn failReplace(_: ?*anyopaque, _: std.Io.Dir, _: []const u8, _: std.Io.Dir, _: []const u8) std.Io.Dir.RenameError!void {
     return error.AccessDenied;
 }
+
+const NotesShield = struct {
+    fn find(node: *ui.Node, id: []const u8) ?*ui.Node {
+        if (node.meta.ownership.meta.test_id) |value| if (std.mem.eql(u8, value, id)) return node;
+        for (node.children.items) |child| if (find(child, id)) |found| return found;
+        return null;
+    }
+
+    fn settle(cx: *ui.Cx) void {
+        for (0..6) |_| {
+            cx.advanceFrameClock();
+            cx.layout();
+            _ = cx.render();
+        }
+    }
+
+    fn expectClear(node: *ui.Node) !void {
+        try std.testing.expectEqual(@as(u8, 0), node.getBackground().a);
+        try std.testing.expect(node.style.glass_params() == null);
+        try std.testing.expectEqual(@as(f32, 0), node.style.effectiveRadius());
+        try std.testing.expectEqual(.@"opaque", node.style.hit_behavior());
+    }
+
+    fn dismiss(cx: *ui.Cx, root: *ui.Node, node: *ui.Node, top: f32, left: f32) !void {
+        const r = root.globalRect();
+        const s = node.globalRect();
+        try std.testing.expect(node.isDisplayedInTree());
+        try std.testing.expectApproxEqAbs(r.y + top, s.y, 0.01);
+        try std.testing.expectApproxEqAbs(r.x + left, s.x, 0.01);
+        try std.testing.expectApproxEqAbs(r.x + r.w, s.x + s.w, 0.01);
+        try std.testing.expectApproxEqAbs(r.y + r.h, s.y + s.h, 0.01);
+        // Inside the last pixel of the previously missing right-hand strip; far
+        // outside the tree. Exercise real hit testing, not just the callback.
+        const x = r.x + r.w - 1;
+        const y = r.y + r.h - 1;
+        try std.testing.expectEqual(node, cx.hitTest(x, y).?);
+        cx.handleMouseMove(x, y);
+        settle(cx);
+        try expectClear(node);
+        cx.handleMouseDown(x, y, .{});
+        settle(cx);
+        try expectClear(node);
+        cx.handleMouseUp(x, y);
+        settle(cx);
+        try std.testing.expect(!node.isDisplayedInTree());
+    }
+};
+
+test "notes phase one dismissal shield stays flat and covers docked compact and floating bounds" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var plugin: notes.Plugin = .{ .allocator = a, .io = io, .data = tmp.dir };
+    defer plugin.deinit();
+    const store = try plugin.openStore();
+    const key = try store.createNote(try store.createLibrary("目录"), null, "文档");
+    const cx = try ui.Cx.init(a, io);
+    defer cx.deinit();
+    cx.setViewport(680, 500);
+    try cx.setTestFrameStep(16);
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+    const instance = try notes_view.mount(.{
+        .cx = cx,
+        .scope = scope,
+        .slot = cx.root.?,
+        .owner = .{ .session_id = @fromBackingInt(3), .generation = 1 },
+        .connection = .{ .protocol_id = "notes", .name = "笔记", .payload_version = 1, .payload = "{}" },
+    }, store, try plugin.documentSessions());
+    defer instance.vtable.unmount(instance.context);
+    instance.vtable.presentation_changed.?(instance.context, .active);
+    try std.testing.expect(notes_view.openNote(instance, key));
+    NotesShield.settle(cx);
+    const root = notes_view.rootNode(instance).?;
+    const shield = NotesShield.find(root, "notes.navigation.dismiss").?;
+    const tree = NotesShield.find(root, "notes.navigation").?;
+    const style = @import("plugins/notes/styles.zig");
+    try std.testing.expect(!shield.isDisplayedInTree());
+    try std.testing.expectEqual(.button, shield.behavior.interaction.a11y.?.role);
+    try std.testing.expectEqualStrings("收起目录", shield.behavior.interaction.a11y.?.label.?);
+    const browse = NotesShield.find(root, "notes.breadcrumb.open-tree").?;
+    browse.behavior.events.on_click.?.invoke();
+    NotesShield.settle(cx);
+    try std.testing.expect(tree.isDisplayedInTree());
+    const row = NotesShield.find(tree, "notes.directory.row").?;
+    const rr = row.globalRect();
+    cx.handleMouseMove(rr.x + rr.w / 2, rr.y + rr.h / 2);
+    NotesShield.settle(cx);
+    const more = NotesShield.find(row, "notes.directory.more").?;
+    const mr = more.globalRect();
+    const hit = cx.hitTest(mr.x + mr.w / 2, mr.y + mr.h / 2).?;
+    try std.testing.expect(hit == more or hit.isDescendantOf(more));
+    cx.handleMouseDown(mr.x + mr.w / 2, mr.y + mr.h / 2, .{});
+    cx.handleMouseUp(mr.x + mr.w / 2, mr.y + mr.h / 2);
+    NotesShield.settle(cx);
+    const menu = cx.focus_manager.getFocused() orelse return error.ExpectedDirectoryMenu;
+    try std.testing.expectEqual(.menu, menu.behavior.interaction.a11y.?.role);
+    try std.testing.expect(tree.isDisplayedInTree());
+    cx.handleKeyDown(.escape, .{});
+    NotesShield.settle(cx);
+    try std.testing.expect(tree.isDisplayedInTree());
+    try NotesShield.dismiss(cx, root, shield, style.toolbar_height, 0);
+    try std.testing.expect(!tree.isDisplayedInTree());
+    // Compact pinned directory covers just the document; dismiss restores
+    // the actual previously focused editor, not the transparent pointer surface.
+    const editor = NotesShield.find(root, "notes.editor.active").?;
+    cx.setFocus(editor);
+    try std.testing.expect(notes_view.toggleDirectory(instance));
+    NotesShield.settle(cx);
+    try NotesShield.dismiss(cx, root, shield, 0, style.directory_width);
+    try std.testing.expectEqual(editor, cx.focus_manager.getFocused().?);
+
+    var slots: [5]*ui.Node = undefined;
+    for (&slots) |*slot| {
+        slot.* = try ui.box(cx, .{ .position = .absolute, .height = .{ .px = 28 } }, .{});
+        try cx.root.?.appendChild(a, slot.*);
+    }
+    notes_view.setFloatingHeader(instance, .{
+        .breadcrumb = slots[0],
+        .separator = slots[1],
+        .editing = slots[2],
+        .document = slots[3],
+        .directory = slots[4],
+    });
+    NotesShield.settle(cx);
+    try std.testing.expect(notes_view.toggleDirectory(instance));
+    NotesShield.settle(cx);
+    try NotesShield.dismiss(cx, root, shield, 0, 0);
+    notes_view.setFloatingHeader(instance, null);
+    NotesShield.settle(cx);
+    browse.behavior.events.on_click.?.invoke();
+    NotesShield.settle(cx);
+    try NotesShield.dismiss(cx, root, shield, style.toolbar_height, 0);
+}

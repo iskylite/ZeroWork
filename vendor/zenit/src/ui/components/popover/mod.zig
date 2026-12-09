@@ -369,8 +369,9 @@ pub const PopoverBuilder = struct {
                 .shadows = core.ShadowList.of(&.{ styles.popoverKeyShadow(t), styles.popover_ambient_shadow }),
                 .keep_rendering_when_transparent = true,
                 .max_width = p.max_width,
-                .hit_shape = .{ .rounded_rect = styles.popoverRadius(t) },
-                .clip_shape = .{ .rounded_rect = styles.popoverRadius(t) },
+                // Resolve against the current chrome radius, including changes after mount.
+                .hit_shape = .auto,
+                .clip_shape = .auto,
                 // Intercept pointer events on blank area, prevent pass-through to below.
                 .hit_roles = .{ .pointer = true, .scroll = false, .inspect = true },
             },
@@ -960,24 +961,9 @@ fn applyAutosizeMaxHeight(ctx: *PopoverPositionCtx, auto_opt: ?floating.Autosize
     const cap_binding = (!std.math.isInf(target_max_h) and ph >= target_max_h - 0.5) or
         (!std.math.isInf(prev_max_h) and ph >= prev_max_h - 0.5);
     const want_clip = ctx.clip_subtree_to_chrome or cap_binding;
-    var clip_changed = false;
+    // Autosize owns whether the subtree needs clipping, not the caller's chosen shape.
     if (ctx.popover.style.overflow_hidden != want_clip) {
         ctx.popover.style.overflow_hidden = want_clip;
-        clip_changed = true;
-    }
-    // Clip shape follows chrome's radius (.auto -> rounded_rect from border.radius), so a caller
-    // changing the panel radius auto-matches.
-    // The surface owner's overflow clip applies to children only (node-local SDF push_clip,
-    // padding-box inner) with no rounded_clip layer, so no rect-clip workaround is needed here
-    // (a rect clip would cut the shadow into a gray block past the radius and pin edge strokes).
-    // A caller that explicitly wants clip_subtree_to_chrome keeps its own shape unchanged.
-    if (!ctx.clip_subtree_to_chrome) {
-        if (std.meta.activeTag(ext.clip_shape) != .auto) {
-            ext.clip_shape = .auto;
-            clip_changed = true;
-        }
-    }
-    if (clip_changed) {
         ctx.popover.markSizingDirty();
         ctx.popover.markInteractionDirty();
         ctx.popover.markRenderDirty();

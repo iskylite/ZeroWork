@@ -1968,9 +1968,7 @@ pub fn mountMaterialPreviewActions(cx: *ui.Cx, scope: *ui.Scope, bound: *binding
     try root.appendChild(cx.allocator, try iconButton(cx, scope, bound, .restore_material, "", ui.icons.rotate_ccw, "恢复已保存的背景", "settings.materials.preview.restore", 32, disabled(bound)));
     try root.appendChild(cx.allocator, try iconButton(cx, scope, bound, .return_material, "", ui.icons.arrow_left, "返回设置", "settings.materials.preview.return", 32, false));
     const save = try bound.actionButton(cx, .save, ui.icons.save, "保存全部设置", "settings.materials.preview.save", true);
-    save.button.style.width = .{ .px = 128 };
-    save.button.style.flex_shrink = 0;
-    save.button.style.height = .{ .px = 32 };
+    save.button.setStyleInline(cx.allocator, .{ .width = .{ .px = 128 }, .height = .{ .px = 32 }, .flex_shrink = 0 });
     try root.appendChild(cx.allocator, save.wrapper);
     return root;
 }

@@ -108,14 +108,27 @@ pub fn navigation(compact: bool) ui.BoxStyle {
 }
 
 pub fn floatingCard(width: f32, height: f32, inset: ui.Inset) ui.BoxStyle {
-    var style = navigation(true);
-    style.inset = inset;
-    style.width = .{ .px = width };
-    style.max_width = width;
-    style.height = .{ .px = height };
-    style.border = .{ .radius = 12 };
-    style.shadow = .{ .blur = 16, .offset_y = 6, .color = theme.current().shadow };
-    return style;
+    // This is a popover above document text, not a narrower instance of the
+    // fixed navigation rail. In particular, keep the popover blur floor.
+    return .{
+        .position = .absolute,
+        .inset = inset,
+        .width = .{ .px = width },
+        .min_width = 0,
+        .max_width = width,
+        .height = .{ .px = height },
+        .direction = .column,
+        .flex_shrink = 0,
+        .gap = 0,
+        .overflow = .hidden,
+        .overflow_hidden = true,
+        .hit_behavior = .@"opaque",
+        .z_index = 2,
+        .background = theme.current().overlay,
+        .glass = theme.popoverGlass(),
+        .border = .{ .radius = 12, .width = theme.glassRimWidth(), .color = theme.glassRim() },
+        .shadow = theme.floatingShadow(),
+    };
 }
 
 /// Hosted whole-window rail: the shell already places this card on the content
@@ -227,4 +240,8 @@ pub fn editor(rows: u32) ui.BoxStyle {
 
 pub fn text(size: f32, weight: u16, color: ui.Color) ui.TextStyle {
     return .{ .font_size = size, .font_weight = weight, .line_height = 1.4, .color = color };
+}
+
+test {
+    _ = @import("floating_material_tests.zig");
 }

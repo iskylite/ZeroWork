@@ -145,9 +145,48 @@ test "floating text stays readable over changing video and terminal backdrops" {
             if (t == 0) try std.testing.expectEqual(@as(u8, 255), fill.a);
         }
     }
-    backdrop.setStyleInline(w.cx.allocator, .{ .inset = .{ .left = .{ .px = 1000 }, .top = .{ .px = 700 } }, .width = .{ .px = 100 }, .height = .{ .px = 100 } });
-    w.frame();
-    try std.testing.expectEqual(theme.layerAlpha(1), menu.chrome.getBackground().a);
+    const chrome = menu.chrome;
+    const stable: ui.Inset = .{ .left = .{ .px = 1000 }, .top = .{ .px = 700 } };
+    const variable: ui.Inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 } };
+    // Move only the backdrop: the same live glass surface must lose/gain its
+    // optical floor on the first painted frame, not a later theme publication.
+    for ([_]theme.Name{ .light, .dark }) |name| {
+        theme.select(name);
+        _ = theme.setMaterialParameters(if (name == .light) 100 else 90, if (name == .light) 0 else 48);
+        w.publish.publish(w.cx, theme.widgetTheme(name));
+        const base_glass = theme.popoverGlass();
+        for ([_]bool{ false, true, false, true }) |over_variable| {
+            backdrop.setStyleInline(w.cx.allocator, .{ .inset = if (over_variable) variable else stable });
+            w.oneFrame();
+            const fill = chrome.getBackground();
+            const actual = chrome.style.glass_params().?;
+            if (over_variable) {
+                try std.testing.expect(fill.a > theme.layerAlpha(1));
+                try std.testing.expect(actual.glass_tint.?.a >= 215);
+                try std.testing.expect(actual.glass_tint.?.a > base_glass.glass_tint.?.a);
+                var expected = base_glass;
+                expected.glass_tint = expected.glass_tint.?.withAlpha(actual.glass_tint.?.a);
+                try std.testing.expectEqual(expected, actual);
+            } else {
+                try std.testing.expectEqual(theme.layerBackground(1), fill);
+                try std.testing.expectEqual(base_glass.glass_tint.?.a, actual.glass_tint.?.a);
+                try std.testing.expectEqual(base_glass, actual);
+            }
+        }
+    }
+    // Authors may replace the recipe while the policy is applying its floor.
+    // Retain that exact custom prescription across compensation and publication.
+    var custom = theme.popoverGlass();
+    custom.refraction_level = 0.31;
+    custom.glass_tint = ui.Color.rgba(78, 112, 137, 83);
+    chrome.setStyleInline(w.cx.allocator, .{ .glass = custom });
+    w.oneFrame();
+    try std.testing.expect(chrome.style.glass_params().?.glass_tint.?.a >= 215);
+    theme.select(.light);
+    w.publish.publish(w.cx, theme.widgetTheme(.light));
+    backdrop.setStyleInline(w.cx.allocator, .{ .inset = stable });
+    w.oneFrame();
+    try std.testing.expectEqual(custom, chrome.style.glass_params().?);
 }
 
 test "floating material follows portaled owners rather than widget kinds" {
@@ -297,11 +336,12 @@ const Window = struct {
         return .{ .cx = cx, .scope = scope, .publish = publish };
     }
     fn frame(self: Window) void {
-        for (0..6) |_| {
-            self.cx.frame_count += 1;
-            self.cx.frame_time_ms += 16;
-            _ = self.cx.render();
-        }
+        for (0..6) |_| self.oneFrame();
+    }
+    fn oneFrame(self: Window) void {
+        self.cx.frame_count += 1;
+        self.cx.frame_time_ms += 16;
+        _ = self.cx.render();
     }
     fn apply(self: Window, name: theme.Name, material: bool) void {
         theme.select(name);

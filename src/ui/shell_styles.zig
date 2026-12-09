@@ -238,7 +238,7 @@ pub fn settingsBody(_: *const ui.ThemeTokens) ui.BoxStyle {
 }
 pub fn settingsNavigation(_: *const ui.ThemeTokens) ui.BoxStyle {
     const c = theme.current();
-    return .{ .width = .{ .px = @import("v3_geometry.zig").settings_sidebar }, .height = .fill(), .flex_shrink = 0, .direction = .column, .margin = ui.Padding.all(8), .gap = 8, .padding = ui.Padding.all(8), .background = c.surface_1, .glass = theme.sidebarGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 12 }, .overflow = .hidden };
+    return .{ .width = .{ .px = @import("v3_geometry.zig").settings_sidebar }, .height = .fill(), .flex_shrink = 0, .direction = .column, .margin = ui.Padding.all(8), .gap = 8, .padding = ui.Padding.all(8), .background = c.surface_1, .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 12 }, .overflow = .hidden };
 }
 pub fn settingsContent(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{ .width = .fill(), .height = .fill(), .min_width = 0, .min_height = 0, .direction = .column };

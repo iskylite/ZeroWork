@@ -100,14 +100,27 @@ const GlassRecipes = struct {
 
 const Entry = struct { node: *ui.Node, owner: ?*ui.Node, level: usize, portal_kind: ?LayerKind };
 
+// Preserve the authored optical prescription independently of the last
+// projection onto the node. A raised tint is paint, never a role discriminator.
+const SurfaceGlass = struct {
+    kind: ?GlassKind,
+    base: ui.GlassParams,
+    floor: u8 = 0,
+
+    fn effective(self: SurfaceGlass) ui.GlassParams {
+        var result = self.base;
+        if (result.glass_tint) |tint| result.glass_tint = tint.withAlpha(@max(tint.a, self.floor));
+        return result;
+    }
+};
+
 const Snapshot = geometry.Snapshot;
 pub const Policy = struct {
     cx: *ui.Cx,
     entries: std.ArrayList(Entry) = .empty,
     variable_backdrops: std.ArrayList(*ui.Node) = .empty,
     scene_ids: std.AutoHashMapUnmanaged(u32, *ui.Node) = .empty,
-    /// Minimum glass tint alpha per floating node over a variable backdrop.
-    tint_floors: std.AutoHashMapUnmanaged(u32, u8) = .empty,
+    surface_glass: std.AutoHashMapUnmanaged(u32, SurfaceGlass) = .empty,
     paints: std.ArrayList(*Compensation) = .empty,
     paint_ids: std.AutoHashMapUnmanaged(u32, *Compensation) = .empty,
     underlays: std.ArrayList(geometry.Shape) = .empty,
@@ -139,7 +152,7 @@ pub const Policy = struct {
         self.entries.deinit(self.cx.allocator);
         self.variable_backdrops.deinit(self.cx.allocator);
         self.scene_ids.deinit(self.cx.allocator);
-        self.tint_floors.deinit(self.cx.allocator);
+        self.surface_glass.deinit(self.cx.allocator);
         self.underlays.deinit(self.cx.allocator);
         self.candidates.deinit(self.cx.allocator);
     }
@@ -241,8 +254,12 @@ pub const Policy = struct {
         self.entries.clearRetainingCapacity();
         self.variable_backdrops.clearRetainingCapacity();
         self.scene_ids.clearRetainingCapacity();
-        // Floors are recomputed from live geometry on the next compensation.
-        self.tint_floors.clearRetainingCapacity();
+        // A detached but retained portal keeps its prescription, even if
+        // reopened after a palette change. No pointers outlive the scene here.
+        var optics = self.surface_glass.keyIterator();
+        while (optics.next()) |id| {
+            if (!self.cx.node_registry.generations.contains(id.*)) self.surface_glass.removeByPtr(id);
+        }
         if (self.cx.root) |root| try self.collect(root, 0, null, null);
         self.scene_revision = self.structureRevision();
         self.portal_revision = portal_key;
@@ -310,27 +327,40 @@ pub const Policy = struct {
         for (self.entries.items) |entry| {
             const node = entry.node;
             const existing_glass = node.style.glass_params();
-            const kind: ?GlassKind = if (existing_glass) |value|
-                self.knownGlassKind(recipes, value)
-            else if (entry.portal_kind) |portal_kind| switch (portal_kind) {
-                .modal => GlassKind.floating_pane,
-                .non_modal => GlassKind.popover,
-                .toast => GlassKind.toast,
+            const sample = geometry.snapshot(self.cx, node);
+            const floor = if (sample) |bounds| self.variableFloor(entry, bounds) else 0;
+            const previous = self.surface_glass.get(node.id);
+            const implicit_kind: ?GlassKind = if (entry.portal_kind) |portal_kind| switch (portal_kind) {
+                .modal => .floating_pane,
+                .non_modal => .popover,
+                .toast => .toast,
             } else if (entry.owner == null and std.mem.eql(u8, node.meta.ownership.meta.component_name orelse "", "MaterialSurface.overlay"))
                 .popover
             else
                 null;
-            if (kind) |which| {
-                var recipe = recipes.recipe(which);
-                // A readable plate over a variable backdrop outranks the recipe's
-                // translucent tint; never repaint it back to the low alpha.
-                if (self.tint_floors.get(node.id)) |floor| {
-                    if (recipe.glass_tint) |tint| {
-                        if (tint.a < floor) recipe.glass_tint = tint.withAlpha(floor);
-                    }
-                }
-                if (existing_glass == null or !std.meta.eql(existing_glass.?, recipe))
-                    node.setStyleInline(self.cx.allocator, .{ .glass = recipe });
+            // If the widget authored a new material, honour it (including
+            // custom optics). Otherwise use the base behind our last write.
+            var optics: ?SurfaceGlass = if (existing_glass) |glass|
+                if (previous != null and std.meta.eql(glass, previous.?.effective()))
+                    previous
+                else
+                    .{ .kind = self.knownGlassKind(recipes, glass), .base = glass }
+            else if (implicit_kind) |kind|
+                .{ .kind = kind, .base = recipes.recipe(kind) }
+            else
+                null;
+            if (optics) |*surface| {
+                if (surface.kind) |kind| surface.base = recipes.recipe(kind);
+                surface.floor = floor;
+                // Establish identity before publishing a modified prescription.
+                // Without a saved base it would be impossible to undo the floor.
+                if (previous == null) _ = self.cx.node_registry.trackGeneration(node) catch continue;
+                self.surface_glass.put(self.cx.allocator, node.id, surface.*) catch continue;
+                const effective = surface.effective();
+                if (existing_glass == null or !std.meta.eql(existing_glass.?, effective))
+                    node.setStyleInline(self.cx.allocator, .{ .glass = effective });
+            } else _ = self.surface_glass.remove(node.id);
+            if (if (optics) |surface| surface.kind else null) |which| {
                 const rim = theme.glassRim();
                 const rim_width = theme.glassRimWidth();
                 if (node.style.border.width != rim_width or !ui.Color.eql(node.style.border.color, rim))
@@ -349,16 +379,16 @@ pub const Policy = struct {
                     }
                 }
             }
-            const sample = geometry.snapshot(self.cx, node) orelse {
+            const bounds = sample orelse {
                 // Retained hidden/zero-size content gets palette updates only
                 // on publication; scrolling never records its background.
-                if (material_changed) background(node, (if (entry.portal_kind != null) theme.baseColors().overlay else cardColor(node)).withAlpha(theme.layerAlpha(entry.level)));
+                if (material_changed or (previous != null and previous.?.floor != 0)) background(node, (if (entry.portal_kind != null) theme.baseColors().overlay else cardColor(node)).withAlpha(theme.layerAlpha(entry.level)));
                 if (transparency == 0) self.discard(node);
                 continue;
             };
             self.stats.visible_surfaces += 1;
-            self.compensate(entry, sample) catch {};
-            self.underlays.append(self.cx.allocator, .{ .rect = sample.rect, .clip = sample.clip, .radius = node.style.effectiveRadius(), .level = entry.level }) catch {};
+            self.compensate(entry, bounds, floor) catch {};
+            self.underlays.append(self.cx.allocator, .{ .rect = bounds.rect, .clip = bounds.clip, .radius = node.style.effectiveRadius(), .level = entry.level }) catch {};
         }
         // Only our excluded paint children changed topology during sync.
         self.scene_revision = self.structureRevision();
@@ -404,34 +434,19 @@ pub const Policy = struct {
         self.readability_cache = .{ .overlay = fill, .fg_1 = fg_1, .fg_2 = fg_2, .alpha = result };
         return result;
     }
-    /// Lift the node's own glass tint to the readable floor immediately; sync()
-    /// keeps it there on later passes through tint_floors.
-    fn raiseTint(self: *Policy, node: *ui.Node, floor: u8) void {
-        const glass = node.style.glass_params() orelse return;
-        const tint = glass.glass_tint orelse return;
-        if (tint.a >= floor) return;
-        var raised = glass;
-        raised.glass_tint = tint.withAlpha(floor);
-        node.setStyleInline(self.cx.allocator, .{ .glass = raised });
+    fn variableFloor(self: *Policy, entry: Entry, sample: Snapshot) u8 {
+        if (entry.portal_kind == null) return 0;
+        for (self.variable_backdrops.items) |backdrop| {
+            const behind = geometry.snapshot(self.cx, backdrop) orelse continue;
+            if (geometry.overlaps(sample.visible, behind.visible))
+                return @max(variable_backdrop_tint_floor, self.readableAlpha());
+        }
+        return 0;
     }
-    fn compensate(self: *Policy, entry: Entry, sample: Snapshot) !void {
+    fn compensate(self: *Policy, entry: Entry, sample: Snapshot, floor: u8) !void {
         const node = entry.node;
         const nominal = (if (entry.portal_kind != null) theme.baseColors().overlay else cardColor(node)).withAlpha(theme.layerAlpha(entry.level));
-        // A variable backdrop changes under a floating surface at any time, so
-        // its readable plate applies at every transparency, including T=0.
-        var floor: u8 = 0;
-        if (entry.portal_kind != null) for (self.variable_backdrops.items) |backdrop| {
-            const behind = geometry.snapshot(self.cx, backdrop) orelse continue;
-            if (geometry.overlaps(sample.visible, behind.visible)) {
-                floor = @max(variable_backdrop_tint_floor, self.readableAlpha());
-                break;
-            }
-        };
-        if (floor == 0) {
-            _ = self.tint_floors.remove(node.id);
-        } else {
-            try self.tint_floors.put(self.cx.allocator, node.id, floor);
-            self.raiseTint(node, floor);
+        if (floor != 0) {
             background(node, nominal.withAlpha(@max(nominal.a, self.readableAlpha())));
             self.discard(node);
             return;

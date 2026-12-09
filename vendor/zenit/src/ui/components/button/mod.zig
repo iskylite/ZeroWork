@@ -548,3 +548,73 @@ test "Button: static gating installs the caller's handler and context directly" 
     pressClick(btn);
     try std.testing.expectEqual(@as(u32, 1), f.clicks);
 }
+
+fn expectButtonRadius(node: *Node, expected: f32) !void {
+    try std.testing.expectEqual(expected, node.style.border.radius);
+    try std.testing.expectEqual(expected, node.style.hit_shape().rounded_rect);
+    try std.testing.expectEqual(expected, node.style.clip_shape().rounded_rect);
+}
+
+test "Button: explicit geometry survives material state and theme, default ghost stays circular" {
+    var f = try ButtonFixture.init();
+    defer f.deinit();
+    var modern = f.cx.tokens.*;
+    modern.button_glass = .modern;
+    f.cx.setTheme(&modern);
+
+    const compact = try f.mount(Button(.{
+        .variant = .ghost,
+        .icon_only = true,
+        .icon_asset = svg_assets.common.star,
+        .base_style = core.BoxStyle{ .border = .{ .radius = 4 } },
+    }));
+    const plain = try f.mount(Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = svg_assets.common.star }));
+    const stroke = try f.mount(Button(.{ .variant = .ghost, .icon_only = true, .base_style = core.BoxStyle{ .border = .{ .width = 1 } } }));
+    const square = try f.mount(Button(.{ .variant = .primary, .base_style = core.BoxStyle{ .corner_radius = 0, .border = .{ .radius = 6 } } }));
+    const small = try f.mount(Button(.{ .variant = .secondary, .base_style = core.BoxStyle{ .border = .{ .radius = 7 } } }));
+    const inherited = try f.mount(Button(.{ .variant = .secondary, .label = "Default" }));
+
+    try expectButtonRadius(compact, 4);
+    try expectButtonRadius(plain, 999);
+    try expectButtonRadius(stroke, 999);
+    try expectButtonRadius(square, 0);
+    try expectButtonRadius(small, 7);
+    try expectButtonRadius(inherited, 10);
+    compact.behavior.events.on_hover.?.invoke();
+    try expectButtonRadius(compact, 4);
+    pressAt(f.cx, compact);
+    try expectButtonRadius(compact, 4);
+    pressAt(f.cx, null);
+    compact.behavior.events.on_leave.?.invoke();
+    var off = modern;
+    off.button_glass = .none;
+    f.cx.setTheme(&off);
+    try expectButtonRadius(compact, 4);
+    try expectButtonRadius(square, 0);
+    try expectButtonRadius(small, 7);
+    f.cx.setTheme(&modern);
+    try expectButtonRadius(plain, 999);
+}
+
+test "Button: compact explicit geometry receives clicks inside the authored corner, not outside" {
+    var f = try ButtonFixture.init();
+    defer f.deinit();
+    var modern = f.cx.tokens.*;
+    modern.button_glass = .modern;
+    f.cx.setTheme(&modern);
+    f.cx.setViewport(300, 100);
+    const btn = try f.mount(Button(.{
+        .variant = .ghost,
+        .icon_only = true,
+        .base_style = core.BoxStyle{ .width = .{ .px = 24 }, .height = .{ .px = 24 }, .padding = .{}, .border = .{ .radius = 4 } },
+        .on_click = f.cx.on(ButtonFixture, &f, ButtonFixture.click),
+    }));
+    f.cx.layout();
+    const r = btn.globalRect();
+    try std.testing.expectEqual(@as(f32, 24), r.w);
+    f.cx.handleClick(r.x + 0.5, r.y + 0.5);
+    try std.testing.expectEqual(@as(u32, 0), f.clicks);
+    // (2, 2) is outside a 24pt circle, but inside the designed 4pt corner.
+    f.cx.handleClick(r.x + 2, r.y + 2);
+    try std.testing.expectEqual(@as(u32, 1), f.clicks);
+}

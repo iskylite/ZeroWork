@@ -1591,6 +1591,59 @@ fn consumeCase(consume: bool) !usize {
     return first;
 }
 
+test "Popover: mounted chrome follows visual radius and preserves explicit hit and clip shapes" {
+    var ctx = try Cx.init(std.testing.allocator, std.testing.io);
+    defer ctx.deinit();
+    ctx.setViewport(400, 300);
+    const root = try box(ctx, .{ .width = .{ .px = 400 }, .height = .{ .px = 300 } }, .{});
+    ctx.root = root;
+    const scope = try Scope.init(std.testing.allocator, null, ctx.owner);
+    defer scope.dispose();
+
+    const result = try Popover(.{ .trigger = .manual, .enter_transition = .none, .exit_transition = .none }).mount(scope, ctx);
+    try root.appendChild(ctx.allocator, result.wrapper);
+    try result.trigger.appendChild(ctx.allocator, try box(ctx, .{ .width = .{ .px = 60 }, .height = .{ .px = 20 } }, .{}));
+    try result.content.appendChild(ctx.allocator, try box(ctx, .{ .width = .{ .px = 80 }, .height = .{ .px = 50 }, .hit_roles = .{ .pointer = false } }, .{}));
+    ctx.layout();
+    _ = ctx.render();
+    const chrome = result.chrome;
+    chrome.setStyle(ctx.allocator, .corner_radius, .{ .all = 4 });
+    var now_ms: f64 = 0;
+    openPopoverForConsumeTest(ctx, result, &now_ms);
+    try std.testing.expect(chrome.parent == ctx.popover_portal_root.?);
+    const rect = chrome.globalRect();
+    try std.testing.expect(rect.w >= 80 and rect.h >= 50);
+    try std.testing.expectEqual(chrome, ctx.hitTest(rect.x + 2, rect.y + 2));
+
+    // Change the visible radius after mount, not a separately constructed hit proxy.
+    chrome.setStyle(ctx.allocator, .corner_radius, .{ .all = 14 });
+    ctx.layout();
+    _ = ctx.render();
+    const at_corner = ctx.hitTest(rect.x + 2, rect.y + 2);
+    try std.testing.expect(at_corner == null or !at_corner.?.isDescendantOf(chrome));
+    try std.testing.expectEqual(chrome, ctx.hitTest(rect.x + 7, rect.y + 7));
+    ctx.handleClick(rect.x + 7, rect.y + 7);
+    ctx.frame_time_ms += 16;
+    _ = ctx.render();
+    try std.testing.expect(result.open.?.peek());
+    ctx.handleClick(rect.x + 2, rect.y + 2);
+    ctx.frame_time_ms += 16;
+    _ = ctx.render();
+    try std.testing.expect(!result.open.?.peek());
+
+    // App-defined input and clip geometry survive re-open, layout, and autosize.
+    chrome.setStyle(ctx.allocator, .hit_shape, .rect);
+    chrome.setStyle(ctx.allocator, .clip_shape, .ellipse);
+    openPopoverForConsumeTest(ctx, result, &now_ms);
+    try std.testing.expect(chrome.style.hit_shape() == .rect);
+    try std.testing.expect(chrome.style.clip_shape() == .ellipse);
+    try std.testing.expectEqual(chrome, ctx.hitTest(rect.x + 2, rect.y + 2));
+    ctx.handleClick(rect.x + 2, rect.y + 2);
+    ctx.frame_time_ms += 16;
+    _ = ctx.render();
+    try std.testing.expect(result.open.?.peek());
+}
+
 test "Popover: consume_outside_click closes without activating what was clicked" {
     try std.testing.expectEqual(@as(usize, 0), try consumeCase(true));
     // Contrast: default behavior, close and click still reach below.

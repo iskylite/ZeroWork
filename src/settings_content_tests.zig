@@ -1828,3 +1828,104 @@ test "notification position 6-corner picker supports radiogroup keyboard navigat
     f.controller.discard();
     try std.testing.expectEqual(.top_right, f.controller.model.value.notify.position);
 }
+
+fn settingsLayoutFrame(cx: *ui.Cx) void {
+    cx.frame_count += 1;
+    cx.frame_time_ms += 16;
+    cx.layout();
+    _ = cx.render();
+}
+
+test "settings retained geometry modal and cancel keep mode dimensions through hover and theme" {
+    const theme = settings_styles.theme;
+    const previous = theme.currentName();
+    defer theme.select(previous);
+    var f: AppearanceFixture = undefined;
+    try f.init();
+    defer f.deinit();
+    const open = try f.scope.createSignal(bool, false);
+    const modal = try view.mountDecisionModal(f.cx, f.scope, open);
+    _ = try @import("ui/scoped_modal.zig").bind(f.cx, f.scope, modal, .{ .owner = .{ .node = f.cx.root.? } });
+    const cancel = try ui.widgets.Button(.{ .label = "取消", .variant = .secondary }).mount(f.scope, f.cx);
+    try modal.body.appendChild(f.cx.allocator, cancel);
+    open.set(true);
+    for ([_]bool{ true, false, true }) |closing| {
+        view.sizeDecisionCancel(f.cx.allocator, cancel, closing);
+        const width: f32 = if (closing) 112 else 96;
+        for ([_]theme.Name{ .light, .dark }) |name| {
+            theme.select(name);
+            f.cx.setTheme(theme.widgetTheme(name));
+            for ([_]bool{ true, false }) |hover| {
+                if (hover) cancel.behavior.events.on_hover.?.invoke() else cancel.behavior.events.on_leave.?.invoke();
+                settingsLayoutFrame(f.cx);
+                try std.testing.expect(cancel.isDisplayedInTree());
+                try std.testing.expectEqual(width, cancel.globalRect().w);
+                try std.testing.expectEqual(@as(f32, 34), cancel.globalRect().h);
+                try std.testing.expectEqual(@as(f32, 480), modal.dialog.globalRect().w);
+                try std.testing.expectEqual(@as(f32, 208), modal.dialog.globalRect().h);
+            }
+        }
+    }
+}
+
+test "settings retained geometry preview save stays fixed through dirty busy clean and theme" {
+    const theme = settings_styles.theme;
+    const previous = theme.currentName();
+    defer theme.select(previous);
+    var f: AppearanceFixture = undefined;
+    try f.init();
+    defer f.deinit();
+    const preview = try view.mountMaterialPreviewActions(f.cx, f.scope, &f.controller, .{ .context = &f, .changed = changed, .request_edit = request, .action = action, .appearance = &f.context });
+    try f.cx.root.?.appendChild(f.cx.allocator, preview.root);
+    const save = byId(preview.root, "settings.materials.preview.save").?;
+    // Same live control: first enable via draft, then publish busy, then discard.
+    for (0..4) |step| {
+        if (step == 1) try f.controller.editKey("ui", "font_size", .{ .unsigned = 18 });
+        f.busy = step == 2;
+        if (step == 3) f.controller.discard();
+        preview.refreshFooter();
+        for ([_]theme.Name{ .dark, .light }) |name| {
+            theme.select(name);
+            f.cx.setTheme(theme.widgetTheme(name));
+            for ([_]bool{ true, false }) |hover| {
+                if (hover) save.behavior.events.on_hover.?.invoke() else save.behavior.events.on_leave.?.invoke();
+                settingsLayoutFrame(f.cx);
+                try std.testing.expect(save.isDisplayedInTree());
+                try std.testing.expectEqual(step != 1, save.behavior.interaction.a11y.?.disabled);
+                try std.testing.expectEqual(@as(f32, 0), save.style.flex_shrink);
+                try std.testing.expectEqual(@as(f32, 128), save.globalRect().w);
+                try std.testing.expectEqual(@as(f32, 32), save.globalRect().h);
+            }
+        }
+    }
+}
+
+test "settings retained geometry outer panel alone retains floating glass after a theme change" {
+    const theme = settings_styles.theme;
+    const old = theme.currentName();
+    const visible = theme.materialVisible();
+    defer {
+        theme.select(old);
+        _ = theme.setMaterialVisible(visible);
+    }
+    _ = theme.setMaterialVisible(true);
+    var f: AppearanceFixture = undefined;
+    try f.init();
+    defer f.deinit();
+    const shell = @import("ui/shell_styles.zig");
+    const panel = try ui.boxStyled(f.cx, shell.settingsPanel, .{});
+    const body = try ui.boxStyled(f.cx, shell.settingsBody, .{});
+    const navigation = try ui.boxStyled(f.cx, shell.settingsNavigation, .{});
+    try f.cx.root.?.appendChild(f.cx.allocator, panel);
+    try panel.appendChild(f.cx.allocator, body);
+    try body.appendChild(f.cx.allocator, navigation);
+    for ([_]theme.Name{ .light, .dark }) |name| {
+        theme.select(name);
+        f.cx.setTheme(theme.widgetTheme(name));
+        settingsLayoutFrame(f.cx);
+        try std.testing.expectEqualDeep(theme.floatingPaneGlass(), panel.style.glass_params().?);
+        try std.testing.expect(navigation.style.glass_params() == null);
+        try std.testing.expectEqual(theme.current().surface_1, navigation.getBackground());
+        try std.testing.expectEqual(@import("ui/v3_geometry.zig").settings_sidebar, navigation.globalRect().w);
+    }
+}

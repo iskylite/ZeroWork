@@ -193,6 +193,7 @@ const CodeHeader = struct {
     language: *ui.Node = undefined,
     fold: *ui.Node = undefined,
     wrap: *ui.Node = undefined,
+    wrap_style: *ui.Signal(ui.BoxStyle),
     controls: [3]CodeHeaderControl = undefined,
 };
 const CodeHeaderControl = struct {
@@ -1527,7 +1528,17 @@ const View = struct {
             .gap = 6,
             .padding = .{ .left = 16, .right = 8 },
         });
-        self.directory_add.setStyleInline(a, .{ .width = .{ .px = if (hosted) 24 else 28 }, .height = .{ .px = if (hosted) 24 else 28 }, .border = .{ .radius = if (hosted) 8 else 14 } });
+        // These two live Buttons change geometry *after* mounting as the rail
+        // moves. Keep their inline silhouette, hit region and clip together.
+        const rail_radius: f32 = if (hosted) 8 else 14;
+        const rail_button: ui.BoxStyle = .{
+            .width = .{ .px = if (hosted) 24 else 28 },
+            .height = .{ .px = if (hosted) 24 else 28 },
+            .border = .{ .radius = rail_radius },
+            .hit_shape = .{ .rounded_rect = rail_radius },
+            .clip_shape = .{ .rounded_rect = rail_radius },
+        };
+        self.directory_add.setStyleInline(a, rail_button);
         self.tree_scroll.container.setStyleInline(a, .{ .padding = if (hosted) .{} else .{ .left = 8, .right = 8, .bottom = 8 } });
         self.tree.setDisplay(if (self.tree_open) .flex else .none);
         if (!self.tree_open) if (self.cx.focus_manager.getFocused()) |focused| {
@@ -1545,19 +1556,14 @@ const View = struct {
             // hidden here; every other presentation keeps it on its own header.
             const toggle_parent = if (hosted and pinned_tree) self.tree else if (pinned_tree) self.directory_header else self.toolbar;
             if (self.toggle.parent != toggle_parent) toggle_parent.appendChild(a, self.toggle) catch |err| self.showError(err);
-            self.toggle.setStyleInline(a, .{
+            self.toggle.setStyleInline(a, rail_button.merge(.{
                 .position = if (hosted and pinned_tree) .absolute else .relative,
                 .inset = if (hosted and pinned_tree) .{ .top = .{ .px = 6 }, .right = .{ .px = 10 } } else .{},
-                .width = .{ .px = if (hosted) 24 else 28 },
-                .height = .{ .px = if (hosted) 24 else 28 },
-                .border = .{ .radius = if (hosted) 8 else 14 },
                 .z_index = 3,
-                // Docked chrome puts this control on the fixed title bar; with
-                // immersive chrome that bar is gone, so the card keeps its own.
-                .display = if (hosted and pinned_tree and !S.shell_styles.immersiveChrome()) .none else .flex,
-            });
+            }));
             self.toolbar.setStyle(a, .padding, .{ .left = S.floating_header_padding, .right = 8 });
         }
+        self.syncDirectoryToggleDisplay(hosted and pinned_tree);
         self.find_view.root.setStyle(a, .inset, .{
             .top = .{ .px = toolbar_height + S.floating_card_top },
             .right = .{ .px = 8 },
@@ -1666,9 +1672,7 @@ const View = struct {
             self.toolbar.style.ensureExtPanic(a).glass = null;
             self.toolbar.markRenderDirty();
             self.toolbar.setStyleInline(a, .{ .width = .{ .fit = .{} }, .height = .{ .px = S.floating_island_height }, .gap = 2, .padding = .{}, .background = ui.Color.TRANSPARENT, .border_width = 0 });
-            self.toggle.setDisplay(.none);
             self.directory_header.setDisplay(.none);
-            self.directory_shield.setStyle(a, .inset, .{ .top = .{ .px = 0 }, .left = .{ .px = 0 }, .right = .{ .px = 0 }, .bottom = .{ .px = 0 } });
             for ([_]*ui.Node{ self.toolbar, slots.breadcrumb, slots.editing, slots.directory }) |node| {
                 node.behavior.events.capture_context = self;
                 node.behavior.events.on_event_capture = keyEvent;
@@ -1698,12 +1702,12 @@ const View = struct {
             self.directory_header.appendChild(a, self.directory_add) catch unreachable;
             self.toolbar.appendChild(a, self.outline_hint) catch unreachable;
             self.toolbar.setStyleInline(a, S.workspaceToolbar());
-            self.toggle.setDisplay(.flex);
             self.directory_header.setDisplay(.flex);
             self.tree.setStyleInline(a, .{ .shadows = .{}, .padding = .{} });
-            self.directory_shield.setStyle(a, .inset, .{ .top = .{ .px = 0 }, .left = .{ .px = 0 }, .right = .{ .px = S.directory_width }, .bottom = .{ .px = 0 } });
         } else return;
         self.floating_header = header;
+        // Entering floating presentation detaches the workspace rail.
+        self.syncDirectoryToggleDisplay(false);
         self.tree_dirty = true;
         self.syncDocumentTools();
         self.syncToolbarVisibility();
@@ -1751,10 +1755,18 @@ const View = struct {
         return changed;
     }
 
+    fn codeHeaderToolStyle(wrapping: ?bool) ui.BoxStyle {
+        var style = S.tool();
+        style.width = .{ .px = 24 };
+        style.height = .{ .px = 24 };
+        if (wrapping) |selected| style.background = if (selected) S.theme.current().selection else ui.Color.TRANSPARENT;
+        return style;
+    }
+
     fn mountCodeHeader(self: *View) !*CodeHeader {
         const scope = self.body_scope.?;
         const a = self.cx.allocator;
-        const header = try scope.createState(CodeHeader, .{ .view = self });
+        const header = try scope.createState(CodeHeader, .{ .view = self, .wrap_style = try scope.createSignal(ui.BoxStyle, codeHeaderToolStyle(false)) });
         header.root = try ui.box(self.cx, S.row(26, 4), .{});
         header.root.setStyleInline(a, .{
             .position = .absolute,
@@ -1782,9 +1794,10 @@ const View = struct {
         };
         for (specs, 0..) |spec, i| {
             header.controls[i] = .{ .header = header, .action = spec.action };
-            var style = S.tool();
-            style.width = .{ .px = 24 };
-            style.height = .{ .px = 24 };
+            const style: ui.Source(ui.BoxStyle) = if (spec.action == .wrap)
+                .{ .signal = header.wrap_style }
+            else
+                .{ .value = codeHeaderToolStyle(null) };
             const button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = spec.icon, .icon_size = @as(f32, 14), .a11y_label = spec.label, .base_style = style, .on_click = self.cx.on(CodeHeaderControl, &header.controls[i], CodeHeaderControl.run) }).mount(scope, self.cx);
             button.meta.ownership.meta.test_id = spec.id;
             button.behavior.interaction.pointer_down_focus = .preserve;
@@ -1807,7 +1820,7 @@ const View = struct {
             for (self.code_headers.items) |header| {
                 header.root.setStyleInline(self.cx.allocator, .{ .background = S.theme.current().well, .border_color = S.codeBorderColor() });
                 if (header.wrap.behavior.interaction.a11y) |*a11y| {
-                    header.wrap.setStyle(self.cx.allocator, .background, if (a11y.pressed) S.theme.current().selection else ui.Color.TRANSPARENT);
+                    header.wrap_style.set(codeHeaderToolStyle(a11y.pressed));
                 }
                 changed = true;
             }
@@ -1865,7 +1878,7 @@ const View = struct {
             header.wrap.behavior.interaction.a11y.?.label = if (wrapping) "关闭代码换行" else "开启代码换行";
             if (header.wrap.behavior.interaction.a11y.?.pressed != wrapping) {
                 header.wrap.behavior.interaction.a11y.?.pressed = wrapping;
-                header.wrap.setStyle(self.cx.allocator, .background, if (wrapping) S.theme.current().selection else ui.Color.TRANSPARENT);
+                header.wrap_style.set(codeHeaderToolStyle(wrapping));
                 changed = true;
             }
             const angle: f32 = if (folded) -std.math.pi / 2.0 else 0;
@@ -1877,6 +1890,13 @@ const View = struct {
             changed = true;
         };
         return changed;
+    }
+
+    fn syncDirectoryToggleDisplay(self: *View, hosted_pinned: bool) void {
+        // The floating header owns navigation. A docked hosted rail uses the
+        // title-bar toggle except in immersive chrome, where there is no bar.
+        const hidden = self.floating_header != null or (hosted_pinned and !S.shell_styles.immersiveChrome());
+        self.toggle.setStyleInline(self.cx.allocator, .{ .display = if (hidden) .none else .flex });
     }
 
     fn directoryTogglePosition() ui.BoxStyle {
@@ -6315,8 +6335,6 @@ const View = struct {
         return self.toggle;
     }
 
-
-
     fn presentationChanged(raw: *anyopaque, value: contract.ContentPresentation) void {
         const self: *View = @ptrCast(@alignCast(raw));
         const visible = value == .active;
@@ -6844,17 +6862,24 @@ pub fn mount(request: contract.ContentMount, store: *Store, documents: *sessions
     self.search = try search_view.Search.mount(cx, scope, store, .{ .context = self, .back = View.searchBack, .open = View.searchOpen });
     try self.root.appendChild(cx.allocator, self.search.root);
 
-    self.directory_shield = try self.actionButton(scope, .dismiss_card, "收起目录", null, true, "notes.navigation.dismiss");
-    self.directory_shield.setStyleInline(cx.allocator, .{
+    // A dismiss barrier owns pointer hits, not button visuals. applyLayout owns
+    // its live bounds and visibility in all header and directory modes.
+    self.directory_shield = try ui.box(cx, .{
         .position = .absolute,
-        .inset = .{ .top = .{ .px = 0 }, .left = .{ .px = 0 }, .right = .{ .px = S.directory_width }, .bottom = .{ .px = 0 } },
+        .display = .none,
         .width = .fill(),
         .height = .fill(),
         .background = ui.Color.TRANSPARENT,
         .hit_behavior = .@"opaque",
         .z_index = 1,
-    });
-    self.directory_shield.setDisplay(.none);
+    }, .{});
+    self.directory_shield.meta.ownership.meta.test_id = "notes.navigation.dismiss";
+    self.directory_shield.behavior.interaction.a11y = .{ .role = .button, .label = "收起目录" };
+    self.directory_shield.behavior.events.on_click = cx.on(View, self, struct {
+        fn click(view: *View) void {
+            view.enqueue(.dismiss_card);
+        }
+    }.click);
     try self.root.appendChild(cx.allocator, self.directory_shield);
 
     self.tree = try ui.box(cx, S.navigation(false), .{});
@@ -7236,6 +7261,11 @@ test "notes window rail retains tree editor lease and selection outside the docu
     try std.testing.expect(!rail_host(instance.context, rail));
     layoutTestFrames(cx);
     try std.testing.expectEqual(rail, view.tree.parent.?);
+    for ([_]*ui.Node{ view.toggle, view.directory_add }) |button| {
+        try std.testing.expectEqual(@as(f32, 8), button.style.border.radius);
+        try std.testing.expectEqual(@as(f32, 8), button.style.hit_shape().rounded_rect);
+        try std.testing.expectEqual(@as(f32, 8), button.style.clip_shape().rounded_rect);
+    }
     // The fixed title bar owns the rail's show/hide control while the rail is
     // hosted, so the card keeps no duplicate of it.
     try std.testing.expect(instance.vtable.workspace_rail_toggle_node.?(instance.context) == null);
@@ -7264,6 +7294,11 @@ test "notes window rail retains tree editor lease and selection outside the docu
     try std.testing.expect(rail_host(instance.context, null));
     layoutTestFrames(cx);
     try std.testing.expectEqual(view.root, view.tree.parent.?);
+    for ([_]*ui.Node{ view.toggle, view.directory_add }) |button| {
+        try std.testing.expectEqual(@as(f32, 14), button.style.border.radius);
+        try std.testing.expectEqual(@as(f32, 14), button.style.hit_shape().rounded_rect);
+        try std.testing.expectEqual(@as(f32, 14), button.style.clip_shape().rounded_rect);
+    }
     try std.testing.expect(instance.vtable.workspace_rail_toggle_node.?(instance.context) == null);
     try std.testing.expectEqual(input.input, view.input.?.input);
     try std.testing.expectEqual(lease, view.lease.?);
@@ -8711,6 +8746,87 @@ test "notes bare heading Return numbers all three levels and opens a fenced code
     try StructuralKeyTest.scenario(later, "# 部署\n\n".len, .typed_txt_enter, "# 部署\n\n```txt\n\n```\n\n### 2.4.2 单机测试后RAS\n\n```shell\necho old\n```\n后记");
     const crlf = "# 部署\r\n\r\n\r\n### 后续\r\n\r\n```\r\n原代码\r\n```";
     try StructuralKeyTest.scenario(crlf, "# 部署\r\n\r\n".len, .typed_txt_enter, "# 部署\r\n\r\n```txt\r\n\r\n```\r\n\r\n### 后续\r\n\r\n```\r\n原代码\r\n```");
+}
+
+test "notes phase three directory toggle and wrap selection survive real presentation and hover transitions" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var store = try Store.init(a, io, tmp.dir);
+    defer store.deinit();
+    var documents = sessions.Sessions.init(a, &store);
+    defer documents.deinit();
+    const key = try store.createNote(try store.createLibrary("代码"), null, "示例");
+    _ = try store.changeNote(key, 1, .{ .save = .{ .title = "示例", .body_md = "Intro\n\n```zig\nconst answer = 42;\n```\n" } });
+    const cx = try ui.Cx.init(a, io);
+    defer cx.deinit();
+    const theme_before = S.theme.currentName();
+    defer S.theme.select(theme_before);
+    S.theme.select(.light);
+    cx.setTheme(S.theme.widgetTheme(.light));
+    cx.setViewport(880, 620);
+    try cx.setTestFrameStep(16);
+    cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    const instance = try mount(.{ .cx = cx, .scope = scope, .slot = cx.root.?, .owner = .{ .session_id = @fromBackingInt(7), .generation = 1 }, .connection = .{ .protocol_id = "notes", .name = "笔记", .payload_version = 1, .payload = "{}" } }, &store, &documents);
+    defer instance.vtable.unmount(instance.context);
+    instance.vtable.presentation_changed.?(instance.context, .active);
+    const view = from(instance).?;
+    try view.selectNote(key);
+    layoutTestFrames(cx);
+    try NotePaintFrames.settleSyntax(view, cx);
+    layoutTestFrames(cx);
+    try std.testing.expect(view.code_headers.items.len != 0);
+    const wrap = view.code_headers.items[0].wrap;
+    const r = wrap.globalRect();
+    const x = r.x + r.w * 0.5;
+    const y = r.y + r.h * 0.5;
+    const hit = cx.hitTest(x, y) orelse return error.NoWrapHit;
+    try std.testing.expect(hit == wrap or hit.isDescendantOf(wrap));
+    try std.testing.expect(wrap.behavior.interaction.a11y.?.pressed);
+    try std.testing.expectEqual(S.theme.current().selection, wrap.getBackground());
+    cx.handleMouseMove(x, y);
+    layoutTestFrames(cx);
+    try std.testing.expect(!ui.Color.eql(S.theme.current().selection, wrap.getBackground()));
+    cx.handleMouseMove(1, 1);
+    layoutTestFrames(cx);
+    try std.testing.expectEqual(S.theme.current().selection, wrap.getBackground());
+    cx.handleMouseMove(x, y);
+    cx.handleMouseDown(x, y, .{});
+    cx.handleMouseUp(x, y);
+    cx.handleMouseMove(1, 1);
+    layoutTestFrames(cx);
+    try std.testing.expect(!wrap.behavior.interaction.a11y.?.pressed);
+    try std.testing.expectEqual(ui.Color.TRANSPARENT, wrap.getBackground());
+    cx.handleMouseMove(x, y);
+    cx.handleMouseDown(x, y, .{});
+    cx.handleMouseUp(x, y);
+    cx.handleMouseMove(1, 1);
+    layoutTestFrames(cx);
+    try std.testing.expect(wrap.behavior.interaction.a11y.?.pressed);
+    try std.testing.expectEqual(S.theme.current().selection, wrap.getBackground());
+
+    try std.testing.expect(view.toggle.isDisplayedInTree());
+    var slots: [5]*ui.Node = undefined;
+    for (&slots) |*slot| {
+        slot.* = try ui.box(cx, .{ .position = .absolute, .height = .{ .px = 28 } }, .{});
+        try cx.root.?.appendChild(a, slot.*);
+    }
+    setFloatingHeader(instance, .{ .breadcrumb = slots[0], .separator = slots[1], .editing = slots[2], .document = slots[3], .directory = slots[4] });
+    try std.testing.expectEqual(.none, view.toggle.style.display);
+    cx.setViewport(660, 480);
+    S.theme.select(.dark);
+    cx.setTheme(S.theme.widgetTheme(.dark));
+    layoutTestFrames(cx);
+    try std.testing.expectEqual(.none, view.toggle.style.display);
+    try std.testing.expect(!view.toggle.isDisplayedInTree());
+    setFloatingHeader(instance, null);
+    layoutTestFrames(cx);
+    try std.testing.expect(view.toggle.isDisplayedInTree());
+    try std.testing.expect(wrap.behavior.interaction.a11y.?.pressed);
+    try std.testing.expectEqual(S.theme.current().selection, wrap.getBackground());
 }
 
 test "notes long code fold has one compact header and reopens before keyboard IME editing" {

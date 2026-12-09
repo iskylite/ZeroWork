@@ -54,6 +54,15 @@ fn conditional(s: Shape, t: *const ThemeTokens) ConditionalStyle {
     return config.resolvedConditionalStyle(t);
 }
 
+// Read caller geometry before the ControlShell recipe supplies its token radius.
+// A border shorthand used only for width/color has a zero-valued radius too;
+// corner_radius = 0 is the unambiguous request for square corners.
+fn callerRadius(style: StyleOverride) ?f32 {
+    if (style.corner_radius) |radius| return radius;
+    if (style.border) |border| if (border.radius > 0) return border.radius;
+    return null;
+}
+
 /// Frame height = padding_y x 2 + line height (slot minimum), no hardcoded height. Fit-width
 /// buttons reject parent container stretch (prevents full-column expansion, centering pushes
 /// content off-screen); block uses grow to fill actively (icon-only stays square, no stretch). No
@@ -70,9 +79,9 @@ pub fn root(s: Shape, t: *const ThemeTokens) ConditionalStyle {
         .link, .field => null,
     };
     const tinted = s.variant == .primary or s.variant == .danger;
-    const radius: f32 = if (t.button_glass != .none and (tinted or (s.variant == .secondary and !s.icon_only)))
-        @max(10, s.style.corner_radius orelse 10)
-    else if (glass_kind != null and s.style.corner_radius == null)
+    const radius = callerRadius(s.style) orelse if (t.button_glass != .none and (tinted or (s.variant == .secondary and !s.icon_only)))
+        @as(f32, 10)
+    else if (glass_kind != null)
         999
     else
         r.corner_radius.?;
