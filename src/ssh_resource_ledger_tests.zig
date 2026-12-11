@@ -12,6 +12,33 @@ fn key() operations.OperationKey {
     return .{ .owner = .{ .session = .{ .session_id = @fromBackingInt(71), .generation = 3 } }, .operation_id = 81, .attempt_id = 4 };
 }
 
+test "resource ledger skips rejected domain attempts only after the exact old graph is released" {
+    const previous = key();
+    var next = previous;
+    next.owner.session.generation += 3;
+    next.attempt_id = previous.attempt_id.? + 3;
+    next.operation_id += 3;
+    var ledger = try ssh.ResourceLedger.init(previous, 1);
+    try std.testing.expect(ledger.record(previous, 0, .transport, .owned));
+    try std.testing.expectError(error.CleanupNotReleased, ledger.beginAttempt(previous, next));
+    try std.testing.expect(ledger.record(previous, 0, .transport, .unknown));
+    try std.testing.expectError(error.CleanupNotReleased, ledger.beginAttempt(previous, next));
+    try std.testing.expect(ledger.record(previous, 0, .transport, .released));
+    var invalid = next;
+    invalid.attempt_id = previous.attempt_id.? + 2;
+    try std.testing.expectError(error.InvalidOperation, ledger.beginAttempt(previous, invalid));
+    invalid = previous;
+    invalid.operation_id += 1;
+    try std.testing.expectError(error.StaleOperation, ledger.beginAttempt(invalid, next));
+    try ledger.beginAttempt(previous, next);
+    try std.testing.expect(ledger.snapshot().key.?.eql(next));
+    try std.testing.expect(ledger.previousReleased().?.key.?.eql(previous));
+    try std.testing.expect(ledger.previousReleased().?.released());
+    try std.testing.expect(!ledger.record(previous, 0, .transport, .owned));
+    try std.testing.expect(ledger.record(next, 0, .transport, .owned));
+    try std.testing.expect(ledger.record(next, 0, .transport, .released));
+}
+
 test "resource ledger rejects stale owners and unknown cleanup blocks a new transport" {
     var ledger = try ssh.ResourceLedger.init(key(), 2);
     var stale = key();

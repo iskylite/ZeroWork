@@ -245,7 +245,9 @@ pub const Coordinator = struct {
         };
         for (self.notification_records.items) |*record| if (sameNotification(record.event, event)) {
             if (event.event_revision <= record.event.event_revision) return .{ .fact_id = record.fact_id, .duplicate = true, .updated = false };
-            if (!legalPhase(record.event.phase, event.phase) and !event.attention.resolved) return error.InvalidNotificationTransition;
+            // Connection facts describe a live state which can fail again
+            // after recovery. Operation results retain their terminal rules.
+            if (definition.category != .connection_change and !legalPhase(record.event.phase, event.phase) and !event.attention.resolved) return error.InvalidNotificationTransition;
             const was_listed = record.listed;
             var replacement = try copyNotification(self.allocator, event, record.fact_id, clock.monotonic_ms);
             replacement.listed = record.listed or (!record.owner_ended and self.qualifies(event, definition));

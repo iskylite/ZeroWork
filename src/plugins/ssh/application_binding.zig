@@ -32,6 +32,7 @@ pub fn Binding(comptime Host: type) type {
                 mapping.cleanup_received = false;
                 mapping.cleanup_unknown_received = false;
                 mapping.runtime_loss_received = false;
+                mapping.rejected_ssh_retry = false;
                 mapping.failure_len = 0;
                 return;
             };

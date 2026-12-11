@@ -29,9 +29,14 @@ pub fn main(init: std.process.Init) !void {
     const sidebar = try ui.box(cx, .{ .display = .none }, .{});
     try root.appendChild(allocator, sidebar);
     var config: Config = .{};
+    // The loopback fixture is a byte stream, not a shell which can execute
+    // integration bootstrap commands or release their input ownership.
+    config.ssh.auto_shell_integration = false;
     config.ssh.connect_timeout_sec = 2;
     config.ssh.reconnect_backoff = .{ 1, 1, 1, 1, 1 };
     const automatic = std.mem.eql(u8, mode, "automatic");
+    const rejected_close = std.mem.eql(u8, mode, "manual-rejected-close");
+    const rejected_retry = std.mem.eql(u8, mode, "manual-rejected") or rejected_close;
     config.ssh.auto_reconnect = automatic or std.mem.eql(u8, mode, "manual-race");
     config.ssh.reconnect_max = if (automatic) 1 else 0;
     if (std.mem.eql(u8, mode, "manual-race")) config.ssh.reconnect_max = 2;
@@ -42,7 +47,21 @@ pub fn main(init: std.process.Init) !void {
     cx.setViewport(1100, 720);
     const accepted = try app.create(.{ .connection_id = @fromBackingInt(77), .revision = 6, .name = "loopback-original-pane", .host = "127.0.0.1", .port = port, .user = "operator", .auth_mode = .password, .password = "fixture-password" }, 1, 0, "");
     const id = app.legacyForHandle(accepted.handle) orelse return error.MissingMapping;
-    defer closeAndDrain(app, id) catch |err| std.debug.print("CLOSE_FAILURE {s}\n", .{@errorName(err)});
+    var already_closed = false;
+    defer if (!already_closed) closeAndDrain(app, id) catch |err| {
+        std.debug.print("CLOSE_FAILURE {s}\n", .{@errorName(err)});
+        // Keep a still-owned graph intact. Scope/Cx disposal would free callback
+        // storage beneath a live worker and conceal the original failure.
+        std.process.exit(1);
+    };
+    already_closed = runScenario(app, id, accepted, port, mode, automatic, rejected_retry, rejected_close, allocator) catch |err| {
+        std.debug.print("RUNNER_FAILURE {s}\n", .{@errorName(err)});
+        return err;
+    };
+}
+
+fn runScenario(app: *ApplicationHost, id: workspace_mod.SessionId, accepted: session_host.Accepted, port: u16, mode: []const u8, automatic: bool, rejected_retry: bool, rejected_close: bool, allocator: std.mem.Allocator) !bool {
+    const workspace = app.workspace;
     const tab = workspace.sessionTab(id) orelse return error.MissingTab;
     const original_tab_id = tab.tab_id;
     const original_root = tab.root;
@@ -51,6 +70,7 @@ pub fn main(init: std.process.Init) !void {
     var drop_sent = false;
     var buffered = false;
     var retried = false;
+    var rejected_once = false;
     var original_worker: ?*@import("vt/ssh_worker.zig").SshWorker = null;
     var original_vt: @FieldType(@import("vt/ghostty_adapter.zig").Adapter, "terminal") = null;
     var original_binding: ?session_host.ServiceHandle = null;
@@ -79,7 +99,7 @@ pub fn main(init: std.process.Init) !void {
         if (cancelled_reconnect) |cancelled_key| {
             if (state.lifecycle == .closed and workspace.sessionTab(id) == null) {
                 std.debug.print("RECONNECT_CANCEL_OK generation={d} attempt={d} trust={d} released=true\n", .{ cancelled_key.owner.session.generation, cancelled_key.attempt_id.?, trust_count });
-                return;
+                return true;
             }
             pause();
             continue;
@@ -102,7 +122,7 @@ pub fn main(init: std.process.Init) !void {
         if (first_ready and !drop_sent and state.lifecycle == .attached and handle.generation == accepted.handle.generation) {
             const worker = nativeRuntime(tab.runtime.?).worker;
             worker.pushInput("DROP\n") catch |err| {
-                if (err == error.DisconnectedApplicationInput) {
+                if (err == error.DisconnectedApplicationInput or err == error.WorkerBusy) {
                     pause();
                     continue;
                 }
@@ -122,6 +142,30 @@ pub fn main(init: std.process.Init) !void {
         if (!retried and !automatic and state.lifecycle == .failed and state.create_cleanup == .released) {
             if (first_failed and tab.runtime != null) return error.InitialFailureInstalledRuntime;
             if (!first_failed and !first_ready) return error.DroppedBeforeAttach;
+            if (rejected_retry and !rejected_once) {
+                const Rejection = struct {
+                    fn create(_: *anyopaque, _: @import("host/identity.zig").SessionHandle, _: session_host.OperationKey, _: @import("host/host_context.zig").Target) !@import("host/host_context.zig").HostContext {
+                        return error.PluginOwnerLimit;
+                    }
+                };
+                app.sessions.setContextFactory(.{ .context = app, .create = Rejection.create });
+                try app.requestSshReconnect(id);
+                _ = try app.safeTick();
+                app.sessions.context_factory = null;
+                const rejected = app.ownerForLegacy(id) orelse return error.MissingMapping;
+                const rejection = app.sessions.createRejection(rejected) orelse return error.MissingRejectedSuccessor;
+                if (rejected.generation != accepted.handle.generation + 1 or rejection != error.PluginOwnerLimit) return error.MissingRejectedSuccessor;
+                if (nativeRuntime(tab.runtime.?).worker != original_worker.?) return error.VtReplaced;
+                rejected_once = true;
+                if (rejected_close) {
+                    const resources = nativeRuntime(tab.runtime.?).resourceSnapshot() orelse return error.MissingPreviousReceipt;
+                    if (resources.key == null or !resources.key.?.eql(accepted.operation) or !resources.released()) return error.OldResourcesNotReleased;
+                    try closeAndDrain(app, id);
+                    std.debug.print("RECONNECT_REJECT_CLOSE_OK generation={d} attempt={d} trust={d} same_vt=true old_resources_released=true\n", .{ rejected.generation, app.sessions.queryState(rejected).?.create_operation.attempt_id.?, trust_count });
+                    return true;
+                }
+                continue;
+            }
             try app.requestSshReconnect(id);
             // A second delivery cannot allocate another operation.
             app.requestSshReconnect(id) catch |err| {
@@ -129,9 +173,10 @@ pub fn main(init: std.process.Init) !void {
             };
             retried = true;
         }
-        if (state.lifecycle == .attached and handle.generation == accepted.handle.generation + 1) {
+        const attempt_delta: u64 = if (rejected_retry) 2 else 1;
+        if (state.lifecycle == .attached and handle.generation == accepted.handle.generation + attempt_delta) {
             final_key = state.create_operation;
-            if (handle.session_id != accepted.handle.session_id or final_key.operation_id == accepted.operation.operation_id or final_key.attempt_id.? != accepted.operation.attempt_id.? + 1) return error.AttemptIdentityReused;
+            if (handle.session_id != accepted.handle.session_id or final_key.operation_id == accepted.operation.operation_id or final_key.attempt_id.? != accepted.operation.attempt_id.? + attempt_delta) return error.AttemptIdentityReused;
             if (original_binding) |binding| if (app.sessions.bindingIsLive(binding)) return error.OldBindingStillLive;
             const facade = tab.runtime orelse return error.MissingRuntime;
             const runtime = nativeRuntime(facade);
@@ -189,7 +234,9 @@ pub fn main(init: std.process.Init) !void {
         if (!app.ownerForLegacy(id).?.eql(final_key.owner.session) or workspace.tabs.items.len != 1) return error.LateTimerReconnected;
     }
     std.debug.print("RECONNECT_OK mode={s} session={d} tab={d} generation={d} attempt={d} trust={d} same_vt={}\n", .{ mode, @backingInt(final_key.owner.session.session_id), @backingInt(original_tab_id), final_key.owner.session.generation, final_key.attempt_id.?, trust_count, !first_failed });
+    return false;
 }
+
 fn pause() void {
     var fds: [1]std.c.pollfd = undefined;
     _ = std.c.poll(&fds, 0, 2);
@@ -197,20 +244,36 @@ fn pause() void {
 
 fn closeAndDrain(app: *ApplicationHost, id: workspace_mod.SessionId) !void {
     std.debug.print("CLOSE_START\n", .{});
+    const runtime = if (app.workspace.sessionTab(id)) |tab| if (tab.runtime) |facade| nativeRuntime(facade) else null else null;
     const key = try app.requestCloseLegacy(id);
     std.debug.print("CLOSE_ACCEPTED\n", .{});
     const deadline = realtime.monotonicNs() + 3 * std.time.ns_per_s;
     while (realtime.monotonicNs() < deadline) {
-        _ = try app.safeTick();
+        _ = app.safeTick() catch |err| {
+            tracePendingClose(app, id, key);
+            return err;
+        };
         if (app.sessions.queryState(key.owner.session)) |state| {
-            if (state.lifecycle == .closed and app.workspace.sessionTab(id) == null) {
+            const native_released = if (runtime) |value| value.release.state.load(.acquire) == .released else true;
+            if (state.lifecycle == .closed and app.workspace.sessionTab(id) == null and native_released) {
                 std.debug.print("CLOSE_RELEASED\n", .{});
                 return;
             }
         }
         pause();
     }
+    tracePendingClose(app, id, key);
     return error.CloseDidNotRelease;
+}
+
+fn tracePendingClose(app: *ApplicationHost, id: workspace_mod.SessionId, key: session_host.OperationKey) void {
+    std.debug.print("CLOSE_PENDING state={any} tab_present={}\n", .{ app.sessions.queryState(key.owner.session), app.workspace.sessionTab(id) != null });
+    for (app.mappings.items) |mapping| if (mapping.legacy_id == id) {
+        std.debug.print("CLOSE_PENDING waiting={any} content_pending={} ready={} attached={}\n", .{ mapping.waiting, mapping.content_pending, mapping.ready_published, mapping.attached_published });
+    };
+    if (app.workspace.sessionTab(id)) |tab| if (tab.runtime) |facade| {
+        std.debug.print("CLOSE_PENDING runtime_release={s}\n", .{@tagName(nativeRuntime(facade).release.state.load(.acquire))});
+    };
 }
 
 // Acceptance runner inspects native identity to prove reconnect retains the VT.

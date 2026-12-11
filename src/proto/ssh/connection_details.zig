@@ -119,8 +119,12 @@ pub const Store = struct {
                 if (slot.request != null) return error.CleanupNotReleased;
             }
             if (previous.owner != .session or key.owner != .session or previous.owner.session.session_id != key.owner.session.session_id or
-                key.owner.session.generation != try identity.advance(previous.owner.session.generation) or
-                key.attempt_id != try identity.advance(previous.attempt_id.?) or previous.operation_id == key.operation_id) return error.InvalidDetailsOwner;
+                key.owner.session.generation <= previous.owner.session.generation or
+                previous.attempt_id == null or key.attempt_id.? <= previous.attempt_id.? or
+                // Domain context/factory rejections consume attempt identities
+                // without ever configuring a transport or details graph.
+                key.owner.session.generation - previous.owner.session.generation != key.attempt_id.? - previous.attempt_id.? or
+                previous.operation_id == key.operation_id) return error.InvalidDetailsOwner;
         }
         self.key = key;
         self.hop_count = hop_count;
@@ -275,6 +279,41 @@ test "details copy endpoint metadata and reject stale samples and generations" {
     snapshot = try store.snapshot(next);
     try std.testing.expect(snapshot.target_rtt_sample == null);
     try std.testing.expectEqual(@as(usize, 0), snapshot.hops[0].metadata.cipher_c2s.len);
+}
+
+test "details reconnect skips rejected attempts only after every prior hop and sample is released" {
+    const first: OperationKey = .{ .owner = .{ .session = .{ .session_id = @fromBackingInt(7), .generation = 4 } }, .operation_id = 8, .attempt_id = 3 };
+    var next = first;
+    next.owner.session.generation += 2;
+    next.operation_id += 2;
+    next.attempt_id = first.attempt_id.? + 2;
+    var store: Store = .{};
+    try store.begin(first, 2, .session);
+    store.negotiated(first, 0, .{ .cipher_c2s = try Text(64).init("aes128-ctr") });
+    store.negotiated(first, 1, .{});
+    const sample = try store.request(first, 1, 100);
+    try std.testing.expectError(error.CleanupNotReleased, store.begin(next, 2, .session));
+    store.status(first, 0, .released);
+    try std.testing.expectError(error.CleanupNotReleased, store.begin(next, 2, .session));
+    store.status(first, 1, .released);
+    var invalid = next;
+    invalid.attempt_id = first.attempt_id.? + 1;
+    try std.testing.expectError(error.InvalidDetailsOwner, store.begin(invalid, 2, .session));
+    invalid = next;
+    invalid.owner.session.session_id = @fromBackingInt(9);
+    try std.testing.expectError(error.InvalidDetailsOwner, store.begin(invalid, 2, .session));
+    invalid = first;
+    invalid.operation_id += 1;
+    try std.testing.expectError(error.InvalidDetailsOwner, store.begin(invalid, 2, .session));
+    try store.begin(next, 2, .session);
+    store.publish(first, 1, .{ .request_id = sample, .duration_ms = 999, .status = .ready }, true);
+    try std.testing.expectError(error.StaleOperation, store.snapshot(first));
+    const current = try store.snapshot(next);
+    try std.testing.expectEqual(@as(usize, 2), current.hop_count);
+    try std.testing.expectEqual(Status.not_attempted, current.hops[0].status);
+    try std.testing.expectEqual(@as(usize, 0), current.hops[0].metadata.cipher_c2s.len);
+    try std.testing.expect(current.hops[1].rtt_sample == null);
+    try std.testing.expect(current.target_rtt_sample == null);
 }
 
 test "released test metadata retains provenance but cannot advertise live RTT" {

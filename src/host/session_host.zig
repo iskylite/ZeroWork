@@ -290,6 +290,9 @@ const Entry = struct {
     target: AttachmentTarget,
     attachment: ?Attachment = null,
     state: Lifecycle = .creating,
+    /// A synchronous rejection happened before the factory acquired resources.
+    /// Retain its exact error even after the journal consumer drains the event.
+    create_rejection: ?anyerror = null,
     ready_accepted: bool = false,
     creation_ended: bool = false,
     prepared_start: bool = false,
@@ -904,7 +907,7 @@ pub const SessionHost = struct {
             return .{ .handle = handle, .operation = key };
         }
         self.startAdapter(entry) catch |err| {
-            try self.failCreate(entry, @errorName(err));
+            try self.failCreate(entry, err);
         };
         return .{ .handle = handle, .operation = key };
     }
@@ -917,7 +920,7 @@ pub const SessionHost = struct {
         if (!entry.prepared_start) return error.CreateAlreadyDispatched;
         if (entry.state != .creating or entry.close_operation != null) return error.LifecycleDoesNotAllowCreate;
         entry.prepared_start = false;
-        self.startAdapter(entry) catch |err| try self.failCreate(entry, @errorName(err));
+        self.startAdapter(entry) catch |err| try self.failCreate(entry, err);
     }
 
     /// Failed startup or a retryable ended shell keeps its identity and advances
@@ -935,14 +938,20 @@ pub const SessionHost = struct {
         entry.attempt = attempt;
         entry.create_operation = key;
         entry.state = .creating;
+        entry.create_rejection = null;
         entry.ready_accepted = false;
         entry.creation_ended = false;
         entry.create_cleanup = .not_started;
         entry.bindings.clearRetainingCapacity();
         entry.typed_bindings.clearRetainingCapacity();
         entry.capability_revision +|= 1;
-        self.startAdapter(entry) catch |err| try self.failCreate(entry, @errorName(err));
+        self.startAdapter(entry) catch |err| try self.failCreate(entry, err);
         return .{ .handle = next, .operation = key };
+    }
+
+    pub fn createRejection(self: *SessionHost, handle: SessionHandle) ?anyerror {
+        const entry = self.find(handle) orelse return null;
+        return entry.create_rejection;
     }
 
     pub fn cancel(self: *SessionHost, key: OperationKey) !bool {
@@ -1838,13 +1847,14 @@ pub const SessionHost = struct {
         try adapter.vtable.create(adapter.context, .{ .handle = entry.handle, .key = entry.create_operation, .target = entry.target, .spec = entry.spec.value, .purpose = entry.purpose, .context = context });
     }
 
-    fn failCreate(self: *SessionHost, entry: *Entry, code: []const u8) !void {
+    fn failCreate(self: *SessionHost, entry: *Entry, rejection: anyerror) !void {
         // Throwing from create means the adapter rejected before acquiring any
         // resource. Failures after acquisition use failed()+cleanup receipts.
-        _ = try self.journal.failReleased(entry.create_operation, .{ .domain = .plugin, .code = code, .cleanup = .released, .safe_message = "会话创建失败" });
+        entry.create_rejection = rejection;
         entry.state = .failed;
         entry.creation_ended = true;
         entry.create_cleanup = .released;
+        _ = try self.journal.failReleased(entry.create_operation, .{ .domain = .plugin, .code = @errorName(rejection), .cleanup = .released, .safe_message = "会话创建失败" });
     }
 
     fn applyCreateCleanup(self: *SessionHost, entry: *Entry, receipt: CloseReceipt) !void {
@@ -2274,6 +2284,39 @@ test "cancel and retry isolate generations and clean late ready without revival"
     try std.testing.expectEqual(@as(usize, 1), adapter.stale_releases);
     try std.testing.expectEqual(Lifecycle.creating, host.queryState(replacement.handle).?.lifecycle);
     try std.testing.expect(try host.ready(replacement.handle, replacement.operation, plugins.requiredServices(.ssh)));
+}
+
+test "SSH reconnect retains context factory rejection on the failed generation until a later attempt starts" {
+    const Reject = struct {
+        fn create(_: *anyopaque, _: SessionHandle, _: OperationKey, _: contexts.Target) !contexts.HostContext {
+            return error.PluginOwnerLimit;
+        }
+    };
+    var adapter: ControlledAdapter = .{};
+    var host = try SessionHost.init(std.testing.allocator, &.{adapter.adapter()});
+    defer host.deinit();
+    const first = try host.create(testSpec(), test_target);
+    _ = try host.cancel(first.operation);
+    host.setContextFactory(.{ .context = &adapter, .create = Reject.create });
+    const rejected = try host.retry(first.handle);
+    try std.testing.expectEqual(first.handle.generation + 1, rejected.handle.generation);
+    try std.testing.expectEqual(Lifecycle.failed, host.queryState(rejected.handle).?.lifecycle);
+    try std.testing.expectEqual(operations.Cleanup.released, host.queryState(rejected.handle).?.create_cleanup);
+    try std.testing.expectEqual(error.PluginOwnerLimit, host.createRejection(rejected.handle).?);
+    try std.testing.expectEqual(@as(usize, 1), adapter.creates);
+    while (host.journal.take()) |owned| {
+        var event = owned;
+        event.deinit();
+    }
+    try std.testing.expectEqual(error.PluginOwnerLimit, host.createRejection(rejected.handle).?);
+    host.context_factory = null;
+    const retried = try host.retry(rejected.handle);
+    try std.testing.expectEqual(rejected.handle.generation + 1, retried.handle.generation);
+    try std.testing.expectEqual(Lifecycle.creating, host.queryState(retried.handle).?.lifecycle);
+    try std.testing.expect(host.createRejection(retried.handle) == null);
+    try std.testing.expectEqual(@as(usize, 2), adapter.creates);
+    _ = try host.requestClose(retried.handle, .{});
+    try std.testing.expectEqual(Lifecycle.closed, host.queryState(retried.handle).?.lifecycle);
 }
 
 test "close unknown gates bindings and converges on the same request" {

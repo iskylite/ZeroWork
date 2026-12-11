@@ -287,6 +287,7 @@ pub const Host = struct {
     fn probeContext(raw: *anyopaque, token: @import("../host/probe_contract.zig").ProbeToken, cancel: *const std.atomic.Value(bool)) !@import("../host/probe_contract.zig").ProbeContext {
         const self: *Host = @ptrCast(@alignCast(raw));
         if (self.closed or self.shutdown_prepared or self.application.windowClosePending()) return error.PluginWindowClosed;
+        try self.retireReleasedOwners();
         const spec = for (self.application.sessions.sessions.items) |entry| {
             if (entry.handle.eql(token.handle) and entry.probe_token != null and entry.probe_token.?.eql(token)) break entry.spec.value;
         } else return error.StaleProbeContext;
@@ -308,6 +309,7 @@ pub const Host = struct {
             break;
         };
         if (!found) for (self.entries.items) |entry| if (entry.probe_only and entry.released and entry.donor == self.retainer.?) {
+            try self.ensureOwnerCapacity();
             // No renderer can retain a probe context. A released provider has
             // retired its workers and transport before this token is reused.
             entry.* = .{ .owner = token.handle, .donor = self.retainer.?, .probe_only = true };
@@ -315,13 +317,7 @@ pub const Host = struct {
             break;
         };
         if (!found) {
-            if (self.entries.items.len >= 128 or self.retainer.?.token_count == self.retainer.?.tokens.len) return error.PluginOwnerLimit;
-            const entry = try std.heap.c_allocator.create(Entry);
-            errdefer std.heap.c_allocator.destroy(entry);
-            entry.* = .{ .owner = token.handle, .donor = self.retainer.?, .probe_only = true };
-            try self.entries.append(self.cx.allocator, entry);
-            self.retainer.?.tokens[self.retainer.?.token_count] = entry;
-            self.retainer.?.token_count += 1;
+            _ = try self.allocateOwner(token.handle, true);
         }
         const credentials: transports.Credentials = .{ .context = self, .resolve = credential, .resolve_reference = credentialReference };
         var factory: transports.Factory = .{ .allocator = std.heap.c_allocator, .library = &self.retainer.?.library, .credentials = credentials, .operation_key = token.operation, .failed_open_owner = self.retainer.?.facade() };
@@ -330,25 +326,20 @@ pub const Host = struct {
     }
     fn createContext(self: *Host, owner: identity.SessionHandle, key: operation.OperationKey, target: contexts.Target) !contexts.HostContext {
         if (self.closed or self.shutdown_prepared) return error.PluginWindowClosed;
+        try self.retireReleasedOwners();
         var current: ?*Entry = null;
         for (self.entries.items) |entry| if (entry.owner.eql(owner)) {
             current = entry;
             break;
         };
         if (current == null) for (self.entries.items) |entry| if (entry.probe_only and entry.released and entry.donor == self.retainer.?) {
+            try self.ensureOwnerCapacity();
             entry.* = .{ .owner = owner, .donor = self.retainer.? };
             current = entry;
             break;
         };
         if (current == null) {
-            if (self.entries.items.len >= 128 or self.retainer.?.token_count == self.retainer.?.tokens.len) return error.PluginOwnerLimit;
-            const entry = try std.heap.c_allocator.create(Entry);
-            errdefer std.heap.c_allocator.destroy(entry);
-            entry.* = .{ .owner = owner, .donor = self.retainer.? };
-            try self.entries.append(self.cx.allocator, entry);
-            self.retainer.?.tokens[self.retainer.?.token_count] = entry;
-            self.retainer.?.token_count += 1;
-            current = entry;
+            current = try self.allocateOwner(owner, false);
         }
         if (current.?.ended) return error.OwnerClosed;
         const security = &self.application.domain.plugin_security;
@@ -448,6 +439,8 @@ pub const Host = struct {
         } else return error.StaleHostContext;
         if (entry.ended or entry.cancel.load(.acquire)) return error.OwnerClosed;
         for (target.entries.items) |candidate| if (candidate.owner.eql(owner)) return error.ContentAlreadyAttached;
+        try target.retireReleasedOwners();
+        try target.ensureOwnerCapacity();
         try target.entries.ensureUnusedCapacity(target.cx.allocator, 1);
         target.entries.appendAssumeCapacity(entry);
         errdefer {
@@ -702,6 +695,52 @@ pub const Host = struct {
         };
     }
 
+    fn ensureOwnerCapacity(self: *Host) !void {
+        var active: usize = 0;
+        for (self.entries.items) |entry| if (!entry.released) {
+            active += 1;
+        };
+        if (active >= 128) return error.PluginOwnerLimit;
+    }
+
+    fn allocateOwner(self: *Host, owner: identity.SessionHandle, probe_only: bool) !*Entry {
+        try self.ensureOwnerCapacity();
+        const retainer = self.retainer.?;
+        try self.entries.ensureUnusedCapacity(self.cx.allocator, 1);
+        try retainer.tokens.ensureUnusedCapacity(std.heap.c_allocator, 1);
+        const entry = try std.heap.c_allocator.create(Entry);
+        entry.* = .{ .owner = owner, .donor = retainer, .probe_only = probe_only };
+        self.entries.appendAssumeCapacity(entry);
+        retainer.tokens.appendAssumeCapacity(entry);
+        return entry;
+    }
+
+    /// Run before admitting a successor as well as from the frame hook. A retry
+    /// can retire its predecessor before another frame has had time to run.
+    fn retireReleasedOwners(self: *Host) !void {
+        for (self.entries.items) |entry| {
+            const snapshot = self.application.sessions.queryState(entry.owner);
+            const ended = if (snapshot) |state| switch (state.lifecycle) {
+                .closing, .closed, .failed, .ended, .cleanup_unknown => true,
+                else => false,
+            } else true;
+            if (ended and !entry.ended) {
+                entry.cancel.store(true, .release);
+                entry.ended = true;
+                self.challenge_host.retireOwner(entry.owner);
+                self.application.domain.plugin_security.revokeOwner(entry.owner);
+                try self.application.domain.operation_history.ownerClosed(entry.owner);
+                if (self.notification_host) |host| host.ownerEnded(.{ .session = entry.owner });
+                for (self.content_host.entries.items) |content_entry| if (content_entry.input.owner.eql(entry.owner)) content_entry.input.close();
+            }
+            const released = if (snapshot) |state| state.lifecycle == .closed or (state.lifecycle == .failed and state.create_cleanup == .released) else true;
+            if (released and !entry.released) {
+                try self.content_host.release(entry.owner);
+                entry.released = true;
+            }
+        }
+    }
+
     fn afterLayout(raw: *anyopaque, _: u8, _: bool) ui.AfterLayoutResult {
         const self: *Host = @ptrCast(@alignCast(raw));
         const ns = @import("../platform/realtime.zig").monotonicNs();
@@ -742,27 +781,7 @@ pub const Host = struct {
         const active = focus.owner;
         try self.content_host.tick(self.cx.window_active, active, focus.content_focused);
         if (self.cx.consume(@import("challenge_window_host.zig").Services)) |shared| shared.active_owner = active;
-        for (self.entries.items) |entry| {
-            const snapshot = self.application.sessions.queryState(entry.owner);
-            const ended = if (snapshot) |state| switch (state.lifecycle) {
-                .closing, .closed, .failed, .ended, .cleanup_unknown => true,
-                else => false,
-            } else true;
-            if (ended and !entry.ended) {
-                entry.cancel.store(true, .release);
-                entry.ended = true;
-                self.challenge_host.retireOwner(entry.owner);
-                self.application.domain.plugin_security.revokeOwner(entry.owner);
-                try self.application.domain.operation_history.ownerClosed(entry.owner);
-                if (self.notification_host) |host| host.ownerEnded(.{ .session = entry.owner });
-                for (self.content_host.entries.items) |content_entry| if (content_entry.input.owner.eql(entry.owner)) content_entry.input.close();
-            }
-            const released = if (snapshot) |state| state.lifecycle == .closed or (state.lifecycle == .failed and state.create_cleanup == .released) else true;
-            if (released and !entry.released) {
-                try self.content_host.release(entry.owner);
-                entry.released = true;
-            }
-        }
+        try self.retireReleasedOwners();
         if (self.notification_presenter) |view| {
             var avoid: [32]ui.ComputedRect = undefined;
             var count: usize = 0;
@@ -854,8 +873,9 @@ const Retainer = struct {
     acceptance_cleanup_capacity: ?usize = null,
     retained_count: usize = 0,
     retained: [128]?*transports.OwnedTransport = @splat(null),
-    tokens: [128]?*Entry = @splat(null),
-    token_count: usize = 0,
+    // Old facades borrow Entry.cancel. Keep their small cancelled tombstones
+    // stable until the retainer dies; released tokens consume no active quota.
+    tokens: std.ArrayList(*Entry) = .empty,
     foreign_owners: usize = 0,
     fn init() !*Retainer {
         sweepOrphans();
@@ -923,7 +943,8 @@ const Retainer = struct {
         return self.foreign_owners == 0 and self.reserved == 0 and self.retained_count == 0;
     }
     fn destroy(self: *Retainer) void {
-        for (self.tokens[0..self.token_count]) |token| if (token) |entry| std.heap.c_allocator.destroy(entry);
+        for (self.tokens.items) |entry| std.heap.c_allocator.destroy(entry);
+        self.tokens.deinit(std.heap.c_allocator);
         if (self.host_keys) |*keys| keys.deinit();
         self.library.deinit();
         std.heap.c_allocator.destroy(self);
@@ -1222,9 +1243,9 @@ test "fixture production content transfer returns with fresh facade and single d
     try std.testing.expect(fresh.context_instance != old.context_instance and fresh.context_instance != middle.context_instance);
     try std.testing.expectError(error.StaleInputLease, returned.route(old, 1, .release_all, false));
     try std.testing.expectError(error.StaleInputLease, returned.route(middle, 1, .release_all, false));
-    try std.testing.expectEqual(@as(usize, 1), first.host.retainer.?.token_count);
+    try std.testing.expectEqual(@as(usize, 1), first.host.retainer.?.tokens.items.len);
     try std.testing.expectEqual(@as(usize, 0), first.host.retainer.?.foreign_owners);
-    try std.testing.expectEqual(@as(usize, 0), second.host.retainer.?.token_count);
+    try std.testing.expectEqual(@as(usize, 0), second.host.retainer.?.tokens.items.len);
     try std.testing.expectEqual(@as(usize, 1), plugin.creates);
     try std.testing.expectEqual(first.app, domain.ownerForHandle(accepted.handle).?);
     second.deinit();
@@ -1333,6 +1354,80 @@ test "fixture generic new window freezes its envelope and tracks target renderer
     try std.testing.expectEqual(@import("../host/session_host.zig").Lifecycle.attached, domain.sessions.queryState(accepted.handle).?.lifecycle);
 }
 
+test "window released ordinary owners admit more than 128 creates and retry generations without reviving old facades" {
+    const fixture = @import("../plugins/fixture_probe/plugin.zig");
+    const a = std.testing.allocator;
+    for ([_]bool{ false, true }) |retry| {
+        const plugin = try fixture.Plugin.init(a);
+        defer plugin.deinit();
+        var manifest = plugin.manifest();
+        manifest.integration.transport_loss = true;
+        const domain = try application.Domain.initWithContributions(a, false, &.{manifest}, &.{plugin.renderer()});
+        defer domain.deinit();
+        var store: TransferTestStore = .{};
+        var window: TransferTestWindow = undefined;
+        try window.init(domain, &store);
+        defer window.deinit();
+        const value: @import("../config/connection_envelope.zig").Envelope = .{ .protocol_id = "fixture_probe", .name = "Owner quota fixture", .payload_version = 1, .payload = "{}" };
+        var accepted = try domain.sessions.open(value, .{ .request_key = 1, .target = .{ .window_id = window.app.window_id, .workspace_id = window.app.workspace_id } });
+        const first_input = window.host.inputFor(accepted.handle).?;
+        const first_frames = window.host.framesFor(accepted.handle).?;
+        const first_cancel = &window.host.entries.items[0].cancel;
+        for (0..136) |index| {
+            try std.testing.expect(domain.sessions.createRejection(accepted.handle) == null);
+            try std.testing.expect(try domain.sessions.cancel(accepted.operation));
+            // No frame hook runs between release and the next admission.
+            accepted = if (retry)
+                try domain.sessions.retry(accepted.handle)
+            else
+                try domain.sessions.open(value, .{ .request_key = index + 2, .target = .{ .window_id = window.app.window_id, .workspace_id = window.app.workspace_id } });
+            try std.testing.expect(domain.sessions.createRejection(accepted.handle) == null);
+            try std.testing.expect(first_cancel.load(.acquire));
+            try std.testing.expect(first_input.closed);
+            try std.testing.expect(!first_frames.accepting.load(.acquire));
+            try std.testing.expect(window.host.inputFor(accepted.handle).? != first_input);
+        }
+        try std.testing.expect(try domain.sessions.cancel(accepted.operation));
+        try window.host.tick(1);
+        try std.testing.expectEqual(@as(usize, 137), window.host.entries.items.len);
+        try std.testing.expectEqual(@as(usize, 137), window.host.retainer.?.tokens.items.len);
+        try std.testing.expectEqual(@as(usize, 137), window.host.content_host.entries.items.len);
+        for (window.host.entries.items) |entry| try std.testing.expect(entry.released and entry.cancel.load(.acquire));
+        for (window.host.content_host.entries.items) |entry| try std.testing.expect(entry.retired and entry.input.closed);
+    }
+}
+
+test "window owner quota still rejects live and cleanup unknown owners until actual release" {
+    const fixture = @import("../plugins/fixture_probe/plugin.zig");
+    const a = std.testing.allocator;
+    const plugin = try fixture.Plugin.init(a);
+    defer plugin.deinit();
+    const domain = try application.Domain.initWithContributions(a, false, &.{plugin.manifest()}, &.{plugin.renderer()});
+    defer domain.deinit();
+    var store: TransferTestStore = .{};
+    var window: TransferTestWindow = undefined;
+    try window.init(domain, &store);
+    defer window.deinit();
+    const value: @import("../config/connection_envelope.zig").Envelope = .{ .protocol_id = "fixture_probe", .name = "Active owner quota", .payload_version = 1, .payload = "{}" };
+    var first: ?@import("../host/session_host.zig").Accepted = null;
+    for (1..129) |request| {
+        const accepted = try domain.sessions.open(value, .{ .request_key = request, .target = .{ .window_id = window.app.window_id, .workspace_id = window.app.workspace_id } });
+        try std.testing.expect(domain.sessions.createRejection(accepted.handle) == null);
+        if (first == null) first = accepted;
+    }
+    const full = try domain.sessions.open(value, .{ .request_key = 129, .target = .{ .window_id = window.app.window_id, .workspace_id = window.app.workspace_id } });
+    try std.testing.expectEqual(error.PluginOwnerLimit, domain.sessions.createRejection(full.handle).?);
+    const original = first.?;
+    try std.testing.expect(try domain.sessions.failed(original.handle, original.operation, .{ .domain = .plugin, .code = "FixtureUnknown", .safe_message = "cleanup unknown fixture", .cleanup = .unknown }));
+    const unknown = try domain.sessions.open(value, .{ .request_key = 130, .target = .{ .window_id = window.app.window_id, .workspace_id = window.app.workspace_id } });
+    try std.testing.expectEqual(error.PluginOwnerLimit, domain.sessions.createRejection(unknown.handle).?);
+    const factory = plugin.manifest().session_factory.?;
+    try std.testing.expectEqual(@import("../host/session_host.zig").CloseReceipt.released, try factory.vtable.close(factory.context, original.handle, original.operation));
+    try std.testing.expect(try domain.sessions.createCleanupReceipt(original.handle, original.operation, .released));
+    const replacement = try domain.sessions.open(value, .{ .request_key = 131, .target = .{ .window_id = window.app.window_id, .workspace_id = window.app.workspace_id } });
+    try std.testing.expect(domain.sessions.createRejection(replacement.handle) == null);
+}
+
 test "BMC window probe scopes recycle only released presentation-free owner tokens" {
     const fixture = @import("../plugins/fixture_probe/plugin.zig");
     const probes = @import("../host/probe_contract.zig");
@@ -1373,7 +1468,7 @@ test "BMC window probe scopes recycle only released presentation-free owner toke
         try std.testing.expectEqual(probes.Outcome.succeeded, result.value.outcome.?);
         try std.testing.expectEqual(@as(usize, 0), window.host.content_host.entries.items.len);
         try std.testing.expectEqual(@as(usize, 1), window.host.entries.items.len);
-        try std.testing.expectEqual(@as(usize, 1), window.host.retainer.?.token_count);
+        try std.testing.expectEqual(@as(usize, 1), window.host.retainer.?.tokens.items.len);
         try std.testing.expect(window.host.entries.items[0].owner.eql(token.handle));
         try std.testing.expect(window.host.entries.items[0].released);
     }

@@ -13,6 +13,7 @@ pub const ConnectionDetails = @import("connection_details.zig");
 pub const SocketRelay = @import("socket_relay.zig");
 pub const JumpTransport = @import("jump_transport.zig");
 test {
+    _ = ConnectionDetails;
     _ = SocketRelay;
     _ = JumpTransport;
 }
@@ -229,8 +230,9 @@ pub const ResourceLedger = struct {
         if (self.key == null or !self.key.?.eql(expected)) return error.StaleOperation;
         if (expected.owner != .session or next.owner != .session or
             expected.owner.session.session_id != next.owner.session.session_id or
-            next.owner.session.generation != try identity.advance(expected.owner.session.generation) or
-            expected.attempt_id == null or next.attempt_id != try identity.advance(expected.attempt_id.?) or
+            next.owner.session.generation <= expected.owner.session.generation or
+            expected.attempt_id == null or next.attempt_id == null or next.attempt_id.? <= expected.attempt_id.? or
+            next.owner.session.generation - expected.owner.session.generation != next.attempt_id.? - expected.attempt_id.? or
             expected.operation_id == next.operation_id) return error.InvalidOperation;
         const previous = self.snapshotLocked();
         if (!previous.released()) return error.CleanupNotReleased;

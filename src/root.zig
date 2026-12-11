@@ -418,6 +418,7 @@ test {
     _ = ai_provider_json;
     _ = ai_provider_client;
     _ = ai_provider_http;
+    _ = ai_provider_transport;
     _ = ai_provider_secret;
 }
 

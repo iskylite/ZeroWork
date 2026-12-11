@@ -1666,6 +1666,7 @@ const AiHost = struct {
             const title = saved.title;
             const compaction_activity = saved.compaction_activity;
             const presentation_revision = saved.presentation_revision;
+            const panel_layout = self.capturePanelLayout();
             var presentation = self.controller.model;
             // A hover preview is temporary; only an explicitly opened panel
             // should be restored when returning to this session/group.
@@ -1675,6 +1676,7 @@ const AiHost = struct {
             saved.* = .{ .title = title, .id = saved_id, .conversation_id = saved_conversation_id, .initial_owner = initial_owner, .binding_revision = binding_revision, .selected = selected, .listed = listed, .phase = phase, .closed = closed, .ended = ended, .historical_environment = historical_environment, .tool_results = self.tool_results, .controls = controls, .owner = saved_owner, .current_turn = self.current_turn, .history = self.history, .wire_history = self.wire_history, .stream = self.controller.stream, .last_user_text = self.last_user_text, .last_user_wire = self.last_user_wire, .last_user_attachments = self.last_user_attachments, .last_user_images = self.last_user_images, .draft = draft, .model = presentation };
             saved.compaction_activity = compaction_activity;
             saved.presentation_revision = presentation_revision;
+            saved.panel_layout = panel_layout;
             self.tool_results = @import("ai/tool_results.zig").Store.init(self.allocator);
             self.current_turn = .{};
             self.history = .empty;
@@ -1712,8 +1714,7 @@ const AiHost = struct {
                 view.confirmation.set(false);
             }
         }
-        const current_geometry = self.controller.model.geometry();
-        const current_maximized = self.controller.model.maximized;
+        const panel_layout = saved.panel_layout orelse @import("ai/assistant_store.zig").PanelLayout.capture(saved.model, self.defaultDockPreference(), false, self.defaultDockWidth());
         self.controller.model = saved.model;
         if (owner_changed) {
             if (keep_pinned) {
@@ -1722,11 +1723,8 @@ const AiHost = struct {
             }
             if (self.controller.model.visible) self.dock.pin() else self.dock.hide();
         } else {
-            // Changing AI conversations within one attachment keeps the panel
-            // open and preserves its geometry; changing tabs restores that
-            // attachment's own presentation.
-            self.controller.model.restoreGeometry(current_geometry);
-            self.controller.model.maximized = current_maximized;
+            // Keep the entry point open, but restore the selected root's layout.
+            // Conversations on the same terminal do not share window geometry.
             self.controller.model.visible = was_visible;
             if (was_visible) self.controller.model.expanded = true;
         }
@@ -1744,6 +1742,7 @@ const AiHost = struct {
         saved.* = .{ .title = title, .id = selected_id, .conversation_id = conversation_id, .initial_owner = initial_owner, .binding_revision = binding_revision, .listed = loaded_listed, .phase = loaded_phase, .historical_environment = historical_environment, .controls = controls, .owner = current_owner, .stream = @import("ai/card_stream.zig").Stream.init(self.allocator) };
         saved.presentation_revision = presentation_revision;
         saved.compaction_activity = compaction_activity;
+        saved.panel_layout = panel_layout;
         if (self.shared_service) |shared_host| if (shared_host.service.store.find(conversation_id)) |record| {
             self.display_content_revision = record.content_revision;
             if (self.wire_history.messages.len == 0 and record.history.messages.len != 0) {
@@ -1765,6 +1764,7 @@ const AiHost = struct {
         self.edit_seed = null;
         self.edit_text = null;
         self.display_owner = current_owner;
+        self.restorePanelLayout(panel_layout);
         if (self.history_input_disabled) |disabled| disabled.set(false);
         self.conversation_dirty = true;
         self.streaming_label = null;
@@ -5135,12 +5135,13 @@ const AiHost = struct {
         const strip = self.strip orelse return;
         if (self.dock_toggle_requested) {
             self.dock_toggle_requested = false;
-            if (self.setDocked(!self.docked)) self.persistDockPreference();
+            _ = self.setDocked(!self.docked);
         }
         if (self.dock_maximize_requested) {
             self.dock_maximize_requested = false;
             if (self.docked and self.controller.model.visible) self.toggleDockMaximized();
         }
+        self.rememberPanelLayout();
         // A hover preview may only open the overlay. A dock takes layout
         // space; opening it from hover would move its own trigger (and the
         // terminal's mascot) out from under the stationary cursor.
@@ -5256,12 +5257,43 @@ const AiHost = struct {
         self.cx.requestRedraw();
     }
 
-    /// Startup restores the persisted dock preference once, without touching
-    /// the conversation or worker state.
+    fn defaultDockPreference(self: *const AiHost) bool {
+        return if (self.settings_host) |settings| settings.runtime.value.ui.ai_dock_preferred else false;
+    }
+
+    fn defaultDockWidth(self: *const AiHost) f32 {
+        return if (self.settings_host) |settings| settings.runtime.value.ui.ai_dock_width else @import("ui/ai_dock_slot.zig").default_width;
+    }
+
+    fn capturePanelLayout(self: *const AiHost) @import("ai/assistant_store.zig").PanelLayout {
+        return .capture(self.controller.model, self.docked, self.dock_maximized, if (self.dock_slot) |slot| slot.preferred_width else self.defaultDockWidth());
+    }
+
+    fn rememberPanelLayout(self: *AiHost) void {
+        if (self.child_identity != null) return;
+        const store = self.assistant_states orelse return;
+        const state = store.find(self.display_conversation orelse return) orelse return;
+        if (state.child_agent != null) return;
+        state.panel_layout = self.capturePanelLayout();
+    }
+
+    fn restorePanelLayout(self: *AiHost, layout: @import("ai/assistant_store.zig").PanelLayout) void {
+        if (self.docked != layout.docked) _ = self.setDocked(layout.docked);
+        if (self.docked and self.dock_maximized != layout.dock_maximized) self.toggleDockMaximized();
+        if (self.dock_slot) |slot| slot.setWidth(layout.dock_width);
+        layout.applyFloat(&self.controller.model);
+        self.force_float_geometry = true;
+        self.updateMaximizeControl();
+        self.updatePresentation();
+    }
+
+    /// The legacy window preference only supplies defaults for a new root.
     fn restoreDockPreference(self: *AiHost) void {
-        const settings = self.settings_host orelse return;
-        if (!settings.runtime.value.ui.ai_dock_preferred) return;
-        _ = self.setDocked(true);
+        if (self.assistant_states) |store| if (self.display_conversation) |id| if (store.find(id)) |state| if (state.panel_layout) |layout| {
+            self.restorePanelLayout(layout);
+            return;
+        };
+        _ = self.setDocked(self.defaultDockPreference());
     }
 
     fn syncDockButton(self: *AiHost) void {
@@ -5269,16 +5301,6 @@ const AiHost = struct {
         const icon = self.dock_icon orelse return;
         _ = icon.setTint(app_theme.current().fg_2);
         button.setDisplay(.flex);
-    }
-
-    fn persistDockPreference(self: *AiHost) void {
-        const settings = self.settings_host orelse return;
-        var candidate = settings.runtime.value;
-        candidate.ui.ai_dock_preferred = self.docked;
-        settings.runtime.save(settings.io, std.Io.Dir.cwd(), candidate) catch |err| {
-            if (self.workspace) |workspace| workspace.statusFailure("AI 停靠偏好保存失败");
-            std.log.err("failed to save AI dock preference: {s}", .{@errorName(err)});
-        };
     }
 
     fn updatePresentation(self: *AiHost) void {
@@ -7174,7 +7196,9 @@ const AiHost = struct {
         const self: *AiHost = @ptrCast(@alignCast(raw));
         self.request_stats = runner.stats;
         self.request_failure = runner.failure;
-        if (runner.failure) |err| self.failure_label = if (self.native_context) |native| native.diagnostic.format(&self.failure_detail, err) else @errorName(err);
+        if (runner.failure) |err| self.failure_label = if (runner.worker.?.manager.last_error != null and (self.native_context == null or self.native_context.?.diagnostic.status == 0))
+            @import("ai/error_feedback.zig").streamFailureLabel(&self.failure_detail, err, runner.worker.?.manager.last_error, if (self.native_binding) |binding| binding.config.auth.value() else null)
+        else if (self.native_context) |native| native.diagnostic.format(&self.failure_detail, err) else @errorName(err);
         const state: u8 = if (runner.worker.?.cancel.isCancelled()) 4 else if (runner.failure != null) 3 else 2;
         const view = self.attachedView();
         const previous = self.withAttachedView();
@@ -16029,13 +16053,9 @@ const AppNavHost = struct {
 
     fn persistAiDock(raw: *anyopaque, width: f32) void {
         const self: *AppNavHost = @ptrCast(@alignCast(raw));
-        const settings = self.settings orelse return;
-        var candidate = settings.runtime.value;
-        candidate.ui.ai_dock_width = width;
-        settings.runtime.save(settings.io, std.Io.Dir.cwd(), candidate) catch |err| {
-            if (self.workspace) |workspace| workspace.statusFailure("AI 停靠宽度保存失败");
-            std.log.err("failed to save AI dock width: {s}", .{@errorName(err)});
-        };
+        const ai = self.ai orelse return;
+        if (ai.dock_slot) |slot| slot.setWidth(width);
+        ai.rememberPanelLayout();
     }
 
     fn showSessionForward(self: *AppNavHost) void {

@@ -10,23 +10,50 @@ pub const Diagnostic = struct {
     len: usize = 0,
     pub fn capture(self: *Diagnostic, status: u16, body: []const u8, key: ?[]const u8) void {
         self.* = .{ .status = status };
-        const parsed = std.json.parseFromSlice(std.json.Value, std.heap.page_allocator, body, .{}) catch return;
+        const text = std.mem.trim(u8, body, " \t\r\n");
+        var html: HtmlGuard = .{};
+        if (html.feed(text)) return;
+        const parsed = std.json.parseFromSlice(std.json.Value, std.heap.page_allocator, text, .{}) catch {
+            self.captureMessage(status, text, key);
+            return;
+        };
         defer parsed.deinit();
-        if (parsed.value != .object) return;
-        const problem = parsed.value.object.get("error") orelse parsed.value;
-        const value = if (problem == .object) problem.object.get("message") orelse return else problem;
-        if (value != .string) return;
-        self.captureMessage(status, value.string, key);
+        // Keep the original structured error when it carries codes or extra
+        // details. Extracting only message would discard useful diagnostics.
+        const problem = if (parsed.value == .object) parsed.value.object.get("error") orelse parsed.value else parsed.value;
+        if (problem == .string and (parsed.value != .object or parsed.value.object.count() == 1))
+            return self.captureMessage(status, problem.string, key);
+        if (problem == .object and problem.object.count() == 1) {
+            if (problem.object.get("message")) |message| {
+                if (message == .string) {
+                    // Top-level metadata may also contain a status or code.
+                    if (parsed.value == .object and parsed.value.object.count() == 1)
+                        return self.captureMessage(status, message.string, key);
+                }
+            }
+        }
+        self.captureMessage(status, text, key);
     }
     pub fn captureMessage(self: *Diagnostic, status: u16, message: []const u8, key: ?[]const u8) void {
         self.* = .{ .status = status };
-        // Do not show a response that reflects the request credential.
-        if (key) |secret| if (secret.len != 0 and std.mem.indexOf(u8, message, secret) != null) return;
-        const text = message[0..@min(message.len, self.message.len)];
-        for (text) |byte| if (byte >= 32 or byte == '\n' or byte == '\t') {
-            self.message[self.len] = byte;
-            self.len += 1;
-        };
+        // Redact reflected credentials without hiding the surrounding error.
+        var offset: usize = 0;
+        while (offset < message.len and self.len < self.message.len) {
+            if (key) |secret| if (secret.len != 0 and std.mem.startsWith(u8, message[offset..], secret)) {
+                const replacement = "[已隐藏]";
+                if (replacement.len > self.message.len - self.len) break;
+                @memcpy(self.message[self.len..][0..replacement.len], replacement);
+                self.len += replacement.len;
+                offset += secret.len;
+                continue;
+            };
+            const byte = message[offset];
+            offset += 1;
+            if (byte >= 32 or byte == '\n' or byte == '\t') {
+                self.message[self.len] = byte;
+                self.len += 1;
+            }
+        }
         while (self.len > 0 and !std.unicode.utf8ValidateSlice(self.message[0..self.len])) self.len -= 1;
     }
     pub fn captureRedirect(self: *Diagnostic, status: u16, location: ?[]const u8, key: ?[]const u8) void {
@@ -49,7 +76,7 @@ pub const Diagnostic = struct {
             500...503, 505...599 => "模型服务暂不可用",
             else => "请求失败",
         };
-        return if (self.status != 0) std.fmt.bufPrint(buffer, "HTTP {d} · {s}{s}{s}", .{ self.status, summary, if (self.len > 0) "\n" else "", self.message[0..self.len] }) catch @errorName(err) else if (err == error.Timeout) "请求超时 · 模型长时间未返回新内容" else if (err == error.HtmlResponse or err == error.InvalidModelResponse) summary else std.fmt.bufPrint(buffer, "请求失败 · {s}", .{@errorName(err)}) catch @errorName(err);
+        return if (self.status != 0) std.fmt.bufPrint(buffer, "HTTP {d} · {s}{s}{s}", .{ self.status, summary, if (self.len > 0) "\n" else "", self.message[0..self.len] }) catch @errorName(err) else if (self.len > 0) std.fmt.bufPrint(buffer, "请求失败 · {s}\n{s}", .{ @errorName(err), self.message[0..self.len] }) catch @errorName(err) else if (err == error.Timeout) "请求超时 · 模型长时间未返回新内容" else if (err == error.HtmlResponse or err == error.InvalidModelResponse) summary else std.fmt.bufPrint(buffer, "请求失败 · {s}", .{@errorName(err)}) catch @errorName(err);
     }
 };
 
@@ -202,10 +229,10 @@ test "provider diagnostics explain redirects HTML and invalid chat without leaki
     d.captureRedirect(301, "https://gateway.test/api/gw/?api_key=secret#secret", "secret");
     try std.testing.expectEqualStrings("https://gateway.test/api/gw/", d.message[0..d.len]);
     try std.testing.expect(std.mem.indexOf(u8, d.format(&buffer, error.EndpointRedirect), "接口发生重定向") != null);
-    for ([_][]const u8{ "https://user:password@gateway.test/", "https://gateway.test/secret" }) |url| {
-        d.captureRedirect(302, url, "secret");
-        try std.testing.expectEqual(@as(usize, 0), d.len);
-    }
+    d.captureRedirect(302, "https://user:password@gateway.test/", "secret");
+    try std.testing.expectEqual(@as(usize, 0), d.len);
+    d.captureRedirect(302, "https://gateway.test/secret", "secret");
+    try std.testing.expectEqualStrings("https://gateway.test/[已隐藏]", d.message[0..d.len]);
     d.captureMessage(200, "", null);
     try std.testing.expect(std.mem.indexOf(u8, d.format(&buffer, error.HtmlResponse), "返回网页") != null);
     try std.testing.expect(std.mem.indexOf(u8, d.format(&buffer, error.InvalidModelResponse), "完整有效") != null);
@@ -228,7 +255,7 @@ test "provider diagnostic shows structured failures without credentials" {
     try std.testing.expect(std.mem.indexOf(u8, diagnostic.format(&buffer, error.ProviderFailure), "HTTP 400") != null);
     try std.testing.expectEqualStrings("unsupported model", diagnostic.message[0..diagnostic.len]);
     diagnostic.capture(401, "{\"error\":{\"message\":\"invalid key secret-value\"}}", "secret-value");
-    try std.testing.expectEqual(@as(usize, 0), diagnostic.len);
+    try std.testing.expectEqualStrings("invalid key [已隐藏]", diagnostic.message[0..diagnostic.len]);
 }
 
 pub const ResponseKind = enum { success, retryable, provider_error, malformed };
@@ -1184,4 +1211,28 @@ test "explicit gateway none and ultra effort names survive serialization" {
         defer parsed.deinit();
         try std.testing.expectEqualStrings(@tagName(effort), parsed.value.object.get("reasoning_effort").?.string);
     }
+}
+
+test "HTTP diagnostic preserves original codes details and text without replacing them" {
+    var diagnostic: Diagnostic = .{};
+    var buffer: [1400]u8 = undefined;
+    for ([_][]const u8{
+        "{\"error\":{\"code\":429,\"type\":\"rate_limit\",\"message\":\"too many requests\",\"detail\":\"retry in 10 seconds\"}}",
+        "{\"error\":{\"code\":\"quota_exceeded\",\"status\":429}}",
+        "{\"status\":429,\"error\":{\"message\":\"quota exceeded\"}}",
+        "{\"status\":429,\"error\":\"quota exceeded\"}",
+        "upstream capacity exhausted; retry in 10 seconds",
+    }) |body| {
+        diagnostic.capture(429, body, null);
+        try std.testing.expectEqualStrings(body, diagnostic.message[0..diagnostic.len]);
+        const formatted = diagnostic.format(&buffer, error.ProviderFailure);
+        try std.testing.expect(std.mem.indexOf(u8, formatted, "HTTP 429") != null);
+        try std.testing.expect(std.mem.indexOf(u8, formatted, body) != null);
+    }
+    diagnostic.captureMessage(0, "upstream returned code 429", null);
+    try std.testing.expect(std.mem.indexOf(u8, diagnostic.format(&buffer, error.ProviderFailure), "upstream returned code 429") != null);
+    diagnostic.capture(429, "request rejected for secret-value", "secret-value");
+    try std.testing.expectEqualStrings("request rejected for [已隐藏]", diagnostic.message[0..diagnostic.len]);
+    diagnostic.capture(502, "<!DOCTYPE html><html>gateway error</html>", null);
+    try std.testing.expectEqual(@as(usize, 0), diagnostic.len);
 }

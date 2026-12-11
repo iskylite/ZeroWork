@@ -53,7 +53,13 @@ pub const Host = struct {
             result.frame_sink = &entry.frames;
             return result;
         };
-        if (self.entries.items.len == 128) return error.ContentOwnerLimit;
+        // Retired facades stay as closed tombstones for late callers. They no
+        // longer own input or textures and must not consume the live quota.
+        var active: usize = 0;
+        for (self.entries.items) |entry| if (!entry.retired) {
+            active += 1;
+        };
+        if (active >= 128) return error.ContentOwnerLimit;
         const limits = if (self.sessions) |host| if (host.manifestFor(owner)) |manifest| manifest.frame_limits else null else null;
         const sink = if (limits) |declared|
             frames.Sink.initWithBudget(owner, self.backend, self.frame_budget orelse return error.FrameBudgetUnavailable, declared)

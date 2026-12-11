@@ -961,7 +961,11 @@ pub fn build(b: *std.Build) void {
             shell_execution_acceptance.dependOn(&runner_install.step);
         }
         if (std.mem.eql(u8, runner.name, "ssh-shared-connection-runner")) shared_acceptance.dependOn(&runner_install.step);
-        if (std.mem.eql(u8, runner.name, "ssh-reconnect-loopback-runner")) reconnect_acceptance.dependOn(&runner_install.step);
+        if (std.mem.eql(u8, runner.name, "ssh-reconnect-loopback-runner")) {
+            fixed_forward_runner.root_module.addCSourceFile(.{ .file = b.path("src/platform/macos_password_reveal.m"), .flags = &.{"-fobjc-arc"} });
+            addNativeFilePanels(b, fixed_forward_runner.root_module);
+            reconnect_acceptance.dependOn(&runner_install.step);
+        }
     }
 
     const forward_preview = b.addExecutable(.{ .name = "forward-config-preview", .root_module = b.createModule(.{

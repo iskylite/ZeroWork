@@ -48,6 +48,44 @@ pub const Adapter = struct {
     }
     const AnthropicTool = struct { block_index: u32 = 0, active: bool = false, arguments_seen: bool = false };
 
+    const ProviderError = struct {
+        message: ?[]const u8 = null,
+        code: ?std.json.Value = null,
+        status: ?std.json.Value = null,
+        type: ?[]const u8 = null,
+        detail: ?std.json.Value = null,
+    };
+
+    fn writeErrorValue(writer: *std.Io.Writer, value: std.json.Value) !void {
+        switch (value) {
+            .string, .number_string => |text| try writer.writeAll(text),
+            else => try std.json.Stringify.value(value, .{}, writer),
+        }
+    }
+
+    fn failProvider(self: *Adapter, failure: ProviderError) void {
+        if (failure.code == null and failure.status == null and failure.type == null and failure.detail == null)
+            return self.fail(failure.message orelse "provider error");
+        var buffer: [4096]u8 = undefined;
+        var writer = std.Io.Writer.fixed(&buffer);
+        writer.writeAll("服务端错误") catch {};
+        if (failure.code) |value| {
+            writer.writeAll(" ") catch {};
+            writeErrorValue(&writer, value) catch {};
+        }
+        if (failure.status) |value| {
+            writer.writeAll(" · status ") catch {};
+            writeErrorValue(&writer, value) catch {};
+        }
+        if (failure.type) |value| writer.print(" · {s}", .{value}) catch {};
+        if (failure.message) |value| writer.print(" · {s}", .{value}) catch {};
+        if (failure.detail) |value| {
+            writer.writeAll("\n") catch {};
+            writeErrorValue(&writer, value) catch {};
+        }
+        self.fail(writer.buffered());
+    }
+
     fn complete(self: *Adapter) void {
         if (self.failed or self.terminal) return;
         self.terminal = true;
@@ -77,6 +115,7 @@ pub const Adapter = struct {
     }
 
     pub fn receive(self: *Adapter, data: []const u8) !void {
+        if (self.failed) return;
         if (std.mem.eql(u8, data, "[DONE]")) {
             @import("tool_trace.zig").emit(.{ .event = "provider_response_done", .protocol = "openai_compat", .text_deltas = self.openai_text_deltas, .tool_call_deltas = self.openai_tool_call_deltas, .tool_plan_deltas = self.openai_tool_plan_deltas });
             self.complete();
@@ -91,7 +130,7 @@ pub const Adapter = struct {
                 } = null,
                 finish_reason: ?[]const u8 = null,
             } = null,
-            @"error": ?struct { message: ?[]const u8 = null } = null,
+            @"error": ?ProviderError = null,
             usage: ?struct { prompt_tokens: ?u32 = null, completion_tokens: ?u32 = null } = null,
         };
         var parsed = std.json.parseFromSlice(Payload, self.allocator, data, .{ .ignore_unknown_fields = true }) catch |err| {
@@ -111,7 +150,7 @@ pub const Adapter = struct {
             self.usage_seen = self.input_usage_seen and self.output_usage_seen;
         };
         if (parsed.value.@"error") |failure| {
-            self.fail(failure.message orelse "provider error");
+            self.failProvider(failure);
             return;
         }
         const choices = parsed.value.choices orelse return;
@@ -145,7 +184,7 @@ pub const Adapter = struct {
             index: u32 = 0,
             content_block: ?struct { type: ?[]const u8 = null, id: ?[]const u8 = null, name: ?[]const u8 = null, input: ?std.json.Value = null, text: ?[]const u8 = null } = null,
             delta: ?struct { type: ?[]const u8 = null, text: ?[]const u8 = null, thinking: ?[]const u8 = null, partial_json: ?[]const u8 = null, stop_reason: ?[]const u8 = null } = null,
-            @"error": ?struct { message: ?[]const u8 = null } = null,
+            @"error": ?ProviderError = null,
             usage: ?AnthropicUsage = null,
             message: ?struct { usage: ?AnthropicUsage = null } = null,
         };
@@ -154,7 +193,7 @@ pub const Adapter = struct {
         const value = parsed.value;
         if (value.message) |message| if (message.usage) |value_usage| self.receiveAnthropicUsage(value_usage);
         if (value.usage) |value_usage| self.receiveAnthropicUsage(value_usage);
-        if (value.@"error") |failure| return self.fail(failure.message orelse "provider error");
+        if (value.@"error") |failure| return self.failProvider(failure);
         const event = value.type orelse return error.MissingEventType;
         if (std.mem.eql(u8, event, "content_block_start")) {
             const block = value.content_block orelse return error.MissingContentBlock;
@@ -213,8 +252,8 @@ pub const Adapter = struct {
     }
 
     fn emitError(self: *Adapter, err: anyerror) void {
-        _ = @errorName(err);
-        self.fail("invalid provider JSON");
+        var buffer: [256]u8 = undefined;
+        self.fail(std.fmt.bufPrint(&buffer, "invalid provider JSON · {s}", .{@errorName(err)}) catch @errorName(err));
     }
 };
 
@@ -765,4 +804,74 @@ test "all streaming protocols accept more than sixteen calls in one response" {
         try std.testing.expectEqual(@as(usize, 20), capture.calls);
         try std.testing.expect(capture.done and !stream.adapter.failed);
     }
+}
+
+test "stream provider errors retain numeric and string codes and messages" {
+    const Capture = struct {
+        buffer: [4096]u8 = undefined,
+        len: usize = 0,
+        fn receive(raw: *anyopaque, delta: provider.Delta) void {
+            const self: *@This() = @ptrCast(@alignCast(raw));
+            if (delta == .err) {
+                self.len = @min(delta.err.len, self.buffer.len);
+                @memcpy(self.buffer[0..self.len], delta.err[0..self.len]);
+            }
+        }
+    };
+    for ([_][]const u8{
+        "{\"error\":{\"code\":429,\"message\":\"quota exceeded\"}}",
+        "{\"error\":{\"code\":\"429\",\"message\":\"quota exceeded\"}}",
+    }) |frame| {
+        var capture: Capture = .{};
+        var adapter = Adapter.init(std.testing.allocator, Capture.receive, &capture);
+        defer adapter.deinit();
+        try adapter.receive(frame);
+        try std.testing.expectEqualStrings("服务端错误 429 · quota exceeded", capture.buffer[0..capture.len]);
+    }
+    var capture: Capture = .{};
+    var adapter = Adapter.init(std.testing.allocator, Capture.receive, &capture);
+    defer adapter.deinit();
+    try adapter.receiveAnthropic("{\"type\":\"error\",\"error\":{\"message\":\"busy\"}}");
+    try std.testing.expectEqualStrings("busy", capture.buffer[0..capture.len]);
+}
+
+test "stream provider errors preserve all details and the first failure" {
+    const Capture = struct {
+        buffer: [4096]u8 = undefined,
+        len: usize = 0,
+        deltas: usize = 0,
+        fn receive(raw: *anyopaque, delta: provider.Delta) void {
+            const self: *@This() = @ptrCast(@alignCast(raw));
+            self.deltas += 1;
+            if (delta == .err) {
+                self.len = @min(delta.err.len, self.buffer.len);
+                @memcpy(self.buffer[0..self.len], delta.err[0..self.len]);
+            }
+        }
+    };
+    for ([_][]const u8{
+        "{\"error\":{\"code\":\"quota\",\"status\":429,\"type\":\"rate_limit\",\"message\":\"capacity exhausted\",\"detail\":\"retry later\"}}",
+        "{\"error\":{\"code\":\"quota\",\"status\":\"429\",\"type\":\"rate_limit\",\"message\":\"capacity exhausted\",\"detail\":{\"retry_after\":30}}}",
+    }, 0..) |frame, index| {
+        var capture: Capture = .{};
+        var adapter = Adapter.init(std.testing.allocator, Capture.receive, &capture);
+        defer adapter.deinit();
+        if (index == 0) try adapter.receive(frame) else try adapter.receiveAnthropic(frame);
+        const message = capture.buffer[0..capture.len];
+        try std.testing.expect(std.mem.indexOf(u8, message, "quota · status 429 · rate_limit · capacity exhausted") != null);
+        try std.testing.expect(std.mem.indexOf(u8, message, if (index == 0) "retry later" else "\"retry_after\":30") != null);
+        try adapter.receive("{\"choices\":[{\"delta\":{\"content\":\"late content\"}}]}");
+        try adapter.receive("[DONE]");
+        try std.testing.expectEqual(@as(usize, 1), capture.deltas);
+    }
+    var capture: Capture = .{};
+    var adapter = Adapter.init(std.testing.allocator, Capture.receive, &capture);
+    defer adapter.deinit();
+    try adapter.receive("{\"error\":{\"code\":429,\"detail\":\"quota exhausted\"}}");
+    try std.testing.expectEqualStrings("服务端错误 429\nquota exhausted", capture.buffer[0..capture.len]);
+    var parser_capture: Capture = .{};
+    var parser = Adapter.init(std.testing.allocator, Capture.receive, &parser_capture);
+    defer parser.deinit();
+    parser.emitError(error.UnexpectedToken);
+    try std.testing.expectEqualStrings("invalid provider JSON · UnexpectedToken", parser_capture.buffer[0..parser_capture.len]);
 }

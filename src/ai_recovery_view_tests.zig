@@ -27,19 +27,20 @@ test "recovery buttons keep captured group and turn and explain unknown plans an
     try cx.root.?.appendChild(cx.allocator, root);
     cx.layout();
     const details = find(root, "ai.recovery.details").?;
-    try std.testing.expectEqual(ui.types.Display.none, details.style.display);
+    try std.testing.expectEqual(ui.types.Display.flex, details.style.display);
     const summary = find(root, "ai.recovery.reason").?;
     try std.testing.expectEqualStrings("部分工具执行结果待核实", summary.getText().?.content);
     try std.testing.expectEqualStrings("服务冷却中，2 秒后可重试。", find(root, "ai.recovery.cooldown").?.getText().?.content);
     try std.testing.expectEqualStrings("新计划不可用：请先核实结果未知的操作。", find(root, "ai.recovery.regenerate.disabled_reason").?.getText().?.content);
     try std.testing.expectEqualStrings("ToolOutcomeUnknown", details.children.items[0].children.items[0].getText().?.content);
     const toggle = find(root, "ai.recovery.details.toggle").?;
-    toggle.behavior.events.on_click.?.invoke();
-    cx.layout();
-    try std.testing.expectEqual(ui.types.Display.flex, details.style.display);
+    try std.testing.expect(toggle.behavior.interaction.a11y.?.expanded.?);
     toggle.behavior.events.on_click.?.invoke();
     cx.layout();
     try std.testing.expectEqual(ui.types.Display.none, details.style.display);
+    toggle.behavior.events.on_click.?.invoke();
+    cx.layout();
+    try std.testing.expectEqual(ui.types.Display.flex, details.style.display);
     const retry = find(root, "ai.recovery.answer").?;
     const retry_label = retry.children.items[retry.children.items.len - 1];
     const retry_rect = retry.globalRect();
@@ -69,13 +70,15 @@ test "recovery HTTP diagnostics omit the summary and hide empty disclosure" {
     const scope = try ui.Scope.init(std.testing.allocator, null, cx.owner);
     defer scope.dispose();
     cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
-    for ([_][]const u8{ "HTTP 400 · 服务端拒绝请求参数\nunsupported_parameter", "HTTP 400 · 服务端拒绝请求参数" }, 0..) |reason, index| {
+    for ([_][]const u8{ "HTTP 429 · 请求被限流，请稍后重试\nRate limit exceeded", "HTTP 400 · 服务端拒绝请求参数" }, 0..) |reason, index| {
         const root = try V.mount(cx, scope, .{ .ticket = .{ .owner = .{ .session = 1 }, .turn = 1 }, .reason = reason, .detail = reason, .retries = 0, .max_retries = 3, .retry_enabled = true, .regenerate_enabled = true, .cooldown_seconds = 0 }, .{ .context = cx, .enqueue = Ignore.enqueue });
         try cx.root.?.appendChild(cx.allocator, root);
-        try std.testing.expectEqualStrings("服务端拒绝请求参数", find(root, "ai.recovery.reason").?.getText().?.content);
+        try std.testing.expectEqualStrings(if (index == 0) "请求被限流，请稍后重试" else "服务端拒绝请求参数", find(root, "ai.recovery.reason").?.getText().?.content);
         if (index == 0) {
             const details = find(root, "ai.recovery.details").?;
-            try std.testing.expectEqualStrings("unsupported_parameter", details.children.items[0].children.items[0].getText().?.content);
+            try std.testing.expectEqualStrings("Rate limit exceeded", details.children.items[0].children.items[0].getText().?.content);
+            try std.testing.expectEqualStrings("HTTP 429", find(root, "ai.recovery.http").?.getText().?.content);
+            try std.testing.expectEqualStrings("Rate limit exceeded", find(root, "ai.recovery.provider.message").?.getText().?.content);
         } else try std.testing.expect(find(root, "ai.recovery.details.toggle") == null);
     }
 }
@@ -129,7 +132,6 @@ test "PATCH recovery details keep an idle thumb and contain boundary input insid
     const root = try V.mount(cx, scope, .{ .ticket = .{ .owner = .{ .session = 1 }, .turn = 1 }, .reason = reason, .retries = 0, .max_retries = 3, .retry_enabled = false, .regenerate_enabled = false, .cooldown_seconds = 0 }, .{ .context = cx, .enqueue = Ignore.enqueue });
     try outer.content.appendChild(a, root);
     try outer.content.appendChild(a, try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 800 }, .flex_shrink = 0 }, .{}));
-    find(root, "ai.recovery.details.toggle").?.behavior.events.on_click.?.invoke();
     for (0..3) |_| {
         cx.layout();
         _ = cx.render();

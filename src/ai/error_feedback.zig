@@ -45,9 +45,25 @@ pub fn budgetFailureMessage(err: anyerror) ?[]const u8 {
     };
 }
 
+/// Keep stream errors visible while applying the same credential and UTF-8
+/// filtering as HTTP error bodies. A stream error code is not an HTTP status.
+pub fn streamFailureLabel(buffer: []u8, err: anyerror, message: ?[]const u8, key: ?[]const u8) []const u8 {
+    var diagnostic: @import("provider_http.zig").Diagnostic = .{};
+    diagnostic.captureMessage(0, message orelse "", key);
+    if (diagnostic.len == 0) return @errorName(err);
+    return std.fmt.bufPrint(buffer, "{s}\n{s}", .{ @errorName(err), diagnostic.message[0..diagnostic.len] }) catch @errorName(err);
+}
+
 /// Preserve the actual failure category. A local result-retention failure can
 /// follow a successful remote action and must never be called a network loss.
 pub fn recoveryReason(err: anyerror, diagnostic: []const u8, http_status: u16) []const u8 {
+    // Detailed diagnostics take precedence over category-based explanations.
+    // Only a bare error name (or its standard wrapper) needs a friendly fallback.
+    const text = std.mem.trim(u8, diagnostic, " \t\r\n");
+    const bare = std.mem.eql(u8, text, @errorName(err));
+    const prefix = "请求失败 · ";
+    const wrapped = std.mem.startsWith(u8, text, prefix) and std.mem.eql(u8, text[prefix.len..], @errorName(err));
+    if (text.len > 0 and (!bare and !wrapped or http_status != 0)) return diagnostic;
     if (localFailureLabel(@errorName(err))) |message| return message;
     if (budgetFailureMessage(err)) |message| return message;
     if (executionFailureMessage(err)) |message| return message;
@@ -55,8 +71,8 @@ pub fn recoveryReason(err: anyerror, diagnostic: []const u8, http_status: u16) [
     return switch (err) {
         error.Timeout => "模型长时间未返回新内容，已保留收到的答复和附件",
         error.ProviderMissingDone => "模型回复提前结束，请重试答复。",
-        error.StreamCallbackFailed => "ZeroWork 处理模型回复时出错，请重试答复。",
-        error.HtmlResponse, error.InvalidModelResponse => diagnostic,
+        error.StreamCallbackFailed => if (text.len > 0) diagnostic else @errorName(err),
+        error.HtmlResponse, error.InvalidModelResponse => if (text.len > 0) diagnostic else @errorName(err),
         error.ResponseTooLarge => "模型返回的内容超过大小上限，请缩小问题范围后重试。",
         error.InsecureEndpoint => "模型服务地址需要使用 HTTPS，请检查 AI 设置。",
         error.UnsupportedThinking, error.UnsupportedEffort, error.UnsupportedToolProtocol, error.UnsupportedImageProtocol, error.ProviderProtocolMismatch => "当前服务与所选模型功能不兼容，请检查模型设置或更换模型。",
@@ -64,7 +80,7 @@ pub fn recoveryReason(err: anyerror, diagnostic: []const u8, http_status: u16) [
         error.UnknownHostName, error.ConnectionRefused, error.ConnectionResetByPeer, error.NetworkUnreachable, error.ConnectionTimedOut => "与模型服务通信时出错，请检查网络连接后重试。",
         error.RequestRejected, error.RateLimited => "服务暂不可用或请求受限，请在冷却结束后重试",
         error.ProviderFailure => "模型服务未能完成这次请求，请检查 AI 设置后重试。",
-        else => @import("../ui/feedback_message.zig").knownMessage(@errorName(err)) orelse "本轮遇到未能识别的问题，请在对话中查看错误详情。",
+        else => @import("../ui/feedback_message.zig").knownMessage(@errorName(err)) orelse if (text.len > 0) diagnostic else @errorName(err),
     };
 }
 
@@ -117,7 +133,7 @@ test "AI recovery distinguishes retained tool capacity from transport failure an
     try std.testing.expect(std.mem.indexOf(u8, message, "工具结果缓存") != null);
     try std.testing.expect(std.mem.indexOf(u8, message, "不会重放") != null);
     try std.testing.expect(std.mem.indexOf(u8, message, "连接") == null);
-    try std.testing.expectEqualStrings("ZeroWork 处理模型回复时出错，请重试答复。", recoveryReason(error.StreamCallbackFailed, "请求失败 · StreamCallbackFailed", 0));
+    try std.testing.expectEqualStrings("请求失败 · StreamCallbackFailed", recoveryReason(error.StreamCallbackFailed, "请求失败 · StreamCallbackFailed", 0));
     try std.testing.expectEqualStrings("HTTP 422 · 服务端拒绝请求参数", recoveryReason(error.ProviderFailure, "HTTP 422 · 服务端拒绝请求参数", 422));
     try std.testing.expectEqualStrings("部分工具执行结果待核实，已保留收到的内容", recoveryReason(error.ToolOutcomeUnknown, "请求失败 · ToolOutcomeUnknown", 0));
 }
@@ -127,7 +143,7 @@ test "AI recovery explains authority failures and reserves unknown codes for det
     try std.testing.expectEqualStrings("对话绑定的终端或会话组已变更，本轮无法继续使用原目标。", recoveryReason(error.AiBindingChanged, "AiBindingChanged", 0));
     try std.testing.expectEqualStrings("这段 AI 对话已结束或正在关闭，本轮已停止。", recoveryReason(error.ConversationEnded, "ConversationEnded", 0));
     try std.testing.expectEqualStrings("ZeroWork 无法确认本轮仍可使用原来的操作目标或工具权限，已停止继续执行。", recoveryReason(error.ScopeChanged, "ScopeChanged", 0));
-    try std.testing.expectEqualStrings("本轮遇到未能识别的问题，请在对话中查看错误详情。", recoveryReason(error.FutureFailureCode, "FutureFailureCode", 0));
+    try std.testing.expectEqualStrings("FutureFailureCode", recoveryReason(error.FutureFailureCode, "FutureFailureCode", 0));
 }
 
 test "local image and context budget failures explain retained facts instead of claiming a stream loss" {
@@ -153,4 +169,28 @@ test "AI context budget failures distinguish fixed overhead and missing model wi
     try std.testing.expect(std.mem.indexOf(u8, overhead, "新建会话") == null);
     try std.testing.expect(!@import("retry.zig").isRetryable(error.ContextFixedOverhead));
     try std.testing.expect(std.mem.indexOf(u8, budgetFailureMessage(error.InvalidContextWindow).?, "AI 设置") != null);
+}
+
+test "stream failure feedback preserves rate limit details and filters credentials" {
+    var buffer: [1400]u8 = undefined;
+    const label = streamFailureLabel(&buffer, error.StreamCallbackFailed, "429 · Rate limit exceeded", null);
+    try std.testing.expectEqualStrings("StreamCallbackFailed\n429 · Rate limit exceeded", recoveryReason(error.StreamCallbackFailed, label, 0));
+    const hidden = streamFailureLabel(&buffer, error.StreamCallbackFailed, "429 secret-key", "secret-key");
+    try std.testing.expect(std.mem.indexOf(u8, hidden, "secret-key") == null);
+    try std.testing.expect(std.mem.indexOf(u8, hidden, "StreamCallbackFailed") != null);
+}
+
+test "AI recovery preserves original diagnostics before friendly category hints" {
+    const original = "HTTP 429 · quota_exceeded\nAccount quota exhausted; retry after 60s";
+    for ([_]anyerror{ error.Timeout, error.ProviderFailure, error.RequestRejected, error.ContextCompactionFailed, error.JournalConflict, error.FutureFailureCode }) |err| {
+        try std.testing.expectEqualStrings(original, recoveryReason(err, original, 429));
+        try std.testing.expectEqualStrings("code=E_LIMIT\nconcurrent request limit reached", recoveryReason(err, "code=E_LIMIT\nconcurrent request limit reached", 0));
+    }
+    try std.testing.expectEqualStrings("FutureFailureCode", recoveryReason(error.FutureFailureCode, "", 0));
+}
+
+test "stream diagnostics survive a later timeout category" {
+    var buffer: [1400]u8 = undefined;
+    const label = streamFailureLabel(&buffer, error.Timeout, "429 · request limit exceeded", null);
+    try std.testing.expectEqualStrings("Timeout\n429 · request limit exceeded", recoveryReason(error.Timeout, label, 0));
 }

@@ -979,6 +979,15 @@ pub const TerminalViewNode = struct {
         self.search_view = view;
         view.root.setDisplay(.none);
         try self.root.appendChild(self.cx.allocator, view.root);
+        // Workspace parent scopes dispose children before their own cleanup.
+        // Retire the borrowed child pointer while it is still alive, and blur
+        // search before the Input's event contexts are released.
+        try child.onCleanup(TerminalViewNode, self, disposeSearchScope);
+    }
+
+    fn disposeSearchScope(self: *TerminalViewNode) void {
+        self.search_scope = null;
+        if (self.search_view) |view| if (view.root.parent) |parent| self.cx.detachChild(parent, view.root);
     }
 
     fn searchQuery(raw: ?*anyopaque, _: []const u8) void {
@@ -6327,6 +6336,28 @@ const terminal_text =
     "  $ printf zerowork-session-ready\n" ++
     "  zerowork-session-ready\n\n" ++
     "  Session is ready. Type a command to begin.";
+
+test "terminal search scope cleanup clears its borrowed pointer before parent workspace teardown" {
+    const cx = try ui.Cx.init(std.testing.allocator, std.testing.io);
+    defer cx.deinit();
+    const scope = try ui.Scope.init(cx.allocator, null, cx.owner);
+    var scope_live = true;
+    defer if (scope_live) scope.dispose();
+    var view = try TerminalViewNode.mount(cx);
+    cx.root = view.root;
+    defer view.releaseBuffers(cx);
+    try view.attachSearch(scope);
+    view.openSearch();
+    try std.testing.expect(view.search_scope != null);
+    try std.testing.expect(view.search_view.?.root.parent == view.root);
+    scope.dispose();
+    scope_live = false;
+    try std.testing.expect(view.search_scope == null);
+    try std.testing.expect(view.search_view.?.root.parent == null);
+    try std.testing.expect(cx.focus_manager.getFocused() == null);
+    // The deferred releaseBuffers runs after the child scope has been freed,
+    // matching Workspace's parent-scope cleanup order.
+}
 
 test "Figma command catalogue mounts exact card rows and viewport" {
     const cx = try ui.Cx.init(std.testing.allocator, std.testing.io);

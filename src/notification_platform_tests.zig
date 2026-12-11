@@ -735,6 +735,45 @@ test "reconnect attempts replace previous notices for the same session" {
     try std.testing.expectEqual(@as(u64, 3), host.coordinator.notification_records.items[0].event.event_revision);
 }
 
+test "notification recovered connection can fail again without poisoning later transfer events" {
+    var fake: Fake = .{};
+    const host = try notification_host.Host.createWithApi(a, .{ .quiet_hours = "00:00-00:00" }, fake.api());
+    defer host.destroy();
+    var window: WindowProbe = .{};
+    const id = try host.registerWindow(window.callbacks());
+    host.setWindowFocus(id, true);
+    try host.publishReconnect(target.owner, 50, 2, .recovered);
+    try host.publishReconnect(target.owner, 50, 2, .failed);
+    try host.publishReconnect(target.owner, 50, 2, .failed);
+    try std.testing.expectEqual(@as(usize, 2), host.coordinator.records.items.len);
+    try std.testing.expectEqual(@as(usize, 1), host.coordinator.notification_records.items.len);
+    try std.testing.expectEqual(notifications.Phase.failed, host.coordinator.notification_records.items[0].event.phase);
+    try std.testing.expect(host.coordinator.notification_records.items[0].pending());
+    try host.publishTransfer(target.owner, 51, 1, .{ .result = .succeeded, .resources_released = true, .notify_complete = false });
+    try std.testing.expectEqual(@as(usize, 3), host.coordinator.records.items.len);
+    try std.testing.expectEqual(@as(usize, 0), fake.sends);
+}
+
+test "notification partial publication allocation failure never reuses an accepted event identity" {
+    var failing = std.testing.FailingAllocator.init(a, .{});
+    var fake: Fake = .{};
+    const host = try notification_host.Host.createWithApi(failing.allocator(), .{ .quiet_hours = "00:00-00:00" }, fake.api());
+    defer host.destroy();
+    var window: WindowProbe = .{};
+    const id = try host.registerWindow(window.callbacks());
+    host.setWindowFocus(id, true);
+    try host.coordinator.records.ensureUnusedCapacity(failing.allocator(), 2);
+    // The legacy summary is owned first; fail the subsequent in-app copy.
+    failing.fail_index = failing.alloc_index + 1;
+    try std.testing.expectError(error.OutOfMemory, host.publishReconnect(target.owner, 50, 2, .failed));
+    try std.testing.expectEqual(@as(usize, 1), host.coordinator.records.items.len);
+    failing.fail_index = std.math.maxInt(usize);
+    try host.publishTransfer(target.owner, 51, 1, .{ .result = .succeeded, .resources_released = true, .notify_complete = false });
+    try host.publishTransfer(target.owner, 51, 1, .{ .result = .succeeded, .resources_released = true, .notify_complete = false });
+    try std.testing.expectEqual(@as(usize, 2), host.coordinator.records.items.len);
+    try std.testing.expect(host.coordinator.records.items[0].event.event_id != host.coordinator.records.items[1].event.event_id);
+}
+
 test "notification recording risk persists in foreground and clears only on source recovery" {
     var fake: Fake = .{};
     const host = try notification_host.Host.createWithApi(a, .{ .quiet_hours = "00:00-00:00" }, fake.api());

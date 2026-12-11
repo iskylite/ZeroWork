@@ -110,23 +110,25 @@ pub fn mount(cx: *ui.Cx, scope: *ui.Scope, state: Snapshot, actions: Actions) !*
     @import("ai_card_scroll.zig").containVertical(details);
     details.container.setStyleInline(cx.allocator, S.details(cx.tokens));
     details.container.meta.ownership.meta.test_id = "ai.recovery.details";
-    details.container.setDisplay(.none);
+    details.container.setDisplay(.flex);
     const raw_diagnostic = std.mem.trim(u8, state.detail orelse state.reason, " \t\r\n");
     const diagnostic = if (std.mem.eql(u8, raw_diagnostic, first_line)) "" else if (std.mem.startsWith(u8, raw_diagnostic, first_line) and raw_diagnostic[first_line.len] == '\n') std.mem.trim(u8, raw_diagnostic[first_line.len + 1 ..], " \t\r\n") else raw_diagnostic;
     if (diagnostic.len > 0) {
         const full_reason = try ui.textStyled(cx, S.text, diagnostic);
+        full_reason.meta.ownership.meta.test_id = "ai.recovery.provider.message";
         full_reason.setStyleInline(cx.allocator, .{ .width = .fill(), .min_width = 0, .flex_shrink = 0 });
         try details.content.appendChild(cx.allocator, full_reason);
     }
     if (state.has_tool_calls) try details.content.appendChild(cx.allocator, try ui.textStyled(cx, S.text, "已完成调用不会重放；结果未知的操作需先核实。"));
     if (details.content.children.items.len > 0) {
         const disclosure = try scope.createState(Details, .{ .cx = cx, .content = details.container });
-        const toggle = try ui.widgets.Button(.{ .icon_only = true, .icon_asset = ui.icons.chevron_down, .icon_size = @as(f32, 12), .a11y_label = "展开错误详情", .variant = .ghost, .base_style = @import("notification_history_styles.zig").expand(), .on_click = cx.on(Details, disclosure, Details.toggle) }).mount(scope, cx);
+        const toggle = try ui.widgets.Button(.{ .icon_only = true, .icon_asset = ui.icons.chevron_down, .icon_size = @as(f32, 12), .a11y_label = "收起错误详情", .variant = .ghost, .base_style = @import("notification_history_styles.zig").expand(), .on_click = cx.on(Details, disclosure, Details.toggle) }).mount(scope, cx);
         toggle.meta.ownership.meta.test_id = "ai.recovery.details.toggle";
-        toggle.behavior.interaction.a11y.?.expanded = false;
+        toggle.behavior.interaction.a11y.?.expanded = true;
+        toggle.setStyle(cx.allocator, .rotate, @as(f32, std.math.pi));
         disclosure.button = toggle;
         try status.appendChild(cx.allocator, toggle);
-        _ = try @import("control_hint.zig").attach(cx, scope, toggle, "展开错误详情", .{});
+        _ = try @import("control_hint.zig").attach(cx, scope, toggle, "收起错误详情", .{});
     }
     try root.appendChild(cx.allocator, details.container);
     try root.appendChild(cx.allocator, row);
@@ -137,7 +139,7 @@ const Details = struct {
     cx: *ui.Cx,
     content: *ui.Node,
     button: *ui.Node = undefined,
-    expanded: bool = false,
+    expanded: bool = true,
     fn toggle(self: *Details) void {
         self.expanded = !self.expanded;
         self.content.setDisplay(if (self.expanded) .flex else .none);

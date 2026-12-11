@@ -238,6 +238,23 @@ fn nativeSendUnbounded(raw: *anyopaque, plan: http.RequestPlan, body: []const u8
     return .{ .status = meta.status, .retry_after_ms = meta.retry_after_ms, .body = try collector.bytes.toOwnedSlice(allocator) };
 }
 
+const ErrorBody = struct {
+    reader: *std.Io.Reader,
+    buffer: *[8192]u8,
+    len: usize = 0,
+    done: std.atomic.Value(bool) = .init(false),
+    fn read(self: *@This()) void {
+        defer self.done.store(true, .release);
+        var writer: std.Io.Writer = .fixed(self.buffer);
+        defer self.len = writer.end;
+        while (writer.end < self.buffer.len) {
+            const before = writer.end;
+            _ = self.reader.stream(&writer, .limited(self.buffer.len - writer.end)) catch break;
+            if (writer.end == before) break;
+        }
+    }
+};
+
 fn nativeSendStreamUnbounded(raw: *anyopaque, plan: http.RequestPlan, body: []const u8, allocator: std.mem.Allocator, sink: ChunkSink, sink_ctx: *anyopaque) anyerror!ResponseMeta {
     const context: *NativeContext = @ptrCast(@alignCast(raw));
     var client: std.http.Client = .{ .allocator = allocator, .io = context.io };
@@ -295,23 +312,28 @@ fn nativeSendStreamUnbounded(raw: *anyopaque, plan: http.RequestPlan, body: []co
             html_content_type = std.ascii.eqlIgnoreCase(media_type, "text/html") or std.ascii.eqlIgnoreCase(media_type, "application/xhtml+xml");
         }
     }
-    // A rate-limit response is already fully classified from its head. Do
-    // not wait for an error body on a persistent or stalled provider stream.
+    // Preserve error bodies as well as status codes. A stalled 429 body must
+    // not consume the provider request deadline or prevent a scheduled retry.
     if (http.response(status, retry_after_ms).kind != .success) {
         context.diagnostic.capture(status, "", plan.api_key);
-        // Error bodies may be chunked. Retain bounded JSON details under the
-        // same request deadline; rate limiting remains immediate.
-        if (status != 429) {
-            var error_buffer: [8192]u8 = undefined;
-            const error_reader = response.reader(&.{});
-            var writer: std.Io.Writer = .fixed(&error_buffer);
-            while (writer.end < error_buffer.len) {
-                const before = writer.end;
-                _ = error_reader.stream(&writer, .limited(error_buffer.len - writer.end)) catch break;
-                if (writer.end == before) break;
+        var error_buffer: [8192]u8 = undefined;
+        const error_reader = response.reader(&.{});
+        var error_body: ErrorBody = .{ .reader = error_reader, .buffer = &error_buffer };
+        if (status == 429) {
+            if (std.Io.concurrent(context.io, ErrorBody.read, .{&error_body})) |future| {
+                var reading = future;
+                defer reading.cancel(context.io);
+                const started = std.Io.Clock.Timestamp.now(context.io, .awake);
+                while (!error_body.done.load(.acquire) and started.durationTo(std.Io.Clock.Timestamp.now(context.io, .awake)).raw.toMilliseconds() < 100) {
+                    if (plan.cancel) |token| if (token.isCancelled()) break;
+                    @import("retry.zig").wait(1, null) catch unreachable;
+                }
+                if (error_body.done.load(.acquire)) reading.await(context.io) else reading.cancel(context.io);
+            } else |_| {
+                // A diagnostic read is best effort; preserve the known status.
             }
-            context.diagnostic.capture(status, writer.buffered(), plan.api_key);
-        }
+        } else error_body.read();
+        context.diagnostic.capture(status, error_buffer[0..error_body.len], plan.api_key);
         if (http_request.connection) |connection| connection.closing = true;
         return .{ .status = status, .retry_after_ms = retry_after_ms };
     }
@@ -1351,4 +1373,45 @@ test "deadline regression send queued expiry and Stop cannot dispatch or allocat
     try std.testing.expectEqual(@as(usize, 0), script.calls);
     try std.testing.expectEqual(@as(usize, 0), counting.allocations);
     try std.testing.expectEqual(@as(usize, 0), counting.deallocations);
+}
+
+test "native loopback 429 preserves a split chunked error body" {
+    const Fixture = struct {
+        io: std.Io,
+        server: std.Io.net.Server,
+        fn serve(self: *@This()) !void {
+            const stream = try self.server.accept(self.io);
+            defer stream.close(self.io);
+            var read_buffer: [8192]u8 = undefined;
+            var reader = stream.reader(self.io, &read_buffer);
+            while (true) {
+                const line = try reader.interface.takeDelimiterInclusive('\n');
+                if (std.mem.eql(u8, line, "\r\n")) break;
+            }
+            var writer = stream.writer(self.io, &.{});
+            try writer.interface.writeAll("HTTP/1.1 429 Too Many Requests\r\nRetry-After: 2\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n");
+            try writer.interface.flush();
+            @import("retry.zig").wait(10, null) catch unreachable;
+            const payload = "{\"error\":{\"code\":429,\"message\":\"quota exhausted\"}}";
+            try writer.interface.print("{x}\r\n{s}\r\n0\r\n\r\n", .{ payload.len, payload });
+            try writer.interface.flush();
+        }
+        fn receive(_: *anyopaque, _: []const u8) !void {}
+    };
+    const address = try std.Io.net.IpAddress.parse("127.0.0.1", 0);
+    var fixture: Fixture = .{ .io = std.testing.io, .server = try address.listen(std.testing.io, .{}) };
+    defer fixture.server.deinit(std.testing.io);
+    var serving = try std.Io.concurrent(std.testing.io, Fixture.serve, .{&fixture});
+    defer _ = serving.cancel(std.testing.io) catch {};
+    var endpoint_buffer: [128]u8 = undefined;
+    const endpoint = try std.fmt.bufPrint(&endpoint_buffer, "http://127.0.0.1:{d}/", .{fixture.server.socket.address.getPort()});
+    var context: NativeContext = .{ .io = std.testing.io };
+    const t = native(&context);
+    const plan: http.RequestPlan = .{ .method = .GET, .endpoint = endpoint, .auth_style = .none, .timeout_ms = 3000 };
+    const response = try t.send_stream.?(t.ctx, plan, "", std.testing.allocator, Fixture.receive, undefined);
+    try serving.await(std.testing.io);
+    try std.testing.expectEqual(@as(u16, 429), response.status);
+    try std.testing.expectEqual(@as(?u32, 2000), response.retry_after_ms);
+    try std.testing.expectEqual(@as(u16, 429), context.diagnostic.status);
+    try std.testing.expectEqualStrings("{\"error\":{\"code\":429,\"message\":\"quota exhausted\"}}", context.diagnostic.message[0..context.diagnostic.len]);
 }

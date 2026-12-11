@@ -205,6 +205,25 @@ pub const CompactionActivity = struct {
     after_tokens: usize = 0,
     completion_until_ns: ?i128 = null,
 };
+/// Layout belongs to the root conversation, independently of its temporary
+/// visibility, stream status and current attachment.
+pub const PanelLayout = struct {
+    docked: bool = false,
+    dock_maximized: bool = false,
+    dock_width: f32 = @import("../config/workspace_layout.zig").default_ai_dock_width,
+    geometry: @import("float_model.zig").Geometry = .{ .desired = null, .clamped = null, .restore = null },
+    maximized: bool = false,
+
+    pub fn capture(model: @import("float_model.zig").Model, docked: bool, dock_maximized: bool, dock_width: f32) PanelLayout {
+        return .{ .docked = docked, .dock_maximized = dock_maximized, .dock_width = dock_width, .geometry = model.geometry(), .maximized = model.maximized };
+    }
+
+    pub fn applyFloat(self: PanelLayout, model: *@import("float_model.zig").Model) void {
+        model.restoreGeometry(self.geometry);
+        model.maximized = self.maximized;
+    }
+};
+
 pub const State = struct {
     title: @import("conversation_title.zig").Title = .{},
     phase: Phase = .idle,
@@ -236,6 +255,7 @@ pub const State = struct {
     last_user_images: ?@import("image_attachments.zig").Bundle = null,
     draft: ?[]u8 = null,
     model: @import("float_model.zig").Model = .{},
+    panel_layout: ?PanelLayout = null,
     controls: Controls = .{},
     /// A nonempty fallback also records that this conversation has already
     /// attempted its one automatic title request.
@@ -903,4 +923,56 @@ test "wire history conversation identity isolates background completion and fres
     try std.testing.expectEqual(@as(usize, 0), store.wireHistoryFor(group_id, first_id, &displayed).?.messages.len);
     store.remove(next_id);
     try std.testing.expect(store.wireHistoryFor(next_id, first_id, &displayed) == null);
+}
+
+test "root conversation panel layouts remain independent across owner selection" {
+    const a = std.testing.allocator;
+    var store = Store.init(a);
+    defer store.deinit();
+    const first_id = (try store.create(.{ .session = 1 })).id;
+    try std.testing.expect(store.find(first_id).?.panel_layout == null);
+    const second_id = (try store.create(.{ .session = 1 })).id;
+    const third_id = (try store.create(.{ .session = 2 })).id;
+    var first: @import("float_model.zig").Model = .{ .desired = .{ .x = 20, .y = 30, .width = 640, .height = 520 } };
+    first.toggleMaximized(.{ .x = 0, .y = 0, .width = 1200, .height = 800 }, .{ .x = 0, .y = 0, .width = 1200, .height = 800 });
+    store.find(first_id).?.panel_layout = PanelLayout.capture(first, false, false, 620);
+    store.find(second_id).?.panel_layout = PanelLayout.capture(.{}, true, false, 440);
+    store.find(third_id).?.panel_layout = PanelLayout.capture(.{}, true, true, 760);
+    try std.testing.expect(store.select(first_id));
+    try std.testing.expectEqual(first_id, (try store.get(.{ .session = 1 })).id);
+    try std.testing.expect(!store.find(first_id).?.panel_layout.?.docked);
+    try std.testing.expect(store.find(first_id).?.panel_layout.?.maximized);
+    try std.testing.expectEqual(first.geometry(), store.find(first_id).?.panel_layout.?.geometry);
+    try std.testing.expect(store.select(second_id));
+    try std.testing.expectEqual(second_id, (try store.get(.{ .session = 1 })).id);
+    try std.testing.expect(store.find(second_id).?.panel_layout.?.docked);
+    try std.testing.expect(!store.find(second_id).?.panel_layout.?.dock_maximized);
+    try std.testing.expectEqual(@as(f32, 440), store.find(second_id).?.panel_layout.?.dock_width);
+    try std.testing.expectEqual(third_id, (try store.get(.{ .session = 2 })).id);
+    try std.testing.expect(store.find(third_id).?.panel_layout.?.dock_maximized);
+    try std.testing.expectEqual(@as(f32, 760), store.find(third_id).?.panel_layout.?.dock_width);
+    const fresh_id = (try store.create(.{ .session = 1 })).id;
+    try std.testing.expect(store.find(fresh_id).?.panel_layout == null);
+    try std.testing.expect(store.find(first_id).?.panel_layout.?.maximized);
+}
+
+test "root conversation panel layout restores floating geometry without temporary view state" {
+    const float = @import("float_model.zig");
+    const pane: float.Rect = .{ .x = 0, .y = 0, .width = 1200, .height = 800 };
+    const normal: float.Rect = .{ .x = 25, .y = 35, .width = 620, .height = 460 };
+    var original: float.Model = .{ .visible = true, .expanded = true, .desired = normal, .status = .{ .state = .failed, .message = "old failure" } };
+    original.toggleMaximized(pane, pane);
+    const layout = PanelLayout.capture(original, false, false, 620);
+    var target: float.Model = .{ .visible = false, .expanded = false, .status = .{ .state = .streaming, .message = "current output" }, .prompt = "current prompt", .card_count = 3 };
+    layout.applyFloat(&target);
+    try std.testing.expect(target.maximized);
+    try std.testing.expectEqual(original.geometry(), target.geometry());
+    try std.testing.expect(!target.visible and !target.expanded);
+    try std.testing.expectEqual(@as(@import("status.zig").State, .streaming), target.status.state);
+    try std.testing.expectEqualStrings("current output", target.status.message);
+    try std.testing.expectEqualStrings("current prompt", target.prompt);
+    try std.testing.expectEqual(@as(usize, 3), target.card_count);
+    target.toggleMaximized(pane, pane);
+    try std.testing.expectEqual(normal, target.desired.?);
+    try std.testing.expect(target.restore == null);
 }

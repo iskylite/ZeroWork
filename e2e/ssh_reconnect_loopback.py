@@ -129,13 +129,13 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--runner", required=True)
     parser.add_argument("--output", required=True)
-    parser.add_argument("--mode", choices=["manual", "manual-clear", "automatic", "manual-race", "initial-failure", "cancel-reconnect"])
+    parser.add_argument("--mode", choices=["manual", "manual-rejected", "manual-rejected-close", "manual-clear", "automatic", "manual-race", "initial-failure", "cancel-reconnect"])
     options = parser.parse_args()
     output = Path(options.output)
     output.mkdir(parents=True, exist_ok=True)
     key = paramiko.RSAKey.generate(2048)
     cases = []
-    for mode in ([options.mode] if options.mode else ["manual", "manual-clear", "automatic", "manual-race", "initial-failure", "cancel-reconnect"]):
+    for mode in ([options.mode] if options.mode else ["manual", "manual-rejected", "manual-rejected-close", "manual-clear", "automatic", "manual-race", "initial-failure", "cancel-reconnect"]):
         fixture = Fixture(mode, key)
         fixture.thread.start()
         with tempfile.TemporaryDirectory(prefix="zerowork-reconnect-") as directory:
@@ -148,10 +148,10 @@ def main():
                 fixture.close()
             (output / (mode + ".stdout.log")).write_text(result.stdout)
             (output / (mode + ".stderr.log")).write_text(result.stderr)
-            case = {"mode": mode, "exit_code": result.returncode, "connections": fixture.count, "calls": fixture.calls, "received": {str(index): bytes(data).decode("utf-8", "replace") for index, data in fixture.received.items()}, "server_errors": fixture.errors, "passed": result.returncode == 0 and fixture.count == 2 and not fixture.errors and ("RECONNECT_OK" in result.stderr or "RECONNECT_CANCEL_OK" in result.stderr)}
-            if mode not in ("initial-failure", "cancel-reconnect"):
+            case = {"mode": mode, "exit_code": result.returncode, "connections": fixture.count, "calls": fixture.calls, "received": {str(index): bytes(data).decode("utf-8", "replace") for index, data in fixture.received.items()}, "server_errors": fixture.errors, "passed": result.returncode == 0 and fixture.count == (1 if mode == "manual-rejected-close" else 2) and not fixture.errors and ("CLOSE_RELEASED" in result.stderr or "RECONNECT_CANCEL_OK" in result.stderr) and ("RECONNECT_OK" in result.stderr or "RECONNECT_CANCEL_OK" in result.stderr or "RECONNECT_REJECT_CLOSE_OK" in result.stderr)}
+            if mode not in ("initial-failure", "cancel-reconnect", "manual-rejected-close"):
                 case["passed"] = case["passed"] and bytes(fixture.received.get(1, b"")) == b"DROP\n" and bytes(fixture.received.get(2, b"")) == "CACHED_中\n".encode()
-            if mode == "cancel-reconnect":
+            if mode in ("cancel-reconnect", "manual-rejected-close"):
                 case["passed"] = case["passed"] and bytes(fixture.received.get(1, b"")) == b"DROP\n" and not fixture.received.get(2)
             cases.append(case)
     report = {"passed": sum(case["passed"] for case in cases), "total": len(cases), "cases": cases, "limits": ["No native window or visual banner verification", "Partial-write/UTF8 capacity/mode mismatch/invalidations are covered by focused controller tests", "Shell channels are fixture byte streams, not real remote processes"]}

@@ -143,6 +143,7 @@ pub const SessionTab = struct {
     remote_notice: ?*RemoteNotice.View = null,
     remote_retrying: bool = false,
     remote_retry_deadline: ?i128 = null,
+    remote_retry_rejection: ?anyerror = null,
     shell_init_confirmation_required: bool = false,
     /// Explicit confirmation is bound to the failed operation, never settings.
     shell_init_skip_for_operation: ?OperationKey = null,
@@ -347,6 +348,7 @@ pub const CloseBridge = struct {
     close_state: ?*const fn (?*anyopaque, SessionId) ?group_close.MemberState = null,
     cleanup: ?*const fn (?*anyopaque, SessionId) void = null,
     request_close: ?*const fn (?*anyopaque, identity.TabId, identity.ContentOwner) CloseResult = null,
+    rejection: ?*const fn (?*anyopaque) ?anyerror = null,
     confirm: ?*const fn (?*anyopaque, SessionId) void = null,
 };
 pub const CloseResult = enum { released, awaiting, unknown, rejected };
@@ -4277,7 +4279,8 @@ pub const Workspace = struct {
                 .rejected => {
                     tab.closing = false;
                     self.abortCloseBatch();
-                    self.statusFailure("关闭失败：会话状态已变化，请重试；连接资源尚未确认释放。");
+                    const rejection = if (self.close_bridge.rejection) |get| get(self.close_bridge.context) else null;
+                    self.statusFailure(if (rejection) |err| @errorName(err) else "关闭失败：会话状态已变化，请重试；连接资源尚未确认释放。");
                 },
             }
             return;
@@ -6160,6 +6163,7 @@ pub const Workspace = struct {
         tab.failed = false;
         tab.remote_retrying = tab.runtime != null;
         tab.remote_retry_deadline = null;
+        tab.remote_retry_rejection = null;
         if (tab.remote_notice) |notice| notice.update(.{ .state = if (tab.runtime != null) .reconnecting else .connected });
         tab.terminal.?.clearPendingPaste();
         tab.terminal.?.paste_confirmation_pending = false;
@@ -6241,6 +6245,18 @@ pub const Workspace = struct {
             self.tab_rebuild_pending = true;
             return;
         }
+    }
+
+    /// Preparation failed before a new native attempt existed. Keep the old
+    /// terminal and its release evidence; only clear the misleading countdown.
+    pub fn rejectSshReconnect(self: *Workspace, id: SessionId, rejection: anyerror) void {
+        const tab = self.sessionTab(id) orelse return;
+        tab.failed = true;
+        tab.remote_retrying = false;
+        tab.remote_retry_deadline = null;
+        tab.remote_retry_rejection = rejection;
+        if (tab.remote_notice) |notice| notice.update(.{ .state = .retry_failed, .failure = rejection });
+        self.tab_rebuild_pending = true;
     }
 
     pub fn connectionDetailsStore(self: *Workspace, id: SessionId, key: OperationKey) !*@import("../proto/ssh/connection_details.zig").Store {
@@ -6493,6 +6509,10 @@ pub const Workspace = struct {
             const runtime = tab.runtime orelse continue;
             if (tab.remote_notice) |notice| if (runtime.reconnectSnapshot()) |captured| {
                 var state = RemoteNotice.Snapshot.fromRuntime(captured, tab.remote_retrying);
+                if (tab.remote_retry_rejection) |rejection| {
+                    state.state = .retry_failed;
+                    state.failure = rejection;
+                }
                 state.initialization_confirmation = tab.shell_init_confirmation_required;
                 state.buffer_input = self.app_config.ssh.buffer_input;
                 if (tab.remote_retry_deadline) |deadline| {
@@ -9571,4 +9591,3 @@ test "group pane forwards escape to focused content and preserves member subfocu
     cx.handleKeyDown(.escape, .{});
     try std.testing.expect(!view.dialog_open.?.peek());
 }
-

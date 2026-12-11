@@ -404,6 +404,9 @@ pub const Host = struct {
         if (self.next_event == 0) return error.NotificationEventIdentityExhausted;
         var event = value;
         event.event_id = self.next_event;
+        // Reserving an ID is irreversible: legacy publication can succeed
+        // before the in-app fact fails. Never reuse that ID for another event.
+        self.next_event = if (self.next_event == std.math.maxInt(u64)) 0 else self.next_event + 1;
         var already_presented = false;
         {
             const target: notifications.Target = .{ .owner = event.owner, .kind = event.kind, .operation_id = event.operation_id, .attempt_or_turn_id = event.attempt_or_turn_id };
@@ -508,7 +511,6 @@ pub const Host = struct {
             const encoded_target = try platform.encodeTarget(self.coordinator.records.items[published.record_index].target());
             std.debug.print("NOTIFICATION_FACT {{\"event_id\":{d},\"kind\":\"{s}\",\"result\":\"{s}\",\"owner_kind\":{d},\"owner_id\":{d},\"owner_revision\":{d},\"operation_id\":{d},\"attempt_or_turn\":{d},\"system\":\"{s}\"}}\n", .{ event.event_id, @tagName(event.kind), @tagName(event.result), encoded_target.owner_kind, encoded_target.owner_id, encoded_target.owner_revision, encoded_target.operation_id, encoded_target.attempt_or_turn_id, @tagName(self.coordinator.records.items[published.record_index].system.disposition) });
         }
-        self.next_event = if (self.next_event == std.math.maxInt(u64)) 0 else self.next_event + 1;
     }
     pub fn registerDefinition(self: *Host, definition: notifications.NotificationDefinition) !void {
         try self.coordinator.registerDefinition(definition);

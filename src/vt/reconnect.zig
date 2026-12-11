@@ -174,8 +174,12 @@ pub const Control = struct {
         if (skip and (self.value.failure == null or self.value.failure.? != error.ShellInitializationFailed)) return error.InitializationConfirmationNotApplicable;
         if (previous.owner != .session or next.owner != .session or
             previous.owner.session.session_id != next.owner.session.session_id or
-            previous.owner.session.generation == std.math.maxInt(u64) or next.owner.session.generation != previous.owner.session.generation + 1 or
-            previous.attempt_id == null or previous.attempt_id.? == std.math.maxInt(u64) or next.attempt_id != previous.attempt_id.? + 1 or
+            next.owner.session.generation <= previous.owner.session.generation or
+            previous.attempt_id == null or next.attempt_id == null or next.attempt_id.? <= previous.attempt_id.? or
+            // Context/factory rejection consumes a domain generation without
+            // starting native IO. The next grant can skip those attempts while
+            // still naming this exact released predecessor.
+            next.owner.session.generation - previous.owner.session.generation != next.attempt_id.? - previous.attempt_id.? or
             next.operation_id == previous.operation_id) return error.InvalidOperation;
         self.grant = .{ .previous = previous, .next = next, .skip_shell_initialization = skip, .configuration = configuration };
         self.value.phase = .connecting;
@@ -296,6 +300,34 @@ test "host reconnect grant is released-only single-use and rejects old readiness
     control.close();
     control.lost(next, .released, error.ConnectionClosed);
     try std.testing.expectEqual(Control.Phase.closed, control.snapshot().phase);
+}
+
+test "host reconnect grant skips rejected domain attempts while retaining the exact released predecessor" {
+    const first: OperationKey = .{ .owner = .{ .session = .{ .session_id = @fromBackingInt(7), .generation = 4 } }, .operation_id = 21, .attempt_id = 3 };
+    var next = first;
+    next.owner.session.generation = 7;
+    next.operation_id = 24;
+    next.attempt_id = 6;
+    var control = Control.init(first);
+    control.lost(first, .unknown, error.ConnectionClosed);
+    try std.testing.expectError(error.CleanupNotReleased, control.request(first, next));
+    control.lost(first, .released, error.ConnectionClosed);
+    var mismatched = next;
+    mismatched.attempt_id = 5;
+    try std.testing.expectError(error.InvalidOperation, control.request(first, mismatched));
+    mismatched = next;
+    mismatched.owner.session.session_id = @fromBackingInt(8);
+    try std.testing.expectError(error.InvalidOperation, control.request(first, mismatched));
+    var stale = first;
+    stale.owner.session.generation += 1;
+    try std.testing.expectError(error.StaleOperation, control.request(stale, next));
+    try control.request(first, next);
+    try std.testing.expect(control.take().?.next.eql(next));
+    try std.testing.expect(control.take() == null);
+    control.ready(first);
+    try std.testing.expectEqual(Control.Phase.connecting, control.snapshot().phase);
+    control.ready(next);
+    try std.testing.expect(control.attached(next));
 }
 
 test "normal shell end has no failure or automatic grant and keeps actual exit presence" {

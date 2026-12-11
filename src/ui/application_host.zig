@@ -220,6 +220,9 @@ const Mapping = struct {
     shell_initialization_retry_used: bool = false,
     explicit_disconnect: bool = false,
     runtime_loss_received: bool = false,
+    /// The domain accepted a new attempt but context/factory preparation failed.
+    /// Its domain identity advances; the released old job/VT stays untouched.
+    rejected_ssh_retry: bool = false,
     close_display: ?CloseDisplay = null,
     tab_close_requested: bool = false,
 
@@ -499,6 +502,7 @@ pub const ApplicationHost = struct {
     previous_window_close: workspace_mod.WindowCloseBridge = .{},
     window_close: ?WindowClose = null,
     installed: bool = false,
+    close_rejection: ?anyerror = null,
     last_rejection: ?commands.Rejection = null,
     file_plugin: ?FilePlugin = null,
     file_sources: std.ArrayList(FileCreateSource) = .empty,
@@ -584,7 +588,7 @@ pub const ApplicationHost = struct {
         self.workspace.session_bridge = .{ .context = self, .create = bridgeCreate, .recreate = bridgeRecreate, .reuse = bridgeReuse, .connected = bridgeConnected, .failed = bridgeFailed, .cleanup = bridgeCleanup, .cleanup_status = bridgeCleanupStatus, .create_local = bridgeCreateLocal, .duplicate_local = bridgeDuplicateLocal, .retry_local = bridgeRetryLocal, .retry_ssh = bridgeRetrySsh };
         // Resource teardown belongs to the five typed close steps. The old
         // aggregate cleanup callback is replaced by close_extension.
-        self.workspace.close_bridge = .{ .context = self, .risk = bridgeRisk, .impact = bridgeImpact, .close_state = bridgeCloseState, .request_close = bridgeClose, .confirm = if (self.previous_close.confirm != null) bridgeConfirm else null };
+        self.workspace.close_bridge = .{ .context = self, .risk = bridgeRisk, .impact = bridgeImpact, .close_state = bridgeCloseState, .request_close = bridgeClose, .rejection = bridgeCloseRejection, .confirm = if (self.previous_close.confirm != null) bridgeConfirm else null };
         self.workspace.window_close_bridge = .{ .context = self, .cancelled = bridgeWindowCancelled };
         if (self.domain.backgrounds != null) self.installBackgroundAuth();
         self.installed = true;
@@ -1645,6 +1649,7 @@ pub const ApplicationHost = struct {
     pub fn requestSshReconnect(self: *ApplicationHost, id: LegacySessionId) !void {
         if (self.workspace.shutting_down or self.windowClosePending()) return error.WorkspaceClosed;
         const mapping = self.findLegacyId(id) orelse return error.UnknownSession;
+        _ = self.sessions.queryState(mapping.handle) orelse return error.StaleSession;
         if (self.supportsIntegration(mapping.handle, "directory_recovery")) {
             const tab = self.workspace.sessionTab(id) orelse return error.StaleSession;
             if (tab.closing or tab.file_ready) return error.LifecycleDoesNotAllowRetry;
@@ -1654,16 +1659,60 @@ pub const ApplicationHost = struct {
             self.workspace.cx.requestRedraw();
             return;
         }
-        if (!self.supportsIntegration(mapping.handle, "transport_loss")) return error.LocalSessionDoesNotReconnect;
+        if (!self.supportsIntegration(mapping.handle, "transport_loss")) return error.ReconnectNotSupported;
         _ = try self.syncSshReconnect(mapping);
         const state = self.sessions.queryState(mapping.handle) orelse return error.StaleSession;
         if (state.lifecycle != .failed and state.lifecycle != .ended) return error.LifecycleDoesNotAllowRetry;
         const tab = self.workspace.sessionTab(id) orelse return error.StaleSession;
-        if (tab.shell_init_confirmation_required and (tab.shell_init_skip_for_operation == null or !tab.shell_init_skip_for_operation.?.eql(mapping.create_operation))) return error.ShellInitializationConfirmationRequired;
+        const initialization_key = if (mapping.rejected_ssh_retry) blk: {
+            const runtime = tab.runtime orelse break :blk mapping.create_operation;
+            const native = runtime.reconnectSnapshot() orelse break :blk mapping.create_operation;
+            break :blk native.key orelse mapping.create_operation;
+        } else mapping.create_operation;
+        if (tab.shell_init_confirmation_required and (tab.shell_init_skip_for_operation == null or !tab.shell_init_skip_for_operation.?.eql(initialization_key))) return error.ShellInitializationConfirmationRequired;
         if (mapping.reconnect_ticket == null) mapping.reconnect_ticket = .{ .key = mapping.create_operation, .deadline_ns = null };
         if (!mapping.reconnect_ticket.?.claim(mapping.create_operation, @import("../platform/realtime.zig").monotonicNs(), true)) return error.ReconnectAlreadyRequested;
         mapping.explicit_disconnect = false;
         self.workspace.cx.requestRedraw();
+    }
+
+    fn retrySshMapping(self: *ApplicationHost, mapping: *Mapping) !session.Accepted {
+        const accepted = self.sessions.retry(mapping.handle) catch |err| {
+            // Even journal publication can fail after the domain has recorded
+            // a rejected successor. Keep its identity reachable for close/retry.
+            self.reconcileRejectedSshRetry(mapping);
+            return err;
+        };
+        self.reconcileRejectedSshRetry(mapping);
+        return accepted;
+    }
+
+    fn reconcileRejectedSshRetry(self: *ApplicationHost, mapping: *Mapping) void {
+        for (self.sessions.sessions.items) |entry| {
+            if (entry.handle.session_id != mapping.handle.session_id or entry.handle.generation <= mapping.handle.generation) continue;
+            const rejection = self.sessions.createRejection(entry.handle) orelse return;
+            const state = self.sessions.queryState(entry.handle) orelse return;
+            if (state.lifecycle != .failed or state.create_cleanup != .released) return;
+            // The old native attempt already supplied its release receipt before
+            // SessionHost allowed retry. A rejected factory never acquired a new
+            // graph. Preserve its job key, presentation owner and VT: the next
+            // successful retry still offers its grant against that original key.
+            mapping.handle = entry.handle;
+            mapping.create_operation = state.create_operation;
+            mapping.connected_received = false;
+            mapping.ready_published = false;
+            mapping.attached_published = false;
+            mapping.failed_published = true;
+            mapping.cleanup_received = true;
+            mapping.cleanup_unknown_received = false;
+            mapping.runtime_loss_received = true;
+            mapping.rejected_ssh_retry = true;
+            mapping.reconnect_ticket = null;
+            mapping.recordFailure(@errorName(rejection));
+            self.workspace.rejectSshReconnect(mapping.legacy_id, rejection);
+            self.workspace.windowStatusFailure(@errorName(rejection));
+            return;
+        }
     }
 
     pub fn reconnectReceipt(self: *ApplicationHost, operation: identity.HostOperationId, context: @import("../ai/host_tools.zig").Context) ?*const ReconnectReceipt {
@@ -1922,6 +1971,7 @@ pub const ApplicationHost = struct {
         const renderer = self.sessions.registry.renderer(manifest.content_renderer) orelse return error.ContentRendererUnavailable;
         if (renderer.mount != null) try self.plugin_attempts.ensureUnusedCapacity(self.allocator, 1);
         const accepted = try self.sessions.open(value, .{ .request_key = request_key, .target = self.target() });
+        self.reportRejectedCreate(accepted);
         if (renderer.mount != null) {
             for (self.plugin_attempts.items) |previous| if (previous.handle.eql(accepted.handle)) return accepted;
             self.plugin_attempts.appendAssumeCapacity(accepted);
@@ -2464,8 +2514,12 @@ pub const ApplicationHost = struct {
             if (mapping.process != null) {
                 try self.syncLocal(mapping);
             }
-            if (self.supportsIntegration(mapping.handle, "transport_loss")) pending = try self.syncSshReconnect(mapping) or pending;
-            if (self.supportsIntegration(mapping.handle, "transport_loss") and mapping.failed_received and !mapping.failed_published) {
+            // Once close is accepted, readiness can no longer publish/bind
+            // services. Late worker readiness must not abort the close steps
+            // below with ServiceUnavailable or revive a closing pane.
+            const ssh_progress = self.supportsIntegration(mapping.handle, "transport_loss") and if (self.sessions.queryState(mapping.handle)) |state| state.close_operation == null else false;
+            if (ssh_progress) pending = try self.syncSshReconnect(mapping) or pending;
+            if (ssh_progress and mapping.failed_received and !mapping.failed_published) {
                 _ = try self.sessions.failed(mapping.handle, mapping.create_operation, .{
                     .domain = .transport,
                     .code = "connection_failed",
@@ -2474,13 +2528,13 @@ pub const ApplicationHost = struct {
                 });
                 mapping.failed_published = true;
             }
-            if (self.supportsIntegration(mapping.handle, "transport_loss") and mapping.connected_received and !mapping.ready_published and !mapping.failed_received) {
+            if (ssh_progress and mapping.connected_received and !mapping.ready_published and !mapping.failed_received) {
                 _ = try self.sessions.ready(mapping.handle, mapping.create_operation, self.registeredServices(mapping.handle));
                 if (self.sessions.queryState(mapping.handle)) |state| {
                     mapping.ready_published = state.create_operation.eql(mapping.create_operation) and (state.lifecycle == .ready or state.lifecycle == .attached);
                 }
             }
-            if (self.supportsIntegration(mapping.handle, "transport_loss") and mapping.ready_published and !mapping.attached_published) {
+            if (ssh_progress and mapping.ready_published and !mapping.attached_published) {
                 if (self.workspace.sessionTab(mapping.legacy_id)) |tab| {
                     if (tab.generation == mapping.legacy_generation and tab.tab_id == mapping.tab_id and tab.content_owner.eql(mapping.owner)) {
                         // The provider can render before domain readiness, but
@@ -2521,7 +2575,7 @@ pub const ApplicationHost = struct {
             if (!mapping.explicit_disconnect and !self.windowClosePending()) if (self.workspace.initialConnectionRetryDeadline(mapping.create_operation)) |deadline| {
                 const state = self.sessions.queryState(mapping.handle) orelse continue;
                 if (state.lifecycle == .failed and state.create_cleanup == .released) {
-                    if (@import("../platform/realtime.zig").monotonicNs() >= deadline) _ = try self.sessions.retry(mapping.handle);
+                    if (@import("../platform/realtime.zig").monotonicNs() >= deadline) _ = try self.retrySshMapping(mapping);
                     pending = true;
                 }
             };
@@ -2537,7 +2591,7 @@ pub const ApplicationHost = struct {
                         const reconnect = self.pendingAiReconnect(ticket.key);
                         mapping.reconnect_ticket = null;
                         if (reconnect != null or (mapping.automatic_reconnect_from != null and !mapping.automatic_reconnect_from.?.eql(ticket.key))) mapping.automatic_reconnect_from = null;
-                        const accepted = self.sessions.retry(mapping.handle) catch |err| {
+                        const accepted = self.retrySshMapping(mapping) catch |err| {
                             if (reconnect) |record| {
                                 record.fail(@errorName(err));
                                 continue;
@@ -2711,6 +2765,7 @@ pub const ApplicationHost = struct {
     }
 
     fn syncSshReconnect(self: *ApplicationHost, mapping: *Mapping) !bool {
+        if (mapping.rejected_ssh_retry) return false;
         if (mapping.source == null) return false;
         if (!mapping.failed_received) if (self.workspace.connectionLifecycle(mapping.create_operation)) |progress| {
             if (progress.finished and progress.failure != null) {
@@ -3217,7 +3272,15 @@ pub const ApplicationHost = struct {
 
     fn bridgeClose(context: ?*anyopaque, tab_id: identity.TabId, owner: identity.ContentOwner) workspace_mod.CloseResult {
         const self: *ApplicationHost = @ptrCast(@alignCast(context orelse return .rejected));
-        const decision = self.closeForInput(self.dispatcher.issue() catch return .rejected, tab_id, owner) catch return .rejected;
+        self.close_rejection = null;
+        const command_id = self.dispatcher.issue() catch |err| {
+            self.close_rejection = err;
+            return .rejected;
+        };
+        const decision = self.closeForInput(command_id, tab_id, owner) catch |err| {
+            self.close_rejection = err;
+            return .rejected;
+        };
         const key = switch (decision) {
             .accepted => |key| key,
             .rejected => return .rejected,
@@ -3253,13 +3316,32 @@ pub const ApplicationHost = struct {
         };
     }
 
+    fn bridgeCloseRejection(context: ?*anyopaque) ?anyerror {
+        const self: *ApplicationHost = @ptrCast(@alignCast(context orelse return null));
+        return self.close_rejection;
+    }
+
     fn submitCreate(context: *anyopaque, command: commands.UiCommand) !OperationKey {
         const self: *ApplicationHost = @ptrCast(@alignCast(context));
         const source = self.pending_source orelse return error.MissingCreateSource;
         var arena: std.heap.ArenaAllocator = .init(self.allocator);
         defer arena.deinit();
         const envelope = try connection_envelope.fromLegacy(arena.allocator(), source.value.host);
-        return (try self.sessions.open(envelope, .{ .request_key = command.command_id, .target = self.target() })).operation;
+        const accepted = try self.sessions.open(envelope, .{ .request_key = command.command_id, .target = self.target() });
+        self.reportRejectedCreate(accepted);
+        return accepted.operation;
+    }
+
+    fn reportRejectedCreate(self: *ApplicationHost, accepted: session.Accepted) void {
+        const rejection = self.sessions.createRejection(accepted.handle) orelse return;
+        // Existing tabs have their own failed connection presentation. A factory
+        // rejected before mounting must still give the originating window feedback.
+        if (self.findHandle(accepted.handle) != null) return;
+        for (self.reported_plugin_failures[0..self.reported_plugin_failure_count]) |key| if (key.eql(accepted.operation)) return;
+        self.reported_plugin_failures[self.reported_plugin_failure_cursor] = accepted.operation;
+        self.reported_plugin_failure_cursor = (self.reported_plugin_failure_cursor + 1) % self.reported_plugin_failures.len;
+        if (self.reported_plugin_failure_count < self.reported_plugin_failures.len) self.reported_plugin_failure_count += 1;
+        self.workspace.windowStatusFailure(@errorName(rejection));
     }
 
     fn submitCreateLocal(context: *anyopaque, command: commands.UiCommand) !OperationKey {

@@ -123,6 +123,162 @@ const Fixture = struct {
     }
 };
 
+const RejectionFeedback = struct {
+    count: usize = 0,
+    last: [128]u8 = @splat(0),
+    length: usize = 0,
+    fn publish(raw: *anyopaque, _: ?@import("host/identity.zig").ContentOwner, value: []const u8, kind: Workspace.StatusKind) void {
+        if (kind != .failure) return;
+        const self: *@This() = @ptrCast(@alignCast(raw));
+        self.count += 1;
+        self.length = @min(value.len, self.last.len);
+        @memcpy(self.last[0..self.length], value[0..self.length]);
+    }
+};
+
+const RejectContext = struct {
+    fn create(_: *anyopaque, _: @import("host/identity.zig").SessionHandle, _: OperationKey, _: @import("host/host_context.zig").Target) !@import("host/host_context.zig").HostContext {
+        return error.PluginOwnerLimit;
+    }
+};
+
+test "connection host rejected create reports its context failure without fabricating a tab" {
+    var f: Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    var feedback: RejectionFeedback = .{};
+    f.workspace.status_feedback = .{ .context = &feedback, .publish = RejectionFeedback.publish };
+    f.application.sessions.setContextFactory(.{ .context = &feedback, .create = RejectContext.create });
+    const accepted = try f.application.create(.{ .name = "Rejected peer", .host = "127.0.0.1", .port = 1, .user = "fixture" }, 1, 0, "");
+    const state = f.application.sessions.queryState(accepted.handle).?;
+    try std.testing.expectEqual(@import("host/session_host.zig").Lifecycle.failed, state.lifecycle);
+    try std.testing.expectEqual(@import("host/operation.zig").Cleanup.released, state.create_cleanup);
+    try std.testing.expectEqual(error.PluginOwnerLimit, f.application.sessions.createRejection(accepted.handle).?);
+    try std.testing.expectEqual(@as(usize, 0), f.workspace.tabs.items.len);
+    try std.testing.expectEqual(@as(usize, 0), f.workspace.connect_jobs.items.len);
+    try std.testing.expectEqual(@as(usize, 1), feedback.count);
+    try std.testing.expectEqualStrings("PluginOwnerLimit", feedback.last[0..feedback.length]);
+    try f.tick();
+    try std.testing.expectEqual(@as(usize, 1), feedback.count);
+}
+
+test "connection host rejected late SSH attachment cannot block an accepted close" {
+    const socket = try Socket.init(false);
+    defer socket.deinit();
+    var f: Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    _ = try f.application.create(.{ .name = "Closing peer", .host = "127.0.0.1", .port = socket.port, .user = "fixture", .auth_mode = .password, .password = "fixture-password" }, 1, 0, "");
+    const tab = f.workspace.tabs.items[0];
+    const deadline = clock.monotonicNs() + 10 * std.time.ns_per_s;
+    while (clock.monotonicNs() < deadline) {
+        try f.tick();
+        const state = f.application.sessions.queryState(f.application.ownerForLegacy(tab.id).?).?;
+        if (state.lifecycle == .failed and state.create_cleanup == .released and f.workspace.connect_jobs.items[0].automatic_retry_deadline_ns == null) break;
+    }
+    // This facade acquired no native resources. Retain the production binding
+    // callbacks to prove late attachment would otherwise query a revoked service.
+    var native_runtime: @import("ui/session_runtime.zig").SessionRuntime = undefined;
+    native_runtime.torn_down = true;
+    var released = @import("plugins/ssh/runtime_binding.zig").borrow(&native_runtime);
+    released.released = true;
+    tab.runtime = &released;
+    const key = try f.application.requestCloseLegacy(tab.id);
+    const mapping = &f.application.mappings.items[0];
+    mapping.ready_published = true;
+    mapping.attached_published = false;
+    mapping.failed_received = false;
+    const close_deadline = clock.monotonicNs() + 5 * std.time.ns_per_s;
+    while ((f.workspace.tabs.items.len != 0 or f.application.sessions.queryState(key.owner.session).?.lifecycle != .closed) and clock.monotonicNs() < close_deadline) try f.tick();
+    try std.testing.expectEqual(@as(usize, 0), f.workspace.tabs.items.len);
+    try std.testing.expectEqual(@import("host/session_host.zig").Lifecycle.closed, f.application.sessions.queryState(key.owner.session).?.lifecycle);
+    try std.testing.expect(!mapping.attached_published);
+}
+
+test "connection host rejected SSH retry keeps close and later retry reachable after context or rebuild rejection" {
+    const Mode = enum { context_close, context_retry, rebuild_retry };
+    for ([_]Mode{ .context_close, .context_retry, .rebuild_retry }) |mode| {
+        const reject_context = mode != .rebuild_retry;
+        const socket = try Socket.init(false);
+        defer socket.deinit();
+        var f: Fixture = undefined;
+        try f.init();
+        defer f.deinit();
+        const original = try f.application.create(.{ .name = "Refused retry peer", .host = "127.0.0.1", .port = socket.port, .user = "fixture", .auth_mode = .password, .password = "fixture-password" }, 1, 0, "");
+        const deadline = clock.monotonicNs() + 10 * std.time.ns_per_s;
+        while (clock.monotonicNs() < deadline) {
+            try f.tick();
+            const state = f.application.sessions.queryState(f.application.ownerForLegacy(f.workspace.tabs.items[0].id).?).?;
+            if (state.lifecycle == .failed and state.create_cleanup == .released and f.workspace.connect_jobs.items[0].automatic_retry_deadline_ns == null) break;
+        }
+        const tab = f.workspace.tabs.items[0];
+        const job = f.workspace.connect_jobs.items[0];
+        const before = f.application.ownerForLegacy(tab.id).?;
+        const old_owner = tab.content_owner;
+        const old_generation = tab.generation;
+        const old_operation = job.operation_key.?;
+        const old_terminal = tab.terminal.?.root;
+        const old_ticket = job.ticket;
+        var feedback: RejectionFeedback = .{};
+        f.workspace.status_feedback = .{ .context = &feedback, .publish = RejectionFeedback.publish };
+        if (reject_context) {
+            f.application.sessions.setContextFactory(.{ .context = &feedback, .create = RejectContext.create });
+        } else {
+            // Reject inside retrySshSession before it can take the old job.
+            job.ticket.generation += 1;
+        }
+        try f.application.requestSshReconnect(tab.id);
+        try f.tick();
+        const rejected = f.application.ownerForLegacy(tab.id).?;
+        try std.testing.expectEqual(before.generation + 1, rejected.generation);
+        try std.testing.expectEqual(@import("host/session_host.zig").Lifecycle.failed, f.application.sessions.queryState(rejected).?.lifecycle);
+        try std.testing.expect(f.application.supportsIntegration(rejected, "transport_loss"));
+        try std.testing.expectEqual(@as(usize, 1), f.workspace.tabs.items.len);
+        try std.testing.expectEqual(old_terminal, tab.terminal.?.root);
+        try std.testing.expectEqual(old_generation, tab.generation);
+        try std.testing.expect(tab.content_owner.eql(old_owner));
+        try std.testing.expect(job.operation_key.?.eql(old_operation));
+        try std.testing.expect(job.resource_ledger.snapshot().released());
+        try std.testing.expect(tab.remote_retry_deadline == null);
+        try std.testing.expect(!tab.remote_retrying);
+        try std.testing.expectEqual(@as(usize, 1), feedback.count);
+        try std.testing.expectEqualStrings(if (reject_context) "PluginOwnerLimit" else "StaleSession", feedback.last[0..feedback.length]);
+        // Retrying again must reach the same real rejection, never the old
+        // misleading LocalSessionDoesNotReconnect capability failure.
+        try f.application.requestSshReconnect(tab.id);
+        try f.tick();
+        const rejected_again = f.application.ownerForLegacy(tab.id).?;
+        try std.testing.expectEqual(rejected.generation + 1, rejected_again.generation);
+        try std.testing.expectEqual(@as(usize, 2), feedback.count);
+        if (mode == .context_close) {
+            f.workspace.requestCloseTab(0);
+            const close_deadline = clock.monotonicNs() + 5 * std.time.ns_per_s;
+            while ((f.workspace.tabs.items.len != 0 or f.application.sessions.queryState(rejected_again).?.lifecycle != .closed) and clock.monotonicNs() < close_deadline) try f.tick();
+            try std.testing.expectEqual(@as(usize, 0), f.workspace.tabs.items.len);
+            try std.testing.expectEqual(@import("host/session_host.zig").Lifecycle.closed, f.application.sessions.queryState(rejected_again).?.lifecycle);
+            continue;
+        }
+        f.application.sessions.context_factory = null;
+        job.ticket = old_ticket;
+        try f.application.requestSshReconnect(tab.id);
+        try f.tick();
+        const retried = f.application.ownerForLegacy(tab.id).?;
+        try std.testing.expectEqual(rejected_again.generation + 1, retried.generation);
+        try std.testing.expectEqual(old_generation + 1, tab.generation);
+        try std.testing.expect(tab.content_owner.eql(.{ .session = retried }));
+        try std.testing.expect(job.operation_key.?.owner.session.eql(retried));
+        try std.testing.expectEqual(old_terminal, tab.terminal.?.root);
+        try std.testing.expect(tab.remote_retry_rejection == null);
+        // The real close bridge must also accept the current domain identity.
+        f.workspace.requestCloseTab(0);
+        const close_deadline = clock.monotonicNs() + 5 * std.time.ns_per_s;
+        while (f.workspace.tabs.items.len != 0 and clock.monotonicNs() < close_deadline) try f.tick();
+        if (f.workspace.tabs.items.len != 0) std.debug.print("REJECT_RETRY_CLOSE mode={s} closing={} state={any} waiting={any} close_error={any}\n", .{ @tagName(mode), tab.closing, f.application.sessions.queryState(retried), f.application.mappings.items[0].waiting, f.application.close_rejection });
+        try std.testing.expectEqual(@as(usize, 0), f.workspace.tabs.items.len);
+        try std.testing.expect(original.handle.session_id == retried.session_id);
+    }
+}
+
 const DroppingPeer = struct {
     listener: Socket,
     reset_before_banner: bool = false,
