@@ -130,6 +130,14 @@ pub const Host = struct {
             self.painted_colors = colors;
         }
         const owner = self.activeOwner();
+        // Each failed pane owns its log action even when another pane owns the modal.
+        for (self.workspace.tabs.items) |tab| {
+            if (!tab.failed or tab.runtime != null or tab.content_owner != .session) continue;
+            const notice = tab.remote_notice orelse continue;
+            if (notice.logs != null or (notice.snapshot orelse continue).state != .failed) continue;
+            const failed_key = self.workspace.nextConnectionPresentationKeyFor(tab.content_owner.session) orelse continue;
+            notice.bindLogs(.{ .context = self, .key = failed_key, .show = showRetainedLogs });
+        }
         const pending = self.pendingAuthentication(owner);
         try self.refreshAuthentication(pending);
         const captured = self.progress.operationKey();
@@ -336,7 +344,7 @@ pub const Host = struct {
         // Live reconnects use the runtime's own notice and lifecycle.
         if (tab.runtime != null) return;
         const notice = tab.remote_notice orelse return;
-        notice.update(.{ .state = state });
+        notice.update(.{ .state = state, .failure = if (state == .failed) (self.workspace.connectionLifecycle(key) orelse return).failure else null });
         notice.bindLogs(.{ .context = self, .key = key, .show = showRetainedLogs });
     }
     fn showRetainedLogs(raw: *anyopaque, key: operations.OperationKey) void {

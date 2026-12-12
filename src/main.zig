@@ -16389,6 +16389,10 @@ const AppNavHost = struct {
     fn syncHostArtwork(self: *AppNavHost) void {
         const workspace = self.workspace orelse return;
         for (workspace.host_rows.items) |row| self.paintHostArtwork(row.view.dot);
+        for (workspace.tabs.items) |tab| if (tab.solo_header) |header| self.paintHostArtwork(@import("ui/workspace.zig").Workspace.paneLogo(header));
+        for (workspace.group_views.items) |view| for (view.panes.items) |pane| {
+            if (pane.node.children.items.len > 0) self.paintHostArtwork(@import("ui/workspace.zig").Workspace.paneLogo(pane.node.children.items[0]));
+        };
         for (workspace.tab_nodes.items) |tab| self.paintTabArtwork(tab.type_icon, tab.icon_asset);
         if (self.session_menu) |menu| if (menu.isOpen()) {
             for (menu.saved_rows.items) |row| self.paintHostArtwork(row.icon);

@@ -208,6 +208,10 @@ pub const SessionTab = struct {
         return self.title[0..self.title_len];
     }
 
+    fn paneTitle(self: *const SessionTab, buffer: *[96]u8) []const u8 {
+        return std.fmt.bufPrint(buffer, "{s} #{d}", .{ self.titleSlice(), self.id }) catch unreachable;
+    }
+
     pub fn setTitle(self: *SessionTab, name: []const u8) void {
         var n = @min(name.len, self.title.len);
         while (n > 0 and !std.unicode.utf8ValidateSlice(name[0..n])) n -= 1;
@@ -3451,7 +3455,9 @@ pub const Workspace = struct {
                     // Take one snapshot of the displayed title and cwd. The
                     // target marker tracks the projected tree independently.
                     const icon = label.children.items[0];
-                    icon.setIcon(pill.children.items[0].children.items[0].getIcon());
+                    const source = pill.children.items[0].children.items[0];
+                    icon.setIcon(source.getIcon());
+                    icon.setImage(source.getImage());
                     icon.markRenderDirty();
                     for (1..3) |n| label.children.items[n].setTextContent(w.allocator, pill.children.items[n].getText().?.content) catch return;
                 }
@@ -3548,26 +3554,25 @@ pub const Workspace = struct {
         if (view.tree.find(session) == null or self.groupClosing(view.id)) return;
         const root = view.root orelse return;
         if (view.drag_source != null or view.resizing) self.cx.cancelPointerInteractions(.explicit);
+        const area = root.globalRect();
+        const live = for (view.panes.items) |p| {
+            if (p.session == session) break p.node.globalRect();
+        } else return;
+        const frame = ui.ComputedRect{ .x = live.x - area.x, .y = live.y - area.y, .w = live.w, .h = live.h };
         if (zoom) {
             view.zoomed = if (view.zoomed == session) null else session;
+            view.before_zoom = if (view.zoomed != null) frame else null;
         } else if (view.floatingIndex(session)) |i| {
             _ = view.floating.orderedRemove(i);
             view.zoomed = null;
         } else {
             if (view.tree.count() <= view.floating.items.len + 1) return;
-            const area = root.globalRect();
-            // Capture the live frame before the remaining tiles reflow. Absolute
-            // insets are relative to the workspace, not the containing split.
-            var source = for (view.panes.items) |p| {
-                if (p.session == session) break p.node.globalRect();
-            } else return;
-            if (source.w <= 0 or source.h <= 0) return;
-            source.x -= area.x;
-            source.y -= area.y;
-            const frame = group_view.View.Float.constrain(source, area);
-            try view.floating.append(self.allocator, .{ .session = session, .rect = frame });
+            const source = if (view.zoomed == session) view.before_zoom orelse return else frame;
+            if (source.w <= 0 or source.h <= 0 or area.w <= 0 or area.h <= 0) return;
+            try view.floating.append(self.allocator, .{ .session = session, .rect = group_view.View.Float.constrain(source, area) });
             view.zoomed = null;
         }
+        if (view.zoomed == null) view.before_zoom = null;
         view.focused = session;
         self.group_present_pending = true;
         self.cx.requestRedraw();
@@ -3625,15 +3630,20 @@ pub const Workspace = struct {
             }
             if (view) |v| if (v.zoomed == null) if (v.floatingIndex(self.session)) |i| {
                 const entry = &v.floating.items[i];
-                const rect = group_view.View.Float.constrain(entry.rect, v.root.?.globalRect());
+                // A newly mounted workspace can still be unsized on the first pass.
+                const area = v.root.?.globalRect();
+                if (area.w <= 0 or area.h <= 0) return .done;
+                const rect = group_view.View.Float.constrain(entry.rect, area);
                 if (!std.meta.eql(rect, entry.rect)) {
                     entry.rect = rect;
                     w.placeFloat(self.header.parent.?, rect);
                     changed = true;
                 }
             };
-            if (!std.mem.eql(u8, self.title.getText().?.content, tab.titleSlice())) {
-                self.title.setTextContent(w.allocator, tab.titleSlice()) catch return .done;
+            var title_buffer: [96]u8 = undefined;
+            const caption = tab.paneTitle(&title_buffer);
+            if (!std.mem.eql(u8, self.title.getText().?.content, caption)) {
+                self.title.setTextContent(w.allocator, caption) catch return .done;
                 changed = true;
             }
             if (tab.terminal != null and !tab.closing and w.cx.frame_time_ms - self.last_cwd >= 750) {
@@ -3655,6 +3665,10 @@ pub const Workspace = struct {
             self.workspace.cx.removeAfterLayoutHook(self);
         }
     };
+
+    pub fn paneLogo(header: *ui.Node) *ui.Node {
+        return header.children.items[0].children.items[0].children.items[0].children.items[0];
+    }
 
     fn mountPaneHeader(self: *Workspace, scope: *ui.Scope, tab: *SessionTab, view: ?*group_view.View) !*ui.Node {
         const a = self.allocator;
@@ -3690,7 +3704,7 @@ pub const Workspace = struct {
         grip.meta.ownership.meta.test_id = try std.fmt.bufPrint(&cell.test_id, "groups.drag.{d}", .{tab.id});
         try pill.appendChild(a, grip);
         for ([_]ui.SvgAsset{ self.tabIcon(tab), ui.icons.move }, 0..) |asset, i| {
-            const icon = try ui.iconTint(self.cx, asset, c.fg_1, .{ .width = .{ .px = 15 }, .height = .{ .px = 15 } });
+            const icon = try ui.iconTint(self.cx, asset, if (i == 0) session_icon.tabTint(.normal, asset) else c.fg_1, .{ .width = .{ .px = 14 }, .height = .{ .px = 14 } });
             icon.setStyleInline(a, .{ .hit_behavior = .pass_through });
             if (i == 1) icon.setDisplay(.none);
             try grip.appendChild(a, icon);
@@ -3698,13 +3712,14 @@ pub const Workspace = struct {
         var title_style = group_styles.label();
         title_style.font_size = 12.5;
         title_style.color = c.fg_1;
-        const title = try ui.text(self.cx, tab.titleSlice(), title_style);
+        var title_buffer: [96]u8 = undefined;
+        const title = try ui.text(self.cx, tab.paneTitle(&title_buffer), title_style);
         title.meta.ownership.meta.test_id = "groups.pane.title";
         title.setStyleInline(a, .{ .min_width = 0, .flex_shrink = 1, .overflow_hidden = true, .hit_behavior = .pass_through });
         try pill.appendChild(a, title);
         title_style.color = c.fg_2;
         const path = try ui.text(self.cx, "", title_style);
-        path.setStyleInline(a, .{ .min_width = 0, .flex_shrink = 1, .overflow_hidden = true, .margin = .{ .left = 4 }, .hit_behavior = .pass_through });
+        path.setStyleInline(a, .{ .min_width = 0, .flex_shrink = 1, .overflow_hidden = true, .margin = .{ .left = 10 }, .hit_behavior = .pass_through });
         path.setOpacityRaw(0.75);
         try pill.appendChild(a, path);
         const controls = try ui.box(self.cx, .{ .direction = .row, .gap = 0, .height = .{ .px = 24 }, .width = .{ .px = 120 }, .flex_shrink = 0, .align_items = .center }, .{});
@@ -3733,6 +3748,7 @@ pub const Workspace = struct {
             if (selected) style.background = c.ok_ink.withAlpha(24);
             const button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = icon, .icon_size = @as(f32, 15), .icon_tint = if (selected) c.ok_ink else c.fg_2, .a11y_label = label, .base_style = style, .disabled = disabled, .on_click = self.cx.on(GroupCell, action, GroupCell.act) }).mount(scope, self.cx);
             button.meta.ownership.meta.test_id = try std.fmt.bufPrint(&action.test_id, "{s}.{s}.{d}", .{ if (view != null) "groups" else "terminal", name, tab.id });
+            button.setStyleInline(a, .{ .padding = .{} });
             button.setOpacityRaw(if (disabled) 0.20 else if (selected) 1 else 0.64);
             try controls.appendChild(a, button);
             if (!disabled) _ = try @import("control_hint.zig").attach(self.cx, scope, button, label, .{});
@@ -3925,7 +3941,7 @@ pub const Workspace = struct {
             style.font_size = 12.5;
             style.color = color;
             const text = try ui.text(self.cx, "", style);
-            text.setStyleInline(self.allocator, .{ .flex_shrink = 1, .min_width = 0, .overflow_hidden = true, .hit_behavior = .pass_through, .margin = .{ .left = 4 } });
+            text.setStyleInline(self.allocator, .{ .flex_shrink = 1, .min_width = 0, .overflow_hidden = true, .hit_behavior = .pass_through, .margin = .{ .left = if (i == 1) 10 else 4 } });
             if (i == 1) text.setOpacityRaw(0.75);
             try ghost.appendChild(self.allocator, text);
         }
@@ -6796,10 +6812,13 @@ pub const Workspace = struct {
                 const failure_title = std.fmt.bufPrint(&failure_buffer, "连接失败: {s}", .{@import("../proto/ssh/handshake_failure.zig").description(err) orelse @import("feedback_message.zig").knownMessage(@errorName(err)) orelse @errorName(err)}) catch "连接失败";
                 var buffer: [768]u8 = undefined;
                 const text = std.fmt.bufPrint(&buffer, "{s} · 会话 {d} {s}", .{ target.titleSlice(), target.id, failure_title }) catch failure_title;
-                target.terminal.?.setOutput(self.cx, text) catch {};
+                const cleanup_receipt = job.failedCleanupReceipt();
+                if (target.remote_notice) |notice| {
+                    target.terminal.?.setOutput(self.cx, "") catch {};
+                    notice.update(.{ .state = .failed, .failure = err, .cleanup = cleanup_receipt });
+                } else target.terminal.?.setOutput(self.cx, text) catch {};
                 if (self.active_tab == self.tabIndex(target.id)) self.status(text);
                 self.notifyConnectionFailure(job, failure_title);
-                const cleanup_receipt = job.failedCleanupReceipt();
                 if (cleanup_receipt != .released) {
                     if (cleanup_receipt == .unknown) job.cleanup_unknown = true;
                     self.notifyConnectionCleanup(job, cleanup_receipt);
@@ -6908,8 +6927,14 @@ pub const Workspace = struct {
                     if (current.connection_id == host.connection_id and std.mem.eql(u8, current.host, host.host) and current.port == host.port and std.mem.eql(u8, current.user, host.user)) session_icon.setHostNode(row.view.dot, self.plugins, current.protocolId(), kind);
                 }
             }
-            for (self.tab_nodes.items) |*node| if (node.tab_id == tab.tab_id and !tabShowsHistory(tab)) {
-                const asset = self.tabIcon(tab);
+            if (tabShowsHistory(tab)) continue;
+            const asset = self.tabIcon(tab);
+            if (tab.solo_header) |header| session_icon.setNode(paneLogo(header), asset);
+            for (self.group_views.items) |view| for (view.panes.items) |pane| {
+                if (pane.session == tab.id and pane.node.children.items.len > 0)
+                    session_icon.setNode(paneLogo(pane.node.children.items[0]), asset);
+            };
+            for (self.tab_nodes.items) |*node| if (node.tab_id == tab.tab_id) {
                 if (node.icon_asset.icon_id != asset.icon_id) {
                     node.icon_asset = asset;
                     session_icon.setNode(node.type_icon, asset);
@@ -9413,6 +9438,15 @@ test "group session creation new and duplicate preserve group without duplicate 
     try std.testing.expectEqual(@as(usize, 5), toolbar.children.items.len);
     for (toolbar.children.items, 0..) |button, i| try std.testing.expectEqual(i >= 2, button.behavior.interaction.a11y.?.disabled);
     cx.layout();
+    for (toolbar.children.items) |button| {
+        const frame = button.globalRect();
+        var glyph = button;
+        while (glyph.children.items.len != 0) glyph = glyph.children.items[0];
+        const icon = glyph.globalRect();
+        try std.testing.expect(icon.w > 0 and icon.h > 0);
+        try std.testing.expectApproxEqAbs(frame.x + frame.w / 2, icon.x + icon.w / 2, 0.5);
+        try std.testing.expectApproxEqAbs(frame.y + frame.h / 2, icon.y + icon.h / 2, 0.5);
+    }
     const header_bounds = solo_header.globalRect();
     const close_bounds = toolbar.children.items[4].globalRect();
     try std.testing.expectApproxEqAbs(header_bounds.x + header_bounds.w - 5, close_bounds.x + close_bounds.w, 0.1);
@@ -9729,6 +9763,7 @@ test "mixed session group mounts terminal file KVM and future content and retain
     try std.testing.expect(member_header.children.items[1].style.display == .none);
     const cwd = pill.children.items[2];
     const grip = pill.children.items[0].globalRect();
+    try std.testing.expectEqualStrings("ssh #102", pill.children.items[1].getText().?.content);
     const member_title = pill.children.items[1].globalRect();
     const title_x = member_title.x + member_title.w / 2;
     const title_y = member_title.y + member_title.h / 2;
@@ -9763,7 +9798,7 @@ test "mixed session group mounts terminal file KVM and future content and retain
     try std.testing.expectEqual(workspace.tabIcon(&tabs[1]).icon_id.?, ghost.children.items[0].getIcon().?.icon_id);
     try std.testing.expectApproxEqAbs(pill.globalRect().x + 12 - 5, ghost.globalRect().x, 0.1);
     try std.testing.expectApproxEqAbs(pill.globalRect().y + 10 - 4, ghost.globalRect().y, 0.1);
-    try std.testing.expectEqualStrings("ssh", ghost.children.items[1].getText().?.content);
+    try std.testing.expectEqualStrings("ssh #102", ghost.children.items[1].getText().?.content);
     try std.testing.expectEqualStrings("~/bench", ghost.children.items[2].getText().?.content);
     try std.testing.expectEqual(@as(usize, 3), ghost.children.items.len);
     const start_x = ghost.globalRect().x;
@@ -9813,7 +9848,8 @@ test "mixed session group mounts terminal file KVM and future content and retain
     const original_width = live_bounds.w;
     try workspace.togglePane(view, tabs[1].id, false);
     try workspace.presentGroup(view);
-    cx.layout();
+    cx.advanceFrameClock();
+    _ = cx.render();
     try std.testing.expectEqual(@as(usize, 1), view.floating.items.len);
     try std.testing.expectEqual(@as(usize, 5), view.tree.count());
     try std.testing.expect(live.parent == view.panes.items[1].node and live == tabs[1].root);
@@ -9865,6 +9901,26 @@ test "mixed session group mounts terminal file KVM and future content and retain
     try std.testing.expectApproxEqAbs(original_width, view.panes.items[1].node.globalRect().w, 0.1);
     try std.testing.expect(live.parent == view.panes.items[1].node and live == tabs[1].root);
     try std.testing.expect(ticket.matches(tabs[1].ticket()));
+    // Floating from zoom must restore the tile's last frame.
+    const tiled_bounds = view.panes.items[1].node.globalRect();
+    try workspace.togglePane(view, tabs[1].id, true);
+    try workspace.presentGroup(view);
+    cx.advanceFrameClock();
+    _ = cx.render();
+    const float_button = view.panes.items[1].node.children.items[0].children.items[1].children.items[2].globalRect();
+    const bx = float_button.x + float_button.w / 2;
+    const by = float_button.y + float_button.h / 2;
+    cx.handleMouseMove(bx, by);
+    cx.handleMouseDown(bx, by, .{});
+    cx.handleMouseUp(bx, by);
+    try std.testing.expect(view.floatingIndex(tabs[1].id) != null);
+    try workspace.presentGroup(view);
+    cx.advanceFrameClock();
+    _ = cx.render();
+    try std.testing.expectEqual(tiled_bounds, view.panes.items[1].node.globalRect());
+    try workspace.togglePane(view, tabs[1].id, false);
+    try workspace.presentGroup(view);
+    cx.layout();
     cx.setFocus(tabs[1].terminal.?.root);
     try roster.leave("Mixed", tabs[4].id);
     try workspace.dockGroupMember(group.id, tabs[0].id, tabs[1].id, .top);

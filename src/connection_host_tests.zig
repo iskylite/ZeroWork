@@ -492,7 +492,11 @@ test "connection host retries real dropped handshakes three times and reports on
     try std.testing.expectEqual(@as(u8, 3), job.connection_attempts);
     try std.testing.expectEqual(@as(usize, 2), job.progress_history.items.len);
     try std.testing.expectEqual(@as(usize, 1), feedback.count);
-    try std.testing.expectEqual(.none, f.workspace.tabs.items[0].remote_notice.?.root.style.display);
+    const notice = f.workspace.tabs.items[0].remote_notice.?;
+    try std.testing.expectEqual(.flex, notice.root.style.display);
+    try std.testing.expectEqual(.failed, notice.snapshot.?.state);
+    try std.testing.expectEqual(job.err, notice.snapshot.?.failure);
+    try std.testing.expect(notice.logs.?.key.eql(job.operation_key.?));
     try std.testing.expect(job.operation_key.?.attempt_id == 3);
     try std.testing.expect(!job.operation_key.?.eql(first.operation));
     try std.testing.expectEqual(@import("ui/connection_progress_view.zig").State.failed, f.host.progress.source.?.value.state);

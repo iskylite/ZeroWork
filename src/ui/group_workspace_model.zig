@@ -16,6 +16,7 @@ pub const View = struct {
     // Presentation only: membership, service handles and the saved split tree do not move.
     floating: std.ArrayList(Float) = .empty,
     zoomed: ?u64 = null,
+    before_zoom: ?ui.ComputedRect = null,
     drag_source: ?u64 = null,
     drag_target: ?u64 = null,
     focused: ?u64 = null,

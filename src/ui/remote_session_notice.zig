@@ -60,6 +60,10 @@ pub const Snapshot = struct {
         if (self.state == .disconnected or self.state == .retry_failed) if (self.auto_retry_seconds) |seconds| {
             return std.fmt.bufPrint(buffer, "历史输出仍可查看；将在 {d} 秒后自动重连", .{seconds}) catch "历史输出仍可查看；即将自动重连";
         };
+        if (self.state == .failed) {
+            if (self.failure) |err| return @import("../proto/ssh/handshake_failure.zig").description(err) orelse
+                @import("feedback_message.zig").knownMessage(@errorName(err)) orelse @errorName(err);
+        }
         const text: []const u8 = switch (self.state) {
             .connected => "",
             .cancelled, .failed => "尚未建立远程会话，可重新连接或关闭此页签",
@@ -201,6 +205,13 @@ pub const View = struct {
         self.cx.allocator.destroy(self);
     }
 };
+
+test "Remote session notice shows the handshake failure in the ellipsized detail line" {
+    var buffer: [512]u8 = undefined;
+    const failure = Snapshot{ .state = .failed, .failure = error.SshHandshakeReceiveFailed };
+    try std.testing.expect(std.mem.startsWith(u8, failure.detail(&buffer), "SSH 握手接收失败"));
+    try std.testing.expect(S.detail().text_overflow == .ellipsis);
+}
 
 test "Remote session notice distinguishes exit loss retry and cleanup gates" {
     var buffer: [512]u8 = undefined;

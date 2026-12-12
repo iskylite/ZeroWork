@@ -7,17 +7,17 @@ VERSION_INFO=$(python3 - <<'PY'
 import pathlib,re
 
 version=re.search(r'\.version\s*=\s*"([^"]+)"', pathlib.Path("build.zig.zon").read_text()).group(1)
-match=re.fullmatch(r'([0-9]+\.[0-9]+\.[0-9]+)(?:-(?:(alpha|rc)([0-9]{1,3})|(beta)))?',version)
+match=re.fullmatch(r'([0-9]+\.[0-9]+\.[0-9]+)(?:-(?:(alpha|beta|rc)([0-9]{1,3})|(beta)))?',version)
 if match is None:
-    raise SystemExit("Unsupported package version; expected X.Y.Z, X.Y.Z-alphaNN, X.Y.Z-beta or X.Y.Z-rcN")
+    raise SystemExit("Unsupported package version; expected X.Y.Z, X.Y.Z-alphaNN, X.Y.Z-beta, X.Y.Z-betaNN or X.Y.Z-rcN")
 short_version,stage,ordinal,beta=match.groups()
 build_version=short_version
 if stage:
     number=int(ordinal)
-    spelling=f"{number:02d}" if stage == 'alpha' else str(number)
+    spelling=f"{number:02d}" if stage in ('alpha', 'beta') else str(number)
     if not 1 <= number <= 255 or ordinal != spelling:
-        raise SystemExit("Invalid prerelease build number; expected alpha01..alpha255 or rc1..rc255")
-    build_version+=('a' if stage == 'alpha' else 'fc')+str(number)
+        raise SystemExit("Invalid prerelease build number; expected alpha01..alpha255, beta01..beta255 or rc1..rc255")
+    build_version+={'alpha':'a', 'beta':'b', 'rc':'fc'}[stage]+str(number)
 if beta:
     build_version+='b1'
 print(version,short_version,build_version,'0' if stage else '1')
