@@ -75,12 +75,12 @@ async function mainGeometry(label: string) {
   assert(Math.abs(nav.rect.y - workspace.rect.y) < 1, 'rail and content share the same top edge');
   assert(Math.abs(nav.rect.y + nav.rect.h - workspace.rect.y - workspace.rect.h) < 1, 'rail and content share bottom edge');
   // Both cards sit in the same row, so their gutter is the shell's body gap.
-  assert(Math.abs(workspace.rect.x - nav.rect.x - nav.rect.w - 12) < 1, 'content uses the shell body gutter: ' + JSON.stringify({ nav: nav.rect, workspace: workspace.rect }));
+  assert(Math.abs(workspace.rect.x - nav.rect.x - nav.rect.w - 8) < 1, 'content uses the shell body gutter: ' + JSON.stringify({ nav: nav.rect, workspace: workspace.rect }));
   assert(Math.abs(titlebar.rect.x - nav.rect.x) < 1, 'title bar spans the whole window row');
   const capsule = await visible('sidebar.collapse.capsule');
-  const toggle = await visible('sidebar.collapse'), titleGap = nav.rect.y - titlebar.rect.y - titlebar.rect.h;
-  assert(Math.abs(capsule.rect.x - titlebar.rect.x - 79) < 1 && Math.abs(capsule.rect.w - 36) < 1 && Math.abs(capsule.rect.h - titlebar.rect.h) < 1 && Math.abs(tabs.rect.x - capsule.rect.x - capsule.rect.w - titleGap) < 1, 'Note rail leaves the independent toggle island next to the tab capsule');
-  assert(Math.abs(toggle.rect.w - 28) < 1 && Math.abs(toggle.rect.h - 28) < 1 && Math.abs(toggle.rect.x - (capsule.rect.x + 4)) < 1 && Math.abs(toggle.rect.y - (capsule.rect.y + 4)) < 1, 'Note rail toggle button stays centered inside its 36x36 island');
+  const toggle = await visible('sidebar.collapse'), titleGap = 7;
+  assert(Math.abs(capsule.rect.x - titlebar.rect.x - 79) < 1 && Math.abs(capsule.rect.w - 34) < 1 && Math.abs(capsule.rect.h - titlebar.rect.h) < 1 && Math.abs(tabs.rect.x - capsule.rect.x - capsule.rect.w - titleGap) < 1, 'Note rail leaves the independent toggle slot next to the tab track');
+  assert(Math.abs(toggle.rect.w - 28) < 1 && Math.abs(toggle.rect.h - 28) < 1 && Math.abs(toggle.rect.x - (capsule.rect.x + 3)) < 1 && Math.abs(toggle.rect.y - (capsule.rect.y + 3)) < 1, 'Note rail toggle button stays centered inside its 34x34 slot');
   assert(Math.abs(tabs.rect.y - titlebar.rect.y) < 1, 'tabs stay on the fixed title bar row');
   const labelNode = flatten(nav).find(n => n.text === '笔记库');
   // The rail header sits its own inner padding below the card top; it no longer
@@ -179,7 +179,7 @@ try {
   const tightBar = await visible('workspace.titlebar');
   assert(Math.abs(tightNav.rect.x - tightBar.rect.x) < 1 && tightNav.rect.y > tightBar.rect.y + tightBar.rect.h, 'minimum-size window keeps the rail on the fixed bar line');
   assert(Math.abs(tight.rect.y - tightNav.rect.y) < 1, 'narrow rail and content share the same top edge');
-  assert(Math.abs(tight.rect.x - tightNav.rect.x - tightNav.rect.w - 12) < 1, 'narrow content follows the shell gutter');
+  assert(Math.abs(tight.rect.x - tightNav.rect.x - tightNav.rect.w - 8) < 1, 'narrow content follows the shell gutter');
   const tightDocument = await visible('notes.document.scroll');
   assert(tightDocument.rect.w > 360, 'minimum-size window retains a usable editor');
   report.geometry.compact = { workspace: tight.rect, tree: tightNav.rect };

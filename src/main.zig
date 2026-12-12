@@ -103,7 +103,7 @@ const ProcessWindows = struct {
         // attachment/factory validation fails. Close it through its owner at
         // the next runtime boundary instead of leaving an orphan empty view.
         errdefer _ = self.runtime.closeWindow(app.windowId());
-        app.win.setTrafficLightsLayout(shell_styles.layoutMetrics().outer + 18, shell_styles.layoutMetrics().outer + shell_styles.title_height / 2, 12);
+        app.win.setTrafficLightsLayout(shell_styles.layoutMetrics().outer + 15, shell_styles.layoutMetrics().outer + shell_styles.title_height / 2, 13);
         installMonospaceFonts(app);
         app.setFontRegistry(registry);
         if (application_test_mode) try verifyUiFontPaths(app);
@@ -16787,10 +16787,10 @@ const AppNavHost = struct {
         const app = self.app_runtime orelse return;
         const chrome = self.mist orelse return;
         const rail_toggle = if (self.activeWorkspaceRailRenderer()) |renderer| if (renderer.vtable.workspace_rail_toggle_node) |control| control(renderer.context) else null else null;
-        // The rail toggle island sits inside the native drag band, so AppKit has to
-        // treat the entire capsule as a client control or pressing it starts a window drag.
+        // Only exclude occupied controls from the native drag band. Empty
+        // track space remains available for window dragging and double-click.
         const rail_control = if (self.rail_toggle) |toggle| toggle.wrapper else null;
-        const nodes = [_]?*ui.Node{ chrome.tabs, chrome.more, chrome.groups[0], rail_control, if (self.collapsed_sidebar) |sidebar| sidebar.root else null, rail_toggle };
+        const nodes = [_]?*ui.Node{ chrome.workspace.tab_bar, chrome.more, chrome.groups[0], self.session_menu_anchor, rail_control, if (self.collapsed_sidebar) |sidebar| sidebar.root else null, rail_toggle };
         var rects: [nodes.len]@TypeOf(app.win).TitlebarClientRect = undefined;
         var count: usize = 0;
         for (nodes) |maybe| {
@@ -16833,7 +16833,7 @@ const AppNavHost = struct {
         if (self.cx.dispatcher.mouseDownNode() != shell) return .ignored;
         if (click.x < 5 or click.x >= self.cx.viewport.width - 5 or click.y < 0 or click.y >= shell_styles.layoutMetrics().outer + shell_styles.title_height) return .ignored;
         if (self.mist) |chrome| {
-            for ([_]*ui.Node{ chrome.tabs, chrome.tools, chrome.more }) |node| {
+            for ([_]*ui.Node{ chrome.workspace.tab_bar, chrome.tools, chrome.more }) |node| {
                 if (node.isDisplayedInTree() and node.globalRect().contains(click.x, click.y)) return .ignored;
             }
         }
@@ -17593,7 +17593,7 @@ const AppNavHost = struct {
         const app = self.app_runtime orelse return;
         const outer = shell_styles.layoutMetrics().outer;
         app.win.setTitlebarDragHeight(outer + shell_styles.title_height);
-        app.win.setTrafficLightsLayout(outer + 18, outer + shell_styles.title_height / 2, 12);
+        app.win.setTrafficLightsLayout(outer + 15, outer + shell_styles.title_height / 2, 13);
         self.chrome_density = value;
     }
 
@@ -17607,6 +17607,10 @@ const AppNavHost = struct {
         };
         if (self.settings) |settings| if (settings.search_input) |input| settings_content_view.styles.paintSearch(self.cx, &input);
         if (self.chrome.toolbar_tint) |tint| tint.set(c.fg_2);
+        // The rail owns its own tint signal. The palette button is reparented
+        // from SSH status and must refresh even with no active SSH session.
+        if (self.rail_toggle) |toggle| toggle.retheme();
+        if (self.status_controls) |controls| _ = controls.icons[7].setTint(c.fg_2);
         if (self.chrome.window_pin) |pin| pin.retheme();
         if (self.chrome.transfer_badge) |badge| badge.setBackground(c.ok);
         if (self.chrome.empty_title) |node| node.setTextColor(c.fg_1);
@@ -18882,6 +18886,7 @@ const WindowPin = struct {
 fn mountTitleBar(cx: *ui.Cx, scope: *ui.Scope, p: Palette, settings_host: *SettingsHost, workspace: *ws.Workspace, nav_host: *AppNavHost, history_host: *HistoryHost) !*ui.Node {
     const bar = try ui.boxStyled(cx, shell_styles.title, .{});
     bar.meta.ownership.meta.test_id = "workspace.titlebar";
+    try bar.appendChild(cx.allocator, try ui.boxStyled(cx, shell_styles.titleBackdrop, .{}));
     nav_host.title_bar = bar;
     const icon_tint = try scope.createSignal(?ui.Color, p.fg_secondary);
     nav_host.chrome.toolbar_tint = icon_tint;
@@ -18896,28 +18901,17 @@ fn mountTitleBar(cx: *ui.Cx, scope: *ui.Scope, p: Palette, settings_host: *Setti
     const rail_toggle = try @import("ui/sidebar_view.zig").RailToggle.mount(cx, scope, "sidebar.collapse", .{ .callback = AppNavHost.toggleRailOpaque, .context = nav_host });
     nav_host.rail_toggle = rail_toggle;
     try rail.appendChild(cx.allocator, rail_toggle.wrapper);
-    // Transparent drag space separates the tabs from the independent window tools.
-    const controls = try ui.box(cx, .{ .width = .fill(), .direction = .row, .align_items = .center, .gap = 6 }, .{});
+    const controls = try ui.box(cx, .{ .width = .fill(), .min_width = 0, .height = .fill(), .direction = .row, .align_items = .center, .gap = 5 }, .{});
     nav_host.title_controls = controls;
-    controls.setDisplay(.flex);
     try bar.appendChild(cx.allocator, controls);
     const tabs = try ui.boxStyled(cx, shell_styles.tabCapsule, .{});
-    // The entire tab capsule is a client drag surface, including the title
-    // text and gaps. AppKit must not consume these presses as window drags.
-    tabs.behavior.interaction.window_region = .client;
-    tabs.setStyleInline(cx.allocator, .{ .hit_roles = .{ .pointer = true }, .hit_behavior = .@"opaque" });
     tabs.meta.ownership.meta.test_id = "workspace.tabs.capsule";
-    tabs.setStyleInline(cx.allocator, .{ .gap = 4, .padding = ui.Padding.all(4) });
+    // Leave the unoccupied portion of the track draggable by AppKit.
+    workspace.tab_bar.behavior.interaction.window_region = .client;
+    workspace.tab_bar.setStyleInline(cx.allocator, .{ .hit_roles = .{ .pointer = true }, .hit_behavior = .@"opaque" });
     try controls.appendChild(cx.allocator, tabs);
     try tabs.appendChild(cx.allocator, workspace.tab_bar);
-    const tab_add = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.plus, .icon_size = @as(f32, 16), .icon_tint = icon_tint, .a11y_label = "新建会话", .on_click = cx.on(AppNavHost, nav_host, AppNavHost.showSessionMenu) }).mount(scope, cx);
-    shell_styles.titleToolbarButton(cx.allocator, tab_add);
-    tab_add.meta.ownership.meta.test_id = "toolbar.new_session";
-    nav_host.session_menu_anchor = tab_add;
-    try tabs.appendChild(cx.allocator, tab_add);
-    _ = try @import("ui/control_hint.zig").attach(cx, scope, tab_add, "新建会话", .{});
-    try controls.appendChild(cx.allocator, try ui.spacer(cx));
-    const actions = try ui.hstack(cx, .{ .gap = 8, .height = .{ .px = 36 }, .align_items = .center, .flex_shrink = 0 }, .{});
+    const actions = try ui.hstack(cx, .{ .height = .fill(), .align_items = .center, .flex_shrink = 0 }, .{});
     try controls.appendChild(cx.allocator, actions);
     // Only window-wide controls belong here. AI is entered through its
     // session strip, shortcut or new-session menu.
@@ -18954,6 +18948,13 @@ fn mountTitleBar(cx: *ui.Cx, scope: *ui.Scope, p: Palette, settings_host: *Setti
     const transfer_anchor = try transferIcon(cx, scope, icon_tint, nav_host, onNavClick, @ptrCast(xfer_click));
     nav_host.transfer_anchor = transfer_anchor;
     nav_host.mist = try MistChrome.View.mount(cx, scope, workspace, controls, tabs, actions, groups);
+    const tab_add = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.plus, .icon_size = @as(f32, 16), .icon_tint = icon_tint, .a11y_label = "新建会话", .on_click = cx.on(AppNavHost, nav_host, AppNavHost.showSessionMenu) }).mount(scope, cx);
+    shell_styles.titleToolbarButton(cx.allocator, tab_add);
+    tab_add.meta.ownership.meta.test_id = "toolbar.new_session";
+    nav_host.session_menu_anchor = tab_add;
+    try controls.appendChild(cx.allocator, tab_add);
+    _ = try @import("ui/control_hint.zig").attach(cx, scope, tab_add, "新建会话", .{});
+    nav_host.mist.?.new_session = tab_add;
     nav_host.mist.?.host_bar = bar;
     return bar;
 }
@@ -23087,7 +23088,7 @@ fn runApplication(startup: *@import("platform/startup_alert.zig").StartupAlert) 
         .window = .{ .width = 1440, .height = 900, .min_width = 860, .min_height = 480, .title = "ZeroWork", .titlebar = .custom_inset, .titlebar_height = shell_styles.layoutMetrics().outer + shell_styles.title_height, .titlebar_drag_right_inset = 150 },
     });
     process.primary = app;
-    app.win.setTrafficLightsLayout(shell_styles.layoutMetrics().outer + 18, shell_styles.layoutMetrics().outer + shell_styles.title_height / 2, 12);
+    app.win.setTrafficLightsLayout(shell_styles.layoutMetrics().outer + 15, shell_styles.layoutMetrics().outer + shell_styles.title_height / 2, 13);
     installMonospaceFonts(app);
     registry.setFontSystem(&process.font_system.?);
     app.setFontRegistry(&registry);

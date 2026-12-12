@@ -500,7 +500,6 @@ pub const RailToggle = struct {
 
     pub fn mount(cx: *ui.Cx, scope: *ui.Scope, id: []const u8, click: ui.Handler(void)) !*RailToggle {
         const tint = try scope.createSignal(?ui.Color, T.current().fg_2);
-        const hover = try scope.createSignal(?ui.BoxStyle, .{ .background = T.states().hover });
         const icon = try scope.createSignal(?ui.SvgAsset, ui.icons.panel_left_close);
         const a11y_label = try scope.createSignal([]const u8, "隐藏侧栏 ⌘B");
         const button = try ui.widgets.Button(.{
@@ -510,32 +509,24 @@ pub const RailToggle = struct {
             .icon_size = @as(f32, 16),
             .icon_tint = tint,
             .a11y_label = a11y_label,
-            .base_style = .{
-                .width = .{ .px = 28 },
-                .height = .{ .px = 28 },
-                .padding = .{},
-                .align_items = .center,
-                .justify = .center,
-                .background = ui.Color.TRANSPARENT,
-                .corner_radius = 14,
-                .border = .{ .width = 0, .radius = 14 },
-                .flex_shrink = 0,
-            },
-            .hover_style = hover,
+            .base_style = .{ .background = ui.Color.TRANSPARENT, .align_items = .center, .justify = .center },
+            // The toolbar binding owns hover, press and keyboard focus.
+            .hover_style = ui.BoxStyle{},
+            .pressed_style = ui.BoxStyle{},
             .on_click = click,
         }).mount(scope, cx);
         button.meta.ownership.meta.test_id = id;
-        setFocusRing(button);
+        shell.titleToolbarButton(cx.allocator, button);
         try @import("icon_button_feedback.zig").Binding.attach(cx, scope, button);
         const popup = try mountHintAnchored(cx, scope, button, "隐藏侧栏 ⌘B", .bottom, null, null);
         popup.content.meta.ownership.meta.test_id = "sidebar.collapse.hint";
         const label = popup.content.children.items[0];
         popup.wrapper.setStyleInline(cx.allocator, .{ .width = .{ .px = 28 }, .height = .{ .px = 28 }, .flex_shrink = 0 });
-        const capsule = try ui.boxStyled(cx, shell.titleFloatingSquare, .{});
-        shell.markGlass(capsule);
-        capsule.meta.ownership.meta.test_id = "sidebar.collapse.capsule";
-        try capsule.appendChild(cx.allocator, popup.wrapper);
-        return scope.createState(RailToggle, .{ .cx = cx, .button = button, .wrapper = capsule, .label = label, .tint = tint, .icon = icon, .a11y_label = a11y_label });
+        // Keep the existing automation id on the unpainted layout slot.
+        const slot = try ui.boxStyled(cx, shell.titleFloatingSquare, .{});
+        slot.meta.ownership.meta.test_id = "sidebar.collapse.capsule";
+        try slot.appendChild(cx.allocator, popup.wrapper);
+        return scope.createState(RailToggle, .{ .cx = cx, .button = button, .wrapper = slot, .label = label, .tint = tint, .icon = icon, .a11y_label = a11y_label });
     }
 
     /// `shown` is the rail's current presence, not the control's own state.
@@ -677,8 +668,7 @@ pub const HostRow = struct {
         }
         try icon_frame.appendChild(cx.allocator, hops_badge);
         const metadata = try ui.box(cx, .{ .width = .{ .grow = .{ .min = 0 } }, .flex_shrink = 1, .height = .{ .px = 20 }, .direction = .row, .align_items = .center, .gap = 6, .min_width = 0 }, .{});
-        const initial_weight: u16 = if (data.selected) 600 else 500;
-        const name = try ui.text(cx, data.name, S.text(12.5, initial_weight, false));
+        const name = try ui.text(cx, data.name, S.hostName(data.selected));
         name.meta.ownership.meta.test_id = "sidebar.host.name";
         name.setStyleInline(cx.allocator, .{ .width = .{ .grow = .{ .min = 0 } }, .min_width = 0, .flex_shrink = 1, .overflow_hidden = true });
         self.name = name;
@@ -759,7 +749,7 @@ pub const HostRow = struct {
                 if (ctx.self.forward_badge) |badge| ctx.self.forward_label.setTextColor(@import("socks_background_styles.zig").ink(badge.phase));
                 if (ctx.self.name.getText()) |current| {
                     var next = current;
-                    next.font_weight = if (picked) 600 else 500;
+                    next.font_weight = S.hostName(picked).font_weight;
                     next.color = T.current().fg_1;
                     ctx.self.name.setText(next);
                 }
@@ -927,7 +917,7 @@ pub const GroupRow = struct {
         try root.appendChild(cx.allocator, header);
         const content = try ui.box(cx, S.groupContent(), .{});
         try header.appendChild(cx.allocator, content);
-        const chevron = try ui.iconTint(cx, ui.icons.chevron_down, self.ink(), S.icon(12));
+        const chevron = try ui.iconTint(cx, ui.icons.chevron_down, self.ink(), S.icon(S.group_chevron_size));
         chevron.setStyle(cx.allocator, .rotate, if (data.collapsed) -std.math.pi / 2.0 else @as(f32, 0));
         self.chevron = chevron;
         try content.appendChild(cx.allocator, chevron);

@@ -528,6 +528,8 @@ test "sidebar group bend tracks only visible members even without an SVG loader"
         const curve = bend.globalRect();
         const line = stem.globalRect();
         const host = member.globalRect();
+        const arrow = group.chevron.globalRect();
+        try std.testing.expectApproxEqAbs(arrow.x + arrow.w / 2, line.x + line.w / 2, 0.1);
         try std.testing.expectApproxEqAbs(line.x, curve.x, 0.1);
         try std.testing.expectApproxEqAbs(line.y + line.h, curve.y, 0.1);
         try std.testing.expectApproxEqAbs(host.y + host.h / 2, curve.y + 5, 0.1);
@@ -1656,15 +1658,18 @@ test "rail toggle updates button child icon without duplicating icon on root" {
     h.frames();
 
     try std.testing.expectEqualStrings("sidebar.collapse.capsule", toggle.wrapper.meta.ownership.meta.test_id.?);
-    const capsule_rect = toggle.wrapper.globalRect();
+    const slot = toggle.wrapper.globalRect();
     const button_rect = toggle.button.globalRect();
-    try std.testing.expectApproxEqAbs(@as(f32, 36), capsule_rect.w, 0.01);
-    try std.testing.expectApproxEqAbs(@as(f32, 36), capsule_rect.h, 0.01);
-    try std.testing.expectEqual(@as(f32, 18), toggle.wrapper.style.border.radius);
+    try std.testing.expectApproxEqAbs(@as(f32, 34), slot.w, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 34), slot.h, 0.01);
+    try std.testing.expectEqual(@as(u8, 0), toggle.wrapper.getBackground().a);
+    try std.testing.expect(toggle.wrapper.style.glass_params() == null);
+    try std.testing.expect(toggle.wrapper.style.shadow() == null);
+    try std.testing.expectEqual(@as(f32, 0), toggle.wrapper.style.border.width);
     try std.testing.expectApproxEqAbs(@as(f32, 28), button_rect.w, 0.01);
     try std.testing.expectApproxEqAbs(@as(f32, 28), button_rect.h, 0.01);
-    try std.testing.expectApproxEqAbs(capsule_rect.x + 4, button_rect.x, 0.01);
-    try std.testing.expectApproxEqAbs(capsule_rect.y + 4, button_rect.y, 0.01);
+    try std.testing.expectApproxEqAbs(slot.x + 3, button_rect.x, 0.01);
+    try std.testing.expectApproxEqAbs(slot.y + 3, button_rect.y, 0.01);
 
     try std.testing.expect(toggle.button.getIcon() == null);
     try std.testing.expectEqual(@as(usize, 1), countIcons(toggle.button));
@@ -1727,18 +1732,21 @@ test "rail toggle stays free of nested glass border and outline across hover pre
     const cx_y = button_rect.y + button_rect.h / 2;
     h.cx.handleMouseMove(cx_x, cx_y);
     h.frames();
+    try std.testing.expectEqual(T.states().hover, toggle.button.getBackground());
     try std.testing.expect(toggle.button.style.glass_params() == null);
     try std.testing.expectEqual(@as(f32, 0), toggle.button.style.border.width);
     try std.testing.expect(toggle.button.style.outline() == null);
 
     h.cx.handleMouseDown(cx_x, cx_y, .{});
     h.frames();
+    try std.testing.expectEqual(T.states().pressed, toggle.button.getBackground());
     try std.testing.expect(toggle.button.style.glass_params() == null);
     try std.testing.expectEqual(@as(f32, 0), toggle.button.style.border.width);
     try std.testing.expect(toggle.button.style.outline() == null);
 
     h.cx.handleMouseUp(cx_x, cx_y);
     h.frames();
+    try std.testing.expectEqual(ui.Color.TRANSPARENT, toggle.button.getBackground());
     try std.testing.expectEqual(@as(usize, 1), c.collapsed);
     try std.testing.expect(toggle.button.style.glass_params() == null);
     try std.testing.expectEqual(@as(f32, 0), toggle.button.style.border.width);
@@ -1769,6 +1777,18 @@ test "host hop badge uses enlarged 10pt diameter and 7.5pt label without clippin
         try std.testing.expectApproxEqAbs(@as(f32, 10), badge.w, 0.01);
         try std.testing.expectApproxEqAbs(@as(f32, 10), badge.h, 0.01);
         try std.testing.expectApproxEqAbs(@as(f32, 7.5), hops_label.font_size, 0.01);
+        try std.testing.expectEqual(@as(u16, 700), hops_label.font_weight);
+        try std.testing.expectEqual(@as(f32, 0.8), row.hops_badge.?.style.border.width);
+        const icon = row.dot.globalRect();
+        try std.testing.expectApproxEqAbs(icon.x + icon.w, badge.x + badge.w / 2, 0.01);
+        try std.testing.expectApproxEqAbs(icon.y, badge.y + badge.h / 2, 0.01);
+        try std.testing.expectEqual(@as(u16, 400), row.name.getText().?.font_weight);
+        row.setSelected(true);
+        h.frames();
+        try std.testing.expectEqual(@as(u16, 550), row.name.getText().?.font_weight);
+        try std.testing.expect(row.node.style.glass_params() == null);
+        try std.testing.expect(row.node.style.shadow() == null);
+        try std.testing.expectEqual(@as(f32, 0), row.node.style.border.width);
         try std.testing.expect(badge.y >= row_rect.y);
         try std.testing.expect(badge.x + badge.w < name_rect.x);
     }

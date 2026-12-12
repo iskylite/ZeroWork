@@ -17,7 +17,7 @@ test "settings card and interaction colors remain distinct across builtin themes
     for (@import("config/theme_presets.zig").ids) |id| {
         errdefer std.debug.print("settings contrast: {s}\n", .{id});
         theme.selectTokens(@import("config/theme_registry.zig").builtinTokens(id));
-        for ([_]f32{ 0, 50, 100 }) |transparency| {
+        for ([_]f32{ 0, 7, 50, 100 }) |transparency| {
             _ = theme.setMaterialParameters(transparency, 0);
             const colors = theme.current();
             const parent = colors.overlay.withAlpha(255);
@@ -1995,7 +1995,8 @@ test "settings retained geometry outer panel alone retains floating glass after 
         settingsLayoutFrame(f.cx);
         try std.testing.expectEqualDeep(theme.floatingPaneGlass(), panel.style.glass_params().?);
         try std.testing.expect(navigation.style.glass_params() == null);
-        try std.testing.expectEqual(theme.current().surface_1, navigation.getBackground());
+        try std.testing.expect(navigation.getBackground().a <= 51);
+        try std.testing.expect(navigation.getBackground().a > 0);
         try std.testing.expectEqual(@import("ui/v3_geometry.zig").settings_sidebar, navigation.globalRect().w);
     }
 }

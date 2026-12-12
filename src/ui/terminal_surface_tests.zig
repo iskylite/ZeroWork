@@ -482,8 +482,14 @@ test "terminal surface retains highlights only for selected and floating panes" 
     try std.testing.expectEqual(@as(f32, 1), surface.caret.style.border.width);
     try std.testing.expect(surface.caret.getBackground().a == 0);
     view.setPaneActivity(false, true);
-    _ = try view.refreshTerminalService(owner, false);
+    // Worker delivery reports visible grouped panes even before native focus moves.
+    _ = try view.refreshTerminalService(owner, true);
     try std.testing.expect(surface.rows.items[0].root.getBackground().a > 0);
+    try std.testing.expectEqual(@as(f32, 1), surface.caret.style.border.width);
+    try view.setInputLineHighlight(false);
+    _ = try view.refreshTerminalService(owner, true);
+    try std.testing.expectEqual(ui.Color.TRANSPARENT, surface.rows.items[0].root.getBackground());
+    try view.setInputLineHighlight(true);
     view.setPaneActivity(true, false);
     _ = try view.refreshTerminalService(owner, true);
     try std.testing.expect(surface.rows.items[0].root.getBackground().a > 0);
@@ -491,6 +497,64 @@ test "terminal surface retains highlights only for selected and floating panes" 
     try view.setInputLineHighlight(false);
     _ = try view.refreshTerminalService(owner, true);
     try std.testing.expect(surface.rows.items[0].root.getBackground().a == 0);
+}
+
+test "terminal surface renders compact defaults then saved Menlo settings on the same grid" {
+    const Config = @import("../config/config.zig").Config;
+    var transport: FakeTransport = undefined;
+    try transport.init(4, 30);
+    defer transport.deinit();
+    try transport.controller.feedOutput(owner, 1, "ABC\r\nDEF\x1b[1;2H", 1);
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    cx.window_scale = 2;
+    cx.window_active = true;
+    cx.setViewport(600, 160);
+    var view = try View.mount(cx);
+    cx.root = view.root;
+    defer view.releaseBuffers(cx);
+    try view.bindTerminalService(transport.service());
+    cx.setFocus(view.root);
+    const surface = view.terminal_surface.?;
+    const saved = try Config.parse("[ui]\nfont_family=\"Menlo\"\nfont_size=14\nline_height=1.50\ncursor_style=\"bar\"\nfont_sync_terminal=true\n");
+    const defaults = try Config.parse("[ui]\nfont_family=\"Menlo\"\n");
+    var buffer: [4096]u8 = undefined;
+    for ([_]Config{ defaults, saved, defaults }, 1..) |cfg, revision| {
+        const setting = (try Config.parse(try cfg.format(&buffer))).ui;
+        const compact = revision != 2;
+        const pitch: f32 = if (compact) 17 else 21;
+        view.setTextRendering(setting);
+        try view.setTypographyFamily(setting.font_size, setting.line_height, 400, setting.font_family, 7);
+        view.setCursorStyle(std.meta.stringToEnum(View.CursorStyle, setting.cursor_style).?);
+        try view.setTerminalTheme(.{
+            .revision = revision,
+            .cursor_shape = std.meta.stringToEnum(@FieldType(terminal.Theme, "cursor_shape"), setting.cursor_style).?,
+            .cursor_blinking = false,
+            .foreground = 0x3a4a35ff,
+            .background = 0xf4f9efff,
+            .cursor = 0x5da24fff,
+            .selection = 0xd4ecc4ff,
+            .ansi = @splat(0x3a4a35ff),
+        });
+        _ = cx.render();
+        _ = try view.refreshTerminalService(owner, true);
+        _ = cx.render();
+        const first = surface.rows.items[0].root.globalRect();
+        const second = surface.rows.items[1].root.globalRect();
+        try std.testing.expectEqual(pitch, second.y - first.y);
+        try std.testing.expectEqual(pitch, first.h);
+        const glyph = surface.rows.items[0].glyphs.items[0].node.getText().?;
+        try std.testing.expectEqual(@as(f32, if (compact) 12 else 14), glyph.font_size);
+        try std.testing.expectEqualStrings("Menlo", surface.options.family_name);
+        try std.testing.expect(glyph.font_smoothing);
+        try std.testing.expectEqual(if (compact) surface.options.cell_width else @as(f32, 2), surface.caret.globalRect().w);
+        if (compact) {
+            try std.testing.expectEqual(ui.Color.hex(0x5da24f), surface.caret.getBackground());
+            const ink = surface.caret_glyph.?.getText().?;
+            try std.testing.expectEqualStrings("B", ink.content);
+            try std.testing.expect(!ui.Color.eql(ink.color, surface.caret.getBackground()));
+        }
+    }
 }
 
 test "terminal surface Rex inverse selection and block cursor use distinct ink" {
@@ -2167,7 +2231,8 @@ test "terminal surface visible grouped inactive pane resizes but hidden group do
     _ = cx.render();
     _ = try view.refreshTerminalService(owner, false);
     try std.testing.expectEqual(@as(usize, 1), transport.resize_calls);
-    try std.testing.expectEqual(@as(u16, 13), transport.controller.geometry.rows);
+    // The comfortable grid leaves four points above and below the text.
+    try std.testing.expectEqual(@as(u16, (320 - 2 * 4) / 22), transport.controller.geometry.rows);
     view.root.setDisplay(.none);
     cx.setViewport(800, 500);
     _ = cx.render();
@@ -2177,7 +2242,35 @@ test "terminal surface visible grouped inactive pane resizes but hidden group do
     _ = cx.render();
     _ = try view.refreshTerminalService(owner, false);
     try std.testing.expectEqual(@as(usize, 2), transport.resize_calls);
-    try std.testing.expectEqual(@as(u16, 21), transport.controller.geometry.rows);
+    try std.testing.expectEqual(@as(u16, (500 - 2 * 4) / 22), transport.controller.geometry.rows);
+}
+
+test "terminal surface keeps shell backgrounds and reverse paste highlights out of edge fills" {
+    var transport: FakeTransport = undefined;
+    try transport.init(3, 6);
+    defer transport.deinit();
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(600, 160);
+    var view = try View.mount(cx);
+    cx.root = view.root;
+    defer view.releaseBuffers(cx);
+    try view.bindTerminalService(transport.service());
+    _ = cx.render();
+    _ = try view.refreshTerminalService(owner, false);
+    const surface = view.terminal_surface.?;
+    const styles = [_][]const u8{ "7", "41", "48;5;112", "48;2;12;34;56", "7;42" };
+    inline for (styles, 1..) |style, tick| {
+        try transport.controller.feedOutput(owner, tick, "\x1b[3;2H\x1b[" ++ style ++ "mpaste\x1b[0m", tick);
+        surface.force_snapshot = true;
+        _ = try view.refreshTerminalService(owner, false);
+        _ = cx.render();
+        const bg = surface.rows.items[2].glyphs.items[0].background.?;
+        try std.testing.expectEqual(.flex, bg.style.display);
+        try std.testing.expectApproxEqAbs(surface.options.row_height, bg.globalRect().h, 0.01);
+        try std.testing.expectEqual(.none, surface.edge_strips[1].style.display);
+        try std.testing.expectEqual(.none, surface.edge_strips[3].style.display);
+    }
 }
 
 test "terminal surface clips TUI edge fills to the inner viewport and preserves P3 cell backgrounds" {
@@ -2208,11 +2301,19 @@ test "terminal surface clips TUI edge fills to the inner viewport and preserves 
     _ = try view.refreshTerminalService(owner, false);
     const surface = view.terminal_surface.?;
     for (surface.edge_strips) |node| try std.testing.expectEqual(.none, node.style.display);
-    try transport.controller.feedOutput(owner, 1, "\x1b[?1049h\x1b[1;1H\x1b[41mA\x1b[1;6H\x1b[42mB\x1b[3;6H\x1b[43mC\x1b[3;1H\x1b[44mD\x1b[0m", 1);
+    const native_surface = @import("terminal_surface.zig");
+    // Local highlights at both edges must leave the viewport backdrop visible.
+    try transport.controller.feedOutput(owner, 1, "\x1b[?1049h\x1b[1;6H\x1b[41mA\x1b[0m\x1b[2;6H\x1b[7mB\x1b[0m\x1b[3;1H\x1b[44mC\x1b[0m\x1b[3;6H\x1b[7mD\x1b[0m", 1);
     surface.force_snapshot = true;
     _ = try view.refreshTerminalService(owner, false);
     _ = cx.render();
-    const native_surface = @import("terminal_surface.zig");
+    for (surface.edge_strips) |node| try std.testing.expectEqual(.none, node.style.display);
+    try std.testing.expectEqual(native_surface.p3Color(wide.bg, 255), surface.viewport.getBackground());
+
+    try transport.controller.feedOutput(owner, 2, "\x1b[1;1H\x1b[42mABCDEF\x1b[3;1H\x1b[44mGHIJKL\x1b[0m", 2);
+    surface.force_snapshot = true;
+    _ = try view.refreshTerminalService(owner, false);
+    _ = cx.render();
     const bounds = surface.root.globalRect();
     const viewport = surface.viewport.globalRect();
     const padding = surface.contentPadding();
@@ -2224,14 +2325,13 @@ test "terminal surface clips TUI edge fills to the inner viewport and preserves 
     try std.testing.expectEqual(.none, surface.edge_strips[0].style.display);
     try std.testing.expectEqual(.none, surface.edge_strips[2].style.display);
     const strip = surface.edge_strips[1];
-    try std.testing.expectEqual(@as(usize, 3), strip.children.items.len);
-    for (strip.children.items, [_]ui.Color{ native_surface.p3Color(wide.ansi[4], 255), native_surface.p3Color(wide.bg, 255), native_surface.p3Color(wide.ansi[3], 255) }) |node, ink| {
-        try std.testing.expectEqual(ink, node.getBackground());
-        try std.testing.expect(node.frame_state.state_bits.flags.paint_display_p3);
-        try std.testing.expectEqual(.pass_through, node.style.hit_behavior());
-        const rect = node.globalRect();
-        try std.testing.expectApproxEqAbs(viewport.y + viewport.h, rect.y + rect.h, 0.01);
-    }
+    try std.testing.expectEqual(@as(usize, 1), strip.children.items.len);
+    const bottom = strip.children.items[0];
+    try std.testing.expectEqual(native_surface.p3Color(wide.ansi[4], 255), bottom.getBackground());
+    try std.testing.expect(bottom.frame_state.state_bits.flags.paint_display_p3);
+    try std.testing.expectEqual(.pass_through, bottom.style.hit_behavior());
+    const rect = bottom.globalRect();
+    try std.testing.expectApproxEqAbs(viewport.y + viewport.h, rect.y + rect.h, 0.01);
     const right = surface.edge_strips[3].children.items[0];
     try std.testing.expectEqual(native_surface.p3Color(wide.ansi[2], 255), right.getBackground());
     try std.testing.expectApproxEqAbs(viewport.x + viewport.w, right.globalRect().x + right.globalRect().w, 0.01);

@@ -16,6 +16,7 @@ pub const host_connect_size: f32 = 24;
 pub const host_action_gap: f32 = 4;
 pub const host_icon_size: f32 = 15;
 pub const group_member_indent: f32 = 12;
+pub const group_chevron_size: f32 = 13;
 
 pub fn hostHeight() f32 {
     return if (theme.density() == .compact) 26 else host_height;
@@ -36,12 +37,10 @@ pub fn panel(tokens: *const ui.ThemeTokens) ui.BoxStyle {
     return shell.sidebar(tokens);
 }
 pub fn full() ui.BoxStyle {
-    // The rail card starts on the content card's top edge, so this padding only
-    // aligns the rail's title with the first terminal line. Immersive chrome
-    // hides the title bar and lets the card run to the window top, which is
-    // when the card has to clear the traffic lights itself.
-    const metrics = shell.layoutMetrics();
-    return .{ .width = .fill(), .height = .fill(), .direction = .column, .min_height = 0, .padding = .{ .top = metrics.terminal_v - 1 + shell.railTopClearance(), .left = 10, .right = 10, .bottom = 10 }, .gap = 12 };
+    // Align navigation headers across host and plugin rails independently
+    // of the terminal grid padding.
+    const inset: f32 = if (theme.density() == .compact) 5 else 9;
+    return .{ .width = .fill(), .height = .fill(), .direction = .column, .min_height = 0, .padding = .{ .top = inset + shell.railTopClearance(), .left = 10, .right = 10, .bottom = 10 }, .gap = 12 };
 }
 pub fn header() ui.BoxStyle {
     return .{ .height = .{ .px = 28 }, .direction = .row, .align_items = .center, .gap = 6, .padding = .{}, .flex_shrink = 0 };
@@ -89,7 +88,7 @@ pub fn automaticGroupInk(id: ?@import("../host/identity.zig").AssetGroupId) ui.C
 // Search can show fewer hosts than the group count (including none). Anchor
 // the bend to the visible stack, clipping it completely for an empty group.
 pub fn guideFrame() ui.BoxStyle {
-    return .{ .position = .absolute, .inset = .{ .left = .{ .px = 6 }, .top = .{ .px = 0 }, .bottom = .{ .px = hostHeight() / 2 - 1 } }, .width = .{ .px = 7 }, .height = .fill(), .overflow_hidden = true, .hit_behavior = .pass_through, .hit_roles = .{ .pointer = false, .scroll = false, .inspect = false } };
+    return .{ .position = .absolute, .inset = .{ .left = .{ .px = (group_chevron_size - 1) / 2 }, .top = .{ .px = 0 }, .bottom = .{ .px = hostHeight() / 2 - 1 } }, .width = .{ .px = 7 }, .height = .fill(), .overflow_hidden = true, .hit_behavior = .pass_through, .hit_roles = .{ .pointer = false, .scroll = false, .inspect = false } };
 }
 pub fn groupGuide(ink: ui.Color) ui.BoxStyle {
     return .{ .position = .absolute, .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 }, .bottom = .{ .px = 6 } }, .width = .{ .px = 1 }, .height = .fill(), .background = ink.withAlpha(120), .hit_behavior = .pass_through, .hit_roles = .{ .pointer = false, .scroll = false, .inspect = false } };
@@ -162,6 +161,9 @@ pub fn hostSelection() ui.Color {
     if (@import("theme_states.zig").contrast(composite, colors.fg_1) < @import("theme_states.zig").text_min) return theme.states().selected;
     return selection;
 }
+pub fn hostName(selected: bool) ui.TextStyle {
+    return text(12.5, if (selected) 550 else 400, false);
+}
 pub fn host(selected: bool, hot: bool) ui.BoxStyle {
     return .{
         .width = .fill(),
@@ -210,7 +212,7 @@ pub const host_hops_size: f32 = 10;
 /// Pin the centre to the top-right corner (still on the 45° diagonal).
 /// No extra outward offset: even a compact 26pt row must clear the whole rim.
 /// Multi-hop count is a red dot resting on the icon's top-right corner. The
-/// digit uses the ink that contrasts with that fill, and a 1pt rim of the row
+/// digit uses the ink that contrasts with that fill, and a 0.8pt rim of the row
 /// surface separates the circle from the OS artwork underneath.
 pub fn hostHopsBadge() ui.BoxStyle {
     const radius = host_hops_size / 2;

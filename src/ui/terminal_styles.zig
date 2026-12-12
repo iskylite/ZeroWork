@@ -10,9 +10,10 @@ pub const timestamp_gap: f32 = 12;
 pub const timestamp_x: f32 = 0;
 pub const timestamp_y: f32 = 0;
 pub const timestamp_size: f32 = 11;
-pub const timestamp_height: f32 = 22;
-pub const body_size: f32 = 14;
-pub const body_height: f32 = 22;
+const defaults = @import("../config/config.zig").Ui{};
+pub const body_size: f32 = defaults.font_size;
+pub const body_height: f32 = body_size * defaults.line_height;
+pub const timestamp_height: f32 = body_height;
 
 /// Match the timestamp painter: regular 11px text in the selected terminal
 /// family, without the terminal body's forced cell advance. Digits are tabular.
@@ -48,7 +49,7 @@ pub fn timestamp(t: *const ui.ThemeTokens) ui.TextStyle {
     return .{ .font_size = ui.arb.px(timestamp_size), .line_height = timestamp_height / timestamp_size, .color = t.tokens.color.fg_secondary, .use_monospace_font = true, .text_align = .start };
 }
 pub fn inputHighlight(t: *const ui.ThemeTokens) ui.Color {
-    return t.tokens.color.accent.withAlpha(15);
+    return t.tokens.color.accent.withAlpha(23);
 }
 pub fn selection(t: *const ui.ThemeTokens) ui.Color {
     return t.tokens.color.accent.withAlpha(55);

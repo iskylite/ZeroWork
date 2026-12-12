@@ -887,54 +887,16 @@ pub const Surface = struct {
         self.viewport.setPaintDisplayP3(enabled and alternate and !translucent and paint.p3 != null);
         // All fill geometry is viewport-local. The timestamp gutter is not a cell.
         const start_x = @min(self.bodyX(), width);
-        if (!enabled or width <= start_x or height <= 0) {
+        if (!enabled or !alternate or width <= start_x or height <= 0) {
             for (self.edge_strips) |node| node.setDisplay(.none);
             return;
         }
 
-        const Context = struct {
-            surface: *Surface,
-            projection: *const vt.Projection,
-            paint: *const PaintColors,
-            translucent: bool,
-
-            fn color(ctx: @This(), cells: []const vt.Cell, index: usize) ui.Color {
-                var cell = cells[index];
-                if (cell.width == .wide_tail and index > 0) cell = cells[index - 1];
-                const reverse = ctx.projection.modes.reverse_colors;
-                if (cell.attributes & (1 << 4) != 0) return ctx.paint.resolve(cell.foreground, ctx.paint.defaultInk(!reverse));
-                // A default background never becomes a solid fill over a
-                // translucent canvas, in any screen or reverse mode.
-                if (cell.background == .default and (ctx.translucent or (!reverse and !ctx.projection.modes.alternate_screen))) return ui.Color.TRANSPARENT;
-                return ctx.paint.resolve(cell.background, ctx.paint.defaultInk(reverse));
-            }
-
-            fn cellsFor(ctx: @This(), row: vt.Row) []const vt.Cell {
-                return ctx.projection.cells[row.cell_start .. row.cell_start + row.cell_count];
-            }
-
-            fn horizontal(ctx: @This(), row: vt.Row, strip: *ui.Node, y: f32, extension: f32, start: f32, end: f32) !void {
-                const cells = ctx.cellsFor(row);
-                const cw = ctx.surface.options.cell_width;
-                const base = start + row.presentation.shift_x;
-                var used: usize = 0;
-                var run_start: usize = 0;
-                while (run_start < cells.len) {
-                    const ink = ctx.color(cells, run_start);
-                    var run_end = run_start + 1;
-                    while (run_end < cells.len and ui.Color.eql(ink, ctx.color(cells, run_end))) : (run_end += 1) {}
-                    const x = if (run_start == 0) start else std.math.clamp(base + @as(f32, @floatFromInt(run_start)) * cw, start, end);
-                    const stop = if (run_end == cells.len) end else std.math.clamp(base + @as(f32, @floatFromInt(run_end)) * cw, start, end);
-                    try paintPaddingRun(ctx.surface.cx, strip, &used, ink, ctx.paint.p3 != null, x, y, stop - x, extension);
-                    run_start = run_end;
-                }
-                hideUnusedPadding(strip, used);
-            }
-        };
         for (self.edge_strips) |strip| try absolute(self.cx, strip, 0, 0, width, height);
-        const ctx: Context = .{ .surface = self, .projection = projection, .paint = paint, .translucent = translucent };
-        var first: ?vt.Row = null;
-        var last: ?vt.Row = null;
+        var top_used: usize = 0;
+        var bottom_used: usize = 0;
+        var bottom_start: f32 = 0;
+        var bottom_color = ui.Color.TRANSPARENT;
         var left_used: usize = 0;
         var right_used: usize = 0;
         for (projection.visible_rows) |row| {
@@ -943,26 +905,42 @@ pub const Surface = struct {
             const y = @max(0, row_top);
             const stop = @min(height, row_top + self.options.row_height);
             if (stop <= y) continue;
-            if (first == null) first = row;
-            last = row;
-            const cells = ctx.cellsFor(row);
+            const cells = projection.cells[row.cell_start..][0..row.cell_count];
+            const ink = paddingRowColor(cells, paint, projection.modes.reverse_colors);
+            if (bottom_start == 0)
+                try paintPaddingRun(self.cx, self.edge_strips[0], &top_used, ink, paint.p3 != null, start_x, 0, width - start_x, y);
+            bottom_start = stop;
+            bottom_color = ink;
             const base = start_x + row.presentation.shift_x;
             const left_width = std.math.clamp(base, start_x, width);
             const end = std.math.clamp(base + @as(f32, @floatFromInt(cells.len)) * self.options.cell_width, start_x, width);
-            try paintPaddingRun(self.cx, self.edge_strips[2], &left_used, ctx.color(cells, 0), paint.p3 != null, start_x, y, left_width - start_x, stop - y);
-            try paintPaddingRun(self.cx, self.edge_strips[3], &right_used, ctx.color(cells, cells.len - 1), paint.p3 != null, end, y, width - end, stop - y);
+            try paintPaddingRun(self.cx, self.edge_strips[2], &left_used, ink, paint.p3 != null, start_x, y, left_width - start_x, stop - y);
+            try paintPaddingRun(self.cx, self.edge_strips[3], &right_used, ink, paint.p3 != null, end, y, width - end, stop - y);
         }
+        try paintPaddingRun(self.cx, self.edge_strips[1], &bottom_used, bottom_color, paint.p3 != null, start_x, bottom_start, width - start_x, height - bottom_start);
+        hideUnusedPadding(self.edge_strips[0], top_used);
+        hideUnusedPadding(self.edge_strips[1], bottom_used);
         hideUnusedPadding(self.edge_strips[2], left_used);
         hideUnusedPadding(self.edge_strips[3], right_used);
-        if (first) |top_row| {
-            const bottom_row = last.?;
-            const top_end = @max(0, self.presentationY(top_row.viewport_y));
-            const bottom_start = @min(height, self.presentationY(bottom_row.viewport_y) + self.options.row_height);
-            try ctx.horizontal(top_row, self.edge_strips[0], 0, top_end, start_x, width);
-            try ctx.horizontal(bottom_row, self.edge_strips[1], bottom_start, height - bottom_start, start_x, width);
-        } else {
-            for (self.edge_strips[0..2]) |node| node.setDisplay(.none);
+    }
+
+    // Only extend a uniform TUI row. Mixed rows and default cells already
+    // have the viewport backdrop, so local highlights stay inside the grid.
+    fn paddingRowColor(cells: []const vt.Cell, paint: *const PaintColors, reverse: bool) ui.Color {
+        var ink: ?ui.Color = null;
+        for (cells) |cell| {
+            if (cell.width == .wide_tail) continue;
+            const inverse = cell.attributes & (1 << 4) != 0;
+            if (!inverse and cell.background == .default) return ui.Color.TRANSPARENT;
+            const color = if (inverse)
+                paint.resolve(cell.foreground, paint.defaultInk(!reverse))
+            else
+                paint.resolve(cell.background, paint.defaultInk(reverse));
+            if (ink) |previous| {
+                if (!ui.Color.eql(previous, color)) return ui.Color.TRANSPARENT;
+            } else ink = color;
         }
+        return ink orelse ui.Color.TRANSPARENT;
     }
 
     fn render(self: *Surface, _: i64) !void {
@@ -1490,8 +1468,7 @@ pub const Surface = struct {
         const paint = PaintColors.init(&value.projection.colors, self.displayed_theme, self.effectiveP3(), false);
         const cursor_color = paint.cursorBackground(self.options.cursor);
         if (self.caret_glyph) |glyph| glyph.setDisplay(.none);
-        const cursor_text = paint.cursorInk();
-        const solid_block = self.focused and shape == .block and cursor_text != null;
+        const solid_block = self.focused and shape == .block;
         if (solid_block and self.preedit.len == 0 and self.command_caret_advance == 0) {
             const row = value.projection.visible_rows[cursor.row];
             const cells = value.projection.cells[row.cell_start..][0..row.cell_count];
@@ -1501,7 +1478,10 @@ pub const Surface = struct {
                 const cell = cells[column];
                 if (cell.width == .wide_lead) width *= 2;
                 x -= @as(f32, @floatFromInt(cursor.col - column)) * self.options.cell_width;
-                try self.paintCaretGlyph(cell, value.projection.grapheme(cell), cursor_text.?, cursor_color, width, height, &paint);
+                // Themes without explicit cursor ink still need a readable
+                // glyph under an opaque block, even on a matching background.
+                const cursor_text = paint.cursorInk() orelse colors_math.ensureContrast(paint.defaultInk(false), cursor_color, 4.5, paint.p3 != null);
+                try self.paintCaretGlyph(cell, value.projection.grapheme(cell), cursor_text, cursor_color, width, height, &paint);
             }
         }
         self.caret.setPaintDisplayP3(paint.p3 != null);

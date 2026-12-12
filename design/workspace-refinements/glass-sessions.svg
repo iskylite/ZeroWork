@@ -31,7 +31,7 @@
     <g id="active-tab">
       <rect x="282" y="2" width="282" height="30" rx="15" fill="#fbfff7" stroke="#bccab4" stroke-width=".65" filter="url(#rest)"/>
       <rect x="283" y="3" width="280" height="28" rx="14" fill="none" stroke="url(#shine)"/>
-      <use xlink:href="#session" x="306" y="8"/><use xlink:href="#session" x="300" y="8"/><use xlink:href="#session" x="294" y="8"/>
+      <use xlink:href="#session" x="306" y="8"/><use xlink:href="#session" x="300" y="8"/><use xlink:href="#host" x="303" y="17"/><circle cx="311" cy="23" r="3" fill="#50a356" stroke="#fbfff7"/>
       <text x="336" y="21.5" font-weight="500">ScaleX40-VM01<tspan fill="#86937e" font-weight="400">　/root</tspan></text>
     </g>
     <g opacity=".73">
@@ -58,11 +58,11 @@
   <path id="prompt" d="M-6 -5L-1 0L-6 5M0 5H6" fill="none" stroke="#53644e" stroke-width="1.65" stroke-linecap="round"/>
 </defs>
 <g id="connections" transform="translate(8 47)" font-family="system-ui,PingFang SC,sans-serif">
-  <rect width="217" height="535" rx="12" fill="#f5faf1" fill-opacity=".65" stroke="#ffffff" stroke-opacity=".45"/>
+  <rect width="220" height="535" rx="12" fill="#f5faf1" fill-opacity=".65" stroke="#ffffff" stroke-opacity=".45"/>
   <use xlink:href="#server" x="21" y="21" color="#577553"/>
   <text x="36" y="26" font-weight="550">主机与连接</text>
   <g fill="none" stroke="#62735c" stroke-width="1.5" stroke-linecap="round"><circle cx="165" cy="20" r="5"/><path d="M169 24l4 4M188 21h12M194 15v12"/></g>
-  <use xlink:href="#down" x="16" y="59" color="#825aa0"/><use xlink:href="#down" x="16" y="184" color="#287762"/>
+  <use xlink:href="#down" x="16.5" y="59" color="#825aa0"/><use xlink:href="#down" x="16.5" y="184" color="#287762"/>
   <path id="default-guide" d="M16.5 71V147q0 5 5 5h1" fill="none" stroke="#825aa0" stroke-opacity=".4706" stroke-width="1" stroke-linecap="round"/>
   <path id="scalex40-guide" d="M16.5 196V400q0 5 5 5h1" fill="none" stroke="#287762" stroke-opacity=".4706" stroke-width="1" stroke-linecap="round"/>
   <g fill="#607458" opacity=".1"><rect x="181" y="51" width="22" height="16" rx="5"/><rect x="181" y="176" width="22" height="16" rx="5"/></g>
@@ -77,15 +77,15 @@
   <g transform="translate(0 309)"><use xlink:href="#host" x="32" color="#638095"/><text x="45" y="4.5" font-weight="550">ScaleX40-VM01</text><circle cx="194" r="3" fill="#50a356"/></g>
   <g transform="translate(0 341)"><use xlink:href="#host" x="32" color="#638095"/><text x="45" y="4.5" font-weight="400">ScaleX40-VM02</text></g>
   <g transform="translate(0 373)"><use xlink:href="#host" x="32" color="#638095"/><text x="45" y="4.5" font-weight="400">ScaleX40-VM03</text></g>
-  <g transform="translate(0 405)"><use xlink:href="#host" x="32" color="#638095"/><text x="45" y="4.5" font-weight="400">ScaleX40-VM04</text></g>
+  <g transform="translate(0 405)"><use xlink:href="#host" x="32" color="#638095"/><text x="45" y="4.5" font-weight="400">ScaleX40-VM04</text><g transform="translate(39.5 -7.5)"><circle r="4.6" fill="#c33d36" stroke="#f5faf1" stroke-width=".8"/><text y="0" dominant-baseline="central" text-anchor="middle" style="font-family:Menlo,monospace;font-weight:700;font-size:7.5px;fill:#fff">2</text></g></g>
 
   <path d="M14 493H203" stroke="#70876a" opacity=".17"/>
   <path d="M68 514H80M74 508V520" stroke="#52694b" stroke-width="1.5"/>
   <text x="88" y="519">新建连接</text>
 </g>
-<g id="left-pane" transform="translate(233 47)">
-  <rect width="468" height="535" rx="12" fill="url(#glass)" stroke="#41523d" stroke-opacity=".2" filter="url(#rest)"/>
-  <rect x="1" y="1" width="466" height="533" rx="11" fill="none" stroke="url(#shine)" stroke-width="2"/>
+<g id="left-pane" transform="translate(236 47)">
+  <rect width="465" height="535" rx="12" fill="url(#glass)" stroke="#41523d" stroke-opacity=".2" filter="url(#rest)"/>
+  <rect x="1" y="1" width="463" height="533" rx="11" fill="none" stroke="url(#shine)" stroke-width="2"/>
   <g opacity="1">
     <use xlink:href="#prompt" x="20" y="19"/>
     <text x="33" y="23.5" font-weight="500">ScaleX40-VM01 #1<tspan dx="8" opacity=".62" font-weight="400">/root</tspan></text>
@@ -98,7 +98,7 @@
       <text x="11" y="119">Filesystem      Size  Used Avail Use% Mounted on</text>
       <text x="11" y="136">/dev/vda2        80G   21G   59G  27% /</text>
       <text x="11" y="153">[root@vm01 ~]#</text>
-      <rect x="10" y="140" width="448" height="17" fill="#75ae63" opacity=".09"/>
+      <rect x="10" y="140" width="445" height="17" fill="#75ae63" opacity=".09"/>
       <rect x="119.4" y="142" width="7" height="14" fill="#5ba449" stroke="#5ba449"/>
     </g>
   </g>

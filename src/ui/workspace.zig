@@ -263,6 +263,7 @@ const TabNode = struct {
     connection_dot: ?*ui.Node = null,
     icon_asset: ui.SvgAsset,
     label: *ui.Node,
+    path: ?*ui.Node = null,
     close: *ui.Node,
     tab_id: identity.TabId,
     tab_index: usize,
@@ -1717,7 +1718,7 @@ pub const Workspace = struct {
         for (self.strip_advances.items, 0..) |*advance, ordinal| {
             const tab = &self.model.tabs.items[self.model.visibleAt(ordinal).?];
             // Match the visual line used by native Text's ellipsis check.
-            // Round outward so adding/removing the 76px chrome cannot round
+            // Round outward so adding/removing the tab chrome cannot round
             // a fractional title width down and spuriously truncate it.
             const line = self.cx.text.visualLine(.{ .text = tab.name(), .font_family = if (family != 0) "Inter Variable" else "system", .font_family_id = family, .font_size = tab_styles.title_font, .font_weight = tab_styles.title_weight }) catch {
                 advance.* = @ceil(self.cx.text.measureTextWidth(tab.name(), tab_styles.title_font, tab_styles.title_weight, false));
@@ -1726,10 +1727,9 @@ pub const Workspace = struct {
             advance.* = @ceil(line.width);
         }
         self.header_width = @max(0, self.cx.viewport.width - 2 * @import("shell_styles.zig").layoutMetrics().outer);
-        // The selected tab always keeps its close control, so it holds the
-        // full-control floor while its inactive neighbours compress further.
+        // Keep the active hostname readable while inactive tabs compress.
         const active_index = if (self.model.active) |id| self.model.visibleIndexOf(id) else null;
-        self.strip_geometry = try tab_layout.calculateBudget(self.tab_budget orelse @max(0, self.header_width - 272), self.strip_advances.items, self.strip_widths.items, self.strip_offset, active_index);
+        self.strip_geometry = try tab_layout.calculateBudget(self.tab_budget orelse tab_layout.initialBudget(self.header_width), self.strip_advances.items, self.strip_widths.items, self.strip_offset, active_index);
         if (self.reveal_active) {
             if (self.model.active) |id| {
                 if (self.model.visibleIndexOf(id)) |index| self.strip_geometry.offset = try tab_layout.reveal(self.strip_geometry, self.strip_widths.items, index);
@@ -1869,47 +1869,36 @@ pub const Workspace = struct {
             if (group_id) |id| {
                 const group_color = self.groupTabColor(id) orelse app_theme.current().accent;
                 const back_border = app_theme.baseColors().overlay;
-                const back_far = try ui.box(self.cx, .{
-                    .position = .absolute,
-                    .inset = .{ .left = .{ .px = 10 }, .top = .{ .px = 2 } },
-                    .width = .{ .px = 11 },
-                    .height = .{ .px = 12 },
-                    .background = group_color.withAlpha(115),
-                    .border = .{ .width = 1, .color = back_border, .radius = 3 },
-                    .hit_behavior = .pass_through,
-                }, .{});
-                back_far.meta.ownership.meta.test_id = "tabs.group_stack_far";
-                try icon_slot.appendChild(self.cx.allocator, back_far);
                 const back_mid = try ui.box(self.cx, .{
                     .position = .absolute,
-                    .inset = .{ .left = .{ .px = 6 }, .top = .{ .px = 1.5 } },
-                    .width = .{ .px = 12 },
-                    .height = .{ .px = 13 },
+                    .inset = .{ .left = .{ .px = 7 }, .top = .{ .px = 0 } },
+                    .width = .{ .px = 20 },
+                    .height = .{ .px = 18 },
                     .background = group_color,
-                    .border = .{ .width = 1, .color = back_border, .radius = 3.5 },
+                    .border = .{ .width = 1, .color = back_border, .radius = 5 },
                     .hit_behavior = .pass_through,
                 }, .{});
                 back_mid.meta.ownership.meta.test_id = "tabs.group_stack_back";
                 try icon_slot.appendChild(self.cx.allocator, back_mid);
                 const front_card = try ui.box(self.cx, .{
                     .position = .absolute,
-                    .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 1 } },
-                    .width = .{ .px = 14 },
-                    .height = .{ .px = 14 },
-                    .background = app_theme.current().surface_1.withAlpha(255),
-                    .border = .{ .width = 1, .color = app_theme.current().border, .radius = 4 },
+                    .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 } },
+                    .width = .{ .px = 21 },
+                    .height = .{ .px = 18 },
+                    .background = if (tab_icon_asset.icon_id == ui.icons.terminal.icon_id) ui.Color.hex(0x354239) else app_theme.current().surface_1.withAlpha(255),
+                    .border = .{ .width = 1, .color = back_border, .radius = 5 },
                     .align_items = .center,
                     .justify = .center,
                     .hit_behavior = .pass_through,
                 }, .{});
                 front_card.meta.ownership.meta.test_id = "tabs.group_stack_front";
-                type_icon = try ui.iconTint(self.cx, tab_icon_asset, icon_color, .{ .width = .{ .px = 10 }, .height = .{ .px = 10 } });
+                type_icon = try ui.iconTint(self.cx, tab_icon_asset, if (tab_icon_asset.icon_id == ui.icons.terminal.icon_id) ui.Color.hex(0x9aefb9) else icon_color, .{ .width = .{ .px = 14 }, .height = .{ .px = 14 } });
                 type_icon.meta.ownership.meta.test_id = "tabs.type_icon";
                 try front_card.appendChild(self.cx.allocator, type_icon);
                 try front_card.appendChild(self.cx.allocator, number);
                 try icon_slot.appendChild(self.cx.allocator, front_card);
                 // Aggregate health badge on the stack's lower-right corner.
-                const group_dot = try ui.box(self.cx, .{ .position = .absolute, .inset = .{ .left = .{ .px = 15 }, .top = .{ .px = 8 } }, .width = .{ .px = 7 }, .height = .{ .px = 7 }, .background = self.tabConnectionColor(model_tab.id), .border = .{ .width = 1, .color = app_theme.baseColors().overlay, .radius = 3.5 }, .hit_behavior = .pass_through }, .{});
+                const group_dot = try ui.box(self.cx, .{ .position = .absolute, .inset = .{ .left = .{ .px = 20 }, .top = .{ .px = 11 } }, .width = .{ .px = 7 }, .height = .{ .px = 7 }, .background = self.tabConnectionColor(model_tab.id), .border = .{ .width = 1, .color = app_theme.baseColors().overlay, .radius = 3.5 }, .hit_behavior = .pass_through }, .{});
                 group_dot.meta.ownership.meta.test_id = "tabs.group.connection.state";
                 try icon_slot.appendChild(self.cx.allocator, group_dot);
                 connection_dot = group_dot;
@@ -1930,9 +1919,23 @@ pub const Workspace = struct {
             const title = try ui.text(self.cx, self.model.tabs.items[index].name(), label_style);
             title.meta.ownership.meta.test_id = "tabs.title";
             const title_left = tab_styles.titleLeft(group_id != null);
-            const title_width = if (group_id != null) tab_styles.groupTitleWidth(width) else tab_styles.titleWidth(width);
+            // Keep both slots stable as the close control appears. A long
+            // hostname takes priority and can reclaim the entire path slot.
+            const available = if (group_id != null) tab_styles.groupTitleWidth(width) else tab_styles.titleWidth(width);
+            const title_width = @min(available, self.strip_advances.items[ordinal] + 2);
             title.setStyleInline(self.allocator, .{ .position = .absolute, .inset = .{ .left = .{ .px = title_left }, .top = .{ .px = tab_styles.title_top } }, .width = .{ .px = title_width }, .height = .{ .px = 18 }, .overflow_hidden = true });
             try tab_box.appendChild(self.cx.allocator, title);
+            const path_width = available - title_width - 4;
+            const path = if (path_width >= 16) blk: {
+                var style = label_style;
+                style.font_weight = 400;
+                style.color = app_theme.current().fg_3;
+                const cwd = try ui.text(self.cx, "", style);
+                cwd.meta.ownership.meta.test_id = "tabs.path";
+                cwd.setStyleInline(self.allocator, .{ .position = .absolute, .inset = .{ .left = .{ .px = title_left + title_width + 4 }, .top = .{ .px = tab_styles.title_top } }, .width = .{ .px = path_width }, .height = .{ .px = 18 }, .overflow_hidden = true, .hit_behavior = .pass_through });
+                try tab_box.appendChild(self.allocator, cwd);
+                break :blk cwd;
+            } else null;
             const close_ctx = try self.newTabClickCtx(index);
             const close = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.x, .icon_size = @as(f32, 12), .icon_tint = self.palette.fg_muted, .a11y_label = if (group_id != null) "关闭组内全部会话" else "关闭页签", .base_style = tab_styles.close(width), .on_click = ui.Cx.simpleHandler(onCloseTabTrampoline, close_ctx) }).mount(scope, self.cx);
             // Button's recipe resolves chrome but does not forward positioning.
@@ -1941,17 +1944,16 @@ pub const Workspace = struct {
             close.behavior.events.capture_context = close_ctx;
             close.behavior.events.on_event_capture = onCloseControlEvent;
             try @import("icon_button_feedback.zig").Binding.attach(self.cx, scope, close);
-            const close_visible = tab_styles.showsClose(width, active, false);
-            close.setOpacity(if (close_visible) 1 else 0);
-            close.setHitTestVisible(close_visible);
-            close.setFocusable(close_visible);
+            close.setOpacity(0);
+            close.setHitTestVisible(false);
+            close.setFocusable(false);
             try tab_box.appendChild(self.cx.allocator, close);
             try tooltip.trigger.appendChild(self.cx.allocator, tab_box);
             try holder.appendChild(self.cx.allocator, tooltip.wrapper);
             try content.appendChild(self.cx.allocator, holder);
             const drag = try ui.interaction.drag.Binding.attach(scope, self.cx, holder, .{ .axis = .both, .activation_distance = 5 }, onTabDrag, select_ctx);
             select_ctx.drag_binding = drag;
-            try self.tab_nodes.append(self.allocator, .{ .node = tab_box, .holder = holder, .icon = number, .type_icon = type_icon, .connection_dot = connection_dot, .icon_asset = tab_icon_asset, .label = title, .close = close, .tab_id = model_tab.id, .tab_index = index, .select_ctx = select_ctx, .close_ctx = close_ctx });
+            try self.tab_nodes.append(self.allocator, .{ .node = tab_box, .holder = holder, .icon = number, .type_icon = type_icon, .connection_dot = connection_dot, .icon_asset = tab_icon_asset, .label = title, .path = path, .close = close, .tab_id = model_tab.id, .tab_index = index, .select_ctx = select_ctx, .close_ctx = close_ctx });
         }
         if (overflow) {
             _ = try self.stripControl(scope, row, ui.icons.chevron_right, "向右滚动页签", "tabs.scroll_right", 24, !self.strip_geometry.can_scroll_right, scrollRight);
@@ -1966,6 +1968,7 @@ pub const Workspace = struct {
             self.picker_view = picker_view;
         }
         self.refreshCommandIcons();
+        self.refreshTabPaths();
         self.refreshNotificationAttention();
         self.cx.requestRedraw();
     }
@@ -2093,6 +2096,20 @@ pub const Workspace = struct {
             .normal => if (tab.file_ready or tab.runtime != null) c.ok else c.fg_3,
         };
     }
+    /// Read the same snapshot as the pane header. Never poll a remote
+    /// runtime here or rebuild the tab tree on a directory change.
+    fn refreshTabPaths(self: *Workspace) void {
+        for (self.tab_nodes.items) |node| {
+            const path = node.path orelse continue;
+            const session = if (self.groupIdByTab(node.tab_id)) |id| blk: {
+                const view = self.groupView(id) orelse break :blk null;
+                break :blk self.sessionTab(view.focused orelse break :blk null);
+            } else if (self.tabIndexById(node.tab_id)) |index| self.tabs.items[index] else null;
+            const dir = if (session) |tab| tab.paneDirectory() else "";
+            if (!std.mem.eql(u8, path.getText().?.content, dir)) path.setTextContent(self.allocator, dir) catch continue;
+        }
+    }
+
     fn refreshTabIconTints(self: *Workspace) void {
         for (self.tab_nodes.items) |node| {
             if (node.connection_dot) |indicator| {
@@ -2100,7 +2117,7 @@ pub const Workspace = struct {
                 if (!ui.Color.eql(indicator.getBackground(), color)) indicator.setBackground(color);
             }
             if (node.type_icon.getIcon()) |icon| {
-                const tint = session_icon.tabTint(.normal, node.icon_asset);
+                const tint = if (node.icon_asset.icon_id == ui.icons.terminal.icon_id and self.groupIdByTab(node.tab_id) != null) ui.Color.hex(0x9aefb9) else session_icon.tabTint(.normal, node.icon_asset);
                 if (!ui.Color.eql(icon.tint, tint)) _ = node.type_icon.setTint(tint);
             }
         }
@@ -2288,16 +2305,9 @@ pub const Workspace = struct {
     pub fn finishRecentTabSwitch(self: *Workspace) void {
         self.model.finishRecentSwitch();
     }
-    fn closeVisible(self: *Workspace, cell: *ClickCtx, _: bool) void {
+    fn closeVisible(self: *Workspace, cell: *ClickCtx, show: bool) void {
         for (self.tab_nodes.items) |*node| if (node.tab_id == cell.tab_id) {
             const active = self.model.active == node.tab_id;
-            const width = switch (node.node.style.width) {
-                .px => |value| value,
-                else => 0,
-            };
-            // A compressed inactive tab hides its close control until hover;
-            // the selected tab always keeps it.
-            const show = tab_styles.showsClose(width, active, cell.hovered);
             node.close.setOpacity(if (show) 1 else 0);
             node.close.setHitTestVisible(show);
             node.close.setFocusable(show);
@@ -3335,6 +3345,27 @@ pub const Workspace = struct {
         return false;
     }
 
+    /// A member's tab is owned by the group. Select its pane directly and
+    /// restore the tiled view first if another member was maximized.
+    pub fn focusGroupSession(self: *Workspace, id: u32, session: u64) void {
+        if (self.active_group_view != id or self.groupClosing(id)) return;
+        const view = self.groupView(id) orelse return;
+        if (view.tree.find(session) == null) return;
+        const index = self.tabIndex(session) orelse return;
+        if (self.tabs.items[index].closing) return;
+        if (view.zoomed != null and view.zoomed != session) {
+            view.zoomed = null;
+            view.before_zoom = null;
+            view.focused = session;
+            self.cx.clearFocus();
+            self.group_present_pending = true;
+        } else {
+            self.selectGroupMember(id, index);
+            self.focusGroupMemberContent(index);
+        }
+        self.cx.requestRedraw();
+    }
+
     fn selectGroupMember(self: *Workspace, group: u32, index: usize) void {
         self.active_tab = index;
         const view = self.groupView(group) orelse return;
@@ -3433,9 +3464,11 @@ pub const Workspace = struct {
         fn hovering(self: *@This(), on: bool) void {
             const pill = self.caption orelse return;
             const grip = pill.children.items[0];
-            grip.children.items[0].setDisplay(if (on) .none else .flex);
-            grip.children.items[1].setDisplay(if (on) .flex else .none);
-            pill.setBackground(if (on) app_theme.current().fg_1.withAlpha(17) else ui.Color.TRANSPARENT);
+            const dragging = if (self.workspace.groupView(self.group)) |view| view.drag_source == self.session else false;
+            const show_move = on or dragging;
+            grip.children.items[0].setDisplay(if (show_move) .none else .flex);
+            grip.children.items[1].setDisplay(if (show_move) .flex else .none);
+            pill.setBackground(if (show_move) app_theme.current().fg_1.withAlpha(if (dragging) 32 else 17) else ui.Color.TRANSPARENT);
         }
         fn open(self: *@This()) void {
             const roster = self.workspace.group_roster orelse return;
@@ -3491,6 +3524,7 @@ pub const Workspace = struct {
             if (e.phase == .start) {
                 if (w.groupClosing(self.group) or view.zoomed != null) return;
                 view.drag_source = self.session;
+                self.hovering(true);
                 if (view.floatingIndex(self.session)) |i| self.original = view.floating.items[i].rect;
             }
             if (view.drag_source != self.session) return;
@@ -3501,6 +3535,7 @@ pub const Workspace = struct {
             defer if (e.phase == .end or cancelled) {
                 view.drag_source = null;
                 view.drag_target = null;
+                if (self.caption) |pill| self.hovering(if (w.cx.hovered_node) |node| node.isDescendantOf(pill) else false);
             };
             if (view.floatingIndex(self.session)) |i| {
                 var rect = self.original;
@@ -3639,6 +3674,21 @@ pub const Workspace = struct {
         }
     }
 
+    /// Keep the split tree untouched so docking restores the original
+    /// proportions. A tall or narrow tile supplies only the initial center.
+    fn initialFloat(source: ui.ComputedRect, area: ui.ComputedRect) ui.ComputedRect {
+        const w = @min(area.w, @max(228, @round(area.w * 0.52)));
+        const h = @min(area.h, @max(108, @round(area.h * 0.5)));
+        const x_inset = @min(16, (area.w - w) / 2);
+        const y_inset = @min(16, (area.h - h) / 2);
+        return group_view.View.Float.constrain(.{
+            .x = std.math.clamp(@round(source.x + (source.w - w) / 2), x_inset, area.w - w - x_inset),
+            .y = std.math.clamp(@round(source.y + (source.h - h) / 2), y_inset, area.h - h - y_inset),
+            .w = w,
+            .h = h,
+        }, area);
+    }
+
     fn togglePane(self: *Workspace, view: *group_view.View, session: u64, zoom: bool) !void {
         if (view.tree.find(session) == null or self.groupClosing(view.id)) return;
         const root = view.root orelse return;
@@ -3658,7 +3708,7 @@ pub const Workspace = struct {
             if (view.tree.count() <= view.floating.items.len + 1) return;
             const source = if (view.zoomed == session) view.before_zoom orelse return else frame;
             if (source.w <= 0 or source.h <= 0 or area.w <= 0 or area.h <= 0) return;
-            try view.floating.append(self.allocator, .{ .session = session, .rect = group_view.View.Float.constrain(source, area) });
+            try view.floating.append(self.allocator, .{ .session = session, .rect = initialFloat(source, area) });
             view.zoomed = null;
         }
         if (view.zoomed == null) view.before_zoom = null;
@@ -3704,6 +3754,12 @@ pub const Workspace = struct {
         controls: *ui.Node,
         last_cwd: f64 = -1000,
         control_width: f32 = 24,
+        caption_layout: @import("pane_caption.zig").Caption = .{},
+
+        fn controlInk(selected: bool) ?ui.Color {
+            return if (selected) app_theme.current().ok_ink else app_theme.current().fg_2;
+        }
+
         fn afterLayout(raw: *anyopaque, _: u8, _: bool) ui.AfterLayoutResult {
             const self: *@This() = @ptrCast(@alignCast(raw));
             const w = self.workspace;
@@ -3721,7 +3777,7 @@ pub const Workspace = struct {
             }
             // Preserve the title and all five targets in narrow splits. At
             // ordinary widths the fixed 24pt hit areas never move on hover.
-            const width = std.math.clamp(@floor((bounds.w - 56) / 5), 16, 24);
+            const width = std.math.clamp(@floor((bounds.w - 144) / 5), 16, 24);
             if (visible and self.control_width != width) {
                 self.control_width = width;
                 self.controls.setStyleInline(w.allocator, .{ .width = .{ .px = width * 5 } });
@@ -3742,10 +3798,9 @@ pub const Workspace = struct {
             };
             var title_buffer: [96]u8 = undefined;
             const caption = tab.paneTitle(&title_buffer);
-            if (!std.mem.eql(u8, self.title.getText().?.content, caption)) {
-                self.title.setTextContent(w.allocator, caption) catch return .done;
-                changed = true;
-            }
+            // Header insets, terminal glyph and the trailing drag padding.
+            const room = @max(0, @floor(bounds.w) - 18 - 24 - 6 - width * 5);
+            if (self.caption_layout.sync(w.cx, self.title, self.path, caption, tab.titleSlice().len, room) catch false) changed = true;
             if (tab.terminal != null and !tab.closing and w.cx.frame_time_ms - self.last_cwd >= 750) {
                 self.last_cwd = w.cx.frame_time_ms;
                 const value = if (tab.local) blk: {
@@ -3810,6 +3865,7 @@ pub const Workspace = struct {
             const tint = if (terminal_caption or i == 1) c.fg_1 else session_icon.tabTint(.normal, asset);
             const icon = try ui.iconTint(self.cx, asset, tint, .{ .width = .{ .px = 15 }, .height = .{ .px = 15 } });
             icon.setStyleInline(a, .{ .hit_behavior = .pass_through });
+            if (terminal_caption or i == 1) app_theme.bindInk(icon, "fg_1");
             if (i == 1) icon.setDisplay(.none);
             try grip.appendChild(a, icon);
         }
@@ -3820,10 +3876,13 @@ pub const Workspace = struct {
         var title_buffer: [96]u8 = undefined;
         const title = try ui.text(self.cx, tab.paneTitle(&title_buffer), title_style);
         title.meta.ownership.meta.test_id = "groups.pane.title";
-        title.setStyleInline(a, .{ .min_width = 0, .flex_shrink = 1, .overflow_hidden = true, .hit_behavior = .pass_through });
+        app_theme.bindInk(title, "fg_1");
+        title.setStyleInline(a, .{ .min_width = 0, .flex_shrink = 0, .overflow_hidden = true, .hit_behavior = .pass_through });
         try pill.appendChild(a, title);
         title_style.font_weight = 400;
-        const path = try ui.text(self.cx, "", title_style);
+        const path = try ui.text(self.cx, tab.paneDirectory(), title_style);
+        path.meta.ownership.meta.test_id = "groups.pane.path";
+        app_theme.bindInk(path, "fg_1");
         path.setStyleInline(a, .{ .min_width = 0, .flex_shrink = 1, .overflow_hidden = true, .margin = .{ .left = 8 }, .hit_behavior = .pass_through });
         path.setOpacityRaw(0.62);
         try pill.appendChild(a, path);
@@ -3851,7 +3910,7 @@ pub const Workspace = struct {
             var style = group_styles.control();
             const selected = (i == 2 and floating) or (i == 3 and zoomed);
             if (selected) style.background = c.ok_ink.withAlpha(24);
-            const button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = icon, .icon_size = @as(f32, 15), .icon_tint = if (selected) c.ok_ink else c.fg_2, .a11y_label = label, .base_style = style, .disabled = disabled, .on_click = self.cx.on(GroupCell, action, GroupCell.act) }).mount(scope, self.cx);
+            const button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = icon, .icon_size = @as(f32, 15), .icon_tint = try app_theme.paintSignal(?ui.Color, self.cx, scope, GroupHeader.controlInk, .{selected}), .a11y_label = label, .base_style = style, .disabled = disabled, .on_click = self.cx.on(GroupCell, action, GroupCell.act) }).mount(scope, self.cx);
             button.meta.ownership.meta.test_id = try std.fmt.bufPrint(&action.test_id, "{s}.{s}.{d}", .{ if (view != null) "groups" else "terminal", name, tab.id });
             button.setStyleInline(a, .{ .padding = .{} });
             button.setOpacityRaw(if (disabled) 0.20 else if (selected) 1 else 0.64);
@@ -7109,6 +7168,7 @@ pub const Workspace = struct {
             }
             workspace.refreshHistoryTabIcons();
             workspace.refreshTabIconTints();
+            workspace.refreshTabPaths();
             workspace.refreshNotificationAttention();
             workspace.drainCloseReceipts();
             if (workspace.shortcut_close) |target| {
@@ -7378,6 +7438,7 @@ test "tab grouping native drop preserves target conversation and refreshes exist
 }
 
 test {
+    _ = @import("pane_caption.zig");
     _ = ai_tab_grouping;
 }
 
@@ -7471,6 +7532,7 @@ test "first tab resizes an already laid out empty title strip" {
     const owner: identity.ContentOwner = .{ .session = .{ .session_id = @fromBackingInt(91) } };
     var tab: SessionTab = .{ .id = 91, .tab_id = tab_id, .content_owner = owner, .host_id = 1, .host_index = 0, .host_snapshot = undefined, .root = root, .terminal = undefined };
     tab.setTitle("Local Terminal");
+    tab.setPaneDirectory("/root");
     try workspace.model.append(tab_id, owner, tab.titleSlice());
     try workspace.tabs.append(allocator, &tab);
     try workspace.renderTabBar();
@@ -7486,7 +7548,20 @@ test "first tab resizes an already laid out empty title strip" {
     try std.testing.expect(title_rect.w >= @as(f32, 52.676));
     try std.testing.expectEqual(tab_styles.title_font, workspace.tab_nodes.items[0].label.getText().?.font_size);
     try std.testing.expectEqual(tab_styles.title_weight, workspace.tab_nodes.items[0].label.getText().?.font_weight);
-    const close_rect = workspace.tab_nodes.items[0].close.globalRect();
+    const entry = workspace.tab_nodes.items[0];
+    const path = entry.path.?;
+    try std.testing.expectEqualStrings("/root", path.getText().?.content);
+    tab.setPaneDirectory("/very/long/path/that/cannot/move/the/hostname/across/the/close/button");
+    workspace.refreshTabPaths();
+    try std.testing.expectEqualStrings(tab.paneDirectory(), path.getText().?.content);
+    try std.testing.expectEqual(@as(f32, 0), entry.close.getOpacity());
+    cx.handleMouseMove(tab_rect.x + 20, tab_rect.y + 15);
+    cx.layout();
+    try std.testing.expectEqual(@as(f32, 1), entry.close.getOpacity());
+    try std.testing.expectEqualDeep(title_rect, entry.label.globalRect());
+    const close_rect = entry.close.globalRect();
+    try std.testing.expect(path.globalRect().x >= title_rect.x + title_rect.w);
+    try std.testing.expect(path.globalRect().x + path.globalRect().w <= close_rect.x - 6);
     try std.testing.expect(title_rect.x + title_rect.w <= close_rect.x - 6);
     try std.testing.expectApproxEqAbs(tab_rect.x + tab_rect.w - 26, close_rect.x, 0.01);
     try std.testing.expectApproxEqAbs(tab_rect.y + (tab_styles.height - 20) / 2, close_rect.y, 0.01);
@@ -8010,6 +8085,7 @@ test "revealing an overflow tab refreshes arrows for the actual viewport" {
     defer workspace.strip_advances.deinit(allocator);
     workspace.font_family_resolver = null;
     workspace.strip_offset = 0;
+    workspace.tab_budget = null;
     for (1..11) |id| try workspace.model.append(@fromBackingInt(id), .{ .session = .{ .session_id = @fromBackingInt(id) } }, "long terminal session title");
     cx.setViewport(860, 480);
     workspace.reveal_active = true;
@@ -9179,6 +9255,8 @@ test "mixed tab group identity unifies drag cursor rollback ordinals picker and 
     const drag_rect = workspace.tab_nodes.items[1].node.globalRect();
     const target_rect = workspace.tab_nodes.items[0].node.globalRect();
     const close_rect = workspace.tab_nodes.items[1].close.globalRect();
+    cx.handleMouseMove(drag_rect.x + 30, drag_rect.y + 15);
+    cx.layout();
     cx.handleMouseMove(close_rect.x + close_rect.w / 2, close_rect.y + close_rect.h / 2);
     try std.testing.expectEqual(ui.CursorShape.pointer, cx.current_cursor);
     cx.handleMouseMove(drag_rect.x + drag_rect.w / 2, drag_rect.y + 15);
@@ -9268,8 +9346,8 @@ test "mixed tab group identity unifies drag cursor rollback ordinals picker and 
     const marker = stack_back orelse return error.MissingGroupStackBack;
     try std.testing.expect(stack_front != null);
     try std.testing.expectEqual(ui.Color.hex(0x67b88b), marker.getBackground());
-    try std.testing.expectApproxEqAbs(@as(f32, 12), marker.globalRect().w, 0.01);
-    try std.testing.expectApproxEqAbs(@as(f32, 13), marker.globalRect().h, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 20), marker.globalRect().w, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 18), marker.globalRect().h, 0.01);
     // Actual pointer events must reach the holder's drag binding through the tab.
     const source_rect = workspace.tab_nodes.items[2].node.globalRect();
     const group_rect = group_node.globalRect();
@@ -9547,11 +9625,26 @@ test "group session creation new and duplicate preserve group without duplicate 
     try std.testing.expectEqual(@as(usize, 5), toolbar.children.items.len);
     for (toolbar.children.items, 0..) |button, i| try std.testing.expectEqual(i >= 2, button.behavior.interaction.a11y.?.disabled);
     cx.layout();
+    solo_tab.setTitle("ScaleX40-VM01");
+    cx.advanceFrameClock();
+    _ = cx.render();
+    const solo_caption = solo_header.children.items[0].children.items[0];
+    const solo_title = solo_caption.children.items[1];
+    const solo_path = solo_caption.children.items[2];
+    try solo_path.setTextContent(allocator, "/root");
+    cx.layout();
+    var title_buf: [96]u8 = undefined;
+    const full_title = solo_tab.paneTitle(&title_buf);
+    try std.testing.expectEqualStrings(full_title, solo_title.getText().?.content);
+    const before_hover = solo_title.globalRect();
+    try std.testing.expect(before_hover.w >= @ceil(cx.text.measureTextWidth(full_title, 13, 500, false)));
+    try std.testing.expect(solo_path.globalRect().x >= before_hover.x + before_hover.w + 7);
     const solo_bounds = solo_header.globalRect();
     cx.handleMouseMove(solo_bounds.x + 22, solo_bounds.y + 19);
     cx.advanceFrameClock();
     _ = cx.render();
     try std.testing.expectEqual(ui.icons.terminal.icon_id.?, Workspace.paneLogo(solo_header).getIcon().?.icon_id);
+    try std.testing.expectEqual(before_hover, solo_title.globalRect());
     for (toolbar.children.items) |button| {
         const frame = button.globalRect();
         var glyph = button;
@@ -9872,6 +9965,10 @@ test "mixed session group mounts terminal file KVM and future content and retain
     }
     for (tabs, view.panes.items) |tab, pane| try std.testing.expect(tab.root.parent == pane.node);
     try std.testing.expect(kvm.presented);
+    workspace.focusGroupSession(group.id, tabs[1].id);
+    try std.testing.expectEqual(tabs[1].id, workspace.foregroundSession().?);
+    try std.testing.expect(cx.focus_manager.getFocused() == tabs[1].root);
+    workspace.focusGroupSession(group.id, tabs[0].id);
     const presentation_changes = kvm.presentation_changes;
     // Selecting a member through its header must hand keyboard input to the
     // same member; the visual active-member marker alone is insufficient.
@@ -9914,8 +10011,10 @@ test "mixed session group mounts terminal file KVM and future content and retain
     const sy = dir.y + dir.h / 2;
     cx.handleMouseMove(sx, sy);
     try std.testing.expectEqual(ui.CursorShape.grab, cx.current_cursor);
+    const hover_alpha = pill.getBackground().a;
     cx.handleMouseDown(sx, sy, .{});
     cx.handleMouseMove(sx + 12, sy + 10);
+    try std.testing.expect(pill.getBackground().a > hover_alpha);
     cx.layout();
     const ghost = view.drag_label.?;
     try std.testing.expectEqual(ui.icons.terminal.icon_id.?, ghost.children.items[0].getIcon().?.icon_id);
@@ -9959,6 +10058,7 @@ test "mixed session group mounts terminal file KVM and future content and retain
     try cwd.setTextContent(a, "/a/very/long/path/inside/a/narrow/split/that/would/normally/push/actions/out/of/the/header");
     cx.layout();
     const bounded = cwd.globalRect();
+    try std.testing.expectEqual(member_title, pill.children.items[1].globalRect());
     const still_last = controls.children.items[4].globalRect();
     try std.testing.expect(bounded.x + bounded.w <= controls.globalRect().x + 0.5);
     try std.testing.expectApproxEqAbs(edge.x + edge.w - 8, still_last.x + still_last.w, 0.1);
@@ -9997,17 +10097,22 @@ test "mixed session group mounts terminal file KVM and future content and retain
     if (app_theme.surfaceStyle() == .use_theme) {
         try std.testing.expect(floating.style.glass_params() == null);
     } else {
-        try std.testing.expectEqualDeep(app_theme.floatingPaneGlass(), floating.style.glass_params().?);
+        try std.testing.expectEqualDeep(app_theme.floatingTerminalGlass(), floating.style.glass_params().?);
         try std.testing.expect(!floating.style.glass_params().?.capture_current_target);
     }
     try std.testing.expectEqual(@import("shell_styles.zig").workspaceBorder(), floating.style.border);
     try std.testing.expect(floating.getBackground().a >= 224);
     cx.layout();
-    try std.testing.expectEqual(live_bounds, floating.globalRect());
+    const projected = floating.globalRect();
+    const workspace_bounds = view.root.?.globalRect();
+    try std.testing.expectEqual(@round(workspace_bounds.w * 0.52), projected.w);
+    try std.testing.expectEqual(@round(workspace_bounds.h * 0.5), projected.h);
+    try std.testing.expect(projected.x >= workspace_bounds.x + 16 and projected.x + projected.w <= workspace_bounds.x + workspace_bounds.w - 16);
+    try std.testing.expect(projected.y >= workspace_bounds.y + 16 and projected.y + projected.h <= workspace_bounds.y + workspace_bounds.h - 16);
     const initial = view.floating.items[0].rect;
     const handle = floating.children.items[0].children.items[0].children.items[0].globalRect();
-    try std.testing.expectApproxEqAbs(live_bounds.y + 8, handle.y, 0.1);
-    try std.testing.expectApproxEqAbs(live_bounds.x + 10, handle.x, 0.1);
+    try std.testing.expectApproxEqAbs(projected.y + 8, handle.y, 0.1);
+    try std.testing.expectApproxEqAbs(projected.x + 10, handle.x, 0.1);
     const hx = handle.x + handle.w / 2;
     const hy = handle.y + handle.h / 2;
     cx.handleMouseMove(hx, hy);
@@ -10072,7 +10177,7 @@ test "mixed session group mounts terminal file KVM and future content and retain
     try std.testing.expectApproxEqAbs(original_width, view.panes.items[1].node.globalRect().w, 0.1);
     try std.testing.expect(live.parent == view.panes.items[1].node and live == tabs[1].root);
     try std.testing.expect(ticket.matches(tabs[1].ticket()));
-    // Floating from zoom must restore the tile's last frame.
+    // Floating from zoom uses the same tile center; docking restores its frame.
     const tiled_bounds = view.panes.items[1].node.globalRect();
     try workspace.togglePane(view, tabs[1].id, true);
     try workspace.presentGroup(view);
@@ -10093,10 +10198,11 @@ test "mixed session group mounts terminal file KVM and future content and retain
     try workspace.presentGroup(view);
     cx.advanceFrameClock();
     _ = cx.render();
-    try std.testing.expectEqual(tiled_bounds, view.panes.items[1].node.globalRect());
+    try std.testing.expectEqual(projected, view.panes.items[1].node.globalRect());
     try workspace.togglePane(view, tabs[1].id, false);
     try workspace.presentGroup(view);
     cx.layout();
+    try std.testing.expectEqual(tiled_bounds, view.panes.items[1].node.globalRect());
     cx.setFocus(tabs[1].terminal.?.root);
     try roster.leave("Mixed", tabs[4].id);
     try workspace.dockGroupMember(group.id, tabs[0].id, tabs[1].id, .top);

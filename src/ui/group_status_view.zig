@@ -75,6 +75,8 @@ const Row = struct {
     box: *ui.Node = undefined,
     icon: *ui.Node = undefined,
     name: *ui.Node = undefined,
+    number: *ui.Node = undefined,
+    current: bool = false,
     path: *ui.Node = undefined,
     address: *ui.Node = undefined,
     state: *ui.Node = undefined,
@@ -136,7 +138,7 @@ pub const View = struct {
             .trigger = .manual,
             .close_on_outside_click = true,
             .anchor = .{ .virtual = .{ .ctx = self, .getRect = anchor } },
-            .position = .top_start,
+            .position = .bottom_start,
             .width = S.width,
             .max_width = S.width,
             .max_height = S.height(S.visible_rows, true, true),
@@ -211,6 +213,8 @@ pub const View = struct {
             const name_row = try ui.box(self.cx, S.nameRow(), .{});
             row.name = try ui.text(self.cx, "", S.name());
             try name_row.appendChild(allocator, row.name);
+            row.number = try ui.text(self.cx, "", S.name());
+            try name_row.appendChild(allocator, row.number);
             row.path = try ui.text(self.cx, "", S.path());
             row.path.setStyleInline(allocator, .{ .width = .fill(), .min_width = 0, .height = .{ .px = 18 }, .overflow_hidden = true });
             try name_row.appendChild(allocator, row.path);
@@ -273,6 +277,7 @@ pub const View = struct {
     pub fn update(self: *View, snapshot: Snapshot) !void {
         const current = self.snapshot orelse return error.GroupNotVisible;
         if (current.group_id != snapshot.group_id) return error.GroupChanged;
+        if (std.meta.eql(current, snapshot)) return;
         self.snapshot = snapshot;
         self.dirty = true;
         self.cx.requestRedraw();
@@ -319,7 +324,7 @@ pub const View = struct {
             self.dismiss();
             return;
         };
-        if (trigger.style.display == .none) {
+        if (!trigger.isDisplayedInTree()) {
             self.dismiss();
             return;
         }
@@ -373,6 +378,7 @@ pub const View = struct {
         for (self.counts, inks) |node, ink| node.setTextColor(ink);
         for (&self.rows) |*row| {
             row.name.setTextColor(c.fg_1);
+            row.number.setTextColor(c.fg_1);
             row.path.setTextColor(c.fg_3);
             row.address.setTextColor(c.fg_3);
             row.latency.setTextColor(c.fg_3);
@@ -412,17 +418,29 @@ pub const View = struct {
             const style = stateStyle(member.state);
             const asset = if (member.terminal) ui.icons.terminal else ui.icons.monitor;
             row.icon.setIcon(.{ .icon_id = asset.icon_id.?, .rep = asset.pickRep(S.icon_size).?, .tint = S.theme.current().fg_2 });
-            row.box.setBackground(if (member.current) S.currentRow() else if (self.hovered != null and self.hovered.? == index) S.rowHover() else ui.Color.TRANSPARENT);
-            try row.name.setTextContent(allocator, if (member.name.slice().len == 0) "未知" else member.name.slice());
+            row.current = member.current;
+            self.paintRow(index);
+            const name = if (member.name.slice().len == 0) "未知" else member.name.slice();
+            try row.name.setTextContent(allocator, name);
             const with_path = member.path.slice().len != 0;
-            row.name.setStyleInline(allocator, S.nameBox(panel_width, with_path));
+            // The session number is a separate, nonshrinking run. Long host names
+            // may ellipsize, but two sessions on the same host stay distinguishable.
+            const number = try std.fmt.bufPrint(&buffer, "#{d}", .{member.pane_id});
+            try row.number.setTextContent(allocator, number);
+            const font = S.name();
+            // Keep a small shaping allowance for the fractional popover anchor.
+            // On Retina, the rendered run can exceed the measured advance.
+            const name_width = @ceil(self.cx.text.measureTextWidth(name, font.font_size, font.font_weight, false)) + 4;
+            const number_width = @ceil(self.cx.text.measureTextWidth(number, font.font_size, font.font_weight, false)) + 1;
+            row.number.setStyleInline(allocator, S.numberBox(number_width));
+            row.name.setStyleInline(allocator, S.nameBox(panel_width, name_width, number_width, with_path));
             row.path.setDisplay(if (with_path) .flex else .none);
             try row.path.setTextContent(allocator, member.path.slice());
             try row.address.setTextContent(allocator, if (member.address.slice().len == 0) "—" else member.address.slice());
             try row.state.setTextContent(allocator, style.label);
             row.state.setTextColor(style.ink);
             try row.latency.setTextContent(allocator, if (member.state == .online and member.latency_ms != null) try std.fmt.bufPrint(&buffer, "{d} ms", .{member.latency_ms.?}) else "—");
-            const label = std.fmt.bufPrint(&row.label, "{s}{s} {s} · {s}", .{ if (member.current) "当前 " else "", if (member.name.slice().len == 0) "未知" else member.name.slice(), member.path.slice(), style.label }) catch "";
+            const label = std.fmt.bufPrint(&row.label, "{s}{s} #{d} {s} · {s}", .{ if (member.current) "当前 " else "", name, member.pane_id, member.path.slice(), style.label }) catch "";
             row.label_len = label.len;
             if (row.box.behavior.interaction.a11y) |*props| props.label = row.label[0..row.label_len];
         }
@@ -445,17 +463,23 @@ pub const View = struct {
     }
 
     fn setHovered(self: *View, index: usize, entered: bool) void {
+        const previous = self.hovered;
         if (entered) {
             self.hovered = index;
         } else if (self.hovered != null and self.hovered.? == index) {
             self.hovered = null;
         } else return;
-        self.dirty = true;
-        self.flush() catch {};
+        if (previous) |old| self.paintRow(old);
+        if (entered) self.paintRow(index);
+    }
+
+    fn paintRow(self: *View, index: usize) void {
+        const row = &self.rows[index];
+        row.box.setBackground(if (row.current) S.currentRow() else if (self.hovered == index) S.rowHover() else ui.Color.TRANSPARENT);
     }
 
     fn availableHeight(self: *View) f32 {
-        const below = self.cx.viewport.height - self.status_top - S.anchor_gap - S.margin;
+        const below = self.cx.viewport.height - self.status_top - self.anchor_rect.h - S.anchor_gap - S.margin;
         const above = self.status_top - S.anchor_gap - S.margin;
         return @max(0, @max(below, above));
     }
@@ -479,7 +503,7 @@ pub const View = struct {
 
     fn alignedAnchor(self: *View, rect: ui.widgets.popover.AnchorRect) ui.widgets.popover.AnchorRect {
         const w = @min(S.width, @max(0, self.cx.viewport.width - S.margin * 2));
-        const x = if (rect.x + w <= self.cx.viewport.width - S.margin) rect.x else rect.x + rect.w - w;
+        const x = rect.x - S.anchor_outset;
         return .{ .x = @max(S.margin, @min(x, self.cx.viewport.width - w - S.margin)), .y = rect.y, .w = 0, .h = if (rect.y < self.cx.viewport.height / 2) rect.h else 0 };
     }
 

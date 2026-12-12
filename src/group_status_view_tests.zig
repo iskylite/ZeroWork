@@ -36,6 +36,14 @@ const Fixture = struct {
         _ = self.cx.render();
     }
 
+    fn settlePopup(self: *Fixture) !void {
+        try self.cx.setTestFrameStep(16);
+        for (0..20) |_| {
+            self.cx.advanceFrameClock();
+            self.settle();
+        }
+    }
+
     fn click(self: *Fixture, node: *ui.Node) void {
         const rect = node.globalRect();
         self.cx.handleMouseDown(rect.x + rect.w / 2, rect.y + rect.h / 2, .{});
@@ -211,7 +219,8 @@ test "group status single-line summary, path bounds and narrow viewport" {
     snapshot.connecting = 0;
     snapshot.offline = 0;
     for (snapshot.members[0..3]) |*item| item.state = .online;
-    snapshot.members[0].name = Group.textOf("ScaleX40-This-is-an-extremely-long-session-name-with-a-suffix #82");
+    snapshot.members[0].name = Group.textOf("ScaleX40-This-is-an-extremely-long-session-name-with-a-suffix");
+    snapshot.members[0].pane_id = 82;
     snapshot.members[0].path = Group.textOf("/root");
     snapshot.members[1].path = Group.textOf("/long-directory/long-directory/long-directory/long-directory/long-directory/long-directory/long-directory/long-directory/long-directory/long-directory/long-directory");
     try fixture.view.show(snapshot, fixture.trigger, 40);
@@ -231,6 +240,11 @@ test "group status single-line summary, path bounds and narrow viewport" {
         const row = view.rows[1];
         const path = row.path.globalRect();
         const long = view.rows[0];
+        try std.testing.expectEqualStrings("#82", long.number.getText().?.content);
+        const number = long.number.globalRect();
+        try std.testing.expect(number.w >= fixture.cx.text.measureTextWidth("#82", 13, 500, false));
+        try std.testing.expect(long.name.globalRect().x + long.name.globalRect().w <= number.x);
+        try std.testing.expect(number.x + number.w <= long.state.globalRect().x);
         try std.testing.expect(long.name.globalRect().x + long.name.globalRect().w <= long.state.globalRect().x);
         try std.testing.expect(path.w > 0);
         try std.testing.expect(path.x + path.w <= row.state.globalRect().x + 0.1);
@@ -254,4 +268,80 @@ test "group status accepts startup theme before popover dimensions resolve" {
     fixture.settle();
     try std.testing.expectApproxEqAbs(S.height(4, false, true), view.chrome.style.height.px, 0.01);
     try std.testing.expectApproxEqAbs(S.width, view.chrome.style.width.px, 0.01);
+}
+
+test "group status anchors to the tab, refreshes in place and handles pointer selection" {
+    var f: Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    const tab = f.trigger.parent.?;
+    tab.meta.ownership.meta.test_id = "tabs.tab.7";
+    tab.setStyleInline(a, .{ .inset = .{ .left = .{ .px = 410 }, .top = .{ .px = 9 } }, .width = .{ .px = 282 }, .height = .{ .px = 30 } });
+    f.trigger.setStyleInline(a, .{ .width = .{ .px = 28 }, .height = .{ .px = 28 }, .margin = .{ .left = 12 } });
+    f.settle();
+    const snapshot = fourMembers();
+    try f.view.show(snapshot, f.trigger, 0);
+    try f.settlePopup();
+    const bounds = f.view.chrome.globalRect();
+    try std.testing.expectApproxEqAbs(@as(f32, 404), bounds.x, 0.1);
+    try std.testing.expectApproxEqAbs(@as(f32, 47), bounds.y, 0.1);
+    try f.view.update(snapshot);
+    try std.testing.expect(!f.view.dirty);
+    const row = f.view.rows[1];
+    f.cx.handleMouseMove(row.box.globalRect().x + 20, row.box.globalRect().y + 10);
+    f.settle();
+    try std.testing.expectEqual(S.rowHover(), row.box.getBackground());
+    try std.testing.expectEqual(S.currentRow(), f.view.rows[0].box.getBackground());
+    try f.view.retheme();
+    try f.settlePopup();
+    try std.testing.expectEqual(bounds, f.view.chrome.globalRect());
+    f.click(row.number);
+    try std.testing.expectEqual(@as(?u64, 12), f.selected);
+    try std.testing.expect(!f.view.isVisible());
+}
+
+test "group status respects short viewport and closes on Escape and outside click" {
+    var f: Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    f.cx.setViewport(524, 329);
+    f.settle();
+    try f.view.show(fourMembers(), f.trigger, 40);
+    try f.settlePopup();
+    const panel = f.view.chrome.globalRect();
+    try std.testing.expectEqual(@as(usize, 3), f.view.row_count);
+    try std.testing.expect(panel.y + panel.h <= 329 - S.margin);
+    try std.testing.expect(panel.x + panel.w <= 524 - S.margin);
+    f.cx.handleKeyDown(.escape, .{});
+    try f.settlePopup();
+    try std.testing.expect(!f.view.isVisible());
+    try f.view.show(fourMembers(), f.trigger, 40);
+    try f.settlePopup();
+    f.cx.handleMouseDown(20, 20, .{});
+    f.cx.handleMouseUp(20, 20);
+    try f.settlePopup();
+    try std.testing.expect(!f.view.isVisible());
+}
+
+test "group status affords the full measured host, session number and working directory" {
+    var f: Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    var snapshot = fourMembers();
+    snapshot.members[0].name = Group.textOf("ScaleX40-VM01");
+    snapshot.members[0].pane_id = 3;
+    snapshot.members[0].path = Group.textOf("/root");
+    try f.view.show(snapshot, f.trigger, 40);
+    try f.settlePopup();
+    const row = f.view.rows[0];
+    const expected = @ceil(f.cx.text.measureTextWidth("ScaleX40-VM01", 13, 500, false)) + 4;
+    try std.testing.expect(row.name.globalRect().w >= expected);
+    try std.testing.expectEqualStrings("#3", row.number.getText().?.content);
+    try std.testing.expect(row.path.globalRect().w >= f.cx.text.measureTextWidth("/root", 13, 400, false));
+    snapshot.members[0].path = Group.textOf("/this/path/should/be/ellipsized/before/the/hostname");
+    try f.view.update(snapshot);
+    try f.view.flush();
+    try f.settlePopup();
+    try std.testing.expect(row.name.globalRect().w >= expected);
+    try std.testing.expect(row.path.globalRect().x + row.path.globalRect().w <= row.state.globalRect().x);
 }

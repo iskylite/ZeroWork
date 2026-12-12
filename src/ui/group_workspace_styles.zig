@@ -38,12 +38,12 @@ pub fn pane(tokens: *const ui.ThemeTokens) ui.BoxStyle {
 // Sample the window backdrop, never the terminal text in the current target.
 // Reapply only paint on theme changes to preserve the user's floating bounds.
 pub fn floatingPaneTheme(node: *ui.Node, _: *const ui.ThemeTokens, allocator: @import("std").mem.Allocator) void {
-    const glass: ?ui.GlassParams = if (theme.surfaceStyle() == .use_theme) null else theme.floatingPaneGlass();
+    const glass: ?ui.GlassParams = if (theme.surfaceStyle() == .use_theme) null else theme.floatingTerminalGlass();
     const alpha: u8 = if (glass == null) 255 else 224;
     shell.applyGlass(allocator, node, glass);
     node.setStyleInline(allocator, .{
         .background = theme.baseColors().terminal.withAlpha(alpha),
-        .shadow = theme.floatingPaneShadow(),
+        .shadow = shell.terminalShadow(true),
         .border = shell.workspaceBorder(),
         .inset_shadow = shell.workspaceHighlight(),
     });

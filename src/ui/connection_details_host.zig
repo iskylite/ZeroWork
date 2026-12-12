@@ -202,7 +202,10 @@ pub const Host = struct {
     fn refreshGroupData(self: *Host) void {
         if (!self.group.isVisible()) return;
         const group_id = self.group_id orelse return;
-        if (self.group_refresh_at) |deadline| if (self.cx.frame_time_ms < deadline) return;
+        if (self.group_refresh_at) |deadline| if (self.cx.frame_time_ms < deadline) {
+            self.cx.scheduleRedrawAfterNs(@intFromFloat((deadline - self.cx.frame_time_ms) * std.time.ns_per_ms));
+            return;
+        };
         const snapshot = self.groupSnapshot(group_id) catch return;
         self.group.update(snapshot) catch {};
         self.group_refresh_at = self.cx.frame_time_ms + 500;
@@ -222,6 +225,7 @@ pub const Host = struct {
         self.ssh_status.info.dismiss();
         self.group.show(snapshot, controls.identity_button, controls.bar.globalRect().y) catch {};
         self.group_refresh_at = self.cx.frame_time_ms + 500;
+        self.cx.scheduleRedrawAfterNs(500 * std.time.ns_per_ms);
     }
     /// The tab identity trigger opens the projection of whatever is active.
     pub fn identityTarget(raw: *anyopaque) Preview.Target {
@@ -232,8 +236,9 @@ pub const Host = struct {
     }
     fn selectMember(raw: *anyopaque, pane_id: u64) void {
         const self: *Host = @ptrCast(@alignCast(raw));
-        const tab = self.workspace.sessionTab(pane_id) orelse return;
-        self.workspace.activateTabId(tab.tab_id);
+        const id = self.group_id orelse return;
+        // Activating a child tab resolves to its parent and leaves the old pane focused.
+        self.workspace.focusGroupSession(id, pane_id);
     }
     fn groupSnapshot(self: *Host, group_id: u32) !GroupStatus.Snapshot {
         const roster = self.workspace.group_roster orelse return error.UnknownGroup;
@@ -246,8 +251,7 @@ pub const Host = struct {
             const tab = self.workspace.sessionTab(member.pane_id) orelse continue;
             if (tab.closing or tab.archived) continue;
             var entry: GroupStatus.Member = .{ .pane_id = member.pane_id, .current = focused != null and focused.? == member.pane_id };
-            var title: [96]u8 = undefined;
-            entry.name = GroupStatus.textOf(if (tab.titleSlice().len != 0) tab.paneTitle(&title) else "会话");
+            entry.name = GroupStatus.textOf(if (tab.titleSlice().len != 0) tab.titleSlice() else "会话");
             entry.terminal = tab.plugin_protocol_id.len == 0;
             if (entry.terminal) entry.path = GroupStatus.textOf(tab.paneDirectory());
             entry.state = switch (Workspace.groupConnectionState(tab)) {
@@ -401,7 +405,6 @@ pub const Host = struct {
         if (self.group.isVisible()) {
             if (self.ssh_status.controls) |controls| self.group.reanchor(controls.bar.globalRect().y);
             self.group.flush() catch {};
-            self.cx.scheduleRedrawAfterNs(33 * std.time.ns_per_ms);
         }
         if (!self.view.isVisible() and !self.logs.isVisible() and !self.ssh_status.info.isVisible()) return .done;
         const key = self.key orelse return .done;

@@ -5,7 +5,8 @@ pub const theme = shared.theme;
 const shell = @import("shell_styles.zig");
 pub const width: f32 = 311;
 pub const margin: f32 = 8;
-pub const anchor_gap: f32 = 6;
+pub const anchor_gap: f32 = 8;
+pub const anchor_outset: f32 = 6;
 pub const padding: f32 = 7;
 pub const header_height: f32 = 25;
 pub const header_gap: f32 = 7;
@@ -19,7 +20,7 @@ const extra_line: f32 = 16;
 const row_gap_x: f32 = 10;
 const status_width: f32 = 57;
 pub const icon_size: f32 = 14;
-const path_gap: f32 = 6;
+const label_gap: f32 = 4;
 
 /// Bounded card: header, member rows and the optional overflow footer.
 pub fn height(rows: usize, footer: bool, stacked: bool) f32 {
@@ -84,16 +85,20 @@ pub fn identity() ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .fit = .{} }, .min_width = 0, .flex = 1, .direction = .column, .gap = 2 };
 }
 pub fn nameRow() ui.BoxStyle {
-    return .{ .width = .fill(), .height = .{ .px = 18 }, .direction = .row, .align_items = .center, .gap = path_gap, .min_width = 0, .overflow_hidden = true };
+    return .{ .width = .fill(), .height = .{ .px = 18 }, .direction = .row, .align_items = .center, .gap = label_gap, .min_width = 0, .overflow_hidden = true };
 }
 pub fn name() ui.TextStyle {
     var result = shared.text(13, 500, 18, false);
     result.color = theme.current().fg_1;
     return result;
 }
-pub fn nameBox(panel_width: f32, with_path: bool) ui.BoxStyle {
-    const reserved = 2 * (padding + row_inset + row_gap_x) + icon_size + status_width + (if (with_path) path_gap else 0);
-    return .{ .height = .{ .px = 18 }, .min_width = 0, .max_width = @max(0, panel_width - reserved), .flex_shrink = 1, .overflow_hidden = true };
+pub fn numberBox(w: f32) ui.BoxStyle {
+    return .{ .width = .{ .px = w }, .height = .{ .px = 18 }, .flex_shrink = 0 };
+}
+pub fn nameBox(panel_width: f32, name_width: f32, number_width: f32, with_path: bool) ui.BoxStyle {
+    const reserved = 2 * (padding + row_inset + row_gap_x) + icon_size + status_width + label_gap + number_width + (if (with_path) label_gap else 0);
+    const available = @max(0, panel_width - reserved);
+    return .{ .width = .{ .px = @min(name_width, available) }, .height = .{ .px = 18 }, .flex_shrink = 0, .overflow_hidden = true };
 }
 pub fn path() ui.TextStyle {
     var result = shared.text(13, 400, 18, false);

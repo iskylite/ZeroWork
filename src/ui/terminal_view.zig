@@ -1729,9 +1729,9 @@ pub const TerminalViewNode = struct {
         if (self.history_thumb) |thumb| thumb.setBackground(@import("terminal_styles.zig").historyThumbFill());
         self.local_input_node.setTextColor(c.accent_ink);
         self.ghost_node.setTextColor(c.fg_3);
-        self.cursor_overlay.setBackground(c.accent);
+        self.renderCursorOverlay();
         for (self.selection_overlays[0..self.selection_overlay_len]) |node| node.setBackground(c.selection);
-        if (self.input_highlight_node) |node| node.setBackground(c.accent.withAlpha(10));
+        if (self.input_highlight_node) |node| node.setBackground(@import("terminal_styles.zig").inputHighlight(self.cx.tokens));
         if (self.input_highlight_bar) |node| node.setBackground(c.accent.withAlpha(150));
         if (self.search_view) |*view| view.retheme();
         self.overlay_colors = c;
@@ -1915,7 +1915,7 @@ pub const TerminalViewNode = struct {
 
     pub fn setInputLineHighlight(self: *TerminalViewNode, enabled: bool) !void {
         if (enabled and self.input_highlight_node == null) {
-            const row = try makeOverlay(self.cx, app_theme.current().accent.withAlpha(10), 1);
+            const row = try makeOverlay(self.cx, @import("terminal_styles.zig").inputHighlight(self.cx.tokens), 1);
             errdefer self.cx.destroyDetached(row);
             const bar = try makeOverlay(self.cx, app_theme.current().accent.withAlpha(150), 2);
             errdefer self.cx.destroyDetached(bar);
@@ -4109,7 +4109,7 @@ pub const TerminalViewNode = struct {
         const surface = self.terminal_surface orelse return false;
         if (self.grid_scale != self.cx.window_scale) self.refreshGridScale();
         surface.configure(self.surfaceOptions());
-        const changed = try surface.refresh(expected_owner, active);
+        const changed = try surface.refresh(expected_owner, active and self.pane_active);
         if (surface.composite.sourceRetryDelayNs()) |delay| self.cx.scheduleRedrawAfterNs(@max(8 * std.time.ns_per_ms, delay));
         self.profile_surface_us += (@import("terminal_document.zig").Document.profileNow() -| started) / 1000;
         if (surface.snapshot) |snapshot| {
@@ -7552,6 +7552,11 @@ test "terminal cursor settings change overlay geometry and highlight is conditio
     try std.testing.expectEqual(@as(f32, 1), view.cursor_overlay.style.border.width);
     view.setPaneActivity(false, true);
     try std.testing.expect(view.input_highlight_node.?.style.display != .none);
+    view.overlay_colors = null;
+    view.refreshOverlayTheme();
+    try std.testing.expectEqual(ui.Color.TRANSPARENT, view.cursor_overlay.getBackground());
+    try std.testing.expectEqual(@as(f32, 1), view.cursor_overlay.style.border.width);
+    try std.testing.expectEqual(@import("terminal_styles.zig").inputHighlight(cx.tokens), view.input_highlight_node.?.getBackground());
     try view.setInputLineHighlight(false);
     view.setPaneActivity(true, false);
     try std.testing.expect(view.input_highlight_node.?.style.display == .none);
@@ -7791,7 +7796,7 @@ test "SSH clipboard nested pane maps native window coordinates to its actual VT 
     try std.testing.expectApproxEqAbs(@as(f32, 238), content.x, 0.01);
     try std.testing.expectApproxEqAbs(@as(f32, 66), content.y, 0.01);
     try std.testing.expectApproxEqAbs(content.x + 11, view.metrics.origin_x, 0.01);
-    try std.testing.expectApproxEqAbs(content.y + 10, view.metrics.origin_y, 0.01);
+    try std.testing.expectApproxEqAbs(content.y + 4, view.metrics.origin_y, 0.01);
     const x = view.metrics.origin_x + view.cell_width * 0.25;
     const y = view.metrics.origin_y + view.cell_height * 0.5;
     const end = x + view.cell_width * 2;
