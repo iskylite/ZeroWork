@@ -2143,7 +2143,7 @@ test "terminal surface visible grouped inactive pane resizes but hidden group do
     try std.testing.expectEqual(@as(u16, 21), transport.controller.geometry.rows);
 }
 
-test "terminal surface fills TUI edge runs and corners from the actual ANSI and P3 cell backgrounds" {
+test "terminal surface clips TUI edge fills to the inner viewport and preserves P3 cell backgrounds" {
     var registry = try @import("../config/theme_registry.zig").Registry.init(a);
     defer registry.deinit();
     const theme = registry.get("merino-dark").?.theme;
@@ -2170,25 +2170,38 @@ test "terminal surface fills TUI edge runs and corners from the actual ANSI and 
     _ = cx.render();
     _ = try view.refreshTerminalService(owner, false);
     const surface = view.terminal_surface.?;
-    for (surface.edge_strips ++ surface.edge_corners) |node| try std.testing.expectEqual(.none, node.style.display);
+    for (surface.edge_strips) |node| try std.testing.expectEqual(.none, node.style.display);
     try transport.controller.feedOutput(owner, 1, "\x1b[?1049h\x1b[1;1H\x1b[41mA\x1b[1;6H\x1b[42mB\x1b[3;6H\x1b[43mC\x1b[3;1H\x1b[44mD\x1b[0m", 1);
     surface.force_snapshot = true;
     _ = try view.refreshTerminalService(owner, false);
     _ = cx.render();
     const native_surface = @import("terminal_surface.zig");
-    for (surface.edge_corners, 1..) |node, index| {
-        try std.testing.expectEqual(.flex, node.style.display);
-        try std.testing.expectEqual(native_surface.p3Color(wide.ansi[index], 255), node.getBackground());
+    const bounds = surface.root.globalRect();
+    const viewport = surface.viewport.globalRect();
+    const padding = surface.contentPadding();
+    try std.testing.expectApproxEqAbs(bounds.x + padding.left, viewport.x, 0.01);
+    try std.testing.expectApproxEqAbs(bounds.y + padding.top, viewport.y, 0.01);
+    try std.testing.expectApproxEqAbs(bounds.x + bounds.w - padding.right, viewport.x + viewport.w, 0.01);
+    try std.testing.expectApproxEqAbs(bounds.y + bounds.h - padding.bottom, viewport.y + viewport.h, 0.01);
+    try std.testing.expectApproxEqAbs(viewport.x, surface.rows.items[0].root.globalRect().x, 0.01);
+    try std.testing.expectEqual(.none, surface.edge_strips[0].style.display);
+    try std.testing.expectEqual(.none, surface.edge_strips[2].style.display);
+    const strip = surface.edge_strips[1];
+    try std.testing.expectEqual(@as(usize, 3), strip.children.items.len);
+    for (strip.children.items, [_]ui.Color{ native_surface.p3Color(wide.ansi[4], 255), native_surface.p3Color(wide.bg, 255), native_surface.p3Color(wide.ansi[3], 255) }) |node, ink| {
+        try std.testing.expectEqual(ink, node.getBackground());
         try std.testing.expect(node.frame_state.state_bits.flags.paint_display_p3);
         try std.testing.expectEqual(.pass_through, node.style.hit_behavior());
+        const rect = node.globalRect();
+        try std.testing.expectApproxEqAbs(viewport.y + viewport.h, rect.y + rect.h, 0.01);
     }
-    const strip = surface.edge_strips[0];
-    try std.testing.expectEqual(@as(usize, 3), strip.children.items.len);
-    try std.testing.expectEqual(native_surface.p3Color(wide.bg, 255), strip.children.items[1].getBackground());
+    const right = surface.edge_strips[3].children.items[0];
+    try std.testing.expectEqual(native_surface.p3Color(wide.ansi[2], 255), right.getBackground());
+    try std.testing.expectApproxEqAbs(viewport.x + viewport.w, right.globalRect().x + right.globalRect().w, 0.01);
     try std.testing.expectEqual(native_surface.p3Color(wide.bg, 255), surface.viewport.getBackground());
     view.setTextRendering(.{ .padding_fill = false });
     _ = try view.refreshTerminalService(owner, false);
-    for (surface.edge_strips ++ surface.edge_corners) |node| try std.testing.expectEqual(.none, node.style.display);
+    for (surface.edge_strips) |node| try std.testing.expectEqual(.none, node.style.display);
     try std.testing.expectEqual(ui.Color.TRANSPARENT, surface.viewport.getBackground());
 }
 
@@ -2206,7 +2219,7 @@ test "global backdrop survives OSC default backgrounds while explicit ANSI cells
     try view.bindTerminalService(transport.service());
     _ = cx.render();
     _ = try view.refreshTerminalService(owner, false);
-    try transport.controller.feedOutput(owner, 1, "\x1b]11;#445566\x07plain\x1b[41mX", 1);
+    try transport.controller.feedOutput(owner, 1, "\x1b]11;#445566\x07\x1b[41mX\x1b[0mplain", 1);
     // The fixture does not run the worker publication clock; explicitly fetch
     // the new parser state when its text publication is coalesced.
     view.terminal_surface.?.force_snapshot = true;
@@ -2214,6 +2227,8 @@ test "global backdrop survives OSC default backgrounds while explicit ANSI cells
     const surface = view.terminal_surface.?;
     try std.testing.expectEqual(@as(u24, 0x445566), surface.snapshot.?.projection.colors.background);
     try std.testing.expectEqual(ui.Color.TRANSPARENT, surface.root.getBackground());
+    cx.layout();
+    try std.testing.expectEqual(.none, surface.edge_strips[2].style.display);
     var found_plain = false;
     var found_ansi = false;
     for (surface.rows.items) |row| for (row.glyphs.items) |glyph| {
@@ -2224,6 +2239,9 @@ test "global backdrop survives OSC default backgrounds while explicit ANSI cells
         } else if (std.mem.eql(u8, text, "X")) {
             try std.testing.expectEqual(ui.Color.TRANSPARENT, glyph.node.getBackground());
             try std.testing.expectEqual(ui.Color.hex(0xaa3300), glyph.background.?.getBackground());
+            const cell = glyph.background.?.globalRect();
+            try std.testing.expectApproxEqAbs(surface.viewport.globalRect().x + surface.bodyX(), cell.x, 0.01);
+            try std.testing.expectApproxEqAbs(surface.options.cell_width, cell.w, 0.01);
             var background_index: usize = 0;
             var selection_index: usize = 0;
             var text_index: usize = 0;

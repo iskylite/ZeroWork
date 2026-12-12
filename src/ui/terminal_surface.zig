@@ -234,7 +234,6 @@ pub const Surface = struct {
     root: *ui.Node,
     viewport: *ui.Node,
     edge_strips: [4]*ui.Node,
-    edge_corners: [4]*ui.Node,
     service: terminal.Service,
     composite: @import("terminal_document.zig").Document,
     owner: identity.SessionHandle,
@@ -361,17 +360,13 @@ pub const Surface = struct {
         errdefer cx.destroyDetached(root);
         root.meta.ownership.meta.test_id = "terminal.surface";
         @import("layer_materials.zig").variableBackdrop(root);
-        const edge_strips = try mountPaddingNodes(cx, root, .{
-            "terminal.surface.edge_top",  "terminal.surface.edge_bottom",
-            "terminal.surface.edge_left", "terminal.surface.edge_right",
-        });
-        const edge_corners = try mountPaddingNodes(cx, root, .{
-            "terminal.surface.edge_top_left",     "terminal.surface.edge_top_right",
-            "terminal.surface.edge_bottom_right", "terminal.surface.edge_bottom_left",
-        });
         const viewport = try ui.box(cx, .{ .position = .absolute, .overflow = .hidden, .overflow_hidden = true, .hit_behavior = .pass_through }, .{});
         viewport.meta.ownership.meta.test_id = "terminal.surface.viewport";
         try root.appendChild(cx.allocator, viewport);
+        const edge_strips = try mountPaddingNodes(cx, viewport, .{
+            "terminal.surface.edge_top",  "terminal.surface.edge_bottom",
+            "terminal.surface.edge_left", "terminal.surface.edge_right",
+        });
         const caret = try leaf(cx, options.cursor);
         caret.meta.ownership.meta.test_id = "terminal.surface.caret";
         (try caret.style.ensureExtFallible(cx.allocator)).z_index = 5;
@@ -394,7 +389,7 @@ pub const Surface = struct {
         try message_root.appendChild(cx.allocator, message);
         message_root.setDisplay(.none);
         message.setDisplay(.none);
-        self.* = .{ .cx = cx, .host = host, .root = root, .viewport = viewport, .edge_strips = edge_strips, .edge_corners = edge_corners, .service = service, .owner = owner, .options = owned_options, .timestamp_width = S.timestampWidth(cx, options.family_id, options.text_rendering.font_ligatures), .composite = @import("terminal_document.zig").Document.init(cx.allocator, service, owner), .caret = caret, .preedit_node = preedit, .staging_instance = next_staging_instance.fetchAdd(1, .monotonic), .message = message, .message_root = message_root };
+        self.* = .{ .cx = cx, .host = host, .root = root, .viewport = viewport, .edge_strips = edge_strips, .service = service, .owner = owner, .options = owned_options, .timestamp_width = S.timestampWidth(cx, options.family_id, options.text_rendering.font_ligatures), .composite = @import("terminal_document.zig").Document.init(cx.allocator, service, owner), .caret = caret, .preedit_node = preedit, .staging_instance = next_staging_instance.fetchAdd(1, .monotonic), .message = message, .message_root = message_root };
         self.service = self.composite.service();
         if (service.textSlot()) |slot| {
             slot.bindPresentationTarget(@import("../platform/presentation_wakeup.zig").targetForWindow(@intFromPtr(cx)));
@@ -875,7 +870,7 @@ pub const Surface = struct {
         return if (self.options.text_rendering.use_display_p3 and self.cx.window_display_p3) self.displayed_p3 else null;
     }
 
-    fn paintPadding(self: *Surface, projection: *const vt.Projection, paint: *const PaintColors, width: f32, height: f32, padding: ui.Padding) !void {
+    fn paintPadding(self: *Surface, projection: *const vt.Projection, paint: *const PaintColors, width: f32, height: f32) !void {
         const enabled = self.options.text_rendering.padding_fill;
         const alternate = projection.modes.alternate_screen;
         const translucent = canvasTranslucent();
@@ -883,10 +878,10 @@ pub const Surface = struct {
         // is opaque; a translucent canvas already shows the terminal base.
         self.viewport.setBackground(if (enabled and alternate and !translucent) paint.defaultInk(projection.modes.reverse_colors) else ui.Color.TRANSPARENT);
         self.viewport.setPaintDisplayP3(enabled and alternate and !translucent and paint.p3 != null);
-        const bottom = @max(padding.top, height - padding.bottom);
-        const right = @max(padding.left, width - padding.right);
-        if (!enabled or right <= padding.left or bottom <= padding.top) {
-            for (self.edge_strips ++ self.edge_corners) |node| node.setDisplay(.none);
+        // All fill geometry is viewport-local. The timestamp gutter is not a cell.
+        const start_x = @min(self.bodyX(), width);
+        if (!enabled or width <= start_x or height <= 0) {
+            for (self.edge_strips) |node| node.setDisplay(.none);
             return;
         }
 
@@ -914,7 +909,7 @@ pub const Surface = struct {
             fn horizontal(ctx: @This(), row: vt.Row, strip: *ui.Node, y: f32, extension: f32, start: f32, end: f32) !void {
                 const cells = ctx.cellsFor(row);
                 const cw = ctx.surface.options.cell_width;
-                const base = start + ctx.surface.bodyX() + row.presentation.shift_x;
+                const base = start + row.presentation.shift_x;
                 var used: usize = 0;
                 var run_start: usize = 0;
                 while (run_start < cells.len) {
@@ -937,42 +932,29 @@ pub const Surface = struct {
         var right_used: usize = 0;
         for (projection.visible_rows) |row| {
             if (row.cell_count == 0) continue;
-            const row_top = padding.top + self.presentationY(row.viewport_y);
-            const y = @max(padding.top, row_top);
-            const stop = @min(bottom, row_top + self.options.row_height);
+            const row_top = self.presentationY(row.viewport_y);
+            const y = @max(0, row_top);
+            const stop = @min(height, row_top + self.options.row_height);
             if (stop <= y) continue;
             if (first == null) first = row;
             last = row;
             const cells = ctx.cellsFor(row);
-            const base = padding.left + self.bodyX() + row.presentation.shift_x;
-            const left_width = std.math.clamp(base, padding.left, right);
-            const end = std.math.clamp(base + @as(f32, @floatFromInt(cells.len)) * self.options.cell_width, padding.left, right);
-            try paintPaddingRun(self.cx, self.edge_strips[2], &left_used, ctx.color(cells, 0), paint.p3 != null, 0, y, left_width, stop - y);
+            const base = start_x + row.presentation.shift_x;
+            const left_width = std.math.clamp(base, start_x, width);
+            const end = std.math.clamp(base + @as(f32, @floatFromInt(cells.len)) * self.options.cell_width, start_x, width);
+            try paintPaddingRun(self.cx, self.edge_strips[2], &left_used, ctx.color(cells, 0), paint.p3 != null, start_x, y, left_width - start_x, stop - y);
             try paintPaddingRun(self.cx, self.edge_strips[3], &right_used, ctx.color(cells, cells.len - 1), paint.p3 != null, end, y, width - end, stop - y);
         }
         hideUnusedPadding(self.edge_strips[2], left_used);
         hideUnusedPadding(self.edge_strips[3], right_used);
         if (first) |top_row| {
             const bottom_row = last.?;
-            const top_end = @max(padding.top, padding.top + self.presentationY(top_row.viewport_y));
-            const bottom_start = @min(bottom, padding.top + self.presentationY(bottom_row.viewport_y) + self.options.row_height);
-            try ctx.horizontal(top_row, self.edge_strips[0], 0, top_end, padding.left, right);
-            try ctx.horizontal(bottom_row, self.edge_strips[1], bottom_start, height - bottom_start, padding.left, right);
-            const top_cells = ctx.cellsFor(top_row);
-            const bottom_cells = ctx.cellsFor(bottom_row);
-            const inks = [_]ui.Color{ ctx.color(top_cells, 0), ctx.color(top_cells, top_cells.len - 1), ctx.color(bottom_cells, bottom_cells.len - 1), ctx.color(bottom_cells, 0) };
-            const corner_bounds = [_][4]f32{
-                .{ 0, 0, padding.left, top_end },
-                .{ right, 0, width - right, top_end },
-                .{ right, bottom_start, width - right, height - bottom_start },
-                .{ 0, bottom_start, padding.left, height - bottom_start },
-            };
-            for (self.edge_corners, inks, corner_bounds) |node, ink, rect| {
-                try paintPaddingBlock(self.cx, node, ink, paint.p3 != null, rect[0], rect[1], rect[2], rect[3]);
-            }
+            const top_end = @max(0, self.presentationY(top_row.viewport_y));
+            const bottom_start = @min(height, self.presentationY(bottom_row.viewport_y) + self.options.row_height);
+            try ctx.horizontal(top_row, self.edge_strips[0], 0, top_end, start_x, width);
+            try ctx.horizontal(bottom_row, self.edge_strips[1], bottom_start, height - bottom_start, start_x, width);
         } else {
             for (self.edge_strips[0..2]) |node| node.setDisplay(.none);
-            for (self.edge_corners) |node| node.setDisplay(.none);
         }
     }
 
@@ -992,9 +974,10 @@ pub const Surface = struct {
         if (self.root.getBackground().a != 0) self.root.setBackground(ui.Color.TRANSPARENT);
         const bounds = self.root.rectFromWorldOrFallback();
         const padding = self.contentPadding();
-        try absolute(self.cx, self.viewport, 0, padding.top, bounds.w, @max(0, bounds.h - padding.top - padding.bottom));
-        try self.paintPadding(projection, &paint, bounds.w, bounds.h, padding);
-        const row_width = @max(0, bounds.w - self.contentPadding().left - self.contentPadding().right);
+        const row_width = @max(0, bounds.w - padding.left - padding.right);
+        const viewport_height = @max(0, bounds.h - padding.top - padding.bottom);
+        try absolute(self.cx, self.viewport, padding.left, padding.top, row_width, viewport_height);
+        try self.paintPadding(projection, &paint, row_width, viewport_height);
         while (self.rows.items.len < projection.visible_rows.len) {
             try self.rows.ensureUnusedCapacity(self.cx.allocator, 1);
             const test_id = try std.fmt.allocPrint(self.cx.allocator, "terminal.surface.row.{d}", .{self.rows.items.len});
@@ -1050,7 +1033,7 @@ pub const Surface = struct {
             row.selected.setBackground(paint.selectionBackground(S.selection(self.cx.tokens)));
             row.selected.setPaintDisplayP3(paint.p3 != null);
             const row_y = self.presentationY(value.viewport_y);
-            try absolute(self.cx, row.root, self.contentPadding().left, row_y, row_width, self.options.row_height);
+            try absolute(self.cx, row.root, 0, row_y, row_width, self.options.row_height);
             if (value.presentation.donation_qr) |slice| {
                 try row.donation_qr.update(self.cx, row.root, slice, self.bodyX() + @import("terminal_record_geometry.zig").result_inset, 0, self.options.row_height);
             } else row.donation_qr.hide();
@@ -1479,7 +1462,7 @@ pub const Surface = struct {
         const show = !value.read_only and self.active and cursor.visible and cursor.row < value.projection.visible_rows.len and (self.reduced_motion or !self.focused or self.blink or !value.projection.modes.cursor_blinking);
         self.caret.setDisplay(if (show) .flex else .none);
         if (!show) return;
-        var x = self.contentPadding().left + self.bodyX() + @as(f32, @floatFromInt(cursor.col)) * self.options.cell_width + self.command_caret_advance;
+        var x = self.bodyX() + @as(f32, @floatFromInt(cursor.col)) * self.options.cell_width + self.command_caret_advance;
         var y = self.presentationY(cursor.row);
         var width = self.options.cell_width;
         var height = self.options.row_height;
@@ -1604,7 +1587,7 @@ pub const Surface = struct {
         published = true;
         self.preedit_node.setPaintDisplayP3(paint.p3 != null);
         self.preedit_node.setBackground(background.withAlpha(@min(background.a, 64)));
-        try absolute(self.cx, self.preedit_node, self.contentPadding().left + self.bodyX() + @as(f32, @floatFromInt(cursor.col)) * self.options.cell_width + self.command_caret_advance, self.presentationY(cursor.row), @max(self.options.cell_width, self.measured(self.preedit)), self.options.row_height);
+        try absolute(self.cx, self.preedit_node, self.bodyX() + @as(f32, @floatFromInt(cursor.col)) * self.options.cell_width + self.command_caret_advance, self.presentationY(cursor.row), @max(self.options.cell_width, self.measured(self.preedit)), self.options.row_height);
     }
     fn bytePayload(item: Pending) ?[]u8 {
         return switch (item) {
