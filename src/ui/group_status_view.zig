@@ -13,6 +13,8 @@ pub const max_members = 16;
 pub const Member = struct {
     pane_id: u64 = 0,
     name: Text = .{},
+    path: Text = .{},
+    terminal: bool = true,
     address: Text = .{},
     state: State = .offline,
     latency_ms: ?u64 = null,
@@ -71,26 +73,24 @@ const RowAction = struct {
 
 const Row = struct {
     box: *ui.Node = undefined,
-    bar: *ui.Node = undefined,
-    dot: *ui.Node = undefined,
+    icon: *ui.Node = undefined,
     name: *ui.Node = undefined,
-    chip: *ui.Node = undefined,
-    chip_text: *ui.Node = undefined,
+    path: *ui.Node = undefined,
     address: *ui.Node = undefined,
     state: *ui.Node = undefined,
     latency: *ui.Node = undefined,
-    label: [192]u8 = undefined,
+    label: [384]u8 = undefined,
     label_len: usize = 0,
 };
 
-const StateStyle = struct { label: []const u8, dot: ui.Color, ink: ui.Color };
+const StateStyle = struct { label: []const u8, ink: ui.Color };
 
 fn stateStyle(state: State) StateStyle {
     const c = S.theme.current();
     return switch (state) {
-        .online => .{ .label = "在线", .dot = c.ok, .ink = c.ok_ink },
-        .connecting => .{ .label = "连接中", .dot = c.warn, .ink = c.warn_ink },
-        .offline => .{ .label = "已断开", .dot = c.danger, .ink = c.danger_ink },
+        .online => .{ .label = "在线", .ink = c.ok_ink },
+        .connecting => .{ .label = "连接中", .ink = c.warn_ink },
+        .offline => .{ .label = "已断开", .ink = c.danger_ink },
     };
 }
 
@@ -111,10 +111,8 @@ pub const View = struct {
     viewport: ui.Size = .ZERO,
     row_count: usize = 0,
     hovered: ?usize = null,
-    icon: *ui.Node = undefined,
+    header: *ui.Node = undefined,
     title: *ui.Node = undefined,
-    close_button: *ui.Node = undefined,
-    close_icon: *ui.Node = undefined,
     total: *ui.Node = undefined,
     seps: [3]*ui.Node = undefined,
     counts: [3]*ui.Node = undefined,
@@ -141,7 +139,7 @@ pub const View = struct {
             .position = .top_start,
             .width = S.width,
             .max_width = S.width,
-            .max_height = S.height(S.visible_rows, true),
+            .max_height = S.height(S.visible_rows, true, true),
             .offset = .{ .static = S.anchor_gap },
             .viewport_padding = S.margin,
             .constrain_width_to_viewport = true,
@@ -154,7 +152,7 @@ pub const View = struct {
         self.chrome = popup.chrome;
         self.content = popup.content;
         self.root.setStyleInline(cx.allocator, S.wrapper());
-        self.chrome.setStyleInline(cx.allocator, S.panel(S.height(1, false), cx.viewport.width));
+        self.chrome.setStyleInline(cx.allocator, S.panel(S.height(1, false, false), cx.viewport.width));
         self.chrome.meta.ownership.meta.test_id = "status.group";
         try self.build();
         return self;
@@ -164,15 +162,11 @@ pub const View = struct {
         const allocator = self.cx.allocator;
         const c = S.theme.current();
         self.content.setStyleInline(allocator, S.content());
-        const header = try ui.box(self.cx, S.header(), .{});
-        self.icon = try ui.iconTint(self.cx, ui.icons.get("layers").?, c.accent, S.icon(16));
-        self.icon.setStyleInline(allocator, .{ .margin = .{ .top = 1 } });
-        try header.appendChild(allocator, self.icon);
-        const text_column = try ui.box(self.cx, S.headerText(), .{});
+        self.header = try ui.box(self.cx, S.header(false), .{});
         self.title = try ui.text(self.cx, "", S.title());
-        self.title.setStyleInline(allocator, S.titleBox());
+        self.title.setStyleInline(allocator, S.titleBox(false));
         self.title.meta.ownership.meta.test_id = "status.group.title";
-        try text_column.appendChild(allocator, self.title);
+        try self.header.appendChild(allocator, self.title);
         const subtitle = try ui.box(self.cx, S.subtitleRow(), .{});
         self.total = try ui.text(self.cx, "", S.subtitle());
         self.total.meta.ownership.meta.test_id = "status.group.total";
@@ -192,14 +186,8 @@ pub const View = struct {
             try subtitle.appendChild(allocator, count);
             self.counts[index] = count;
         }
-        try text_column.appendChild(allocator, subtitle);
-        try header.appendChild(allocator, text_column);
-        self.close_button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .a11y_label = "关闭会话组状态", .base_style = S.close(24), .hover_style = S.hover(), .on_click = self.cx.on(View, self, hide) }).mount(self.scope, self.cx);
-        self.close_button.meta.ownership.meta.test_id = "status.group.close";
-        self.close_icon = try ui.iconTint(self.cx, ui.icons.x, c.fg_2, S.icon(13));
-        try self.close_button.appendChild(allocator, self.close_icon);
-        try header.appendChild(allocator, self.close_button);
-        try self.content.appendChild(allocator, header);
+        try self.header.appendChild(allocator, subtitle);
+        try self.content.appendChild(allocator, self.header);
         try self.content.appendChild(allocator, try ui.box(self.cx, S.spacer(S.header_gap), .{}));
 
         const list = try ui.box(self.cx, S.list(), .{});
@@ -216,21 +204,16 @@ pub const View = struct {
             box.behavior.events.on_leave = self.cx.on(RowAction, action, RowAction.leave);
             box.behavior.interaction.focusable = true;
             box.behavior.interaction.a11y = .{ .role = .button, .label = "", .description = null };
-            row.bar = try ui.box(self.cx, S.currentBar(), .{});
-            row.bar.setDisplay(.none);
-            try box.appendChild(allocator, row.bar);
-            row.dot = try ui.box(self.cx, S.dot(), .{});
-            try box.appendChild(allocator, row.dot);
+            row.icon = try ui.iconTint(self.cx, ui.icons.terminal, c.fg_2, S.icon(S.icon_size));
+            row.icon.setStyleInline(allocator, .{ .align_self = .start, .margin = .{ .top = 9 } });
+            try box.appendChild(allocator, row.icon);
             const identity = try ui.box(self.cx, S.identity(), .{});
             const name_row = try ui.box(self.cx, S.nameRow(), .{});
             row.name = try ui.text(self.cx, "", S.name());
-            row.name.setStyleInline(allocator, S.nameBox());
             try name_row.appendChild(allocator, row.name);
-            row.chip = try ui.box(self.cx, S.chip(), .{});
-            row.chip.setDisplay(.none);
-            row.chip_text = try ui.text(self.cx, "当前", S.chipText());
-            try row.chip.appendChild(allocator, row.chip_text);
-            try name_row.appendChild(allocator, row.chip);
+            row.path = try ui.text(self.cx, "", S.path());
+            row.path.setStyleInline(allocator, .{ .width = .fill(), .min_width = 0, .height = .{ .px = 18 }, .overflow_hidden = true });
+            try name_row.appendChild(allocator, row.path);
             try identity.appendChild(allocator, name_row);
             row.address = try ui.text(self.cx, "", S.address());
             row.address.setStyleInline(allocator, S.addressBox());
@@ -307,20 +290,26 @@ pub const View = struct {
             self.dirty = true;
         }
         const room = self.availableHeight();
+        const states = @as(u8, @intFromBool(snapshot.online > 0)) + @as(u8, @intFromBool(snapshot.connecting > 0)) + @as(u8, @intFromBool(snapshot.offline > 0));
+        const stacked = states > 1 or self.cx.viewport.width < 280;
         var rows = @min(snapshot.count, S.visible_rows);
-        while (rows > 1 and S.height(rows, snapshot.count > rows) > room) rows -= 1;
+        while (rows > 1 and S.height(rows, snapshot.count > rows, stacked) > room) rows -= 1;
         self.row_count = rows;
         const footer = snapshot.count > rows;
-        const desired = S.height(@max(rows, 1), footer);
+        const desired = S.height(@max(rows, 1), footer, stacked);
         const h = @min(desired, @max(120, room));
         const w = @min(S.width, @max(0, self.cx.viewport.width - S.margin * 2));
         if (self.chrome.style.height != .px or self.chrome.style.height.px != h or self.chrome.style.width != .px or self.chrome.style.width.px != w) {
-            self.chrome.setStyleInline(self.cx.allocator, S.panel(h, self.cx.viewport.width));
             self.dirty = true;
         }
         if (!self.dirty) return;
         self.dirty = false;
-        try self.refresh();
+        // Before its first open, the popover can still have grow dimensions.
+        // Apply the themed paint with the computed viewport bounds only here.
+        self.chrome.setStyleInline(self.cx.allocator, S.panel(h, self.cx.viewport.width));
+        self.header.setStyleInline(self.cx.allocator, S.header(stacked));
+        self.title.setStyleInline(self.cx.allocator, S.titleBox(stacked));
+        try self.refresh(w);
         self.cx.requestRedraw();
     }
 
@@ -382,44 +371,33 @@ pub const View = struct {
         const inks = [3]ui.Color{ c.ok_ink, c.warn_ink, c.danger_ink };
         for (self.seps) |node| node.setTextColor(c.fg_3);
         for (self.counts, inks) |node, ink| node.setTextColor(ink);
-        if (self.icon.getIcon()) |icon| {
-            if (!ui.Color.eql(icon.tint, c.accent)) _ = self.icon.setTint(c.accent);
-        }
-        if (self.close_icon.getIcon()) |icon| {
-            if (!ui.Color.eql(icon.tint, c.fg_2)) _ = self.close_icon.setTint(c.fg_2);
-        }
         for (&self.rows) |*row| {
             row.name.setTextColor(c.fg_1);
+            row.path.setTextColor(c.fg_3);
             row.address.setTextColor(c.fg_3);
             row.latency.setTextColor(c.fg_3);
-            row.chip.setBackground(c.accent.withAlpha(36));
-            row.chip_text.setTextColor(c.accent_ink);
-            row.bar.setBackground(c.accent);
-            row.dot.setBackground(c.fg_3);
         }
         self.empty_label.setTextColor(c.fg_3);
         self.footer_label.setTextColor(c.fg_3);
         self.footer_line.setBackground(c.fg_1.withAlpha(18));
     }
 
-    fn refresh(self: *View) !void {
+    fn refresh(self: *View, panel_width: f32) !void {
         const allocator = self.cx.allocator;
         const snapshot = &self.snapshot.?;
         var buffer: [512]u8 = undefined;
-        try self.title.setTextContent(allocator, if (snapshot.name.slice().len == 0) "会话组" else try std.fmt.bufPrint(&buffer, "组 · {s}", .{snapshot.name.slice()}));
+        try self.title.setTextContent(allocator, if (snapshot.name.slice().len == 0) "会话组" else snapshot.name.slice());
         try self.total.setTextContent(allocator, try std.fmt.bufPrint(&buffer, "{d} 个会话", .{snapshot.count}));
         const entries = [3]struct { value: usize, label: []const u8 }{
             .{ .value = snapshot.online, .label = "在线" },
             .{ .value = snapshot.connecting, .label = "连接中" },
             .{ .value = snapshot.offline, .label = "已断开" },
         };
-        var first = true;
         for (entries, 0..) |entry, index| {
             const shown = entry.value != 0;
             self.counts[index].setDisplay(if (shown) .flex else .none);
-            self.seps[index].setDisplay(if (shown and !first) .flex else .none);
+            self.seps[index].setDisplay(if (shown) .flex else .none);
             if (!shown) continue;
-            first = false;
             try self.counts[index].setTextContent(allocator, try std.fmt.bufPrint(&buffer, "{d} {s}", .{ entry.value, entry.label }));
         }
 
@@ -432,16 +410,19 @@ pub const View = struct {
             if (!shown) continue;
             const member = &snapshot.members[order[index]];
             const style = stateStyle(member.state);
-            row.dot.setBackground(style.dot);
-            row.bar.setDisplay(if (member.current) .flex else .none);
+            const asset = if (member.terminal) ui.icons.terminal else ui.icons.monitor;
+            row.icon.setIcon(.{ .icon_id = asset.icon_id.?, .rep = asset.pickRep(S.icon_size).?, .tint = S.theme.current().fg_2 });
             row.box.setBackground(if (member.current) S.currentRow() else if (self.hovered != null and self.hovered.? == index) S.rowHover() else ui.Color.TRANSPARENT);
             try row.name.setTextContent(allocator, if (member.name.slice().len == 0) "未知" else member.name.slice());
-            row.chip.setDisplay(if (member.current) .flex else .none);
+            const with_path = member.path.slice().len != 0;
+            row.name.setStyleInline(allocator, S.nameBox(panel_width, with_path));
+            row.path.setDisplay(if (with_path) .flex else .none);
+            try row.path.setTextContent(allocator, member.path.slice());
             try row.address.setTextContent(allocator, if (member.address.slice().len == 0) "—" else member.address.slice());
             try row.state.setTextContent(allocator, style.label);
             row.state.setTextColor(style.ink);
             try row.latency.setTextContent(allocator, if (member.state == .online and member.latency_ms != null) try std.fmt.bufPrint(&buffer, "{d} ms", .{member.latency_ms.?}) else "—");
-            const label = std.fmt.bufPrint(&row.label, "{s} · {s}", .{ if (member.name.slice().len == 0) "未知" else member.name.slice(), style.label }) catch "";
+            const label = std.fmt.bufPrint(&row.label, "{s}{s} {s} · {s}", .{ if (member.current) "当前 " else "", if (member.name.slice().len == 0) "未知" else member.name.slice(), member.path.slice(), style.label }) catch "";
             row.label_len = label.len;
             if (row.box.behavior.interaction.a11y) |*props| props.label = row.label[0..row.label_len];
         }

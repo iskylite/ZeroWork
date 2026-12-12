@@ -782,7 +782,7 @@ test "appearance numeric input keeps invalid raw and composition while footer tr
     inputEvent(size, .{ .key_down = .{ .key = .a, .modifiers = .{ .super = true } } });
     inputEvent(size, .{ .text_input = .{ .text = "97" } });
     try std.testing.expectEqualStrings("97", size.getText());
-    try std.testing.expectEqual(@as(u16, 13), f.controller.model.value.ui.font_size);
+    try std.testing.expectEqual(@as(u16, 12), f.controller.model.value.ui.font_size);
     try std.testing.expect(!mounted.save_button.behavior.interaction.a11y.?.disabled);
     try std.testing.expectEqual(@as(usize, 0), f.rebuilds);
     inputEvent(size, .{ .ime_preedit = .{ .text = "ni", .cursor_utf8_offset = 2 } });
@@ -794,7 +794,7 @@ test "appearance numeric input keeps invalid raw and composition while footer tr
     inputEvent(size, .{ .ime_preedit = .{ .text = "", .cursor_utf8_offset = 0 } });
     try std.testing.expect(mounted.consumeEscape());
     try std.testing.expect(!mounted.consumeEscape());
-    try std.testing.expectEqualStrings("13", size.getText());
+    try std.testing.expectEqualStrings("12", size.getText());
     try f.controller.editKey("ui", "font_size", .{ .unsigned = 15 });
     mounted.refreshFooter();
     try std.testing.expect(!mounted.save_button.behavior.interaction.a11y.?.disabled);
@@ -1544,7 +1544,7 @@ test "advanced terminal settings edit spacing and contrast on the retained draft
     const font_size = byId(mounted.root, "settings.slider.font_size").?;
     f.cx.setFocus(font_size);
     f.cx.handleKeyDown(.right, .{});
-    try std.testing.expectEqual(@as(u8, 14), f.controller.model.value.ui.font_size);
+    try std.testing.expectEqual(@as(u8, 13), f.controller.model.value.ui.font_size);
 
     for ([_][]const u8{ "minimum_contrast", "force_theme_palette", "use_display_p3", "font_ligatures" }) |key| {
         try f.controller.setSearch(key);
@@ -1586,7 +1586,7 @@ test "settings terminal preview matches live glyph options at both scales and po
             var live = try TerminalView.mount(cx);
             cx.root = live.root;
             defer live.releaseBuffers(cx);
-            try live.setTypographyFamily(13, 1.5, 400, "Monaco", 0);
+            try live.setTypographyFamily(@floatFromInt(f.controller.model.value.ui.font_size), f.controller.model.value.ui.line_height, 400, "Monaco", 0);
             try live.setTerminalTheme(.{ .revision = 1, .foreground = theme.fg, .background = theme.bg, .cursor = theme.cursor, .selection = theme.selection.?, .ansi = theme.ansi });
             live.setTimestampGutter(false);
             try live.bindTerminalService(transport.service());

@@ -246,7 +246,10 @@ pub const Host = struct {
             const tab = self.workspace.sessionTab(member.pane_id) orelse continue;
             if (tab.closing or tab.archived) continue;
             var entry: GroupStatus.Member = .{ .pane_id = member.pane_id, .current = focused != null and focused.? == member.pane_id };
-            entry.name = GroupStatus.textOf(if (tab.titleSlice().len != 0) tab.titleSlice() else "会话");
+            var title: [96]u8 = undefined;
+            entry.name = GroupStatus.textOf(if (tab.titleSlice().len != 0) tab.paneTitle(&title) else "会话");
+            entry.terminal = tab.plugin_protocol_id.len == 0;
+            if (entry.terminal) entry.path = GroupStatus.textOf(tab.paneDirectory());
             entry.state = switch (Workspace.groupConnectionState(tab)) {
                 .online => .online,
                 .connecting => .connecting,

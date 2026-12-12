@@ -730,9 +730,9 @@ pub const Ui = struct {
     icon_background: IconBackground = .transparent,
     theme: []const u8 = "dark",
     font_family: []const u8 = "Monaco",
-    font_size: u8 = 13,
+    font_size: u8 = 12,
     font_weight: []const u8 = "regular",
-    line_height: f32 = 1.5,
+    line_height: f32 = 17.0 / 12.0,
     font_smoothing: bool = true,
     /// Terminal follows the global font stack and rendering switches.
     font_sync_terminal: bool = true,
@@ -747,7 +747,7 @@ pub const Ui = struct {
     smooth_scroll: bool = true,
     toolbar_behavior: ToolbarBehavior = .always,
     density: Density = .comfortable,
-    cursor_style: []const u8 = "bar",
+    cursor_style: []const u8 = "block",
     sidebar_collapsed: bool = false,
     sidebar_width: ?f32 = null,
     ai_dock_width: f32 = @import("workspace_layout.zig").default_ai_dock_width,
@@ -1360,7 +1360,7 @@ fn parseBackoff(value: []const u8) ParseError![5]u8 {
 
 test "default config matches the product baseline" {
     const cfg: Config = .{};
-    try std.testing.expectEqual(@as(u8, 13), cfg.ui.font_size);
+    try std.testing.expectEqual(@as(u8, 12), cfg.ui.font_size);
     try std.testing.expectEqual(@as(u8, 16), cfg.transfer.window_chunks);
     try std.testing.expectEqual(PermissionMode.confirm, cfg.ai.permission_mode);
     // The mascot docks at the right edge, a little below the vertical middle.

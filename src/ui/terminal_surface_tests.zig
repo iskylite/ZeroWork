@@ -456,6 +456,43 @@ test "terminal surface waits for actual theme receipt before adopting effective 
     try std.testing.expectError(error.StaleTheme, view.setTerminalTheme(first));
 }
 
+test "terminal surface retains highlights only for selected and floating panes" {
+    var transport: FakeTransport = undefined;
+    try transport.init(3, 16);
+    defer transport.deinit();
+    try transport.controller.feedOutput(owner, 1, "hello", 1);
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(600, 160);
+    cx.window_active = true;
+    var view = try View.mount(cx);
+    cx.root = view.root;
+    defer view.releaseBuffers(cx);
+    try view.bindTerminalService(transport.service());
+    cx.setFocus(view.root);
+    _ = cx.render();
+    _ = try view.refreshTerminalService(owner, true);
+    const surface = view.terminal_surface.?;
+    try std.testing.expect(surface.rows.items[0].root.getBackground().a > 0);
+    view.setGrouped(true);
+    view.setPaneActivity(false, false);
+    _ = try view.refreshTerminalService(owner, false);
+    try std.testing.expect(surface.rows.items[0].root.getBackground().a == 0);
+    try std.testing.expect(surface.caret.style.display != .none);
+    try std.testing.expectEqual(@as(f32, 1), surface.caret.style.border.width);
+    try std.testing.expect(surface.caret.getBackground().a == 0);
+    view.setPaneActivity(false, true);
+    _ = try view.refreshTerminalService(owner, false);
+    try std.testing.expect(surface.rows.items[0].root.getBackground().a > 0);
+    view.setPaneActivity(true, false);
+    _ = try view.refreshTerminalService(owner, true);
+    try std.testing.expect(surface.rows.items[0].root.getBackground().a > 0);
+    try std.testing.expectEqual(@as(f32, 0), surface.caret.style.border.width);
+    try view.setInputLineHighlight(false);
+    _ = try view.refreshTerminalService(owner, true);
+    try std.testing.expect(surface.rows.items[0].root.getBackground().a == 0);
+}
+
 test "terminal surface Rex inverse selection and block cursor use distinct ink" {
     var registry = try @import("../config/theme_registry.zig").Registry.init(a);
     defer registry.deinit();

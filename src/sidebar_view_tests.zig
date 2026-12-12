@@ -257,7 +257,9 @@ test "sidebar native chrome gives host names the unused width and keeps hover ac
     const before = row.name.globalRect().w;
     try std.testing.expect(find(row.node, "sidebar.host.protocol") == null);
     const rect = row.node.globalRect();
-    try std.testing.expectApproxEqAbs(rect.x + rect.w - V.styles.content().padding.?.right, row.name.globalRect().x + row.name.globalRect().w, 0.1);
+    try std.testing.expect(row.online_dot.isDisplayedInTree());
+    try std.testing.expectApproxEqAbs(rect.x + rect.w - V.styles.content().padding.?.right, row.online_dot.globalRect().x + row.online_dot.globalRect().w, 0.1);
+    try std.testing.expectApproxEqAbs(row.online_dot.globalRect().x - V.styles.content().gap.?, row.name.globalRect().x + row.name.globalRect().w, 0.1);
     h.cx.handleMouseMove(rect.x + 20, rect.y + 12);
     h.frames();
     try std.testing.expectEqual(@as(@TypeOf(row.actions.style.display), .flex), row.actions.style.display);
@@ -265,9 +267,8 @@ test "sidebar native chrome gives host names the unused width and keeps hover ac
     try std.testing.expectEqual(@as(u8, 0), row.actions.getBackground().a);
     try std.testing.expect(row.actions.style.glass_params() == null);
     try std.testing.expect(find(row.node, "sidebar.host.protocol") == null);
-    // Idle rows carry no trailing slot, so hovering only gives up the connect
-    // action plus the content gap that the slot brings with it.
-    try std.testing.expectApproxEqAbs(before - V.styles.host_connect_size - V.styles.content().gap.?, row.name.globalRect().w, 0.1);
+    // The status dot stays at the trailing edge when the action appears.
+    try std.testing.expectApproxEqAbs(before - V.styles.host_connect_size - V.styles.host_action_gap, row.name.globalRect().w, 0.1);
     try std.testing.expectApproxEqAbs(rect.x + rect.w - V.styles.content().padding.?.right, row.trailing.globalRect().x + row.trailing.globalRect().w, 0.1);
     h.click(find(row.node, "sidebar.host.connect").?);
     try std.testing.expectEqual(@as(usize, 1), c.connected);
@@ -566,7 +567,7 @@ test "sidebar group menu ink follows every retained theme" {
         try std.testing.expectEqual(group_ink.withAlpha(120), find(row.members, "sidebar.group.guide").?.getBackground());
         try std.testing.expectEqual(group_ink.withAlpha(120), find(row.members, "sidebar.group.bend").?.getIcon().?.tint);
         try std.testing.expectEqual(T.current().fg_1.withAlpha(19), find(row.header, "sidebar.group.badge").?.getBackground());
-        try std.testing.expectEqual(T.current().fg_1, row.name.getText().?.color);
+        try std.testing.expectEqual(T.current().fg_2, row.name.getText().?.color);
         try std.testing.expectEqual(T.current().fg_2, find(row.header, "sidebar.group.count").?.getText().?.color);
         try std.testing.expectEqual(T.current().overlay, row.menu.content.getBackground());
         try std.testing.expectEqual(T.current().fg_2, caption.getText().?.color);
@@ -738,7 +739,7 @@ test "sidebar native retained chrome and rows follow three themes and global mat
     publication.publish(h.cx, T.widgetTheme(T.currentName()));
     h.frames();
     try std.testing.expectEqual(T.current().surface_1, v.root.getBackground());
-    try std.testing.expectEqual(T.sidebarGlass(), v.root.style.glass_params().?);
+    try std.testing.expectEqual(V.styles.panel(h.cx.tokens).glass.?, v.root.style.glass_params().?);
 }
 test "sidebar search expands in header with saved hosts" {
     var capture: Capture = .{};
@@ -1187,7 +1188,7 @@ test "main workspace sidebar follows V4 measured group search and footer geometr
     }
 }
 
-test "sidebar production mount keeps a centered glass new connection action" {
+test "sidebar production mount keeps a centered transparent new connection action" {
     const h = try H.init();
     defer h.deinit();
     // The production app does not install a runtime SVG texture loader.
@@ -1204,12 +1205,10 @@ test "sidebar production mount keeps a centered glass new connection action" {
     try std.testing.expectEqual(V.styles.footer().background.?, footer.getBackground());
     const focus: *ui.hooks.FocusRingAnimState = @ptrCast(@alignCast(footer.meta.per_frame.hooks.slots.focus_ring_anim.?));
     try std.testing.expect(focus.surface_cx == null);
-    // The rim width is a theme decision (theme.glassRimWidth(): 0.75 in the
-    // matte style, 0 under native glass). Compare against the recipe the footer
-    // is built from instead of pinning one style's value.
-    try std.testing.expectEqual(V.styles.footer().border.?.width, footer.style.border.width);
+    try std.testing.expectEqual(@as(u8, 0), footer.getBackground().a);
+    try std.testing.expectEqual(@as(f32, 0), footer.style.border.width);
     try std.testing.expectEqual(@as(f32, 8), footer.style.border.radius);
-    try std.testing.expect(footer.style.glass_params().?.capture_current_target);
+    try std.testing.expect(footer.style.glass_params() == null);
     try std.testing.expectEqual(@as(f32, 0), focus.focus_width);
     const rect = footer.globalRect();
     const icon = firstIcon(footer).?.globalRect();
@@ -1342,9 +1341,12 @@ test "sidebar icons share Tab artwork and keep source colours across session sta
             try std.testing.expectEqual(host_ink, row.dot.getIcon().?.tint);
             row.setOnline(true);
             h.frames();
+            try std.testing.expect(row.online_dot.isDisplayedInTree());
+            try std.testing.expectEqual(T.current().ok, row.online_dot.getBackground());
             try std.testing.expectEqual(host_ink, row.dot.getIcon().?.tint);
             row.setOnline(false);
             h.frames();
+            try std.testing.expect(!row.online_dot.isDisplayedInTree());
             try std.testing.expectEqual(host_ink, row.dot.getIcon().?.tint);
             try std.testing.expectApproxEqAbs(@as(f32, 15), row.dot.globalRect().w, 0.1);
             try std.testing.expectApproxEqAbs(@as(f32, 15), row.dot.globalRect().h, 0.1);
@@ -1503,7 +1505,9 @@ test "reported input typography and narrow host hover geometry" {
         try std.testing.expect(row.actions.style.display == .flex);
         try std.testing.expect(row.name.globalRect().w > 0);
         try std.testing.expect(row.name.globalRect().x + row.name.globalRect().w <= actions.x + 0.1);
-        try std.testing.expectApproxEqAbs(rect.x + rect.w - V.styles.content().padding.?.right, actions.x + actions.w, 0.1);
+        const status = row.online_dot.globalRect();
+        try std.testing.expectApproxEqAbs(rect.x + rect.w - V.styles.content().padding.?.right, status.x + status.w, 0.1);
+        try std.testing.expectApproxEqAbs(status.x - V.styles.host_action_gap, actions.x + actions.w, 0.1);
         // A two-digit hop count still fits the icon corner inside the row and
         // never reaches the host name.
         try std.testing.expect(row.hops_badge.?.isDisplayedInTree());
@@ -1586,7 +1590,8 @@ test "sidebar theme state selection acquired after focus survives focused paint 
         h.frames();
         try std.testing.expectEqual(T.states().selected_hover, row.node.getBackground());
         try std.testing.expect(row.node.behavior.interaction.a11y.?.selected);
-        try std.testing.expect(!row.node.style.glass_params().?.capture_current_target);
+        try std.testing.expect(row.node.style.glass_params() == null);
+        try std.testing.expectEqual(@as(f32, 0), row.node.style.border.width);
         try std.testing.expect(!ui.Color.eql(focused, row.node.getBackground()));
         h.cx.setFocus(row.chain_button.?);
         h.frames();

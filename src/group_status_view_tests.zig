@@ -64,6 +64,7 @@ fn fourMembers() Group.Snapshot {
     snapshot.members[0] = member(11, "HPCLAB-Admin01-MN", "root@10.17.50.193:22", .online, 26, true);
     snapshot.members[1] = member(12, "R97N0", "root@10.17.50.186:22", .offline, null, false);
     snapshot.members[2] = member(13, "ScaleX40-A01-BMC", "https://10.17.50.201", .connecting, null, false);
+    snapshot.members[2].terminal = false;
     snapshot.members[3] = member(14, "HPCLAB-Admin01", "root@10.17.50.194:22", .online, 31, false);
     snapshot.count = 4;
     snapshot.online = 2;
@@ -81,13 +82,13 @@ test "group status bubble lists every member with aggregate counts" {
 
     try std.testing.expect(fixture.view.isVisible());
     try std.testing.expect(find(fixture.view.chrome, "status.group") != null);
-    try std.testing.expectEqualStrings("组 · HPCLAB-Admin", find(fixture.view.chrome, "status.group.title").?.getText().?.content);
+    try std.testing.expectEqualStrings("HPCLAB-Admin", find(fixture.view.chrome, "status.group.title").?.getText().?.content);
     try std.testing.expectEqualStrings("4 个会话", find(fixture.view.chrome, "status.group.total").?.getText().?.content);
     try std.testing.expectEqualStrings("2 在线", find(fixture.view.chrome, "status.group.online").?.getText().?.content);
     try std.testing.expectEqualStrings("1 连接中", find(fixture.view.chrome, "status.group.connecting").?.getText().?.content);
     try std.testing.expectEqualStrings("1 已断开", find(fixture.view.chrome, "status.group.offline").?.getText().?.content);
     try std.testing.expectEqual(.flex, find(fixture.view.chrome, "status.group.online").?.style.display);
-    try std.testing.expectApproxEqAbs(S.height(4, false), fixture.view.chrome.style.height.px, 0.01);
+    try std.testing.expectApproxEqAbs(S.height(4, false, true), fixture.view.chrome.style.height.px, 0.01);
 
     // The focused member leads, then failures, then pending, then the rest.
     const first = find(fixture.view.chrome, "status.group.row.0").?;
@@ -97,19 +98,17 @@ test "group status bubble lists every member with aggregate counts" {
     try std.testing.expectEqual(.flex, first.style.display);
     try std.testing.expectEqual(.flex, fourth.style.display);
     try std.testing.expectEqual(.none, find(fixture.view.chrome, "status.group.row.4").?.style.display);
-    try std.testing.expectEqualStrings("HPCLAB-Admin01-MN", first.children.items[2].children.items[0].children.items[0].getText().?.content);
-    try std.testing.expectEqualStrings("R97N0", second.children.items[2].children.items[0].children.items[0].getText().?.content);
-    try std.testing.expectEqualStrings("ScaleX40-A01-BMC", third.children.items[2].children.items[0].children.items[0].getText().?.content);
-    try std.testing.expectEqualStrings("HPCLAB-Admin01", fourth.children.items[2].children.items[0].children.items[0].getText().?.content);
-    // Only the focused member carries the "当前" chip and the accent bar.
-    try std.testing.expectEqual(.flex, first.children.items[2].children.items[0].children.items[1].style.display);
-    try std.testing.expectEqual(.none, second.children.items[2].children.items[0].children.items[1].style.display);
-    try std.testing.expectEqual(.flex, first.children.items[0].style.display);
-    try std.testing.expectEqual(.none, second.children.items[0].style.display);
-    try std.testing.expectEqualStrings("在线", first.children.items[3].children.items[0].getText().?.content);
-    try std.testing.expectEqualStrings("26 ms", first.children.items[3].children.items[1].getText().?.content);
-    try std.testing.expectEqualStrings("已断开", second.children.items[3].children.items[0].getText().?.content);
-    try std.testing.expectEqualStrings("—", second.children.items[3].children.items[1].getText().?.content);
+    try std.testing.expectEqualStrings("HPCLAB-Admin01-MN", first.children.items[1].children.items[0].children.items[0].getText().?.content);
+    try std.testing.expectEqualStrings("R97N0", second.children.items[1].children.items[0].children.items[0].getText().?.content);
+    try std.testing.expectEqualStrings("ScaleX40-A01-BMC", third.children.items[1].children.items[0].children.items[0].getText().?.content);
+    try std.testing.expectEqualStrings("HPCLAB-Admin01", fourth.children.items[1].children.items[0].children.items[0].getText().?.content);
+    try std.testing.expectEqual(S.currentRow(), first.getBackground());
+    try std.testing.expectEqual(ui.Color.TRANSPARENT, second.getBackground());
+    try std.testing.expectEqual(ui.icons.monitor.icon_id.?, third.children.items[0].getIcon().?.icon_id);
+    try std.testing.expectEqualStrings("在线", first.children.items[2].children.items[0].getText().?.content);
+    try std.testing.expectEqualStrings("26 ms", first.children.items[2].children.items[1].getText().?.content);
+    try std.testing.expectEqualStrings("已断开", second.children.items[2].children.items[0].getText().?.content);
+    try std.testing.expectEqualStrings("—", second.children.items[2].children.items[1].getText().?.content);
     try std.testing.expectEqual(.none, find(fixture.view.chrome, "status.group.more").?.parent.?.parent.?.style.display);
 }
 
@@ -128,7 +127,7 @@ test "group status bubble caps rows and reports the remainder" {
     try std.testing.expectEqual(.flex, find(fixture.view.chrome, "status.group.row.4").?.style.display);
     try std.testing.expect(find(fixture.view.chrome, "status.group.row.5") == null);
     try std.testing.expectEqualStrings("还有 2 个会话", find(fixture.view.chrome, "status.group.more").?.getText().?.content);
-    try std.testing.expectApproxEqAbs(S.height(5, true), fixture.view.chrome.style.height.px, 0.01);
+    try std.testing.expectApproxEqAbs(S.height(5, true, true), fixture.view.chrome.style.height.px, 0.01);
 }
 
 test "group status bubble hides zero counts and reports an empty roster" {
@@ -185,7 +184,7 @@ test "group status bubble follows the group and rejects another one" {
     fixture.settle();
     try std.testing.expectEqualStrings("3 在线", find(fixture.view.chrome, "status.group.online").?.getText().?.content);
     try std.testing.expectEqual(.none, find(fixture.view.chrome, "status.group.offline").?.style.display);
-    try std.testing.expectEqualStrings("41 ms", find(fixture.view.chrome, "status.group.row.2").?.children.items[3].children.items[1].getText().?.content);
+    try std.testing.expectEqualStrings("41 ms", find(fixture.view.chrome, "status.group.row.2").?.children.items[2].children.items[1].getText().?.content);
     var foreign = fourMembers();
     foreign.group_id = 99;
     try std.testing.expectError(error.GroupChanged, fixture.view.update(foreign));
@@ -200,4 +199,59 @@ test "group tab badge aggregates the worst member health" {
     try std.testing.expectEqual(c.danger, Workspace.aggregateHealthColor(2, true, true));
     try std.testing.expectEqual(c.danger, Workspace.aggregateHealthColor(1, false, true));
     try std.testing.expectEqual(c.fg_3, Workspace.aggregateHealthColor(0, false, false));
+}
+
+test "group status single-line summary, path bounds and narrow viewport" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    var snapshot = fourMembers();
+    snapshot.count = 3;
+    snapshot.online = 3;
+    snapshot.connecting = 0;
+    snapshot.offline = 0;
+    for (snapshot.members[0..3]) |*item| item.state = .online;
+    snapshot.members[0].name = Group.textOf("ScaleX40-This-is-an-extremely-long-session-name-with-a-suffix #82");
+    snapshot.members[0].path = Group.textOf("/root");
+    snapshot.members[1].path = Group.textOf("/long-directory/long-directory/long-directory/long-directory/long-directory/long-directory/long-directory/long-directory/long-directory/long-directory/long-directory");
+    try fixture.view.show(snapshot, fixture.trigger, 40);
+    fixture.settle();
+    const view = fixture.view;
+    try std.testing.expectApproxEqAbs(@as(f32, 197), view.chrome.style.height.px, 0.01);
+    try std.testing.expectEqualStrings("/root", view.rows[0].path.getText().?.content);
+    try std.testing.expectEqual(.none, view.rows[2].path.style.display);
+    try std.testing.expectEqual(.row, view.header.style.direction);
+    try std.testing.expectApproxEqAbs(@as(f32, 311), view.chrome.style.width.px, 0.01);
+    try std.testing.expectEqualDeep(S.theme.popoverGlass(), view.chrome.style.glass_params().?);
+    for ([_]f32{ 1280, 262 }) |width| {
+        fixture.cx.setViewport(width, 420);
+        try view.flush();
+        fixture.settle();
+        fixture.settle();
+        const row = view.rows[1];
+        const path = row.path.globalRect();
+        const long = view.rows[0];
+        try std.testing.expect(long.name.globalRect().x + long.name.globalRect().w <= long.state.globalRect().x);
+        try std.testing.expect(path.w > 0);
+        try std.testing.expect(path.x + path.w <= row.state.globalRect().x + 0.1);
+        try std.testing.expect(row.state.globalRect().x + row.state.globalRect().w <= view.chrome.globalRect().x + view.chrome.globalRect().w);
+    }
+    try std.testing.expectEqual(.column, view.header.style.direction);
+}
+
+test "group status accepts startup theme before popover dimensions resolve" {
+    var fixture: Fixture = undefined;
+    try fixture.init();
+    defer fixture.deinit();
+    const view = fixture.view;
+    view.chrome.setStyleInline(a, .{ .height = .fill(), .width = .fill() });
+    try std.testing.expect(view.chrome.style.height == .grow);
+    try view.retheme();
+    try std.testing.expect(!view.isVisible());
+    try view.show(fourMembers(), fixture.trigger, 40);
+    fixture.settle();
+    try view.retheme();
+    fixture.settle();
+    try std.testing.expectApproxEqAbs(S.height(4, false, true), view.chrome.style.height.px, 0.01);
+    try std.testing.expectApproxEqAbs(S.width, view.chrome.style.width.px, 0.01);
 }

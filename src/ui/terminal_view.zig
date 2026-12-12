@@ -41,9 +41,11 @@ const palette_z_index: i16 = 30;
 
 /// Terminal typography. Row pitch = font_size × line_height (Zenit text
 /// layout contract), column width = measured monospace advance.
-const terminal_font_size_default: f32 = 13;
-const terminal_line_height_default: f32 = 1.5;
-const terminal_row_height_default: f32 = 20;
+const terminal_defaults = @import("../config/config.zig").Ui{};
+const terminal_font_size_default: f32 = terminal_defaults.font_size;
+const terminal_line_height_default: f32 = terminal_defaults.line_height;
+const terminal_row_height_default = terminal_font_size_default * terminal_line_height_default;
+const fallback_cell_width = terminal_font_size_default * 0.6;
 /// Upper bound on VT grid rows we can display (PTY resize clamps to 300;
 /// the row pool only materializes nodes for rows the frame actually has).
 const max_grid_rows: usize = 300;
@@ -135,19 +137,21 @@ pub const TerminalViewNode = struct {
     /// Measured monospace cell geometry (advance of 'M' via CoreText; row
     /// pitch = font_size × line_height per Zenit's text layout). These anchor
     /// the cursor/selection overlays AND the PTY resize math.
-    cell_width: f32 = 7.8,
-    measured_cell_width: f32 = 7.8,
+    cell_width: f32 = fallback_cell_width,
+    measured_cell_width: f32 = fallback_cell_width,
     letter_spacing: f32 = 0,
     grid_scale: f32 = 1,
     text_rendering: terminal_surface.TextRendering = .{},
     cell_height: f32 = terminal_row_height_default,
     terminal_grouped: bool = false,
-    terminal_font_size: f32 = 13,
+    terminal_font_size: f32 = terminal_font_size_default,
     terminal_font_weight: u16 = 400,
     terminal_font_family: ?[]u8 = null,
     terminal_font_family_id: u16 = 0,
     cursor_style: CursorStyle = .block,
     input_line_highlight: bool = true,
+    pane_active: bool = true,
+    pane_floating: bool = false,
     input_highlight_node: ?*ui.Node = null,
     input_highlight_bar: ?*ui.Node = null,
     terminal_line_height: f32 = terminal_line_height_default,
@@ -1536,7 +1540,7 @@ pub const TerminalViewNode = struct {
         // 1 advance) for both the glyphs and the overlay/resize math below.
         // Measuring once via CoreText and pinning monospace_char_width keeps
         // the renderer's fast path and the overlay geometry on one number.
-        var cell_width: f32 = 7.8;
+        var cell_width: f32 = fallback_cell_width;
         if (cx.text.shapeText(.{
             .text = "M",
             .font_family = "system",
@@ -1896,6 +1900,19 @@ pub const TerminalViewNode = struct {
         self.cx.requestRedraw();
     }
 
+    // Selection belongs to the pane, even when a popup owns keyboard focus.
+    pub fn setPaneActivity(self: *TerminalViewNode, active: bool, floating: bool) void {
+        if (self.pane_active == active and self.pane_floating == floating) return;
+        self.pane_active = active;
+        self.pane_floating = floating;
+        self.refreshInputHighlight();
+        self.renderCursorOverlay();
+    }
+
+    fn highlightEnabled(self: *const TerminalViewNode) bool {
+        return self.input_line_highlight and (self.pane_active or self.pane_floating);
+    }
+
     pub fn setInputLineHighlight(self: *TerminalViewNode, enabled: bool) !void {
         if (enabled and self.input_highlight_node == null) {
             const row = try makeOverlay(self.cx, app_theme.current().accent.withAlpha(10), 1);
@@ -1911,6 +1928,11 @@ pub const TerminalViewNode = struct {
             self.input_highlight_bar = bar;
         }
         self.input_line_highlight = enabled;
+        self.refreshInputHighlight();
+    }
+
+    fn refreshInputHighlight(self: *TerminalViewNode) void {
+        if (self.terminal_surface) |surface| surface.setInputHighlight(self.highlightEnabled());
         self.renderInputLineHighlight();
         self.cx.requestRedraw();
     }
@@ -1923,7 +1945,7 @@ pub const TerminalViewNode = struct {
             bar.setDisplay(.none);
             return;
         }
-        const visible = self.input_line_highlight and self.has_frame and self.frame_cursor.visible and
+        const visible = self.highlightEnabled() and self.has_frame and self.frame_cursor.visible and
             self.frame_cursor.row < self.frame_rows and self.remote_input_context.prompt_editing and
             !self.remote_input_context.alternate_screen and self.history.selected == null;
         row.setDisplay(if (visible) .flex else .none);
@@ -4360,7 +4382,7 @@ pub const TerminalViewNode = struct {
     }
 
     fn surfaceOptions(self: *TerminalViewNode) terminal_surface.Options {
-        return .{ .grouped = self.terminal_grouped, .font_size = self.terminal_font_size, .row_height = self.cell_height, .cell_width = self.cell_width, .family_id = self.terminal_font_family_id, .family_name = self.terminal_font_family orelse "system", .weight = self.terminal_font_weight, .foreground = self.base_fg, .background = self.textBackground(), .text_rendering = self.text_rendering, .cursor = self.focus_border_color, .timestamps = self.local_state.timestamp_gutter, .highlight = self.input_line_highlight, .cursor_style = switch (self.cursor_style) {
+        return .{ .grouped = self.terminal_grouped, .font_size = self.terminal_font_size, .row_height = self.cell_height, .cell_width = self.cell_width, .family_id = self.terminal_font_family_id, .family_name = self.terminal_font_family orelse "system", .weight = self.terminal_font_weight, .foreground = self.base_fg, .background = self.textBackground(), .text_rendering = self.text_rendering, .cursor = self.focus_border_color, .timestamps = self.local_state.timestamp_gutter, .highlight = self.highlightEnabled(), .cursor_style = switch (self.cursor_style) {
             .block => .block,
             .bar => .bar,
             .underline => .underline,
@@ -5382,9 +5404,13 @@ pub const TerminalViewNode = struct {
             return;
         }
         const focused = self.cx.focus_manager.getFocused();
-        const has_focus = focused != null and focused.? == self.root;
-        // Blink only while focused; a dim static block marks the typing
-        // position when focus is elsewhere.
+        const has_focus = self.pane_active and self.cx.window_active and focused == self.root;
+        const hollow = !has_focus and self.cursor_style == .block;
+        const color = app_theme.current().accent;
+        self.cursor_overlay.setBackground(if (hollow) ui.Color.TRANSPARENT else color);
+        self.cursor_overlay.setBorderColor(color);
+        const stroke: f32 = if (hollow) 1 else 0;
+        if (self.cursor_overlay.style.border.width != stroke) self.cursor_overlay.setBorderWidth(stroke);
         if (has_focus and !self.cursor_visible) {
             hideOverlay(self.cursor_overlay, &self.cursor_cache);
             return;
@@ -7476,6 +7502,8 @@ test "terminal text rendering settings update retained and new nodes at Retina s
     try std.testing.expect(!label.getText().?.linear_correction);
     try std.testing.expectEqual(@as(?bool, null), label.getText().?.font_ligatures);
     try std.testing.expectEqual(@as(?bool, true), row.getText().?.font_ligatures);
+    try std.testing.expectEqual(@as(f32, 17), view.cell_height);
+    view.setTypography(13, 1.5, 400);
     try std.testing.expectEqual(@as(f32, 19.5), view.cell_height);
     const measured = view.measured_cell_width;
     view.setLetterSpacing(0.75);
@@ -7518,6 +7546,16 @@ test "terminal cursor settings change overlay geometry and highlight is conditio
     try view.setInputLineHighlight(true);
     try std.testing.expect(view.input_highlight_node.?.style.display != .none);
     try std.testing.expect(view.input_highlight_bar.?.style.display == .none);
+    view.setCursorStyle(.block);
+    view.setPaneActivity(false, false);
+    try std.testing.expect(view.input_highlight_node.?.style.display == .none);
+    try std.testing.expectEqual(@as(f32, 1), view.cursor_overlay.style.border.width);
+    view.setPaneActivity(false, true);
+    try std.testing.expect(view.input_highlight_node.?.style.display != .none);
+    try view.setInputLineHighlight(false);
+    view.setPaneActivity(true, false);
+    try std.testing.expect(view.input_highlight_node.?.style.display == .none);
+    try view.setInputLineHighlight(true);
     view.remote_input_context.alternate_screen = true;
     view.renderInputLineHighlight();
     try std.testing.expect(view.input_highlight_node.?.style.display == .none);
@@ -7752,7 +7790,7 @@ test "SSH clipboard nested pane maps native window coordinates to its actual VT 
     const content = view.rows_box.globalRect();
     try std.testing.expectApproxEqAbs(@as(f32, 238), content.x, 0.01);
     try std.testing.expectApproxEqAbs(@as(f32, 66), content.y, 0.01);
-    try std.testing.expectApproxEqAbs(content.x + 12, view.metrics.origin_x, 0.01);
+    try std.testing.expectApproxEqAbs(content.x + 11, view.metrics.origin_x, 0.01);
     try std.testing.expectApproxEqAbs(content.y + 10, view.metrics.origin_y, 0.01);
     const x = view.metrics.origin_x + view.cell_width * 0.25;
     const y = view.metrics.origin_y + view.cell_height * 0.5;

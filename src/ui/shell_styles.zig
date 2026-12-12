@@ -11,7 +11,7 @@ pub const LayoutMetrics = struct {
     terminal_v: f32,
 };
 
-const comfortable: LayoutMetrics = .{ .outer = 10, .gap = 12, .title_gap = 10, .card_radius = 14, .terminal_h = 12, .terminal_v = 10 };
+const comfortable: LayoutMetrics = .{ .outer = 8, .gap = 8, .title_gap = 10, .card_radius = 12, .terminal_h = 11, .terminal_v = 10 };
 const compact: LayoutMetrics = .{ .outer = 6, .gap = 8, .title_gap = 6, .card_radius = 10, .terminal_h = 8, .terminal_v = 6 };
 
 pub fn layoutMetrics() LayoutMetrics {
@@ -169,15 +169,38 @@ pub fn tabCapsuleCoat() ui.Color {
 pub fn body(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{ .width = .fill(), .height = .fill(), .flex = 1, .min_height = 0, .direction = .row, .gap = layoutMetrics().gap };
 }
+// A quiet contour outside the optical highlight keeps adjacent cards distinct
+// even over a pale wallpaper. Preserve the matte and high-contrast palettes.
+pub fn workspaceBorder() ui.Border {
+    const radius = layoutMetrics().card_radius;
+    if (theme.glassRimWidth() > 0)
+        return .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = radius };
+    // Zenit attenuates the stroke to 58% on modern glass.
+    const ink = if (theme.currentName() == .dark) ui.Color.WHITE else ui.Color.BLACK;
+    return .{ .width = 1, .color = ink.withAlpha(if (theme.windowActive()) 64 else 48), .radius = radius };
+}
+
+pub fn workspaceHighlight() @typeInfo(@FieldType(ui.BoxStyle, "inset_shadow")).optional.child {
+    if (theme.surfaceStyle() == .use_theme or ui.a11y.preferences.increaseContrast()) return cardHighlight();
+    return .{ .blur = 4, .offset_y = 1, .color = ui.Color.WHITE.withAlpha(if (theme.currentName() == .dark) 42 else 230) };
+}
+
 pub fn sidebar(_: *const ui.ThemeTokens) ui.BoxStyle {
     const c = theme.current();
-    return .{ .shadow = cardShadow(), .width = .{ .px = sidebar_width }, .height = .fill(), .flex_shrink = 0, .direction = .column, .background = c.surface_1, .glass = theme.sidebarGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = layoutMetrics().card_radius }, .overflow = .hidden };
+    var shadow = cardShadow();
+    var highlight = workspaceHighlight();
+    if (!ui.a11y.preferences.increaseContrast()) {
+        shadow.color.a /= 2;
+        shadow.offset_y = 1;
+        highlight.color.a /= 2;
+    }
+    return .{ .shadow = shadow, .width = .{ .px = sidebar_width }, .height = .fill(), .flex_shrink = 0, .direction = .column, .background = c.surface_1, .glass = theme.sidebarGlass(), .border = workspaceBorder(), .inset_shadow = highlight, .overflow = .hidden };
 }
 pub fn pane(_: *const ui.ThemeTokens) ui.BoxStyle {
     const c = theme.current();
     const dark = theme.currentName() == .dark;
     const opacity: u8 = @intCast((@as(u16, c.surface_1.a) * 235 + 127) / 255);
-    return .{ .width = .fill(), .height = .fill(), .min_width = 0, .min_height = 0, .direction = .column, .background = c.terminal.withAlpha(opacity), .glass = theme.contentCardGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = layoutMetrics().card_radius }, .shadow = .{ .blur = if (dark) 12 else 8, .offset_y = if (dark) 4 else 3, .color = c.shadow }, .overflow = .hidden, .overflow_hidden = true };
+    return .{ .width = .fill(), .height = .fill(), .min_width = 0, .min_height = 0, .direction = .column, .background = c.terminal.withAlpha(opacity), .glass = theme.contentCardGlass(), .border = workspaceBorder(), .inset_shadow = workspaceHighlight(), .shadow = .{ .blur = if (dark) 12 else 8, .offset_y = if (dark) 4 else 3, .color = c.shadow }, .overflow = .hidden, .overflow_hidden = true };
 }
 pub fn status(_: *const ui.ThemeTokens) ui.BoxStyle {
     const c = theme.current();
@@ -279,12 +302,15 @@ test "workspace shell density preserves glass hierarchy and terminal insets" {
 
     const tokens = theme.widgetTheme(theme.currentName());
     theme.setSurfacePreferences(.blend_theme, .comfortable, true);
-    try std.testing.expectEqual(ui.Padding.all(10), root(tokens).padding.?);
-    try std.testing.expectEqual(@as(f32, 12), body(tokens).gap.?);
+    try std.testing.expectEqual(ui.Padding.all(8), root(tokens).padding.?);
+    try std.testing.expectEqual(@as(f32, 8), body(tokens).gap.?);
     try std.testing.expectEqual(@as(f32, 10), title(tokens).margin.?.bottom);
-    try std.testing.expectEqual(@as(f32, 14), pane(tokens).border.?.radius);
-    try std.testing.expectEqual(ui.Padding{ .left = -12, .right = -8 }, gripMargin());
-    try std.testing.expectEqual(ui.Padding{ .left = 12, .right = 12, .top = 10, .bottom = 10 }, @import("terminal_styles.zig").contentPadding(false));
+    try std.testing.expectEqual(@as(f32, 12), pane(tokens).border.?.radius);
+    try std.testing.expectEqual(sidebar(tokens).border, pane(tokens).border);
+    try std.testing.expect(pane(tokens).border.?.width > 0 and pane(tokens).inset_shadow.?.color.a > 0);
+    try std.testing.expectEqual(ui.Padding{ .left = -8, .right = -8 }, gripMargin());
+    try std.testing.expectEqual(ui.Padding{ .left = 11, .right = 11, .top = 10, .bottom = 10 }, @import("terminal_styles.zig").contentPadding(false));
+    try std.testing.expect(sidebar(tokens).inset_shadow.?.color.a < pane(tokens).inset_shadow.?.color.a);
     const active_lens = @import("workspace_tab_styles.zig").tab(120, true, false);
     // Plan B: the capsule is the strip's only glass layer. The selected segment
     // is a borderless solid fill, so it carries neither glass nor a stroke, and
@@ -312,16 +338,15 @@ test "workspace shell density preserves glass hierarchy and terminal insets" {
     try std.testing.expect(sidebar_styles.hostConnect().glass == null);
     try std.testing.expectEqual(@as(u8, 0), sidebar_styles.hostConnect().background.?.a);
     try std.testing.expectEqual(@as(f32, 8), sidebar_styles.footer().border.?.radius);
-    for ([_]ui.BoxStyle{ sidebar(tokens), pane(tokens), titleFloating(tokens), titleFloatingSquare(tokens), tabCapsule(tokens), sidebar_styles.host(true, false), sidebar_styles.search() }) |style| {
+    for ([_]ui.BoxStyle{ sidebar(tokens), pane(tokens), titleFloating(tokens), titleFloatingSquare(tokens), tabCapsule(tokens), sidebar_styles.search() }) |style| {
         try std.testing.expect(!style.glass.?.capture_current_target);
     }
     const square = titleFloatingSquare(tokens);
     try std.testing.expectEqual(@as(f32, 36), square.width.?.px);
     try std.testing.expectEqual(@as(f32, 36), square.height.?.px);
     try std.testing.expectEqual(@as(f32, 18), square.border.?.radius);
-    // Surfaces refract the window; the footer action is a button, so it
-    // refracts the surface it sits on.
-    try std.testing.expect(sidebar_styles.footer().glass.?.capture_current_target);
+    try std.testing.expect(sidebar_styles.host(true, false).glass == null);
+    try std.testing.expect(sidebar_styles.footer().glass == null);
 }
 
 test "shell publishes reused registry tokens and repaints retained chrome" {
@@ -365,7 +390,7 @@ test "shell publishes reused registry tokens and repaints retained chrome" {
         try std.testing.expect(!content.style.glass_params().?.capture_current_target);
         try std.testing.expect(content.style.glass_params().?.refraction_level <= 0.15);
         try std.testing.expect(titlebar.style.shadow() == null);
-        try std.testing.expectEqual(c.shadow, side.style.shadow().?.color);
+        try std.testing.expectEqual(sidebar(cx.tokens).shadow.?.color, side.style.shadow().?.color);
         try std.testing.expectEqual(c.fg_1, cx.tokens.tokens.color.fg_primary);
         try std.testing.expectEqual(title_id, titlebar.id);
         try std.testing.expectEqual(side_id, side.id);

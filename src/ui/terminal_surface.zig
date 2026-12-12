@@ -530,6 +530,13 @@ pub const Surface = struct {
         const handler = self.takeover_handler orelse return;
         handler.request(handler.context, live.task_id, self.owner, live.execution_id) catch |err| self.showError(err);
     }
+    pub fn setInputHighlight(self: *Surface, enabled: bool) void {
+        if (self.options.highlight == enabled) return;
+        self.options.highlight = enabled;
+        // The current row background is painted independently of glyph data.
+        self.paint_pending = true;
+    }
+
     pub fn configure(self: *Surface, options: Options) void {
         if (self.composite.setColors(records_style.colors())) self.force_snapshot = true;
         var next = options;
@@ -1459,7 +1466,7 @@ pub const Surface = struct {
     fn renderCaret(self: *Surface) !void {
         const value = &self.snapshot.?;
         const cursor = value.projection.cursor;
-        const show = !value.read_only and self.active and cursor.visible and cursor.row < value.projection.visible_rows.len and (self.reduced_motion or !self.focused or self.blink or !value.projection.modes.cursor_blinking);
+        const show = !value.read_only and (self.active or self.options.grouped) and cursor.visible and cursor.row < value.projection.visible_rows.len and (self.reduced_motion or !self.focused or self.blink or !value.projection.modes.cursor_blinking);
         self.caret.setDisplay(if (show) .flex else .none);
         if (!show) return;
         var x = self.bodyX() + @as(f32, @floatFromInt(cursor.col)) * self.options.cell_width + self.command_caret_advance;
@@ -1498,7 +1505,11 @@ pub const Surface = struct {
             }
         }
         self.caret.setPaintDisplayP3(paint.p3 != null);
-        self.caret.setBackground(cursor_color.withAlpha(if (solid_block) 255 else if (self.focused) 160 else 65));
+        const hollow = shape == .hollow or (!self.focused and shape == .block);
+        const stroke: f32 = if (hollow) 1 else 0;
+        if (self.caret.style.border.width != stroke) self.caret.setBorderWidth(stroke);
+        self.caret.setBorderColor(cursor_color);
+        self.caret.setBackground(if (hollow) ui.Color.TRANSPARENT else cursor_color.withAlpha(if (solid_block) 255 else if (self.focused) 160 else 65));
         try absolute(self.cx, self.caret, x, y, width, height);
         try self.renderPreedit();
     }

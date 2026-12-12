@@ -167,7 +167,7 @@ pub const View = struct {
 
 test "dock budget respects the actual row and retains terminal room" {
     const small = widthRange(592, 860);
-    try std.testing.expectApproxEqAbs(@as(f32, 343.2), small.max, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 347.2), small.max, 0.01);
     try std.testing.expectEqual(small.min, small.max);
     const wide = widthRange(1154, 1440);
     try std.testing.expectEqual(comfortable_width, wide.min);
@@ -186,7 +186,7 @@ test "dock gap tracks global shell density metrics" {
 
     app_theme.setSurfacePreferences(.blend_theme, .comfortable, true);
     try std.testing.expectEqual(shell.layoutMetrics().gap, dockGap());
-    try std.testing.expectEqual(@as(f32, 12), dockGap());
+    try std.testing.expectEqual(@as(f32, 8), dockGap());
 
     app_theme.setSurfacePreferences(.blend_theme, .compact, true);
     try std.testing.expectEqual(shell.layoutMetrics().gap, dockGap());

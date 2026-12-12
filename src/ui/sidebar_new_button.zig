@@ -38,8 +38,8 @@ pub fn mount(cx: *ui.Cx, scope: *ui.Scope, slot: *ui.Node, id: []const u8, empty
             const state: material.State = if (down) .pressed else if (hot) .hover else .idle;
             const optical = material.paint(.clear, if (hot) style.background.? else T.states().action, ink, state, T.buttonGlassSkin());
             style.text_color = ink;
-            style.glass = if (unavailable) null else optical.glass;
-            if (ui.a11y.preferences.increaseContrast()) style.border.?.color = ink;
+            style.glass = if (hot) optical.glass else null;
+            if (ui.a11y.preferences.increaseContrast()) style.border = .{ .width = 1, .radius = 8, .color = ink };
             ctx.base.set(style);
             ctx.button.setStyleInline(ctx.cx.allocator, .{ .scale_x = optical.scale_x, .scale_y = optical.scale_y });
             ctx.interaction.set(.{ .background = style.background });

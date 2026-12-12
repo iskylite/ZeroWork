@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="960" height="480" viewBox="0 0 960 480" font-family="system-ui,sans-serif" font-size="13" fill="#354732">
+<defs>
+  <linearGradient id="wall" x2=".85" y2="1"><stop stop-color="#c3cdbf"/><stop offset=".48" stop-color="#e3eade"/><stop offset="1" stop-color="#b3cbc4"/></linearGradient>
+  <linearGradient id="glass" x2=".2" y2="1"><stop stop-color="#fcfff8" stop-opacity=".93"/><stop offset=".55" stop-color="#f6fbee" stop-opacity=".76"/><stop offset="1" stop-color="#f8fff8" stop-opacity=".86"/></linearGradient>
+  <linearGradient id="shine" x2=".4" y2="1"><stop stop-color="white"/><stop offset=".5" stop-color="white" stop-opacity=".48"/><stop offset="1" stop-color="white" stop-opacity=".96"/></linearGradient>
+  <filter id="rest" x="-30%" y="-60%" width="160%" height="230%"><feDropShadow dy="3" stdDeviation="4" flood-color="#192d20" flood-opacity=".18"/></filter>
+  <filter id="lift" x="-30%" y="-40%" width="160%" height="200%"><feDropShadow dy="10" stdDeviation="13" flood-color="#203424" flood-opacity=".23"/><feDropShadow dy="1" stdDeviation="2" flood-opacity=".11"/></filter>
+  <g id="host"><circle r="7" fill="#0bb981"/><path d="M-6 5L1 -2L7 4" stroke="#f7fff9" stroke-width="2.5" fill="none"/></g>
+  <path id="close" d="M-4-4L4 4M4-4L-4 4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+  <g id="actions" stroke="#52644e" color="#52644e" stroke-width="1.25" stroke-linejoin="round" stroke-linecap="round" fill="none">
+    <rect x="-6" y="-5" width="12" height="10" rx="1"/><path d="M0 -5V5"/>
+    <rect x="18" y="-5" width="12" height="10" rx="1"/><path d="M18 0H30"/>
+    <g id="float" transform="translate(48)"><path d="M-4 3H-5.5Q-7 3 -7 1.5V-4.5Q-7 -6 -5.5 -6H2.5Q4 -6 4 -4.5V-3"/><rect x="-4" y="-3" width="11" height="9" rx="1.5"/></g>
+    <path d="M66 0V6H72M66 6L70 2M78 0V-6H72M78 -6L74 -2"/><use xlink:href="#close" x="96"/>
+  </g>
+  <linearGradient id="chrome" x2="0" y2="1"><stop stop-color="#fafcf6"/><stop offset=".11" stop-color="#f6f9f2"/><stop offset=".3" stop-color="#f6f9f2" stop-opacity="0"/></linearGradient>
+  <g id="session"><rect width="22" height="18" rx="5" fill="#364039" stroke="white"/><path d="M5 5L9 9L5 13M11 13H16" fill="none" stroke="#86e3a2" stroke-linecap="round" stroke-width="1.45"/></g>
+</defs>
+<rect width="960" height="480" rx="20" fill="url(#wall)"/>
+<path d="M0 310Q180 125 380 280T960 132V480H0" fill="#789e88" opacity=".31"/>
+<path d="M0 415Q340 228 560 351T960 226V480H0" fill="#688f91" opacity=".26"/>
+<rect width="960" height="480" rx="20" fill="url(#chrome)"/>
+<g id="toolbar" transform="translate(0 24)">
+  <g id="window-controls">
+    <circle cx="23" r="6.7" fill="#ff635c" stroke="#ed5047"/><circle cx="46" r="6.7" fill="#ffc336" stroke="#eca518"/><circle cx="69" r="6.7" fill="#64ce47" stroke="#4cbc31"/>
+  </g>
+  <g id="sidebar" stroke="#71806d" stroke-width="1.5" fill="none"><rect x="96" y="-6.5" width="15" height="13" rx="2"/><path d="M102 -6V6M108 -3L105 0L108 3"/></g>
+  <g id="tabs" transform="translate(128 -17)">
+    <rect width="621" height="34" rx="17" fill="#526745" fill-opacity=".065"/>
+    <g id="active-tab">
+      <rect x="207" y="2" width="207" height="30" rx="15" fill="#fbfff7" stroke="#bccab4" stroke-width=".65" filter="url(#rest)"/>
+      <rect x="208" y="3" width="205" height="28" rx="14" fill="none" stroke="url(#shine)"/>
+      <use xlink:href="#session" x="225" y="8"/><use xlink:href="#session" x="219" y="8"/>
+      <text x="255" y="21.5" font-weight="500">ScaleX40-VM01<tspan fill="#86937e" font-weight="400">  /root</tspan></text>
+    </g>
+    <g opacity=".73">
+      <use xlink:href="#session" x="13" y="8"/><text x="43" y="21.5">ScaleX40-AI01<tspan fill="#889680">  /root</tspan></text>
+      <use xlink:href="#session" x="427" y="8"/><text x="457" y="21.5">ScaleX40-AI02<tspan fill="#889680">  /root</tspan></text>
+    </g>
+  </g>
+  <g id="tools" transform="translate(770)" stroke="#6c7b66" stroke-width="1.45" stroke-linejoin="round" stroke-linecap="round" fill="none">
+    <path id="new-tab" d="M160 0H172M166 -6V6" stroke-width="1.7"/>
+    <path d="M-6 6L-2 2M-6 -2L2 6L3 2L7 -2L2 -7L-2 -3Z"/>
+    <path d="M26 -6V-1H31M26 -1A6.5 6.5 0 1 1 27 4M33 -4V0L36 2"/>
+    <path d="M59 4Q61 2 61 -1A5 5 0 0 1 71 -1Q71 2 73 4ZM65 7H67"/>
+    <path d="M99 7A7 7 0 1 1 106 0Q106 3 102 2Q99 2 100 5Q101 7 99 7Z M95 0h.4M97 -3h.4M101 -3h.4"/>
+    <circle cx="132" r="5.5" stroke-width="1.4"/><path d="M132 -7V-6M132 6V7M125 0H126M138 0H139M127 -5L128 -4M136 4L137 5M127 5L128 4M136 -4L137 -5"/><circle cx="132" r="2"/>
+  </g>
+</g>
+<g id="tiled" transform="translate(10 47)">
+  <rect width="940" height="423" rx="12" fill="url(#glass)" stroke="#42553e" stroke-opacity=".26" filter="url(#rest)"/>
+  <rect x="1" y="1" width="938" height="421" rx="11" fill="none" stroke="url(#shine)" stroke-width="2"/>
+  <path d="M14 14l5 5-5 5m7 0h6" fill="none" stroke="#63745e" stroke-width="1.6" stroke-linecap="round"/><text x="34" y="24">ScaleX40-VM01 #1<tspan dx="10" opacity=".65">/root</tspan></text>
+  <use xlink:href="#actions" x="824" y="19" opacity=".66"/>
+  <g font-family="Menlo,monospace" font-size="12">
+    <text x="11" y="51">Last login: Sat Dec 12 18:19:34 2026 from 10.2.209.202</text>
+    <text x="11" y="68">[root@vm01 ~]# pwd</text><text x="11" y="85">/root</text>
+    <rect x="10" y="89" width="920" height="17" fill="#73ac63" opacity=".08"/>
+    <text x="11" y="102">[root@vm01 ~]#</text><rect x="119" y="91" width="7" height="14" fill="none" stroke="#519847"/>
+  </g>
+</g>
+<g id="floating" transform="translate(320 146)">
+  <rect width="594" height="280" rx="12" fill="url(#glass)" stroke="#41523d" stroke-opacity=".3" filter="url(#lift)"/>
+  <rect x="1" y="1" width="592" height="278" rx="11" fill="none" stroke="url(#shine)" stroke-width="2"/>
+  <path d="M14 14l5 5-5 5m7 0h6" fill="none" stroke="#63745e" stroke-width="1.6" stroke-linecap="round"/>
+  <text x="34" y="24">ScaleX40-VM01 #2<tspan dx="10" opacity=".65">/root</tspan></text>
+  <g font-family="Menlo,monospace" font-size="12">
+    <text x="11" y="51">Last login: Sat Dec 12 18:24:04 2026 from 10.2.209.202</text>
+    <text x="11" y="68">[root@vm01 ~]#</text>
+    <rect x="10" y="72" width="574" height="17" fill="#73ac63" opacity=".1"/>
+    <text x="11" y="85">[root@vm01 ~]#</text><rect x="119" y="74" width="7" height="14" fill="#519847"/>
+  </g>
+</g>
+</svg>

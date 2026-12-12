@@ -1,0 +1,167 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1185" height="590" viewBox="0 0 1185 590" font-family="system-ui,sans-serif" font-size="13" fill="#354732">
+<defs>
+  <linearGradient id="wall" x2=".85" y2="1"><stop stop-color="#c3cdbf"/><stop offset=".48" stop-color="#e3eade"/><stop offset="1" stop-color="#b3cbc4"/></linearGradient>
+  <linearGradient id="glass" x2=".2" y2="1"><stop stop-color="#fcfff8" stop-opacity=".93"/><stop offset=".55" stop-color="#f6fbee" stop-opacity=".76"/><stop offset="1" stop-color="#f8fff8" stop-opacity=".86"/></linearGradient>
+  <linearGradient id="shine" x2=".4" y2="1"><stop stop-color="white"/><stop offset=".5" stop-color="white" stop-opacity=".48"/><stop offset="1" stop-color="white" stop-opacity=".96"/></linearGradient>
+  <filter id="rest" x="-30%" y="-60%" width="160%" height="230%"><feDropShadow dy="3" stdDeviation="4" flood-color="#192d20" flood-opacity=".18"/></filter>
+  <filter id="lift" x="-30%" y="-40%" width="160%" height="200%"><feDropShadow dy="10" stdDeviation="13" flood-color="#203424" flood-opacity=".23"/><feDropShadow dy="1" stdDeviation="2" flood-opacity=".11"/></filter>
+  <g id="host"><circle r="7" fill="#0bb981"/><path d="M-6 5L1 -2L7 4" stroke="#f7fff9" stroke-width="2.5" fill="none"/></g>
+  <path id="close" d="M-4-4L4 4M4-4L-4 4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+  <g id="actions" stroke="#52644e" color="#52644e" stroke-width="1.25" stroke-linejoin="round" stroke-linecap="round" fill="none">
+    <rect x="-6" y="-5" width="12" height="10" rx="1"/><path d="M0 -5V5"/>
+    <rect x="18" y="-5" width="12" height="10" rx="1"/><path d="M18 0H30"/>
+    <g id="float" transform="translate(48)"><path d="M-4 3H-5.5Q-7 3 -7 1.5V-4.5Q-7 -6 -5.5 -6H2.5Q4 -6 4 -4.5V-3"/><rect x="-4" y="-3" width="11" height="9" rx="1.5"/></g>
+    <path d="M66 0V6H72M66 6L70 2M78 0V-6H72M78 -6L74 -2"/><use xlink:href="#close" x="96"/>
+  </g>
+  <linearGradient id="chrome" x2="0" y2="1"><stop stop-color="#fafcf6"/><stop offset=".11" stop-color="#f6f9f2"/><stop offset=".3" stop-color="#f6f9f2" stop-opacity="0"/></linearGradient>
+  <g id="session"><rect width="22" height="18" rx="5" fill="#364039" stroke="white"/><path d="M5 5L9 9L5 13M11 13H16" fill="none" stroke="#86e3a2" stroke-linecap="round" stroke-width="1.45"/></g>
+</defs>
+<rect width="1185" height="590" rx="20" fill="url(#wall)"/>
+<path d="M0 310Q180 125 380 280T1185 132V590H0" fill="#789e88" opacity=".08"/>
+<path d="M0 415Q340 228 560 351T1185 226V590H0" fill="#688f91" opacity=".09"/>
+<rect width="1185" height="590" rx="20" fill="#f8faf4" opacity=".62"/>
+<rect width="1185" height="590" rx="20" fill="url(#chrome)"/>
+<g id="toolbar" transform="translate(0 24)">
+  <g id="window-controls">
+    <circle cx="23" r="6.7" fill="#ff635c" stroke="#ed5047"/><circle cx="46" r="6.7" fill="#ffc336" stroke="#eca518"/><circle cx="69" r="6.7" fill="#64ce47" stroke="#4cbc31"/>
+  </g>
+  <g id="sidebar" stroke="#71806d" stroke-width="1.5" fill="none"><rect x="96" y="-6.5" width="15" height="13" rx="2"/><path d="M102 -6V6M108 -3L105 0L108 3"/></g>
+  <g id="tabs" transform="translate(128 -17)">
+    <rect width="846" height="34" rx="17" fill="#526745" fill-opacity=".065"/>
+    <g id="active-tab">
+      <rect x="282" y="2" width="282" height="30" rx="15" fill="#fbfff7" stroke="#bccab4" stroke-width=".65" filter="url(#rest)"/>
+      <rect x="283" y="3" width="280" height="28" rx="14" fill="none" stroke="url(#shine)"/>
+      <use xlink:href="#session" x="306" y="8"/><use xlink:href="#session" x="300" y="8"/><use xlink:href="#session" x="294" y="8"/>
+      <text x="336" y="21.5" font-weight="500">ScaleX40-VM01<tspan fill="#86937e" font-weight="400">　/root</tspan></text>
+    </g>
+    <g opacity=".73">
+      <use xlink:href="#session" x="13" y="8"/><text x="43" y="21.5">ScaleX40-AI01<tspan fill="#889680">　/root</tspan></text>
+      <use xlink:href="#session" x="577" y="8"/><text x="607" y="21.5">ScaleX40-AI02<tspan fill="#889680">　/root</tspan></text>
+    </g>
+  </g>
+  <g id="tools" transform="translate(995)" stroke="#6c7b66" stroke-width="1.45" stroke-linejoin="round" stroke-linecap="round" fill="none">
+    <path id="new-tab" d="M160 0H172M166 -6V6" stroke-width="1.7"/>
+    <path d="M-6 6L-2 2M-6 -2L2 6L3 2L7 -2L2 -7L-2 -3Z"/>
+    <path d="M26 -6V-1H31M26 -1A6.5 6.5 0 1 1 27 4M33 -4V0L36 2"/>
+    <path d="M59 4Q61 2 61 -1A5 5 0 0 1 71 -1Q71 2 73 4ZM65 7H67"/>
+    <path d="M99 7A7 7 0 1 1 106 0Q106 3 102 2Q99 2 100 5Q101 7 99 7Z M95 0h.4M97 -3h.4M101 -3h.4"/>
+    <circle cx="132" r="5.5" stroke-width="1.4"/><path d="M132 -7V-6M132 6V7M125 0H126M138 0H139M127 -5L128 -4M136 4L137 5M127 5L128 4M136 -4L137 -5"/><circle cx="132" r="2"/>
+  </g>
+</g>
+
+<defs>
+  <g id="server" stroke="currentColor" stroke-width="1.3" fill="none">
+    <rect x="-7" y="-6" width="14" height="5" rx="1.2"/><rect x="-7" y="1" width="14" height="5" rx="1.2"/>
+    <path d="M-5 -3.5h2M-5 3.5h2"/>
+  </g>
+  <path id="down" d="M-4 -2L0 2L4 -2" fill="none" stroke="currentColor" stroke-width="1.4"/>
+  <path id="prompt" d="M-6 -5L-1 0L-6 5M0 5H6" fill="none" stroke="#53644e" stroke-width="1.65" stroke-linecap="round"/>
+</defs>
+<g id="connections" transform="translate(8 47)" font-family="system-ui,PingFang SC,sans-serif">
+  <rect width="217" height="535" rx="12" fill="#f5faf1" fill-opacity=".65" stroke="#ffffff" stroke-opacity=".45"/>
+  <use xlink:href="#server" x="21" y="21" color="#577553"/>
+  <text x="36" y="26" font-weight="550">主机与连接</text>
+  <g fill="none" stroke="#62735c" stroke-width="1.5" stroke-linecap="round"><circle cx="165" cy="20" r="5"/><path d="M169 24l4 4M188 21h12M194 15v12"/></g>
+  <use xlink:href="#down" x="16" y="59" color="#825aa0"/><use xlink:href="#down" x="16" y="184" color="#287762"/>
+  <path id="default-guide" d="M16.5 71V147q0 5 5 5h1" fill="none" stroke="#825aa0" stroke-opacity=".4706" stroke-width="1" stroke-linecap="round"/>
+  <path id="scalex40-guide" d="M16.5 196V400q0 5 5 5h1" fill="none" stroke="#287762" stroke-opacity=".4706" stroke-width="1" stroke-linecap="round"/>
+  <g fill="#607458" opacity=".1"><rect x="181" y="51" width="22" height="16" rx="5"/><rect x="181" y="176" width="22" height="16" rx="5"/></g>
+  <g font-size="11" fill="#697764" font-weight="500"><text x="27" y="63">默认分组</text><text x="27" y="188">ScaleX40</text><text text-anchor="middle" x="192" y="63">3</text><text text-anchor="middle" x="192" y="188">7</text></g>
+  <rect x="22" y="294" width="185" height="29" rx="7" fill="#678b52" fill-opacity=".15"/>
+  <g transform="translate(0 88)"><use xlink:href="#server" x="32" color="#638095"/><text x="45" y="4.5" font-weight="400">CentOS8.5-Container</text></g>
+  <g transform="translate(0 120)"><use xlink:href="#host" x="32" color="#638095"/><text x="45" y="4.5" font-weight="400">R97N0</text></g>
+  <g transform="translate(0 152)"><use xlink:href="#host" x="32" color="#638095"/><text x="45" y="4.5" font-weight="400">R97N1</text></g>
+  <g transform="translate(0 213)"><use xlink:href="#server" x="32" color="#638095"/><text x="45" y="4.5" font-weight="400">ScaleX40-AI01</text><circle cx="194" r="3" fill="#50a356"/></g>
+  <g transform="translate(0 245)"><use xlink:href="#server" x="32" color="#638095"/><text x="45" y="4.5" font-weight="400">ScaleX40-AI02</text><circle cx="194" r="3" fill="#50a356"/></g>
+  <g transform="translate(0 277)"><use xlink:href="#server" x="32" color="#638095"/><text x="45" y="4.5" font-weight="400">ScaleX40-AI03</text><g transform="translate(39.5 -7.5)"><circle r="4.6" fill="#c33d36" stroke="#f5faf1" stroke-width=".8"/><text y="0" dominant-baseline="central" text-anchor="middle" style="font-family:Menlo,monospace;font-weight:700;font-size:7.5px;fill:#fff">1</text></g></g>
+  <g transform="translate(0 309)"><use xlink:href="#host" x="32" color="#638095"/><text x="45" y="4.5" font-weight="550">ScaleX40-VM01</text><circle cx="194" r="3" fill="#50a356"/></g>
+  <g transform="translate(0 341)"><use xlink:href="#host" x="32" color="#638095"/><text x="45" y="4.5" font-weight="400">ScaleX40-VM02</text></g>
+  <g transform="translate(0 373)"><use xlink:href="#host" x="32" color="#638095"/><text x="45" y="4.5" font-weight="400">ScaleX40-VM03</text></g>
+  <g transform="translate(0 405)"><use xlink:href="#host" x="32" color="#638095"/><text x="45" y="4.5" font-weight="400">ScaleX40-VM04</text></g>
+
+  <path d="M14 493H203" stroke="#70876a" opacity=".17"/>
+  <path d="M68 514H80M74 508V520" stroke="#52694b" stroke-width="1.5"/>
+  <text x="88" y="519">新建连接</text>
+</g>
+<g id="left-pane" transform="translate(233 47)">
+  <rect width="468" height="535" rx="12" fill="url(#glass)" stroke="#41523d" stroke-opacity=".2" filter="url(#rest)"/>
+  <rect x="1" y="1" width="466" height="533" rx="11" fill="none" stroke="url(#shine)" stroke-width="2"/>
+  <g opacity="1">
+    <use xlink:href="#prompt" x="20" y="19"/>
+    <text x="33" y="23.5" font-weight="500">ScaleX40-VM01 #1<tspan dx="8" opacity=".62" font-weight="400">/root</tspan></text>
+
+    <g font-family="Menlo,monospace" font-size="12" xml:space="preserve">
+      <text x="11" y="51">Last login: Sat Dec 12 18:19:34 2026 from 10.2.209.202</text>
+      <text x="11" y="68">[root@vm01 ~]# pwd</text>
+      <text x="11" y="85">/root</text>
+      <text x="11" y="102">[root@vm01 ~]# df -h /</text>
+      <text x="11" y="119">Filesystem      Size  Used Avail Use% Mounted on</text>
+      <text x="11" y="136">/dev/vda2        80G   21G   59G  27% /</text>
+      <text x="11" y="153">[root@vm01 ~]#</text>
+      <rect x="10" y="140" width="448" height="17" fill="#75ae63" opacity=".09"/>
+      <rect x="119.4" y="142" width="7" height="14" fill="#5ba449" stroke="#5ba449"/>
+    </g>
+  </g>
+</g>
+<g id="right-pane" transform="translate(709 47)">
+  <rect width="468" height="535" rx="12" fill="url(#glass)" stroke="#41523d" stroke-opacity=".2" filter="url(#rest)"/>
+  <rect x="1" y="1" width="466" height="533" rx="11" fill="none" stroke="url(#shine)" stroke-width="2"/>
+  <g opacity="0.71">
+    <use xlink:href="#prompt" x="20" y="19"/>
+    <text x="33" y="23.5" font-weight="500">ScaleX40-VM01 #2<tspan dx="8" opacity=".62" font-weight="400">/var/log</tspan></text>
+    </g>
+  <g>
+    <g font-family="Menlo,monospace" font-size="12" xml:space="preserve">
+      <text x="11" y="51">Last login: Sat Dec 12 18:22:10 2026 from 10.2.209.202</text>
+      <text x="11" y="68">[root@vm01 ~]# cd /var/log</text>
+      <text x="11" y="85">[root@vm01 log]#</text>
+      <rect x="133.8" y="74" width="7" height="14" fill="none" stroke="#5ba449"/>
+    </g>
+  </g>
+</g>
+
+<g id="floating-pane" transform="translate(472 274)">
+  <rect width="490" height="264" rx="12" fill="#f6faf1" stroke="#41523d" stroke-opacity=".2" filter="url(#lift)"/>
+  <rect x="1" y="1" width="488" height="262" rx="11" fill="none" stroke="url(#shine)" stroke-width="2"/>
+  <g opacity="0.71">
+    <use xlink:href="#prompt" x="20" y="19"/>
+    <text x="33" y="23.5" font-weight="500">ScaleX40-VM01 #3<tspan dx="8" opacity=".62" font-weight="400">/root</tspan></text>
+    </g>
+  <g>
+    <g font-family="Menlo,monospace" font-size="12" xml:space="preserve">
+      <text x="11" y="51">Last login: Sat Dec 12 18:24:04 2026 from 10.2.209.202</text>
+      <text x="11" y="68">[root@vm01 ~]#</text>
+      <rect x="10" y="55" width="470" height="17" fill="#75ae63" opacity=".09"/>
+      <rect x="119.4" y="57" width="7" height="14" fill="none" stroke="#5ba449"/>
+    </g>
+  </g>
+</g>
+<g id="session-list" transform="translate(404 47)">
+  <rect width="311" height="197" rx="14" fill="#f8fbf4" stroke="#b9c6b6" filter="url(#lift)"/>
+  <rect x="1" y="1" width="309" height="195" rx="13" fill="none" stroke="url(#shine)" stroke-width="2"/>
+  <text x="16" y="26" font-weight="600">ScaleX40-VM01</text>
+  <text x="294" y="26" text-anchor="end" font-size="12" fill="#60765a">3 个会话 · 3 在线</text>
+  <rect x="7" y="40" width="297" height="49" rx="8" fill="#e5efdf"/>
+  <g transform="translate(17 60)">
+    <use xlink:href="#prompt" x="6" y="-4"/>
+    <text x="24" font-weight="500">ScaleX40-VM01 #1<tspan dx="7" fill="#71826b">/root</tspan></text>
+    <text x="24" y="17" font-size="11.5" fill="#64745e">root@vm01:22</text>
+    <text x="277" text-anchor="end" font-size="12" fill="#347331">在线</text>
+    <text x="277" y="17" text-anchor="end" font-size="11.5" fill="#64745e">12 ms</text>
+  </g>
+  <g transform="translate(17 111)">
+    <use xlink:href="#prompt" x="6" y="-4"/>
+    <text x="24" font-weight="500">ScaleX40-VM01 #2<tspan dx="7" fill="#71826b">/var/log</tspan></text>
+    <text x="24" y="17" font-size="11.5" fill="#64745e">root@vm01:22</text>
+    <text x="277" text-anchor="end" font-size="12" fill="#347331">在线</text>
+    <text x="277" y="17" text-anchor="end" font-size="11.5" fill="#64745e">16 ms</text>
+  </g>
+  <g transform="translate(17 162)">
+    <use xlink:href="#prompt" x="6" y="-4"/>
+    <text x="24" font-weight="500">ScaleX40-VM01 #3<tspan dx="7" fill="#71826b">/root</tspan></text>
+    <text x="24" y="17" font-size="11.5" fill="#64745e">root@vm01:22</text>
+    <text x="277" text-anchor="end" font-size="12" fill="#347331">在线</text>
+    <text x="277" y="17" text-anchor="end" font-size="11.5" fill="#64745e">14 ms</text>
+  </g>
+</g>
+</svg>

@@ -1,6 +1,7 @@
 //! Binary native splits. Leaves own session identities, never protocol objects.
 //! Serialized leaves are ordered member slots, rebound to live IDs on restore.
 const std = @import("std");
+pub const pane_gap: f32 = 8;
 pub const Layout = enum { side_by_side, stacked };
 pub const Edge = enum { left, right, top, bottom };
 pub const Split = struct { axis: Layout, ratio: f32 = 0.5, first: u32, second: u32 };
@@ -98,7 +99,7 @@ pub const Tree = struct {
         return switch (self.nodes.items[id]) {
             .leaf => if (axis == .stacked) 100 else 160,
             .empty => 0,
-            .split => |split| if (split.axis == axis) self.minimum(split.first, axis) + self.minimum(split.second, axis) + 4 else @max(self.minimum(split.first, axis), self.minimum(split.second, axis)),
+            .split => |split| if (split.axis == axis) self.minimum(split.first, axis) + self.minimum(split.second, axis) + pane_gap else @max(self.minimum(split.first, axis), self.minimum(split.second, axis)),
         };
     }
 };

@@ -3,7 +3,7 @@
 <desc>主机分组和连接列表</desc>
 <defs>
 <style>text{font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Helvetica Neue',sans-serif;text-rendering:optimizeLegibility;font-kerning:normal}</style>
-<filter id="sidebar-shadow" x="-12%" y="-3%" width="130%" height="108%"><feDropShadow dx="1" dy="2" stdDeviation="5" flood-color="#18181B" flood-opacity=".055" /></filter>
+<filter id="sidebar-shadow" x="-12%" y="-3%" width="130%" height="108%"><feDropShadow dx="1" dy="2" stdDeviation="5" flood-color="#18181B" flood-opacity=".032" /></filter>
 <symbol id="ellipsis" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1" />
   <circle cx="19" cy="12" r="1" />
   <circle cx="5" cy="12" r="1" />
@@ -118,7 +118,7 @@
 </defs>
 <rect id="window.background" width="262" height="600" fill="#FFFFFF" />
 <g id="workspace.sidebar">
-  <rect id="sidebar.surface" x="12" y="12" width="238" height="576" rx="16" fill="#F6F6F7" filter="url(#sidebar-shadow)" />
+  <rect id="sidebar.surface" x="12" y="12" width="238" height="576" rx="12" fill="#F6F6F7" filter="url(#sidebar-shadow)" />
   <rect x="12.5" y="12.5" width="237" height="575" rx="15.5" stroke="#FFFFFF" />
   <g id="window.native-controls">
     <circle cx="40" cy="30" r="6" fill="#FF5F57" /><circle cx="60" cy="30" r="6" fill="#FEBC2E" /><circle cx="80" cy="30" r="6" fill="#28C840" />
@@ -134,56 +134,59 @@
     <g id="group.scalex40" data-state="expanded">
       <g id="group.scalex40.header" data-state="normal">
         <rect x="22" y="126" width="218" height="28" rx="8" fill="transparent" />
-        <use href="#down" x="22" y="134" width="12" height="12" color="#5B5B65" />
-        <circle cx="42.5" cy="140" r="2.5" fill="#676771" />
-        <text x="51" y="144" font-size="11.5" font-weight="600" fill="#5B5B65">生产环境</text>
-        <text x="235" y="144" text-anchor="end" font-size="10" fill="#5B5B65">6</text></g>
-      <path id="group.scalex40.guide" d="M28 163 V363" stroke="#D9D9DD" stroke-width="1" stroke-linecap="round" />
+        <use href="#down" x="22" y="134" width="12" height="12" color="#287762" />
+
+        <text x="39" y="144" font-size="11" font-weight="500" fill="#5B5B65">生产环境</text>
+        <rect x="214" y="132" width="22" height="16" rx="5" fill="#525260" fill-opacity=".075"/>
+        <text x="225" y="144" text-anchor="middle" font-size="10" fill="#5B5B65">6</text></g>
+      <path id="group.scalex40.guide" d="M28.5 152.0V358q0 5 5 5h1" fill="none" stroke="#287762" stroke-opacity=".4706" stroke-width="1" stroke-linecap="round"/>
       <g id="host.scalex40-ai01" data-state="normal">
         <rect x="34" y="160" width="206" height="36" rx="8" fill="transparent" />
-        <use href="#os-kylin" x="43" y="169" width="18" height="18" />
+        <use href="#os-kylin" x="44.5" y="170.5" width="15" height="15" />
         <text x="70" y="183" font-size="12" font-weight="500" fill="#18181B">prod-web-01</text>
         </g>
       <g id="host.scalex40-admin02" data-state="normal">
         <rect x="34" y="197" width="206" height="36" rx="8" fill="transparent" />
-        <use href="#os-linux" x="43" y="206" width="18" height="18" />
+        <use href="#os-linux" x="44.5" y="207.5" width="15" height="15" />
         <text x="70" y="220" font-size="12" font-weight="500" fill="#18181B">prod-web-02</text>
         </g>
       <g id="host.p3c9-kvm" data-state="selected">
         <rect x="34" y="234" width="206" height="36" rx="8" fill="#EAEDFD" />
-        <use href="#monitor" x="43" y="243" width="18" height="18" color="#2D5CA8" />
+        <use href="#monitor" x="44.5" y="244.5" width="15" height="15" color="#2D5CA8" />
         <text x="70" y="257" font-size="12" font-weight="600" fill="#18181B">prod-kvm-01</text>
-        <g id="host.p3c9-kvm.hops"><title>连接链路 · 经 1 台跳板</title><text x="63" y="241" text-anchor="middle" font-size="8.5" font-weight="600" fill="#5B5B65" font-family="Menlo,monospace">1</text></g>
+        <circle cx="231" cy="252" r="3" fill="#50a356"/>
+        <g id="host.p3c9-kvm.hops"><title>连接链路 · 经 1 台跳板</title><g transform="translate(59.5 244.5)"><circle r="4.6" fill="#c33d36" stroke="#f6f6f7" stroke-width=".8"/><text y="0" dominant-baseline="central" text-anchor="middle" style="font-family:Menlo,monospace;font-weight:700;font-size:7.5px;fill:#fff">1</text></g></g>
       </g>
       <g id="host.tj-sims-jump" data-state="hover">
         <rect x="34" y="271" width="206" height="36" rx="8" fill="#EBEBEE" />
-        <use href="#os-centos" x="43" y="280" width="18" height="18" />
+        <use href="#os-centos" x="44.5" y="281.5" width="15" height="15" />
         <text x="70" y="294" font-size="12" font-weight="500" fill="#18181B">prod-db-01</text>
-        <g id="host.tj-sims-jump.hops"><title>连接链路 · 经 2 台跳板</title><text x="63" y="278" text-anchor="middle" font-size="8.5" font-weight="600" fill="#5B5B65" font-family="Menlo,monospace">2</text></g>
+        <g id="host.tj-sims-jump.hops"><title>连接链路 · 经 2 台跳板</title><g transform="translate(59.5 281.5)"><circle r="4.6" fill="#c33d36" stroke="#f6f6f7" stroke-width=".8"/><text y="0" dominant-baseline="central" text-anchor="middle" style="font-family:Menlo,monospace;font-weight:700;font-size:7.5px;fill:#fff">2</text></g></g>
       <g id="host.tj-sims-jump.connect"><title>连接 prod-db-01</title><rect x="207" y="275" width="28" height="28" rx="14" fill="#FFFFFF" /><use href="#host-connect" x="213" y="281" width="16" height="16" color="#4352C7" /></g></g>
       <g id="host.tj-sims-v3-ju" data-state="normal">
         <rect x="34" y="308" width="206" height="36" rx="8" fill="transparent" />
-        <use href="#os-centos" x="43" y="317" width="18" height="18" />
+        <use href="#os-centos" x="44.5" y="318.5" width="15" height="15" />
         <text x="70" y="331" font-size="12" font-weight="500" fill="#18181B">prod-bastion-01</text>
         </g>
       <g id="host.tj-sims-v3-sftp" data-state="normal">
         <rect x="34" y="345" width="206" height="36" rx="8" fill="transparent" />
-        <use href="#sftp-folder" x="43" y="354" width="18" height="18" color="#5B5B65" />
+        <use href="#sftp-folder" x="44.5" y="355.5" width="15" height="15" color="#5B5B65" />
         <text x="70" y="368" font-size="12" font-weight="500" fill="#18181B">prod-files</text>
         </g>
     </g>
     <g id="group.scnet-zz" data-state="expanded">
       <g id="group.scnet-zz.header" data-state="normal">
         <rect x="22" y="396" width="218" height="28" rx="8" fill="transparent" />
-        <use href="#down" x="22" y="404" width="12" height="12" color="#5B5B65" />
-        <circle cx="42.5" cy="410" r="2.5" fill="#7E8BFB" />
-        <text x="51" y="414" font-size="11.5" font-weight="600" fill="#5B5B65">开发环境</text>
-        <text x="235" y="414" text-anchor="end" font-size="10" fill="#5B5B65">1</text>
+        <use href="#down" x="22" y="404" width="12" height="12" color="#7E8BFB" />
+
+        <text x="39" y="414" font-size="11" font-weight="500" fill="#5B5B65">开发环境</text>
+        <rect x="214" y="402" width="22" height="16" rx="5" fill="#525260" fill-opacity=".075"/>
+        <text x="225" y="414" text-anchor="middle" font-size="10" fill="#5B5B65">1</text>
       </g>
-      <path id="group.scnet-zz.guide" d="M28 431 V448" stroke="#D9D9DD" stroke-width="1" stroke-linecap="round" />
+      <path id="group.scnet-zz.guide" d="M28.5 422.0V443q0 5 5 5h1" fill="none" stroke="#7E8BFB" stroke-opacity=".4706" stroke-width="1" stroke-linecap="round"/>
       <g id="host.zz-gpu25" data-state="normal">
         <rect x="34" y="430" width="206" height="36" rx="8" fill="transparent" />
-        <use href="#os-linux" x="43" y="439" width="18" height="18" />
+        <use href="#os-linux" x="44.5" y="440.5" width="15" height="15" />
         <text x="70" y="453" font-size="12" font-weight="500" fill="#18181B">dev-api-01</text>
         </g>
     </g>

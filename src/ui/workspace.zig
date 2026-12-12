@@ -123,6 +123,8 @@ pub const SessionTab = struct {
     host_snapshot: ?HostSnapshot,
     title: [64]u8 = undefined,
     title_len: usize = 0,
+    pane_directory: [1024]u8 = undefined,
+    pane_directory_len: usize = 0,
     root: *ui.Node,
     terminal: ?TerminalViewNode = null,
     file_ready: bool = false,
@@ -208,7 +210,20 @@ pub const SessionTab = struct {
         return self.title[0..self.title_len];
     }
 
-    fn paneTitle(self: *const SessionTab, buffer: *[96]u8) []const u8 {
+    /// Snapshot shared with the session switcher. Never borrow text from
+    /// a header node, which can be replaced when the split tree changes.
+    pub fn paneDirectory(self: *const SessionTab) []const u8 {
+        return self.pane_directory[0..self.pane_directory_len];
+    }
+
+    fn setPaneDirectory(self: *SessionTab, dir: []const u8) void {
+        var n = @min(dir.len, self.pane_directory.len);
+        while (n > 0 and n < dir.len and dir[n] & 0xc0 == 0x80) n -= 1;
+        @memcpy(self.pane_directory[0..n], dir[0..n]);
+        self.pane_directory_len = n;
+    }
+
+    pub fn paneTitle(self: *const SessionTab, buffer: *[96]u8) []const u8 {
         return std.fmt.bufPrint(buffer, "{s} #{d}", .{ self.titleSlice(), self.id }) catch unreachable;
     }
 
@@ -1540,14 +1555,10 @@ pub const Workspace = struct {
         return null;
     }
 
-    /// mockup-main 侧栏状态点：有存活会话（runtime 已连接）的主机为绿，
-    /// 其余灰（#CBD5E1）。失败会话由页签红点表达，主机行不标红。
     pub fn hostOnline(self: *Workspace, host_index: usize) bool {
+        const host_id = self.identities.hostAt(host_index) orelse return false;
         for (self.tabs.items) |tab| {
-            if (tab.host_id != self.identities.hostAt(host_index) or tab.failed) continue;
-            if (tab.terminal) |*terminal| {
-                if (tab.runtime != null and terminal.tombstone.state == .active) return true;
-            } else if (tab.file_ready) return true;
+            if (tab.host_id == host_id and !tab.archived and groupConnectionState(tab) == .online) return true;
         }
         return false;
     }
@@ -2404,11 +2415,12 @@ pub const Workspace = struct {
         for ([_]ui.Color{ app_theme.current().fg_1, app_theme.current().fg_2 }, 0..) |color, i| {
             if (!pane and i == 1) break;
             var style = group_styles.label();
-            style.font_size = 12.5;
-            style.color = color;
+            style.font_size = if (pane) 13 else 12.5;
+            if (pane and i == 0) style.font_weight = 500;
+            style.color = if (pane) app_theme.current().fg_1 else color;
             const text = try ui.text(self.cx, "", style);
-            text.setStyleInline(self.allocator, .{ .flex_shrink = 1, .min_width = 0, .overflow_hidden = true, .hit_behavior = .pass_through, .margin = .{ .left = if (i == 1) 10 else 4 } });
-            if (i == 1) text.setOpacityRaw(0.75);
+            text.setStyleInline(self.allocator, .{ .flex_shrink = 1, .min_width = 0, .overflow_hidden = true, .hit_behavior = .pass_through, .margin = .{ .left = if (i == 1) 8 else 4 } });
+            if (i == 1) text.setOpacityRaw(0.62);
             try ghost.appendChild(self.allocator, text);
         }
         return ghost;
@@ -3377,6 +3389,7 @@ pub const Workspace = struct {
         for (self.tabs.items) |tab| {
             if (tab.terminal) |*terminal| {
                 terminal.setHistoryHost(null) catch {};
+                terminal.setPaneActivity(true, false);
                 terminal.setGrouped(if (tab.archive_document) |document| document.record.descriptor.display.grouped else false);
             }
             if (tab.solo_header) |h| h.setDisplay(.flex);
@@ -3672,8 +3685,12 @@ pub const Workspace = struct {
             if (pane.node.children.items.len == 0) continue;
             const header = pane.node.children.items[0];
             const active = view.focused == pane.session;
-            if (view.zoomed == null and view.floatingIndex(pane.session) != null) pane.node.setStyleInline(self.allocator, .{ .z_index = @as(i16, if (active) 20 else 10) });
-            header.children.items[0].setOpacityRaw(if (active) 1 else 0.66);
+            const floating = view.zoomed == null and view.floatingIndex(pane.session) != null;
+            if (self.sessionTab(pane.session)) |tab| {
+                if (tab.terminal) |*terminal| terminal.setPaneActivity(active, floating);
+            }
+            if (floating) pane.node.setStyleInline(self.allocator, .{ .z_index = @as(i16, if (active) 20 else 10) });
+            header.children.items[0].setOpacity(if (active) 1 else 0.71);
         }
     }
 
@@ -3695,10 +3712,9 @@ pub const Workspace = struct {
             const view = if (self.group) |id| w.groupView(id) else null;
             const bounds = self.header.globalRect();
             const hovered = if (w.cx.hovered_node) |n| n.isDescendantOf(self.header.parent orelse self.header) else false;
-            const active = if (view) |v| v.focused == self.session else true;
             const focus = if (w.cx.focus_manager.getFocused()) |n| n.isDescendantOf(self.controls) else false;
             var changed = false;
-            const visible = (hovered or active or focus) and (bounds.w >= 166 or hovered or focus);
+            const visible = hovered or focus;
             if ((self.controls.style.display == .flex) != visible) {
                 self.controls.setDisplay(if (visible) .flex else .none);
                 changed = true;
@@ -3738,6 +3754,7 @@ pub const Workspace = struct {
                 } else if (tab.runtime) |runtime| runtime.copyCwd(w.allocator) catch null else null;
                 defer if (value) |dir| w.allocator.free(dir);
                 const dir = value orelse "";
+                if (!std.mem.eql(u8, tab.paneDirectory(), dir)) tab.setPaneDirectory(dir);
                 if (!std.mem.eql(u8, self.path.getText().?.content, dir)) {
                     self.path.setTextContent(w.allocator, dir) catch return .done;
                     changed = true;
@@ -3787,24 +3804,28 @@ pub const Workspace = struct {
         const grip = try ui.box(self.cx, .{ .width = .{ .px = 24 }, .height = .{ .px = 22 }, .flex_shrink = 0, .align_items = .center, .justify = .center, .hit_behavior = .pass_through }, .{});
         grip.meta.ownership.meta.test_id = try std.fmt.bufPrint(&cell.test_id, "groups.drag.{d}", .{tab.id});
         try pill.appendChild(a, grip);
-        for ([_]ui.SvgAsset{ self.tabIcon(tab), ui.icons.move }, 0..) |asset, i| {
-            const icon = try ui.iconTint(self.cx, asset, if (i == 0) session_icon.tabTint(.normal, asset) else c.fg_1, .{ .width = .{ .px = 14 }, .height = .{ .px = 14 } });
+        const terminal_caption = tab.terminal != null and !tabShowsHistory(tab);
+        const caption_icon = if (terminal_caption) ui.icons.terminal else self.tabIcon(tab);
+        for ([_]ui.SvgAsset{ caption_icon, ui.icons.move }, 0..) |asset, i| {
+            const tint = if (terminal_caption or i == 1) c.fg_1 else session_icon.tabTint(.normal, asset);
+            const icon = try ui.iconTint(self.cx, asset, tint, .{ .width = .{ .px = 15 }, .height = .{ .px = 15 } });
             icon.setStyleInline(a, .{ .hit_behavior = .pass_through });
             if (i == 1) icon.setDisplay(.none);
             try grip.appendChild(a, icon);
         }
         var title_style = group_styles.label();
-        title_style.font_size = 12.5;
+        title_style.font_size = 13;
+        title_style.font_weight = 500;
         title_style.color = c.fg_1;
         var title_buffer: [96]u8 = undefined;
         const title = try ui.text(self.cx, tab.paneTitle(&title_buffer), title_style);
         title.meta.ownership.meta.test_id = "groups.pane.title";
         title.setStyleInline(a, .{ .min_width = 0, .flex_shrink = 1, .overflow_hidden = true, .hit_behavior = .pass_through });
         try pill.appendChild(a, title);
-        title_style.color = c.fg_2;
+        title_style.font_weight = 400;
         const path = try ui.text(self.cx, "", title_style);
-        path.setStyleInline(a, .{ .min_width = 0, .flex_shrink = 1, .overflow_hidden = true, .margin = .{ .left = 10 }, .hit_behavior = .pass_through });
-        path.setOpacityRaw(0.75);
+        path.setStyleInline(a, .{ .min_width = 0, .flex_shrink = 1, .overflow_hidden = true, .margin = .{ .left = 8 }, .hit_behavior = .pass_through });
+        path.setOpacityRaw(0.62);
         try pill.appendChild(a, path);
         const controls = try ui.box(self.cx, .{ .direction = .row, .gap = 0, .height = .{ .px = 24 }, .width = .{ .px = 120 }, .flex_shrink = 0, .align_items = .center }, .{});
         try header.appendChild(a, controls);
@@ -4016,8 +4037,8 @@ pub const Workspace = struct {
             }
             self.placeFloat(node, rect);
         }
-        const tint = ui.Color.hex(0x1883f9);
-        const marker = try ui.box(self.cx, .{ .position = .absolute, .display = .none, .background = tint.withAlpha(48), .border = .{ .color = tint, .radius = 7, .width = 1.8 }, .hit_behavior = .pass_through, .z_index = 30 }, .{});
+        const tint = app_theme.current().accent;
+        const marker = try ui.box(self.cx, .{ .position = .absolute, .display = .none, .background = tint.withAlpha(32), .border = .{ .color = tint.withAlpha(180), .radius = @import("shell_styles.zig").layoutMetrics().card_radius - 4, .width = 1.5 }, .hit_behavior = .pass_through, .z_index = 30 }, .{});
         view.drag_label = try self.mountDragLabel(root, true);
         marker.meta.ownership.meta.test_id = "groups.drop_hint";
         view.drop_marker = marker;
@@ -4027,7 +4048,7 @@ pub const Workspace = struct {
         const host = self.terminal_area;
         self.solo_theme_hook = host.meta.per_frame.hooks.on_theme;
         host.meta.per_frame.hooks.on_theme = null;
-        host.setStyleInline(self.allocator, .{ .background = ui.Color.TRANSPARENT, .border = .{}, .shadows = .{}, .overflow = .visible, .overflow_hidden = false });
+        host.setStyleInline(self.allocator, .{ .background = ui.Color.TRANSPARENT, .border = .{}, .shadows = .{}, .inset_shadows = .{}, .overflow = .visible, .overflow_hidden = false });
         @import("shell_styles.zig").applyGlass(self.allocator, host, null);
         self.empty_state.setDisplay(.none);
         self.syncPluginPresentation();
@@ -7003,11 +7024,15 @@ pub const Workspace = struct {
             }
             if (tabShowsHistory(tab)) continue;
             const asset = self.tabIcon(tab);
-            if (tab.solo_header) |header| session_icon.setNode(paneLogo(header), asset);
-            for (self.group_views.items) |view| for (view.panes.items) |pane| {
-                if (pane.session == tab.id and pane.node.children.items.len > 0)
-                    session_icon.setNode(paneLogo(pane.node.children.items[0]), asset);
-            };
+            // OS artwork belongs to the tab and sidebar. Terminal captions
+            // retain their prompt mark after asynchronous OS detection.
+            if (tab.terminal == null) {
+                if (tab.solo_header) |header| session_icon.setNode(paneLogo(header), asset);
+                for (self.group_views.items) |view| for (view.panes.items) |pane| {
+                    if (pane.session == tab.id and pane.node.children.items.len > 0)
+                        session_icon.setNode(paneLogo(pane.node.children.items[0]), asset);
+                };
+            }
             for (self.tab_nodes.items) |*node| if (node.tab_id == tab.tab_id) {
                 if (node.icon_asset.icon_id != asset.icon_id) {
                     node.icon_asset = asset;
@@ -7580,7 +7605,7 @@ test "Local presentation has independent owners and keeps ended output beneath i
     try std.testing.expectApproxEqAbs(@as(f32, 64), starting.h, 0.1);
     const header = tab.solo_header.?.globalRect();
     try std.testing.expectApproxEqAbs(pane.y, header.y, 0.1);
-    try std.testing.expectApproxEqAbs(@as(f32, 26), header.h, 0.1);
+    try std.testing.expectApproxEqAbs(@as(f32, 38), header.h, 0.1);
     try std.testing.expectApproxEqAbs(header.y + header.h, tab.terminal.?.root.globalRect().y, 0.1);
     workspace.updateLocalState(second, .failed, "无法启动 /bin/zsh · EACCES");
     cx.layout();
@@ -9522,6 +9547,11 @@ test "group session creation new and duplicate preserve group without duplicate 
     try std.testing.expectEqual(@as(usize, 5), toolbar.children.items.len);
     for (toolbar.children.items, 0..) |button, i| try std.testing.expectEqual(i >= 2, button.behavior.interaction.a11y.?.disabled);
     cx.layout();
+    const solo_bounds = solo_header.globalRect();
+    cx.handleMouseMove(solo_bounds.x + 22, solo_bounds.y + 19);
+    cx.advanceFrameClock();
+    _ = cx.render();
+    try std.testing.expectEqual(ui.icons.terminal.icon_id.?, Workspace.paneLogo(solo_header).getIcon().?.icon_id);
     for (toolbar.children.items) |button| {
         const frame = button.globalRect();
         var glyph = button;
@@ -9533,7 +9563,7 @@ test "group session creation new and duplicate preserve group without duplicate 
     }
     const header_bounds = solo_header.globalRect();
     const close_bounds = toolbar.children.items[4].globalRect();
-    try std.testing.expectApproxEqAbs(header_bounds.x + header_bounds.w - 5, close_bounds.x + close_bounds.w, 0.1);
+    try std.testing.expectApproxEqAbs(header_bounds.x + header_bounds.w - 8, close_bounds.x + close_bounds.w, 0.1);
     const split = toolbar.children.items[1].globalRect();
     try std.testing.expect(split.w > 0 and split.h > 0);
     const before_split = factory.calls;
@@ -9742,7 +9772,13 @@ test "sidebar chain resolves the host tab and reports a host without a session" 
     tab_first.file_scope = @ptrFromInt(@alignOf(ui.Scope));
     workspace.openHostChain(0);
     try std.testing.expectEqual(@as(?usize, 0), capture.index);
+    tab_first.failed = false;
+    tab_first.terminal = null;
+    tab_first.file_ready = true;
+    try std.testing.expect(workspace.hostOnline(0));
+    try std.testing.expect(!workspace.hostOnline(1));
     tab_first.archived = true;
+    try std.testing.expect(!workspace.hostOnline(0));
     try std.testing.expectEqual(@as(?usize, null), workspace.hostChainTab(0));
 }
 
@@ -9832,7 +9868,7 @@ test "mixed session group mounts terminal file KVM and future content and retain
     try std.testing.expect(area.getBackground().a == 0 and area.style.glass_params() == null and area.style.shadow() == null);
     for (view.panes.items) |pane| {
         try std.testing.expect(pane.node.style.glass_params() != null);
-        try std.testing.expectEqual(@as(f32, 16), pane.node.style.border.radius);
+        try std.testing.expectEqual(@import("shell_styles.zig").workspaceBorder(), pane.node.style.border);
     }
     for (tabs, view.panes.items) |tab, pane| try std.testing.expect(tab.root.parent == pane.node);
     try std.testing.expect(kvm.presented);
@@ -9859,8 +9895,10 @@ test "mixed session group mounts terminal file KVM and future content and retain
     cx.handleMouseDown(title_x, title_y, .{});
     cx.handleMouseUp(title_x, title_y);
     try std.testing.expectEqual(tabs[1].id, view.focused.?);
+    try std.testing.expect(tabs[1].terminal.?.pane_active and !tabs[0].terminal.?.pane_active);
+    try std.testing.expectEqual(@as(f32, 1), member_header.children.items[0].getOpacity());
     try std.testing.expect(cx.focus_manager.getFocused() == tabs[1].terminal.?.root);
-    // A real frame runs the hover/active controls' visibility hook.
+    // Hover reveals the controls even if this header was inactive.
     cx.advanceFrameClock();
     _ = cx.render();
     try cwd.setTextContent(a, "~/bench");
@@ -9869,7 +9907,7 @@ test "mixed session group mounts terminal file KVM and future content and retain
     try std.testing.expect(controls.style.display == .flex);
     const edge = member_header.globalRect();
     const last = controls.children.items[4].globalRect();
-    try std.testing.expectApproxEqAbs(edge.x + edge.w - 5, last.x + last.w, 0.1);
+    try std.testing.expectApproxEqAbs(edge.x + edge.w - 8, last.x + last.w, 0.1);
     const dir = cwd.globalRect();
     try std.testing.expect(dir.w > 0 and dir.x + dir.w <= controls.globalRect().x + 0.5);
     const sx = dir.x + dir.w / 2;
@@ -9880,7 +9918,7 @@ test "mixed session group mounts terminal file KVM and future content and retain
     cx.handleMouseMove(sx + 12, sy + 10);
     cx.layout();
     const ghost = view.drag_label.?;
-    try std.testing.expectEqual(workspace.tabIcon(&tabs[1]).icon_id.?, ghost.children.items[0].getIcon().?.icon_id);
+    try std.testing.expectEqual(ui.icons.terminal.icon_id.?, ghost.children.items[0].getIcon().?.icon_id);
     try std.testing.expectApproxEqAbs(pill.globalRect().x + 12 - 5, ghost.globalRect().x, 0.1);
     try std.testing.expectApproxEqAbs(pill.globalRect().y + 10 - 4, ghost.globalRect().y, 0.1);
     try std.testing.expectEqualStrings("ssh #102", ghost.children.items[1].getText().?.content);
@@ -9908,13 +9946,22 @@ test "mixed session group mounts terminal file KVM and future content and retain
     try std.testing.expect(view.drop_marker.?.style.display == .none and view.drag_label.?.style.display == .none);
     try std.testing.expect(view.drag_source == null and view.drag_target == null);
     try std.testing.expectEqual(ui.CursorShape.text, cx.current_cursor);
+    cx.advanceFrameClock();
+    _ = cx.render();
+    try std.testing.expect(controls.style.display == .none);
+    try std.testing.expect(pill.getBackground().a == 0);
+    cx.handleMouseMove(title_x, title_y);
+    cx.advanceFrameClock();
+    _ = cx.render();
+    try std.testing.expect(controls.style.display == .flex);
+    try std.testing.expect(pill.getBackground().a > 0);
     // A long cwd must yield to controls without moving their trailing edge.
     try cwd.setTextContent(a, "/a/very/long/path/inside/a/narrow/split/that/would/normally/push/actions/out/of/the/header");
     cx.layout();
     const bounded = cwd.globalRect();
     const still_last = controls.children.items[4].globalRect();
     try std.testing.expect(bounded.x + bounded.w <= controls.globalRect().x + 0.5);
-    try std.testing.expectApproxEqAbs(edge.x + edge.w - 5, still_last.x + still_last.w, 0.1);
+    try std.testing.expectApproxEqAbs(edge.x + edge.w - 8, still_last.x + still_last.w, 0.1);
     const outside_editor = try ui.widgets.Input(.{ .placeholder = "assistant or other outside editor" }).mountResult(scope, cx);
     outside_editor.node.setStyleInline(a, .{ .position = .absolute, .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 } }, .width = .{ .px = 120 }, .height = .{ .px = 24 } });
     try root.appendChild(a, outside_editor.node);
@@ -9945,13 +9992,22 @@ test "mixed session group mounts terminal file KVM and future content and retain
     try std.testing.expectEqual(@as(usize, 4), tiled.count());
     try std.testing.expect(tiled.find(tabs[1].id) == null);
     const floating = view.panes.items[1].node;
+    try std.testing.expect(tabs[1].terminal.?.pane_floating);
     floating.meta.per_frame.hooks.on_theme.?(floating, cx.tokens, a);
-    try std.testing.expectEqual(@as(u8, 255), floating.getBackground().a);
-    try std.testing.expect(floating.style.glass_params() == null);
+    if (app_theme.surfaceStyle() == .use_theme) {
+        try std.testing.expect(floating.style.glass_params() == null);
+    } else {
+        try std.testing.expectEqualDeep(app_theme.floatingPaneGlass(), floating.style.glass_params().?);
+        try std.testing.expect(!floating.style.glass_params().?.capture_current_target);
+    }
+    try std.testing.expectEqual(@import("shell_styles.zig").workspaceBorder(), floating.style.border);
+    try std.testing.expect(floating.getBackground().a >= 224);
     cx.layout();
     try std.testing.expectEqual(live_bounds, floating.globalRect());
     const initial = view.floating.items[0].rect;
     const handle = floating.children.items[0].children.items[0].children.items[0].globalRect();
+    try std.testing.expectApproxEqAbs(live_bounds.y + 8, handle.y, 0.1);
+    try std.testing.expectApproxEqAbs(live_bounds.x + 10, handle.x, 0.1);
     const hx = handle.x + handle.w / 2;
     const hy = handle.y + handle.h / 2;
     cx.handleMouseMove(hx, hy);
@@ -10012,6 +10068,7 @@ test "mixed session group mounts terminal file KVM and future content and retain
     try workspace.presentGroup(view);
     cx.layout();
     try std.testing.expectEqual(@as(usize, 0), view.floating.items.len);
+    try std.testing.expect(!tabs[1].terminal.?.pane_floating);
     try std.testing.expectApproxEqAbs(original_width, view.panes.items[1].node.globalRect().w, 0.1);
     try std.testing.expect(live.parent == view.panes.items[1].node and live == tabs[1].root);
     try std.testing.expect(ticket.matches(tabs[1].ticket()));
@@ -10021,7 +10078,12 @@ test "mixed session group mounts terminal file KVM and future content and retain
     try workspace.presentGroup(view);
     cx.advanceFrameClock();
     _ = cx.render();
-    const float_button = view.panes.items[1].node.children.items[0].children.items[1].children.items[2].globalRect();
+    const zoom_header = view.panes.items[1].node.children.items[0];
+    const zoom_bounds = zoom_header.globalRect();
+    cx.handleMouseMove(zoom_bounds.x + 20, zoom_bounds.y + 19);
+    cx.advanceFrameClock();
+    _ = cx.render();
+    const float_button = zoom_header.children.items[1].children.items[2].globalRect();
     const bx = float_button.x + float_button.w / 2;
     const by = float_button.y + float_button.h / 2;
     cx.handleMouseMove(bx, by);
@@ -10058,6 +10120,8 @@ test "mixed session group mounts terminal file KVM and future content and retain
     try std.testing.expect(second.y > fourth.y + 100);
     const tree_root = view.root.?.children.items[0];
     const divider = tree_root.children.items[1].globalRect();
+    try std.testing.expectApproxEqAbs(@as(f32, 8), divider.w, 0.1);
+    try std.testing.expectApproxEqAbs(first.y + first.h + 8, second.y, 0.1);
     cx.handleMouseMove(divider.x + 2, divider.y + 90);
     try std.testing.expectEqual(ui.CursorShape.ew_resize, cx.current_cursor);
     const resize_focus = cx.focus_manager.getFocused();
@@ -10109,6 +10173,8 @@ test "mixed session group mounts terminal file KVM and future content and retain
     try Workspace.GroupJoinTarget.leave(&file);
     try std.testing.expect(!group.contains(tabs[2].id));
     try std.testing.expect(!tabs[2].closing);
+    workspace.restoreGroupRoots();
+    try std.testing.expect(tabs[1].terminal.?.pane_active and !tabs[1].terminal.?.pane_floating);
 }
 
 test "reconnect configuration reads current host commands global policy and host overrides" {

@@ -601,6 +601,7 @@ pub const HostRow = struct {
     chain_hint: ?ui.widgets.popover.PopoverResult = null,
     actions: *ui.Node,
     dot: *ui.Node,
+    online_dot: *ui.Node,
     online: bool,
     forward: *ui.Node,
     forward_label: *ui.Node,
@@ -619,7 +620,7 @@ pub const HostRow = struct {
         const base = try scope.createSignal(ui.BoxStyle, S.host(data.selected, false));
         const hover = try scope.createSignal(?ui.BoxStyle, .{ .background = T.states().hover });
         const connect_tint = try scope.createSignal(?ui.Color, T.current().accent_ink);
-        const self = try scope.createState(HostRow, .{ .cx = cx, .node = undefined, .name = undefined, .trailing = undefined, .hops = data.hops, .icon_frame = undefined, .actions = undefined, .dot = undefined, .online = data.online, .forward = undefined, .forward_label = undefined, .selected = selected, .menu_open = menu_open, .base = base, .hover = hover, .callbacks = callbacks });
+        const self = try scope.createState(HostRow, .{ .cx = cx, .node = undefined, .name = undefined, .trailing = undefined, .hops = data.hops, .icon_frame = undefined, .actions = undefined, .dot = undefined, .online_dot = undefined, .online = data.online, .forward = undefined, .forward_label = undefined, .selected = selected, .menu_open = menu_open, .base = base, .hover = hover, .callbacks = callbacks });
         const node = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = try scope.createText(data.name, .{}), .base_style = base, .hover_style = ui.BoxStyle{}, .on_click = cx.on(HostRow, self, HostRow.select), .on_event = onEvent, .event_context = @as(?*anyopaque, self) }).mount(scope, cx);
         node.meta.ownership.meta.test_id = "sidebar.host";
         node.behavior.events.on_event_capture = captureStatusClick;
@@ -705,6 +706,9 @@ pub const HostRow = struct {
         const connect_button = try iconButtonWithSize(cx, scope, "play", "新标签连接", "sidebar.host.connect", S.action(S.host_connect_size), 13, connect_tint, hover, cx.on(HostRow, self, HostRow.connect), swallowDoubleClick);
         try actions.appendChild(cx.allocator, try hint(cx, scope, connect_button, "新标签连接", .right));
         try trailing.appendChild(cx.allocator, actions);
+        self.online_dot = try ui.box(cx, S.status(true), .{});
+        self.online_dot.meta.ownership.meta.test_id = "sidebar.host.online";
+        try trailing.appendChild(cx.allocator, self.online_dot);
         const hovered = try ui.hooks.useHover(scope, node);
         const name_hover = try ui.hooks.useHover(scope, identity_hint.trigger);
         const connect_hover = try ui.hooks.useHover(scope, connect_button);
@@ -745,12 +749,10 @@ pub const HostRow = struct {
                 ctx.self.actions.setStyleInline(ctx.self.cx.allocator, S.hostConnect());
                 ctx.connect_tint.set(T.current().accent_ink);
                 ctx.self.hover.set(.{ .background = T.current().well });
-                var row_style = S.host(picked, hot);
-                const row_glass = row_style.glass;
-                row_style.glass = null;
+                ctx.self.online_dot.setBackground(T.current().ok);
+                const row_style = S.host(picked, hot);
                 ctx.self.base.set(row_style);
                 ctx.self.node.setStyleInline(ctx.self.cx.allocator, row_style);
-                shell.applyGlass(ctx.self.cx.allocator, ctx.self.node, row_glass);
                 setFocusRing(ctx.self.node);
                 ctx.self.hot = hot;
                 ctx.self.updateTrailing();
@@ -782,11 +784,13 @@ pub const HostRow = struct {
         const show_forward = self.forward_badge != null and !self.hot;
         self.forward.setDisplay(if (show_forward) .flex else .none);
         self.actions.setDisplay(if (self.hot) .flex else .none);
-        self.trailing.setDisplay(if (show_forward or self.hot) .flex else .none);
+        self.online_dot.setDisplay(if (self.online) .flex else .none);
+        self.trailing.setDisplay(if (show_forward or self.hot or self.online) .flex else .none);
     }
     pub fn setOnline(self: *HostRow, online: bool) void {
         if (self.online == online) return;
         self.online = online;
+        self.updateTrailing();
     }
     pub fn setSelected(self: *HostRow, selected: bool) void {
         self.selected.set(selected);
@@ -927,7 +931,7 @@ pub const GroupRow = struct {
         chevron.setStyle(cx.allocator, .rotate, if (data.collapsed) -std.math.pi / 2.0 else @as(f32, 0));
         self.chevron = chevron;
         try content.appendChild(cx.allocator, chevron);
-        const name = try text(cx, content, data.name, 11, 600, false);
+        const name = try text(cx, content, data.name, 11, 500, true);
         name.setStyleInline(cx.allocator, .{ .width = .fill(), .min_width = 0, .flex = 1 });
         self.name = name;
 
@@ -1004,7 +1008,7 @@ pub const GroupRow = struct {
                 const group_ink = ctx.self.ink();
                 ctx.badge.setBackground(S.badgeInk());
                 ctx.count_label.setTextColor(T.current().fg_2);
-                ctx.self.name.setTextColor(T.current().fg_1);
+                ctx.self.name.setTextColor(T.current().fg_2);
                 _ = ctx.self.chevron.setTint(group_ink);
                 ctx.tint.set(T.current().fg_2);
                 ctx.hover.set(.{ .background = T.current().well });

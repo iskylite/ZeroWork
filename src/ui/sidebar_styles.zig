@@ -119,7 +119,7 @@ pub fn guideBend() ui.BoxStyle {
     return .{ .position = .absolute, .inset = .{ .left = .{ .px = 0 }, .bottom = .{ .px = 0 } }, .width = .{ .px = 7 }, .height = .{ .px = 6 }, .hit_behavior = .pass_through, .hit_roles = .{ .pointer = false, .scroll = false, .inspect = false } };
 }
 pub fn footer() ui.BoxStyle {
-    return .{ .width = .fill(), .height = .{ .px = footerHeight() }, .padding = .{ .left = 10, .right = 10 }, .direction = .row, .align_items = .center, .justify = .center, .gap = 6, .background = theme.current().well.withAlpha(48), .glass = theme.clearGlassButton().glass, .corner_radius = 8, .border = .{ .width = theme.glassRimWidth(), .radius = 8, .color = theme.glassRim() }, .font_size = 12, .font_weight = 500, .text_color = theme.current().fg_2, .flex_shrink = 0 };
+    return .{ .width = .fill(), .height = .{ .px = footerHeight() }, .padding = .{ .left = 10, .right = 10 }, .direction = .row, .align_items = .center, .justify = .center, .gap = 6, .background = ui.Color.TRANSPARENT, .corner_radius = 8, .border = .{ .radius = 8 }, .font_size = 12, .font_weight = 500, .text_color = theme.current().fg_2, .flex_shrink = 0 };
 }
 pub fn footerSlot(empty: bool) ui.BoxStyle {
     var style: ui.BoxStyle = .{ .width = .fill(), .height = .{ .px = footerHeight() }, .direction = .row, .flex_shrink = 0 };
@@ -171,9 +171,8 @@ pub fn host(selected: bool, hot: bool) ui.BoxStyle {
         .gap = 8,
         .padding = .{ .left = 8, .right = 8 },
         .background = if (selected) (if (hot and theme.windowActive()) theme.states().selected_hover else hostSelection()) else if (hot) theme.states().hover else ui.Color.TRANSPARENT,
-        .glass = if (selected) subtleGlass() else null,
         .corner_radius = 8,
-        .border = .{ .width = if (selected) theme.glassRimWidth() else 0, .radius = 8, .color = theme.glassRim() },
+        .border = .{ .radius = 8 },
         .flex_shrink = 0,
         .min_width = 0,
     };
@@ -196,18 +195,6 @@ pub fn hostConnect() ui.BoxStyle {
     value.glass = null;
     value.border = .{ .width = 0, .radius = host_connect_size / 2, .color = ui.Color.TRANSPARENT };
     return value;
-}
-fn subtleGlass() ui.GlassParams {
-    var glass = theme.chromeIslandGlass();
-    glass.glass_intensity *= 0.55;
-    glass.specular_opacity *= 0.75;
-    glass.refraction_level *= 0.42;
-    glass.warp_gain *= 0.42;
-    glass.lens_bezel_px = 6.0;
-    glass.lens_height_px = 4.0;
-    glass.lens_base_px = 10.0;
-    if (glass.glass_tint) |tint| glass.glass_tint = tint.withAlpha(tint.a / 3);
-    return glass;
 }
 /// Host icon slot: the icon button and the hop badge share this 15x15 box.
 pub fn hostIconFrame() ui.BoxStyle {
