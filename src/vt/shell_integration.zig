@@ -78,7 +78,20 @@ pub const EchoFilter = struct {
         var index: usize = 0;
         var after_cr = false;
         while (index < bytes.len) {
-            if (source == header.len and echoTerminator(bytes[index..])) return index;
+            if (source == header.len) {
+                if (echoTerminator(bytes[index..])) return index;
+                // At the right margin Readline wraps, moves back up to the
+                // last column, clears it and repaints the final character.
+                const wrap = " \r\x1b[A";
+                if (std.mem.startsWith(u8, bytes[index..], wrap)) {
+                    var pos = index + wrap.len;
+                    while (std.mem.startsWith(u8, bytes[pos..], "\x1b[C")) pos += 3;
+                    if (pos == index + wrap.len or !std.mem.startsWith(u8, bytes[pos..], "\x1b[K")) return null;
+                    pos += 3;
+                    if (pos >= bytes.len or bytes[pos] != header[source - 1] or !echoTerminator(bytes[pos + 1 ..])) return null;
+                    return pos + 1;
+                }
+            }
             const byte = bytes[index];
             if (byte == ' ' and index + 2 < bytes.len and bytes[index + 1] == '\r' and bytes[index + 2] != '\n') {
                 // Readline's padding space is followed by CR, with no
@@ -451,4 +464,40 @@ test "initializer echo filter handles Bash redraw at every source boundary" {
             try std.testing.expectEqualStrings(expected, filter.feed(echo[split..]).?.bytes);
         }
     }
+}
+
+test "initializer echo filter handles Readline repaint in the last column" {
+    const a = std.testing.allocator;
+    const nonce = "00112233445566778899aabbccddeeff";
+    const chunks = try initializerChunks(a, nonce);
+    defer {
+        for (chunks) |chunk| a.free(chunk);
+        a.free(chunks);
+    }
+    const header = std.mem.trimEnd(u8, chunks[0], "\n");
+    const prompt = "[root@vm01 ~]# ";
+    const end = "\r\n\x1b[?2004l\r\x1b]133;P;zw_init=" ++ nonce ++ ";1;128\x07";
+    var echo: std.ArrayList(u8) = .empty;
+    defer echo.deinit(a);
+    try echo.appendSlice(a, prompt);
+    for (header, prompt.len..) |byte, col| {
+        if (col % 148 == 0) try echo.appendSlice(a, " \r");
+        try echo.append(a, byte);
+    }
+    try echo.appendSlice(a, " \r\x1b[A");
+    for (0..147) |_| try echo.appendSlice(a, "\x1b[C");
+    try echo.appendSlice(a, "\x1b[K");
+    try echo.append(a, header[header.len - 1]);
+    try echo.appendSlice(a, end);
+
+    var filter: EchoFilter = .{};
+    filter.arm(chunks[0], nonce);
+    const split = echo.items.len - end.len - 3;
+    try std.testing.expect(filter.feed(echo.items[0..split]) == null);
+    try std.testing.expectEqualStrings(prompt ++ end, filter.feed(echo.items[split..]).?.bytes);
+
+    // A different final character may be unrelated output.
+    echo.items[echo.items.len - end.len - 1] = '!';
+    filter.arm(chunks[0], nonce);
+    try std.testing.expectEqualStrings(echo.items, filter.feed(echo.items).?.bytes);
 }
