@@ -149,6 +149,7 @@ const Fixture = struct {
     fn commandHint(self: *Fixture) void {
         if (self.command_hint == null) self.command_hint = CommandHint.create(self.cx, self.root) catch return;
         const hint = self.command_hint.?;
+        hint.model.smart = false; // Preview the expanded notification, not the foreground action.
         hint.configure(owner.session, true, .{ .context = self, .on_open = commandOpened });
         hint.resetFacts();
         hint.model.primeSequence(owner.session, 0) catch return;

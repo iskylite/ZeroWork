@@ -71,6 +71,8 @@ pub const Event = struct {
     kind: enum { cwd, prompt_start, input_start, output_start, command_end },
     text: []const u8,
     exit_code: ?i32 = null,
+    /// Exact command metadata identity, not the semantic event sequence.
+    metadata_id: ?u64 = null,
 };
 pub const CommandState = enum { running, succeeded, failed, unknown };
 /// One observed OSC 133 C event, including repeated command lines. Coordinates

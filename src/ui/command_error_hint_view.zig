@@ -14,6 +14,9 @@ pub const View = struct {
     cx: *ui.Cx,
     scope: *ui.Scope,
     root: *ui.Node,
+    header: *ui.Node,
+    summary: *ui.Node,
+    compact_close: *ui.Node,
     icon: *ui.Node,
     title: *ui.Node,
     detail: *ui.Node,
@@ -81,8 +84,13 @@ pub const View = struct {
         const open_text = try ui.textStyled(cx, S.actionText, "询问 AI");
         try open.appendChild(cx.allocator, open_text);
         try action_group.appendChild(cx.allocator, open);
+        const compact_close = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .a11y_label = "关闭退出码提示", .base_style = N.close(cx.tokens), .hover_style = T.messageCloseHover(), .on_click = cx.on(View, self, dismiss) }).mount(scope, cx);
+        compact_close.meta.ownership.meta.test_id = "terminal.ai-error-hint.compact-dismiss";
+        try compact_close.appendChild(cx.allocator, try ui.iconTint(cx, ui.icons.x, theme.current().fg_2, N.closeIcon()));
+        try action_group.appendChild(cx.allocator, compact_close);
+        compact_close.setDisplay(.none);
         root.setDisplay(.none);
-        self.* = .{ .cx = cx, .scope = scope, .root = root, .icon = icon, .title = title, .detail = detail, .exit_tag = exit_tag, .command = command, .output = output, .close = close, .close_icon = close_icon, .open = open, .open_text = open_text, .countdown = countdown, .model = policy.Model.init(cx.allocator) };
+        self.* = .{ .cx = cx, .scope = scope, .root = root, .header = header, .summary = summary_box, .compact_close = compact_close, .icon = icon, .title = title, .detail = detail, .exit_tag = exit_tag, .command = command, .output = output, .close = close, .close_icon = close_icon, .open = open, .open_text = open_text, .countdown = countdown, .model = policy.Model.init(cx.allocator) };
         root.behavior.events.on_hover = cx.on(View, self, pointerChanged);
         root.behavior.events.on_leave = cx.on(View, self, pointerChanged);
         try cx.addAfterLayoutHook(self, afterLayout);
@@ -108,30 +116,45 @@ pub const View = struct {
         self.retheme();
     }
     pub fn observe(self: *View, owner: SessionHandle, projection: *const vt.Projection) !void {
+        const had_hint = self.model.pending != null;
+        defer if (had_hint and self.model.pending == null) self.dismiss();
         if (try self.model.observe(owner, projection)) {
             const hint = self.model.pending.?;
-            const preview = try policy.outputPreview(self.cx.allocator, projection);
-            defer self.cx.allocator.free(preview);
-            if (self.handler) |handler| if (handler.on_notice) |publish| publish(handler.context, hint, preview) catch |err| {
-                std.log.debug("command failure history unavailable: {s}", .{@errorName(err)});
-            };
-            const command_text = try std.fmt.allocPrint(self.cx.allocator, "命令  {s}", .{if (hint.command.len == 0) "（未提供）" else hint.command});
-            defer self.cx.allocator.free(command_text);
-            const output_text = try std.fmt.allocPrint(self.cx.allocator, "输出  {s}", .{if (preview.len == 0) "命令未返回错误详情" else preview});
-            defer self.cx.allocator.free(output_text);
-            for (command_text) |*byte| if (byte.* == '\n' or byte.* == '\r' or byte.* == '\t') {
-                byte.* = ' ';
-            };
-            for (output_text) |*byte| if (byte.* == '\n' or byte.* == '\r' or byte.* == '\t') {
-                byte.* = ' ';
-            };
-            try self.command.setTextContent(self.cx.allocator, command_text);
-            try self.output.setTextContent(self.cx.allocator, output_text);
+            if (hint.delivery == .background) {
+                // The global presenter owns this result. Never leave a second
+                // terminal card waiting for the user to revisit the tab.
+                defer self.dismiss();
+                if (self.handler) |handler| if (handler.on_notice) |publish| try publish(handler.context, hint, "");
+                return;
+            }
+            const compact = hint.delivery == .compact;
+            self.header.setDisplay(if (compact) .none else .flex);
+            self.summary.setDisplay(if (compact) .none else .flex);
+            self.compact_close.setDisplay(if (compact) .flex else .none);
+            if (!compact) {
+                const preview = try policy.outputPreview(self.cx.allocator, projection);
+                defer self.cx.allocator.free(preview);
+                if (self.handler) |handler| if (handler.on_notice) |publish| publish(handler.context, hint, preview) catch |err| {
+                    std.log.debug("command failure history unavailable: {s}", .{@errorName(err)});
+                };
+                const command_text = try std.fmt.allocPrint(self.cx.allocator, "命令  {s}", .{if (hint.command.len == 0) "（未提供）" else hint.command});
+                defer self.cx.allocator.free(command_text);
+                const output_text = try std.fmt.allocPrint(self.cx.allocator, "输出  {s}", .{if (preview.len == 0) "命令未返回错误详情" else preview});
+                defer self.cx.allocator.free(output_text);
+                for (command_text) |*byte| if (byte.* == '\n' or byte.* == '\r' or byte.* == '\t') {
+                    byte.* = ' ';
+                };
+                for (output_text) |*byte| if (byte.* == '\n' or byte.* == '\r' or byte.* == '\t') {
+                    byte.* = ' ';
+                };
+                try self.command.setTextContent(self.cx.allocator, command_text);
+                try self.output.setTextContent(self.cx.allocator, output_text);
+            }
             var buffer: [64]u8 = undefined;
             try self.detail.setTextContent(self.cx.allocator, try std.fmt.bufPrint(&buffer, "退出码 {d}", .{hint.exit_code}));
             self.colors = null; // Repaint the tag even when only the exit code changed.
             self.timeout_deadline_ms = null;
-            try self.countdown.update(self.cx, timeout_ms, false);
+            try self.countdown.update(self.cx, timeout_ms, compact);
             self.root.setDisplay(.flex);
             self.cx.requestRedraw();
         }
@@ -146,6 +169,7 @@ pub const View = struct {
     pub fn resetFacts(self: *View) void {
         self.timeout_deadline_ms = null;
         self.model.resetFacts();
+        if (self.root.style.display == .none) return;
         self.root.setDisplay(.none);
         self.cx.requestRedraw();
     }
@@ -177,7 +201,7 @@ pub const View = struct {
             return;
         }
         const remaining = deadline - now;
-        self.countdown.update(self.cx, remaining, false) catch {};
+        self.countdown.update(self.cx, remaining, self.model.pending.?.delivery == .compact) catch {};
         // Wake at the next visible second boundary, including the final close.
         self.cx.scheduleRedrawAfterNs((if (remaining % 1000 == 0) @as(u64, 1000) else remaining % 1000) * std.time.ns_per_ms);
     }
@@ -193,7 +217,11 @@ pub const View = struct {
     pub fn retheme(self: *View) void {
         const c = theme.current();
         const width = if (self.root.parent) |parent| parent.rectFromWorldOrFallback().w else T.message_width;
-        const style = S.panel(width);
+        var style = S.panel(width);
+        if (self.model.pending != null and self.model.pending.?.delivery == .compact) {
+            style.width = .{ .px = @min(style.width.?.px, 212) };
+            style.padding = .{ .left = 8, .right = 8, .top = 4, .bottom = 4 };
+        }
         if (self.colors != null and std.meta.eql(self.colors.?, c) and self.root.style.width == .px and self.root.style.width.px == style.width.?.px) return;
         self.root.setStyleInline(self.cx.allocator, style);
         self.title.setTextColor(c.fg_1);

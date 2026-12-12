@@ -2,6 +2,7 @@
  * node e2e/group_workspace_native.ts --binary PATH --expected-sha SHA --out EMPTY_DIR
  * --prepare-only 1 writes a plan without starting an app.
  */
+import {openMemberMenu} from './native_member_menu.ts';
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -9,7 +10,7 @@ import { copyFile, mkdir, mkdtemp, open, readFile, readdir, writeFile } from "no
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { waitForServerReady, waitFor, query, clickAt, key, type_, screenshot, sleep, resizeWindow } from "../zig-out/share/zenit/harness/client.ts";
+import { request, waitForServerReady, waitFor, query, clickAt, key, type_, screenshot, sleep, resizeWindow } from "../zig-out/share/zenit/harness/client.ts";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args: Record<string,string> = {};
 for(let i=2;i<process.argv.length;i+=2) { assert(["--binary","--expected-sha","--out","--prepare-only"].includes(process.argv[i]) && process.argv[i+1]); args[process.argv[i]]=process.argv[i+1]; }
@@ -71,7 +72,7 @@ try {
  await waitForServerReady();assert.equal(Number(JSON.parse(await readFile(join(rpc,"owner.json"),"utf8")).pid),child.pid);
  await resizeWindow(1440,900);await click("workspace.empty.local");await visible("terminal.surface");
  const firstTab=(await tabs())[0].test_id;
- await joinTrustedGroup("first");await visible("groups.workspace");await visible("groups.waiting");
+ await joinTrustedGroup("first");await visible("groups.workspace");await visible("groups.pane.header");
  const firstPane=(await panes())[0].test_id; assert.equal((await panes()).length,1);await capture("01-single-member-real-pane");
  await click("toolbar.new_session");await click("session.menu.local");await visible("terminal.surface");
  const secondTab=(await tabs()).find(n=>n.test_id!==firstTab).test_id;
@@ -79,7 +80,7 @@ try {
  const ids=(await panes()).map(n=>n.test_id);assert(ids.includes(firstPane));assert.equal(new Set(ids).size,2);assert.equal((await tabs()).length,2);check("two actual sessions plus one group tab",{sessionTabs:[firstTab,secondTab],panes:ids});
  const firstId=firstPane.split(".").at(-1)!, secondId=ids.find(id=>id!==firstPane)!.split(".").at(-1)!;
  let pp=await panes();assert(Math.abs(pp[0].rect.y-pp[1].rect.y)<1);assert(Math.abs(pp[1].rect.x-pp[0].rect.x-pp[0].rect.w-4)<=1);await capture("02-side-by-side");
- await click(`groups.menu.${firstId}`);await menuItem("全部改为上下排列");await sleep(200);pp=await panes();assert(Math.abs(pp[0].rect.x-pp[1].rect.x)<1);assert(Math.abs(pp[1].rect.y-pp[0].rect.y-pp[0].rect.h-4)<=1);await capture("03-stacked");
+ await openMemberMenu(request,visible,firstId);await menuItem("全部改为上下排列");await sleep(200);pp=await panes();assert(Math.abs(pp[0].rect.x-pp[1].rect.x)<1);assert(Math.abs(pp[1].rect.y-pp[0].rect.y-pp[0].rect.h-4)<=1);await capture("03-stacked");
  for(const [sessionId,marker] of [[firstId,"first"],[secondId,"second"]]) {
    const pane=await visible(`groups.pane.${sessionId}`);const terminal=flat(pane).find(n=>n.test_id==="terminal.input"&&shown(n));await clickNode(terminal);
    const path=join(isolated,`${marker}.txt`);await type(`printf '${marker}' > ${JSON.stringify(path)}`);await press("enter");await waitFor(async()=>{try{return await readFile(path,"utf8")===marker||null}catch{return null}},10000);

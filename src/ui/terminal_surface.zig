@@ -54,6 +54,23 @@ pub const TextRendering = struct {
     copy_pulse: bool = true,
     smooth_scroll: bool = true,
 
+    /// The live grid and the settings sample must resolve the same effective
+    /// options even when the terminal is independent of global UI text.
+    pub fn fromSettings(setting: @import("../config/config.zig").Ui) TextRendering {
+        const defaults: TextRendering = .{};
+        return .{
+            .font_smoothing = if (setting.font_sync_terminal) setting.font_smoothing else defaults.font_smoothing,
+            .linear_correction = if (setting.font_sync_terminal) setting.text_linear_correction else defaults.linear_correction,
+            .font_ligatures = setting.font_ligatures,
+            .minimum_contrast = setting.minimum_contrast,
+            .force_theme_palette = setting.force_theme_palette,
+            .use_display_p3 = setting.use_display_p3,
+            .padding_fill = setting.padding_fill,
+            .copy_pulse = setting.copy_pulse,
+            .smooth_scroll = setting.smooth_scroll,
+        };
+    }
+
     pub fn apply(self: TextRendering, props: *ui.types.TextProps, background: ui.Color) void {
         props.font_smoothing = self.font_smoothing;
         props.linear_correction = self.linear_correction;

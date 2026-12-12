@@ -893,7 +893,6 @@ pub const GroupRow = struct {
     disclosure: *@import("layout_motion.zig").Disclosure = undefined,
     chevron: *ui.Node,
     name: *ui.Node,
-    identity_dot: *ui.Node,
     color: ?ui.Color,
     menu: ui.widgets.popover.PopoverResult,
     menu_caption: *ui.Node = undefined,
@@ -908,11 +907,14 @@ pub const GroupRow = struct {
         tint: *ui.Signal(?ui.Color),
         danger: bool,
     };
+    fn ink(self: *const GroupRow) ui.Color {
+        return self.color orelse S.automaticGroupInk(if (self.reference) |ref| ref.id else null);
+    }
     pub fn mount(cx: *ui.Cx, scope: *ui.Scope, data: GroupData, bridge: Bridge) !*GroupRow {
         const root = try ui.box(cx, S.groupCard(), .{});
 
         root.meta.ownership.meta.test_id = "sidebar.group.card";
-        const self = try scope.createState(GroupRow, .{ .cx = cx, .root = root, .header = undefined, .members = undefined, .actions = undefined, .reference = data.reference, .bridge = bridge, .collapsed = data.collapsed, .chevron = undefined, .name = undefined, .identity_dot = undefined, .color = data.color, .menu = undefined, .menu_hover = try scope.createSignal(?ui.BoxStyle, .{ .background = T.states().hover }), .count = data.count });
+        const self = try scope.createState(GroupRow, .{ .cx = cx, .root = root, .header = undefined, .members = undefined, .actions = undefined, .reference = data.reference, .bridge = bridge, .collapsed = data.collapsed, .chevron = undefined, .name = undefined, .color = data.color, .menu = undefined, .menu_hover = try scope.createSignal(?ui.BoxStyle, .{ .background = T.states().hover }), .count = data.count });
         const header_hover = try scope.createSignal(?ui.BoxStyle, .{ .background = T.states().hover });
         const header = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = try scope.createText(data.name, .{}), .base_style = S.group(), .hover_style = header_hover, .on_click = cx.on(GroupRow, self, GroupRow.toggle), .on_event = groupEvent, .event_context = @as(?*anyopaque, self) }).mount(scope, cx);
         header.meta.ownership.meta.test_id = "sidebar.group";
@@ -921,20 +923,17 @@ pub const GroupRow = struct {
         try root.appendChild(cx.allocator, header);
         const content = try ui.box(cx, S.groupContent(), .{});
         try header.appendChild(cx.allocator, content);
-        const chevron = try ui.iconTint(cx, ui.icons.chevron_down, T.current().fg_2, S.icon(12));
+        const chevron = try ui.iconTint(cx, ui.icons.chevron_down, self.ink(), S.icon(12));
         chevron.setStyle(cx.allocator, .rotate, if (data.collapsed) -std.math.pi / 2.0 else @as(f32, 0));
         self.chevron = chevron;
         try content.appendChild(cx.allocator, chevron);
-        const identity_dot = try ui.box(cx, .{ .width = .{ .px = 5 }, .height = .{ .px = 5 }, .background = data.color orelse T.current().fg_3, .border = .{ .radius = 3 }, .flex_shrink = 0 }, .{});
-        self.identity_dot = identity_dot;
-        try content.appendChild(cx.allocator, identity_dot);
-        const name = try text(cx, content, data.name, 11, 600, true);
+        const name = try text(cx, content, data.name, 11, 600, false);
         name.setStyleInline(cx.allocator, .{ .width = .fill(), .min_width = 0, .flex = 1 });
         self.name = name;
 
         const tint = try scope.createSignal(?ui.Color, T.current().fg_2);
         const hover = try scope.createSignal(?ui.BoxStyle, .{ .background = T.current().well });
-        const badge = try ui.box(cx, S.badge(), .{});
+        const badge = try ui.box(cx, S.badge(data.count), .{});
         badge.meta.ownership.meta.test_id = "sidebar.group.badge";
         var count: [24]u8 = undefined;
         const count_label = try ui.text(cx, "", S.badgeText());
@@ -946,7 +945,8 @@ pub const GroupRow = struct {
         const trailing = try ui.box(cx, S.groupTrailing(), .{});
         try content.appendChild(cx.allocator, trailing);
         try trailing.appendChild(cx.allocator, badge);
-        const actions = try ui.box(cx, .{ .direction = .row, .align_items = .center, .gap = 4, .flex_shrink = 0 }, .{});
+        // Retain the 5pt hover-control inset while the resting badge uses 4pt.
+        const actions = try ui.box(cx, .{ .direction = .row, .align_items = .center, .gap = 4, .padding = .{ .right = 1 }, .flex_shrink = 0 }, .{});
         self.actions = actions;
         const plus = try iconButton(cx, scope, "plus", "组内新建主机", "sidebar.group.new", S.action(24), tint, hover, cx.on(GroupRow, self, GroupRow.newHost), swallowDoubleClick);
         if (bridge.new_host == null) plus.behavior.interaction.focusable = false;
@@ -980,35 +980,40 @@ pub const GroupRow = struct {
         try MenuKeyboard.install(cx, menu);
         const members = try ui.box(cx, S.members(), .{});
         self.members = members;
-        const guide = try ui.box(cx, S.groupGuide(), .{});
+        const frame = try ui.box(cx, S.guideFrame(), .{});
+        frame.meta.ownership.meta.test_id = "sidebar.group.rail";
+        try members.appendChild(cx.allocator, frame);
+        const guide = try ui.box(cx, S.groupGuide(self.ink()), .{});
         guide.meta.ownership.meta.test_id = "sidebar.group.guide";
-        try members.appendChild(cx.allocator, guide);
+        try frame.appendChild(cx.allocator, guide);
+        const bend = try ui.iconTintStyled(cx, S.guide_bend, self.ink().withAlpha(120), S.guideBend());
+        bend.meta.ownership.meta.test_id = "sidebar.group.bend";
+        try frame.appendChild(cx.allocator, bend);
         self.disclosure = try @import("layout_motion.zig").Disclosure.mount(cx, scope, members, !data.collapsed);
         try root.appendChild(cx.allocator, self.disclosure.root);
         const hovered = try ui.hooks.useHover(scope, header);
         const focused = try ui.hooks.useFocusState(scope, cx, header);
         const plus_focus = try ui.hooks.useFocusState(scope, cx, plus);
         const more_focus = try ui.hooks.useFocusState(scope, cx, more);
-        try scope.createEffect(.{ .self = self, .hovered = hovered, .focused = focused.focused, .plus_focus = plus_focus.focused, .more_focus = more_focus.focused, .actions = actions, .badge = badge, .count_label = count_label, .open = menu.open.?, .tint = tint, .hover = hover, .header_hover = header_hover, .guide = guide, .theme = try cx.themeSignal(scope) }, struct {
+        try scope.createEffect(.{ .self = self, .hovered = hovered, .focused = focused.focused, .plus_focus = plus_focus.focused, .more_focus = more_focus.focused, .actions = actions, .badge = badge, .count_label = count_label, .open = menu.open.?, .tint = tint, .hover = hover, .header_hover = header_hover, .guide = guide, .frame = frame, .bend = bend, .theme = try cx.themeSignal(scope) }, struct {
             fn run(ctx: anytype) void {
                 _ = ctx.theme.get();
                 const hot = ctx.hovered.get() or ctx.focused.get() or ctx.plus_focus.get() or ctx.more_focus.get() or ctx.open.get();
                 ctx.actions.setDisplay(if (hot) .flex else .none);
                 ctx.badge.setDisplay(if (hot) .none else .flex);
-                // Explicit repaint: name, chevron, identity dot, guide and the
-                // menu surface all come from their recipes, so no value from the
-                // previous palette is ever compared against the new one.
-                ctx.count_label.setTextColor(T.current().fg_3);
-                ctx.self.name.setTextColor(T.current().fg_2);
-                _ = ctx.self.chevron.setTint(T.current().fg_2);
-                ctx.self.identity_dot.setBackground(ctx.self.color orelse T.current().fg_3);
+                const group_ink = ctx.self.ink();
+                ctx.badge.setBackground(S.badgeInk());
+                ctx.count_label.setTextColor(T.current().fg_2);
+                ctx.self.name.setTextColor(T.current().fg_1);
+                _ = ctx.self.chevron.setTint(group_ink);
                 ctx.tint.set(T.current().fg_2);
                 ctx.hover.set(.{ .background = T.current().well });
                 ctx.header_hover.set(.{ .background = T.states().hover });
                 ctx.self.header.setStyle(ctx.self.cx.allocator, .height, .{ .px = S.groupHeight() });
                 ctx.self.members.setStyleInline(ctx.self.cx.allocator, S.members());
-                ctx.guide.setStyleInline(ctx.self.cx.allocator, S.groupGuide());
-                ctx.guide.setBackground(S.groupGuideColor());
+                ctx.frame.setStyleInline(ctx.self.cx.allocator, S.guideFrame());
+                ctx.guide.setBackground(group_ink.withAlpha(120));
+                _ = ctx.bend.setTint(group_ink.withAlpha(120));
                 paint(ctx.self.menu.content, ctx.self.cx.allocator, S.menu(group_menu_height));
                 if (ctx.self.menu_caption.getText()) |caption_text| {
                     var next = caption_text;

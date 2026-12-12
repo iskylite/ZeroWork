@@ -1560,6 +1560,76 @@ test "advanced terminal settings edit spacing and contrast on the retained draft
     try std.testing.expectEqual(@as(f32, 0.25), draft.letter_spacing);
 }
 
+test "settings terminal preview matches live glyph options at both scales and polarities" {
+    const fixture = @import("ui/terminal_surface_tests.zig");
+    const TerminalView = @import("ui/terminal_view.zig").TerminalViewNode;
+    for ([_][]const u8{ "merino-light", "merino-dark" }) |theme_id| {
+        for ([_]f32{ 1, 2 }) |scale| {
+            var f: AppearanceFixture = undefined;
+            try f.init();
+            defer f.deinit();
+            f.cx.window_scale = scale;
+            f.cx.window_active = true;
+            f.controller.folded_sections = 0;
+            f.controller.model.selectPage(1);
+            try f.controller.editKey("ui", "theme", .{ .text = theme_id });
+            const theme = f.registry.get(theme_id).?.theme;
+
+            var transport: fixture.FakeTransport = undefined;
+            try transport.init(3, 40);
+            defer transport.deinit();
+            try transport.controller.feedOutput(fixture.owner, 1, "zig build test\r\n中文│0OIl1", 1);
+            const cx = try ui.Cx.init(std.testing.allocator, std.testing.io);
+            defer cx.deinit();
+            cx.setWindowMetrics(600, 160, scale);
+            cx.window_active = true;
+            var live = try TerminalView.mount(cx);
+            cx.root = live.root;
+            defer live.releaseBuffers(cx);
+            try live.setTypographyFamily(13, 1.5, 400, "Monaco", 0);
+            try live.setTerminalTheme(.{ .revision = 1, .foreground = theme.fg, .background = theme.bg, .cursor = theme.cursor, .selection = theme.selection.?, .ansi = theme.ansi });
+            live.setTimestampGutter(false);
+            try live.bindTerminalService(transport.service());
+            cx.setFocus(live.root);
+            _ = cx.render();
+            f.font_cell_width = live.measured_cell_width;
+            const mounted = try f.mount();
+            const command = byId(mounted.root, "settings.font.preview.command").?;
+            const multilingual = byId(mounted.root, "settings.font.preview.multilingual").?;
+            const surface = live.terminal_surface.?;
+            for ([_]bool{ false, true }) |sync| {
+                for ([_]bool{ true, false }) |smooth| {
+                    for ([_]bool{ false, true }) |correct| {
+                        try f.controller.editKey("ui", "font_sync_terminal", .{ .boolean = sync });
+                        try f.controller.editKey("ui", "font_smoothing", .{ .boolean = smooth });
+                        try f.controller.editKey("ui", "text_linear_correction", .{ .boolean = correct });
+                        mounted.refreshFooter();
+                        live.setTextRendering(f.controller.model.value.ui);
+                        _ = try live.refreshTerminalService(fixture.owner, true);
+                        for ([_]*ui.Node{ command, multilingual }, 0..) |sample, row| {
+                            const glyph = surface.rows.items[row].glyphs.items[0].node.getText().?;
+                            try std.testing.expect(std.mem.startsWith(u8, glyph.content, if (row == 0) "zig" else "中"));
+                            try std.testing.expectEqual(sync and smooth, glyph.font_smoothing);
+                            try std.testing.expectEqual(!sync or correct, glyph.linear_correction);
+                            const props = sample.getText().?;
+                            try std.testing.expectEqual(glyph.font_family, props.font_family);
+                            try std.testing.expectEqual(glyph.use_monospace_font, props.use_monospace_font);
+                            try std.testing.expectEqual(glyph.font_smoothing, props.font_smoothing);
+                            try std.testing.expectEqual(glyph.linear_correction, props.linear_correction);
+                            try std.testing.expectEqual(glyph.font_ligatures, props.font_ligatures);
+                            try std.testing.expectEqual(glyph.font_size, props.font_size);
+                            try std.testing.expectEqual(glyph.font_weight, props.font_weight);
+                            try std.testing.expectEqual(glyph.monospace_char_width, props.monospace_char_width);
+                            try std.testing.expectEqual(glyph.line_height, props.line_height);
+                            try std.testing.expectEqual(glyph.bg_hint_rgba, props.bg_hint_rgba);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 test "settings terminal preview follows the draft and drawable without replacing focused controls" {
     var f: AppearanceFixture = undefined;
     try f.init();

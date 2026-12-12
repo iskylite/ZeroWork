@@ -2,6 +2,7 @@
  * node e2e/session_group_controls_native.ts --binary PATH --expected-sha SHA --out EMPTY_DIR
  * --prepare-only 1 writes a plan without starting an app.
  */
+import {openMemberMenu} from './native_member_menu.ts';
 import assert from "node:assert/strict";
 import net from "node:net";
 import { spawn, execFileSync } from "node:child_process";
@@ -10,7 +11,7 @@ import { copyFile, mkdir, mkdtemp, realpath, open, readFile, readdir, writeFile 
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { waitForServerReady, waitFor, query, clickAt, key, type_, screenshot, sleep, resizeWindow, screenPos, scrollAt, mouseDown, mouseMove, mouseUp } from "../zig-out/share/zenit/harness/client.ts";
+import { request, waitForServerReady, waitFor, query, clickAt, key, type_, screenshot, sleep, resizeWindow, screenPos, scrollAt, mouseDown, mouseMove, mouseUp } from "../zig-out/share/zenit/harness/client.ts";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args: Record<string,string> = {};
 for(let i=2;i<process.argv.length;i+=2) { assert(["--binary","--expected-sha","--out","--prepare-only","--theme","--pointer-handoff"].includes(process.argv[i]) && process.argv[i+1]); args[process.argv[i]]=process.argv[i+1]; }
@@ -144,16 +145,22 @@ try {
  const ids=(await panes()).map(n=>n.test_id.split(".").at(-1)!);
  const pids=[];for(let i=0;i<ids.length;i++)pids.push(await recordPid(ids[i],"member-"+i));
  assert.equal(new Set(pids).size,3);
- for(const id of ids)assert.equal((await visible(`groups.broadcast.${id}`)).a11y?.pressed??false,false);
+ const enableItem=async(id:string)=>{
+  const menu=await openMemberMenu(request,visible,id);
+  const item=flat(menu).find(n=>n.text==="开启广播");
+  assert(item,`Member ${id} must have broadcast off`);
+  return item;
+ };
+ for(const id of ids){await enableItem(id);await press("escape");await hidden("groups.member_menu")}
  await focusPane(ids[0]);await trustedCommand("sync on");
  await hidden("group.broadcast.card");
  await trustedCommand("sync on");
  await sendMarker(ids[0],"sync-on-only-current-and-idempotent",[pids[0]]);
  await broadcastUi(ids,[ids[0]],"sync-on-current");
- await click(`groups.broadcast.${ids[1]}`);
+ await clickNode(await enableItem(ids[1]));
  await sendMarker(ids[0],"two-selected-first-origin",[pids[0],pids[1]]);
  await sendMarker(ids[1],"two-selected-second-origin",[pids[0],pids[1]]);
- await click(`groups.broadcast.${ids[2]}`);
+ await clickNode(await enableItem(ids[2]));
  await sendMarker(ids[2],"three-selected-third-origin",pids);
  await click("status.group.broadcast");await visible("group.broadcast.card");
  const checks=await Promise.all(ids.map(id=>visible(`group.broadcast.member.${id}.select`)));

@@ -172,8 +172,18 @@ pub const Adapter = struct {
         };
         if (!self.shell_semantics_enabled) return;
         const text = if (event.command.ptr != null) event.command.ptr[0..event.command.len] else "";
+        const previous = self.command_metadata.active_id;
         self.command_metadata.observe(self.terminal, self.rows, self.cols, kind, text, if (event.has_exit_code) event.exit_code else null, self.wall_clock_ms(), localMonotonicNs());
         self.recordEvent(kind, text, if (event.has_exit_code) event.exit_code else null);
+        if (self.events.getLastOrNull()) |last| {
+            if (last.sequence == self.event_sequence and previous != self.command_metadata.active_id) {
+                self.events.items[self.events.items.len - 1].metadata_id = switch (kind) {
+                    .output_start => self.command_metadata.active_id,
+                    .command_end => previous,
+                    else => null,
+                };
+            }
+        }
         if (self.osc_callback) |callback| {
             callback(.{ .semantic = .{ .sequence = self.event_sequence, .kind = kind, .text = text, .exit_code = if (event.has_exit_code) event.exit_code else null } });
             callback(.command_boundary);

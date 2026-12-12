@@ -585,7 +585,7 @@ pub const ApplicationHost = struct {
         self.previous_sessions = self.workspace.session_bridge;
         self.previous_close = self.workspace.close_bridge;
         self.previous_window_close = self.workspace.window_close_bridge;
-        self.workspace.session_bridge = .{ .context = self, .create = bridgeCreate, .recreate = bridgeRecreate, .reuse = bridgeReuse, .connected = bridgeConnected, .failed = bridgeFailed, .cleanup = bridgeCleanup, .cleanup_status = bridgeCleanupStatus, .create_local = bridgeCreateLocal, .duplicate_local = bridgeDuplicateLocal, .retry_local = bridgeRetryLocal, .retry_ssh = bridgeRetrySsh };
+        self.workspace.session_bridge = .{ .context = self, .create = bridgeCreate, .recreate = bridgeRecreate, .reuse = bridgeReuse, .connected = bridgeConnected, .failed = bridgeFailed, .cleanup = bridgeCleanup, .cleanup_status = bridgeCleanupStatus, .create_local = bridgeCreateLocal, .local_cwd = bridgeLocalCwd, .duplicate_local = bridgeDuplicateLocal, .retry_local = bridgeRetryLocal, .retry_ssh = bridgeRetrySsh };
         // Resource teardown belongs to the five typed close steps. The old
         // aggregate cleanup callback is replaced by close_extension.
         self.workspace.close_bridge = .{ .context = self, .risk = bridgeRisk, .impact = bridgeImpact, .close_state = bridgeCloseState, .request_close = bridgeClose, .rejection = bridgeCloseRejection, .confirm = if (self.previous_close.confirm != null) bridgeConfirm else null };
@@ -3147,6 +3147,12 @@ pub const ApplicationHost = struct {
             return;
         }
         _ = try self.openEnvelope(value, request_key);
+    }
+
+    fn bridgeLocalCwd(context: ?*anyopaque, id: LegacySessionId, allocator: std.mem.Allocator) !?[]u8 {
+        const self: *ApplicationHost = @ptrCast(@alignCast(context orelse return error.MissingApplicationHost));
+        const mapping = self.localMapping(id) orelse return null;
+        return mapping.process.?.copyCwd(mapping.handle, allocator);
     }
 
     fn bridgeCreateLocal(context: ?*anyopaque, cwd: ?[]const u8) !void {

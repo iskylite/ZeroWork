@@ -139,6 +139,7 @@ pub const Coordinator = struct {
         try self.registerDefinition(.{ .id = "host.ai_ready", .category = .attention, .system_policy = .ai_ready });
         try self.registerDefinition(.{ .id = "host.feedback", .category = .operation_result, .default_channels = .{ .attention = false } });
         try self.registerDefinition(.{ .id = "host.operation_error", .category = .operation_result, .default_channels = .{ .system = false, .attention = false } });
+        try self.registerDefinition(.{ .id = "host.background_command_error", .category = .operation_result, .default_channels = .{ .in_app = true, .system = false, .attention = false } });
         try self.registerDefinition(.{ .id = "host.command_error", .category = .operation_result, .default_channels = .{ .in_app = false, .system = false, .attention = false } });
         try self.registerDefinition(.{ .id = "host.ai_attention", .category = .attention, .default_channels = .{ .system = true }, .system_policy = .ai_ready });
         try self.registerDefinition(.{ .id = "host.ai_unknown", .category = .attention, .default_channels = .{ .system = true }, .system_policy = .ai_ready });
@@ -790,6 +791,24 @@ pub const NotificationRecord = struct {
         return self.pending() and self.event.attention.kind == .application_risk;
     }
 };
+/// A long background command gets a single app advisory, never a pending
+/// task or system delivery. Keep shell text and output in the original pane.
+pub fn backgroundCommandError(window_id: u64, session: identity.SessionHandle, owner_name: []const u8, command_id: u64, detail: []const u8) NotificationEvent {
+    return .{
+        .definition_id = "host.background_command_error",
+        .owner_name = owner_name,
+        .owner = .{ .window_id = window_id, .content = .{ .session = session } },
+        .operation_id = command_id,
+        .event_revision = 1,
+        .phase = .failed,
+        .severity = .failure,
+        .title = "后台命令执行失败",
+        .detail = detail,
+        .attention = .{ .kind = .advisory },
+        .actions = &.{.{ .kind = .locate_owner, .label = "查看会话" }},
+    };
+}
+
 pub const NotificationPublication = struct { fact_id: u64, duplicate: bool, updated: bool };
 const OwnedDefinition = struct { value: NotificationDefinition };
 const ConsumedNotification = struct {

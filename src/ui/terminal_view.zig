@@ -1965,17 +1965,7 @@ pub const TerminalViewNode = struct {
     }
 
     pub fn setTextRendering(self: *TerminalViewNode, setting: @import("../config/config.zig").Ui) void {
-        const rendering: terminal_surface.TextRendering = .{
-            .font_smoothing = if (setting.font_sync_terminal) setting.font_smoothing else false,
-            .linear_correction = if (setting.font_sync_terminal) setting.text_linear_correction else true,
-            .font_ligatures = setting.font_ligatures,
-            .minimum_contrast = setting.minimum_contrast,
-            .force_theme_palette = setting.force_theme_palette,
-            .use_display_p3 = setting.use_display_p3,
-            .padding_fill = setting.padding_fill,
-            .copy_pulse = setting.copy_pulse,
-            .smooth_scroll = setting.smooth_scroll,
-        };
+        const rendering = terminal_surface.TextRendering.fromSettings(setting);
         if (std.meta.eql(self.text_rendering, rendering)) return;
         self.text_rendering = rendering;
         const input_nodes = [_]?*ui.Node{ self.ghost_node, self.local_input_node };
@@ -3808,6 +3798,13 @@ pub const TerminalViewNode = struct {
             .bytes, .paste => |bytes| if (bytes.len == 0) return,
             .key => |key| if (key.action == .release or key.key == .page_up or key.key == .page_down) return,
         }
+        if (self.error_hint) |hint| {
+            const interrupt = payload == .key and payload.key.key == .c and payload.key.modifiers.control and
+                !payload.key.modifiers.alt and !payload.key.modifiers.shift and !payload.key.modifiers.super and
+                self.cx.focus_manager.getFocused() == self.root and surface.snapshot != null and
+                !surface.snapshot.?.read_only and !surface.snapshot.?.projection.modes.alternate_screen;
+            hint.model.acceptedInput(owner, interrupt);
+        }
         self.observed_input_revision +|= 1;
         defer if (self.trusted_snapshot) |edit| {
             self.history_edit_barrier = .{ .token = edit.token, .revision = edit.revision };
@@ -4042,10 +4039,14 @@ pub const TerminalViewNode = struct {
         if (self.terminal_menu_handler != null) self.worker_menu_owner = owner;
         if (self.terminal_surface) |surface| surface.menu_owner = owner;
     }
-    pub fn configureErrorHint(self: *TerminalViewNode, owner: SessionHandle, enabled: bool, handler: ?@import("../ai/command_error_hint.zig").Handler) !void {
+    pub fn configureErrorHint(self: *TerminalViewNode, owner: SessionHandle, mode: @import("../config/config.zig").ErrorHintMode, active: bool, closing: bool, handler: ?@import("../ai/command_error_hint.zig").Handler) !void {
         if (self.error_hint == null and handler != null) self.error_hint = try @import("command_error_hint_view.zig").View.create(self.cx, self.root);
         if (self.error_hint) |hint| {
-            hint.configure(owner, enabled, handler);
+            if (hint.model.smart != (mode == .smart)) hint.resetFacts();
+            hint.model.smart = mode == .smart;
+            hint.model.foreground = active and self.cx.window_active;
+            hint.model.closing = closing;
+            hint.configure(owner, mode != .off and !closing, handler);
             if (hint.model.baseline_pending) if (self.worker) |worker| try hint.model.primeSequence(owner, worker.semanticSequence());
         }
     }
@@ -4108,7 +4109,9 @@ pub const TerminalViewNode = struct {
                 self.metrics.cell_height = surface.options.row_height;
             } else self.updateMetrics();
             self.updateGridStatus();
-            if (self.error_hint) |hint| try hint.observe(snapshot.owner, &snapshot.projection);
+            if (self.error_hint) |hint| {
+                if (snapshot.eof_seen) hint.resetFacts() else try hint.observe(snapshot.owner, &snapshot.projection);
+            }
         }
         self.refreshTrustedEdit();
         self.pollBuiltinCompletion();
@@ -4790,7 +4793,9 @@ pub const TerminalViewNode = struct {
                 var projection = try worker.copyProjection(cx.allocator);
                 defer projection.deinit(cx.allocator);
                 const after = hook.?.thread.reconnectSnapshot() orelse return changed;
-                if (std.meta.eql(state.key, after.key)) try hint.observe(expected, &projection);
+                if (std.meta.eql(state.key, after.key)) {
+                    if (after.phase == .ended or after.phase == .waiting or after.phase == .closed or after.phase == .releasing) hint.resetFacts() else try hint.observe(expected, &projection);
+                }
             };
         };
         return changed;
@@ -5173,7 +5178,13 @@ pub const TerminalViewNode = struct {
 
         if (modifiers.ctrl and !modifiers.super) {
             if (controlByteForKey(key)) |byte| {
-                view.pushBytesToWorkerFrom(&.{byte}, .ordinary);
+                view.pushBytesToWorkerChecked(&.{byte}, .ordinary) catch |err| {
+                    applog.warn(.ui, "control key push failed: {s}", .{@errorName(err)});
+                    return .handled;
+                };
+                if (view.error_hint) |hint| if (hint.model.owner) |owner| {
+                    hint.model.acceptedInput(owner, byte == 3 and !modifiers.alt and !modifiers.shift and worker.reconnectState() == .connected and !view.remote_input_context.alternate_screen);
+                };
                 return .handled;
             }
         }

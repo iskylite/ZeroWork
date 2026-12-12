@@ -70,11 +70,53 @@ pub fn groupCard() ui.BoxStyle {
 pub fn members() ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .padding = .{ .left = group_member_indent, .top = if (theme.density() == .compact) 3 else 4 }, .gap = 1, .min_width = 0 };
 }
-pub fn groupGuideColor() ui.Color {
-    return ui.Color.lerp(theme.current().surface_1, theme.current().well_border, 0.85);
+/// IDs start at one. Slot zero belongs to the implicit ungrouped section;
+/// neither the display name, revision nor the current sort order is a color key.
+pub fn automaticGroupInk(id: ?@import("../host/identity.zig").AssetGroupId) ui.Color {
+    const colors = [_]struct { light: u24, dark: u24 }{
+        .{ .light = 0x74618e, .dark = 0xb7a3d1 },
+        .{ .light = 0x387767, .dark = 0x7cbca9 },
+        .{ .light = 0x4c64ac, .dark = 0x94ade9 },
+        .{ .light = 0x93633b, .dark = 0xd4a77c },
+        .{ .light = 0x6e5ba0, .dark = 0xb5a0df },
+        .{ .light = 0x367185, .dark = 0x78b5cc },
+        .{ .light = 0x92556c, .dark = 0xd89bad },
+        .{ .light = 0x62753d, .dark = 0xa3bb7f },
+    };
+    const value = colors[if (id) |key| @backingInt(key) % colors.len else 0];
+    return ui.Color.hex(if (theme.currentName() == .dark) value.dark else value.light);
 }
-pub fn groupGuide() ui.BoxStyle {
-    return .{ .position = .absolute, .inset = .{ .left = .{ .px = 5.5 }, .top = .{ .px = if (theme.density() == .compact) 6 else 7 }, .bottom = .{ .px = hostHeight() / 2 } }, .width = .{ .px = 1 }, .height = .fill(), .background = groupGuideColor(), .border = .{ .radius = 0.5 }, .hit_behavior = .pass_through, .hit_roles = .{ .pointer = false, .scroll = false, .inspect = false } };
+// Search can show fewer hosts than the group count (including none). Anchor
+// the bend to the visible stack, clipping it completely for an empty group.
+pub fn guideFrame() ui.BoxStyle {
+    return .{ .position = .absolute, .inset = .{ .left = .{ .px = 6 }, .top = .{ .px = 0 }, .bottom = .{ .px = hostHeight() / 2 - 1 } }, .width = .{ .px = 7 }, .height = .fill(), .overflow_hidden = true, .hit_behavior = .pass_through, .hit_roles = .{ .pointer = false, .scroll = false, .inspect = false } };
+}
+pub fn groupGuide(ink: ui.Color) ui.BoxStyle {
+    return .{ .position = .absolute, .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 }, .bottom = .{ .px = 6 } }, .width = .{ .px = 1 }, .height = .fill(), .background = ink.withAlpha(120), .hit_behavior = .pass_through, .hit_roles = .{ .pointer = false, .scroll = false, .inspect = false } };
+}
+// The production shell has no SVG texture loader. Sample the quadratic at
+// compile time so the same vector can be tinted and scaled by native Zenit.
+const ir = @import("icon_ir");
+const bend_points = blk: {
+    var points: [10]ir.Point = undefined;
+    for (0..9) |i| {
+        const t = @as(f32, @floatFromInt(i)) / 8;
+        points[i] = .{ .x = 0.5 + 5 * t * t, .y = 5 * t * (2 - t) };
+    }
+    points[9] = .{ .x = 6.5, .y = 5 };
+    break :blk points;
+};
+pub const guide_bend: ir.Asset = .{
+    .svg_data =
+    \\<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 7 6"><path d="M.5 0q0 5 5 5h1" stroke="currentColor" fill="none" stroke-linecap="round"/></svg>
+    ,
+    .default_width = 7,
+    .default_height = 6,
+    .icon_id = 60025,
+    .reps = &.{.{ .size = 7, .view_width = 7, .view_height = 6, .shapes = &.{.{ .contours = &.{.{ .points = &bend_points, .closed = false }}, .stroke_width = 1 }} }},
+};
+pub fn guideBend() ui.BoxStyle {
+    return .{ .position = .absolute, .inset = .{ .left = .{ .px = 0 }, .bottom = .{ .px = 0 } }, .width = .{ .px = 7 }, .height = .{ .px = 6 }, .hit_behavior = .pass_through, .hit_roles = .{ .pointer = false, .scroll = false, .inspect = false } };
 }
 pub fn footer() ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .px = footerHeight() }, .padding = .{ .left = 10, .right = 10 }, .direction = .row, .align_items = .center, .justify = .center, .gap = 6, .background = theme.current().well.withAlpha(48), .glass = theme.clearGlassButton().glass, .corner_radius = 8, .border = .{ .width = theme.glassRimWidth(), .radius = 8, .color = theme.glassRim() }, .font_size = 12, .font_weight = 500, .text_color = theme.current().fg_2, .flex_shrink = 0 };
@@ -208,19 +250,24 @@ pub fn group() ui.BoxStyle {
 }
 pub fn groupContent() ui.BoxStyle {
     var value = content();
-    value.padding = .{ .left = 0, .right = 5 };
-    value.gap = 6;
+    // The panel already contributes 10pt; keep counts 14pt from the edge.
+    value.padding = .{ .left = 0, .right = 4 };
+    value.gap = 5;
     return value;
 }
-pub fn badge() ui.BoxStyle {
-    // Center the count on the host route icon, 16px inside the content edge.
-    return .{ .width = .{ .px = 32 }, .height = .{ .px = 14 }, .direction = .row, .align_items = .center, .justify = .center, .background = ui.Color.TRANSPARENT, .padding = .{}, .border = .{ .radius = 0 }, .flex_shrink = 0 };
+pub fn badgeInk() ui.Color {
+    return theme.current().fg_1.withAlpha(19); // 7.5% neutral tint, independent of group color.
+}
+pub fn badge(count: usize) ui.BoxStyle {
+    // Reserve a fixed slot for up to three digits, growing left for larger counts.
+    const extra: f32 = @floatFromInt(std.fmt.count("{d}", .{count}) -| 3);
+    return .{ .width = .{ .px = 22 + extra * 7 }, .height = .{ .px = 16 }, .direction = .row, .align_items = .center, .justify = .center, .background = badgeInk(), .padding = .{}, .border = .{ .radius = 5 }, .flex_shrink = 0 };
 }
 pub fn badgeText() ui.TextStyle {
-    return .{ .font_size = 10, .font_weight = 500, .line_height = 1.4, .color = theme.current().fg_3, .text_align = .center, .selectable = false, .text_overflow = .clip };
+    return .{ .font_size = 10.5, .font_weight = 500, .line_height = 16.0 / 10.5, .color = theme.current().fg_2, .text_align = .center, .use_monospace_font = true, .selectable = false, .text_overflow = .clip };
 }
 pub fn badgeLabel() ui.BoxStyle {
-    return .{ .width = .fill(), .height = .{ .px = 14 }, .flex_shrink = 0 };
+    return .{ .width = .fill(), .height = .{ .px = 16 }, .flex_shrink = 0 };
 }
 pub fn menu(height: f32) ui.BoxStyle {
     return .{ .width = .{ .px = 258 }, .height = .{ .px = height }, .direction = .column, .gap = 1, .padding = ui.Padding.all(14), .background = theme.current().overlay, .border = .{ .radius = 11 }, .shadow = .{ .offset_y = 4, .blur = 10, .color = theme.current().shadow.withAlpha(if (theme.currentName() == .dark) 51 else if (theme.currentName() == .light) 18 else 20) } };

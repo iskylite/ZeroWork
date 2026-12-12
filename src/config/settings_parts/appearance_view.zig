@@ -1350,14 +1350,7 @@ const FontPreview = struct {
         const size: f32 = @floatFromInt(setting.font_size);
         const next: PaintState = .{
             .palette = .init(record, setting.use_display_p3 and cx.window_display_p3),
-            .rendering = .{
-                .font_smoothing = setting.font_smoothing,
-                .linear_correction = setting.text_linear_correction,
-                .font_ligatures = setting.font_ligatures,
-                .minimum_contrast = setting.minimum_contrast,
-                .force_theme_palette = setting.force_theme_palette,
-                .use_display_p3 = setting.use_display_p3,
-            },
+            .rendering = terminal_surface.TextRendering.fromSettings(setting),
             .font_size = size,
             .line_height = setting.line_height,
             .spacing = setting.letter_spacing,

@@ -58,6 +58,9 @@ test "asset group host mounts against a real Workspace publishes the sidebar bri
     var saved = try store.loadHosts(std.testing.io, tmp.dir, a, "hosts.toml");
     defer saved.deinit();
     try std.testing.expectEqualStrings("真实宿主分组", saved.groups[0].name);
+    try std.testing.expectEqualStrings("", saved.groups[0].color);
+    const group_ink = @import("ui/sidebar_styles.zig").automaticGroupInk(saved.groups[0].group_id);
+    try std.testing.expectEqual(group_ink, workspace.group_rows.items[workspace.group_rows.items.len - 1].chevron.getIcon().?.tint);
     host.view.hide();
     const reference: Group.GroupRef = .{ .id = workspace.registry.groups[0].group_id, .revision = workspace.registry.groups[0].revision };
     workspace.sidebar_bridge.new_host.?(workspace.sidebar_bridge.context, reference);
@@ -316,11 +319,34 @@ test "asset group host created receipt cannot add a host to a changed group" {
     try std.testing.expectEqualStrings("已改名分组", f.registry.groups[0].name);
 }
 
+test "asset group host clearing an explicit color restores automatic ink only on save" {
+    var f: Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    const legacy = try Fixture.submit(&f, .{ .create = .{ .name = "Legacy", .color = "#6366f1" } });
+    const reference = legacy.group.?;
+    for ([_]bool{ false, true }) |save| {
+        try f.view.show(.color, try f.snapshot(reference));
+        f.settle();
+        try std.testing.expectEqualStrings("#6366f1", f.view.value.peek());
+        f.view.value.set("");
+        f.click(if (save) f.view.primary else f.view.secondary);
+    }
+    var saved = try store.loadHosts(std.testing.io, f.tmp.dir, a, "hosts.toml");
+    defer saved.deinit();
+    try std.testing.expectEqualStrings("", saved.groups[0].color);
+    try std.testing.expectEqual(reference.id, saved.groups[0].group_id);
+    try f.view.show(.color, try f.snapshot(.{ .id = reference.id, .revision = saved.groups[0].revision }));
+    f.settle();
+    try std.testing.expectEqual(@import("ui/sidebar_styles.zig").automaticGroupInk(reference.id), f.view.color_preview.getBackground());
+}
+
 test "asset group host preset colors preview a draft cancel cleanly and persist only on save" {
     var f: Fixture = undefined;
     try f.init();
     defer f.deinit();
-    const reference = try f.create("颜色测试");
+    const legacy = try Fixture.submit(&f, .{ .create = .{ .name = "颜色测试", .color = "#6366f1" } });
+    const reference = legacy.group.?;
     try f.view.show(.color, try f.snapshot(reference));
     f.settle();
     try std.testing.expectEqual(@as(f32, 243), f.view.dialog.globalRect().h);

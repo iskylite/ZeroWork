@@ -6,6 +6,7 @@
  * independent non-terminal sessions. KVM opens its offline view without device input.
  * Add --group to --sftp to exercise real SFTP/Local membership transitions.
  */
+import {openMemberMenu} from './native_member_menu.ts';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
@@ -640,8 +641,7 @@ try {
     await capture('group-write-pending-approval');
     await collapseGroupPanel();
     const localPane = await paneFor('Local Terminal');
-    await click('groups.menu.' + localPane.test_id.split('.').at(-1));
-    const menu = await visible('groups.member_menu');
+    const menu = await openMemberMenu(h.request, visible, localPane.test_id.split('.').at(-1)!);
     groupMembershipLost = true;
     await clickNode(flatten(menu).find(node => node.text === '移出组，保留会话' && shown(node)));
     await h.waitFor(async () => !(await h.query(localPane.test_id)).some(shown) || null, 15000);

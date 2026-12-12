@@ -70,6 +70,7 @@ pub const View = struct {
         return null;
     }
     fn collectGroupPanes(allocator: std.mem.Allocator, node: *ui.Node, result: *std.ArrayList(*ui.Node)) !void {
+        if (node.style.display == .none) return;
         if (std.mem.startsWith(u8, node.meta.ownership.meta.test_id orelse "", "groups.pane.") and !std.mem.eql(u8, node.meta.ownership.meta.test_id orelse "", "groups.pane.header")) {
             try result.append(allocator, node);
             return;
@@ -111,19 +112,21 @@ pub const View = struct {
             const rect = panes.items[i].globalRect();
             const old = fill.globalRect();
             if (@abs(old.x - rect.x) > 0.01 or @abs(old.y - rect.y) > 0.01 or @abs(old.w - rect.w) > 0.01 or @abs(old.h - rect.h) > 0.01) {
-                fill.setStyleInline(self.cx.allocator, .{ .width = .{ .px = rect.w }, .height = .{ .px = rect.h }, .inset = .{ .left = .{ .px = rect.x - origin.x }, .top = .{ .px = rect.y - origin.y } }, .border = .{ .radius = 11 } });
+                fill.setStyleInline(self.cx.allocator, .{ .width = .{ .px = rect.w }, .height = .{ .px = rect.h }, .inset = .{ .left = .{ .px = rect.x - origin.x }, .top = .{ .px = rect.y - origin.y } } });
                 needs_layout = true;
             }
-            fill.setBackground(theme.baseColors().surface_1.withAlpha(255));
+            const radius = panes.items[i].style.effectiveRadius();
+            if (fill.style.effectiveRadius() != radius) fill.setStyle(self.cx.allocator, .corner_radius, .{ .all = radius });
+            fill.setPaintDisplayP3(self.terminal_p3_backing != null);
+            fill.setBackground(self.terminal_p3_backing orelse theme.baseColors().terminal.withAlpha(255));
         }
         for (self.shell_sources, self.shell_paints, 0..) |maybe, paint_maybe, index| {
             const source = maybe orelse continue;
             const fill = paint_maybe.?;
             const rect = source.globalRect();
             const wide = if (index == 2) self.terminal_p3_backing else null;
-            // The terminal content area always owns its own canvas fill. Leaving
-            // it hidden would expose the veil's app base through the card.
-            var visible = rect.w > 0 and rect.h > 0 and index != 0;
+            // Leave the gaps and rounded corners open to the window background.
+            var visible = rect.w > 0 and rect.h > 0 and index != 0 and !(index == 2 and group != null);
             var ancestor: ?*ui.Node = source;
             while (ancestor) |node| : (ancestor = node.parent) {
                 if (node.style.display == .none) visible = false;
@@ -422,7 +425,7 @@ test "global material publication updates retained popup blur including zero wit
     }
 }
 
-test "group canvas paints each member and leaves gutters on base canvas" {
+test "group canvas paints only member cards and exposes the window in gutters" {
     const a = std.testing.allocator;
     const cx = try ui.Cx.init(a, std.testing.io);
     defer cx.deinit();
@@ -452,10 +455,7 @@ test "group canvas paints each member and leaves gutters on base canvas" {
     }
     cx.layout();
     try std.testing.expectEqual(@as(usize, 2), view.group_paints.items.len);
-    // The terminal card base stays the content area's only fill; member panes
-    // paint over it and the gutters keep that same base instead of the veil.
-    try std.testing.expectEqual(.flex, view.shell_paints[2].?.style.display);
-    try std.testing.expectEqual(theme.baseColors().terminal.withAlpha(255), view.shell_paints[2].?.getBackground());
+    try std.testing.expectEqual(.none, view.shell_paints[2].?.style.display);
     const first = view.group_paints.items[0].globalRect();
     const second = view.group_paints.items[1].globalRect();
     try std.testing.expectApproxEqAbs(@as(f32, 4), second.x - first.x - first.w, 0.01);
@@ -469,14 +469,11 @@ test "group canvas paints each member and leaves gutters on base canvas" {
     view.setTerminalP3Backing(wide);
     _ = View.syncShell(view, 0, false);
     cx.layout();
-    const backing = view.shell_paints[2].?;
-    try std.testing.expectEqual(.flex, backing.style.display);
-    try std.testing.expectEqual(wide, backing.getBackground());
-    try std.testing.expect(backing.frame_state.state_bits.flags.paint_display_p3);
-    try std.testing.expectEqual(@as(f32, 14), backing.style.effectiveRadius());
-    try std.testing.expectEqual(sources[2].globalRect().w, backing.globalRect().w);
-    try std.testing.expect(backing.parent == view.veil);
-    try std.testing.expectEqual(ui.Color.TRANSPARENT, sources[2].getBackground());
+    try std.testing.expectEqual(.none, view.shell_paints[2].?.style.display);
+    for (view.group_paints.items) |paint| {
+        try std.testing.expectEqual(wide, paint.getBackground());
+        try std.testing.expect(paint.frame_state.state_bits.flags.paint_display_p3);
+    }
 
     view.setTerminalP3Backing(null);
     group.setDisplay(.none);

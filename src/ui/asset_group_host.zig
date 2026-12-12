@@ -118,7 +118,7 @@ pub const View = struct {
         self.field_label = try self.label(self.field, "分组名称", 16, S.text(11, 500, false));
         self.palette = try palette.View.mount(cx, scope, "asset.group.color", self.disabled, .{ .context = self, .choose = chooseColor });
         try self.field.appendChild(cx.allocator, self.palette.root);
-        self.custom_label = try self.label(self.field, "自定义颜色 · #RRGGBB", 16, S.text(11, 400, false));
+        self.custom_label = try self.label(self.field, "自定义颜色 · #RRGGBB，留空自动配色", 16, S.text(11, 400, false));
         const input_row = try ui.box(cx, S.row(32, 8), .{});
         self.color_preview = try ui.box(cx, @import("color_palette_styles.zig").swatch(0x6366f1), .{});
         self.color_preview.meta.ownership.meta.test_id = "asset.group.color.preview";
@@ -292,7 +292,8 @@ pub const View = struct {
         self.custom_label.setTextColor(c.fg_2);
         const selected_color: ?u32 = if (actions.colorValid(self.value.peek())) std.fmt.parseInt(u24, self.value.peek()[1..], 16) catch null else null;
         self.palette.select(if (self.mode == .color) selected_color else null);
-        self.color_preview.setBackground(if (selected_color) |color| ui.Color.hex(@intCast(color)) else c.well);
+        const automatic = Sidebar.styles.automaticGroupInk(if (self.source) |source| source.value.reference.id else null);
+        self.color_preview.setBackground(if (selected_color) |color| ui.Color.hex(@intCast(color)) else if (self.value.peek().len == 0) automatic else c.well);
         self.helper.setDisplay(if (self.fieldError()) .flex else .none);
         self.notice.setDisplay(if (self.mode == .delete_empty or (self.failure != null and !self.fieldError())) .flex else .none);
         self.notice.setStyleInline(self.cx.allocator, S.notice(self.mode, self.failure != null));
@@ -358,8 +359,8 @@ pub const View = struct {
         const header_asset = ui.icons.get(if (self.mode == .created) "folder-check" else "folder-plus").?;
         if (header_asset.icon_id) |id| if (header_asset.pickRep(18)) |rep| self.header_icon.setIcon(.{ .icon_id = id, .rep = rep, .tint = if (self.mode == .created) c.ok else c.accent });
         _ = self.close_icon.setTint(c.fg_2);
-        const hex = if (self.mode == .color) self.value.peek() else if (self.source) |source| source.value.color else "#6366f1";
-        _ = self.folder.setTint(if (actions.colorValid(hex)) ui.Color.hex(std.fmt.parseInt(u24, hex[1..], 16) catch 0) else c.accent);
+        const hex = if (self.mode == .color) self.value.peek() else if (self.source) |source| source.value.color else "";
+        _ = self.folder.setTint(if (actions.colorValid(hex)) ui.Color.hex(std.fmt.parseInt(u24, hex[1..], 16) catch 0) else if (hex.len == 0) automatic else c.accent);
         self.colors = c;
         self.cx.requestRedraw();
     }

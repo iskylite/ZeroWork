@@ -343,11 +343,11 @@ text{font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Helvetica Neue'
 <g id="sidebar.hosts" transform="translate(-2 -13)" clip-path="url(#sidebar.list.clip)">
 <g id="host-group.生产环境" >
 <rect id="host-group.生产环境.hit" x="22" y="114" width="218" height="28" rx="0" fill="transparent" data-role="hit-area"/>
-<use id="host-group.生产环境.chevron" href="#sidebar-down" x="22" y="122" width="12" height="12" color="#5B5B65"/>
-<circle cx="42.5" cy="128" r="2.5" fill="#8C7CC5" />
-<text x="51" y="132" font-size="11.5" fill="#5B5B65" font-weight="600" >生产环境</text>
-<text id="host-group.生产环境.count" x="235" y="132" font-size="10" fill="#5B5B65" font-weight="400" text-anchor="end">4</text>
-<path id="host-group.生产环境.guide" d="M28 151 V277" stroke="#D9D9DD" stroke-width="1" stroke-linecap="round"/>
+<use id="host-group.生产环境.chevron" href="#sidebar-down" x="22" y="122" width="12" height="12" color="#6E5BA0"/>
+<text x="39" y="132" font-size="11.5" fill="#25252C" font-weight="600" >生产环境</text>
+<rect x="214" y="120" width="22" height="16" rx="5" fill="#25252C" fill-opacity=".075" />
+<text id="host-group.生产环境.count" x="225" y="131.8" font-size="10.5" fill="#62626D" font-weight="500" text-anchor="middle" style="font-variant-numeric:tabular-nums">4</text>
+<path id="host-group.生产环境.guide" d="M28.5 142 V272q0 5 5 5h1" fill="none" stroke="#6E5BA0" stroke-opacity=".47" stroke-width="1" stroke-linecap="round"/>
 </g>
 <g id="host.prod-web-01" >
 <rect id="host.prod-web-01.hit" x="34" y="148" width="206" height="36" rx="10" fill="url(#mist-selection)" data-role="hit-area" stroke="#FFFFFF" stroke-opacity=".73" stroke-width=".75"/>
@@ -373,11 +373,11 @@ text{font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Helvetica Neue'
 </g>
 <g id="host-group.开发环境" >
 <rect id="host-group.开发环境.hit" x="22" y="310" width="218" height="28" rx="0" fill="transparent" data-role="hit-area"/>
-<use id="host-group.开发环境.chevron" href="#sidebar-down" x="22" y="318" width="12" height="12" color="#5B5B65"/>
-<circle cx="42.5" cy="324" r="2.5" fill="#75A99A" />
-<text x="51" y="328" font-size="11.5" fill="#5B5B65" font-weight="600" >开发环境</text>
-<text id="host-group.开发环境.count" x="235" y="328" font-size="10" fill="#5B5B65" font-weight="400" text-anchor="end">3</text>
-<path id="host-group.开发环境.guide" d="M28 347 V436" stroke="#D9D9DD" stroke-width="1" stroke-linecap="round"/>
+<use id="host-group.开发环境.chevron" href="#sidebar-down" x="22" y="318" width="12" height="12" color="#3C7568"/>
+<text x="39" y="328" font-size="11.5" fill="#25252C" font-weight="600" >开发环境</text>
+<rect x="214" y="316" width="22" height="16" rx="5" fill="#25252C" fill-opacity=".075" />
+<text id="host-group.开发环境.count" x="225" y="327.8" font-size="10.5" fill="#62626D" font-weight="500" text-anchor="middle" style="font-variant-numeric:tabular-nums">3</text>
+<path id="host-group.开发环境.guide" d="M28.5 338 V431q0 5 5 5h1" fill="none" stroke="#3C7568" stroke-opacity=".47" stroke-width="1" stroke-linecap="round"/>
 </g>
 <g id="host.dev-api-01" >
 <rect id="host.dev-api-01.hit" x="34" y="344" width="206" height="36" rx="10" fill="transparent" data-role="hit-area" />
@@ -397,10 +397,10 @@ text{font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Helvetica Neue'
 </g>
 <g id="host-group.硬件管理" >
 <rect id="host-group.硬件管理.hit" x="22" y="469" width="218" height="28" rx="0" fill="transparent" data-role="hit-area"/>
-<use id="host-group.硬件管理.chevron" href="#sidebar-chevron" x="22" y="477" width="12" height="12" color="#5B5B65"/>
-<circle cx="42.5" cy="483" r="2.5" fill="#BEA06B" />
-<text x="51" y="487" font-size="11.5" fill="#5B5B65" font-weight="600" >硬件管理</text>
-<text id="host-group.硬件管理.count" x="235" y="487" font-size="10" fill="#5B5B65" font-weight="400" text-anchor="end">2</text>
+<use id="host-group.硬件管理.chevron" href="#sidebar-chevron" x="22" y="477" width="12" height="12" color="#856735"/>
+<text x="39" y="487" font-size="11.5" fill="#25252C" font-weight="600" >硬件管理</text>
+<rect x="214" y="475" width="22" height="16" rx="5" fill="#25252C" fill-opacity=".075" />
+<text id="host-group.硬件管理.count" x="225" y="486.8" font-size="10.5" fill="#62626D" font-weight="500" text-anchor="middle" style="font-variant-numeric:tabular-nums">2</text>
 </g>
 </g>
 <g id="sidebar.footer.new" >

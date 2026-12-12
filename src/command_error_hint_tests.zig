@@ -145,6 +145,7 @@ test "AI error hint real widgets preserve focus until click and only open origin
     var sink: Sink = .{};
     const view = try View.create(cx, cx.root.?);
     defer view.destroy();
+    view.model.smart = false; // Explicit full-card mode.
     view.configure(owner, true, .{ .context = &sink, .on_open = Sink.open });
     var adapter = try Adapter.init(a, 4, 80);
     defer adapter.destroy();
@@ -186,6 +187,7 @@ test "AI error hint times out without replay and a newer failure restarts the ti
     var sink: Sink = .{};
     const view = try View.create(cx, cx.root.?);
     defer view.destroy();
+    view.model.smart = false; // Explicit full-card mode.
     view.configure(owner, true, .{ .context = &sink, .on_open = Sink.open });
     var adapter = try Adapter.init(a, 4, 80);
     defer adapter.destroy();
@@ -234,6 +236,7 @@ test "AI error hint timeout restarts after hover focus or hidden window" {
     var sink: Sink = .{};
     const view = try View.create(cx, cx.root.?);
     defer view.destroy();
+    view.model.smart = false; // Explicit full-card mode.
     view.configure(owner, true, .{ .context = &sink, .on_open = Sink.open });
     var adapter = try Adapter.init(a, 4, 80);
     defer adapter.destroy();
@@ -314,6 +317,7 @@ test "AI error hint actual mounted paint follows global themes and closing setti
     var sink: Sink = .{};
     const view = try View.create(cx, cx.root.?);
     defer view.destroy();
+    view.model.smart = false; // Explicit full-card mode.
     view.configure(owner, true, .{ .context = &sink, .on_open = Sink.open });
     var adapter = try Adapter.init(a, 4, 80);
     defer adapter.destroy();
@@ -338,6 +342,148 @@ test "AI error hint actual mounted paint follows global themes and closing setti
     view.activate();
     try std.testing.expectEqual(@as(usize, 0), sink.calls);
     try std.testing.expectEqual(@as(@TypeOf(view.root.style.display), .none), view.root.style.display);
+}
+
+test "AI error hint smart policy distinguishes expected negatives, evidence and unknown status" {
+    const quiet = policy.Delivery.quiet;
+    const compact = policy.Delivery.compact;
+    const notice = policy.Delivery.background;
+    const away = policy.Context{ .foreground = false, .elapsed_ms = 10_000 };
+    for ([_][]const u8{ "grep foo x", "rg -i foo", "test -f x", "diff a b" }) |cmd| {
+        try std.testing.expectEqual(quiet, policy.classify(1, cmd, true, away));
+        try std.testing.expectEqual(notice, policy.classify(2, cmd, true, away));
+        try std.testing.expectEqual(policy.Delivery.notice, policy.classify(1, cmd, false, .{}));
+    }
+    for ([_][]const u8{ "", "grep x | false", "rg foo && make", "diff x y; exit 1", "test $(false)", "false", "exit 1" }) |cmd| {
+        try std.testing.expectEqual(notice, policy.classify(1, cmd, true, away));
+    }
+    for ([_]i32{ 1, 124, 130, 137, 143, 255 }) |code| {
+        try std.testing.expectEqual(compact, policy.classify(code, "", true, .{}));
+        try std.testing.expectEqual(notice, policy.classify(code, "", true, away));
+        try std.testing.expectEqual(quiet, policy.classify(code, "", true, .{ .managed = true }));
+        try std.testing.expectEqual(quiet, policy.classify(code, "", false, .{ .closing = true }));
+    }
+    try std.testing.expectEqual(quiet, policy.classify(130, "", true, .{ .interrupt_requested = true }));
+    try std.testing.expectEqual(compact, policy.classify(2, "", true, .{ .interrupt_requested = true }));
+    try std.testing.expectEqual(quiet, policy.classify(2, "", true, .{ .foreground = false, .elapsed_ms = 9_999 }));
+    try std.testing.expectEqual(quiet, policy.classify(0, "", false, away));
+}
+
+test "AI error hint smart C D attribution preserves status while suppressing accepted interrupt and managed work" {
+    var adapter = try Adapter.init(a, 6, 80);
+    defer adapter.destroy();
+    var model = policy.Model.init(a);
+    defer model.deinit();
+    try baseline(&model, &adapter, true);
+    const start = "\x1b]133;C;cmdline_url=sleep%2010\x07";
+    const end = "\x1b]133;D;130\x07";
+    _ = try adapter.feed(start);
+    try std.testing.expect(!try observe(&model, &adapter));
+    model.acceptedInput(owner, true);
+    _ = try adapter.feed(end);
+    try std.testing.expect(!try observe(&model, &adapter));
+    var snapshot = try adapter.copyProjection(a);
+    defer snapshot.deinit(a);
+    try std.testing.expectEqual(@as(?i32, 130), snapshot.commands[0].exit_code);
+    _ = try adapter.feed(start);
+    try std.testing.expect(!try observe(&model, &adapter));
+    model.acceptedInput(try owner.nextGeneration(), true);
+    _ = try adapter.feed(end);
+    try std.testing.expect(try observe(&model, &adapter));
+    try std.testing.expectEqual(policy.Delivery.compact, model.pending.?.delivery);
+    _ = try adapter.feed(start ++ "\x1b]133;D;0\x07");
+    try std.testing.expect(!try observe(&model, &adapter));
+    try std.testing.expect(model.pending == null);
+    _ = try adapter.feed(failure ++ start ++ "\x1b]133;D;0\x07");
+    try std.testing.expect(!try observe(&model, &adapter));
+    try std.testing.expect(model.pending == null);
+}
+
+test "AI error hint foreground action does not publish and disappears when next command begins" {
+    var cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(800, 600);
+    cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+    var sink: Sink = .{};
+    const view = try View.create(cx, cx.root.?);
+    defer view.destroy();
+    const Notice = struct {
+        fn unexpected(_: ?*anyopaque, _: policy.Hint, _: []const u8) !void {
+            @panic("foreground action must not post a notification");
+        }
+    };
+    view.configure(owner, true, .{ .context = &sink, .on_open = Sink.open, .on_notice = Notice.unexpected });
+    var adapter = try Adapter.init(a, 4, 80);
+    defer adapter.destroy();
+    var empty = try adapter.copyProjection(a);
+    defer empty.deinit(a);
+    try view.observe(owner, &empty);
+    _ = try adapter.feed(failure);
+    var failed = try adapter.copyProjection(a);
+    defer failed.deinit(a);
+    try view.observe(owner, &failed);
+    cx.layout();
+    try std.testing.expect(view.root.style.display == .flex and view.header.style.display == .none and view.summary.style.display == .none);
+    try std.testing.expect(view.root.globalRect().h < 64);
+    _ = try adapter.feed("\x1b]133;C\x07");
+    var running = try adapter.copyProjection(a);
+    defer running.deinit(a);
+    try view.observe(owner, &running);
+    try std.testing.expect(view.root.style.display == .none);
+    view.activate();
+    try std.testing.expectEqual(@as(usize, 0), sink.calls);
+}
+
+test "AI error hint background result has one global advisory and no card on revisit" {
+    const notifications = @import("host/notification_coordinator.zig");
+    const Receiver = struct {
+        coordinator: *notifications.Coordinator,
+        calls: usize = 0,
+        fn post(raw: ?*anyopaque, hint: policy.Hint, preview: []const u8) !void {
+            const self: *@This() = @ptrCast(@alignCast(raw.?));
+            self.calls += 1;
+            try std.testing.expect(hint.delivery == .background and hint.owner.eql(owner));
+            try std.testing.expect(hint.output.len == 0 and preview.len == 0);
+            const event = notifications.backgroundCommandError(1, hint.owner, "Local", hint.command_id, "退出码 7");
+            const day: notifications.Clock = .{ .local_minute = 720, .monotonic_ms = 0 };
+            const fact = try self.coordinator.publishNotification(event, day);
+            const duplicate = try self.coordinator.publishNotification(event, day);
+            try std.testing.expect(duplicate.duplicate and duplicate.fact_id == fact.fact_id);
+        }
+    };
+    var coordinator = try notifications.Coordinator.init(a, .{ .quiet_hours = "00:00-00:00" }, .{});
+    defer coordinator.deinit();
+    var receiver: Receiver = .{ .coordinator = &coordinator };
+    var cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(800, 600);
+    cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+    const view = try View.create(cx, cx.root.?);
+    defer view.destroy();
+    view.configure(owner, true, .{ .context = &receiver, .on_open = Sink.open, .on_notice = Receiver.post });
+    view.model.foreground = false;
+    var adapter = try Adapter.init(a, 4, 80);
+    defer adapter.destroy();
+    var empty = try adapter.copyProjection(a);
+    defer empty.deinit(a);
+    try view.observe(owner, &empty);
+    _ = try adapter.feed(failure);
+    var failed = try adapter.copyProjection(a);
+    defer failed.deinit(a);
+    var command = failed.commands[0];
+    command.elapsed_ms = 11_000;
+    var snapshot = failed;
+    snapshot.commands = &.{command};
+    try view.observe(owner, &snapshot);
+    view.model.foreground = true;
+    try view.observe(owner, &snapshot);
+    try std.testing.expectEqual(@as(usize, 1), receiver.calls);
+    try std.testing.expect(view.root.style.display == .none and view.model.pending == null);
+    try std.testing.expectEqual(@as(usize, 1), coordinator.historyCount(false));
+    try std.testing.expectEqual(@as(usize, 0), coordinator.historyCount(true));
+    var visible: [3]*const notifications.NotificationRecord = undefined;
+    try std.testing.expectEqual(@as(usize, 1), coordinator.visibleNotifications(1, 0, true, &visible));
+    try std.testing.expect(visible[0].event.owner.content.session.eql(owner));
 }
 
 test "AI error hint terminal host integration declarations compile" {

@@ -29,7 +29,12 @@ async function command(value:string){await palette();await type(value);await pre
 async function outputs(){return (await query('terminal.command.output')).filter(shown).map(content).join('\n')}
 async function records(){return (await query('terminal.command.record')).filter(shown).map(content)}
 async function tabs(){return flat(await vis('tabs.strip')).filter(n=>/^tabs\.tab\.\d+$/.test(n.test_id??''))}
-async function members(){return (await query('groups.pane.title')).filter(shown).map(n=>({id:(n.text??'').match(/#(\d+)/)?.[1],text:n.text})).filter(n=>n.id)}
+async function members(){
+ return (await query('groups.workspace')).filter(shown).flatMap(flat).filter(n=>shown(n)&&/^groups\.pane\.\d+$/.test(n.test_id??'')).flatMap(pane=>{
+  const title=flat(pane).find(n=>shown(n)&&n.test_id==='groups.pane.title');
+  return title?[{id:pane.test_id.split('.').at(-1),text:title.text}]:[];
+ });
+}
 async function pane(id:string){return waitFor(async()=>{const rect=await screenPos('groups.pane.'+id);return rect.w>0&&rect.h>0?{rect}:null},12000)}
 async function paneText(id:string){const {rect}=await pane(id);const nodes=[...(await query('terminal.command.record')),...(await query('terminal.command.output'))].filter(n=>shown(n)&&n.rect.x>=rect.x&&n.rect.x+n.rect.w<=rect.x+rect.w+1);return nodes.map(content).join('\n')}
 async function focusPane(id:string){const n=await pane(id);assert((await clickAt(n.rect.x+40,n.rect.y+n.rect.h-60)).ok)}

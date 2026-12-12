@@ -59,7 +59,11 @@ pub fn mountContent(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
         }
         if (count != 0) try section.select(.{ .section = "ai", .key = "default_provider" }, "默认服务提供方", "新对话默认使用的模型服务。", options[0..count], null);
         try section.select(.{ .section = "ai", .key = "step_display" }, "步骤默认显示", "只决定新步骤组的初始状态；已有组和手动收展状态保持不变。", &[_]ui.widgets.SelectOption{ .{ .value = "collapsed", .label = "折叠", .test_id = "settings.step_display.collapsed" }, .{ .value = "expanded", .label = "展开", .test_id = "settings.step_display.expanded" } }, null);
-        try section.toggle(.{ .section = "ai", .key = "error_hint" }, "错误轻提示", "命令失败时显示助手入口。", null);
+        try section.select(.{ .section = "ai", .key = "error_hint" }, "错误轻提示", "智能模式下，前台只显示退出码和助手入口，后台长命令失败时提醒。关闭提示不影响命令记录。", &[_]ui.widgets.SelectOption{
+            .{ .value = "smart", .label = "智能" },
+            .{ .value = "all", .label = "所有非零退出码" },
+            .{ .value = "off", .label = "关闭" },
+        }, null);
     }
     return page.finish();
 }

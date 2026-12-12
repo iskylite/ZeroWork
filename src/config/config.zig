@@ -323,7 +323,7 @@ pub const Config = struct {
         try self.writeUnknown(&writer, .transfer, null, null, null);
         try writer.print("[ssh]\nkeepalive_sec = {d}\nreconnect_max = {d}\nreconnect_backoff = [{d},{d},{d},{d},{d}]\nconnect_timeout_sec = {d}\nterm = \"{s}\"\ncompression = {}\nauto_shell_integration = {}\nauto_reconnect = {}\nbuffer_input = {}\nsocks_port = {d}\nsocks_bind = \"{s}\"\notp_modal = {}\ntotp_autofill = {}\n\n", .{ self.ssh.keepalive_sec, self.ssh.reconnect_max, self.ssh.reconnect_backoff[0], self.ssh.reconnect_backoff[1], self.ssh.reconnect_backoff[2], self.ssh.reconnect_backoff[3], self.ssh.reconnect_backoff[4], self.ssh.connect_timeout_sec, self.ssh.term, self.ssh.compression, self.ssh.auto_shell_integration, self.ssh.auto_reconnect, self.ssh.buffer_input, self.ssh.socks_port, self.ssh.socks_bind, self.ssh.otp_modal, self.ssh.totp_autofill });
         try self.writeUnknown(&writer, .ssh, null, null, null);
-        try writer.print("[ai]\ndefault_provider = \"{s}\"\npermission_mode = \"{s}\"\nexecution_mode = \"{s}\"\nsession_retention = \"{s}\"\nfollow_up_mode = \"{s}\"\nstep_display = \"{s}\"\nredact_ip = {}\nerror_hint = {}\nprovider_count = {d}\n", .{ self.ai.default_provider, @tagName(self.ai.permission_mode), @tagName(self.ai.execution_mode), @tagName(self.ai.session_retention), @tagName(self.ai.follow_up_mode), @tagName(self.ai.step_display), self.ai.redact_ip, self.ai.error_hint, self.ai.provider_count });
+        try writer.print("[ai]\ndefault_provider = \"{s}\"\npermission_mode = \"{s}\"\nexecution_mode = \"{s}\"\nsession_retention = \"{s}\"\nfollow_up_mode = \"{s}\"\nstep_display = \"{s}\"\nredact_ip = {}\nerror_hint = \"{s}\"\nprovider_count = {d}\n", .{ self.ai.default_provider, @tagName(self.ai.permission_mode), @tagName(self.ai.execution_mode), @tagName(self.ai.session_retention), @tagName(self.ai.follow_up_mode), @tagName(self.ai.step_display), self.ai.redact_ip, @tagName(self.ai.error_hint), self.ai.provider_count });
         if (self.ai.default_effort) |effort| try writer.print("default_effort = \"{s}\"\n", .{@tagName(effort)});
         try writer.print("child_context_mode = \"{s}\"\nchild_reuse_policy = \"{s}\"\n", .{ @tagName(self.ai.child_context_mode), @tagName(self.ai.child_reuse_policy) });
         try writer.print("interactive_batch_fallback = {}\nchild_max_active = {d}\nchild_request_concurrency = {d}\nmodel_slots = {d}\n", .{ self.ai.interactive_batch_fallback, self.ai.child_max_active, self.ai.child_request_concurrency, self.ai.model_slots });
@@ -585,7 +585,7 @@ pub const Config = struct {
                     const decoded = @import("ai_role_templates.zig").Stored.decode(a, encoded) catch return error.InvalidValue;
                     for (decoded) |template| template.validate() catch return error.InvalidValue;
                     self.ai.child_role_templates = decoded;
-                } else if (eq(key, "default_provider")) self.ai.default_provider = try parseString(value) else if (eq(key, "default_effort")) self.ai.default_effort = std.meta.stringToEnum(@import("../ai/provider.zig").Effort, try parseString(value)) orelse return error.InvalidValue else if (eq(key, "permission_mode")) self.ai.permission_mode = std.meta.stringToEnum(PermissionMode, try parseString(value)) orelse return error.InvalidValue else if (eq(key, "execution_mode")) self.ai.execution_mode = ExecutionMode.parse(try parseString(value)) orelse return error.InvalidExecutionMode else if (eq(key, "session_retention")) self.ai.session_retention = std.meta.stringToEnum(SessionRetention, try parseString(value)) orelse return error.InvalidSessionRetention else if (eq(key, "follow_up_mode")) self.ai.follow_up_mode = std.meta.stringToEnum(FollowUpMode, try parseString(value)) orelse return error.InvalidValue else if (eq(key, "step_display")) self.ai.step_display = std.meta.stringToEnum(StepDisplay, try parseString(value)) orelse return error.InvalidValue else if (eq(key, "redact_ip")) self.ai.redact_ip = try parseBool(value) else if (eq(key, "error_hint")) self.ai.error_hint = try parseBool(value) else if (eq(key, "provider_count")) self.ai.provider_count = try parseInt(usize, value) else try self.applyProvider(allocator, key, value);
+                } else if (eq(key, "default_provider")) self.ai.default_provider = try parseString(value) else if (eq(key, "default_effort")) self.ai.default_effort = std.meta.stringToEnum(@import("../ai/provider.zig").Effort, try parseString(value)) orelse return error.InvalidValue else if (eq(key, "permission_mode")) self.ai.permission_mode = std.meta.stringToEnum(PermissionMode, try parseString(value)) orelse return error.InvalidValue else if (eq(key, "execution_mode")) self.ai.execution_mode = ExecutionMode.parse(try parseString(value)) orelse return error.InvalidExecutionMode else if (eq(key, "session_retention")) self.ai.session_retention = std.meta.stringToEnum(SessionRetention, try parseString(value)) orelse return error.InvalidSessionRetention else if (eq(key, "follow_up_mode")) self.ai.follow_up_mode = std.meta.stringToEnum(FollowUpMode, try parseString(value)) orelse return error.InvalidValue else if (eq(key, "step_display")) self.ai.step_display = std.meta.stringToEnum(StepDisplay, try parseString(value)) orelse return error.InvalidValue else if (eq(key, "redact_ip")) self.ai.redact_ip = try parseBool(value) else if (eq(key, "error_hint")) self.ai.error_hint = try ErrorHintMode.parse(value) else if (eq(key, "provider_count")) self.ai.provider_count = try parseInt(usize, value) else try self.applyProvider(allocator, key, value);
             },
             .log => {
                 if (eq(key, "ring_mb")) self.log.ring_mb = try parseInt(u16, value) else if (eq(key, "checkpoint_sec")) self.log.checkpoint_sec = try parseInt(u16, value) else if (eq(key, "retention_days")) self.log.retention_days = try parseInt(u16, value) else if (eq(key, "export_format")) self.log.export_format = try parseString(value) else return error.UnknownKey;
@@ -862,6 +862,31 @@ pub const FollowUpMode = enum { queue, steer };
 pub const ChildContextMode = enum { independent, inherit };
 pub const SwarmModeDefault = enum { auto, swarm, boost };
 pub const ChildReusePolicy = enum { new, prefer_reuse, model };
+pub const ErrorHintMode = enum {
+    smart,
+    all,
+    off,
+
+    fn parse(value: []const u8) ParseError!ErrorHintMode {
+        if (eq(value, "false")) return .off;
+        if (eq(value, "true")) return .smart;
+        return std.meta.stringToEnum(ErrorHintMode, try parseString(value)) orelse error.InvalidValue;
+    }
+};
+
+test "error_hint migrates legacy booleans and round trips modes" {
+    try std.testing.expectEqual(ErrorHintMode.smart, (Config{}).ai.error_hint);
+    try std.testing.expectEqual(ErrorHintMode.off, (try Config.parse("[ai]\nerror_hint = false\n")).ai.error_hint);
+    try std.testing.expectEqual(ErrorHintMode.smart, (try Config.parse("[ai]\nerror_hint = true\n")).ai.error_hint);
+    try std.testing.expectError(error.InvalidValue, Config.parse("[ai]\nerror_hint = \"typo\"\n"));
+    inline for (std.meta.tags(ErrorHintMode)) |mode| {
+        var value: Config = .{};
+        value.ai.error_hint = mode;
+        var buf: [8192]u8 = undefined;
+        try std.testing.expectEqual(mode, (try Config.parse(try value.format(&buf))).ai.error_hint);
+    }
+}
+
 pub const Ai = struct {
     child_context_mode: ChildContextMode = .independent,
     child_reuse_policy: ChildReusePolicy = .new,
@@ -896,7 +921,7 @@ pub const Ai = struct {
     execution_mode: ExecutionMode = .auto,
     session_retention: SessionRetention = .auto_idle,
     redact_ip: bool = false,
-    error_hint: bool = true,
+    error_hint: ErrorHintMode = .smart,
     /// Legacy backing slots retain protocol identities for flat-key migration.
     /// New installations have no Provider until the user adds one.
     provider_count: usize = 0,

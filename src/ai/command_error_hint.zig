@@ -3,7 +3,41 @@ const std = @import("std");
 const identity = @import("../host/identity.zig");
 const vt = @import("../vt/snapshot.zig");
 
+pub const Delivery = enum { quiet, compact, notice, background };
+pub const Context = struct {
+    foreground: bool = true,
+    elapsed_ms: ?u64 = null,
+    managed: bool = false,
+    interrupt_requested: bool = false,
+    closing: bool = false,
+};
+
+// Only match the complete simple command, not shell fragments, compound commands,
+// process substitutions, pipelines or guesses based on terminal output.
+fn expectedFalse(command: []const u8) bool {
+    if (command.len == 0 or command.len >= 4096) return false;
+    for (command) |b| if (!std.ascii.isAlphanumeric(b) and std.mem.indexOfScalar(u8, " \t_./-:+", b) == null) return false;
+    var words = std.mem.tokenizeAny(u8, command, " \t");
+    const name = words.next() orelse return false;
+    if (std.mem.eql(u8, name, "test")) return true;
+    if (words.next() == null) return false;
+    return std.mem.eql(u8, name, "grep") or std.mem.eql(u8, name, "rg") or std.mem.eql(u8, name, "diff");
+}
+
+pub fn classify(code: i32, command: []const u8, smart: bool, context: Context) Delivery {
+    if (code == 0 or context.closing or context.managed) return .quiet;
+    if (!smart) return .notice;
+    // A shell status is not a signal receipt, timeout or disconnect.
+    // A matching interrupt intent only changes presentation, never the recorded outcome.
+    if (context.interrupt_requested and code == 130) return .quiet;
+    if (code == 1 and expectedFalse(command)) return .quiet;
+    if (context.foreground) return .compact;
+    if ((context.elapsed_ms orelse 0) < 10_000) return .quiet;
+    return .background;
+}
+
 pub const Hint = struct {
+    delivery: Delivery = .notice,
     owner: identity.SessionHandle,
     /// The original owner's OSC output_start sequence identifies this command.
     command_id: u64,
@@ -28,6 +62,18 @@ pub const Model = struct {
     running_id: ?u64 = null,
     command: []u8 = &.{},
     pending: ?Hint = null,
+    smart: bool = true,
+    foreground: bool = true,
+    closing: bool = false,
+    metadata_id: ?u64 = null,
+    interrupt_at_ns: ?i128 = null,
+
+    /// Only the UI's accepted Ctrl+C for an active, primary-screen command can
+    /// quiet its matching status. This is intent, NOT a SIGINT receipt.
+    pub fn acceptedInput(self: *Model, owner: identity.SessionHandle, interrupt: bool) void {
+        if (self.owner == null or !self.owner.?.eql(owner)) return;
+        self.interrupt_at_ns = if (self.running_id != null and self.metadata_id != null and interrupt) @import("../platform/realtime.zig").monotonicNs() else null;
+    }
 
     pub fn init(allocator: std.mem.Allocator) Model {
         return .{ .allocator = allocator };
@@ -66,33 +112,53 @@ pub const Model = struct {
             self.baseline_pending = false;
             return false;
         }
-        var changed = false;
+        var next: ?struct { id: u64, end: u64, code: i32, delivery: Delivery, command: []u8 } = null;
+        errdefer if (next) |candidate| self.allocator.free(candidate.command);
         for (projection.events) |event| {
             if (event.sequence <= self.seen_sequence) continue;
-            if (self.seen_sequence != 0 and event.sequence > self.seen_sequence +| 1) self.clearRunning();
+            const gap = self.seen_sequence != 0 and event.sequence > self.seen_sequence +| 1;
+            if (gap or event.kind == .output_start) {
+                self.clearRunning();
+                self.dismiss();
+                if (next) |candidate| self.allocator.free(candidate.command);
+                next = null;
+            }
             self.seen_sequence = event.sequence;
             switch (event.kind) {
                 .output_start => {
-                    self.clearRunning();
                     self.command = try copyBounded(self.allocator, event.text, 4096);
                     self.running_id = event.sequence;
+                    self.metadata_id = event.metadata_id;
                 },
                 .command_end => {
                     defer self.clearRunning();
                     const command_id = self.running_id orelse continue;
                     const code = event.exit_code orelse continue;
-                    if (!self.enabled or code == 0) continue;
-                    const command = try self.allocator.dupe(u8, self.command);
-                    errdefer self.allocator.free(command);
-                    const output = try projectionText(self.allocator, projection, 16 * 1024);
-                    self.dismiss();
-                    self.pending = .{ .owner = owner, .command_id = command_id, .end_sequence = event.sequence, .command = command, .output = output, .exit_code = code };
-                    changed = true;
+                    if (!self.enabled or self.metadata_id != event.metadata_id) continue;
+                    var ctx = Context{ .foreground = self.foreground, .closing = self.closing };
+                    if (self.metadata_id) |id| for (projection.commands) |record| {
+                        if (record.id != id or record.exit_code != code) continue;
+                        ctx.managed = record.ai_execution_id != null;
+                        ctx.elapsed_ms = record.elapsed_ms;
+                        if (self.interrupt_at_ns) |at| {
+                            const age = @import("../platform/realtime.zig").monotonicNs() - at;
+                            ctx.interrupt_requested = age >= 0 and age <= 1500 * std.time.ns_per_ms;
+                        }
+                        break;
+                    };
+                    // Do not infer command intent from echoed text or screen contents.
+                    const delivery = classify(code, self.command, self.smart, ctx);
+                    if (delivery == .quiet) continue;
+                    next = .{ .id = command_id, .end = event.sequence, .code = code, .delivery = delivery, .command = self.command };
+                    self.command = &.{};
                 },
                 else => {},
             }
         }
-        return changed;
+        const candidate = next orelse return false;
+        const output: []const u8 = if (candidate.delivery == .background) "" else try projectionText(self.allocator, projection, 16 * 1024);
+        self.pending = .{ .owner = owner, .command_id = candidate.id, .end_sequence = candidate.end, .command = candidate.command, .output = output, .exit_code = candidate.code, .delivery = candidate.delivery };
+        return true;
     }
     pub fn current(self: *const Model, owner: identity.SessionHandle, command_id: u64) ?Hint {
         if (!self.enabled or self.owner == null or !self.owner.?.eql(owner)) return null;
@@ -110,6 +176,8 @@ pub const Model = struct {
         self.allocator.free(self.command);
         self.command = &.{};
         self.running_id = null;
+        self.metadata_id = null;
+        self.interrupt_at_ns = null;
     }
 };
 

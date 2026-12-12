@@ -2,6 +2,7 @@
  * node e2e/workspace_v3_semantics_native.ts --binary PATH --expected-sha SHA --out EMPTY_DIR
  * --prepare-only 1 writes a plan without starting an app.
  */
+import {openMemberMenu} from './native_member_menu.ts';
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -9,7 +10,7 @@ import { copyFile, mkdir, mkdtemp, realpath, open, readFile, readdir, writeFile 
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { waitForServerReady, waitFor, query, clickAt, key, type_, screenshot, sleep, resizeWindow, mouseMove, screenPos } from "../zig-out/share/zenit/harness/client.ts";
+import { request, waitForServerReady, waitFor, query, clickAt, key, type_, screenshot, sleep, resizeWindow, mouseMove, screenPos } from "../zig-out/share/zenit/harness/client.ts";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args: Record<string,string> = {};
 for(let i=2;i<process.argv.length;i+=2) { assert(["--binary","--expected-sha","--out","--prepare-only","--extended"].includes(process.argv[i]) && process.argv[i+1]); args[process.argv[i]]=process.argv[i+1]; }
@@ -89,29 +90,30 @@ try {
  await press("b",{cmd:true});await hidden("workspace.sidebar");await visible("sidebar.restore");await resizeWindow(1440,900);await hidden("workspace.sidebar");
  check("sidebar hides at first session, restores from status, and preserves manual choice across resize",{});
  const firstTab=(await tabs())[0].test_id;
- await joinTrustedGroup("first");await visible("groups.workspace");await visible("groups.waiting");
+ await joinTrustedGroup("first");await visible("groups.workspace");await visible("groups.pane.header");
  const firstPane=(await panes())[0].test_id; assert.equal((await panes()).length,1);await capture("01-single-member-real-pane");
  await click("toolbar.new_session");await click("session.menu.local");await visible("terminal.surface");
  const secondTab=(await tabs()).find(n=>n.test_id!==firstTab).test_id;
  await joinTrustedGroup("second");await waitFor(async()=>(await panes()).length===2||null,15000);
  const ids=(await panes()).map(n=>n.test_id);assert(ids.includes(firstPane));assert.equal(new Set(ids).size,2);assert.equal((await tabs()).length,2);check("two actual sessions plus one group tab",{sessionTabs:[firstTab,secondTab],panes:ids});
  const firstId=firstPane.split(".").at(-1)!, secondId=ids.find(id=>id!==firstPane)!.split(".").at(-1)!;
- await click(`groups.broadcast.${firstId}`);await hidden("group.broadcast.card");
+ await openMemberMenu(request,visible,firstId);await menuItem("开启广播");await hidden("group.broadcast.card");
  await waitFor(async()=>{const n=await visible("status.group.broadcast");return flat(n).some(x=>x.text?.includes("广播 · 2"))?true:null},10000);
  await capture("member-broadcast-enabled");
  await clickNode(await paneTerminal(firstId));
  const fanoutPath=join(isolated,"broadcast-recipients.txt");await type(`printf '%s\\n' "$$" >> ${JSON.stringify(fanoutPath)}`);await press("return");
  await waitFor(async()=>{try{return (await readFile(fanoutPath,"utf8")).trim().split(/\s+/).length===2||null}catch{return null}},15000);
  const fanoutPids=(await readFile(fanoutPath,"utf8")).trim().split(/\s+/);assert.equal(new Set(fanoutPids).size,2);
- await click(`groups.broadcast.${firstId}`);await waitFor(async()=>{const n=await visible("status.group.broadcast");return !flat(n).some(x=>x.text?.includes("广播 · 2"))?true:null},10000);
+ await openMemberMenu(request,visible,firstId);await menuItem("关闭广播");await waitFor(async()=>{const n=await visible("status.group.broadcast");return !flat(n).some(x=>x.text?.includes("广播 · 2"))?true:null},10000);
  await resizeWindow(860,480);await capture("member-broadcast-compact-off");await resizeWindow(1440,900);
  check("member header toggles real broadcast directly without approval panel; two PTYs receive command",{shellPids:fanoutPids});
- let pp=await panes();assert(Math.abs(pp[0].rect.y-pp[1].rect.y)<1);assert(Math.abs(pp[1].rect.x-pp[0].rect.x-pp[0].rect.w-6)<=1);await capture("02-side-by-side");
- const firstMenu=await visible(`groups.menu.${firstId}`), assistantStrip=await visible("ai.strip");
- assert(assistantStrip.rect.y>=firstMenu.rect.y+firstMenu.rect.h,"AI strip must clear member controls");
+ let pp=await panes();assert(Math.abs(pp[0].rect.y-pp[1].rect.y)<1);assert(Math.abs(pp[1].rect.x-pp[0].rect.x-pp[0].rect.w-4)<=1);await capture("02-side-by-side");
+ const grip=await visible(`groups.drag.${firstId}`);await mouseMove(grip.rect.x+grip.rect.w/2,grip.rect.y+grip.rect.h/2);
+ const firstControl=await visible(`groups.close.${firstId}`), assistantStrip=await visible("ai.strip");
+ assert(assistantStrip.rect.y>=firstControl.rect.y+firstControl.rect.h,"AI strip must clear member controls");
  await click("ai.strip");await visible("ai.panel");await click("ai.sessions");await sleep(100);await click("ai.sessions");await click("ai.collapse");await hidden("ai.panel");
  check("group AI strip clears member controls and opens pinned panel without stealing member menu",{});
- await click(`groups.menu.${firstId}`);await menuItem("全部改为上下排列");await sleep(200);pp=await panes();assert(Math.abs(pp[0].rect.x-pp[1].rect.x)<1);assert(Math.abs(pp[1].rect.y-pp[0].rect.y-pp[0].rect.h-6)<=1);await capture("03-stacked");
+ await openMemberMenu(request,visible,firstId);await menuItem("全部改为上下排列");await sleep(200);pp=await panes();assert(Math.abs(pp[0].rect.x-pp[1].rect.x)<1);assert(Math.abs(pp[1].rect.y-pp[0].rect.y-pp[0].rect.h-4)<=1);await capture("03-stacked");
  for(const [sessionId,marker] of [[firstId,"first"],[secondId,"second"]]) {
    await clickNode(await paneTerminal(sessionId));
    const path=join(isolated,`${marker}.txt`);await type(`printf '${marker}' > ${JSON.stringify(path)}`);await press("enter");await waitFor(async()=>{try{return await readFile(path,"utf8")===marker||null}catch{return null}},10000);
@@ -119,9 +121,9 @@ try {
  check("each focused pane writes through its own real zsh service",{first:firstId,second:secondId});
  await click(firstTab);await hidden("groups.workspace");await click("groups.tab");await visible("groups.workspace");check("standalone and group remain independent presentation owners",{});
  if(args["--extended"]==="1"){
-  const extendedPanes=async()=>{const out:any[]=[];for(let id=1;id<32;id++){const rect=await screenPos(`groups.pane.${id}`);if(rect.w>0&&rect.h>0)out.push({test_id:`groups.pane.${id}`,rect});}return out;};const original=await tabs(),originalPanes=await extendedPanes();await click(`groups.menu.${firstId}`);await menuItem("新建左右分栏");await waitFor(async()=>(await extendedPanes()).length===3||null,20000);
+  const extendedPanes=async()=>{const out:any[]=[];for(let id=1;id<32;id++){const rect=await screenPos(`groups.pane.${id}`);if(rect.w>0&&rect.h>0)out.push({test_id:`groups.pane.${id}`,rect});}return out;};const original=await tabs(),originalPanes=await extendedPanes();await openMemberMenu(request,visible,firstId);await menuItem("新建左右分栏");await waitFor(async()=>(await extendedPanes()).length===3||null,20000);
   const addedPane=(await extendedPanes()).find(t=>!originalPanes.some(o=>o.test_id===t.test_id));assert(addedPane);const addedId=addedPane.test_id.split(".").at(-1)!;await capture("03b-new-real-split");check("native split adds one real group member",{original:original.map(t=>t.test_id),added_pane:addedPane.test_id});
-  await click(`groups.menu.${addedId}`);await menuItem("移出组，保留会话");await waitFor(async()=>(await extendedPanes()).length===2||null,15000);const added=(await tabs()).find(t=>!original.some(o=>o.test_id===t.test_id));assert(added);await click(added.test_id);await visible("terminal.surface");const receipt=join(isolated,"detached-still-live.pid");await type(`printf '%s' "$$" > ${JSON.stringify(receipt)}`);await press("return");const pid=await waitFor(async()=>{try{const value=await readFile(receipt,"utf8");return /^\d+$/.test(value)?value:null}catch{return null}},20000);check("leaving group preserves executable original Local owner",{tab:added.test_id,pid});await capture("03c-detached-owner-still-live");await press("w",{cmd:true});await waitFor(async()=>(await tabs()).length===2||null,15000);await click("groups.tab");await visible("groups.workspace");
+  await openMemberMenu(request,visible,addedId);await menuItem("移出组，保留会话");await waitFor(async()=>(await extendedPanes()).length===2||null,15000);const added=(await tabs()).find(t=>!original.some(o=>o.test_id===t.test_id));assert(added);await click(added.test_id);await visible("terminal.surface");const receipt=join(isolated,"detached-still-live.pid");await type(`printf '%s' "$$" > ${JSON.stringify(receipt)}`);await press("return");const pid=await waitFor(async()=>{try{const value=await readFile(receipt,"utf8");return /^\d+$/.test(value)?value:null}catch{return null}},20000);check("leaving group preserves executable original Local owner",{tab:added.test_id,pid});await capture("03c-detached-owner-still-live");await press("w",{cmd:true});await waitFor(async()=>(await tabs()).length===2||null,15000);await click("groups.tab");await visible("groups.workspace");
  }
  await click("groups.close");await visible("groups.close.confirm");await capture("04-group-close-confirm");await click("groups.close.cancel");await hidden("groups.close.confirm");assert.equal((await tabs()).length,2);assert.equal((await panes()).length,2);check("group-close cancel preserves both sessions",{});
  await click("groups.close");await visible("groups.close.confirm");await click("groups.close.accept");

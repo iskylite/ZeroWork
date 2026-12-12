@@ -37,6 +37,7 @@ fn nextValue(value: config.Config, entry: @TypeOf(schema.fields[0])) !values.Val
         .{ .section = "ai", .key = "execution_mode", .text = "interactive" },
         .{ .section = "ai", .key = "session_retention", .text = "keep" },
         .{ .section = "ai", .key = "step_display", .text = "expanded" },
+        .{ .section = "ai", .key = "error_hint", .text = "all" },
         .{ .section = "ai", .key = "follow_up_mode", .text = "queue" },
         .{ .section = "ai", .key = "child_context_mode", .text = "inherit" },
         .{ .section = "ai", .key = "child_reuse_policy", .text = "prefer_reuse" },

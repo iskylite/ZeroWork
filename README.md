@@ -10,7 +10,7 @@ ZeroWork is an Apple Silicon macOS SSH terminal specified in [docs/SPEC/OVERALL_
 
 ## Current baseline
 
-The development version is **0.8.3-alpha01**. The latest stable release is **[0.8.2](https://github.com/iskylite/ZeroWork/releases/tag/v0.8.2) (plugin host API 2)**. The implementation and interaction contracts are documented in [the design roadmap](docs/DESIGN/README.md), [AI session execution](docs/DESIGN/V0.2.6_AI_SESSION_EXECUTION.md), and the [UI design guide](docs/UI_V4/README.md). Build and validation commands are in the [development guide](docs/GUIDES/DEVELOPMENT.md).
+The development version is **0.8.3-beta**. The latest stable release is **[0.8.2](https://github.com/iskylite/ZeroWork/releases/tag/v0.8.2) (plugin host API 2)**. The implementation and interaction contracts are documented in [the design roadmap](docs/DESIGN/README.md), [AI session execution](docs/DESIGN/V0.2.6_AI_SESSION_EXECUTION.md), and the [UI design guide](docs/UI_V4/README.md). Build and validation commands are in the [development guide](docs/GUIDES/DEVELOPMENT.md).
 
 AI approval, execution-mode and scope decisions wait until the user decides or cancels, pausing the automatic-run time budget. Native secret entry has no user-entry deadline. Network, command execution and post-submission transfer timeouts remain separate.
 

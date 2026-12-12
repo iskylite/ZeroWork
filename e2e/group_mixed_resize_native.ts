@@ -3,6 +3,7 @@
  * renderer, not a live BMC. Synthetic public Harness input only.
  * node e2e/group_mixed_resize_native.ts BINARY OUTPUT PYTHON_WITH_PARAMIKO
  */
+import {openMemberMenu} from './native_member_menu.ts';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
@@ -75,7 +76,7 @@ async function savedHost(name:string){
  assert(row, 'Saved fixture '+name);await h.mouseMove(row.rect.x+65,row.rect.y+row.rect.h/2);const connect=await h.waitFor(async()=>(await h.query('sidebar.host.connect')).find(n=>shown(n)&&n.rect.y>=row.rect.y&&n.rect.y<row.rect.y+row.rect.h)??null);await clickNode(connect);
 }
 async function switchLayout(label:string){
- const p=(await panes())[0],id=p.test_id.split('.').at(-1);await click('groups.menu.'+id);
+ const p=(await panes())[0],id=p.test_id.split('.').at(-1);await openMemberMenu(h.request,visible,id);
  const menu=await visible('groups.member_menu'),item=flat(menu).find(n=>n.text===label||n.text===(label==='全部改为上下排列'?'切换上下布局':label));assert(item);await clickNode(item);await h.sleep(180);
 }
 async function resizeDivider(divider:any,dx:number,dy:number){
@@ -154,7 +155,7 @@ try{
  for(const name of Object.keys(g))for(const key of ['x','y','w','h'])assert(Math.abs(g[name][key]-savedGeometry[name][key])<3,'restored '+name+' '+key);
  report.checks.push('restart and explicitly reopen original ordered members: full mixed split structure and all ratios restore');await capture('04-restored-four-mixed');
  await h.resizeWindow(1280,800);await h.sleep(200);ps=await panes();g=geometry(ps);assert(Math.abs(g['Local Terminal'].x-g['Group SSH'].x)<1);assert(Math.abs(g['Group SSH'].y-g['Group KVM'].y)>40);await capture('05-mixed-window-resized');report.checks.push('window resizing preserves mixed split proportions');
- const filePane=byName(ps,'Group SFTP');await click('groups.menu.'+filePane.test_id.split('.').at(-1));const menu=await visible('groups.member_menu');await clickNode(flat(menu).find(n=>n.text==='移出组，保留会话'));await h.sleep(180);assert.equal((await panes()).length,3);
+ const filePane=byName(ps,'Group SFTP');const menu=await openMemberMenu(h.request,visible,filePane.test_id.split('.').at(-1));await clickNode(flat(menu).find(n=>n.text==='移出组，保留会话'));await h.sleep(180);assert.equal((await panes()).length,3);
  const fileTab=(await tabNodes()).find(n=>text(n).includes('Group SFTP'));assert(fileTab);await click(fileTab.test_id);await visible('files.workspace');report.checks.push('removing a nested SFTP leaf collapses only its branch and retains original file session');
  }
  report.status='passed';

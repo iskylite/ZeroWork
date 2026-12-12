@@ -2730,10 +2730,6 @@ const AiHost = struct {
         const self: *AiHost = @ptrCast(@alignCast(raw orelse return));
         const notifications = process_notifications orelse return;
         const window = self.notification_window orelse return;
-        var command_length = @min(hint.command.len, 3072);
-        while (!std.unicode.utf8ValidateSlice(hint.command[0..command_length])) command_length -= 1;
-        const detail = try std.fmt.allocPrint(self.allocator, "命令  {s}\n输出  {s}\n退出码 {d}", .{ hint.command[0..command_length], preview, hint.exit_code });
-        defer self.allocator.free(detail);
         var owner_name: []const u8 = "会话";
         if (self.workspace) |workspace| for (workspace.tabs.items) |tab| {
             if (tab.content_owner.eql(.{ .session = hint.owner })) {
@@ -2741,6 +2737,16 @@ const AiHost = struct {
                 break;
             }
         };
+        if (hint.delivery == .background) {
+            var buffer: [64]u8 = undefined;
+            const status = try std.fmt.bufPrint(&buffer, "退出码 {d}", .{hint.exit_code});
+            _ = try notifications.publish(@import("host/notification_coordinator.zig").backgroundCommandError(@backingInt(window), hint.owner, owner_name, hint.command_id, status));
+            return;
+        }
+        var command_length = @min(hint.command.len, 3072);
+        while (!std.unicode.utf8ValidateSlice(hint.command[0..command_length])) command_length -= 1;
+        const detail = try std.fmt.allocPrint(self.allocator, "命令  {s}\n输出  {s}\n退出码 {d}", .{ hint.command[0..command_length], preview, hint.exit_code });
+        defer self.allocator.free(detail);
         _ = try notifications.publish(.{ .owner_name = owner_name, .definition_id = "host.command_error", .owner = .{ .window_id = @backingInt(window), .content = .{ .session = hint.owner } }, .operation_id = hint.command_id, .event_revision = 1, .phase = .failed, .severity = .failure, .title = "命令执行失败", .detail = detail, .actions = &.{.{ .kind = .locate_owner, .label = "查看会话" }} });
     }
 
@@ -16987,7 +16993,10 @@ const AppNavHost = struct {
                             return .handled;
                         },
                         .close_tab => {
-                            workspace.requestCloseActive();
+                            if (key.key == .w and !key.modifiers.shift and !key.modifiers.alt and !key.modifiers.ctrl)
+                                workspace.requestCommandWClose()
+                            else
+                                workspace.requestCloseActive();
                             return .handled;
                         },
                         .split_vertical, .split_horizontal => {
@@ -20653,6 +20662,8 @@ const NotificationWindowHook = struct {
         const state = runtime.reconnectSnapshot() orelse return;
         const key = state.key orelse return;
         if (key.owner != .session or !tab.content_owner.eql(.{ .session = key.owner.session }) or key.attempt_id == null) return;
+        if (tab.closing) return;
+        if (state.failure) |failure| if (failure == error.ExplicitDisconnect) return;
         if (state.phase == .active and key.attempt_id.? > 1) {
             self.host.publishReconnectDetails(tab.content_owner, key.operation_id, key.attempt_id.?, .recovered, .{ .object = tab.titleSlice() }) catch |err| applog.warn(.app, "reconnect notification: {s}", .{@errorName(err)});
         } else if (state.phase == .waiting and state.cleanup == .released and (state.was_attached or tab.remote_retrying) and tab.remote_retry_deadline == null and state.failure != null) {

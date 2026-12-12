@@ -2,6 +2,7 @@
  * subprocesses only. No injected session/result/product-state fixtures.
  * node e2e/group_close_native.ts --binary PATH --expected-sha SHA --out EMPTY_DIR
  */
+import {openMemberMenu} from './native_member_menu.ts';
 import assert from 'node:assert/strict';
 import {cleanupOwnedBridgeDirectories} from './native_owned_cleanup.ts';
 import {spawn,execFileSync} from 'node:child_process';
@@ -9,7 +10,7 @@ import {createHash} from 'node:crypto';
 import {copyFile,mkdir,mkdtemp,open,readFile,readdir,realpath,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {dirname,join,resolve} from 'node:path';
-import {waitForServerReady,waitFor,query as rawQuery,clickAt,key,type_,screenshot,sleep,resizeWindow,screenPos,focused,mouseMove,scrollAt} from '../zig-out/share/zenit/harness/client.ts';
+import {request, waitForServerReady,waitFor,query as rawQuery,clickAt,key,type_,screenshot,sleep,resizeWindow,screenPos,focused,mouseMove,scrollAt} from '../zig-out/share/zenit/harness/client.ts';
 async function query(id:string):Promise<any[]> { const value=await rawQuery(id);return Array.isArray(value)?value:value?[value]:[]; }
 const args:Record<string,string>={};for(let i=2;i<process.argv.length;i+=2){assert(['--binary','--expected-sha','--out','--local-count','--ssh','--confirm-only','--config'].includes(process.argv[i])&&process.argv[i+1]);args[process.argv[i]]=process.argv[i+1]}
 assert(args['--binary']&&args['--out']&&/^[a-f0-9]{64}$/.test(args['--expected-sha']??''));
@@ -50,25 +51,39 @@ function checkPartialGeometry(panel:any){
 }
 async function checkPaneHeaders(stage:string){
  const panes=(await query('groups.workspace')).filter(shown).flatMap(flat).filter(n=>/^groups\.pane\.\d+$/.test(n.test_id??''));assert.equal(panes.length,totalCount);
- const geometry=panes.map(pane=>{
-  const header=pane.children?.find(shown);assert(header,'Group pane header must be visible');
-  assert(Math.abs(header.rect.h-28)<=.5,`${stage}: grouped terminal header should be 28pt tall`);
+ const geometry=[];
+ for(const pane of panes){
+  const id=pane.test_id.split('.').at(-1);
+  const grip=await visible(`groups.drag.${id}`);
+  await mouseMove(grip.rect.x+grip.rect.w/2,grip.rect.y+grip.rect.h/2);
+  await visible(`groups.close.${id}`);
+  const header=flat(await visible(pane.test_id)).find(n=>n.test_id==='groups.pane.header');
+  assert(header,'Group pane header must be visible');
+  assert(Math.abs(header.rect.h-34)<=.5,`${stage}: grouped terminal header should be 34pt tall`);
   const nodes=flat(header),title=nodes.find(n=>n.test_id==='groups.pane.title');
-  const statusText=nodes.find(n=>n.test_id==='groups.pane.status'),statusDot=nodes.find(n=>n.test_id==='groups.pane.status_dot');
-  assert(title&&statusDot,'Pane title and connection state indicator must remain visible');
-  assert.equal(Boolean(statusText),header.rect.w>=180,'Only compact pane headers should collapse the connection state label');
-  const status=statusText??statusDot;
-  const id=pane.test_id.split('.').at(-1),pin=nodes.find(n=>n.test_id===`groups.pin.${id}`),menu=nodes.find(n=>n.test_id===`groups.menu.${id}`),grip=header.children?.find(shown);assert(pin&&menu&&grip,'All pane header controls must be visible');
+  assert.match(header.component,/^group\.pane\.(online|connecting|degraded|ended)$/,'Pane must expose its connection state');
+  const controls=['split_side','split_stack','float','zoom','close'].map(action=>{
+   const button=nodes.find(n=>n.test_id===`groups.${action}.${id}`);
+   assert(button,`${stage}: missing ${action} for ${id}`);
+   assert(button.rect.h>=23.5,`${stage}: ${action} must retain its 24pt target height`);
+   return button;
+  });
   const within=(r:any)=>r.x>=header.rect.x-.5&&r.y>=header.rect.y-.5&&r.x+r.w<=header.rect.x+header.rect.w+.5&&r.y+r.h<=header.rect.y+header.rect.h+.5;
-  const broadcast=nodes.find(n=>n.test_id===`groups.broadcast.${id}`);
-  for(const node of [title,statusDot,status,grip,pin,menu,...(broadcast?[broadcast]:[])])assert(within(node.rect),`${stage}: ${node.test_id??'grip'} must stay inside pane header`);
-  for(const node of [grip,pin,menu,...(broadcast?[broadcast]:[])])assert(node.rect.h>=23.5,`${stage}: ${node.test_id??'grip'} should retain its 24pt target height`);
-  assert(title.rect.x+title.rect.w<=statusDot.rect.x-4+.5,`${stage}: pane title must leave the 4px gap before status`);
-  assert(status.rect.x+status.rect.w<=pin.rect.x-4+.5,`${stage}: status must leave the 4px gap before pin`);
-  assert(pin.rect.x+pin.rect.w<=menu.rect.x-4+.5,`${stage}: controls must not overlap`);
-  return {pane:pane.test_id,header:header.rect,title:{text:title.text,rect:title.rect},status:{text:status.text,rect:status.rect},grip:grip.rect,pin:pin.rect,menu:menu.rect};
- });
- check(`real group pane headers stay bounded without title/status overlap (${stage})`,geometry);await save();
+  assert(grip.rect.h>=21.5,`${stage}: drag target must be 22pt tall`);
+  assert(title,`${stage}: pane title must be visible`);
+  const row=[grip,...(title?[title]:[]),...controls];
+  for(const [i,node] of row.entries()){
+   assert(within(node.rect),`${stage}: ${node.test_id} must stay inside pane header`);
+   if(i)assert(row[i-1].rect.x+row[i-1].rect.w<=node.rect.x+.5,`${stage}: ${node.test_id} must not overlap its neighbor`);
+  }
+  const menu=await openMemberMenu(request,visible,id);
+  const labels=flat(menu).map(n=>n.text);
+  assert(labels.includes('置顶成员')||labels.includes('取消置顶'),'Pin action must remain available');
+  assert(labels.includes('开启广播')||labels.includes('关闭广播'),'Broadcast action must remain available');
+  await press('escape');await hidden('groups.member_menu');
+  geometry.push({pane:pane.test_id,header:header.rect,title:{text:title.text,rect:title.rect},status:header.component,grip:grip.rect,controls:controls.map(n=>n.rect),menu:menu.rect});
+ }
+ check(`real group pane headers stay bounded without title/control overlap (${stage})`,geometry);await save();
 }
 function establishedSsh(){
  let listing='';try{listing=execFileSync('/usr/sbin/lsof',['-nP','-a','-p',String(app.pid),'-iTCP','-sTCP:ESTABLISHED'],{encoding:'utf8',stdio:['ignore','pipe','pipe']})}catch(error:any){assert.equal(error.status,1);listing=String(error.stdout??'')}
@@ -121,7 +136,7 @@ try{
   const holder=await visible('groups.tab');const title=flat(holder).map(n=>n.text??'').find(t=>t.startsWith('组 · '));assert(title);groupName=title.slice('组 · '.length);assert(groupName.length>0);
   const created=await sessionIds();assert.equal(created.length,2);
   const duplicate=created[1];
-  await click(`groups.menu.${duplicate}`);const closeDuplicate=flat(await visible('groups.member_menu')).find(n=>n.text==='断开并关闭会话');assert(closeDuplicate);await clickNode(closeDuplicate);
+  const closeDuplicate=flat(await openMemberMenu(request,visible,duplicate)).find(n=>n.text==='断开并关闭会话');assert(closeDuplicate);await clickNode(closeDuplicate);
   await waitFor(async()=>!(await sessionIds()).includes(duplicate)||null,20000);
   await click('groups.tab');await groupVisible();
   const left=await sessionIds();assert.equal(left.length,1);sshId=left[0];check('production SSH Cmd+D group keeps original owner after normal duplicate close',{sshTab,sshId,groupName});
@@ -163,7 +178,7 @@ try{
  }
  const localTarget=localOwners[0],otherLocal=localOwners[1],otherMarker=join(isolated,'other-pane-live');
  await focusSession(localTarget.id);await command('/bin/sleep 60');await sleep(500);
- await click(`groups.menu.${localTarget.id}`);const closeMember=flat(await visible('groups.member_menu')).find(n=>n.text==='断开并关闭会话');assert(closeMember);await clickNode(closeMember);
+ const closeMember=flat(await openMemberMenu(request,visible,localTarget.id)).find(n=>n.text==='断开并关闭会话');assert(closeMember);await clickNode(closeMember);
  const localMask=(await visible('local.close.overlay')).rect,targetPane=(await visible(`groups.pane.${localTarget.id}`)).rect;for(const edge of ['x','y','w','h'])assert(Math.abs(localMask[edge]-targetPane[edge])<1,`Local close scrim must match its group pane ${edge}`);
  await resizeWindow(860,480);await sleep(150);const localCard=(await visible('local.close.confirmation')).rect;for(const id of ['local.close.cancel','local.close.accept']){const rect=(await visible(id)).rect;assert(rect.x>=localCard.x&&rect.y>=localCard.y&&rect.x+rect.w<=localCard.x+localCard.w&&rect.y+rect.h<=localCard.y+localCard.h,`Close action ${id} fits its card at minimum size`)}await capture('00-local-close-narrow');await resizeWindow(1440,900);
  await focusSession(otherLocal.id);await command(`printf 'other-pane-live' > ${q(otherMarker)}`);await waitFor(async()=>await file(otherMarker)==='other-pane-live'||null,10000);await visible('local.close.confirmation');await capture('00-local-close-one-pane');await click('local.close.cancel');await hidden('local.close.confirmation');process.kill(localTarget.pid,0);await focusSession(localTarget.id);await press('c',{ctrl:true});check('local close protects its pane while the sibling real PTY receives input');

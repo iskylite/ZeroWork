@@ -145,7 +145,7 @@ pub fn writeConfig(value: *config.Config, section: []const u8, key: []const u8, 
             value.ai.permission_mode = std.meta.stringToEnum(config.PermissionMode, text) orelse return error.InvalidValue;
             return;
         }
-        if (std.mem.eql(u8, key, "error_hint")) return setBool(&value.ai.error_hint, next);
+        if (std.mem.eql(u8, key, "error_hint")) return setEnum(config.ErrorHintMode, &value.ai.error_hint, next);
         if (std.mem.eql(u8, key, "redact_ip")) return setBool(&value.ai.redact_ip, next);
     } else if (std.mem.eql(u8, section, "log")) {
         if (std.mem.eql(u8, key, "retention_days")) return setUnsigned(&value.log.retention_days, next, 1, 65535);
@@ -301,7 +301,7 @@ pub fn read(value: config.Config, section: []const u8, key: []const u8) ?Value {
         if (std.mem.eql(u8, key, "follow_up_mode")) return .{ .text = @tagName(value.ai.follow_up_mode) };
         if (std.mem.eql(u8, key, "step_display")) return .{ .text = @tagName(value.ai.step_display) };
         if (std.mem.eql(u8, key, "permission_mode")) return .{ .text = @tagName(value.ai.permission_mode) };
-        if (std.mem.eql(u8, key, "error_hint")) return .{ .boolean = value.ai.error_hint };
+        if (std.mem.eql(u8, key, "error_hint")) return .{ .text = @tagName(value.ai.error_hint) };
         if (std.mem.eql(u8, key, "redact_ip")) return .{ .boolean = value.ai.redact_ip };
     } else if (std.mem.eql(u8, section, "log")) {
         if (std.mem.eql(u8, key, "retention_days")) return .{ .unsigned = value.log.retention_days };
@@ -346,7 +346,7 @@ test "settings writer validates type and range before mutation" {
 test "settings value reader exposes mapped config values" {
     const value = config.Config{};
     try std.testing.expectEqualStrings("dark", read(value, "ui", "theme").?.text);
-    try std.testing.expect(read(value, "ai", "error_hint").?.boolean);
+    try std.testing.expectEqualStrings("smart", read(value, "ai", "error_hint").?.text);
     try std.testing.expectEqual(@as(u32, 30), read(value, "log", "checkpoint_sec").?.unsigned);
     try std.testing.expect(read(value, "ai", "missing") == null);
     _ = pages.pages;

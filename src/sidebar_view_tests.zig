@@ -477,6 +477,62 @@ test "sidebar native group menu freezes revision and never changes persistent co
         try std.testing.expectApproxEqAbs(icon.x + 20, label.x, 0.1);
     }
 }
+test "sidebar group identity follows persistent id without a dot or a spare slot" {
+    const h = try H.init();
+    defer h.deinit();
+    const rows = [_]V.GroupData{
+        .{ .reference = .{ .id = @fromBackingInt(1), .revision = 1 }, .name = "One", .count = 1, .collapsed = false },
+        .{ .reference = .{ .id = @fromBackingInt(2), .revision = 1 }, .name = "One", .count = 1, .collapsed = false },
+        .{ .reference = .{ .id = @fromBackingInt(1), .revision = 9 }, .name = "Renamed", .count = 1, .collapsed = true },
+        .{ .reference = .{ .id = @fromBackingInt(1), .revision = 10 }, .name = "Renamed", .count = 1, .collapsed = false, .color = ui.Color.hex(0x6366f1) },
+    };
+    var inks: [rows.len]ui.Color = undefined;
+    for (rows, &inks) |data, *ink| {
+        const row = try V.GroupRow.mount(h.cx, h.scope, data, .{});
+        try h.root.appendChild(h.cx.allocator, row.root);
+        h.frames();
+        const content = row.chevron.parent.?;
+        try std.testing.expectEqual(@as(usize, 3), content.children.items.len);
+        try std.testing.expect(content.children.items[1] == row.name);
+        const arrow = row.chevron.globalRect();
+        try std.testing.expectApproxEqAbs(arrow.x + arrow.w + 5, row.name.globalRect().x, 0.1);
+        ink.* = row.chevron.getIcon().?.tint;
+        const guide = find(row.members, "sidebar.group.guide").?;
+        try std.testing.expectEqual(ink.*.withAlpha(120), guide.getBackground());
+        if (data.collapsed) {
+            try std.testing.expect(row.disclosure.root.style.overflow_hidden);
+            try std.testing.expectEqual(@as(f32, 0), row.disclosure.root.globalRect().h);
+        }
+    }
+    try std.testing.expect(!ui.Color.eql(inks[0], inks[1]));
+    try std.testing.expectEqual(inks[0], inks[2]);
+    try std.testing.expectEqual(ui.Color.hex(0x6366f1), inks[3]);
+}
+test "sidebar group bend tracks only visible members even without an SVG loader" {
+    const h = try H.init();
+    defer h.deinit();
+    h.cx.svg_textures.setLoader(null);
+    const group = try V.GroupRow.mount(h.cx, h.scope, .{ .reference = null, .name = "Filtered", .count = 12, .collapsed = false }, .{});
+    try h.root.appendChild(h.cx.allocator, group.root);
+    const rail = find(group.members, "sidebar.group.rail").?;
+    const bend = find(rail, "sidebar.group.bend").?;
+    const stem = find(rail, "sidebar.group.guide").?;
+    h.frames();
+    try std.testing.expect(rail.style.overflow_hidden);
+    try std.testing.expectApproxEqAbs(@as(f32, 0), rail.globalRect().h, 0.1);
+    for (0..3) |_| {
+        const member = try ui.box(h.cx, V.styles.host(false, false), .{});
+        try group.members.appendChild(h.cx.allocator, member);
+        h.frames();
+        const curve = bend.globalRect();
+        const line = stem.globalRect();
+        const host = member.globalRect();
+        try std.testing.expectApproxEqAbs(line.x, curve.x, 0.1);
+        try std.testing.expectApproxEqAbs(line.y + line.h, curve.y, 0.1);
+        try std.testing.expectApproxEqAbs(host.y + host.h / 2, curve.y + 5, 0.1);
+    }
+}
+
 test "sidebar group menu ink follows every retained theme" {
     const saved_parameters = T.materialParameters();
     defer _ = T.setMaterialParameters(saved_parameters.transparency, saved_parameters.blur);
@@ -505,6 +561,13 @@ test "sidebar group menu ink follows every retained theme" {
         T.select(name);
         publication.publish(h.cx, T.widgetTheme(name));
         h.frames();
+        const group_ink = V.styles.automaticGroupInk(row.reference.?.id);
+        try std.testing.expectEqual(group_ink, row.chevron.getIcon().?.tint);
+        try std.testing.expectEqual(group_ink.withAlpha(120), find(row.members, "sidebar.group.guide").?.getBackground());
+        try std.testing.expectEqual(group_ink.withAlpha(120), find(row.members, "sidebar.group.bend").?.getIcon().?.tint);
+        try std.testing.expectEqual(T.current().fg_1.withAlpha(19), find(row.header, "sidebar.group.badge").?.getBackground());
+        try std.testing.expectEqual(T.current().fg_1, row.name.getText().?.color);
+        try std.testing.expectEqual(T.current().fg_2, find(row.header, "sidebar.group.count").?.getText().?.color);
         try std.testing.expectEqual(T.current().overlay, row.menu.content.getBackground());
         try std.testing.expectEqual(T.current().fg_2, caption.getText().?.color);
         try std.testing.expectEqual(T.current().fg_1, firstText(row.menu.content.children.items[1]).?.getText().?.color);
@@ -532,6 +595,8 @@ test "sidebar group hover actions remain inside the header" {
         try std.testing.expectApproxEqAbs(@as(f32, 24), more.w, 0.1);
         try std.testing.expect(plus.x >= header.x and plus.x + plus.w <= more.x);
         try std.testing.expectApproxEqAbs(header.x + header.w - 5, more.x + more.w, 0.1);
+        try std.testing.expect(!find(row.header, "sidebar.group.badge").?.isDisplayedInTree());
+        try std.testing.expect(row.name.globalRect().x + row.name.globalRect().w <= plus.x);
     }
     h.click(find(row.header, "sidebar.group.more").?);
     try std.testing.expect(row.menu.open.?.peek());
@@ -555,17 +620,22 @@ test "sidebar group hover actions remain inside the header" {
 test "sidebar native group count renders digits without ellipsis at prototype badge geometry" {
     const h = try H.init();
     defer h.deinit();
-    for ([_]usize{ 1, 12, 999 }) |count| {
+    for ([_]usize{ 1, 12, 999, 1234 }) |count| {
         const row = try V.GroupRow.mount(h.cx, h.scope, .{ .reference = null, .name = "GROUP", .count = count, .collapsed = false }, .{});
         row.root.setStyleInline(h.cx.allocator, .{ .width = .{ .px = 208 } });
         try h.root.appendChild(h.cx.allocator, row.root);
         h.frames();
         const badge = find(row.header, "sidebar.group.badge").?;
         const label = find(badge, "sidebar.group.count").?;
-        try std.testing.expectApproxEqAbs(@as(f32, 32), badge.globalRect().w, 0.1);
-        try std.testing.expectApproxEqAbs(@as(f32, 14), badge.globalRect().h, 0.1);
+        try std.testing.expectApproxEqAbs(@as(f32, if (count < 1000) 22 else 29), badge.globalRect().w, 0.1);
+        try std.testing.expectApproxEqAbs(@as(f32, 16), badge.globalRect().h, 0.1);
+        try std.testing.expectApproxEqAbs(@as(f32, 5), badge.style.effectiveRadius(), 0.1);
+        try std.testing.expectApproxEqAbs(row.header.globalRect().x + row.header.globalRect().w - 4, badge.globalRect().x + badge.globalRect().w, 0.1);
+        try std.testing.expectEqual(T.current().fg_1.withAlpha(19), badge.getBackground());
+        try std.testing.expect(label.getText().?.use_monospace_font);
+        try std.testing.expectEqual(@as(f32, 10.5), label.getText().?.font_size);
         try std.testing.expect(label.globalRect().w >= 6);
-        try std.testing.expectApproxEqAbs(@as(f32, 14), label.globalRect().h, 0.1);
+        try std.testing.expectApproxEqAbs(@as(f32, 16), label.globalRect().h, 0.1);
         try std.testing.expectApproxEqAbs(@as(f32, 0), label.globalRect().x - badge.globalRect().x, 0.1);
         var buffer: [24]u8 = undefined;
         const expected = try std.fmt.bufPrint(&buffer, "{d}", .{count});
@@ -1088,12 +1158,16 @@ test "main workspace sidebar follows V4 measured group search and footer geometr
         try std.testing.expectApproxEqAbs(@as(f32, 206), row.node.globalRect().w, 0.1);
         try std.testing.expectApproxEqAbs(@as(f32, 30), row.node.globalRect().h, 0.1);
         const guide = find(group.members, "sidebar.group.guide").?.globalRect();
-        try std.testing.expectApproxEqAbs(@as(f32, 15.5), guide.x, 0.1);
-        try std.testing.expectApproxEqAbs(group.header.globalRect().y + 31, guide.y, 0.1);
-        try std.testing.expectApproxEqAbs(row.node.globalRect().y + 15, guide.y + guide.h, 0.1);
+        const bend = find(group.members, "sidebar.group.bend").?.globalRect();
+        try std.testing.expectApproxEqAbs(@as(f32, 16), guide.x, 0.1);
+        try std.testing.expectApproxEqAbs(group.header.globalRect().y + 24, guide.y, 0.1);
+        try std.testing.expectApproxEqAbs(guide.y + guide.h, bend.y, 0.1);
+        try std.testing.expectApproxEqAbs(row.node.globalRect().y + 15, bend.y + 5, 0.1);
+        const badge_rect = find(group.header, "sidebar.group.badge").?.globalRect();
+        try std.testing.expectApproxEqAbs(@as(f32, 238 - 14), badge_rect.x + badge_rect.w, 0.1);
         try std.testing.expect(find(row.node, "sidebar.host.protocol") == null);
         try std.testing.expectEqualStrings("0", find(row.node, "sidebar.host.hops").?.getText().?.content);
-        try std.testing.expectEqual(T.current().fg_3, find(group.header, "sidebar.group.count").?.getText().?.color);
+        try std.testing.expectEqual(T.current().fg_2, find(group.header, "sidebar.group.count").?.getText().?.color);
         try std.testing.expect(row.trailing.style.display == .none);
         try std.testing.expect(!row.hops_badge.?.isDisplayedInTree());
 
