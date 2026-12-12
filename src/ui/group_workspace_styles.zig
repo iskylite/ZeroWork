@@ -49,12 +49,12 @@ pub fn floatingPaneTheme(node: *ui.Node, _: *const ui.ThemeTokens, allocator: @i
 pub fn header() ui.BoxStyle {
     return .{
         .width = .fill(),
-        .height = .{ .px = 34 },
+        .height = .{ .px = 26 },
         .flex_shrink = 0,
         .direction = .row,
         .align_items = .center,
         .gap = 0,
-        .padding = .{ .left = 7, .right = 5, .top = 2, .bottom = 2 },
+        .padding = .{ .left = 5, .right = 5, .top = 1, .bottom = 1 },
         .background = ui.Color.TRANSPARENT,
         .overflow_hidden = true,
     };

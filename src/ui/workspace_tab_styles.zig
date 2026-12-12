@@ -202,9 +202,9 @@ fn remapRename(value: ui.Color, previous: theme.Colors) ui.Color {
     return value;
 }
 
-// Figma 259:241008: insertion seam spans the 32px tab, 4px wide, radius2.
 pub fn dragGap() ui.BoxStyle {
-    return .{ .position = .absolute, .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 } }, .width = .{ .px = 4 }, .height = .{ .px = height }, .background = theme.current().accent, .border = .{ .radius = 2 }, .flex_shrink = 0 };
+    const tint = ui.Color.hex(0x1883f9);
+    return .{ .position = .absolute, .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 } }, .height = .{ .px = height }, .background = tint.withAlpha(48), .border = .{ .color = tint, .radius = height / 2, .width = 1.8 }, .hit_behavior = .pass_through };
 }
 
 // Figma 259:240992 / 259:240997: group identity tint and marker.

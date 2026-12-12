@@ -478,6 +478,8 @@ pub const Workspace = struct {
     command_held: bool = false,
     drag_tab: ?identity.TabId = null,
     drag_gap: ?*ui.Node = null,
+    drag_label: ?*ui.Node = null,
+    drag_origin: ui.ComputedRect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
     drag_binding: ?*ui.interaction.drag.Binding = null,
     drag_pointer_x: f32 = 0,
     picker_view: ?*tab_picker.View = null,
@@ -1742,6 +1744,7 @@ pub const Workspace = struct {
         self.strip_content = null;
         self.strip_viewport = null;
         self.drag_gap = null;
+        self.drag_label = null;
         self.picker_anchor = null;
         var cell_index: usize = 0;
         while (cell_index < self.click_ctxs.items.len) {
@@ -1788,6 +1791,7 @@ pub const Workspace = struct {
         drag_gap.setDisplay(.none);
         try viewport.appendChild(self.allocator, drag_gap);
         self.drag_gap = drag_gap;
+        self.drag_label = try self.mountDragLabel(row, false);
         const family = if (self.font_family_resolver) |resolve| resolve("Inter Variable") else 0;
         var previous_inactive = false;
         for (0..self.model.visibleCount()) |ordinal| {
@@ -2316,7 +2320,7 @@ pub const Workspace = struct {
     }
     fn tabHintHover(cell: *ClickCtx) void {
         const workspace = cell.workspace;
-        if (workspace.tab_menu_open or cell.tooltip_suppressed) return;
+        if (workspace.model.dragging or workspace.tab_menu_open or cell.tooltip_suppressed) return;
         if (workspace.group_tab_menu) |menu| if (menu.open.peek()) return;
         if (cell.tooltip_open) |open| open.set(true);
     }
@@ -2368,7 +2372,9 @@ pub const Workspace = struct {
     fn groupingTargetAt(self: *Workspace, point: ui.interaction.drag.Point, source: ?identity.TabId) ?identity.TabId {
         for (self.tab_nodes.items) |node| {
             if (source == node.tab_id or !self.canGroupTarget(node.tab_id)) continue;
-            const r = node.node.globalRect();
+            // Preview offsets must not move the centre hit zone under the pointer.
+            var r = node.node.globalRect();
+            r.x -= node.holder.style.translate_x;
             if (containsDrop(.{ .x = r.x + r.w * 0.25, .y = r.y, .w = r.w * 0.5, .h = r.h }, point)) return node.tab_id;
         }
         if (!containsDrop(self.terminal_area.globalRect(), point)) return null;
@@ -2388,6 +2394,32 @@ pub const Workspace = struct {
             node.node.setStyle(self.allocator, .outline, @as(?ui.Outline, .{ .color = app_theme.current().accent, .width = 2, .offset = -2 }));
         };
     }
+    fn mountDragLabel(self: *Workspace, root: *ui.Node, pane: bool) !*ui.Node {
+        const ghost = try ui.box(self.cx, .{ .position = .absolute, .display = .none, .height = .{ .px = 30 }, .direction = .row, .justify = .center, .align_items = .center, .padding = .{ .left = 10, .right = 10 }, .background = app_theme.current().overlay.withAlpha(245), .shadow = app_theme.floatingPaneShadow(), .border = .{ .radius = 15 }, .hit_behavior = .pass_through, .overflow_hidden = true, .z_index = 31 }, .{});
+        ghost.meta.ownership.meta.test_id = if (pane) "groups.drag_label" else "tabs.drag_label";
+        try root.appendChild(self.allocator, ghost);
+        const ghost_icon = try ui.iconTint(self.cx, ui.icons.terminal, app_theme.current().fg_1, .{ .width = .{ .px = 15 }, .height = .{ .px = 15 }, .flex_shrink = 0 });
+        ghost_icon.setStyleInline(self.allocator, .{ .hit_behavior = .pass_through });
+        try ghost.appendChild(self.allocator, ghost_icon);
+        for ([_]ui.Color{ app_theme.current().fg_1, app_theme.current().fg_2 }, 0..) |color, i| {
+            if (!pane and i == 1) break;
+            var style = group_styles.label();
+            style.font_size = 12.5;
+            style.color = color;
+            const text = try ui.text(self.cx, "", style);
+            text.setStyleInline(self.allocator, .{ .flex_shrink = 1, .min_width = 0, .overflow_hidden = true, .hit_behavior = .pass_through, .margin = .{ .left = if (i == 1) 10 else 4 } });
+            if (i == 1) text.setOpacityRaw(0.75);
+            try ghost.appendChild(self.allocator, text);
+        }
+        return ghost;
+    }
+
+    fn clearTabPlacement(self: *Workspace) void {
+        self.tab_reorder_target = null;
+        if (self.drag_gap) |gap| gap.setDisplay(.none);
+        for (self.tab_nodes.items) |tab| tab.holder.setStyle(self.allocator, .translate_x, 0);
+    }
+
     fn onTabDrag(event: ui.interaction.drag.Event, context: *anyopaque) void {
         const cell: *ClickCtx = @ptrCast(@alignCast(context));
         const self = cell.workspace;
@@ -2399,6 +2431,18 @@ pub const Workspace = struct {
                 self.drag_tab = id;
                 self.tab_reorder_target = null;
                 self.drag_binding = cell.drag_binding;
+                const label = self.drag_label orelse return;
+                for (self.tab_nodes.items) |tab| {
+                    if (tab.select_ctx.tooltip_open) |open| open.set(false);
+                    if (tab.tab_id != id) continue;
+                    self.drag_origin = tab.holder.globalRect();
+                    const icon = label.children.items[0];
+                    icon.setIcon(tab.type_icon.getIcon());
+                    icon.setImage(tab.type_icon.getImage());
+                    icon.markRenderDirty();
+                    label.children.items[1].setTextContent(self.allocator, tab.label.getText().?.content) catch return;
+                    tab.holder.setOpacity(0);
+                }
             },
             .move => {},
             .end, .cancel => {
@@ -2412,23 +2456,38 @@ pub const Workspace = struct {
                     if (self.tab_reorder_target) |target| if (self.model.indexOf(target)) |at| self.model.moveTab(id, at) catch {};
                 }
                 self.tab_drop_target = null;
-                self.tab_reorder_target = null;
+                self.clearTabPlacement();
+                if (self.drag_label) |label| label.setDisplay(.none);
+                for (self.tab_nodes.items) |tab| if (tab.tab_id == id) {
+                    tab.holder.setOpacity(1);
+                };
                 self.model.endDrag(event.phase == .cancel) catch {};
                 self.drag_tab = null;
                 self.drag_binding = null;
-                if (self.drag_gap) |gap| gap.setDisplay(.none);
                 self.syncModelOrder() catch {};
                 self.tab_rebuild_pending = true;
                 self.cx.requestRedraw();
                 return;
             },
         }
+        if (self.drag_tab != id) return;
+        if (self.drag_label) |label| {
+            const bounds = self.strip_root.?.globalRect();
+            label.setStyleInline(self.allocator, .{
+                .display = .flex,
+                .width = .{ .px = self.drag_origin.w },
+                .inset = .{
+                    .left = .{ .px = self.drag_origin.x + event.delta.x - bounds.x },
+                    .top = .{ .px = self.drag_origin.y + event.delta.y - bounds.y - 1 },
+                },
+            });
+        }
         self.tab_drop_target = null;
         if (self.tabIndexById(id) != null and self.canGroupTarget(id)) {
             if (self.groupingTargetAt(event.position_window, id)) |target| {
                 self.tab_drop_target = target;
                 self.showGroupDropFeedback(target, event.position_window);
-                if (self.drag_gap) |gap| gap.setDisplay(.none);
+                self.clearTabPlacement();
                 self.cx.requestRedraw();
                 return;
             }
@@ -2522,8 +2581,7 @@ pub const Workspace = struct {
         const viewport = self.strip_viewport orelse return;
         const rect = viewport.globalRect();
         const content_x = self.drag_pointer_x - rect.x + self.strip_offset;
-        // Keep target geometry stable while the pointer crosses tab edges.
-        // Moving the rows here makes a later centre drop land on the source.
+        // Reorder against the original widths, independent of preview translations.
         var left: f32 = 0;
         var slot: usize = 0;
         for (self.strip_widths.items, 0..) |width, index| {
@@ -2535,11 +2593,15 @@ pub const Workspace = struct {
         const destination = @min(self.model.visibleCount() - 1, slot - @as(usize, if (source < slot) 1 else 0));
         const target_at = self.model.visibleAt(destination) orelse return;
         self.tab_reorder_target = self.model.tabs.items[target_at].id;
+        const width = self.strip_widths.items[source];
+        const stride = width + tab_styles.gap;
+        for (self.tab_nodes.items, 0..) |tab, index| {
+            const shift: f32 = if (index >= destination and index < source) stride else if (index > source and index <= destination) -stride else 0;
+            tab.holder.setStyle(self.allocator, .translate_x, shift);
+        }
         if (self.drag_gap) |gap| {
-            var x: f32 = 0;
-            for (self.strip_widths.items[0..slot]) |width| x += width + tab_styles.gap;
-            gap.setStyle(self.allocator, .translate_x, x - self.strip_offset - 2);
-            gap.setDisplay(.flex);
+            const x = left - (if (source < slot) stride else 0);
+            gap.setStyleInline(self.allocator, .{ .width = .{ .px = width }, .translate_x = x - self.strip_offset, .display = .flex });
         }
         if (self.strip_geometry.mode == .overflow and (self.drag_pointer_x < rect.x + 24 or self.drag_pointer_x > rect.x + rect.w - 24)) self.cx.scheduleRedrawAfterNs(16 * std.time.ns_per_ms);
     }
@@ -3956,22 +4018,7 @@ pub const Workspace = struct {
         }
         const tint = ui.Color.hex(0x1883f9);
         const marker = try ui.box(self.cx, .{ .position = .absolute, .display = .none, .background = tint.withAlpha(48), .border = .{ .color = tint, .radius = 7, .width = 1.8 }, .hit_behavior = .pass_through, .z_index = 30 }, .{});
-        const ghost = try ui.box(self.cx, .{ .position = .absolute, .display = .none, .height = .{ .px = 30 }, .direction = .row, .justify = .center, .align_items = .center, .padding = .{ .left = 10, .right = 10 }, .background = app_theme.current().overlay.withAlpha(245), .shadow = app_theme.floatingPaneShadow(), .border = .{ .radius = 15 }, .hit_behavior = .pass_through, .overflow_hidden = true, .z_index = 31 }, .{});
-        ghost.meta.ownership.meta.test_id = "groups.drag_label";
-        view.drag_label = ghost;
-        try root.appendChild(self.allocator, ghost);
-        const ghost_icon = try ui.iconTint(self.cx, ui.icons.terminal, app_theme.current().fg_1, .{ .width = .{ .px = 15 }, .height = .{ .px = 15 }, .flex_shrink = 0 });
-        ghost_icon.setStyleInline(self.allocator, .{ .hit_behavior = .pass_through });
-        try ghost.appendChild(self.allocator, ghost_icon);
-        for ([_]ui.Color{ app_theme.current().fg_1, app_theme.current().fg_2 }, 0..) |color, i| {
-            var style = group_styles.label();
-            style.font_size = 12.5;
-            style.color = color;
-            const text = try ui.text(self.cx, "", style);
-            text.setStyleInline(self.allocator, .{ .flex_shrink = 1, .min_width = 0, .overflow_hidden = true, .hit_behavior = .pass_through, .margin = .{ .left = if (i == 1) 10 else 4 } });
-            if (i == 1) text.setOpacityRaw(0.75);
-            try ghost.appendChild(self.allocator, text);
-        }
+        view.drag_label = try self.mountDragLabel(root, true);
         marker.meta.ownership.meta.test_id = "groups.drop_hint";
         view.drop_marker = marker;
         try root.appendChild(self.allocator, marker);
@@ -7533,7 +7580,7 @@ test "Local presentation has independent owners and keeps ended output beneath i
     try std.testing.expectApproxEqAbs(@as(f32, 64), starting.h, 0.1);
     const header = tab.solo_header.?.globalRect();
     try std.testing.expectApproxEqAbs(pane.y, header.y, 0.1);
-    try std.testing.expectApproxEqAbs(@as(f32, 34), header.h, 0.1);
+    try std.testing.expectApproxEqAbs(@as(f32, 26), header.h, 0.1);
     try std.testing.expectApproxEqAbs(header.y + header.h, tab.terminal.?.root.globalRect().y, 0.1);
     workspace.updateLocalState(second, .failed, "无法启动 /bin/zsh · EACCES");
     cx.layout();
@@ -9120,11 +9167,21 @@ test "mixed tab group identity unifies drag cursor rollback ordinals picker and 
     try std.testing.expectEqual(ui.CursorShape.grabbing, cx.current_cursor);
     try std.testing.expectEqual(first_id, workspace.model.tabs.items[0].id);
     try std.testing.expectEqual(first_id, workspace.tab_reorder_target.?);
+    cx.layout();
+    const label = workspace.drag_label.?;
+    try std.testing.expectEqual(.flex, label.style.display);
+    try std.testing.expectEqualStrings(workspace.tab_nodes.items[1].label.getText().?.content, label.children.items[1].getText().?.content);
+    try std.testing.expectApproxEqAbs(target_rect.x + 8, label.globalRect().x + drag_rect.w / 2, 0.1);
+    try std.testing.expectApproxEqAbs(drag_rect.w, workspace.drag_gap.?.globalRect().w, 0.1);
+    try std.testing.expectApproxEqAbs(target_rect.x + drag_rect.w + tab_styles.gap, workspace.tab_nodes.items[0].node.globalRect().x, 0.1);
     cx.cancelPointerInteractions(.window_blur);
     try std.testing.expect(!workspace.model.dragging);
     try std.testing.expectEqual(ui.CursorShape.default, cx.current_cursor);
     try std.testing.expectEqual(group_tab, workspace.model.tabs.items[1].id);
     try std.testing.expect(workspace.drag_binding == null);
+    try std.testing.expectEqual(.none, label.style.display);
+    try std.testing.expectEqual(.none, workspace.drag_gap.?.style.display);
+    try std.testing.expectApproxEqAbs(target_rect.x, workspace.tab_nodes.items[0].node.globalRect().x, 0.1);
     try std.testing.expectEqual(first.content_owner, workspace.model.tabs.items[0].owner);
     workspace.selectTabOrdinal(1);
     try std.testing.expectEqual(group_id, workspace.active_group_view.?);
