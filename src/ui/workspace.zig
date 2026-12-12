@@ -3097,12 +3097,10 @@ pub const Workspace = struct {
         try view.panes.ensureUnusedCapacity(self.allocator, 1);
         const detail = try self.allocator.dupe(u8, "会话组 · 分栏工作区");
         errdefer self.allocator.free(detail);
-        const label = try std.fmt.allocPrint(self.allocator, "组 · {s}", .{name});
-        defer self.allocator.free(label);
         var tab: workspace_model.Tab = .{ .id = try tab_ids.allocate(), .owner = .{ .group = .{ .id = @fromBackingInt(group_id) } }, .details = detail };
-        var count = @min(label.len, tab.title.len);
-        while (count > 0 and !std.unicode.utf8ValidateSlice(label[0..count])) count -= 1;
-        @memcpy(tab.title[0..count], label[0..count]);
+        var count = @min(name.len, tab.title.len);
+        while (count > 0 and !std.unicode.utf8ValidateSlice(name[0..count])) count -= 1;
+        @memcpy(tab.title[0..count], name[0..count]);
         tab.title_len = @intCast(count);
         const reservations = self.prepared_group_views + 1;
         try self.group_views.ensureUnusedCapacity(self.allocator, reservations);
@@ -3128,9 +3126,7 @@ pub const Workspace = struct {
             try self.model.tabs.ensureUnusedCapacity(self.allocator, self.prepared_group_views + 1);
             try self.model.recent.ensureUnusedCapacity(self.allocator, self.prepared_group_views + 1);
             const tab_id = try tab_ids.allocate();
-            const title = try std.fmt.allocPrint(self.allocator, "组 · {s}", .{group.name});
-            defer self.allocator.free(title);
-            try self.model.appendBackground(tab_id, .{ .group = .{ .id = @fromBackingInt(id), .revision = 1 } }, title);
+            try self.model.appendBackground(tab_id, .{ .group = .{ .id = @fromBackingInt(id), .revision = 1 } }, group.name);
             errdefer self.model.completeClose(tab_id, .{ .group = .{ .id = @fromBackingInt(id), .revision = 1 } }) catch {};
             try self.model.setDetails(tab_id, "会话组 · 分栏工作区");
             self.group_views.appendAssumeCapacity(created);
@@ -3336,6 +3332,7 @@ pub const Workspace = struct {
         group: u32,
         session: u64 = 0,
         action: GroupAction = .pin,
+        edge: FloatEdge = .se,
         special: enum { none, toggle_float, toggle_zoom, resize } = .none,
         standalone: bool = false,
         original: ui.ComputedRect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
@@ -3434,8 +3431,25 @@ pub const Workspace = struct {
                 var rect = self.original;
                 if (!cancelled) {
                     if (self.special == .resize) {
-                        rect.w = @max(@min(228, self.original.w), rect.w + e.delta.x);
-                        rect.h = @max(@min(108, self.original.h), rect.h + e.delta.y);
+                        const area = view.root.?.globalRect();
+                        rect = group_view.View.Float.constrain(rect, area);
+                        const edge = self.edge;
+                        const min_w = @min(228, rect.w);
+                        const min_h = @min(108, rect.h);
+                        if (edge.west()) {
+                            const dx = std.math.clamp(e.delta.x, -rect.x, rect.w - min_w);
+                            rect.x += dx;
+                            rect.w -= dx;
+                        } else if (edge.east()) {
+                            rect.w = std.math.clamp(rect.w + e.delta.x, min_w, area.w - rect.x);
+                        }
+                        if (edge.north()) {
+                            const dy = std.math.clamp(e.delta.y, -rect.y, rect.h - min_h);
+                            rect.y += dy;
+                            rect.h -= dy;
+                        } else if (edge.south()) {
+                            rect.h = std.math.clamp(rect.h + e.delta.y, min_h, area.h - rect.y);
+                        }
                     } else {
                         rect.x += e.delta.x;
                         rect.y += e.delta.y;
@@ -3578,8 +3592,16 @@ pub const Workspace = struct {
         self.cx.requestRedraw();
     }
 
+    const FloatEdge = @import("../ai/float_model.zig").Edge;
+    const float_styles = @import("ai_float_gesture_styles.zig");
+    const float_edges = [_]FloatEdge{ .se, .sw, .ne, .nw, .n, .s, .w, .e };
+
     fn placeFloat(self: *Workspace, node: *ui.Node, rect: ui.ComputedRect) void {
         node.setStyleInline(self.allocator, .{ .position = .absolute, .width = .{ .px = rect.w }, .height = .{ .px = rect.h }, .inset = .{ .left = .{ .px = rect.x }, .top = .{ .px = rect.y } } });
+        // The eight resize targets follow the header and live session.
+        for (node.children.items[2..], float_edges) |grip, edge| {
+            grip.setStyleInline(self.allocator, float_styles.handle(edge, rect.w, rect.h));
+        }
         self.cx.requestRedraw();
     }
 
@@ -3917,15 +3939,20 @@ pub const Workspace = struct {
             const at = view.floatingIndex(pane.session) orelse return error.InvalidGroupLayout;
             const node = pane.node;
             const rect = view.floating.items[at].rect;
-            node.setStyleInline(self.allocator, .{ .background = app_theme.current().terminal.withAlpha(255), .shadow = app_theme.floatingPaneShadow(), .hit_behavior = .@"opaque", .z_index = @as(i16, if (view.focused == pane.session) 20 else 10) });
-            self.placeFloat(node, rect);
+            node.meta.per_frame.hooks.on_theme = group_styles.floatingPaneTheme;
+            group_styles.floatingPaneTheme(node, self.cx.tokens, self.allocator);
+            node.setStyleInline(self.allocator, .{ .hit_behavior = .@"opaque", .z_index = @as(i16, if (view.focused == pane.session) 20 else 10) });
             try root.appendChild(self.allocator, node);
-            const grip = try ui.box(self.cx, .{ .position = .absolute, .width = .{ .px = 14 }, .height = .{ .px = 14 }, .inset = .{ .right = .{ .px = 0 }, .bottom = .{ .px = 0 } }, .cursor = .nwse_resize, .hit_behavior = .@"opaque", .z_index = 2 }, .{});
-            grip.meta.ownership.meta.test_id = "groups.float.resize";
-            const resize = try self.groupCell(scope, view.id, pane.session, .pin);
-            resize.special = .resize;
-            _ = try ui.interaction.drag.Binding.attach(scope, self.cx, grip, .{ .axis = .both, .activation_distance = 1, .active_cursor = .nwse_resize }, GroupCell.drag, resize);
-            try node.appendChild(self.allocator, grip);
+            inline for (float_edges) |edge| {
+                const grip = try ui.box(self.cx, float_styles.handle(edge, rect.w, rect.h), .{});
+                grip.meta.ownership.meta.test_id = if (edge == .se) "groups.float.resize" else "groups.float.resize." ++ @tagName(edge);
+                const resize = try self.groupCell(scope, view.id, pane.session, .pin);
+                resize.special = .resize;
+                resize.edge = edge;
+                _ = try ui.interaction.drag.Binding.attach(scope, self.cx, grip, .{ .axis = .both, .activation_distance = 1, .active_cursor = float_styles.cursor(edge) }, GroupCell.drag, resize);
+                try node.appendChild(self.allocator, grip);
+            }
+            self.placeFloat(node, rect);
         }
         const tint = ui.Color.hex(0x1883f9);
         const marker = try ui.box(self.cx, .{ .position = .absolute, .display = .none, .background = tint.withAlpha(48), .border = .{ .color = tint, .radius = 7, .width = 1.8 }, .hit_behavior = .pass_through, .z_index = 30 }, .{});
@@ -9740,6 +9767,7 @@ test "mixed session group mounts terminal file KVM and future content and retain
         try Workspace.GroupJoinTarget.join(&target, "Mixed");
     }
     const group = roster.find("Mixed").?;
+    try std.testing.expectEqualStrings("Mixed", workspace.model.tabs.items[workspace.model.indexOf(workspace.groupTabId(group.id).?).?].name());
     const view = workspace.groupView(group.id).?;
     try workspace.presentGroup(view);
     cx.layout();
@@ -9860,6 +9888,10 @@ test "mixed session group mounts terminal file KVM and future content and retain
     try std.testing.expectEqual(@as(usize, 4), tiled.count());
     try std.testing.expect(tiled.find(tabs[1].id) == null);
     const floating = view.panes.items[1].node;
+    floating.meta.per_frame.hooks.on_theme.?(floating, cx.tokens, a);
+    try std.testing.expectEqual(@as(u8, 255), floating.getBackground().a);
+    try std.testing.expect(floating.style.glass_params() == null);
+    cx.layout();
     try std.testing.expectEqual(live_bounds, floating.globalRect());
     const initial = view.floating.items[0].rect;
     const handle = floating.children.items[0].children.items[0].children.items[0].globalRect();
@@ -9879,6 +9911,31 @@ test "mixed session group mounts terminal file KVM and future content and retain
     cx.handleMouseUp(resize.x - 24, resize.y - 30);
     try std.testing.expectApproxEqAbs(@max(@min(initial.w, 228), initial.w - 30), view.floating.items[0].rect.w, 0.1);
     try std.testing.expectApproxEqAbs(@max(@min(initial.h, 108), initial.h - 36), view.floating.items[0].rect.h, 0.1);
+    const start = ui.ComputedRect{ .x = 80, .y = 80, .w = 320, .h = 200 };
+    for (floating.children.items[2..], Workspace.float_edges) |resize_target, direction| {
+        view.floating.items[0].rect = start;
+        workspace.placeFloat(floating, start);
+        cx.layout();
+        const hit = resize_target.globalRect();
+        const x = hit.x + hit.w / 2;
+        const y = hit.y + hit.h / 2;
+        cx.handleMouseMove(x, y);
+        cx.handleMouseDown(x, y, .{});
+        cx.handleMouseMove(x + 20, y + 16);
+        const result = view.floating.items[0].rect;
+        try std.testing.expectEqual(@as(f32, if (direction.west()) 100 else 80), result.x);
+        try std.testing.expectEqual(@as(f32, if (direction.north()) 96 else 80), result.y);
+        try std.testing.expectEqual(@as(f32, if (direction.east()) 420 else 400), result.x + result.w);
+        try std.testing.expectEqual(@as(f32, if (direction.south()) 296 else 280), result.y + result.h);
+        cx.handleMouseMove(x + 4000, y + 4000);
+        const limit = view.floating.items[0].rect;
+        if (direction.east()) try std.testing.expectEqual(start.x, limit.x);
+        if (direction.south()) try std.testing.expectEqual(start.y, limit.y);
+        if (direction.west()) try std.testing.expectEqual(@as(f32, 228), limit.w);
+        if (direction.north()) try std.testing.expectEqual(@as(f32, 108), limit.h);
+        cx.cancelPointerInteractions(.window_blur);
+        try std.testing.expectEqual(start, view.floating.items[0].rect);
+    }
     const small = ui.ComputedRect{ .x = 4, .y = 4, .w = 172, .h = 88 };
     try std.testing.expectEqual(small, group_view.View.Float.constrain(small, view.root.?.globalRect()));
     const clamped = group_view.View.Float.constrain(initial, .{ .x = 0, .y = 0, .w = 140, .h = 82 });

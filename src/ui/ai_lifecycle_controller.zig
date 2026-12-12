@@ -591,12 +591,10 @@ pub const Controller = struct {
                 const name = request.name orelse return error.InvalidArguments;
                 const owned = try self.roster.allocator.dupe(u8, name);
                 errdefer self.roster.allocator.free(owned);
-                var label: [128]u8 = undefined;
-                const full = try std.fmt.bufPrint(&label, "组 · {s}", .{name});
-                var count = @min(full.len, self.app.workspace.model.tabs.items[tab_index].title.len);
-                while (count > 0 and !std.unicode.utf8ValidateSlice(full[0..count])) count -= 1;
+                var count = @min(name.len, self.app.workspace.model.tabs.items[tab_index].title.len);
+                while (count > 0 and !std.unicode.utf8ValidateSlice(name[0..count])) count -= 1;
                 const tab = self.app.workspace.model.tabs.items[tab_index];
-                try self.app.workspace.model.rename(.{ .tab = tab_id, .owner = .{ .group = owner }, .revision = tab.revision }, full[0..count]);
+                try self.app.workspace.model.rename(.{ .tab = tab_id, .owner = .{ .group = owner }, .revision = tab.revision }, name[0..count]);
                 self.roster.allocator.free(group.name);
                 group.name = owned;
                 self.app.workspace.tab_rebuild_pending = true;

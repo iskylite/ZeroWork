@@ -35,6 +35,17 @@ pub fn pane(tokens: *const ui.ThemeTokens) ui.BoxStyle {
     style.border.?.radius = 16;
     return style;
 }
+// A floating session must cover other sessions in the foreground. Replaying
+// the tiled style would restore transparency and reset its absolute bounds.
+pub fn floatingPaneTheme(node: *ui.Node, _: *const ui.ThemeTokens, allocator: @import("std").mem.Allocator) void {
+    @import("shell_styles.zig").applyGlass(allocator, node, null);
+    node.setStyleInline(allocator, .{
+        .background = theme.baseColors().terminal.withAlpha(255),
+        .shadow = theme.floatingPaneShadow(),
+        .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 16 },
+    });
+}
+
 pub fn header() ui.BoxStyle {
     return .{
         .width = .fill(),
