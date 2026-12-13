@@ -549,3 +549,71 @@ test "SSH recording identity uses exact ordinary recording generation without ex
     try std.testing.expect(!failed.available and failed.recording_id == null);
     try std.testing.expectEqualStrings("RecordingUnavailable", failed.failure.?);
 }
+
+test "SSH terminal failed reconnect keeps scrollback selectable and read only" {
+    const ui = @import("ui");
+    var f: Fixture = .{};
+    try f.init();
+    defer f.deinit();
+    f.native.terminal_provider = null;
+    defer if (f.native.terminal_provider) |*provider| {
+        provider.deinit();
+        provider.finishSearches();
+        provider.disposeSearches();
+    };
+    f.worker.replay.configure(operation, false, true);
+    f.worker.io.feed = .{ .engine = @import("vt/engine.zig").VtEngine.from(@import("vt/ghostty_adapter.zig").Adapter, &f.worker.vt), .text_slot = &f.worker.text };
+    f.worker.text.enableStructured();
+    _ = try f.worker.io.feed.feedAndPublish("history\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n8", 1);
+
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(800, 100);
+    var view = try @import("ui/terminal_view.zig").TerminalViewNode.mount(cx);
+    cx.root = view.root;
+    defer view.releaseBuffers(cx);
+    var runtime = @import("plugins/ssh/runtime_binding.zig").borrow(&f.native);
+    try runtime.mountTerminal(&view, view.root);
+    defer view.removeFrameHook(cx);
+    // Drive the real presentation manually without the worker's IO polling.
+    const hook = view.frame_hook.?;
+    cx.removeAfterLayoutHook(hook);
+    _ = cx.render();
+    _ = try view.consumeWorkerText(cx, &runtime, hook.seen_generation, hook.scratch);
+    try std.testing.expect(view.terminal_surface.?.snapshot.?.projection.scrollback.viewport_offset > 0);
+
+    const next: @TypeOf(operation) = .{ .owner = .{ .session = try owner.nextGeneration() }, .operation_id = 2, .attempt_id = 2 };
+    f.worker.presentation_attached.store(false, .release);
+    f.worker.reconnect.suspect(null);
+    f.worker.replay.disconnected(&f.worker.input);
+    const control = &f.thread.reconnect_control;
+    control.lost(operation, .released, error.ConnectionClosed);
+    try control.request(operation, next);
+    _ = control.take().?;
+    try f.worker.replay.authorize(operation, next);
+    f.worker.replay.disconnected(&f.worker.input);
+    control.lost(next, .released, error.ConnectFailed);
+    _ = try view.consumeWorkerText(cx, &runtime, hook.seen_generation, hook.scratch);
+    _ = cx.render();
+    const surface = view.terminal_surface.?;
+    try std.testing.expect(surface.owner.eql(next.owner.session));
+    try std.testing.expectError(error.ReadOnlyTerminal, surface.queueText("no"));
+    const bounds = surface.root.globalRect();
+    cx.handleScroll(.{ .x = bounds.x + bounds.w / 2, .y = bounds.y + bounds.h / 2, .dx = 0, .dy = 1000 });
+    // The first wheel event waits for the provider's asynchronous history capture.
+    for (0..1000) |_| {
+        _ = try view.consumeWorkerText(cx, &runtime, hook.seen_generation, hook.scratch);
+        if (surface.snapshot.?.projection.scrollback.viewport_offset == 0) break;
+        var delay: std.c.timespec = .{ .sec = 0, .nsec = std.time.ns_per_ms };
+        _ = std.c.nanosleep(&delay, null);
+    }
+    _ = cx.render();
+    try std.testing.expectEqual(0, surface.snapshot.?.projection.scrollback.viewport_offset);
+    const row = surface.rows.items[0].root.globalRect();
+    const x = row.x + surface.bodyX();
+    cx.handleMouseDownEx(x, row.y + 2, .left, .{});
+    cx.handleMouseMoveEx(x + 7 * surface.options.cell_width, row.y + 2, .{});
+    const copied = (try view.copySelectionText(a)).?;
+    defer a.free(copied);
+    try std.testing.expectEqualStrings("history", copied);
+}

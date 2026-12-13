@@ -7,6 +7,23 @@ pub const Edge = enum { left, right, top, bottom };
 pub const Split = struct { axis: Layout, ratio: f32 = 0.5, first: u32, second: u32 };
 pub const Node = union(enum) { empty, leaf: u64, split: Split };
 pub const Snapshot = struct { version: u32 = 2, layout: Layout, root: u32, nodes: []const Node };
+
+/// An incoming tab splits just the target leaf in half, as in Tree.dock.
+pub fn dropRegion(bounds: anytype, edge: Edge) @TypeOf(bounds) {
+    var region = bounds;
+    switch (edge) {
+        .left, .right => {
+            region.w = @max(0, bounds.w - pane_gap) / 2;
+            if (edge == .right) region.x += bounds.w - region.w;
+        },
+        .top, .bottom => {
+            region.h = @max(0, bounds.h - pane_gap) / 2;
+            if (edge == .bottom) region.y += bounds.h - region.h;
+        },
+    }
+    return region;
+}
+
 pub const Tree = struct {
     nodes: std.ArrayList(Node) = .empty,
     root: ?u32 = null,
@@ -160,6 +177,17 @@ pub fn save(a: std.mem.Allocator, io: std.Io, file_path: []const u8, snapshot: S
     try atomic.file.sync(io);
     try atomic.replace(io);
 }
+test "incoming tab preview stays within the target pane and reserves the divider" {
+    const Rect = struct { x: f32, y: f32, w: f32, h: f32 };
+    const pane: Rect = .{ .x = 36, .y = 87, .w = 621, .h = 413 };
+    try std.testing.expectEqual(Rect{ .x = 36, .y = 87, .w = 306.5, .h = 413 }, dropRegion(pane, .left));
+    try std.testing.expectEqual(Rect{ .x = 350.5, .y = 87, .w = 306.5, .h = 413 }, dropRegion(pane, .right));
+    try std.testing.expectEqual(Rect{ .x = 36, .y = 87, .w = 621, .h = 202.5 }, dropRegion(pane, .top));
+    try std.testing.expectEqual(Rect{ .x = 36, .y = 297.5, .w = 621, .h = 202.5 }, dropRegion(pane, .bottom));
+    const tiny: Rect = .{ .x = 2, .y = 3, .w = 4, .h = 5 };
+    try std.testing.expectEqual(Rect{ .x = 6, .y = 3, .w = 0, .h = 5 }, dropRegion(tiny, .right));
+}
+
 test "mixed group tree docks four sessions into independent left and right stacks" {
     const a = std.testing.allocator;
     var tree: Tree = .{};

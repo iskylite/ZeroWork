@@ -399,7 +399,7 @@ test "AI error hint smart C D attribution preserves status while suppressing acc
     try std.testing.expect(model.pending == null);
 }
 
-test "AI error hint foreground action does not publish and disappears when next command begins" {
+test "AI error hint full foreground card does not publish and disappears when next command begins" {
     var cx = try ui.Cx.init(a, std.testing.io);
     defer cx.deinit();
     cx.setViewport(800, 600);
@@ -423,8 +423,11 @@ test "AI error hint foreground action does not publish and disappears when next 
     defer failed.deinit(a);
     try view.observe(owner, &failed);
     cx.layout();
-    try std.testing.expect(view.root.style.display == .flex and view.header.style.display == .none and view.summary.style.display == .none);
-    try std.testing.expect(view.root.globalRect().h < 64);
+    try std.testing.expect(view.root.style.display == .flex);
+    try std.testing.expect(view.title.globalRect().h > 0 and view.command.globalRect().h > 0 and view.output.globalRect().h > 0);
+    try std.testing.expectEqualStrings("命令  false", view.command.getText().?.content);
+    try std.testing.expectEqualStrings("输出  失败 output", view.output.getText().?.content);
+    try std.testing.expect(view.countdown.root.style.display == .flex);
     _ = try adapter.feed("\x1b]133;C\x07");
     var running = try adapter.copyProjection(a);
     defer running.deinit(a);

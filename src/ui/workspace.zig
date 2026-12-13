@@ -473,6 +473,7 @@ pub const Workspace = struct {
     sidebar_session_drop: ?identity.TabId = null,
     pending_host_group_drop: ?struct { owner: identity.AssetOwner, target: identity.TabId } = null,
     group_drop_hint: ?*ui.Node = null,
+    tab_region_hint: ?*ui.Node = null,
     sidebar_drop_marker: ?*ui.Node = null,
     search_query: [128]u8 = undefined,
     search_len: usize = 0,
@@ -532,7 +533,7 @@ pub const Workspace = struct {
         group: ?u32 = null,
         membership_revision: u64 = 0,
         settlement: ?ai_tab_grouping.Settlement = null,
-        split_axis: ?group_view.Layout = null,
+        dock: ?TabDock = null,
     } = null,
     tab_menu_open: bool = false,
     group_tab_menu: ?*GroupTabMenu = null,
@@ -1755,7 +1756,11 @@ pub const Workspace = struct {
         self.strip_content = null;
         self.strip_viewport = null;
         self.drag_gap = null;
-        self.drag_label = null;
+        if (self.drag_label) |label| {
+            if (label.parent) |parent| self.cx.detachChild(parent, label);
+            self.cx.destroyDetached(label);
+            self.drag_label = null;
+        }
         self.picker_anchor = null;
         var cell_index: usize = 0;
         while (cell_index < self.click_ctxs.items.len) {
@@ -1802,7 +1807,7 @@ pub const Workspace = struct {
         drag_gap.setDisplay(.none);
         try viewport.appendChild(self.allocator, drag_gap);
         self.drag_gap = drag_gap;
-        self.drag_label = try self.mountDragLabel(row, false);
+
         const family = if (self.font_family_resolver) |resolve| resolve("Inter Variable") else 0;
         var previous_inactive = false;
         for (0..self.model.visibleCount()) |ordinal| {
@@ -2375,6 +2380,7 @@ pub const Workspace = struct {
     fn clearTabDropFeedback(self: *Workspace) void {
         for (self.tab_nodes.items) |node| node.node.setStyle(self.allocator, .outline, @as(?ui.Outline, null));
         if (self.group_drop_hint) |hint| hint.setDisplay(.none);
+        if (self.tab_region_hint) |hint| hint.setDisplay(.none);
     }
     fn containsDrop(rect: ui.ComputedRect, point: ui.interaction.drag.Point) bool {
         return rect.w > 0 and rect.h > 0 and point.x >= rect.x and point.x <= rect.x + rect.w and point.y >= rect.y and point.y <= rect.y + rect.h;
@@ -2402,6 +2408,46 @@ pub const Workspace = struct {
         const target = self.currentGroupTarget() orelse return null;
         return if (source == target) null else target;
     }
+    const TabDock = struct { session: u64, edge: group_view.sizing.Edge };
+    const TabRegion = struct { dock: TabDock, rect: ui.ComputedRect };
+
+    fn tabRegionAt(self: *Workspace, target: identity.TabId, point: ui.interaction.drag.Point) ?TabRegion {
+        var rect = self.terminal_area.globalRect();
+        const session = if (self.groupIdByTab(target)) |id| blk: {
+            const view = self.groupView(id) orelse return null;
+            if (view.zoomed != null) return null;
+            for (view.panes.items) |pane| {
+                if (view.floatingIndex(pane.session) != null and containsDrop(pane.node.globalRect(), point)) return null;
+            }
+            for (view.panes.items) |pane| {
+                rect = pane.node.globalRect();
+                if (containsDrop(rect, point)) break :blk pane.session;
+            }
+            return null;
+        } else self.tabs.items[self.tabIndexById(target) orelse return null].id;
+        const edge = dropEdge(rect, point);
+        return .{ .dock = .{ .session = session, .edge = edge }, .rect = group_view.sizing.dropRegion(rect, edge) };
+    }
+
+    fn showTabRegion(self: *Workspace, rect: ui.ComputedRect) void {
+        const area = self.terminal_area.globalRect();
+        const tint = app_theme.current().accent;
+        if (self.tab_region_hint == null) {
+            const hint = ui.box(self.cx, .{ .position = .absolute, .hit_behavior = .pass_through, .z_index = 100 }, .{}) catch return;
+            hint.meta.ownership.meta.test_id = "tabs.drop_region";
+            self.terminal_area.appendChild(self.allocator, hint) catch return;
+            self.tab_region_hint = hint;
+        }
+        self.tab_region_hint.?.setStyleInline(self.allocator, .{
+            .display = .flex,
+            .background = tint.withAlpha(32),
+            .border = .{ .color = tint.withAlpha(180), .radius = @import("shell_styles.zig").layoutMetrics().card_radius, .width = 1.5 },
+            .inset = .{ .left = .{ .px = rect.x - area.x }, .top = .{ .px = rect.y - area.y } },
+            .width = .{ .px = rect.w },
+            .height = .{ .px = rect.h },
+        });
+    }
+
     fn showGroupDropFeedback(self: *Workspace, target: identity.TabId, point: ui.interaction.drag.Point) void {
         if (containsDrop(self.terminal_area.globalRect(), point)) {
             if (self.group_drop_hint == null) {
@@ -2416,14 +2462,13 @@ pub const Workspace = struct {
         };
     }
     fn mountDragLabel(self: *Workspace, root: *ui.Node, pane: bool) !*ui.Node {
-        const ghost = try ui.box(self.cx, .{ .position = .absolute, .display = .none, .height = .{ .px = 30 }, .direction = .row, .justify = .center, .align_items = .center, .padding = .{ .left = 10, .right = 10 }, .background = app_theme.current().overlay.withAlpha(245), .shadow = app_theme.floatingPaneShadow(), .border = .{ .radius = 15 }, .hit_behavior = .pass_through, .overflow_hidden = true, .z_index = 31 }, .{});
+        const ghost = try ui.box(self.cx, .{ .position = .absolute, .display = .none, .height = .{ .px = 30 }, .direction = .row, .justify = .center, .align_items = .center, .padding = .{ .left = 10, .right = 10 }, .background = app_theme.current().overlay.withAlpha(245), .shadow = app_theme.floatingPaneShadow(), .border = .{ .radius = 15 }, .hit_behavior = .pass_through, .overflow_hidden = true, .z_index = if (pane) 31 else 110 }, .{});
         ghost.meta.ownership.meta.test_id = if (pane) "groups.drag_label" else "tabs.drag_label";
         try root.appendChild(self.allocator, ghost);
         const ghost_icon = try ui.iconTint(self.cx, ui.icons.terminal, app_theme.current().fg_1, .{ .width = .{ .px = 15 }, .height = .{ .px = 15 }, .flex_shrink = 0 });
         ghost_icon.setStyleInline(self.allocator, .{ .hit_behavior = .pass_through });
         try ghost.appendChild(self.allocator, ghost_icon);
         for ([_]ui.Color{ app_theme.current().fg_1, app_theme.current().fg_2 }, 0..) |color, i| {
-            if (!pane and i == 1) break;
             var style = group_styles.label();
             style.font_size = if (pane) 13 else 12.5;
             if (pane and i == 0) style.font_weight = 500;
@@ -2449,6 +2494,8 @@ pub const Workspace = struct {
         self.clearTabDropFeedback();
         switch (event.phase) {
             .start => {
+                // The native title capsule clips children outside the tab strip.
+                if (self.drag_label == null) self.drag_label = self.mountDragLabel(self.cx.root orelse return, false) catch return;
                 self.model.beginDrag() catch return;
                 self.drag_tab = id;
                 self.tab_reorder_target = null;
@@ -2463,6 +2510,9 @@ pub const Workspace = struct {
                     icon.setImage(tab.type_icon.getImage());
                     icon.markRenderDirty();
                     label.children.items[1].setTextContent(self.allocator, tab.label.getText().?.content) catch return;
+                    const path = if (tab.path) |node| node.getText().?.content else "";
+                    label.children.items[2].setTextContent(self.allocator, path) catch return;
+                    label.children.items[2].setDisplay(if (path.len == 0) .none else .flex);
                     tab.holder.setOpacity(0);
                 }
             },
@@ -2471,7 +2521,10 @@ pub const Workspace = struct {
                 if (event.phase == .end) {
                     if (self.tabIndexById(id) != null and self.canGroupTarget(id)) if (self.groupingTargetAt(event.position_window, id)) |target|
                         if (self.pending_tab_drop == null) {
-                            self.pending_tab_drop = .{ .source = id, .target = target };
+                            if (containsDrop(self.terminal_area.globalRect(), event.position_window)) {
+                                if (self.tabRegionAt(target, event.position_window)) |region|
+                                    self.pending_tab_drop = .{ .source = id, .target = target, .dock = region.dock };
+                            } else self.pending_tab_drop = .{ .source = id, .target = target };
                         };
                 }
                 if (event.phase == .end and self.pending_tab_drop == null and containsDrop(self.tab_bar.globalRect(), event.position_window)) {
@@ -2494,13 +2547,13 @@ pub const Workspace = struct {
         }
         if (self.drag_tab != id) return;
         if (self.drag_label) |label| {
-            const bounds = self.strip_root.?.globalRect();
+            const bounds = label.parent.?.globalRect();
             label.setStyleInline(self.allocator, .{
                 .display = .flex,
                 .width = .{ .px = self.drag_origin.w },
                 .inset = .{
-                    .left = .{ .px = self.drag_origin.x + event.delta.x - bounds.x },
-                    .top = .{ .px = self.drag_origin.y + event.delta.y - bounds.y - 1 },
+                    .left = .{ .px = std.math.clamp(self.drag_origin.x + event.delta.x - bounds.x, 0, @max(0, bounds.w - self.drag_origin.w)) },
+                    .top = .{ .px = std.math.clamp(self.drag_origin.y + event.delta.y - bounds.y - 1, 0, @max(0, bounds.h - 30)) },
                 },
             });
         }
@@ -2508,11 +2561,18 @@ pub const Workspace = struct {
         if (self.tabIndexById(id) != null and self.canGroupTarget(id)) {
             if (self.groupingTargetAt(event.position_window, id)) |target| {
                 self.tab_drop_target = target;
-                self.showGroupDropFeedback(target, event.position_window);
+                if (containsDrop(self.terminal_area.globalRect(), event.position_window)) {
+                    if (self.tabRegionAt(target, event.position_window)) |region| self.showTabRegion(region.rect);
+                } else self.showGroupDropFeedback(target, event.position_window);
                 self.clearTabPlacement();
                 self.cx.requestRedraw();
                 return;
             }
+        }
+        if (!containsDrop(self.tab_bar.globalRect(), event.position_window)) {
+            self.clearTabPlacement();
+            self.cx.requestRedraw();
+            return;
         }
         self.drag_pointer_x = event.position_window.x;
         self.moveDraggedTab();
@@ -2628,7 +2688,7 @@ pub const Workspace = struct {
         if (self.strip_geometry.mode == .overflow and (self.drag_pointer_x < rect.x + 24 or self.drag_pointer_x > rect.x + rect.w - 24)) self.cx.scheduleRedrawAfterNs(16 * std.time.ns_per_ms);
     }
     fn autoScrollDrag(self: *Workspace) bool {
-        if (!self.model.dragging or self.tab_drop_target != null or self.strip_geometry.mode != .overflow) return false;
+        if (!self.model.dragging or self.tab_reorder_target == null or self.strip_geometry.mode != .overflow) return false;
         const rect = (self.strip_viewport orelse return false).globalRect();
         const delta: f32 = if (self.drag_pointer_x < rect.x + 24) -12 else if (self.drag_pointer_x > rect.x + rect.w - 24) 12 else return false;
         const old = self.strip_offset;
@@ -3277,7 +3337,7 @@ pub const Workspace = struct {
                 try recreate(self.session_bridge.context, source.id);
             }
             try self.groupCreatedSession(before, source.tab_id);
-            self.pending_tab_drop.?.split_axis = axis;
+            self.pending_tab_drop.?.dock = .{ .session = source.id, .edge = if (stacked) .bottom else .right };
             return;
         };
         const group = roster.findById(id) orelse return error.UnknownGroup;
@@ -3296,7 +3356,7 @@ pub const Workspace = struct {
         if (self.groupView(id)) |view| {
             view.zoomed = null;
             if (view.floatingIndex(source.id)) |i| _ = view.floating.orderedRemove(i);
-            view.pending_placement = .{ .source = source.id, .session = destination, .axis = axis };
+            view.pending_placement = .{ .source = source.id, .session = destination, .edge = if (axis == .stacked) .bottom else .right };
         }
         if (!(roster.findById(id) orelse return error.UnknownGroup).contains(destination)) self.pending_split = .{ .group = id, .session = destination, .revision = revision };
         // Startup owns its independent tab until a real terminal service exists.
@@ -4042,7 +4102,7 @@ pub const Workspace = struct {
         if (view.pending_placement) |placement| if (view.tree.find(placement.session) != null and view.tree.find(placement.source) != null) {
             if (view.saved_layout) |snapshot| self.allocator.free(snapshot.nodes);
             view.saved_layout = null;
-            try view.tree.dock(self.allocator, placement.session, placement.source, if (placement.axis == .stacked) .bottom else .right);
+            try view.tree.dock(self.allocator, placement.session, placement.source, placement.edge);
             view.pending_placement = null;
             view.persist_pending = true;
         };
@@ -4184,11 +4244,10 @@ pub const Workspace = struct {
                 self.statusFailure(@errorName(err));
                 return false;
             };
-            if (drop.split_axis) |axis| {
+            if (drop.dock) |dock| {
                 const view = self.groupView(self.active_group_view orelse return false) orelse return false;
-                const target = self.tabIndexById(drop.target) orelse return false;
                 const added = self.tabIndexById(drop.source) orelse return false;
-                view.pending_placement = .{ .source = self.tabs.items[target].id, .session = self.tabs.items[added].id, .axis = axis };
+                view.pending_placement = .{ .source = dock.session, .session = self.tabs.items[added].id, .edge = dock.edge };
             }
         }
 
@@ -7396,8 +7455,22 @@ test "tab grouping native drop preserves target conversation and refreshes exist
     };
     const content_rect = area.globalRect();
     cx.handleMouseDown(source_rect.x + 45, source_rect.y + 15, .{});
-    cx.handleMouseMove(content_rect.x + content_rect.w / 2, content_rect.y + content_rect.h / 2);
-    cx.handleMouseUp(content_rect.x + content_rect.w / 2, content_rect.y + content_rect.h / 2);
+    const x = content_rect.x + content_rect.w / 2;
+    const y = content_rect.y + 40;
+    cx.handleMouseMove(x, y);
+    cx.layout();
+    const label = workspace.drag_label.?;
+    try std.testing.expect(label.parent == root);
+    try std.testing.expectApproxEqAbs(x, label.globalRect().x + 45, 1);
+    try std.testing.expectApproxEqAbs(y, label.globalRect().y + 16, 1);
+    const hint = workspace.tab_region_hint.?;
+    const preview = hint.globalRect();
+    try std.testing.expectApproxEqAbs(content_rect.w, preview.w, 1);
+    try std.testing.expectApproxEqAbs((content_rect.h - group_styles.gap) / 2, preview.h, 1);
+    cx.handleMouseUp(x, y);
+    try std.testing.expectEqual(.none, label.style.display);
+    try std.testing.expectEqual(.none, hint.style.display);
+    try std.testing.expectEqual(.top, workspace.pending_tab_drop.?.dock.?.edge);
     try std.testing.expectEqual(tabs[1].tab_id, workspace.pending_tab_drop.?.target);
     _ = workspace.pollGroupWorkspace();
     _ = workspace.pollGroupWorkspace();
@@ -7410,6 +7483,13 @@ test "tab grouping native drop preserves target conversation and refreshes exist
     try std.testing.expect(workspace.pending_tab_drop == null);
     try std.testing.expectEqual(@as(usize, 1), probe.releases);
     const group = roster.groups.items[0].id;
+    cx.layout();
+    const view = workspace.groupView(group).?;
+    try std.testing.expectEqual(@as(usize, 2), view.panes.items.len);
+    for (view.panes.items) |pane| if (pane.session == tabs[0].id) {
+        try std.testing.expectApproxEqAbs(preview.y, pane.node.globalRect().y, 1);
+        try std.testing.expectApproxEqAbs(preview.h, pane.node.globalRect().h, 1);
+    };
     try std.testing.expectEqualStrings("Target B", roster.groups.items[0].name);
     const parent = workspace.groupTabId(group).?;
     try std.testing.expect(probe.store.find(conversations[0]).?.ended);
@@ -9274,7 +9354,7 @@ test "mixed tab group identity unifies drag cursor rollback ordinals picker and 
     const label = workspace.drag_label.?;
     try std.testing.expectEqual(.flex, label.style.display);
     try std.testing.expectEqualStrings(workspace.tab_nodes.items[1].label.getText().?.content, label.children.items[1].getText().?.content);
-    try std.testing.expectApproxEqAbs(target_rect.x + 8, label.globalRect().x + drag_rect.w / 2, 0.1);
+    try std.testing.expectApproxEqAbs(@max(0, target_rect.x + 8 - drag_rect.w / 2), label.globalRect().x, 0.1);
     try std.testing.expectApproxEqAbs(drag_rect.w, workspace.drag_gap.?.globalRect().w, 0.1);
     try std.testing.expectApproxEqAbs(target_rect.x + drag_rect.w + tab_styles.gap, workspace.tab_nodes.items[0].node.globalRect().x, 0.1);
     cx.cancelPointerInteractions(.window_blur);

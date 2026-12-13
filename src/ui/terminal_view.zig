@@ -4774,6 +4774,26 @@ pub const TerminalViewNode = struct {
             self.status_publication_cutoff = worker.textSlot().generation.load(.acquire);
             if (self.error_hint) |hint| hint.resetFacts();
         };
+        // Replay moves the retained VT to the successor before network IO.
+        // A failed attempt never gets the normal ready/attached binding.
+        if (self.terminal_surface) |previous| if (self.status_operation) |key| {
+            if (key.owner == .session and !previous.owner.eql(key.owner.session)) {
+                const owner = key.owner.session;
+                if (self.worker != worker or previous.owner.session_id != owner.session_id or
+                    previous.owner.generation >= owner.generation) return error.StaleOwner;
+                const service = worker.terminalService() catch |err| {
+                    if (err != error.WorkerBusy) return err;
+                    cx.scheduleRedrawAfterNs(8 * std.time.ns_per_ms);
+                    return false;
+                };
+                // The control mailbox can advance just before replay authorization.
+                if (!service.binding.resource_owner.eql(.{ .session = owner })) {
+                    cx.scheduleRedrawAfterNs(8 * std.time.ns_per_ms);
+                    return false;
+                }
+                try self.bindTerminalService(service);
+            }
+        };
         if (self.terminal_surface) |surface| {
             const changed = try self.refreshTerminalService(surface.owner, self.root.isDisplayedInTree());
             seen_generation.* = surface.slot_generation;
