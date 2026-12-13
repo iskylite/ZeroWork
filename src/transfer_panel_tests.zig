@@ -5,6 +5,7 @@
 comptime {
     _ = @import("notes_scrollbar_tests.zig");
     _ = @import("ui/mascot_island.zig");
+    _ = @import("ui/control_hint.zig");
     _ = @import("ui/ai_dock_slot.zig");
     _ = @import("ui/command_history_styles.zig");
     _ = @import("markdown_rendering_tests.zig");
@@ -14,6 +15,7 @@ comptime {
     _ = @import("ui/icon_button_feedback.zig");
     _ = @import("ui/copy_button.zig");
     _ = @import("ui/context_menus.zig");
+    _ = @import("ui/context_menu_styles.zig");
     _ = @import("ui/plugin_challenge_presenter.zig");
     _ = @import("platform/applog.zig");
     _ = @import("ai/provider_transport.zig");

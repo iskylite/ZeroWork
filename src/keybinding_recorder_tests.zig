@@ -59,10 +59,18 @@ test "V3 recorder rejects reserved and conflicting chords and cancels without to
     const picker = try recorder.mount(cx, scope, root, root, &map, "new_tab", .{ .context = &probe, .changed = Probe.changed, .dismiss = Probe.dismissed });
     if (!picker.portaled and picker.root.parent == null) try root.appendChild(cx.allocator, picker.root);
     _ = cx.render();
+    const dialog = tagged(picker.root, "settings.keybinding.dialog").?;
+    try std.testing.expectApproxEqAbs(@as(f32, 230), dialog.globalRect().h, 0.5);
+    const reset = tagged(picker.root, "settings.keybinding.reset").?.globalRect();
+    const cancel = tagged(picker.root, "settings.keybinding.cancel").?.globalRect();
+    try std.testing.expect(reset.x < cancel.x);
+    try std.testing.expectEqual(@as(f32, 28), cancel.h);
     picker.focus();
     cx.handleKeyDown(.x, .{ .ctrl = true, .super = true });
     try std.testing.expect(picker.invalid.peek());
     cx.handleKeyDown(.c, .{ .super = true });
+    _ = cx.render();
+    try std.testing.expectApproxEqAbs(@as(f32, 258), dialog.globalRect().h, 0.5);
     try std.testing.expect(picker.invalid.peek());
     picker.confirm();
     try std.testing.expectEqual(@as(usize, 0), probe.changes);
@@ -99,7 +107,7 @@ test "V3 recorder scrolls body while header and footer retain their size" {
     const body = tagged(picker.root, "settings.keybinding.body").?.globalRect();
     try std.testing.expectApproxEqAbs(@as(f32, 390), dialog.w, 0.5);
     try std.testing.expectApproxEqAbs(@as(f32, 60), header.h, 0.5);
-    try std.testing.expectApproxEqAbs(@as(f32, 60), footer.h, 0.5);
+    try std.testing.expectApproxEqAbs(@as(f32, 56), footer.h, 0.5);
     try std.testing.expect(dialog.h <= 192.5);
     try std.testing.expect(body.y >= header.y + header.h - 0.5);
     try std.testing.expect(body.y + body.h <= footer.y + 0.5);

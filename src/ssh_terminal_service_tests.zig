@@ -20,6 +20,7 @@ const Fixture = struct {
     provider: Provider = undefined,
     fn init(self: *@This()) !void {
         self.worker.allocator = a;
+        self.worker.pty_transfer = .{};
         self.worker.execution_mutex = .unlocked;
         self.worker.execution = null;
         self.worker.shell_execution = null;
@@ -44,6 +45,7 @@ const Fixture = struct {
         self.provider.finishSearches();
         self.provider.disposeSearches();
         self.worker.timeline.deinit();
+        self.worker.pty_transfer.deinit();
         self.worker.replay.deinit();
         self.worker.input.deinit(a);
         self.worker.text.deinit(a);

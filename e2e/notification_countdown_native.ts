@@ -22,9 +22,12 @@ const click=async(id:string)=>{const n=await visible(id);assert((await h.clickAt
 const checks:string[]=[],shots:string[]=[];let stage='startup';
 async function capture(name:string){const file=join(out,name+'.png');assert((await h.screenshot(file)).ok);shots.push(file);}
 async function align(timerId:string,actionId:string){
- const timer=await visible(timerId),action=await visible(actionId);
- assert(timer.rect.x+timer.rect.w<=action.rect.x+0.5,'countdown precedes action without overlap');
- assert(Math.abs(timer.rect.y+timer.rect.h/2-action.rect.y-action.rect.h/2)<=1,'countdown vertically centered with action');
+ const timer=await visible(timerId);await visible(actionId);
+ const actions=(await h.query(actionId)).filter(shown);
+ assert(actions.length>0);
+ for(const action of actions)assert(timer.rect.x+timer.rect.w<=action.rect.x+0.5,'countdown precedes actions without overlap');
+ const top=Math.min(...actions.map(a=>a.rect.y)),bottom=Math.max(...actions.map(a=>a.rect.y+a.rect.h));
+ assert(Math.abs(timer.rect.y+timer.rect.h/2-(top+bottom)/2)<=1,'countdown vertically centered with action group');
 }
 try{
  await h.waitForServerReady();assert.equal(Number(JSON.parse(await readFile(join(rpc,'owner.json'),'utf8')).pid),app.pid);
@@ -32,14 +35,14 @@ try{
   stage=theme+' command';await click('fixture.theme.'+theme);await h.resizeWindow(1440,900);
   await click('fixture.command-error');await h.mouseMove(5,5);
   await visible('terminal.ai-error-hint');
-  const initial=text(await visible('terminal.ai-error-hint.countdown'));assert.match(initial,/^[78] 秒后关闭$/);
+  const initial=text(await visible('terminal.ai-error-hint.countdown'));assert.match(initial,/^[78] 秒$/);
   await align('terminal.ai-error-hint.countdown','terminal.ai-error-hint.open');await capture(theme+'-command');
   await h.sleep(1200);assert.notEqual(text(await visible('terminal.ai-error-hint.countdown')),initial);
   const card=await visible('terminal.ai-error-hint');await h.mouseMove(card.rect.x+20,card.rect.y+20);
   await absent('terminal.ai-error-hint.countdown');assert(!text(await visible('terminal.ai-error-hint')).includes('已暂停'));
   await capture(theme+'-command-interacting');
   if(theme==='light'){await h.sleep(8200);await visible('terminal.ai-error-hint');}
-  await h.mouseMove(5,5);assert.match(text(await visible('terminal.ai-error-hint.countdown')),/^[78] 秒后关闭$/);
+  await h.mouseMove(5,5);assert.match(text(await visible('terminal.ai-error-hint.countdown')),/^[78] 秒$/);
   if(theme==='light'){
    stage='command idle expiration';await h.sleep(8300);await absent('terminal.ai-error-hint');
   }else{
@@ -52,8 +55,12 @@ try{
   const toast=await visible('notifications.toast.0');await h.mouseMove(toast.rect.x+20,toast.rect.y+20);
   await absent('notifications.countdown');assert(!text(await visible('notifications.toast.0')).includes('已暂停'));
   await h.mouseMove(5,5);await visible('notifications.countdown');
+  // Failures show the cause immediately. Exercise expansion on an informational result.
+  await visible('notifications.detail');await absent('notifications.expand');
+  await click('notifications.dismiss.0');await absent('notifications.toast.0');
+  stage=theme+' expandable result';await click('fixture.action');await h.mouseMove(5,5);
   await click('notifications.expand');await visible('notifications.detail');await h.mouseMove(5,5);
-  await absent('notifications.countdown');await capture(theme+'-risk-expanded');
+  await absent('notifications.countdown');await capture(theme+'-result-expanded');
   if(theme==='light'){await h.sleep(8200);await visible('notifications.toast.0');await absent('notifications.countdown');}
   await click('notifications.expand');await h.mouseMove(5,5);
   // Clicking an expanded card can retain keyboard focus: its timer must stay hidden.
@@ -66,10 +73,10 @@ try{
  await visible('notifications.toast.0');await visible('notifications.countdown');await align('notifications.countdown','notifications.action');
  let card=await visible('notifications.toast.0');
  assert(card.rect.x>=0&&card.rect.y>=0&&card.rect.x+card.rect.w<=860.5&&card.rect.y+card.rect.h<=480.5);
- for(const id of ['notifications.countdown','notifications.action','notifications.expand']){
+ for(const id of ['notifications.countdown','notifications.action','notifications.message.viewport']){
   const n=await visible(id);assert(n.rect.x>=card.rect.x&&n.rect.x+n.rect.w<=card.rect.x+card.rect.w+0.5,id+' fits card');
  }
- await capture('minimum-long');await click('notifications.expand');await h.mouseMove(5,5);await absent('notifications.countdown');await capture('minimum-long-expanded');
+ await visible('notifications.detail');await absent('notifications.expand');await capture('minimum-long');
  await click('notifications.dismiss.0');
  stage='risk expiration and history';await click('fixture.application-risk');await h.mouseMove(5,5);await visible('notifications.countdown');
  await h.sleep(8300);await absent('notifications.toast.0');await click('toolbar.notifications');await visible('notifications.history.record');

@@ -1,5 +1,5 @@
 //! AI close confirmation styles.
-//! Measured panel 288×106, 12px padding; title 20, detail 18, actions 28.
+//! Measured panel 288×124, 12px padding; title 20, detail 18, actions 28.
 const ui = @import("ui");
 const theme = @import("app_theme.zig");
 pub const width: f32 = 288;
@@ -22,7 +22,7 @@ pub fn actions(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .px = 28 }, .direction = .row, .align_items = .center, .justify = .end, .gap = 8, .margin = .{ .top = 8 }, .flex_shrink = 0 };
 }
 pub fn button(primary: bool) ButtonStyle {
-    return .{ .width = .{ .fit = .{} }, .height = .{ .px = 28 }, .min_width = 0, .padding = .{ .left = 10, .right = 10 }, .gap = 0, .font_size = 12, .font_weight = 500, .flex_shrink = 0, .corner_radius = 7, .background = if (primary) theme.current().action_accent else theme.popupAction(), .text_color = if (primary) theme.actionForeground(theme.current().action_accent) else theme.current().fg_1 };
+    return .{ .width = .{ .fit = .{} }, .height = .{ .px = 26 }, .min_width = 0, .padding = .{ .left = 10, .right = 10 }, .gap = 0, .font_size = 12, .font_weight = 500, .flex_shrink = 0, .corner_radius = 7, .background = if (primary) theme.current().action_accent else theme.popupAction(), .text_color = if (primary) theme.actionForeground(theme.current().action_accent) else theme.current().fg_1 };
 }
 
 pub fn hover() ?ButtonStyle {

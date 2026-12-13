@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="982" height="584" viewBox="0 0 982 584" font-family="system-ui,PingFang SC,sans-serif" font-size="12" fill="#19191c" font-weight="500">
+<defs>
+  <filter id="settings-shadow" x="-25%" y="-30%" width="150%" height="165%"><feDropShadow dy="8" stdDeviation="11" flood-color="#121220" flood-opacity=".12"/></filter>
+  <linearGradient id="glass-model" x2="0" y2="1"><stop stop-color="#eeeef0"/><stop offset=".32" stop-color="#f9f9fb"/><stop offset="1" stop-color="#f2f2f5"/></linearGradient>
+  <path id="pen" d="M-6 6l1-3 8-8q1-1 2 0l.5.5q1 1 0 2l-8 8zM2-4l3 3" fill="none" stroke="#54545d" stroke-linejoin="round" stroke-width="1.1"/>
+  <path id="chevron" d="M-4 -2l4 4 4-4" stroke="#51515a" stroke-width="1.2" fill="none"/>
+  <path id="dismiss" d="M-4.5-4.5l9 9m0-9-9 9" stroke="currentColor" stroke-width="1.1"/>
+  <g id="keyboard" stroke="#5145ed" fill="none" stroke-width="1.5"><rect x="1.5" y="3" width="15" height="11.5"/><path d="M4 6h.1m2.9 0h.1m2.9 0h.1m2.9 0h.1M5.5 8.5h.1m2.9 0h.1m3 0h.1M5 11.5h8" stroke-linecap="round"/></g>
+</defs>
+<rect width="982" height="584" fill="#e8e8eb"/>
+<g id="settings.keybinding.capture" transform="translate(32 32)">
+<rect x="0" y="0" width="390" height="230" rx="8" fill="#fcfcfd" filter="url(#settings-shadow)" stroke="#fff"/>
+<use href="#keyboard" x="20" y="19" color="#51515a"/>
+<text x="46" y="32.5" font-size="13" fill="#19191c" font-weight="650" text-anchor="start">录制快捷键</text>
+<use href="#dismiss" x="361" y="28" color="#19191c"/>
+<text x="20" y="71" font-size="12" fill="#51515a" font-weight="500" text-anchor="start">新建页签</text>
+<rect x="20" y="84" width="350" height="76" rx="8" fill="#f6f6f8" />
+<text x="195" y="129" font-size="20" fill="#19191c" font-weight="500" text-anchor="middle">按下 ⌘ 组合键</text>
+<g id="keys.aux.0">
+<g transform="translate(20 186)"><rect width="68" height="28" rx="7" fill="#ededf1"/><text x="34" y="18.2" font-size="12" fill="#19191c" font-weight="550" text-anchor="middle">恢复默认</text></g>
+<g transform="translate(96 186)"><rect width="68" height="28" rx="7" fill="#f6f6f8"/><text x="34" y="18.2" font-size="12" fill="#a4a4ac" font-weight="550" text-anchor="middle">解除绑定</text></g>
+</g>
+<g id="keys.action.0">
+<g transform="translate(238 186)"><rect width="44" height="28" rx="7" fill="#ededf1"/><text x="22" y="18.2" font-size="12" fill="#19191c" font-weight="550" text-anchor="middle">取消</text></g>
+<g transform="translate(290 186)"><rect width="80" height="28" rx="7" fill="#eeedfa"/><text x="40" y="18.2" font-size="12" fill="#848095" font-weight="550" text-anchor="middle">使用快捷键</text></g>
+</g>
+</g>
+<g id="settings.keybinding.conflict" transform="translate(32 294)">
+<rect x="0" y="0" width="390" height="258" rx="8" fill="#fcfcfd" filter="url(#settings-shadow)" stroke="#fff"/>
+<use href="#keyboard" x="20" y="19" color="#51515a"/>
+<text x="46" y="32.5" font-size="13" fill="#19191c" font-weight="650" text-anchor="start">录制快捷键</text>
+<use href="#dismiss" x="361" y="28" color="#19191c"/>
+<text x="20" y="71" font-size="12" fill="#51515a" font-weight="500" text-anchor="start">新建页签</text>
+<rect x="20" y="84" width="350" height="76" rx="8" fill="#f6f6f8" />
+<text x="195" y="129" font-size="20" fill="#19191c" font-weight="500" text-anchor="middle">⌘C</text>
+<text x="20" y="185" font-size="12" fill="#d51e1a" font-weight="500" text-anchor="start">已用于“复制”，请重新录制。</text>
+<g id="keys.aux.1">
+<g transform="translate(20 214)"><rect width="68" height="28" rx="7" fill="#ededf1"/><text x="34" y="18.2" font-size="12" fill="#19191c" font-weight="550" text-anchor="middle">恢复默认</text></g>
+<g transform="translate(96 214)"><rect width="68" height="28" rx="7" fill="#f6f6f8"/><text x="34" y="18.2" font-size="12" fill="#a4a4ac" font-weight="550" text-anchor="middle">解除绑定</text></g>
+</g>
+<g id="keys.action.1">
+<g transform="translate(238 214)"><rect width="44" height="28" rx="7" fill="#ededf1"/><text x="22" y="18.2" font-size="12" fill="#19191c" font-weight="550" text-anchor="middle">取消</text></g>
+<g transform="translate(290 214)"><rect width="80" height="28" rx="7" fill="#eeedfa"/><text x="40" y="18.2" font-size="12" fill="#848095" font-weight="550" text-anchor="middle">使用快捷键</text></g>
+</g>
+</g>
+<g id="settings.ai.model.dialog" transform="translate(470 32)">
+<rect x="0" y="0" width="480" height="520" rx="8" fill="url(#glass-model)" filter="url(#settings-shadow)" stroke="#fff"/>
+<g stroke="#5145ed" stroke-width="1.5" fill="none"><path d="M27 23h8M23 31h8"/><circle cx="25" cy="23" r="2.3"/><circle cx="33" cy="31" r="2.3"/></g>
+<text x="46" y="31" font-size="13" fill="#19191c" font-weight="650" text-anchor="start">编辑模型</text>
+<text x="46" y="52" font-size="11" fill="#51515a" font-weight="500" text-anchor="start">OpenAI</text>
+<use href="#dismiss" x="451" y="29" color="#51515a"/>
+<text x="20" y="89.2" font-size="12" fill="#19191c" font-weight="600" text-anchor="start">模型 ID *</text>
+<g transform="translate(368 72)"><rect width="92" height="26" rx="7" fill="#ededf1"/><text x="46" y="17.2" font-size="12" fill="#19191c" font-weight="550" text-anchor="middle">获取模型清单</text></g>
+<g id="model-fields" transform="translate(0 -31)">
+<rect x="20" y="134" width="440" height="32" rx="8" fill="#ededf1" />
+<text x="30" y="154" font-size="12" fill="#19191c" font-weight="500" text-anchor="start">gpt-5</text>
+<use href="#chevron" x="446" y="150" color="#51515a"/>
+<text x="20" y="194" font-size="12" fill="#19191c" font-weight="600" text-anchor="start">上下文窗口 *</text>
+<use href="#pen" x="104" y="190" color="#51515a"/>
+<rect x="20" y="205" width="440" height="32" rx="8" fill="#ededf1" />
+<text x="30" y="225" font-size="12" fill="#19191c" font-weight="500" text-anchor="start">128000</text>
+<text x="450" y="225" font-size="11" fill="#51515a" font-weight="500" text-anchor="end">tokens</text>
+<rect x="20" y="252" width="440" height="244" rx="9" fill="#f4f4f7" />
+<text x="32" y="280" font-size="13" fill="#19191c" font-weight="600" text-anchor="start">模型能力</text>
+<text x="32" y="324" font-size="12" fill="#19191c" font-weight="500" text-anchor="start">推理能力</text>
+<use href="#pen" x="95" y="320" color="#51515a"/>
+<rect x="278" y="304" width="170" height="32" rx="8" fill="#ececf1" />
+<text x="288" y="324" font-size="12" fill="#19191c" font-weight="500" text-anchor="start">支持</text>
+<use href="#chevron" x="432" y="320" color="#51515a"/>
+<text x="32" y="476" font-size="12" fill="#19191c" font-weight="500" text-anchor="start">识图能力</text>
+<use href="#pen" x="95" y="472" color="#51515a"/>
+<rect x="278" y="456" width="170" height="32" rx="8" fill="#ececf1" />
+<text x="288" y="476" font-size="12" fill="#19191c" font-weight="500" text-anchor="start">支持</text>
+<use href="#chevron" x="432" y="472" color="#51515a"/>
+<rect x="32" y="341" width="416" height="110" rx="8" fill="#ececf1" />
+<text x="42" y="363" font-size="11" fill="#51515a" font-weight="500" text-anchor="start">推理等级</text>
+<rect x="42.0" y="375" width="94.5" height="30" rx="5" fill="#f3f3f6" />
+<rect x="50.0" y="384" width="12" height="12" rx="3" fill="#b8b8bc" />
+<text x="70.0" y="394" font-size="11" fill="#19191c" font-weight="500" text-anchor="start">none</text>
+<rect x="142.5" y="375" width="94.5" height="30" rx="5" fill="#f3f3f6" />
+<rect x="150.5" y="384" width="12" height="12" rx="3" fill="#5145ed" />
+<text x="170.5" y="394" font-size="11" fill="#19191c" font-weight="500" text-anchor="start">low</text>
+<path transform="translate(153.5 390)" d="M0 0l2 2 4-4" stroke="#fff" stroke-width=".9" fill="none"/>
+<rect x="243.0" y="375" width="94.5" height="30" rx="5" fill="#f3f3f6" />
+<rect x="251.0" y="384" width="12" height="12" rx="3" fill="#5145ed" />
+<text x="271.0" y="394" font-size="11" fill="#19191c" font-weight="500" text-anchor="start">medium</text>
+<path transform="translate(254.0 390)" d="M0 0l2 2 4-4" stroke="#fff" stroke-width=".9" fill="none"/>
+<rect x="343.5" y="375" width="94.5" height="30" rx="5" fill="#f3f3f6" />
+<rect x="351.5" y="384" width="12" height="12" rx="3" fill="#5145ed" />
+<text x="371.5" y="394" font-size="11" fill="#19191c" font-weight="500" text-anchor="start">high</text>
+<path transform="translate(354.5 390)" d="M0 0l2 2 4-4" stroke="#fff" stroke-width=".9" fill="none"/>
+<rect x="42.0" y="411" width="94.5" height="30" rx="5" fill="#f3f3f6" />
+<rect x="50.0" y="420" width="12" height="12" rx="3" fill="#b8b8bc" />
+<text x="70.0" y="430" font-size="11" fill="#19191c" font-weight="500" text-anchor="start">xhigh</text>
+<rect x="142.5" y="411" width="94.5" height="30" rx="5" fill="#f3f3f6" />
+<rect x="150.5" y="420" width="12" height="12" rx="3" fill="#b8b8bc" />
+<text x="170.5" y="430" font-size="11" fill="#19191c" font-weight="500" text-anchor="start">max</text>
+<rect x="243.0" y="411" width="94.5" height="30" rx="5" fill="#f3f3f6" />
+<rect x="251.0" y="420" width="12" height="12" rx="3" fill="#b8b8bc" />
+<text x="271.0" y="430" font-size="11" fill="#19191c" font-weight="500" text-anchor="start">ultra</text>
+</g>
+<g transform="translate(340 476)"><rect width="44" height="28" rx="7" fill="#ededf1"/><text x="22" y="18.2" font-size="12" fill="#19191c" font-weight="550" text-anchor="middle">取消</text></g>
+<g transform="translate(392 476)"><rect width="68" height="28" rx="7" fill="#5b52df"/><text x="34" y="18.2" font-size="12" fill="#ffffff" font-weight="550" text-anchor="middle">保存模型</text></g>
+</g></svg>

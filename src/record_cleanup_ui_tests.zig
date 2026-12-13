@@ -57,7 +57,7 @@ const Fixture = struct {
     }
 };
 
-test "record cleanup modal has exact Bridge dimensions default cancel and Escape never confirms" {
+test "record cleanup modal has SVG dimensions default cancel and Escape never confirms" {
     const previous = theme.currentName();
     const material = theme.materialVisible();
     defer {
@@ -76,12 +76,18 @@ test "record cleanup modal has exact Bridge dimensions default cancel and Escape
     f.cx.setFocus(outside);
     try view.showConfirmation();
     f.frame();
-    try std.testing.expectEqual(@as(f32, 440), view.dialog.globalRect().w);
-    try std.testing.expectEqual(@as(f32, 146), view.dialog.globalRect().h);
-    try std.testing.expectEqual(@as(f32, 96), view.cancel.globalRect().w);
-    try std.testing.expectEqual(@as(f32, 34), view.cancel.globalRect().h);
+    try std.testing.expectEqual(@as(f32, 520), view.dialog.globalRect().w);
+    try std.testing.expectEqual(@as(f32, 148), view.dialog.globalRect().h);
+    try std.testing.expectEqual(@as(f32, 60), view.cancel.globalRect().w);
+    try std.testing.expectEqual(@as(f32, 28), view.cancel.globalRect().h);
     try std.testing.expectEqual(@as(f32, 22), view.close.globalRect().w);
-    try std.testing.expectApproxEqAbs(@as(f32, 100), view.cancel.globalRect().y - view.dialog.globalRect().y, 0.1);
+    try std.testing.expectApproxEqAbs(@as(f32, 104), view.cancel.globalRect().y - view.dialog.globalRect().y, 0.1);
+    for ([_]*ui.Node{ view.cancel, view.primary }, [_]*ui.Node{ view.cancel_label, view.primary_label }) |button, label| {
+        const b = button.globalRect();
+        const t = label.globalRect();
+        try std.testing.expectEqual(.center, label.getText().?.text_align);
+        try std.testing.expectApproxEqAbs(b.x + b.w / 2, t.x + t.w / 2, 0.1);
+    }
     try std.testing.expect(f.cx.focus_manager.getFocused() == view.cancel);
     try std.testing.expectEqualStrings("", view.receipt.getText().?.content);
     try std.testing.expectEqual(@as(usize, 0), receipt.calls);
@@ -168,7 +174,8 @@ test "record cleanup modal retained theme and background publication preserves c
     // Imported RGB values share the same material alpha as built-in palettes.
     try std.testing.expectEqual(custom.overlay.withAlpha(theme.materialAlpha("overlay")), view.dialog.getBackground());
     try std.testing.expectEqual(custom.action_danger, backgroundTarget(view.primary));
-    try std.testing.expectEqual(custom.danger_ink, view.headline.getText().?.color);
+    try std.testing.expectEqual(custom.danger_ink, view.title_icon.getIcon().?.tint);
+    try std.testing.expectEqual(custom.fg_1, view.headline.getText().?.color);
 }
 
 test "record cleanup failure headline and receipt stay inside the content stack" {

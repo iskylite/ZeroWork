@@ -1,0 +1,170 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1264" height="746" viewBox="0 0 1264 746" xml:lang="zh-CN">
+<defs>
+<style>
+ text{font-family:"Inter Variable","Helvetica Neue","PingFang SC",sans-serif;fill:#f4f4f5;font-size:12px;font-weight:400}
+ .title{font-weight:600;font-size:13px}
+ .sub{fill:#b4b4bc;font-size:12px}
+ .mini{font-size:12px}
+ .muted{fill:#b4b4bc}
+ .task{font-size:12px;font-weight:500}
+ .resource{font-size:12px;fill:#b4b4bc}
+ .control{font-size:12px;fill:#ebebf0;text-anchor:middle}
+ .button{fill:#303137;stroke:#3c3d44;stroke-width:.65}
+ .composer{fill:#26272c}
+ .bar{fill:#18181c}
+ .stroke{fill:none;stroke:currentColor;stroke-linejoin:round;stroke-linecap:round;stroke-width:1.05}
+ .accent{color:#6467ff}
+ .field{fill:#303137}
+ .cta{fill:#4d50bc;stroke:#575ac7;stroke-width:.65}
+ .code{font-family:Menlo,monospace;fill:#ececf1;font-size:12px}
+</style>
+<linearGradient id="bubble" x1=".1" y1="0" x2=".75" y2="1"><stop stop-color="#605fe6"/><stop offset="1" stop-color="#7c55e2"/></linearGradient>
+<filter id="shadow" x="-50%" y="-100%" width="200%" height="320%"><feDropShadow dx="0" dy="4" stdDeviation="5" flood-opacity=".23"/></filter>
+<g id="clock" class="stroke accent"><circle cx="7" cy="7" r="6.2"/><path d="M7 3.5V7l2.5 1.5"/></g>
+<path id="terminal" d="M2 3l3 3-3 3m4 1h4" class="stroke"/>
+<path id="down" d="M3 5l3 3 3-3" class="stroke"/>
+<path id="check" d="M2 6l2.75 2.75L10 3.5" class="stroke"/>
+<g id="postpone">
+  <rect width="80" height="26" rx="7" class="button"/>
+  <path class="stroke" d="M18 9v3q0 2.5-2.5 2.5H10m2.5-2.5L10 14.5l2.5 2.5"/>
+  <text x="24" y="17.5">稍后处理</text>
+</g>
+<g id="approval-actions">
+  <use href="#postpone"/>
+  <rect x="88" width="56" height="26" rx="7" class="button"/>
+  <path class="stroke" d="M99 10l6 6m0-6-6 6"/>
+  <text x="112" y="17.5">拒绝</text>
+  <rect x="152" width="80" height="26" rx="7" class="cta"/>
+  <use href="#check" x="160" y="7"/>
+  <text x="176" y="17.5">允许执行</text>
+</g>
+<g id="approval-heading">
+  <path d="M23 14q3 2.2 6 2.6v5.6q0 4.6-6 6.8-6-2.2-6-6.8v-5.6q3-.4 6-2.6Z" stroke-width="1.45" stroke="#777aff" fill="none"/>
+  <text x="38" y="26.5" class="title">确认重启 Nginx</text>
+  <text x="586" y="26" text-anchor="end" class="sub">prod-web-01</text>
+  <rect x="14" y="42" width="572" height="36" rx="7" fill="#1c1d21"/>
+  <text x="26" y="64" class="code">sudo systemctl restart nginx</text>
+  <g id="approval-copy" transform="translate(556 48)">
+    <rect width="24" height="24" rx="6" fill="#292a30"/>
+    <path class="stroke" d="M10 10h7v7h-7zM8 14H7V7h7v1"/>
+  </g>
+</g>
+<g id="run-actions">
+  <rect width="66" height="26" rx="7" class="button"/>
+  <text class="control" x="33" y="17.5">停止执行</text>
+  <rect x="74" width="66" height="26" rx="7" class="button"/>
+  <text class="control" x="107" y="17.5">接管终端</text>
+</g>
+<g id="run-status">
+  <use href="#clock" x="11.5" y="16"/>
+  <text class="task" x="33" y="27.5">执行仍在进行</text>
+</g>
+</defs>
+<rect width="1264" height="746" fill="#131316"/>
+<g id="ai.composer.preview.panel" transform="translate(24 24)">
+  <rect width="600" height="456" rx="14" fill="#292a30"/>
+  <g id="ai.header">
+    <rect x="282" y="5" width="36" height="4" rx="2" fill="#a8a8ac"/>
+    <path d="M23 19.5c1 0 .8 5 2.5 6s5.5.7 5 1.9-4.8.5-6 2.1-.7 5.5-1.7 5.5-1.2-4.9-2.3-5.9-5.1-.9-5.1-2S20 26 21 24.7s1-5.2 2-5.2ZM29 19.5v3m-1.5-1.5h3M18.5 33a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0Z" fill="none" stroke="#6467ff" stroke-width="1.4" stroke-linecap="round"/>
+    <text x="38" y="31.5" class="title">AI 助手</text>
+    <text x="586" y="31" text-anchor="end" class="sub" >prod-web-01</text>
+  </g>
+  <g id="ai.conversation.viewport">
+    <path fill="url(#bubble)" d="M347.3 48H574a12 12 0 0 1 12 12v20a4 4 0 0 1-4 4H347.3a12 12 0 0 1-12-12V60a12 12 0 0 1 12-12Z"/>
+    <text x="348.3" y="70.5" style="fill:white" textLength="224.7" lengthAdjust="spacingAndGlyphs">帮我重启一下 prod-web-01 上的 Nginx。</text>
+    <text x="14" y="109.5">已检查 Nginx 的运行状态，当前有 23 个活动连接。需要你确认后再继续。</text>
+  </g>
+  <g id="ai.interaction.pending" transform="translate(500 332)" color="#b4b4bc">
+    <rect width="86" height="26" rx="8" fill="#1d1d21" filter="url(#shadow)"/>
+    <use href="#clock" transform="translate(8 6)"/>
+    <text x="26" y="17.5">待确认</text>
+    <path d="M71 10l3 3-3 3" class="stroke"/>
+  </g>
+  <g id="ai.composer" transform="translate(0 366)" color="#b4b4bc">
+    <path class="composer" d="M10 0H590Q600 0 600 10V76Q600 90 586 90H14Q0 90 0 76V10Q0 0 10 0Z"/>
+    <text x="14" y="28.5" textLength="219" lengthAdjust="spacingAndGlyphs">先确认当前连接数，超过 100 就暂不重启</text>
+    <g id="ai.composer.controls" transform="translate(14 58)">
+      <rect class="field" width="24" height="24" rx="8"/><path class="stroke" d="M8 12h8m-4-4v8"/>
+      <rect class="field" x="32" width="108" height="24" rx="8"/>
+      <path class="stroke" d="M43 13V9a1 1 0 0 1 2 0v2-3a1 1 0 0 1 2 0v3-2a1 1 0 0 1 2 0v2-1a1 1 0 0 1 2 0v3q0 4-4 4h-1q-2 0-5-3a1 1 0 0 1 1-2Z"/>
+      <text x="56" y="16.5" class="mini muted">确认后执行</text><use href="#down" x="120" y="6"/>
+      <rect class="field" x="148" width="96" height="24" rx="8"/><use href="#terminal" x="156" y="6"/>
+      <text x="172" y="16.5" class="mini muted">自行判断</text><use href="#down" x="224" y="6"/>
+      <rect class="field" x="396" width="40" height="24" rx="8"/><circle class="stroke" cx="408" cy="12" r="3.5"/><text x="416" y="16.5" class="mini muted">—</text>
+      <rect class="field" x="444" width="92" height="24" rx="8"/><text x="452" y="16.5" class="mini muted">未配置模型</text><use href="#down" x="516" y="6"/>
+      <rect x="544" y="-2" width="28" height="28" rx="8" fill="#1f1f24"/><rect x="553" y="7" width="10" height="10" rx="2" fill="#f4f4f5"/>
+    </g>
+  </g>
+</g>
+<g id="ai.task_finish.working" transform="translate(24 496)">
+  <rect width="600" height="46" rx="8" class="bar"/>
+  <use href="#run-status"/>
+  <rect x="114" y="13" width="152" height="20" rx="4" fill="#27272b"/>
+  <text x="122" y="27.5" class="resource">工作终端 · Local Terminal</text>
+  <use href="#run-actions" x="446" y="10"/>
+</g>
+<g id="ai.task_finish.choice" transform="translate(24 558)">
+  <rect width="600" height="74" rx="8" class="bar"/>
+  <use href="#check" transform="translate(11 30) scale(1.2)" color="#1acb64"/>
+  <text x="33" y="22.5" class="task">任务已结束</text>
+  <text x="33" y="41.5" class="resource">工作终端 · Local Terminal · 已空闲</text>
+  <text x="33" y="60.5" class="resource">仅处理任务新建的终端，原会话与组保持打开。</text>
+  <rect x="410" y="24" width="78" height="26" rx="7" class="button"/>
+  <text class="control" x="449" y="41.5">交给我保留</text>
+  <rect x="496" y="24" width="90" height="26" rx="7" class="button"/>
+  <text class="control" x="541" y="41.5">关闭任务会话</text>
+</g>
+<g id="ai.task_finish.cleanup_pending" transform="translate(24 648)">
+  <rect width="600" height="74" rx="8" class="bar"/>
+  <g color="#f59e0b" class="stroke"><circle cx="18.5" cy="37" r="6.2"/><path d="M17 35.5a1.6 1.6 0 1 1 1.6 1.6v.6m0 2v.2"/></g>
+  <text x="33" y="22.5" class="task">关闭结果待核实</text>
+  <text x="33" y="41.5" class="resource">工作终端 · Local Terminal</text>
+  <text x="33" y="60.5" class="resource">尚未标记为已清理。</text>
+</g>
+<g id="ai.interaction.approval" transform="translate(640 24)" color="#f4f4f5">
+  <rect width="600" height="130" rx="11" class="composer"/>
+  <use href="#approval-heading"/>
+  <g class="stroke" color="#b4b4bc"><circle cx="21" cy="103" r="6"/><path d="M21 102.7v2.6M21 100.5v.1"/></g>
+  <text class="sub" x="34" y="107.5">重启会短暂中断连接。</text>
+  <use href="#approval-actions" x="354" y="90"/>
+</g>
+<g id="ai.interaction.route" transform="translate(640 170)" color="#f4f4f5">
+  <rect width="600" height="130" rx="11" class="composer"/>
+  <use href="#approval-heading"/>
+  <g transform="translate(14 90)">
+    <rect width="68" height="26" rx="7" fill="#38395d" stroke="#6366bd" stroke-width=".75"/><use href="#terminal" x="8" y="7"/><text x="24" y="17.5">批处理</text>
+    <rect x="76" width="80" height="26" rx="7" class="button"/><use href="#terminal" x="84" y="7"/><text x="100" y="17.5">当前终端</text>
+    <rect x="164" width="92" height="26" rx="7" class="button"/><use href="#terminal" x="172" y="7"/><text x="188" y="17.5">新工作终端</text>
+  </g>
+  <use href="#approval-actions" x="354" y="90"/>
+</g>
+<g id="ai.interaction.question" transform="translate(640 316)" color="#f4f4f5">
+  <rect width="600" height="234" rx="11" class="composer"/>
+  <path d="M16.5 25a7.5 7.5 0 1 1 3.5 3.6l-4.5 1.2Z" fill="none" stroke="#6467ff" stroke-width="1.5" stroke-linejoin="round"/>
+  <text x="38" y="26.7" class="title">你希望如何处理 Nginx？</text>
+  <g class="stroke" color="#aaaab1"><circle cx="23" cy="63" r="5.5"/><circle cx="23" cy="113" r="5.5"/><circle cx="23" cy="158" r="5.5"/></g>
+  <text x="38" y="58.5">平滑重载配置</text><text x="38" y="76.5" class="sub">不中断现有连接</text>
+  <text x="38" y="108.5">重启服务</text><text x="38" y="126.5" class="sub">可能短暂中断连接</text>
+  <text x="38" y="162.5">其他</text>
+  <use href="#postpone" x="418" y="194"/>
+  <rect x="506" y="194" width="80" height="26" rx="7" class="cta"/><use href="#check" x="514" y="201"/><text x="530" y="211.5">提交答案</text>
+</g>
+<g id="ai.close.confirmation" transform="translate(640 582)">
+  <rect width="288" height="124" rx="14" fill="#141519" stroke="#313137" stroke-width=".8" filter="url(#shadow)"/>
+  <text x="12" y="26.5" class="title">停止并结束当前会话？</text>
+  <text x="12" y="49.5" class="muted"><tspan>保留历史和草稿，暂停待处理消息。</tspan><tspan x="12" dy="18">结束后解绑，连接保持打开。</tspan></text>
+  <rect x="144" y="85" width="44" height="26" rx="7" fill="#303137" stroke="#37383e" stroke-width=".65"/><text x="154" y="102.5">取消</text>
+  <rect x="196" y="85" width="80" height="26" rx="7" fill="#4d50bc" stroke="#575ac7" stroke-width=".65"/><text x="206" y="102.5">停止并结束</text>
+</g>
+<g id="ai.task_finish.compact" transform="translate(962 582)">
+  <rect width="272" height="68" rx="8" class="bar"/>
+  <use href="#run-status"/><use href="#run-actions" x="119" y="10"/>
+  <rect x="33" y="39" width="228" height="20" rx="4" fill="#27272b"/>
+  <text x="39" y="53.5" class="resource" textLength="216" lengthAdjust="spacingAndGlyphs">工作终端 · production-session-with-a-…</text>
+  <g id="ai.task_finish.session_tag.tooltip">
+    <rect x="-6" y="76" width="284" height="41.6" rx="4" fill="#292a30"/>
+    <text x="2" y="92.5" textLength="265" lengthAdjust="spacingAndGlyphs">工作终端 · production-session-with-a-long-visible</text>
+    <text x="2" y="109.3">-target-name</text>
+  </g>
+</g>
+</svg>

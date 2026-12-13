@@ -7,9 +7,9 @@ import { createHash } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, open, readFile, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { waitForServerReady, waitFor, query, clickAt, key, type_, screenshot, sleep, resizeWindow } from "../zig-out/share/zenit/harness/client.ts";
 
 const output = resolve(process.argv[2]), source = resolve(process.argv[3]);
+const { waitForServerReady, waitFor, query, clickAt, key, type_, screenshot, sleep, resizeWindow } = await import(join(dirname(source), "../share/zenit/harness/client.ts"));
 await mkdir(output, { recursive: false });
 const isolated = await realpath(await mkdtemp(join(tmpdir(), "zw-completion-ssh-")));
 const rpc = join(isolated, "rpc"), data = join(isolated, "data"), zdot = join(isolated, "zdot"), remote = join(isolated, "remote");
@@ -61,6 +61,14 @@ try {
     await settlePrompt();
     report.checks.push("Real Local zsh alias ede launches /usr/bin/ssh to the verified loopback peer and enters its actual ZSH without an app edit provider");
 
+    const beforeBuiltin = await readFile(join(peerOut, "received-1.bin"));
+    await type("@");
+    await visible("terminal.commands");
+    await command("ts off");
+    await waitFor(async () => (await query("terminal.command.output")).some((n: any) => content(n).includes("已关闭时间戳")) || null, 10000);
+    assert.deepEqual(await readFile(join(peerOut, "received-1.bin")), beforeBuiltin);
+    report.checks.push("Line-start @ opens the palette and @ts off executes without sending any input to the SSH peer");
+
     await command("find . -name __pycache__");
     await waitFor(async () => (await screenText()).includes("./__pycache__") || null, 15000);
     await sleep(200);
@@ -68,7 +76,7 @@ try {
     assert(content(await visible("terminal.completion")).includes("find . -name __pycache__"));
     await capture("01-nested-ssh-find-auto-history");
     await press("escape"); await hidden("terminal.completion"); await sleep(250); await hidden("terminal.completion");
-    await press("semicolon", { cmd: true }); await visible("terminal.completion");
+    await press("i", { cmd: true }); await visible("terminal.completion");
     const beforeRight = await readFile(join(peerOut, "received-1.bin"));
     await press("right"); await hidden("terminal.completion"); await sleep(200);
     const afterRight = await readFile(join(peerOut, "received-1.bin"));

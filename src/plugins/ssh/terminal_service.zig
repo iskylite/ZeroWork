@@ -78,6 +78,7 @@ pub const Provider = struct {
         return self.native.worker.reconnect.currentState() == .connected and self.native.worker.presentation_attached.load(.acquire);
     }
     fn acceptsInput(self: *Provider) bool {
+        if (self.native.worker.pty_transfer.active()) return false;
         return self.writable() or self.native.worker.allowsBufferedOrdinaryInput();
     }
     fn ended(self: *Provider) bool {
@@ -372,6 +373,12 @@ pub const Provider = struct {
         if (self.pending_paste != null) return error.InputConflict;
         return self.native.worker.executionRequest(request);
     }
+    fn ptyTransfer(raw: *anyopaque, binding: Binding, handle: *@import("../../transfer/pty_channel.zig").Handle) !void {
+        const self = try get(raw, binding);
+        if (self.pending_paste != null) return error.InputConflict;
+        if (handle.input_revision != self.input_sequence) return error.TransferTargetChanged;
+        try self.native.worker.startPtyTransfer(self.source.owner, handle);
+    }
     fn executionRenew(raw: *anyopaque, binding: Binding, grant: terminal.execution.Grant) !void {
         const self = try get(raw, binding);
         return self.native.worker.executionRenew(grant);
@@ -389,7 +396,7 @@ pub const Provider = struct {
         const self = try get(raw, binding);
         return self.native.worker.readExecutionOutput(id, allocator, cursor, max_bytes);
     }
-    const vtable: terminal.Service.VTable = .{ .command_history_snapshot = commandHistorySnapshot, .recording_identity = recordingIdentity, .content_query = contentQuery, .recording_display = recordingDisplay, .execution_snapshot = executionSnapshot, .execution_observe = executionObserve, .execution_snapshot_for = executionSnapshotFor, .execution_request = executionRequest, .execution_renew = executionRenew, .execution_revoke = executionRevoke, .execution_output = executionOutput, .execution_input = executionInput, .write = write, .resize = resize, .read = read, .receipt = receipt, .status = status, .text_slot = textSlot, .snapshot = snapshot, .prepare_paste = preparePaste, .commit_paste = commitPaste, .key = key, .mouse = mouse, .create_anchor = createAnchor, .resolve_anchor = resolveAnchor, .release_anchor = releaseAnchor, .selection_text = selectionText, .scroll = scroll, .read_lines = lines, .theme = theme, .search_snapshot = searchSnapshot, .search_async = searchAsync, .search_tail = searchTail, .application_record = applicationRecord };
+    const vtable: terminal.Service.VTable = .{ .pty_transfer = ptyTransfer, .command_history_snapshot = commandHistorySnapshot, .recording_identity = recordingIdentity, .content_query = contentQuery, .recording_display = recordingDisplay, .execution_snapshot = executionSnapshot, .execution_observe = executionObserve, .execution_snapshot_for = executionSnapshotFor, .execution_request = executionRequest, .execution_renew = executionRenew, .execution_revoke = executionRevoke, .execution_output = executionOutput, .execution_input = executionInput, .write = write, .resize = resize, .read = read, .receipt = receipt, .status = status, .text_slot = textSlot, .snapshot = snapshot, .prepare_paste = preparePaste, .commit_paste = commitPaste, .key = key, .mouse = mouse, .create_anchor = createAnchor, .resolve_anchor = resolveAnchor, .release_anchor = releaseAnchor, .selection_text = selectionText, .scroll = scroll, .read_lines = lines, .theme = theme, .search_snapshot = searchSnapshot, .search_async = searchAsync, .search_tail = searchTail, .application_record = applicationRecord };
 };
 
 test "SSH terminal provider preserves the registered binding and rejects a different owner" {
@@ -427,6 +434,7 @@ const PasteFixture = struct {
     provider: Provider = undefined,
     fn init(self: *@This()) !void {
         const owner: Owner = .{ .session_id = @fromBackingInt(71), .generation = 1 };
+        self.worker.pty_transfer = .{};
         self.worker.execution = null;
         self.worker.shell_execution = @import("../../vt/ssh_shell_execution.zig").Bridge.init(a, owner);
         self.worker.execution_mutex = .unlocked;
@@ -448,6 +456,7 @@ const PasteFixture = struct {
         self.provider.finishSearches();
         self.provider.disposeSearches();
         self.worker.shell_execution.?.deinit();
+        self.worker.pty_transfer.deinit();
         self.worker.input.deinit(a);
         self.worker.replay.deinit();
         self.worker.vt.destroy();
@@ -456,6 +465,57 @@ const PasteFixture = struct {
         return self.worker.shell_execution.?.lease.acquire(.{ .execution_id = .generate(), .task_id = .generate(), .expected_input_epoch = self.worker.shell_execution.?.lease.input_epoch, .ownership_revision = 1, .command = "true", .command_hash = terminal.execution.digest("true") }, 1);
     }
 };
+
+test "SSH PTY transfer refuses the outer host, stale selections, authentication prompts and input conflicts" {
+    var fixture: PasteFixture = .{};
+    try fixture.init();
+    defer fixture.deinit();
+    const worker = &fixture.worker;
+    worker.native_mutex = .unlocked;
+    worker.rebuilding = .init(false);
+    worker.shell_attach_active = false;
+    worker.shell_switch = .{};
+    worker.cwd_capture = .{};
+    worker.io.closed = false;
+    worker.io.write_len = 0;
+    worker.io.transfer_write_len = 0;
+    worker.io.reply_len = 0;
+    worker.io.reply_offset = 0;
+    const service = fixture.provider.service();
+    const handle = try @import("../../transfer/pty_channel.zig").Handle.create(std.testing.allocator, std.testing.io, false, "/unused", "a", fixture.provider.input_sequence, worker.vt.snapshot().output_sequence);
+    defer handle.release();
+    try std.testing.expectError(error.TransferTargetChanged, service.startPtyTransfer(handle));
+    worker.shell_switch.submitted("su -");
+    try std.testing.expectError(error.TransferTargetChanged, service.startPtyTransfer(handle));
+    worker.shell_switch.submitted("ssh other");
+    _ = try worker.vt.feed("Password: ");
+    try std.testing.expectError(error.TransferTargetChanged, service.startPtyTransfer(handle));
+    handle.output_sequence = worker.vt.snapshot().output_sequence;
+    try std.testing.expectError(error.UnsupportedInteraction, service.startPtyTransfer(handle));
+    _ = try worker.vt.feed("\r\n$ \x1b[?2004h");
+    handle.output_sequence = worker.vt.snapshot().output_sequence;
+    fixture.provider.input_sequence += 1;
+    try std.testing.expectError(error.TransferTargetChanged, service.startPtyTransfer(handle));
+    handle.input_revision = fixture.provider.input_sequence;
+    try worker.input.push("a");
+    try std.testing.expectError(error.InputConflict, service.startPtyTransfer(handle));
+    try worker.input.consume(1);
+    _ = try fixture.acquire();
+    try std.testing.expectError(error.TerminalControlled, service.startPtyTransfer(handle));
+    try std.testing.expect(!worker.pty_transfer.active());
+    worker.shell_execution.?.lease.revoke(false);
+    worker.wakeup = try @import("../../platform/wakeup.zig").Wakeup.init();
+    defer worker.wakeup.deinit();
+    try service.startPtyTransfer(handle);
+    try std.testing.expect(worker.pty_transfer.active());
+    try std.testing.expect(!fixture.provider.acceptsInput());
+    try std.testing.expectError(error.TerminalControlled, worker.pushInput("not a protocol frame"));
+    try std.testing.expectError(error.TerminalControlled, worker.attachCurrentShell());
+    try std.testing.expectEqual(@as(usize, 0), worker.input.pending());
+    worker.pty_transfer.abort();
+    try std.testing.expect(handle.status().done);
+    try std.testing.expect(fixture.provider.acceptsInput());
+}
 
 test "SSH paste lease rejects prepared commit without pending bytes or sequence and never replays after handoff" {
     var f: PasteFixture = .{};

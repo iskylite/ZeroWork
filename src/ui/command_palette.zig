@@ -204,6 +204,7 @@ pub const LineTracker = struct {
 /// 选中哪行、采纳什么文本”。
 pub const Palette = struct {
     local_session: bool = false,
+    foreground_ssh: bool = false,
     is_open: bool = false,
     /// '@' 之后敲入的过滤串（不含 '@' 本身；可含空格延伸出参数）。
     query: std.ArrayList(u8) = .empty,
@@ -407,7 +408,8 @@ pub const Palette = struct {
         const prev = if (self.match_count > 0 and self.selected < self.match_count) self.matches[self.selected] else null;
         var count: usize = 0;
         for (builtin.catalog, 0..) |entry, index| {
-            if (self.local_session and (std.mem.eql(u8, entry.name, "@up") or std.mem.eql(u8, entry.name, "@dl") or std.mem.eql(u8, entry.name, "@socks"))) continue;
+            if (self.local_session and (std.mem.eql(u8, entry.name, "@socks") or
+                (!self.foreground_ssh and (std.mem.eql(u8, entry.name, "@up") or std.mem.eql(u8, entry.name, "@dl"))))) continue;
             if (matchesQuery(entry, self.query.items)) {
                 self.matches[count] = index;
                 count += 1;

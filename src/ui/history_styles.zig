@@ -5,22 +5,22 @@ const theme = @import("app_theme.zig");
 pub const row_height: f32 = 66;
 pub const row_gap: f32 = 0;
 pub fn card() ui.BoxStyle {
-    return .{ .position = .absolute, .inset = .{ .right = .{ .px = 12 }, .top = .{ .px = 50 } }, .width = .{ .px = 480 }, .padding = ui.Padding.all(16), .direction = .column, .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .shadow = theme.floatingPaneShadow(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 12 }, .hit_behavior = .@"opaque", .overflow = .hidden, .flex_shrink = 0 };
+    return .{ .position = .absolute, .inset = .{ .right = .{ .px = 12 }, .top = .{ .px = 50 } }, .width = .{ .px = 480 }, .padding = .{ .left = 16, .right = 16, .top = 12, .bottom = 12 }, .direction = .column, .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .shadow = theme.floatingPaneShadow(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 12 }, .hit_behavior = .@"opaque", .overflow = .hidden, .flex_shrink = 0 };
 }
 pub fn header() ui.BoxStyle {
-    return .{ .width = .fill(), .height = .{ .px = 26 }, .direction = .row, .align_items = .center, .margin = .{ .bottom = 12 }, .gap = 8, .flex_shrink = 0 };
+    return .{ .width = .fill(), .height = .{ .px = 24 }, .direction = .row, .align_items = .center, .margin = .{ .bottom = 12 }, .gap = 8, .flex_shrink = 0 };
 }
 pub fn list() ui.BoxStyle {
     return .{ .width = .fill(), .direction = .column, .gap = row_gap, .padding = .ZERO };
 }
 pub fn row() ui.BoxStyle {
-    return .{ .width = .fill(), .height = .{ .px = row_height }, .direction = .row, .align_items = .start, .padding = .{ .left = 9, .right = 9, .top = 8, .bottom = 8 }, .gap = 10, .background = ui.Color.TRANSPARENT, .border = .{ .radius = 8 }, .flex_shrink = 0 };
+    return .{ .width = .fill(), .height = .{ .px = row_height }, .direction = .row, .align_items = .start, .padding = .{ .left = 9, .right = 9, .top = 14, .bottom = 2 }, .gap = 10, .background = ui.Color.TRANSPARENT, .border = .{ .radius = 8 }, .flex_shrink = 0 };
 }
 pub fn metadata() ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .px = 18 }, .direction = .row, .align_items = .center, .gap = 12, .flex_shrink = 0 };
 }
 pub fn actions() ui.BoxStyle {
-    return .{ .width = .fill(), .height = .{ .px = 30 }, .direction = .row, .align_items = .center, .gap = 4, .flex_shrink = 0 };
+    return .{ .width = .fill(), .height = .{ .px = 28 }, .direction = .row, .align_items = .center, .gap = 8, .margin = .{ .top = 9 }, .flex_shrink = 0 };
 }
 pub fn rowActions() ui.BoxStyle {
     return .{ .height = .{ .px = 28 }, .direction = .row, .align_items = .center, .gap = 4, .flex_shrink = 0 };
@@ -30,6 +30,7 @@ pub fn rowAction() ui.BoxStyle {
 }
 // Reuse the application's existing static status Tag geometry and state tokens.
 pub fn statusTag(tone: u8) ui.BoxStyle {
+    if (tone == 0) return .{ .flex_shrink = 0, .padding = .{ .right = 8 } };
     return @import("notification_styles.zig").statusTag(tone);
 }
 pub fn statusText(tone: u8) ui.TextStyle {
@@ -44,7 +45,7 @@ pub fn close() ui.BoxStyle {
     return .{ .width = .{ .px = 22 }, .height = .{ .px = 22 }, .padding = ui.Padding.all(0), .border = .{ .radius = 8 }, .flex_shrink = 0 };
 }
 pub fn emptyTitle() ui.TextStyle {
-    return .{ .font_size = 13, .font_weight = 500, .line_height = 18.0 / 13.0, .color = theme.current().fg_1, .selectable = false };
+    return text(12, 400, true);
 }
 pub fn text(size: f32, weight: u16, secondary: bool) ui.TextStyle {
     const line_px: f32 = if (size == 14) 20 else if (size == 13) 18 else if (size == 12) 17 else 16;
@@ -85,8 +86,8 @@ pub fn confirmationChrome(tokens: *const ui.ThemeTokens) ui.BoxStyle {
     return @import("ai_close_confirmation_styles.zig").chrome(tokens);
 }
 pub fn confirmationBody() ui.BoxStyle {
-    return .{ .width = .fill(), .direction = .column, .padding = ui.Padding.all(12), .gap = 6, .flex_shrink = 0 };
+    return .{ .width = .fill(), .direction = .column, .padding = ui.Padding.all(14), .gap = 6, .flex_shrink = 0 };
 }
 pub fn emptyBody(height: f32) ui.BoxStyle {
-    return .{ .width = .fill(), .height = .{ .px = height }, .direction = .column, .justify = .center, .align_items = .center, .gap = 6, .padding = ui.Padding.all(16), .flex_shrink = 0 };
+    return .{ .width = .fill(), .height = .{ .px = height }, .direction = .row, .justify = .center, .align_items = .center, .gap = 12, .flex_shrink = 0 };
 }

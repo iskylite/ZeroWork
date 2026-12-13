@@ -51,8 +51,8 @@ pub const View = struct {
         modal.dialog.setStyleInline(cx.allocator, styles.dialog());
         modal.dialog.meta.ownership.meta.test_id = "local.close.confirmation";
         modal.body.setStyleInline(cx.allocator, styles.body(false));
-        const head = try ui.box(cx, styles.row(28), .{});
-        self.title_icon = try ui.iconTint(cx, ui.icons.terminal, theme.current().accent, .{ .width = .{ .px = 18 }, .height = .{ .px = 18 } });
+        const head = try ui.box(cx, styles.row(22), .{});
+        self.title_icon = try ui.iconTint(cx, ui.icons.terminal, theme.current().accent, .{ .width = .{ .px = 16 }, .height = .{ .px = 16 } });
         try head.appendChild(cx.allocator, self.title_icon);
         self.title = try ui.text(cx, "关闭本地会话？", styles.text(13, true));
         self.title.setStyleInline(cx.allocator, .{ .width = .fill(), .min_width = 0, .flex = 1 });
@@ -60,42 +60,44 @@ pub const View = struct {
         const close = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.x, .a11y_label = "取消关闭本地会话", .on_click = cx.on(View, self, cancel) }).mount(scope, cx);
         close.setStyleInline(cx.allocator, .{ .width = .{ .px = 24 }, .height = .{ .px = 24 }, .padding = .{}, .border = .{ .radius = 7 } });
         close.meta.ownership.meta.test_id = "local.close.dismiss";
-        const close_hint = try @import("control_hint.zig").mount(cx, scope, close, "取消关闭，返回原终端；进程继续运行", .{ .id = "local.close.dismiss.tooltip", .visible = open });
+        const close_hint = try @import("control_hint.zig").mount(cx, scope, close, "取消关闭", .{ .id = "local.close.dismiss.tooltip", .visible = open });
         try head.appendChild(cx.allocator, close_hint.wrapper);
         try modal.body.appendChild(cx.allocator, head);
         const scroll = try ui.widgets.ScrollArea(.{ .direction = .vertical, .rubber_band_y = false }).mount(scope, cx);
         self.scroll = scroll;
         scroll.container.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .grow = .{ .min = 0 } }, .min_height = 0, .flex = 1 });
-        scroll.content.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .gap = 6 });
-        self.identity = try self.label(scroll.content, "", 18, styles.text(12, true));
+        scroll.content.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .gap = 12 });
         const risk = try ui.box(cx, styles.risk(), .{});
         @import("layer_materials.zig").card(risk, .action);
         self.risk = risk;
-        self.risk_title = try self.label(risk, "", 18, styles.text(12, true));
+        self.identity = try self.label(risk, "", 18, styles.text(12, true));
+        self.identity.setStyleInline(cx.allocator, .{ .flex = 1, .min_width = 0 });
+        self.risk_title = try self.label(risk, "", 16, styles.text(11, false));
+        self.risk_title.setStyleInline(cx.allocator, .{ .width = .{ .fit = .{} }, .flex_shrink = 1 });
+        try scroll.content.appendChild(cx.allocator, risk);
         var detail_style = styles.text(11.5, false);
         detail_style.use_monospace_font = true;
-        self.risk_detail = try self.label(risk, "", 18, detail_style);
-        try scroll.content.appendChild(cx.allocator, risk);
+        self.risk_detail = try self.label(scroll.content, "", 18, detail_style);
         const jobs_style = styles.text(11.5, false);
         const extra_text = try ui.text(cx, "", .{ .font_size = jobs_style.font_size, .color = jobs_style.color, .wrap = .word, .use_monospace_font = true });
         self.extra_text = extra_text;
         extra_text.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .fit = .{} }, .flex_shrink = 0, .display = .none });
         try scroll.content.appendChild(cx.allocator, extra_text);
-        self.notice = try ui.text(cx, "关闭将结束该本地会话及其进程。历史记录保留。", .{ .font_size = 12, .color = theme.current().fg_2, .wrap = .word });
+        self.notice = try ui.text(cx, "关闭将结束会话及其进程，保留历史记录。", .{ .font_size = 12, .color = theme.current().fg_2, .wrap = .word });
         self.notice.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .fit = .{} }, .flex_shrink = 0 });
         try scroll.content.appendChild(cx.allocator, self.notice);
         try modal.body.appendChild(cx.allocator, scroll.container);
-        const actions = try ui.box(cx, styles.row(30), .{});
+        const actions = try ui.box(cx, styles.row(28), .{});
         self.actions = actions;
         self.action_spacer = try ui.spacer(cx);
         try actions.appendChild(cx.allocator, self.action_spacer);
-        self.cancel_button = try ui.widgets.Button(.{ .label = "取消", .variant = .secondary, .on_click = cx.on(View, self, cancel) }).mount(scope, cx);
-        self.cancel_button.setStyleInline(cx.allocator, styles.button(72, false));
+        self.cancel_button = try ui.widgets.Button(.{ .size = .sm, .label = "取消", .variant = .secondary, .on_click = cx.on(View, self, cancel) }).mount(scope, cx);
+        self.cancel_button.setStyleInline(cx.allocator, styles.button(60, false));
         self.cancel_button.meta.ownership.meta.test_id = "local.close.cancel";
         try actions.appendChild(cx.allocator, self.cancel_button);
-        const confirm = try ui.widgets.Button(.{ .label = "结束并关闭", .variant = .danger, .on_click = cx.on(View, self, accept) }).mount(scope, cx);
+        const confirm = try ui.widgets.Button(.{ .size = .sm, .label = "结束并关闭", .variant = .danger, .on_click = cx.on(View, self, accept) }).mount(scope, cx);
         self.confirm_button = confirm;
-        confirm.setStyleInline(cx.allocator, styles.button(112, true));
+        confirm.setStyleInline(cx.allocator, styles.button(92, true));
         confirm.meta.ownership.meta.test_id = "local.close.accept";
         try actions.appendChild(cx.allocator, confirm);
         try modal.body.appendChild(cx.allocator, actions);
@@ -125,7 +127,7 @@ pub const View = struct {
                     if (risk.foreground) |fg| detail = try std.fmt.bufPrint(&buffer, "{s} · PID {d}", .{ std.mem.sliceTo(&fg.name, 0), fg.pid });
                 },
                 .idle_shell => {
-                    title = "本地 shell 仍在运行";
+                    title = "●   运行中";
                     detail = "";
                 },
                 .not_running => {
@@ -139,12 +141,13 @@ pub const View = struct {
         }
         try self.risk_title.setTextContent(self.cx.allocator, title);
         try self.risk_detail.setTextContent(self.cx.allocator, detail);
+        self.risk_title.setTextColor(if (detail.len == 0) theme.current().ok_ink else theme.current().fg_1);
         self.risk_detail.setDisplay(if (detail.len == 0) .none else .flex);
         const bytes = extra.writer.buffered();
         try self.extra_text.setTextContent(self.cx.allocator, bytes);
         self.extra_text.setDisplay(if (bytes.len == 0) .none else .flex);
         ui.widgets.setScrollY(self.scroll.state, self.scroll.content, 0);
-        self.dialog.setStyleInline(self.cx.allocator, .{ .height = .{ .px = if (bytes.len == 0) 220 else 314 } });
+        self.dialog.setStyleInline(self.cx.allocator, .{ .height = .{ .px = if (bytes.len != 0) 314 else if (detail.len == 0) 184 else 220 } });
         self.session = id;
         self.focus_pending = true;
         self.open.set(true);
@@ -156,18 +159,19 @@ pub const View = struct {
         self.risk.setBackground(theme.popupAction());
         self.styleActions();
         _ = self.title_icon.setTint(c.accent);
-        for ([_]*ui.Node{ self.title, self.identity, self.risk_title }) |node| node.setTextColor(c.fg_1);
+        for ([_]*ui.Node{ self.title, self.identity }) |node| node.setTextColor(c.fg_1);
         for ([_]*ui.Node{ self.risk_detail, self.extra_text, self.notice }) |node| node.setTextColor(c.fg_2);
+        self.risk_title.setTextColor(if (self.risk_detail.style.display == .none) c.ok_ink else c.fg_1);
         self.colors = c;
         self.cx.requestRedraw();
     }
     fn styleActions(self: *View) void {
-        var row = styles.row(if (self.stacked) 66 else 30);
+        var row = styles.row(if (self.stacked) 64 else 28);
         if (self.stacked) row.direction = .column;
         self.actions.setStyleInline(self.cx.allocator, row);
         self.action_spacer.setDisplay(if (self.stacked) .none else .flex);
-        var cancel_style = styles.button(if (self.compact) 44 else 72, false);
-        var confirm_style = styles.button(if (self.compact) 76 else 112, true);
+        var cancel_style = styles.button(if (self.compact) 44 else 60, false);
+        var confirm_style = styles.button(if (self.compact) 76 else 92, true);
         if (self.stacked) {
             cancel_style.width = .fill();
             confirm_style.width = .fill();

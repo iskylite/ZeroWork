@@ -29,34 +29,38 @@ pub const View = struct {
         popup.chrome.meta.ownership.meta.test_id = "groups.join.dialog";
         popup.chrome.behavior.interaction.a11y = .{ .role = .dialog, .label = "加入会话组" };
         try theme.bindMaterial(cx, scope, popup.chrome, "overlay");
-        const body = try ui.box(cx, .{ .width = .fill(), .direction = .column, .gap = 10, .padding = ui.Padding.all(16) }, .{});
+        popup.chrome.setStyleInline(cx.allocator, .{ .padding = .{} });
+        const body = try ui.box(cx, .{ .width = .fill(), .direction = .column, .gap = 12, .padding = ui.Padding.all(16) }, .{});
         try popup.content.appendChild(cx.allocator, body);
-        try body.appendChild(cx.allocator, try ui.text(cx, "加入会话组", .{ .font_size = 14, .font_weight = 600, .color = theme.current().fg_1 }));
+        try body.appendChild(cx.allocator, try ui.text(cx, "加入会话组", .{ .font_size = 14, .font_weight = 600, .line_height = 20.0 / 14.0, .color = theme.current().fg_1 }));
         const input = try ui.widgets.Input(.{ .value = self.name, .placeholder = "输入新组名或现有组名", .on_submit = cx.on(View, self, submitted) }).mountResult(scope, cx);
         theme.styleInput(input);
         self.input = input.input_container;
         input.input_container.meta.ownership.meta.test_id = "groups.join.name";
         try body.appendChild(cx.allocator, input.node);
-        const area = try ui.widgets.ScrollArea(.{}).mount(scope, cx);
-        area.container.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .px = @min(180, @as(f32, @floatFromInt(roster.groups.items.len)) * 34) }, .flex_shrink = 0 });
-        area.content.setStyleInline(cx.allocator, .{ .width = .fill(), .direction = .column, .gap = 2 });
-        for (roster.groups.items) |group| {
-            const row = try scope.createState(Row, .{ .view = self, .name = (try scope.createText(group.name, .{})).peek() });
-            const button = try ui.widgets.Button(.{ .label = row.name, .variant = .ghost, .disabled = false, .on_click = cx.on(Row, row, Row.choose) }).mount(scope, cx);
-            button.meta.ownership.meta.test_id = "groups.join.existing";
-            try area.content.appendChild(cx.allocator, button);
+        if (roster.groups.items.len != 0) {
+            const area = try ui.widgets.ScrollArea(.{}).mount(scope, cx);
+            area.container.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .px = @min(180, @as(f32, @floatFromInt(roster.groups.items.len)) * 34) }, .flex_shrink = 0 });
+            area.content.setStyleInline(cx.allocator, .{ .width = .fill(), .direction = .column, .gap = 2 });
+            for (roster.groups.items) |group| {
+                const row = try scope.createState(Row, .{ .view = self, .name = (try scope.createText(group.name, .{})).peek() });
+                const button = try ui.widgets.Button(.{ .label = row.name, .variant = .ghost, .base_style = ui.BoxStyle{ .width = .fill(), .height = .{ .px = 32 }, .font_size = 12, .justify = .start, .flex_shrink = 0 }, .on_click = cx.on(Row, row, Row.choose) }).mount(scope, cx);
+                button.meta.ownership.meta.test_id = "groups.join.existing";
+                try area.content.appendChild(cx.allocator, button);
+            }
+            try body.appendChild(cx.allocator, area.container);
         }
-        try body.appendChild(cx.allocator, area.container);
         self.error_label = try ui.text(cx, "", .{ .font_size = 11, .color = theme.current().danger_ink, .wrap = .word });
         self.error_label.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .fit = .{} } });
+        self.error_label.setDisplay(.none);
         try body.appendChild(cx.allocator, self.error_label);
-        const actions = try ui.hstack(cx, .{ .width = .fill(), .gap = 8 }, .{});
-        const leave_button = try ui.widgets.Button(.{ .label = "移出所有组", .variant = .secondary, .size = .sm, .on_click = cx.on(View, self, leave) }).mount(scope, cx);
+        const actions = try ui.hstack(cx, .{ .width = .fill(), .gap = 8, .margin = .{ .top = 10 }, .align_items = .center }, .{});
+        const leave_button = try ui.widgets.Button(.{ .label = "移出所有组", .variant = .ghost, .base_style = ui.BoxStyle{ .height = .{ .px = 28 }, .padding = .{}, .font_size = 12, .text_color = theme.current().fg_2 }, .on_click = cx.on(View, self, leave) }).mount(scope, cx);
         leave_button.meta.ownership.meta.test_id = "groups.join.leave";
         try actions.appendChild(cx.allocator, leave_button);
         try actions.appendChild(cx.allocator, try ui.spacer(cx));
-        try actions.appendChild(cx.allocator, try ui.widgets.Button(.{ .label = "取消", .variant = .secondary, .size = .sm, .on_click = cx.on(View, self, cancel) }).mount(scope, cx));
-        const accept = try ui.widgets.Button(.{ .label = "加入 / 创建", .size = .sm, .on_click = cx.on(View, self, submit) }).mount(scope, cx);
+        try actions.appendChild(cx.allocator, try ui.widgets.Button(.{ .label = "取消", .variant = .secondary, .base_style = actionStyle(60), .on_click = cx.on(View, self, cancel) }).mount(scope, cx));
+        const accept = try ui.widgets.Button(.{ .label = "加入 / 创建", .base_style = actionStyle(86), .on_click = cx.on(View, self, submit) }).mount(scope, cx);
         accept.meta.ownership.meta.test_id = "groups.join.accept";
         try actions.appendChild(cx.allocator, accept);
         try body.appendChild(cx.allocator, actions);
@@ -65,6 +69,9 @@ pub const View = struct {
         open.set(true);
         cx.requestRedraw();
         return self;
+    }
+    fn actionStyle(width: f32) ui.BoxStyle {
+        return .{ .width = .{ .px = width }, .height = .{ .px = 28 }, .padding = .{}, .border = .{ .radius = 7 }, .font_size = 12, .font_weight = 550, .justify = .center, .flex_shrink = 0 };
     }
     fn anchorRect(raw: *anyopaque) ui.widgets.popover.AnchorRect {
         const self: *View = @ptrCast(@alignCast(raw));
@@ -90,6 +97,7 @@ pub const View = struct {
         self.cx.removeAfterLayoutHook(self);
     }
     fn showError(self: *View, err: anyerror) void {
+        self.error_label.setDisplay(.flex);
         self.error_label.setTextContent(self.cx.allocator, switch (err) {
             error.EmptyName => "请输入会话组名称",
             error.GroupClosing => "目标组正在关闭，请稍后重试",

@@ -1,0 +1,279 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1356" height="1354" viewBox="0 0 1356 1354">
+  <title>传输任务与同名文件处理</title>
+  <defs>
+    <style>
+      text{font-family:-apple-system,"PingFang SC",sans-serif;font-size:11.5px;fill:#f4f4f5}
+      .header{font-size:13px;font-weight:700}
+      .caption{font-size:12px;font-weight:500}
+      .small{font-size:10.5px}
+      .secondary{fill:#b5b5bf}
+      .danger{fill:#f97c7c}
+      .button{font-size:12px;font-weight:500;text-anchor:middle}
+      .card{fill:#202126;stroke:#383940;filter:url(#shadow)}
+      .line{fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}
+      .center{text-anchor:middle}
+      .right{text-anchor:end}
+      .metric{font-size:11px;fill:#c4c4ce}
+      .tag{font-size:10px}
+      .path{font:11px Menlo,monospace;fill:#d7d7de}
+      .file{font-weight:600;fill:#f4f4f5}
+      .time{font-size:11px;fill:#a6a7b2;font-variant-numeric:tabular-nums}
+      .number{font-size:11px;fill:#a9aab5;text-anchor:end;font-variant-numeric:tabular-nums}
+      .size{font-size:11.5px;fill:#e7e7ec;font-variant-numeric:tabular-nums}
+      .option{font-size:12px}
+    </style>
+    <filter id="shadow" x="-20%" y="-30%" width="140%" height="180%"><feDropShadow dx="0" dy="10" stdDeviation="10" flood-opacity=".38"/></filter>
+    <linearGradient id="reflection" x2="0" y2="1"><stop stop-color="#28282f"/><stop offset="1" stop-color="#202025"/></linearGradient>
+    <linearGradient id="manager-bg" x2="0" y2="1"><stop stop-color="#18181e"/><stop offset=".25" stop-color="#141519"/></linearGradient>
+    <linearGradient id="popover" x2="0" y2="1"><stop stop-color="#282a31"/><stop offset="1" stop-color="#24252b"/></linearGradient>
+    <g id="x" color="#b5b5bf" class="line"><path d="M-4-4l8 8m0-8-8 8"/></g>
+    <g id="warn" color="#6366f1" class="line"><path d="M-1-6q1-2 2 0l6 11q1 2-1 2H-6q-2 0-1-2zM0-2v4m0 2v.2"/></g>
+    <g id="copy" color="#b5b5bf" class="line"><rect x="-2" y="-2" width="8" height="8" rx="1"/><path d="M-5 2h-1v-8h8v1"/></g>
+    <g id="pause" color="#b5b5bf" class="line"><path d="M-4-5h2.5V5H-4zm5.5 0H4V5H1.5z"/></g>
+    <g id="conflict-header">
+      <rect width="620" height="72" rx="14" fill="url(#reflection)"/>
+      <rect x="294" y="7" width="32" height="3" rx="1.5" fill="#797983"/>
+      <path class="line" color="#6366f1" d="M16 16h-1a1 1 0 0 0-1 1v9q0 1 1 1h7q1 0 1-1v-1M19 13h5l4 4v6h-9zM24 13v4h4"/>
+      <text class="header" x="36" y="25">同名文件处理</text><use href="#x" x="597" y="20"/>
+      <text class="number" x="574" y="24">上传 · 会话 #101</text>
+      <text class="path" x="12" y="51">/srv/releases/<tspan class="file">release.tar.gz</tspan></text>
+      <text class="secondary" x="12" y="76">本地来源</text>
+      <text class="size right" x="150" y="76">128 MiB</text>
+      <text class="time" x="176" y="76">2026-10-15 06:18:00 UTC</text>
+      <text class="secondary" x="12" y="98">远程目标</text>
+      <text class="size right" x="150" y="98">124 MiB</text>
+      <text class="time" x="176" y="98">2026-10-14 10:32:00 UTC</text>
+    </g>
+    <g id="check" class="line"><circle r="6.5"/><path d="M-2.3 0l1.6 1.6 3-3.2"/></g>
+    <g id="remaining">
+      <rect x="12" y="4" width="16" height="16" rx="4" fill="#393a40"/>
+      <text class="secondary" x="36" y="16">应用到本队列剩余同名文件</text>
+    </g>
+    <g id="apply">
+      <use href="#pause" x="510" y="24"/>
+      <rect x="532" y="10" width="76" height="28" rx="7" fill="#595bd5"/>
+      <text class="button" x="570" y="28">应用选择</text>
+    </g>
+    <g id="actions" class="line" color="#b5b5bf">
+      <use href="#pause"/><use href="#copy" x="26"/>
+      <path d="M47-4h.3m-.3 4h.3m-.3 4h.3M50-4h7m-7 4h7m-7 4h7"/>
+      <use href="#x" x="78"/>
+    </g>
+  </defs>
+  <rect width="1356" height="1354" fill="#060608"/>
+  <g id="transfer.conflict.choice" transform="translate(32 32)">
+    <rect class="card" width="620" height="332" rx="14"/>
+    <use href="#conflict-header"/>
+    <g transform="translate(12 116)">
+      <rect width="596" height="34" rx="7" fill="#2b2c33"/>
+      <circle cx="16" cy="17" r="6.5" class="line" color="#b5b5bf"/>
+      <text x="32" y="21" class="option">跳过</text>
+    </g>
+    <g transform="translate(12 158)">
+      <rect width="596" height="34" rx="7" fill="#2b2c33"/>
+      <circle cx="16" cy="17" r="6.5" class="line" color="#b5b5bf"/>
+      <text x="32" y="21" class="option">另存为</text>
+    </g>
+    <g transform="translate(12 200)">
+      <rect width="596" height="34" rx="7" fill="#2b2c33"/>
+      <circle cx="16" cy="17" r="6.5" class="line" color="#b5b5bf"/>
+      <text x="32" y="21" class="option">双方保留</text>
+    </g>
+    <g transform="translate(12 242)">
+      <rect width="596" height="34" rx="7" fill="#2b2c33"/>
+      <circle cx="16" cy="17" r="6.5" class="line" color="#fa4444"/>
+      <text x="32" y="21" class="danger">覆盖</text>
+    </g>
+    <use href="#remaining" y="296" opacity="1"/>
+    <use href="#apply" y="284" opacity="0.4"/>
+  </g>
+  <g id="transfer.conflict.rename" transform="translate(32 396)">
+    <rect class="card" width="620" height="371" rx="14"/>
+    <use href="#conflict-header"/>
+    <g transform="translate(12 116)">
+      <rect width="596" height="34" rx="7" fill="#2b2c33"/>
+      <circle cx="16" cy="17" r="6.5" class="line" color="#b5b5bf"/>
+      <text x="32" y="21" class="option">跳过</text>
+    </g>
+    <g transform="translate(12 158)">
+      <rect width="596" height="34" rx="7" fill="#323348" stroke="#555783"/>
+      <use href="#check" x="16" y="17" color="#a3a5ff"/>
+      <text x="32" y="21" class="option">另存为</text>
+    </g>
+    <g transform="translate(12 200)">
+      <rect width="596" height="34" rx="7" fill="#2b2c33"/>
+      <circle cx="16" cy="17" r="6.5" class="line" color="#b5b5bf"/>
+      <text x="32" y="21" class="option">双方保留</text>
+    </g>
+    <g transform="translate(12 242)">
+      <rect width="596" height="34" rx="7" fill="#2b2c33"/>
+      <circle cx="16" cy="17" r="6.5" class="line" color="#fa4444"/>
+      <text x="32" y="21" class="danger">覆盖</text>
+    </g>
+    <rect x="12" y="284" width="596" height="31" rx="8" fill="#17181e" stroke="#7174e6"/>
+    <text class="caption" x="23" y="304" textLength="113" lengthAdjust="spacingAndGlyphs" style="font-weight:400">release-final.tar.gz</text><path d="M137 290v18" stroke="#f4f4f5"/>
+    <use href="#remaining" y="335" opacity="1"/>
+    <use href="#apply" y="323" opacity="1"/>
+  </g>
+  <g id="transfer.conflict.both" transform="translate(32 799)">
+    <rect class="card" width="620" height="357" rx="14"/>
+    <use href="#conflict-header"/>
+    <g transform="translate(12 116)">
+      <rect width="596" height="34" rx="7" fill="#2b2c33"/>
+      <circle cx="16" cy="17" r="6.5" class="line" color="#b5b5bf"/>
+      <text x="32" y="21" class="option">跳过</text>
+    </g>
+    <g transform="translate(12 158)">
+      <rect width="596" height="34" rx="7" fill="#2b2c33"/>
+      <circle cx="16" cy="17" r="6.5" class="line" color="#b5b5bf"/>
+      <text x="32" y="21" class="option">另存为</text>
+    </g>
+    <g transform="translate(12 200)">
+      <rect width="596" height="34" rx="7" fill="#323348" stroke="#555783"/>
+      <use href="#check" x="16" y="17" color="#a3a5ff"/>
+      <text x="32" y="21" class="option">双方保留</text>
+    </g>
+    <g transform="translate(12 242)">
+      <rect width="596" height="34" rx="7" fill="#2b2c33"/>
+      <circle cx="16" cy="17" r="6.5" class="line" color="#fa4444"/>
+      <text x="32" y="21" class="danger">覆盖</text>
+    </g>
+    <text class="secondary" x="12" y="298">将保留为<tspan class="path" x="74">/srv/releases/<tspan class="file">release (1).tar.gz</tspan></tspan></text>
+    <use href="#remaining" y="321" opacity="1"/>
+    <use href="#apply" y="309" opacity="1"/>
+  </g>
+  <g id="transfer.conflict.pending" transform="translate(684 32)">
+    <rect class="card" width="620" height="357" rx="14"/>
+    <use href="#conflict-header"/>
+    <g transform="translate(12 116)">
+      <rect width="596" height="34" rx="7" fill="#2b2c33"/>
+      <circle cx="16" cy="17" r="6.5" class="line" color="#b5b5bf"/>
+      <text x="32" y="21" class="secondary">跳过</text>
+    </g>
+    <g transform="translate(12 158)">
+      <rect width="596" height="34" rx="7" fill="#2b2c33"/>
+      <circle cx="16" cy="17" r="6.5" class="line" color="#b5b5bf"/>
+      <text x="32" y="21" class="secondary">另存为</text>
+    </g>
+    <g transform="translate(12 200)">
+      <rect width="596" height="34" rx="7" fill="#2b2c33"/>
+      <circle cx="16" cy="17" r="6.5" class="line" color="#b5b5bf"/>
+      <text x="32" y="21" class="secondary">双方保留</text>
+    </g>
+    <g transform="translate(12 242)">
+      <rect width="596" height="34" rx="7" fill="#383034" stroke="#694043"/>
+      <use href="#check" x="16" y="17" color="#fa4444"/>
+      <text x="32" y="21" class="secondary">覆盖</text>
+    </g>
+    <text class="secondary" x="12" y="298">正在核对原目标…</text>
+    <use href="#remaining" y="321" opacity="0.55"/>
+    <use href="#apply" y="309" opacity="0.4"/>
+  </g>
+  <g id="transfer.confirm.remote" transform="translate(684 421)">
+    <rect class="card" width="460" height="180" rx="14"/>
+    <use href="#warn" x="21" y="20"/><text class="header" x="36" y="25">确认覆盖远程文件</text>
+    <text class="number" x="414" y="24">会话 #101</text><use href="#x" x="437" y="20"/>
+    <text class="path" x="12" y="53">/srv/releases/<tspan class="file">release.tar.gz</tspan></text>
+    <text class="secondary" x="12" y="79">本地来源</text><text class="size" x="76" y="79">128 MiB</text>
+    <path class="line" color="#898996" d="M146 75h14m-4-4 4 4-4 4"/>
+    <text class="secondary" x="184" y="79">远程目标</text><text class="size" x="248" y="79">124 MiB</text>
+    <rect x="12" y="94" width="436" height="32" rx="7" fill="#34282f"/>
+    <text class="danger" x="22" y="114">现有文件将被替换，无法撤销。</text>
+    <rect x="264" y="140" width="76" height="28" rx="7" fill="#393a40"/>
+    <text class="button" x="302" y="158">返回选择</text>
+    <rect x="348" y="140" width="100" height="28" rx="7" fill="#ba3f3f"/>
+    <text class="button" x="398" y="158">覆盖远程文件</text>
+  </g>
+  <g id="transfer.confirm.local" transform="translate(684 633)">
+    <rect class="card" width="480" height="180" rx="14"/>
+    <rect width="480" height="72" rx="14" fill="url(#reflection)"/>
+    <rect x="224" y="7" width="32" height="3" rx="1.5" fill="#797983"/>
+    <use href="#warn" x="21" y="20"/><text class="header" x="36" y="25">确认覆盖本地文件</text>
+    <text class="number" x="434" y="24">会话 #101</text><use href="#x" x="457" y="20"/>
+    <text class="path" x="12" y="53">/local/Downloads/ZeroWork/<tspan class="file">release.tar.gz</tspan></text>
+    <text class="secondary" x="12" y="79">远程来源</text><text class="size" x="76" y="79">124 MiB</text>
+    <path class="line" color="#898996" d="M146 75h14m-4-4 4 4-4 4"/>
+    <text class="secondary" x="184" y="79">本地目标</text><text class="size" x="248" y="79">128 MiB</text>
+    <rect x="12" y="94" width="456" height="32" rx="7" fill="#362e25"/>
+    <text style="fill:#ffb451" x="22" y="114">覆盖后无法撤销，远程源文件不变。</text>
+    <rect x="284" y="140" width="76" height="28" rx="7" fill="#393a40"/>
+    <text class="button" x="322" y="158">返回选择</text>
+    <rect x="368" y="140" width="100" height="28" rx="7" fill="#ba3f3f"/>
+    <text class="button" x="418" y="158">覆盖本地文件</text>
+  </g>
+  <g id="transfer.manager" transform="translate(684 845)">
+    <rect width="640" height="264" rx="14" fill="url(#manager-bg)" stroke="#2c2d33" filter="url(#shadow)"/>
+    <path class="line" color="#9c9fff" d="M19 26v12m-3-3 3 3 3-3m5 3V26m-3 3 3-3 3 3"/>
+    <text class="header" x="38" y="37">传输任务</text>
+    <path class="line" color="#b5b5bf" d="M117.5 31h9v6h-9zM120 31v-2a2 2 0 0 1 4 0v2M122 34v.5" style="stroke-width:1"/>
+    <rect x="134" y="21" width="64" height="22" rx="6" fill="#212227"/>
+    <text class="caption" x="142" y="36">全局</text><path class="line" color="#b5b5bf" d="M183 30l3 3 3-3"/>
+    <use href="#x" x="614" y="32"/>
+    <g transform="translate(24 58)">
+      <rect width="64" height="24" rx="6" fill="#0e0e12"/>
+      <g fill="#191a1e"><rect x="70" width="54" height="24" rx="6"/><rect x="130" width="54" height="24" rx="6"/><rect x="190" width="54" height="24" rx="6"/><rect x="250" width="54" height="24" rx="6"/></g>
+      <g class="center" font-weight="600">
+        <text class="tag" style="fill:#a3a5ff" x="32" y="15.5">进行中 2</text>
+        <text class="tag secondary" x="97" y="15.5">等待 2</text>
+        <text class="tag" style="fill:#f59e0b" x="157" y="15.5">暂停 1</text>
+        <text class="tag danger" x="217" y="15.5">失败 1</text>
+        <text class="tag" style="fill:#22c55e" x="277" y="15.5">结束 2</text>
+      </g>
+      <g class="line" color="#b5b5bf">
+        <path d="M490 8l1.5 1.5 2.5-3m-4 9 1.5 1.5 2.5-3m2-6h6m-6 5h6m-6 5h6"/>
+        <circle cx="529" cy="11" r="5.5"/><path d="M533 15l3 3M557 6h13l-5 6v6l-3-1v-5z"/>
+      </g>
+    </g>
+    <g id="transfer.download" transform="translate(14 90)">
+      <rect width="598" height="76" rx="8" fill="#1c1e25"/>
+      <path class="line" color="#a3a5ff" d="M14 15v6h6m-6 0 6-6" transform="translate(0 3)"/>
+      <text x="30" y="25" style="font-size:12px;font-weight:600">worker.stdout.log</text>
+      <rect x="138" y="13" width="95" height="16" rx="5" fill="#25262d"/><text x="144" y="25" class="tag secondary">K8s-Node01 #101</text>
+      <use href="#actions" x="498" y="21"/>
+      <text class="metric" x="10" y="52">2.4 MiB / 7.6 MiB</text><text class="metric" x="154" y="52">32%</text>
+      <text class="metric right" x="278" y="52">3.6 MiB/s</text><text class="metric right" x="390" y="52">剩余 2 秒</text>
+      <text class="metric right" x="588" y="52" style="fill:#a3a5ff">传输中</text>
+      <rect x="10" y="63" width="578" height="3" rx="1" fill="#393a40"/><rect x="10" y="63" width="182.5" height="3" rx="1" fill="#777aff"/>
+    </g>
+    <g id="transfer.upload" transform="translate(14 174)">
+      <rect width="598" height="76" rx="8" fill="#1c1e25"/>
+      <path class="line" color="#a3a5ff" d="M14 15h6v6m0-6-6 6" transform="translate(0 3)"/>
+      <text x="30" y="25" style="font-size:12px;font-weight:600">release.tar.gz</text>
+      <rect x="115" y="13" width="95" height="16" rx="5" fill="#25262d"/><text x="121" y="25" class="tag secondary">K8s-Node01 #101</text>
+      <use href="#actions" x="498" y="21"/>
+      <text class="metric" x="10" y="52">81.9 MiB / 128.0 MiB</text><text class="metric" x="154" y="52">64%</text>
+      <text class="metric right" x="278" y="52">820.0 KiB/s</text><text class="metric right" x="390" y="52">剩余 58 秒</text>
+      <text class="metric right" x="588" y="52" style="fill:#a3a5ff">传输中</text>
+      <rect x="10" y="63" width="578" height="3" rx="1" fill="#393a40"/><rect x="10" y="63" width="370" height="3" rx="1" fill="#777aff"/>
+    </g>
+  </g>
+  <g id="transfer.detail" transform="translate(684 1141)">
+    <rect width="420" height="181" rx="10" fill="url(#popover)" stroke="#43444c" filter="url(#shadow)"/>
+    <text class="header" x="14" y="27">worker.stdout.log</text>
+    <text class="number" x="406" y="26">任务 #1043</text>
+    <text class="metric" x="14" y="48">K8s-Node01 <tspan class="time">#101</tspan></text>
+    <path d="M14 62h392" stroke="#3a3b43"/>
+    <text class="secondary" x="14" y="87">本地路径</text>
+    <text class="path" x="82" y="87">/tmp/ZeroWork/<tspan class="file">worker.stdout.log</tspan></text>
+    <use href="#copy" x="394" y="83"/>
+    <text class="secondary" x="14" y="119">远程路径</text>
+    <text class="path" x="82" y="119">/srv/releases/<tspan class="file">worker.stdout.log</tspan></text>
+    <use href="#copy" x="394" y="115"/>
+    <rect x="14" y="141" width="76" height="24" rx="6" fill="#222328"/>
+    <rect x="98" y="141" width="57" height="24" rx="6" fill="#222328"/>
+    <text class="metric" x="22" y="157">断点续传 <tspan style="fill:#51d48b">开</tspan></text>
+    <text class="metric" x="106" y="157">MD5 <tspan style="fill:#51d48b">开</tspan></text>
+  </g>
+  <g id="transfer.events" transform="translate(32 1188)">
+    <rect width="520" height="134" rx="14" fill="#22232a" stroke="#363841" filter="url(#shadow)"/>
+    <g class="line" color="#6366f1">
+      <path d="M15 22v-3h8l4 4v10h-3M23 19v4h4M18 27v3l2 1"/><circle cx="18" cy="29" r="4.5"/>
+    </g>
+    <text class="header" x="36" y="31">任务事件</text>
+    <text class="number" x="472" y="30">任务 #1043 · 会话 #101</text>
+    <rect x="486" y="11" width="22" height="30" rx="8" fill="#1e1f25"/><use href="#x" x="497" y="26"/>
+    <text class="time" x="12" y="58">14:20:01</text><text x="84" y="58">入队</text>
+    <text class="time" x="12" y="86">14:20:02</text><text x="84" y="86">开始</text>
+    <text class="time" x="12" y="114">14:20:08</text><text x="84" y="114">传输中</text>
+  </g>
+</svg>

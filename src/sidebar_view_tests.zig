@@ -381,6 +381,16 @@ test "sidebar host icon hints on hover and opens the chain without selecting" {
     try std.testing.expect(tooltip_visible);
     const label = firstText(row.chain_hint.?.content) orelse return error.MissingChainHint;
     try std.testing.expect(std.mem.indexOf(u8, label.getText().?.content, "点击查看连接链路") != null);
+    row.setMenuOpen(true);
+    h.frames();
+    try std.testing.expect(!row.chain_hint.?.open.?.peek());
+    const name = row.name.globalRect();
+    h.cx.handleMouseMove(name.x + name.w / 2, name.y + name.h / 2);
+    for (0..40) |_| h.frames();
+    for (h.cx.overlay_stack.layers) |entry| if (entry) |layer| {
+        if (layer.config.tier == .tooltip) try std.testing.expect(layer.suspended or layer.state != .visible);
+    };
+    row.setMenuOpen(false);
     h.click(row.chain_button.?);
     try std.testing.expectEqual(@as(usize, 1), capture.chains);
     try std.testing.expectEqual(@as(usize, 0), capture.selected);
@@ -470,12 +480,14 @@ test "sidebar native group menu freezes revision and never changes persistent co
     row.menu.show.invoke();
     h.frames();
     try std.testing.expectApproxEqAbs(@as(f32, 258), row.menu.content.globalRect().w, 0.1);
-    try std.testing.expectApproxEqAbs(@as(f32, 199), row.menu.content.globalRect().h, 0.1);
-    for (row.menu.content.children.items[1..]) |item| {
+    try std.testing.expectApproxEqAbs(@as(f32, 211), row.menu.content.globalRect().h, 0.1);
+    try std.testing.expectEqual(@as(usize, 8), row.menu.content.children.items.len);
+    for ([_]usize{ 1, 2, 4, 5, 7 }) |index| {
+        const item = row.menu.content.children.items[index];
         const icon = item.children.items[0].globalRect();
         const label = item.children.items[1].globalRect();
-        try std.testing.expectApproxEqAbs(item.globalRect().x + 6, icon.x, 0.1);
-        try std.testing.expectApproxEqAbs(icon.x + 20, label.x, 0.1);
+        try std.testing.expectApproxEqAbs(item.globalRect().x + 8, icon.x, 0.1);
+        try std.testing.expectApproxEqAbs(icon.x + 24, label.x, 0.1);
     }
 }
 test "sidebar group identity follows persistent id without a dot or a spare slot" {
@@ -557,9 +569,7 @@ test "sidebar group menu ink follows every retained theme" {
     h.frames();
     const publication = try h.cx.bindState(@import("ui/shell_styles.zig").ThemePublication, .{});
     const caption = row.menu.content.children.items[0];
-    // children[0] is the caption, children[1..5] the five actions in mount
-    // order; the last one deletes the empty group and keeps the danger ink.
-    const remove = row.menu.content.children.items[5];
+    const remove = row.menu.content.children.items[7];
     for ([_]T.Name{ .light, .sauber, .dark }) |name| {
         T.select(name);
         publication.publish(h.cx, T.widgetTheme(name));
@@ -672,7 +682,7 @@ test "sidebar native late callbacks reenable new group without remount" {
         const row = button.globalRect();
         const icon = firstIcon(button).?.globalRect();
         const label = firstText(button).?.globalRect();
-        try std.testing.expectApproxEqAbs(row.x + 6, icon.x, 0.1);
+        try std.testing.expectApproxEqAbs(row.x + 8, icon.x, 0.1);
         try std.testing.expect(label.x >= icon.x + icon.w);
         try std.testing.expect(label.x + label.w <= row.x + row.w);
     }
@@ -1268,6 +1278,7 @@ test "sidebar new connection retains theme states and input semantics in all pal
             publication.publish(h.cx, T.widgetTheme(T.currentName()));
             h.frames();
             try std.testing.expectEqual(node_id, footer.id);
+            try std.testing.expectEqual(V.styles.headerIconInk(), view.title_icon.getIcon().?.tint);
             try std.testing.expectEqual(V.styles.footer().background.?, footer.getBackground());
             try std.testing.expectEqual(T.current().fg_2, label.getText().?.color);
             try std.testing.expectEqual(V.styles.footer().border.?.width, footer.style.border.width);
@@ -1406,10 +1417,31 @@ test "sidebar KVM ink follows every retained theme while uploaded OS artwork kee
     try std.testing.expectEqual(V.styles.kvmIconInk(), row.dot.getIcon().?.tint);
 }
 
+test "sidebar and dark tabs preserve path contrast and custom palettes" {
+    const tabs = @import("ui/workspace_tab_styles.zig");
+    const testing = @import("std").testing;
+    const contrast = @import("ui/theme_states.zig").contrast;
+    const previous = T.currentName();
+    defer T.select(previous);
+    T.select(.dark);
+    try testing.expectEqual(T.current().fg_2, V.styles.headerIconInk());
+    try testing.expectEqual(@as(u8, 0x71), V.styles.hostSelection().r);
+    const top = tabs.tab(180, true, false).gradient.?.from;
+    try testing.expect(tabs.tab(180, false, false).gradient == null);
+    try testing.expect(contrast(tabs.pathInk(true), top) >= 4.5);
+    try testing.expect(contrast(tabs.titleInk(0x444444, true), top) >= 4.5);
+    var custom = @import("config/theme_registry.zig").builtinTokens("dark");
+    custom.tab_on = 0x203040ff;
+    T.selectTokens(custom);
+    try testing.expectEqual(T.current().accent, V.styles.headerIconInk());
+    try testing.expect(tabs.tab(180, true, false).gradient == null);
+    try testing.expectEqual(T.current().fg_3, tabs.pathInk(true));
+}
+
 test "sidebar selected rail preserves theme hues as translucent surfaces" {
     defer T.select(.dark);
     const names = [_]@import("ui/app_theme.zig").Name{ .dark, .light, .sauber };
-    const selected = [_]ui.Color{ ui.Color.hex(0x6164ec).withAlpha(64), ui.Color.hex(0x4f46e5).withAlpha(64), ui.Color.hex(0x1345f6).withAlpha(64) };
+    const selected = [_]ui.Color{ ui.Color.hex(0x71e0ba).withAlpha(64), ui.Color.hex(0x4f46e5).withAlpha(64), ui.Color.hex(0x1345f6).withAlpha(64) };
     for (names, selected) |name, expected| {
         T.select(name);
         const style = V.styles.railHost(true);
@@ -1435,7 +1467,7 @@ test "sidebar selected rail preserves theme hues as translucent surfaces" {
     const old_material = T.materialVisible();
     defer _ = T.setMaterialVisible(old_material);
     _ = T.setMaterialVisible(true);
-    try std.testing.expectEqual(ui.Color.hex(0x6164ec).withAlpha(64), V.styles.railHost(true).background.?);
+    try std.testing.expectEqual(ui.Color.hex(0x71e0ba).withAlpha(64), V.styles.railHost(true).background.?);
 }
 
 test "sidebar Rocky discovery replaces cached Linux texture and tab retains state tint" {

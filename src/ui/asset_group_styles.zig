@@ -1,5 +1,3 @@
-//! Local Figma Bridge: 236:414709 / 236:416262, 320×164 anchored forms.
-//! Rename/color share this chrome; empty-delete keeps its consequence text.
 const ui = @import("ui");
 pub const theme = @import("app_theme.zig");
 const common = @import("asset_action_styles.zig");
@@ -7,20 +5,25 @@ pub const Mode = enum { create, rename, color, delete_empty, created };
 pub const width: f32 = 320;
 pub fn height(mode: Mode) f32 {
     return switch (mode) {
-        .create => 135,
-        .created => 130,
-        .delete_empty => 200,
-        .rename => 135,
-        .color => 243,
+        .create => 166,
+        .created => 128,
+        .delete_empty => 128,
+        .rename => 166,
+        .color => 271,
     };
 }
 pub fn panel(mode: Mode, viewport: ui.Size, field_error: bool, notice_error: bool) ui.BoxStyle {
-    var result = common.panel(@min(height(mode) + @as(f32, if (field_error) 21 else if (notice_error and mode != .delete_empty) 70 else 0), @max(0, viewport.height - 16)));
+    var result = common.panel(@min(height(mode) + @as(f32, if (field_error) 21 else if (notice_error) 78 else 0), @max(0, viewport.height - 16)));
     result.width = .{ .px = @min(width, @max(0, viewport.width - 16)) };
     return result;
 }
 pub const header = common.header;
-pub const body = common.body;
+pub fn body() ui.BoxStyle {
+    var result = common.body();
+    result.padding = .{ .left = 16, .right = 16, .top = 4, .bottom = 16 };
+    result.gap = 16;
+    return result;
+}
 pub const row = common.row;
 pub const label = common.label;
 pub const icon = common.icon;
@@ -31,9 +34,11 @@ pub fn hover() ui.BoxStyle {
 }
 pub const close = common.close;
 pub const footer = common.footer;
-pub const summary = common.target;
+pub fn summary() ui.BoxStyle {
+    return row(18, 8);
+}
 pub fn field(show_error: bool) ui.BoxStyle {
-    return .{ .width = .fill(), .height = .{ .px = if (show_error) 74 else 53 }, .direction = .column, .gap = 5, .flex_shrink = 0 };
+    return .{ .width = .fill(), .height = .{ .px = if (show_error) 77 else 56 }, .direction = .column, .gap = 8, .flex_shrink = 0 };
 }
 pub fn colorField(show_error: bool) ui.BoxStyle {
     var result = field(show_error);

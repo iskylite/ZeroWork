@@ -28,6 +28,10 @@ pub const WorkerIo = struct {
     // A native EAGAIN retry must retain the exact pointer, length and bytes.
     write_len: usize = 0,
     write_blocked: bool = false,
+    pty_transfer: ?*@import("../transfer/pty_channel.zig").Channel = null,
+    /// A protocol write never enters the replay queue. Keep the same backing
+    /// buffer across EAGAIN just like ordinary writes, but retire it separately.
+    transfer_write_len: usize = 0,
     timeline: ?*Timeline = null,
     checkpoint: ?*CheckpointController = null,
     checkpoint_writer: ?*@import("checkpoint_writer.zig").Writer = null,
@@ -120,8 +124,15 @@ pub const WorkerIo = struct {
         // Never discard a successfully read prefix when a later read reports
         // EOF or an error. Publication backpressure is handled by FeedBridge;
         // an actual parser failure must reach the owning worker.
-        if (total != 0) {
-            if (self.output_filter) |filter| try filter.feed(filter.context, self, self.read_buffer[0..total]) else try self.feedOutput(self.read_buffer[0..total]);
+        var visible: []const u8 = self.read_buffer[0..total];
+        if (self.pty_transfer) |transfer| {
+            // Filter before shell observation AND before recording. A prompt
+            // can share the last SSH packet with the protocol terminator.
+            if (total != 0 and transfer.active()) visible = transfer.consume(visible);
+            if (eof or read_error != null) transfer.abort();
+        }
+        if (visible.len != 0) {
+            if (self.output_filter) |filter| try filter.feed(filter.context, self, visible) else try self.feedOutput(visible);
         }
         if (eof or read_error != null) if (self.output_filter) |filter| if (filter.finish) |finish| try finish(filter.context, self);
         if (eof) self.closed = true;
@@ -189,6 +200,35 @@ pub const WorkerIo = struct {
     pub fn pumpWrites(self: *WorkerIo) !void {
         if (self.closed) return;
         self.write_blocked = false;
+        if (self.pty_transfer) |transfer| {
+            if (transfer.active()) {
+                for (0..4) |_| {
+                    const buf = self.write_buffer[0..@min(self.write_buffer.len, 4096)];
+                    if (self.transfer_write_len == 0) {
+                        self.transfer_write_len = transfer.peek(buf);
+                    } else {
+                        // Tick the timeout even during repeated EAGAIN. A
+                        // cancelled or expired frame cannot be substituted
+                        // into libssh2's still-borrowed native packet.
+                        var probe: [4096]u8 = undefined;
+                        const n = transfer.peek(probe[0..buf.len]);
+                        if (!std.mem.eql(u8, probe[0..n], buf[0..self.transfer_write_len])) return error.TransferWriteInterrupted;
+                    }
+                    if (self.transfer_write_len == 0) return;
+                    const count = try self.writer.write(self.write_buffer[0..self.transfer_write_len]);
+                    if (count > self.transfer_write_len) return error.InvalidWriteCount;
+                    if (count == 0) {
+                        self.write_blocked = true;
+                        return;
+                    }
+                    self.transfer_write_len = 0;
+                    transfer.sent(count);
+                }
+                return;
+            }
+            // Never replace a pending native packet with unrelated keystrokes.
+            if (self.transfer_write_len != 0) return error.TransferWriteInterrupted;
+        }
         if (!self.repliesPending()) {
             for (0..4) |_| {
                 if (self.write_len == 0) self.write_len = self.input.peek(self.write_buffer).len;
@@ -236,6 +276,8 @@ pub const WorkerIo = struct {
     }
 
     pub fn resetTransport(self: *WorkerIo, reader: ChannelReader, writer: ChannelWriter) void {
+        if (self.pty_transfer) |transfer| transfer.abort();
+        self.transfer_write_len = 0;
         self.read_budget_exhausted = false;
         if (self.output_filter) |filter| if (filter.finish) |finish| finish(filter.context, self) catch {};
         self.write_len = 0;
@@ -318,6 +360,54 @@ const FakeChannel = struct {
         return count;
     }
 };
+
+test "SSH PTY transfer keeps EAGAIN and short writes off the ordinary queue and consumes echoes before recording" {
+    const Transfer = @import("../transfer/pty_channel.zig");
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "sample", .data = "payload" });
+    const path = try tmp.dir.realPathFileAlloc(std.testing.io, "sample", a);
+    defer a.free(path);
+    const handle = try Transfer.Handle.create(a, std.testing.io, true, path, "sample", 0, 0);
+    defer handle.release();
+    var transfer: Transfer.Channel = .{};
+    defer transfer.deinit();
+    try transfer.start(handle);
+    handle.armed.store(true, .release);
+    var engine: FakeEngine = .{};
+    var input = try InputQueue.init(a, 8);
+    defer input.deinit(a);
+    var timeline = try TimelineType.init(a, 4, 64);
+    defer timeline.deinit();
+    var channel: FakeChannel = .{ .output = "", .write_limit = 0 };
+    var rx: [32]u8 = undefined;
+    var tx: [16]u8 = undefined;
+    var worker: WorkerIo = .{
+        .feed = .{ .engine = VtEngine.from(FakeEngine, &engine) },
+        .input = &input,
+        .reader = .{ .ctx = &channel, .read_fn = FakeChannel.read },
+        .writer = .{ .ctx = &channel, .write_fn = FakeChannel.write },
+        .read_buffer = &rx,
+        .write_buffer = &tx,
+        .timeline = &timeline,
+        .pty_transfer = &transfer,
+    };
+    try worker.pumpWrites();
+    try std.testing.expect(worker.write_blocked and worker.transfer_write_len == tx.len);
+    const first = tx;
+    handle.cancel();
+    channel.write_limit = 4;
+    try worker.pumpWrites();
+    try std.testing.expectEqualStrings(&first, channel.sent[0..channel.sent_len]);
+    try std.testing.expectEqual(@as(usize, 0), input.read_index.load(.acquire));
+    channel.output = "private echo";
+    channel.eof = true;
+    try worker.pollChannelRead();
+    try std.testing.expect(worker.closed and !transfer.active() and handle.status().done);
+    try std.testing.expectEqual(@as(usize, 0), engine.fed_len);
+    try std.testing.expectEqual(@as(usize, 0), timeline.eventCount());
+}
 
 test "worker IO dispatches channel output and input end to end" {
     var engine: FakeEngine = .{};

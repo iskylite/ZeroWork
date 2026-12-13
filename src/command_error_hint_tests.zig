@@ -163,13 +163,13 @@ test "AI error hint real widgets preserve focus until click and only open origin
     try std.testing.expectEqual(@as(usize, 0), sink.calls);
     try std.testing.expectEqual(@as(@TypeOf(view.root.style.display), .flex), view.root.style.display);
     try std.testing.expectEqual(@as(f32, 340), view.root.globalRect().w);
-    try std.testing.expectEqual(@as(f32, 123), view.root.globalRect().h);
-    try std.testing.expectEqualStrings("命令  false", view.command.getText().?.content);
-    try std.testing.expectEqualStrings("输出  失败 output", view.output.getText().?.content);
+    try std.testing.expectEqual(@as(f32, 130), view.root.globalRect().h);
+    try std.testing.expectEqualStrings("false", view.command.getText().?.content);
+    try std.testing.expectEqualStrings("失败 output", view.output.getText().?.content);
     try std.testing.expect(view.detail.parent == view.exit_tag);
     try std.testing.expectEqual(@as(f32, 20), view.exit_tag.globalRect().h);
     try std.testing.expect(view.open.globalRect().w >= view.open_text.globalRect().w + 20);
-    try std.testing.expectEqual(@as(f32, 24), view.open.globalRect().h);
+    try std.testing.expectEqual(@as(f32, 26), view.open.globalRect().h);
     view.activate();
     view.activate();
     try std.testing.expectEqual(@as(usize, 1), sink.calls);
@@ -203,7 +203,7 @@ test "AI error hint times out without replay and a newer failure restarts the ti
     cx.layout();
     cx.frame_time_ms = 1000;
     view.updateTimeoutAt(@intFromFloat(cx.frame_time_ms));
-    try std.testing.expectEqualStrings("8 秒后关闭", view.countdown.label.getText().?.content);
+    try std.testing.expectEqualStrings("8 秒", view.countdown.label.getText().?.content);
     cx.frame_time_ms = 5000;
     _ = try adapter.feed(failure);
     var second = try adapter.copyProjection(a);
@@ -213,7 +213,7 @@ test "AI error hint times out without replay and a newer failure restarts the ti
     view.updateTimeoutAt(@intFromFloat(cx.frame_time_ms));
     cx.frame_time_ms = 6000;
     view.updateTimeoutAt(@intFromFloat(cx.frame_time_ms));
-    try std.testing.expectEqualStrings("7 秒后关闭", view.countdown.label.getText().?.content);
+    try std.testing.expectEqualStrings("7 秒", view.countdown.label.getText().?.content);
     cx.frame_time_ms = 12999;
     view.updateTimeoutAt(@intFromFloat(cx.frame_time_ms));
     try std.testing.expectEqual(@as(@TypeOf(view.root.style.display), .flex), view.root.style.display);
@@ -267,7 +267,7 @@ test "AI error hint timeout restarts after hover focus or hidden window" {
     cx.mouse_y = 0;
     view.updateTimeoutAt(@intFromFloat(cx.frame_time_ms));
     try std.testing.expectEqual(@as(?u64, 23000), view.timeout_deadline_ms);
-    try std.testing.expectEqualStrings("8 秒后关闭", view.countdown.label.getText().?.content);
+    try std.testing.expectEqualStrings("8 秒", view.countdown.label.getText().?.content);
     cx.hovered_node = null;
     cx.frame_time_ms = 18000;
     cx.setFocus(view.close);
@@ -425,8 +425,8 @@ test "AI error hint full foreground card does not publish and disappears when ne
     cx.layout();
     try std.testing.expect(view.root.style.display == .flex);
     try std.testing.expect(view.title.globalRect().h > 0 and view.command.globalRect().h > 0 and view.output.globalRect().h > 0);
-    try std.testing.expectEqualStrings("命令  false", view.command.getText().?.content);
-    try std.testing.expectEqualStrings("输出  失败 output", view.output.getText().?.content);
+    try std.testing.expectEqualStrings("false", view.command.getText().?.content);
+    try std.testing.expectEqualStrings("失败 output", view.output.getText().?.content);
     try std.testing.expect(view.countdown.root.style.display == .flex);
     _ = try adapter.feed("\x1b]133;C\x07");
     var running = try adapter.copyProjection(a);

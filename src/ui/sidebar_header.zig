@@ -49,7 +49,7 @@ pub const View = struct {
         header.setStyleInline(cx.allocator, .{ .width = .fill(), .min_width = 0 });
         const leading = try ui.box(cx, .{ .width = .{ .grow = .{ .min = icon_size } }, .min_width = icon_size, .direction = .row, .align_items = .center, .gap = header.style.gap }, .{});
         try header.appendChild(cx.allocator, leading);
-        const icon = try ui.iconTint(cx, config.icon, T.current().accent, S.icon(icon_size));
+        const icon = try ui.iconTint(cx, config.icon, S.headerIconInk(), S.icon(icon_size));
         try leading.appendChild(cx.allocator, icon);
         const title = try host.text(cx, leading, config.title, 13, 700, false);
         title.setStyleInline(cx.allocator, .{ .width = .{ .grow = .{ .min = 0 } }, .min_width = 0 });
@@ -215,7 +215,7 @@ pub const View = struct {
     /// the roles directly makes the alias irrelevant.
     pub fn retheme(self: *View) void {
         const c = T.current();
-        _ = self.icon.setTint(c.accent);
+        _ = self.icon.setTint(S.headerIconInk());
         self.title.setTextColor(c.fg_1);
         self.tint.set(c.fg_2);
         self.hover.set(.{ .background = T.states().hover });

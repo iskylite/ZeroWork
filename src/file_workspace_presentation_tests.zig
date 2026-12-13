@@ -372,6 +372,18 @@ test "file workspace presentation context and history use real menus and reject 
     const rename = find(menu.content, "files.context.rename").?;
     try std.testing.expect(!rename.behavior.interaction.focusable);
     try std.testing.expectEqualStrings(entry, menu.frozen.?.envelope.action.context.keys[0]);
+    for (menu.rows.children.items, [_][]const u8{ "files.context.transfer", "files.context.copy", "files.context.mkdir", "files.context.rename" }) |button, expected| {
+        try std.testing.expectEqualStrings(expected, button.meta.ownership.meta.test_id.?);
+    }
+    var empty = envelope;
+    empty.action = .{ .context = .{ .keys = &.{}, .anchor = null, .focused_key = null } };
+    try menu.show(empty, null);
+    try f.frame();
+    for (menu.rows.children.items, [_][]const u8{ "files.context.mkdir", "files.context.transfer", "files.context.copy", "files.context.rename" }) |button, expected| {
+        try std.testing.expectEqualStrings(expected, button.meta.ownership.meta.test_id.?);
+    }
+    try std.testing.expect(!find(menu.content, "files.context.transfer").?.behavior.interaction.focusable);
+    try std.testing.expect(!find(menu.content, "files.context.copy").?.behavior.interaction.focusable);
     // Reuse the same popup across repeated context/history requests. A fill
     // assignment on aliased content/chrome must never expand either menu.
     for ([_]bool{ false, true, true, false }) |history| {

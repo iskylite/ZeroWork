@@ -38,8 +38,8 @@
       <use xlink:href="#session" x="427" y="8"/><text x="457" y="21.5">ScaleX40-AI02<tspan fill="#889680">  /root</tspan></text>
     </g>
   </g>
-  <g id="tools" transform="translate(770)" stroke="#6c7b66" stroke-width="1.45" stroke-linejoin="round" stroke-linecap="round" fill="none">
-    <path id="new-tab" d="M160 0H172M166 -6V6" stroke-width="1.7"/>
+  <g id="tools" transform="translate(803)" stroke="#6c7b66" stroke-width="1.45" stroke-linejoin="round" stroke-linecap="round" fill="none">
+    <path id="new-tab" d="M-39 0H-27M-33 -6V6" stroke-width="1.7"/>
     <path d="M-6 6L-2 2M-6 -2L2 6L3 2L7 -2L2 -7L-2 -3Z"/>
     <path d="M26 -6V-1H31M26 -1A6.5 6.5 0 1 1 27 4M33 -4V0L36 2"/>
     <path d="M59 4Q61 2 61 -1A5 5 0 0 1 71 -1Q71 2 73 4ZM65 7H67"/>

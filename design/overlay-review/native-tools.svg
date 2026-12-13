@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="570" viewBox="0 0 840 570" font-family="Inter,system-ui,PingFang SC,sans-serif"><defs>
+<filter id="float" x="-30%" y="-65%" width="160%" height="240%"><feDropShadow dy="11" stdDeviation="13" flood-color="#24252f" flood-opacity="0.13"/></filter>
+<filter id="panel" x="-30%" y="-65%" width="160%" height="240%"><feDropShadow dy="6" stdDeviation="10" flood-color="#24252f" flood-opacity="0.12"/></filter>
+<filter id="card" x="-30%" y="-65%" width="160%" height="240%"><feDropShadow dy="2" stdDeviation="5" flood-color="#24252f" flood-opacity="0.09"/></filter>
+</defs>
+<rect x="0" y="0" width="840" height="570" rx="0" fill="#eeeef3" />
+<g id="broadcast-off" transform="translate(32 32)">
+<rect x="0" y="0" width="344" height="234" rx="13" fill="#fefeff" filter="url(#panel)"/>
+<path transform="translate(24 23) scale(1)" d="M-3-3q-3 3 0 6M3-3q3 3 0 6M-5-5q-4 5 0 10M5-5q4 5 0 10M-1 0a1 1 0 1 1 2 0a1 1 0 1 1-2 0" fill="none" stroke="#5148e2" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="27.62" font-size="13" fill="#1b1b24" font-weight="600" text-anchor="start">输入广播</text>
+<path transform="translate(320 23) scale(1)" d="M-4-4l8 8m0-8-8 8" fill="none" stroke="#565665" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="286" y="26.91" font-size="11" fill="#565665" font-weight="500" text-anchor="end">已关闭</text>
+<text x="16" y="55.26" font-size="12" fill="#565665" font-weight="550" text-anchor="start">Studio</text>
+<rect x="16" y="66" width="312" height="44" rx="7" fill="#f5f5f9" />
+<rect x="26" y="81" width="14" height="14" rx="4" fill="#fff" stroke="#a3a3b0"/>
+<circle cx="52" cy="88" r="2.6" fill="#15814d"/>
+<text x="64" y="84.26" font-size="12" fill="#1b1b24" font-weight="550" text-anchor="start">Local Terminal #1</text>
+<text x="64" y="99.91" font-size="11" fill="#565665" font-weight="400" text-anchor="start">本机 · zsh</text>
+<text x="316" y="91.91" font-size="11" fill="#565665" font-weight="450" text-anchor="end">当前</text>
+<rect x="16" y="114" width="312" height="44" rx="7" fill="#f5f5f9" />
+<rect x="26" y="129" width="14" height="14" rx="4" fill="#fff" stroke="#a3a3b0"/>
+<circle cx="52" cy="136" r="2.6" fill="#15814d"/>
+<text x="64" y="132.26" font-size="12" fill="#1b1b24" font-weight="550" text-anchor="start">Local Terminal #2</text>
+<text x="64" y="147.91" font-size="11" fill="#565665" font-weight="400" text-anchor="start">本机 · zsh</text>
+<text x="16" y="202.91" font-size="11" fill="#565665" font-weight="400" text-anchor="start">仅同步 Shell 输入，不广播内置指令。</text>
+<rect x="248" y="186" width="80" height="26" rx="7" fill="#5148e2" />
+<text x="288.0" y="203.26" font-size="12" fill="#fff" font-weight="550" text-anchor="middle">全部开启</text>
+</g>
+<g id="broadcast-on" transform="translate(408 32)">
+<rect x="0" y="0" width="344" height="234" rx="13" fill="#fefeff" filter="url(#panel)"/>
+<path transform="translate(24 23) scale(1)" d="M-3-3q-3 3 0 6M3-3q3 3 0 6M-5-5q-4 5 0 10M5-5q4 5 0 10M-1 0a1 1 0 1 1 2 0a1 1 0 1 1-2 0" fill="none" stroke="#5148e2" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="27.62" font-size="13" fill="#1b1b24" font-weight="600" text-anchor="start">输入广播</text>
+<path transform="translate(320 23) scale(1)" d="M-4-4l8 8m0-8-8 8" fill="none" stroke="#565665" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="286" y="26.91" font-size="11" fill="#15814d" font-weight="500" text-anchor="end">2/2 已开启</text>
+<text x="16" y="55.26" font-size="12" fill="#565665" font-weight="550" text-anchor="start">Studio</text>
+<rect x="16" y="66" width="312" height="44" rx="7" fill="#f5f5f9" />
+<rect x="26" y="81" width="14" height="14" rx="4" fill="#5148e2" />
+<path transform="translate(33 88) scale(0.8)" d="M-5 0l3 3 7-7" fill="none" stroke="#fff" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="52" cy="88" r="2.6" fill="#15814d"/>
+<text x="64" y="84.26" font-size="12" fill="#1b1b24" font-weight="550" text-anchor="start">Local Terminal #1</text>
+<text x="64" y="99.91" font-size="11" fill="#565665" font-weight="400" text-anchor="start">本机 · zsh</text>
+<text x="316" y="91.91" font-size="11" fill="#565665" font-weight="450" text-anchor="end">当前</text>
+<rect x="16" y="114" width="312" height="44" rx="7" fill="#f5f5f9" />
+<rect x="26" y="129" width="14" height="14" rx="4" fill="#5148e2" />
+<path transform="translate(33 136) scale(0.8)" d="M-5 0l3 3 7-7" fill="none" stroke="#fff" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="52" cy="136" r="2.6" fill="#15814d"/>
+<text x="64" y="132.26" font-size="12" fill="#1b1b24" font-weight="550" text-anchor="start">Local Terminal #2</text>
+<text x="64" y="147.91" font-size="11" fill="#565665" font-weight="400" text-anchor="start">本机 · zsh</text>
+<text x="16" y="202.91" font-size="11" fill="#565665" font-weight="400" text-anchor="start">仅同步 Shell 输入，不广播内置指令。</text>
+<rect x="248" y="186" width="80" height="26" rx="7" fill="#5148e2" />
+<text x="288.0" y="203.26" font-size="12" fill="#fff" font-weight="550" text-anchor="middle">全部关闭</text>
+</g>
+<g id="rail" transform="translate(770 130)">
+<rect x="0" y="0" width="36" height="132" rx="14" fill="#fdfdfe" filter="url(#panel)"/>
+<g transform="translate(18 18) scale(1)">
+<path transform="translate(0 0)" d="M-6-5H6M-6 0h2m-2 4h2M0-1a3 3 0 1 1-1 3M-1-3v3h3" fill="none" stroke="#52525b" stroke-width="1.35" stroke-linejoin="round" stroke-linecap="round"/>
+</g>
+<path transform="translate(18 50)" d="M-2-6h4v4h-4zM0-2v3m-5 2V1H5v2m-7 0h-5v4h5Zm5 0h4v4H3z" fill="none" stroke="#52525b" stroke-width="1.35" stroke-linejoin="round" stroke-linecap="round"/>
+<g transform="translate(18 82) scale(1)">
+<path transform="translate(0 0)" d="M-3-3q-3 3 0 6M3-3q3 3 0 6M-5-5q-4 5 0 10M5-5q4 5 0 10M-1 0a1 1 0 1 1 2 0a1 1 0 1 1-2 0" fill="none" stroke="#52525b" stroke-width="1.35" stroke-linejoin="round" stroke-linecap="round"/>
+</g>
+<g transform="translate(18 114) scale(1)">
+<path transform="translate(0 0)" d="M-3-6V6l-3-3m3 3 3-3M3 6V-6L0-3m3-3 3 3" fill="none" stroke="#52525b" stroke-width="1.35" stroke-linejoin="round" stroke-linecap="round"/>
+</g>
+</g>
+
+<g id="glance" transform="translate(32 298)">
+<rect x="0" y="0" width="260" height="80" rx="13" fill="#fefeff" filter="url(#panel)"/>
+<path transform="translate(24 23) scale(1)" d="M-3-3q-3 3 0 6M3-3q3 3 0 6M-5-5q-4 5 0 10M5-5q4 5 0 10M-1 0a1 1 0 1 1 2 0a1 1 0 1 1-2 0" fill="none" stroke="#5148e2" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="27.62" font-size="13" fill="#1b1b24" font-weight="600" text-anchor="start">输入广播</text>
+<text x="16" y="59.26" font-size="12" fill="#1b1b24" font-weight="550" text-anchor="start">Studio</text>
+<text x="244" y="58.91" font-size="11" fill="#565665" font-weight="400" text-anchor="end">2 个成员 · 已关闭</text>
+</g>
+<g id="history" transform="translate(32 406)">
+<rect x="0" y="0" width="330" height="132" rx="13" fill="#fefeff" filter="url(#panel)"/>
+<path transform="translate(24 23) scale(1)" d="M-6-5H6M-6 0h2m-2 4h2M0-1a3 3 0 1 1-1 3M-1-3v3h3" fill="none" stroke="#5148e2" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="27.62" font-size="13" fill="#1b1b24" font-weight="600" text-anchor="start">命令历史</text>
+<path transform="translate(306 23) scale(1)" d="M-4-4l8 8m0-8-8 8" fill="none" stroke="#565665" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="104" y="26.91" font-size="11" fill="#565665" font-weight="400" text-anchor="start">Local Terminal</text>
+<path transform="translate(165 70) scale(1)" d="M-8-7H8V7H-8ZM-4-3l3 3-3 3M1 3h4" fill="none" stroke="#565665" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="165" y="103.26" font-size="12" fill="#565665" font-weight="450" text-anchor="middle">暂无命令记录</text>
+</g>
+<g id="transfer" transform="translate(408 298)">
+<rect x="0" y="0" width="360" height="240" rx="13" fill="#fefeff" filter="url(#panel)"/>
+<path transform="translate(24 23) scale(1)" d="M-3-6V6l-3-3m3 3 3-3M3 6V-6L0-3m3-3 3 3" fill="none" stroke="#5148e2" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="27.62" font-size="13" fill="#1b1b24" font-weight="600" text-anchor="start">传输任务</text>
+<path transform="translate(336 23) scale(1)" d="M-4-4l8 8m0-8-8 8" fill="none" stroke="#565665" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+<path transform="translate(119 23) scale(1)" d="M-4-1h8v6h-8zM-2-1v-2a2 2 0 0 1 4 0v2M0 2v.2" fill="none" stroke="#565665" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="134" y="12" width="64" height="22" rx="7" fill="#f5f5f9" />
+<text x="144" y="26.91" font-size="11" fill="#1b1b24" font-weight="400" text-anchor="start">全局</text>
+<path transform="translate(186 23) scale(1)" d="M-3-1l3 3 3-3" fill="none" stroke="#565665" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+<path transform="translate(180 122) scale(1.24)" d="M-7-5h5l2 2h7v8H-7z" fill="none" stroke="#565665" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="180" y="156.26" font-size="12" fill="#565665" font-weight="450" text-anchor="middle">没有传输任务</text>
+</g>
+</svg>

@@ -118,7 +118,14 @@ pub const View = struct {
             const radius = panes.items[i].style.effectiveRadius();
             if (fill.style.effectiveRadius() != radius) fill.setStyle(self.cx.allocator, .corner_radius, .{ .all = radius });
             fill.setPaintDisplayP3(self.terminal_p3_backing != null);
-            fill.setBackground(self.terminal_p3_backing orelse theme.baseColors().terminal.withAlpha(255));
+            // Pane selection survives focus moving to a menu or a popover.
+            const children = panes.items[i].children.items;
+            const selected = if (children.len != 0 and children[0].behavior.interaction.a11y != null)
+                children[0].behavior.interaction.a11y.?.selected
+            else
+                true;
+            const canvas = if (!selected and theme.isDefaultDark()) @import("group_workspace_styles.zig").dark_idle_canvas else theme.baseColors().terminal.withAlpha(255);
+            fill.setBackground(self.terminal_p3_backing orelse canvas);
         }
         for (self.shell_sources, self.shell_paints, 0..) |maybe, paint_maybe, index| {
             const source = maybe orelse continue;
@@ -426,6 +433,9 @@ test "global material publication updates retained popup blur including zero wit
 }
 
 test "group canvas paints only member cards and exposes the window in gutters" {
+    const previous = theme.currentName();
+    defer theme.select(previous);
+    theme.select(.dark);
     const a = std.testing.allocator;
     const cx = try ui.Cx.init(a, std.testing.io);
     defer cx.deinit();
@@ -447,6 +457,9 @@ test "group canvas paints only member cards and exposes the window in gutters" {
     for (0..2) |i| {
         const pane = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .flex = 1, .border = .{ .radius = 11 } }, .{});
         pane.meta.ownership.meta.test_id = if (i == 0) "groups.pane.1" else "groups.pane.2";
+        const header = try ui.box(cx, .{}, .{});
+        header.behavior.interaction.a11y = .{ .role = .group, .selected = i == 0 };
+        try pane.appendChild(a, header);
         try group.appendChild(a, pane);
     }
     for (0..3) |_| {
@@ -455,6 +468,13 @@ test "group canvas paints only member cards and exposes the window in gutters" {
     }
     cx.layout();
     try std.testing.expectEqual(@as(usize, 2), view.group_paints.items.len);
+    const idle = @import("group_workspace_styles.zig").dark_idle_canvas;
+    try std.testing.expectEqual(theme.baseColors().terminal, view.group_paints.items[0].getBackground());
+    try std.testing.expectEqual(idle, view.group_paints.items[1].getBackground());
+    for (group.children.items, 0..) |pane, i| pane.children.items[0].behavior.interaction.a11y.?.selected = i == 1;
+    _ = View.syncShell(view, 0, false);
+    try std.testing.expectEqual(idle, view.group_paints.items[0].getBackground());
+    try std.testing.expectEqual(theme.baseColors().terminal, view.group_paints.items[1].getBackground());
     try std.testing.expectEqual(.none, view.shell_paints[2].?.style.display);
     const first = view.group_paints.items[0].globalRect();
     const second = view.group_paints.items[1].globalRect();

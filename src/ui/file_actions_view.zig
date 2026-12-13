@@ -126,10 +126,12 @@ pub const View = struct {
             self.rows = try ui.box(self.cx, .{ .width = .{ .px = 212 }, .height = .{ .fit = .{} }, .direction = .column, .gap = 2 }, .{});
             try self.content.appendChild(self.cx.allocator, self.rows);
             const source = self.model.projection().?.panes[@backingInt(self.pane.side)];
-            try self.add(if (self.pane.side == .local) "上传所选…" else "下载所选…", "files.context.transfer", .transfer, null, !source.can_transfer or frozen.envelope.action.context.keys.len == 0);
-            try self.add("复制完整路径", "files.context.copy", .copy, null, frozen.envelope.action.context.keys.len == 0);
+            const empty = frozen.envelope.action.context.keys.len == 0;
+            if (empty) try self.add("新建文件夹…", "files.context.mkdir", .mkdir, null, !source.can_mkdir);
+            try self.add(if (self.pane.side == .local) "上传所选…" else "下载所选…", "files.context.transfer", .transfer, null, !source.can_transfer or empty);
+            try self.add("复制完整路径", "files.context.copy", .copy, null, empty);
+            if (!empty) try self.add("新建文件夹…", "files.context.mkdir", .mkdir, null, !source.can_mkdir);
             try self.add("重命名", "files.context.rename", .none, null, true);
-            try self.add("新建文件夹…", "files.context.mkdir", .mkdir, null, !source.can_mkdir);
         }
         self.feedback = try ui.textStyled(self.cx, S.feedback, "");
         self.feedback.?.meta.ownership.meta.test_id = "files.menu.feedback";

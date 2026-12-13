@@ -202,11 +202,7 @@ pub fn hoverDetail() ui.BoxStyle {
 }
 
 pub fn hoverDetailField() ui.BoxStyle {
-    return .{ .width = .fill(), .height = .{ .fit = .{} }, .min_width = 0, .direction = .column, .gap = 4, .flex_shrink = 0 };
-}
-
-pub fn hoverDetailIdentity() ui.BoxStyle {
-    return .{ .width = .fill(), .min_width = 0, .padding = .{ .top = 7, .bottom = 7, .left = 8, .right = 8 }, .background = theme.popupInset(), .border = .{ .radius = 8 }, .flex_shrink = 0 };
+    return .{ .width = .fill(), .height = .{ .fit = .{} }, .min_width = 0, .direction = .row, .align_items = .center, .gap = 8, .flex_shrink = 0 };
 }
 
 pub fn optionTag(enabled: bool) ui.BoxStyle {

@@ -5375,7 +5375,7 @@ const AiHost = struct {
         };
         const state = @import("ui/ai_strip_styles.zig").project(.{ .pending = pending, .busy = busy, .failed = same_owner and self.recoveryVisible(), .unknown = uncertain, .has_answer = self.controller.stream.cards.items.len > 0 });
         const now = @import("platform/realtime.zig").milliseconds(self);
-        const phase: usize = @intCast(@divTrunc(now, 200));
+        const phase: usize = @intCast(@divTrunc(now, @import("ui/ai_strip_styles.zig").tick_ms));
         strip.update(pane, pane != null and !file_workspace, state, phase, self.controller.model.visible);
     }
 
@@ -12452,6 +12452,7 @@ const MenuHost = struct {
     row_scope: ?*ui.Scope = null,
     item_rows: std.ArrayList(MenuRow) = .empty,
     render_revision: u64 = 0,
+    menu_height: f32 = 0,
     workspace: ?*ws.Workspace = null,
     ai: ?*AiHost = null,
     command_history: ?*@import("ui/command_history_view.zig").View = null,
@@ -12607,16 +12608,23 @@ const MenuHost = struct {
     fn popoverAnchor(raw: *anyopaque) ui.widgets.popover.AnchorRect {
         const self: *MenuHost = @ptrCast(@alignCast(raw));
         const host = self.state.open == .host_asset;
-        return .{ .x = self.anchor.x + (if (host) self.anchor.w else @as(f32, 0)), .y = self.anchor.y, .w = 0, .h = if (host) 0 else self.anchor.h };
+        // Zenit caps the popup at the free space on the chosen side. If
+        // neither side fits, shift the virtual anchor before it measures.
+        const h = if (host) 0 else self.anchor.h;
+        const clearance = 8 + 4; // viewport padding + popover offset
+        const x = self.anchor.x + (if (host) self.anchor.w else @as(f32, 0));
+        const last_bottom = self.cx.viewport.height - clearance - self.menu_height;
+        if (self.anchor.y + h > last_bottom and self.anchor.y < self.menu_height + clearance)
+            return .{ .x = x, .y = @max(0, last_bottom), .w = 0, .h = 0 };
+        return .{ .x = x, .y = self.anchor.y, .w = 0, .h = h };
     }
 
     fn positionPanel(self: *MenuHost) void {
-        const width: f32 = if (self.state.open == .host_asset) 258 else if (self.state.context.local_session) (if (self.state.open == .tab or self.state.open == .session_ended) 284 else 280) else if (self.state.open == .tab) 258 else if (self.state.open == .terminal) 280 else 240;
-        const local_tab_menu = self.state.context.local_session and (self.state.open == .tab or self.state.open == .session_ended);
-        const padding: f32 = if (local_tab_menu) 12 else 14;
-        // Popover restores its initial width on open; retain each context's
-        // fixed bounds so first open and subsequent triggers agree.
-        if (self.chrome) |chrome| chrome.setStyleInline(self.allocator, .{ .width = .{ .px = width }, .min_width = width, .max_width = width, .padding = .{ .left = padding, .right = padding, .top = if (self.state.open == .terminal and !self.state.context.local_session) 17 else padding, .bottom = if (self.state.open == .terminal and !self.state.context.local_session) 17 else padding }, .gap = if (local_tab_menu) 2 else 1 });
+        const size = @import("ui/context_menus.zig").panelSize(self.state.open orelse return, self.state.context);
+        const width = size.width;
+        self.menu_height = size.height;
+        // Keep the row inset independent of the popover's default padding.
+        if (self.chrome) |chrome| chrome.setStyleInline(self.allocator, .{ .width = .{ .px = width }, .min_width = width, .max_width = width, .padding = ui.Padding.symmetric(9, 8), .gap = 0 });
         // fit_content shares chrome and content; filling that same node
         // would overwrite the menu width and stretch it across the portal.
         if (self.chrome == null or self.panel != self.chrome.?) self.panel.setStyle(self.allocator, .width, .fill());
@@ -12805,9 +12813,8 @@ const MenuHost = struct {
         const context = self.state.context;
         const host_asset_menu = kind == .host_asset;
         const remote_terminal = kind == .terminal and !context.local_session;
-        const local_tab_menu = context.local_session and (kind == .tab or kind == .session_ended);
         if (remote_terminal) {
-            const header = try ui.box(self.cx, .{ .width = .fill(), .height = .{ .px = 30 }, .direction = .row, .align_items = .center, .gap = 6, .margin = .{ .bottom = 8 }, .flex_shrink = 0 }, .{});
+            const header = try ui.box(self.cx, .{ .width = .fill(), .height = .{ .px = 30 }, .direction = .row, .align_items = .center, .gap = 8, .padding = .{ .left = 8, .right = 6 }, .margin = .{ .bottom = 5 }, .flex_shrink = 0 }, .{});
             try header.appendChild(self.allocator, try ui.iconTint(self.cx, ui.icons.terminal, c.accent, .{ .width = .{ .px = 18 }, .height = .{ .px = 18 }, .flex_shrink = 0 }));
             const title = try ui.text(self.cx, "终端操作", .{ .font_size = 13, .font_weight = 700, .line_height = 20.0 / 13.0, .color = c.fg_1, .selectable = false });
             title.setStyleInline(self.allocator, .{ .width = .fill(), .flex = 1 });
@@ -12815,7 +12822,7 @@ const MenuHost = struct {
             const close = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.x, .a11y_label = "关闭终端操作", .on_click = self.cx.on(MenuHost, self, MenuHost.hide) }).mount(scope, self.cx);
             close.setStyleInline(self.allocator, .{ .width = .{ .px = 22 }, .height = .{ .px = 22 }, .border = .{ .radius = 7, .width = 0, .color = ui.Color.TRANSPARENT } });
             try header.appendChild(self.allocator, close);
-            _ = try @import("ui/control_hint.zig").attach(self.cx, self.scope, close, "关闭终端操作", .{});
+            _ = try @import("ui/control_hint.zig").attach(self.cx, scope, close, "关闭终端操作", .{});
             try self.panel.appendChild(self.allocator, header);
             try self.rows.append(self.allocator, header);
         }
@@ -12826,8 +12833,8 @@ const MenuHost = struct {
             } else "主机" else "主机";
             const title = try std.fmt.allocPrint(self.allocator, "主机 · {s}", .{name});
             defer self.allocator.free(title);
-            const header = try ui.text(self.cx, title, .{ .font_size = 10.5, .font_weight = 400, .line_height = 16.0 / 10.5, .color = c.fg_3, .text_overflow = .ellipsis, .selectable = false });
-            header.setStyleInline(self.allocator, .{ .width = .fill(), .height = .{ .px = 16 }, .flex_shrink = 0 });
+            const header = try ui.text(self.cx, title, .{ .font_size = 11, .font_weight = 500, .line_height = 18.0 / 11.0, .color = c.fg_2, .text_overflow = .ellipsis, .selectable = false });
+            header.setStyleInline(self.allocator, .{ .width = .fill(), .height = .{ .px = 18 }, .margin = .{ .left = 10, .right = 10, .bottom = 7 }, .flex_shrink = 0 });
             try self.panel.appendChild(self.allocator, header);
             try self.rows.append(self.allocator, header);
         }
@@ -12835,21 +12842,17 @@ const MenuHost = struct {
             const host = workspace.registry.get(owner) catch break :blk false;
             break :blk host.pinned;
         } else false else false;
+        var separator_pending = false;
         for (@import("ui/context_menus.zig").items(kind, context), 0..) |item, item_index| {
+            separator_pending = separator_pending or item.separator_before;
             if (!@import("ui/context_menus.zig").isVisible(item.action, context)) continue;
-            const item_label = if (item.action == .pin_host and asset_pinned) "取消置顶" else if (host_asset_menu) switch (item.action) {
-                .clone_host => "复制主机配置",
-                .history => "历史会话",
-                .pin_host => "置顶主机",
-                .move_group => "移动到分组",
-                .delete_host => "删除主机资产",
-                else => item.label,
-            } else item.label;
-            if (item.separator_before and !host_asset_menu) {
-                const line = try ui.box(self.cx, .{ .width = .fill(), .height = .{ .px = 8 }, .margin = ui.Padding.all(4), .flex_shrink = 0 }, .{});
+            const item_label = if (item.action == .pin_host and asset_pinned) "取消置顶" else item.label;
+            if (separator_pending and self.item_rows.items.len != 0) {
+                const line = try ui.boxStyled(self.cx, @import("ui/context_menu_styles.zig").separator, .{});
                 try self.panel.appendChild(self.allocator, line);
                 try self.rows.append(self.allocator, line);
             }
+            separator_pending = false;
             const enabled = @import("ui/context_menus.zig").isEnabled(item.action, context);
             const selected = enabled and self.state.selected_index == item_index;
             const base = try scope.createSignal(ui.BoxStyle, menuRowStyle(selected));
@@ -12869,8 +12872,7 @@ const MenuHost = struct {
             row.setStyleInline(self.allocator, menuRowStyle(selected));
             // Button owns focus, keyboard activation, disabled and pointer
             // behavior. Native visual children express this menu's fixed slots.
-            const window_row = host_asset_menu;
-            const content = try ui.box(self.cx, .{ .position = .absolute, .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 } }, .width = .fill(), .height = .fill(), .direction = .row, .align_items = .center, .gap = if (remote_terminal or local_tab_menu or window_row) 6 else 8, .padding = if (window_row) .{ .left = 6, .right = 6 } else ui.Padding.all(if (local_tab_menu) 6 else if (remote_terminal) 4 else 0) }, .{});
+            const content = try ui.box(self.cx, .{ .position = .absolute, .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 } }, .width = .fill(), .height = .fill(), .direction = .row, .align_items = .center, .gap = 9, .padding = .{ .left = 7, .right = 10 } }, .{});
             row.meta.ownership.meta.test_id = try std.fmt.bufPrint(&item_click.test_id, "context.menu.{s}", .{@tagName(item.action)});
             if (row.behavior.interaction.a11y) |*a11y| a11y.role = .menuitem;
             const host_icon: ?[]const u8 = if (host_asset_menu) switch (item.action) {
@@ -12880,17 +12882,16 @@ const MenuHost = struct {
                 else => null,
             } else null;
             const icon = ui.icons.get(host_icon orelse item.icon) orelse ui.icons.get(menuIconName(item.action)) orelse ui.icons.terminal;
-            const ink = if (item.danger) c.danger_ink else c.fg_1;
-            try content.appendChild(self.allocator, try ui.iconTint(self.cx, icon, if (item.danger) c.danger_ink else c.fg_2, .{ .width = .{ .px = if (local_tab_menu) 16 else if (remote_terminal or window_row) 15 else 14 }, .height = .{ .px = if (local_tab_menu) 16 else if (remote_terminal or window_row) 15 else 14 }, .flex_shrink = 0 }));
-            const label = try ui.text(self.cx, item_label, .{ .font_size = if (local_tab_menu or window_row) 11.5 else if (remote_terminal) 11 else 12, .line_height = if (window_row) 17.0 / 11.5 else if (local_tab_menu) 16.0 / 11.5 else if (remote_terminal) 17.0 / 11.0 else 1.4, .color = ink, .text_overflow = .ellipsis, .selectable = false });
-            label.setStyleInline(self.allocator, if (host_asset_menu) .{ .flex_shrink = 0, .width = .{ .px = 140 } } else .{ .flex_shrink = 1, .width = .{ .grow = .{ .min = 0 } } });
+            const ink = if (!enabled) c.fg_3 else if (item.danger) c.danger_ink else c.fg_1;
+            try content.appendChild(self.allocator, try ui.iconTint(self.cx, icon, if (!enabled or item.danger) ink else c.fg_2, .{ .width = .{ .px = 16 }, .height = .{ .px = 16 }, .flex_shrink = 0 }));
+            const label = try ui.text(self.cx, item_label, .{ .font_size = 12, .line_height = 1.5, .color = ink, .text_overflow = .ellipsis, .selectable = false });
+            label.setStyleInline(self.allocator, .{ .flex_shrink = 1, .width = .{ .grow = .{ .min = 0 } } });
             try content.appendChild(self.allocator, label);
-            if (host_asset_menu) {
-                try content.appendChild(self.allocator, try ui.box(self.cx, .{ .width = .fill(), .height = .{ .px = 1 }, .flex_shrink = 1 }, .{}));
-                const hint = try ui.text(self.cx, if (item.action == .new_tab) "双击" else if (item.action == .move_group) "›" else "", .{ .font_size = 10, .line_height = 1.5, .color = c.fg_2, .selectable = false });
-                hint.setStyleInline(self.allocator, .{ .width = .{ .px = 38 }, .height = .{ .px = 15 }, .flex_shrink = 0 });
-                try content.appendChild(self.allocator, hint);
-            } else if (item.shortcut) |hint| try content.appendChild(self.allocator, try ui.text(self.cx, hint, .{ .font_size = 10, .color = c.fg_3, .selectable = false }));
+            if (item.shortcut) |hint| {
+                const key = try ui.text(self.cx, hint, .{ .font_size = 11, .color = if (enabled) c.fg_2 else c.fg_3, .selectable = false });
+                key.style.flex_shrink = 0;
+                try content.appendChild(self.allocator, key);
+            }
             try row.appendChild(self.allocator, content);
             const mounted_row = row;
             try self.panel.appendChild(self.allocator, mounted_row);
@@ -12902,7 +12903,7 @@ const MenuHost = struct {
 
     fn menuRowStyle(selected: bool) ui.BoxStyle {
         const c = app_theme.current();
-        return .{ .width = .fill(), .height = .{ .px = 30 }, .direction = .row, .align_items = .center, .justify = .start, .gap = 8, .padding = .{}, .background = if (selected) app_theme.popupSelection() else ui.Color.TRANSPARENT, .border = .{ .width = 0, .color = c.border, .radius = 6 }, .flex_shrink = 0 };
+        return .{ .width = .fill(), .height = .{ .px = 28 }, .margin = ui.Padding.symmetric(1, 0), .direction = .row, .align_items = .center, .justify = .start, .gap = 8, .padding = .{}, .background = if (selected) app_theme.popupSelection() else ui.Color.TRANSPARENT, .border = .{ .width = 0, .color = c.border, .radius = 6 }, .flex_shrink = 0 };
     }
     fn menuIconName(action: @import("ui/context_menus.zig").Action) []const u8 {
         return switch (action) {
@@ -13008,7 +13009,7 @@ const MenuHost = struct {
     fn assetActionCompleted(raw: *anyopaque, mode: @import("ui/asset_action_view.zig").Mode) void {
         const self: *MenuHost = @ptrCast(@alignCast(raw));
         if (self.workspace) |workspace| {
-            workspace.status(if (mode == .delete) "主机配置已删除，已打开的会话继续运行" else "主机已移动，已打开的会话继续运行");
+            workspace.status(if (mode == .delete) "主机配置已删除" else "主机已移动");
             if (workspace.sidebar_chrome) |sidebar| sidebar.focusSearchFallback();
         }
     }
@@ -14693,7 +14694,7 @@ const SettingsHost = struct {
             if (btn.behavior.interaction.a11y) |*attrs| attrs.selected = selected;
             const ink = settings_styles.navigationInk(selected);
             try btn.appendChild(self.cx.allocator, try ui.iconTint(self.cx, icons[index], ink, .{ .width = .{ .px = 15 }, .height = .{ .px = 15 }, .flex_shrink = 0 }));
-            try btn.appendChild(self.cx.allocator, try ui.text(self.cx, page.name, .{ .font_size = 12.5, .font_weight = if (selected) @as(u16, 600) else 500, .color = ink }));
+            try btn.appendChild(self.cx.allocator, try ui.text(self.cx, page.name, .{ .font_size = 12, .font_weight = if (selected) @as(u16, 600) else 450, .color = ink }));
             const test_ids = [_][]const u8{ "settings.nav.appearance", "settings.nav.terminal", "settings.nav.keys", "settings.nav.ssh", "settings.nav.transfer", "settings.nav.ai.models", "settings.nav.ai", "settings.nav.ai.children", "settings.nav.ai.context", "settings.nav.plugins", "settings.nav.notifications", "settings.nav.data", "settings.nav.updates" };
             btn.meta.ownership.meta.test_id = test_ids[index];
             try self.nav_list.appendChild(self.cx.allocator, btn);
@@ -16101,15 +16102,13 @@ const AppNavHost = struct {
                 const facts = self.broadcastFacts(group.id) catch return;
                 defer self.allocator.free(facts);
                 const count = if (self.broadcastFor(group.id)) |approval| approval.participantCount(facts) else 0;
-                if (count > 0) {
-                    var buf: [64]u8 = undefined;
-                    const detail = std.fmt.bufPrint(&buf, "广播已开启 · {d} 个参与终端", .{count}) catch return;
-                    mascot.showGlance(which, "输入广播", group.name, detail) catch {};
-                } else {
-                    var buf: [64]u8 = undefined;
-                    const detail = std.fmt.bufPrint(&buf, "广播未开启 · {d} 个组成员", .{group.members.items.len}) catch return;
-                    mascot.showGlance(which, "输入广播", group.name, detail) catch {};
-                }
+                var buf: [96]u8 = undefined;
+                const total = group.members.items.len;
+                const detail = if (count > 0)
+                    std.fmt.bufPrint(&buf, "{d} 个成员 · {d}/{d} 已开启", .{ total, count, total }) catch return
+                else
+                    std.fmt.bufPrint(&buf, "{d} 个成员 · 已关闭", .{total}) catch return;
+                mascot.showGlance(which, "输入广播", group.name, detail) catch {};
             },
             .chain => {
                 const index = workspace.active_tab orelse return;
@@ -18068,7 +18067,7 @@ const AppNavHost = struct {
             };
             const unavailable_reason = if (owner == null) "无终端" else "不可写";
             const endpoint = if (tab.local) "本机 · zsh" else if (tab.host_snapshot) |host| std.fmt.allocPrint(allocator, "{s}@{s}:{d}", .{ host.value.user, host.value.host, host.value.port }) catch return else "无终端服务";
-            members.append(allocator, .{ .id = tab.id, .owner = owner, .name = std.fmt.allocPrint(allocator, "{s} · #{d}", .{ tab.titleSlice(), tab.id }) catch return, .endpoint = endpoint, .source = source, .selected = selected, .available = available, .unavailable_reason = unavailable_reason }) catch return;
+            members.append(allocator, .{ .id = tab.id, .owner = owner, .name = std.fmt.allocPrint(allocator, "{s} #{d}", .{ tab.titleSlice(), tab.id }) catch return, .endpoint = endpoint, .source = source, .selected = selected, .available = available, .unavailable_reason = unavailable_reason }) catch return;
         }
         var hash = std.hash.Wyhash.init(approval.group_id);
         hash.update(group.name);
@@ -18849,6 +18848,7 @@ const WindowPin = struct {
     button: *ui.Node = undefined,
     icon: *ui.Node,
     pinned: bool = false,
+    hint: *ui.Signal([]const u8),
 
     const unpinned_angle: f32 = std.math.pi / 4.0;
 
@@ -18856,7 +18856,7 @@ const WindowPin = struct {
 
     fn mount(cx: *ui.Cx, scope: *ui.Scope) !*WindowPin {
         const icon = try ui.iconTintStyled(cx, ui.icons.pin, app_theme.current().fg_2, .{ .width = .{ .px = 16 }, .height = .{ .px = 16 }, .rotate = unpinned_angle });
-        const self = try scope.createState(WindowPin, .{ .cx = cx, .icon = icon });
+        const self = try scope.createState(WindowPin, .{ .cx = cx, .icon = icon, .hint = try scope.createSignal([]const u8, "窗口置顶") });
         self.button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .a11y_label = "窗口置顶", .on_click = cx.on(WindowPin, self, toggle) }).mount(scope, cx);
         try self.button.appendChild(cx.allocator, icon);
         MistChrome.iconOnly(cx, self.button, icon, null);
@@ -18868,6 +18868,7 @@ const WindowPin = struct {
         const pinned = !self.pinned;
         if (!zw_window_set_pinned(self.cx.native_window_id, pinned)) return;
         self.pinned = pinned;
+        self.hint.set(if (pinned) "取消窗口置顶" else "窗口置顶");
         if (self.button.behavior.interaction.a11y) |*attrs| {
             attrs.pressed = pinned;
             attrs.label = if (pinned) "取消窗口置顶" else "窗口置顶";
@@ -18922,25 +18923,25 @@ fn mountTitleBar(cx: *ui.Cx, scope: *ui.Scope, p: Palette, settings_host: *Setti
     const pin = try WindowPin.mount(cx, scope);
     nav_host.chrome.window_pin = pin;
     try groups[0].appendChild(cx.allocator, pin.button);
-    _ = try @import("ui/control_hint.zig").attach(cx, scope, pin.button, "窗口置顶", .{});
+    _ = try @import("ui/control_hint.zig").attach(cx, scope, pin.button, pin.hint, .{ .toolbar = true });
     const history_button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.history, .icon_size = @as(f32, 16), .icon_tint = icon_tint, .a11y_label = "回看日志", .on_click = cx.on(HistoryHost, history_host, openGlobalHistory) }).mount(scope, cx);
     shell_styles.titleToolbarButton(cx.allocator, history_button);
     history_button.meta.ownership.meta.test_id = "toolbar.history";
     history_host.trigger = history_button;
     try groups[0].appendChild(cx.allocator, history_button);
-    _ = try @import("ui/control_hint.zig").attach(cx, scope, history_button, "回看日志", .{});
+    _ = try @import("ui/control_hint.zig").attach(cx, scope, history_button, "回看日志", .{ .toolbar = true });
     const notification_button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.bell, .icon_size = @as(f32, 16), .icon_tint = icon_tint, .a11y_label = "通知" }).mount(scope, cx);
     shell_styles.titleToolbarButton(cx.allocator, notification_button);
     notification_button.meta.ownership.meta.test_id = "toolbar.notifications";
     nav_host.notification_anchor = notification_button;
     try groups[0].appendChild(cx.allocator, notification_button);
-    _ = try @import("ui/control_hint.zig").attach(cx, scope, notification_button, "通知", .{});
+    _ = try @import("ui/control_hint.zig").attach(cx, scope, notification_button, "通知", .{ .toolbar = true });
     const settings_click = try cx.allocator.create(SettingsNavClick);
     settings_click.* = .{ .host = settings_host, .page_index = 0 };
     const settings_trigger = try titleSettingsIcon(cx, scope, icon_tint, onSettingsTitleClick, @ptrCast(settings_click));
     settings_host.focus_return = settings_trigger;
     try groups[0].appendChild(cx.allocator, settings_trigger);
-    _ = try @import("ui/control_hint.zig").attach(cx, scope, settings_trigger, "偏好设置", .{});
+    _ = try @import("ui/control_hint.zig").attach(cx, scope, settings_trigger, "偏好设置", .{ .toolbar = true });
     // Transfer/session controls remain owned by their real hosts; the mascot
     // island reparents their existing trigger nodes later.
     const xfer_click = try cx.allocator.create(NavClick);
@@ -18952,8 +18953,8 @@ fn mountTitleBar(cx: *ui.Cx, scope: *ui.Scope, p: Palette, settings_host: *Setti
     shell_styles.titleToolbarButton(cx.allocator, tab_add);
     tab_add.meta.ownership.meta.test_id = "toolbar.new_session";
     nav_host.session_menu_anchor = tab_add;
-    try controls.appendChild(cx.allocator, tab_add);
-    _ = try @import("ui/control_hint.zig").attach(cx, scope, tab_add, "新建会话", .{});
+    try controls.insertChildBefore(cx.allocator, tab_add, actions);
+    _ = try @import("ui/control_hint.zig").attach(cx, scope, tab_add, "新建会话", .{ .toolbar = true });
     nav_host.mist.?.new_session = tab_add;
     nav_host.mist.?.host_bar = bar;
     return bar;
@@ -19534,8 +19535,8 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     menu_host.panel = menu_panel;
     menu_host.chrome = menu_popover.chrome;
     menu_host.scope = menu_popover.scope;
-    menu_popover.chrome.setStyleInline(cx.allocator, .{ .padding = ui.Padding.all(14), .gap = 1, .background = app_theme.current().overlay, .border = .{ .width = 0, .color = p.border, .radius = 14 } });
-    menu_panel.style.gap = 1;
+    menu_popover.chrome.setStyleInline(cx.allocator, .{ .padding = ui.Padding.symmetric(9, 8), .gap = 0, .background = app_theme.current().overlay, .border = .{ .width = 0, .color = p.border, .radius = 12 } });
+    menu_panel.style.gap = 0;
     menu_popover.chrome.meta.ownership.meta.test_id = "context.menu";
     menu_panel.behavior.events.event_context = @ptrCast(menu_host);
     menu_panel.behavior.events.on_event_capture = MenuHost.onEvent;
@@ -19999,6 +20000,7 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
         // V0.8: session/task controls live on the mascot island, not the top bar.
         const theme_anchor = if (settings_host.focus_return) |node| @import("ui/control_hint.zig").slotIn(chrome.groups[0], node) else null;
         try chrome.groups[0].insertChildBefore(cx.allocator, c.theme_button, theme_anchor);
+        _ = try @import("ui/control_hint.zig").attach(cx, scope, c.theme_button, "全局主题", .{ .toolbar = true });
 
         // A single mascot tool presents both owner scopes. The old status-bar
         // buttons remain on hidden legacy bars, never in the workspace toolbar.
@@ -20827,7 +20829,10 @@ const TransferHost = struct {
         last_fingerprint: ?u64 = null,
     };
 
+    const PtyStamp = struct { input: u64, output: u64, local: bool };
     const CommandPicker = struct {
+        pty: ?PtyStamp = null,
+        pending_route: ?PtyStamp = null,
         owner: @import("host/identity.zig").SessionHandle,
         operation: @import("host/operation.zig").OperationKey,
         transfer_revision: u64,
@@ -20893,12 +20898,82 @@ const TransferHost = struct {
         try @import("host/terminal_execution.zig").requireConnectedFileTarget(owner, try service.executionSnapshot());
     }
 
+    fn transferView(self: *TransferHost, owner: @import("host/identity.zig").SessionHandle) !*TerminalViewNode {
+        for (self.workspace.tabs.items) |tab| {
+            if (tab.closing or tab.archived or tab.failed) continue;
+            if (tab.terminal) |*view| if (view.commandRecordOwner()) |current| {
+                if (current.eql(owner)) return view;
+            };
+        }
+        return error.TransferOwnerExpired;
+    }
+
+    fn displayedStamp(view: *TerminalViewNode, owner: @import("host/identity.zig").SessionHandle) !PtyStamp {
+        const frame = view.terminalSnapshot(owner) orelse return error.TransferTargetChanged;
+        if (frame.read_only) return error.UnsupportedInteraction;
+        return .{ .input = frame.input_revision, .output = frame.output_sequence, .local = view.worker == null };
+    }
+
+    fn resolvePickerRoute(self: *TransferHost, request: *CommandPicker) !void {
+        if (request.pending_route) |stamp| {
+            const view = try self.transferView(request.owner);
+            if (!std.meta.eql(stamp, try displayedStamp(view, request.owner))) return error.TransferTargetChanged;
+            request.pty = try self.ptyStamp(request.owner);
+            request.pending_route = null;
+        }
+        try self.validatePicker(request.*);
+    }
+
+    fn ptyStamp(self: *TransferHost, owner: @import("host/identity.zig").SessionHandle) !?PtyStamp {
+        const view = try self.transferView(owner);
+        const svc = try view.transferService(owner);
+        const state = try svc.executionSnapshot();
+        if (!state.owner.eql(owner)) return error.TransferTargetChanged;
+        const local = view.worker == null;
+        if (local) {
+            if (!state.foreground_ssh) return error.TransferTargetChanged;
+        } else if (state.shell_switch.pending) {
+            if (state.shell_switch.kind != .ssh) return error.NestedShellFileTransferUnsupported;
+        } else if (state.shell.depth == 0) {
+            try @import("host/terminal_execution.zig").requireConnectedFileTarget(owner, state);
+            return null;
+        }
+        if (!view.line.atLineStart()) return error.UnsupportedInteraction;
+        return try displayedStamp(view, owner);
+    }
+
+    fn enqueuePty(self: *TransferHost, request: CommandPicker, spec: transfer_mod.JobSpec) !transfer_mod.JobId {
+        const stamp = request.pty.?;
+        const service = try (try self.transferView(request.owner)).transferService(request.owner);
+        const upload = spec.direction == .upload;
+        const name = std.fs.path.basename(spec.sources[0]);
+        if (name.len == 0 or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) return error.InvalidPath;
+        const path = if (upload) try self.allocator.dupe(u8, spec.sources[0]) else try std.fs.path.join(self.allocator, &.{ spec.local_dir, name });
+        defer self.allocator.free(path);
+        try self.tasks.job_owners.ensureUnusedCapacity(self.allocator, 1);
+        const h = try @import("transfer/pty_channel.zig").Handle.create(std.heap.smp_allocator, self.cx.io, upload, path, if (upload) name else spec.sources[0], stamp.input, stamp.output);
+        defer h.release();
+        try service.startPtyTransfer(h);
+        errdefer h.cancel();
+        const id = try self.manager.enqueuePty(spec, h);
+        self.tasks.job_owners.appendAssumeCapacity(.{ .job = id, .owner = request.owner });
+        self.last_job = id;
+        h.armed.store(true, .release);
+        self.cx.scheduleRedrawAfterNs(16 * std.time.ns_per_ms);
+        return id;
+    }
+
     fn validatePicker(self: *TransferHost, request: CommandPicker) !void {
         const state = self.application.sessions.queryState(request.owner) orelse return error.TransferOwnerExpired;
         const capabilities = (try self.application.sessions.capabilitySnapshot(request.owner)) orelse return error.TransferOwnerExpired;
         if (state.lifecycle != .attached) return error.TransferSessionNotAttached;
         if (!state.create_operation.eql(request.operation)) return error.TransferOwnerExpired;
         if ((self.application.sessions.transferSelectionRevision(request.owner) orelse return error.TransferOwnerExpired) != request.transfer_revision) return error.StaleCapabilityRevision;
+        if (request.pty) |stamp| {
+            const current = try self.ptyStamp(request.owner) orelse return error.TransferTargetChanged;
+            if (!std.meta.eql(current, stamp)) return error.TransferTargetChanged;
+            if (stamp.local) return;
+        }
         // The SSH transfer service is opened lazily after selection. Require
         // declaration and authorization here, not an already-open SFTP channel.
         const transfer_capability = for (capabilities.services) |service| {
@@ -20907,7 +20982,7 @@ const TransferHost = struct {
         if (!transfer_capability.declared or !transfer_capability.authorized) return error.TransferNotAuthorized;
         const tab = self.workspace.sessionTab(self.application.legacyForHandle(request.owner) orelse return error.TransferOwnerExpired) orelse return error.TransferOwnerExpired;
         if (tab.closing or tab.archived or tab.failed or tab.runtime == null) return error.TransferOwnerExpired;
-        try self.validateTerminalTransferTarget(request.owner);
+        if (request.pty == null) try self.validateTerminalTransferTarget(request.owner);
     }
 
     fn requestCommandTransfer(self: *TransferHost, index: usize, mode: transfer_panel_mod.Data.Mode, source: ?[]const u8) !void {
@@ -20918,7 +20993,8 @@ const TransferHost = struct {
         };
         const state = self.application.sessions.queryState(owner) orelse return error.TransferOwnerExpired;
         const transfer_revision = self.application.sessions.transferSelectionRevision(owner) orelse return error.TransferOwnerExpired;
-        const request: CommandPicker = .{
+        var request: CommandPicker = .{
+            .pending_route = try displayedStamp(try self.transferView(owner), owner),
             .owner = owner,
             .operation = state.create_operation,
             .transfer_revision = transfer_revision,
@@ -20929,7 +21005,7 @@ const TransferHost = struct {
             .requested_frame = self.cx.frame_count,
         };
         errdefer self.allocator.free(request.source);
-        self.validatePicker(request) catch |err| {
+        self.resolvePickerRoute(&request) catch |err| {
             // A worker lock miss is not a target change. Keep the original
             // request queued and validate it before presenting the chooser.
             if (err != error.WorkerBusy) return err;
@@ -20944,7 +21020,9 @@ const TransferHost = struct {
     fn beginCommandSheet(self: *TransferHost, request: CommandPicker, remote_dir: []const u8) !void {
         const cwd = try self.allocator.dupe(u8, remote_dir);
         errdefer self.allocator.free(cwd);
+        const notice = "请确认当前终端停在目标主机的空提示符。传输将临时运行 Python 3 并占用终端，不覆盖同名文件。";
         const sheet = if (request.mode == .upload) upload: {
+            if (request.pty != null) break :upload try FileSheet.begin(self.cx, .{ .kind = .file, .title = "上传到当前终端的工作目录", .prompt = "上传", .message = notice, .initial = request.source });
             const tab = self.workspace.sessionTab(self.application.legacyForHandle(request.owner) orelse return error.TransferOwnerExpired) orelse return error.TransferOwnerExpired;
             const target = if (tab.host_snapshot) |snapshot| snapshot.value.name else tab.titleSlice();
             const message = try self.allocator.printSentinel("上传到 {s}：{s}", .{ target, remote_dir }, 0);
@@ -20955,6 +21033,7 @@ const TransferHost = struct {
             defer self.allocator.free(home);
             const initial = try @import("config/transfer_defaults.zig").downloadDirectory(self.allocator, self.workspace.app_config.transfer.download_dir, home);
             defer self.allocator.free(initial);
+            if (request.pty != null) break :download try FileSheet.begin(self.cx, .{ .kind = .folder, .title = "从当前终端下载到文件夹", .prompt = "下载", .message = notice, .initial = initial });
             var arena = std.heap.ArenaAllocator.init(self.allocator);
             defer arena.deinit();
             const a = arena.allocator();
@@ -20968,20 +21047,19 @@ const TransferHost = struct {
         self.cx.scheduleRedrawAfterNs(50 * std.time.ns_per_ms);
     }
 
-    fn completeCommandPicker(self: *TransferHost, request: CommandPicker, count: usize) !?[]u8 {
+    fn completeCommandPicker(self: *TransferHost, request: CommandPicker, count: usize, fixture: ?[]const u8) !?[]u8 {
         try self.validatePicker(request);
         if (count == 0) return null;
-        const native = request.native.?;
-        const remote_dir = native.cwd;
+        const remote_dir = if (request.pty != null) "当前 Shell 工作目录" else request.native.?.cwd;
         const policy = self.workspace.app_config.transfer;
         var files: PickedFiles = .{ .allocator = self.allocator };
         defer files.deinit();
         var buffer: [4096]u8 = undefined;
         const local_dir: []const u8 = if (request.mode == .upload) upload: {
             if (count > transfer_panel_mod.max_sources) return error.TooManySources;
-            for (0..count) |index| try files.append(try native.sheet.path(index, &buffer));
+            for (0..count) |index| try files.append(fixture orelse try request.native.?.sheet.path(index, &buffer));
             break :upload "";
-        } else try native.sheet.path(0, &buffer);
+        } else fixture orelse try request.native.?.sheet.path(0, &buffer);
         const sources: []const []const u8 = if (request.mode == .upload) files.paths.items else &.{request.source};
         if (request.mode == .upload) if (request.command_id) |id| {
             for (self.workspace.tabs.items) |tab| {
@@ -21010,7 +21088,7 @@ const TransferHost = struct {
         // Reserve the receipt before accepting IO: a successful enqueue must
         // always remain associated with its original terminal command.
         if (request.command_id != null) try self.command_transfers.ensureUnusedCapacity(self.allocator, 1);
-        const job = try self.enqueueSessionTransfer(request.owner, spec);
+        const job = if (request.pty != null) try self.enqueuePty(request, spec) else try self.enqueueSessionTransfer(request.owner, spec);
         self.panel.hide();
         if (request.command_id) |command_id| self.command_transfers.appendAssumeCapacity(.{ .owner = request.owner, .command_id = command_id, .job = job });
         return message;
@@ -21027,6 +21105,19 @@ const TransferHost = struct {
         }
     }
 
+    fn ptyFixture(self: *TransferHost, request: CommandPicker) !?[]u8 {
+        if (comptime !application_test_mode) return null;
+        if (request.pty == null) return null;
+        const path = std.c.getenv(if (request.mode == .upload) "ZW_TEST_PTY_UPLOAD_FILE" else "ZW_TEST_PTY_DOWNLOAD_DIRECTORY") orelse return null;
+        const data = std.mem.span(std.c.getenv("ZEROWORK_DATA_DIR") orelse return error.InvalidFixture);
+        const rpc = std.mem.span(std.c.getenv("ZENIT_E2E_FILE_RPC_DIR") orelse return error.InvalidFixture);
+        const root = std.fs.path.dirname(data) orelse return error.InvalidFixture;
+        const actual = try std.Io.Dir.cwd().realPathFileAlloc(self.cx.io, std.mem.span(path), self.allocator);
+        errdefer self.allocator.free(actual);
+        if (!std.mem.startsWith(u8, root, "/private/tmp/zw-") or !std.mem.eql(u8, std.fs.path.dirname(rpc) orelse "", root) or !std.mem.eql(u8, std.fs.path.dirname(actual) orelse "", root)) return error.InvalidFixture;
+        return actual;
+    }
+
     fn pollCommandPicker(self: *TransferHost) void {
         if (self.command_picker == null) {
             var next = self.command_picker_queue.take(self.panel_picker != null) orelse return;
@@ -21034,12 +21125,12 @@ const TransferHost = struct {
             next.started = wallClockMsTransfer();
             self.command_picker = next;
         }
-        const request = self.command_picker.?;
+        var request = self.command_picker.?;
         if (self.cx.frame_count <= request.requested_frame +| 1) {
             self.cx.scheduleRedrawAfterNs(16 * std.time.ns_per_ms);
             return;
         }
-        self.validatePicker(request) catch |err| {
+        self.resolvePickerRoute(&request) catch |err| {
             if (err == error.WorkerBusy) {
                 self.cx.scheduleRedrawAfterNs(50 * std.time.ns_per_ms);
                 return;
@@ -21048,12 +21139,19 @@ const TransferHost = struct {
             self.disposeCommandPicker();
             return;
         };
-        if (request.native) |native| {
-            const count = native.sheet.count() orelse {
+        self.command_picker = request;
+        const fixture = self.ptyFixture(request) catch {
+            self.finishPicker(request, .failure, "无效测试路径");
+            self.disposeCommandPicker();
+            return;
+        };
+        defer if (fixture) |path| self.allocator.free(path);
+        if (request.native != null or fixture != null) {
+            const count: usize = if (fixture != null) 1 else request.native.?.sheet.count() orelse {
                 self.cx.scheduleRedrawAfterNs(50 * std.time.ns_per_ms);
                 return;
             };
-            const message = self.completeCommandPicker(request, count) catch |err| {
+            const message = self.completeCommandPicker(request, count, fixture) catch |err| {
                 if (err == error.WorkerBusy) {
                     // The selected paths stay owned by the same native sheet;
                     // retry the receipt without asking the user to select again.
@@ -21071,7 +21169,7 @@ const TransferHost = struct {
         }
         var cwd: ?[]u8 = null;
         defer if (cwd) |value| self.allocator.free(value);
-        if (request.mode == .upload or !std.fs.path.isAbsolute(request.source)) {
+        if (request.pty == null and (request.mode == .upload or !std.fs.path.isAbsolute(request.source))) {
             const tab = self.workspace.sessionTab(self.application.legacyForHandle(request.owner).?).?;
             if (!request.cwd_requested) {
                 // A try-lock miss accepts no bytes. Retry on a later frame, never
@@ -21696,6 +21794,10 @@ const TransferHost = struct {
                 if (progress.job_cleanup == .unknown) return .unknown;
                 if (progress.job_cleanup != .released) return .awaiting;
                 continue;
+            }
+            if (progress.pty) {
+                try self.manager.cancel(progress.job);
+                return .awaiting;
             }
             has_jobs = true;
             if (progress.state == .running or progress.state == .queued or progress.state == .retry_wait) try self.manager.pause(progress.job);
@@ -22603,7 +22705,7 @@ const TransferHost = struct {
                 _ = self.command_transfers.orderedRemove(i);
                 continue;
             };
-            var buffer: [8192]u8 = undefined;
+            var buffer: [9216]u8 = undefined;
             const status = @import("transfer/progress_display.zig").commandStatus(&buffer, progress, spec.direction, if (spec.direction == .upload) spec.remote_dir else spec.local_dir, transfer_manager_view.progressDetail(progress)) catch {
                 i += 1;
                 continue;

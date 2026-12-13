@@ -2,25 +2,24 @@ const ui = @import("ui");
 pub const theme = @import("app_theme.zig");
 pub const ButtonStyle = @FieldType(ui.widgets.ControlShellConfig, "style");
 
-// Bridge 274:912835 / 358:1425300, live 360x260 content-hug card.
 pub const width: f32 = 344;
-pub const row_height: f32 = 36;
+pub const row_height: f32 = 34;
 pub const row_gap: f32 = 0;
-pub const visible_rows: usize = 10;
-pub const fixed_height: f32 = 78 + 9 + @import("theme_browser.zig").fixed_height; // chrome, header, filters and feedback
+pub const visible_rows: usize = 9;
+pub const fixed_height: f32 = 28 + 26 + 2 * 9 + @import("theme_browser.zig").fixed_height;
 
 pub fn panel() ui.BoxStyle {
     const c = theme.current();
-    return .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .padding = ui.Padding.all(14), .background = c.overlay, .glass = theme.popoverGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 14 }, .shadow = .{ .offset_y = 24, .blur = 32, .color = c.shadow }, .overflow_hidden = true };
+    return .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .padding = ui.Padding.all(14), .background = c.overlay, .glass = theme.popoverGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 12 }, .shadow = .{ .offset_y = 24, .blur = 32, .color = c.shadow }, .overflow_hidden = true };
 }
 pub fn content() ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .gap = 9, .min_height = 0 };
 }
 pub fn header() ui.BoxStyle {
-    return .{ .width = .fill(), .height = .{ .px = 30 }, .direction = .row, .align_items = .center, .gap = 6, .flex_shrink = 0 };
+    return .{ .width = .fill(), .height = .{ .px = 26 }, .direction = .row, .align_items = .center, .gap = 6, .flex_shrink = 0 };
 }
 pub fn title() ui.TextStyle {
-    return .{ .font_size = 13, .font_weight = 700, .line_height = 20.0 / 13.0, .color = theme.current().fg_1, .selectable = false };
+    return .{ .font_size = 13, .font_weight = 600, .line_height = 20.0 / 13.0, .color = theme.current().fg_1, .selectable = false };
 }
 pub fn body() ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .gap = row_gap, .min_height = 0 };
@@ -42,7 +41,7 @@ pub fn passiveRow() ui.BoxStyle {
     return result;
 }
 pub fn label() ui.TextStyle {
-    return .{ .font_size = 11, .line_height = 16.0 / 11.0, .color = theme.current().fg_1, .text_overflow = .ellipsis, .selectable = false };
+    return .{ .font_size = 12, .line_height = 16.0 / 12.0, .color = theme.current().fg_1, .text_overflow = .ellipsis, .selectable = false };
 }
 pub fn tag() ui.TextStyle {
     return .{ .font_size = 10.5, .font_weight = 500, .line_height = 16.0 / 10.5, .color = theme.current().accent_ink, .text_align = .end, .selectable = false };
@@ -58,7 +57,7 @@ pub fn icon(size: f32) ui.Style {
 }
 pub fn fade() ui.BoxStyle {
     const c = theme.current();
-    return .{ .width = .fill(), .height = .{ .px = 72 }, .position = .absolute, .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 }, .right = .{ .px = 0 } }, .gradient = .{ .from = c.well_border.withAlpha(48), .to = ui.Color.lerp(c.surface_1, c.overlay, 0.6) }, .border = .{ .radius = 14 }, .hit_behavior = .pass_through, .z_index = -1 };
+    return .{ .width = .fill(), .height = .{ .px = 72 }, .position = .absolute, .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 }, .right = .{ .px = 0 } }, .gradient = .{ .from = c.well_border.withAlpha(48), .to = ui.Color.lerp(c.surface_1, c.overlay, 0.6) }, .border = .{ .radius = 12 }, .hit_behavior = .pass_through, .z_index = -1 };
 }
 pub fn scrollHint(left: f32) ui.BoxStyle {
     return .{ .width = .{ .px = 12 }, .height = .{ .px = 12 }, .position = .absolute, .inset = .{ .left = .{ .px = left }, .bottom = .{ .px = 0 } }, .hit_behavior = .pass_through };
@@ -70,7 +69,7 @@ pub fn rgba(value: u32) ui.Color {
     return ui.Color.rgba(@truncate(value >> 24), @truncate(value >> 16), @truncate(value >> 8), @truncate(value));
 }
 /// Compact card mirroring the Settings theme strip: the real background, the
-/// sidebar strip and the palette bars, scaled for the 36pt row.
+/// sidebar strip and the palette bars, scaled for the 34pt row.
 pub const preview_width: f32 = 28;
 pub const preview_height: f32 = 18;
 pub fn previewCard(background: ui.Color) ui.BoxStyle {
@@ -94,5 +93,5 @@ pub fn previewThumbnail(cx: *ui.Cx, record: *const @import("../config/theme_regi
     return preview;
 }
 pub fn appearanceLabel() ui.TextStyle {
-    return .{ .font_size = 10, .line_height = 1.4, .color = theme.current().fg_2, .selectable = false };
+    return .{ .font_size = 11, .line_height = 1.4, .color = theme.current().fg_2, .selectable = false };
 }

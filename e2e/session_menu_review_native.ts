@@ -20,14 +20,14 @@ async function closeProgress(){await sleep(500);if((await nodes('connection.prog
 const report:any={checks:[],captures:[]};
 try{
  await waitForServerReady();await resizeWindow(1440,900);await sleep(250);
- await click('toolbar.quick_connect');assert((await nodes('quick.query')).length);await cap('quick-default');
+ await key('p',{cmd:true});await sleep(120);assert((await nodes('quick.query')).length);await cap('quick-default');
  await click('quick.query');await type_('review-host-03');await sleep(120);assert.equal((await nodes('quick.saved.row')).length,1);await cap('quick-filtered');await click('quick.close');
  await click('toolbar.new_session');assert.equal((await nodes('session.menu.saved')).length,0);await cap('plus-initial');
- const more=await screenPos('session.menu.more');await mouseMove(more.x+more.w/2,more.y+more.h/2);await sleep(150);assert.equal((await nodes('session.menu.more.host')).length,0,'More must start empty when no host was opened');await cap('plus-more-empty');
+ assert.equal((await nodes('session.menu.more')).length,0,'Hide More until a fourth recent connection exists');assert.equal((await nodes('session.menu.empty')).length,0);
  await key('escape');await key('escape');
- report.checks.push('Toolbar lightning opens searchable original quick-connect, never the connection editor; + shows recent-only menu and More.');
+ report.checks.push('Cmd+P opens quick connect. The new session menu omits empty recent sections.');
  for(let i=0;i<5;i++){
-  await click('toolbar.quick_connect');await sleep(120);
+  await key('p',{cmd:true});await sleep(120);await sleep(120);
   const rows=await nodes('quick.saved.row'),row=rows[i];assert(row);await clickAt(row.rect.x+row.rect.w/2,row.rect.y+row.rect.h/2);await closeProgress();
  }
  await click('toolbar.new_session');assert.equal((await nodes('session.menu.more.host')).length,0,'More must reopen collapsed');const recent=await nodes('session.menu.saved');assert.equal(recent.length,3);assert.deepEqual(recent.map(text),['review-host-05','review-host-04','review-host-03']);await cap('plus-recent-three');

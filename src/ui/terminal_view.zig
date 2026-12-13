@@ -211,6 +211,7 @@ pub const TerminalViewNode = struct {
     trusted_operation: u64 = 0,
     trusted_action: ?enum { history, begin, end, literal } = null,
     trusted_lease: u64 = 0,
+    local_ssh_palette: bool = false,
     trusted_execute: bool = false,
     trusted_submit: bool = false,
     trusted_literal_token: u64 = 0,
@@ -2599,7 +2600,7 @@ pub const TerminalViewNode = struct {
                 .execute => self.commitPaletteCommand(true),
                 .close => {
                     self.closeCommandPalette();
-                    if (self.worker == null) self.requestTrusted(.end, "") catch |err| surface.showError(err);
+                    if (self.trusted_lease != 0) self.requestTrusted(.end, "") catch |err| surface.showError(err);
                 },
                 .none => self.refreshCommandPaletteSelection(),
                 .forward, .escape_at => return true,
@@ -2638,28 +2639,24 @@ pub const TerminalViewNode = struct {
         // OSC 133 prompt markers are optional on SSH shells (ordinary bash
         // does not emit them). Keep the observed empty-line trigger while
         // excluding terminal application modes, as in the legacy input path.
-        if (self.worker != null and self.tombstone.allowsRemoteInput() and !self.palette.isOpen() and
+        if (!self.palette.isOpen() and
             text.len > 0 and text[0] == '@' and !containsControlByte(text) and
             self.remote_input_context.prompt_editing and !self.remote_input_context.alternate_screen and
             surface.snapshot != null and !surface.snapshot.?.read_only and
-            !surface.snapshot.?.projection.modes.alternate_screen and !surface.snapshot.?.projection.modes.application_cursor and
-            surface.snapshot.?.projection.modes.mouse_tracking == .none and self.sshCommandAtLineStart())
+            completion_input.observable(surface.snapshot.?.projection) and
+            (if (self.worker != null) self.tombstone.allowsRemoteInput() and self.sshCommandAtLineStart() else self.localSshAtLineStart()))
         {
             self.hideCommandMessage();
-            self.openCommandPalette();
-            if (text.len > 1) {
-                _ = self.palette.handleChar(self.cx.allocator, text[1..]);
-                self.refreshCommandPaletteRows();
-            }
+            self.openPaletteForShell(self.worker == null);
+            if (text.len > 1) return serviceEditText(self, text[1..]);
             return true;
         }
         if (self.palette.isOpen()) {
-            if (self.worker != null or self.clientCommandsOffline()) {
-                switch (self.palette.handleChar(self.cx.allocator, text)) {
-                    .filtered => self.refreshCommandPaletteRows(),
-                    .escape_at => surface.queueText("@") catch |err| surface.showError(err),
-                    .none => {},
-                }
+            if (self.worker != null or self.local_ssh_palette or self.clientCommandsOffline()) {
+                if (self.palette.query.items.len == 0 and std.mem.startsWith(u8, text, "@")) {
+                    self.closeCommandPalette();
+                    surface.queueText(text) catch |err| surface.showError(err);
+                } else if (self.palette.handleChar(self.cx.allocator, text) == .filtered) self.refreshCommandPaletteRows();
                 return true;
             }
             if (self.palette.query.items.len == 0 and text.len > 0 and text[0] == '@') {
@@ -2700,6 +2697,22 @@ pub const TerminalViewNode = struct {
         self.completion.dismiss();
         self.renderCompletion();
         return false;
+    }
+
+    fn localSshAtLineStart(self: *TerminalViewNode) bool {
+        // The parent ZLE cannot grant an editor lease inside ssh. Require
+        // independent shell editing evidence so login questions pass through.
+        const surface = self.terminal_surface.?;
+        const projection = surface.snapshot.?.projection;
+        if (!self.line.atLineStart() or !self.inputAssistContextAllowed() or self.trusted_lease != 0 or
+            surface.control_grant != null or (!projection.modes.bracketed_paste and !projection.at_prompt)) return false;
+        return self.hasLocalSshForeground();
+    }
+
+    fn hasLocalSshForeground(self: *TerminalViewNode) bool {
+        const surface = self.terminal_surface orelse return false;
+        const state = surface.service.executionSnapshot() catch return false;
+        return state.owner.eql(surface.owner) and state.foreground_ssh and state.grant == null;
     }
 
     fn sshCommandAtLineStart(self: *TerminalViewNode) bool {
@@ -2941,20 +2954,27 @@ pub const TerminalViewNode = struct {
         // never interrupts IME, paste confirmation, replay or an input lease.
         if (self.archive_read_only or self.history.selected != null or self.preedit != null or
             self.paste_confirmation_pending or self.pending_paste != null) return false;
-        if (self.worker == null and !self.clientCommandsOffline()) return false;
+        const local_ssh = self.worker == null and !self.clientCommandsOffline();
+        if (local_ssh and (self.trusted_action != null or self.trusted_lease != 0 or !self.hasLocalSshForeground())) return false;
         if (self.terminal_surface) |surface| {
             if (surface.preedit.len != 0 or surface.pending_paste != null or surface.paste_requested != null or surface.control_grant != null) return false;
             if (surface.snapshot) |snapshot| if (snapshot.read_only) return false;
         }
         if (!self.palette.isOpen() and !self.local_editor.active) {
             self.hideCommandMessage();
-            self.openCommandPalette();
+            self.openPaletteForShell(local_ssh);
             self.renderLocalInput();
         }
         return true;
     }
 
     fn openCommandPalette(self: *TerminalViewNode) void {
+        self.openPaletteForShell(false);
+    }
+
+    fn openPaletteForShell(self: *TerminalViewNode, local_ssh: bool) void {
+        self.local_ssh_palette = local_ssh;
+        self.palette.foreground_ssh = local_ssh;
         self.completion.dismiss();
         self.renderCompletion();
         self.palette.local_session = self.terminal_surface != null and self.worker == null;
@@ -3150,7 +3170,7 @@ pub const TerminalViewNode = struct {
         self.active_command_record = null;
         const parsed = builtin_commands.parse(self.local_editor.text.items);
         switch (parsed) {
-            .upload, .download, .socks => if (self.terminal_surface != null and self.worker == null) {
+            .upload, .download, .socks => if (self.terminal_surface != null and self.worker == null and (parsed == .socks or !self.local_ssh_palette)) {
                 self.showCommandMessage("此指令仅支持 SSH 会话，本地终端不支持上传、下载或 SOCKS 转发。");
                 return;
             },
@@ -3177,7 +3197,7 @@ pub const TerminalViewNode = struct {
             else => {},
         }
         self.hideCommandMessage();
-        if (self.worker != null or self.clientCommandsOffline()) {
+        if (self.worker != null or self.local_ssh_palette or self.clientCommandsOffline()) {
             self.executeLocalCommandChecked();
             return;
         }
@@ -3242,6 +3262,12 @@ pub const TerminalViewNode = struct {
     }
 
     pub const CommandRecordState = @import("terminal_document.zig").State;
+    pub fn transferService(self: *TerminalViewNode, owner: SessionHandle) !terminal_service.Service {
+        const surface = self.terminal_surface orelse return error.TransferOwnerExpired;
+        if (!surface.owner.eql(owner) or self.archive_read_only or self.history.selected != null) return error.TransferOwnerExpired;
+        return surface.service;
+    }
+
     pub fn commandRecordOwner(self: *TerminalViewNode) ?SessionHandle {
         return if (self.terminal_surface) |surface| surface.owner else if (self.legacy_document) |doc| doc.owner else null;
     }
@@ -3581,6 +3607,7 @@ pub const TerminalViewNode = struct {
         defer self.renderParameterCandidates();
         if (self.terminal_surface) |surface| surface.setCommandCaret(self.localInputCaretAdvance());
         if (!self.local_editor.active and !self.palette.isOpen()) {
+            self.local_ssh_palette = false;
             // Inline hints belong to the draft; never leave them over output.
             if (self.terminal_surface != null or self.legacy_document != null) self.hideCommandMessage();
             const visible = self.local_input_node.style.display != .none;
@@ -4002,6 +4029,7 @@ pub const TerminalViewNode = struct {
         self.trusted_action = null;
         self.trusted_lease = 0;
         self.trusted_execute = false;
+        self.local_ssh_palette = false;
         self.trusted_literal_token = 0;
         self.trusted_suppressed = null;
         self.history_edit_barrier = null;
@@ -8059,6 +8087,49 @@ test "terminal prepared font preserves fixed columns across colored SGR runs" {
     try std.testing.expect(found >= 3);
 }
 
+test "builtin command SSH surface dispatches typed @up with application cursor keys at a shell prompt" {
+    const fixture = @import("terminal_surface_tests.zig");
+    var transport: fixture.FakeTransport = undefined;
+    try transport.init(12, 80);
+    defer transport.deinit();
+    var worker: ClipboardTestWorker = .{};
+    try worker.init();
+    defer worker.deinit();
+    const cx = try ui.Cx.init(std.testing.allocator, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(900, 500);
+    var view = try TerminalViewNode.mount(cx);
+    cx.root = view.root;
+    defer view.releaseBuffers(cx);
+    view.bindWorker(worker.presentation());
+    try view.bindTerminalService(transport.service());
+    cx.setFocus(view.root);
+    _ = cx.render();
+    const Observer = struct {
+        uploads: usize = 0,
+        fn command(raw: ?*anyopaque, text: []const u8, executed: bool) void {
+            const self: *@This() = @ptrCast(@alignCast(raw.?));
+            if (executed and std.mem.eql(u8, text, "@up")) self.uploads += 1;
+        }
+    };
+    var observer: Observer = .{};
+    view.palette_observer = .{ .context = &observer, .on_command = Observer.command };
+    for ([_][]const u8{
+        "$ \x1b[?1h\x1b[?2004h",
+        "\x1b[?2004l\r\n\x1b]133;A\x07$ \x1b]133;B\x07",
+    }, 1..) |prompt, count| {
+        _ = try transport.vt.feed(prompt);
+        _ = try view.refreshTerminalService(fixture.owner, true);
+        cx.handleTextInput("@");
+        try std.testing.expect(view.palette.isOpen());
+        cx.handleTextInput("u");
+        cx.handleTextInput("p");
+        cx.handleKeyDown(.@"return", .{});
+        try std.testing.expectEqual(count, observer.uploads);
+        try std.testing.expectEqualStrings("", transport.written.items);
+    }
+}
+
 test "builtin command SSH surface works without prompt markers and preserves shell input gates" {
     const fixture = @import("terminal_surface_tests.zig");
     var transport: fixture.FakeTransport = undefined;
@@ -8123,6 +8194,57 @@ test "builtin command SSH surface works without prompt markers and preserves she
     view.terminal_surface.?.snapshot.?.read_only = true;
     try std.testing.expect(!TerminalViewNode.serviceEditText(&view, "@"));
     try std.testing.expectEqualStrings("echo ", transport.written.items);
+}
+
+test "builtin command local PTY routes only foreground SSH shell input without an editor lease" {
+    const fixture = @import("terminal_surface_tests.zig");
+    var transport: fixture.FakeTransport = undefined;
+    try transport.init(12, 80);
+    defer transport.deinit();
+    const cx = try ui.Cx.init(std.testing.allocator, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(900, 500);
+    var view = try TerminalViewNode.mount(cx);
+    cx.root = view.root;
+    defer view.releaseBuffers(cx);
+    try view.bindTerminalService(transport.service());
+    cx.setFocus(view.root);
+    _ = cx.render();
+    transport.execution = .{ .owner = fixture.owner, .foreground_ssh = true };
+    _ = try transport.vt.feed("Password: ");
+    _ = try view.refreshTerminalService(fixture.owner, true);
+    try std.testing.expect(!TerminalViewNode.serviceEditText(&view, "@"));
+    try std.testing.expect(view.openExplicitCommandPalette());
+    cx.handleKeyDown(.escape, .{});
+    try std.testing.expect(!view.local_ssh_palette);
+    _ = try transport.vt.feed("\r\nnode% \x1b[?1h\x1b[?2004h");
+    _ = try view.refreshTerminalService(fixture.owner, true);
+    transport.execution.?.foreground_ssh = false;
+    try std.testing.expect(!TerminalViewNode.serviceEditText(&view, "@"));
+    transport.execution.?.foreground_ssh = true;
+    transport.execution.?.owner.generation += 1;
+    try std.testing.expect(!TerminalViewNode.serviceEditText(&view, "@"));
+    transport.execution.?.owner = fixture.owner;
+    cx.handleTextInput("@");
+    try std.testing.expect(view.palette.isOpen() and view.palette.local_session);
+    cx.handleTextInput("ts on");
+    cx.handleKeyDown(.@"return", .{});
+    try std.testing.expect(view.local_state.timestamp_gutter);
+    cx.handleTextInput("@");
+    cx.handleKeyDown(.escape, .{});
+    try std.testing.expect(!view.palette.isOpen());
+    try std.testing.expectEqualStrings("", transport.written.items);
+    cx.handleTextInput("@");
+    cx.handleTextInput("@");
+    try std.testing.expect(!view.palette.isOpen());
+    cx.handleTextInput("name");
+    cx.handleTextInput("@");
+    try std.testing.expect(!view.palette.isOpen());
+    cx.handleTextInput("example");
+    try std.testing.expectEqualStrings("@name@example", transport.written.items);
+    cx.handleKeyDown(.@"return", .{});
+    cx.handleTextInput("@@literal");
+    try std.testing.expectEqualStrings("@name@example\r@literal", transport.written.items);
 }
 
 test "builtin command explicit palette opens in an unintegrated nested SSH without sending input" {

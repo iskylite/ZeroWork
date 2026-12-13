@@ -50,6 +50,8 @@ pub const Presenter = struct {
     title_icon: *ui.Node = undefined,
     detail: *ui.Node = undefined,
     source: *ui.Node = undefined,
+    algorithm: *ui.Node = undefined,
+    key: *ui.Node = undefined,
     material: *ui.Node = undefined,
     material_scroll: *ui.Node = undefined,
     problem: *ui.Node = undefined,
@@ -62,6 +64,7 @@ pub const Presenter = struct {
     prefill_expires_ns: ?i128 = null,
     prefill_guard: ?PrefillGuard = null,
     prefill_edited: bool = false,
+    footer: *ui.Node = undefined,
     submit_button: *ui.Node = undefined,
     submit_disabled: *ui.Signal(bool) = undefined,
     submit_label: *ui.Signal([]const u8) = undefined,
@@ -96,15 +99,20 @@ pub const Presenter = struct {
         self.title = try label(cx, heading, "", S.text(15, 700, false));
         try self.modal.body.appendChild(cx.allocator, heading);
         self.title.meta.ownership.meta.test_id = "plugin.challenge.title";
-        self.source = try label(cx, self.modal.body, "", S.text(11, 500, false));
-        self.source.meta.ownership.meta.test_id = "plugin.challenge.source";
-        self.detail = try label(cx, self.modal.body, "", S.text(11, 400, false));
-        self.detail.meta.ownership.meta.test_id = "plugin.challenge.detail";
-        const material_scroll = try ui.widgets.ScrollArea(.{ .height = 120 }).mount(scope, cx);
+        const material_scroll = try ui.widgets.ScrollArea(.{ .direction = .vertical, .rubber_band_y = false }).mount(scope, cx);
         self.material_scroll = material_scroll.container;
+        material_scroll.content.setStyleInline(cx.allocator, S.stack());
         try self.modal.body.appendChild(cx.allocator, material_scroll.container);
-        self.material = try label(cx, material_scroll.content, "", S.text(11, 400, true));
+        self.source = try label(cx, material_scroll.content, "", S.text(12, 500, false));
+        self.source.meta.ownership.meta.test_id = "plugin.challenge.source";
+        self.key = try ui.box(cx, .{ .width = .fill(), .direction = .column, .flex_shrink = 0 }, .{});
+        self.algorithm = try label(cx, self.key, "", S.text(11, 400, true));
+        self.algorithm.meta.ownership.meta.test_id = "plugin.challenge.algorithm";
+        self.material = try label(cx, self.key, "", S.text(12, 500, true));
         self.material.meta.ownership.meta.test_id = "plugin.challenge.material";
+        try material_scroll.content.appendChild(cx.allocator, self.key);
+        self.detail = try label(cx, material_scroll.content, "", S.text(12, 400, false));
+        self.detail.meta.ownership.meta.test_id = "plugin.challenge.detail";
         self.input = try ui.widgets.Input(.{ .input_type = .password, .on_change = cx.on(Presenter, self, primaryChanged), .on_submit = cx.on(Presenter, self, submitted) }).mountResult(scope, cx);
         @import("app_theme.zig").styleInput(self.input);
         self.input.node.setStyleInline(cx.allocator, S.inputWrapper(S.field_height));
@@ -155,6 +163,7 @@ pub const Presenter = struct {
         self.problem.meta.ownership.meta.test_id = "plugin.challenge.error";
         self.problem.setDisplay(.none);
         const footer = try ui.box(cx, S.footer(), .{});
+        self.footer = footer;
         try self.modal.body.appendChild(cx.allocator, footer);
         // Action buttons are footer flex items themselves: no wrapper slot, so
         // display switching marks the button (and its text) dirty directly and
@@ -164,7 +173,7 @@ pub const Presenter = struct {
         const cancel_button = try ui.widgets.Button(.{
             .label = "取消",
             .variant = .secondary,
-            .base_style = try @import("app_theme.zig").paintSignal(ui.BoxStyle, cx, scope, S.button, .{ @as(f32, 72), false, false }),
+            .base_style = try @import("app_theme.zig").paintSignal(ui.BoxStyle, cx, scope, compactButton, .{ @as(f32, 48), false }),
             .on_click = cx.on(Presenter, self, cancel),
         }).mount(scope, cx);
         cancel_button.setStyle(cx.allocator, .flex_shrink, 0);
@@ -177,7 +186,7 @@ pub const Presenter = struct {
             const button = try ui.widgets.Button(.{
                 .label = label_signal,
                 .variant = variant,
-                .base_style = try @import("app_theme.zig").paintSignal(ui.BoxStyle, cx, scope, S.button, .{ @as(f32, 108), i == 1, false }),
+                .base_style = try @import("app_theme.zig").paintSignal(ui.BoxStyle, cx, scope, compactButton, .{ @as(f32, 84), i == 1 }),
                 .on_click = cx.on(Choice, &self.choices[i], Choice.choose),
             }).mount(scope, cx);
             button.setStyle(cx.allocator, .flex_shrink, 0);
@@ -258,11 +267,17 @@ pub const Presenter = struct {
         self.source.clearTextLayout();
         self.source.markSizingDirty();
         self.source.setDisplay(if (view.background or view.payload.source_name.len > 0) .flex else .none);
-        try self.material.setTextContent(self.cx.allocator, view.payload.material);
+        const trust_actions = view.payload.choices.len == 2 and std.mem.eql(u8, view.payload.choices[0].value, "trust_once") and std.mem.eql(u8, view.payload.choices[1].value, "trust_save");
+        const split = if (trust_actions) std.mem.indexOfScalar(u8, view.payload.material, '\n') else null;
+        self.algorithm.setDisplay(if (split != null) .flex else .none);
+        try self.algorithm.setTextContent(self.cx.allocator, if (split) |i| view.payload.material[0..i] else "");
+        try self.material.setTextContent(self.cx.allocator, if (split) |i| view.payload.material[i + 1 ..] else view.payload.material);
         self.material.clearTextLayout();
         self.material.markSizingDirty();
-        self.material_scroll.setDisplay(if (view.payload.material.len != 0) .flex else .none);
-        self.material_scroll.setStyle(self.cx.allocator, .height, .{ .px = @min(120, @max(60, self.cx.viewport.height - 460)) });
+        self.key.setDisplay(if (view.payload.material.len != 0) .flex else .none);
+        self.material_scroll.setDisplay(if (view.background or view.payload.source_name.len != 0 or view.payload.material.len != 0 or view.payload.detail.len != 0) .flex else .none);
+        self.material_scroll.setStyleInline(self.cx.allocator, .{ .width = .fill(), .height = .{ .fit = .{} }, .max_height = @max(80, self.cx.viewport.height - @as(f32, if (trust_actions) 120 else 320)), .padding = .{ .left = if (trust_actions) 26 else 0 } });
+        self.footer.setStyleInline(self.cx.allocator, .{ .height = .{ .px = if (trust_actions) 28 else S.footer_height }, .margin = .{ .top = if (trust_actions) 2 else 0 } });
         self.input.node.setDisplay(if (view.kind == .secret_input and view.payload.fields.len == 0) .flex else .none);
         self.fields_scroll.setDisplay(if (view.payload.fields.len != 0) .flex else .none);
         self.fields_scroll.setStyle(self.cx.allocator, .height, .{ .fit = .{} });
@@ -280,7 +295,6 @@ pub const Presenter = struct {
             field.input.state.dirty = true;
             field.root.setDisplay(.flex);
         }
-        const trust_actions = view.payload.choices.len == 2 and std.mem.eql(u8, view.payload.choices[0].value, "trust_once") and std.mem.eql(u8, view.payload.choices[1].value, "trust_save");
         self.choice_scroll.setDisplay(if (view.payload.choices.len != 0 and !trust_actions) .flex else .none);
         self.choice_scroll.setStyle(self.cx.allocator, .height, .{ .px = @min(@as(f32, @floatFromInt(view.payload.choices.len)) * 40, @max(80, self.cx.viewport.height - 360)) });
         self.submit_button.setDisplay(if (view.payload.choices.len != 0) .none else .flex);
@@ -506,6 +520,14 @@ fn certificateChoices(payload: challenge.Payload) bool {
         std.mem.eql(u8, payload.choices[0].value, "reject") and
         std.mem.eql(u8, payload.choices[1].value, "once") and
         std.mem.eql(u8, payload.choices[2].value, "persistent");
+}
+fn compactButton(width: f32, primary: bool) ui.BoxStyle {
+    var style = S.button(width, primary, false);
+    style.height = .{ .px = 28 };
+    style.font_size = 12;
+    style.corner_radius = 6;
+    style.border = .{ .radius = 6 };
+    return style;
 }
 fn label(cx: *ui.Cx, parent: *ui.Node, text: []const u8, style: ui.TextStyle) !*ui.Node {
     const node = try ui.text(cx, text, style);
@@ -751,8 +773,8 @@ test "trust material host key layout check" {
     try services.host.offer(owner, 1, 1, .trust_material, .{
         .title = "核对主机密钥",
         .source_name = "R97N1 · root@192.168.27.129:22 · 第 1 跳",
-        .detail = "请通过可信渠道核对指纹。仅本次信任不写记录；保存并继续会记录本次核对的密钥。",
-        .material = "ecdsa-sha2-nistp256\nSHA256:GQN8tvXmiXYctrGCZxVaeSwneDWP/tkJE4VnMha92L0\n记录路径：",
+        .detail = "请通过可信渠道核对指纹。仅本次信任不会保存密钥。",
+        .material = "ecdsa-sha2-nistp256\nSHA256:GQN8tvXmiXYctrGCZxVaeSwneDWP/tkJE4VnMha92L0",
         .choices = &.{ .{ .value = "trust_once", .label = "仅本次信任" }, .{ .value = "trust_save", .label = "保存并继续" } },
     }, std.math.maxInt(u64));
     try presenter.update(owner);
@@ -762,6 +784,11 @@ test "trust material host key layout check" {
         _ = cx.render();
     }
     const title_rect = presenter.title.globalRect();
+    try std.testing.expectApproxEqAbs(@as(f32, 82), presenter.material_scroll.globalRect().h, 0.5);
+    try std.testing.expectEqual(title_rect.x, presenter.source.globalRect().x);
+    try std.testing.expectEqual(title_rect.x, presenter.material.globalRect().x);
+    try std.testing.expectEqualStrings("ecdsa-sha2-nistp256", presenter.algorithm.getText().?.content);
+    try std.testing.expect(presenter.material.globalRect().y < presenter.detail.globalRect().y);
     const icon_rect = presenter.title_icon.globalRect();
     try std.testing.expect(title_rect.w > 0 and title_rect.h > 0);
     try std.testing.expect(title_rect.x >= icon_rect.x + icon_rect.w);
@@ -770,10 +797,10 @@ test "trust material host key layout check" {
     const cancel_rect = cancel_btn.globalRect();
     const trust0_rect = presenter.trust_actions[0].globalRect();
     const trust1_rect = presenter.trust_actions[1].globalRect();
-    try std.testing.expectEqual(@as(f32, 108), trust0_rect.w);
-    try std.testing.expectEqual(@as(f32, 108), trust1_rect.w);
-    try std.testing.expectEqual(@as(f32, 34), trust0_rect.h);
-    try std.testing.expectEqual(@as(f32, 34), trust1_rect.h);
+    try std.testing.expectEqual(@as(f32, 84), trust0_rect.w);
+    try std.testing.expectEqual(@as(f32, 84), trust1_rect.w);
+    try std.testing.expectEqual(@as(f32, 28), trust0_rect.h);
+    try std.testing.expectEqual(@as(f32, 28), trust1_rect.h);
     try std.testing.expect(cancel_rect.x + cancel_rect.w < trust0_rect.x);
     try std.testing.expect(trust0_rect.x + trust0_rect.w < trust1_rect.x);
     try std.testing.expectApproxEqAbs(cancel_rect.y, trust0_rect.y, 0.5);
@@ -811,11 +838,11 @@ test "trust material host key layout check" {
         cx.layout();
         _ = cx.render();
     }
-    try std.testing.expectEqual(S.button(72, false, false).background.?, cancel_btn.getBackground());
-    try std.testing.expectEqual(S.button(108, false, false).background.?, presenter.trust_actions[0].getBackground());
-    try std.testing.expectEqual(S.button(108, true, false).background.?, presenter.trust_actions[1].getBackground());
-    try std.testing.expectEqual(@as(f32, 72), cancel_btn.globalRect().w);
-    try std.testing.expectEqual(@as(f32, 108), presenter.trust_actions[0].globalRect().w);
-    try std.testing.expectEqual(@as(f32, 108), presenter.trust_actions[1].globalRect().w);
-    try std.testing.expectEqual(@as(f32, 34), presenter.trust_actions[1].globalRect().h);
+    try std.testing.expectEqual(compactButton(48, false).background.?, cancel_btn.getBackground());
+    try std.testing.expectEqual(compactButton(84, false).background.?, presenter.trust_actions[0].getBackground());
+    try std.testing.expectEqual(compactButton(84, true).background.?, presenter.trust_actions[1].getBackground());
+    try std.testing.expectEqual(@as(f32, 48), cancel_btn.globalRect().w);
+    try std.testing.expectEqual(@as(f32, 84), presenter.trust_actions[0].globalRect().w);
+    try std.testing.expectEqual(@as(f32, 84), presenter.trust_actions[1].globalRect().w);
+    try std.testing.expectEqual(@as(f32, 28), presenter.trust_actions[1].globalRect().h);
 }

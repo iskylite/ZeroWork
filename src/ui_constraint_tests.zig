@@ -41,8 +41,8 @@ test "UI constraints action recipes contain full labels and preserve hit bounds 
     const cases = .{
         .{ "Local Terminal", shell.emptyButton(true), true },
         .{ "选择连接", shell.emptyButton(false), false },
-        .{ "连接所选主机", quick.button(true, false), false },
-        .{ "连接临时目标", quick.button(true, true), false },
+        .{ "连接", quick.button(true, 72), false },
+        .{ "连接临时目标", quick.button(true, 96), false },
         .{ "保存并连接", wizard.button(116, 34, true), false },
         .{ "仅保存", wizard.button(88, 34, false), false },
         .{ "批准此调用", approval.iconButton(true), false },

@@ -66,9 +66,9 @@ async function scene(name: string, kind: 'host' | 'note') {
   assert(Math.abs(tabs.rect.x - (capsule.rect.x + capsule.rect.w) - titleGap) < 1, 'tab track immediately follows the toggle slot regardless of rail width');
   const tools = (await h.query('toolbar.compact')).find(shown) ?? await visible('toolbar.group.global');
   const add = await visible('toolbar.new_session');
-  assert(Math.abs(tools.rect.h - barHeight) < 1 && Math.abs(add.rect.x + add.rect.w - (bar.rect.x + bar.rect.w)) < 1, 'new session occupies the far right edge');
-  assert(Math.abs(tools.rect.x - tabs.rect.x - tabs.rect.w - 5) < 1, 'track fills the space before the toolbar');
-  assert(Math.abs(add.rect.x - tools.rect.x - tools.rect.w - 5) < 1, 'new session follows the other controls at the same spacing');
+  assert(Math.abs(tools.rect.h - barHeight) < 1 && Math.abs(tools.rect.x + tools.rect.w - (bar.rect.x + bar.rect.w)) < 1, 'global tools occupy the far right edge');
+  assert(Math.abs(add.rect.x - tabs.rect.x - tabs.rect.w - 5) < 1, 'new session immediately follows the tab track');
+  assert(Math.abs(tools.rect.x - add.rect.x - add.rect.w - 5) < 1, 'global tools follow new session at the same spacing');
   assert(Math.abs(tabs.rect.y - outer) < 1, 'tabs stay on the title bar row');
   if (kind === 'host') assert(!await exists('workspace.plugin.rail'));
   else { await visible('workspace.plugin.rail'); assert(!await exists('workspace.sidebar')); }

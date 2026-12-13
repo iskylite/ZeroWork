@@ -112,6 +112,7 @@ const View = struct {
     copy_disabled: *ui.Signal(bool) = undefined,
     native_console_disabled: *ui.Signal(bool) = undefined,
     developer_mode_button: *ui.Node = undefined,
+    developer_separator: *ui.Node = undefined,
     developer_mode_label: *ui.Signal([]const u8) = undefined,
     more_open: *ui.Signal(bool) = undefined,
     context_open: *ui.Signal(bool) = undefined,
@@ -219,6 +220,7 @@ const View = struct {
         self.copy_disabled.set(state.current_url == null);
         self.native_console_disabled.set(!has_surface or !visible);
         show(self.developer_mode_button, state.developer_mode_available);
+        show(self.developer_separator, state.developer_mode_available or web_surface.supportsNativeConsole());
         self.developer_mode_label.set(if (state.developer_mode) "关闭开发者模式" else "开启开发者模式");
         self.projectStar();
         const status_changed = self.projectStatus(visible);
@@ -1084,6 +1086,7 @@ fn buildPopups(self: *View) !void {
     const cx = self.request.cx;
     const scope = self.request.scope;
     const more = try makePopup(self, "web.menu.popup", self.more_open, .{ .node = self.more_button }, 216, null);
+    more.chrome.setStyleInline(cx.allocator, .{ .padding = ui.Padding.all(4) });
     const copy = try ui.widgets.Button(.{
         .label = "复制网址",
         .disabled = self.copy_disabled,
@@ -1091,10 +1094,14 @@ fn buildPopups(self: *View) !void {
         .base_style = S.menuRow(),
         .on_click = cx.on(View, self, View.copyUrl),
     }).mount(more.scope, cx);
+    copy.setStyleInline(cx.allocator, .{ .justify = .start });
     copy.meta.ownership.meta.test_id = "web.menu.copy";
     try more.content.appendChild(cx.allocator, copy);
     if (self.preset) try more.content.appendChild(cx.allocator, try menuButton(cx, more.scope, "web.menu.start", "回到起始网址", cx.on(View, self, View.goStart)));
     try more.content.appendChild(cx.allocator, try menuButton(cx, more.scope, "web.menu.route", "查看路径", cx.on(View, self, View.showDetails)));
+    self.developer_separator = try ui.boxStyled(cx, @import("../../ui/context_menu_styles.zig").separator, .{});
+    try more.content.appendChild(cx.allocator, self.developer_separator);
+    show(self.developer_separator, web_surface.supportsNativeConsole());
     if (web_surface.supportsNativeConsole()) {
         const native_console = try ui.widgets.Button(.{
             .label = "打开 WebKit 控制台",
@@ -1103,6 +1110,7 @@ fn buildPopups(self: *View) !void {
             .base_style = S.menuRow(),
             .on_click = cx.on(View, self, View.openNativeConsole),
         }).mount(more.scope, cx);
+        native_console.setStyleInline(cx.allocator, .{ .justify = .start });
         native_console.meta.ownership.meta.test_id = "web.menu.native_console";
         try more.content.appendChild(cx.allocator, native_console);
     }
@@ -1112,6 +1120,7 @@ fn buildPopups(self: *View) !void {
         .base_style = S.menuRow(),
         .on_click = cx.on(View, self, View.toggleDeveloperMode),
     }).mount(more.scope, cx);
+    self.developer_mode_button.setStyleInline(cx.allocator, .{ .justify = .start });
     self.developer_mode_button.meta.ownership.meta.test_id = "web.menu.developer_mode";
     try more.content.appendChild(cx.allocator, self.developer_mode_button);
     show(self.developer_mode_button, false);
@@ -1124,8 +1133,19 @@ fn buildPopups(self: *View) !void {
 
     const anchor: ui.widgets.popover.Anchor = .{ .virtual = .{ .ctx = self, .getRect = View.popupAnchor } };
     const context = try makePopup(self, "web.bookmark.context", self.context_open, anchor, 150, null);
-    try context.content.appendChild(cx.allocator, try menuButton(cx, context.scope, "web.bookmark.context.edit", "编辑书签…", cx.on(View, self, View.openEditor)));
-    try context.content.appendChild(cx.allocator, try menuButton(cx, context.scope, "web.bookmark.context.remove", "移除", cx.on(View, self, View.removeBookmark)));
+    context.chrome.setStyleInline(cx.allocator, .{ .padding = ui.Padding.all(4) });
+    inline for (.{ .{ "编辑书签…", "pencil", "web.bookmark.context.edit", View.openEditor }, .{ "移除", "trash-2", "web.bookmark.context.remove", View.removeBookmark } }, 0..) |entry, index| {
+        const danger = index == 1;
+        var style = S.menuRow();
+        if (danger) {
+            try context.content.appendChild(cx.allocator, try ui.boxStyled(cx, @import("../../ui/context_menu_styles.zig").separator, .{}));
+            style.text_color = theme.current().danger_ink;
+        }
+        const button = try ui.widgets.Button(.{ .label = entry[0], .icon_asset = ui.icons.get(entry[1]), .icon_size = @as(f32, 14), .icon_tint = if (danger) theme.current().danger_ink else theme.current().accent_ink, .variant = .ghost, .base_style = style, .on_click = cx.on(View, self, entry[3]) }).mount(context.scope, cx);
+        button.setStyleInline(cx.allocator, .{ .justify = .start });
+        button.meta.ownership.meta.test_id = entry[2];
+        try context.content.appendChild(cx.allocator, button);
+    }
 
     const editor = try makePopup(self, "web.bookmark.edit", self.edit_open, anchor, 380, cx.on(View, self, View.editClosed));
     editor.content.setStyleInline(cx.allocator, .{ .width = .fill(), .direction = .column, .gap = 8, .padding = ui.Padding.all(10) });
@@ -1303,6 +1323,7 @@ fn textButton(cx: *ui.Cx, scope: *ui.Scope, id: []const u8, label: []const u8, v
 
 fn menuButton(cx: *ui.Cx, scope: *ui.Scope, id: []const u8, label: []const u8, action: ui.Handler(void)) !*ui.Node {
     const node = try ui.widgets.Button(.{ .label = label, .variant = .ghost, .base_style = S.menuRow(), .on_click = action }).mount(scope, cx);
+    node.setStyleInline(cx.allocator, .{ .justify = .start });
     node.meta.ownership.meta.test_id = id;
     return node;
 }

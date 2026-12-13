@@ -5,6 +5,9 @@ const identity = @import("../host/identity.zig");
 const styles = @import("workspace_tab_styles.zig");
 const theme = @import("app_theme.zig");
 
+const list_height = 156;
+const row_gap = 4;
+
 pub const Hooks = struct {
     context: *anyopaque,
     activate: *const fn (*anyopaque, identity.TabId) void,
@@ -21,6 +24,8 @@ pub const View = struct {
     wrapper: *ui.Node,
     chrome: *ui.Node = undefined,
     content: *ui.Node,
+    heading_icon: *ui.Node = undefined,
+    heading_title: *ui.Node = undefined,
     rows: *ui.Node,
     scroll: ui.widgets.ScrollAreaResult,
     input: ui.widgets.input.InputResult,
@@ -45,7 +50,7 @@ pub const View = struct {
             .max_width = styles.picker_width,
             .max_height = styles.picker_height,
             .offset = .{ .static = 8 },
-            .viewport_padding = styles.picker_padding,
+            .viewport_padding = 14,
             .constrain_width_to_viewport = true,
             .shift_main_axis = true,
             .close_on_escape = false,
@@ -61,9 +66,14 @@ pub const View = struct {
         popover.chrome.behavior.events.capture_context = self;
         popover.chrome.behavior.events.on_event_capture = onEvent;
 
-        const field = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 53 }, .direction = .column, .gap = 8, .flex_shrink = 0 }, .{});
-        try field.appendChild(cx.allocator, try ui.text(cx, "全部页签", .{ .font_size = 11, .font_weight = 600, .color = theme.current().fg_1, .line_height = 13.0 / 11.0 }));
-        self.input = try ui.widgets.Input(.{ .value = query, .placeholder = "搜索名称、主机或类型…", .on_change = cx.on(View, self, queryChanged), .on_submit = cx.on(View, self, submit) }).mountResult(popover.scope, cx);
+        const field = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 60 }, .direction = .column, .gap = 12, .flex_shrink = 0 }, .{});
+        const heading = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 16 }, .direction = .row, .align_items = .center, .gap = 8, .flex_shrink = 0 }, .{});
+        self.heading_icon = try ui.iconTint(cx, ui.icons.copy, theme.current().accent_ink, .{ .width = .{ .px = 16 }, .height = .{ .px = 16 } });
+        self.heading_title = try ui.text(cx, "全部页签", .{ .font_size = 13, .font_weight = 600, .color = theme.current().fg_1, .line_height = 16.0 / 13.0 });
+        try heading.appendChild(cx.allocator, self.heading_icon);
+        try heading.appendChild(cx.allocator, self.heading_title);
+        try field.appendChild(cx.allocator, heading);
+        self.input = try ui.widgets.Input(.{ .value = query, .leading_icon_asset = ui.icons.search, .placeholder = "搜索名称、主机或类型…", .on_change = cx.on(View, self, queryChanged), .on_submit = cx.on(View, self, submit) }).mountResult(popover.scope, cx);
         self.input.input_container.setStyleInline(cx.allocator, styles.field());
         styles.tuneInput(&self.input);
         @import("search_glass.zig").bindInput(self.input);
@@ -71,13 +81,11 @@ pub const View = struct {
         try field.appendChild(cx.allocator, self.input.node);
         try popover.content.appendChild(cx.allocator, field);
 
-        self.scroll = try ui.widgets.ScrollArea(.{ .height = 159, .direction = .vertical, .rubber_band_y = false }).mount(popover.scope, cx);
+        self.scroll = try ui.widgets.ScrollArea(.{ .height = list_height, .direction = .vertical, .rubber_band_y = false }).mount(popover.scope, cx);
         self.rows = self.scroll.content;
         self.rows.style.width = .fill();
-        self.rows.style.gap = 8;
+        self.rows.style.gap = row_gap;
         try popover.content.appendChild(cx.allocator, self.scroll.container);
-        const hint = try ui.text(cx, "↑↓ 选择   ↵ 切换   Esc 返回", styles.smallText());
-        try popover.content.appendChild(cx.allocator, hint);
         return self;
     }
 
@@ -148,11 +156,11 @@ pub const View = struct {
             row.meta.ownership.meta.test_id = "tabs.picker.row";
             // Button supplies keyboard/press/focus behavior; native child nodes
             // provide the prototype's two-line row content and right status.
-            const labels = try ui.box(self.cx, .{ .width = .fill(), .direction = .column, .gap = 3 }, .{});
-            try labels.appendChild(self.cx.allocator, try ui.text(self.cx, tab.name(), .{ .font_size = 12, .font_weight = 500, .color = theme.current().fg_1, .text_overflow = .ellipsis }));
-            try labels.appendChild(self.cx.allocator, try ui.text(self.cx, tab.details, .{ .font_size = 10, .color = theme.current().fg_2, .text_overflow = .ellipsis }));
+            const labels = try ui.box(self.cx, .{ .width = .fill(), .min_width = 0, .direction = .column, .gap = 2 }, .{});
+            try labels.appendChild(self.cx.allocator, try ui.text(self.cx, tab.name(), .{ .font_size = 12, .font_weight = 600, .line_height = 16.0 / 12.0, .color = theme.current().fg_1, .text_overflow = .ellipsis }));
+            try labels.appendChild(self.cx.allocator, try ui.text(self.cx, tab.details, .{ .font_size = 11, .line_height = 15.0 / 11.0, .color = theme.current().fg_2, .text_overflow = .ellipsis }));
             try row.appendChild(self.cx.allocator, labels);
-            try row.appendChild(self.cx.allocator, try ui.text(self.cx, self.hooks.status(self.hooks.context, id), .{ .font_size = 10, .color = if (self.model.active == id) theme.current().accent_ink else theme.current().fg_2 }));
+            try row.appendChild(self.cx.allocator, try ui.text(self.cx, self.hooks.status(self.hooks.context, id), .{ .font_size = 11, .color = theme.current().fg_2 }));
             const full_identity = try std.fmt.allocPrint(self.cx.allocator, "{s}\n{s}", .{ tab.name(), tab.details });
             defer self.cx.allocator.free(full_identity);
             const hint = try @import("control_hint.zig").mount(self.cx, scope, row, try scope.createText(full_identity, .{}), .{ .id = "tabs.picker.row.tooltip", .width = 360, .wrap = .char, .visible = self.open, .layout = .{ .width = .fill(), .flex_shrink = 0 } });
@@ -160,10 +168,10 @@ pub const View = struct {
         }
         if (self.picker.highlighted) |id| {
             for (self.picker.results.items, 0..) |candidate, index| if (candidate == id) {
-                const top = @as(f32, @floatFromInt(index)) * (styles.picker_row_height + 8);
+                const top = @as(f32, @floatFromInt(index)) * (styles.picker_row_height + row_gap);
                 const bottom = top + styles.picker_row_height;
                 if (top < self.scroll.state.scroll_y) self.scroll.state.scroll_y = top;
-                if (bottom > self.scroll.state.scroll_y + 159) self.scroll.state.scroll_y = bottom - 159;
+                if (bottom > self.scroll.state.scroll_y + list_height) self.scroll.state.scroll_y = bottom - list_height;
                 break;
             };
         }
@@ -172,7 +180,9 @@ pub const View = struct {
 
     fn retheme(self: *View) void {
         const c = theme.current();
-        self.chrome.setBackground(c.overlay);
+        self.chrome.setStyleInline(self.cx.allocator, .{ .background = c.overlay, .glass = theme.popoverGlass() });
+        self.heading_title.setTextColor(c.fg_1);
+        _ = self.heading_icon.setTint(c.accent_ink);
         self.input.input_container.setBackground(theme.popupInset());
         self.input.input_container.setBorderColor(ui.Color.TRANSPARENT);
         self.input.state.tokens = self.cx.tokens;
@@ -266,9 +276,10 @@ test "picker uses prototype panel and rows; no-match Enter preserves active tab"
     try std.testing.expectApproxEqAbs(styles.picker_width, view.content.globalRect().w, 0.01);
     try std.testing.expectApproxEqAbs(styles.picker_height, view.content.globalRect().h, 0.01);
     try std.testing.expectEqual(@as(usize, 2), view.rows.children.items.len);
-    try std.testing.expectApproxEqAbs(@as(f32, 392), view.input.input_container.globalRect().w, 0.01);
-    try std.testing.expectApproxEqAbs(@as(f32, 392), view.rows.children.items[0].globalRect().w, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 388), view.input.input_container.globalRect().w, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 388), view.rows.children.items[0].globalRect().w, 0.01);
     try std.testing.expectApproxEqAbs(styles.picker_row_height, view.rows.children.items[0].globalRect().h, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 48), view.rows.children.items[1].globalRect().y - view.rows.children.items[0].globalRect().y, 0.01);
     view.query.set("absent");
     view.queryChanged("absent");
     try view.flush();

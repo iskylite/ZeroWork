@@ -566,6 +566,11 @@ test "appearance geometry uses V3 card padding and 32 pixel field controls" {
     f.controller.folded_sections = 0;
     const mounted = try f.mount();
     _ = f.cx.render(); // Settle the responsive pair after-layout hook before measuring.
+    try std.testing.expectApproxEqAbs(@as(f32, 284), byId(mounted.root, "settings.appearance.surface").?.globalRect().h, 0.1);
+    try std.testing.expectApproxEqAbs(@as(f32, 139), byId(mounted.root, "settings.appearance.app_icon").?.globalRect().h, 0.1);
+    const icon_label = textNode(mounted.root, "图标背景").?.globalRect();
+    const icon_help = byId(mounted.root, "settings.appearance.help.icon_background").?.globalRect();
+    try std.testing.expect(icon_help.x >= icon_label.x + icon_label.w);
     // 字体与排版位于独立的「终端配置」页。
     f.controller.model.selectPage(1);
     const terminal = try f.mount();
@@ -1530,6 +1535,38 @@ test "appearance material and density segments edit and restore the same draft" 
     try std.testing.expect(byId(rebuilt.root, "settings.toggle.enabled") == null);
 }
 
+test "appearance slider buttons respect bounds and sync input, keyboard and preview" {
+    var f: AppearanceFixture = undefined;
+    try f.init();
+    defer f.deinit();
+    f.controller.folded_sections = 0;
+    f.controller.model.selectPage(1);
+    const mounted = try f.mount();
+    const size = inputFor(mounted, "settings.field.font_size");
+    const minus = byId(mounted.root, "settings.slider.decrease.font_size").?;
+    const plus = byId(mounted.root, "settings.slider.increase.font_size").?;
+    f.cx.setFocus(size.input_container_node);
+    replaceInput(size, "9");
+    clickButton(minus);
+    try std.testing.expect(minus.behavior.interaction.a11y.?.disabled);
+    try std.testing.expectEqual(@as(u8, 8), f.controller.model.value.ui.font_size);
+    try std.testing.expectEqualStrings("8", size.getText());
+    replaceInput(size, "47");
+    clickButton(plus);
+    try std.testing.expect(plus.behavior.interaction.a11y.?.disabled);
+    try std.testing.expectEqual(@as(u8, 48), f.controller.model.value.ui.font_size);
+    try std.testing.expectEqualStrings("48", size.getText());
+    try std.testing.expectEqual(@as(f32, 48), byId(mounted.root, "settings.font.preview.command").?.getText().?.font_size);
+    f.cx.setFocus(byId(mounted.root, "settings.slider.font_size").?);
+    f.cx.handleKeyDown(.left, .{});
+    try std.testing.expectEqualStrings("47", size.getText());
+
+    clickButton(byId(mounted.root, "settings.slider.decrease.letter_spacing").?);
+    try std.testing.expectEqual(@as(f32, -0.25), f.controller.model.value.ui.letter_spacing);
+    try std.testing.expectEqualStrings("-0.25", inputFor(mounted, "settings.field.letter_spacing").getText());
+    try std.testing.expect(f.controller.canSave());
+}
+
 test "advanced terminal settings edit spacing and contrast on the retained draft" {
     var f: AppearanceFixture = undefined;
     try f.init();
@@ -1733,6 +1770,9 @@ test "appearance transparency uses tenths for display submission and slider keyb
     f.cx.handleKeyDown(.right, .{});
     try std.testing.expectApproxEqAbs(@as(f32, 74.6), f.controller.model.value.ui.materials.background.transparency, 0.0001);
     try std.testing.expectEqualStrings("74.6", input.getText());
+    clickButton(byId(mounted.root, "settings.slider.decrease.transparency").?);
+    try std.testing.expectEqualStrings("74.5", input.getText());
+    try std.testing.expectApproxEqAbs(@as(f32, 74.5), f.controller.model.value.ui.materials.background.transparency, 0.0001);
 }
 
 test "command info global toggle participates in the saved appearance draft" {

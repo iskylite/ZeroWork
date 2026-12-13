@@ -32,8 +32,8 @@ const node=(id:string)=>h.waitFor(async()=>(await h.query(id)).find(shown)??null
 const report:any={all,localOnly,binary,sha256:createHash('sha256').update(await readFile(binary)).digest('hex'),baseline,status:'running',captures:[],limits:['Public Harness right-click on a saved fixture; no SSH connection or physical input verification.']};
 async function openHost(){
  const host=await node('sidebar.host');
- await h.mouseMove(host.rect.x+10,host.rect.y+host.rect.h/2);
- const point={x:host.rect.x+10,y:host.rect.y+host.rect.h/2,button:'right'};
+ await h.mouseMove(host.rect.x+host.rect.w/2,host.rect.y+host.rect.h/2);
+ const point={x:host.rect.x+host.rect.w/2,y:host.rect.y+host.rect.h/2,button:'right'};
  assert((await h.request('POST','/mouse_down',point)).ok);assert((await h.request('POST','/mouse_up',point)).ok);
  await node('context.menu');await h.sleep(250);
  return node('context.menu');
@@ -46,8 +46,13 @@ async function capture(name:string,width:number,height:number){
   assert(menu.rect.y>=7.5&&menu.rect.y+menu.rect.h<=height-7.5,'Menu stays within vertical viewport bounds');
   for(const id of ['new_tab','new_window','edit_host','history','move_group','delete_host']){
    const row=await node('context.menu.'+id);
+   assert(row.rect.y>=menu.rect.y&&row.rect.y+row.rect.h<=menu.rect.y+menu.rect.h+.5,id+' must fit vertically');
    assert(row.rect.w<menu.rect.w&&row.rect.x>=menu.rect.x&&row.rect.x+row.rect.w<=menu.rect.x+menu.rect.w+.5,id+' must fit the menu');
   }
+ }
+ if(!baseline){
+  await h.sleep(300);
+  assert(!(await h.query('sidebar.host.info')).some(shown),'Host identity hint must not overlap its context menu');
  }
  await h.mouseMove(width-30,30);await h.sleep(150);
  const png=join(out,name+'.png');assert((await h.screenshot(png)).ok);
@@ -71,7 +76,7 @@ async function audit(trigger:()=>Promise<void>,id:string,expected:number,label:s
  }
 }
 async function button(id:string,which='right'){
- const n=await node(id),point={x:n.rect.x+10,y:n.rect.y+n.rect.h/2,button:which};
+ const n=await node(id),point={x:n.rect.x+n.rect.w/2,y:n.rect.y+n.rect.h/2,button:which};
  await h.request('POST','/mouse_down',point);await h.request('POST','/mouse_up',point);
 }
 async function dismiss(){

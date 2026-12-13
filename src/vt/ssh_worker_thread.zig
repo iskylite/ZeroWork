@@ -98,6 +98,7 @@ pub const Thread = struct {
             std.hash.autoHash(&hash, .{ snapshot.execution_id, snapshot.revision, snapshot.input_epoch });
         }
         if (worker.shell_execution) |*bridge| {
+            if (worker.pty_transfer.active()) return error.ActiveReference;
             const snapshot = bridge.snapshot;
             if (bridge.lease.holder != null or bridge.lease.draining or snapshot.grant != null or !snapshot.local_released or snapshot.remote_effect_unknown) return error.ActiveExecutionConflict;
             switch (snapshot.state) {

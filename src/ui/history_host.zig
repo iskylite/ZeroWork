@@ -18,6 +18,8 @@ pub const Host = struct {
     panel: *ui.Node,
     floating: *@import("floating_surface.zig").Surface,
     card: *ui.Node,
+    catalog_content: *ui.Node,
+    no_history: *ui.Node,
     list: *ui.Node,
     count: *ui.Node,
     message: *ui.Node,
@@ -73,12 +75,21 @@ pub const Host = struct {
         card.setPointerDownFocus(.preserve);
         @import("floating_input.zig").protect(cx, card);
         try panel.appendChild(cx.allocator, card);
+        const no_history = try ui.box(cx, S.emptyBody(44), .{});
+        no_history.meta.ownership.meta.test_id = "history.empty";
+        no_history.behavior.interaction.focusable = true;
+        try no_history.appendChild(cx.allocator, try ui.iconTint(cx, ui.icons.history, theme.current().fg_2, .{ .width = .{ .px = 18 }, .height = .{ .px = 18 }, .flex_shrink = 0 }));
+        try no_history.appendChild(cx.allocator, try ui.text(cx, "暂无会话历史", S.emptyTitle()));
+        no_history.setDisplay(.none);
+        try card.appendChild(cx.allocator, no_history);
+        const catalog_content = try ui.box(cx, .{ .width = .fill(), .direction = .column, .flex_shrink = 0 }, .{});
+        try card.appendChild(cx.allocator, catalog_content);
         const head = try ui.box(cx, S.header(), .{});
-        try card.appendChild(cx.allocator, head);
+        try catalog_content.appendChild(cx.allocator, head);
         try head.appendChild(cx.allocator, try ui.iconTint(cx, ui.icons.history, theme.current().accent, .{ .width = .{ .px = 18 }, .height = .{ .px = 18 }, .flex_shrink = 0 }));
         try head.appendChild(cx.allocator, try ui.text(cx, "回看日志", S.text(14, 600, false)));
         try head.appendChild(cx.allocator, try ui.spacer(cx));
-        const count = try ui.text(cx, "正在读取…", S.text(12, 400, true));
+        const count = try ui.text(cx, "正在读取…", S.text(11, 400, true));
         count.meta.ownership.meta.test_id = "history.count";
         try head.appendChild(cx.allocator, count);
         const close_button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.x, .icon_size = @as(f32, 16), .a11y_label = "关闭历史列表", .base_style = S.close(), .on_click = cx.on(Host, self, close) }).mount(scope, cx);
@@ -86,25 +97,25 @@ pub const Host = struct {
         const close_hint = try @import("control_hint.zig").mount(cx, scope, close_button, "关闭历史列表（Esc）", .{ .id = "history.close.tooltip", .layout = .{ .width = .{ .px = 22 }, .height = .{ .px = 22 }, .flex_shrink = 0 } });
         try head.appendChild(cx.allocator, close_hint.wrapper);
         const query_input = try ui.widgets.Input(.{ .placeholder = "搜索主机、用户或地址", .leading_icon_asset = ui.icons.search, .on_change = cx.on(Host, self, queryChanged), .on_submit = cx.on(Host, self, submit) }).mountResult(scope, cx);
-        query_input.state.font_size = 13;
-        query_input.state.line_height = 19.5;
-        query_input.state.char_width = 7.8;
+        query_input.state.font_size = 12;
+        query_input.state.line_height = 18;
+        query_input.state.char_width = 7.2;
         query_input.state.dirty = true;
         if (query_input.state.text_display_node) |text| if (text.getText()) |current| {
             var next = current;
-            next.font_size = 13;
+            next.font_size = 12;
             next.line_height = 1.5;
             text.setText(next);
         };
         query_input.node.meta.ownership.meta.test_id = "history.query";
         query_input.input_container.meta.ownership.meta.test_id = "history.search";
-        query_input.node.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .px = 36 }, .flex_shrink = 0 });
-        query_input.input_container.setStyleInline(cx.allocator, .{ .height = .{ .px = 36 }, .background = theme.popupInset(), .border = .{ .width = 0, .radius = 8 } });
+        query_input.node.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .px = 34 }, .flex_shrink = 0 });
+        query_input.input_container.setStyleInline(cx.allocator, .{ .height = .{ .px = 34 }, .background = theme.popupInset(), .border = .{ .width = 0, .radius = 8 } });
         @import("search_glass.zig").bindInput(query_input);
-        try card.appendChild(cx.allocator, query_input.node);
+        try catalog_content.appendChild(cx.allocator, query_input.node);
         const filters = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 28 }, .margin = .{ .top = 10 }, .direction = .row, .align_items = .center, .gap = 4, .flex_shrink = 0 }, .{});
-        try card.appendChild(cx.allocator, filters);
-        const filter_group = try Segmented.mount(cx, scope, .{ .height = 28, .inset = 2, .gap = 2, .radius = 8, .font_size = 12, .padding_x = 10 }, &.{ "全部", "SSH", "本地" }, &.{ "history.filter.all", "history.filter.ssh", "history.filter.local" }, &.{ cx.on(Host, self, all), cx.on(Host, self, ssh), cx.on(Host, self, local) });
+        try catalog_content.appendChild(cx.allocator, filters);
+        const filter_group = try Segmented.mount(cx, scope, .{ .height = 28, .inset = 2, .gap = 2, .radius = 14, .font_size = 11, .padding_x = 11 }, &.{ "全部", "SSH", "本地" }, &.{ "history.filter.all", "history.filter.ssh", "history.filter.local" }, &.{ cx.on(Host, self, all), cx.on(Host, self, ssh), cx.on(Host, self, local) });
         try filters.appendChild(cx.allocator, filter_group.groove);
         try filters.appendChild(cx.allocator, try ui.spacer(cx));
         const clear_disabled = try scope.createSignal(bool, true);
@@ -113,24 +124,24 @@ pub const Host = struct {
         clear.meta.ownership.meta.test_id = "history.clear";
         const clear_hint = try @import("control_hint.zig").mount(cx, scope, clear, "清空历史列表（需确认）", .{ .id = "history.clear.tooltip" });
         try filters.appendChild(cx.allocator, clear_hint.wrapper);
-        const scroll = try ui.widgets.ScrollArea(.{ .height = 200, .direction = .vertical, .rubber_band_y = false }).mount(scope, cx);
+        try catalog_content.appendChild(cx.allocator, try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 1 }, .margin = .{ .top = 11 }, .background = theme.current().border, .flex_shrink = 0 }, .{}));
+        const scroll = try ui.widgets.ScrollArea(.{ .height = 68, .direction = .vertical, .rubber_band_y = false }).mount(scope, cx);
         scroll.container.meta.ownership.meta.test_id = "history.viewport";
-        scroll.container.style.margin.top = 10;
         scroll.container.style.flex_shrink = 0;
         const list = try ui.box(cx, S.list(), .{});
         try scroll.content.appendChild(cx.allocator, list);
-        try card.appendChild(cx.allocator, scroll.container);
+        try catalog_content.appendChild(cx.allocator, scroll.container);
         var message_style = S.text(12, 400, true);
         message_style.wrap = .word;
         const message = try ui.text(cx, "", message_style);
         message.meta.ownership.meta.test_id = "history.message";
         message.setStyleInline(cx.allocator, .{ .width = .fill(), .margin = .{ .top = 8 }, .flex_shrink = 0 });
         message.setDisplay(.none);
-        try card.appendChild(cx.allocator, message);
+        try catalog_content.appendChild(cx.allocator, message);
         const retry_button = try ui.widgets.Button(.{ .label = "重新读取", .variant = .secondary, .size = .sm, .on_click = cx.on(Host, self, retry) }).mount(scope, cx);
         retry_button.meta.ownership.meta.test_id = "history.retry";
         retry_button.setDisplay(.none);
-        try card.appendChild(cx.allocator, retry_button);
+        try catalog_content.appendChild(cx.allocator, retry_button);
         const confirmation_open = try scope.createSignal(bool, false);
         const popup = try ui.widgets.Popover(.{ .open = confirmation_open, .trigger = .manual, .anchor = .{ .virtual = .{ .ctx = self, .getRect = confirmationAnchor } }, .position = .bottom_end, .offset = .{ .static = 6 }, .width = 288, .max_width = 288, .constrain_width_to_viewport = true, .viewport_padding = 12, .flip = true, .shift_main_axis = true, .size_policy = .fit_content, .close_on_outside_click = true, .consume_outside_click = true, .close_on_escape = true, .on_open_change = cx.on(Host, self, confirmationChanged), .enter_transition = .none, .exit_transition = .none, .a11y_role = .dialog }).mount(scope, cx);
         popup.wrapper.setDisplay(.none);
@@ -141,7 +152,7 @@ pub const Host = struct {
         const confirmation_body = try ui.box(cx, S.confirmationBody(), .{});
         try popup.content.appendChild(cx.allocator, confirmation_body);
         confirmation.meta.ownership.meta.test_id = "history.confirmation";
-        var confirmation_style = S.text(13, 500, false);
+        var confirmation_style = S.text(13, 600, false);
         confirmation_style.wrap = .word;
         const confirmation_text = try ui.text(cx, "", confirmation_style);
         confirmation_text.setStyleInline(cx.allocator, .{ .width = .fill() });
@@ -149,10 +160,10 @@ pub const Host = struct {
         try confirmation_body.appendChild(cx.allocator, try ui.text(cx, "录制文件也会删除，无法撤销。", S.text(12, 400, true)));
         const confirmation_actions = try ui.box(cx, S.actions(), .{});
         try confirmation_actions.appendChild(cx.allocator, try ui.spacer(cx));
-        const cancel_button = try ui.widgets.Button(.{ .label = "取消", .variant = .secondary, .size = .sm, .base_style = actionStyle(), .on_click = cx.on(Host, self, cancelDelete) }).mount(scope, cx);
+        const cancel_button = try ui.widgets.Button(.{ .label = "取消", .variant = .secondary, .size = .sm, .base_style = actionStyle(58), .on_click = cx.on(Host, self, cancelDelete) }).mount(scope, cx);
         cancel_button.meta.ownership.meta.test_id = "history.delete.cancel";
         try confirmation_actions.appendChild(cx.allocator, cancel_button);
-        const confirm_button = try ui.widgets.Button(.{ .label = "确认删除", .variant = .danger, .size = .sm, .base_style = actionStyle(), .on_click = cx.on(Host, self, confirmDelete) }).mount(scope, cx);
+        const confirm_button = try ui.widgets.Button(.{ .label = "删除", .variant = .danger, .size = .sm, .base_style = actionStyle(70), .on_click = cx.on(Host, self, confirmDelete) }).mount(scope, cx);
         confirm_button.meta.ownership.meta.test_id = "history.delete.confirm";
         try confirmation_actions.appendChild(cx.allocator, confirm_button);
         try confirmation_body.appendChild(cx.allocator, confirmation_actions);
@@ -164,7 +175,7 @@ pub const Host = struct {
             .coverage = card,
             .outside_click = true,
         });
-        self.* = .{ .allocator = cx.allocator, .cx = cx, .scope = scope, .panel = panel, .floating = floating, .card = card, .list = list, .count = count, .message = message, .query_input = query_input, .scroll = scroll, .close_button = close_button, .close_hint = close_hint.open.?, .filters = filter_group, .retry_button = retry_button, .archive = .{ .allocator = cx.allocator, .io = cx.io, .dir = dir }, .model = undefined, .colors = theme.current(), .confirmation = confirmation, .confirmation_open = confirmation_open, .clear_button = clear, .confirmation_text = confirmation_text, .cancel_button = cancel_button, .clear_disabled = clear_disabled, .actions_disabled = actions_disabled };
+        self.* = .{ .allocator = cx.allocator, .cx = cx, .scope = scope, .panel = panel, .floating = floating, .card = card, .catalog_content = catalog_content, .no_history = no_history, .list = list, .count = count, .message = message, .query_input = query_input, .scroll = scroll, .close_button = close_button, .close_hint = close_hint.open.?, .filters = filter_group, .retry_button = retry_button, .archive = .{ .allocator = cx.allocator, .io = cx.io, .dir = dir }, .model = undefined, .colors = theme.current(), .confirmation = confirmation, .confirmation_open = confirmation_open, .clear_button = clear, .confirmation_text = confirmation_text, .cancel_button = cancel_button, .clear_disabled = clear_disabled, .actions_disabled = actions_disabled };
         self.model = catalog.Model.init(cx.allocator, &self.archive);
         try cx.addAfterLayoutHook(self, frame);
         try scope.onCleanup(Host, self, cleanup);
@@ -176,6 +187,8 @@ pub const Host = struct {
     /// The host string is display context only. Filtering captures stable identity.
     pub fn show(self: *Host, _: []const u8, source: ?catalog.SourceFilter) !void {
         if (self.panel.style.display == .none) self.cx.dispatcher.cancelScrollGesture();
+        self.no_history.setDisplay(.none);
+        self.catalog_content.setDisplay(.flex);
         if (self.refresh_job != null or self.open_job != null or self.delete_job != null) {
             if (self.panel.style.display == .none) {
                 self.source = source;
@@ -264,7 +277,7 @@ pub const Host = struct {
     fn resize(self: *Host) void {
         self.viewport_width = self.cx.viewport.width;
         self.viewport_height = self.cx.viewport.height;
-        const width = @min(480, @max(260, self.viewport_width - 24));
+        const width = @min(@as(f32, if (self.no_history.style.display == .none) 480 else 288), @max(260, self.viewport_width - 24));
         self.card.style.width = .{ .px = width };
         var card_top: f32 = 50;
         if (self.trigger) |trigger| {
@@ -275,7 +288,7 @@ pub const Host = struct {
             self.card.setStyleInline(self.allocator, .{ .inset = .{ .right = .{ .px = right }, .top = .{ .px = top } } });
         }
         const count = self.model.pageEnd() - self.model.pageStart();
-        const content_h: f32 = if (self.refresh_job != null or count == 0) 200 else @as(f32, @floatFromInt(count)) * S.row_height + @as(f32, if (self.model.len() > catalog.page_size) 30 else 0);
+        const content_h: f32 = if (self.refresh_job != null or count == 0) 68 else @as(f32, @floatFromInt(count)) * S.row_height + @as(f32, if (self.model.len() > catalog.page_size) 30 else 0);
         const message_height: f32 = if (self.message.style.display == .none) 0 else 56;
         const retry_height: f32 = if (self.retry_button.style.display == .none) 0 else 32;
         const available = self.viewport_height - card_top - 12 - 144 - message_height - retry_height;
@@ -311,18 +324,23 @@ pub const Host = struct {
         var count_buffer: [64]u8 = undefined;
         try self.count.setTextContent(self.allocator, if (self.refresh_job != null) "正在读取…" else if (self.catalog_failure) "" else try std.fmt.bufPrint(&count_buffer, "{d} 条记录", .{self.model.len()}));
         self.clear_disabled.set(self.refresh_job != null or self.delete_job != null or self.model.len() == 0);
+        // A filtered list must keep its search and type controls reachable.
+        const filtered = self.model.query.items.len > 0 or self.model.type_filter != .all;
+        const empty_catalog = self.refresh_job == null and !self.catalog_failure and self.model.len() == 0 and self.message.style.display == .none and !filtered;
+        self.no_history.setDisplay(if (empty_catalog) .flex else .none);
+        self.catalog_content.setDisplay(if (empty_catalog) .none else .flex);
         self.resize();
+        if (empty_catalog) {
+            self.pending_focus = false;
+            self.cx.setFocus(self.no_history);
+            return;
+        }
         if (self.refresh_job != null or self.model.len() == 0) {
-            const label = if (self.refresh_job != null) "正在读取会话历史…" else if (self.catalog_failure) "无法读取会话历史" else if (self.model.query.items.len > 0 or self.model.type_filter != .all) "没有匹配的历史会话" else "还没有会话历史";
+            const label = if (self.refresh_job != null) "正在读取会话历史…" else if (self.catalog_failure) "无法读取会话历史" else if (filtered) "没有匹配的历史会话" else "暂无会话历史";
             const empty = try ui.box(self.cx, S.emptyBody(self.scroll.state.viewport_height), .{});
             empty.meta.ownership.meta.test_id = "history.empty";
-            try empty.appendChild(self.allocator, try ui.iconTint(self.cx, ui.icons.history, theme.current().fg_2, .{ .width = .{ .px = 28 }, .height = .{ .px = 28 }, .margin = .{ .bottom = 6 }, .flex_shrink = 0 }));
+            try empty.appendChild(self.allocator, try ui.iconTint(self.cx, ui.icons.history, theme.current().fg_2, .{ .width = .{ .px = 18 }, .height = .{ .px = 18 }, .flex_shrink = 0 }));
             try empty.appendChild(self.allocator, try ui.text(self.cx, label, S.emptyTitle()));
-            if (self.refresh_job == null and !self.catalog_failure) {
-                const hint = try ui.text(self.cx, if (self.model.query.items.len > 0 or self.model.type_filter != .all) "试试其他关键词或会话类型。" else "会话结束后，可在这里查看日志。", S.text(12, 400, true));
-                hint.meta.ownership.meta.test_id = "history.empty.detail";
-                try empty.appendChild(self.allocator, hint);
-            }
             try self.list.appendChild(self.allocator, empty);
             return;
         }
@@ -336,7 +354,7 @@ pub const Host = struct {
             const main = try ui.box(self.cx, .{ .width = .fill(), .direction = .column, .flex = 1, .min_width = 0, .gap = 4 }, .{});
             try row.appendChild(self.allocator, main);
             const metadata = try ui.box(self.cx, S.metadata(), .{});
-            const name = try ui.text(self.cx, if (descriptor.title.len > 0) descriptor.title else entry.host, S.text(13, 500, false));
+            const name = try ui.text(self.cx, if (descriptor.title.len > 0) descriptor.title else entry.host, S.text(13, 550, false));
             name.meta.ownership.meta.test_id = "history.record.title";
             name.setStyleInline(self.allocator, .{ .width = .fill(), .flex = 1, .min_width = 0 });
             const title_hint = try @import("control_hint.zig").mount(self.cx, rows, name, if (descriptor.title.len > 0) descriptor.title else entry.host, .{ .id = "history.record.title.tooltip", .width = 360, .wrap = .char, .layout = .{ .width = .fill(), .flex = 1, .min_width = 0 } });
@@ -349,7 +367,7 @@ pub const Host = struct {
             var duration_buffer: [64]u8 = undefined;
             const detail = try std.fmt.allocPrint(self.allocator, "{s}{s}{s} · {s}", .{ entry.user, if (descriptor.endpoint.len > 0) "@" else "", descriptor.endpoint, S.durationLabel(&duration_buffer, entry.duration_ms) });
             defer self.allocator.free(detail);
-            const detail_node = try ui.text(self.cx, detail, S.text(12, 400, true));
+            const detail_node = try ui.text(self.cx, detail, S.text(11, 400, true));
             detail_node.meta.ownership.meta.test_id = "history.record.detail";
             detail_node.setStyleInline(self.allocator, .{ .width = .fill(), .flex = 1, .min_width = 0 });
             const detail_hint = try @import("control_hint.zig").mount(self.cx, rows, detail_node, detail, .{ .id = "history.record.detail.tooltip", .width = 360, .wrap = .char, .layout = .{ .width = .fill(), .flex = 1, .min_width = 0 } });
@@ -468,7 +486,7 @@ pub const Host = struct {
             try job.add(self.model.descriptorAt(value) orelse return error.InvalidHistoryIndex);
         } else for (0..self.model.len()) |value| try job.add(self.model.descriptorAt(value).?);
         var buffer: [256]u8 = undefined;
-        try self.confirmation_text.setTextContent(self.allocator, try std.fmt.bufPrint(&buffer, "删除这 {d} 条记录？", .{job.targets.items.len}));
+        try self.confirmation_text.setTextContent(self.allocator, if (job.targets.items.len == 1) "删除这条记录？" else try std.fmt.bufPrint(&buffer, "删除这 {d} 条记录？", .{job.targets.items.len}));
         self.delete_job = job;
         self.actions_disabled.set(true);
         self.message.setDisplay(.none);
@@ -732,6 +750,6 @@ fn notRecorded(descriptor: archive_mod.Descriptor) bool {
     return std.mem.eql(u8, reason, "RecordingDisabled") or std.mem.eql(u8, reason, "NotRecorded");
 }
 
-fn actionStyle() ui.BoxStyle {
-    return .{ .height = .{ .px = 28 }, .padding = .{ .left = 8, .right = 8 }, .gap = 5, .font_size = 12, .font_weight = 400, .border = .{ .radius = 6 }, .flex_shrink = 0 };
+fn actionStyle(width: f32) ui.BoxStyle {
+    return .{ .width = .{ .px = width }, .height = .{ .px = 28 }, .padding = .ZERO, .justify = .center, .font_size = 12, .font_weight = 550, .border = .{ .radius = 7 }, .flex_shrink = 0 };
 }

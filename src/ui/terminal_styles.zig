@@ -49,6 +49,7 @@ pub fn timestamp(t: *const ui.ThemeTokens) ui.TextStyle {
     return .{ .font_size = ui.arb.px(timestamp_size), .line_height = timestamp_height / timestamp_size, .color = t.tokens.color.fg_secondary, .use_monospace_font = true, .text_align = .start };
 }
 pub fn inputHighlight(t: *const ui.ThemeTokens) ui.Color {
+    if (theme.isDefaultDark()) return @import("group_workspace_styles.zig").dark_focus.withAlpha(14);
     return t.tokens.color.accent.withAlpha(23);
 }
 pub fn selection(t: *const ui.ThemeTokens) ui.Color {

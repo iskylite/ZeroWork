@@ -72,6 +72,7 @@ try {
   const rail=await rect('workspace.mascot.tools');
   assert(inside(panel,pane)&&outsideRail(panel,rail),JSON.stringify({panel,pane,rail}));
   assert.equal(panel.w,360,'empty transfer panel keeps compact width');
+  assert.equal(panel.h,162,'empty transfer panel fits beside the mascot');
   assert((await nodes('transfer.header.title')).some((n:any)=>n.text==='传输任务'));
   const [manager]=await nodes('transfer.manager');
   assert(list(manager).some(n=>n.test_id==='transfer.header'),'real manager hierarchy'); assert(!list(manager).some(n=>n.rect.w===32&&n.rect.h===3),'non-draggable panel must not show a handle');
@@ -86,7 +87,7 @@ try {
   step='hover leave'; await outside(); await hidden('transfer.manager'); await hidden('workspace.mascot.tools'); await expectAnchor(badge);
   step='history hover'; await hover('workspace.mascot.body');await visible('workspace.mascot.history');await pause(280);await hover('workspace.mascot.history');const hp=await rect('terminal.command-history');
   assert(inside(hp,pane)&&outsideRail(hp,await rect('workspace.mascot.tools')),'history preview stays beside the complete rail');
-  assert.equal(hp.w,330); assert.equal(hp.h,146); await visible('terminal.command-history.empty');
+  assert.equal(hp.w,330); assert.equal(hp.h,132); await visible('terminal.command-history.empty');
   await outside();await hidden('terminal.command-history');await hidden('workspace.mascot.tools');
   step='click pin'; await hover('workspace.mascot.body'); await visible('workspace.mascot.transfer');await pause(280);await hover('workspace.mascot.transfer');await visible('transfer.manager');
   const [tx,ty]=center(await rect('workspace.mascot.transfer'));assert((await h.clickAt(tx,ty)).ok);await outside();await pause(450);await visible('transfer.manager');
@@ -150,7 +151,7 @@ try {
     await pause(1100); await h.type_('@');await visible('terminal.commands'); await h.type_('grp MascotFixture');await h.key('right');await hidden('terminal.commands');await h.key('return'); await visible('groups.workspace');
     await hover('workspace.mascot.body');await visible('workspace.mascot.broadcast');await pause(280);await hover('workspace.mascot.broadcast');
     step='group hover is read-only';const summary=await visible('workspace.mascot.preview');const labels=list(summary).map(n=>n.text??'').join(' ');
-    assert(labels.includes('MascotFixture') && labels.includes('广播未开启'),labels);await hidden('group.broadcast.card');
+    assert(labels.includes('MascotFixture') && labels.includes('个成员 · 已关闭'),labels);await hidden('group.broadcast.card');
     await outside();await hidden('workspace.mascot.preview');await hidden('group.broadcast.card');
     console.log('native group broadcast hover: real group name and state; no approval requested and no broadcast started');
   }

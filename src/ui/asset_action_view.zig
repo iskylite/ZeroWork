@@ -64,14 +64,11 @@ const GroupRow = struct {
     index: usize,
     owner: identity.AssetOwner,
     reference: ?actions.GroupRef,
-    root: *ui.Node,
     icon: *ui.Node,
     label: *ui.Node,
     button: *ui.Node,
-    action_label: *ui.Node,
+    check: *ui.Node,
     button_style: *ui.Signal(ui.BoxStyle),
-    button_variant: *ui.Signal(ui.widgets.button.ButtonVariant),
-    button_text: *ui.Signal([]const u8),
     group_name: *ui.Signal([]const u8),
     fn choose(self: *GroupRow) void {
         const source = self.view.source orelse return;
@@ -81,13 +78,11 @@ const GroupRow = struct {
     fn paint(self: *GroupRow) void {
         _ = self.view.paint_revision.get();
         const selected = self.view.selected.get() == self.index;
-        self.root.setStyleInline(self.view.cx.allocator, S.group(selected, self.view.cx.tokens));
+        self.button_style.set(S.group(selected, self.view.cx.tokens));
         _ = self.icon.setTint(if (selected) S.theme.current().accent else S.theme.current().fg_2);
-        self.label.setTextColor(S.theme.current().fg_1);
-        self.button_style.set(S.button(78, 28, selected, false));
-        self.button_variant.set(if (selected) .primary else .secondary);
-        self.button_text.set(if (selected) "已选择" else "选择");
-        self.action_label.setTextColor(S.actionColor(selected, false));
+        self.label.setTextColor(if (selected) S.theme.current().accent_ink else S.theme.current().fg_1);
+        _ = self.check.setTint(S.theme.current().accent);
+        self.check.setDisplay(if (selected) .flex else .none);
         self.button.behavior.interaction.a11y = .{ .role = .button, .label = self.group_name.peek(), .selected = selected };
     }
 };
@@ -123,7 +118,6 @@ pub const View = struct {
     name: *ui.Node,
     endpoint: *ui.Node,
     identity_icon: *ui.Node,
-    caption: *ui.Node,
     groups: *ui.Node,
     pair: *ui.Node,
     from: *ui.Node,
@@ -133,7 +127,6 @@ pub const View = struct {
     target_name: *ui.Node,
     target_count: *ui.Node,
     notice: *ui.Node,
-    notice_title: *ui.Node,
     notice_detail: *ui.Node,
     footnote: *ui.Node,
     error_box: *ui.Node,
@@ -160,10 +153,10 @@ pub const View = struct {
             .paint_revision = try scope.createSignal(u64, 0),
             .primary_disabled = try scope.createSignal(bool, true),
             .secondary_disabled = try scope.createSignal(bool, false),
-            .primary_style = try scope.createSignal(ui.BoxStyle, S.button(144, 34, true, false)),
-            .secondary_style = try scope.createSignal(ui.BoxStyle, S.button(84, 34, false, false)),
+            .primary_style = try scope.createSignal(ui.BoxStyle, S.button(60, 28, true, false)),
+            .secondary_style = try scope.createSignal(ui.BoxStyle, S.button(60, 28, false, false)),
             .primary_variant = try scope.createSignal(ui.widgets.button.ButtonVariant, .primary),
-            .primary_text = try scope.createSignal([]const u8, "确认目标分组"),
+            .primary_text = try scope.createSignal([]const u8, "移动"),
             .secondary_text = try scope.createSignal([]const u8, "取消"),
             .root = undefined,
             .dialog = undefined,
@@ -174,7 +167,6 @@ pub const View = struct {
             .name = undefined,
             .endpoint = undefined,
             .identity_icon = undefined,
-            .caption = undefined,
             .groups = undefined,
             .pair = undefined,
             .from = undefined,
@@ -184,7 +176,6 @@ pub const View = struct {
             .target_name = undefined,
             .target_count = undefined,
             .notice = undefined,
-            .notice_title = undefined,
             .notice_detail = undefined,
             .footnote = undefined,
             .error_box = undefined,
@@ -209,9 +200,9 @@ pub const View = struct {
         try popup.content.appendChild(cx.allocator, content);
         if (cx.root) |root| try root.appendChild(cx.allocator, popup.wrapper);
         const header = try ui.box(cx, S.header(), .{});
-        self.header_icon = try ui.iconTint(cx, ui.icons.get("folder-input").?, S.theme.current().accent, S.icon(18));
+        self.header_icon = try ui.iconTint(cx, ui.icons.get("folder-input").?, S.theme.current().accent, S.icon(16));
         try header.appendChild(cx.allocator, self.header_icon);
-        self.title = try self.label(header, "", 20, S.text(13, 700, false));
+        self.title = try self.label(header, "", 20, S.text(13, 600, false));
         self.title.setStyleInline(cx.allocator, .{ .flex = 1, .min_width = 0 });
         self.close_button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.x, .icon_size = 16, .a11y_label = "关闭资产操作", .on_click = cx.on(View, self, close), .base_style = S.close() }).mount(scope, cx);
         self.close_button.meta.ownership.meta.test_id = "asset.action.close";
@@ -220,16 +211,15 @@ pub const View = struct {
         try content.appendChild(cx.allocator, header);
         self.body = try ui.box(cx, S.body(), .{});
         try content.appendChild(cx.allocator, self.body);
-        const identity_row = try ui.box(cx, S.row(40, 12), .{});
-        self.identity_icon = try ui.iconTint(cx, ui.icons.server, S.theme.current().accent, S.icon(20));
+        const identity_row = try ui.box(cx, S.row(40, 8), .{});
+        self.identity_icon = try ui.iconTint(cx, ui.icons.server, S.theme.current().accent, S.icon(16));
         try identity_row.appendChild(cx.allocator, self.identity_icon);
         const identity_text = try ui.box(cx, S.identityText(), .{});
-        self.name = try self.label(identity_text, "", 21, S.text(14, 500, false));
+        self.name = try self.label(identity_text, "", 20, S.text(13, 600, false));
         self.name.meta.ownership.meta.test_id = "asset.action.name";
-        self.endpoint = try self.label(identity_text, "", 16, S.text(10.5, 400, true));
+        self.endpoint = try self.label(identity_text, "", 16, S.text(11, 400, true));
         try identity_row.appendChild(cx.allocator, identity_text);
         try self.body.appendChild(cx.allocator, identity_row);
-        self.caption = try self.label(self.body, "", 16, S.text(11, 400, false));
         const list = try ui.widgets.VirtualList(.{ .item_count = self.group_count, .item_height = S.item_height, .height = S.list_height, .overscan = 1 }).rows(self, renderGroup).viewMount(scope, cx);
         self.groups = list.root.?;
         self.groups.setStyleInline(cx.allocator, S.groupList());
@@ -240,7 +230,7 @@ pub const View = struct {
         self.to = try self.label(self.pair, "", 18, S.text(12, 500, false));
         try self.body.appendChild(cx.allocator, self.pair);
         self.target = try ui.box(cx, S.target(), .{});
-        self.target_icon = try ui.iconTint(cx, ui.icons.folder, S.theme.current().accent, S.icon(18));
+        self.target_icon = try ui.iconTint(cx, ui.icons.folder, S.theme.current().accent, S.icon(16));
         try self.target.appendChild(cx.allocator, self.target_icon);
         self.target_name = try self.label(self.target, "", 18, S.text(12, 500, false));
         self.target_name.setStyleInline(cx.allocator, .{ .flex = 1, .min_width = 0 });
@@ -248,20 +238,21 @@ pub const View = struct {
         self.target_count.setStyleInline(cx.allocator, .{ .width = .{ .px = 94 } });
         try self.body.appendChild(cx.allocator, self.target);
         self.notice = try ui.box(cx, S.notice(.move_confirm), .{});
-        self.notice_title = try self.label(self.notice, "", 18, S.text(12, 500, false));
         self.notice_detail = try self.label(self.notice, "", 16, S.paragraph());
         try self.body.appendChild(cx.allocator, self.notice);
-        self.footnote = try self.label(self.body, "", 16, S.paragraph());
+
         self.error_box = try ui.box(cx, S.errorBox(), .{});
         self.error_title = try self.label(self.error_box, "", 16, S.text(11, 500, false));
         self.error_detail = try self.label(self.error_box, "", 16, S.text(10.5, 400, false));
         try self.body.appendChild(cx.allocator, self.error_box);
         self.footer = try ui.box(cx, S.footer(), .{});
-        self.secondary = try ui.widgets.Button(.{ .label = self.secondary_text, .variant = .secondary, .disabled = self.secondary_disabled, .on_click = cx.on(View, self, secondaryAction), .base_style = self.secondary_style }).mount(scope, cx);
+        self.footnote = try self.label(self.footer, "现有会话不受影响", 16, S.text(11, 400, false));
+        self.footnote.setStyleInline(cx.allocator, .{ .flex = 1, .min_width = 0 });
+        self.secondary = try ui.widgets.Button(.{ .size = .sm, .label = self.secondary_text, .variant = .secondary, .disabled = self.secondary_disabled, .on_click = cx.on(View, self, secondaryAction), .base_style = self.secondary_style }).mount(scope, cx);
         self.secondary_label = findText(self.secondary).?;
         self.secondary.meta.ownership.meta.test_id = "asset.action.secondary";
         try self.footer.appendChild(cx.allocator, self.secondary);
-        self.primary = try ui.widgets.Button(.{ .label = self.primary_text, .variant = self.primary_variant, .disabled = self.primary_disabled, .on_click = cx.on(View, self, primaryAction), .base_style = self.primary_style }).mount(scope, cx);
+        self.primary = try ui.widgets.Button(.{ .size = .sm, .label = self.primary_text, .variant = self.primary_variant, .disabled = self.primary_disabled, .on_click = cx.on(View, self, primaryAction), .base_style = self.primary_style }).mount(scope, cx);
         self.primary_label = findText(self.primary).?;
         self.primary.meta.ownership.meta.test_id = "asset.action.primary";
         try self.footer.appendChild(cx.allocator, self.primary);
@@ -282,35 +273,33 @@ pub const View = struct {
     fn renderGroup(self: *View, index: usize, scope: *ui.Scope, cx: *ui.Cx) !*ui.Node {
         const source = self.source orelse return error.NoAssetAction;
         const option = source.options[index];
-        const root = try ui.box(cx, S.group(self.selected.peek() == index, cx.tokens), .{});
+
         const icon = try ui.iconTint(cx, ui.icons.folder, S.theme.current().fg_2, S.icon(16));
-        try root.appendChild(cx.allocator, icon);
+
         const label_node = try ui.text(cx, "", S.text(12, 400, false));
         try label_node.setTextContent(cx.allocator, option.name);
         label_node.setStyleInline(cx.allocator, S.groupLabel());
-        try root.appendChild(cx.allocator, label_node);
+
         const state = try scope.createState(GroupRow, .{
             .view = self,
             .index = index,
             .owner = source.value.owner,
             .reference = option.reference,
-            .root = root,
             .icon = icon,
             .label = label_node,
             .button = undefined,
-            .action_label = undefined,
-            .button_style = try scope.createSignal(ui.BoxStyle, S.button(78, 28, false, false)),
-            .button_variant = try scope.createSignal(ui.widgets.button.ButtonVariant, .secondary),
-            .button_text = try scope.createSignal([]const u8, "选择"),
+            .check = try ui.iconTint(cx, ui.icons.check, S.theme.current().accent, S.icon(16)),
+            .button_style = try scope.createSignal(ui.BoxStyle, S.group(self.selected.peek() == index, cx.tokens)),
             .group_name = try scope.createText(option.name, .{}),
         });
-        const button = try ui.widgets.Button(.{ .label = state.button_text, .variant = state.button_variant, .a11y_label = state.group_name, .on_click = cx.on(GroupRow, state, GroupRow.choose), .base_style = state.button_style }).mount(scope, cx);
+        const button = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = state.group_name, .on_click = cx.on(GroupRow, state, GroupRow.choose), .base_style = state.button_style }).mount(scope, cx);
         button.meta.ownership.meta.test_id = "asset.action.group.choose";
         state.button = button;
-        state.action_label = findText(button).?;
-        try root.appendChild(cx.allocator, button);
+        try button.appendChild(cx.allocator, icon);
+        try button.appendChild(cx.allocator, label_node);
+        try button.appendChild(cx.allocator, state.check);
         try scope.createEffect(state, GroupRow.paint);
-        return root;
+        return button;
     }
     fn anchorRect(raw: *anyopaque) ui.widgets.popover.AnchorRect {
         const self: *View = @ptrCast(@alignCast(raw));
@@ -431,31 +420,33 @@ pub const View = struct {
         const a = self.cx.allocator;
         const option = if (self.selected.peek()) |index| if (index < source.options.len) source.options[index] else null else null;
         const success = self.step == .move_success or self.step == .delete_success;
-        const panel_height = S.height(self.step) + if (self.failure != null) S.error_height + 10 else @as(f32, 0);
+        const rows: f32 = @floatFromInt(@min(3, @max(1, source.options.len)));
+        const list_height = rows * S.item_height;
+        self.groups.setStyleInline(a, .{ .height = .{ .px = list_height }, .margin = .{ .top = 4 } });
+        self.footer.setStyleInline(a, .{ .margin = .{ .top = if (self.step == .move_select) 14 else 2 } });
+        const extra: f32 = if (self.step == .move_select) list_height - S.item_height else 0;
+        const panel_height = S.height(self.step) + extra + if (self.failure != null) S.error_height + 8 else @as(f32, 0);
         self.dialog.setStyleInline(a, S.panel(panel_height));
         self.container.setStyle(a, .height, .{ .px = panel_height });
         try self.title.setTextContent(a, switch (self.step) {
-            .move_select => "移动主机 · 选择分组",
+            .move_select => "移动主机",
             .move_confirm => "移动主机 · 确认",
             .move_success => "主机已移动",
-            .delete_confirm => "删除主机配置",
+            .delete_confirm => "删除主机配置？",
             .delete_success => "主机配置已删除",
         });
-        _ = self.header_icon.setTint(S.theme.current().accent);
-        _ = self.identity_icon.setTint(S.theme.current().accent);
+        _ = self.header_icon.setTint(if (snapshot.mode == .delete) S.theme.current().danger_ink else S.theme.current().accent);
+        _ = self.identity_icon.setTint(S.theme.current().fg_2);
         if (self.header_icon.getIcon()) |old| {
             var icon = old;
             const asset = if (snapshot.mode == .delete) ui.icons.get("trash-2").? else ui.icons.get("folder-input").?;
             icon.icon_id = asset.icon_id.?;
-            icon.rep = asset.pickRep(18).?;
+            icon.rep = asset.pickRep(16).?;
             self.header_icon.setIcon(icon);
         }
         self.title.setTextColor(S.theme.current().fg_1);
         self.name.setTextColor(S.theme.current().fg_1);
         self.endpoint.setTextColor(S.theme.current().fg_2);
-        self.caption.setDisplay(.none);
-        if (self.step == .delete_confirm) try self.setFmt(self.caption, "资产分组 {s} · 已打开 {d} 个会话", .{ snapshot.source_group_name, snapshot.open_sessions }) else try self.setFmt(self.caption, "当前分组 {s} · 选择目标分组", .{snapshot.source_group_name});
-        self.caption.setTextColor(S.theme.current().fg_2);
         self.groups.setDisplay(if (self.step == .move_select) .flex else .none);
         self.pair.setDisplay(if (self.step == .move_confirm) .flex else .none);
         self.pair.setBackground(S.theme.popupAction());
@@ -472,32 +463,16 @@ pub const View = struct {
         self.target_count.setTextColor(S.theme.current().fg_2);
         self.notice.setDisplay(if (self.step == .move_select) .none else .flex);
         self.notice.setStyleInline(a, S.notice(self.step));
-        self.notice_detail.setStyleInline(a, S.label(if (self.step == .delete_confirm) 32 else 16));
-        switch (self.step) {
-            .move_confirm => try self.setFmt(self.notice_title, "移动 {s}？", .{snapshot.name}),
-            .delete_confirm => try self.setFmt(self.notice_title, "删除 {s} 的主机配置？", .{snapshot.name}),
-            .move_success => try self.notice_title.setTextContent(a, "主机已移动"),
-            .delete_success => try self.notice_title.setTextContent(a, "主机配置已删除"),
-            .move_select => try self.notice_title.setTextContent(a, ""),
-        }
+        self.notice_detail.setStyleInline(a, S.label(if (self.step == .delete_confirm) 18 else 32));
         switch (self.step) {
             .move_confirm => try self.notice_detail.setTextContent(a, "连接配置与跳板顺序保持不变，现有会话继续运行。"),
-            .delete_confirm => try self.notice_detail.setTextContent(a, "仅删除保存的连接配置，已打开的会话继续运行。"),
+            .delete_confirm => try self.notice_detail.setTextContent(a, "仅删除配置，已打开的会话继续运行。"),
             .move_success => try self.setFmt(self.notice_detail, "{s} 已从 {s} 移入 {s}，现有会话继续运行。", .{ snapshot.name, snapshot.source_group_name, if (option) |value| value.name else "未选择" }),
             .delete_success => try self.setFmt(self.notice_detail, "{s} 已从 {s} 移除。已打开的会话继续运行。", .{ snapshot.name, snapshot.source_group_name }),
             .move_select => try self.notice_detail.setTextContent(a, ""),
         }
-        self.notice_title.setDisplay(.none);
-        self.notice_title.setTextColor(S.noticeColor(self.step, true));
         self.notice_detail.setTextColor(S.theme.current().fg_2);
         self.footnote.setDisplay(if (self.step == .move_select) .flex else .none);
-        self.footnote.setStyleInline(a, S.label(32));
-        try self.footnote.setTextContent(a, switch (self.step) {
-            .move_select => "移动仅改变主机的资产归属，已打开的会话会继续运行。",
-            .delete_confirm => "本操作只删除本地主机配置。断开会话需要单独确认。",
-            .delete_success => "若需断开已有会话，请在对应页签中使用断开并关闭。",
-            else => "",
-        });
         self.footnote.setTextColor(S.theme.current().fg_2);
         self.error_box.setDisplay(if (self.failure != null) .flex else .none);
         self.error_box.setBackground(S.theme.current().danger.withAlpha(23));
@@ -506,22 +481,20 @@ pub const View = struct {
         self.error_title.setTextColor(S.theme.current().danger_ink);
         self.error_detail.setTextColor(S.theme.current().fg_2);
         const primary_text: []const u8 = switch (self.step) {
-            .move_select => "移动主机",
-            .move_confirm => "移动主机",
+            .move_select, .move_confirm => "移动",
             .move_success => "查看目标分组",
-            .delete_confirm => "删除主机配置",
+            .delete_confirm => "删除配置",
             .delete_success => "返回主机列表",
         };
         const secondary_text: []const u8 = switch (self.step) {
             .move_success => "完成",
-            .delete_confirm => "保留主机",
             .delete_success => "查看现有会话",
             else => "取消",
         };
         self.primary_disabled.set(self.busy or (self.failure != null and self.failure.? == error.CommitReceiptMismatch) or (!success and snapshot.mode == .move and option == null) or (self.step == .move_success and self.callbacks.view_group == null));
         self.secondary_disabled.set(self.busy or (self.step == .delete_success and (self.callbacks.view_sessions == null or snapshot.open_sessions == 0)));
-        self.primary_style.set(S.button(S.primaryWidth(self.step), 30, true, self.step == .delete_confirm));
-        self.secondary_style.set(S.button(S.secondaryWidth(self.step), 30, false, false));
+        self.primary_style.set(S.button(S.primaryWidth(self.step), 28, true, self.step == .delete_confirm));
+        self.secondary_style.set(S.button(S.secondaryWidth(self.step), 28, false, false));
         self.primary_variant.set(if (self.step == .delete_confirm) .danger else .primary);
         self.primary_text.set(primary_text);
         self.secondary_text.set(secondary_text);

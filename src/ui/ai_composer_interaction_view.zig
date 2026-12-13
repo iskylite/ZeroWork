@@ -141,13 +141,15 @@ pub const View = struct {
         self.child_badge.setDisplay(.none);
         self.child_label = try self.label(self.child_badge, "", S.text(12, 18, 500, false));
         try heading.appendChild(cx.allocator, self.child_badge);
-        self.target = try self.label(heading, "", S.text(11, 16, 400, true));
-        self.target.setStyleInline(cx.allocator, .{ .flex_shrink = 1 });
+        try heading.appendChild(cx.allocator, try ui.spacer(cx));
+        self.target = try self.label(heading, "", S.text(12, 18, 400, true));
+        self.target.setStyleInline(cx.allocator, .{ .width = .{ .fit = .{} }, .flex = 0, .flex_shrink = 1 });
         self.target.meta.ownership.meta.test_id = "ai.interaction.target";
         try self.content.appendChild(cx.allocator, heading);
-        self.command_row = try ui.box(cx, .{ .width = .fill(), .direction = .row, .align_items = .center, .gap = 6, .flex_shrink = 0 }, .{});
-        self.command = try self.label(self.command_row, "", @import("ai_tool_approval_styles.zig").command(cx.tokens));
-        self.command.setStyleInline(cx.allocator, .{ .padding = .{ .top = 8, .bottom = 8, .left = 10, .right = 10 }, .background = S.theme.current().surface_2, .border = .{ .radius = 7 } });
+        self.command_row = try ui.box(cx, .{ .width = .fill(), .direction = .row, .align_items = .center, .gap = 6, .flex_shrink = 0, .padding = .{ .top = 6, .bottom = 6, .left = 12, .right = 6 }, .background = S.theme.current().surface_2, .border = .{ .radius = 7 } }, .{});
+        var command_style = S.text(12, 18, 400, false);
+        command_style.use_monospace_font = true;
+        self.command = try self.label(self.command_row, "", command_style);
         self.command.meta.ownership.meta.test_id = "ai.interaction.command";
         const copy = try self.button(self.command_row, "", "复制命令或详情", "copy", "ai.interaction.copy", false, copyDetail);
         copy.setStyleInline(cx.allocator, .{ .width = .{ .px = 24 }, .height = .{ .px = 24 }, .padding = .{} });
@@ -157,14 +159,14 @@ pub const View = struct {
         const impact_icon = try ui.iconTint(cx, ui.icons.get("info").?, S.theme.current().fg_3, S.icon(12));
         impact_icon.setStyleInline(cx.allocator, .{ .margin = .{ .top = 3 } });
         try self.impact_row.appendChild(cx.allocator, impact_icon);
-        self.impact = try self.label(self.impact_row, "", S.text(11, 18, 400, true));
+        self.impact = try self.label(self.impact_row, "", S.text(12, 18, 400, true));
         try self.content.appendChild(cx.allocator, self.impact_row);
         self.impact.meta.ownership.meta.test_id = "ai.interaction.impact";
-        self.route_row = try ui.box(cx, .{ .width = .fill(), .direction = .row, .gap = 6, .flex_shrink = 0, .flex_wrap = .wrap }, .{});
+        self.route_row = try ui.box(cx, .{ .width = .fill(), .direction = .row, .gap = 8, .flex_shrink = 0, .flex_wrap = .wrap }, .{});
         inline for (.{ .{ "批处理", chooseBatch }, .{ "当前终端", chooseCurrent }, .{ "新工作终端", chooseNew } }, 0..) |item, index| self.route_buttons[index] = try self.button(self.route_row, item[0], item[0], "terminal", std.fmt.comptimePrint("ai.interaction.route.{d}", .{index}), false, item[1]);
         try self.content.appendChild(cx.allocator, self.route_row);
         self.option_group = try ui.widgets.RadioGroup(.{ .options = &radio_options, .value = self.selected, .disabled = self.disabled, .on_change = cx.on(View, self, selectionChanged) }).mount(scope, cx);
-        self.option_group.setStyleInline(cx.allocator, .{ .width = .fill(), .direction = .column, .gap = 4, .flex_shrink = 0 });
+        self.option_group.setStyleInline(cx.allocator, .{ .width = .fill(), .direction = .column, .gap = 7, .flex_shrink = 0 });
         for (self.option_group.children.items, 0..) |row, index| {
             self.option_rows[index] = row;
             row.setStyleInline(cx.allocator, S.option(false));
@@ -176,8 +178,8 @@ pub const View = struct {
             if (row.children.items.len > 1) row.children.items[1].setDisplay(.none);
             if (index < 6) {
                 const option_copy = try ui.box(cx, .{ .width = .fill(), .flex = 1, .min_width = 0, .direction = .column, .gap = 1, .height = .{ .fit = .{} } }, .{});
-                self.option_labels[index] = try self.label(option_copy, "", S.text(12, 16, 500, false));
-                self.option_descriptions[index] = try self.label(option_copy, "", S.text(11, 16, 400, true));
+                self.option_labels[index] = try self.label(option_copy, "", S.text(12, 18, 500, false));
+                self.option_descriptions[index] = try self.label(option_copy, "", S.text(12, 18, 400, true));
                 try row.appendChild(cx.allocator, option_copy);
             } else {
                 self.custom_label = try self.label(row, "其他", S.text(12, 16, 500, false));
@@ -185,7 +187,7 @@ pub const View = struct {
                 self.custom = try ui.widgets.Input(.{ .value = self.custom_text, .placeholder = "输入你的答案…", .embedded = true, .growable = true, .disabled = self.disabled, .on_change = cx.on(View, self, customChanged) }).mountResult(scope, cx);
                 self.custom.node.setStyleInline(cx.allocator, .{ .width = .fill(), .flex = 1, .min_width = 0, .height = .{ .px = 28 }, .background = S.theme.current().surface_2, .border = .{ .radius = 7 } });
                 self.custom.input_container.setStyleInline(cx.allocator, .{ .height = .{ .px = 28 } });
-                self.custom.state.font_size = 11;
+                self.custom.state.font_size = 12;
                 self.custom.input_container.meta.ownership.meta.test_id = "ai.interaction.answer";
                 self.input_focus = self.custom.input_container.behavior.events.on_focus;
                 self.custom.input_container.behavior.events.on_focus = cx.on(View, self, customFocused);
@@ -193,7 +195,7 @@ pub const View = struct {
             }
         }
         try self.content.appendChild(cx.allocator, self.option_group);
-        self.error_label = try self.label(self.content, "", S.text(11, 16, 400, true));
+        self.error_label = try self.label(self.content, "", S.text(12, 16, 400, true));
         self.error_label.meta.ownership.meta.test_id = "ai.interaction.error";
         self.actions = try ui.box(cx, S.actions(), .{});
         self.actions.meta.ownership.meta.test_id = "ai.interaction.actions";
@@ -204,18 +206,18 @@ pub const View = struct {
             self.reject_text = child;
             break;
         };
-        self.accept = try self.button(self.actions, "允许执行", self.accept_a11y, "check", "ai.interaction.approve", false, approve);
+        self.accept = try self.button(self.actions, "允许执行", self.accept_a11y, "check", "ai.interaction.approve", true, approve);
         for (self.accept.children.items) |child| if (child.getText() != null) {
             self.accept_text = child;
             break;
         };
-        self.submit_button = try self.button(self.actions, "提交答案", "提交答案", "check", "ai.interaction.submit", false, submit);
+        self.submit_button = try self.button(self.actions, "提交答案", "提交答案", "check", "ai.interaction.submit", true, submit);
         self.pending = try ui.widgets.Button(.{ .variant = .secondary, .a11y_label = "继续处理待办请求", .base_style = S.pending(), .on_click = cx.on(View, self, reopen) }).mount(scope, cx);
         for (self.pending.children.items) |child| child.setDisplay(.none);
         self.pending.meta.ownership.meta.test_id = "ai.interaction.pending";
         self.pending.setStyleInline(cx.allocator, pendingChrome());
-        try self.pending.appendChild(cx.allocator, try ui.iconTint(cx, ui.icons.clock, S.theme.current().accent, S.icon(13)));
-        self.pending_label = try self.label(self.pending, "", S.text(11, 16, 400, false));
+        try self.pending.appendChild(cx.allocator, try ui.iconTint(cx, ui.icons.clock, S.theme.current().accent, S.icon(14)));
+        self.pending_label = try self.label(self.pending, "", S.text(12, 16, 400, false));
         self.pending_label.setStyleInline(cx.allocator, .{ .width = .{ .fit = .{} }, .flex = 0 });
         try self.pending.appendChild(cx.allocator, try ui.iconTint(cx, ui.icons.chevron_right, S.theme.current().fg_2, S.icon(12)));
         // The retained subtree repaints from the theme publication, so a palette
@@ -226,12 +228,14 @@ pub const View = struct {
                 ctx.view.paint();
             }
         }.paint);
+        try self.actions.children.ensureUnusedCapacity(cx.allocator, 1);
+        try cx.addAfterLayoutHook(self, layoutFooter);
         self.show();
         return self;
     }
     /// Postponed-request chip chrome; its elevation colour follows the theme.
     fn pendingChrome() ui.BoxStyle {
-        return .{ .position = .absolute, .inset = .{ .right = .{ .px = 14 }, .bottom = .{ .percent = 100 } }, .margin = .{ .bottom = 8 }, .height = .{ .px = 26 }, .width = .{ .fit = .{} }, .max_width = 332, .direction = .row, .align_items = .center, .gap = 6, .padding = .{ .left = 8, .right = 8 }, .background = S.theme.current().surface_2, .border = .{ .radius = 8 }, .z_index = 2, .shadows = ui.ShadowList.of(&.{.{ .color = S.theme.current().shadow, .blur = 12, .offset_y = 4 }}) };
+        return .{ .position = .absolute, .inset = .{ .right = .{ .px = 14 }, .bottom = .{ .percent = 100 } }, .margin = .{ .bottom = 8 }, .height = .{ .px = 26 }, .width = .{ .fit = .{} }, .max_width = 332, .direction = .row, .align_items = .center, .gap = 4, .padding = .{ .left = 8, .right = 8 }, .background = S.theme.current().surface_2, .border = .{ .radius = 8 }, .z_index = 2, .shadows = ui.ShadowList.of(&.{.{ .color = S.theme.current().shadow, .blur = 12, .offset_y = 4 }}) };
     }
     fn label(self: *View, parent: *ui.Node, value: []const u8, style: ui.TextStyle) !*ui.Node {
         const node = try ui.text(self.cx, "", style);
@@ -240,15 +244,16 @@ pub const View = struct {
         try parent.appendChild(self.cx.allocator, node);
         return node;
     }
-    fn button(self: *View, parent: *ui.Node, text: []const u8, a11y: anytype, icon_name: []const u8, id: []const u8, primary: bool, comptime callback: fn (*View) void) !*ui.Node {
-        const button_node = try ui.widgets.Button(.{ .variant = .secondary, .a11y_label = a11y, .base_style = S.action(primary), .disabled = self.disabled, .on_click = self.cx.on(View, self, callback) }).mount(self.scope, self.cx);
+    fn button(self: *View, parent: *ui.Node, text: []const u8, a11y: anytype, icon_name: []const u8, id: []const u8, comptime primary: bool, comptime callback: fn (*View) void) !*ui.Node {
+        const button_node = try ui.widgets.Button(.{ .variant = if (primary) .primary else .secondary, .a11y_label = a11y, .base_style = S.action(primary), .disabled = self.disabled, .on_click = self.cx.on(View, self, callback) }).mount(self.scope, self.cx);
         for (button_node.children.items) |child| child.setDisplay(.none);
         button_node.setStyleInline(self.cx.allocator, .{ .direction = .row, .align_items = .center, .gap = 4, .opacity = 1 });
         button_node.meta.ownership.meta.test_id = id;
+        if (primary) try S.theme.stylePrimary(self.cx, self.scope, button_node, self.disabled);
         const ink = if (primary) S.theme.actionForeground(S.theme.current().action_accent) else S.theme.current().fg_1;
         try button_node.appendChild(self.cx.allocator, try ui.iconTint(self.cx, ui.icons.get(icon_name) orelse ui.icons.check, ink, S.icon(12)));
         if (text.len != 0) {
-            const node = try self.label(button_node, text, S.text(10, 14, 400, false));
+            const node = try self.label(button_node, text, S.text(12, 16, 400, false));
             node.setStyleInline(self.cx.allocator, .{ .width = .{ .fit = .{} }, .flex = 0 });
             node.setTextColor(ink);
         }
@@ -300,7 +305,7 @@ pub const View = struct {
                 }
                 self.option_rows[6].setDisplay(if (is_question and value.allow_custom) .flex else .none);
                 if (is_question and value.options.len == 0) self.selected.set("custom");
-                try self.pending_label.setTextContent(self.cx.allocator, if (is_question) "有 1 个问题待回答" else "有 1 项操作待确认");
+                try self.pending_label.setTextContent(self.cx.allocator, if (is_question) "待回答" else "待确认");
                 const asset = if (is_question) ui.icons.get("message-circle").? else ui.icons.shield;
                 if (asset.icon_id) |id| if (asset.pickRep(18)) |rep| self.heading_icon.setIcon(.{ .icon_id = id, .rep = rep, .tint = S.theme.current().accent });
                 self.panel.setStyleInline(self.cx.allocator, S.panel(is_question, value.route_selectable));
@@ -322,7 +327,12 @@ pub const View = struct {
             if (!std.mem.eql(u8, previous_impact, impact)) try self.impact.setTextContent(self.cx.allocator, impact);
             self.impact_row.setDisplay(if (impact.len == 0) .none else .flex);
             if (value.route_selectable) {
-                for (self.route_buttons, 0..) |button_node, index| button_node.setBackground(if (value.route != null and @backingInt(value.route.?) == index) S.theme.popupSelection() else S.theme.popupAction());
+                for (self.route_buttons, 0..) |button_node, index| {
+                    const selected = value.route != null and @backingInt(value.route.?) == index;
+                    button_node.setBackground(if (selected) S.theme.popupSelection() else S.theme.popupAction());
+                    button_node.setBorderWidth(if (selected) 1 else 0);
+                    button_node.setBorderColor(if (selected) S.theme.current().accent else ui.Color.TRANSPARENT);
+                }
             }
         }
         self.paint();
@@ -365,7 +375,7 @@ pub const View = struct {
     pub fn expandedSizing(self: *const View) ui.Sizing {
         // Use the wrapped content measured by layout, capped independently of
         // the composer. An explicit result lets its parent re-anchor the dock.
-        return .{ .px = @min(S.max_body_height, self.content.globalRect().h) + 44 };
+        return .{ .px = @min(S.max_body_height, self.content.globalRect().h) + S.composer_chrome };
     }
     fn show(self: *View) void {
         self.panel.setDisplay(if (self.expanded()) .flex else .none);
@@ -485,13 +495,49 @@ pub const View = struct {
             repaint(self.pending, old);
         }
         self.colors = colors;
-        self.command.setBackground(colors.surface_2);
+        self.command_row.setBackground(colors.surface_2);
         self.impact.setTextColor(colors.fg_2);
         self.error_label.setTextColor(colors.danger_ink);
         self.pending.setStyleInline(self.cx.allocator, pendingChrome());
         self.custom.node.setBackground(colors.surface_2);
     }
+    // Share the decision row only when the whole note or route selector fits.
+    // Long notices remain in the scrollable body, ahead of the fixed controls.
+    fn layoutFooter(raw: *anyopaque, _: u8, _: bool) ui.AfterLayoutResult {
+        const self: *View = @ptrCast(@alignCast(raw));
+        if (!self.expanded() or self.actions.globalRect().w <= 0) return .done;
+        const gap = self.actions.style.gap;
+        const available = self.actions.globalRect().w - self.accept.globalRect().w - self.reject.globalRect().w - self.postpone_button.globalRect().w - 4 * gap;
+        var dirty = false;
+        for ([_]*ui.Node{ self.impact_row, self.route_row }) |row| {
+            var width: f32 = 0;
+            if (row.style.display != .none) {
+                if (row == self.route_row) {
+                    width = 2 * row.style.gap;
+                    for (self.route_buttons) |item| width += item.globalRect().w;
+                } else if (self.route_row.style.display == .none) {
+                    const note = self.impact.getText().?;
+                    if (std.mem.indexOfScalar(u8, note.content, '\n') == null)
+                        width = 22 + @ceil(self.cx.text.measureTextWidth(note.content, note.font_size, note.font_weight, false));
+                }
+            }
+            const fits = width > 0 and width <= available;
+            const parent = if (fits) self.actions else self.content;
+            if (row.parent != parent) {
+                const anchor = if (fits) self.actions.children.items[0] else self.option_group;
+                parent.insertChildBefore(self.cx.allocator, row, anchor) catch continue;
+                dirty = true;
+            }
+            const size: ui.Sizing = if (fits) .{ .px = width } else .fill();
+            if (!std.meta.eql(row.style.width, size)) {
+                row.setStyle(self.cx.allocator, .width, size);
+                dirty = true;
+            }
+        }
+        return if (dirty) .needs_layout else .done;
+    }
     fn release(self: *View) void {
+        self.cx.removeAfterLayoutHook(self);
         if (self.source) |*owned| owned.arena.deinit();
     }
 };

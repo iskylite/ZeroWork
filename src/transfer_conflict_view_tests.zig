@@ -136,7 +136,15 @@ test "transfer conflict view has exact default geometry and no automatic selecti
     try std.testing.expectEqual(@as(f32, 12), primary_label.font_size);
     try std.testing.expectEqual(@as(u16, 500), primary_label.font_weight);
     try std.testing.expectApproxEqAbs(@as(f32, 620), f.view.dialog.globalRect().w, 0.1);
-    try std.testing.expectApproxEqAbs(@as(f32, 381), f.view.dialog.globalRect().h, 0.1);
+    try std.testing.expectApproxEqAbs(@as(f32, 332), f.view.dialog.globalRect().h, 0.1);
+    try std.testing.expectEqualStrings("上传 · 会话 #101", f.view.caption.getText().?.content);
+    try std.testing.expectEqualStrings("128 MiB", f.view.comparison[0][1].getText().?.content);
+    try std.testing.expectEqualStrings("124 MiB", f.view.comparison[1][1].getText().?.content);
+    for (f.view.comparison[0], f.view.comparison[1]) |source_cell, target_cell| {
+        try std.testing.expectApproxEqAbs(source_cell.globalRect().x, target_cell.globalRect().x, 0.1);
+    }
+    try std.testing.expectApproxEqAbs(@as(f32, 76), f.view.primary.globalRect().w, 0.1);
+    try std.testing.expectApproxEqAbs(@as(f32, 28), f.view.primary.globalRect().h, 0.1);
     const grip = f.view.grip.globalRect();
     const panel = f.view.dialog.globalRect();
     try std.testing.expectApproxEqAbs(@as(f32, 32), grip.w, 0.1);
@@ -263,7 +271,7 @@ test "transfer conflict view local confirmation preserves exact geometry and lon
     try f.view.show(confirmation(.download, 33, &targets));
     f.settle();
     try std.testing.expectApproxEqAbs(@as(f32, 480), f.view.dialog.globalRect().w, 0.1);
-    try std.testing.expectApproxEqAbs(@as(f32, 199), f.view.dialog.globalRect().h, 0.1);
+    try std.testing.expectApproxEqAbs(@as(f32, 180), f.view.dialog.globalRect().h, 0.1);
     var batch: [20]domain.OverwriteTarget = undefined;
     for (&batch, 0..) |*target, index| {
         target.* = targets[0];

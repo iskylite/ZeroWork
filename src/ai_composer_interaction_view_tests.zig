@@ -119,7 +119,7 @@ test "composer interaction validates empty custom answer and keeps action row ou
     defer f.deinit();
     try f.show(question());
     try std.testing.expect(f.view.panel.globalRect().h > 0 and f.view.panel.globalRect().h < 180);
-    try std.testing.expectApproxEqAbs(f.view.panel.globalRect().h + 44, f.composer.globalRect().h, 0.5);
+    try std.testing.expectApproxEqAbs(f.view.panel.globalRect().h + 51, f.composer.globalRect().h, 0.5);
     f.click(f.view.submit_button);
     try std.testing.expectEqual(@as(usize, 0), f.calls);
     try std.testing.expect(f.view.error_label.style.display == .flex);
@@ -137,9 +137,9 @@ test "composer interaction validates empty custom answer and keeps action row ou
     @memset(detail, 'x');
     long.detail = detail;
     try f.show(long);
-    try std.testing.expectEqual(@as(f32, 180), f.view.panel.globalRect().h);
+    try std.testing.expectEqual(@as(f32, 190), f.view.panel.globalRect().h);
     const button = f.view.accept.globalRect();
-    try std.testing.expect(button.y >= f.view.panel.globalRect().y + 180);
+    try std.testing.expect(button.y >= f.view.panel.globalRect().y + 190);
     try std.testing.expect(button.y + button.h <= 456);
     f.cx.setViewport(360, 358);
     f.settle();
@@ -149,7 +149,7 @@ test "composer interaction validates empty custom answer and keeps action row ou
     }
     try f.show(approval(2));
     try std.testing.expect(f.view.panel.globalRect().h < 180);
-    try std.testing.expectApproxEqAbs(f.view.panel.globalRect().h + 44, f.composer.globalRect().h, 0.5);
+    try std.testing.expectApproxEqAbs(f.view.panel.globalRect().h + 51, f.composer.globalRect().h, 0.5);
 }
 
 test "composer interaction conflict captions reset for ordinary approval" {
@@ -217,4 +217,29 @@ test "composer arbitration pointer decisions preserve terminal focus until norma
     try std.testing.expect(f.cx.focus_manager.current_focus == f.view.accept);
     f.cx.handleMouseUp(r.x + r.w / 2, r.y + r.h / 2);
     try std.testing.expectEqual(@as(usize, 4), f.calls);
+}
+
+test "composer interaction keeps route choices beside decisions only when both fit" {
+    var f: Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    var snapshot = approval(1);
+    snapshot.route_selectable = true;
+    snapshot.route = .batch;
+    snapshot.impact = "";
+    try f.show(snapshot);
+    for ([_]f32{ 600, 360, 600 }) |width| {
+        f.cx.setViewport(width, 456);
+        f.settle();
+        const last = f.view.route_buttons[2].globalRect();
+        const first_action = f.view.postpone_button.globalRect();
+        try std.testing.expectEqual(@as(f32, 26), first_action.h);
+        if (width == 600) {
+            try std.testing.expectApproxEqAbs(first_action.y, last.y, 0.1);
+            try std.testing.expect(last.x + last.w < first_action.x);
+        } else {
+            try std.testing.expect(last.y + last.h < first_action.y);
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 0), f.calls);
 }

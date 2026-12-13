@@ -211,7 +211,7 @@ pub fn mountPage(cx: *ui.Cx, scope: *ui.Scope, controller: *Controller, hooks: H
     const heading = try ui.box(cx, .{ .width = .fill(), .min_width = 0, .flex = 1, .direction = .column, .gap = 3 }, .{});
     const searching = std.mem.trim(u8, controller.search_query, " \t\r\n").len != 0;
     try heading.appendChild(cx.allocator, try ui.textStyled(cx, styles.title, if (searching) "搜索结果" else controller.model.page().name));
-    try heading.appendChild(cx.allocator, try ui.textStyled(cx, styles.note, if (searching) "在全部设置分类中查找，输入内容不会改变折叠偏好。" else controller.model.page().description));
+    try heading.appendChild(cx.allocator, try ui.textStyled(cx, styles.note, if (searching) "在全部设置分类中查找，输入内容不会改变折叠偏好。" else if (controller.model.page_index == 0) "保存后全局生效" else controller.model.page().description));
     try header.appendChild(cx.allocator, heading);
     const help_text = controller.model.page().description;
     const help = try ui.widgets.Tooltip(.{ .text = help_text, .open_delay_ms = 450 }).mount(scope, cx);
@@ -391,6 +391,7 @@ pub const Binding = struct {
     }
     fn saveButtonStyle(available: bool) styles.ButtonStyle {
         var result = styles.footerButton();
+        result.width = .{ .px = 80 };
         const fill = if (available) styles.theme.current().action_accent else styles.theme.states().disabled;
         result.background = fill;
         result.text_color = styles.theme.actionForeground(fill);
@@ -593,6 +594,8 @@ pub const Binding = struct {
         style.background = if (primary) styles.theme.current().action_accent else ui.Color.TRANSPARENT;
         style.text_color = if (primary) styles.theme.actionForeground(styles.theme.current().action_accent) else styles.theme.current().fg_2;
         if (action == .reset_defaults or action == .revert or action == .save) style = styles.footerButton();
+        if (action == .reset_defaults) style.width = .{ .px = 96 };
+        if (action == .revert) style.background = ui.Color.TRANSPARENT;
         const node = try ui.widgets.Button(.{ .label = label, .icon_asset = if (action == .reset_defaults or action == .revert or action == .save) null else icon, .icon_size = @as(f32, 14), .icon_tint = if (primary) self.save_tint else try self.scope.createSignal(?ui.Color, styles.theme.current().fg_2), .a11y_label = label, .variant = @as(ui.widgets.ButtonVariant, if (primary) .primary else .secondary), .disabled = if (primary) self.save_disabled else if (action == .revert) self.revert_disabled else self.saving, .loading = if (primary) self.saving else try self.scope.createSignal(bool, false), .on_click = cx.on(ActionClick, click, ActionClick.activate), .base_style = @as(ui.Source(styles.ButtonStyle), if (primary) .{ .signal = self.save_style } else .{ .value = style }), .hover_style = @as(?ui.BoxStyle, if (primary) .{ .background = styles.theme.states().primary_hover } else styles.buttonHover()), .pressed_style = @as(?ui.BoxStyle, if (primary) .{ .background = styles.theme.states().primary_pressed } else null) }).mount(self.scope, cx);
         node.meta.ownership.meta.test_id = id;
         if (action == .revert) try self.scope.createEffect(.{ .node = node, .disabled = self.revert_disabled }, struct {

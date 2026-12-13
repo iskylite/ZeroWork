@@ -391,7 +391,7 @@ pub fn textButton() ButtonStyle {
 }
 pub fn footerButton() ButtonStyle {
     var style = textButton();
-    style.height = .{ .px = 32 };
+    style.height = .{ .px = 28 };
     style.min_width = 72;
     style.padding = .{ .left = 12, .right = 12 };
     style.font_size = 12;
@@ -584,15 +584,17 @@ pub fn modelDialogHeader() ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .px = 67 }, .direction = .row, .align_items = .center, .padding = .{ .left = 20, .right = 20, .top = 16, .bottom = 10 }, .flex_shrink = 0 };
 }
 pub fn modelDialogContent() ui.BoxStyle {
-    return .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .gap = 16, .padding = .{ .left = 20, .right = 20, .top = 8, .bottom = 18 }, .flex_shrink = 0 };
+    return .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .gap = 16, .padding = .{ .left = 20, .right = 20, .top = 5, .bottom = 18 }, .flex_shrink = 0 };
 }
 pub fn modelDialogFooter() ui.BoxStyle {
-    return .{ .width = .fill(), .height = .{ .px = 60 }, .direction = .row, .align_items = .center, .gap = 8, .padding = .{ .left = 20, .right = 20, .top = 12, .bottom = 16 }, .flex_shrink = 0 };
+    return .{ .width = .fill(), .height = .{ .px = 55 }, .direction = .row, .align_items = .center, .gap = 8, .padding = .{ .left = 20, .right = 20, .top = 11, .bottom = 16 }, .flex_shrink = 0 };
 }
 pub fn modelDialogButton(primary: bool) ButtonStyle {
     var style = textButton();
     style.width = .{ .px = 88 };
-    style.height = .{ .px = 32 };
+    style.height = .{ .px = 28 };
+    style.font_size = 12;
+    style.font_weight = 500;
     style.background = if (primary) theme.current().action_accent else theme.current().well;
     style.text_color = if (primary) theme.actionForeground(theme.current().action_accent) else theme.current().fg_1;
     return style;
@@ -615,7 +617,7 @@ pub fn blockTitle(t: *const ui.ThemeTokens) ui.TextStyle {
     return title(t);
 }
 pub fn modelCapabilityHeading() ui.BoxStyle {
-    return .{ .width = .fill(), .height = .{ .px = 31 }, .margin = .{ .bottom = 4 }, .padding = .{ .bottom = 10 }, .border = .{ .width = 0, .color = ui.Color.TRANSPARENT }, .flex_shrink = 0 };
+    return .{ .width = .fill(), .height = .{ .px = 26 }, .margin = .{ .bottom = 0 }, .padding = .{ .bottom = 5 }, .border = .{ .width = 0, .color = ui.Color.TRANSPARENT }, .flex_shrink = 0 };
 }
 pub fn modelEffortBody() ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .gap = 8, .padding = ui.Padding.all(10), .background = theme.current().well, .border = .{ .radius = 7 }, .flex_shrink = 0 };

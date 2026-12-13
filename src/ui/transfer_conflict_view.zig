@@ -38,11 +38,13 @@ pub const View = struct {
     title: *ui.Node,
     header_icon: *ui.Node,
     close: *ui.Node,
+    close_hint: *ui.Signal([]const u8),
     scroll: ui.widgets.ScrollAreaResult,
     choices: *ui.Node,
     caption: *ui.Node,
     target: *ui.Node,
     metadata: *ui.Node,
+    comparison: [2][3]*ui.Node = undefined,
     radios: *ui.Node,
     rows: [4]*ui.Node,
     glyphs: [4]*ui.Node,
@@ -52,8 +54,6 @@ pub const View = struct {
     checkbox: *ui.Node,
     confirmation: *ui.Node,
     notice: *ui.Node,
-    confirmation_heading: *ui.Node,
-    confirmation_detail: *ui.Node,
     confirmation_paths: *ui.Node,
     confirmation_metadata: *ui.Node,
     confirmation_warning: *ui.Node,
@@ -102,6 +102,7 @@ pub const View = struct {
             .title = undefined,
             .header_icon = undefined,
             .close = undefined,
+            .close_hint = try scope.createText("暂不处理，暂停原任务", .{}),
             .scroll = undefined,
             .choices = undefined,
             .caption = undefined,
@@ -116,8 +117,6 @@ pub const View = struct {
             .checkbox = undefined,
             .confirmation = undefined,
             .notice = undefined,
-            .confirmation_heading = undefined,
-            .confirmation_detail = undefined,
             .confirmation_paths = undefined,
             .confirmation_metadata = undefined,
             .confirmation_warning = undefined,
@@ -132,8 +131,8 @@ pub const View = struct {
             .apply_remaining = try scope.createSignal(bool, false),
             .disabled = try scope.createSignal(bool, true),
             .primary_disabled = try scope.createSignal(bool, true),
-            .primary_style = try scope.createSignal(ui.BoxStyle, S.button(156, 30, true, false)),
-            .back_style = try scope.createSignal(ui.BoxStyle, S.button(116, 30, false, false)),
+            .primary_style = try scope.createSignal(ui.BoxStyle, S.button(76, 28, true, false)),
+            .back_style = try scope.createSignal(ui.BoxStyle, S.button(76, 28, false, false)),
             .primary_label = try scope.createText("应用选择", .{}),
             .primary_variant = try scope.createSignal(ui.widgets.ButtonVariant, .primary),
         };
@@ -162,19 +161,34 @@ pub const View = struct {
         self.title = try ui.text(cx, "同名文件处理", S.title());
         try self.header.appendChild(cx.allocator, self.title);
         try self.header.appendChild(cx.allocator, try ui.spacer(cx));
+        self.caption = try addText(cx, self.header, "transfer.conflict.caption", S.caption(), 18);
+        self.caption.setStyleInline(cx.allocator, .{ .width = .{ .fit = .{} }, .flex_shrink = 1 });
         self.close = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.x, .icon_size = @as(f32, 16), .a11y_label = "暂不处理，暂停原任务", .base_style = S.iconButton(22), .hover_style = S.hover(), .on_click = cx.on(View, self, dismiss) }).mount(scope, cx);
         self.close.meta.ownership.meta.test_id = "transfer.conflict.close";
         try self.header.appendChild(cx.allocator, self.close);
-        _ = try @import("control_hint.zig").attach(cx, scope, self.close, "暂不处理，暂停原任务", .{});
+        _ = try @import("control_hint.zig").attach(cx, scope, self.close, self.close_hint, .{});
         try self.form.appendChild(cx.allocator, self.header);
         self.scroll = try ui.widgets.ScrollArea(.{ .direction = .vertical, .rubber_band_y = false }).mount(scope, cx);
         self.scroll.container.meta.ownership.meta.test_id = "transfer.conflict.viewport";
         self.scroll.container.setStyleInline(cx.allocator, S.viewport(.choice));
         self.scroll.content.setStyleInline(cx.allocator, S.stack(8));
         self.choices = try ui.box(cx, S.stack(8), .{});
-        self.caption = try addText(cx, self.choices, "transfer.conflict.caption", S.caption(), 18);
         self.target = try addText(cx, self.choices, "transfer.conflict.target", S.path(), 17);
-        self.metadata = try addText(cx, self.choices, "transfer.conflict.metadata", S.detail(), 17);
+        self.metadata = try ui.box(cx, S.stack(1), .{});
+        self.metadata.meta.ownership.meta.test_id = "transfer.conflict.metadata";
+        try self.choices.appendChild(cx.allocator, self.metadata);
+        for (&self.comparison) |*cells| {
+            const row = try ui.box(cx, .{ .width = .fill(), .direction = .row, .align_items = .center, .min_height = 21, .flex_shrink = 0 }, .{});
+            try self.metadata.appendChild(cx.allocator, row);
+            cells[0] = try addText(cx, row, "transfer.conflict.side", S.caption(), 18);
+            cells[0].setStyleInline(cx.allocator, .{ .width = .{ .px = 56 } });
+            var size_style = S.text(11.5, 500, false, 18);
+            size_style.text_align = .end;
+            cells[1] = try addText(cx, row, "transfer.conflict.size", size_style, 18);
+            cells[1].setStyleInline(cx.allocator, .{ .width = .{ .px = 82 }, .margin = .{ .right = 26 } });
+            cells[2] = try addText(cx, row, "transfer.conflict.time", S.caption(), 18);
+            cells[2].setStyleInline(cx.allocator, .{ .flex = 1, .flex_shrink = 1 });
+        }
         self.radios = try ui.widgets.RadioGroup(.{ .options = &options, .value = self.selected, .disabled = self.disabled, .on_change = cx.on(View, self, chosen) }).mount(scope, cx);
         self.radios.setStyleInline(cx.allocator, S.stack(8));
         for (ids, 0..) |id, index| {
@@ -196,24 +210,22 @@ pub const View = struct {
         self.input.input_container.behavior.interaction.a11y.?.label = "另存文件名";
         try self.choices.appendChild(cx.allocator, self.input.node);
         self.hint = try addText(cx, self.choices, "transfer.conflict.hint", S.detail(), 17);
-        self.checkbox = try ui.widgets.Checkbox(.{ .checked = self.apply_remaining, .label = "仅对本队列剩余同名文件应用此选择", .box_size = @as(f32, 16), .label_font_size = @as(f32, 10.5), .disabled = self.disabled, .on_change = cx.on(View, self, applyRemainingChanged) }).mount(scope, cx);
+        self.checkbox = try ui.widgets.Checkbox(.{ .checked = self.apply_remaining, .label = "应用到本队列剩余同名文件", .box_size = @as(f32, 16), .label_font_size = @as(f32, 11), .disabled = self.disabled, .on_change = cx.on(View, self, applyRemainingChanged) }).mount(scope, cx);
         self.checkbox.setStyleInline(cx.allocator, S.checkbox());
         self.checkbox.meta.ownership.meta.test_id = "transfer.conflict.remaining";
-        try self.choices.appendChild(cx.allocator, self.checkbox);
         try self.scroll.content.appendChild(cx.allocator, self.choices);
-        self.confirmation = try ui.box(cx, S.stack(10), .{});
-        self.notice = try ui.box(cx, S.notice(), .{});
-        self.confirmation_heading = try addText(cx, self.notice, "transfer.conflict.confirm.heading", S.caption(), 18);
-        self.confirmation_detail = try addText(cx, self.notice, "transfer.conflict.confirm.detail", S.text(11, 400, false, 16), 16);
+        self.confirmation = try ui.box(cx, S.stack(8), .{});
+        self.confirmation_paths = try addText(cx, self.confirmation, "transfer.conflict.confirm.paths", S.path(), 17);
+        self.confirmation_metadata = try addText(cx, self.confirmation, "transfer.conflict.confirm.metadata", S.text(11.5, 400, false, 19), 19);
+        self.notice = try ui.box(cx, S.notice(true), .{});
+        self.confirmation_warning = try addText(cx, self.notice, "transfer.conflict.confirm.warning", S.text(11, 400, false, 18), 18);
         try self.confirmation.appendChild(cx.allocator, self.notice);
-        self.confirmation_paths = try addText(cx, self.confirmation, "transfer.conflict.confirm.paths", S.path(), 60);
-        self.confirmation_metadata = try addText(cx, self.confirmation, "transfer.conflict.confirm.metadata", S.text(11.5, 400, false, 18), 18);
-        self.confirmation_warning = try addText(cx, self.confirmation, "transfer.conflict.confirm.warning", S.text(10.5, 400, false, 18), 18);
         try self.scroll.content.appendChild(cx.allocator, self.confirmation);
         self.error_text = try addText(cx, self.scroll.content, "transfer.conflict.error", S.detail(), 17);
         try self.form.appendChild(cx.allocator, self.scroll.container);
         self.footer = try ui.box(cx, S.footer(.choice), .{});
         self.footer.meta.ownership.meta.test_id = "transfer.conflict.footer";
+        try self.footer.appendChild(cx.allocator, self.checkbox);
         try self.footer.appendChild(cx.allocator, try ui.spacer(cx));
         self.pause = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.pause, .icon_size = @as(f32, 16), .a11y_label = "暂不处理，暂停原任务", .base_style = S.iconButton(28), .hover_style = S.hover(), .disabled = self.disabled, .on_click = cx.on(View, self, postpone) }).mount(scope, cx);
         self.pause.meta.ownership.meta.test_id = "transfer.conflict.pause";
@@ -468,7 +480,6 @@ pub const View = struct {
         tuneText(self.title, S.title());
         tuneText(self.caption, S.caption());
         tuneText(self.target, S.path());
-        tuneText(self.metadata, S.detail());
         tuneText(self.hint, S.detail());
         tuneText(self.confirmation_paths, S.path());
         const confirmation = source.pending == .overwrite_confirmation;
@@ -486,9 +497,10 @@ pub const View = struct {
         self.pause.setDisplay(if (confirmation or invalid_context) .none else .flex);
         self.back.setDisplay(if (confirmation) .flex else .none);
         self.radios.setDisplay(if (invalid_context) .none else .flex);
-        self.checkbox.setDisplay(if (invalid_context) .none else .flex);
+        self.metadata.setDisplay(if (invalid_context) .none else .flex);
+        self.checkbox.setDisplay(if (invalid_context or confirmation) .none else .flex);
         self.input.node.setDisplay(if (!confirmation and !invalid_context and self.choice() == .save_as) .flex else .none);
-        self.hint.setDisplay(if (confirmation or self.choice() == .save_as) .none else .flex);
+        self.hint.setDisplay(if (invalid_context) .flex else .none);
         const prompt_locked = source.pending == .choice and source.pending.choice.phase != .waiting;
         self.disabled.set(self.pending or invalid_context or prompt_locked);
         var invalid_name = false;
@@ -504,7 +516,7 @@ pub const View = struct {
         self.input.state.dirty = true;
         for (self.rows, 0..) |row, index| {
             const selected = self.choice() == @as(domain.Choice, @fromBackingInt(@intCast(index)));
-            row.setStyleInline(self.cx.allocator, S.choice(selected));
+            row.setStyleInline(self.cx.allocator, S.choice(selected, index == 3));
             const asset = if (selected) ui.icons.circle_check else ui.icons.circle;
             setIcon(self.glyphs[index], asset, 16, if (index == 3) S.theme.current().danger else if (selected) S.theme.current().accent else S.theme.current().fg_2);
             tuneText(self.labels[index], S.choiceText(index == 3));
@@ -517,31 +529,43 @@ pub const View = struct {
             try self.title.setTextContent(self.cx.allocator, "同名文件处理");
             try self.caption.setTextContent(self.cx.allocator, "原连接身份不可用");
             try self.target.setTextContent(self.cx.allocator, try std.fmt.bufPrint(&buffer, "目标 {s}", .{entry.target_path}));
-            try self.metadata.setTextContent(self.cx.allocator, "任务仍在等待处理，当前不能批准文件写入。");
-            try self.hint.setTextContent(self.cx.allocator, "请从原传输任务重新打开处理。");
+            try self.hint.setTextContent(self.cx.allocator, "任务仍在等待处理，当前不能批准文件写入。请从原传输任务重新打开处理。");
             self.primary_label.set("应用选择");
         } else {
             const prompt = source.pending.choice;
             try self.title.setTextContent(self.cx.allocator, "同名文件处理");
-            try self.caption.setTextContent(self.cx.allocator, try std.fmt.bufPrint(&buffer, "{s}冲突 · {s} · 会话#{d}", .{ if (prompt.direction == .upload) @as([]const u8, "上传") else "下载", std.fs.path.basename(prompt.target_path), @backingInt(prompt.key.original_owner.session_id) }));
-            try self.target.setTextContent(self.cx.allocator, try std.fmt.bufPrint(&buffer, "目标 {s}", .{prompt.target_path}));
-            const metadata = try metadataPair(self.cx.allocator, prompt.direction, prompt.source_metadata, if (prompt.target == .present) prompt.target.present.metadata else null);
-            defer self.cx.allocator.free(metadata);
-            try self.metadata.setTextContent(self.cx.allocator, metadata);
+            const upload = prompt.direction == .upload;
+            try self.caption.setTextContent(self.cx.allocator, try std.fmt.bufPrint(&buffer, "{s} · 会话 #{d}", .{ if (upload) @as([]const u8, "上传") else "下载", @backingInt(prompt.key.original_owner.session_id) }));
+            try self.target.setTextContent(self.cx.allocator, prompt.target_path);
+            const metadata = [_]?domain.Metadata{ prompt.source_metadata, if (prompt.target == .present) prompt.target.present.metadata else null };
+            const sides = if (upload) [2][]const u8{ "本地来源", "远程目标" } else [2][]const u8{ "远程来源", "本地目标" };
+            for (self.comparison, metadata, sides) |cells, value, side| {
+                const size = try sizeText(self.cx.allocator, if (value) |m| m.size else null);
+                defer self.cx.allocator.free(size);
+                try cells[0].setTextContent(self.cx.allocator, side);
+                try cells[1].setTextContent(self.cx.allocator, size);
+                try cells[2].setTextContent(self.cx.allocator, try modifiedText(&buffer, value));
+                for (cells, 0..) |cell, i| cell.setTextColor(if (i == 1) S.theme.current().fg_1 else S.theme.current().fg_2);
+            }
             if (self.choice() == .keep_both and prompt.suggested_path != null) {
-                try self.hint.setTextContent(self.cx.allocator, try std.fmt.bufPrint(&buffer, "将保留为 {s}", .{prompt.suggested_path.?}));
-            } else try self.hint.setTextContent(self.cx.allocator, if (self.pending) "正在核对原目标…" else "选择覆盖后查看目标文件，点击一次确认即可执行。");
+                self.hint.setDisplay(.flex);
+                try self.hint.setTextContent(self.cx.allocator, try std.fmt.bufPrint(&buffer, "将保留为    {s}", .{prompt.suggested_path.?}));
+            } else if (self.pending or prompt_locked) {
+                self.hint.setDisplay(.flex);
+                try self.hint.setTextContent(self.cx.allocator, "正在核对原目标…");
+            }
             self.primary_label.set("应用选择");
         }
-        const remote = self.mode == .remote_confirmation;
-        self.primary_style.set(S.button(if (remote) 172 else 156, if (remote) 34 else 30, true, confirmation));
+        self.primary_style.set(S.button(if (confirmation) 100 else 76, 28, true, confirmation));
         self.primary_variant.set(if (confirmation) .danger else .primary);
         if (self.primary_disabled.peek()) {
             self.primary.setStyleInline(self.cx.allocator, S.disabledPrimary(confirmation));
         } else self.primary.unsetStyleInline(.{ .background = ui.Color.TRANSPARENT, .opacity = 1 });
-        self.back_style.set(S.button(if (remote) 112 else 116, if (remote) 34 else 30, false, false));
+        self.back_style.set(S.button(76, 28, false, false));
         setIcon(self.header_icon, if (confirmation) ui.icons.triangle_alert else ui.icons.files, 18, S.theme.current().accent);
-        self.close.behavior.interaction.a11y.?.label = if (confirmation) "返回选择" else if (invalid_context) "关闭提示" else "暂不处理，暂停原任务";
+        const close_label: []const u8 = if (confirmation) "返回选择" else if (invalid_context) "关闭提示" else "暂不处理，暂停原任务";
+        self.close.behavior.interaction.a11y.?.label = close_label;
+        self.close_hint.set(close_label);
         const issue = self.issueText();
         self.error_text.setDisplay(if (issue.len != 0) .flex else .none);
         try self.error_text.setTextContent(self.cx.allocator, issue);
@@ -554,18 +578,10 @@ pub const View = struct {
         var buffer: [8192]u8 = undefined;
         try self.title.setTextContent(self.cx.allocator, if (remote) "确认覆盖远程文件" else "确认覆盖本地文件");
         self.primary_label.set(if (remote) "覆盖远程文件" else "覆盖本地文件");
-        self.confirmation.setStyleInline(self.cx.allocator, S.stack(if (remote) 10 else 12));
-        self.notice.setStyleInline(self.cx.allocator, if (remote) S.notice() else S.localNotice());
-        self.confirmation_detail.setDisplay(if (remote) .flex else .none);
-        self.confirmation_warning.setDisplay(if (remote) .none else .flex);
-        try self.confirmation_heading.setTextContent(self.cx.allocator, if (remote) "覆盖远程文件？" else try std.fmt.bufPrint(&buffer, "覆盖本地 {s}？", .{std.fs.path.basename(first.path)}));
-        tuneText(self.confirmation_heading, if (remote) S.caption() else S.text(14, 700, false, 22));
-        self.confirmation_heading.setTextColor(S.theme.current().danger_ink);
-        try self.confirmation_detail.setTextContent(self.cx.allocator, "所列目标的现有文件将被替换。此操作无法撤销。");
-        self.confirmation_detail.setTextColor(S.theme.current().fg_2);
+        try self.caption.setTextContent(self.cx.allocator, try std.fmt.bufPrint(&buffer, "会话 #{d}", .{@backingInt(confirmation.original_owner.session_id)}));
+        self.notice.setStyleInline(self.cx.allocator, S.notice(remote));
         var paths = std.Io.Writer.Allocating.init(self.cx.allocator);
         defer paths.deinit();
-        if (remote) try paths.writer.print("上传 · 会话#{d}\n远程目标\n", .{@backingInt(confirmation.original_owner.session_id)});
         if (confirmation.targets.len > 1) try paths.writer.print("本次覆盖 {d} 个文件\n", .{confirmation.targets.len});
         for (confirmation.targets, 0..) |target, index| {
             if (index != 0) try paths.writer.writeAll("\n");
@@ -577,17 +593,15 @@ pub const View = struct {
             }
         }
         try self.confirmation_paths.setTextContent(self.cx.allocator, paths.writer.buffered());
-        self.confirmation_paths.setStyleInline(self.cx.allocator, S.label(if (remote) 60 else 18));
+        self.confirmation_metadata.setDisplay(if (confirmation.targets.len == 1) .flex else .none);
         const from = try sizeText(self.cx.allocator, if (self.source_metadata) |value| value.size else null);
         defer self.cx.allocator.free(from);
         const to = try sizeText(self.cx.allocator, first.version.metadata.size);
         defer self.cx.allocator.free(to);
-        const size = try std.fmt.allocPrint(self.cx.allocator, "{s} {s} → {s}现有 {s}", .{ if (remote) @as([]const u8, "本地") else "远程源", from, if (remote) @as([]const u8, "远程") else "本地", to });
-        defer self.cx.allocator.free(size);
-        try self.confirmation_metadata.setTextContent(self.cx.allocator, try std.fmt.bufPrint(&buffer, "{s} · 会话#{d}", .{ size, @backingInt(confirmation.original_owner.session_id) }));
-        tuneText(self.confirmation_metadata, S.text(11.5, 400, false, 18));
-        try self.confirmation_warning.setTextContent(self.cx.allocator, "替换本地文件，操作不可撤销；返回保留冲突等待，不删除远程源。");
-        self.confirmation_warning.setTextColor(S.theme.current().warn_ink);
+        try self.confirmation_metadata.setTextContent(self.cx.allocator, try std.fmt.bufPrint(&buffer, "{s}    {s}      →      {s}    {s}", .{ if (remote) @as([]const u8, "本地来源") else "远程来源", from, if (remote) @as([]const u8, "远程目标") else "本地目标", to }));
+        tuneText(self.confirmation_metadata, S.text(11.5, 400, false, 19));
+        try self.confirmation_warning.setTextContent(self.cx.allocator, if (remote) "现有文件将被替换，无法撤销。" else "覆盖后无法撤销，远程源文件不变。");
+        self.confirmation_warning.setTextColor(if (remote) S.theme.current().danger_ink else S.theme.current().warn_ink);
     }
     fn issueText(self: *const View) []const u8 {
         if (self.failure) |failure| return switch (failure) {
@@ -707,33 +721,23 @@ fn tuneText(node: *ui.Node, style: ui.TextStyle) void {
         node.setText(text);
     }
 }
-fn metadataText(allocator: std.mem.Allocator, metadata: ?domain.Metadata) ![]u8 {
-    const size = if (metadata) |m| m.size else null;
-    const modified = if (metadata) |m| m.modified_at else null;
-    var buffer = std.Io.Writer.Allocating.init(allocator);
-    errdefer buffer.deinit();
-    if (size) |n| {
-        if (n >= 1024 * 1024 and n % (1024 * 1024) == 0) try buffer.writer.print("{d} MiB", .{n / (1024 * 1024)}) else try buffer.writer.print("{d} B", .{n});
-    } else try buffer.writer.writeAll("大小未知");
-    if (modified) |seconds| {
-        if (seconds <= 253402300799) {
-            const epoch: std.time.epoch.EpochSeconds = .{ .secs = seconds };
-            const yd = epoch.getEpochDay().calculateYearDay();
-            const md = yd.calculateMonthDay();
-            const day = epoch.getDaySeconds();
-            try buffer.writer.print(" · {d:0>4}-{d:0>2}-{d:0>2} {d:0>2}:{d:0>2}:{d:0>2} UTC", .{ yd.year, @backingInt(md.month), md.day_index + 1, day.getHoursIntoDay(), day.getMinutesIntoHour(), day.getSecondsIntoMinute() });
-        } else try buffer.writer.print(" · {d} s (UTC)", .{seconds});
-    } else try buffer.writer.writeAll(" · 修改时间未知");
-    return buffer.toOwnedSlice();
+fn metadataText(allocator: std.mem.Allocator, metadata: domain.Metadata) ![]u8 {
+    const size = try sizeText(allocator, metadata.size);
+    defer allocator.free(size);
+    var buffer: [64]u8 = undefined;
+    return std.fmt.allocPrint(allocator, "{s} · {s}", .{ size, try modifiedText(&buffer, metadata) });
+}
+fn modifiedText(buffer: []u8, metadata: ?domain.Metadata) ![]const u8 {
+    const value = metadata orelse return "修改时间未知";
+    const seconds = value.modified_at orelse return "修改时间未知";
+    if (seconds > 253402300799) return std.fmt.bufPrint(buffer, "{d} s (UTC)", .{seconds});
+    const epoch: std.time.epoch.EpochSeconds = .{ .secs = seconds };
+    const yd = epoch.getEpochDay().calculateYearDay();
+    const md = yd.calculateMonthDay();
+    const day = epoch.getDaySeconds();
+    return std.fmt.bufPrint(buffer, "{d:0>4}-{d:0>2}-{d:0>2} {d:0>2}:{d:0>2}:{d:0>2} UTC", .{ yd.year, @backingInt(md.month), md.day_index + 1, day.getHoursIntoDay(), day.getMinutesIntoHour(), day.getSecondsIntoMinute() });
 }
 fn sizeText(allocator: std.mem.Allocator, value: ?u64) ![]u8 {
     const n = value orelse return allocator.dupe(u8, "大小未知");
     return if (n >= 1024 * 1024 and n % (1024 * 1024) == 0) std.fmt.allocPrint(allocator, "{d} MiB", .{n / (1024 * 1024)}) else std.fmt.allocPrint(allocator, "{d} B", .{n});
-}
-fn metadataPair(allocator: std.mem.Allocator, direction: transfer.Direction, source: ?domain.Metadata, target: ?domain.Metadata) ![]u8 {
-    const from = try metadataText(allocator, source);
-    defer allocator.free(from);
-    const to = try metadataText(allocator, target);
-    defer allocator.free(to);
-    return std.fmt.allocPrint(allocator, "来源 {s}{s} → 现有目标 {s}{s}", .{ if (direction == .upload) @as([]const u8, "本地 ") else "远程 ", from, if (direction == .upload) @as([]const u8, "远程 ") else "本地 ", to });
 }

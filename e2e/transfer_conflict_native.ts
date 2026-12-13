@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, open, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { waitForServerReady, waitFor, query, tree, clickTestId, key, type_, inputState, resizeWindow, screenshot, stats, mouseMove, scrollAt, sleep } from "../zig-out/share/zenit/harness/client.ts";
+import { waitForServerReady, waitFor, query, tree, clickTestId, key, type_, inputState, resizeWindow, screenshot, stats, mouseMove, scrollAt, sleep } from "../vendor/zenit/e2e/client.ts";
 
 const options: Record<string, string> = {};
 for (let index = 2; index < process.argv.length; index += 2) {
@@ -91,7 +91,7 @@ let failure: unknown;
 try {
   await scene("choice", async (current, capture) => {
     assert((await resizeWindow(636, 425)).ok);
-    const initial = await capture("00-no-default-selection", 620, 381);
+    const initial = await capture("00-no-default-selection", 620, 332);
     for (const id of ["skip", "save_as", "keep_both", "overwrite"]) {
       const row = initial.nodes[`transfer.conflict.${id}`][0];
       assert.equal(row.rect.w, 596); assert.equal(row.rect.h, 34);
@@ -104,32 +104,32 @@ try {
     assert((await key("a", { cmd: true })).ok);
     assert((await type_("release-final.tar.gz")).ok);
     assert.equal((await inputState("transfer.conflict.name")).buffer, "release-final.tar.gz");
-    await capture("01-rename-draft", 620, 395);
+    await capture("01-rename-draft", 620, 371);
     await click("transfer.conflict.keep_both");
     assert((await resizeWindow(636, 425)).ok);
-    await capture("02-keep-both", 620, 381);
+    await capture("02-keep-both", 620, 357);
     await click("transfer.conflict.save_as");
     assert.equal((await inputState("transfer.conflict.name")).buffer, "release-final.tar.gz", "Choice switches retain exact draft");
     await click("transfer.conflict.overwrite");
-    await capture("03-overwrite-selected", 620, 381);
+    await capture("03-overwrite-selected", 620, 357);
     await click("transfer.conflict.close");
     await waitFor(async () => /event=pause_request_only job=42 attempt=1 session=101 generation=9/.test(await readFile(join(output, "choice/app.log"), "utf8")) ? true : null);
     current.checks = ["No default Apply dispatch", "Real pointer four-choice state", "Real Input typing retains exact rename across choices", "Choice close requests pause only for original captured key"];
   });
   await scene("remote", async (current, capture) => {
     assert((await resizeWindow(476, 292)).ok);
-    await capture("00-remote-overwrite", 460, 256);
+    await capture("00-remote-overwrite", 460, 180);
     await click("transfer.conflict.back");
     await waitFor(async () => /event=return_to_choice job=42 attempt=1 intent=501 session=101 generation=9 revision=1/.test(await readFile(join(output, "remote/app.log"), "utf8")) ? true : null);
     assert(!/event=pause_request_only|event=confirm_overwrite/.test(await readFile(join(output, "remote/app.log"), "utf8")));
-    current.checks = ["Exact 460×276 remote confirmation", "Back emits original return-to-choice identity only"];
+    current.checks = ["Exact 460×180 remote confirmation", "Back emits original return-to-choice identity only"];
   });
   await scene("local", async (current, capture) => {
     assert((await resizeWindow(496, 244)).ok);
-    await capture("00-local-overwrite", 480, 199);
+    await capture("00-local-overwrite", 480, 180);
     await click("transfer.conflict.apply");
     await waitFor(async () => /event=confirm_overwrite job=42 attempt=1 intent=501 session=101 generation=9 revision=1/.test(await readFile(join(output, "local/app.log"), "utf8")) ? true : null);
-    current.checks = ["Exact 480×228 local confirmation", "Explicit confirm emits original captured identity without claiming IO"];
+    current.checks = ["Exact 480×180 local confirmation", "Explicit confirm emits original captured identity without claiming IO"];
   });
   await scene("batch", async (current, capture) => {
     assert((await resizeWindow(860, 480)).ok);

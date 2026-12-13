@@ -1,0 +1,229 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="710" viewBox="0 0 1120 710" font-family="Inter,system-ui,PingFang SC,sans-serif"><defs>
+<filter id="float" x="-30%" y="-65%" width="160%" height="240%"><feDropShadow dy="11" stdDeviation="13" flood-color="#24252f" flood-opacity="0.13"/></filter>
+<filter id="panel" x="-30%" y="-65%" width="160%" height="240%"><feDropShadow dy="6" stdDeviation="10" flood-color="#24252f" flood-opacity="0.12"/></filter>
+<filter id="card" x="-30%" y="-65%" width="160%" height="240%"><feDropShadow dy="2" stdDeviation="5" flood-color="#24252f" flood-opacity="0.09"/></filter>
+</defs>
+<symbol id="apple" viewBox="0 0 14 14">
+
+
+<path d="M7.08861 4.02267C6.53561 4.02267 5.67986 3.39383 4.77861 3.416C3.58861 3.43175 2.49778 4.10608 1.88469 5.17417C0.649776 7.31792 1.56619 10.4842 2.77078 12.2267C3.36169 13.0748 4.05878 14.0292 4.98278 13.9994C5.86944 13.9615 6.20194 13.4237 7.27819 13.4237C8.34628 13.4237 8.64903 13.9994 9.58819 13.9767C10.5431 13.9615 11.1492 13.1133 11.7325 12.257C12.4069 11.2723 12.6869 10.3174 12.702 10.2649C12.6793 10.2573 10.8459 9.55267 10.8237 7.43167C10.8085 5.65833 12.2704 4.81017 12.3386 4.77225C11.505 3.55308 10.2252 3.41658 9.77777 3.38625C8.61111 3.29525 7.63403 4.02267 7.08861 4.02267ZM9.05911 2.23417C9.55086 1.64383 9.87578 0.818417 9.78536 0C9.08128 0.0303333 8.23253 0.469583 7.72503 1.0605C7.27003 1.58317 6.87686 2.42433 6.98244 3.227C7.76294 3.28767 8.56619 2.82567 9.05853 2.23475" fill="#A1A1AA"/>
+
+
+
+</symbol>
+
+<rect x="0" y="0" width="1120" height="710" rx="0" fill="#eeeef3" />
+<rect x="0" y="0" width="1120" height="47" rx="0" fill="#fafafc" />
+<path transform="translate(104 25) scale(1)" d="M-6-6H6V6H-6ZM0-6V6M4-2 2 0 4 2" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="128" y="8" width="786" height="34" rx="17" fill="#e9e9ec" />
+<rect x="130" y="10" width="228" height="30" rx="15" fill="#fdfdfe" stroke="#dadade"/>
+<use href="#apple" x="143" y="18" width="14" height="14"/>
+<circle cx="155" cy="19" r="2" fill="#137849"/>
+<text x="160" y="29.62" font-size="13" fill="#1b1b24" font-weight="600" text-anchor="start">Local Terminal</text>
+<text x="257" y="29.62" font-size="13" fill="#52525f" font-weight="400" text-anchor="start">/Users/is…</text>
+<path transform="translate(933 25) scale(1)" d="M-5 0h10M0-5v10" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="966" cy="25" r="14" fill="#e2e1f7"/>
+<path transform="translate(966 25) scale(1)" d="M-5-3l5-1 2-3 5 5-3 2-1 5-3-3-5 4 4-5z" fill="none" stroke="#5148e2" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path transform="translate(999 25) scale(1)" d="M-7-6v5h5M-6-1a6.5 6.5 0 1 1 0 4M0-4v4l3 2" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path transform="translate(1032 25) scale(1)" d="M-6 4H6L4 1V-2a4 4 0 1 0-8 0V1ZM-1 7q1 1 2 0" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path transform="translate(1065 25) scale(1)" d="M6 0C6-9-7-8-7 0Q-7 6 0 6C5 6-2 1 3 2Q6 3 6 0M-4-1h.1M-2-3h.1M1-3h.1M3-1h.1" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path transform="translate(1098 25) scale(1)" d="M-7-1l2-2v-3l3 1 2-2 2 2 3-1v3l2 2-2 2v4l-3-1-2 3-2-3-3 1V1ZM2 0a2 2 0 1 0-4 0 2 2 0 1 0 4 0" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<g id="pin-hint" transform="translate(922 46)">
+<rect x="0" y="0" width="88" height="27" rx="6" fill="#fdfdfe" filter="url(#panel)"/>
+<text x="44" y="17.41" font-size="11" fill="#52525f" font-weight="500" text-anchor="middle">窗口置顶</text>
+</g>
+<rect x="0" y="96" width="1120" height="47" rx="0" fill="#fafafc" />
+<path transform="translate(104 121) scale(1)" d="M-6-6H6V6H-6ZM0-6V6M4-2 2 0 4 2" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="128" y="104" width="786" height="34" rx="17" fill="#e9e9ec" />
+<rect x="130" y="106" width="228" height="30" rx="15" fill="#fdfdfe" stroke="#dadade"/>
+<use href="#apple" x="143" y="114" width="14" height="14"/>
+<circle cx="155" cy="115" r="2" fill="#137849"/>
+<text x="160" y="125.61" font-size="13" fill="#1b1b24" font-weight="600" text-anchor="start">Local Terminal</text>
+<text x="257" y="125.61" font-size="13" fill="#52525f" font-weight="400" text-anchor="start">/Users/is…</text>
+<path transform="translate(933 121) scale(1)" d="M-5 0h10M0-5v10" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path transform="translate(966 121) scale(1)" d="M-4-6h8v2L3-3v3l2 2v1H-5V2l2-2v-3l-1-1ZM0 3v4" fill="none" stroke="#5148e2" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path transform="translate(999 121) scale(1)" d="M-7-6v5h5M-6-1a6.5 6.5 0 1 1 0 4M0-4v4l3 2" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path transform="translate(1032 121) scale(1)" d="M-6 4H6L4 1V-2a4 4 0 1 0-8 0V1ZM-1 7q1 1 2 0" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1039" cy="114" r="4" fill="white"/>
+<circle cx="1039" cy="114" r="3" fill="#c62e37"/>
+<circle cx="1065" cy="121" r="14" fill="#e2e1f7"/>
+<path transform="translate(1065 121) scale(1)" d="M6 0C6-9-7-8-7 0Q-7 6 0 6C5 6-2 1 3 2Q6 3 6 0M-4-1h.1M-2-3h.1M1-3h.1M3-1h.1" fill="none" stroke="#5148e2" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path transform="translate(1098 121) scale(1)" d="M-7-1l2-2v-3l3 1 2-2 2 2 3-1v3l2 2-2 2v4l-3-1-2 3-2-3-3 1V1ZM2 0a2 2 0 1 0-4 0 2 2 0 1 0 4 0" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<g id="theme-hint" transform="translate(1000 142)">
+<rect x="0" y="0" width="112" height="27" rx="6" fill="#fdfdfe" filter="url(#panel)"/>
+<text x="56" y="17.41" font-size="11" fill="#52525f" font-weight="500" text-anchor="middle">全局主题</text>
+</g>
+<g id="logs" transform="translate(12 196)">
+<rect x="0" y="0" width="480" height="210" rx="12" fill="#fdfdfe" filter="url(#panel)"/>
+<path transform="translate(25 24) scale(1.16)" d="M-7-6v5h5M-6-1a6.5 6.5 0 1 1 0 4M0-4v4l3 2" fill="none" stroke="#5148e2" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="42" y="28.97" font-size="14" fill="#1b1b24" font-weight="600" text-anchor="start">回看日志</text>
+<text x="430" y="27.91" font-size="11" fill="#52525f" font-weight="450" text-anchor="end">1 条记录</text>
+<path transform="translate(456 24) scale(1)" d="M-4-4l8 8m0-8-8 8" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="16" y="48" width="448" height="34" rx="17" fill="#ececf3" />
+<path transform="translate(34 65) scale(1)" d="M4 4l3 3M5-1a5.5 5.5 0 1 1-11 0a5.5 5.5 0 1 1 11 0" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="48" y="69.26" font-size="12" fill="#52525f" font-weight="400" text-anchor="start">搜索主机、用户或地址</text>
+<rect x="16" y="92" width="138" height="28" rx="14" fill="#eeeeF4" />
+<rect x="18" y="94" width="45" height="24" rx="12" fill="#fff" filter="url(#card)"/>
+<text x="40.5" y="109.91" font-size="11" fill="#1b1b24" font-weight="550" text-anchor="middle">全部</text>
+<text x="85.0" y="109.91" font-size="11" fill="#52525f" font-weight="400" text-anchor="middle">SSH</text>
+<text x="129.5" y="109.91" font-size="11" fill="#52525f" font-weight="400" text-anchor="middle">本地</text>
+<path transform="translate(448 106) scale(1)" d="M-6-5H6M-6 0h5M-6 5H5M2-2l4 4M2 2l4-4" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="16" y="131" width="448" height="1" rx="0" fill="#e7e7ef" />
+<path transform="translate(34 155) scale(1)" d="M-7-6v5h5M-6-1a6.5 6.5 0 1 1 0 4M0-4v4l3 2" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="51" y="159.62" font-size="13" fill="#1b1b24" font-weight="550" text-anchor="start">本地终端</text>
+<text x="454" y="158.91" font-size="11" fill="#52525f" font-weight="400" text-anchor="end">2026-12-13 10:46</text>
+<text x="51" y="185.91" font-size="11" fill="#52525f" font-weight="400" text-anchor="start">zsh · 41 秒</text>
+<text x="343" y="185.91" font-size="11" fill="#52525f" font-weight="400" text-anchor="end">正常结束</text>
+<path transform="translate(378 182) scale(0.95)" d="M-7 0Q0-10 7 0 0 10-7 0M2 0a2 2 0 1 1-4 0 2 2 0 1 1 4 0" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path transform="translate(410 182) scale(0.95)" d="M-6 3v3H6V3M0-6V2l-3-3m3 3 3-3" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path transform="translate(442 182) scale(0.95)" d="M-7-5H7M-3-5v-2h6v2M-5-5V7H5V-5M-2-2v6m4-6v6" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<g id="notify" transform="translate(12 438)">
+<rect x="0" y="0" width="360" height="212" rx="12" fill="#fdfdfe" filter="url(#panel)"/>
+<path transform="translate(24 23) scale(1)" d="M-6 4H6L4 1V-2a4 4 0 1 0-8 0V1ZM-1 7q1 1 2 0" fill="none" stroke="#5148e2" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="27.62" font-size="13" fill="#1b1b24" font-weight="600" text-anchor="start">提醒</text>
+<rect x="73" y="14" width="22" height="18" rx="6" fill="#f5f5f9" />
+<text x="84" y="26.91" font-size="11" fill="#52525f" font-weight="500" text-anchor="middle">1</text>
+<path transform="translate(336 23) scale(1)" d="M-4-4l8 8m0-8-8 8" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="16" y="44" width="136" height="28" rx="14" fill="#eeeeF4" />
+<rect x="18" y="46" width="60" height="24" rx="12" fill="#fff" filter="url(#card)"/>
+<text x="48.0" y="61.91" font-size="11" fill="#1b1b24" font-weight="550" text-anchor="middle">待处理</text>
+<text x="114.0" y="61.91" font-size="11" fill="#52525f" font-weight="400" text-anchor="middle">最近提醒</text>
+<rect x="12" y="84" width="336" height="116" rx="7" fill="#f5f5f9" />
+<path transform="translate(31 105) scale(1)" d="M7 0a7 7 0 1 1-14 0 7 7 0 1 1 14 0M0-3v3M0 3v.1" fill="none" stroke="#c62e37" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="48" y="109.26" font-size="12" fill="#1b1b24" font-weight="550" text-anchor="start">无法继续保存会话记录</text>
+<text x="332" y="108.91" font-size="11" fill="#52525f" font-weight="400" text-anchor="end">刚刚</text>
+<text x="48" y="135.26" font-size="12" fill="#c62e37" font-weight="400" text-anchor="start">记录队列已满</text>
+<text x="48" y="159.91" font-size="11" fill="#52525f" font-weight="400" text-anchor="start">Local Terminal · 已退出</text>
+<text x="48" y="184.91" font-size="11" fill="#5148e2" font-weight="550" text-anchor="start">查看来源</text>
+</g>
+<g id="themes" transform="translate(764 196)">
+<rect x="0" y="0" width="344" height="464" rx="12" fill="#fdfdfe" filter="url(#panel)"/>
+<path transform="translate(24 24) scale(1.14)" d="M6 0C6-9-7-8-7 0Q-7 6 0 6C5 6-2 1 3 2Q6 3 6 0M-4-1h.1M-2-3h.1M1-3h.1M3-1h.1" fill="none" stroke="#5148e2" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="28.62" font-size="13" fill="#1b1b24" font-weight="600" text-anchor="start">全局主题</text>
+<path transform="translate(285 24) scale(1)" d="M-6-3h2m4 0h6M-6 3h6m4 0h2M0-3a2 2 0 1 1-4 0 2 2 0 1 1 4 0M4 3a2 2 0 1 1-4 0 2 2 0 1 1 4 0" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path transform="translate(317 24) scale(1)" d="M-4-4l8 8m0-8-8 8" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="14" y="46" width="180" height="30" rx="15" fill="#eeeeF3" />
+<text x="26" y="65.26" font-size="12" fill="#52525f" font-weight="400" text-anchor="start">搜索主题</text>
+<path transform="translate(179 61) scale(0.86)" d="M4 4l3 3M5-1a5.5 5.5 0 1 1-11 0a5.5 5.5 0 1 1 11 0" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="199" y="47" width="131" height="28" rx="14" fill="#eeeeF4" />
+<rect x="201" y="49" width="55" height="24" rx="12" fill="#fff" filter="url(#card)"/>
+<text x="228.5" y="64.91" font-size="11" fill="#1b1b24" font-weight="550" text-anchor="middle">不限明暗</text>
+<text x="274.0" y="64.91" font-size="11" fill="#52525f" font-weight="400" text-anchor="middle">深色</text>
+<text x="310.0" y="64.91" font-size="11" fill="#52525f" font-weight="400" text-anchor="middle">浅色</text>
+<rect x="14" y="84" width="295" height="28" rx="14" fill="#eeeeF4" />
+<rect x="16" y="86" width="40" height="24" rx="12" fill="#fff" filter="url(#card)"/>
+<text x="36.0" y="101.91" font-size="11" fill="#1b1b24" font-weight="550" text-anchor="middle">全部</text>
+<text x="76.0" y="101.91" font-size="11" fill="#52525f" font-weight="400" text-anchor="middle">收藏</text>
+<text x="122.5" y="101.91" font-size="11" fill="#52525f" font-weight="400" text-anchor="middle">已导入</text>
+<text x="188.0" y="101.91" font-size="11" fill="#52525f" font-weight="400" text-anchor="middle">ZeroWork</text>
+<text x="247.0" y="101.91" font-size="11" fill="#52525f" font-weight="400" text-anchor="middle">Rex</text>
+<text x="287.0" y="101.91" font-size="11" fill="#52525f" font-weight="400" text-anchor="middle">经典</text>
+<rect x="21" y="131" width="28" height="18" rx="4" fill="#191a20" />
+<rect x="33" y="133" width="2" height="14" rx="1" fill="#eeeef0" />
+<rect x="36" y="133" width="2" height="14" rx="1" fill="#6668eb" />
+<rect x="39" y="133" width="2" height="14" rx="1" fill="#38b987" />
+<rect x="42" y="133" width="2" height="14" rx="1" fill="#d99452" />
+<rect x="45" y="133" width="2" height="14" rx="1" fill="#4299da" />
+<text x="58" y="144.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">Vanta Dark</text>
+<text x="322" y="143.91" font-size="11" fill="#52525f" font-weight="400" text-anchor="end">深色</text>
+<rect x="14" y="158" width="316" height="32" rx="7" fill="#e9e9fb" />
+<rect x="21" y="165" width="28" height="18" rx="4" fill="#e5e6ea" />
+<rect x="33" y="167" width="2" height="14" rx="1" fill="#232637" />
+<rect x="36" y="167" width="2" height="14" rx="1" fill="#6668eb" />
+<rect x="39" y="167" width="2" height="14" rx="1" fill="#38b987" />
+<rect x="42" y="167" width="2" height="14" rx="1" fill="#d99452" />
+<rect x="45" y="167" width="2" height="14" rx="1" fill="#4299da" />
+<text x="58" y="178.26" font-size="12" fill="#1b1b24" font-weight="550" text-anchor="start">Vanta Light</text>
+<path transform="translate(144 174) scale(1)" d="M-5 0l3 3 7-7" fill="none" stroke="#5148e2" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="322" y="177.91" font-size="11" fill="#52525f" font-weight="400" text-anchor="end">浅色</text>
+<rect x="21" y="199" width="28" height="18" rx="4" fill="#edffdf" />
+<rect x="33" y="201" width="2" height="14" rx="1" fill="#232637" />
+<rect x="36" y="201" width="2" height="14" rx="1" fill="#6668eb" />
+<rect x="39" y="201" width="2" height="14" rx="1" fill="#38b987" />
+<rect x="42" y="201" width="2" height="14" rx="1" fill="#d99452" />
+<rect x="45" y="201" width="2" height="14" rx="1" fill="#4299da" />
+<text x="58" y="212.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">Sauber</text>
+<text x="322" y="211.91" font-size="11" fill="#52525f" font-weight="400" text-anchor="end">浅色</text>
+<rect x="21" y="233" width="28" height="18" rx="4" fill="#f5f6f8" />
+<rect x="33" y="235" width="2" height="14" rx="1" fill="#232637" />
+<rect x="36" y="235" width="2" height="14" rx="1" fill="#6668eb" />
+<rect x="39" y="235" width="2" height="14" rx="1" fill="#38b987" />
+<rect x="42" y="235" width="2" height="14" rx="1" fill="#d99452" />
+<rect x="45" y="235" width="2" height="14" rx="1" fill="#4299da" />
+<text x="58" y="246.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">晴霜</text>
+<text x="322" y="245.91" font-size="11" fill="#52525f" font-weight="400" text-anchor="end">浅色</text>
+<rect x="21" y="267" width="28" height="18" rx="4" fill="#edeaf6" />
+<rect x="33" y="269" width="2" height="14" rx="1" fill="#232637" />
+<rect x="36" y="269" width="2" height="14" rx="1" fill="#6668eb" />
+<rect x="39" y="269" width="2" height="14" rx="1" fill="#38b987" />
+<rect x="42" y="269" width="2" height="14" rx="1" fill="#d99452" />
+<rect x="45" y="269" width="2" height="14" rx="1" fill="#4299da" />
+<text x="58" y="280.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">雾紫 · Mist</text>
+<text x="322" y="279.9" font-size="11" fill="#52525f" font-weight="400" text-anchor="end">浅色</text>
+<rect x="21" y="301" width="28" height="18" rx="4" fill="#202837" />
+<rect x="33" y="303" width="2" height="14" rx="1" fill="#eeeef0" />
+<rect x="36" y="303" width="2" height="14" rx="1" fill="#6668eb" />
+<rect x="39" y="303" width="2" height="14" rx="1" fill="#38b987" />
+<rect x="42" y="303" width="2" height="14" rx="1" fill="#d99452" />
+<rect x="45" y="303" width="2" height="14" rx="1" fill="#4299da" />
+<text x="58" y="314.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">午夜蓝</text>
+<text x="322" y="313.9" font-size="11" fill="#52525f" font-weight="400" text-anchor="end">深色</text>
+<rect x="21" y="335" width="28" height="18" rx="4" fill="#202f25" />
+<rect x="33" y="337" width="2" height="14" rx="1" fill="#eeeef0" />
+<rect x="36" y="337" width="2" height="14" rx="1" fill="#6668eb" />
+<rect x="39" y="337" width="2" height="14" rx="1" fill="#38b987" />
+<rect x="42" y="337" width="2" height="14" rx="1" fill="#d99452" />
+<rect x="45" y="337" width="2" height="14" rx="1" fill="#4299da" />
+<text x="58" y="348.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">松林</text>
+<text x="322" y="347.9" font-size="11" fill="#52525f" font-weight="400" text-anchor="end">深色</text>
+<rect x="21" y="369" width="28" height="18" rx="4" fill="#1d3039" />
+<rect x="33" y="371" width="2" height="14" rx="1" fill="#eeeef0" />
+<rect x="36" y="371" width="2" height="14" rx="1" fill="#6668eb" />
+<rect x="39" y="371" width="2" height="14" rx="1" fill="#38b987" />
+<rect x="42" y="371" width="2" height="14" rx="1" fill="#d99452" />
+<rect x="45" y="371" width="2" height="14" rx="1" fill="#4299da" />
+<text x="58" y="382.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">深海</text>
+<text x="322" y="381.9" font-size="11" fill="#52525f" font-weight="400" text-anchor="end">深色</text>
+<rect x="21" y="403" width="28" height="18" rx="4" fill="#302638" />
+<rect x="33" y="405" width="2" height="14" rx="1" fill="#eeeef0" />
+<rect x="36" y="405" width="2" height="14" rx="1" fill="#6668eb" />
+<rect x="39" y="405" width="2" height="14" rx="1" fill="#38b987" />
+<rect x="42" y="405" width="2" height="14" rx="1" fill="#d99452" />
+<rect x="45" y="405" width="2" height="14" rx="1" fill="#4299da" />
+<text x="58" y="416.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">暮紫</text>
+<text x="322" y="415.9" font-size="11" fill="#52525f" font-weight="400" text-anchor="end">深色</text>
+<path transform="translate(298 449) scale(1)" d="M-3-1l3 3 3-3" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<g id="new-empty" transform="translate(504 196)">
+<rect x="0" y="0" width="240" height="210" rx="11" fill="#fdfdfe" filter="url(#panel)"/>
+<rect x="6" y="7" width="228" height="32" rx="7" fill="#e9e9fb" />
+<path transform="translate(24 23) scale(0.92)" d="M-6-4l4 4-4 4M0 4h6" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="42" y="27.26" font-size="12" fill="#1b1b24" font-weight="480" text-anchor="start">本地终端</text>
+<rect x="16" y="44" width="208" height="1" rx="0" fill="#e7e7ef" />
+<path transform="translate(24 65) scale(0.92)" d="M-7-6H7v4H-7ZM-7 2H7v4H-7ZM-4-4h.1M-4 4h.1" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="42" y="69.26" font-size="12" fill="#1b1b24" font-weight="480" text-anchor="start">新建主机</text>
+<path transform="translate(24 96) scale(0.92)" d="M-7-5h5l2 2h7v8H-7z" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="42" y="100.26" font-size="12" fill="#1b1b24" font-weight="480" text-anchor="start">新建 SFTP</text>
+<path transform="translate(24 127) scale(0.92)" d="M-7-6H7V3H-7ZM0 3v3m-4 0h8" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="42" y="131.26" font-size="12" fill="#1b1b24" font-weight="480" text-anchor="start">新建 KVM</text>
+<path transform="translate(24 158) scale(0.92)" d="M7 0a7 7 0 1 0-14 0 7 7 0 0 0 14 0M-7 0H7M0-7q-6 7 0 14 6-7 0-14" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="42" y="162.26" font-size="12" fill="#1b1b24" font-weight="480" text-anchor="start">新建浏览器</text>
+<path transform="translate(24 189) scale(0.92)" d="M-5-7H6V7H-5ZM-2-7V7M-7-4h3m-3 4h3m-3 4h3" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="42" y="193.26" font-size="12" fill="#1b1b24" font-weight="480" text-anchor="start">我的笔记</text>
+</g>
+<g id="history-confirmation" transform="translate(402 438)">
+<rect x="0" y="0" width="288" height="112" rx="12" fill="#fdfdfe" filter="url(#panel)"/>
+<text x="14" y="25.62" font-size="13" fill="#1b1b24" font-weight="600" text-anchor="start">删除这条记录？</text>
+<text x="14" y="50.26" font-size="12" fill="#52525f" font-weight="400" text-anchor="start">录制文件也会删除，无法撤销。</text>
+<rect x="138" y="70" width="58" height="28" rx="7" fill="#e7e7ef" />
+<text x="167.0" y="88.26" font-size="12" fill="#1b1b24" font-weight="550" text-anchor="middle">取消</text>
+<rect x="204" y="70" width="70" height="28" rx="7" fill="#c62e37" />
+<text x="239.0" y="88.26" font-size="12" fill="#1b1b24" font-weight="550" text-anchor="middle">删除</text>
+</g>
+<g id="history-empty" transform="translate(402 582)">
+<rect x="0" y="0" width="288" height="68" rx="12" fill="#fdfdfe" filter="url(#panel)"/>
+<path transform="translate(84 34) scale(1.12)" d="M-7-6v5h5M-6-1a6.5 6.5 0 1 1 0 4M0-4v4l3 2" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="106" y="38.26" font-size="12" fill="#52525f" font-weight="400" text-anchor="start">暂无会话历史</text>
+</g>
+</svg>

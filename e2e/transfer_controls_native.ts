@@ -21,16 +21,17 @@ try {await waitForServerReady();assert.equal(Number(JSON.parse(await readFile(jo
   const filter=await visible('transfer.filter.toggle'), actions=await visible('transfer.task.actions');
   assert(Math.abs(filter.rect.x+filter.rect.w-actions.rect.x-actions.rect.w)<0.5,'Toolbar and task action right edges align');
   const names=async()=> (await query('transfer.task.name')).filter(shown).sort((a,b)=>a.rect.y-b.rect.y).map(n=>n.text);
-  assert.deepEqual((await names()).slice(0,3),['worker.stdout.log','release.tar.gz','release-second-session.tar.gz']);
+  assert.deepEqual(await names(),['worker.stdout.log','release.tar.gz']);
+  assert.equal((await visible('transfer.manager')).rect.h,264);
   await click('transfer.states.failed');
   await waitFor(async()=>JSON.stringify(await names())===JSON.stringify(['db-backup.sql.gz'])||null,3000);
   assert((await screenshot(join(out,'filtered.png'))).ok);
   await click('transfer.states.failed');
-  await waitFor(async()=>(await names())[0]==='worker.stdout.log'||null,3000);
+  await waitFor(async()=>JSON.stringify((await names()).slice(0,3))===JSON.stringify(['worker.stdout.log','release.tar.gz','release-second-session.tar.gz'])||null,3000);
   report.checks.push('Active transfers first, newest first within both sections, status button toggles filter, aligned right edges');
  }
  if(mode!=='main'){
- for(const column of ['transfer.task.owner','transfer.task.status','transfer.task.rate']){const cells=(await query(column)).filter(shown);if(cells.length>1){const right=cells[0].rect.x+cells[0].rect.w;for(const cell of cells)assert(Math.abs(cell.rect.x+cell.rect.w-right)<0.5,'Shared metadata column right edge: '+column);}}
+ for(const column of ['transfer.task.status','transfer.task.rate']){const cells=(await query(column)).filter(shown);if(cells.length>1){const right=cells[0].rect.x+cells[0].rect.w;for(const cell of cells)assert(Math.abs(cell.rect.x+cell.rect.w-right)<0.5,'Shared metadata column right edge: '+column);}}
  assert(!(await query('transfer.task.select')).some(shown));
  assert(!(await query('transfer.task.expand')).some(shown));
  assert(!(await query('transfer.task.more')).some(shown));
@@ -46,13 +47,17 @@ try {await waitForServerReady();assert.equal(Number(JSON.parse(await readFile(jo
  const detail=await visible('transfer.task.detail_popup');
  assert(detail.rect.w<=420.5&&detail.rect.x>=0&&detail.rect.x+detail.rect.w<=1440.5);
  for(const id of ['transfer.detail.identity','transfer.detail.name','transfer.detail.local','transfer.detail.remote','transfer.detail.options'])assert((await query(id)).some(shown),'Structured hover field: '+id);
- const local=await visible('transfer.detail.local');await mouseMove(local.rect.x+20,local.rect.y+local.rect.h/2);await sleep(350);await visible('transfer.task.detail_popup');await click('transfer.detail.copy_local');await click('transfer.detail.copy_remote');
+ const local=await visible('transfer.detail.local'),remote=await visible('transfer.detail.remote');
+ assert.equal(local.rect.x,remote.rect.x,'Local and remote paths use the same value column');
+ assert.equal((await visible('transfer.detail.copy_local')).rect.x,(await visible('transfer.detail.copy_remote')).rect.x);
+ await mouseMove(local.rect.x+20,local.rect.y+local.rect.h/2);await sleep(350);await visible('transfer.task.detail_popup');await click('transfer.detail.copy_local');await click('transfer.detail.copy_remote');
  assert((await screenshot(join(out,'hover-detail.png'))).ok);
  await mouseMove(5,5);await sleep(350);await visible('transfer.task.detail_popup');await key('escape');
  await waitFor(async()=>!(await query('transfer.task.detail_popup')).some(shown)||null,3000);
  report.checks.push('Details open on filename click, persist after pointer leaves, and close on Escape');
  await click('transfer.task.name');await sleep(250);await visible('transfer.task.detail_popup');await clickAt(5,70);await waitFor(async()=>!(await query('transfer.task.detail_popup')).some(shown)||null,3000);
  report.checks.push('Outside click closes task details');
+ if(!(await query('transfer.manager')).some(shown))await click('transfer.preview.reopen');
  await click('transfer.task.primary');await click('transfer.task.cancel');
  const actionLog=await readFile(join(out,'app.log'),'utf8');assert(actionLog.includes('action=cancel'));
  assert(!(await query('transfer.detail.status')).some(shown));

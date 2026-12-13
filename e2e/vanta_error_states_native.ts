@@ -45,9 +45,9 @@ try{for(const theme of themes){
  try{
   await waitForServerReady();assert.equal(Number(JSON.parse(await readFile(join(rpc,'owner.json'),'utf8')).pid),app.pid);
   await resizeWindow(1440,900);await click('sidebar.host');await openSidebarHostMenu();await click('context.menu.history');
-  await visible('history.empty');assert.equal((await visible('history.empty')).text,'还没有会话历史');
+  await waitFor(async()=>(await query('history.empty')).some(n=>shown(n)&&flat(n).some(x=>x.text==='暂无会话历史'))||null);
   await capture('history-empty-wide',['history.panel','history.empty']);
-  await resizeWindow(860,480);await capture('history-empty-compact',['history.panel','history.empty']);await click('history.close');
+  await resizeWindow(860,480);await capture('history-empty-compact',['history.panel','history.empty']);await key('escape');await waitFor(async()=>!(await query('history.panel')).some(shown)||null);
   assert(!(await query('history.panel')).some(shown));run.checks.push('History empty opens from production host menu and closes without creating a connection.');
   await click('workspace.empty.local');await visible('terminal.surface');await click('ai.strip');await visible('ai.prompt');
   for(const state of ['network','429']){

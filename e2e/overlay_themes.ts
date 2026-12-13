@@ -115,7 +115,7 @@ try {
   await sleep(200);
   const rename = await one("tabs.rename");
   await capture("rename", ["tabs.rename", "tabs.strip"]);
-  assert.equal(rename.rect.w, 380); assert.equal(rename.rect.h, 191);
+  assert.equal(rename.rect.w, 320); assert.equal(rename.rect.h, 152);
   report.checks.push({ name: "single-tab rename dialog", status: "passed", viewport: [1440, 900], rect: rename.rect, screenshot: "rename.png" });
   await writeFile(join(output, "harness-report.json"), JSON.stringify(report, null, 2));
   console.log(`rename passed: ${join(output, "rename.png")} ${JSON.stringify(rename.rect)}`);
@@ -129,7 +129,7 @@ try {
   await sleep(200);
   const picker = await one("tabs.picker");
   await capture("picker", ["tabs.picker", "tabs.strip"]);
-  assert.equal(picker.rect.w, 420); assert.equal(picker.rect.h, 270);
+  assert.equal(picker.rect.w, 420); assert.equal(picker.rect.h, 256);
   report.checks.push({ name: "seven-tab overflow picker", status: "passed", viewport: [860, 480], rect: picker.rect, screenshot: "picker.png" });
   assert((await key("escape")).ok);
   }

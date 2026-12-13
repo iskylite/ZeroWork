@@ -8,6 +8,7 @@ pub const View = struct {
     open: *ui.Signal(bool),
     dialog: *ui.Node = undefined,
     title: *ui.Node = undefined,
+    identity: *ui.Node = undefined,
     entries: *ui.Node = undefined,
     snapshot: []const u8 = "",
     job: u64 = 0,
@@ -44,6 +45,9 @@ pub const View = struct {
         self.title = try ui.textStyled(cx, S.title, "任务事件");
         try head.appendChild(cx.allocator, self.title);
         try head.appendChild(cx.allocator, try ui.spacer(cx));
+        self.identity = try ui.textStyled(cx, S.note, "");
+        self.identity.meta.ownership.meta.test_id = "transfer.events.identity";
+        try head.appendChild(cx.allocator, self.identity);
         const x = try ui.widgets.Button(.{ .icon_asset = ui.icons.x, .icon_only = true, .a11y_label = "关闭任务事件", .variant = .ghost, .on_click = cx.on(View, self, close), .base_style = S.button(22) }).mount(popover.scope, cx);
         x.meta.ownership.meta.test_id = "transfer.events.dismiss";
         try head.appendChild(cx.allocator, x);
@@ -62,10 +66,13 @@ pub const View = struct {
         return self;
     }
     pub fn show(self: *View, job: u64, entries: []const u8, anchor: *ui.Node) !void {
+        try self.showForSession(job, null, entries, anchor);
+    }
+    pub fn showForSession(self: *View, job: u64, session: ?u64, entries: []const u8, anchor: *ui.Node) !void {
         self.job = job;
         self.anchor_id = anchor.id;
         var buffer: [80]u8 = undefined;
-        try self.title.setTextContent(self.cx.allocator, try std.fmt.bufPrint(&buffer, "任务事件 · #{d}", .{job}));
+        try self.identity.setTextContent(self.cx.allocator, if (session) |id| try std.fmt.bufPrint(&buffer, "任务 #{d} · 会话 #{d}", .{ job, id }) else try std.fmt.bufPrint(&buffer, "任务 #{d}", .{job}));
         const snapshot = try self.cx.allocator.dupe(u8, entries);
         while (self.entries.children.items.len > 0) {
             const child = self.entries.children.items[0];
@@ -78,8 +85,17 @@ pub const View = struct {
         while (lines.next()) |line| {
             const row = try ui.boxStyled(self.cx, S.eventRow, .{});
             try self.entries.appendChild(self.cx.allocator, row);
-            const entry = try ui.textStyled(self.cx, S.entries, line);
-            entry.setStyleInline(self.cx.allocator, .{ .width = .fill(), .flex_shrink = 0 });
+            var message = line;
+            if (line.len > 8 and line[2] == ':' and line[5] == ':' and line[8] == ' ' and std.mem.findNone(u8, line[0..8], "0123456789:") == null) {
+                const utc = std.mem.startsWith(u8, line[8..], " UTC ");
+                const end: usize = if (utc) 12 else 8;
+                const time = try ui.textStyled(self.cx, S.note, line[0..end]);
+                time.setStyleInline(self.cx.allocator, .{ .width = .{ .px = if (utc) 84 else 72 }, .flex_shrink = 0 });
+                try row.appendChild(self.cx.allocator, time);
+                message = std.mem.trimStart(u8, line[end..], " ");
+            }
+            const entry = try ui.textStyled(self.cx, S.entries, message);
+            entry.setStyleInline(self.cx.allocator, .{ .width = .fill(), .min_width = 0 });
             entry.meta.ownership.meta.test_id = "transfer.events.entry";
             try row.appendChild(self.cx.allocator, entry);
             try @import("log_typography.zig").apply(self.cx, entry);

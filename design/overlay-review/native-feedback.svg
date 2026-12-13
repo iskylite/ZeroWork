@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="876" height="482" viewBox="0 0 876 482" font-family="Inter,system-ui,PingFang SC,sans-serif"><defs>
+<filter id="float" x="-30%" y="-65%" width="160%" height="240%"><feDropShadow dy="11" stdDeviation="13" flood-color="#24252f" flood-opacity="0.13"/></filter>
+<filter id="panel" x="-30%" y="-65%" width="160%" height="240%"><feDropShadow dy="6" stdDeviation="10" flood-color="#24252f" flood-opacity="0.12"/></filter>
+<filter id="card" x="-30%" y="-65%" width="160%" height="240%"><feDropShadow dy="2" stdDeviation="5" flood-color="#24252f" flood-opacity="0.09"/></filter>
+</defs>
+<rect x="0" y="0" width="876" height="482" rx="0" fill="#eeeef3" />
+<g id="tabs" transform="translate(32 32)">
+<rect x="0" y="0" width="420" height="256" rx="13" fill="#fefeff" filter="url(#panel)"/>
+<path transform="translate(24 23) scale(1)" d="M-7-3H3V6H-7ZM-3-6H7V3" fill="none" stroke="#5148e2" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="27.62" font-size="13" fill="#1b1b24" font-weight="600" text-anchor="start">全部页签</text>
+<rect x="16" y="44" width="388" height="32" rx="16" fill="#ebebf3" />
+<path transform="translate(34 60) scale(0.9)" d="M4 4l3 3M5-1a5.5 5.5 0 1 1-11 0a5.5 5.5 0 1 1 11 0" fill="none" stroke="#565665" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="50" y="64.26" font-size="12" fill="#565665" font-weight="400" text-anchor="start">搜索名称、主机或类型…</text>
+<clipPath id="list-bounds"><rect x="16" y="84" width="388" height="156" rx="7"/></clipPath><g clip-path="url(#list-bounds)">
+<rect x="16" y="84" width="388" height="44" rx="7" fill="#edecfd" />
+<text x="28" y="102.26" font-size="12" fill="#1b1b24" font-weight="600" text-anchor="start">Local Terminal</text>
+<text x="28" y="118.91" font-size="11" fill="#565665" font-weight="400" text-anchor="start">本机 · macOS · /bin/zsh</text>
+<text x="392" y="109.91" font-size="11" fill="#565665" font-weight="450" text-anchor="end">在线</text>
+<text x="28" y="150.26" font-size="12" fill="#1b1b24" font-weight="600" text-anchor="start">Studio</text>
+<text x="28" y="166.91" font-size="11" fill="#565665" font-weight="400" text-anchor="start">分栏工作区</text>
+<text x="392" y="157.91" font-size="11" fill="#565665" font-weight="450" text-anchor="end">会话组</text>
+<text x="28" y="198.26" font-size="12" fill="#1b1b24" font-weight="600" text-anchor="start">Local Terminal</text>
+<text x="28" y="214.91" font-size="11" fill="#565665" font-weight="400" text-anchor="start">本机 · macOS · /bin/zsh</text>
+<text x="392" y="205.91" font-size="11" fill="#565665" font-weight="450" text-anchor="end">在线</text>
+</g>
+</g>
+<g id="notice-0" transform="translate(484 32)">
+<rect x="0" y="0" width="360" height="194" rx="13" fill="#fefeff" filter="url(#panel)"/>
+<path transform="translate(24 23) scale(1)" d="M-6 4H6L4 1V-2a4 4 0 1 0-8 0V1ZM-1 7q1 1 2 0" fill="none" stroke="#5148e2" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="27.62" font-size="13" fill="#1b1b24" font-weight="600" text-anchor="start">提醒</text>
+<path transform="translate(336 23) scale(1)" d="M-4-4l8 8m0-8-8 8" fill="none" stroke="#565665" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="16" y="44" width="136" height="26" rx="7" fill="#f5f5f9" />
+<rect x="18" y="46" width="60" height="22" rx="5" fill="#e6e5f8" />
+<text x="48" y="61.26" font-size="12" fill="#1b1b24" font-weight="500" text-anchor="middle">待处理</text>
+<text x="114" y="61.26" font-size="12" fill="#565665" font-weight="500" text-anchor="middle">最近提醒</text>
+<path transform="translate(180 117) scale(1.4)" d="M-6 4H6L4 1V-2a4 4 0 1 0-8 0V1ZM-1 7q1 1 2 0" fill="none" stroke="#868697" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="180" y="152.26" font-size="12" fill="#565665" font-weight="400" text-anchor="middle">暂无待处理提醒</text>
+</g>
+<g id="notice-1" transform="translate(484 256)">
+<rect x="0" y="0" width="360" height="194" rx="13" fill="#fefeff" filter="url(#panel)"/>
+<path transform="translate(24 23) scale(1)" d="M-6 4H6L4 1V-2a4 4 0 1 0-8 0V1ZM-1 7q1 1 2 0" fill="none" stroke="#5148e2" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="27.62" font-size="13" fill="#1b1b24" font-weight="600" text-anchor="start">提醒</text>
+<path transform="translate(336 23) scale(1)" d="M-4-4l8 8m0-8-8 8" fill="none" stroke="#565665" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="16" y="44" width="136" height="26" rx="7" fill="#f5f5f9" />
+<rect x="78" y="46" width="72" height="22" rx="5" fill="#e6e5f8" />
+<text x="48" y="61.26" font-size="12" fill="#565665" font-weight="500" text-anchor="middle">待处理</text>
+<text x="114" y="61.26" font-size="12" fill="#1b1b24" font-weight="500" text-anchor="middle">最近提醒</text>
+<path transform="translate(180 117) scale(1.4)" d="M-6 4H6L4 1V-2a4 4 0 1 0-8 0V1ZM-1 7q1 1 2 0" fill="none" stroke="#868697" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="180" y="152.26" font-size="12" fill="#565665" font-weight="400" text-anchor="middle">暂无重要提醒</text>
+</g>
+<g id="error-toast" transform="translate(32 320)">
+<rect x="0" y="0" width="340" height="130" rx="13" fill="#fefeff" filter="url(#panel)"/>
+<path transform="translate(24 23) scale(1)" d="M7 0a7 7 0 1 1-14 0 7 7 0 1 1 14 0M0-3v3M0 3v.1" fill="none" stroke="#c92f36" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="27.62" font-size="13" fill="#1b1b24" font-weight="600" text-anchor="start">命令执行失败</text>
+<path transform="translate(316 23) scale(1)" d="M-4-4l8 8m0-8-8 8" fill="none" stroke="#565665" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="57.26" font-size="12" fill="#1b1b24" font-weight="500" text-anchor="start" font-family="Menlo, monospace">zw_missing_command</text>
+<text x="40" y="78.08" font-size="11.5" fill="#565665" font-weight="400" text-anchor="start">zsh: command not found: zw_missing_command</text>
+<rect x="40" y="95" width="68" height="20" rx="5" fill="#fcebee" />
+<text x="74" y="108.91" font-size="11" fill="#c92f36" font-weight="500" text-anchor="middle">退出码 127</text>
+<path transform="translate(201 105) scale(0.85)" d="M6 0A6 6 0 1 1-6 0A6 6 0 1 1 6 0M0-3v3l2 1" fill="none" stroke="#565665" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="214" y="108.91" font-size="11" fill="#565665" font-weight="400" text-anchor="start">7 秒</text>
+<rect x="252" y="92" width="72" height="26" rx="7" fill="#5148e2" />
+<text x="288.0" y="109.26" font-size="12" fill="#fff" font-weight="550" text-anchor="middle">询问 AI</text>
+</g>
+</svg>

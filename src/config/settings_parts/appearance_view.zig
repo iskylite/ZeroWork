@@ -1578,7 +1578,8 @@ fn paintPreferenceChoice(button: *ui.Node, allocator: std.mem.Allocator, selecte
 fn surfacePreferences(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
     // These preferences live in the same card as every other settings section:
     // a bare column made this block read as ungrouped chrome above the cards.
-    const section = try card(cx, bound, "外观材质", "材质风格、界面密度与顶栏工具", ui.icons.palette, 4, "settings.appearance.surface");
+    const section = try card(cx, bound, "外观材质", "", ui.icons.palette, 4, "settings.appearance.surface");
+    section.header.setStyleInline(cx.allocator, .{ .min_height = 50 });
     try section.body.appendChild(cx.allocator, try materialChoices(cx, bound));
     try section.body.appendChild(cx.allocator, try preferenceRow(cx, bound, "界面密度", .{ .section = "ui", .key = "density" }, &.{
         .{ .label = "舒展", .value = "comfortable" },
@@ -1858,25 +1859,65 @@ fn sliderRow(cx: *ui.Cx, bound: *binding.Binding, label: []const u8, key: bindin
         try labels.appendChild(cx.allocator, try controls.inlineHint(cx, bound, "settings.appearance.help.transparency", "数值越大，界面越透明，背景图片越明显；0% 隐藏图片，100% 完整显示图片。", ui.icons.circle_help, S.theme.current().fg_2));
     }
     try row.appendChild(cx.allocator, labels);
-    const controls_group = try ui.box(cx, .{ .width = .{ .px = 320 }, .height = .{ .px = 32 }, .direction = .row, .gap = 10, .align_items = .center, .flex_shrink = 0 }, .{});
+    const controls_group = try ui.box(cx, .{ .width = .{ .px = 320 }, .height = .{ .px = 32 }, .direction = .row, .gap = 4, .align_items = .center, .flex_shrink = 0 }, .{});
     try Responsive.mount(cx, bound.scope, controls_group, 320, 250);
     try row.appendChild(cx.allocator, controls_group);
     const signal = try bound.scope.createSignal(f32, value);
     const number = try Field.create(cx, bound, key, 90, 32);
     number.slider = signal;
     const slider = try bound.scope.allocator.create(SliderEdit);
-    slider.* = .{ .field = number, .integer = step >= 1 };
+    slider.* = .{ .field = number, .min = min, .max = max, .step = step };
     try bound.scope.onCleanup(SliderEdit, slider, SliderEdit.cleanup);
     const result = try ui.widgets.GlassSlider(.{ .value = signal, .min = min, .max = max, .step = step, .width = @as(f32, 220), .disabled = bound.appearance_disabled, .a11y_label = label, .on_change = cx.on(SliderEdit, slider, SliderEdit.change), .test_id = try id(bound.scope, "settings.slider.", key.key) }).mount(bound.scope, cx);
     try S.base.styleGlassSlider(cx, bound.scope, result);
     result.wrapper.setStyleInline(cx.allocator, .{ .width = .fill(), .flex = 1, .height = .{ .px = 32 }, .min_width = 0, .align_items = .center });
+    try controls_group.appendChild(cx.allocator, try slider.button(cx, label, false));
     try controls_group.appendChild(cx.allocator, result.wrapper);
+    try controls_group.appendChild(cx.allocator, try slider.button(cx, label, true));
     try controls_group.appendChild(cx.allocator, number.input.node);
     return .{ .row = row, .field = number };
 }
 const SliderEdit = struct {
     field: *Field,
-    integer: bool,
+    min: f32,
+    max: f32,
+    step: f32,
+
+    fn button(self: *SliderEdit, cx: *ui.Cx, label: []const u8, comptime increase: bool) !*ui.Node {
+        const bound = self.field.bound;
+        const scope = bound.scope;
+        const inactive = try scope.createSignal(bool, false);
+        try scope.createEffect(.{ .value = self.field.slider.?, .locked = bound.appearance_disabled, .inactive = inactive, .limit = if (increase) self.max else self.min }, struct {
+            fn update(args: anytype) void {
+                const value = args.value.get();
+                args.inactive.set(args.locked.get() or (if (increase) value >= args.limit else value <= args.limit));
+            }
+        }.update);
+        const node = try ui.widgets.Button(.{
+            .a11y_label = try id(scope, if (increase) "增加" else "减少", label),
+            .icon_only = true,
+            .icon_asset = if (increase) ui.icons.plus else ui.icons.minus,
+            .icon_size = @as(f32, 15),
+            .icon_tint = S.theme.current().fg_2,
+            .variant = .ghost,
+            .disabled = inactive,
+            .base_style = S.plainButton(26, 26, false),
+            .hover_style = S.base.buttonHover(),
+            .on_click = cx.on(SliderEdit, self, struct {
+                fn click(edit: *SliderEdit) void {
+                    const signal = edit.field.slider.?;
+                    const index = @round((signal.peek() - edit.min) / edit.step);
+                    const next = std.math.clamp(edit.min + (index + @as(f32, if (increase) 1 else -1)) * edit.step, edit.min, edit.max);
+                    if (next == signal.peek() or disabled(edit.field.bound)) return;
+                    signal.set(next);
+                    edit.change(next);
+                }
+            }.click),
+        }).mount(scope, cx);
+        node.meta.ownership.meta.test_id = try id(scope, if (increase) "settings.slider.increase." else "settings.slider.decrease.", self.field.key.key);
+        return node;
+    }
+
     fn cleanup(self: *SliderEdit) void {
         self.field.bound.scope.allocator.destroy(self);
     }
@@ -1884,7 +1925,7 @@ const SliderEdit = struct {
         const field = self.field;
         var buffer: [64]u8 = undefined;
         const font_weight = std.mem.eql(u8, field.key.key, "font_weight");
-        const next: values.Value = if (font_weight) .{ .text = std.fmt.bufPrint(&buffer, "{d}", .{@as(u16, @intFromFloat(@round(value)))}) catch return } else if (self.integer) .{ .unsigned = @intFromFloat(@round(value)) } else .{ .decimal = value };
+        const next: values.Value = if (font_weight) .{ .text = std.fmt.bufPrint(&buffer, "{d}", .{@as(u16, @intFromFloat(@round(value)))}) catch return } else if (self.step >= 1) .{ .unsigned = @intFromFloat(@round(value)) } else .{ .decimal = value };
         if (disabled(field.bound)) {
             field.syncSlider();
             return;
@@ -1984,11 +2025,10 @@ const AppIconSelect = struct {
     }
 };
 fn appIconSection(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
-    const section = try card(cx, bound, "应用图标", "Dock 图标底色 · 保存后生效", ui.icons.terminal, 6, "settings.appearance.app_icon");
-    const row = try ui.boxStyled(cx, S.row, .{});
-    row.setStyleInline(cx.allocator, .{ .min_height = 38, .padding = ui.Padding.ZERO });
-    const labels = try ui.boxStyled(cx, S.labelGroup, .{});
-    labels.setStyleInline(cx.allocator, .{ .direction = .row, .align_items = .center, .gap = 4 });
+    const section = try card(cx, bound, "应用图标", "", ui.icons.terminal, 6, "settings.appearance.app_icon");
+    section.header.setStyleInline(cx.allocator, .{ .min_height = 50 });
+    const row = try ui.box(cx, .{ .width = .fill(), .min_height = 73, .direction = .row, .align_items = .center, .gap = 16, .flex_shrink = 0 }, .{});
+    const labels = try ui.box(cx, .{ .width = .fill(), .flex = 1, .min_width = 0, .direction = .row, .align_items = .center, .gap = 4 }, .{});
     try labels.appendChild(cx.allocator, try ui.textStyled(cx, S.label, "图标背景"));
     try labels.appendChild(cx.allocator, try controls.inlineHint(cx, bound, "settings.appearance.help.icon_background", "保存后更新 Dock 图标，启动和退出后均使用此选择。", ui.icons.circle_help, S.theme.current().fg_2));
 

@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="414" viewBox="0 0 1024 414" font-family="Inter,system-ui,PingFang SC,sans-serif"><defs>
+<filter id="float" x="-30%" y="-65%" width="160%" height="240%"><feDropShadow dy="11" stdDeviation="13" flood-color="#24252f" flood-opacity="0.13"/></filter>
+<filter id="panel" x="-30%" y="-65%" width="160%" height="240%"><feDropShadow dy="6" stdDeviation="10" flood-color="#24252f" flood-opacity="0.12"/></filter>
+<filter id="card" x="-30%" y="-65%" width="160%" height="240%"><feDropShadow dy="2" stdDeviation="5" flood-color="#24252f" flood-opacity="0.09"/></filter>
+</defs>
+<rect x="0" y="0" width="1024" height="414" rx="0" fill="#eeeef3" />
+<rect x="28" y="24" width="208" height="32" rx="16.0" fill="#fbfbfd" stroke="#dddde4"/>
+<path transform="translate(46 40.0) scale(1)" d="M-7-6H7V6H-7ZM-7-2H7M-2-2V6" fill="none" stroke="#5148e2" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="62" y="44.26" font-size="12" fill="#1b1b24" font-weight="550" text-anchor="start">Studio</text>
+<text x="222" y="43.91" font-size="11" fill="#52525f" font-weight="400" text-anchor="end">2 个会话</text>
+<g id="group-tab" transform="translate(28 70)">
+<rect x="0" y="0" width="208" height="186" rx="12" fill="#fdfdfe" filter="url(#panel)"/>
+<rect x="8" y="10" width="192" height="28" rx="6" fill="#e9e9fb" />
+<text x="18" y="28.26" font-size="12" fill="#1b1b24" font-weight="550" text-anchor="start">全部左右排列</text>
+<text x="18" y="58.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">全部上下排列</text>
+<rect x="16" y="73" width="176" height="1" rx="0" fill="#e7e7ef" />
+<text x="18" y="97.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">重命名会话组</text>
+<text x="18" y="127.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">页签颜色</text>
+<rect x="16" y="142" width="176" height="1" rx="0" fill="#e7e7ef" />
+<text x="18" y="166.26" font-size="12" fill="#c62e37" font-weight="450" text-anchor="start">断开并关闭会话组…</text>
+</g>
+<rect x="264" y="24" width="220" height="32" rx="16.0" fill="#fbfbfd" stroke="#dddde4"/>
+<path transform="translate(282 40.0) scale(1)" d="M-6-4l4 4-4 4M0 4h6" fill="none" stroke="#5148e2" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="298" y="44.26" font-size="12" fill="#1b1b24" font-weight="550" text-anchor="start">Local Terminal #1</text>
+<text x="470" y="43.91" font-size="11" fill="#52525f" font-weight="400" text-anchor="end">在线</text>
+<g id="pane-0" transform="translate(264 70)">
+<rect x="0" y="0" width="220" height="285" rx="12" fill="#fdfdfe" filter="url(#panel)"/>
+<rect x="8" y="10" width="204" height="28" rx="6" fill="#e9e9fb" />
+<text x="18" y="28.26" font-size="12" fill="#1b1b24" font-weight="550" text-anchor="start">新建左右分栏</text>
+<text x="18" y="58.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">新建上下分栏</text>
+<rect x="16" y="73" width="188" height="1" rx="0" fill="#e7e7ef" />
+<text x="18" y="97.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">置顶成员</text>
+<text x="18" y="127.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">开启广播</text>
+<rect x="16" y="142" width="188" height="1" rx="0" fill="#e7e7ef" />
+<text x="18" y="166.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">全部改为左右排列</text>
+<text x="18" y="196.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">全部改为上下排列</text>
+<rect x="16" y="211" width="188" height="1" rx="0" fill="#e7e7ef" />
+<text x="18" y="235.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">移出组，保留会话</text>
+<text x="18" y="265.26" font-size="12" fill="#c62e37" font-weight="450" text-anchor="start">断开并关闭会话</text>
+</g>
+<rect x="516" y="24" width="220" height="32" rx="16.0" fill="#fbfbfd" stroke="#dddde4"/>
+<path transform="translate(534 40.0) scale(1)" d="M-6-4l4 4-4 4M0 4h6" fill="none" stroke="#5148e2" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="550" y="44.26" font-size="12" fill="#1b1b24" font-weight="550" text-anchor="start">Build-Runner #2</text>
+<text x="722" y="43.91" font-size="11" fill="#52525f" font-weight="400" text-anchor="end">在线</text>
+<g id="pane-1" transform="translate(516 70)">
+<rect x="0" y="0" width="220" height="285" rx="12" fill="#fdfdfe" filter="url(#panel)"/>
+<rect x="8" y="10" width="204" height="28" rx="6" fill="#e9e9fb" />
+<text x="18" y="28.26" font-size="12" fill="#1b1b24" font-weight="550" text-anchor="start">新建左右分栏</text>
+<text x="18" y="58.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">新建上下分栏</text>
+<rect x="16" y="73" width="188" height="1" rx="0" fill="#e7e7ef" />
+<text x="18" y="97.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">取消置顶</text>
+<text x="18" y="127.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">关闭广播</text>
+<rect x="16" y="142" width="188" height="1" rx="0" fill="#e7e7ef" />
+<text x="18" y="166.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">全部改为左右排列</text>
+<text x="18" y="196.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">全部改为上下排列</text>
+<rect x="16" y="211" width="188" height="1" rx="0" fill="#e7e7ef" />
+<text x="18" y="235.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">移出组，保留会话</text>
+<text x="18" y="265.26" font-size="12" fill="#c62e37" font-weight="450" text-anchor="start">断开并关闭会话</text>
+</g>
+<rect x="768" y="24" width="220" height="32" rx="16.0" fill="#fbfbfd" stroke="#dddde4"/>
+<path transform="translate(786 40.0) scale(1)" d="M-6-4l4 4-4 4M0 4h6" fill="none" stroke="#5148e2" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="802" y="44.26" font-size="12" fill="#1b1b24" font-weight="550" text-anchor="start">ScaleX40-AI01 #3</text>
+<text x="974" y="43.91" font-size="11" fill="#52525f" font-weight="400" text-anchor="end">已断开</text>
+<g id="pane-2" transform="translate(768 70)">
+<rect x="0" y="0" width="220" height="285" rx="12" fill="#fdfdfe" filter="url(#panel)"/>
+<rect x="8" y="10" width="204" height="28" rx="6" fill="#e9e9fb" />
+<text x="18" y="28.26" font-size="12" fill="#1b1b24" font-weight="550" text-anchor="start">新建左右分栏</text>
+<text x="18" y="58.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">新建上下分栏</text>
+<rect x="16" y="73" width="188" height="1" rx="0" fill="#e7e7ef" />
+<text x="18" y="97.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">置顶成员</text>
+<text x="18" y="127.26" font-size="12" fill="#93939e" font-weight="450" text-anchor="start">开启广播</text>
+<rect x="16" y="142" width="188" height="1" rx="0" fill="#e7e7ef" />
+<text x="18" y="166.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">全部改为左右排列</text>
+<text x="18" y="196.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">全部改为上下排列</text>
+<rect x="16" y="211" width="188" height="1" rx="0" fill="#e7e7ef" />
+<text x="18" y="235.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">移出组，保留会话</text>
+<text x="18" y="265.26" font-size="12" fill="#c62e37" font-weight="450" text-anchor="start">断开并关闭会话</text>
+</g>
+</svg>

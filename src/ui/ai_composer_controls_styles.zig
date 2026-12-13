@@ -21,7 +21,7 @@ const chip_gap: f32 = 4;
 const chip_padding: f32 = 8;
 pub const compact_chip_width: f32 = 24;
 pub const trailing_width: f32 = 28;
-pub const permission_width: f32 = 98;
+pub const permission_width: f32 = 108;
 const mode_width: f32 = 84;
 const brand_size: f32 = 16;
 const dropdown_size: f32 = 12;
@@ -63,7 +63,7 @@ pub fn chipIcon(kind: Kind) ui.BoxStyle {
 }
 pub fn chipLabel(kind: Kind) ui.BoxStyle {
     return switch (kind) {
-        .permission => slot(24, 5, 50, 14),
+        .permission => slot(24, 5, 60, 14),
         .model => slot(22, 4, 108, 16),
         .usage => slot(20, 5, 30, 14),
         .effort => slot(26, 4, 32, 16),
@@ -71,7 +71,7 @@ pub fn chipLabel(kind: Kind) ui.BoxStyle {
     };
 }
 pub fn chipChevron(kind: Kind) ui.BoxStyle {
-    return if (kind == .permission) slot(78, 6, 12, 12) else slot(if (kind == .effort) 62 else 170, 7, 10, 10);
+    return if (kind == .permission) slot(88, 6, 12, 12) else slot(if (kind == .effort) 62 else 170, 7, 10, 10);
 }
 pub fn modelBrand() ui.BoxStyle {
     return .{ .width = .{ .px = brand_size }, .height = .{ .px = brand_size }, .flex_shrink = 0 };
@@ -103,7 +103,7 @@ pub fn label(w: f32, h: f32) ui.BoxStyle {
 }
 /// Closed selectors share the same hierarchy; the menu owns the selection mark.
 pub fn selectorText() ui.TextStyle {
-    return text(10, 400, 14, true);
+    return text(12, 400, 14, true);
 }
 pub fn selectorTextWidth(cx: *ui.Cx, content: []const u8) f32 {
     const font = selectorText();
@@ -377,7 +377,7 @@ pub fn toolbarLayout(row_width: f32, labels: ToolbarText) ToolbarLayout {
     // Only the least useful inline copy leaves at the tightest widths. The
     // effort still appears in the model menu and is exposed to accessibility.
     if (budget - result.chrome(labels.mode_visible) < legible_name) result.effort = 0;
-    if (budget - result.chrome(labels.mode_visible) < legible_name) result.gap = 3;
+    if (budget - result.chrome(labels.mode_visible) < legible_name) result.gap = 2;
     result.model_name = @min(labels.model, @max(0, budget - result.chrome(labels.mode_visible)));
     return result;
 }

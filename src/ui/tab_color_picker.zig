@@ -37,7 +37,7 @@ pub const View = struct {
         try theme.bindMaterial(cx, popup.scope, self.chrome, "overlay");
         const body = try ui.box(cx, .{ .width = .fill(), .direction = .column, .gap = 12 }, .{});
         try popup.content.appendChild(cx.allocator, body);
-        const heading = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 26 }, .direction = .row, .align_items = .center, .gap = 8, .padding = .{ .top = 2 }, .flex_shrink = 0 }, .{});
+        const heading = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 24 }, .direction = .row, .align_items = .center, .gap = 8, .flex_shrink = 0 }, .{});
         try heading.appendChild(cx.allocator, try theme.icon(cx, ui.icons.get("palette").?, "accent_ink", .{ .width = .{ .px = 17 }, .height = .{ .px = 17 }, .flex_shrink = 0 }));
         self.title = try ui.textStyled(cx, titleStyle, "页签颜色");
         try heading.appendChild(cx.allocator, self.title);
@@ -49,6 +49,8 @@ pub const View = struct {
         _ = try @import("control_hint.zig").attach(cx, popup.scope, close, "关闭页签颜色", .{});
         try body.appendChild(cx.allocator, heading);
         self.palette = try palette.View.mount(cx, popup.scope, "tabs.color", try popup.scope.createSignal(bool, false), .{ .context = self, .choose = chooseColor });
+        self.palette.root.setStyleInline(cx.allocator, .{ .height = .{ .px = 78 }, .gap = 14 });
+        for (self.palette.root.children.items) |row| row.setStyleInline(cx.allocator, .{ .justify = .space_between, .gap = 0 });
         try body.appendChild(cx.allocator, self.palette.root);
         return self;
     }
@@ -99,11 +101,10 @@ fn find(node: *ui.Node, id: u32) ?*ui.Node {
     for (node.children.items) |child| if (find(child, id)) |result| return result;
     return null;
 }
-// Match the shared HTML popover: 14px padding without an outline.
 fn panel() ui.BoxStyle {
-    return .{ .width = .{ .px = 344 }, .height = .{ .fit = .{} }, .direction = .column, .padding = ui.Padding.all(14), .background = theme.current().overlay, .glass = theme.popoverGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 11 }, .shadow = .{ .blur = 24, .offset_y = 8, .color = theme.current().shadow } };
+    return .{ .width = .{ .px = 344 }, .height = .{ .fit = .{} }, .direction = .column, .padding = ui.Padding.all(16), .background = theme.current().overlay, .glass = theme.popoverGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 12 }, .shadow = .{ .blur = 24, .offset_y = 8, .color = theme.current().shadow } };
 }
 
 fn titleStyle(_: *const ui.ThemeTokens) ui.TextStyle {
-    return .{ .font_size = 13, .font_weight = 700, .line_height = 20.0 / 13.0, .color = theme.current().fg_1 };
+    return .{ .font_size = 13, .font_weight = 600, .line_height = 20.0 / 13.0, .color = theme.current().fg_1 };
 }

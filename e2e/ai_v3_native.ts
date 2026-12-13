@@ -19,7 +19,19 @@ const flat=(n:any):any[]=>n?[n,...(n.children??[]).flatMap(flat)]:[];
 const visible=async(id:string)=>h.waitFor(async()=>(await h.query(id)).find(shown)??null,15000);
 const click=async(id:string)=>{report.lastAction=id;await visible(id);await h.waitFor(async()=>{const result=await h.clickTestId(id);if(!result.ok){report.clickFailure={id,result,nodes:await h.query(id)};}return result.ok||null},12000)};
 const cap=async(name:string)=>{await h.sleep(160);assert((await h.screenshot(join(out,name+'.png'))).ok);await writeFile(join(out,name+'.json'),JSON.stringify(await h.query('ai.panel'),null,2));};
-const edge=async(name:string,_expectedX:number)=>{const n=await visible('ai.strip');assert.equal(n.rect.w,88);assert.equal(n.rect.h,24);const lip=await visible('ai.strip.lip');assert.equal(lip.rect.w,72);assert.equal(lip.rect.h,12);assert.equal(lip.rect.x,n.rect.x+8);assert.equal(lip.rect.y,n.rect.y+6);const dots=await Promise.all([0,1,2].map(i=>visible('ai.strip.dot.'+i)));for(const d of dots){assert.equal(d.rect.w,3);assert.equal(d.rect.h,3)}assert.equal(dots[1].rect.x-dots[0].rect.x,7);assert.equal(dots[2].rect.x-dots[1].rect.x,7);await h.screenshot(join(out,name+'.png'));await writeFile(join(out,name+'.json'),JSON.stringify({entry:n.rect,lip:lip.rect,dots:dots.map(d=>d.rect)},null,2));};
+const edge=async(name:string,_expectedX:number)=>{
+ const n=await visible('ai.strip'),lip=await visible('ai.strip.lip');
+ assert.equal(n.rect.w,120);assert.equal(n.rect.h,6);
+ assert.equal(lip.rect.w,84);assert.equal(lip.rect.h,6);
+ assert.equal(lip.rect.x,n.rect.x+18);assert.equal(lip.rect.y,n.rect.y);
+ const dots=await Promise.all([0,1,2,3,4].map(i=>visible('ai.strip.dot.'+i)));
+ for(const [i,d] of dots.entries()){
+  assert.equal(d.rect.w,3);assert.equal(d.rect.h,3);
+  assert(Math.abs(d.rect.x+1.5-(lip.rect.x+26+i*8))<=0.5);
+ }
+ await h.screenshot(join(out,name+'.png'));
+ await writeFile(join(out,name+'.json'),JSON.stringify({entry:n.rect,lip:lip.rect,dots:dots.map(d=>d.rect)},null,2));
+};
 const report:any={checks:[],status:'running',isolatedData:iso};
 try{
  await h.waitForServerReady(60000);await h.resizeWindow(1440,900);await click('workspace.empty.local');await visible('terminal.surface');await edge('00-edge-standard',785);await click('ai.strip');

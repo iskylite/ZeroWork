@@ -44,7 +44,7 @@ pub const View = struct {
         const cancel_style = try scope.createSignal(ui.BoxStyle, styles.button(false, false));
         const primary_style = try scope.createSignal(ui.BoxStyle, styles.button(true, true));
         const primary_variant = try scope.createSignal(ui.widgets.ButtonVariant, .danger);
-        const modal = try ui.widgets.Modal(.{ .managed_focus = hooks.overlay_owner == null, .open = open, .width = 440, .max_height = 208, .background = theme.current().overlay, .close_on_overlay = false, .on_open_change = cx.on(View, self, changed) }).mount(scope, cx);
+        const modal = try ui.widgets.Modal(.{ .managed_focus = hooks.overlay_owner == null, .open = open, .width = 520, .max_height = 208, .background = theme.current().overlay, .close_on_overlay = false, .on_open_change = cx.on(View, self, changed) }).mount(scope, cx);
         if (hooks.overlay_owner) |owner| {
             _ = try @import("scoped_modal.zig").bind(cx, scope, modal, .{ .owner = .{ .node = owner } });
         } else if (!modal.portaled) if (cx.root) |root| try root.appendChild(cx.allocator, modal.overlay);
@@ -52,10 +52,10 @@ pub const View = struct {
         modal.dialog.meta.ownership.meta.test_id = "settings.record-cleanup";
         if (modal.dialog.behavior.interaction.a11y) |*a11y| a11y.label = "会话记录清理";
         modal.body.setStyleInline(cx.allocator, styles.body());
-        const header = try ui.box(cx, styles.row(28), .{});
-        const icon = try ui.iconTint(cx, ui.icons.triangle_alert, styles.warning(), .{ .width = .{ .px = 18 }, .height = .{ .px = 18 }, .flex_shrink = 0 });
+        const header = try ui.box(cx, styles.row(22), .{});
+        const icon = try ui.iconTint(cx, ui.icons.trash_2, styles.warning(), .{ .width = .{ .px = 16 }, .height = .{ .px = 16 }, .flex_shrink = 0 });
         try header.appendChild(cx.allocator, icon);
-        const title = try ui.text(cx, "清空会话记录？", styles.text(13, 20, 700));
+        const title = try ui.text(cx, "清空已结束的会话记录？", styles.text(13, 20, 600));
         try header.appendChild(cx.allocator, title);
         try header.appendChild(cx.allocator, try ui.spacer(cx));
         const close = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .a11y_label = "返回设置", .base_style = close_style, .on_click = cx.on(View, self, dismiss) }).mount(scope, cx);
@@ -67,11 +67,11 @@ pub const View = struct {
         _ = try @import("control_hint.zig").attach(cx, scope, close, "返回设置", .{});
         try modal.body.appendChild(cx.allocator, header);
         const stack = try ui.box(cx, styles.stack(false), .{});
-        const headline = try ui.text(cx, "", styles.text(14, 22, 700));
+        const headline = try ui.text(cx, "", styles.text(12, 22, 400));
         headline.setStyleInline(cx.allocator, styles.textBox(22));
         headline.meta.ownership.meta.test_id = "settings.record-cleanup.headline";
         try stack.appendChild(cx.allocator, headline);
-        const detail = try ui.text(cx, "", styles.text(11.5, 18, 400));
+        const detail = try ui.text(cx, "", styles.text(12, 18, 400));
         detail.setStyleInline(cx.allocator, styles.textBox(18));
         detail.meta.ownership.meta.test_id = "settings.record-cleanup.detail";
         try stack.appendChild(cx.allocator, detail);
@@ -82,19 +82,20 @@ pub const View = struct {
         receipt.behavior.interaction.a11y = .{ .role = .status, .live = "polite" };
         try stack.appendChild(cx.allocator, receipt);
         try modal.body.appendChild(cx.allocator, stack);
-        // Header y17, content y56, actions y160, exactly as the Bridge panel.
-        const actions = try ui.box(cx, styles.row(34), .{});
+        const actions = try ui.box(cx, styles.row(28), .{});
+        actions.setStyleInline(cx.allocator, .{ .justify = .end });
         const cancel = try ui.widgets.Button(.{ .variant = .secondary, .a11y_label = "取消清理并返回设置", .base_style = cancel_style, .on_click = cx.on(View, self, dismiss) }).mount(scope, cx);
         cancel.setStyleInline(cx.allocator, styles.button(false, false));
         cancel.meta.ownership.meta.test_id = "settings.record-cleanup.cancel";
-        const cancel_label = try ui.text(cx, "取消", styles.text(12, 18, 500));
+        const cancel_label = try ui.text(cx, "取消", styles.buttonText());
+        cancel_label.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .px = 18 } });
         try cancel.appendChild(cx.allocator, cancel_label);
         try actions.appendChild(cx.allocator, cancel);
-        try actions.appendChild(cx.allocator, try ui.spacer(cx));
         const primary = try ui.widgets.Button(.{ .variant = primary_variant, .a11y_label = "清空已结束会话记录", .base_style = primary_style, .on_click = cx.on(View, self, activate) }).mount(scope, cx);
         primary.setStyleInline(cx.allocator, styles.button(true, true));
         primary.meta.ownership.meta.test_id = "settings.record-cleanup.confirm";
-        const primary_label = try ui.text(cx, "清空", styles.text(12, 18, 500));
+        const primary_label = try ui.text(cx, "清空记录", styles.buttonText());
+        primary_label.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .px = 18 } });
         try primary.appendChild(cx.allocator, primary_label);
         try actions.appendChild(cx.allocator, primary);
         try modal.body.appendChild(cx.allocator, actions);
@@ -105,12 +106,12 @@ pub const View = struct {
     }
     pub fn showConfirmation(self: *View) !void {
         self.mode = .confirm;
-        try self.title.setTextContent(self.cx.allocator, "清空会话记录？");
-        try self.headline.setTextContent(self.cx.allocator, "将删除所有已结束会话的输出与快照。");
-        try self.detail.setTextContent(self.cx.allocator, "不可撤销。主机、设置草稿与诊断日志保留。");
+        try self.title.setTextContent(self.cx.allocator, "清空已结束的会话记录？");
+        try self.headline.setTextContent(self.cx.allocator, "将永久删除这些会话的输出与快照。");
+        try self.detail.setTextContent(self.cx.allocator, "保留主机、设置草稿和诊断日志。");
         try self.receipt.setTextContent(self.cx.allocator, "");
         try self.cancel_label.setTextContent(self.cx.allocator, "取消");
-        try self.primary_label.setTextContent(self.cx.allocator, "清空");
+        try self.primary_label.setTextContent(self.cx.allocator, "清空记录");
         if (self.primary.behavior.interaction.a11y) |*a11y| a11y.label = "清空已结束会话记录";
         self.primary.setDisplay(.flex);
         self.retheme();
@@ -183,8 +184,8 @@ pub const View = struct {
         self.content_stack.setStyleInline(self.cx.allocator, styles.stack(has_receipt));
         self.dialog.setStyleInline(self.cx.allocator, styles.dialog(has_receipt));
         self.title.setTextColor(c.fg_1);
-        self.headline.setTextColor(if (self.mode == .confirm or self.mode == .failed) styles.warning() else if (self.mode == .cleared) c.ok_ink else c.fg_1);
-        self.detail.setTextColor(c.fg_1);
+        self.headline.setTextColor(if (self.mode == .failed) styles.warning() else if (self.mode == .cleared) c.ok_ink else c.fg_1);
+        self.detail.setTextColor(if (self.mode == .confirm) c.fg_2 else c.fg_1);
         self.receipt.setTextColor(c.fg_2);
         self.close_style.set(styles.close());
         self.cancel_style.set(styles.button(false, false));

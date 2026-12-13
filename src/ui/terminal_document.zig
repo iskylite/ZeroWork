@@ -1393,6 +1393,9 @@ pub const Document = struct {
         const self = try checked(raw, binding);
         return self.raw.exportRecording(kind, io, dir, path);
     }
+    fn startPtyTransfer(raw: *anyopaque, binding: @TypeOf(@as(terminal.Service, undefined).binding), handle: *@import("../transfer/pty_channel.zig").Handle) !void {
+        return (try checked(raw, binding)).raw.startPtyTransfer(handle);
+    }
     fn trustedSnapshot(raw: *anyopaque, binding: @TypeOf(@as(terminal.Service, undefined).binding), allocator: std.mem.Allocator) !?terminal.trusted_edit.Snapshot {
         const self = try checked(raw, binding);
         return self.raw.trustedSnapshot(allocator);
@@ -1444,7 +1447,7 @@ pub const Document = struct {
     fn recordingDisplay(raw: *anyopaque, binding: @TypeOf(@as(terminal.Service, undefined).binding), display: @import("../vt/recording_manifest.zig").Display) !void {
         return (try checked(raw, binding)).raw.setRecordingDisplay(display);
     }
-    const vtable: terminal.Service.VTable = .{ .command_history_snapshot = commandHistorySnapshot, .recording_identity = recordingIdentity, .content_query = contentQuery, .execution_input = executionInput, .execution_secret = executionSecret, .write = write, .resize = resize, .read = read, .receipt = receipt, .status = status, .text_slot = textSlot, .snapshot = snapshot, .prepare_paste = preparePaste, .commit_paste = commitPaste, .key = key, .mouse = mouse, .create_anchor = createAnchor, .resolve_anchor = resolveAnchor, .release_anchor = releaseAnchor, .selection_text = selectionText, .scroll = scroll, .read_lines = readLines, .theme = theme, .export_recording = exportRecording, .recording_lease = recordingLease, .trusted_snapshot = trustedSnapshot, .trusted_request = trustedRequest, .trusted_outcome = trustedOutcome, .trusted_cancel = trustedCancel, .search_snapshot = searchSnapshot, .search_async = beginSearch, .search_tail = searchTail, .execution_snapshot = executionSnapshot, .execution_request = executionRequest, .execution_renew = executionRenew, .execution_revoke = executionRevoke, .execution_output = executionOutput, .recording_display = recordingDisplay };
+    const vtable: terminal.Service.VTable = .{ .command_history_snapshot = commandHistorySnapshot, .recording_identity = recordingIdentity, .content_query = contentQuery, .execution_input = executionInput, .execution_secret = executionSecret, .write = write, .resize = resize, .read = read, .receipt = receipt, .status = status, .text_slot = textSlot, .snapshot = snapshot, .prepare_paste = preparePaste, .commit_paste = commitPaste, .key = key, .mouse = mouse, .create_anchor = createAnchor, .resolve_anchor = resolveAnchor, .release_anchor = releaseAnchor, .selection_text = selectionText, .scroll = scroll, .read_lines = readLines, .theme = theme, .export_recording = exportRecording, .recording_lease = recordingLease, .pty_transfer = startPtyTransfer, .trusted_snapshot = trustedSnapshot, .trusted_request = trustedRequest, .trusted_outcome = trustedOutcome, .trusted_cancel = trustedCancel, .search_snapshot = searchSnapshot, .search_async = beginSearch, .search_tail = searchTail, .execution_snapshot = executionSnapshot, .execution_request = executionRequest, .execution_renew = executionRenew, .execution_revoke = executionRevoke, .execution_output = executionOutput, .recording_display = recordingDisplay };
 };
 
 test "builtin_records dots QR stays out of PTY text and survives resize and restoration" {

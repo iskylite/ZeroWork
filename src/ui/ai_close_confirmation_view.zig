@@ -53,7 +53,7 @@ pub const View = struct {
         self.title.setStyleInline(cx.allocator, .{ .width = .fill(), .min_width = 0, .flex_shrink = 0 });
         self.title.meta.ownership.meta.test_id = "ai.close.confirmation.title";
         try body.appendChild(cx.allocator, self.title);
-        self.detail = try ui.textStyled(cx, S.detail, "历史和草稿保留，待处理消息暂停。完成后解绑，连接保持打开。");
+        self.detail = try ui.textStyled(cx, S.detail, "保留历史和草稿，暂停待处理消息。\n结束后解绑，连接保持打开。");
         self.detail.setStyleInline(cx.allocator, .{ .width = .fill(), .min_width = 0, .flex_shrink = 0 });
         self.detail.meta.ownership.meta.test_id = "ai.close.confirmation.detail";
         try body.appendChild(cx.allocator, self.detail);

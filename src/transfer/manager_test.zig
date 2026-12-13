@@ -1177,3 +1177,81 @@ test "event history remains bounded and rejected actions do not invent receipts"
     try std.testing.expectError(error.InvalidState, manager.retry(id));
     try std.testing.expectEqual(sequence, manager.eventHistory(id).?[history.len - 1].sequence);
 }
+
+fn testPty() !*@import("pty_channel.zig").Handle {
+    return @import("pty_channel.zig").Handle.create(std.testing.allocator, std.testing.io, true, "/tmp/file", "file", 1, 2);
+}
+
+test "PTY transfer manager owns independent receipts without reserving an engine slot" {
+    var fake = FakeEngine{ .allocator = std.testing.allocator };
+    defer fake.deinit();
+    var manager = try transfer.Manager.init(std.testing.allocator, fake.interface(), 1, .{});
+    defer manager.deinit();
+    const handle = try testPty();
+    defer handle.release();
+    var request = spec("file");
+    request.resume_transfer = false;
+    const id = try manager.enqueuePty(request, handle);
+    try std.testing.expectError(error.PtyAlreadyRegistered, manager.enqueuePty(request, handle));
+    const other = try manager.enqueue(request);
+    try std.testing.expect(other != id);
+    manager.tick(0);
+    try std.testing.expect(manager.engineJob(id) == null and manager.engineJob(other) != null);
+    try std.testing.expectEqual(1, fake.opens.items.len);
+    try std.testing.expectError(error.UnsupportedPause, manager.pause(id));
+    try std.testing.expect(!manager.canResume(id));
+    const target = "inner-node:/tmp/工作 区";
+    @memcpy(handle.target[0..target.len], target);
+    handle.target_len.store(target.len, .release);
+    handle.update(32, 64);
+    manager.tick(500);
+    const progress = manager.progress(id).?;
+    try std.testing.expect(progress.pty);
+    try std.testing.expectEqual(32, progress.done_bytes);
+    try std.testing.expectEqual(64, progress.total_bytes);
+    try std.testing.expectEqual(64, progress.speed_bps);
+    try std.testing.expectEqualStrings(target, manager.jobs.items[0].spec.remote_dir);
+    try std.testing.expectEqualStrings("/tmp", manager.jobs.items[0].spec.local_dir);
+    try std.testing.expectEqual(1, manager.eventHistory(id).?.len);
+    handle.update(64, 64);
+    handle.finish(null, false);
+    manager.tick(1000);
+    try std.testing.expectEqual(.succeeded, manager.progress(id).?.state);
+    try std.testing.expectEqual(.released, manager.eventHistory(id).?[1].cleanup);
+    try manager.dismiss(id);
+    try std.testing.expect(manager.progress(id) == null);
+    try std.testing.expectEqual(.running, manager.progress(other).?.state);
+}
+
+test "PTY transfer manager waits for cancellation receipt and never retries a failure on SFTP" {
+    var fake = FakeEngine{ .allocator = std.testing.allocator };
+    defer fake.deinit();
+    var manager = try transfer.Manager.init(std.testing.allocator, fake.interface(), 1, .{});
+    defer manager.deinit();
+    const handle = try testPty();
+    defer handle.release();
+    const id = try manager.enqueuePty(spec("file"), handle);
+    try manager.cancel(id);
+    try manager.cancel(id);
+    manager.tick(100);
+    try std.testing.expect(handle.cancel_requested.load(.acquire));
+    try std.testing.expectEqual(.cancelling, manager.progress(id).?.state);
+    try std.testing.expect(!manager.canDismiss(id) and manager.needsPolling());
+    handle.finish(null, true);
+    manager.tick(200);
+    try std.testing.expectEqual(.cancelled, manager.progress(id).?.state);
+    try std.testing.expect(manager.canDismiss(id) and !manager.needsPolling());
+    const failure = try testPty();
+    const failed_id = try manager.enqueuePty(spec("file"), failure);
+    failure.finish("PathAlreadyExists", false);
+    failure.release();
+    manager.tick(300);
+    try std.testing.expectEqual(.failed, manager.progress(failed_id).?.state);
+    try std.testing.expectEqual(transfer.Failure.conflict, manager.progress(failed_id).?.failure.?);
+    try std.testing.expectEqualStrings("PathAlreadyExists", manager.ptyFailure(failed_id).?);
+    try std.testing.expectError(error.UnsupportedRetry, manager.retry(failed_id));
+    manager.tick(30000);
+    try std.testing.expectEqual(0, fake.opens.items.len);
+    try std.testing.expectEqual(0, fake.cancelled.items.len);
+    try manager.dismiss(failed_id);
+}

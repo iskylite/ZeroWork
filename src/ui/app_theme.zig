@@ -1100,6 +1100,10 @@ pub fn currentName() Name {
     }
     return selected;
 }
+/// Match the registered palette, not every theme with a dark background.
+pub fn isDefaultDark() bool {
+    return std.meta.eql(baseColors(), comptime colors(.dark));
+}
 pub fn current() Colors {
     return surfaceColors(baseColors());
 }

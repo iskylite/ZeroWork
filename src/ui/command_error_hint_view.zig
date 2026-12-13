@@ -41,7 +41,7 @@ pub const View = struct {
         root.behavior.events.on_event = blockPointer;
         const header = try ui.boxStyled(cx, S.header, .{});
         try root.appendChild(cx.allocator, header);
-        const icon = try ui.iconTint(cx, ui.icons.circle_alert, theme.current().danger_ink, N.icon());
+        const icon = try ui.iconTint(cx, ui.icons.circle_alert, theme.current().danger_ink, .{ .width = .{ .px = 16 }, .height = .{ .px = 16 }, .flex_shrink = 0 });
         try header.appendChild(cx.allocator, icon);
         const title = try ui.textStyled(cx, S.title, "命令执行失败");
         title.setStyleInline(cx.allocator, S.textBox(cx.tokens));
@@ -53,9 +53,9 @@ pub const View = struct {
         try close.appendChild(cx.allocator, close_icon);
         try header.appendChild(cx.allocator, close);
         _ = try @import("control_hint.zig").attach(cx, scope, close, "关闭命令失败提示", .{});
-        const summary_box = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 40 }, .direction = .column, .gap = 4, .flex_shrink = 0 }, .{});
+        const summary_box = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 38 }, .padding = .{ .left = 24 }, .direction = .column, .gap = 2, .flex_shrink = 0 }, .{});
         try root.appendChild(cx.allocator, summary_box);
-        const command = try ui.textStyled(cx, S.summary, "");
+        const command = try ui.textStyled(cx, S.command, "");
         const output = try ui.textStyled(cx, S.summary, "");
         for ([_]*ui.Node{ command, output }) |line| {
             line.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .px = 18 }, .min_width = 0, .overflow = .hidden, .flex_shrink = 0 });
@@ -73,7 +73,7 @@ pub const View = struct {
         try actions.appendChild(cx.allocator, exit_tag);
         const action_group = try ui.box(cx, .{ .direction = .row, .align_items = .center, .gap = 12, .flex_shrink = 0 }, .{});
         try actions.appendChild(cx.allocator, action_group);
-        const countdown = try Countdown.mount(cx, action_group, "terminal.ai-error-hint.countdown");
+        const countdown = try Countdown.mountCompact(cx, action_group, "terminal.ai-error-hint.countdown");
         const open = try ui.widgets.Button(.{ .variant = .primary, .a11y_label = "在原会话 AI 助手中分析失败命令", .base_style = S.open(cx.tokens), .hover_style = S.openHover(), .on_click = cx.on(View, self, activate) }).mount(scope, cx);
         try @import("app_theme.zig").stylePrimary(cx, scope, open, null);
         open.setStyleInline(cx.allocator, S.open(cx.tokens));
@@ -124,9 +124,9 @@ pub const View = struct {
             if (hint.delivery == .notice) if (self.handler) |handler| if (handler.on_notice) |publish| publish(handler.context, hint, preview) catch |err| {
                 std.log.debug("command failure history unavailable: {s}", .{@errorName(err)});
             };
-            const command_text = try std.fmt.allocPrint(self.cx.allocator, "命令  {s}", .{if (hint.command.len == 0) "（未提供）" else hint.command});
+            const command_text = try self.cx.allocator.dupe(u8, if (hint.command.len == 0) "未提供命令" else hint.command);
             defer self.cx.allocator.free(command_text);
-            const output_text = try std.fmt.allocPrint(self.cx.allocator, "输出  {s}", .{if (preview.len == 0) "命令未返回错误详情" else preview});
+            const output_text = try self.cx.allocator.dupe(u8, if (preview.len == 0) "命令未返回错误详情" else preview);
             defer self.cx.allocator.free(output_text);
             for (command_text) |*byte| if (byte.* == '\n' or byte.* == '\r' or byte.* == '\t') {
                 byte.* = ' ';

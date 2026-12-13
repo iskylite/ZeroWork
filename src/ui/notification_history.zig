@@ -105,9 +105,9 @@ pub const View = struct {
         close.meta.ownership.meta.test_id = "notifications.history.close";
         try heading.appendChild(cx.allocator, close);
         _ = try @import("control_hint.zig").attach(cx, scope, close, "关闭通知列表", .{});
-        const filters = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 32 }, .padding = .{ .left = 12, .right = 12, .bottom = 8 }, .direction = .row, .align_items = .center, .gap = 6, .flex_shrink = 0 }, .{});
+        const filters = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 38 }, .padding = .{ .left = 16, .right = 16, .bottom = 12 }, .direction = .row, .align_items = .center, .gap = 6, .flex_shrink = 0 }, .{});
         try self.root.appendChild(cx.allocator, filters);
-        self.filters = try Segmented.mount(self.cx, self.scope, .{ .height = 24, .inset = 2, .gap = 2, .radius = 6, .font_size = 12, .padding_x = 8 }, &.{ "待处理", "最近提醒" }, &.{ "notifications.history.pending", "notifications.history.recent" }, &.{ cx.on(View, self, showPending), cx.on(View, self, showRecent) });
+        self.filters = try Segmented.mount(self.cx, self.scope, .{ .height = 26, .inset = 2, .gap = 0, .radius = 7, .font_size = 12, .padding_x = 12 }, &.{ "待处理", "最近提醒" }, &.{ "notifications.history.pending", "notifications.history.recent" }, &.{ cx.on(View, self, showPending), cx.on(View, self, showRecent) });
         try filters.appendChild(cx.allocator, self.filters.groove);
         self.scroll = try ui.widgets.ScrollArea(.{ .direction = .vertical, .rubber_band_y = false }).mount(self.scope, cx);
         self.scroll.container.meta.ownership.meta.test_id = "notifications.history.viewport";
@@ -180,16 +180,14 @@ pub const View = struct {
         self.clear_button.setDisplay(if (total > pending) .flex else .none);
         self.footer.setDisplay(if (total > pending) .flex else .none);
         self.filters.paint(if (self.pending_only) 0 else 1);
+        self.count.setDisplay(if (pending > 0) .flex else .none);
         var count_buffer: [16]u8 = undefined;
         try self.count.setTextContent(self.cx.allocator, try std.fmt.bufPrint(&count_buffer, "{d}", .{pending}));
         if ((if (self.pending_only) pending else total) == 0) {
             const empty = try ui.box(self.cx, S.empty(), .{});
             empty.meta.ownership.meta.test_id = "notifications.history.empty";
-            const mark = try ui.box(self.cx, .{ .width = .{ .px = 40 }, .height = .{ .px = 40 }, .align_items = .center, .justify = .center, .background = theme.popupSelection(), .border = .{ .radius = 12 }, .flex_shrink = 0 }, .{});
-            try mark.appendChild(self.cx.allocator, try ui.iconTint(self.cx, ui.icons.bell, theme.current().accent_ink, .{ .width = .{ .px = 22 }, .height = .{ .px = 22 } }));
-            try empty.appendChild(self.cx.allocator, mark);
-            try empty.appendChild(self.cx.allocator, try ui.text(self.cx, if (self.pending_only) "当前没有待处理提醒" else "暂无重要提醒", .{ .font_size = 13, .font_weight = 500, .color = theme.current().fg_1 }));
-            try empty.appendChild(self.cx.allocator, try ui.text(self.cx, "连接与传输的重要动态会显示在这里", S.text(true)));
+            try empty.appendChild(self.cx.allocator, try ui.iconTint(self.cx, ui.icons.bell, theme.current().fg_3, .{ .width = .{ .px = 22 }, .height = .{ .px = 22 } }));
+            try empty.appendChild(self.cx.allocator, try ui.text(self.cx, if (self.pending_only) "暂无待处理提醒" else "暂无重要提醒", .{ .font_size = 12, .color = theme.current().fg_2 }));
             try self.scroll.content.appendChild(self.cx.allocator, empty);
         }
         var i = records.len;
@@ -229,7 +227,7 @@ pub const View = struct {
             summary.setStyleInline(self.cx.allocator, S.line());
             try secondary.appendChild(self.cx.allocator, summary);
             secondary.setDisplay(if (summary_text.len > 0) .flex else .none);
-            const action_footer = try ui.box(self.cx, .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .row, .flex_wrap = .wrap, .align_items = .center, .justify = .end, .gap = 6, .padding = .{ .left = 22, .top = 4 }, .flex_shrink = 0 }, .{});
+            const action_footer = try ui.box(self.cx, .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .row, .flex_wrap = .wrap, .align_items = .center, .justify = .start, .gap = 6, .padding = .{ .left = 22 }, .flex_shrink = 0 }, .{});
             action_footer.meta.ownership.meta.test_id = "notifications.history.actions";
             for (0..record.event.actions.len) |index| try self.mountAction(scope, action_footer, record, index);
             const failure = record.event.severity == .failure;
@@ -290,7 +288,7 @@ pub const View = struct {
     }
     fn mountAction(self: *View, scope: *ui.Scope, parent: *ui.Node, record: host.notifications.NotificationRecord, index: usize) !void {
         const handler = try scope.createState(Action, .{ .view = self, .fact_id = record.fact_id, .index = index });
-        const button = try ui.widgets.Button(.{ .label = record.event.actions[index].label, .variant = .secondary, .size = .xs, .disabled = record.owner_ended, .base_style = S.action(), .on_click = self.cx.on(Action, handler, Action.invoke) }).mount(scope, self.cx);
+        const button = try ui.widgets.Button(.{ .label = record.event.actions[index].label, .variant = .ghost, .size = .xs, .disabled = record.owner_ended, .base_style = S.historyAction(), .on_click = self.cx.on(Action, handler, Action.invoke) }).mount(scope, self.cx);
         button.setStyle(self.cx.allocator, .max_width, @max(1, @min(112, self.root.globalRect().w - 120)));
         button.meta.ownership.meta.test_id = "notifications.history.action";
         try parent.appendChild(self.cx.allocator, button);
@@ -322,6 +320,7 @@ pub const View = struct {
         const colors = theme.current();
         if (!std.meta.eql(self.colors, colors)) {
             @import("quick_connect_styles.zig").repaint(self.root, self.colors);
+            self.root.setStyleInline(self.cx.allocator, .{ .background = colors.overlay, .glass = glass, .border = S.panel().border });
             self.colors = colors;
             self.badge.setBackground(colors.danger);
             self.revision = null;

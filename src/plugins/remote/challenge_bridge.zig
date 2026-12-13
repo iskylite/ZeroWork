@@ -94,14 +94,16 @@ pub const Bridge = struct {
         };
         if (request.kind == .host_key_unknown or request.kind == .host_key_changed) if (details.host_key) |key| {
             const store_path = if (key.store_path_len != 0) key.store_path[0..key.store_path_len] else "尚未提供记录路径";
-            payload.material = if (request.kind == .host_key_changed and (key.old_algorithm_len != 0 or key.old_fingerprint_len != 0))
+            payload.material = if (request.kind == .host_key_unknown)
+                try std.fmt.allocPrint(allocator, "{s}\n{s}", .{ key.algorithmSlice(), key.fingerprintSlice() })
+            else if (key.old_algorithm_len != 0 or key.old_fingerprint_len != 0)
                 try std.fmt.allocPrint(allocator, "{s}\n{s}\n原密钥：{s} {s}\n记录路径：{s}", .{ key.algorithmSlice(), key.fingerprintSlice(), key.old_algorithm[0..key.old_algorithm_len], key.old_fingerprint[0..key.old_fingerprint_len], store_path })
             else
                 try std.fmt.allocPrint(allocator, "{s}\n{s}\n记录路径：{s}", .{ key.algorithmSlice(), key.fingerprintSlice(), store_path });
         };
         switch (request.kind) {
             .host_key_unknown => {
-                payload.detail = "请通过可信渠道核对指纹。仅本次信任不写记录；保存并继续会记录本次核对的密钥。";
+                payload.detail = "请通过可信渠道核对指纹。仅本次信任不会保存密钥。";
                 payload.choices = &.{ .{ .value = "trust_once", .label = "仅本次信任" }, .{ .value = "trust_save", .label = "保存并继续" } };
             },
             .host_key_changed => {

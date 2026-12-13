@@ -260,7 +260,7 @@ pub const View = struct {
         }
         const count = @min(S.visible_rows, @max(1, self.rows.items.len));
         const desired = @as(f32, @floatFromInt(count)) * S.row_height + @as(f32, @floatFromInt(count - 1)) * S.row_gap;
-        const available = @max(0, (if (self.status_top < self.cx.viewport.height / 2) self.cx.viewport.height - self.status_top - self.anchor_rect.h else @min(self.status_top, self.cx.viewport.height - 8)) - 6 - 8 - S.fixed_height);
+        const available = @max(0, (if (self.status_top < self.cx.viewport.height / 2) self.cx.viewport.height - self.status_top - self.anchor_rect.h else @min(self.status_top, self.cx.viewport.height - 8)) - 6 - 8 - S.fixed_height - @as(f32, if (self.feedback == .applied and !busy) 0 else 32));
         const list_height = @min(340, @min(desired, available));
         if (self.list_height != list_height) {
             self.list_height = list_height;
@@ -326,9 +326,8 @@ pub const View = struct {
         button.setStyleInline(self.cx.allocator, S.row());
         button.meta.ownership.meta.test_id = row.test_id;
         row.button = button;
-        const text = if (current) try std.fmt.allocPrint(self.cx.allocator, "{s} · 当前", .{record.theme.name}) else try self.cx.allocator.dupe(u8, record.theme.name);
-        defer self.cx.allocator.free(text);
-        try self.rowContent(button, record, text);
+        if (button.behavior.interaction.a11y) |*attrs| attrs.selected = current;
+        try self.rowContent(button, record, current);
         if (current) {
             // A solid coat keeps the keyboard selection visible: a glass coat
             // would attenuate it to 0.32x and the row would disappear.
@@ -337,17 +336,21 @@ pub const View = struct {
         try self.scroll.content.appendChild(self.cx.allocator, button);
         try self.rows.append(self.cx.allocator, row);
     }
-    fn rowContent(self: *View, button: *ui.Node, record: *const themes.Record, text: []const u8) !void {
+    fn rowContent(self: *View, button: *ui.Node, record: *const themes.Record, current: bool) !void {
         const content = try ui.box(self.cx, S.rowContent(), .{});
         try button.appendChild(self.cx.allocator, content);
         // Compact preview card mirroring the Settings theme strip: the real
         // background, its sidebar strip and the palette bars, sized for this
-        // 36pt row so the list geometry stays unchanged.
+        // 34pt row so the list geometry stays unchanged.
         const preview = try S.previewThumbnail(self.cx, record);
         try content.appendChild(self.cx.allocator, preview);
-        const label = try ui.text(self.cx, text, S.label());
-        label.setStyleInline(self.cx.allocator, S.labelBox());
+        var style = S.label();
+        if (current) style.font_weight = 550;
+        const label = try ui.text(self.cx, record.theme.name, style);
+        label.setStyleInline(self.cx.allocator, .{ .min_width = 0, .max_width = 190, .height = .{ .px = 16 } });
         try content.appendChild(self.cx.allocator, label);
+        if (current) try content.appendChild(self.cx.allocator, try ui.iconTint(self.cx, ui.icons.check, S.theme.current().accent_ink, S.icon(14)));
+        try content.appendChild(self.cx.allocator, try ui.spacer(self.cx));
         try content.appendChild(self.cx.allocator, try ui.text(self.cx, browser.appearanceLabel(record.appearance()), S.appearanceLabel()));
     }
 
@@ -535,7 +538,7 @@ test "global theme popover renders the real registry in a bounded scroll area" {
     try std.testing.expectApproxEqAbs(panel.x + 14, head.x, 0.1);
     try std.testing.expectApproxEqAbs(panel.y + 14, head.y, 0.1);
     try std.testing.expectApproxEqAbs(@as(f32, 316), head.w, 0.1);
-    try std.testing.expectApproxEqAbs(@as(f32, 30), head.h, 0.1);
+    try std.testing.expectApproxEqAbs(@as(f32, 26), head.h, 0.1);
     try std.testing.expect(view.scope_row.style.display == .none);
     try std.testing.expect(view.feedback_row.style.display == .none);
     try std.testing.expect(view.scroll.container.globalRect().h <= 340);
@@ -554,6 +557,7 @@ test "global theme popover renders the real registry in a bounded scroll area" {
     testFrame(cx);
     const selected = view.rows.items[view.rows.items.len - 1].button;
     try std.testing.expect(cx.isFocused(selected));
+    try std.testing.expect(selected.behavior.interaction.a11y.?.selected == true);
     const viewport = view.scroll.container.globalRect();
     const selected_rect = selected.globalRect();
     try std.testing.expect(selected_rect.y >= viewport.y - 0.1);

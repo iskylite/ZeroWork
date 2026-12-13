@@ -44,15 +44,18 @@ async function capture(name:string){await sleep(200);assert((await screenshot(jo
 async function inspectHostMenu(){
  const menu=await vis('context.menu'),row=await vis('context.menu.new_window');await writeFile(join(out,'host-menu.tree.json'),JSON.stringify(menu,null,2));
  const title=flat(menu).find(n=>n.tag==='text'&&typeof n.text==='string'&&/^主机[：: ·]/.test(n.text));assert(title,'Captured host menu title');
- const icon=flat(row).find(n=>n.tag!=='text'&&n.rect?.w===15&&n.rect?.h===15),label=flat(row).find((n:any)=>n.tag==='text'&&n.text==='新窗口连接');assert(icon&&label,'Native editable icon and label nodes');
+ const icon=flat(row).find(n=>n.tag!=='text'&&n.rect?.w===16&&n.rect?.h===16),label=flat(row).find((n:any)=>n.tag==='text'&&n.text==='新窗口连接');assert(icon&&label,'Native editable icon and label nodes');
  const close=(actual:number,expected:number,name:string)=>assert(Math.abs(actual-expected)<0.6,`${name}: ${actual} vs ${expected}`);
- close(menu.rect.w,258,'Figma host panel width');close(title.rect.h,16,'Figma host title height');close(row.rect.w,230,'Figma host row width');close(row.rect.h,30,'Figma new window row height');close(icon.rect.w,15,'Figma icon width');close(icon.rect.h,15,'Figma icon height');close(icon.rect.x-row.rect.x,6,'Figma horizontal row padding');close(label.rect.x-icon.rect.x-icon.rect.w,6,'Figma icon/text gap');close(label.rect.w,140,'Figma fixed text slot width');close(label.rect.h,17,'Figma text line height');
- const hint=flat(row).find(n=>n.tag==='text'&&n.rect?.w===38&&n.rect?.h===15);assert(hint,'Figma fixed trailing hint slot');close(hint.rect.x-row.rect.x,186,'Figma hint horizontal offset');close(row.rect.x+row.rect.w-hint.rect.x-hint.rect.w,6,'Figma trailing padding');
- const content=flat(row).find(n=>n.children?.some((child:any)=>child.id===label.id));assert(content);const spacer=content.children.find((n:any)=>n.id!==label.id&&n.id!==hint.id&&n.id!==icon.id&&n.rect?.w===7);assert(spacer,'Figma flexible space7');close(spacer.rect.w,7,'Figma flexible space width');close(spacer.rect.x-label.rect.x-label.rect.w,6,'Figma label/spacer gap');close(hint.rect.x-spacer.rect.x-spacer.rect.w,6,'Figma spacer/hint gap');
- report.menu_geometry={menu:menu.rect,title:title.rect,row:row.rect,icon:icon.rect,label:label.rect,hint:hint.rect,spacer:spacer.rect};await writeFile(join(out,'host-menu.tree.json'),JSON.stringify(menu,null,2));
- report.checks.push('Actual host menu matches Figma 258 panel,16 title,230x30 row,15 icon,6 padding/gap,140x17 label,7 spacer and38x15 hint.');
+ close(menu.rect.w,258,'Host menu width');close(title.rect.h,18,'Title height');
+ close(row.rect.w,242,'Row width');close(row.rect.h,28,'Row height');
+ close(icon.rect.x-row.rect.x,7,'Icon inset');close(label.rect.x-icon.rect.x-icon.rect.w,9,'Icon/text gap');
+ close(label.rect.h,18,'Text line height');close(label.rect.x+label.rect.w,row.rect.x+row.rect.w-10,'Label fills available space');
+ const first=await vis('context.menu.new_tab'),hint=flat(first).find(n=>n.tag==='text'&&n.text==='双击');assert(hint,'First row displays shortcut');
+ close(row.rect.y-first.rect.y,30,'Row pitch');close(first.rect.x+first.rect.w-hint.rect.x-hint.rect.w,10,'Shortcut right inset');
+ report.menu_geometry={menu:menu.rect,title:title.rect,row:row.rect,icon:icon.rect,label:label.rect,hint:hint.rect};await writeFile(join(out,'host-menu.tree.json'),JSON.stringify(menu,null,2));
+ report.checks.push('Host menu matches the SVG inset, 28-point action rows, flexible text and trailing shortcut.');
  for(const [action,expected] of [['clone_host','复制主机配置'],['edit_host','编辑主机配置'],['history','历史会话'],['pin_host','置顶主机'],['move_group','移动到分组'],['delete_host','删除主机资产']]){const target=flat(menu).find(n=>n.test_id==='context.menu.'+action);assert(target);assert(flat(target).some(n=>n.tag==='text'&&n.text===expected),'Exact host label '+action);}
- for(const [action,expected] of [['new_tab','双击'],['move_group','›']]){const target=flat(menu).find(n=>n.test_id==='context.menu.'+action);const hint=flat(target).find(n=>n.tag==='text'&&n.text===expected);assert(hint);close(hint.rect.w,38,'Hint width '+action);close(hint.rect.h,15,'Hint height '+action);}
+ for(const [action,expected] of [['new_tab','双击'],['move_group','›']]){const target=flat(menu).find(n=>n.test_id==='context.menu.'+action);const hint=flat(target).find(n=>n.tag==='text'&&n.text===expected);assert(hint);close(hint.rect.x+hint.rect.w,target.rect.x+target.rect.w-10,'Hint right edge '+action);close(hint.rect.y+hint.rect.h/2,target.rect.y+target.rect.h/2,'Hint center '+action);}
  report.checks.push('Host menu exact labels, double-click hint and group arrow match the inspected prototype.');
 }
 async function shell(command:string,expected:string){report.phase='shell-'+expected;console.log(report.phase);await click('terminal.input');assert.equal((await request('GET','/focused')).test_id,'terminal.input','Command input owns focus');assert((await type_(command)).ok);await key('enter');await waitFor(async()=>{const surface=(await query('terminal.surface')).find(shown)??(await query('terminal.input')).find(shown);return txt(surface).includes(expected)||null},20000)}

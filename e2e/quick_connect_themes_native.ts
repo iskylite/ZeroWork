@@ -30,9 +30,9 @@ try{
    await h.waitForServerReady();assert.equal(Number(JSON.parse(await readFile(join(rpc,'owner.json'),'utf8')).pid),app.pid);
    await h.resizeWindow(960,640);await h.key('p',{cmd:true});const panel=await visible('quick.connect');assert.equal(panel.rect.w,520);
    await h.waitFor(async()=>(await h.query('quick.saved.row')).filter(shown).length>=3||null);
-   const rows=(await h.query('quick.saved.row')).filter(shown);assert(rows.every((r:any)=>r.rect.h===44));
+   const rows=(await h.query('quick.saved.row')).filter(shown);assert(rows.every((r:any)=>r.rect.h===42));
    const nodes=descendants(rows[0]);const name=nodes.find(n=>n.test_id==='quick.saved.name'),endpoint=nodes.find(n=>n.test_id==='quick.saved.endpoint');assert(name&&endpoint);assert(endpoint.rect.y>=name.rect.y+name.rect.h);assert(name.rect.w>300);assert(endpoint.rect.w>300);
-   item.checks.push('520px popup; 44px two-line results; name/endpoint do not overlap');await capture(theme+'-standard');
+   item.checks.push('520px popup; 42px two-line results; name/endpoint do not overlap');await capture(theme+'-standard');
    {
     const viewport=await visible('quick.results');for(let i=0;i<5;i++){const last=(await h.query('quick.saved.name')).find(n=>n.text==='File-Server');if(last&&last.rect.y>=viewport.rect.y&&last.rect.y+last.rect.h<=viewport.rect.y+viewport.rect.h)break;await h.key('down');await h.sleep(100);}await h.waitFor(async()=>{const last=(await h.query('quick.saved.name')).find(n=>n.text==='File-Server');return last&&last.rect.y>=viewport.rect.y&&last.rect.y+last.rect.h<=viewport.rect.y+viewport.rect.h||null});await capture(theme+'-fourth-selected');
     await input('ScaleX40');await h.waitFor(async()=>(await h.query('quick.saved.row')).filter(shown).length===1||null);await capture(theme+'-single');

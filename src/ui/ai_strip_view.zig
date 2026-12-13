@@ -5,7 +5,7 @@ pub const State = S.State;
 pub const View = struct {
     cx: *ui.Cx,
     root: *ui.Node,
-    dots: [3]*ui.Node,
+    dots: [5]*ui.Node,
     lip: *ui.Node,
     open: ui.Handler(void),
     hovered: *ui.Signal(bool),
@@ -20,13 +20,9 @@ pub const View = struct {
         lip.meta.ownership.meta.test_id = "ai.strip.lip";
         lip.meta.ownership.meta.component_name = "WorkspaceGlass";
         try root.appendChild(cx.allocator, lip);
-        for (&self.dots, 0..) |*dot, index| {
+        inline for (&self.dots, 0..) |*dot, index| {
             dot.* = try ui.boxStyled(cx, S.dot, .{});
-            dot.*.meta.ownership.meta.test_id = switch (index) {
-                0 => "ai.strip.dot.0",
-                1 => "ai.strip.dot.1",
-                else => "ai.strip.dot.2",
-            };
+            dot.*.meta.ownership.meta.test_id = std.fmt.comptimePrint("ai.strip.dot.{d}", .{index});
             try lip.appendChild(cx.allocator, dot.*);
         }
         const hovered = try ui.hooks.useHover(scope, root);
@@ -41,21 +37,27 @@ pub const View = struct {
         const x = rect.x + (rect.w - S.width) / 2 - parent.x;
         // Center this 6pt trigger in the space before the content row,
         // instead of covering the top of the docked card.
-        const y = rect.y + rect.h + 3 - parent.y;
+        const y = rect.y + rect.h - parent.y;
         const ext = self.root.style.ensureExtPanic(self.cx.allocator);
         if (ext.inset.left != .px or ext.inset.top != .px or @abs(ext.inset.left.px - x) > 0.5 or @abs(ext.inset.top.px - y) > 0.5) {
             ext.inset = .{ .left = .{ .px = x }, .top = .{ .px = y } };
             self.root.markLayoutDirty();
             self.root.markRenderDirty();
         }
-        const lip_paint = S.activeLip(expanded or self.hovered.get());
+        const active = expanded or self.hovered.get();
+        const lip_paint = S.activeLip(active);
         if (!std.meta.eql(self.lip.style.glass_params(), lip_paint.glass) or !ui.Color.eql(self.lip.getBackground(), lip_paint.background.?))
             self.lip.setStyleInline(self.cx.allocator, lip_paint);
         if (self.root.behavior.interaction.a11y) |*attrs| attrs.label = if (state == .unknown) "打开 AI 助手，执行结果仍待核实" else "打开 AI 助手";
         for (self.dots, 0..) |dot, index| {
-            const paint = S.color(state, index, phase);
+            const paint = if (active and state == .idle) @import("app_theme.zig").current().fg_1 else S.color(state, index, phase);
+            const scale = S.scale(state, index, phase);
+            if (dot.style.scale_x() != scale) {
+                dot.snapTransition(self.cx.allocator, .scale_x, scale);
+                dot.snapTransition(self.cx.allocator, .scale_y, scale);
+            }
             if (!ui.Color.eql(dot.getBackground(), paint)) dot.setBackground(paint);
         }
-        if (visible and (state == .working or state == .approval)) self.cx.scheduleRedrawAfterNs(200 * 1_000_000);
+        if (visible and (state == .working or state == .approval)) self.cx.scheduleRedrawAfterNs(S.tick_ms * 1_000_000);
     }
 };

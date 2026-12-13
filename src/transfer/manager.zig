@@ -1,6 +1,7 @@
 const std = @import("std");
 pub const ServiceHandle = @import("../host/session_host.zig").ServiceHandle;
 const identity = @import("../host/identity.zig");
+const PtyHandle = @import("pty_channel.zig").Handle;
 pub const window_policy = @import("window_policy.zig");
 
 pub const JobId = u64;
@@ -159,6 +160,8 @@ pub const State = enum {
 
 pub const Progress = struct {
     job: JobId,
+    pty: bool = false,
+    pty_failure: ?[]const u8 = null,
     done_bytes: u64,
     total_bytes: u64,
     speed_bps: u64,
@@ -298,9 +301,81 @@ pub const Event = struct {
 };
 pub const event_capacity = 32;
 
+/// A PTY transfer already owns its terminal. It never enters the SFTP
+/// scheduler, including after the handle has been released.
+const PtyJob = struct {
+    handle: ?*PtyHandle,
+    failure: ?[]const u8 = null,
+    target_copied: bool = false,
+    sample_ms: ?u64 = null,
+    sample_bytes: u64 = 0,
+
+    fn poll(self: *PtyJob, job: *Job, now_ms: u64, allocator: std.mem.Allocator) void {
+        const handle = self.handle orelse return;
+        const status = handle.status();
+        // Display metadata only. The remote peer cannot choose a local
+        // destination or cause this job to be opened by the file service.
+        if (!self.target_copied) {
+            var buffer: [8192]u8 = undefined;
+            if (handle.copyTarget(&buffer)) |target| {
+                if (allocator.dupe(u8, target)) |copy| {
+                    allocator.free(job.spec.remote_dir);
+                    job.spec.remote_dir = copy;
+                    self.target_copied = true;
+                } else |_| {}
+            }
+        }
+        job.done_bytes = status.transferred;
+        job.total_bytes = status.total;
+        if (!status.done) {
+            const elapsed = now_ms -| (self.sample_ms orelse now_ms);
+            if (self.sample_ms == null or elapsed >= 500) {
+                if (elapsed != 0 and job.state == .running)
+                    job.speed_bps = (status.transferred -| self.sample_bytes) *| 1000 / elapsed;
+                self.sample_ms = now_ms;
+                self.sample_bytes = status.transferred;
+            }
+            return;
+        }
+        // The channel, not the cancellation request, reports the final
+        // outcome. A commit can win a race with a late Cancel click.
+        job.speed_bps = 0;
+        job.job_cleanup = .released;
+        if (status.cancelled) {
+            job.state = .cancelled;
+        } else if (status.failure) |code| {
+            self.failure = code;
+            job.failure = category(code);
+            job.state = .failed;
+        } else if (status.transferred != status.total) {
+            self.failure = "ProtocolError";
+            job.failure = .protocol;
+            job.state = .failed;
+        } else {
+            job.state = .succeeded;
+        }
+        self.handle = null;
+        handle.release();
+        job.record();
+    }
+
+    fn category(code: []const u8) Failure {
+        if (std.mem.eql(u8, code, "PathAlreadyExists") or std.mem.eql(u8, code, "FileChanged")) return .conflict;
+        if (std.mem.eql(u8, code, "FileNotFound")) return .source_not_found;
+        if (std.mem.eql(u8, code, "AccessDenied") or std.mem.eql(u8, code, "PermissionDenied")) return .permission_denied;
+        if (std.mem.eql(u8, code, "InvalidPath") or std.mem.eql(u8, code, "NotRegularFile")) return .invalid_request;
+        if (std.mem.eql(u8, code, "ChecksumMismatch")) return .checksum;
+        if (std.mem.endsWith(u8, code, "Timeout")) return .timeout;
+        if (std.mem.eql(u8, code, "ConnectionLost") or std.mem.eql(u8, code, "TransferTargetChanged")) return .connection;
+        if (std.mem.eql(u8, code, "ProtocolError") or std.mem.eql(u8, code, "PythonUnavailable")) return .protocol;
+        return .io;
+    }
+};
+
 const Job = struct {
     id: JobId,
     spec: OwnedSpec,
+    pty: ?PtyJob = null,
     state: State = .queued,
     engine_job: ?EngineJobId = null,
     attempt: u8 = 0,
@@ -358,6 +433,10 @@ pub const Manager = struct {
 
     pub fn deinit(self: *Manager) void {
         for (self.jobs.items) |*job| {
+            if (job.pty) |pty| if (pty.handle) |handle| {
+                handle.cancel();
+                handle.release();
+            };
             if (job.engine_job) |engine_job| self.engine.cancel(self.engine.ctx, engine_job);
             job.spec.deinit(self.allocator);
         }
@@ -378,7 +457,7 @@ pub const Manager = struct {
         try window_policy.validateWindowPolicy(spec.chunk_kb, spec.window_chunks, self.concurrency);
         if (self.next_id == std.math.maxInt(JobId)) return error.JobIdExhausted;
         for (self.jobs.items) |job| {
-            if ((!terminal(job.state) or job.engine_job != null) and job.spec.eql(spec)) return job.id;
+            if (job.pty == null and (!terminal(job.state) or job.engine_job != null) and job.spec.eql(spec)) return job.id;
         }
         const id = self.next_id;
         var owned = try OwnedSpec.clone(self.allocator, spec);
@@ -387,6 +466,39 @@ pub const Manager = struct {
         self.jobs.items[self.jobs.items.len - 1].record();
         self.next_id += 1;
         return id;
+    }
+
+    /// Adopt an already started PTY transfer. The caller keeps its own
+    /// reference and remains responsible for cancellation on rejection.
+    pub fn enqueuePty(self: *Manager, spec: JobSpec, handle: *PtyHandle) !JobId {
+        try @import("../update/admission.zig").require();
+        if (spec.transfer_binding != null or spec.conflict_context != null or spec.sources.len != 1 or spec.sources[0].len == 0) return error.InvalidPtyTransfer;
+        if (self.next_id == std.math.maxInt(JobId)) return error.JobIdExhausted;
+        for (self.jobs.items) |job| if (job.pty) |pty| {
+            if (pty.handle == handle) return error.PtyAlreadyRegistered;
+        };
+        try self.jobs.ensureUnusedCapacity(self.allocator, 1);
+        var owned = try OwnedSpec.clone(self.allocator, spec);
+        owned.resume_transfer = false;
+        owned.md5_check = false;
+        handle.retain();
+        const id = self.next_id;
+        self.next_id += 1;
+        self.jobs.appendAssumeCapacity(.{
+            .id = id,
+            .spec = owned,
+            .pty = .{ .handle = handle },
+            .state = .running,
+            .attempt = 1,
+            .job_cleanup = .awaiting,
+        });
+        self.jobs.items[self.jobs.items.len - 1].record();
+        return id;
+    }
+
+    pub fn ptyFailure(self: *const Manager, id: JobId) ?[]const u8 {
+        for (self.jobs.items) |job| if (job.id == id) return if (job.pty) |pty| pty.failure else null;
+        return null;
     }
 
     /// Queue the frozen intent while its independent connection authenticates.
@@ -454,6 +566,7 @@ pub const Manager = struct {
 
     /// Consume all pending engine events, then deterministically schedule FIFO work.
     pub fn tick(self: *Manager, now_ms: u64) void {
+        for (self.jobs.items) |*job| if (job.pty) |*pty| pty.poll(job, now_ms, self.allocator);
         while (self.engine.poll(self.engine.ctx)) |event| self.apply(event, now_ms);
         while (self.activeCount() < self.concurrency) {
             const index = self.nextRunnable(now_ms) orelse break;
@@ -463,6 +576,7 @@ pub const Manager = struct {
 
     pub fn pause(self: *Manager, id: JobId) !void {
         const job = self.find(id) orelse return error.UnknownJob;
+        if (job.pty != null) return error.UnsupportedPause;
         defer job.record();
         switch (job.state) {
             .queued, .retry_wait => {
@@ -517,6 +631,7 @@ pub const Manager = struct {
         defer job.record();
         try requireReleased(job);
         if (job.state != .failed) return error.InvalidState;
+        if (job.pty != null) return error.UnsupportedRetry;
         if (job.startup_failure != null and job.binding_wait) return error.BindingNotReady;
         if (job.failure == .checksum) return error.ReviewRequired;
         if (job.attempt == std.math.maxInt(u8)) return error.AttemptExhausted;
@@ -532,7 +647,11 @@ pub const Manager = struct {
         if (job.retained_owner != null and job.engine_job == null and job.state != .cancelled) return error.RetainedCleanupRequired;
         if (job.state == .cancelling or job.state == .cancelled) return;
         job.resume_pending = false;
-        if (job.engine_job) |engine_job| {
+        if (job.pty) |pty| {
+            const handle = pty.handle orelse return error.InvalidState;
+            handle.cancel();
+            job.state = .cancelling;
+        } else if (job.engine_job) |engine_job| {
             self.engine.cancel(self.engine.ctx, engine_job);
             job.state = .cancelling;
             if (job.job_cleanup == .released) job.job_cleanup = .awaiting;
@@ -1015,6 +1134,8 @@ fn terminal(state: State) bool {
 fn snapshot(job: Job) Progress {
     return .{
         .job = job.id,
+        .pty = job.pty != null,
+        .pty_failure = if (job.pty) |pty| pty.failure else null,
         .done_bytes = job.done_bytes,
         .total_bytes = job.total_bytes,
         .speed_bps = job.speed_bps,

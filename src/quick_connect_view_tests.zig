@@ -151,21 +151,21 @@ test "quick connect native saved prototype geometry and keyboard submit use capt
     defer h.deinit();
     const view = h.view;
     try near(520, view.chrome.globalRect().w);
-    try near(366, view.chrome.globalRect().h);
-    try part(view.input.node, view.chrome, 16, 56, 488, 40);
-    try part(view.input.input_container, view.chrome, 16, 56, 488, 40);
+    try near(282, view.chrome.globalRect().h);
+    try part(view.input.node, view.chrome, 16, 46, 488, 36);
+    try part(view.input.input_container, view.chrome, 16, 46, 488, 36);
     try std.testing.expect(view.clear.style.display == .none);
-    try part(view.scroll.container, view.chrome, 16, 124, 488, 144);
-    try part(view.secondary, view.chrome, 16, 316, 144, 34);
-    try part(view.primary, view.chrome, 360, 316, 144, 34);
+    try part(view.scroll.container, view.chrome, 16, 92, 488, 130);
+    try part(view.secondary, view.chrome, 16, 238, 100, 28);
+    try part(view.primary, view.chrome, 432, 238, 72, 28);
     const row = view.scroll.content.children.items[0];
-    try near(44, row.globalRect().h);
+    try near(42, row.globalRect().h);
     const pieces = row.children.items[row.children.items.len - 1].children.items;
-    try part(pieces[0], row, 10, 12, 20, 20);
-    try part(pieces[1], row, 40, 5, 382, 34);
-    try part(pieces[1].children.items[0], row, 40, 5, 382, 18);
-    try part(pieces[1].children.items[1], row, 40, 23, 382, 16);
-    try part(pieces[2], row, 432, 10, 46, 24);
+    try part(pieces[0], row, 10, 11, 20, 20);
+    try part(pieces[1], row, 38, 4, 386, 34);
+    try part(pieces[1].children.items[0], row, 38, 4, 386, 18);
+    try part(pieces[1].children.items[1], row, 38, 22, 386, 16);
+    try part(pieces[2], row, 432, 9, 46, 24);
     try std.testing.expect(pieces[1].children.items[1].getText().?.use_monospace_font);
     h.key(.down);
     try std.testing.expectEqual(owner_a, view.selected.?);
@@ -175,6 +175,20 @@ test "quick connect native saved prototype geometry and keyboard submit use capt
     try std.testing.expectEqual(owner_a, probe.owner.?);
     try std.testing.expect(!view.isOpen());
     try std.testing.expectEqual(@as(usize, 1), probe.closed_count);
+}
+test "quick connect two matches use the compact panel and keep the profile action" {
+    var probe: Probe = .{};
+    const h = try H.init(&probe);
+    defer h.deinit();
+    try h.view.update(3, assets[0..2]);
+    h.query("10.200.4.");
+    try near(238, h.view.chrome.globalRect().h);
+    try part(h.view.primary, h.view.chrome, 432, 194, 72, 28);
+    try std.testing.expectEqualStrings("连接", h.view.primary_label.peek());
+    try std.testing.expect(h.view.secondary_icon.style.display == .flex);
+    h.click(h.view.secondary);
+    try std.testing.expectEqual(@as(usize, 1), probe.profile_count);
+    try std.testing.expectEqual(@as(usize, 0), probe.saved_count);
 }
 test "quick connect empty query waits for arrow selection and disables submit until selected" {
     var probe: Probe = .{};
@@ -218,11 +232,12 @@ test "quick connect native invalid raw port remains editable and corrected field
     try std.testing.expectEqual(V.Mode.invalid, view.mode);
     try std.testing.expectEqualStrings("70000", view.port_value.peek());
     try std.testing.expect(view.disabled.peek());
-    try near(356, view.chrome.globalRect().h);
-    try part(view.notice, view.chrome, 16, 102, 488, 62);
-    try part(view.host_input.node, view.chrome, 16, 190, 330, 32);
-    try part(view.port_input.node, view.chrome, 358, 190, 146, 32);
-    try part(view.user_input.node, view.chrome, 16, 248, 488, 32);
+    try std.testing.expect(view.port_error.style.display == .flex);
+    try near(296, view.chrome.globalRect().h);
+    try part(view.notice, view.chrome, 16, 222, 488, 14);
+    try part(view.host_input.node, view.chrome, 16, 114, 332, 32);
+    try part(view.port_input.node, view.chrome, 360, 114, 144, 32);
+    try part(view.user_input.node, view.chrome, 16, 180, 488, 32);
     h.key(.@"return");
     try std.testing.expectEqual(@as(usize, 0), probe.temporary_count);
     try std.testing.expect(view.isOpen());
@@ -231,6 +246,7 @@ test "quick connect native invalid raw port remains editable and corrected field
     h.cx.handleTextInput("2222");
     h.frames();
     try std.testing.expectEqual(V.Mode.temporary, view.mode);
+    try std.testing.expect(view.port_error.style.display == .none);
     try std.testing.expectEqualStrings("root@[2001:db8::1]:2222", view.query.peek());
     h.key(.@"return");
     try std.testing.expectEqual(@as(usize, 1), probe.temporary_count);
@@ -246,11 +262,11 @@ test "quick connect native no match preserves query explicit profile and clear s
     const view = h.view;
     h.query("no-such-host");
     // Revised centered connection guide, inline clear and one action.
-    try near(327, view.chrome.globalRect().h);
-    try part(view.input.input_container, view.chrome, 16, 56, 488, 40);
-    try part(view.clear, view.chrome, 464, 64, 24, 24);
+    try near(238, view.chrome.globalRect().h);
+    try part(view.input.input_container, view.chrome, 16, 46, 488, 36);
+    try part(view.clear, view.chrome, 472, 52, 24, 24);
     try std.testing.expect(view.secondary.style.display == .none);
-    try part(view.primary, view.chrome, 360, 275, 144, 34);
+    try part(view.primary, view.chrome, 400, 194, 104, 28);
     const primary_rect = view.primary.globalRect();
     h.cx.handleMouseMove(primary_rect.x + primary_rect.w / 2, primary_rect.y + primary_rect.h / 2);
     for (0..4) |_| h.frames();
@@ -272,7 +288,7 @@ test "quick connect native no match preserves query explicit profile and clear s
     try std.testing.expectEqualStrings("", view.query.peek());
     try std.testing.expectEqual(@as(usize, 3), view.matches.items.len);
     try std.testing.expect(view.clear.style.display == .none);
-    try part(view.input.input_container, view.chrome, 16, 56, 488, 40);
+    try part(view.input.input_container, view.chrome, 16, 46, 488, 36);
     try std.testing.expectEqual(view.input.input_container, h.cx.focused_node.?);
     h.query("another-missing-host");
     h.click(view.primary);
@@ -378,7 +394,7 @@ test "quick connect native theme material changes preserve active draft and sele
         try std.testing.expectEqual(cursor, input.state.cursor_pos);
         try std.testing.expectEqual(owner_a, view.selected.?);
         try std.testing.expectEqual(T.current().overlay, view.chrome.getBackground());
-        const well = search_glass.style(20, true);
+        const well = search_glass.style(18, true);
         try std.testing.expectEqual(well.background.?, input.node.getBackground());
         try std.testing.expectEqual(well.border.?.width, input.node.style.border.width);
         try std.testing.expectEqual(well.border.?.color, input.node.style.border.color);

@@ -228,6 +228,7 @@ pub const Service = struct {
         application_record: ?*const fn (*anyopaque, session.ServiceHandle, ApplicationRecord) anyerror!void = null,
         export_recording: ?*const fn (*anyopaque, session.ServiceHandle, RecordingKind, std.Io, std.Io.Dir, []const u8) anyerror!void = null,
         recording_lease: ?*const fn (*anyopaque, session.ServiceHandle) anyerror!@import("../vt/timeline.zig").Timeline.ExportLease = null,
+        pty_transfer: ?*const fn (*anyopaque, session.ServiceHandle, *@import("../transfer/pty_channel.zig").Handle) anyerror!void = null,
         trusted_snapshot: ?*const fn (*anyopaque, session.ServiceHandle, std.mem.Allocator) anyerror!?trusted_edit.Snapshot = null,
         trusted_request: ?*const fn (*anyopaque, session.ServiceHandle, trusted_edit.Request) anyerror!void = null,
         trusted_outcome: ?*const fn (*anyopaque, session.ServiceHandle) anyerror!?trusted_edit.Outcome = null,
@@ -327,6 +328,10 @@ pub const Service = struct {
     pub fn executionRevoke(self: Service, grant: execution.Grant, takeover: bool) !void {
         const call = self.vtable.execution_revoke orelse return error.IntegrationUnavailable;
         return call(self.context, self.binding, grant, takeover);
+    }
+    pub fn startPtyTransfer(self: Service, handle: *@import("../transfer/pty_channel.zig").Handle) !void {
+        const call = self.vtable.pty_transfer orelse return error.TransferUnsupported;
+        return call(self.context, self.binding, handle);
     }
     pub fn trustedSnapshot(self: Service, allocator: std.mem.Allocator) !?trusted_edit.Snapshot {
         const call = self.vtable.trusted_snapshot orelse return null;

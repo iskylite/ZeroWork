@@ -199,7 +199,7 @@ test "AI composer keeps a readable model and accessible, centered controls acros
     source.permission = .auto;
     source.usage = .{ .used_tokens = 370, .limit_tokens = 1000 };
     try f.view.update(source);
-    for ([_]f32{ 450, 313.2, 840, 313.2, 450 }) |width| {
+    for ([_]f32{ 450, 313.2, 840, 960, 313.2, 450 }) |width| {
         f.panel.setStyleInline(a, .{ .width = .{ .px = width + 28 } });
         f.view.root.setStyleInline(a, .{ .width = .{ .px = width } });
         f.settle();
@@ -233,7 +233,15 @@ test "AI composer keeps a readable model and accessible, centered controls acros
                 try std.testing.expectApproxEqAbs(r.y + r.h / 2, icon.y + icon.h / 2, 0.1);
             }
         } else {
-            try std.testing.expectApproxEqAbs(Styles.selectorTextWidth(f.cx, f.models[0].id), name.globalRect().w, 0.1);
+            // At 12pt this long model ID needs more room than the 840pt
+            // row offers with all selectors expanded. Preserve the full
+            // value and use ellipsis until the expanded row can display it.
+            if (width == 840) {
+                try std.testing.expect(name.globalRect().w >= 300);
+                try std.testing.expectEqual(.ellipsis, name.getText().?.text_overflow);
+            } else {
+                try std.testing.expectApproxEqAbs(Styles.selectorTextWidth(f.cx, f.models[0].id), name.globalRect().w, 0.1);
+            }
             try std.testing.expect(f.view.model_brand.isDisplayedInTree());
             for ([_]usize{ 1, 4, 5, 6 }) |index| try std.testing.expect(f.view.labels[index].?.isDisplayedInTree());
         }

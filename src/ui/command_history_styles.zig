@@ -2,8 +2,8 @@ const ui = @import("ui");
 pub const theme = @import("app_theme.zig");
 pub const empty_width: f32 = 330;
 pub const list_width: f32 = 386;
-pub const empty_height: f32 = 146;
-pub const list_chrome_height: f32 = 94;
+pub const empty_height: f32 = 132;
+pub const list_chrome_height: f32 = 84;
 pub const record_height: f32 = 54;
 pub const record_gap: f32 = 12;
 
@@ -14,7 +14,7 @@ pub fn panelSize(has_records: bool, measured_rows_height: f32, available_width: 
     };
 }
 pub fn panel() ui.BoxStyle {
-    return .{ .position = .absolute, .width = .{ .px = empty_width }, .height = .{ .px = empty_height }, .direction = .column, .gap = 8, .padding = ui.Padding.all(16), .background = theme.current().overlay, .glass = theme.popoverGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 11 }, .shadow = .{ .blur = 32, .offset_y = 24, .color = theme.current().shadow }, .hit_behavior = .@"opaque", .flex_shrink = 0 };
+    return .{ .position = .absolute, .width = .{ .px = empty_width }, .height = .{ .px = empty_height }, .direction = .column, .gap = 8, .padding = .{ .left = 16, .right = 16, .top = 12, .bottom = 16 }, .background = theme.current().overlay, .glass = theme.popoverGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 13 }, .shadow = .{ .blur = 32, .offset_y = 24, .color = theme.current().shadow }, .hit_behavior = .@"opaque", .flex_shrink = 0 };
 }
 pub fn text(size: f32, weight: u16, secondary: bool) ui.TextStyle {
     return .{ .font_size = size, .font_weight = weight, .line_height = 18.0 / size, .color = if (secondary) theme.current().fg_2 else theme.current().fg_1, .selectable = false, .text_overflow = .ellipsis };
@@ -27,10 +27,10 @@ test "history panel uses compact empty geometry and bounded records geometry" {
     const t = @import("std").testing;
     const empty = panelSize(false, 0, 800, 600);
     try t.expectEqual(@as(f32, 330), empty.w);
-    try t.expectEqual(@as(f32, 146), empty.h);
+    try t.expectEqual(@as(f32, 132), empty.h);
     const records = panelSize(true, 2 * record_height + record_gap, 800, 600);
     try t.expectEqual(@as(f32, 386), records.w);
-    try t.expectEqual(@as(f32, 214), records.h);
+    try t.expectEqual(@as(f32, 204), records.h);
     try t.expectEqual(@as(f32, 475), panelSize(true, 4000, 800, 600).h);
     const narrow = panelSize(true, 200, 280, 160);
     try t.expectEqual(@as(f32, 280), narrow.w);

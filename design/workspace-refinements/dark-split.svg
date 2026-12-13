@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1185" height="650" viewBox="0 0 1185 650" font-family="system-ui,sans-serif" font-size="13" fill="#e2e7ed">
+<defs>
+  <linearGradient id="wall" x2=".3" y2="1"><stop stop-color="#303338"/><stop offset="1" stop-color="#22252a"/></linearGradient>
+  <linearGradient id="tab" x2="0" y2="1"><stop stop-color="#555960"/><stop offset="1" stop-color="#41454c"/></linearGradient>
+  <linearGradient id="shine" x2="0" y2="1"><stop stop-color="#ffffff" stop-opacity=".18"/><stop offset=".48" stop-color="#ffffff" stop-opacity="0"/></linearGradient>
+  <filter id="rest" x="-10%" y="-25%" width="120%" height="160%"><feDropShadow dy="1.6" stdDeviation="1.6" flood-opacity=".45"/></filter>
+  <g id="host"><circle r="7" fill="#0bb981"/><path d="M-6 5L1 -2L7 4" stroke="#f7fff9" stroke-width="2.5" fill="none"/></g>
+  <path id="close" d="M-4-4L4 4M4-4L-4 4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+  <g id="actions" stroke="#a0aab5" color="#a0aab5" stroke-width="1.25" stroke-linejoin="round" stroke-linecap="round" fill="none">
+    <rect x="-6" y="-5" width="12" height="10" rx="1"/><path d="M0 -5V5"/>
+    <rect x="18" y="-5" width="12" height="10" rx="1"/><path d="M18 0H30"/>
+    <g id="float" transform="translate(48)"><path d="M-4 3H-5.5Q-7 3 -7 1.5V-4.5Q-7 -6 -5.5 -6H2.5Q4 -6 4 -4.5V-3"/><rect x="-4" y="-3" width="11" height="9" rx="1.5"/></g>
+    <path d="M66 0V6H72M66 6L70 2M78 0V-6H72M78 -6L74 -2"/><use xlink:href="#close" x="96"/>
+  </g>
+  <g id="session"><rect width="21" height="17" rx="4.5" fill="#1a1d22" stroke="#60656c"/><path d="M5 5L9 8.5L5 12M11 12H16" fill="none" stroke="#83e4b3" stroke-linecap="round" stroke-width="1.45"/></g>
+</defs>
+<rect width="1185" height="650" rx="20" fill="url(#wall)"/>
+<g id="toolbar" transform="translate(0 24)">
+  <g id="window-controls">
+    <circle cx="23" r="6.7" fill="#ff635c" stroke="#ed5047"/><circle cx="46" r="6.7" fill="#ffc336" stroke="#eca518"/><circle cx="69" r="6.7" fill="#64ce47" stroke="#4cbc31"/>
+  </g>
+  <g id="sidebar" stroke="#bac2cc" stroke-width="1.5" fill="none"><rect x="96" y="-6.5" width="15" height="13" rx="2"/><path d="M102 -6V6M108 -3L105 0L108 3"/></g>
+  <g id="tabs" transform="translate(128 -17)">
+    <rect width="846" height="34" rx="17" fill="#fff" fill-opacity=".055"/>
+    <g id="active-tab">
+      <rect x="282" y="2" width="282" height="30" rx="15" fill="url(#tab)" stroke="#737880" stroke-width=".65" filter="url(#rest)"/>
+      <rect x="283" y="3" width="280" height="28" rx="14" fill="none" stroke="url(#shine)"/>
+      <use xlink:href="#session" x="306" y="8"/><use xlink:href="#session" x="300" y="8"/><use xlink:href="#host" x="303" y="17"/><circle cx="311" cy="23" r="3" fill="#70dcad" stroke="url(#tab)"/>
+      <text x="336" y="21.5" font-weight="500">ScaleX40-VM01<tspan fill="#c0c6cf" font-weight="400">　/root</tspan></text>
+    </g>
+    <g opacity=".90">
+      <use xlink:href="#session" x="13" y="8"/><text x="43" y="21.5">ScaleX40-AI01<tspan fill="#a6adb7">　/root</tspan></text>
+      <use xlink:href="#session" x="577" y="8"/><text x="607" y="21.5">ScaleX40-AI02<tspan fill="#a6adb7">　/root</tspan></text>
+    </g>
+  </g>
+  <g id="tools" transform="translate(1028)" stroke="#bac2cc" stroke-width="1.45" stroke-linejoin="round" stroke-linecap="round" fill="none">
+    <path id="new-tab" d="M-39 0H-27M-33 -6V6" stroke-width="1.7"/>
+    <path d="M-6 6L-2 2M-6 -2L2 6L3 2L7 -2L2 -7L-2 -3Z"/>
+    <path d="M26 -6V-1H31M26 -1A6.5 6.5 0 1 1 27 4M33 -4V0L36 2"/>
+    <path d="M59 4Q61 2 61 -1A5 5 0 0 1 71 -1Q71 2 73 4ZM65 7H67"/>
+    <path d="M99 7A7 7 0 1 1 106 0Q106 3 102 2Q99 2 100 5Q101 7 99 7Z M95 0h.4M97 -3h.4M101 -3h.4"/>
+    <circle cx="132" r="5.5" stroke-width="1.4"/><path d="M132 -7V-6M132 6V7M125 0H126M138 0H139M127 -5L128 -4M136 4L137 5M127 5L128 4M136 -4L137 -5"/><circle cx="132" r="2"/>
+  </g>
+</g>
+
+<defs>
+  <g id="server" stroke="currentColor" stroke-width="1.3" fill="none">
+    <rect x="-7" y="-6" width="14" height="5" rx="1.2"/><rect x="-7" y="1" width="14" height="5" rx="1.2"/>
+    <path d="M-5 -3.5h2M-5 3.5h2"/>
+  </g>
+  <path id="down" d="M-4 -2L0 2L4 -2" fill="none" stroke="currentColor" stroke-width="1.4"/>
+  <path id="prompt" d="M-6 -5L-1 0L-6 5M0 5H6" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
+</defs>
+<g id="pane-1" transform="translate(8 47)">
+  <rect width="585" height="595" rx="11" fill="#12161b" stroke="#608e82" filter="url(#rest)"/>
+  <rect x="1" y="1" width="583" height="18" rx="10" fill="none" stroke="url(#shine)" opacity=".46"/>
+  <use xlink:href="#prompt" x="20" y="19" color="#79dfb6"/>
+  <text x="34" y="23.5" font-weight="500" fill="#eef3fa">ScaleX40-VM01 #1<tspan dx="8" fill="#929eac" font-weight="400">/root</tspan></text>
+  <use xlink:href="#actions" x="473" y="19" opacity=".85"/>
+  <g font-family="Menlo,monospace" font-size="13" fill="#e0e7ef" xml:space="preserve" style="white-space:pre">
+    <text x="14" y="55"><tspan fill="#7fdfb7">root@vm01</tspan>:<tspan fill="#91b6e1">~</tspan># pwd</text>
+    <text x="14" y="74">/root</text>
+    <text x="14" y="93"><tspan fill="#7fdfb7">root@vm01</tspan>:<tspan fill="#91b6e1">~</tspan># ls -lh</text>
+    <text x="14" y="112">total 24K</text>
+<text x="14" y="131">drwxr-xr-x&#160;&#160;4 root root 4.0K Dec 10 09:21 <tspan fill="#94bef0">backup</tspan></text>
+<text x="14" y="150">drwxr-xr-x&#160;&#160;3 root root 4.0K Dec 11 16:08 <tspan fill="#94bef0">config</tspan></text>
+<text x="14" y="169">-rw-r--r--&#160;&#160;1 root root&#160;&#160;12K Dec 12 10:30 app.log</text>
+<text x="14" y="188">drwxr-xr-x&#160;&#160;2 root root 4.0K Dec 12 11:02 <tspan fill="#94bef0">scripts</tspan></text>
+    <text x="14" y="207"><tspan fill="#7fdfb7">root@vm01</tspan>:<tspan fill="#91b6e1">~</tspan># uptime</text>
+<text x="14" y="226"> 12:00:26 up 18 days,&#160;&#160;3 users,&#160;&#160;load average: 0.12, 0.18, 0.15</text>
+    <rect x="9" y="231" width="567" height="20" rx="3" fill="#76dfb8" opacity=".055"/>
+    <rect x="115.8" y="233" width="7.5" height="15" fill="#79dfb6" stroke="#79dfb6"/>
+    <text x="14" y="245"><tspan fill="#7fdfb7">root@vm01</tspan>:<tspan fill="#91b6e1">~</tspan># </text>
+  </g>
+</g>
+<g id="pane-2" transform="translate(601 47)">
+  <rect width="576" height="293" rx="11" fill="#1a1e24" stroke="#393e45" filter="url(#rest)"/>
+  <rect x="1" y="1" width="574" height="18" rx="10" fill="none" stroke="url(#shine)" opacity=".46"/>
+  <use xlink:href="#prompt" x="20" y="19" color="#939eab"/>
+  <text x="34" y="23.5" font-weight="500" fill="#bdc6d0">ScaleX40-VM01 #2<tspan dx="8" fill="#929eac" font-weight="400">/var/log</tspan></text>
+  <g font-family="Menlo,monospace" font-size="13" fill="#b9c3ce" xml:space="preserve" style="white-space:pre">
+    <text x="14" y="55"><tspan fill="#8dbfad">root@vm01</tspan>:<tspan fill="#91b6e1">/var/log</tspan># tail -f api.log</text>
+<text x="14" y="74"><tspan fill="#929dac">12:00:12</tspan>&#160;&#160;<tspan fill="#8dbfad">INFO</tspan>&#160;&#160;GET&#160;&#160;/health&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;200&#160;&#160;&#160;&#160;1ms</text>
+<text x="14" y="93"><tspan fill="#929dac">12:00:14</tspan>&#160;&#160;<tspan fill="#8dbfad">INFO</tspan>&#160;&#160;GET&#160;&#160;/api/v1/users&#160;&#160;&#160;&#160;200&#160;&#160;&#160;23ms</text>
+<text x="14" y="112"><tspan fill="#929dac">12:00:17</tspan>&#160;&#160;<tspan fill="#8dbfad">INFO</tspan>&#160;&#160;GET&#160;&#160;/api/v1/jobs&#160;&#160;&#160;&#160;&#160;200&#160;&#160;&#160;16ms</text>
+<text x="14" y="131"><tspan fill="#929dac">12:00:22</tspan>&#160;&#160;<tspan fill="#8dbfad">INFO</tspan>&#160;&#160;GET&#160;&#160;/health&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;200&#160;&#160;&#160;&#160;1ms</text>
+<text x="14" y="150"><tspan fill="#929dac">12:00:26</tspan>&#160;&#160;<tspan fill="#8dbfad">INFO</tspan>&#160;&#160;GET&#160;&#160;/api/v1/status&#160;&#160;&#160;200&#160;&#160;&#160;&#160;8ms</text>
+  </g>
+</g>
+<g id="pane-3" transform="translate(601 348)">
+  <rect width="576" height="294" rx="11" fill="#1a1e24" stroke="#393e45" filter="url(#rest)"/>
+  <rect x="1" y="1" width="574" height="18" rx="10" fill="none" stroke="url(#shine)" opacity=".46"/>
+  <use xlink:href="#prompt" x="20" y="19" color="#939eab"/>
+  <text x="34" y="23.5" font-weight="500" fill="#bdc6d0">ScaleX40-VM01 #3<tspan dx="8" fill="#929eac" font-weight="400">/srv/api</tspan></text>
+  <g font-family="Menlo,monospace" font-size="13" fill="#b9c3ce" xml:space="preserve" style="white-space:pre">
+    <text x="14" y="55"><tspan fill="#8dbfad">root@vm01</tspan>:<tspan fill="#91b6e1">/srv/api</tspan># git status -sb</text>
+    <text x="14" y="74">## <tspan fill="#89c7aa">main</tspan>...origin/main</text>
+    <text x="14" y="93"><tspan fill="#8dbfad">root@vm01</tspan>:<tspan fill="#91b6e1">/srv/api</tspan># git log -3 --oneline</text>
+    <text x="14" y="112"><tspan fill="#d8b37e">4fa32b1</tspan> Update request timeout</text>
+    <text x="14" y="131"><tspan fill="#d8b37e">828ad25</tspan> Add health check</text>
+    <text x="14" y="150"><tspan fill="#d8b37e">c510a73</tspan> Fix cache expiry</text>
+    <rect x="170.6" y="157" width="7.5" height="15" fill="none" stroke="#939eab"/>
+    <text x="14" y="169"><tspan fill="#8dbfad">root@vm01</tspan>:<tspan fill="#91b6e1">/srv/api</tspan># </text>
+  </g>
+</g>
+</svg>

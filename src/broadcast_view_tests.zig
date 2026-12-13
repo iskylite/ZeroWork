@@ -88,8 +88,15 @@ test "broadcast view owns member text and selects only an enabled recipient thro
     try f.init();
     defer f.deinit();
     try f.show(2);
-    try std.testing.expectEqualStrings("", f.view.minimum.getText().?.content);
+    try std.testing.expectEqualStrings("仅同步 Shell 输入，不广播内置指令。", f.view.minimum.getText().?.content);
+    try std.testing.expectEqualStrings("已关闭", f.view.summary.getText().?.content);
+    try std.testing.expectApproxEqAbs(@as(f32, 234), f.view.root.globalRect().h, 0.5);
     try std.testing.expectEqualStrings("copied-member", f.view.current.?.snapshot.members[0].name);
+    var snapshot = f.view.current.?.snapshot;
+    snapshot.running = true;
+    try f.view.show(snapshot, f.anchor);
+    f.frame();
+    try std.testing.expectEqualStrings("2/2 已开启", f.view.summary.getText().?.content);
     const check = find(f.cx.root.?, "group.broadcast.member.2.select").?;
     const rect = check.globalRect();
     f.cx.handleClick(rect.x + rect.w / 2, rect.y + rect.h / 2);
@@ -163,6 +170,7 @@ test "mascot broadcast remains actionable on each side of the function rail" {
         f.frame();
         const rail = m.toolFootprint().?.bounds;
         const panel = f.view.chrome.globalRect();
+        try std.testing.expectApproxEqAbs(@as(f32, 234), panel.h, 0.5);
         try std.testing.expect(f.view.open.peek() and f.view.chrome.getOpacity() >= 0.99);
         if (side == 1) try std.testing.expect(panel.x + panel.w + 11.9 < rail.x) else try std.testing.expect(panel.x >= rail.x + rail.w + 11.9);
     }

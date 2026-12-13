@@ -44,6 +44,7 @@ pub const Scope = union(enum) {
 pub const ScopeChoice = struct { label: []const u8, scope: Scope };
 pub const Task = struct {
     target: Target,
+    pty: bool = false,
     direction: backend.Direction,
     name: []const u8,
     owner_label: []const u8 = "",
@@ -152,6 +153,18 @@ pub fn failureLabel(failure: backend.Failure) []const u8 {
     };
 }
 pub fn progressDetail(progress: backend.Progress) []const u8 {
+    if (progress.pty_failure) |code| {
+        if (std.mem.eql(u8, code, "PythonUnavailable")) return "当前主机没有可用的 Python 3";
+        if (std.mem.eql(u8, code, "PathAlreadyExists")) return "目标已存在，未覆盖原文件";
+        if (std.mem.eql(u8, code, "FileChanged")) return "传输期间源文件已变化";
+        if (std.mem.eql(u8, code, "NotRegularFile")) return "终端通道仅支持普通文件";
+        if (std.mem.eql(u8, code, "NoSpaceLeft")) return "目标磁盘空间不足";
+        if (std.mem.eql(u8, code, "InvalidPath")) return "文件路径无效";
+        if (std.mem.eql(u8, code, "TransferTargetChanged")) return "终端状态已变化，请重新发起传输";
+        if (std.mem.eql(u8, code, "HandshakeTimeout")) return "助手启动超时，请检查当前 Shell 和 Python 3";
+        if (std.mem.eql(u8, code, "ConnectionLost")) return "连接已断开，请检查目标文件后再重试";
+        if (std.mem.endsWith(u8, code, "Timeout")) return "终端传输超时，请检查目标文件后再重试";
+    }
     if (progress.startup_failure) |problem| return problem.message();
     if (progress.failure) |failure| return failureLabel(failure);
     if (progress.binding_wait and progress.state == .queued) return "正在建立传输连接";
@@ -202,7 +215,7 @@ fn copyScope(a: std.mem.Allocator, scope: Scope) !Scope {
     };
 }
 fn taskEql(a: Task, b: Task) bool {
-    if (!same(a.target, b.target) or a.direction != b.direction or a.phase != b.phase or
+    if (!same(a.target, b.target) or a.direction != b.direction or a.pty != b.pty or a.phase != b.phase or
         a.done_bytes != b.done_bytes or a.total_bytes != b.total_bytes or a.speed_bps != b.speed_bps or a.remaining_seconds != b.remaining_seconds or
         a.can_resume != b.can_resume or a.can_reveal != b.can_reveal or a.can_dismiss != b.can_dismiss or a.reading_source != b.reading_source) return false;
     inline for (.{ "name", "owner_label", "local_path", "remote_path", "route", "status_detail", "options", "events", "event_summary" }) |field| {
@@ -309,8 +322,13 @@ const batch_controls = [_]struct { action: TaskAction, kind: @FieldType(Control,
     .{ .action = .dismiss, .kind = .batch_dismiss, .label = "删除所选任务记录", .id = "transfer.batch.dismiss", .icon = "trash-2" },
 };
 
+fn taskAllows(task_: Task, action: TaskAction) bool {
+    if (task_.pty and action != .cancel and action != .dismiss and !(action == .reveal and task_.direction == .download)) return false;
+    return allows(task_.phase, action);
+}
+
 fn batchAllows(task_: Task, action: TaskAction) bool {
-    return task_.target.owner != null and allows(task_.phase, action) and
+    return task_.target.owner != null and taskAllows(task_, action) and
         (action != .resume_transfer or task_.can_resume) and (action != .dismiss or task_.can_dismiss);
 }
 
@@ -351,7 +369,7 @@ const Control = struct {
                     p.fail(err);
                     return;
                 };
-                p.event_view.?.show(task_.target.job, entries, anchor) catch |err| p.fail(err);
+                p.event_view.?.showForSession(task_.target.job, if (task_.target.owner) |owner| @backingInt(owner.session_id) else null, entries, anchor) catch |err| p.fail(err);
             },
             .copy_path, .copy_local_path => {
                 const task_ = p.task(self.target.?) orelse return;
@@ -521,7 +539,7 @@ pub const Panel = struct {
         @import("floating_input.zig").protect(cx, p.root);
         p.root.meta.ownership.meta.test_id = "transfer.manager";
         if (!native_window and !tray) {
-            p.root.setStyleInline(cx.allocator, .{ .position = .absolute, .inset = .{ .top = .{ .px = 46 }, .right = .{ .px = 14 } } });
+            p.root.setStyleInline(cx.allocator, .{ .padding = .{ .top = 17, .left = 14, .right = 14, .bottom = 6 }, .position = .absolute, .inset = .{ .top = .{ .px = 46 }, .right = .{ .px = 14 } } });
             p.floating = try @import("floating_surface.zig").Surface.mount(cx, scope, p.root, .{ .close = cx.on(Panel, p, closeGlobal), .outside_click = true, .group = @import("floating_surface.zig").workspace_popup });
         }
         p.root.setDisplay(.none);
@@ -667,7 +685,7 @@ pub const Panel = struct {
         list.container.setStyleInline(cx.allocator, S.viewport());
         p.list.content.style.padding.right = if (tray) 0 else S.list_scroll_gutter;
         try p.root.appendChild(cx.allocator, list.container);
-        try p.root.appendChild(cx.allocator, try ui.box(cx, S.gap(if (tray) 0 else 6), .{}));
+        try p.root.appendChild(cx.allocator, try ui.box(cx, S.gap(if (native_window) 6 else 0), .{}));
         p.foot = try ui.box(cx, if (native_window or window) S.row(32, 6) else S.v3Footer(), .{});
         try p.root.appendChild(cx.allocator, p.foot);
         p.footer_label = try p.label(p.foot, "", 10.5, 400, true);
@@ -1061,7 +1079,8 @@ pub const Panel = struct {
         try upper.appendChild(cx.allocator, actions);
         // Successful uploads have no local reveal action; their single copy
         // action below matches the HTML card and avoids duplicate copy icons.
-        if (!(task_.phase == .succeeded and task_.direction == .upload)) {
+        const primary_visible = if (task_.pty) taskAllows(task_, .reveal) else !(task_.phase == .succeeded and task_.direction == .upload);
+        if (primary_visible) {
             if (primaryAction(task_.phase)) |action| {
                 _ = try self.button(actions, scope, actionLabel(action, task_.direction), "transfer.task.primary", actionIcon(action, task_.direction), .{ .panel = self, .target = task_.target, .action = action }, !self.actionAvailable(task_.target) or (action == .resume_transfer and !task_.can_resume) or (action == .reveal and !self.canReveal(task_.target)), 24);
             } else if (allows(task_.phase, .pause)) {
@@ -1139,14 +1158,22 @@ pub const Panel = struct {
         detail_ext.hit_shape = .{ .rounded_rect = 10 };
         detail_ext.clip_shape = .{ .rounded_rect = 10 };
         tip.content.meta.ownership.meta.test_id = "transfer.task.detail_popup";
-        const identity_text = try std.fmt.allocPrint(cx.allocator, "任务 #{d} · {s}", .{ task_.target.job, task_.owner_label });
+        tip.content.setStyleInline(cx.allocator, .{ .width = .fill(), .direction = .column, .gap = 8 });
+        const heading = try ui.box(cx, S.hoverDetailField(), .{});
+        try tip.content.appendChild(cx.allocator, heading);
+        const filename = try self.detailLabel(heading, task_.name, false, false, "transfer.detail.name");
+        if (filename.getText()) |old| {
+            var style = old;
+            style.font_size = 13;
+            style.font_weight = 600;
+            filename.setText(style);
+        }
+        const identity_text = try std.fmt.allocPrint(cx.allocator, "任务 #{d}", .{task_.target.job});
         defer cx.allocator.free(identity_text);
-        const detail_identity = try self.detailLabel(tip.content, identity_text, false, true, "transfer.detail.identity");
-        detail_identity.setStyleInline(cx.allocator, S.hoverDetailIdentity());
-        const filename_group = try ui.box(cx, S.hoverDetailField(), .{});
-        try tip.content.appendChild(cx.allocator, filename_group);
-        _ = try self.detailLabel(filename_group, "文件名", false, true, "transfer.detail.label");
-        _ = try self.detailLabel(filename_group, task_.name, false, false, "transfer.detail.name");
+        const detail_identity = try self.detailLabel(heading, identity_text, false, true, "transfer.detail.identity");
+        detail_identity.setStyleInline(cx.allocator, .{ .width = .{ .fit = .{} }, .flex = 0, .flex_shrink = 0 });
+        if (task_.owner_label.len != 0) _ = try self.detailLabel(tip.content, task_.owner_label, false, true, "transfer.detail.owner");
+        try tip.content.appendChild(cx.allocator, try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 1 }, .background = S.theme.current().well_border, .flex_shrink = 0 }, .{}));
         try self.detailField(tip.content, "本地路径", task_.local_path, "transfer.detail.local", scope, task_.target, true);
         try self.detailField(tip.content, "远程路径", task_.remote_path, "transfer.detail.remote", scope, task_.target, false);
         if (task_.options.len != 0) {
@@ -1248,10 +1275,10 @@ pub const Panel = struct {
         var style = S.text(11, 400, secondary);
         style.use_monospace_font = mono;
         style.line_height = 16.0 / 11.0;
-        style.wrap = .word;
+        style.wrap = .char;
         const node = try ui.text(self.cx, "", style);
         try node.setTextContent(self.cx.allocator, value);
-        node.setStyleInline(self.cx.allocator, .{ .width = .fill(), .min_width = 0, .flex_shrink = 0 });
+        node.setStyleInline(self.cx.allocator, .{ .width = .fill(), .min_width = 0, .flex_shrink = 1 });
         node.meta.ownership.meta.test_id = test_id;
         try parent.appendChild(self.cx.allocator, node);
         return node;
@@ -1260,11 +1287,10 @@ pub const Panel = struct {
     fn detailField(self: *Panel, parent: *ui.Node, title: []const u8, value: []const u8, test_id: []const u8, scope: *ui.Scope, target: Target, local: bool) !void {
         const group = try ui.box(self.cx, S.hoverDetailField(), .{});
         try parent.appendChild(self.cx.allocator, group);
-        const heading = try ui.box(self.cx, S.row(24, 6), .{});
-        try group.appendChild(self.cx.allocator, heading);
-        _ = try self.detailLabel(heading, title, false, true, "transfer.detail.label");
-        const copy_button = if (value.len != 0) try self.button(heading, scope, if (local) "复制本地路径" else "复制远程路径", if (local) "transfer.detail.copy_local" else "transfer.detail.copy_remote", "copy", .{ .panel = self, .target = target, .kind = if (local) .copy_local_path else .copy_path }, false, 24) else null;
+        const caption = try self.detailLabel(group, title, false, true, "transfer.detail.label");
+        caption.setStyleInline(self.cx.allocator, .{ .width = .{ .px = 60 }, .flex_shrink = 0 });
         const path = try self.detailLabel(group, if (value.len != 0) value else "未提供", true, false, test_id);
+        const copy_button = if (value.len != 0) try self.button(group, scope, if (local) "复制本地路径" else "复制远程路径", if (local) "transfer.detail.copy_local" else "transfer.detail.copy_remote", "copy", .{ .panel = self, .target = target, .kind = if (local) .copy_local_path else .copy_path }, false, 24) else null;
         if (value.len != 0) {
             // Clicking the path acknowledges on its adjacent copy button too.
             _ = ui.clickable(path, copy_button.?.behavior.events.on_click.?);
@@ -1429,7 +1455,7 @@ pub const Panel = struct {
     }
     pub fn perform(self: *Panel, target: Target, action: TaskAction) !void {
         const task_ = self.task(target) orelse return error.StaleTask;
-        if (!allows(task_.phase, action)) return error.ActionUnavailable;
+        if (!taskAllows(task_, action)) return error.ActionUnavailable;
         if (action == .resume_transfer and !task_.can_resume) return error.ActionUnavailable;
         if (action == .reveal and self.options.presentation != .window and !self.canReveal(target)) return error.ActionUnavailable;
         if (action == .dismiss and !task_.can_dismiss) return error.ActionUnavailable;
@@ -1610,7 +1636,7 @@ pub const Panel = struct {
             const original = manager.sourceName(i) orelse "";
             const name = spec.rename orelse std.fs.path.basename(original);
             const display_name = if (spec.sources.len > 1) try std.fmt.allocPrint(a, "{s} 等{d}个文件", .{ name, spec.sources.len }) else name;
-            row.* = .{ .target = .{ .job = p.job, .attempt = p.attempt, .owner = if (self.callbacks.?.owner) |resolve| resolve(self.callbacks.?.context, p.job) else if (session == 0) null else .{ .session_id = @fromBackingInt(session) } }, .direction = spec.direction, .name = display_name, .owner_label = if (session == 0) "归属未知" else try std.fmt.allocPrint(a, "会话 #{d}", .{session}), .local_path = if (spec.direction == .upload) original else try std.fs.path.join(a, &.{ spec.local_dir, name }), .remote_path = if (spec.direction == .download) original else try std.fs.path.join(a, &.{ spec.remote_dir, name }), .phase = if (p.job_cleanup == .unknown) .cleanup_unknown else if (p.state == .failed and p.failure == .checksum) .checksum_failed else std.meta.stringToEnum(Phase, @tagName(p.state)).?, .done_bytes = p.done_bytes, .total_bytes = if (p.total_bytes == 0 and p.state != .succeeded) null else p.total_bytes, .speed_bps = p.speed_bps, .status_detail = progressDetail(p), .route = if (self.callbacks.?.metadata) |call| call(self.callbacks.?.context, p.job) else "", .options = try std.fmt.allocPrint(a, "断点续传 {s} · MD5 {s}", .{ if (spec.resume_transfer) "开" else "关", if (spec.md5_check) "开" else "关" }) };
+            row.* = .{ .target = .{ .job = p.job, .attempt = p.attempt, .owner = if (self.callbacks.?.owner) |resolve| resolve(self.callbacks.?.context, p.job) else if (session == 0) null else .{ .session_id = @fromBackingInt(session) } }, .direction = spec.direction, .name = display_name, .owner_label = if (session == 0) "归属未知" else try std.fmt.allocPrint(a, "会话 #{d}", .{session}), .local_path = if (spec.direction == .upload) original else try std.fs.path.join(a, &.{ spec.local_dir, name }), .remote_path = if (spec.direction == .download) original else try std.fs.path.join(a, &.{ spec.remote_dir, name }), .phase = if (p.job_cleanup == .unknown) .cleanup_unknown else if (p.state == .failed and p.failure == .checksum) .checksum_failed else std.meta.stringToEnum(Phase, @tagName(p.state)).?, .done_bytes = p.done_bytes, .total_bytes = if (p.total_bytes == 0 and p.state != .succeeded) null else p.total_bytes, .speed_bps = p.speed_bps, .status_detail = progressDetail(p), .route = if (self.callbacks.?.metadata) |call| call(self.callbacks.?.context, p.job) else "", .options = if (p.pty) "终端通道 · SHA-256" else try std.fmt.allocPrint(a, "断点续传 {s} · MD5 {s}", .{ if (spec.resume_transfer) "开" else "关", if (spec.md5_check) "开" else "关" }) };
             if (p.state == .running) if (p.verification) |verification| {
                 row.phase = .verifying;
                 row.speed_bps = 0;
@@ -1643,6 +1669,20 @@ pub const Panel = struct {
             }
             if (self.callbacks.?.owner_label) |read_label| row.owner_label = try std.fmt.allocPrint(a, "{s} #{d}", .{ read_label(self.callbacks.?.context, p.job), session });
             row.event_summary = try std.fmt.allocPrint(a, "{d} 条状态事件 · 当前尝试 {d} · {s}", .{ manager.jobs.items[i].event_count, p.attempt, phaseLabel(row.phase) });
+            row.pty = p.pty;
+            if (p.pty) {
+                // The peer's host:cwd is only a display hint. Copy a path
+                // usable in that shell without the host prefix or UI labels.
+                const separator = std.mem.indexOf(u8, spec.remote_dir, ":/");
+                const remote_name = if (spec.direction == .download) original else name;
+                if (separator) |pos| {
+                    row.owner_label = try std.fmt.allocPrint(a, "{s} #{d}", .{ spec.remote_dir[0..pos], session });
+                    row.remote_path = if (std.fs.path.isAbsolute(remote_name)) remote_name else try std.fs.path.join(a, &.{ spec.remote_dir[pos + 1 ..], remote_name });
+                } else {
+                    row.owner_label = try std.fmt.allocPrint(a, "当前终端 #{d}", .{session});
+                    row.remote_path = remote_name;
+                }
+            }
             row.can_resume = manager.canResume(p.job);
             row.can_reveal = if (self.callbacks.?.can_reveal) |read_capability| read_capability(self.callbacks.?.context, p.job) else false;
             row.can_dismiss = if (self.callbacks.?.can_dismiss) |read_capability| read_capability(self.callbacks.?.context, p.job) else manager.canDismiss(p.job);
@@ -1767,11 +1807,16 @@ pub const Panel = struct {
         var width = @max(@as(f32, 1), @min(desired_width, bounds.w - 24));
         var list_height: f32 = 0;
         for (p.visible.items, 0..) |_, i| list_height += itemHeight(i, p);
-        if (list_height == 0) list_height = 100;
+        const empty_list_height = 100;
+        const empty_chrome = 62;
+        if (list_height == 0) list_height = empty_list_height;
         const max_height = @max(@as(f32, 1), @min(bounds.h - 24, @as(f32, 578)));
         const failure_height: f32 = if (p.failure.style.display != .none) @max(@as(f32, 24), p.failure.globalRect().h) else 0;
         const notice_height: f32 = if (p.notice.parent.?.style.display != .none) @max(@as(f32, 36), p.notice.parent.?.globalRect().h) else 0;
-        const chrome: f32 = if (global) 156 else 112;
+        // 90px through the status row and 6px below the final 84px row slot.
+        var chrome: f32 = if (p.counts.hasTasks()) 96 else empty_chrome;
+        if (p.search_node.style.display != .none) chrome += 30;
+        if (p.filters_node.style.display != .none) chrome += @max(30, p.filters_node.globalRect().h);
         const presentation_cap: f32 = if (global) 578 else 420;
         var height = @min(chrome + list_height + failure_height + notice_height, @min(presentation_cap, max_height));
         var top: f32 = 46;
@@ -1785,7 +1830,7 @@ pub const Panel = struct {
                         p.hide();
                         return .done;
                     };
-                    break :blk placement.lateralPanelRect(bounds, footprint.bounds, r, width, height, 288, 166) orelse {
+                    break :blk placement.lateralPanelRect(bounds, footprint.bounds, r, width, height, 288, empty_chrome + empty_list_height) orelse {
                         p.hide();
                         return .done;
                     };
@@ -1921,7 +1966,6 @@ fn actionLabel(action: TaskAction, direction: backend.Direction) []const u8 {
 fn eventText(a: std.mem.Allocator, manager: *const backend.Manager, progress: backend.Progress) ![]const u8 {
     var output: std.Io.Writer.Allocating = .init(a);
     defer output.deinit();
-    try output.writer.print("任务 #{d} · 会话 #{d}\n", .{ progress.job, manager.sessionId(progress.job) orelse 0 });
     const history = manager.eventHistory(progress.job) orelse &.{};
     if (history.len > 0 and history[0].sequence > 1) try output.writer.writeAll("仅保留最近 32 条状态事件\n");
     for (history) |event| {
@@ -1930,12 +1974,13 @@ fn eventText(a: std.mem.Allocator, manager: *const backend.Manager, progress: ba
             try output.writer.print("{d:0>2}:{d:0>2}:{d:0>2} UTC  ", .{ seconds / 3600, (seconds / 60) % 60, seconds % 60 });
         }
         const state = if (event.attempt == 0 and event.state == .queued) "入队" else phaseLabel(std.meta.stringToEnum(Phase, @tagName(event.state)).?);
-        try output.writer.print("{s} · 尝试 {d}", .{ state, event.attempt });
+        try output.writer.writeAll(state);
+        if (event.attempt > 1) try output.writer.print(" · 尝试 {d}", .{event.attempt});
         if (event.binding_wait and event.state == .queued) try output.writer.writeAll(" · 等待连接");
         if (event.conflict_waiting) try output.writer.writeAll(" · 等待处理同名冲突");
         if (event.startup_failure) |problem| {
             try output.writer.print(" · {s}（{s}） · 阶段：{s}", .{ problem.message(), problem.code(), problem.stageLabel() });
-        } else if (event.failure) |failure| try output.writer.print(" · {s}", .{failureLabel(failure)});
+        } else if (event.failure) |failure| try output.writer.print(" · {s}", .{if (progress.pty) progressDetail(progress) else failureLabel(failure)});
         if (event.verification) |verification| try output.writer.print(" · {s}", .{switch (verification) {
             .pending => "等待校验",
             .reading => "正在校验",

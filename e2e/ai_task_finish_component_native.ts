@@ -35,7 +35,7 @@ for(const fixture of selectedFixtures){
  try{
   await h.waitForServerReady(10000);await h.resizeWindow(fixture.width,240);
   const row=await visible('ai.task_finish'),title=await visible('ai.task_finish.title');
-  assert.equal(text(title),fixture.state==='working'?'执行仍在进行':fixture.state==='cleanup_pending'?'清理待核实':'任务已结束');
+  assert.equal(text(title),fixture.state==='working'?'执行仍在进行':fixture.state==='cleanup_pending'?'关闭结果待核实':'任务已结束');
   assert(row.rect.x>=0&&row.rect.y>=0&&row.rect.x+row.rect.w<=fixture.width+.5&&row.rect.y+row.rect.h<=240);
   const working=fixture.state==='working';
   const viewport=await visible(working?'ai.task_finish.session_tag':'ai.task_finish.resources_viewport');
@@ -45,7 +45,7 @@ for(const fixture of selectedFixtures){
   if(fixture.decision){
    const keep=await visible('ai.task_finish.keep'),close=await visible('ai.task_finish.close');
    for(const button of [keep,close]){
-    assert.equal(button.rect.h,28);
+    assert.equal(button.rect.h,26);
     assert(button.rect.x>=row.rect.x&&button.rect.x+button.rect.w<=row.rect.x+row.rect.w+.5);
     assert(button.rect.y>=row.rect.y&&button.rect.y+button.rect.h<=row.rect.y+row.rect.h+.5);
    }
@@ -62,11 +62,11 @@ for(const fixture of selectedFixtures){
     }else{
      assert(viewport.rect.y>=title.rect.y+title.rect.h);
      assert(Math.abs(viewport.rect.x-title.rect.x)<=.5,JSON.stringify({viewport:viewport.rect,title:title.rect,row:row.rect}));
-     assert.equal(row.rect.h,66);
+     assert.equal(row.rect.h,68);
     }
    }
    if(working)for(const action of ['stop','takeover']){
-    const button=await visible(`ai.task_finish.${action}`);assert.equal(button.rect.h,28);
+    const button=await visible(`ai.task_finish.${action}`);assert.equal(button.rect.h,26);
     assert(button.rect.x>=row.rect.x&&button.rect.x+button.rect.w<=row.rect.x+row.rect.w+.5);
     if(fixture.long)assert(button.rect.y>=title.rect.y+title.rect.h);
     else assert(button.rect.y<=title.rect.y&&button.rect.y+button.rect.h>=title.rect.y+title.rect.h);
@@ -89,7 +89,7 @@ for(const fixture of selectedFixtures){
    await h.resizeWindow(600,240);
    await h.waitFor(async()=>(await visible('ai.task_finish')).rect.h===46||null,10000);
    await h.resizeWindow(fixture.width,240);
-   await h.waitFor(async()=>(await visible('ai.task_finish')).rect.h===66||null,10000);
+   await h.waitFor(async()=>(await visible('ai.task_finish')).rect.h===68||null,10000);
   }
   if(fixture.decision){
    assert((await h.clickTestId(`ai.task_finish.${fixture.decision}`)).ok);

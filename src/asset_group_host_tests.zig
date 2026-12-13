@@ -145,7 +145,7 @@ const Fixture = struct {
     }
 };
 
-test "asset group host create follows exact Figma geometry and acknowledges an actual disk commit" {
+test "asset group host create follows SVG geometry and acknowledges an actual disk commit" {
     var f: Fixture = undefined;
     try f.init();
     defer f.deinit();
@@ -153,19 +153,19 @@ test "asset group host create follows exact Figma geometry and acknowledges an a
     f.settle();
     const r = f.view.dialog.globalRect();
     try std.testing.expectEqual(@as(f32, 320), r.w);
-    try std.testing.expectEqual(@as(f32, 135), r.h);
+    try std.testing.expectEqual(@as(f32, 166), r.h);
     try std.testing.expect(f.view.summary.style.display == .none);
     try std.testing.expect(f.view.helper.style.display == .none);
     try std.testing.expect(f.view.notice.style.display == .none);
-    try std.testing.expectApproxEqAbs(r.y + 53, f.view.input.input_container.globalRect().y, 0.1);
-    try std.testing.expectEqual(@as(f32, 296), f.view.input.input_container.globalRect().w);
+    try std.testing.expectApproxEqAbs(r.y + 74, f.view.input.input_container.globalRect().y, 0.1);
+    try std.testing.expectEqual(@as(f32, 288), f.view.input.input_container.globalRect().w);
     try std.testing.expectEqual(@as(f32, 32), f.view.input.input_container.globalRect().h);
-    try std.testing.expectApproxEqAbs(r.y + 93, f.view.primary.globalRect().y, 0.1);
+    try std.testing.expectApproxEqAbs(r.y + 122, f.view.primary.globalRect().y, 0.1);
     try std.testing.expectEqual(@as(usize, 0), f.registry.groups.len);
     f.view.value.set(" 数据库 ");
     f.enter(f.view.primary);
     try std.testing.expectEqual(Group.Mode.created, f.view.mode);
-    try std.testing.expectEqual(@as(f32, 130), f.view.dialog.globalRect().h);
+    try std.testing.expectEqual(@as(f32, 128), f.view.dialog.globalRect().h);
     try std.testing.expectEqual(@as(usize, 1), f.registry.groups.len);
     try std.testing.expectEqualStrings("数据库", f.registry.groups[0].name);
     var loaded = try store.loadHosts(std.testing.io, f.tmp.dir, a, "hosts.toml");
@@ -349,7 +349,7 @@ test "asset group host preset colors preview a draft cancel cleanly and persist 
     const reference = legacy.group.?;
     try f.view.show(.color, try f.snapshot(reference));
     f.settle();
-    try std.testing.expectEqual(@as(f32, 243), f.view.dialog.globalRect().h);
+    try std.testing.expectEqual(@as(f32, 271), f.view.dialog.globalRect().h);
     try std.testing.expect(f.view.palette.buttons[1].behavior.interaction.a11y.?.pressed);
     f.click(f.view.palette.buttons[4]);
     try std.testing.expectEqualStrings("#67b88b", f.view.value.peek());

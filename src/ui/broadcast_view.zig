@@ -30,6 +30,7 @@ pub const View = struct {
     open: *ui.Signal(bool),
     content: *ui.Node,
     control: *ui.Node,
+    summary: *ui.Node = undefined,
     minimum: *ui.Node = undefined,
     close_hint: *ui.Signal([]const u8) = undefined,
     control_label: *ui.Signal([]const u8),
@@ -68,6 +69,9 @@ pub const View = struct {
         try head.appendChild(cx.allocator, try S.theme.icon(cx, ui.icons.get("radio").?, "accent_ink", .{ .width = .{ .px = 16 }, .height = .{ .px = 16 } }));
         try head.appendChild(cx.allocator, try ui.textStyled(cx, S.titleText, "输入广播"));
         try head.appendChild(cx.allocator, try ui.spacer(cx));
+        self.summary = try ui.text(cx, "", .{ .font_size = 11, .font_weight = 500, .color = S.theme.current().fg_2 });
+        self.summary.meta.ownership.meta.test_id = "group.broadcast.summary";
+        try head.appendChild(cx.allocator, self.summary);
         const close = try ui.widgets.Button(.{ .icon_only = true, .icon_asset = ui.icons.x, .variant = .ghost, .a11y_label = "收起广播信息", .base_style = try S.theme.paintSignal(@FieldType(ui.widgets.ControlShellConfig, "style"), cx, self.scope, S.close, .{}), .hover_style = try S.theme.paintSignal(?@FieldType(ui.widgets.ControlShellConfig, "style"), cx, self.scope, S.controlHover, .{false}), .on_click = cx.on(View, self, hide) }).mount(self.scope, cx);
         close.meta.ownership.meta.test_id = "group.broadcast.close";
         self.close_hint = try self.scope.createText("收起广播信息", .{});
@@ -92,7 +96,7 @@ pub const View = struct {
         self.control.meta.ownership.meta.test_id = "group.broadcast.accept";
         try footer.appendChild(cx.allocator, self.control);
         try self.root.appendChild(cx.allocator, footer);
-        try @import("compact_overlay_layout.zig").mount(cx, self.scope, self.root, scroll.container, scroll.content, S.fixed_height, S.maximum_height - S.fixed_height, null, 0);
+        if (mascot == null) try @import("compact_overlay_layout.zig").mount(cx, self.scope, self.root, scroll.container, scroll.content, S.fixed_height, S.maximum_height - S.fixed_height, null, 0);
         try scope.createEffect(.{ .view = self, .publication = try cx.themeSignal(scope) }, struct {
             fn paint(ctx: anytype) void {
                 _ = ctx.publication.get();
@@ -116,7 +120,7 @@ pub const View = struct {
         self.control_style.set(S.control(true));
         self.control_hover.set(S.controlHover(true));
         self.disabled.set(!snapshot.running and !snapshot.can_enable);
-        try self.minimum.setTextContent(self.cx.allocator, if (!snapshot.running and !snapshot.can_enable) "没有在线可写会话" else "");
+        try self.minimum.setTextContent(self.cx.allocator, if (!snapshot.running and !snapshot.can_enable) "没有在线可写会话" else "仅同步 Shell 输入，不广播内置指令。");
         self.close_hint.set(if (snapshot.running) "收起广播信息，广播继续" else "收起广播信息");
         if (!self.open.peek()) self.requested = true;
         self.root.markLayoutDirty();
@@ -188,11 +192,14 @@ pub const View = struct {
         for (snapshot.members) |member| if (member.selected) {
             count += 1;
         };
-        const summary = try ui.textStyled(self.cx, S.secondaryText, try std.fmt.allocPrint(self.current.?.arena.allocator(), "{s} · {s} · {d} 个参与会话", .{ snapshot.name, if (snapshot.running) @as([]const u8, "已开启") else "已关闭", count }));
-        summary.setStyleInline(self.cx.allocator, .{ .width = .fill(), .height = .{ .px = 16 }, .min_width = 0 });
-        summary.meta.ownership.meta.test_id = "group.broadcast.summary";
-        try self.content.appendChild(self.cx.allocator, summary);
-        const members = try ui.box(self.cx, .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .gap = 7, .flex_shrink = 0 }, .{});
+        var buffer: [64]u8 = undefined;
+        try self.summary.setTextContent(self.cx.allocator, if (snapshot.running) try std.fmt.bufPrint(&buffer, "{d}/{d} 已开启", .{ count, snapshot.members.len }) else "已关闭");
+        self.summary.setTextColor(if (snapshot.running) S.theme.current().ok_ink else S.theme.current().fg_2);
+        if (snapshot.running) S.theme.bindInk(self.summary, "ok_ink") else S.theme.bindInk(self.summary, "fg_2");
+        const group = try ui.textStyled(self.cx, S.groupName, snapshot.name);
+        group.setStyleInline(self.cx.allocator, .{ .width = .fill(), .height = .{ .px = 16 }, .min_width = 0 });
+        try self.content.appendChild(self.cx.allocator, group);
+        const members = try ui.box(self.cx, .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .gap = 4, .flex_shrink = 0 }, .{});
         for (snapshot.members) |member| {
             const row = try ui.boxStyled(self.cx, S.memberPaint, .{});
             row.meta.ownership.meta.test_id = try std.fmt.allocPrint(self.current.?.arena.allocator(), "group.broadcast.member.{d}", .{member.id});
@@ -205,7 +212,7 @@ pub const View = struct {
             const dot = try ui.box(self.cx, .{ .width = .{ .px = 5 }, .height = .{ .px = 5 }, .background = if (member.available) S.theme.current().ok_ink else S.theme.current().fg_3, .border = .{ .radius = 3 }, .flex_shrink = 0 }, .{});
             dot.meta.per_frame.hooks.on_theme = if (member.available) onlineDot else unavailableDot;
             try row.appendChild(self.cx.allocator, dot);
-            const identity = try ui.box(self.cx, .{ .width = .fill(), .flex = 1, .min_width = 0, .direction = .column, .gap = 3 }, .{});
+            const identity = try ui.box(self.cx, .{ .width = .fill(), .flex = 1, .min_width = 0, .direction = .column, .gap = 1 }, .{});
             const name = try ui.textStyled(self.cx, S.memberName, member.name);
             name.setStyleInline(self.cx.allocator, .{ .width = .fill(), .height = .{ .px = 16 }, .min_width = 0 });
             try identity.appendChild(self.cx.allocator, name);
@@ -213,8 +220,7 @@ pub const View = struct {
             endpoint.setStyleInline(self.cx.allocator, .{ .width = .fill(), .height = .{ .px = 14 }, .min_width = 0 });
             try identity.appendChild(self.cx.allocator, endpoint);
             try row.appendChild(self.cx.allocator, identity);
-            const state = if (!member.available) member.unavailable_reason else if (member.source) (if (member.selected) "当前 · 参与" else "当前 · 未参与") else if (member.selected) "参与" else "未参与";
-            try row.appendChild(self.cx.allocator, try ui.textStyled(self.cx, S.memberState, state));
+            if (!member.available or member.source) try row.appendChild(self.cx.allocator, try ui.textStyled(self.cx, S.secondaryText, if (member.available) "当前" else member.unavailable_reason));
             try members.appendChild(self.cx.allocator, row);
             if (self.focus_member == member.id) {
                 self.cx.setFocus(check);
@@ -222,11 +228,6 @@ pub const View = struct {
             }
         }
         try self.content.appendChild(self.cx.allocator, members);
-        const note_box = try ui.boxStyled(self.cx, S.notePaint, .{});
-        const note = try ui.textStyled(self.cx, S.noteText, "已开启的会话之间同步 Shell 输入，内置指令不广播。卡片按钮独立控制自身，底栏可批量控制；新增或重连会话可直接单独开启。");
-        note.setStyleInline(self.cx.allocator, .{ .width = .fill() });
-        try note_box.appendChild(self.cx.allocator, note);
-        try self.content.appendChild(self.cx.allocator, note_box);
     }
     pub fn dismiss(self: *View) void {
         self.requested = false;
@@ -240,7 +241,8 @@ pub const View = struct {
     }
     fn docked(self: *View) ?ui.ComputedRect {
         const m = self.mascot orelse return null;
-        return m.workspacePanelRect(m.slot(.broadcast).globalRect(), S.width, S.maximum_height, 272, 155);
+        const height = @min(S.maximum_height, S.fixed_height + self.content.globalRect().h);
+        return m.workspacePanelRect(m.slot(.broadcast).globalRect(), S.width, @max(155, height), 272, 155);
     }
 
     fn anchorRect(raw: *anyopaque) ui.widgets.popover.AnchorRect {

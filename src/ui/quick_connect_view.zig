@@ -63,26 +63,23 @@ pub const View = struct {
     open: *ui.Signal(bool),
     title: *ui.Node,
     saved_area: *ui.Node,
-    result_label: *ui.Node,
     scroll: ui.widgets.ScrollAreaResult,
     empty_area: *ui.Node,
     empty_icon: *ui.Node = undefined,
     empty_search_icon: *ui.Node = undefined,
     empty_title: *ui.Node = undefined,
-    empty_help: *ui.Node = undefined,
     leading_spacer: *ui.Node,
     middle_spacer: *ui.Node,
     temporary_area: *ui.Node,
     notice: *ui.Node,
-    notice_title: *ui.Node,
-    notice_message: *ui.Node,
+    port_error: *ui.Node = undefined,
+    secondary_icon: *ui.Node = undefined,
     host_input: ui.widgets.input.InputResult,
     user_input: ui.widgets.input.InputResult,
     port_input: ui.widgets.input.InputResult,
     host_value: *ui.Signal([]const u8),
     user_value: *ui.Signal([]const u8),
     port_value: *ui.Signal([]const u8),
-    hint: *ui.Node,
     primary: *ui.Node,
     primary_hint: *ui.Signal([]const u8) = undefined,
     primary_hint_enabled: *ui.Signal(bool) = undefined,
@@ -111,7 +108,7 @@ pub const View = struct {
         const query = try scope.createText("", .{});
         const open = try scope.createSignal(bool, false);
         const self = try cx.allocator.create(View);
-        self.* = .{ .cx = cx, .scope = scope, .callbacks = callbacks, .root = undefined, .chrome = undefined, .body = undefined, .footer = undefined, .input = undefined, .clear = undefined, .query = query, .open = open, .title = undefined, .saved_area = undefined, .result_label = undefined, .scroll = undefined, .empty_area = undefined, .leading_spacer = undefined, .middle_spacer = undefined, .temporary_area = undefined, .notice = undefined, .notice_title = undefined, .notice_message = undefined, .host_input = undefined, .user_input = undefined, .port_input = undefined, .host_value = try scope.createText("", .{}), .user_value = try scope.createText("", .{}), .port_value = try scope.createText("22", .{}), .hint = undefined, .primary = undefined, .secondary = undefined, .primary_label = try scope.createText("连接所选主机", .{}), .secondary_label = try scope.createText("新建主机配置", .{}), .disabled = try scope.createSignal(bool, true), .failure = undefined, .colors = S.theme.current() };
+        self.* = .{ .cx = cx, .scope = scope, .callbacks = callbacks, .root = undefined, .chrome = undefined, .body = undefined, .footer = undefined, .input = undefined, .clear = undefined, .query = query, .open = open, .title = undefined, .saved_area = undefined, .scroll = undefined, .empty_area = undefined, .leading_spacer = undefined, .middle_spacer = undefined, .temporary_area = undefined, .notice = undefined, .host_input = undefined, .user_input = undefined, .port_input = undefined, .host_value = try scope.createText("", .{}), .user_value = try scope.createText("", .{}), .port_value = try scope.createText("22", .{}), .primary = undefined, .secondary = undefined, .primary_label = try scope.createText("连接", .{}), .secondary_label = try scope.createText("新建主机配置", .{}), .disabled = try scope.createSignal(bool, true), .failure = undefined, .colors = S.theme.current() };
         try scope.onCleanup(View, self, cleanup);
         const popup = try ui.widgets.Popover(.{ .group = @import("floating_surface.zig").workspace_popup, .open = open, .trigger = .manual, .anchor = .{ .virtual = .{ .ctx = self, .getRect = anchor } }, .position = .bottom_start, .offset = .{ .static = 0 }, .width = S.width, .max_width = S.width, .viewport_padding = 8, .constrain_width_to_viewport = true, .shift_main_axis = true, .size_policy = .fit_content, .close_on_escape = false, .on_open_change = cx.on(View, self, openChanged) }).mount(scope, cx);
         self.scope = popup.scope;
@@ -124,7 +121,7 @@ pub const View = struct {
         const header = try ui.box(cx, S.header(), .{});
         try self.chrome.appendChild(cx.allocator, header);
         try header.appendChild(cx.allocator, try ui.iconTint(cx, @import("quick_connect_icon.zig").asset, S.theme.current().accent, .{ .width = .{ .px = 18 }, .height = .{ .px = 18 }, .flex_shrink = 0 }));
-        self.title = try label(cx, header, "快速连接", 13, 700, false);
+        self.title = try label(cx, header, "快速连接", 13, 600, false);
         self.title.setStyleInline(cx.allocator, .{ .width = .fill(), .flex = 1, .min_width = 0 });
         const close = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.x, .icon_size = @as(f32, 16), .a11y_label = "关闭快速连接", .base_style = S.iconButton(), .on_click = cx.on(View, self, hide) }).mount(popup.scope, cx);
         close.meta.ownership.meta.test_id = "quick.close";
@@ -133,7 +130,7 @@ pub const View = struct {
         self.body = try ui.box(cx, S.body(), .{});
         try self.chrome.appendChild(cx.allocator, self.body);
         self.input = try ui.widgets.Input(.{ .value = query, .placeholder = "搜索本地终端、主机或输入 SSH 目标", .embedded = true, .leading_icon_asset = ui.icons.search, .on_change = cx.on(View, self, queryChanged), .on_submit = cx.on(View, self, inputSubmit) }).mountResult(popup.scope, cx);
-        tune(cx, &self.input, 40, 14);
+        tune(cx, &self.input, 36, 14);
         self.input.node.meta.ownership.meta.test_id = "quick.query";
         @import("search_glass.zig").bindInput(self.input);
         const query_row = try ui.box(cx, S.queryRow(), .{});
@@ -141,12 +138,10 @@ pub const View = struct {
         try self.body.appendChild(cx.allocator, query_row);
         self.saved_area = try ui.box(cx, S.column(), .{});
         try self.body.appendChild(cx.allocator, self.saved_area);
-        self.result_label = try label(cx, self.saved_area, "已保存的主机 · 0 个结果", 11, 400, true);
-        self.result_label.setStyleInline(cx.allocator, S.line(16));
         self.scroll = try ui.widgets.ScrollArea(.{ .direction = .vertical, .rubber_band_y = false }).mount(popup.scope, cx);
         self.scroll.container.meta.ownership.meta.test_id = "quick.results";
         self.scroll.container.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .px = S.row_height }, .flex_shrink = 0 });
-        self.scroll.content.setStyleInline(cx.allocator, S.column());
+        self.scroll.content.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .gap = S.row_gap, .flex_shrink = 0 });
         try self.saved_area.appendChild(cx.allocator, self.scroll.container);
         self.empty_area = try ui.box(cx, S.column(), .{});
         try self.body.appendChild(cx.allocator, self.empty_area);
@@ -156,16 +151,13 @@ pub const View = struct {
         self.empty_search_icon = try ui.iconTint(cx, ui.icons.search_x, S.theme.current().fg_2, .{ .width = .{ .px = 18 }, .height = .{ .px = 18 }, .flex_shrink = 0 });
         try empty_card.appendChild(cx.allocator, self.empty_icon);
         try empty_card.appendChild(cx.allocator, self.empty_search_icon);
-        const empty_title = try label(cx, empty_card, "未找到匹配的主机", 12, 500, false);
+        const empty_title = try label(cx, empty_card, "未找到匹配的主机", 13, 550, false);
         self.empty_title = empty_title;
         empty_title.meta.ownership.meta.test_id = "quick.empty.title";
         empty_title.setStyleInline(cx.allocator, .{ .height = .{ .px = 21 }, .flex_shrink = 0 });
-        const example = try label(cx, empty_card, "user@host:22", 12, 400, true);
-        example.setStyleInline(cx.allocator, .{ .height = .{ .px = 28 }, .padding = .{ .top = 5, .bottom = 5, .left = 12, .right = 12 }, .background = S.theme.current().surface_2, .border = .{ .radius = 6 }, .flex_shrink = 0 });
-        const empty_help = try label(cx, empty_card, "可修改关键词，或输入 user@host:port 临时连接。", 11, 400, true);
-        self.empty_help = empty_help;
-        empty_help.meta.ownership.meta.test_id = "quick.empty.help";
-        empty_help.setStyleInline(cx.allocator, .{ .height = .{ .px = 16 }, .max_width = 460, .flex_shrink = 0 });
+        var example_style = S.text(11, 400, true);
+        example_style.use_monospace_font = true;
+        try empty_card.appendChild(cx.allocator, try ui.text(cx, "user@host:22", example_style));
         const clear = try ui.widgets.Button(.{ .icon_only = true, .icon_asset = ui.icons.x, .icon_size = @as(f32, 16), .variant = .secondary, .a11y_label = "清空搜索", .base_style = S.clearButton(), .on_click = cx.on(View, self, clearSearch) }).mount(popup.scope, cx);
         clear.setStyleInline(cx.allocator, S.clearPlacement());
         clear.meta.ownership.meta.test_id = "quick.clear";
@@ -175,21 +167,17 @@ pub const View = struct {
         try query_row.appendChild(cx.allocator, clear);
         self.temporary_area = try ui.box(cx, S.column(), .{});
         try self.body.appendChild(cx.allocator, self.temporary_area);
-        self.notice = try ui.box(cx, S.notice(false), .{});
-        try self.temporary_area.appendChild(cx.allocator, self.notice);
-        self.notice_title = try label(cx, self.notice, "临时 SSH 目标", 12, 500, false);
-        self.notice_title.setStyleInline(cx.allocator, S.line(18));
-        self.notice_message = try label(cx, self.notice, "", 11, 400, true);
-        self.notice_message.setStyleInline(cx.allocator, S.line(16));
+        self.temporary_area.setStyleInline(cx.allocator, .{ .gap = 12 });
         const field_row = try ui.box(cx, S.fieldRow(), .{});
         try self.temporary_area.appendChild(cx.allocator, field_row);
-        self.host_input = try self.field(field_row, "目标地址", "quick.host", self.host_value, 330);
-        self.port_input = try self.field(field_row, "端口", "quick.port", self.port_value, 146);
+        self.host_input = try self.field(field_row, "目标地址", "quick.host", self.host_value, null);
+        self.port_input = try self.field(field_row, "端口", "quick.port", self.port_value, 144);
+        self.port_error = try label(cx, field_row, "请输入 1–65535 的整数", 11, 500, true);
+        self.port_error.meta.ownership.meta.test_id = "quick.port.error";
+        self.port_error.setStyleInline(cx.allocator, .{ .position = .absolute, .inset = .{ .right = .{ .px = 0 }, .top = .{ .px = 58 } }, .width = .{ .px = 144 }, .height = .{ .px = 16 } });
         self.user_input = try self.field(self.temporary_area, "登录用户", "quick.user", self.user_value, null);
-        self.hint = try label(cx, self.body, "↑↓ 选择 · Enter 连接", 10.5, 400, true);
-        self.hint.setStyleInline(cx.allocator, S.line(16));
-        const gap = try ui.box(cx, S.line(2), .{});
-        try self.body.appendChild(cx.allocator, gap);
+        self.notice = try label(cx, self.body, "", 11, 400, true);
+        self.notice.setStyleInline(cx.allocator, S.line(14));
         const footer = try ui.box(cx, S.footer(), .{});
         self.footer = footer;
         footer.meta.ownership.meta.test_id = "quick.footer";
@@ -197,17 +185,19 @@ pub const View = struct {
         self.leading_spacer = try ui.spacer(cx);
         self.leading_spacer.setDisplay(.none);
         try footer.appendChild(cx.allocator, self.leading_spacer);
-        self.secondary = try ui.widgets.Button(.{ .label = self.secondary_label, .variant = .secondary, .base_style = S.button(false, false), .on_click = cx.on(View, self, secondaryClicked) }).mount(popup.scope, cx);
+        self.secondary = try ui.widgets.Button(.{ .label = self.secondary_label, .variant = .ghost, .base_style = S.button(false, 100), .on_click = cx.on(View, self, secondaryClicked) }).mount(popup.scope, cx);
         self.secondary.meta.ownership.meta.test_id = "quick.save";
+        self.secondary_icon = try S.theme.icon(cx, ui.icons.plus, "accent_ink", .{ .width = .{ .px = 16 }, .height = .{ .px = 16 }, .flex_shrink = 0 });
+        try self.secondary.insertChildBefore(cx.allocator, self.secondary_icon, self.secondary.children.items[0]);
         try footer.appendChild(cx.allocator, self.secondary);
         self.middle_spacer = try ui.spacer(cx);
         try footer.appendChild(cx.allocator, self.middle_spacer);
-        self.primary = try ui.widgets.Button(.{ .label = self.primary_label, .variant = .primary, .disabled = self.disabled, .base_style = S.button(true, false), .on_click = cx.on(View, self, primaryClicked) }).mount(popup.scope, cx);
+        self.primary = try ui.widgets.Button(.{ .label = self.primary_label, .variant = .primary, .disabled = self.disabled, .base_style = S.button(true, 72), .on_click = cx.on(View, self, primaryClicked) }).mount(popup.scope, cx);
         try @import("app_theme.zig").stylePrimary(cx, popup.scope, self.primary, self.disabled);
         self.primary.meta.ownership.meta.test_id = "quick.submit";
         self.primary_hint = try popup.scope.createText("连接所选主机（Enter）", .{});
         self.primary_hint_enabled = try popup.scope.createSignal(bool, true);
-        const primary_hint = try @import("control_hint.zig").mount(cx, popup.scope, self.primary, self.primary_hint, .{ .id = "quick.submit.tooltip", .width = 320, .visible = open, .enabled = self.primary_hint_enabled });
+        const primary_hint = try @import("control_hint.zig").mount(cx, popup.scope, self.primary, self.primary_hint, .{ .id = "quick.submit.tooltip", .layout = .{ .width = .{ .fit = .{} }, .height = .{ .px = 28 }, .flex_shrink = 0 }, .width = 320, .visible = open, .enabled = self.primary_hint_enabled });
         try footer.appendChild(cx.allocator, primary_hint.wrapper);
         self.failure = try label(cx, self.body, "", 11, 400, true);
         self.failure.setTextColor(S.theme.current().danger_ink);
@@ -223,7 +213,7 @@ pub const View = struct {
         const name = try label(self.cx, slot, title, 11, 500, true);
         name.setStyleInline(self.cx.allocator, S.line(16));
         var input = try ui.widgets.Input(.{ .value = value, .embedded = true, .on_change = self.cx.on(View, self, fieldChanged), .on_submit = self.cx.on(View, self, inputSubmit) }).mountResult(self.scope, self.cx);
-        tune(self.cx, &input, 32, if (std.mem.eql(u8, id, "quick.user")) 12 else 11.5);
+        tune(self.cx, &input, 32, 13);
         input.node.meta.ownership.meta.test_id = id;
         try slot.appendChild(self.cx.allocator, input.node);
         return input;
@@ -393,13 +383,8 @@ pub const View = struct {
             };
             if (!found) self.selected = if (!self.local_selected and query.len > 0 and !self.local_matches and self.matches.items.len > 0) self.source.?.assets[self.matches.items[0]].owner else null;
             if (query.len > 0 and self.local_matches and self.selected == null) self.local_selected = true;
-            try self.title.setTextContent(self.cx.allocator, "快速连接");
-            const caption = try std.fmt.allocPrint(self.cx.allocator, "{s} · {d} 个结果", .{ if (self.callbacks.local != null) @as([]const u8, "可用连接") else "已保存的主机", self.resultCount() });
-            defer self.cx.allocator.free(caption);
-            try self.result_label.setTextContent(self.cx.allocator, caption);
-            try self.hint.setTextContent(self.cx.allocator, "↑↓ 选择 · Enter 连接");
             self.primary_hint.set(if (self.local_selected) "打开本地终端（Enter）" else "连接所选主机（Enter）");
-            self.primary_label.set(if (self.local_selected) "打开本地终端" else "连接所选主机");
+            self.primary_label.set(if (self.local_selected) "打开本地终端" else "连接");
             self.secondary_label.set("新建主机配置");
             self.disabled.set(self.selected == null and !self.local_selected);
             try self.rebuildRows();
@@ -409,13 +394,13 @@ pub const View = struct {
             self.port_value.set(parts.port);
             self.user_value.set(parts.user);
             const invalid = self.mode == .invalid;
-            try self.title.setTextContent(self.cx.allocator, "快速连接");
-            self.notice.setStyleInline(self.cx.allocator, S.notice(invalid));
-            self.notice_title.setTextColor(if (invalid) S.theme.current().danger_ink else S.theme.current().fg_1);
-            try self.notice_title.setTextContent(self.cx.allocator, if (invalid) invalidTitle(parts) else "临时 SSH 目标");
-            const message = if (invalid) try self.cx.allocator.dupe(u8, if (std.mem.eql(u8, invalidTitle(parts), "端口无效")) "端口必须为 1 至 65535 之间的整数。修正后才可连接。" else "请输入登录用户和有效的目标地址。") else try std.fmt.allocPrint(self.cx.allocator, "本次直接连接 {s}@{s}:{s}，不写入已保存的主机列表。", .{ parts.user, parts.host, parts.port });
-            defer self.cx.allocator.free(message);
-            try self.notice_message.setTextContent(self.cx.allocator, message);
+            const invalid_port = invalid and invalidPort(parts);
+            self.port_error.setDisplay(if (invalid_port) .flex else .none);
+            self.port_error.setTextColor(self.colors.danger_ink);
+            self.port_input.node.setBorderWidth(if (invalid_port) 1 else 0);
+            self.port_input.node.setBorderColor(if (invalid_port) self.colors.danger else ui.Color.TRANSPARENT);
+            self.notice.setTextColor(if (invalid) self.colors.danger_ink else self.colors.fg_2);
+            try self.notice.setTextContent(self.cx.allocator, if (invalid_port) "" else if (invalid) "请输入登录用户和有效的目标地址。" else "临时连接，不保存主机配置。");
             self.primary_hint.set("连接临时目标（Enter）。默认直连并先尝试 SSH Agent；需要凭据时继续认证。");
             self.primary_label.set("连接临时目标");
             self.secondary_label.set(if (invalid) "修改输入" else "保存为主机配置");
@@ -427,28 +412,25 @@ pub const View = struct {
         self.empty_icon.setDisplay(if (searching) .none else .flex);
         self.empty_search_icon.setDisplay(if (searching) .flex else .none);
         try self.empty_title.setTextContent(self.cx.allocator, if (searching) "未找到匹配的主机" else "输入 SSH 地址，直接连接");
-        try self.empty_help.setTextContent(self.cx.allocator, if (searching) "可修改关键词，或输入 user@host:port 临时连接。" else "在上方输入目标后按 Enter，也可新建配置以便下次使用。");
         self.clear.setDisplay(if (searching) .flex else .none);
-        self.input.input_container.setStyleInline(self.cx.allocator, S.inputContent(40, searching));
+        self.input.input_container.setStyleInline(self.cx.allocator, S.inputContent(36, searching));
         self.saved_area.setDisplay(if (self.mode == .saved and !no_match) .flex else .none);
         self.empty_area.setDisplay(if (no_match) .flex else .none);
-        self.hint.setDisplay(if (self.mode == .saved and !no_match) .flex else .none);
+        self.notice.setDisplay(if (self.mode == .saved) .none else .flex);
         self.leading_spacer.setDisplay(if (no_match) .flex else .none);
         self.middle_spacer.setDisplay(if (no_match) .none else .flex);
-        self.body.setStyleInline(self.cx.allocator, .{ .padding = .{ .top = 8, .left = 16, .right = 16, .bottom = if (no_match) 18 else 16 } });
         if (no_match) {
-            try self.title.setTextContent(self.cx.allocator, "快速连接");
             self.primary_hint.set("新建主机配置");
             self.primary_label.set("新建主机配置");
             self.secondary_label.set("关闭");
             self.disabled.set(false);
         }
-        var primary_style = S.button(true, self.mode != .saved);
+        var primary_style = S.button(true, if (no_match or self.local_selected) 104 else if (self.mode == .saved) 72 else 96);
         primary_style.opacity = if (self.disabled.peek()) 0.45 else 1;
         self.primary.setStyleInline(self.cx.allocator, primary_style);
-        self.secondary.setStyleInline(self.cx.allocator, S.button(false, self.mode != .saved));
+        self.secondary_icon.setDisplay(if (self.mode == .saved) .flex else .none);
+        self.secondary.setStyleInline(self.cx.allocator, S.button(false, if (self.mode == .invalid) 52 else if (self.mode == .temporary) 88 else 100));
         self.secondary.setDisplay(if (no_match) .none else .flex);
-        if (no_match) self.secondary.setStyleInline(self.cx.allocator, .{ .width = .{ .px = 84 } });
         self.dirty = false;
         self.chrome.markLayoutDirty();
     }
@@ -486,11 +468,9 @@ pub const View = struct {
             name.setStyleInline(self.cx.allocator, S.line(18));
             const detail = try label(self.cx, labels, "本机 · zsh", 11, 400, true);
             detail.setStyleInline(self.cx.allocator, S.line(16));
+            if (self.local_selected) try self.appendCheck(content);
         }
-        if (self.resultCount() == 0) {
-            const empty = try label(self.cx, self.scroll.content, "无匹配主机", 12, 400, true);
-            empty.setStyleInline(self.cx.allocator, S.line(28));
-        }
+
         for (self.matches.items) |index| {
             const asset = self.source.?.assets[index];
             const selected = self.selected != null and std.meta.eql(self.selected.?, asset.owner);
@@ -505,12 +485,12 @@ pub const View = struct {
             try content.appendChild(self.cx.allocator, icon);
             const labels = try ui.box(self.cx, .{ .width = .fill(), .height = .{ .px = 34 }, .flex = 1, .direction = .column, .min_width = 0 }, .{});
             try content.appendChild(self.cx.allocator, labels);
-            const name = try label(self.cx, labels, asset.name, 13, 600, false);
+            const name = try label(self.cx, labels, asset.name, 12.5, 600, false);
             name.meta.ownership.meta.test_id = "quick.saved.name";
             name.setStyleInline(self.cx.allocator, S.line(18));
             if (name.getText()) |old| {
                 var next = old;
-                next.line_height = 18.0 / 13.0;
+                next.line_height = 18.0 / 12.5;
                 name.setText(next);
             }
             const legacy_endpoint = if (asset.endpoint == null) try std.fmt.allocPrint(self.cx.allocator, "{s}@{s}:{d}", .{ asset.user, asset.host, asset.port }) else null;
@@ -534,6 +514,7 @@ pub const View = struct {
                 const route = try label(self.cx, chip, hops, 10.5, 500, true);
                 route.setStyleInline(self.cx.allocator, .{ .width = .{ .px = 28 }, .height = .{ .px = 16 }, .flex_shrink = 0 });
             }
+            if (selected) try self.appendCheck(content);
         }
         const count = @max(@as(usize, 1), @min(@as(usize, 3), self.resultCount()));
         const height = @as(f32, @floatFromInt(count)) * S.row_height + @as(f32, @floatFromInt(count - 1)) * S.row_gap;
@@ -549,6 +530,9 @@ pub const View = struct {
         };
         if (restore_input) self.cx.setFocus(self.input.input_container);
     }
+    fn appendCheck(self: *View, content: *ui.Node) !void {
+        try content.appendChild(self.cx.allocator, try S.theme.icon(self.cx, ui.icons.check, "accent_ink", .{ .width = .{ .px = 16 }, .height = .{ .px = 16 }, .flex_shrink = 0 }));
+    }
     fn invalidate(self: *View) void {
         self.dirty = true;
         self.cx.requestRedraw();
@@ -560,7 +544,7 @@ pub const View = struct {
         self.footer.setStyleInline(self.cx.allocator, S.footer());
         inline for (.{ "input", "host_input", "port_input", "user_input" }) |field_name| {
             const input = &@field(self, field_name);
-            input.node.setStyleInline(self.cx.allocator, S.input(if (std.mem.eql(u8, field_name, "input")) 40 else 32));
+            input.node.setStyleInline(self.cx.allocator, S.input(if (std.mem.eql(u8, field_name, "input")) 36 else 32));
             input.state.tokens = self.cx.tokens;
             input.state.dirty = true;
         }
@@ -572,7 +556,7 @@ pub const View = struct {
         @import("search_glass.zig").paint(self.input.node, self.cx.allocator, self.input.state.focused);
         inline for (.{ "host_input", "port_input", "user_input" }) |field_name| {
             const input = &@field(self, field_name);
-            const background = if (input.state.focused) S.theme.states().focus else S.theme.popupInset();
+            const background = if (input.node == self.port_input.node and self.port_error.style.display != .none) self.colors.danger.withAlpha(18) else if (input.state.focused) S.theme.states().focus else S.theme.popupInset();
             if (!ui.Color.eql(input.node.getBackground(), background)) input.node.setBackground(background);
         }
     }
@@ -638,7 +622,7 @@ fn tune(cx: *ui.Cx, input: *ui.widgets.input.InputResult, height: f32, size: f32
     input.input_container.setStyleInline(cx.allocator, S.inputContent(height, false));
     input.node.setStyleInline(cx.allocator, S.input(height));
     input.state.font_size = size;
-    input.state.line_height = if (height == 40) 20 else if (size == 12) 18 else 17;
+    input.state.line_height = if (height == 36) 20 else 18;
     input.state.char_width = size * 0.6;
     input.state.dirty = true;
 }
@@ -666,10 +650,9 @@ fn splitTarget(query: []const u8) Parts {
     }
     return parts;
 }
-fn invalidTitle(parts: Parts) []const u8 {
-    const port = std.fmt.parseInt(u16, parts.port, 10) catch return "端口无效";
-    if (port == 0) return "端口无效";
-    return "目标输入无效";
+fn invalidPort(parts: Parts) bool {
+    const port = std.fmt.parseInt(u16, parts.port, 10) catch return true;
+    return port == 0;
 }
 fn find(node: *ui.Node, id: u32) ?*ui.Node {
     if (node.id == id) return node;

@@ -30,7 +30,7 @@ const Fixture = struct {
                 self.shared.host.offer(owner, 2, 1, .trust_material, .{
                     .title = "核对主机密钥",
                     .source_name = "临时-BW1101-RAM96GB · root@10.17.53.66:22 · 第 1 跳",
-                    .detail = "请通过可信渠道核对指纹。仅本次信任不写记录；保存并继续会记录本次核对的密钥。",
+                    .detail = "请通过可信渠道核对指纹。仅本次信任不会保存密钥。",
                     .material = "ecdsa-sha2-nistp256\nSHA256:naWLpS2Mg4PErI2xEpfkIjMrwAXnF7n5go",
                     .choices = &.{ .{ .value = "trust_once", .label = "仅本次信任" }, .{ .value = "trust_save", .label = "保存并继续" } },
                 }, std.math.maxInt(u64)) catch return .done;

@@ -63,7 +63,7 @@ const capture=async(name:string)=>{
  for(const id of ids){const n=(await h.query(id)).find(shown);if(n)geometry[id]=relative(n.rect);}
  report.geometry[name]=geometry;
  await writeFile(join(out,name+'.tree.json'),JSON.stringify(nodes,null,2));
- if(name.startsWith('question')||name.startsWith('approval')){const body=geometry['ai.interaction.panel'];assert(body.h>0&&body.h<=180,'interaction content is capped at 180px');assert(parent.rect.h<224,'short content does not reserve the full maximum');assert(Math.abs(parent.rect.h-body.h-44)<.6,'composer hugs its content and fixed action row');assert(parent.rect.y+parent.rect.h<=root.rect.y+root.rect.h+.6,'composer remains inside the assistant panel');}else assert.equal(parent.rect.h,90);
+ if(name.startsWith('question')||name.startsWith('approval')){const body=geometry['ai.interaction.panel'];assert(body.h>0&&body.h<=190,'interaction content is capped at 190px');assert(parent.rect.h<241,'short content does not reserve the full maximum');assert(Math.abs(parent.rect.h-body.h-51)<.6,'composer hugs its content and fixed action row');assert(parent.rect.y+parent.rect.h<=root.rect.y+root.rect.h+.6,'composer remains inside the assistant panel');}else assert.equal(parent.rect.h,90);
  if(geometry['ai.interaction.pending']){
   const badge=geometry['ai.interaction.pending'];assert.equal(badge.h,26);assert(Math.abs(geometry.composer.y-badge.y-badge.h-8)<.6,'floating capsule gap is 8px');
  }

@@ -9,9 +9,9 @@ pub const Hooks = struct {
     overlay_owner: ?*ui.Node = null,
 };
 pub const Mode = enum { confirm, working, failed };
-pub const scope_text = "删除本应用的配置、主机、会话记录、缓存与诊断日志。\n同时删除本应用的钥匙串和本地凭据，以及旧 ~/.zerowork 中的迁移残余。";
-pub const preserved_text = "保留共享 ~/.ssh/known_hosts、外部私钥，\n以及用户下载或导出的文件。";
-pub const outcome_text = "不可撤销。清除后退出应用，重启恢复初始状态。";
+pub const scope_text = "配置、主机、会话记录、缓存及诊断日志\n本应用的钥匙串凭据、本地凭据及旧 ~/.zerowork 迁移残余";
+pub const preserved_text = "共享的 ~/.ssh/known_hosts、外部私钥及下载、导出的文件";
+pub const outcome_text = "无法撤销。清除后应用将退出，重启后恢复初始状态。";
 
 pub const View = struct {
     cx: *ui.Cx,
@@ -23,6 +23,11 @@ pub const View = struct {
     title: *ui.Node,
     title_icon: *ui.Node,
     headline: *ui.Node,
+    confirmation: *ui.Node,
+    separators: [2]*ui.Node,
+    removal_label: *ui.Node,
+    preserved_label: *ui.Node,
+    warning_icon: *ui.Node,
     detail: *ui.Node,
     preserved: *ui.Node,
     outcome: *ui.Node,
@@ -49,34 +54,45 @@ pub const View = struct {
         modal.dialog.meta.ownership.meta.test_id = "data.cleanup.modal";
         if (modal.dialog.behavior.interaction.a11y) |*a| a.label = "清除全部应用数据";
         modal.body.setStyleInline(cx.allocator, S.body());
-        const header = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 28 }, .direction = .row, .align_items = .center, .gap = 8, .flex_shrink = 0 }, .{});
+        const header = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 22 }, .direction = .row, .align_items = .center, .gap = 8, .flex_shrink = 0 }, .{});
         try modal.body.appendChild(cx.allocator, header);
-        const title_icon = try ui.iconTint(cx, ui.icons.trash_2, S.theme.current().danger_ink, .{ .width = .{ .px = 18 }, .height = .{ .px = 18 }, .flex_shrink = 0 });
+        const title_icon = try ui.iconTint(cx, ui.icons.trash_2, S.theme.current().danger_ink, .{ .width = .{ .px = 16 }, .height = .{ .px = 16 }, .flex_shrink = 0 });
         title_icon.meta.ownership.meta.test_id = "data.cleanup.title.icon";
         try header.appendChild(cx.allocator, title_icon);
-        const title = try text(cx, header, "清除全部应用数据？", 15, 28, 700, 28);
-        const headline = try text(cx, modal.body, "将清除全部应用数据", 14, 22, 700, 22);
-        const detail = try text(cx, modal.body, scope_text, 11.5, 18, 400, 54);
-        const preserved = try text(cx, modal.body, preserved_text, 11.5, 18, 400, 36);
-        const outcome = try text(cx, modal.body, outcome_text, 11.5, 18, 400, 18);
-        const message = try text(cx, modal.body, "", 11.5, 18, 400, 36);
+        const title = try text(cx, header, "清除全部应用数据？", 13, 20, 600, 20);
+        const confirmation = try ui.box(cx, .{ .width = .fill(), .direction = .column, .gap = 14, .flex_shrink = 0 }, .{});
+        try modal.body.appendChild(cx.allocator, confirmation);
+        const removal = try infoRow(cx, confirmation, "将删除", scope_text, 42);
+        const top_rule = try separator(cx, confirmation);
+        const kept = try infoRow(cx, confirmation, "保留", preserved_text, 20);
+        const bottom_rule = try separator(cx, confirmation);
+        const warning = try ui.box(cx, S.row(), .{});
+        const warning_icon = try ui.iconTint(cx, ui.icons.circle_alert, S.warning(), .{ .width = .{ .px = 16 }, .height = .{ .px = 16 }, .flex_shrink = 0 });
+        try warning.appendChild(cx.allocator, warning_icon);
+        const outcome = try text(cx, warning, outcome_text, 12, 18, 400, 18);
+        outcome.setStyleInline(cx.allocator, .{ .flex = 1, .min_width = 0 });
+        try confirmation.appendChild(cx.allocator, warning);
+        const headline = try text(cx, modal.body, "", 13, 20, 600, 20);
+        const message = try text(cx, modal.body, "", 12, 18, 400, 36);
         message.meta.ownership.meta.test_id = "data.cleanup.message";
         message.behavior.interaction.a11y = .{ .role = .status, .live = "polite" };
         const actions = try ui.box(cx, S.row(), .{});
         const cancel = try ui.widgets.Button(.{ .variant = .secondary, .disabled = busy, .a11y_label = "取消清除并返回设置", .base_style = S.button(false, false), .on_click = cx.on(View, self, dismiss) }).mount(scope, cx);
         cancel.setStyleInline(cx.allocator, S.button(false, false));
         cancel.meta.ownership.meta.test_id = "data.cleanup.cancel";
-        const cancel_label = try ui.text(cx, "取消", S.text(12, 18, 500));
+        const cancel_label = try ui.text(cx, "取消", S.buttonText());
+        cancel_label.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .px = 18 } });
         try cancel.appendChild(cx.allocator, cancel_label);
         try actions.appendChild(cx.allocator, cancel);
         const primary = try ui.widgets.Button(.{ .variant = .danger, .disabled = disabled, .a11y_label = "清除全部应用数据并退出", .base_style = S.button(true, false), .on_click = cx.on(View, self, activate) }).mount(scope, cx);
         primary.setStyleInline(cx.allocator, S.button(true, false));
         primary.meta.ownership.meta.test_id = "data.cleanup.confirm";
-        const primary_label = try ui.text(cx, "清除并退出", S.text(12, 18, 500));
+        const primary_label = try ui.text(cx, "清除并退出", S.buttonText());
+        primary_label.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .px = 18 } });
         try primary.appendChild(cx.allocator, primary_label);
         try actions.appendChild(cx.allocator, primary);
         try modal.body.appendChild(cx.allocator, actions);
-        self.* = .{ .cx = cx, .hooks = hooks, .open = open, .disabled = disabled, .busy = busy, .dialog = modal.dialog, .title = title, .title_icon = title_icon, .headline = headline, .detail = detail, .preserved = preserved, .outcome = outcome, .message = message, .cancel = cancel, .cancel_label = cancel_label, .primary = primary, .primary_label = primary_label, .colors = S.theme.current() };
+        self.* = .{ .cx = cx, .hooks = hooks, .open = open, .disabled = disabled, .busy = busy, .dialog = modal.dialog, .title = title, .title_icon = title_icon, .headline = headline, .confirmation = confirmation, .separators = .{ top_rule, bottom_rule }, .warning_icon = warning_icon, .removal_label = removal.label, .preserved_label = kept.label, .detail = removal.value, .preserved = kept.value, .outcome = outcome, .message = message, .cancel = cancel, .cancel_label = cancel_label, .primary = primary, .primary_label = primary_label, .colors = S.theme.current() };
         if (hooks.overlay_owner != null) {
             _ = try @import("scoped_modal.zig").bind(cx, scope, modal, .{ .owner = .{ .resolve = .{ .context = self, .get = resolveOwner } } });
         } else if (!modal.portaled) if (cx.root) |root| try root.appendChild(cx.allocator, modal.overlay);
@@ -96,7 +112,6 @@ pub const View = struct {
         self.busy.set(false);
         self.disabled.set(false);
         try self.title.setTextContent(self.cx.allocator, "清除全部应用数据？");
-        try self.headline.setTextContent(self.cx.allocator, "将清除全部应用数据");
         try self.message.setTextContent(self.cx.allocator, "");
         try self.cancel_label.setTextContent(self.cx.allocator, "取消");
         try self.primary_label.setTextContent(self.cx.allocator, "清除并退出");
@@ -169,7 +184,17 @@ pub const View = struct {
     }
     pub fn retheme(self: *View) void {
         const c = S.theme.current();
-        self.dialog.setStyleInline(self.cx.allocator, S.dialog(self.cx.viewport.width));
+        const confirm = self.mode == .confirm;
+        self.confirmation.setDisplay(if (confirm) .flex else .none);
+        self.headline.setDisplay(if (confirm) .none else .flex);
+        self.message.setDisplay(if (confirm and !self.blocked) .none else .flex);
+        var layout = S.dialog(self.cx.viewport.width);
+        layout.height = .{ .px = if (!confirm) 176 else if (self.blocked) 304 else S.height };
+        self.dialog.setStyleInline(self.cx.allocator, layout);
+        self.removal_label.setTextColor(S.warning());
+        self.preserved_label.setTextColor(c.fg_1);
+        _ = self.warning_icon.setTint(S.warning());
+        for (self.separators) |rule| rule.setBackground(c.border);
         self.title.setTextColor(c.fg_1);
         _ = self.title_icon.setTint(c.danger_ink);
         self.headline.setTextColor(if (self.mode == .working) c.fg_1 else S.warning());
@@ -177,7 +202,9 @@ pub const View = struct {
         self.preserved.setTextColor(c.fg_1);
         self.outcome.setTextColor(c.fg_2);
         self.message.setTextColor(if (self.mode == .failed or self.blocked) S.warning() else c.fg_2);
-        self.cancel.setStyleInline(self.cx.allocator, S.button(false, self.busy.peek()));
+        var cancel_style = S.button(false, self.busy.peek());
+        if (self.mode == .failed) cancel_style.width = .{ .px = 80 };
+        self.cancel.setStyleInline(self.cx.allocator, cancel_style);
         self.cancel_label.setTextColor(c.fg_2);
         const primary_paint = S.button(true, self.disabled.peek());
         self.primary.setStyleInline(self.cx.allocator, primary_paint);
@@ -198,6 +225,24 @@ pub const View = struct {
         self.cx.allocator.destroy(self);
     }
 };
+const InfoRow = struct { label: *ui.Node, value: *ui.Node };
+
+fn infoRow(cx: *ui.Cx, parent: *ui.Node, heading: []const u8, content: []const u8, height: f32) !InfoRow {
+    const row = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = height }, .flex_shrink = 0, .gap = 8, .direction = .row }, .{});
+    const label = try text(cx, row, heading, 12, 20, 600, 20);
+    label.setStyleInline(cx.allocator, .{ .width = .{ .px = 56 } });
+    const value = try text(cx, row, content, 12, 20, 400, height);
+    value.setStyleInline(cx.allocator, .{ .flex = 1, .min_width = 0 });
+    try parent.appendChild(cx.allocator, row);
+    return .{ .label = label, .value = value };
+}
+
+fn separator(cx: *ui.Cx, parent: *ui.Node) !*ui.Node {
+    const rule = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 1 }, .flex_shrink = 0, .background = S.theme.current().border }, .{});
+    try parent.appendChild(cx.allocator, rule);
+    return rule;
+}
+
 fn text(cx: *ui.Cx, parent: *ui.Node, value: []const u8, size: f32, line: f32, weight: u16, height: f32) !*ui.Node {
     const node = try ui.text(cx, value, S.text(size, line, weight));
     node.setStyleInline(cx.allocator, S.textBox(height));

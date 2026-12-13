@@ -75,18 +75,18 @@ pub fn tokens(comptime T: type, id: []const u8) ?T {
         .shadow = 0x30243d18,
     };
     if (std.mem.eql(u8, id, "dark")) return .{
-        .app = 0x060608ff,
-        .surface_1 = 0x131316ff,
+        .app = 0x22252aff,
+        .surface_1 = 0x1d2025ff,
         .surface_2 = 0x1b1b1fff,
         .well = 0x0c0c0fff,
         .well_border = 0x26262cff,
-        .terminal = 0x0a0a0dff,
+        .terminal = 0x12161bff,
         .overlay = 0x292a30ff,
         .hover = 0x202026ff,
-        .tab_on = 0x1e1e23ff,
-        .fg_1 = 0xf4f4f5ff,
-        .fg_2 = 0xb4b4bcff,
-        .fg_3 = 0xa8a8adff,
+        .tab_on = 0x41454cff,
+        .fg_1 = 0xe0e7efff,
+        .fg_2 = 0xb9c3ceff,
+        .fg_3 = 0xa6adb7ff,
         .accent = 0x6366f1ff,
         .accent_ink = 0x999bf5ff,
         .action_accent = 0x6164ecff,
@@ -1202,7 +1202,7 @@ pub fn terminalDefaults(id: []const u8) ?TerminalDefaults {
     };
     if (std.mem.eql(u8, id, "reference-light")) return .{ .foreground = 0x5b5b65ff, .cursor = 0x4f5ed9ff, .selection = 0xeaedfdff };
     if (std.mem.eql(u8, id, "mist")) return .{ .foreground = 0x625c70ff, .cursor = 0x6c5bd5ff, .selection = 0xe8e3faff };
-    if (std.mem.eql(u8, id, "dark")) return .{ .foreground = 0xf4f4f5ff, .cursor = 0x9597f5ff, .selection = 0x6366f124 };
+    if (std.mem.eql(u8, id, "dark")) return .{ .foreground = 0xe0e7efff, .cursor = 0x79dfb6ff, .selection = 0x6366f124 };
     if (std.mem.eql(u8, id, "light")) return .{ .foreground = 0x18181bff, .cursor = 0x4f46e5ff, .selection = 0x4f46e517 };
     if (std.mem.eql(u8, id, "sauber")) return .{ .foreground = 0x1345f6ff, .cursor = 0x000000ff, .selection = 0xbeddffff };
     if (std.mem.eql(u8, id, "midnight")) return .{ .foreground = 0xdce4edff, .cursor = 0x91b0ddff, .selection = 0x2a3a50ff };

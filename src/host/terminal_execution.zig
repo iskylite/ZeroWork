@@ -105,6 +105,8 @@ pub const Boundary = struct { raw_offset: u64, sequence: u64, event_sequence: u6
 /// running-command input, or the previous command's completion receipt.
 pub const CommandEdit = enum { ready, awaiting_prompt, input_conflict, unavailable };
 pub const Snapshot = struct {
+    /// Local PTY observation for human input routing only. Grants no execution or file access.
+    foreground_ssh: bool = false,
     shell_switch: @import("../vt/shell_switch.zig").Notice = .{},
     shell: ShellContext = .{},
     owner: identity.SessionHandle,

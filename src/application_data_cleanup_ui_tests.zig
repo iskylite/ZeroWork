@@ -66,8 +66,14 @@ test "application data cleanup opening cancel and Escape never confirms and rest
     try view.showConfirmation();
     f.frame();
     try std.testing.expectEqual(@as(f32, 520), view.dialog.globalRect().w);
-    try std.testing.expectEqual(@as(f32, 300), view.dialog.globalRect().h);
-    try std.testing.expectEqual(@as(f32, 96), view.primary.globalRect().w);
+    try std.testing.expectEqual(@as(f32, 254), view.dialog.globalRect().h);
+    try std.testing.expectEqual(@as(f32, 92), view.primary.globalRect().w);
+    for ([_]*ui.Node{ view.cancel, view.primary }, [_]*ui.Node{ view.cancel_label, view.primary_label }) |button, label| {
+        const b = button.globalRect();
+        const t = label.globalRect();
+        try std.testing.expectEqual(.center, label.getText().?.text_align);
+        try std.testing.expectApproxEqAbs(b.x + b.w / 2, t.x + t.w / 2, 0.1);
+    }
     try std.testing.expect(f.cx.focus_manager.getFocused() == view.cancel);
     try std.testing.expectEqual(@as(usize, 0), receipt.calls);
     f.cx.handleKeyDown(.escape, .{});

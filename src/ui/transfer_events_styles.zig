@@ -18,13 +18,13 @@ pub fn title(_: *const ui.ThemeTokens) ui.TextStyle {
     return .{ .font_size = 13, .font_weight = 700, .line_height = 20.0 / 13.0, .color = theme.current().fg_1 };
 }
 pub fn entries(_: *const ui.ThemeTokens) ui.TextStyle {
-    return .{ .font_size = 10.5, .line_height = 16.0 / 10.5, .use_monospace_font = true, .wrap = .char, .color = theme.current().fg_1 };
+    return .{ .font_size = 11.5, .line_height = 16.0 / 11.5, .wrap = .char, .color = theme.current().fg_1 };
 }
 pub fn eventList(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .gap = 8, .flex_shrink = 0 };
 }
 pub fn eventRow(_: *const ui.ThemeTokens) ui.BoxStyle {
-    return .{ .width = .fill(), .height = .{ .fit = .{} }, .min_height = 20, .flex_shrink = 0 };
+    return .{ .width = .fill(), .height = .{ .fit = .{} }, .min_height = 20, .direction = .row, .align_items = .center, .flex_shrink = 0 };
 }
 pub fn note(_: *const ui.ThemeTokens) ui.TextStyle {
     return .{ .font_size = 10.5, .line_height = 16.0 / 10.5, .color = theme.current().fg_2 };

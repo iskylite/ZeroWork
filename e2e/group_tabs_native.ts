@@ -90,7 +90,7 @@ try {
      const picker=await visible("tabs.picker"), trigger=await visible("tabs.all"), titlebar=await visible("workspace.titlebar");
      assert(Math.abs(picker.rect.x-(width-14-420))<0.01,JSON.stringify({width,picker:picker.rect,trigger:trigger.rect}));
      assert(Math.abs(picker.rect.y-62)<0.01,JSON.stringify({width,picker:picker.rect,titlebar:titlebar.rect}));
-     assert.equal(picker.rect.w,420);assert.equal(picker.rect.h,270);
+     assert.equal(picker.rect.w,420);assert.equal(picker.rect.h,256);
      const rows=(await query("tabs.picker.row")).filter(shown);assert.equal(rows.length,1);assert(label(rows[0]).includes("Acceptance"));
      await capture(`geometry-${width}-picker`);
      await press("return");await visible("groups.workspace");await hidden("tabs.picker");

@@ -69,6 +69,7 @@ pub const View = struct {
     saved_rows: std.ArrayList(SavedRow) = .empty,
     selected_saved: ?usize = null,
     more_button: *ui.Node = undefined,
+    more_highlight: *ui.Node = undefined,
     more_popup: ui.widgets.popover.PopoverResult = undefined,
     more_content: *ui.Node = undefined,
     more_area: *ui.Node = undefined,
@@ -94,7 +95,7 @@ pub const View = struct {
         self.scope = popup.scope;
         self.root = popup.wrapper;
         self.chrome = popup.chrome;
-        self.chrome.setStyleInline(cx.allocator, S.panel());
+        self.chrome.setStyleInline(cx.allocator, S.menuPanel(false));
         self.chrome.meta.ownership.meta.test_id = "session.menu";
         self.chrome.behavior.interaction.a11y = .{ .role = .menu, .label = "新建会话" };
         self.chrome.behavior.events.capture_context = self;
@@ -103,23 +104,20 @@ pub const View = struct {
         for (labels, 0..) |label, index| {
             if (index == 1) {
                 const area = try ui.widgets.ScrollArea(.{}).mount(self.scope, cx);
-                area.container.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .px = 33 }, .max_height = 264, .flex_shrink = 0 });
+                area.container.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .px = S.row_height }, .max_height = 3 * S.row_height, .flex_shrink = 0 });
                 area.content.setStyleInline(cx.allocator, .{ .width = .fill(), .direction = .column });
                 self.saved_scroll = area.state;
                 self.saved_area = area.container;
                 self.saved_content = area.content;
                 try popup.content.appendChild(cx.allocator, area.container);
-            }
-            if (index == 1) {
-                const divider = try ui.box(cx, S.separator(), .{});
                 try self.mountMore(popup.content);
-                self.separator = try ui.text(cx, "快捷连接", .{ .font_size = 10, .line_height = 1.6, .color = S.theme.current().fg_2 });
-                try divider.appendChild(cx.allocator, self.separator);
-                try popup.content.appendChild(cx.allocator, divider);
+                self.separator = try ui.box(cx, S.separator(false), .{});
+                try popup.content.appendChild(cx.allocator, self.separator);
             }
             const action = try self.scope.createState(Row, .{ .view = self, .action = @fromBackingInt(@intCast(index)) });
-            const node = try ui.widgets.Button(.{ .a11y_label = label, .variant = .ghost, .disabled = index == 0 and callbacks.local == null, .base_style = S.row(), .hover_style = self.hover_style, .on_click = cx.on(Row, action, Row.choose) }).mount(self.scope, cx);
-            node.setStyleInline(cx.allocator, S.row());
+            const node = try ui.widgets.Button(.{ .a11y_label = label, .variant = .ghost, .disabled = index == 0 and callbacks.local == null, .base_style = S.actionRow(index == 0), .hover_style = self.hover_style, .on_click = cx.on(Row, action, Row.choose) }).mount(self.scope, cx);
+            for (node.children.items) |child| child.setDisplay(.none);
+            node.setStyleInline(cx.allocator, S.actionRow(index == 0));
             if (action.action == .notes and callbacks.notes == null) node.setDisplay(.none);
             @import("sidebar_view.zig").setFocusRing(node);
             node.meta.ownership.meta.test_id = ids[index];
@@ -133,6 +131,7 @@ pub const View = struct {
             self.icons[index] = try ui.iconTint(cx, icons[index], session_icon.glyphInk(icons[index]), .{ .width = .{ .px = 14 }, .height = .{ .px = 14 }, .flex_shrink = 0 });
             try content.appendChild(cx.allocator, self.icons[index]);
             self.labels[index] = try ui.text(cx, label, S.label());
+            self.labels[index].setStyleInline(cx.allocator, .{ .width = .fill(), .min_width = 0, .flex = 1 });
             try content.appendChild(cx.allocator, self.labels[index]);
             try node.appendChild(cx.allocator, content);
             try popup.content.appendChild(cx.allocator, node);
@@ -147,6 +146,7 @@ pub const View = struct {
         self.chosen = false;
         self.selected_saved = null;
         self.selected_more_trigger = false;
+        self.more_suppressed = false;
         self.more_trigger_hover.set(false);
         self.more_panel_hover.set(false);
         self.more_hovered = false;
@@ -181,7 +181,7 @@ pub const View = struct {
                         ui.widgets.scroll_area.scrollIntoView(self.more_scroll, self.more_content, row.button, .nearest);
                     }
                 },
-                .left, .escape => {
+                .left, .right, .escape => {
                     self.more_suppressed = true;
                     self.more_popup.close.invoke();
                     self.cx.setFocus(self.more_button);
@@ -191,7 +191,7 @@ pub const View = struct {
             }
             return .stop;
         }
-        if ((self.cx.focused_node == self.more_button or self.selected_more_trigger) and (key == .right or key == .@"return" or key == .space)) {
+        if (self.more_rows.items.len > 0 and (self.cx.focused_node == self.more_button or self.selected_more_trigger) and (key == .left or key == .right or key == .@"return" or key == .space)) {
             self.openMore();
             return .stop;
         }
@@ -199,18 +199,19 @@ pub const View = struct {
             .escape => self.hide(),
             .up, .down => {
                 const more_index = self.saved_rows.items.len + 1;
-                const total = more_index + labels.len - @as(usize, @intFromBool(self.callbacks.notes == null));
-                const current = if (self.selected_saved) |i| i + 1 else if (self.selected_more_trigger) more_index else if (self.selected == .local) 0 else more_index + @backingInt(self.selected);
+                const extras = self.saved_rows.items.len + @as(usize, @intFromBool(self.more_rows.items.len > 0));
+                const total = extras + labels.len - @as(usize, @intFromBool(self.callbacks.notes == null));
+                const current = if (self.selected_saved) |i| i + 1 else if (self.selected_more_trigger) more_index else if (self.selected == .local) 0 else extras + @backingInt(self.selected);
                 var next = if (key == .down) (current + 1) % total else (current + total - 1) % total;
                 if (next == 0 and self.callbacks.local == null) next = if (key == .down) 1 else total - 1;
                 self.selected_saved = if (next > 0 and next <= self.saved_rows.items.len) next - 1 else null;
-                self.selected_more_trigger = next == more_index;
+                self.selected_more_trigger = self.more_rows.items.len > 0 and next == more_index;
                 if (self.selected_saved) |i| {
                     self.cx.setFocus(self.saved_rows.items[i].button);
                 } else if (self.selected_more_trigger) {
                     self.cx.setFocus(self.more_button);
                 } else {
-                    self.selected = if (next == 0) .local else @fromBackingInt(next - more_index);
+                    self.selected = if (next == 0) .local else @fromBackingInt(next - extras);
                     self.cx.setFocus(self.buttons[@backingInt(self.selected)]);
                 }
                 self.paintSelection();
@@ -234,22 +235,24 @@ pub const View = struct {
         }
     }
     fn paintSelection(self: *View) void {
+        const in_more = if (self.more_popup.open) |open| open.peek() else false;
+        self.more_highlight.setStyleInline(self.cx.allocator, S.highlight());
+        self.more_highlight.setDisplay(if (in_more or self.selected_more_trigger) .flex else .none);
         for (self.saved_rows.items, 0..) |row, index| {
-            const selected = self.selected_saved == index;
+            const selected = !in_more and self.selected_saved == index;
             if (row.style) |style| style.set(S.rowSelected(selected));
             if (row.hover) |hover| hover.set(S.rowHover(selected));
             if (row.button.behavior.interaction.a11y) |*a11y| a11y.selected = selected;
         }
-        const in_more = if (self.more_popup.open) |open| open.peek() else false;
         for (self.more_rows.items, 0..) |row, index| {
-            const selected = in_more and self.selected_more == index;
+            const selected = in_more and self.cx.focused_node == row.button and self.selected_more == index;
             if (row.style) |style| style.set(S.rowSelected(selected));
             if (row.hover) |hover| hover.set(S.rowHover(selected));
             if (row.button.behavior.interaction.a11y) |*a11y| a11y.selected = selected;
         }
         for (self.highlights, 0..) |highlight, index| {
             highlight.setStyleInline(self.cx.allocator, S.highlight());
-            highlight.setDisplay(if (!self.selected_more_trigger and self.selected_saved == null and index == @backingInt(self.selected)) .flex else .none);
+            highlight.setDisplay(if (!in_more and !self.selected_more_trigger and self.selected_saved == null and index == @backingInt(self.selected)) .flex else .none);
         }
     }
     pub fn setSaved(self: *View, entries: []const Saved) !void {
@@ -274,55 +277,61 @@ pub const View = struct {
             // the element layer and erase the selected face again.
             const button = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = entry.name, .base_style = style, .hover_style = hover, .on_click = self.cx.on(SavedAction, action, SavedAction.choose) }).mount(scope, self.cx);
             @import("sidebar_view.zig").setFocusRing(button);
+            for (button.children.items) |child| child.setDisplay(.none);
             button.meta.ownership.meta.test_id = "session.menu.saved";
             if (button.behavior.interaction.a11y) |*a| a.role = .menuitem;
             const content = try ui.box(self.cx, S.rowContent(), .{});
             const icon = try ui.iconTint(self.cx, entry.icon, session_icon.glyphInk(entry.icon), .{ .width = .{ .px = 14 }, .height = .{ .px = 14 }, .flex_shrink = 0 });
             const label = try ui.text(self.cx, entry.name, S.label());
             try label.setTextContent(self.cx.allocator, entry.name);
-            label.setStyleInline(self.cx.allocator, .{ .min_width = 0, .flex = 1 });
+            label.setStyleInline(self.cx.allocator, .{ .width = .fill(), .min_width = 0, .flex = 1 });
             try content.appendChild(self.cx.allocator, icon);
             try content.appendChild(self.cx.allocator, label);
             try button.appendChild(self.cx.allocator, content);
             try self.saved_content.appendChild(self.cx.allocator, button);
             try self.saved_rows.append(self.cx.allocator, .{ .owner = entry.owner, .button = button, .label = label, .icon = icon, .style = style, .hover = hover });
         }
-        if (entries.len == 0) {
-            const label = try ui.text(self.cx, "暂无最近连接", S.label());
-            label.meta.ownership.meta.test_id = "session.menu.empty";
-            label.setStyleInline(self.cx.allocator, .{ .width = .fill(), .height = .{ .px = 33 }, .padding = .{ .left = 10, .top = 9 } });
-            try self.saved_content.appendChild(self.cx.allocator, label);
-        }
-        self.saved_area.setStyle(self.cx.allocator, .height, .{ .px = @as(f32, @floatFromInt(@min(@max(entries.len, 1), 3))) * 33 });
+        self.saved_area.setDisplay(if (entries.len == 0) .none else .flex);
+        self.saved_area.setStyle(self.cx.allocator, .height, .{ .px = @as(f32, @floatFromInt(self.saved_rows.items.len)) * S.row_height });
     }
     fn mountMore(self: *View, parent: *ui.Node) !void {
-        const button = try ui.widgets.Button(.{ .a11y_label = "更多", .variant = .ghost, .base_style = S.row(), .hover_style = self.hover_style, .on_click = self.cx.on(View, self, openMore) }).mount(self.scope, self.cx);
+        const button = try ui.widgets.Button(.{ .a11y_label = "更多最近连接", .variant = .ghost, .base_style = S.row(), .hover_style = self.hover_style, .on_click = self.cx.on(View, self, openMore) }).mount(self.scope, self.cx);
         @import("sidebar_view.zig").setFocusRing(button);
+        for (button.children.items) |child| child.setDisplay(.none);
         button.meta.ownership.meta.test_id = "session.menu.more";
         self.more_button = button;
+        button.setDisplay(.none);
+        self.more_highlight = try ui.box(self.cx, S.highlight(), .{});
+        self.more_highlight.setDisplay(.none);
+        try button.appendChild(self.cx.allocator, self.more_highlight);
         const more_content = try ui.box(self.cx, S.rowContent(), .{});
-        const more_label = try ui.text(self.cx, "更多", S.label());
+        const more_label = try ui.text(self.cx, "更多最近连接", S.label());
         more_label.setStyleInline(self.cx.allocator, .{ .width = .fill(), .flex = 1 });
+        try more_content.appendChild(self.cx.allocator, try ui.iconTint(self.cx, ui.icons.chevron_left, S.theme.current().fg_2, .{ .width = .{ .px = 14 }, .height = .{ .px = 14 }, .flex_shrink = 0 }));
         try more_content.appendChild(self.cx.allocator, more_label);
-        try more_content.appendChild(self.cx.allocator, try ui.iconTint(self.cx, ui.icons.chevron_right, S.theme.current().fg_2, .{ .width = .{ .px = 14 }, .height = .{ .px = 14 } }));
         try button.appendChild(self.cx.allocator, more_content);
         try parent.appendChild(self.cx.allocator, button);
-        const popup = try ui.widgets.Popover(.{ .trigger = .manual, .anchor = .{ .node = button }, .position = .right_start, .width = @as(f32, 240), .max_width = @as(f32, 240), .viewport_padding = 8, .constrain_width_to_viewport = true, .shift_main_axis = true, .close_on_escape = false, .close_on_outside_click = false, .offset = .{ .static = 2 }, .size_policy = .fit_content }).mount(self.scope, self.cx);
+        const popup = try ui.widgets.Popover(.{ .trigger = .manual, .anchor = .{ .node = button }, .position = .left_start, .width = S.width, .max_width = S.width, .viewport_padding = 8, .constrain_width_to_viewport = true, .shift_main_axis = true, .close_on_escape = false, .close_on_outside_click = false, .offset = .{ .static = 10 }, .size_policy = .fit_content }).mount(self.scope, self.cx);
         self.more_popup = popup;
         popup.chrome.behavior.events.on_event_capture = onEvent;
         popup.chrome.behavior.events.capture_context = self;
         popup.chrome.setStyleInline(self.cx.allocator, S.panel());
-        popup.chrome.setStyle(self.cx.allocator, .width, .{ .px = 240 });
         popup.chrome.meta.ownership.meta.test_id = "session.menu.more.panel";
         try self.root.appendChild(self.cx.allocator, popup.wrapper);
         const area = try ui.widgets.ScrollArea(.{}).mount(popup.scope, self.cx);
-        area.container.setStyleInline(self.cx.allocator, .{ .width = .fill(), .height = .{ .px = 264 }, .max_height = 264, .flex_shrink = 0 });
+        area.container.setStyleInline(self.cx.allocator, .{ .width = .fill(), .height = .{ .px = 8 * S.row_height }, .max_height = 8 * S.row_height, .flex_shrink = 0 });
         area.container.meta.ownership.meta.test_id = "session.menu.more.scroll";
         area.content.setStyleInline(self.cx.allocator, .{ .width = .fill(), .direction = .column });
         self.more_area = area.container;
         self.more_scroll = area.state;
         self.more_content = area.content;
         try popup.content.appendChild(self.cx.allocator, area.container);
+        try self.scope.createEffect(.{ .view = self, .open = popup.open.? }, struct {
+            fn run(ctx: anytype) void {
+                _ = ctx.open.get();
+                if (ctx.view.open.peek()) ctx.view.paintSelection();
+            }
+        }.run);
         const hovered = try ui.hooks.useHover(self.scope, button);
         const over_panel = try ui.hooks.useHover(self.scope, popup.chrome);
         self.more_trigger_hover = hovered;
@@ -330,7 +339,7 @@ pub const View = struct {
         const focus = try ui.hooks.useFocusState(self.scope, self.cx, button);
         try self.scope.createEffect(.{ .view = self, .hovered = hovered, .over_panel = over_panel, .focus = focus.focused }, struct {
             fn run(ctx: anytype) void {
-                if (!ctx.view.open.get()) {
+                if (!ctx.view.open.get() or ctx.view.more_rows.items.len == 0) {
                     ctx.view.more_popup.open.?.set(false);
                     return;
                 }
@@ -348,8 +357,8 @@ pub const View = struct {
         self.more_suppressed = false;
         self.selected_more = 0;
         self.more_popup.show.invoke();
-        self.paintSelection();
         if (self.more_rows.items.len > 0) self.cx.setFocus(self.more_rows.items[0].button);
+        self.paintSelection();
     }
     pub fn setAll(self: *View, entries: []const Saved) !void {
         while (self.more_content.children.items.len > 0) {
@@ -373,12 +382,9 @@ pub const View = struct {
             try self.more_content.appendChild(self.cx.allocator, button);
             try self.more_rows.append(self.cx.allocator, .{ .owner = entry.owner, .button = button, .label = button, .icon = firstIcon(button) orelse button, .style = style, .hover = hover });
         }
-        if (entries.len == 0) {
-            const empty = try ui.text(self.cx, "暂无更多最近连接", S.label());
-            empty.setStyleInline(self.cx.allocator, .{ .width = .fill(), .height = .{ .px = 33 }, .padding = .{ .left = 10, .top = 9 } });
-            try self.more_content.appendChild(self.cx.allocator, empty);
-        }
-        self.more_area.setStyle(self.cx.allocator, .height, .{ .px = @as(f32, @floatFromInt(@min(@max(entries.len, 1), 8))) * 33 });
+        self.more_button.setDisplay(if (entries.len == 0) .none else .flex);
+        self.separator.setStyleInline(self.cx.allocator, S.separator(entries.len > 0));
+        self.more_area.setStyle(self.cx.allocator, .height, .{ .px = @as(f32, @floatFromInt(@min(entries.len, 8))) * S.row_height });
     }
     fn activateSaved(self: *View, owner: identity.AssetOwner) void {
         if (!self.isOpen() or self.chosen) return;
@@ -389,9 +395,9 @@ pub const View = struct {
     }
     fn retheme(self: *View) void {
         const colors = S.theme.current();
-        self.chrome.setStyleInline(self.cx.allocator, S.panel());
+        self.chrome.setStyleInline(self.cx.allocator, S.menuPanel(self.more_rows.items.len > 0));
         self.hover_style.set(.{ .background = S.theme.states().hover });
-        self.separator.setTextColor(colors.fg_2);
+        self.separator.setBackground(colors.border);
         self.more_popup.chrome.setStyleInline(self.cx.allocator, S.panel());
         for (self.labels, self.icons) |label, icon| {
             label.setTextColor(colors.fg_1);
@@ -417,7 +423,8 @@ pub const View = struct {
         const self: *View = @ptrCast(@alignCast(raw));
         const r = (self.anchorNode() orelse return .{ .x = 0, .y = 0, .w = 0, .h = 0 }).globalRect();
         const shell = @import("shell_styles.zig");
-        return .{ .x = r.x, .y = r.y, .w = r.w, .h = @max(r.h, shell.outer + shell.title_height - r.y) };
+        const metrics = shell.layoutMetrics();
+        return .{ .x = r.x, .y = r.y, .w = r.w, .h = @max(r.h, metrics.outer + shell.title_height + metrics.title_gap - r.y) };
     }
     fn afterLayout(raw: *anyopaque, _: u8, _: bool) ui.AfterLayoutResult {
         const self: *View = @ptrCast(@alignCast(raw));
@@ -591,7 +598,8 @@ test "new session menu skips unavailable local command and clamps compact menu" 
     try cx.root.?.appendChild(cx.allocator, view.root);
     try view.show(anchor);
     _ = view.handleKey(.up);
-    try std.testing.expect(view.selected_more_trigger);
+    try std.testing.expectEqual(Action.new_web, view.selected);
+    try std.testing.expect(view.more_button.style.display == .none);
     _ = view.handleKey(.down);
     try std.testing.expectEqual(Action.new_profile, view.selected);
     view.activate(.local);
@@ -650,23 +658,32 @@ test "saved session menu refreshes rows and captures stable owner" {
         cx.layout();
         _ = cx.render();
     }
-    try std.testing.expectApproxEqAbs(@as(f32, 99), view.saved_area.globalRect().h, 0.5);
+    try std.testing.expectApproxEqAbs(@as(f32, 96), view.saved_area.globalRect().h, 0.5);
+    const kvm_label = view.labels[@backingInt(Action.new_kvm)].globalRect();
+    try std.testing.expectApproxEqAbs(view.chrome.globalRect().x + 42, kvm_label.x, 0.5);
+    try std.testing.expect(kvm_label.w >= 150);
     try std.testing.expect(view.chrome.globalRect().y + view.chrome.globalRect().h <= 472.5);
-    view.openMore();
+    for (0..4) |_| _ = view.handleKey(.down);
+    try std.testing.expect(view.selected_more_trigger);
+    _ = view.handleKey(.left);
+    try std.testing.expect(cx.focused_node == view.more_rows.items[0].button);
     for (0..8) |_| {
         cx.advanceFrameClock();
         cx.layout();
         _ = cx.render();
     }
     const icon_x = view.more_rows.items[0].icon.globalRect().x;
-    try std.testing.expectApproxEqAbs(view.more_popup.chrome.globalRect().x + 16, icon_x, 0.5);
+    try std.testing.expectApproxEqAbs(view.more_popup.chrome.globalRect().x + 17, icon_x, 0.5);
     for (view.more_rows.items) |row| try std.testing.expectApproxEqAbs(icon_x, row.icon.globalRect().x, 0.5);
     view.hide();
     try view.setSaved(&.{});
+    try view.setAll(&.{});
     try std.testing.expectEqual(@as(usize, 0), view.saved_rows.items.len);
     try view.show(anchor);
     _ = view.handleKey(.down);
-    try std.testing.expect(view.selected_more_trigger);
+    try std.testing.expect(!view.selected_more_trigger);
+    try std.testing.expectEqual(Action.new_profile, view.selected);
+    try std.testing.expect(view.saved_area.style.display == .none);
 }
 
 test "session menu lists only recently connected hosts, newest first" {

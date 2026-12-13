@@ -9,8 +9,8 @@ const search_glass = @import("search_glass.zig");
 const T = S.theme;
 const header_icon_size: f32 = 17;
 const new_menu_width: f32 = 144;
-const new_menu_height: f32 = 106;
-const group_menu_height: f32 = 199;
+const new_menu_height: f32 = 103;
+const group_menu_height: f32 = 211;
 pub const GroupRef = @import("../config/asset_actions.zig").GroupRef;
 pub const GroupAction = enum { new_host, rename, color, toggle_collapsed, delete_empty };
 pub const Bridge = struct {
@@ -84,7 +84,7 @@ pub const View = struct {
         try full.appendChild(cx.allocator, header);
         const header_leading = try ui.box(cx, .{ .width = .{ .grow = .{ .min = header_icon_size } }, .min_width = header_icon_size, .direction = .row, .align_items = .center, .gap = header.style.gap }, .{});
         try header.appendChild(cx.allocator, header_leading);
-        const title_icon = try ui.iconTint(cx, ui.icons.get("server").?, T.current().accent, S.icon(header_icon_size));
+        const title_icon = try ui.iconTint(cx, ui.icons.get("server").?, S.headerIconInk(), S.icon(header_icon_size));
         try header_leading.appendChild(cx.allocator, title_icon);
         const title = try text(cx, header_leading, "主机与连接", 13, 700, false);
         title.setStyleInline(cx.allocator, .{ .width = .{ .grow = .{ .min = 0 } }, .min_width = 0 });
@@ -137,7 +137,8 @@ pub const View = struct {
         try root.appendChild(cx.allocator, window_controls);
         self.window_controls = window_controls;
         try header.appendChild(cx.allocator, new_menu.wrapper);
-        self.menu_title = try text(cx, new_menu.content, "新建", 10.5, 400, true);
+        self.menu_title = try text(cx, new_menu.content, "新建", 11, 500, true);
+        self.menu_title.setStyleInline(cx.allocator, .{ .margin = .{ .left = 10, .top = 3, .bottom = 8 } });
         try self.newItem(new_menu.scope, "新建主机", "server", false);
         try self.newItem(new_menu.scope, "新建分组", "folder-plus", true);
         try MenuKeyboard.install(cx, new_menu);
@@ -377,7 +378,7 @@ pub const View = struct {
     }
     fn newItem(self: *View, scope: *ui.Scope, label: []const u8, icon_name: []const u8, group: bool) !void {
         var item = S.menuRow();
-        item.font_size = 11.5;
+        item.font_size = 12;
         item.font_weight = 400;
         const button = try ui.widgets.Button(.{ .label = label, .icon_asset = ui.icons.get(icon_name), .icon_size = @as(f32, 14), .icon_tint = self.tint, .variant = .ghost, .a11y_label = label, .disabled = if (group) self.group_disabled else self.host_disabled, .base_style = item, .hover_style = self.hover, .on_click = if (group) self.cx.on(View, self, View.newGroup) else self.cx.on(View, self, View.newHost) }).mount(scope, self.cx);
         button.setStyleInline(self.cx.allocator, .{ .justify = .start });
@@ -411,7 +412,7 @@ pub const View = struct {
         const c = T.current();
         paint(self.root, self.cx.allocator, S.panel(self.cx.tokens));
         paint(self.new_menu.content, self.cx.allocator, S.menu(new_menu_height));
-        _ = self.title_icon.setTint(c.accent);
+        _ = self.title_icon.setTint(S.headerIconInk());
         self.title.setTextColor(c.fg_1);
         self.menu_title.setTextColor(c.fg_2);
         _ = self.empty_icon.setTint(c.accent);
@@ -441,7 +442,7 @@ pub const View = struct {
 fn menuItemStyle(danger: bool) ui.BoxStyle {
     var style = S.menuRow();
     style.text_color = if (danger) T.current().danger_ink else T.current().fg_1;
-    style.font_size = 11.5;
+    style.font_size = 12;
     style.font_weight = 400;
     return style;
 }
@@ -694,7 +695,23 @@ pub const HostRow = struct {
         const actions = try ui.box(cx, S.hostConnect(), .{});
         self.actions = actions;
         const connect_button = try iconButtonWithSize(cx, scope, "play", "新标签连接", "sidebar.host.connect", S.action(S.host_connect_size), 13, connect_tint, hover, cx.on(HostRow, self, HostRow.connect), swallowDoubleClick);
-        try actions.appendChild(cx.allocator, try hint(cx, scope, connect_button, "新标签连接", .right));
+        const connect_hint = try mountHint(cx, scope, connect_button, "新标签连接", .right, null);
+        try actions.appendChild(cx.allocator, connect_hint.wrapper);
+        // A pending hover timer may fire after the context menu opens.
+        // Keep all hints for this row closed until the menu releases it.
+        for ([_]?ui.widgets.popover.PopoverResult{ identity_hint, self.chain_hint, connect_hint }) |maybe_hint| {
+            const popup = maybe_hint orelse continue;
+            try popup.scope.watch(popup.open.?, .{ .menu = menu_open, .open = popup.open.? }, struct {
+                fn changed(ctx: anytype, visible: bool, _: bool) void {
+                    if (visible and ctx.menu.peek()) ctx.open.set(false);
+                }
+            }.changed);
+            try popup.scope.watch(menu_open, popup.open.?, struct {
+                fn changed(open: *ui.Signal(bool), visible: bool, _: bool) void {
+                    if (visible) open.set(false);
+                }
+            }.changed);
+        }
         try trailing.appendChild(cx.allocator, actions);
         self.online_dot = try ui.box(cx, S.status(true), .{});
         self.online_dot.meta.ownership.meta.test_id = "sidebar.host.online";
@@ -955,11 +972,13 @@ pub const GroupRow = struct {
         try trailing.appendChild(cx.allocator, actions);
         const caption = try std.fmt.allocPrint(cx.allocator, "资产组 · {s}", .{data.name});
         defer cx.allocator.free(caption);
-        self.menu_caption = try text(cx, menu.content, caption, 10.5, 400, true);
-        for ([_]GroupAction{ .new_host, .rename, .color, .toggle_collapsed, .delete_empty }, [_][]const u8{ "组内新建主机", "重命名分组", "更改组色", if (data.collapsed) "展开分组" else "折叠分组", "删除空分组" }, [_][]const u8{ "server", "pencil", "palette", if (data.collapsed) "chevron-down" else "chevron-up", "trash-2" }, 0..) |action, label, icon_name, index| {
+        self.menu_caption = try text(cx, menu.content, caption, 11, 500, true);
+        self.menu_caption.setStyleInline(cx.allocator, .{ .margin = .{ .left = 10, .top = 3, .bottom = 8 } });
+        for ([_]GroupAction{ .new_host, .toggle_collapsed, .rename, .color, .delete_empty }, [_][]const u8{ "组内新建主机", if (data.collapsed) "展开分组" else "折叠分组", "重命名分组", "更改组色", "删除空分组" }, [_][]const u8{ "server", if (data.collapsed) "chevron-down" else "chevron-up", "pencil", "palette", "trash-2" }, 0..) |action, label, icon_name, index| {
+            if (action == .rename or action == .delete_empty) try menu.content.appendChild(cx.allocator, try ui.boxStyled(cx, @import("context_menu_styles.zig").separator, .{}));
             const control = try menu.scope.createState(GroupControl, .{ .group = self, .action = action });
             const enabled = if (action == .new_host) bridge.new_host != null else if (action == .toggle_collapsed and data.reference == null) true else bridge.group_action != null and data.reference != null and (action != .delete_empty or data.count == 0);
-            const danger = action == .delete_empty;
+            const danger = enabled and action == .delete_empty;
             // The row recipe and its ink travel through signals: the button
             // resolves them on every theme publication, so the palette switch
             // reaches the open menu without a per-value remap.

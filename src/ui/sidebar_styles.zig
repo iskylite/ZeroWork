@@ -42,6 +42,10 @@ pub fn full() ui.BoxStyle {
     const inset: f32 = if (theme.density() == .compact) 5 else 9;
     return .{ .width = .fill(), .height = .fill(), .direction = .column, .min_height = 0, .padding = .{ .top = inset + shell.railTopClearance(), .left = 10, .right = 10, .bottom = 10 }, .gap = 12 };
 }
+pub fn headerIconInk() ui.Color {
+    const colors = theme.current();
+    return if (theme.isDefaultDark()) colors.fg_2 else colors.accent;
+}
 pub fn header() ui.BoxStyle {
     return .{ .height = .{ .px = 28 }, .direction = .row, .align_items = .center, .gap = 6, .padding = .{}, .flex_shrink = 0 };
 }
@@ -148,10 +152,11 @@ pub fn railAction(size: f32) ui.BoxStyle {
 pub fn action(size: f32) ui.BoxStyle {
     return .{ .width = .{ .px = size }, .height = .{ .px = size }, .padding = .{}, .align_items = .center, .justify = .center, .background = ui.Color.TRANSPARENT, .border = .{ .radius = 7 }, .flex_shrink = 0 };
 }
+const dark_host_tint = ui.Color.hex(0x71e0ba);
 pub fn hostSelection() ui.Color {
     const colors = theme.current();
     if (!theme.windowActive()) return colors.surface_2.withAlpha(@min(96, colors.surface_2.a));
-    var selection = colors.selection;
+    var selection = if (theme.isDefaultDark() and !ui.a11y.preferences.increaseContrast()) dark_host_tint.withAlpha(38) else colors.selection;
     const transparency = theme.materialParameters().transparency / 100;
     const start_alpha: f32 = @floatFromInt(selection.a);
     const material_alpha: f32 = @floatFromInt(theme.states().selected.a);
@@ -259,10 +264,10 @@ pub fn badgeLabel() ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .px = 16 }, .flex_shrink = 0 };
 }
 pub fn menu(height: f32) ui.BoxStyle {
-    return .{ .width = .{ .px = 258 }, .height = .{ .px = height }, .direction = .column, .gap = 1, .padding = ui.Padding.all(14), .background = theme.current().overlay, .border = .{ .radius = 11 }, .shadow = .{ .offset_y = 4, .blur = 10, .color = theme.current().shadow.withAlpha(if (theme.currentName() == .dark) 51 else if (theme.currentName() == .light) 18 else 20) } };
+    return .{ .width = .{ .px = 258 }, .height = .{ .px = height }, .direction = .column, .gap = 0, .padding = ui.Padding.all(8), .background = theme.current().overlay, .border = .{ .radius = 12 }, .shadow = .{ .offset_y = 4, .blur = 10, .color = theme.current().shadow.withAlpha(if (theme.currentName() == .dark) 51 else if (theme.currentName() == .light) 18 else 20) } };
 }
 pub fn menuRow() ui.BoxStyle {
-    return .{ .width = .fill(), .height = .{ .px = 30 }, .direction = .row, .align_items = .center, .justify = .start, .gap = 6, .padding = ui.Padding.all(6), .background = ui.Color.TRANSPARENT, .border = .{ .radius = 7 }, .flex_shrink = 0 };
+    return .{ .width = .fill(), .height = .{ .px = 30 }, .direction = .row, .align_items = .center, .justify = .start, .gap = 10, .padding = .{ .left = 8, .right = 8 }, .background = ui.Color.TRANSPARENT, .border = .{ .radius = 6 }, .flex_shrink = 0 };
 }
 pub fn hint() ui.BoxStyle {
     return .{ .padding = .{ .top = 8, .bottom = 8, .left = 10, .right = 10 }, .direction = .column, .gap = 4, .background = theme.current().overlay, .border = .{ .radius = 8 } };
@@ -300,13 +305,7 @@ fn remap(value: ui.Color, old: theme.Colors) ui.Color {
 
 pub fn railHost(selected: bool) ui.BoxStyle {
     var value = railAction(32);
-    if (selected) {
-        // Figma 231 selected rail: Dark #6164ec, Light/Sauber accent.
-        // The selected surface is a light tint; status remains the icon tint.
-        // Only the complete default Dark palette has the prototype's
-        // #6164ec exception; custom palettes retain their own accent hue.
-        value.background = (if (std.meta.eql(theme.baseColors(), theme.colors(.dark))) ui.Color.hex(0x6164ec) else theme.current().accent).withAlpha(64);
-    }
+    if (selected) value.background = (if (theme.isDefaultDark()) dark_host_tint else theme.current().accent).withAlpha(64);
     return value;
 }
 pub fn railDetail() ui.BoxStyle {

@@ -165,6 +165,8 @@ pub const View = struct {
     drag_start_anchor: [2]f32 = .{ 1, 0.72 },
     glance: ui.widgets.popover.PopoverResult = undefined,
     glance_kind: ?Slot = null,
+    glance_radio: *ui.Node = undefined,
+    glance_info: *ui.Node = undefined,
     glance_title: *ui.Node = undefined,
     glance_detail: *ui.Node = undefined,
     glance_meta: *ui.Node = undefined,
@@ -226,10 +228,20 @@ pub const View = struct {
         self.glance.trigger.setDisplay(.none);
         self.glance.content.meta.ownership.meta.test_id = "workspace.mascot.preview";
         self.glance.content.setStyleInline(cx.allocator, .{ .width = .fill(), .padding = ui.Padding.all(12), .gap = 5, .background = theme.current().overlay, .glass = theme.popoverGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 11 }, .shadow = .{ .offset_y = 8, .blur = 18, .color = theme.current().shadow } });
-        self.glance_title = try ui.text(cx, "", .{ .font_size = 13, .font_weight = 600, .color = theme.current().fg_1, .wrap = .word });
+        const heading = try ui.hstack(cx, .{ .width = .fill(), .height = .{ .px = 20 }, .align_items = .center, .gap = 8 }, .{});
+        self.glance_radio = try ui.iconTint(cx, ui.icons.radio, theme.current().accent, .{ .width = .{ .px = 16 }, .height = .{ .px = 16 } });
+        self.glance_title = try ui.text(cx, "", .{ .font_size = 13, .font_weight = 600, .color = theme.current().fg_1 });
+        try heading.appendChild(cx.allocator, self.glance_radio);
+        try heading.appendChild(cx.allocator, self.glance_title);
+        try self.glance.content.appendChild(cx.allocator, heading);
+        self.glance_info = try ui.box(cx, .{ .width = .fill(), .gap = 5 }, .{});
         self.glance_detail = try ui.text(cx, "", .{ .font_size = 12, .color = theme.current().fg_1, .wrap = .word });
+        self.glance_detail.setStyleInline(cx.allocator, .{ .width = .fill(), .min_width = 0 });
         self.glance_meta = try ui.text(cx, "", .{ .font_size = 11, .color = theme.current().fg_2, .wrap = .word });
-        for ([_]*ui.Node{ self.glance_title, self.glance_detail, self.glance_meta }) |n| try self.glance.content.appendChild(cx.allocator, n);
+        self.glance_meta.style.flex_shrink = 0;
+        try self.glance_info.appendChild(cx.allocator, self.glance_detail);
+        try self.glance_info.appendChild(cx.allocator, self.glance_meta);
+        try self.glance.content.appendChild(cx.allocator, self.glance_info);
         try root.appendChild(cx.allocator, self.glance.wrapper);
         try parent.appendChild(cx.allocator, root);
         _ = try ui.interaction.drag.Binding.attach(scope, cx, grab, .{ .axis = .both, .activation_distance = 0, .active_cursor = .grabbing }, View.drag, self);
@@ -251,13 +263,22 @@ pub const View = struct {
     }
     fn glanceRect(self: *View) ?ui.ComputedRect {
         const trigger = (if (self.glance_kind) |which| self.slot(which) else self.body).globalRect();
-        const h = @max(@as(f32, 96), self.glance.chrome.globalRect().h);
-        return self.workspacePanelRect(trigger, 260, h, 260, 96);
+        const minimum: f32 = if (self.glance_kind == .broadcast) 80 else 96;
+        return self.workspacePanelRect(trigger, 260, @max(minimum, self.glance.chrome.globalRect().h), 260, minimum);
     }
     pub fn showGlance(self: *View, which: Slot, title: []const u8, detail: []const u8, meta: []const u8) !void {
+        const broadcast = which == .broadcast;
+        self.glance_radio.setDisplay(if (broadcast) .flex else .none);
+        self.glance.content.setStyleInline(self.cx.allocator, .{ .padding = ui.Padding.all(if (broadcast) 16 else 12), .gap = if (broadcast) 10 else 5, .min_height = if (broadcast) 80 else 0 });
+        self.glance_info.setStyleInline(self.cx.allocator, .{ .direction = if (broadcast) .row else .column, .align_items = if (broadcast) .center else .start });
         try self.glance_title.setTextContent(self.cx.allocator, title);
         try self.glance_detail.setTextContent(self.cx.allocator, detail);
         try self.glance_meta.setTextContent(self.cx.allocator, meta);
+        if (self.glance_meta.getText()) |old| {
+            var props = old;
+            props.text_align = if (broadcast) .end else .start;
+            self.glance_meta.setText(props);
+        }
         self.glance_kind = which;
         if (self.glanceRect() != null) self.glance.show.invoke() else self.glance_kind = null;
     }

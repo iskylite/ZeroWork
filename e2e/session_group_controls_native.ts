@@ -80,11 +80,10 @@ async function broadcastUi(ids:string[],selected:string[],label:string){
  const footer=await waitFor(async()=>{const n=await visible("status.group.broadcast");const text=flat(n).map(x=>x.text??"").join("");return text===(selected.length?`广播 · ${selected.length}`:"广播")?n:null},8000);
  const already=(await query("group.broadcast.card")).some(shown);
  if(!already)await click("status.group.broadcast");
- await waitFor(async()=>{const summary=await visible("group.broadcast.summary");return flat(summary).some(n=>n.text?.includes(`${selected.length} 个参与会话`))||null},8000);
+ await waitFor(async()=>{const summary=await visible("group.broadcast.summary");return flat(summary).some(n=>n.text===(selected.length?`${selected.length}/${ids.length} 已开启`:"已关闭"))||null},8000);
  for(const id of ids){
   const row=await visible(`group.broadcast.member.${id}`);
-  const text=flat(row).map(n=>n.text??"").filter(Boolean).at(-1);
-  assert(expected.has(id)?text==="参与"||text==="当前 · 参与":text==="未参与"||text==="当前 · 未参与",`${label}: member ${id} state ${text}`);
+  assert(!flat(row).some(n=>n.text?.includes("参与")),`${label}: member ${id} uses checkbox state only`);
   const check=await visible(`group.broadcast.member.${id}.select`);
   const glyph=check.children?.[0]?.children?.[0];assert(glyph,`${label}: checkbox glyph`);
   assert.equal(shown(glyph),expected.has(id),`${label}: checkbox ${id} mirrors state`);
@@ -165,7 +164,7 @@ try {
  await click("status.group.broadcast");await visible("group.broadcast.card");
  const checks=await Promise.all(ids.map(id=>visible(`group.broadcast.member.${id}.select`)));
  await writeFile(join(output,"broadcast-checkboxes.json"),JSON.stringify(checks,null,2));
- assert(flat(await visible("group.broadcast.summary")).some(n=>n.text?.includes("3 个参与会话")),"popup counts exactly the three enabled members");
+ assert(flat(await visible("group.broadcast.summary")).some(n=>n.text==="3/3 已开启"),"popup counts exactly the three enabled members");
  await capture("01-three-independent-broadcast-members");
  // Currently focused member can opt out; the other two stay on.
  await click(`group.broadcast.member.${ids[2]}.select`);await press("escape");await hidden("group.broadcast.card");

@@ -30,11 +30,11 @@ pub fn attentionOffset(elapsed_ms: f64) f32 {
     return @floatCast(-amplitude * @sin(@mod(phase, 240) / 240 * @import("std").math.pi));
 }
 pub const picker_width: f32 = 420;
-pub const picker_height: f32 = 270;
-pub const picker_padding: f32 = 14;
-pub const picker_row_height: f32 = 54;
+pub const picker_height: f32 = 256;
+pub const picker_padding: f32 = 16;
+pub const picker_row_height: f32 = 44;
 pub const rename_width: f32 = 320;
-pub const rename_height: f32 = 118;
+pub const rename_height: f32 = 152;
 pub const field_height: f32 = 32;
 
 pub fn strip() ui.BoxStyle {
@@ -44,19 +44,27 @@ pub fn strip() ui.BoxStyle {
 /// and an optical highlight, without a second backdrop sample.
 pub fn tab(width: f32, active: bool, _: bool) ui.BoxStyle {
     const c = theme.current();
+    const background = tabBackground(active, false);
+    const lens = active and darkLens();
     return .{
         .cursor = .default,
         .width = .{ .px = width },
         .height = .{ .px = height },
         .direction = .row,
         .align_items = .center,
-        .background = tabBackground(active, false),
+        .background = background,
+        .gradient = if (lens) .{ .from = if (theme.windowActive()) lens_top else ui.Color.lerp(background, lens_top, 0.5), .to = background, .direction = .vertical } else null,
         .glass = null,
-        .border = .{ .width = if (active) 0.65 else 0, .radius = height / 2, .color = c.fg_1.withAlpha(if (ui.a11y.preferences.increaseContrast()) 132 else 52) },
+        .border = .{ .width = if (active) 0.65 else 0, .radius = height / 2, .color = if (lens) ui.Color.hex(0x737880) else c.fg_1.withAlpha(if (ui.a11y.preferences.increaseContrast()) 132 else 52) },
         .inset_shadow = if (active) .{ .blur = 2, .offset_y = 1, .color = ui.Color.WHITE.withAlpha(if (theme.currentName() == .dark) 36 else 192) } else null,
         .shadow = if (active and theme.windowActive()) .{ .blur = 3.0, .offset_y = 1.0, .color = c.shadow } else null,
         .flex_shrink = 0,
     };
+}
+
+const lens_top = ui.Color.hex(0x555960);
+fn darkLens() bool {
+    return theme.isDefaultDark() and theme.surfaceStyle() != .use_theme and !ui.a11y.preferences.increaseContrast();
 }
 
 fn capsuleSurface() ui.Color {
@@ -91,12 +99,20 @@ pub fn separator() ui.BoxStyle {
 /// Keep user-assigned color in the title; selection belongs to the fill.
 pub fn titleInk(custom: ?u32, active: bool) ui.Color {
     const c = theme.current();
-    const color = custom orelse return if (active) c.fg_1 else c.fg_2;
+    const color = custom orelse return if (active) c.fg_1 else if (darkLens()) ui.Color.hex(0xced4dc) else c.fg_2;
     const surface = capsuleSurface();
-    const selected = tabBackground(true, false);
+    const selected = if (darkLens()) lens_top else tabBackground(true, false);
     const hovered = theme.patchPaint(tabBackground(false, true), surface);
     return theme.patchInk(ui.Color.hex(@intCast(color)), &.{ surface, selected, hovered });
 }
+
+pub fn pathInk(active: bool) ui.Color {
+    if (!darkLens()) return theme.current().fg_3;
+    if (active) return theme.patchInk(ui.Color.hex(0xc0c6cf), &.{lens_top});
+    const track = capsuleSurface();
+    return theme.patchInk(ui.Color.hex(0xa6adb7), &.{ track, theme.patchPaint(tabBackground(false, true), track) });
+}
+
 pub fn title() ui.TextStyle {
     return .{ .font_size = title_font, .font_weight = title_weight, .color = theme.current().fg_1, .line_height = 18.0 / title_font, .text_overflow = .ellipsis, .selectable = false };
 }
@@ -114,11 +130,11 @@ pub fn control(width: f32) ui.BoxStyle {
 }
 pub fn panel() ui.BoxStyle {
     const c = theme.current();
-    return .{ .direction = .column, .padding = .{ .left = picker_padding, .right = picker_padding, .top = picker_padding, .bottom = picker_padding }, .gap = 8, .background = c.overlay, .glass = theme.popoverGlass(), .border = .{ .width = 0, .color = c.border, .radius = 14 }, .shadow = .{ .blur = 32, .offset_y = 12, .color = c.shadow }, .overflow_hidden = true };
+    return .{ .direction = .column, .padding = .{ .left = picker_padding, .right = picker_padding, .top = picker_padding, .bottom = picker_padding }, .gap = 8, .background = c.overlay, .glass = theme.popoverGlass(), .border = .{ .width = 0, .color = c.border, .radius = 13 }, .shadow = .{ .blur = 32, .offset_y = 12, .color = c.shadow }, .overflow_hidden = true };
 }
 pub fn pickerRow(selected: bool) ui.BoxStyle {
     const c = theme.current();
-    return .{ .width = .fill(), .height = .{ .px = picker_row_height }, .direction = .row, .align_items = .center, .padding = .{ .left = 10, .right = 10, .top = 8, .bottom = 8 }, .gap = 10, .background = if (selected) theme.popupSelection() else theme.popupInset(), .border = .{ .width = 0, .color = if (selected) c.accent else c.border, .radius = 8 }, .flex_shrink = 0 };
+    return .{ .width = .fill(), .height = .{ .px = picker_row_height }, .direction = .row, .align_items = .center, .padding = .{ .left = 12, .right = 12, .top = 5, .bottom = 5 }, .gap = 10, .background = if (selected) theme.popupSelection() else ui.Color.TRANSPARENT, .border = .{ .width = 0, .color = if (selected) c.accent else c.border, .radius = 7 }, .flex_shrink = 0 };
 }
 pub fn field() ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .px = field_height }, .background = theme.popupInset(), .border = .{ .width = 0, .color = ui.Color.TRANSPARENT, .radius = 7 } };
@@ -140,28 +156,26 @@ pub fn tuneInput(input: *ui.widgets.input.InputResult) void {
     };
 }
 
-// Figma Local Bridge 236:547754: anchored 320x172 editor, header36,
-// content at12,40, input at0,21, footer at0,89.
 pub fn renameDialog(has_error: bool) ui.BoxStyle {
-    return .{ .width = .{ .px = rename_width }, .height = .{ .px = rename_height + @as(f32, if (has_error) 24 else 0) }, .padding = ui.Padding.all(0), .background = theme.current().overlay, .glass = theme.popoverGlass(), .border = .{ .radius = 11 }, .shadow = .{ .offset_y = 12, .blur = 24, .color = theme.current().shadow }, .overflow_hidden = true };
+    return .{ .width = .{ .px = rename_width }, .height = .{ .px = rename_height + @as(f32, if (has_error) 32 else 0) }, .padding = ui.Padding.all(0), .background = theme.current().overlay, .glass = theme.popoverGlass(), .border = .{ .radius = 13 }, .shadow = .{ .offset_y = 12, .blur = 24, .color = theme.current().shadow }, .overflow_hidden = true };
 }
 pub fn renameBody() ui.BoxStyle {
     return .{ .padding = ui.Padding.all(0), .width = .fill(), .height = .fill(), .direction = .column, .gap = 0 };
 }
 pub fn renameContent() ui.BoxStyle {
-    return .{ .width = .fill(), .height = .fill(), .direction = .column, .gap = 8, .padding = .{ .left = 12, .right = 12, .top = 4, .bottom = 12 } };
+    return .{ .width = .fill(), .height = .fill(), .direction = .column, .gap = 16, .padding = .{ .left = 16, .right = 16, .top = 6, .bottom = 16 } };
 }
 pub fn renameActions() ui.BoxStyle {
-    return .{ .width = .fill(), .height = .{ .px = 30 }, .direction = .row, .justify = .end, .gap = 8, .flex_shrink = 0 };
+    return .{ .width = .fill(), .height = .{ .px = 28 }, .margin = .{ .top = 8 }, .direction = .row, .justify = .end, .gap = 8, .flex_shrink = 0 };
 }
 pub fn renameHeader() ui.BoxStyle {
-    return .{ .width = .fill(), .height = .{ .px = 32 }, .direction = .row, .align_items = .center, .gap = 6, .padding = .{ .left = 12, .right = 12 }, .flex_shrink = 0 };
+    return .{ .width = .fill(), .height = .{ .px = 46 }, .direction = .row, .align_items = .center, .gap = 8, .padding = .{ .left = 16, .right = 16 }, .flex_shrink = 0 };
 }
 pub fn renameTitle() ui.TextStyle {
-    return .{ .font_size = 13, .font_weight = 700, .line_height = 20.0 / 13.0, .color = theme.current().fg_1 };
+    return .{ .font_size = 13, .font_weight = 600, .line_height = 20.0 / 13.0, .color = theme.current().fg_1 };
 }
 pub fn renameIcon() ui.Style {
-    return .{ .width = .{ .px = 18 }, .height = .{ .px = 18 }, .flex_shrink = 0 };
+    return .{ .width = .{ .px = 16 }, .height = .{ .px = 16 }, .flex_shrink = 0 };
 }
 pub fn renameClose() ui.BoxStyle {
     return .{ .width = .{ .px = 22 }, .height = .{ .px = 22 }, .padding = ui.Padding.all(0), .border = .{ .radius = 8 }, .flex_shrink = 0 };
@@ -178,7 +192,7 @@ pub fn renameHint() ui.TextStyle {
     return .{ .font_size = 11, .color = theme.current().fg_2, .line_height = 16.0 / 11.0, .selectable = false };
 }
 pub fn renameButton(width: f32) ui.BoxStyle {
-    return .{ .width = .{ .px = width }, .height = .{ .px = 30 }, .border = .{ .radius = 8 } };
+    return .{ .width = .{ .px = width }, .height = .{ .px = 28 }, .padding = .{}, .font_size = 12, .border = .{ .radius = 7 } };
 }
 pub fn repaintRename(root: *ui.Node, previous: theme.Colors) void {
     root.setBackground(remapRename(root.getBackground(), previous));

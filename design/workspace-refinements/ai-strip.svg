@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="844" height="656" viewBox="0 0 844 656" font-family="system-ui,PingFang SC,sans-serif" font-size="13" fill="#e2e7ed">
+<defs>
+  <linearGradient id="wall" x2=".3" y2="1"><stop stop-color="#303338"/><stop offset="1" stop-color="#22252a"/></linearGradient>
+  <linearGradient id="tab" x2="0" y2="1"><stop stop-color="#555960"/><stop offset="1" stop-color="#41454c"/></linearGradient>
+  <linearGradient id="shine" x2="0" y2="1"><stop stop-color="#ffffff" stop-opacity=".18"/><stop offset=".48" stop-color="#ffffff" stop-opacity="0"/></linearGradient>
+  <filter id="rest" x="-10%" y="-25%" width="120%" height="160%"><feDropShadow dy="1.6" stdDeviation="1.6" flood-opacity=".45"/></filter>
+  <g id="host"><circle r="7" fill="#0bb981"/><path d="M-6 5L1 -2L7 4" stroke="#f7fff9" stroke-width="2.5" fill="none"/></g>
+  <path id="close" d="M-4-4L4 4M4-4L-4 4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+  <g id="actions" stroke="#a0aab5" color="#a0aab5" stroke-width="1.25" stroke-linejoin="round" stroke-linecap="round" fill="none">
+    <rect x="-6" y="-5" width="12" height="10" rx="1"/><path d="M0 -5V5"/>
+    <rect x="18" y="-5" width="12" height="10" rx="1"/><path d="M18 0H30"/>
+    <g id="float" transform="translate(48)"><path d="M-4 3H-5.5Q-7 3 -7 1.5V-4.5Q-7 -6 -5.5 -6H2.5Q4 -6 4 -4.5V-3"/><rect x="-4" y="-3" width="11" height="9" rx="1.5"/></g>
+    <path d="M66 0V6H72M66 6L70 2M78 0V-6H72M78 -6L74 -2"/><use xlink:href="#close" x="96"/>
+  </g>
+  <g id="session"><rect width="21" height="17" rx="4.5" fill="#1a1d22" stroke="#60656c"/><path d="M5 5L9 8.5L5 12M11 12H16" fill="none" stroke="#83e4b3" stroke-linecap="round" stroke-width="1.45"/></g>
+
+  <linearGradient id="lip" x2="0" y2="1"><stop stop-color="#545961"/><stop offset="1" stop-color="#34383e"/></linearGradient>
+  <linearGradient id="rim" x2="0" y2="1"><stop stop-color="#ffffff" stop-opacity=".42"/><stop offset="1" stop-color="#ffffff" stop-opacity=".09"/></linearGradient>
+  <linearGradient id="wave"><stop stop-color="#86b9ff" stop-opacity="0"/><stop offset=".5" stop-color="#99ccff"/><stop offset="1" stop-color="#86b9ff" stop-opacity="0"/></linearGradient>
+  <linearGradient id="amber" x2="0" y2="1"><stop stop-color="#554637"/><stop offset="1" stop-color="#352e28"/></linearGradient>
+  <filter id="shade" x="-20%" width="140%" y="-100%" height="350%"><feDropShadow dy="3" stdDeviation="3" flood-opacity=".5"/></filter>
+  <g id="spark" fill="currentColor"><path d="M-1 -6Q0 -1 5 0Q0 1 -1 7Q-2 1 -7 0Q-2 -1 -1 -6M5 -8Q5.6 -5.6 8 -5Q5.6 -4.4 5 -2Q4.4 -4.4 2 -5Q4.4 -5.6 5 -8"/></g>
+  <g id="window">
+    <rect width="804" height="140" rx="17" fill="url(#wall)" stroke="#50545a"/>
+<g id="toolbar" transform="translate(0 24)">
+  <g id="window-controls">
+    <circle cx="23" r="6.7" fill="#ff635c" stroke="#ed5047"/><circle cx="46" r="6.7" fill="#ffc336" stroke="#eca518"/><circle cx="69" r="6.7" fill="#64ce47" stroke="#4cbc31"/>
+  </g>
+  <g id="sidebar" stroke="#bac2cc" stroke-width="1.5" fill="none"><rect x="96" y="-6.5" width="15" height="13" rx="2"/><path d="M102 -6V6M108 -3L105 0L108 3"/></g>
+
+    <rect x="128" y="-16" width="468" height="32" rx="16" fill="#fff" opacity=".06"/>
+    <rect x="130" y="-14" width="234" height="28" rx="14" fill="url(#tab)" stroke="url(#rim)" stroke-width=".8" filter="url(#rest)"/>
+    <use xlink:href="#host" x="149"/><text x="165" y="4.5" font-weight="500">ScaleX40-VM01<tspan dx="10" fill="#c0c6cf" font-weight="400">/srv/api</tspan></text>
+    <use xlink:href="#session" x="380" y="-8.5"/><text x="410" y="4.5" fill="#c1c7d0">ScaleX40-AI02<tspan dx="10" fill="#9ea7b2">/root</tspan></text>
+<g id="tools" transform="translate(649)" stroke="#bac2cc" stroke-width="1.45" stroke-linejoin="round" stroke-linecap="round" fill="none">
+    <path id="new-tab" d="M-39 0H-27M-33 -6V6" stroke-width="1.7"/>
+    <path d="M-6 6L-2 2M-6 -2L2 6L3 2L7 -2L2 -7L-2 -3Z"/>
+    <path d="M26 -6V-1H31M26 -1A6.5 6.5 0 1 1 27 4M33 -4V0L36 2"/>
+    <path d="M59 4Q61 2 61 -1A5 5 0 0 1 71 -1Q71 2 73 4ZM65 7H67"/>
+    <path d="M99 7A7 7 0 1 1 106 0Q106 3 102 2Q99 2 100 5Q101 7 99 7Z M95 0h.4M97 -3h.4M101 -3h.4"/>
+    <circle cx="132" r="5.5" stroke-width="1.4"/><path d="M132 -7V-6M132 6V7M125 0H126M138 0H139M127 -5L128 -4M136 4L137 5M127 5L128 4M136 -4L137 -5"/><circle cx="132" r="2"/>
+  </g>
+</g>
+
+
+    <rect x="8" y="60" width="788" height="72" rx="11" fill="#15191e" stroke="#393e45"/>
+    <path d="M22 60.5H782" stroke="#fff" opacity=".055"/>
+    <path d="M23 74l5 5 -5 5m6 0h6" stroke="#8c9aa9" fill="none" stroke-width="1.6" stroke-linecap="round"/>
+    <text x="43" y="83" fill="#bac3cd">ScaleX40-VM01<tspan dx="9" fill="#929eac">/srv/api</tspan></text>
+    <use xlink:href="#actions" x="681" y="79"/>
+    <text x="23" y="113" font-family="Menlo,monospace"><tspan fill="#8bdaba">root@vm01</tspan>:<tspan fill="#91b6e1">/srv/api</tspan>#</text>
+  </g>
+  <g id="capsule"><rect x="-60" y="-12" width="120" height="24" rx="12" fill="url(#lip)" stroke="url(#rim)" stroke-width=".85" filter="url(#shade)"/></g>
+  <path id="arrow" d="M-3 -1.5L0 1.5 3 -1.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+</defs>
+<rect width="844" height="656" rx="22" fill="#101216"/>
+<g id="idle" transform="translate(20 18)">
+  <use xlink:href="#window"/>
+  <rect x="180" y="100" width="7" height="15" fill="#a5b0ba"/>
+  <g transform="translate(402 54)" fill="#d1d7df">
+    <rect x="-38" y="-3.5" width="76" height="7" rx="3.5" fill="url(#lip)" stroke="url(#rim)" stroke-width=".75" filter="url(#shade)"/>
+    <circle cx="-7" r="1.5"/><circle r="1.5"/><circle cx="7" r="1.5"/>
+  </g>
+</g>
+<g id="hover" transform="translate(20 178)">
+  <use xlink:href="#window"/>
+  <rect x="180" y="100" width="7" height="15" fill="#a5b0ba"/>
+  <g transform="translate(402 54)">
+    <use xlink:href="#capsule"/>
+    <use xlink:href="#spark" x="-40" color="#c4d9ff"/>
+    <text y="4.5" text-anchor="middle" font-weight="550" fill="#fafbff">AI 助手</text>
+    <use xlink:href="#arrow" x="40" color="#c3ccd7"/>
+    <path d="M29 7v17l4.4 -4 3.5 7 3.2 -1.6 -3.5 -6.8 5.7 -.5Z" stroke="white" stroke-width="1.25" stroke-linejoin="round" fill="#101114"/>
+  </g>
+</g>
+<g id="working" transform="translate(20 338)">
+  <use xlink:href="#window"/>
+  <text x="180" y="113" font-family="Menlo,monospace">git diff --stat</text>
+  <g transform="translate(402 54)">
+    <use xlink:href="#capsule"/>
+    <rect x="-59" y="-11" width="118" height="22" rx="11" fill="#407de0" opacity=".17"/>
+    <path d="M-46 0v1m4 -5v8m4 -10v12m4 -9v6m4 -4v2" stroke="#9acaff" stroke-width="2.2" stroke-linecap="round"/>
+    <text x="-15" y="4.5" fill="#e1efff" font-weight="500">执行中</text>
+    <use xlink:href="#arrow" x="40" color="#b0cff1"/>
+    <path d="M-44 11.6H44" stroke="url(#wave)" stroke-width="1.6"/>
+  </g>
+</g>
+<g id="approval" transform="translate(20 498)">
+  <use xlink:href="#window"/>
+  <rect x="180" y="100" width="7" height="15" fill="none" stroke="#84909c"/>
+  <g transform="translate(402 54)" color="#ffce88">
+    <rect x="-60" y="-12" width="120" height="24" rx="12" fill="url(#amber)" stroke="#cfa16a" stroke-width=".85" filter="url(#shade)"/>
+    <path d="M-38 -7l6 2v5q0 4 -6 7q-6 -3 -6 -7v-5Z M-38 -3v3.5m0 2.5v.1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>
+    <text y="4.5" fill="#ffda9e" font-weight="550" text-anchor="middle">待确认</text>
+    <use xlink:href="#arrow" x="40"/>
+  </g>
+</g>
+</svg>

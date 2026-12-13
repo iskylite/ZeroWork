@@ -98,6 +98,8 @@ pub fn menuRow() ui.BoxStyle {
         .overflow = .hidden,
         .justify = .start,
         .padding = .{ .left = 9, .right = 9 },
+        .font_size = 12,
+        .gap = 8,
     };
 }
 

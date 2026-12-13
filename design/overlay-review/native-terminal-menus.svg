@@ -1,0 +1,238 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="968" height="984" viewBox="0 0 968 984" font-family="Inter,system-ui,PingFang SC,sans-serif"><defs>
+<filter id="float" x="-30%" y="-65%" width="160%" height="240%"><feDropShadow dy="11" stdDeviation="13" flood-color="#24252f" flood-opacity="0.13"/></filter>
+<filter id="panel" x="-30%" y="-65%" width="160%" height="240%"><feDropShadow dy="6" stdDeviation="10" flood-color="#24252f" flood-opacity="0.12"/></filter>
+<filter id="card" x="-30%" y="-65%" width="160%" height="240%"><feDropShadow dy="2" stdDeviation="5" flood-color="#24252f" flood-opacity="0.09"/></filter>
+</defs>
+<rect x="0" y="0" width="968" height="984" rx="0" fill="#eeeef3" />
+<rect x="32" y="28" width="280" height="32" rx="16.0" fill="#fbfbfd" stroke="#dddde4"/>
+<path transform="translate(50 44.0) scale(1)" d="M-6-4l4 4-4 4M0 4h6" fill="none" stroke="#5148e2" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="66" y="48.26" font-size="12" fill="#1b1b24" font-weight="550" text-anchor="start">Local Terminal #1</text>
+<text x="298" y="47.91" font-size="11" fill="#52525f" font-weight="400" text-anchor="end">运行中</text>
+<rect x="344" y="28" width="280" height="32" rx="16.0" fill="#fbfbfd" stroke="#dddde4"/>
+<path transform="translate(362 44.0) scale(1)" d="M-6-4l4 4-4 4M0 4h6" fill="none" stroke="#5148e2" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="378" y="48.26" font-size="12" fill="#1b1b24" font-weight="550" text-anchor="start">Build-Runner #1</text>
+<text x="610" y="47.91" font-size="11" fill="#52525f" font-weight="400" text-anchor="end">在线</text>
+<rect x="656" y="28" width="280" height="32" rx="16.0" fill="#fbfbfd" stroke="#dddde4"/>
+<path transform="translate(674 44.0) scale(1)" d="M-6-4l4 4-4 4M0 4h6" fill="none" stroke="#5148e2" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="690" y="48.26" font-size="12" fill="#1b1b24" font-weight="550" text-anchor="start">Build-Runner #2</text>
+<text x="922" y="47.91" font-size="11" fill="#52525f" font-weight="400" text-anchor="end">在线</text>
+<g id="local" transform="translate(32 72)">
+<rect x="0" y="0" width="280" height="336" rx="12" fill="#fdfdfe" filter="url(#panel)"/>
+<path transform="translate(23 24) scale(0.92)" d="M-2-2H7V7H-2ZM-6 3V-6H3" fill="none" stroke="#93939e" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="28.26" font-size="12" fill="#93939e" font-weight="450" text-anchor="start">复制选区</text>
+<text x="262" y="27.91" font-size="11" fill="#9797a0" font-weight="420" text-anchor="end">⌘C</text>
+<rect x="8" y="40" width="264" height="28" rx="6" fill="#e9e9fb" />
+<path transform="translate(23 54) scale(0.92)" d="M-3-5H-5V7H5V-5H3M-2-7H2V-4H-2Z" fill="none" stroke="#5148e2" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="58.26" font-size="12" fill="#1b1b24" font-weight="550" text-anchor="start">粘贴</text>
+<text x="262" y="57.91" font-size="11" fill="#52525f" font-weight="420" text-anchor="end">⌘V / 右键</text>
+<path transform="translate(23 84) scale(0.92)" d="M-7-3V-6H-4M4-6H7V-3M7 3V6H4M-4 6H-7V3M-2-6H2M-2 6H2M-7-1v2M7-1v2M-2-2h4m-2 0v4m-2 0h4" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="88.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">矩形选择</text>
+<text x="262" y="87.91" font-size="11" fill="#52525f" font-weight="420" text-anchor="end">⌥ + 拖拽</text>
+<rect x="16" y="103" width="248" height="1" rx="0" fill="#e7e7ef" />
+<path transform="translate(23 123) scale(0.92)" d="M4 4l3 3M5-1a5.5 5.5 0 1 1-11 0a5.5 5.5 0 1 1 11 0" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="127.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">在终端中搜索</text>
+<text x="262" y="126.91" font-size="11" fill="#52525f" font-weight="420" text-anchor="end">⌘F</text>
+<path transform="translate(23 153) scale(0.92)" d="M-6-5H6M-6 0h3m-3 5h3M0-1a3.2 3.2 0 1 1-1 4M-1-3v3h3" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="157.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">命令历史</text>
+<path transform="translate(23 183) scale(0.92)" d="M-7-6v5h5M-6-1a6.5 6.5 0 1 1 0 4M0-4v4l3 2" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="187.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">当前会话历史</text>
+<path transform="translate(23 213) scale(0.92)" d="M-6 3v3H6V3M0-6V2l-3-3m3 3 3-3" fill="none" stroke="#93939e" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="217.26" font-size="12" fill="#93939e" font-weight="450" text-anchor="start">导出选中内容…</text>
+<rect x="16" y="232" width="248" height="1" rx="0" fill="#e7e7ef" />
+<path transform="translate(23 252) scale(0.92)" d="M-7-6H7V6H-7ZM-7-2H7M-2-2V6" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="256.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">复制并创建会话组</text>
+<path transform="translate(23 282) scale(0.92)" d="M6 0A6 6 0 1 1-6 0A6 6 0 1 1 6 0M0-3v3l2 1" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="286.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">时间戳</text>
+<path transform="translate(23 312) scale(0.92)" d="M6 0C6-9-7-8-7 0Q-7 6 0 6C5 6-2 1 3 2Q6 3 6 0M-4-1h.1M-2-3h.1M1-3h.1M3-1h.1" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="316.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">全局主题</text>
+</g>
+<g id="ssh" transform="translate(344 72)">
+<rect x="0" y="0" width="280" height="440" rx="12" fill="#fdfdfe" filter="url(#panel)"/>
+<path transform="translate(22 22) scale(1.1)" d="M-6-4l4 4-4 4M0 4h6" fill="none" stroke="#5148e2" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="26.62" font-size="13" fill="#1b1b24" font-weight="600" text-anchor="start">终端操作</text>
+<path transform="translate(258 22) scale(1)" d="M-4-4l8 8m0-8-8 8" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path transform="translate(23 59) scale(0.92)" d="M-2-2H7V7H-2ZM-6 3V-6H3" fill="none" stroke="#93939e" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="63.26" font-size="12" fill="#93939e" font-weight="450" text-anchor="start">复制</text>
+<text x="262" y="62.91" font-size="11" fill="#9797a0" font-weight="420" text-anchor="end">⌘C</text>
+<rect x="8" y="75" width="264" height="28" rx="6" fill="#e9e9fb" />
+<path transform="translate(23 89) scale(0.92)" d="M-3-5H-5V7H5V-5H3M-2-7H2V-4H-2Z" fill="none" stroke="#5148e2" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="93.26" font-size="12" fill="#1b1b24" font-weight="550" text-anchor="start">粘贴</text>
+<text x="262" y="92.91" font-size="11" fill="#52525f" font-weight="420" text-anchor="end">⌘V</text>
+<path transform="translate(23 119) scale(0.92)" d="M-2-6q1 5 6 6-5 1-6 6-1-5-5-6 4-1 5-6M5-7v4M3-5h4" fill="none" stroke="#93939e" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="123.26" font-size="12" fill="#93939e" font-weight="450" text-anchor="start">问 AI（附选中输出）</text>
+<text x="262" y="122.91" font-size="11" fill="#9797a0" font-weight="420" text-anchor="end">⌘J</text>
+<path transform="translate(23 149) scale(0.92)" d="M-7-3V-6H-4M4-6H7V-3M7 3V6H4M-4 6H-7V3M-2-6H2M-2 6H2M-7-1v2M7-1v2M-2-2h4m-2 0v4m-2 0h4" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="153.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">矩形块选模式</text>
+<text x="262" y="152.91" font-size="11" fill="#52525f" font-weight="420" text-anchor="end">⌥ + 拖拽</text>
+<rect x="16" y="168" width="248" height="1" rx="0" fill="#e7e7ef" />
+<path transform="translate(23 188) scale(0.92)" d="M4 4l3 3M5-1a5.5 5.5 0 1 1-11 0a5.5 5.5 0 1 1 11 0" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="192.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">在终端中搜索</text>
+<text x="262" y="191.91" font-size="11" fill="#52525f" font-weight="420" text-anchor="end">⌘F</text>
+<path transform="translate(23 218) scale(0.92)" d="M-6-5H6M-6 0h3m-3 5h3M0-1a3.2 3.2 0 1 1-1 4M-1-3v3h3" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="222.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">命令历史</text>
+<path transform="translate(23 248) scale(0.92)" d="M-7-6v5h5M-6-1a6.5 6.5 0 1 1 0 4M0-4v4l3 2" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="252.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">历史回溯</text>
+<text x="262" y="251.91" font-size="11" fill="#52525f" font-weight="420" text-anchor="end">@log</text>
+<rect x="16" y="267" width="248" height="1" rx="0" fill="#e7e7ef" />
+<path transform="translate(23 287) scale(0.92)" d="M-6 3v3H6V3M0 2V-6l-3 3m3-3 3 3" fill="none" stroke="#93939e" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="291.26" font-size="12" fill="#93939e" font-weight="450" text-anchor="start">上传文件</text>
+<path transform="translate(23 317) scale(0.92)" d="M-6 3v3H6V3M0-6V2l-3-3m3 3 3-3" fill="none" stroke="#93939e" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="321.26" font-size="12" fill="#93939e" font-weight="450" text-anchor="start">下载文件</text>
+<path transform="translate(23 347) scale(0.92)" d="M-6 3v3H6V3M0-6V2l-3-3m3 3 3-3" fill="none" stroke="#93939e" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="351.26" font-size="12" fill="#93939e" font-weight="450" text-anchor="start">导出选中内容…</text>
+<rect x="16" y="366" width="248" height="1" rx="0" fill="#e7e7ef" />
+<path transform="translate(23 386) scale(0.92)" d="M-7-6H7V6H-7ZM-7-2H7M-2-2V6" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="390.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">复制并创建会话组</text>
+<path transform="translate(23 416) scale(0.92)" d="M6 0A6 6 0 1 1-6 0A6 6 0 1 1 6 0M0-3v3l2 1" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="420.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">时间戳侧栏</text>
+<text x="262" y="419.9" font-size="11" fill="#52525f" font-weight="420" text-anchor="end">@ts</text>
+</g>
+<rect x="656" y="75" width="280" height="33" rx="6" fill="#dcdaf9" />
+<text x="668" y="95.26" font-size="12" fill="#5148e2" font-weight="500" text-anchor="start">Build completed in 1.2s</text>
+<g id="ssh-selection" transform="translate(656 116)">
+<rect x="0" y="0" width="280" height="440" rx="12" fill="#fdfdfe" filter="url(#panel)"/>
+<path transform="translate(22 22) scale(1.1)" d="M-6-4l4 4-4 4M0 4h6" fill="none" stroke="#5148e2" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="26.62" font-size="13" fill="#1b1b24" font-weight="600" text-anchor="start">终端操作</text>
+<path transform="translate(258 22) scale(1)" d="M-4-4l8 8m0-8-8 8" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="8" y="45" width="264" height="28" rx="6" fill="#e9e9fb" />
+<path transform="translate(23 59) scale(0.92)" d="M-2-2H7V7H-2ZM-6 3V-6H3" fill="none" stroke="#5148e2" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="63.26" font-size="12" fill="#1b1b24" font-weight="550" text-anchor="start">复制</text>
+<text x="262" y="62.91" font-size="11" fill="#52525f" font-weight="420" text-anchor="end">⌘C</text>
+<path transform="translate(23 89) scale(0.92)" d="M-3-5H-5V7H5V-5H3M-2-7H2V-4H-2Z" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="93.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">粘贴</text>
+<text x="262" y="92.91" font-size="11" fill="#52525f" font-weight="420" text-anchor="end">⌘V</text>
+<path transform="translate(23 119) scale(0.92)" d="M-2-6q1 5 6 6-5 1-6 6-1-5-5-6 4-1 5-6M5-7v4M3-5h4" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="123.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">问 AI（附选中输出）</text>
+<text x="262" y="122.91" font-size="11" fill="#52525f" font-weight="420" text-anchor="end">⌘J</text>
+<path transform="translate(23 149) scale(0.92)" d="M-7-3V-6H-4M4-6H7V-3M7 3V6H4M-4 6H-7V3M-2-6H2M-2 6H2M-7-1v2M7-1v2M-2-2h4m-2 0v4m-2 0h4" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="153.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">矩形块选模式</text>
+<text x="262" y="152.91" font-size="11" fill="#52525f" font-weight="420" text-anchor="end">⌥ + 拖拽</text>
+<rect x="16" y="168" width="248" height="1" rx="0" fill="#e7e7ef" />
+<path transform="translate(23 188) scale(0.92)" d="M4 4l3 3M5-1a5.5 5.5 0 1 1-11 0a5.5 5.5 0 1 1 11 0" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="192.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">在终端中搜索</text>
+<text x="262" y="191.91" font-size="11" fill="#52525f" font-weight="420" text-anchor="end">⌘F</text>
+<path transform="translate(23 218) scale(0.92)" d="M-6-5H6M-6 0h3m-3 5h3M0-1a3.2 3.2 0 1 1-1 4M-1-3v3h3" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="222.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">命令历史</text>
+<path transform="translate(23 248) scale(0.92)" d="M-7-6v5h5M-6-1a6.5 6.5 0 1 1 0 4M0-4v4l3 2" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="252.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">历史回溯</text>
+<text x="262" y="251.91" font-size="11" fill="#52525f" font-weight="420" text-anchor="end">@log</text>
+<rect x="16" y="267" width="248" height="1" rx="0" fill="#e7e7ef" />
+<path transform="translate(23 287) scale(0.92)" d="M-6 3v3H6V3M0 2V-6l-3 3m3-3 3 3" fill="none" stroke="#93939e" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="291.26" font-size="12" fill="#93939e" font-weight="450" text-anchor="start">上传文件</text>
+<path transform="translate(23 317) scale(0.92)" d="M-6 3v3H6V3M0-6V2l-3-3m3 3 3-3" fill="none" stroke="#93939e" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="321.26" font-size="12" fill="#93939e" font-weight="450" text-anchor="start">下载文件</text>
+<path transform="translate(23 347) scale(0.92)" d="M-6 3v3H6V3M0-6V2l-3-3m3 3 3-3" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="351.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">导出选中内容…</text>
+<rect x="16" y="366" width="248" height="1" rx="0" fill="#e7e7ef" />
+<path transform="translate(23 386) scale(0.92)" d="M-7-6H7V6H-7ZM-7-2H7M-2-2V6" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="390.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">复制并创建会话组</text>
+<path transform="translate(23 416) scale(0.92)" d="M6 0A6 6 0 1 1-6 0A6 6 0 1 1 6 0M0-3v3l2 1" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="420.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">时间戳侧栏</text>
+<text x="262" y="419.9" font-size="11" fill="#52525f" font-weight="420" text-anchor="end">@ts</text>
+</g>
+<rect x="32" y="464" width="280" height="32" rx="16.0" fill="#fbfbfd" stroke="#dddde4"/>
+<path transform="translate(50 480.0) scale(1)" d="M-6-4l4 4-4 4M0 4h6" fill="none" stroke="#5148e2" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="66" y="484.26" font-size="12" fill="#1b1b24" font-weight="550" text-anchor="start">Local Terminal #1</text>
+<text x="298" y="483.9" font-size="11" fill="#52525f" font-weight="400" text-anchor="end">已退出</text>
+<g id="local-ended" transform="translate(32 510)">
+<rect x="0" y="0" width="280" height="375" rx="12" fill="#fdfdfe" filter="url(#panel)"/>
+<path transform="translate(23 24) scale(0.92)" d="M-2-2H7V7H-2ZM-6 3V-6H3" fill="none" stroke="#93939e" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="28.26" font-size="12" fill="#93939e" font-weight="450" text-anchor="start">复制选区</text>
+<text x="262" y="27.91" font-size="11" fill="#9797a0" font-weight="420" text-anchor="end">⌘C</text>
+<path transform="translate(23 54) scale(0.92)" d="M-3-5H-5V7H5V-5H3M-2-7H2V-4H-2Z" fill="none" stroke="#93939e" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="58.26" font-size="12" fill="#93939e" font-weight="450" text-anchor="start">粘贴</text>
+<text x="262" y="57.91" font-size="11" fill="#9797a0" font-weight="420" text-anchor="end">⌘V / 右键</text>
+<path transform="translate(23 84) scale(0.92)" d="M-7-3V-6H-4M4-6H7V-3M7 3V6H4M-4 6H-7V3M-2-6H2M-2 6H2M-7-1v2M7-1v2M-2-2h4m-2 0v4m-2 0h4" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="88.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">矩形选择</text>
+<text x="262" y="87.91" font-size="11" fill="#52525f" font-weight="420" text-anchor="end">⌥ + 拖拽</text>
+<rect x="16" y="103" width="248" height="1" rx="0" fill="#e7e7ef" />
+<rect x="8" y="109" width="264" height="28" rx="6" fill="#e9e9fb" />
+<path transform="translate(23 123) scale(0.92)" d="M4 4l3 3M5-1a5.5 5.5 0 1 1-11 0a5.5 5.5 0 1 1 11 0" fill="none" stroke="#5148e2" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="127.26" font-size="12" fill="#1b1b24" font-weight="550" text-anchor="start">在终端中搜索</text>
+<text x="262" y="126.91" font-size="11" fill="#52525f" font-weight="420" text-anchor="end">⌘F</text>
+<path transform="translate(23 153) scale(0.92)" d="M-6-5H6M-6 0h3m-3 5h3M0-1a3.2 3.2 0 1 1-1 4M-1-3v3h3" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="157.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">命令历史</text>
+<path transform="translate(23 183) scale(0.92)" d="M-7-6v5h5M-6-1a6.5 6.5 0 1 1 0 4M0-4v4l3 2" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="187.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">当前会话历史</text>
+<path transform="translate(23 213) scale(0.92)" d="M-6 3v3H6V3M0-6V2l-3-3m3 3 3-3" fill="none" stroke="#93939e" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="217.26" font-size="12" fill="#93939e" font-weight="450" text-anchor="start">导出选中内容…</text>
+<rect x="16" y="232" width="248" height="1" rx="0" fill="#e7e7ef" />
+<path transform="translate(23 252) scale(0.92)" d="M-7-6H7V6H-7ZM-7-2H7M-2-2V6" fill="none" stroke="#93939e" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="256.26" font-size="12" fill="#93939e" font-weight="450" text-anchor="start">复制并创建会话组</text>
+<path transform="translate(23 282) scale(0.92)" d="M6 0A6 6 0 1 1-6 0A6 6 0 1 1 6 0M0-3v3l2 1" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="286.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">时间戳</text>
+<path transform="translate(23 312) scale(0.92)" d="M6 0C6-9-7-8-7 0Q-7 6 0 6C5 6-2 1 3 2Q6 3 6 0M-4-1h.1M-2-3h.1M1-3h.1M3-1h.1" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="316.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">全局主题</text>
+<rect x="16" y="331" width="248" height="1" rx="0" fill="#e7e7ef" />
+<path transform="translate(23 351) scale(0.92)" d="M-4-4l8 8m0-8-8 8" fill="none" stroke="#c62e37" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="355.26" font-size="12" fill="#c62e37" font-weight="450" text-anchor="start">关闭本地会话</text>
+</g>
+<rect x="344" y="558" width="280" height="32" rx="16.0" fill="#fbfbfd" stroke="#dddde4"/>
+<path transform="translate(362 574.0) scale(1)" d="M-6-4l4 4-4 4M0 4h6" fill="none" stroke="#5148e2" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="378" y="578.26" font-size="12" fill="#1b1b24" font-weight="550" text-anchor="start">Build-Runner #1</text>
+<text x="610" y="577.9" font-size="11" fill="#52525f" font-weight="400" text-anchor="end">已断开</text>
+<g id="ssh-ended" transform="translate(344 604)">
+<rect x="0" y="0" width="280" height="350" rx="12" fill="#fdfdfe" filter="url(#panel)"/>
+<path transform="translate(22 22) scale(1.1)" d="M-6-4l4 4-4 4M0 4h6" fill="none" stroke="#5148e2" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="26.62" font-size="13" fill="#1b1b24" font-weight="600" text-anchor="start">终端操作</text>
+<path transform="translate(258 22) scale(1)" d="M-4-4l8 8m0-8-8 8" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="8" y="45" width="264" height="28" rx="6" fill="#e9e9fb" />
+<path transform="translate(23 59) scale(0.92)" d="M6-6v5h-5M-6 6V1h5M-5-2A6 6 0 0 1 6-1M5 2A6 6 0 0 1-6 1" fill="none" stroke="#5148e2" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="63.26" font-size="12" fill="#1b1b24" font-weight="550" text-anchor="start">重新连接</text>
+<rect x="16" y="78" width="248" height="1" rx="0" fill="#e7e7ef" />
+<path transform="translate(23 98) scale(0.92)" d="M-2-2H7V7H-2ZM-6 3V-6H3" fill="none" stroke="#93939e" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="102.26" font-size="12" fill="#93939e" font-weight="450" text-anchor="start">复制</text>
+<text x="262" y="101.91" font-size="11" fill="#9797a0" font-weight="420" text-anchor="end">⌘C</text>
+<path transform="translate(23 128) scale(0.92)" d="M4 4l3 3M5-1a5.5 5.5 0 1 1-11 0a5.5 5.5 0 1 1 11 0" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="132.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">在终端中搜索</text>
+<text x="262" y="131.91" font-size="11" fill="#52525f" font-weight="420" text-anchor="end">⌘F</text>
+<path transform="translate(23 158) scale(0.92)" d="M-6-5H6M-6 0h3m-3 5h3M0-1a3.2 3.2 0 1 1-1 4M-1-3v3h3" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="162.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">命令历史</text>
+<path transform="translate(23 188) scale(0.92)" d="M-7-6v5h5M-6-1a6.5 6.5 0 1 1 0 4M0-4v4l3 2" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="192.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">历史回溯</text>
+<text x="262" y="191.91" font-size="11" fill="#52525f" font-weight="420" text-anchor="end">@log</text>
+<path transform="translate(23 218) scale(0.92)" d="M-6 3v3H6V3M0-6V2l-3-3m3 3 3-3" fill="none" stroke="#93939e" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="222.26" font-size="12" fill="#93939e" font-weight="450" text-anchor="start">导出选中内容…</text>
+<rect x="16" y="237" width="248" height="1" rx="0" fill="#e7e7ef" />
+<path transform="translate(23 257) scale(0.92)" d="M6 0A6 6 0 1 1-6 0A6 6 0 1 1 6 0M0-3v3l2 1" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="261.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">时间戳侧栏</text>
+<text x="262" y="260.9" font-size="11" fill="#52525f" font-weight="420" text-anchor="end">@ts</text>
+<path transform="translate(23 287) scale(0.92)" d="M6 0C6-9-7-8-7 0Q-7 6 0 6C5 6-2 1 3 2Q6 3 6 0M-4-1h.1M-2-3h.1M1-3h.1M3-1h.1" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="291.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">全局主题</text>
+<rect x="16" y="306" width="248" height="1" rx="0" fill="#e7e7ef" />
+<path transform="translate(23 326) scale(0.92)" d="M0-7V0M-4-4a6 6 0 1 0 8 0" fill="none" stroke="#c62e37" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="330.26" font-size="12" fill="#c62e37" font-weight="450" text-anchor="start">关闭会话</text>
+</g>
+<rect x="656" y="578" width="280" height="32" rx="16.0" fill="#fbfbfd" stroke="#dddde4"/>
+<path transform="translate(674 594.0) scale(1)" d="M-6-4l4 4-4 4M0 4h6" fill="none" stroke="#5148e2" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="690" y="598.26" font-size="12" fill="#1b1b24" font-weight="550" text-anchor="start">Local Terminal #2</text>
+<text x="922" y="597.9" font-size="11" fill="#52525f" font-weight="400" text-anchor="end">Studio</text>
+<g id="member-middle" transform="translate(656 624)">
+<rect x="0" y="0" width="280" height="306" rx="12" fill="#fdfdfe" filter="url(#panel)"/>
+<rect x="8" y="10" width="264" height="28" rx="6" fill="#e9e9fb" />
+<path transform="translate(23 24) scale(0.92)" d="M-2-2H7V7H-2ZM-6 3V-6H3" fill="none" stroke="#5148e2" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="28.26" font-size="12" fill="#1b1b24" font-weight="550" text-anchor="start">复制选区</text>
+<text x="262" y="27.91" font-size="11" fill="#52525f" font-weight="420" text-anchor="end">⌘C</text>
+<path transform="translate(23 54) scale(0.92)" d="M-3-5H-5V7H5V-5H3M-2-7H2V-4H-2Z" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="58.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">粘贴</text>
+<text x="262" y="57.91" font-size="11" fill="#52525f" font-weight="420" text-anchor="end">⌘V / 右键</text>
+<path transform="translate(23 84) scale(0.92)" d="M-7-3V-6H-4M4-6H7V-3M7 3V6H4M-4 6H-7V3M-2-6H2M-2 6H2M-7-1v2M7-1v2M-2-2h4m-2 0v4m-2 0h4" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="88.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">矩形选择</text>
+<text x="262" y="87.91" font-size="11" fill="#52525f" font-weight="420" text-anchor="end">⌥ + 拖拽</text>
+<rect x="16" y="103" width="248" height="1" rx="0" fill="#e7e7ef" />
+<path transform="translate(23 123) scale(0.92)" d="M4 4l3 3M5-1a5.5 5.5 0 1 1-11 0a5.5 5.5 0 1 1 11 0" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="127.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">在终端中搜索</text>
+<text x="262" y="126.91" font-size="11" fill="#52525f" font-weight="420" text-anchor="end">⌘F</text>
+<path transform="translate(23 153) scale(0.92)" d="M-6-5H6M-6 0h3m-3 5h3M0-1a3.2 3.2 0 1 1-1 4M-1-3v3h3" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="157.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">命令历史</text>
+<path transform="translate(23 183) scale(0.92)" d="M-7-6v5h5M-6-1a6.5 6.5 0 1 1 0 4M0-4v4l3 2" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="187.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">当前会话历史</text>
+<path transform="translate(23 213) scale(0.92)" d="M-6 3v3H6V3M0-6V2l-3-3m3 3 3-3" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="217.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">导出选中内容…</text>
+<rect x="16" y="232" width="248" height="1" rx="0" fill="#e7e7ef" />
+<path transform="translate(23 252) scale(0.92)" d="M6 0A6 6 0 1 1-6 0A6 6 0 1 1 6 0M0-3v3l2 1" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="256.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">时间戳</text>
+<path transform="translate(23 282) scale(0.92)" d="M6 0C6-9-7-8-7 0Q-7 6 0 6C5 6-2 1 3 2Q6 3 6 0M-4-1h.1M-2-3h.1M1-3h.1M3-1h.1" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="286.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">全局主题</text>
+</g>
+</svg>

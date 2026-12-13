@@ -127,13 +127,13 @@ test "transfer projection global popover stays in current Cx hides without nativ
     try std.testing.expectEqual(h.cx, p.cx);
     try std.testing.expectEqual(h.root, p.root.parent.?);
     try std.testing.expectApproxEqAbs(@as(f32, 640), bounds.w, 0.01);
-    try std.testing.expectApproxEqAbs(@as(f32, 240), bounds.h, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 180), bounds.h, 0.01);
     // Top-right anchor: the new shared mascot placement puts the panel
     // below the trigger, with the same gap and edge padding as other tools.
     try std.testing.expectApproxEqAbs(trigger.y + trigger.h + 6, bounds.y, 0.01);
     try std.testing.expectApproxEqAbs(@as(f32, 8), 1440 - bounds.x - bounds.w, 0.01);
     try std.testing.expectApproxEqAbs(@as(f32, 90), p.list.container.globalRect().y - bounds.y, 0.01);
-    try std.testing.expectApproxEqAbs(@as(f32, 128), p.list.container.globalRect().h, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 84), p.list.container.globalRect().h, 0.01);
     try std.testing.expect(p.foot.style.display == .none);
     try std.testing.expect(text(p.head, "传输任务") != null);
     try std.testing.expect(text(p.head, "本会话传输") == null);
@@ -384,7 +384,7 @@ test "transfer projection exact window and session geometry uses actual widgets"
     pop.show();
     h.frames();
     try std.testing.expectApproxEqAbs(@as(f32, 560), pop.root.globalRect().w, 0.01);
-    try std.testing.expectApproxEqAbs(@as(f32, 196), pop.root.globalRect().h, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 180), pop.root.globalRect().h, 0.01);
     try std.testing.expectApproxEqAbs(@as(f32, 84), pop.list.container.globalRect().h, 0.01);
     try std.testing.expect(id(pop.root, "transfer.window.minimize") == null);
 }
@@ -475,6 +475,9 @@ test "transfer projection details events are readonly and terminal actions never
     try events.show(1042, reference_events, id(p.root, "transfer.task.events").?);
     h.frames();
     try std.testing.expectEqualStrings(reference_events, events.snapshot);
+    try std.testing.expectEqualStrings("任务 #1042", events.identity.getText().?.content);
+    try std.testing.expect(text(events.entries, "14:20:01") != null);
+    try std.testing.expect(text(events.entries, "入队 · job1042 · session101") != null);
     try std.testing.expectApproxEqAbs(@as(f32, 162), events.dialog.globalRect().h, 0.1);
     try std.testing.expectApproxEqAbs(@as(f32, 104), viewport.globalRect().h, 0.1);
     try std.testing.expectApproxEqAbs(@as(f32, 496), viewport.globalRect().w, 0.1);
@@ -2250,4 +2253,26 @@ test "transfer projection every icon action keeps a hover hint in its own slot" 
         _ = h.cx.render();
     }
     try std.testing.expect(hintContent(h.cx.root.?, copy.behavior.interaction.a11y.?.label.?));
+}
+
+test "PTY transfer manager exposes only cancel and dismiss lifecycle actions" {
+    const h = try H.init(1000, 700);
+    defer h.deinit();
+    var capture: Capture = .{};
+    const panel = try h.panel(&capture, .global_popover);
+    var task = row(1, 101, .running);
+    task.pty = true;
+    try panel.update(.{ .revision = 1, .rows = &.{task} });
+    panel.show();
+    h.frames();
+    try std.testing.expect(id(panel.root, "transfer.task.primary") == null);
+    try std.testing.expect(id(panel.root, "transfer.task.cancel") != null);
+    try std.testing.expectError(error.ActionUnavailable, panel.perform(task.target, .pause));
+    task.phase = .failed;
+    task.can_dismiss = true;
+    try panel.update(.{ .revision = 2, .rows = &.{task} });
+    h.frames();
+    try std.testing.expect(id(panel.root, "transfer.task.primary") == null);
+    try std.testing.expect(id(panel.root, "transfer.task.dismiss") != null);
+    try std.testing.expectError(error.ActionUnavailable, panel.perform(task.target, .retry));
 }

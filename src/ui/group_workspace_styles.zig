@@ -2,6 +2,15 @@ const ui = @import("ui");
 const theme = @import("app_theme.zig");
 const shell = @import("shell_styles.zig");
 pub const gap = @import("group_layout.zig").pane_gap;
+pub const dark_idle_canvas = ui.Color.hex(0x1a1e24);
+pub const dark_idle_text = ui.Color.hex(0xb9c3ce);
+pub const dark_idle_cursor = ui.Color.hex(0x939eab);
+pub const dark_focus = ui.Color.hex(0x79dfb6);
+
+pub fn focusRim(active: bool) ui.Color {
+    if (ui.a11y.preferences.increaseContrast()) return if (active) dark_focus else shell.workspaceBorder().color;
+    return ui.Color.hex(if (active) 0x608e82 else 0x393e45);
+}
 
 // Native vector geometry mirrors the two offset rounded windows in the pane SVG.
 // Keep the front window opaque by omitting the covered part of the back outline.

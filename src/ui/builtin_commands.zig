@@ -15,6 +15,9 @@ pub fn transferFailure(err: anyerror) []const u8 {
     return switch (err) {
         error.NestedShellFileTransferUnsupported => "当前处于嵌套 Shell，传输仍绑定原 SSH 主机。请在目标主机的“连接路径”中加入跳板，再用 @new \"目标主机名\" 打开目标会话后传输。@shell attach 仅接入 Shell，不切换文件传输目标。",
         error.TransferTargetChanged => "传输目标已变化，未创建任务。请在目标 SSH 会话中重新执行指令。",
+        error.TerminalControlled, error.TerminalBusy, error.InputConflict, error.TrustedEditPending => "终端正在使用中，请等待操作结束后重试。",
+        error.UnsupportedInteraction, error.UnsupportedShell => "请在已登录的 Bash 或 Zsh 空提示符下传输，目标需支持 Python 3。",
+        error.SessionNotWritable, error.TransferSessionNotAttached => "会话当前不可写，未启动文件传输。",
         error.WorkerBusy => "SSH 状态正在更新，未创建传输任务，请稍后重试。",
         else => @errorName(err),
     };

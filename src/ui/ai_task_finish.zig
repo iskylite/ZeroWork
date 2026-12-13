@@ -508,7 +508,7 @@ pub const Controller = struct {
             }
             if (state.lifecycle == .cleanup_unknown) {
                 task.phase = .cleanup_pending;
-                task.feedback = "关闭结果待核实，未标记已清理";
+                task.feedback = "尚未标记为已清理。";
                 task.decision = null;
                 return;
             }
@@ -749,7 +749,7 @@ pub const View = struct {
         self.root = try ui.boxStyled(cx, styles.row, .{});
         self.root.meta.ownership.meta.test_id = "ai.task_finish";
         self.root.setDisplay(.none);
-        self.header = try ui.box(cx, .{ .width = .fill(), .direction = .row, .align_items = .center, .gap = 7 }, .{});
+        self.header = try ui.box(cx, .{ .min_height = 28, .width = .fill(), .direction = .row, .align_items = .center, .gap = 7 }, .{});
         try self.root.children.ensureTotalCapacity(cx.allocator, 2);
         try self.root.appendChild(cx.allocator, self.header);
         self.content = try ui.box(cx, .{ .width = .fill(), .min_width = 0, .flex = 1, .direction = .row, .align_items = .center, .gap = 7 }, .{});
@@ -790,7 +790,7 @@ pub const View = struct {
         self.detail.setStyleInline(cx.allocator, .{ .width = .fill(), .flex_shrink = 0 });
         self.detail.meta.ownership.meta.test_id = "ai.task_finish.detail";
         try body.appendChild(cx.allocator, self.detail);
-        self.actions = try ui.box(cx, .{ .direction = .row, .align_items = .center, .gap = 6, .flex_shrink = 0 }, .{});
+        self.actions = try ui.box(cx, .{ .direction = .row, .align_items = .center, .gap = 8, .flex_shrink = 0 }, .{});
         try self.header.appendChild(cx.allocator, self.actions);
         self.keep_button = try ui.widgets.Button(.{ .label = "交给我保留", .variant = .secondary, .base_style = self.keep_style, .disabled = self.disabled, .on_click = cx.on(View, self, keep) }).mount(scope, cx);
         self.keep_button.meta.ownership.meta.test_id = "ai.task_finish.keep";
@@ -943,15 +943,19 @@ pub const View = struct {
             .kept => "已保留任务会话",
             .retained => "任务会话已保留",
             .closed => "已清理任务会话",
-            .cleanup_pending => "清理待核实",
+            .cleanup_pending => "关闭结果待核实",
         };
         try self.title.setTextContent(self.cx.allocator, title);
         var list: std.Io.Writer.Allocating = .init(self.cx.allocator);
         defer list.deinit();
         for (snapshot.resources, 0..) |resource, index| {
             if (index > 0) try list.writer.writeAll("\n");
+            if ((snapshot.phase == .working and snapshot.resources.len == 1) or (snapshot.phase == .cleanup_pending and (resource.state == .cleanup_pending or resource.state == .failed_cleanup_pending))) {
+                try list.writer.writeAll(resource.label());
+                continue;
+            }
             try list.writer.print("{s} · {s}", .{ resource.label(), if (resource.state == .closed) @as([]const u8, "已关闭，记录保留") else if (resource.ownership == .handed_to_user) "已交给用户" else if (resource.state == .closing) "正在关闭" else if (resource.state == .cleanup_pending or resource.state == .failed_cleanup_pending) "关闭结果待核实" else switch (resource.idle) {
-                .confirmed => "已确认空闲",
+                .confirmed => "已空闲",
                 .active => "仍在使用中",
                 .unknown => "空闲状态尚未确认",
             } });
@@ -980,7 +984,7 @@ pub const View = struct {
             self.title.setStyle(self.cx.allocator, .width, .fill());
         }
         self.resources_viewport.setStyle(self.cx.allocator, .height, .{ .px = @floatFromInt(@as(usize, @min(@max(@as(usize, 1), snapshot.resources.len), 5)) * 16) });
-        const detail: ?[]const u8 = snapshot.feedback orelse if (snapshot.phase == .working) (if (snapshot.model_done) "模型答复已结束，前台执行继续运行" else null) else if (snapshot.phase == .cleanup_pending) "关闭结果待核实，未标记已清理" else if (snapshot.remote_effect_unknown) "远端效果未知；原会话与会话组保持打开" else if (snapshot.phase == .choice) "只处理本任务创建的终端；原会话与组保持打开" else "原会话与会话组保持打开";
+        const detail: ?[]const u8 = snapshot.feedback orelse if (snapshot.phase == .working) (if (snapshot.model_done) "模型答复已结束，前台执行继续运行" else null) else if (snapshot.phase == .cleanup_pending) "尚未标记为已清理。" else if (snapshot.remote_effect_unknown) "远端效果未知；原会话与会话组保持打开" else if (snapshot.phase == .choice) "仅处理任务新建的终端，原会话与组保持打开。" else "原会话与会话组保持打开";
         if (detail) |message| try self.detail.setTextContent(self.cx.allocator, message);
         self.detail.setDisplay(if (detail != null) .flex else .none);
         const can_control = snapshot.phase == .working and snapshot.active_executions > 0 and self.callbacks.on_control != null;
@@ -1139,7 +1143,7 @@ test "task finish native choice actions fit compact widths and working has no cl
             for ([_]*ui.Node{ view.keep_button, view.close_button }) |button| {
                 const rect = button.globalRect();
                 try std.testing.expect(rect.x >= 0 and rect.x + rect.w <= width + 0.5);
-                try std.testing.expectApproxEqAbs(@as(f32, 28), rect.h, 0.1);
+                try std.testing.expectApproxEqAbs(@as(f32, 26), rect.h, 0.1);
                 try std.testing.expect(rect.y + rect.h <= view.root.globalRect().h + 0.5);
             }
         }

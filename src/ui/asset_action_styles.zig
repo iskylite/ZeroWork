@@ -1,30 +1,28 @@
-//! Local Figma Bridge, session-mvgeqdxp-kmw89t, page 214:329905:
-//! 236:418206 / 420441 / 422643 / 424343 / 428090.
 const ui = @import("ui");
 pub const theme = @import("app_theme.zig");
 pub const Step = enum { move_select, move_confirm, move_success, delete_confirm, delete_success };
 pub const width: f32 = 340;
-pub const list_height: f32 = 98;
-pub const item_height: f32 = 54;
+pub const list_height: f32 = 108;
+pub const item_height: f32 = 36;
 pub const error_height: f32 = 48;
 
 pub fn height(step: Step) f32 {
     return switch (step) {
-        .move_select => 268,
+        .move_select => 200,
         .move_confirm => 321,
         .move_success => 301,
-        .delete_confirm => 162,
+        .delete_confirm => 166,
         .delete_success => 269,
     };
 }
 pub fn panel(h: f32) ui.BoxStyle {
-    return .{ .width = .{ .px = width }, .height = .{ .px = h }, .direction = .column, .padding = .{}, .gap = 0, .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 11 }, .shadow = theme.floatingPaneShadow() };
+    return .{ .width = .{ .px = width }, .height = .{ .px = h }, .direction = .column, .padding = .{}, .gap = 0, .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 13 }, .shadow = theme.floatingPaneShadow() };
 }
 pub fn header() ui.BoxStyle {
-    return .{ .width = .fill(), .height = .{ .px = 32 }, .direction = .row, .align_items = .center, .gap = 6, .padding = .{ .left = 12, .right = 12 }, .flex_shrink = 0 };
+    return .{ .width = .fill(), .height = .{ .px = 46 }, .direction = .row, .align_items = .center, .gap = 8, .padding = .{ .left = 16, .right = 16 }, .flex_shrink = 0 };
 }
 pub fn body() ui.BoxStyle {
-    return .{ .width = .fill(), .height = .fill(), .min_height = 0, .direction = .column, .padding = .{ .top = 0, .left = 12, .right = 12, .bottom = 12 }, .gap = 8 };
+    return .{ .width = .fill(), .height = .fill(), .min_height = 0, .direction = .column, .padding = .{ .top = 0, .left = 16, .right = 16, .bottom = 16 }, .gap = 8 };
 }
 pub fn stack(gap: f32) ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .gap = gap, .flex_shrink = 0 };
@@ -69,18 +67,11 @@ pub fn target() ui.BoxStyle {
     result.border = .{ .radius = 9 };
     return result;
 }
-pub fn notice(_: Step) ui.BoxStyle {
+pub fn notice(step: Step) ui.BoxStyle {
     var result = stack(0);
-    result.height = .{ .px = 32 };
+    result.height = .{ .px = if (step == .delete_confirm) 18 else 32 };
+    if (step == .delete_confirm) result.padding = .{ .left = 24 };
     return result;
-}
-pub fn noticeColor(step: Step, ink: bool) ui.Color {
-    const c = theme.current();
-    return switch (step) {
-        .move_success, .delete_success => if (ink) c.ok_ink else c.ok,
-        .delete_confirm => if (ink) c.danger_ink else c.danger,
-        else => if (ink) c.accent_ink else c.accent,
-    };
 }
 pub fn errorBox() ui.BoxStyle {
     var result = stack(2);
@@ -91,30 +82,26 @@ pub fn errorBox() ui.BoxStyle {
     return result;
 }
 pub fn footer() ui.BoxStyle {
-    var result = row(30, 8);
+    var result = row(28, 8);
     result.justify = .end;
     return result;
 }
 pub fn primaryWidth(step: Step) f32 {
     return switch (step) {
-        .move_confirm => 120,
-        .delete_confirm => 150,
-        else => 144,
+        .move_select, .move_confirm => 60,
+        .delete_confirm => 80,
+        else => 104,
     };
 }
 pub fn secondaryWidth(step: Step) f32 {
-    return switch (step) {
-        .delete_confirm => 112,
-        .delete_success => 140,
-        else => 84,
-    };
+    return if (step == .delete_success) 104 else 60;
 }
 pub fn close() ui.BoxStyle {
     return .{ .width = .{ .px = 22 }, .height = .{ .px = 22 }, .padding = .{}, .border = .{ .radius = 8 }, .background = ui.Color.TRANSPARENT, .flex_shrink = 0 };
 }
 pub fn button(w: f32, h: f32, primary: bool, danger: bool) ui.BoxStyle {
     const c = theme.current();
-    return .{ .width = .{ .px = w }, .height = .{ .px = h }, .padding = .{}, .background = if (danger) c.action_danger else if (primary) c.action_accent else theme.popupAction(), .border = .{ .radius = 8 }, .align_items = .center, .justify = .center, .flex_shrink = 0 };
+    return .{ .width = .{ .px = w }, .height = .{ .px = h }, .font_size = 12, .padding = .{}, .background = if (danger) c.action_danger else if (primary) c.action_accent else theme.popupAction(), .border = .{ .radius = 7 }, .align_items = .center, .justify = .center, .flex_shrink = 0 };
 }
 pub fn actionColor(primary: bool, disabled: bool) ui.Color {
     return if (disabled) theme.current().fg_3 else if (primary) theme.widgetTheme(theme.currentName()).tokens.color.button_primary_fg else theme.current().fg_2;
@@ -122,11 +109,11 @@ pub fn actionColor(primary: bool, disabled: bool) ui.Color {
 const GroupRecipe = ui.recipe.recipe(struct {
     pub const Variants = struct { selected: bool = false };
     pub fn base(_: *const ui.ThemeTokens) ui.ConditionalStyle {
-        return .{ .base = .{ .width = .fill(), .height = .{ .px = 44 }, .direction = .row, .align_items = .center, .padding = ui.Padding.all(10), .gap = 8, .background = theme.popupAction(), .border = .{ .radius = 9 }, .flex_shrink = 0 } };
+        return .{ .base = .{ .width = .fill(), .height = .{ .px = item_height }, .direction = .row, .align_items = .center, .padding = .{ .left = 7, .right = 10 }, .gap = 8, .background = ui.Color.TRANSPARENT, .border = .{ .radius = 7 }, .flex_shrink = 0 } };
     }
     pub const variants = .{ .selected = struct {
         fn resolve(selected: bool, _: *const ui.ThemeTokens) ui.ConditionalStyle {
-            return .{ .base = .{ .background = if (selected) theme.popupSelection() else theme.popupAction() } };
+            return .{ .base = .{ .background = if (selected) theme.popupSelection() else ui.Color.TRANSPARENT } };
         }
     }.resolve };
 });

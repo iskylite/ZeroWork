@@ -7,6 +7,7 @@ const identity = @import("../host/identity.zig");
 const plugins = @import("../host/plugin_registry.zig");
 const terminal = @import("../host/terminal_service.zig");
 const pty = @import("pty.zig");
+const transfer_mod = @import("../transfer/pty_channel.zig");
 const exec = @import("exec.zig");
 const native = @import("native.zig");
 const Queue = @import("../vt/input_queue.zig").InputQueue;
@@ -142,6 +143,8 @@ const Entry = struct {
     vt: ?Vt = null,
     controller: ?Controller = null,
     process: ?pty.Session = null,
+    pty_transfer: transfer_mod.Channel = .{},
+    discard_transfer_tail: bool = false,
     recording: ?*recording_mod.Recording = null,
     search_task: ?*terminal.SearchTask = null,
     search_active: std.atomic.Value(bool) = .init(false),
@@ -188,7 +191,21 @@ const Entry = struct {
         try self.receipts.ensureTotalCapacity(allocator, 64);
         return self;
     }
+    fn foregroundSsh(self: *const Entry) bool {
+        return self.foreground_valid and native.zw_local_monotonic_ms() -| self.metadata_observed_ms <= 300 and
+            self.foreground != null and std.mem.eql(u8, std.mem.sliceTo(&self.foreground.?.name, 0), "ssh");
+    }
+
+    fn validateTransferTarget(self: *const Entry, input_revision: u64, output_sequence: u64) !void {
+        if (!self.foregroundSsh() or input_revision != self.last_input_sequence or
+            output_sequence != self.output_sequence or output_sequence != self.projection_output_sequence) return error.TransferTargetChanged;
+        const projection = self.projection orelse return error.SnapshotUnavailable;
+        if (self.modes.alternate_screen or self.modes.keyboard_disabled or self.modes.mouse_tracking != .none or
+            (!self.modes.bracketed_paste and !projection.at_prompt)) return error.UnsupportedInteraction;
+    }
+
     fn destroy(self: *Entry) void {
+        self.pty_transfer.deinit();
         for (self.writes.items) |write| write.deinit(self.allocator);
         self.writes.deinit(self.allocator);
         self.receipts.deinit(self.allocator);
@@ -662,7 +679,31 @@ pub const LocalAdapter = struct {
         return .{ .handle = handle, .stdout = stdout, .stderr = try allocator.dupe(u8, job.stderr.items), .exit = job.exit, .cancelled = job.cancelled, .timed_out = job.timed_out, .truncated = job.truncated, .cleanup = job.cleanup, .done = job.done };
     }
 
-    const service_vtable: terminal.Service.VTable = .{ .command_history_snapshot = serviceCommandHistorySnapshot, .recording_identity = serviceRecordingIdentity, .content_query = serviceContentQuery, .execution_input = serviceExecutionInput, .execution_secret = serviceExecutionSecret, .write = serviceWrite, .resize = serviceResize, .read = serviceRead, .receipt = serviceReceipt, .status = serviceStatus, .text_slot = serviceText, .snapshot = serviceSnapshot, .prepare_paste = preparePaste, .commit_paste = commitPaste, .key = serviceKey, .mouse = serviceMouse, .create_anchor = serviceCreateAnchor, .resolve_anchor = serviceResolveAnchor, .release_anchor = serviceReleaseAnchor, .selection_text = serviceSelectionText, .scroll = serviceScroll, .read_lines = serviceReadLines, .theme = serviceSetTheme, .search_snapshot = serviceSearchSnapshot, .search_async = serviceSearchAsync, .search_tail = serviceSearchTail, .export_recording = serviceExportRecording, .recording_lease = serviceRecordingLease, .application_record = serviceApplicationRecord, .trusted_snapshot = serviceTrustedSnapshot, .trusted_request = serviceTrustedRequest, .trusted_outcome = serviceTrustedOutcome, .trusted_cancel = serviceTrustedCancel, .recording_display = serviceRecordingDisplay, .execution_output = serviceExecutionOutput, .execution_observe = serviceExecutionObserve, .execution_snapshot = serviceExecutionSnapshot, .execution_request = serviceExecutionRequest, .execution_renew = serviceExecutionRenew, .execution_revoke = serviceExecutionRevoke };
+    fn servicePtyTransfer(raw: *anyopaque, binding: host.ServiceHandle, handle: *transfer_mod.Handle) !void {
+        const self: *LocalAdapter = @ptrCast(@alignCast(raw));
+        const entry = try self.resolve(binding, .terminal, true);
+        if (!entry.mutex.tryLock()) return error.WorkerBusy;
+        defer entry.mutex.unlock();
+        if (entry.close_requested.load(.acquire) or entry.process_state != .running or entry.eof or entry.terminal_error != null) return error.SessionNotWritable;
+        if (entry.pty_transfer.active()) return error.TerminalControlled;
+        try entry.validateTransferTarget(handle.input_revision, handle.output_sequence);
+        if (entry.writes.items.len != 0 or entry.pending_bytes != 0 or entry.reply_offset != entry.reply_len or
+            entry.vt.?.reply_offset != entry.vt.?.replies.items.len or entry.execution_interrupt_requested) return error.InputConflict;
+        if (entry.execution) |*execution| if (execution.lease.holder != null or execution.lease.draining or
+            execution.wake_pending or execution.streamInputPending() or execution.awaiting_submit_ack) return error.TerminalControlled;
+        if (entry.trusted) |*bridge| {
+            if (bridge.pending != null or bridge.outcome != null) return error.TrustedEditPending;
+            if (bridge.snapshot) |line| if (line.lease != 0) return error.TrustedEditPending;
+        }
+        // Invalidate observations once without recording helper bytes as a
+        // human command or consuming the surface's next input sequence.
+        if (entry.execution) |*execution| try execution.ordinaryInput();
+        try entry.pty_transfer.start(handle);
+        if (entry.trusted) |*bridge| bridge.markInput();
+        entry.wakeup.notify();
+    }
+
+    const service_vtable: terminal.Service.VTable = .{ .pty_transfer = servicePtyTransfer, .command_history_snapshot = serviceCommandHistorySnapshot, .recording_identity = serviceRecordingIdentity, .content_query = serviceContentQuery, .execution_input = serviceExecutionInput, .execution_secret = serviceExecutionSecret, .write = serviceWrite, .resize = serviceResize, .read = serviceRead, .receipt = serviceReceipt, .status = serviceStatus, .text_slot = serviceText, .snapshot = serviceSnapshot, .prepare_paste = preparePaste, .commit_paste = commitPaste, .key = serviceKey, .mouse = serviceMouse, .create_anchor = serviceCreateAnchor, .resolve_anchor = serviceResolveAnchor, .release_anchor = serviceReleaseAnchor, .selection_text = serviceSelectionText, .scroll = serviceScroll, .read_lines = serviceReadLines, .theme = serviceSetTheme, .search_snapshot = serviceSearchSnapshot, .search_async = serviceSearchAsync, .search_tail = serviceSearchTail, .export_recording = serviceExportRecording, .recording_lease = serviceRecordingLease, .application_record = serviceApplicationRecord, .trusted_snapshot = serviceTrustedSnapshot, .trusted_request = serviceTrustedRequest, .trusted_outcome = serviceTrustedOutcome, .trusted_cancel = serviceTrustedCancel, .recording_display = serviceRecordingDisplay, .execution_output = serviceExecutionOutput, .execution_observe = serviceExecutionObserve, .execution_snapshot = serviceExecutionSnapshot, .execution_request = serviceExecutionRequest, .execution_renew = serviceExecutionRenew, .execution_revoke = serviceExecutionRevoke };
     fn serviceCommandHistorySnapshot(raw: *anyopaque, binding: host.ServiceHandle, allocator: std.mem.Allocator) !terminal.CommandHistorySnapshot {
         const self: *LocalAdapter = @ptrCast(@alignCast(raw));
         const entry = try self.resolve(binding, .terminal, false);
@@ -701,6 +742,7 @@ pub const LocalAdapter = struct {
         const entry = try self.resolve(binding, .terminal, true);
         if (!entry.mutex.tryLock()) return error.WorkerBusy;
         defer entry.mutex.unlock();
+        if (entry.pty_transfer.active()) return error.TerminalControlled;
         if (entry.close_requested.load(.acquire) or entry.process_state != .running or entry.eof or entry.terminal_error != null) return error.SessionNotWritable;
         if (entry.writes.items.len != 0 or entry.pending_bytes != 0 or entry.reply_offset != entry.reply_len) return error.InputConflict;
         const execution = if (entry.execution) |*value| value else return error.UnsupportedInteraction;
@@ -714,6 +756,7 @@ pub const LocalAdapter = struct {
         const entry = try self.resolve(binding, .terminal, true);
         if (!entry.mutex.tryLock()) return error.WorkerBusy;
         defer entry.mutex.unlock();
+        if (entry.pty_transfer.active()) return error.TerminalControlled;
         if (entry.close_requested.load(.acquire) or entry.process_state != .running or entry.eof or entry.terminal_error != null) return error.SessionNotWritable;
         if (entry.writes.items.len != 0 or entry.pending_bytes != 0 or entry.reply_offset != entry.reply_len) return error.InputConflict;
         const execution = if (entry.execution) |*value| value else return error.UnsupportedInteraction;
@@ -744,11 +787,15 @@ pub const LocalAdapter = struct {
         const entry = try self.resolve(binding, .terminal, false);
         if (!entry.mutex.tryLock()) return error.WorkerBusy;
         defer entry.mutex.unlock();
-        const execution = if (entry.execution) |*value| value else return .{ .owner = entry.handle };
+        const foreground_ssh = entry.foregroundSsh();
+        const transferring = entry.pty_transfer.active();
+        const execution = if (entry.execution) |*value| value else return .{ .owner = entry.handle, .foreground_ssh = foreground_ssh, .input_ready = !transferring };
         if (execution.lease.holder != null and nowMs() >= execution.lease.expires_at) execution.fail("LeaseExpired", false);
         var value = execution.snapshot;
-        value.command_edit = commandEdit(entry);
-        value.input_wait = execution.inputAvailability();
+        value.foreground_ssh = foreground_ssh;
+        value.command_edit = if (transferring) .input_conflict else commandEdit(entry);
+        value.input_wait = if (transferring) null else execution.inputAvailability();
+        if (transferring) value.input_ready = false;
         if (entry.modes.alternate_screen and value.input_wait != null and value.input_wait.?.kind == .terminal_stream) value.input_wait = null;
         if (entry.recording == null and execution.last_execution == null) {
             value.interactive_execution = false;
@@ -784,6 +831,7 @@ pub const LocalAdapter = struct {
         const entry = try self.resolve(binding, .terminal, true);
         if (!entry.mutex.tryLock()) return error.WorkerBusy;
         defer entry.mutex.unlock();
+        if (entry.pty_transfer.active()) return error.TerminalControlled;
         if (entry.close_requested.load(.acquire) or entry.process_state != .running or entry.eof or entry.terminal_error != null) return error.SessionNotWritable;
         if (entry.recording == null or entry.recording_error != null) return error.RecordingUnavailable;
         switch (commandEdit(entry)) {
@@ -823,6 +871,7 @@ pub const LocalAdapter = struct {
         const entry = try self.resolve(binding, .terminal, true);
         if (!entry.mutex.tryLock()) return error.WorkerBusy;
         defer entry.mutex.unlock();
+        if (entry.pty_transfer.active()) return null;
         const bridge = if (entry.trusted) |*value| value else return null;
         if (entry.execution) |*execution| if (execution.lease.holder != null or execution.lease.draining) return null;
         if (!bridge.hello or bridge.disabled or bridge.pending != null or bridge.input_dirty or entry.writes.items.len != 0 or entry.close_requested.load(.acquire)) return null;
@@ -833,6 +882,7 @@ pub const LocalAdapter = struct {
         const entry = try self.resolve(binding, .terminal, true);
         if (!entry.mutex.tryLock()) return error.WorkerBusy;
         defer entry.mutex.unlock();
+        if (entry.pty_transfer.active()) return error.TerminalControlled;
         if (entry.close_requested.load(.acquire) or entry.process_state != .running or entry.eof) return error.SessionNotWritable;
         if (entry.writes.items.len != 0 or entry.reply_offset != entry.reply_len) return error.WorkerBusy;
         const bridge = if (entry.trusted) |*value| value else return error.TrustedEditUnavailable;
@@ -909,6 +959,7 @@ pub const LocalAdapter = struct {
         const entry = try self.resolve(binding, .terminal, true);
         if (!entry.mutex.tryLock()) return error.WorkerBusy;
         defer entry.mutex.unlock();
+        if (entry.pty_transfer.active()) return error.TerminalControlled;
         if (entry.close_requested.load(.acquire) or entry.process_state != .running or entry.eof) return error.SessionNotWritable;
         if (entry.terminal_error != null) return error.TerminalUnavailable;
         if (entry.execution) |*execution| if (execution.lease.holder != null or execution.lease.draining) return error.TerminalControlled;
@@ -978,7 +1029,7 @@ pub const LocalAdapter = struct {
         const session_host = self.session_host.?;
         if (!entry.mutex.tryLock()) return error.WorkerBusy;
         defer entry.mutex.unlock();
-        return .{ .owner = entry.handle, .writable = session_host.bindingIsLive(binding) and !entry.close_requested.load(.acquire) and entry.process_state == .running and !entry.eof and entry.terminal_error == null, .eof_seen = entry.eof, .geometry = entry.geometry, .output_sequence = entry.output_sequence, .bell_count = if (entry.controller) |*controller| controller.status().bell_count else 0, .pending_input_bytes = entry.pending_bytes, .resize_error = entry.resize_error, .terminal_error = entry.terminal_error, .snapshot_error = entry.snapshot_error, .recording_error = if (entry.recording) |recording| recording.snapshot().failure else entry.recording_error, .theme_error = entry.theme_error, .applied_theme_revision = entry.applied_theme_revision, .mode_revision = entry.mode_revision, .modes = entry.modes };
+        return .{ .owner = entry.handle, .writable = session_host.bindingIsLive(binding) and !entry.pty_transfer.active() and !entry.close_requested.load(.acquire) and entry.process_state == .running and !entry.eof and entry.terminal_error == null, .eof_seen = entry.eof, .geometry = entry.geometry, .output_sequence = entry.output_sequence, .bell_count = if (entry.controller) |*controller| controller.status().bell_count else 0, .pending_input_bytes = entry.pending_bytes, .resize_error = entry.resize_error, .terminal_error = entry.terminal_error, .snapshot_error = entry.snapshot_error, .recording_error = if (entry.recording) |recording| recording.snapshot().failure else entry.recording_error, .theme_error = entry.theme_error, .applied_theme_revision = entry.applied_theme_revision, .mode_revision = entry.mode_revision, .modes = entry.modes };
     }
     fn serviceText(raw: *anyopaque, binding: host.ServiceHandle) !*TextSlot {
         const self: *LocalAdapter = @ptrCast(@alignCast(raw));
@@ -990,7 +1041,7 @@ pub const LocalAdapter = struct {
         if (!entry.mutex.tryLock()) return error.WorkerBusy;
         defer entry.mutex.unlock();
         const value = entry.projection orelse return error.SnapshotUnavailable;
-        return .{ .owner = entry.handle, .output_sequence = entry.projection_output_sequence, .geometry_revision = entry.projection_geometry_revision, .input_revision = entry.last_input_sequence, .read_only = !self.session_host.?.bindingIsLive(binding) or entry.close_requested.load(.acquire) or entry.process_state != .running or entry.eof or entry.terminal_error != null, .eof_seen = entry.eof, .projection = try value.clone(allocator), .applied_theme_revision = entry.projection_theme_revision };
+        return .{ .owner = entry.handle, .output_sequence = entry.projection_output_sequence, .geometry_revision = entry.projection_geometry_revision, .input_revision = entry.last_input_sequence, .read_only = !self.session_host.?.bindingIsLive(binding) or entry.pty_transfer.active() or entry.close_requested.load(.acquire) or entry.process_state != .running or entry.eof or entry.terminal_error != null, .eof_seen = entry.eof, .projection = try value.clone(allocator), .applied_theme_revision = entry.projection_theme_revision };
     }
     fn preparePaste(raw: *anyopaque, binding: host.ServiceHandle, allocator: std.mem.Allocator, text: []const u8) !terminal.Paste {
         const self: *LocalAdapter = @ptrCast(@alignCast(raw));
@@ -1000,6 +1051,7 @@ pub const LocalAdapter = struct {
         if (text.len == 0) return error.InvalidPaste;
         if (!entry.mutex.tryLock()) return error.WorkerBusy;
         defer entry.mutex.unlock();
+        if (entry.pty_transfer.active()) return error.TerminalControlled;
         if (entry.close_requested.load(.acquire) or entry.process_state != .running or entry.eof) return error.SessionNotWritable;
         return .{ .binding = binding, .input_revision = entry.last_input_sequence, .mode_revision = entry.mode_revision, .text = try allocator.dupe(u8, text), .requires_confirmation = decision == .confirm };
     }
@@ -1012,6 +1064,7 @@ pub const LocalAdapter = struct {
         if (decision == .confirm and !confirmed) return error.ConfirmationRequired;
         if (!entry.mutex.tryLock()) return error.WorkerBusy;
         defer entry.mutex.unlock();
+        if (entry.pty_transfer.active()) return error.TerminalControlled;
         if (entry.close_requested.load(.acquire) or entry.process_state != .running or entry.eof) return error.SessionNotWritable;
         if (entry.terminal_error != null) return error.TerminalUnavailable;
         if (entry.execution) |*execution| if (execution.lease.holder != null or execution.lease.draining) return error.TerminalControlled;
@@ -1066,6 +1119,7 @@ pub const LocalAdapter = struct {
     }
     fn inputGate(entry: *Entry, sequence: u64, mode_revision: u64) !void {
         if (sequence == 0 or mode_revision == 0) return error.InvalidInput;
+        if (entry.pty_transfer.active()) return error.TerminalControlled;
         if (entry.execution) |*execution| if (execution.lease.holder != null or execution.lease.draining) return error.TerminalControlled;
         if (entry.close_requested.load(.acquire) or entry.process_state != .running or entry.eof) return error.SessionNotWritable;
         if (entry.terminal_error != null) return error.TerminalUnavailable;
@@ -1329,14 +1383,20 @@ fn run(entry: *Entry) void {
             settleFailedExecution(entry);
         }
         if (closing) {
+            if (entry.pty_transfer.active()) {
+                // A closing PTY may still return queued file frames after abort.
+                entry.discard_transfer_tail = true;
+                entry.pty_transfer.abort();
+            }
             while (entry.writes.items.len > 0) entry.completeWrite(.cancelled);
             if (entry.execution) |*execution| if (execution.streamInputPending()) execution.streamInputFailed();
         }
+        var transfer_writable = false;
         if (entry.process) |*process| {
-            if (!closing) {
-                if (entry.requested_geometry) |geometry| {
-                    applyGeometry(entry, transport, geometry);
-                }
+            if (!closing and entry.requested_geometry != null) applyGeometry(entry, transport, entry.requested_geometry.?);
+            if (entry.pty_transfer.active()) {
+                transfer_writable = pumpTransfer(entry, transport);
+            } else if (!closing) {
                 if (entry.execution) |*execution| if (execution.wake_pending and entry.writes.items.len == 0 and entry.reply_offset == entry.reply_len) {
                     // A single protocol wake byte returns zsh 5.9's watched-FD
                     // poll after its private, hash-verified accept-line. It is
@@ -1406,7 +1466,7 @@ fn run(entry: *Entry) void {
             // Hello may arrive after Enter's old socket has closed. Re-arm
             // the current input epoch on the new editable prompt, without
             // requiring another PTY key to trigger synchronization.
-            if (!closing and entry.writes.items.len == 0 and entry.reply_offset == entry.reply_len) {
+            if (!closing and !entry.pty_transfer.active() and entry.writes.items.len == 0 and entry.reply_offset == entry.reply_len) {
                 if (entry.trusted) |*bridge| bridge.synchronizeInput();
             }
             var buffer: [4096]u8 = undefined;
@@ -1415,19 +1475,29 @@ fn run(entry: *Entry) void {
                 if (free == 0 or entry.eof) break;
                 const read = transport.read(buffer[0..@min(buffer.len, free)]) catch |err| {
                     entry.terminal_error = @errorName(err);
+                    if (entry.pty_transfer.active()) {
+                        entry.discard_transfer_tail = true;
+                        entry.pty_transfer.abort();
+                    }
                     break;
                 };
                 switch (read) {
                     .bytes => |count| {
+                        if (entry.discard_transfer_tail) continue;
+                        // Strip file traffic before execution capture, raw output,
+                        // recording, parser replies and text publication.
+                        const bytes = if (entry.pty_transfer.active()) entry.pty_transfer.consume(buffer[0..count]) else buffer[0..count];
+                        if (bytes.len == 0) continue;
                         if (entry.execution) |*execution| {
-                            execution.output(buffer[0..count], .{ .context = entry, .output = executionOutput, .boundary = executionBoundary });
+                            execution.output(bytes, .{ .context = entry, .output = executionOutput, .boundary = executionBoundary });
                             if (entry.recording) |recording| recording.observeRawPosition(entry.handle, execution.raw_received);
                             advanceExecution(entry);
-                        } else executionOutput(entry, buffer[0..count], 0);
+                        } else executionOutput(entry, bytes, 0);
                     },
                     .would_block => break,
                     .eof => {
                         entry.eof = true;
+                        if (entry.pty_transfer.active()) entry.pty_transfer.abort();
                         if (entry.execution) |*execution| {
                             execution.flushOutput(.{ .context = entry, .output = executionOutput, .boundary = executionBoundary });
                             if (execution.observationGrant() != null) execution.fail("SessionEOF", false);
@@ -1451,6 +1521,7 @@ fn run(entry: *Entry) void {
                 entry.mutex.lock();
                 const foreground_valid = foreground != null and entry.writes.items.len == 0 and entry.last_input_sequence == input_sequence;
                 var metadata_changed = !std.meta.eql(entry.foreground, foreground) or entry.foreground_valid != foreground_valid;
+                if (entry.pty_transfer.active() and (!foreground_valid or !std.meta.eql(entry.foreground, foreground))) entry.pty_transfer.abort();
                 entry.foreground = foreground;
                 entry.foreground_valid = foreground_valid;
                 entry.metadata_observed_ms = observed_ms;
@@ -1523,11 +1594,11 @@ fn run(entry: *Entry) void {
         const edit_fd = if (!closing) if (entry.trusted) |*bridge| bridge.pollFd() else -1 else -1;
         const edit_writable = if (entry.trusted) |*bridge| bridge.tx_offset < bridge.tx.items.len else false;
         const stream_pending = if (entry.execution) |*execution| execution.streamInputPending() else false;
-        const writable = stream_pending or entry.writes.items.len > 0 or entry.reply_offset < entry.reply_len;
+        const writable = transfer_writable or stream_pending or entry.writes.items.len > 0 or entry.reply_offset < entry.reply_len;
         const edit_pending = if (entry.trusted) |bridge| bridge.pending != null else false;
         // Readability and the input pipe wake immediately. An idle session
         // only needs its next metadata deadline, not twenty timer polls/sec.
-        const timeout: c_int = if (closing or !jobs_done or edit_pending or entry.controller.?.feed.republish_pending) 8 else @intCast(@min(250, metadata_at -| native.zw_local_monotonic_ms()));
+        const timeout: c_int = if (entry.pty_transfer.active()) 2 else if (closing or !jobs_done or edit_pending or entry.controller.?.feed.republish_pending) 8 else @intCast(@min(250, metadata_at -| native.zw_local_monotonic_ms()));
         entry.mutex.unlock();
         entry.wakeup.waitExtra(fd, writable, edit_fd, edit_writable, timeout);
     }
@@ -1602,6 +1673,31 @@ fn applyTheme(entry: *Entry) void {
     entry.theme_error = null;
     entry.requested_theme = null;
 }
+extern fn tcgetpgrp(fd: c_int) c_int;
+
+/// Only the PTY worker writes protocol bytes. A short or blocked write
+/// leaves the suffix in the channel, never in the ordinary input queue.
+fn pumpTransfer(entry: *Entry, transport: terminal.Transport) bool {
+    var buf: [4096]u8 = undefined;
+    for (0..16) |_| {
+        const n = entry.pty_transfer.peek(&buf);
+        if (n == 0) return false;
+        // The shell can regain the foreground between metadata samples.
+        if (tcgetpgrp(native.zw_local_poll_fd(entry.process.?.process.?)) != entry.foreground.?.process_group) {
+            entry.pty_transfer.abort();
+            return false;
+        }
+        const result = transport.write(buf[0..n]) catch {
+            entry.pty_transfer.abort();
+            return false;
+        };
+        if (result == .would_block) return true;
+        entry.pty_transfer.sent(result.bytes);
+        if (result.bytes < n) return true;
+    }
+    return true;
+}
+
 fn flushReply(entry: *Entry, transport: terminal.Transport) void {
     if (entry.reply_offset == entry.reply_len) {
         entry.reply_len = entry.controller.?.readReply(entry.handle, &entry.reply_buffer) catch |err| {
@@ -1702,6 +1798,37 @@ test "occupied wait ignores the previous clean prompt and rejects nested editing
     try std.testing.expectEqual(terminal.execution.CommandEdit.input_conflict, LocalAdapter.commandEditLine(line, 7));
     line.lease = 0;
     try std.testing.expectEqual(terminal.execution.CommandEdit.ready, LocalAdapter.commandEditLine(line, 7));
+}
+
+test "local adapter PTY transfer checks foreground SSH, frozen picker revisions and shell modes" {
+    var entry: Entry = undefined;
+    entry.foreground = .{ .pid = 123, .process_group = 123, .session_id = 42, .name = @splat(0) };
+    @memcpy(entry.foreground.?.name[0..3], "ssh");
+    entry.foreground_valid = true;
+    entry.metadata_observed_ms = native.zw_local_monotonic_ms();
+    entry.last_input_sequence = 4;
+    entry.output_sequence = 7;
+    entry.projection_output_sequence = 7;
+    entry.projection = @as(terminal.Projection, undefined);
+    entry.projection.?.at_prompt = false;
+    entry.modes = .{ .bracketed_paste = true, .application_cursor = true };
+    try entry.validateTransferTarget(4, 7);
+    try std.testing.expectError(error.TransferTargetChanged, entry.validateTransferTarget(3, 7));
+    try std.testing.expectError(error.TransferTargetChanged, entry.validateTransferTarget(4, 6));
+    entry.output_sequence = 8;
+    try std.testing.expectError(error.TransferTargetChanged, entry.validateTransferTarget(4, 7));
+    entry.output_sequence = 7;
+    entry.modes.alternate_screen = true;
+    try std.testing.expectError(error.UnsupportedInteraction, entry.validateTransferTarget(4, 7));
+    entry.modes = .{};
+    try std.testing.expectError(error.UnsupportedInteraction, entry.validateTransferTarget(4, 7));
+    entry.projection.?.at_prompt = true;
+    try entry.validateTransferTarget(4, 7);
+    entry.foreground_valid = false;
+    try std.testing.expectError(error.TransferTargetChanged, entry.validateTransferTarget(4, 7));
+    entry.foreground_valid = true;
+    @memcpy(entry.foreground.?.name[0..3], "zsh");
+    try std.testing.expectError(error.TransferTargetChanged, entry.validateTransferTarget(4, 7));
 }
 
 test "local adapter queued ordinary input follows live modes while paste and mouse stay bound" {

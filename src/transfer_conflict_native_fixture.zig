@@ -65,7 +65,7 @@ fn mount(cx: *ui.Cx, scope: *ui.Scope) !*ui.Node {
         source.pending = .{ .overwrite_confirmation = .{ .ticket = .{ .intent_id = 501, .owner = .{ .session = owner }, .id = 23 }, .original_owner = owner, .direction = if (download) .download else .upload, .endpoint = if (download) local else remote, .targets = targets[0..count] } };
         try modal.show(source);
     }
-    return ui.box(cx, .{ .width = .fill(), .height = .fill(), .background = theme.current().app }, .{});
+    return ui.box(cx, .{ .width = .fill(), .height = .fill(), .background = theme.current().app.withAlpha(255) }, .{});
 }
 pub fn main(init: std.process.Init) !void {
     var args = init.minimal.args.iterate();

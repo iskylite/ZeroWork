@@ -713,7 +713,10 @@ test "notification history background blur follows material changes without repl
         try std.testing.expectEqual(root_id, view.root.id);
         try std.testing.expectEqual(theme.current().overlay, view.root.getBackground());
         try std.testing.expectEqual(theme.current().fg_1, view.root.children.items[0].children.items[1].getText().?.color);
-        try std.testing.expect(historyNode(view.root, "notifications.history.empty") != null);
+        const empty = historyNode(view.root, "notifications.history.empty").?;
+        try std.testing.expectEqual(@as(f32, 194), view.root.globalRect().h);
+        try std.testing.expectEqual(ui.types.Display.none, view.count.style.display);
+        try std.testing.expectEqualStrings("暂无待处理提醒", empty.children.items[1].getText().?.content);
     }
 }
 

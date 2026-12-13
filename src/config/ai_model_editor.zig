@@ -66,7 +66,7 @@ pub const Editor = struct {
         if (hooks.overlay_owner) |owner| _ = try @import("../ui/scoped_modal.zig").bind(cx, scope, self.modal, .{ .owner = .{ .node = owner } });
         self.modal.overlay.meta.ownership.meta.test_id = "settings.ai.model.overlay";
         self.modal.dialog.meta.ownership.meta.test_id = "settings.ai.model.dialog";
-        self.modal.dialog.setStyleInline(cx.allocator, .{ .width = .{ .px = 480 }, .height = .{ .px = 550 }, .padding = .{}, .direction = .column, .gap = 0, .background = S.theme.current().overlay, .glass = S.theme.floatingPaneGlass(), .border = .{ .width = S.theme.glassRimWidth(), .color = S.theme.glassRim(), .radius = 14 }, .overflow_hidden = true });
+        self.modal.dialog.setStyleInline(cx.allocator, .{ .width = .{ .px = 480 }, .height = .{ .px = 520 }, .padding = .{}, .direction = .column, .gap = 0, .background = S.theme.current().overlay, .glass = S.theme.floatingPaneGlass(), .border = .{ .width = S.theme.glassRimWidth(), .color = S.theme.glassRim(), .radius = 8 }, .overflow_hidden = true });
         self.modal.body.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .fill(), .min_height = 0, .flex = 1, .direction = .column, .gap = 0, .padding = .{} });
         const header = try ui.box(cx, S.modelDialogHeader(), .{});
         header.setStyleInline(cx.allocator, .{ .gap = 8 });
@@ -89,18 +89,21 @@ pub const Editor = struct {
         var content_style = S.modelDialogContent();
         content_style.gap = 15;
         scroll.content.setStyleInline(cx.allocator, content_style);
-        const catalog_bar = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 25 }, .margin = .{ .bottom = -5 }, .direction = .row, .align_items = .center, .gap = 8, .flex_shrink = 0 }, .{});
-        const catalog_note = try ui.textStyled(cx, S.note, "从清单选择，或手动输入模型 ID");
+        const model_group = try ui.box(cx, .{ .width = .fill(), .direction = .column, .gap = 5, .flex_shrink = 0 }, .{});
+        const catalog_bar = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 26 }, .direction = .row, .align_items = .center, .gap = 8, .flex_shrink = 0 }, .{});
+        try catalog_bar.appendChild(cx.allocator, try ui.textStyled(cx, S.label, "模型 ID *"));
+        const catalog_note = try ui.textStyled(cx, S.note, "");
         catalog_note.setStyleInline(cx.allocator, .{ .width = .fill(), .flex = 1, .min_width = 0 });
         catalog_note.meta.ownership.meta.test_id = "settings.ai.model.catalog_status";
         self.catalog_status = catalog_note;
         try catalog_bar.appendChild(cx.allocator, catalog_note);
-        const fetch = try ui.widgets.Button(.{ .variant = .secondary, .label = "获取模型清单", .base_style = S.ButtonStyle{ .width = .{ .px = 78 }, .height = .{ .px = 25 }, .padding = .{ .left = 6, .right = 6 }, .border_width = 0, .font_size = 11, .font_weight = 400 }, .on_click = cx.on(Editor, self, fetchModels) }).mount(scope, cx);
+        const fetch = try ui.widgets.Button(.{ .variant = .secondary, .label = "获取模型清单", .base_style = S.ButtonStyle{ .width = .{ .px = 92 }, .height = .{ .px = 26 }, .padding = .{ .left = 6, .right = 6 }, .corner_radius = 7, .border_width = 0, .font_size = 12, .font_weight = 500 }, .on_click = cx.on(Editor, self, fetchModels) }).mount(scope, cx);
         fetch.meta.ownership.meta.test_id = "settings.ai.model.fetch_models";
         self.catalog_fetch = fetch;
         try catalog_bar.appendChild(cx.allocator, fetch);
-        try scroll.content.appendChild(cx.allocator, catalog_bar);
-        try self.modelChoice(scroll.content);
+        try model_group.appendChild(cx.allocator, catalog_bar);
+        try self.modelChoice(model_group);
+        try scroll.content.appendChild(cx.allocator, model_group);
         self.inputs[1] = try self.field(scroll.content, "上下文窗口 *", self.context, "settings.ai.model.context");
         const capabilities = try ui.box(cx, S.modelCapabilities(), .{});
         const capability_heading = try ui.box(cx, S.modelCapabilityHeading(), .{});
@@ -111,8 +114,6 @@ pub const Editor = struct {
         self.effort_body = try ui.box(cx, S.modelEffortBody(), .{});
         const effort_heading = try ui.box(cx, .{ .width = .fill(), .direction = .row, .align_items = .center }, .{});
         try effort_heading.appendChild(cx.allocator, try ui.textStyled(cx, S.note, "推理等级"));
-        try effort_heading.appendChild(cx.allocator, try ui.spacer(cx));
-        try effort_heading.appendChild(cx.allocator, try ui.textStyled(cx, S.note, "可多选"));
         try self.effort_body.appendChild(cx.allocator, effort_heading);
         const efforts = try ui.grid(cx, .{ .columns = &.{ .{ .fr = 1 }, .{ .fr = 1 }, .{ .fr = 1 }, .{ .fr = 1 } }, .rows = &.{ .{ .px = 30 }, .{ .px = 30 } }, .column_gap = 6, .row_gap = 6, .height = .{ .px = 66 } }, .{});
         efforts.setStyleInline(cx.allocator, .{ .width = .fill(), .flex_shrink = 0 });
@@ -167,12 +168,12 @@ pub const Editor = struct {
         footer.meta.ownership.meta.test_id = "settings.ai.model.footer";
         try footer.appendChild(cx.allocator, try ui.spacer(cx));
         var cancel_style = S.modelDialogButton(false);
-        cancel_style.width = .{ .px = 48 };
+        cancel_style.width = .{ .px = 44 };
         const cancel_button = try ui.widgets.Button(.{ .variant = .secondary, .hover_style = S.buttonHover(), .label = "取消", .base_style = cancel_style, .on_click = cx.on(Editor, self, cancel) }).mount(scope, cx);
         cancel_button.meta.ownership.meta.test_id = "settings.ai.model.cancel";
         try footer.appendChild(cx.allocator, cancel_button);
         var save_style = S.modelDialogButton(true);
-        save_style.width = .{ .px = 72 };
+        save_style.width = .{ .px = 68 };
         const save = try ui.widgets.Button(.{ .label = if (index == null) "添加模型" else "保存模型", .variant = .primary, .base_style = save_style, .on_click = cx.on(Editor, self, commit) }).mount(scope, cx);
         try @import("../ui/app_theme.zig").stylePrimary(cx, scope, save, null);
         self.save_button = save;
@@ -209,7 +210,7 @@ pub const Editor = struct {
         const settings_width = @min(S.geometry.panel_width, @max(1, self.cx.viewport.width - 2 * inset));
         const settings_height = @import("settings_content_view.zig").constrainedModalHeight(0, self.cx.viewport.height);
         const width = @min(480, @max(1, settings_width - 16));
-        const height = @min(550, @max(1, settings_height - 16));
+        const height = @min(520, @max(1, settings_height - 16));
         if (self.modal.dialog.style.width == .px and self.modal.dialog.style.width.px == width and self.modal.dialog.style.height == .px and self.modal.dialog.style.height.px == height) return;
         self.modal.dialog.setStyleInline(self.cx.allocator, .{ .width = .{ .px = width }, .height = .{ .px = height } });
     }
@@ -274,8 +275,6 @@ pub const Editor = struct {
     };
     fn modelChoice(self: *Editor, parent: *ui.Node) !void {
         const cx = self.cx;
-        const group = try ui.box(cx, .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .gap = 6, .flex_shrink = 0 }, .{});
-        try group.appendChild(cx.allocator, try ui.textStyled(cx, S.label, "模型 ID *"));
         const popup = try ui.widgets.Popover(.{ .width = @as(f32, 440), .max_width = @as(f32, 440), .max_height = @as(f32, 280), .match_trigger_width = true, .constrain_width_to_viewport = true, .size_policy = .fit_or_scroll, .close_on_escape = true, .on_open_change = cx.on(Editor, self, catalogOpened) }).mount(self.scope, cx);
         popup.chrome.meta.ownership.meta.test_id = "settings.ai.model.catalog_popup";
         self.catalog_popup = popup;
@@ -317,8 +316,7 @@ pub const Editor = struct {
         custom.setDisplay(.none);
         self.catalog_custom = custom;
         try popup.content.appendChild(cx.allocator, custom);
-        try group.appendChild(cx.allocator, popup.wrapper);
-        try parent.appendChild(cx.allocator, group);
+        try parent.appendChild(cx.allocator, popup.wrapper);
         self.filterCandidates("");
     }
     fn catalogOpened(self: *Editor, open: bool) void {
@@ -393,7 +391,7 @@ pub const Editor = struct {
     }
     pub fn updateCatalog(self: *Editor, candidates: []const config.AiModel, message: []const u8, busy: bool) !void {
         if (self.catalog_status) |node| {
-            try node.setTextContent(self.cx.allocator, if (message.len != 0) message else "从清单选择，或手动输入模型 ID");
+            try node.setTextContent(self.cx.allocator, message);
         }
         if (self.catalog_fetch) |button| setButtonText(self.cx, button, if (busy) "取消获取" else "获取模型清单");
         if (busy) return;

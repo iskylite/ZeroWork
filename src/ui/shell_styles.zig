@@ -136,7 +136,7 @@ pub fn root(_: *const ui.ThemeTokens) ui.BoxStyle {
 pub fn titleBackdrop(_: *const ui.ThemeTokens) ui.BoxStyle {
     const metrics = layoutMetrics();
     const c = theme.baseColors();
-    const tint = if (theme.currentName() == .dark) c.app else ui.Color.lerp(c.terminal, ui.Color.WHITE, 0.45);
+    const tint = if (theme.isDefaultDark()) ui.Color.hex(0x303338) else if (theme.currentName() == .dark) c.app else ui.Color.lerp(c.terminal, ui.Color.WHITE, 0.45);
     return .{
         .position = .absolute,
         .width = .fill(),
@@ -182,7 +182,7 @@ pub fn tabCapsule(t: *const ui.ThemeTokens) ui.BoxStyle {
     return style;
 }
 pub fn tabCapsuleCoat() ui.Color {
-    const alpha: u8 = if (ui.a11y.preferences.increaseContrast()) 36 else if (theme.currentName() == .dark) 22 else 17;
+    const alpha: u8 = if (ui.a11y.preferences.increaseContrast()) 36 else if (theme.isDefaultDark()) 15 else if (theme.currentName() == .dark) 22 else 17;
     return theme.current().fg_1.withAlpha(alpha);
 }
 pub fn body(_: *const ui.ThemeTokens) ui.BoxStyle {
@@ -194,6 +194,7 @@ pub fn workspaceBorder() ui.Border {
     const radius = layoutMetrics().card_radius;
     if (theme.glassRimWidth() > 0)
         return .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = radius };
+    if (theme.isDefaultDark()) return .{ .width = 1, .color = ui.Color.hex(0x393e45), .radius = radius };
     // Zenit attenuates the stroke to 58% on modern glass.
     const ink = if (theme.currentName() == .dark) ui.Color.WHITE else ui.Color.BLACK;
     return .{ .width = 1, .color = ink.withAlpha(if (theme.windowActive()) 64 else 48), .radius = radius };
@@ -201,6 +202,7 @@ pub fn workspaceBorder() ui.Border {
 
 pub fn workspaceHighlight() @typeInfo(@FieldType(ui.BoxStyle, "inset_shadow")).optional.child {
     if (theme.surfaceStyle() == .use_theme or ui.a11y.preferences.increaseContrast()) return cardHighlight();
+    if (theme.isDefaultDark()) return .{ .blur = 2, .offset_y = 1, .color = ui.Color.WHITE.withAlpha(21) };
     return .{ .blur = 2.5, .offset_y = 1, .color = ui.Color.WHITE.withAlpha(if (theme.currentName() == .dark) 56 else 250) };
 }
 
@@ -219,6 +221,7 @@ pub fn terminalShadow(raised: bool) ui.Shadow {
     const dark = theme.currentName() == .dark;
     const shadow = theme.current().shadow;
     if (raised) return .{ .blur = 26, .offset_y = 10, .color = shadow.withAlpha(@max(shadow.a, if (dark) @as(u8, 112) else 59)) };
+    if (theme.isDefaultDark()) return .{ .blur = 4, .offset_y = 2, .color = shadow.withAlpha(115) };
     return .{ .blur = if (dark) 12 else 8, .offset_y = if (dark) 4 else 3, .color = shadow.withAlpha(@max(shadow.a, 46)) };
 }
 pub fn pane(_: *const ui.ThemeTokens) ui.BoxStyle {

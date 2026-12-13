@@ -85,7 +85,7 @@ test "AI close confirmation running and idle labels confirm the captured ticket 
         try std.testing.expect(!f.view.open.peek());
         const ticket = try f.show(4, 1, running, true);
         try std.testing.expectEqualStrings(if (running) "停止并结束当前会话？" else "结束当前会话？", text(f.view.title));
-        try std.testing.expectEqualStrings("历史和草稿保留，待处理消息暂停。完成后解绑，连接保持打开。", text(f.view.detail));
+        try std.testing.expectEqualStrings("保留历史和草稿，暂停待处理消息。\n结束后解绑，连接保持打开。", text(f.view.detail));
         try std.testing.expectEqualStrings(if (running) "停止并结束" else "结束并解绑", text(f.view.confirm));
         f.click(f.view.confirm);
         try std.testing.expectEqual(@as(usize, 1), f.confirms);
@@ -183,10 +183,10 @@ test "AI close confirmation compact geometry all themes and theme replay preserv
         try std.testing.expectApproxEqAbs(@as(f32, 36), f.view.detail.globalRect().h, 0.1);
         for ([_]*ui.Node{ f.view.cancel, f.view.confirm }) |button| {
             const r = button.globalRect();
-            try std.testing.expectEqual(@as(f32, 28), r.h);
+            try std.testing.expectEqual(@as(f32, 26), r.h);
             try std.testing.expect(r.w > 20 and r.w < 100);
             try std.testing.expect(r.x >= panel.x + 12 and r.x + r.w <= panel.x + panel.w - 11.9);
-            try std.testing.expectApproxEqAbs(panel.y + panel.h - 12, r.y + r.h, 0.1);
+            try std.testing.expectApproxEqAbs(panel.y + panel.h - 13, r.y + r.h, 0.1);
         }
         try std.testing.expect(f.view.cancel.globalRect().w < f.view.confirm.globalRect().w);
     }

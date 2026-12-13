@@ -45,16 +45,18 @@ for(const theme of ['dark','light','sauber']){
  const log=await open(join(out,`${theme}.log`),'w');
  const child=spawn(binary,[],{env:{...process.env,ZENIT_E2E_BACKGROUND:'1',ZENIT_E2E_ISOLATE_POINTER:'1',ZEROWORK_DATA_DIR:data,ZEROWORK_AUTOCONNECT:'0'},stdio:['ignore',log.fd,log.fd]});
  const exited=new Promise(r=>child.once('close',r));
- const cap=async(name:string)=>{await mouseMove(20,20);const captured:any={};for(const id of ['history.panel','history.search','history.footer','history.confirmation','history.empty','history.empty.detail','history.message','history.viewport','history.record','terminal.history.card','terminal.history.title','terminal.history.position','terminal.history.notice','terminal.timestamp','terminal.row','terminal.command.record','terminal.command.output','terminal.command.article','tabs.strip'])captured[id]=await query(id);await writeFile(join(out,`${theme}-${name}.tree.json`),JSON.stringify(captured,null,2));assert((await screenshot(join(out,`${theme}-${name}.png`))).ok);report.captures.push(`${theme}-${name}`);};
+ const cap=async(name:string)=>{await mouseMove(20,20);const captured:any={};for(const id of ['history.panel','history.search','history.footer','history.confirmation','history.empty','history.message','history.viewport','history.record','terminal.history.card','terminal.history.title','terminal.history.position','terminal.history.notice','terminal.timestamp','terminal.row','terminal.command.record','terminal.command.output','terminal.command.article','tabs.strip'])captured[id]=await query(id);await writeFile(join(out,`${theme}-${name}.tree.json`),JSON.stringify(captured,null,2));assert((await screenshot(join(out,`${theme}-${name}.png`))).ok);report.captures.push(`${theme}-${name}`);};
  try{
   await waitForServerReady();await resizeWindow(1440,900);
   await visible('workspace.empty');assert((await clickTestId('toolbar.history')).ok);
-  await waitFor(async()=>(await query('history.empty')).some(n=>shown(n)&&text(n).includes('还没有会话历史'))||null);const empty=await visible('history.empty'),emptyView=await visible('history.viewport'),detail=await visible('history.empty.detail');assert.equal(empty.rect.w,emptyView.rect.w);assert(Math.abs((detail.rect.x+detail.rect.w/2)-(emptyView.rect.x+emptyView.rect.w/2))<2,'empty copy is horizontally centered');assert(!(await query('history.message')).some(shown));await cap('empty');await key('escape');
+  await waitFor(async()=>(await query('history.empty')).some(n=>shown(n)&&text(n).includes('暂无会话历史'))||null);const empty=await visible('history.empty'),emptyPanel=await visible('history.panel');
+  assert.equal(emptyPanel.rect.w,288);assert.equal(emptyPanel.rect.h,68);assert.equal(text(empty),'暂无会话历史');
+  assert(!(await query('history.search')).some(shown));assert(!(await query('history.message')).some(shown));await cap('empty');await key('escape');
   for(const name of await readdir(staging))await rename(join(staging,name),join(data,'logs/history',name));
   assert((await clickTestId('toolbar.history')).ok);
   const panel=await visible('history.panel');assert.equal(panel.rect.w,480);
   await waitFor(async()=>(await query('history.record')).filter(shown).length===recordCount||null);
-  const field=await visible('history.search');assert.equal(field.rect.h,36,'full-height native Input hit target');
+  const field=await visible('history.search');assert.equal(field.rect.h,34,'full-height native Input hit target');
   const firstRow=await visible('history.record'),firstTitle=await visible('history.record.title'),glyph=firstRow.children[0];
   assert(firstTitle.rect.x>glyph.rect.x+glyph.rect.w&&firstTitle.rect.y<glyph.rect.y+glyph.rect.h&&glyph.rect.y<firstTitle.rect.y+firstTitle.rect.h,'record icon and title share the first line');
   assert(firstTitle.rect.x+firstTitle.rect.w<=firstRow.rect.x+firstRow.rect.w,'long title remains within its row');

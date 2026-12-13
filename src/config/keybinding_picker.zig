@@ -19,11 +19,11 @@ pub fn mount(cx: *ui.Cx, scope: *ui.Scope, owner: *ui.Node, _: *ui.Node, map: *k
     modal.dialog.meta.ownership.meta.test_id = "settings.keybinding.dialog";
     try theme.bindMaterial(cx, scope, modal.dialog, "overlay");
     if (modal.dialog.behavior.interaction.a11y) |*a| a.label = "录制快捷键";
-    modal.dialog.setStyleInline(cx.allocator, .{ .padding = .{}, .gap = 0, .border = .{ .width = 0, .radius = 14 } });
+    modal.dialog.setStyleInline(cx.allocator, .{ .padding = .{}, .gap = 0, .border = .{ .width = 0, .radius = 8 } });
     modal.body.setStyleInline(cx.allocator, .{ .padding = .{}, .gap = 0, .width = .fill(), .min_height = 0, .direction = .column });
     modal.dialog.behavior.events.key_context = @ptrCast(self);
     modal.dialog.behavior.events.on_key_down = Recorder.keyDown;
-    const header = try ui.box(cx, .{ .width = .fill(), .min_height = 60, .padding = .{ .top = 16, .left = 20, .right = 20, .bottom = 10 }, .direction = .row, .align_items = .center, .gap = 8, .flex_shrink = 0 }, .{});
+    const header = try ui.box(cx, .{ .width = .fill(), .min_height = 60, .padding = .{ .top = 13, .left = 20, .right = 14, .bottom = 17 }, .direction = .row, .align_items = .center, .gap = 8, .flex_shrink = 0 }, .{});
     header.meta.ownership.meta.test_id = "settings.keybinding.header";
     const title_icon = try ui.iconTint(cx, ui.icons.keyboard, c.accent, .{ .width = .{ .px = 18 }, .height = .{ .px = 18 }, .flex_shrink = 0 });
     title_icon.meta.ownership.meta.test_id = "settings.keybinding.title.icon";
@@ -34,15 +34,15 @@ pub fn mount(cx: *ui.Cx, scope: *ui.Scope, owner: *ui.Node, _: *ui.Node, map: *k
     try header.appendChild(cx.allocator, title);
     try header.appendChild(cx.allocator, try self.button(scope, "✕", "settings.keybinding.close", Recorder.cancel, false, false));
     try modal.body.appendChild(cx.allocator, header);
-    const body = try ui.widgets.ScrollArea(.{ .padding = .{ .top = 8, .left = 20, .right = 20, .bottom = 18 } }).mount(scope, cx);
+    const body = try ui.widgets.ScrollArea(.{ .padding = .{ .left = 20, .right = 20, .bottom = 10 } }).mount(scope, cx);
     body.container.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .fit = .{} }, .min_height = 0, .flex_shrink = 1 });
     body.container.meta.ownership.meta.test_id = "settings.keybinding.body";
-    body.content.style.gap = 12;
+    body.content.style.gap = 8;
     try body.content.appendChild(cx.allocator, try ui.text(cx, actionName(action), .{ .font_size = 12, .line_height = 20.0 / 12.0, .color = c.fg_2 }));
-    const well = try ui.box(cx, .{ .width = .fill(), .padding = .{ .top = 24, .right = 24, .bottom = 24, .left = 24 }, .align_items = .center, .justify = .center, .background = c.well, .border = .{ .radius = 8 }, .flex_shrink = 0 }, .{});
+    const well = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 76 }, .align_items = .center, .justify = .center, .background = c.well, .border = .{ .radius = 8 }, .flex_shrink = 0 }, .{});
     well.meta.ownership.meta.test_id = "settings.keybinding.capture";
     try theme.bindMaterial(cx, scope, well, "well");
-    self.capture = try ui.text(cx, "请按下快捷键组合", .{ .font_size = 20, .color = c.fg_1 });
+    self.capture = try ui.text(cx, "按下 ⌘ 组合键", .{ .font_size = 20, .color = c.fg_1 });
     self.capture.meta.ownership.meta.test_id = "settings.keybinding.recorded";
     try well.appendChild(cx.allocator, self.capture);
     well.setFocusable(true);
@@ -53,17 +53,15 @@ pub fn mount(cx: *ui.Cx, scope: *ui.Scope, owner: *ui.Node, _: *ui.Node, map: *k
     self.status.setDisplay(.none);
     self.status.meta.ownership.meta.test_id = "settings.keybinding.error";
     try body.content.appendChild(cx.allocator, self.status);
-    const help = try ui.text(cx, "使用 Command 组合；Control 与 Tab 保留给远端。", .{ .font_size = 12, .line_height = 20.0 / 12.0, .color = c.fg_2, .wrap = .word });
-    help.style.width = .fill();
-    try body.content.appendChild(cx.allocator, help);
     try modal.body.appendChild(cx.allocator, body.container);
     const footer = try ui.box(cx, .{ .width = .fill(), .direction = .row, .justify = .end, .gap = 8, .padding = .{ .top = 12, .left = 20, .right = 20, .bottom = 16 }, .flex_shrink = 0 }, .{});
     footer.meta.ownership.meta.test_id = "settings.keybinding.footer";
-    try footer.appendChild(cx.allocator, try self.button(scope, "取消", "settings.keybinding.cancel", Recorder.cancel, false, false));
     try footer.appendChild(cx.allocator, try self.button(scope, "恢复默认", "settings.keybinding.reset", Recorder.reset, false, false));
     const unavailable = try ui.widgets.Tooltip(.{ .text = "请录制新组合或恢复默认", .open_delay_ms = 450 }).mount(scope, cx);
     try unavailable.trigger.appendChild(cx.allocator, try self.button(scope, "解除绑定", "settings.keybinding.unbind", Recorder.cancel, false, true));
     try footer.appendChild(cx.allocator, unavailable.wrapper);
+    try footer.appendChild(cx.allocator, try ui.spacer(cx));
+    try footer.appendChild(cx.allocator, try self.button(scope, "取消", "settings.keybinding.cancel", Recorder.cancel, false, false));
     try footer.appendChild(cx.allocator, try self.button(scope, "使用快捷键", "settings.keybinding.confirm", Recorder.confirm, true, false));
     try modal.body.appendChild(cx.allocator, footer);
     return self;
@@ -130,7 +128,7 @@ pub const Recorder = struct {
             fn update(ctx: anytype) void {
                 const unavailable = if (ctx.primary) ctx.invalid.get() else ctx.disabled;
                 const colors = theme.current();
-                ctx.paint.set(.{ .height = .{ .px = if (is_close) 30 else 32 }, .width = if (is_close) .{ .px = 30 } else .{ .fit = .{} }, .padding = .{ .left = if (is_close) 0 else 10, .right = if (is_close) 0 else 10 }, .font_size = 12, .border = .{ .radius = 8, .width = 0 }, .background = if (is_close) ui.Color.TRANSPARENT else if (unavailable) theme.popupAction() else if (ctx.primary) colors.action_accent else colors.hover, .text_color = if (unavailable) colors.fg_3 else if (ctx.primary) theme.actionForeground(colors.action_accent) else colors.fg_1, .opacity = 1 });
+                ctx.paint.set(.{ .height = .{ .px = if (is_close) 30 else 28 }, .width = if (is_close) .{ .px = 30 } else .{ .fit = .{} }, .padding = .{ .left = if (is_close) 0 else 10, .right = if (is_close) 0 else 10 }, .font_size = 12, .border = .{ .radius = 7, .width = 0 }, .background = if (is_close) ui.Color.TRANSPARENT else if (unavailable) theme.popupAction() else if (ctx.primary) colors.action_accent else colors.hover, .text_color = if (unavailable) colors.fg_3 else if (ctx.primary) theme.actionForeground(colors.action_accent) else colors.fg_1, .opacity = 1 });
             }
         }.update);
         const n = try ui.widgets.Button(.{ .label = if (is_close) "" else label, .icon_only = is_close, .icon_asset = @as(?ui.SvgAsset, if (is_close) ui.icons.x else null), .icon_size = @as(f32, 16), .a11y_label = if (is_close) "关闭快捷键录制" else label, .variant = @as(ui.widgets.ButtonVariant, if (is_close) .ghost else if (primary) .primary else .secondary), .disabled = if (primary) ui.Source(bool){ .signal = self.invalid } else ui.Source(bool){ .value = disabled }, .on_click = self.cx.on(Recorder, self, action), .base_style = @as(ui.Source(ButtonStyle), .{ .signal = paint }) }).mount(scope, self.cx);

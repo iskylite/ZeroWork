@@ -11,6 +11,7 @@ pub const Options = struct {
     /// control's own style so a hint never changes the control's footprint.
     layout: ?ui.BoxStyle = null,
     width: ?f32 = null,
+    toolbar: bool = false,
     wrap: ui.TextWrap = .word,
     visible: ?*ui.Signal(bool) = null,
     enabled: ?*ui.Signal(bool) = null,
@@ -56,7 +57,10 @@ const Hover = struct {
 };
 
 pub fn mount(cx: *ui.Cx, scope: *ui.Scope, control: *ui.Node, text: anytype, options: Options) !ui.widgets.TooltipResult {
-    const tip = try ui.widgets.Tooltip(.{ .text = text, .open_delay_ms = 450, .position = .bottom_end, .width = options.width, .wrap = options.wrap, .font_size = 11, .background = theme.current().overlay.withAlpha(255), .text_color = theme.current().fg_1 }).mount(scope, cx);
+    const tip = try ui.widgets.Tooltip(.{ .text = text, .open_delay_ms = 450, .position = if (options.toolbar) ui.widgets.popover.PopoverPosition.bottom else .bottom_end, .width = options.width, .wrap = options.wrap, .font_size = 11, .background = theme.current().overlay.withAlpha(255), .text_color = theme.current().fg_1 }).mount(scope, cx);
+    if (options.toolbar) {
+        tip.content.setStyleInline(cx.allocator, .{ .padding = ui.Padding.symmetric(5, 16), .min_height = 26, .align_items = .center, .justify = .center, .border = .{ .radius = 6 }, .shadow = .{ .offset_y = 5, .blur = 14, .color = theme.current().shadow } });
+    }
     const layout = options.layout orelse slotStyle(control);
     tip.wrapper.setStyleInline(cx.allocator, layout);
     // An absolutely placed control keeps its offset on the wrapper; the trigger
@@ -77,6 +81,21 @@ pub fn mount(cx: *ui.Cx, scope: *ui.Scope, control: *ui.Node, text: anytype, opt
     // Own this effect with the tooltip, and refresh its paint independently of
     // window-tree theme replay without changing hover/focus visibility.
     const tip_scope = tip.wrapper.meta.ownership.scope.scope orelse scope;
+    if (options.toolbar) {
+        tip.wrapper.setStyleInline(cx.allocator, .{ .corner_radius = 14 });
+        try tip_scope.createEffect(.{ .hover = try ui.hooks.useHover(tip_scope, control), .publication = try cx.themeSignal(tip_scope), .button = control, .wrapper = tip.wrapper }, struct {
+            fn paint(ctx: anytype) void {
+                _ = ctx.publication.get();
+                const hovered = ctx.hover.get();
+                const pressed = if (ctx.button.behavior.interaction.a11y) |attrs| attrs.pressed else false;
+                ctx.wrapper.setBackground(if (hovered) theme.popupSelection() else ui.Color.TRANSPARENT);
+                const ink = if (hovered or pressed) theme.current().accent else theme.current().fg_2;
+                for (ctx.button.children.items) |child| {
+                    if (child.setTint(ink)) break;
+                }
+            }
+        }.paint);
+    }
     try tip_scope.createEffect(.{ .publication = try cx.themeSignal(tip_scope), .content = tip.content, .label = tip.content.children.items[0] }, struct {
         fn paint(ctx: anytype) void {
             _ = ctx.publication.get();
@@ -85,12 +104,14 @@ pub fn mount(cx: *ui.Cx, scope: *ui.Scope, control: *ui.Node, text: anytype, opt
         }
     }.paint);
     try tip.trigger.appendChild(cx.allocator, control);
+    // Menu rows can be destroyed while the containing popover stays mounted.
+    // No observer of tip.open may outlive the wrapper that owns it.
     if (options.enabled) |enabled| {
-        const hover = try scope.createState(Hover, .{ .enabled = enabled, .open = tip.open.? });
+        const hover = try tip_scope.createState(Hover, .{ .enabled = enabled, .open = tip.open.? });
         tip.wrapper.behavior.events.on_hover = cx.on(Hover, hover, Hover.show);
     }
-    const focus = try ui.hooks.useFocusState(scope, cx, options.focus_target orelse control);
-    try scope.createEffect(.{ .focused = focus.visible, .open = tip.open.?, .visible = options.visible, .enabled = options.enabled }, struct {
+    const focus = try ui.hooks.useFocusState(tip_scope, cx, options.focus_target orelse control);
+    try tip_scope.createEffect(.{ .focused = focus.visible, .open = tip.open.?, .visible = options.visible, .enabled = options.enabled }, struct {
         fn update(value: anytype) void {
             const focused = value.focused.get();
             const visible = if (value.visible) |signal| signal.get() else true;
@@ -98,10 +119,10 @@ pub fn mount(cx: *ui.Cx, scope: *ui.Scope, control: *ui.Node, text: anytype, opt
             value.open.set(visible and enabled and focused);
         }
     }.update);
-    const visibility = try scope.createState(Visibility, .{ .cx = cx, .control_id = control.id, .open = tip.open.?, .enabled = options.enabled });
+    const visibility = try tip_scope.createState(Visibility, .{ .cx = cx, .control_id = control.id, .open = tip.open.?, .enabled = options.enabled });
     try cx.addAfterLayoutHook(visibility, Visibility.check);
     errdefer cx.removeAfterLayoutHook(visibility);
-    try scope.onCleanup(Visibility, visibility, Visibility.release);
+    try tip_scope.onCleanup(Visibility, visibility, Visibility.release);
     return tip;
 }
 
@@ -181,4 +202,24 @@ test "slotIn resolves tooltip wrapper slot for parent.insertChildBefore" {
     try parent.insertChildBefore(a, sibling, slotIn(parent, button));
     try std.testing.expectEqual(sibling, parent.children.items[0]);
     try std.testing.expectEqual(wrapper, parent.children.items[1]);
+}
+
+test "control hint releases layout observer when a menu row is replaced" {
+    const a = std.testing.allocator;
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    const root = try ui.box(cx, .{}, .{});
+    cx.root = root;
+    const before = cx.after_layout_hooks.items.len;
+    for (0..3) |_| {
+        const button = try ui.box(cx, .{}, .{});
+        const tip = try mount(cx, scope, button, "关闭终端操作", .{});
+        try root.appendChild(a, tip.wrapper);
+        try std.testing.expect(cx.after_layout_hooks.items.len > before);
+        cx.detachChild(root, tip.wrapper);
+        cx.destroyDetached(tip.wrapper);
+        try std.testing.expectEqual(before, cx.after_layout_hooks.items.len);
+    }
 }

@@ -49,7 +49,7 @@ pub const Editor = struct {
         try scope.onCleanup(Editor, self, cleanup);
         registered = true;
         const c = theme.current();
-        const popup = try ui.widgets.Popover(.{ .open = open, .trigger = .manual, .anchor = .{ .virtual = .{ .ctx = self, .getRect = anchorRect } }, .position = .bottom_start, .offset = .{ .static = 6 }, .width = styles.rename_width, .max_height = styles.rename_height + 24, .constrain_width_to_viewport = true, .viewport_padding = 8, .shift_main_axis = true, .consume_outside_click = true, .a11y_role = .dialog, .on_open_change = cx.on(Editor, self, openChanged) }).mount(scope, cx);
+        const popup = try ui.widgets.Popover(.{ .open = open, .trigger = .manual, .anchor = .{ .virtual = .{ .ctx = self, .getRect = anchorRect } }, .position = .bottom_start, .offset = .{ .static = 6 }, .width = styles.rename_width, .max_height = styles.rename_height + 32, .constrain_width_to_viewport = true, .viewport_padding = 8, .shift_main_axis = true, .consume_outside_click = true, .a11y_role = .dialog, .on_open_change = cx.on(Editor, self, openChanged) }).mount(scope, cx);
         self.dialog = popup.chrome;
         self.body = try ui.box(cx, styles.renameBody(), .{});
         try popup.content.appendChild(cx.allocator, self.body);
@@ -84,9 +84,9 @@ pub const Editor = struct {
         self.hint.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .px = 16 }, .display = .none, .flex_shrink = 0 });
         try body.appendChild(cx.allocator, self.hint);
         const buttons = try ui.box(cx, styles.renameActions(), .{});
-        const cancel_button = try ui.widgets.Button(.{ .label = "取消", .variant = .secondary, .size = .sm, .base_style = styles.renameButton(62), .on_click = cx.on(Editor, self, cancel) }).mount(scope, cx);
+        const cancel_button = try ui.widgets.Button(.{ .label = "取消", .variant = .secondary, .size = .sm, .base_style = styles.renameButton(60), .on_click = cx.on(Editor, self, cancel) }).mount(scope, cx);
         cancel_button.meta.ownership.meta.test_id = "tabs.rename.cancel";
-        const save_button = try ui.widgets.Button(.{ .label = "保存名称", .variant = .primary, .size = .sm, .base_style = styles.renameButton(76), .on_click = cx.on(Editor, self, save) }).mount(scope, cx);
+        const save_button = try ui.widgets.Button(.{ .label = "保存", .variant = .primary, .size = .sm, .base_style = styles.renameButton(60), .on_click = cx.on(Editor, self, save) }).mount(scope, cx);
         try @import("app_theme.zig").stylePrimary(cx, scope, save_button, null);
         save_button.meta.ownership.meta.test_id = "tabs.rename.save";
         try buttons.appendChild(cx.allocator, cancel_button);
@@ -216,7 +216,7 @@ test "rename popover validates UTF8 and submits the captured tab once" {
     cx.layout();
     try std.testing.expectApproxEqAbs(styles.rename_width, editor.dialog.globalRect().w, 0.01);
     try std.testing.expectApproxEqAbs(styles.rename_height, editor.dialog.globalRect().h, 0.01);
-    try std.testing.expectApproxEqAbs(@as(f32, 296), editor.node.globalRect().w, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 288), editor.node.globalRect().w, 0.01);
     try std.testing.expectApproxEqAbs(@as(f32, 32), editor.node.globalRect().h, 0.01);
     const event = editor.node.behavior.events.on_event_capture.?;
     editor.value.set("   ");
@@ -282,8 +282,8 @@ test "rename popover outer mount and theme keep prototype body and pointer actio
         try std.testing.expectApproxEqAbs(styles.rename_height, editor.dialog.globalRect().h, 0.01);
         const input = editor.node.globalRect();
         const dialog = editor.dialog.globalRect();
-        try std.testing.expectApproxEqAbs(@as(f32, 12), input.x - dialog.x, 0.01);
-        try std.testing.expectApproxEqAbs(@as(f32, 36), input.y - dialog.y, 0.01);
+        try std.testing.expectApproxEqAbs(@as(f32, 16), input.x - dialog.x, 0.01);
+        try std.testing.expectApproxEqAbs(@as(f32, 52), input.y - dialog.y, 0.01);
     }
     const save = renameFind(editor.dialog, "tabs.rename.save").?;
     const rect = save.globalRect();

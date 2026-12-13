@@ -7,6 +7,7 @@ const VtAdapter = @import("ghostty_adapter.zig").Adapter;
 const TextSlot = @import("text_slot.zig").TextSlot;
 const InputQueue = @import("input_queue.zig").InputQueue;
 const WorkerIo = @import("worker_io.zig").WorkerIo;
+const PtyTransfer = @import("../transfer/pty_channel.zig");
 const WorkerLoop = @import("worker_loop.zig").Loop;
 const Reconnect = @import("reconnect.zig").Machine;
 const replay_mod = @import("reconnect_replay.zig");
@@ -163,6 +164,7 @@ pub const SshWorker = struct {
     read_buffer: []u8,
     write_buffer: []u8,
     io: WorkerIo,
+    pty_transfer: PtyTransfer.Channel = .{},
     loop: WorkerLoop,
     loop_active: bool = true,
     reconnect: Reconnect,
@@ -480,7 +482,9 @@ pub const SshWorker = struct {
         worker.auto_reconnect = runtime.auto_reconnect and runtime.bootstrap == null;
         worker.buffer_input = runtime.buffer_input and runtime.bootstrap == null;
         worker.cwd_capture = .{};
+        worker.pty_transfer = .{};
         worker.io = .{
+            .pty_transfer = &worker.pty_transfer,
             .output_filter = .{ .context = worker, .feed = captureDirectoryOutput, .finish = finishDirectoryOutput },
             .feed = .{ .engine = @import("engine.zig").VtEngine.from(VtAdapter, &worker.vt), .text_slot = &worker.text },
             .input = &worker.input,
@@ -561,6 +565,7 @@ pub const SshWorker = struct {
             value.deinitLocal() catch return;
         };
         self.forward_count = 0;
+        self.pty_transfer.deinit();
         if (self.execution) |*bridge| bridge.deinit();
         if (self.shell_execution) |*bridge| bridge.deinit();
         if (self.execution_recording) |*recording| recording.deinit();
@@ -629,7 +634,7 @@ pub const SshWorker = struct {
         }
         const shared_pending = if (self.shared_transfer) |shared| shared.hasPending() else false;
         const forward_pending = if (self.targetForward()) |service| service.hasListener() else false;
-        const wait_ms = if (shared_pending) @min(timeout_ms, 1) else if (forward_pending or self.input.pending() != 0 or self.io.repliesPending()) @min(timeout_ms, 5) else if (self.exec_bridge.hasPending()) @min(timeout_ms, 10) else timeout_ms;
+        const wait_ms = if (shared_pending or self.pty_transfer.active()) @min(timeout_ms, 1) else if (forward_pending or self.input.pending() != 0 or self.io.repliesPending()) @min(timeout_ms, 5) else if (self.exec_bridge.hasPending()) @min(timeout_ms, 10) else timeout_ms;
         // A bounded read can leave packets in libssh2 even when the socket is
         // empty. Yield through the rest of this step, but don't sleep before
         // the next batch; only would-block returns us to readiness waiting.
@@ -719,6 +724,7 @@ pub const SshWorker = struct {
     }
 
     fn stepWithoutShell(self: *SshWorker, timeout_ms: u32) !void {
+        self.pty_transfer.abort();
         const pending = if (self.shared_transfer) |shared| shared.hasPending() else false;
         if (!self.loop_active) return error.WorkerStopped;
         if (self.loop.interest.write) try self.loop.setInterest(.{ .read = true });
@@ -774,6 +780,11 @@ pub const SshWorker = struct {
             const count = try self.io.writer.write(self.io.reply_buffer[self.io.reply_offset..self.io.reply_len]);
             self.io.reply_offset += count;
             return count != 0;
+        }
+        if (self.io.transfer_write_len != 0) {
+            if (try self.io.writer.write(self.io.write_buffer[0..self.io.transfer_write_len]) == 0) return false;
+            self.io.transfer_write_len = 0;
+            return true;
         }
         if (self.io.write_len != 0) {
             const count = try self.io.writer.write(self.io.write_buffer[0..self.io.write_len]);
@@ -1144,6 +1155,7 @@ pub const SshWorker = struct {
     /// Terminal runtime close, after its IO thread joined. Reconnect release
     /// never enrolls a still-live borrower in whole-transport shutdown.
     pub fn releaseForClose(self: *SshWorker) @import("../proto/ssh/session.zig").ReleaseReceipt {
+        self.pty_transfer.abort();
         return self.releaseConnectionStep(true);
     }
 
@@ -1338,6 +1350,11 @@ pub const SshWorker = struct {
         if (self.shell_execution) |*bridge| {
             var snapshot = bridge.snapshot;
             snapshot.shell_switch = self.shell_switch;
+            if (self.pty_transfer.active()) {
+                snapshot.input_ready = false;
+                snapshot.input_wait = null;
+                snapshot.command_edit = .input_conflict;
+            }
             if (self.execution_recording == null or self.execution_recording.?.failure != null) {
                 snapshot.interactive_execution = false;
                 snapshot.failure = if (self.execution_recording) |rec| rec.failure orelse "RecordingUnavailable" else "RecordingUnavailable";
@@ -1377,6 +1394,36 @@ pub const SshWorker = struct {
         if (self.execution) |*bridge| return bridge.snapshot;
         return error.ExecutionNotFound;
     }
+    /// Admit the helper under the same locks as native PTY IO and shell
+    /// control. The caller has checked the provider's input sequence; check
+    /// live output and ownership here, after any time spent in the picker.
+    pub fn startPtyTransfer(self: *SshWorker, owner: identity.SessionHandle, handle: *PtyTransfer.Handle) !void {
+        if (!self.native_mutex.tryLock()) return error.WorkerBusy;
+        defer self.native_mutex.unlock();
+        if (!self.execution_mutex.tryLock()) return error.WorkerBusy;
+        defer self.execution_mutex.unlock();
+        const key = try self.replay.notificationKey();
+        if (key.owner != .session or !key.owner.session.eql(owner)) return error.TransferTargetChanged;
+        if (self.reconnect.currentState() != .connected or self.io.closed or !self.presentation_attached.load(.acquire) or self.rebuilding.load(.acquire)) return error.SessionNotWritable;
+        const bridge = if (self.shell_execution) |*value| value else return error.UnsupportedShell;
+        const shell = bridge.snapshot.shell;
+        const nested = if (self.shell_switch.pending) self.shell_switch.kind == .ssh else shell.depth > 0;
+        if (!bridge.snapshot.owner.eql(owner) or !nested) return error.TransferTargetChanged;
+        if (bridge.active or bridge.lease.holder != null or bridge.lease.draining or self.pty_transfer.active()) return error.TerminalControlled;
+        if (self.startup_pending.load(.acquire) or self.shell_attach_active or self.input.pending() != 0 or self.io.write_len != 0 or self.io.transfer_write_len != 0 or self.io.repliesPending() or
+            self.cwd_capture.active or self.cwd_capture.requested.load(.acquire)) return error.InputConflict;
+        const state = try self.vt.trySnapshot();
+        if (state.output_sequence != handle.output_sequence) return error.TransferTargetChanged;
+        const modes = state.modes;
+        if (modes.alternate_screen or modes.keyboard_disabled or modes.mouse_tracking != .none or
+            (!modes.bracketed_paste and (self.shell_switch.pending or shell.prompt_ready != true))) return error.UnsupportedInteraction;
+        // Invalidate old prompt/AI observations once, without ever passing
+        // helper commands or file bytes through ordinary input or replay.
+        try bridge.ordinaryInput();
+        try self.pty_transfer.start(handle);
+        self.wakeup.notify();
+    }
+
     /// Human recovery and AI tools share initialization. AI admission also
     /// fences the observed screen, input epoch and Shell under the same lock.
     pub fn attachCurrentShell(self: *SshWorker) !void {
@@ -1388,6 +1435,7 @@ pub const SshWorker = struct {
         if (!self.execution_mutex.tryLock()) return error.WorkerBusy;
         defer self.execution_mutex.unlock();
         const bridge = if (self.shell_execution) |*value| value else return error.UnsupportedShell;
+        if (self.pty_transfer.active()) return error.TerminalControlled;
         if (expected) |evidence| {
             if (!std.meta.eql(bridge.snapshot.shell.id, evidence.shell_id) or bridge.snapshot.shell.revision != evidence.shell_revision) return error.ShellContextChanged;
             if (bridge.snapshot.input_epoch != evidence.input_epoch or self.vt.snapshot().output_sequence != evidence.output_sequence) return error.ShellAttachmentStale;
@@ -1433,6 +1481,7 @@ pub const SshWorker = struct {
         if (!self.execution_mutex.tryLock()) return error.WorkerBusy;
         defer self.execution_mutex.unlock();
         if (self.shell_execution) |*bridge| {
+            if (self.pty_transfer.active()) return error.TerminalControlled;
             if (self.shell_initializer_failed) return error.IntegrationUnavailable;
             if (self.execution_recording == null or self.execution_recording.?.failure != null or self.io.timeline == null) return error.RecordingUnavailable;
             if (self.reconnect.currentState() != .connected or self.io.closed or !self.presentation_attached.load(.acquire)) return error.SessionNotWritable;
@@ -1482,6 +1531,7 @@ pub const SshWorker = struct {
         if (self.execution == null and self.shell_execution == null) return false;
         if (!self.execution_mutex.tryLock()) return error.WorkerBusy;
         errdefer self.execution_mutex.unlock();
+        if (self.shell_execution != null and self.pty_transfer.active()) return error.TerminalControlled;
         if (self.shell_initializer_chunks.len != 0 and self.startup_pending.load(.acquire)) return error.TerminalControlled;
         if (self.shell_execution) |*bridge| try bridge.ordinaryInput() else try self.execution.?.ordinaryInput();
         return true;
@@ -1592,6 +1642,7 @@ pub const SshWorker = struct {
         if (self.reconnect.currentState() != .connected or self.io.closed or !self.presentation_attached.load(.acquire)) return error.SessionNotWritable;
         if (self.io.write_len != 0 or self.io.repliesPending() or self.vt.modes.alternate_screen) return error.UnsupportedInteraction;
         const bridge = if (self.shell_execution) |*value| value else return error.UnsupportedInteraction;
+        if (self.pty_transfer.active()) return error.TerminalControlled;
         const receipt = try bridge.sendInput(request, &self.input, executionNow());
         self.wakeup.notify();
         return receipt;
@@ -1883,7 +1934,7 @@ pub const SshWorker = struct {
             // cannot change modes while execution_mutex is held either; do
             // not recursively acquire the VT mutex through snapshot().
             const modes = self.vt.modes;
-            if (modes.alternate_screen or modes.application_cursor or modes.mouse_tracking != .none) {
+            if (modes.alternate_screen or (modes.application_cursor and !modes.bracketed_paste) or modes.mouse_tracking != .none) {
                 bridge.switch_input.markUnknown();
                 return;
             }
@@ -1935,6 +1986,7 @@ pub const SshWorker = struct {
 
     /// Sole IO owner after a fault, before releasing or awaiting a new grant.
     pub fn disconnectInput(self: *SshWorker) void {
+        self.pty_transfer.abort();
         self.shell_attach_evidence = null;
         self.replay.disconnected(&self.input);
         if (self.options.cancel_token) |token| if (token.load(.acquire)) self.replay.discardBuffered();
@@ -2385,6 +2437,7 @@ test "startup command encoder bounds input before allocation" {
 }
 
 fn inputTestWorker(worker: *SshWorker) !void {
+    worker.pty_transfer = .{};
     worker.shell_attach_evidence = null;
     worker.initial_input_allowed = true;
     worker.startup_commands_input_len = 0;
@@ -2403,6 +2456,7 @@ fn inputTestWorker(worker: *SshWorker) !void {
     worker.startup_end_index = null;
 }
 fn deinitInputTestWorker(worker: *SshWorker) void {
+    worker.pty_transfer.deinit();
     std.testing.allocator.free(worker.startup_command_ends);
     worker.input.deinit(std.testing.allocator);
     worker.replay.deinit();

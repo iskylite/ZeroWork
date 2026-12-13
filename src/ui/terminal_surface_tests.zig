@@ -456,6 +456,39 @@ test "terminal surface waits for actual theme receipt before adopting effective 
     try std.testing.expectError(error.StaleTheme, view.setTerminalTheme(first));
 }
 
+test "group canvas dark ink follows pane selection without dimming ANSI output" {
+    const theme = @import("app_theme.zig");
+    const styles = @import("group_workspace_styles.zig");
+    const previous = theme.currentName();
+    defer theme.select(previous);
+    theme.select(.dark);
+    var transport: FakeTransport = undefined;
+    try transport.init(3, 16);
+    defer transport.deinit();
+    try transport.controller.feedOutput(owner, 1, "x\x1b[31my", 1);
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(600, 160);
+    var view = try View.mount(cx);
+    cx.root = view.root;
+    defer view.releaseBuffers(cx);
+    view.setGrouped(true);
+    const colors = @import("../config/theme_registry.zig").builtinTokens("dark");
+    try view.setTerminalTheme(.{ .revision = 1, .foreground = colors.fg_1, .background = colors.terminal, .cursor = 0x79dfb6ff, .selection = colors.selection, .ansi = @splat(0xdd6600ff) });
+    try view.bindTerminalService(transport.service());
+    _ = cx.render();
+    const surface = view.terminal_surface.?;
+    for ([_]bool{ true, false, true }) |active| {
+        view.setPaneActivity(active, false);
+        _ = try view.refreshTerminalService(owner, true);
+        const glyphs = surface.rows.items[0].glyphs.items;
+        try std.testing.expectEqual(if (active) theme.baseColors().fg_1 else styles.dark_idle_text, glyphs[0].node.getText().?.color);
+        try std.testing.expectEqual(ui.Color.hex(0xdd6600), glyphs[1].node.getText().?.color);
+        try std.testing.expectEqual(if (active) styles.dark_focus else styles.dark_idle_cursor, surface.caret.style.border.color);
+        try std.testing.expectEqual(if (active) styles.dark_focus.withAlpha(14) else ui.Color.TRANSPARENT, surface.rows.items[0].root.getBackground());
+    }
+}
+
 test "terminal surface retains highlights only for selected and floating panes" {
     var transport: FakeTransport = undefined;
     try transport.init(3, 16);

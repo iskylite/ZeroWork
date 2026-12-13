@@ -14,6 +14,7 @@ const records_style = @import("builtin_records_styles.zig");
 const input = @import("terminal_surface_input.zig");
 const annotations = @import("command_annotations.zig");
 const app_theme = @import("app_theme.zig");
+const group_styles = @import("group_workspace_styles.zig");
 
 /// With a translucent window material the canvas owns the terminal's default
 /// background. Painting that default solid would hide the wallpaper, so only
@@ -97,6 +98,7 @@ const PaintColors = struct {
     theme: ?terminal.Theme,
     p3: ?DisplayP3Palette,
     nearest: ?colors_math.Palette = null,
+    idle_dark: bool = false,
 
     fn init(vt_colors: *const vt.Colors, theme: ?terminal.Theme, p3: ?DisplayP3Palette, force: bool) PaintColors {
         var result: PaintColors = .{ .vt_colors = vt_colors, .theme = theme, .p3 = p3 };
@@ -116,6 +118,7 @@ const PaintColors = struct {
 
     fn defaultInk(self: *const PaintColors, foreground: bool) ui.Color {
         const value = if (foreground) self.vt_colors.foreground else self.vt_colors.background;
+        if (self.idle_dark) return if (foreground) group_styles.dark_idle_text else group_styles.dark_idle_canvas;
         if (self.p3) |wide| if (self.theme) |base| {
             const original = if (foreground) base.foreground else base.background;
             if (value == original >> 8) return p3Color(if (foreground) wide.fg else wide.bg, 255);
@@ -614,9 +617,8 @@ pub const Surface = struct {
             }
         }
         self.advanceScrollSettle();
-        const activated = active and !self.active;
+        if (active != self.active) self.paint_pending = true;
         self.active = active;
-        if (activated) self.paint_pending = true;
         // The public preferences reader is fed by the native NSWorkspace
         // accessibility notification. Host/renderer overrides also apply.
         const reduced = self.motionReduced();
@@ -953,7 +955,11 @@ pub const Surface = struct {
         self.glyphs_pending = false;
         defer if (self.glyphs_pending) self.cx.scheduleRedrawAfterNs(8 * std.time.ns_per_ms);
         const projection = &self.snapshot.?.projection;
-        const paint = PaintColors.init(&projection.colors, self.displayed_theme, self.effectiveP3(), self.options.text_rendering.force_theme_palette);
+        var paint = PaintColors.init(&projection.colors, self.displayed_theme, self.effectiveP3(), self.options.text_rendering.force_theme_palette);
+        // Retain explicit ANSI, OSC and wide-gamut colors, dim only the stock ink.
+        paint.idle_dark = self.options.grouped and !self.active and paint.p3 == null and app_theme.isDefaultDark() and
+            ui.Color.eql(ui.Color.hex(projection.colors.foreground), app_theme.baseColors().fg_1) and
+            ui.Color.eql(ui.Color.hex(projection.colors.background), app_theme.baseColors().terminal);
         // The window material supplies the canvas fill. Cell and OSC
         // background colors still belong to the terminal projection.
         if (self.root.getBackground().a != 0) self.root.setBackground(ui.Color.TRANSPARENT);
@@ -1003,7 +1009,7 @@ pub const Surface = struct {
         for (projection.visible_rows) |value| self.rows.items[value.viewport_y].layout = value.presentation;
         try input.renderSelection(self);
         var color_digest = std.hash.Wyhash.init(0);
-        std.hash.autoHash(&color_digest, .{ projection.colors, projection.modes.reverse_colors, paint.p3 != null });
+        std.hash.autoHash(&color_digest, .{ projection.colors, projection.modes.reverse_colors, paint.p3 != null, paint.idle_dark });
         if (paint.p3) |wide| color_digest.update(std.mem.asBytes(&wide));
         if (paint.theme) |theme| if (paint.nearest != null) std.hash.autoHash(&color_digest, theme.ansi);
         const color_hash = color_digest.final();
@@ -1242,7 +1248,7 @@ pub const Surface = struct {
         };
     }
     fn textBackdrop(self: *const Surface, paint: *const PaintColors) ui.Color {
-        return if (paint.p3 != null) paint.defaultInk(false) else self.options.background;
+        return if (paint.p3 != null or paint.idle_dark) paint.defaultInk(false) else self.options.background;
     }
 
     fn renderTime(self: *Surface, row: *Row, timestamp: ?i64, paint: *const PaintColors) !void {
@@ -1466,7 +1472,8 @@ pub const Surface = struct {
             },
         }
         const paint = PaintColors.init(&value.projection.colors, self.displayed_theme, self.effectiveP3(), false);
-        const cursor_color = paint.cursorBackground(self.options.cursor);
+        const original_cursor = paint.cursorBackground(self.options.cursor);
+        const cursor_color = if (self.options.grouped and !self.active and paint.p3 == null and app_theme.isDefaultDark() and ui.Color.eql(original_cursor, group_styles.dark_focus)) group_styles.dark_idle_cursor else original_cursor;
         if (self.caret_glyph) |glyph| glyph.setDisplay(.none);
         const solid_block = self.focused and shape == .block;
         if (solid_block and self.preedit.len == 0 and self.command_caret_advance == 0) {

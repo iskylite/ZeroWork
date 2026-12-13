@@ -78,8 +78,8 @@ pub const View = struct {
             .open = try scope.createSignal(bool, false),
             .value = try scope.createText("", .{}),
             .disabled = try scope.createSignal(bool, false),
-            .primary_style = try scope.createSignal(ui.BoxStyle, S.button(116, 30, true, false)),
-            .secondary_style = try scope.createSignal(ui.BoxStyle, S.button(84, 30, false, false)),
+            .primary_style = try scope.createSignal(ui.BoxStyle, S.button(80, 28, true, false)),
+            .secondary_style = try scope.createSignal(ui.BoxStyle, S.button(60, 28, false, false)),
             .hover_style = try scope.createSignal(?ui.BoxStyle, S.hover()),
             .colors = S.theme.current(),
         });
@@ -93,9 +93,9 @@ pub const View = struct {
         try popup.content.appendChild(cx.allocator, content);
         if (cx.root) |root| try root.appendChild(cx.allocator, popup.wrapper);
         const header = try ui.box(cx, S.header(), .{});
-        self.header_icon = try ui.iconTint(cx, ui.icons.get("folder-plus").?, S.theme.current().accent, S.icon(18));
+        self.header_icon = try ui.iconTint(cx, ui.icons.get("folder-plus").?, S.theme.current().accent, S.icon(16));
         try header.appendChild(cx.allocator, self.header_icon);
-        self.title = try self.label(header, "创建资产分组", 20, S.text(13, 700, false));
+        self.title = try self.label(header, "创建资产分组", 20, S.text(13, 600, false));
         self.title.setStyleInline(cx.allocator, .{ .flex = 1, .min_width = 0 });
         const close = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .a11y_label = "关闭分组操作", .base_style = S.close(), .hover_style = self.hover_style, .on_click = cx.on(View, self, hide) }).mount(scope, cx);
         close.meta.ownership.meta.test_id = "asset.group.close";
@@ -107,12 +107,12 @@ pub const View = struct {
         const body = try ui.box(cx, S.body(), .{});
         try content.appendChild(cx.allocator, body);
         self.summary = try ui.box(cx, S.summary(), .{});
-        self.folder = try ui.iconTint(cx, ui.icons.folder, S.theme.current().accent, S.icon(18));
+        self.folder = try ui.iconTint(cx, ui.icons.folder, S.theme.current().accent, S.icon(16));
         try self.summary.appendChild(cx.allocator, self.folder);
         self.name = try self.label(self.summary, "新分组", 18, S.text(12, 500, false));
         self.name.setStyleInline(cx.allocator, .{ .width = .fill(), .flex = 1, .min_width = 0 });
         self.count = try self.label(self.summary, "0 台主机", 16, S.text(11, 400, false));
-        self.count.setStyleInline(cx.allocator, .{ .width = .{ .px = 94 } });
+        self.count.setStyleInline(cx.allocator, .{ .width = .{ .fit = .{} } });
         try body.appendChild(cx.allocator, self.summary);
         self.field = try ui.box(cx, S.field(false), .{});
         self.field_label = try self.label(self.field, "分组名称", 16, S.text(11, 500, false));
@@ -135,8 +135,8 @@ pub const View = struct {
         self.helper.meta.ownership.meta.test_id = "asset.group.error";
         try body.appendChild(cx.allocator, self.field);
         self.notice = try ui.box(cx, S.notice(.create, false), .{});
-        self.notice_title = try self.label(self.notice, "创建空的资产分组", 18, S.text(12, 500, false));
-        self.notice_detail = try self.label(self.notice, "创建后可添加或移入主机。", 16, S.paragraph());
+        self.notice_title = try self.label(self.notice, "", 18, S.text(12, 500, false));
+        self.notice_detail = try self.label(self.notice, "", 16, S.paragraph());
         try body.appendChild(cx.allocator, self.notice);
         const footer = try ui.box(cx, S.footer(), .{});
         self.secondary = try ui.widgets.Button(.{ .variant = .secondary, .a11y_label = "取消或添加主机", .disabled = self.disabled, .base_style = self.secondary_style, .hover_style = self.hover_style, .on_click = cx.on(View, self, secondaryAction) }).mount(scope, cx);
@@ -295,13 +295,13 @@ pub const View = struct {
         const automatic = Sidebar.styles.automaticGroupInk(if (self.source) |source| source.value.reference.id else null);
         self.color_preview.setBackground(if (selected_color) |color| ui.Color.hex(@intCast(color)) else if (self.value.peek().len == 0) automatic else c.well);
         self.helper.setDisplay(if (self.fieldError()) .flex else .none);
-        self.notice.setDisplay(if (self.mode == .delete_empty or (self.failure != null and !self.fieldError())) .flex else .none);
+        self.notice.setDisplay(if (self.failure != null and !self.fieldError()) .flex else .none);
         self.notice.setStyleInline(self.cx.allocator, S.notice(self.mode, self.failure != null));
         self.field.setDisplay(if (self.mode == .created or self.mode == .delete_empty) .none else .flex);
         self.input.input_container.setStyleInline(self.cx.allocator, S.input());
         S.tuneInput(&self.input);
         self.hover_style.set(S.hover());
-        self.primary_style.set(S.button(if (self.mode == .created) 96 else 116, 30, true, self.mode == .delete_empty));
+        self.primary_style.set(S.button(if (self.mode == .create or self.mode == .delete_empty) 80 else 60, 28, true, self.mode == .delete_empty));
         const paint = @import("shell_styles.zig").emptyButton(true);
         const show_primary = self.mode != .delete_empty and !self.disabled.peek();
         self.primary.setStyle(self.cx.allocator, .gradient, if (show_primary) paint.gradient else null);
@@ -309,13 +309,13 @@ pub const View = struct {
             .shadow = if (show_primary) paint.shadow else .{ .blur = 0, .color = ui.Color.TRANSPARENT },
             .inset_shadow = if (show_primary) paint.inset_shadow else .{ .blur = 0, .color = ui.Color.TRANSPARENT },
         });
-        self.secondary_style.set(S.button(if (self.mode == .created) 116 else 84, 30, false, false));
+        self.secondary_style.set(S.button(if (self.mode == .created) 80 else 60, 28, false, false));
         const title = switch (self.mode) {
             .create => "创建资产分组",
             .created => "资产分组已创建",
             .rename => "重命名分组",
             .color => "更改组色",
-            .delete_empty => "删除空分组",
+            .delete_empty => "删除空分组？",
         };
         try self.title.setTextContent(self.cx.allocator, title);
         try self.field_label.setTextContent(self.cx.allocator, if (self.mode == .color) "分组颜色" else "分组名称");
@@ -324,26 +324,14 @@ pub const View = struct {
         var count_buffer: [64]u8 = undefined;
         try self.count.setTextContent(self.cx.allocator, try std.fmt.bufPrint(&count_buffer, "{d} 台主机", .{if (self.source) |source| source.value.host_count else @as(usize, 0)}));
         try self.helper.setTextContent(self.cx.allocator, if (self.failure) |err| errorText(err) else "");
-        const notice_title = if (self.failure != null) "保存失败" else switch (self.mode) {
-            .create => "创建空的资产分组",
-            .created => "分组已创建",
-            .rename => "保存分组名称",
-            .color => "保存分组颜色",
-            .delete_empty => "确认删除这个空分组？",
-        };
-        try self.notice_title.setTextContent(self.cx.allocator, notice_title);
-        self.notice_title.setDisplay(if (self.failure != null or self.mode == .delete_empty) .flex else .none);
-        const detail = if (self.failure) |err| errorText(err) else switch (self.mode) {
-            .create => "创建后可添加或移入主机。",
-            .created => "可继续添加或移入主机。",
-            .rename, .color => "分组中的主机将保留在原分组。",
-            .delete_empty => "删除后可重新创建分组。",
-        };
-        try self.notice_detail.setTextContent(self.cx.allocator, detail);
+        if (self.failure) |err| {
+            try self.notice_title.setTextContent(self.cx.allocator, "保存失败");
+            try self.notice_detail.setTextContent(self.cx.allocator, errorText(err));
+        }
         try self.primary_label.setTextContent(self.cx.allocator, switch (self.mode) {
             .create => "创建分组",
             .created => "完成",
-            .delete_empty => "删除空分组",
+            .delete_empty => "删除分组",
             else => "保存",
         });
         try self.secondary_label.setTextContent(self.cx.allocator, if (self.mode == .created) "添加主机" else "取消");
@@ -356,8 +344,8 @@ pub const View = struct {
         self.notice_detail.setTextColor(c.fg_2);
         self.secondary_label.setTextColor(c.fg_2);
         self.primary_label.setTextColor(self.cx.tokens.tokens.color.button_primary_fg);
-        const header_asset = ui.icons.get(if (self.mode == .created) "folder-check" else "folder-plus").?;
-        if (header_asset.icon_id) |id| if (header_asset.pickRep(18)) |rep| self.header_icon.setIcon(.{ .icon_id = id, .rep = rep, .tint = if (self.mode == .created) c.ok else c.accent });
+        const header_asset = ui.icons.get(if (self.mode == .created) "check" else if (self.mode == .delete_empty) "trash-2" else "folder-plus").?;
+        if (header_asset.icon_id) |id| if (header_asset.pickRep(16)) |rep| self.header_icon.setIcon(.{ .icon_id = id, .rep = rep, .tint = if (self.mode == .created) c.ok_ink else if (self.mode == .delete_empty) c.danger_ink else c.accent });
         _ = self.close_icon.setTint(c.fg_2);
         const hex = if (self.mode == .color) self.value.peek() else if (self.source) |source| source.value.color else "";
         _ = self.folder.setTint(if (actions.colorValid(hex)) ui.Color.hex(std.fmt.parseInt(u24, hex[1..], 16) catch 0) else if (hex.len == 0) automatic else c.accent);

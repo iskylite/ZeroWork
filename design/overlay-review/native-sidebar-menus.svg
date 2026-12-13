@@ -1,0 +1,146 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="888" height="678" viewBox="0 0 888 678" font-family="Inter,system-ui,PingFang SC,sans-serif"><defs>
+<filter id="float" x="-30%" y="-65%" width="160%" height="240%"><feDropShadow dy="11" stdDeviation="13" flood-color="#24252f" flood-opacity="0.13"/></filter>
+<filter id="panel" x="-30%" y="-65%" width="160%" height="240%"><feDropShadow dy="6" stdDeviation="10" flood-color="#24252f" flood-opacity="0.12"/></filter>
+<filter id="card" x="-30%" y="-65%" width="160%" height="240%"><feDropShadow dy="2" stdDeviation="5" flood-color="#24252f" flood-opacity="0.09"/></filter>
+</defs>
+<rect x="0" y="0" width="888" height="678" rx="0" fill="#eeeef3" />
+<g id="host" transform="translate(28 28)">
+<rect x="0" y="0" width="258" height="370" rx="12" fill="#fdfdfe" filter="url(#panel)"/>
+<text x="18" y="22.91" font-size="11" fill="#52525f" font-weight="500" text-anchor="start">主机 · ScaleX40-AI01</text>
+<rect x="8" y="35" width="242" height="28" rx="6" fill="#e9e9fb" />
+<path transform="translate(23 49) scale(0.92)" d="M-6-4l4 4-4 4M0 4h6" fill="none" stroke="#5148e2" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="53.26" font-size="12" fill="#1b1b24" font-weight="550" text-anchor="start">新标签连接</text>
+<text x="240" y="52.91" font-size="11" fill="#52525f" font-weight="420" text-anchor="end">双击</text>
+<path transform="translate(23 79) scale(0.92)" d="M-7-6H7V6H-7ZM-7-2H7M-4-4h.1M-1-4h.1" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="83.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">新窗口连接</text>
+<path transform="translate(23 109) scale(0.92)" d="M-7-6H7V6H-7ZM-7-2H7M-2-2V6" fill="none" stroke="#93939e" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="113.26" font-size="12" fill="#93939e" font-weight="450" text-anchor="start">在当前会话组内打开</text>
+<rect x="16" y="128" width="226" height="1" rx="0" fill="#e7e7ef" />
+<path transform="translate(23 148) scale(0.92)" d="M-7-6v5h5M-6-1a6.5 6.5 0 1 1 0 4M0-4v4l3 2" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="152.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">历史会话</text>
+<path transform="translate(23 178) scale(0.92)" d="M-7 7l3-3m-2-3 4 4 5-5-4-4zM3-7 1-4h5L4-1" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="182.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">仅开启 SOCKS5 转发</text>
+<path transform="translate(23 208) scale(0.92)" d="M-6-3h2m4 0h6M-6 3h6m4 0h2M0-3a2 2 0 1 1-4 0 2 2 0 1 1 4 0M4 3a2 2 0 1 1-4 0 2 2 0 1 1 4 0" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="212.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">编辑主机配置</text>
+<path transform="translate(23 238) scale(0.92)" d="M-2-2H7V7H-2ZM-6 3V-6H3" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="242.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">复制主机配置</text>
+<rect x="16" y="257" width="226" height="1" rx="0" fill="#e7e7ef" />
+<path transform="translate(23 277) scale(0.92)" d="M-5-3l5-1 2-3 5 5-3 2-1 5-3-3-5 4 4-5z" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="281.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">置顶主机</text>
+<path transform="translate(23 307) scale(0.92)" d="M-7-2v-4h5l2 2h7v10H-7V4M-8 1h8l-2-2m2 2-2 2" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="311.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">移动到分组</text>
+<path transform="translate(236 307) scale(1)" d="M-2-4l4 4-4 4" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="16" y="326" width="226" height="1" rx="0" fill="#e7e7ef" />
+<path transform="translate(23 346) scale(0.92)" d="M-7-5H7M-3-5v-2h6v2M-5-5V7H5V-5M-2-2v6m4-6v6" fill="none" stroke="#c62e37" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="350.26" font-size="12" fill="#c62e37" font-weight="450" text-anchor="start">删除主机资产</text>
+</g>
+<g id="host-pinned" transform="translate(315 28)">
+<rect x="0" y="0" width="258" height="370" rx="12" fill="#fdfdfe" filter="url(#panel)"/>
+<text x="18" y="22.91" font-size="11" fill="#52525f" font-weight="500" text-anchor="start">主机 · Build-Runner</text>
+<rect x="8" y="35" width="242" height="28" rx="6" fill="#e9e9fb" />
+<path transform="translate(23 49) scale(0.92)" d="M-6-4l4 4-4 4M0 4h6" fill="none" stroke="#5148e2" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="53.26" font-size="12" fill="#1b1b24" font-weight="550" text-anchor="start">新标签连接</text>
+<text x="240" y="52.91" font-size="11" fill="#52525f" font-weight="420" text-anchor="end">双击</text>
+<path transform="translate(23 79) scale(0.92)" d="M-7-6H7V6H-7ZM-7-2H7M-4-4h.1M-1-4h.1" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="83.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">新窗口连接</text>
+<path transform="translate(23 109) scale(0.92)" d="M-7-6H7V6H-7ZM-7-2H7M-2-2V6" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="113.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">在当前会话组内打开</text>
+<rect x="16" y="128" width="226" height="1" rx="0" fill="#e7e7ef" />
+<path transform="translate(23 148) scale(0.92)" d="M-7-6v5h5M-6-1a6.5 6.5 0 1 1 0 4M0-4v4l3 2" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="152.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">历史会话</text>
+<path transform="translate(23 178) scale(0.92)" d="M-7 7l3-3m-2-3 4 4 5-5-4-4zM3-7 1-4h5L4-1" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="182.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">管理后台转发</text>
+<path transform="translate(23 208) scale(0.92)" d="M-6-3h2m4 0h6M-6 3h6m4 0h2M0-3a2 2 0 1 1-4 0 2 2 0 1 1 4 0M4 3a2 2 0 1 1-4 0 2 2 0 1 1 4 0" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="212.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">编辑主机配置</text>
+<path transform="translate(23 238) scale(0.92)" d="M-2-2H7V7H-2ZM-6 3V-6H3" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="242.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">复制主机配置</text>
+<rect x="16" y="257" width="226" height="1" rx="0" fill="#e7e7ef" />
+<path transform="translate(23 277) scale(0.92)" d="M-6-6L6 6M0 4V7M-5 3H1M-3-6h7V-4L3-3V0" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="281.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">取消置顶</text>
+<path transform="translate(23 307) scale(0.92)" d="M-7-2v-4h5l2 2h7v10H-7V4M-8 1h8l-2-2m2 2-2 2" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="311.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">移动到分组</text>
+<path transform="translate(236 307) scale(1)" d="M-2-4l4 4-4 4" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="16" y="326" width="226" height="1" rx="0" fill="#e7e7ef" />
+<path transform="translate(23 346) scale(0.92)" d="M-7-5H7M-3-5v-2h6v2M-5-5V7H5V-5M-2-2v6m4-6v6" fill="none" stroke="#c62e37" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="350.26" font-size="12" fill="#c62e37" font-weight="450" text-anchor="start">删除主机资产</text>
+</g>
+<g id="host-web" transform="translate(602 28)">
+<rect x="0" y="0" width="258" height="340" rx="12" fill="#fdfdfe" filter="url(#panel)"/>
+<text x="18" y="22.91" font-size="11" fill="#52525f" font-weight="500" text-anchor="start">主机 · 项目概览</text>
+<rect x="8" y="35" width="242" height="28" rx="6" fill="#e9e9fb" />
+<path transform="translate(23 49) scale(0.92)" d="M-6-4l4 4-4 4M0 4h6" fill="none" stroke="#5148e2" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="53.26" font-size="12" fill="#1b1b24" font-weight="550" text-anchor="start">新标签连接</text>
+<text x="240" y="52.91" font-size="11" fill="#52525f" font-weight="420" text-anchor="end">双击</text>
+<path transform="translate(23 79) scale(0.92)" d="M-7-6H7V6H-7ZM-7-2H7M-4-4h.1M-1-4h.1" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="83.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">新窗口连接</text>
+<path transform="translate(23 109) scale(0.92)" d="M-7-6H7V6H-7ZM-7-2H7M-2-2V6" fill="none" stroke="#93939e" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="113.26" font-size="12" fill="#93939e" font-weight="450" text-anchor="start">在当前会话组内打开</text>
+<rect x="16" y="128" width="226" height="1" rx="0" fill="#e7e7ef" />
+<path transform="translate(23 148) scale(0.92)" d="M-7-6v5h5M-6-1a6.5 6.5 0 1 1 0 4M0-4v4l3 2" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="152.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">历史会话</text>
+<path transform="translate(23 178) scale(0.92)" d="M-6-3h2m4 0h6M-6 3h6m4 0h2M0-3a2 2 0 1 1-4 0 2 2 0 1 1 4 0M4 3a2 2 0 1 1-4 0 2 2 0 1 1 4 0" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="182.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">编辑主机配置</text>
+<path transform="translate(23 208) scale(0.92)" d="M-2-2H7V7H-2ZM-6 3V-6H3" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="212.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">复制主机配置</text>
+<rect x="16" y="227" width="226" height="1" rx="0" fill="#e7e7ef" />
+<path transform="translate(23 247) scale(0.92)" d="M-5-3l5-1 2-3 5 5-3 2-1 5-3-3-5 4 4-5z" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="251.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">置顶主机</text>
+<path transform="translate(23 277) scale(0.92)" d="M-7-2v-4h5l2 2h7v10H-7V4M-8 1h8l-2-2m2 2-2 2" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="281.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">移动到分组</text>
+<path transform="translate(236 277) scale(1)" d="M-2-4l4 4-4 4" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="16" y="296" width="226" height="1" rx="0" fill="#e7e7ef" />
+<path transform="translate(23 316) scale(0.92)" d="M-7-5H7M-3-5v-2h6v2M-5-5V7H5V-5M-2-2v6m4-6v6" fill="none" stroke="#c62e37" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="320.26" font-size="12" fill="#c62e37" font-weight="450" text-anchor="start">删除主机资产</text>
+</g>
+<g id="group-0" transform="translate(28 436)">
+<rect x="0" y="0" width="258" height="211" rx="12" fill="#fdfdfe" filter="url(#panel)"/>
+<text x="18" y="22.91" font-size="11" fill="#52525f" font-weight="500" text-anchor="start">资产组 · 默认分组</text>
+<rect x="8" y="35" width="242" height="28" rx="6" fill="#e9e9fb" />
+<path transform="translate(23 49) scale(0.92)" d="M-7-6H7v4H-7ZM-7 2H7v4H-7ZM-4-4h.1M-4 4h.1" fill="none" stroke="#5148e2" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="53.26" font-size="12" fill="#1b1b24" font-weight="550" text-anchor="start">组内新建主机</text>
+<path transform="translate(23 79) scale(0.92)" d="M-3 1l3-3 3 3" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="83.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">折叠分组</text>
+<rect x="16" y="98" width="226" height="1" rx="0" fill="#e7e7ef" />
+<path transform="translate(23 118) scale(0.92)" d="M-7 7l1-4 9-9q2-2 4 2L-3 6ZM2-5l3 3" fill="none" stroke="#93939e" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="122.26" font-size="12" fill="#93939e" font-weight="450" text-anchor="start">重命名分组</text>
+<path transform="translate(23 148) scale(0.92)" d="M6 0C6-9-7-8-7 0Q-7 6 0 6C5 6-2 1 3 2Q6 3 6 0M-4-1h.1M-2-3h.1M1-3h.1M3-1h.1" fill="none" stroke="#93939e" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="152.26" font-size="12" fill="#93939e" font-weight="450" text-anchor="start">更改组色</text>
+<rect x="16" y="167" width="226" height="1" rx="0" fill="#e7e7ef" />
+<path transform="translate(23 187) scale(0.92)" d="M-7-5H7M-3-5v-2h6v2M-5-5V7H5V-5M-2-2v6m4-6v6" fill="none" stroke="#93939e" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="191.26" font-size="12" fill="#93939e" font-weight="450" text-anchor="start">删除空分组</text>
+</g>
+<g id="group-1" transform="translate(315 436)">
+<rect x="0" y="0" width="258" height="211" rx="12" fill="#fdfdfe" filter="url(#panel)"/>
+<text x="18" y="22.91" font-size="11" fill="#52525f" font-weight="500" text-anchor="start">资产组 · 生产环境</text>
+<rect x="8" y="35" width="242" height="28" rx="6" fill="#e9e9fb" />
+<path transform="translate(23 49) scale(0.92)" d="M-7-6H7v4H-7ZM-7 2H7v4H-7ZM-4-4h.1M-4 4h.1" fill="none" stroke="#5148e2" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="53.26" font-size="12" fill="#1b1b24" font-weight="550" text-anchor="start">组内新建主机</text>
+<path transform="translate(23 79) scale(0.92)" d="M-3-1l3 3 3-3" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="83.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">展开分组</text>
+<rect x="16" y="98" width="226" height="1" rx="0" fill="#e7e7ef" />
+<path transform="translate(23 118) scale(0.92)" d="M-7 7l1-4 9-9q2-2 4 2L-3 6ZM2-5l3 3" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="122.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">重命名分组</text>
+<path transform="translate(23 148) scale(0.92)" d="M6 0C6-9-7-8-7 0Q-7 6 0 6C5 6-2 1 3 2Q6 3 6 0M-4-1h.1M-2-3h.1M1-3h.1M3-1h.1" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="152.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">更改组色</text>
+<rect x="16" y="167" width="226" height="1" rx="0" fill="#e7e7ef" />
+<path transform="translate(23 187) scale(0.92)" d="M-7-5H7M-3-5v-2h6v2M-5-5V7H5V-5M-2-2v6m4-6v6" fill="none" stroke="#93939e" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="191.26" font-size="12" fill="#93939e" font-weight="450" text-anchor="start">删除空分组</text>
+</g>
+<g id="group-2" transform="translate(602 436)">
+<rect x="0" y="0" width="258" height="211" rx="12" fill="#fdfdfe" filter="url(#panel)"/>
+<text x="18" y="22.91" font-size="11" fill="#52525f" font-weight="500" text-anchor="start">资产组 · 测试环境</text>
+<rect x="8" y="35" width="242" height="28" rx="6" fill="#e9e9fb" />
+<path transform="translate(23 49) scale(0.92)" d="M-7-6H7v4H-7ZM-7 2H7v4H-7ZM-4-4h.1M-4 4h.1" fill="none" stroke="#5148e2" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="53.26" font-size="12" fill="#1b1b24" font-weight="550" text-anchor="start">组内新建主机</text>
+<path transform="translate(23 79) scale(0.92)" d="M-3 1l3-3 3 3" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="83.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">折叠分组</text>
+<rect x="16" y="98" width="226" height="1" rx="0" fill="#e7e7ef" />
+<path transform="translate(23 118) scale(0.92)" d="M-7 7l1-4 9-9q2-2 4 2L-3 6ZM2-5l3 3" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="122.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">重命名分组</text>
+<path transform="translate(23 148) scale(0.92)" d="M6 0C6-9-7-8-7 0Q-7 6 0 6C5 6-2 1 3 2Q6 3 6 0M-4-1h.1M-2-3h.1M1-3h.1M3-1h.1" fill="none" stroke="#52525f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="152.26" font-size="12" fill="#1b1b24" font-weight="450" text-anchor="start">更改组色</text>
+<rect x="16" y="167" width="226" height="1" rx="0" fill="#e7e7ef" />
+<path transform="translate(23 187) scale(0.92)" d="M-7-5H7M-3-5v-2h6v2M-5-5V7H5V-5M-2-2v6m4-6v6" fill="none" stroke="#c62e37" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="191.26" font-size="12" fill="#c62e37" font-weight="450" text-anchor="start">删除空分组</text>
+</g>
+</svg>

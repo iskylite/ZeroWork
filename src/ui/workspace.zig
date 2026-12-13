@@ -1934,7 +1934,7 @@ pub const Workspace = struct {
             const path = if (path_width >= 16) blk: {
                 var style = label_style;
                 style.font_weight = 400;
-                style.color = app_theme.current().fg_3;
+                style.color = tab_styles.pathInk(active);
                 const cwd = try ui.text(self.cx, "", style);
                 cwd.meta.ownership.meta.test_id = "tabs.path";
                 cwd.setStyleInline(self.allocator, .{ .position = .absolute, .inset = .{ .left = .{ .px = title_left + title_width + 4 }, .top = .{ .px = tab_styles.title_top } }, .width = .{ .px = path_width }, .height = .{ .px = 18 }, .overflow_hidden = true, .hit_behavior = .pass_through });
@@ -2329,7 +2329,7 @@ pub const Workspace = struct {
             entry.node.setBackground(tab_styles.tabBackground(active, entry.select_ctx.hovered));
             @import("shell_styles.zig").applyGlass(self.allocator, entry.node, style.glass);
             const shadows: ui.ShadowList = if (style.shadow) |shadow| ui.ShadowList.of(&.{shadow}) else .{};
-            entry.node.setStyleInline(self.allocator, .{ .border = style.border, .shadows = shadows });
+            entry.node.setStyleInline(self.allocator, .{ .border = style.border, .shadows = shadows, .gradient = style.gradient });
         }
     }
 
@@ -3053,10 +3053,12 @@ pub const Workspace = struct {
         if (self.group_tab_menu == null) {
             const state = try self.scope.createState(GroupTabMenu, .{ .workspace = self, .open = try self.scope.createSignal(bool, false) });
             const popup = try ui.widgets.Popover(.{ .open = state.open, .trigger = .manual, .position = .bottom_start, .width = 208, .group = @import("floating_surface.zig").workspace_popup, .anchor = .{ .virtual = .{ .ctx = state, .getRect = GroupTabMenu.rect } } }).mount(self.scope, self.cx);
-            popup.content.setStyleInline(self.allocator, .{ .padding = ui.Padding.all(6), .gap = 2, .background = app_theme.current().overlay, .glass = app_theme.popoverGlass(), .border = .{ .radius = 10 } });
+            popup.content.setStyleInline(self.allocator, .{ .padding = .{ .left = 8, .right = 8, .top = 9, .bottom = 9 }, .gap = 0, .background = app_theme.current().overlay, .glass = app_theme.popoverGlass(), .border = .{ .radius = 12 } });
             popup.content.meta.ownership.meta.test_id = "groups.tab.menu";
-            inline for (.{ .{ "重命名会话组", "groups.tab.rename", GroupTabMenu.rename }, .{ "页签颜色", "groups.tab.color", GroupTabMenu.color }, .{ "全部左右排列", "groups.tab.side", GroupTabMenu.side }, .{ "全部上下排列", "groups.tab.stack", GroupTabMenu.stack }, .{ "断开并关闭会话组…", "groups.tab.close", GroupTabMenu.close } }) |item| {
-                const button = try ui.widgets.Button(.{ .label = item[0], .variant = .ghost, .base_style = @as(ui.BoxStyle, .{ .width = .fill(), .height = .{ .px = 30 }, .font_size = 12 }), .on_click = self.cx.on(GroupTabMenu, state, item[2]) }).mount(popup.scope, self.cx);
+            inline for (.{ .{ "全部左右排列", "groups.tab.side", GroupTabMenu.side }, .{ "全部上下排列", "groups.tab.stack", GroupTabMenu.stack }, .{ "重命名会话组", "groups.tab.rename", GroupTabMenu.rename }, .{ "页签颜色", "groups.tab.color", GroupTabMenu.color }, .{ "断开并关闭会话组…", "groups.tab.close", GroupTabMenu.close } }, 0..) |item, index| {
+                if (index == 2 or index == 4) try popup.content.appendChild(self.allocator, try ui.boxStyled(self.cx, @import("context_menu_styles.zig").separator, .{}));
+                const button = try ui.widgets.Button(.{ .label = item[0], .variant = .ghost, .base_style = @as(ui.BoxStyle, .{ .width = .fill(), .height = .{ .px = 28 }, .margin = .{ .top = 1, .bottom = 1 }, .padding = .{ .left = 10, .right = 10 }, .justify = .start, .font_size = 12, .text_color = if (index == 4) app_theme.current().danger_ink else null }), .on_click = self.cx.on(GroupTabMenu, state, item[2]) }).mount(popup.scope, self.cx);
+                button.setStyleInline(self.allocator, .{ .justify = .start, .margin = ui.Padding.symmetric(1, 0) });
                 button.meta.ownership.meta.test_id = item[1];
                 try popup.content.appendChild(self.allocator, button);
             }
@@ -3800,7 +3802,8 @@ pub const Workspace = struct {
                 if (tab.terminal) |*terminal| terminal.setPaneActivity(active, floating);
             }
             if (floating) pane.node.setStyleInline(self.allocator, .{ .z_index = @as(i16, if (active) 20 else 10) });
-            header.children.items[0].setOpacity(if (active) 1 else 0.71);
+            if (header.behavior.interaction.a11y) |*attrs| attrs.selected = active;
+            GroupHeader.syncTitleOpacity(header, active, app_theme.isDefaultDark());
         }
     }
 
@@ -3820,6 +3823,12 @@ pub const Workspace = struct {
             return if (selected) app_theme.current().ok_ink else app_theme.current().fg_2;
         }
 
+        fn syncTitleOpacity(header: *ui.Node, active: bool, dark: bool) void {
+            const lane = header.children.items[0];
+            const opacity: f32 = if (active) 1 else if (dark) 0.84 else 0.71;
+            if (lane.getOpacity() != opacity) lane.setOpacity(opacity);
+        }
+
         fn afterLayout(raw: *anyopaque, _: u8, _: bool) ui.AfterLayoutResult {
             const self: *@This() = @ptrCast(@alignCast(raw));
             const w = self.workspace;
@@ -3830,7 +3839,26 @@ pub const Workspace = struct {
             const hovered = if (w.cx.hovered_node) |n| n.isDescendantOf(self.header.parent orelse self.header) else false;
             const focus = if (w.cx.focus_manager.getFocused()) |n| n.isDescendantOf(self.controls) else false;
             var changed = false;
-            const visible = hovered or focus;
+            const active = if (view) |v| v.focused == self.session else true;
+            const dark = app_theme.isDefaultDark();
+            const visible = hovered or focus or (dark and active and view != null);
+            if (view != null) {
+                syncTitleOpacity(self.header, active, dark);
+                if (dark) {
+                    const pane = self.header.parent.?;
+                    const rim = group_styles.focusRim(active);
+                    if (!ui.Color.eql(pane.style.border.color, rim)) pane.setBorderColor(rim);
+                    if (tab.terminal != null and !tabShowsHistory(tab)) {
+                        const icon = paneLogo(self.header);
+                        const tint = if (active) group_styles.dark_focus else app_theme.current().fg_2;
+                        if (icon.getIcon()) |asset| if (!ui.Color.eql(asset.tint, tint)) {
+                            _ = icon.setTint(tint);
+                        };
+                    }
+                }
+            }
+            const path_opacity: f32 = if (dark and !active) 0.78 else 0.62;
+            if (self.path.getOpacity() != path_opacity) self.path.setOpacity(path_opacity);
             if ((self.controls.style.display == .flex) != visible) {
                 self.controls.setDisplay(if (visible) .flex else .none);
                 changed = true;
@@ -3986,12 +4014,13 @@ pub const Workspace = struct {
             }
             // Retain secondary member functions on the title's context menu.
             const group = (self.group_roster orelse return error.UnknownGroup).findById(id) orelse return error.UnknownGroup;
-            const entries = [_]GroupAction{ .pin, .toggle_broadcast, .leave, .split_side, .split_stack, .close_member };
-            const captions = [_][]const u8{ if (group.pinned_pane == tab.id) "取消置顶" else "置顶成员", if (tab.group_broadcast_enabled) "关闭广播" else "开启广播", "移出组，保留会话", "新建左右分栏", "新建上下分栏", "断开并关闭会话" };
-            var items: [8]ui.widgets.MenuItem = undefined;
-            for (entries, captions, 0..) |action, label, i| {
+            const entries = [_]GroupAction{ .split_side, .split_stack, .pin, .toggle_broadcast, .leave, .close_member };
+            const captions = [_][]const u8{ "新建左右分栏", "新建上下分栏", if (group.pinned_pane == tab.id) "取消置顶" else "置顶成员", if (tab.group_broadcast_enabled) "关闭广播" else "开启广播", "移出组，保留会话", "断开并关闭会话" };
+            var items: [11]ui.widgets.MenuItem = undefined;
+            for ([_]usize{ 2, 5, 8 }) |i| items[i] = .{ .kind = .separator };
+            for (entries, captions, [_]usize{ 0, 1, 3, 4, 9, 10 }) |action, label, i| {
                 const target = try self.groupCell(scope, id, tab.id, action);
-                items[i] = .{ .label = label, .disabled = action == .toggle_broadcast and (tab.terminal == null or groupConnectionState(tab) != .online), .on_click = self.cx.on(GroupCell, target, GroupCell.act) };
+                items[i] = .{ .label = label, .danger = action == .close_member, .disabled = action == .toggle_broadcast and (tab.terminal == null or groupConnectionState(tab) != .online), .on_click = self.cx.on(GroupCell, target, GroupCell.act) };
             }
             for ([_]group_view.Layout{ .side_by_side, .stacked }, 6..) |layout, i| {
                 const target = try self.groupCell(scope, id, tab.id, .pin);
@@ -3999,8 +4028,7 @@ pub const Workspace = struct {
                 items[i] = .{ .label = if (layout == .stacked) "全部改为上下排列" else "全部改为左右排列", .on_click = self.cx.on(GroupCell, target, GroupCell.act) };
             }
             const menu = try ui.widgets.Menu(.{ .trigger = .manual, .items = @as([]const ui.widgets.MenuItem, &items), .width = @as(f32, 220), .position = .bottom_start }).mount(scope, self.cx);
-            const menu_state: *ui.widgets.MenuState = @ptrCast(@alignCast(menu.wrapper.meta.ownership.debug_slots.state_ptrs[0].?));
-            if (menu_state.menu_node) |menu_node| menu_node.meta.ownership.meta.test_id = "groups.member_menu";
+            _ = try @import("context_menu_styles.zig").memberMenu(menu);
             menu.wrapper.setStyleInline(a, .{ .position = .absolute, .inset = .{ .left = .{ .px = 30 }, .top = .{ .px = 28 } }, .width = .{ .px = 1 }, .height = .{ .px = 1 } });
             try header.appendChild(a, menu.wrapper);
             cell.menu_open = menu.open;
@@ -9759,7 +9787,13 @@ test "group session creation new and duplicate preserve group without duplicate 
     cx.handleMouseDownEx(anchor.x + anchor.w / 2, anchor.y + anchor.h / 2, .right, .{});
     cx.handleMouseUpEx(anchor.x + anchor.w / 2, anchor.y + anchor.h / 2, .right, .{});
     try std.testing.expect(action.menu_open.?.peek());
-    action.menu_open.?.set(false);
+    cx.layout();
+    const member_menu = cx.focus_manager.getFocused() orelse return error.MissingMenuFocus;
+    try std.testing.expectEqualStrings("groups.member_menu", member_menu.meta.ownership.meta.test_id.?);
+    try std.testing.expectApproxEqAbs(@as(f32, 220), member_menu.globalRect().w, 0.1);
+    try std.testing.expectApproxEqAbs(@as(f32, 285), member_menu.globalRect().h, 0.1);
+    cx.handleKeyDown(.escape, .{});
+    try std.testing.expect(!action.menu_open.?.peek());
     try std.testing.expectEqualStrings(workspace.tabStatus(solo_tab.tab_id), grouped_header.behavior.interaction.a11y.?.label.?);
     try std.testing.expectEqualStrings("group.pane.connecting", grouped_header.meta.ownership.meta.component_name.?);
     // Drop the bottom pane at the right edge. The former vertical split
@@ -10453,6 +10487,9 @@ test "review repair workspace saved-host entrypoints retain current fields and r
 }
 
 test "group pane forwards escape to focused content and preserves member subfocus across rebuilds" {
+    const previous = app_theme.currentName();
+    defer app_theme.select(previous);
+    app_theme.select(.dark);
     const allocator = std.testing.allocator;
     const cx = try ui.Cx.init(allocator, std.testing.io);
     defer cx.deinit();
@@ -10524,6 +10561,18 @@ test "group pane forwards escape to focused content and preserves member subfocu
     }
     try workspace.presentGroup(view);
     cx.layout();
+    for ([_]u64{ second_id, first_id }) |session| {
+        workspace.focusGroupSession(group_id, session);
+        cx.advanceFrameClock();
+        _ = cx.render();
+        for (view.panes.items) |pane| {
+            const active = pane.session == session;
+            const header = pane.node.children.items[0];
+            try std.testing.expectEqual(active, header.behavior.interaction.a11y.?.selected);
+            try std.testing.expectEqual(active, header.children.items[1].style.display == .flex);
+            try std.testing.expectEqual(group_styles.focusRim(active), pane.node.style.border.color);
+        }
+    }
     cx.setFocus(first_sub);
     try std.testing.expectEqual(@as(?*ui.Node, first_sub), cx.focus_manager.getFocused());
     cx.handleKeyDown(.escape, .{});

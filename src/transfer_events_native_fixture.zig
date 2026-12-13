@@ -37,7 +37,7 @@ const Fixture = struct {
 fn mount(cx: *ui.Cx, scope: *ui.Scope) !*ui.Node {
     theme.select(selected_theme);
     cx.setTheme(theme.widgetTheme(selected_theme));
-    const root = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .padding = ui.Padding.all(8), .background = theme.current().app }, .{});
+    const root = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .padding = ui.Padding.all(8), .background = theme.current().app.withAlpha(255) }, .{});
     const f = try scope.createState(Fixture, .{});
     f.manager = try backend.Manager.init(cx.allocator, .{ .ctx = f, .open = Fixture.open, .cancel = Fixture.cancel, .poll = Fixture.poll }, 1, .{});
     try scope.onCleanup(Fixture, f, Fixture.cleanup);

@@ -178,12 +178,11 @@ async function conflict(confirmation: boolean): Promise<any> {
     if (!card || !!inside(card, "transfer.conflict.confirm.paths") !== confirmation || !text(card).includes(confirmation ? "确认覆盖本地文件" : "同名文件处理")) { previous = ""; return null; }
     const viewport = inside(card, "transfer.conflict.viewport"), content = viewport?.children?.find(shown), footer = inside(card, "transfer.conflict.footer");
     const buttons = [inside(card, "transfer.conflict.apply"), ...(confirmation ? [inside(card, "transfer.conflict.back")] : [])];
-    // Match the production S.panel contract: long paths grow the 228px local
-    // confirmation to natural body height + 116px chrome (this fixture: 244).
-    const expectedHeight = content ? Math.max(confirmation ? 228 : 409, content.rect.h + 116) : 0;
+    // Header, footer and bottom margin stay outside the scrolling body.
+    const expectedHeight = content ? content.rect.h + 96 : 0;
     const within = (n: any, parent: any): boolean => !!n && !!parent && n.rect.x >= parent.rect.x - 0.5 && n.rect.y >= parent.rect.y - 0.5 && n.rect.x + n.rect.w <= parent.rect.x + parent.rect.w + 0.5 && n.rect.y + n.rect.h <= parent.rect.y + parent.rect.h + 0.5;
     if (!content || !footer || Math.abs(card.rect.w - (confirmation ? 480 : 620)) > 0.5 || Math.abs(card.rect.h - expectedHeight) > 0.5 ||
-      Math.abs(content.rect.w - (card.rect.w - 28)) > 0.5 || !within(footer, card) || buttons.some(n => !within(n, footer))) { previous = ""; return null; }
+      Math.abs(content.rect.w - (card.rect.w - 24)) > 0.5 || !within(footer, card) || buttons.some(n => !within(n, footer))) { previous = ""; return null; }
     const geometry = JSON.stringify([card.id, card.rect, content.rect, footer.rect, ...buttons.map(n => [n.id, n.rect])]);
     if (geometry !== previous) { previous = geometry; return null; }
     return card;
@@ -265,12 +264,12 @@ try {
   if (fileMenus) {
     await clickNode(inside(await visible("files.remote"), "files.context"), "Open selected original remote card menu");
     const context = await visible("files.context.menu");
-    assert(Math.abs(context.rect.w - 260) <= 1, "Bridge context panel is 260px");
+    assert(Math.abs(context.rect.w - 224) <= 1, "Context panel is 224px");
     assert(text(context).includes("下载所选") && text(context).includes("复制完整路径"));
     assert(!inside(context, "files.context.rename").focusable, "Design's rename remains unavailable");
     await capture("01b-real-original-card-selected-context");
     await clickNode(await stableMenuItem("files.context.menu", "files.context.transfer"), "Open frozen selected source and destination confirmation from menu");
-    report.checks.push("Real original-card history navigates; 340px history and 260px context are rendered; rename is disabled; context opens actual transfer confirmation");
+    report.checks.push("Real original-card history navigates; 340px history and 224px context are rendered; rename is disabled; context opens actual transfer confirmation");
   } else if (dragDownload) {
     const freshRow = nodes(await visible("files.remote")).find(n => n.test_id === "files.row" && inside(n, "files.row.name")?.text === "release.txt"); assert(freshRow);
     const source = inside(freshRow, "files.row.drag"), destination = inside(await visible("files.local"), "files.data_clip"); assert(source && destination);
@@ -348,15 +347,14 @@ try {
   await capture("02-original-owner-download-confirmation");
   await click("files.copy.submit");
   let card = await conflict(false);
-  assert(text(card).includes(join(canonicalLocal, "release.txt")) && text(card).includes(`会话#${attached.owner.session_id}`));
+  assert(text(card).includes(join(canonicalLocal, "release.txt")) && text(card).includes(`会话 #${attached.owner.session_id}`));
   assert(inside(card, "transfer.conflict.overwrite") && inside(card, "transfer.conflict.save_as") && inside(card, "transfer.conflict.keep_both") && inside(card, "transfer.conflict.skip"));
   await unchanged("Actual engine conflict is waiting: original target remains unchanged before any choice");
   await capture("03-real-engine-conflict-choice");
   await conflictClick(false, "transfer.conflict.overwrite", "Choose overwrite for this actual original conflict", card);
-  await conflictClick(false, "transfer.conflict.apply", "Apply the actual overwrite choice", card);
   card = await conflict(true);
   assert.equal(text(inside(card, "transfer.conflict.confirm.paths")), join(canonicalLocal, "release.txt"));
-  assert(text(inside(card, "transfer.conflict.confirm.metadata")).includes(`会话#${attached.owner.session_id}`));
+  assert(text(inside(card, "transfer.conflict.caption")).includes(`会话 #${attached.owner.session_id}`));
   await unchanged("Choosing overwrite opens a second confirmation and still leaves original bytes intact");
   await capture("04-local-overwrite-confirmation-no-write");
   await conflictClick(true, "transfer.conflict.back", "Return without authorizing replacement", card);
@@ -364,7 +362,6 @@ try {
   await unchanged("Returning from confirmation preserves the original file and leaves the same conflict waiting");
   await capture("05-back-to-same-original-conflict");
   await conflictClick(false, "transfer.conflict.overwrite", "Choose overwrite after returning", card);
-  await conflictClick(false, "transfer.conflict.apply", "Apply overwrite after returning", card);
   card = await conflict(true);
   await unchanged("Immediately before explicit confirmation, no premature overwrite occurred");
   await conflictClick(true, "transfer.conflict.apply", "Explicitly authorize actual local replacement", card);

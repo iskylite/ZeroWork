@@ -108,11 +108,11 @@ test "menu state wraps selection and dismisses" {
 
 test "menu input commits enabled action and ignores disabled action" {
     var state: State = .{};
-    // Opening skips disabled AI/copy rows and highlights Paste. A stale/direct
+    // Opening skips the disabled Copy row and highlights Paste. A stale/direct
     // selection of the disabled Copy row still cannot commit it.
     state.show(.terminal, .{});
     try std.testing.expectEqual(menus.Action.paste, state.selected().?);
-    state.selected_index = 1;
+    state.selected_index = 0;
     try std.testing.expect(state.handle(.enter) == null);
     try std.testing.expect(state.open != null);
     state.show(.host_asset, .{});

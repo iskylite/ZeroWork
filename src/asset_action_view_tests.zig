@@ -109,10 +109,10 @@ const Fixture = struct {
         self.frame();
         const rect = self.view.dialog.globalRect();
         try std.testing.expectEqual(S.width, rect.w);
-        try std.testing.expectEqual(S.height(step), rect.h);
-        try std.testing.expectApproxEqAbs(rect.y + rect.h - 12, self.view.footer.globalRect().y + 30, 0.01);
-        try std.testing.expectEqual(@as(f32, 30), self.view.footer.globalRect().h);
-        try std.testing.expectApproxEqAbs(rect.x + 12, self.view.name.globalRect().x - 32, 0.01);
+        try std.testing.expectEqual(S.height(step) + @as(f32, if (step == .move_select) 72 else 0), rect.h);
+        try std.testing.expectApproxEqAbs(rect.y + rect.h - 16, self.view.footer.globalRect().y + 28, 0.01);
+        try std.testing.expectEqual(@as(f32, 28), self.view.footer.globalRect().h);
+        try std.testing.expectApproxEqAbs(rect.x + 16, self.view.name.globalRect().x - 24, 0.01);
     }
 };
 
@@ -125,7 +125,7 @@ test "asset action view selected destination commits once and dismisses after a 
     try f.show(.move);
     try f.expectGeometry(.move_select);
     try std.testing.expectEqual(@as(usize, 3), f.view.group_count.peek());
-    try std.testing.expectEqual(@as(f32, 98), f.view.groups.globalRect().h);
+    try std.testing.expectEqual(@as(f32, 108), f.view.groups.globalRect().h);
     try std.testing.expectEqual(@as(usize, 0), f.submitted);
     f.click(f.view.primary);
     try std.testing.expectEqual(@as(usize, 1), f.submitted);
@@ -189,7 +189,7 @@ test "asset action view delete defaults focus to keep and dismisses only after a
     defer frozen.deinit();
     try f.show(.delete);
     try f.expectGeometry(.delete_confirm);
-    try std.testing.expectEqualStrings("保留主机", f.view.secondary_label.getText().?.content);
+    try std.testing.expectEqualStrings("取消", f.view.secondary_label.getText().?.content);
     try std.testing.expect(f.cx.focus_manager.getFocused() == f.view.secondary);
     f.bad_receipt = true;
     f.click(f.view.primary);
@@ -276,7 +276,7 @@ test "asset action view three themes and global material preserve selection and 
         try std.testing.expectEqualStrings("目标分组  STAGING", f.view.to.getText().?.content);
         var found = false;
         for (f.cx.render()) |item| switch (item) {
-            .text_run => |run| if (std.mem.eql(u8, run.content, "移动主机")) {
+            .text_run => |run| if (std.mem.eql(u8, run.content, "移动")) {
                 try std.testing.expectEqual(ui.Color.WHITE, run.color);
                 found = true;
             },
@@ -295,12 +295,12 @@ test "asset action view danger button preserves geometry and red hover pressed s
     const rect = f.view.primary.globalRect();
     f.cx.handleMouseMove(rect.x + 10, rect.y + 10);
     f.frame();
-    try std.testing.expectEqual(@as(f32, 150), f.view.primary.globalRect().w);
+    try std.testing.expectEqual(@as(f32, 80), f.view.primary.globalRect().w);
     var color = f.view.primary.getBackground();
     try std.testing.expect(color.r > color.g and color.r > color.b);
     f.cx.handleMouseDown(rect.x + 10, rect.y + 10, .{});
     f.frame();
-    try std.testing.expectEqual(@as(f32, 150), f.view.primary.globalRect().w);
+    try std.testing.expectEqual(@as(f32, 80), f.view.primary.globalRect().w);
     color = f.view.primary.getBackground();
     try std.testing.expect(color.r > color.g and color.r > color.b);
     f.cx.handleMouseMove(0, 0);
