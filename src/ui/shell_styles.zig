@@ -12,7 +12,7 @@ pub const LayoutMetrics = struct {
 };
 
 const comfortable: LayoutMetrics = .{ .outer = 8, .gap = 8, .title_gap = 5, .card_radius = 12, .terminal_h = 11, .terminal_v = 4 };
-const compact: LayoutMetrics = .{ .outer = 6, .gap = 8, .title_gap = 6, .card_radius = 10, .terminal_h = 8, .terminal_v = 3 };
+const compact: LayoutMetrics = .{ .outer = 6, .gap = 6, .title_gap = 6, .card_radius = 10, .terminal_h = 8, .terminal_v = 3 };
 
 pub fn layoutMetrics() LayoutMetrics {
     return switch (theme.density()) {
@@ -22,7 +22,8 @@ pub fn layoutMetrics() LayoutMetrics {
 }
 
 pub fn gripMargin() ui.Padding {
-    return .{ .left = -layoutMetrics().gap, .right = -8 };
+    const spacing = layoutMetrics().gap;
+    return .{ .left = -spacing, .right = -spacing };
 }
 
 /// Workspace paint owns its own depth and must retain its optical recipe
@@ -330,10 +331,10 @@ test "workspace shell density preserves glass hierarchy and terminal insets" {
 
     theme.setSurfacePreferences(.blend_theme, .compact, false);
     try std.testing.expectEqual(ui.Padding.all(6), root(tokens).padding.?);
-    try std.testing.expectEqual(@as(f32, 8), body(tokens).gap.?);
+    try std.testing.expectEqual(@as(f32, 6), body(tokens).gap.?);
     try std.testing.expectEqual(@as(f32, 6), title(tokens).margin.?.bottom);
     try std.testing.expectEqual(@as(f32, 10), pane(tokens).border.?.radius);
-    try std.testing.expectEqual(ui.Padding{ .left = -8, .right = -8 }, gripMargin());
+    try std.testing.expectEqual(ui.Padding{ .left = -6, .right = -6 }, gripMargin());
     try std.testing.expectEqual(ui.Padding{ .left = 8, .right = 8, .top = 3, .bottom = 3 }, @import("terminal_styles.zig").contentPadding(true));
     const idle_lens = @import("workspace_tab_styles.zig").tab(120, true, false);
     try std.testing.expect(idle_lens.shadow == null);

@@ -2439,7 +2439,7 @@ pub const Workspace = struct {
             return null;
         } else self.tabs.items[self.tabIndexById(target) orelse return null].id;
         const edge = dropEdge(rect, point);
-        return .{ .dock = .{ .session = session, .edge = edge }, .rect = group_view.sizing.dropRegion(rect, edge) };
+        return .{ .dock = .{ .session = session, .edge = edge }, .rect = group_view.sizing.dropRegion(rect, edge, group_styles.gap()) };
     }
 
     fn showTabRegion(self: *Workspace, rect: ui.ComputedRect) void {
@@ -2965,7 +2965,7 @@ pub const Workspace = struct {
             const view = self.workspace.groupView(self.group) orelse return;
             const split = view.tree.nodes.items[self.split_id].split;
             const delta = if (split.axis == .stacked) event_value.delta.y else event_value.delta.x;
-            self.apply(group_view.sizing.resized(self.first_pixels, self.total_pixels, delta, view.tree.minimum(split.first, split.axis), view.tree.minimum(split.second, split.axis)));
+            self.apply(group_view.sizing.resized(self.first_pixels, self.total_pixels, delta, view.tree.minimum(split.first, split.axis, group_styles.gap()), view.tree.minimum(split.second, split.axis, group_styles.gap())));
         }
         fn drag(event_value: ui.interaction.drag.Event, raw: *anyopaque) void {
             const self: *@This() = @ptrCast(@alignCast(raw));
@@ -3006,7 +3006,6 @@ pub const Workspace = struct {
             .empty => return error.InvalidGroupLayout,
             .split => |split| {
                 var style = group_styles.root(split.axis == .stacked);
-                style.gap = 0;
                 style.flex_shrink = 1;
                 style.min_width = 0;
                 style.min_height = 0;
@@ -3017,7 +3016,7 @@ pub const Workspace = struct {
                 second.setStyleInline(self.allocator, .{ .flex = 1 - split.ratio });
                 const cell = try scope.createState(GroupResize, .{ .workspace = self, .group = view.id, .split_id = id, .first = first, .second = second });
                 const vertical = split.axis == .stacked;
-                const divider = try ui.box(self.cx, group_styles.separator(vertical), .{});
+                const divider = if (vertical) try ui.boxStyled(self.cx, group_styles.separator(true), .{}) else try ui.boxStyled(self.cx, group_styles.separator(false), .{});
                 divider.setPointerDownFocus(.preserve);
                 divider.meta.ownership.meta.test_id = try std.fmt.bufPrint(&cell.test_id, "groups.separator.{d}", .{id});
                 divider.behavior.interaction.a11y = .{ .role = .separator, .label = if (vertical) "拖动调整上下会话高度" else "拖动调整左右会话宽度" };
@@ -3733,15 +3732,15 @@ pub const Workspace = struct {
                 var first = b;
                 var second = b;
                 if (split.axis == .stacked) {
-                    const h = @max(0, b.h - group_styles.gap);
+                    const h = @max(0, b.h - group_styles.gap());
                     first.h = h * split.ratio;
                     second.h = h - first.h;
-                    second.y += first.h + group_styles.gap;
+                    second.y += first.h + group_styles.gap();
                 } else {
-                    const width = @max(0, b.w - group_styles.gap);
+                    const width = @max(0, b.w - group_styles.gap());
                     first.w = width * split.ratio;
                     second.w = width - first.w;
-                    second.x += first.w + group_styles.gap;
+                    second.x += first.w + group_styles.gap();
                 }
                 return previewBounds(tree, split.first, session, first) orelse previewBounds(tree, split.second, session, second);
             },
@@ -4099,9 +4098,7 @@ pub const Workspace = struct {
         const scope = try self.scope.childScope();
         view.scope = scope;
         view.panes.clearRetainingCapacity();
-        var root_style = group_styles.root(view.layout == .stacked);
-        root_style.gap = 0;
-        const root = try ui.box(self.cx, root_style, .{});
+        const root = try ui.box(self.cx, group_styles.root(view.layout == .stacked), .{});
         root.meta.ownership.meta.test_id = "groups.workspace";
         view.root = root;
         for (self.tabs.items) |tab| tab.root.setDisplay(.none);
@@ -7517,7 +7514,7 @@ test "tab grouping native drop preserves target conversation and refreshes exist
     const hint = workspace.tab_region_hint.?;
     const preview = hint.globalRect();
     try std.testing.expectApproxEqAbs(content_rect.w, preview.w, 1);
-    try std.testing.expectApproxEqAbs((content_rect.h - group_styles.gap) / 2, preview.h, 1);
+    try std.testing.expectApproxEqAbs((content_rect.h - group_styles.gap()) / 2, preview.h, 1);
     cx.handleMouseUp(x, y);
     try std.testing.expectEqual(.none, label.style.display);
     try std.testing.expectEqual(.none, hint.style.display);
@@ -10398,7 +10395,7 @@ test "mixed session group mounts terminal file KVM and future content and retain
     try std.testing.expect(second.y > fourth.y + 100);
     const tree_root = view.root.?.children.items[0];
     const divider = tree_root.children.items[1].globalRect();
-    try std.testing.expectApproxEqAbs(@as(f32, 8), divider.w, 0.1);
+    try std.testing.expectApproxEqAbs(group_styles.gap(), divider.w, 0.1);
     try std.testing.expectApproxEqAbs(first.y + first.h + 8, second.y, 0.1);
     cx.handleMouseMove(divider.x + 2, divider.y + 90);
     try std.testing.expectEqual(ui.CursorShape.ew_resize, cx.current_cursor);

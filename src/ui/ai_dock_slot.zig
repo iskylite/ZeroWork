@@ -190,7 +190,7 @@ test "dock gap tracks global shell density metrics" {
 
     app_theme.setSurfacePreferences(.blend_theme, .compact, true);
     try std.testing.expectEqual(shell.layoutMetrics().gap, dockGap());
-    try std.testing.expectEqual(@as(f32, 8), dockGap());
+    try std.testing.expectEqual(@as(f32, 6), dockGap());
     const compact_range = widthRange(592, 860);
-    try std.testing.expectApproxEqAbs(@as(f32, 347.2), compact_range.max, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 349.2), compact_range.max, 0.01);
 }

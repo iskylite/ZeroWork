@@ -20,7 +20,7 @@ pub fn row(height: f32) ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .px = height }, .direction = .row, .align_items = .center, .gap = 8, .flex_shrink = 0 };
 }
 pub fn risk() ui.BoxStyle {
-    return .{ .width = .fill(), .height = .{ .px = 42 }, .direction = .row, .align_items = .center, .gap = 8, .padding = .{ .left = 12, .right = 12 }, .background = theme.popupAction(), .border = .{ .radius = 9 }, .flex_shrink = 0 };
+    return .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .gap = 6, .padding = ui.Padding.all(12), .background = theme.popupAction(), .border = .{ .radius = 9 }, .flex_shrink = 0 };
 }
 pub fn text(size: f32, strong: bool) ui.TextStyle {
     return .{ .font_size = size, .font_weight = if (strong) 600 else 400, .color = if (strong) theme.current().fg_1 else theme.current().fg_2, .line_height = (if (size == 11) @as(f32, 16) else 18) / size, .text_overflow = .ellipsis };

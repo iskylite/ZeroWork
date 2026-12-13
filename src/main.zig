@@ -17601,7 +17601,7 @@ const AppNavHost = struct {
 
     fn syncChromeDensity(self: *AppNavHost, value: @import("config/config.zig").Density) void {
         if (self.chrome_density == value) return;
-        if (self.sidebar_grip) |grip| grip.setStyleInline(self.allocator, .{ .margin = shell_styles.gripMargin() });
+        if (self.sidebar_grip) |grip| grip.setStyleInline(self.allocator, .{ .width = .{ .px = shell_styles.layoutMetrics().gap }, .margin = shell_styles.gripMargin() });
         if (self.ai_dock) |dock| dock.syncDensity();
         self.applySidebar();
         const app = self.app_runtime orelse return;
@@ -19800,7 +19800,7 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     nav_host.workspace_rail_slot = workspace_rail;
     try main_row.appendChild(cx.allocator, workspace_rail);
     // Keep the 8pt hit target while cancelling the extra flex gap it introduces.
-    const sidebar_grip = try ui.box(cx, .{ .width = .{ .px = 8 }, .height = .fill(), .margin = shell_styles.gripMargin(), .flex_shrink = 0, .cursor = .ew_resize, .hit_behavior = .@"opaque" }, .{});
+    const sidebar_grip = try ui.box(cx, .{ .width = .{ .px = shell_styles.layoutMetrics().gap }, .height = .fill(), .margin = shell_styles.gripMargin(), .flex_shrink = 0, .cursor = .ew_resize, .hit_behavior = .@"opaque" }, .{});
     sidebar_grip.meta.ownership.meta.test_id = "sidebar.resize";
     _ = try ui.interaction.drag.Binding.attach(scope, cx, sidebar_grip, .{ .axis = .horizontal, .activation_distance = 1, .active_cursor = .ew_resize }, AppNavHost.resizeSidebar, nav_host);
     nav_host.sidebar_grip = sidebar_grip;

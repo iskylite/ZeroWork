@@ -59,7 +59,12 @@ test "local close modal keeps captured session and resolves once after user deci
     try std.testing.expectEqual(@as(usize, 1), recorder.calls);
     try std.testing.expectEqual(@as(SessionId, 41), recorder.id);
     try std.testing.expect(!recorder.accepted);
-    try view.show(42, null);
+    var fg = std.mem.zeroes(@import("host/process_service.zig").Foreground);
+    fg.pid = 4173;
+    @memcpy(fg.name[0..2], "nc");
+    try view.show(42, &.{ .owner = .{ .session_id = @fromBackingInt(42) }, .process_state = .running, .shell_pid = null, .foreground = fg, .foreground_state = .task, .observed_monotonic_ms = 0, .active_exec = &.{}, .unknown = false });
+    try std.testing.expectEqualStrings("正在运行：nc", view.risk_title.getText().?.content);
+    try std.testing.expectEqualStrings("进程编号：4173", view.risk_detail.getText().?.content);
     view.accept();
     try std.testing.expectEqual(@as(usize, 2), recorder.calls);
     try std.testing.expectEqual(@as(SessionId, 42), recorder.id);
@@ -93,7 +98,9 @@ test "local close with unknown process details keeps actions inside a narrow own
         cx.frame_time_ms += 16;
         _ = cx.render();
     }
-    try std.testing.expectEqualStrings("部分进程状态无法核实\n", view.extra_text.getText().?.content);
+    try std.testing.expectEqualStrings("关闭本地会话 #41？", view.identity.getText().?.content);
+    try std.testing.expectEqualStrings("部分程序可能仍在运行。", view.risk_detail.getText().?.content);
+    try std.testing.expectEqualStrings("", view.extra_text.getText().?.content);
     const bounds = owner.pane.globalRect();
     const card = view.dialog.globalRect();
     try std.testing.expect(card.w > 0 and card.h > 0);

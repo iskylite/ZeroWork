@@ -1,7 +1,6 @@
 //! Binary native splits. Leaves own session identities, never protocol objects.
 //! Serialized leaves are ordered member slots, rebound to live IDs on restore.
 const std = @import("std");
-pub const pane_gap: f32 = 8;
 pub const Layout = enum { side_by_side, stacked };
 pub const Edge = enum { left, right, top, bottom };
 pub const Split = struct { axis: Layout, ratio: f32 = 0.5, first: u32, second: u32 };
@@ -9,7 +8,7 @@ pub const Node = union(enum) { empty, leaf: u64, split: Split };
 pub const Snapshot = struct { version: u32 = 2, layout: Layout, root: u32, nodes: []const Node };
 
 /// An incoming tab splits just the target leaf in half, as in Tree.dock.
-pub fn dropRegion(bounds: anytype, edge: Edge) @TypeOf(bounds) {
+pub fn dropRegion(bounds: anytype, edge: Edge, pane_gap: f32) @TypeOf(bounds) {
     var region = bounds;
     switch (edge) {
         .left, .right => {
@@ -112,11 +111,11 @@ pub const Tree = struct {
         const second = try self.allocate(a, .{ .leaf = if (edge == .left or edge == .top) target else source });
         self.nodes.items[target_id] = .{ .split = .{ .axis = if (edge == .top or edge == .bottom) .stacked else .side_by_side, .first = first, .second = second } };
     }
-    pub fn minimum(self: *const Tree, id: u32, axis: Layout) f32 {
+    pub fn minimum(self: *const Tree, id: u32, axis: Layout, pane_gap: f32) f32 {
         return switch (self.nodes.items[id]) {
             .leaf => if (axis == .stacked) 100 else 160,
             .empty => 0,
-            .split => |split| if (split.axis == axis) self.minimum(split.first, axis) + self.minimum(split.second, axis) + pane_gap else @max(self.minimum(split.first, axis), self.minimum(split.second, axis)),
+            .split => |split| if (split.axis == axis) self.minimum(split.first, axis, pane_gap) + self.minimum(split.second, axis, pane_gap) + pane_gap else @max(self.minimum(split.first, axis, pane_gap), self.minimum(split.second, axis, pane_gap)),
         };
     }
 };
@@ -180,12 +179,12 @@ pub fn save(a: std.mem.Allocator, io: std.Io, file_path: []const u8, snapshot: S
 test "incoming tab preview stays within the target pane and reserves the divider" {
     const Rect = struct { x: f32, y: f32, w: f32, h: f32 };
     const pane: Rect = .{ .x = 36, .y = 87, .w = 621, .h = 413 };
-    try std.testing.expectEqual(Rect{ .x = 36, .y = 87, .w = 306.5, .h = 413 }, dropRegion(pane, .left));
-    try std.testing.expectEqual(Rect{ .x = 350.5, .y = 87, .w = 306.5, .h = 413 }, dropRegion(pane, .right));
-    try std.testing.expectEqual(Rect{ .x = 36, .y = 87, .w = 621, .h = 202.5 }, dropRegion(pane, .top));
-    try std.testing.expectEqual(Rect{ .x = 36, .y = 297.5, .w = 621, .h = 202.5 }, dropRegion(pane, .bottom));
+    try std.testing.expectEqual(Rect{ .x = 36, .y = 87, .w = 306.5, .h = 413 }, dropRegion(pane, .left, 8));
+    try std.testing.expectEqual(Rect{ .x = 350.5, .y = 87, .w = 306.5, .h = 413 }, dropRegion(pane, .right, 8));
+    try std.testing.expectEqual(Rect{ .x = 36, .y = 87, .w = 621, .h = 202.5 }, dropRegion(pane, .top, 8));
+    try std.testing.expectEqual(Rect{ .x = 36, .y = 297.5, .w = 621, .h = 202.5 }, dropRegion(pane, .bottom, 8));
     const tiny: Rect = .{ .x = 2, .y = 3, .w = 4, .h = 5 };
-    try std.testing.expectEqual(Rect{ .x = 6, .y = 3, .w = 0, .h = 5 }, dropRegion(tiny, .right));
+    try std.testing.expectEqual(Rect{ .x = 6, .y = 3, .w = 0, .h = 5 }, dropRegion(tiny, .right, 8));
 }
 
 test "mixed group tree docks four sessions into independent left and right stacks" {

@@ -32,7 +32,6 @@ pub const View = struct {
     confirm_button: *ui.Node = undefined,
     risk: *ui.Node = undefined,
     title_icon: *ui.Node = undefined,
-    title: *ui.Node = undefined,
     notice: *ui.Node = undefined,
     colors: theme.Colors = undefined,
 
@@ -54,9 +53,9 @@ pub const View = struct {
         const head = try ui.box(cx, styles.row(22), .{});
         self.title_icon = try ui.iconTint(cx, ui.icons.terminal, theme.current().accent, .{ .width = .{ .px = 16 }, .height = .{ .px = 16 } });
         try head.appendChild(cx.allocator, self.title_icon);
-        self.title = try ui.text(cx, "关闭本地会话？", styles.text(13, true));
-        self.title.setStyleInline(cx.allocator, .{ .width = .fill(), .min_width = 0, .flex = 1 });
-        try head.appendChild(cx.allocator, self.title);
+        self.identity = try ui.text(cx, "关闭本地会话？", styles.text(13, true));
+        self.identity.setStyleInline(cx.allocator, .{ .width = .fill(), .min_width = 0, .flex = 1 });
+        try head.appendChild(cx.allocator, self.identity);
         const close = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.x, .a11y_label = "取消关闭本地会话", .on_click = cx.on(View, self, cancel) }).mount(scope, cx);
         close.setStyleInline(cx.allocator, .{ .width = .{ .px = 24 }, .height = .{ .px = 24 }, .padding = .{}, .border = .{ .radius = 7 } });
         close.meta.ownership.meta.test_id = "local.close.dismiss";
@@ -67,25 +66,20 @@ pub const View = struct {
         self.scroll = scroll;
         scroll.container.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .grow = .{ .min = 0 } }, .min_height = 0, .flex = 1 });
         scroll.content.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .gap = 12 });
+        self.notice = try ui.text(cx, "", .{ .font_size = 12, .color = theme.current().fg_2, .wrap = .word });
+        self.notice.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .fit = .{} }, .flex_shrink = 0 });
+        try scroll.content.appendChild(cx.allocator, self.notice);
         const risk = try ui.box(cx, styles.risk(), .{});
         @import("layer_materials.zig").card(risk, .action);
         self.risk = risk;
-        self.identity = try self.label(risk, "", 18, styles.text(12, true));
-        self.identity.setStyleInline(cx.allocator, .{ .flex = 1, .min_width = 0 });
-        self.risk_title = try self.label(risk, "", 16, styles.text(11, false));
-        self.risk_title.setStyleInline(cx.allocator, .{ .width = .{ .fit = .{} }, .flex_shrink = 1 });
+        self.risk_title = try self.label(risk, "", 18, styles.text(12, true));
+        self.risk_detail = try self.label(risk, "", 18, styles.text(12, false));
         try scroll.content.appendChild(cx.allocator, risk);
-        var detail_style = styles.text(11.5, false);
-        detail_style.use_monospace_font = true;
-        self.risk_detail = try self.label(scroll.content, "", 18, detail_style);
         const jobs_style = styles.text(11.5, false);
-        const extra_text = try ui.text(cx, "", .{ .font_size = jobs_style.font_size, .color = jobs_style.color, .wrap = .word, .use_monospace_font = true });
+        const extra_text = try ui.text(cx, "", .{ .font_size = jobs_style.font_size, .color = jobs_style.color, .wrap = .char });
         self.extra_text = extra_text;
         extra_text.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .fit = .{} }, .flex_shrink = 0, .display = .none });
-        try scroll.content.appendChild(cx.allocator, extra_text);
-        self.notice = try ui.text(cx, "关闭将结束会话及其进程，保留历史记录。", .{ .font_size = 12, .color = theme.current().fg_2, .wrap = .word });
-        self.notice.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .fit = .{} }, .flex_shrink = 0 });
-        try scroll.content.appendChild(cx.allocator, self.notice);
+        try risk.appendChild(cx.allocator, extra_text);
         try modal.body.appendChild(cx.allocator, scroll.container);
         const actions = try ui.box(cx, styles.row(28), .{});
         self.actions = actions;
@@ -114,36 +108,57 @@ pub const View = struct {
     pub fn show(self: *View, id: SessionId, snapshot: ?*const Risk) !void {
         if (self.session != null) return error.CloseConfirmationAlreadyOpen;
         self.retheme();
-        var buffer: [256]u8 = undefined;
-        try self.identity.setTextContent(self.cx.allocator, try std.fmt.bufPrint(&buffer, "本地 · zsh · #{d}", .{id}));
+        var buffer: [128]u8 = undefined;
+        var pid_buffer: [48]u8 = undefined;
+        try self.identity.setTextContent(self.cx.allocator, try std.fmt.bufPrint(&buffer, "关闭本地会话 #{d}？", .{id}));
         var title: []const u8 = "无法核实本地进程状态";
-        var detail: []const u8 = "进程信息未知，确认关闭后才会尝试清理";
+        var detail: []const u8 = "部分程序可能仍在运行。";
         var extra: std.Io.Writer.Allocating = .init(self.cx.allocator);
         defer extra.deinit();
         if (snapshot) |risk| {
             switch (risk.foreground_state) {
                 .task => {
-                    title = "仍有前台进程";
-                    if (risk.foreground) |fg| detail = try std.fmt.bufPrint(&buffer, "{s} · PID {d}", .{ std.mem.sliceTo(&fg.name, 0), fg.pid });
+                    title = "有程序正在运行";
+                    detail = "";
+                    if (risk.foreground) |fg| {
+                        const name = std.mem.sliceTo(&fg.name, 0);
+                        if (name.len > 0) title = try std.fmt.bufPrint(&buffer, "正在运行：{s}", .{name});
+                        detail = try std.fmt.bufPrint(&pid_buffer, "进程编号：{d}", .{fg.pid});
+                    }
                 },
                 .idle_shell => {
-                    title = "●   运行中";
+                    title = "终端正在等待输入";
                     detail = "";
                 },
                 .not_running => {
-                    title = "本地进程已结束";
-                    detail = "仍需释放该会话的资源";
+                    title = "终端程序已退出";
+                    detail = "";
                 },
                 .unknown => {},
             }
-            for (risk.active_exec) |job| try extra.writer.print("{s} · PID {?d} · {s}{s}\n", .{ @tagName(job.state), job.pid, job.command, if (job.command_truncated) " …" else "" });
-            if (risk.unknown) try extra.writer.writeAll("部分进程状态无法核实\n");
+            for (risk.active_exec) |job| {
+                const state: []const u8 = switch (job.state) {
+                    .pending => "等待执行",
+                    .running => "正在执行",
+                    .cleanup_unknown => "状态未知",
+                };
+                try extra.writer.print("{s}：{s}{s}", .{ state, job.command, if (job.command_truncated) "…" else "" });
+                if (job.pid) |pid| try extra.writer.print("（进程编号 {d}）", .{pid});
+                try extra.writer.writeByte('\n');
+            }
+            if (risk.unknown and risk.foreground_state != .unknown) try extra.writer.writeAll("无法确认部分程序的运行状态。\n");
         }
+        const notice: []const u8 = if (snapshot == null or snapshot.?.unknown or snapshot.?.foreground_state == .unknown)
+            "关闭时会尝试终止正在运行的程序，会话历史会保留。"
+        else if (snapshot.?.foreground_state == .not_running and snapshot.?.active_exec.len == 0)
+            "关闭后仍可查看会话历史。"
+        else
+            "关闭后，正在运行的程序将被终止，会话历史会保留。";
+        try self.notice.setTextContent(self.cx.allocator, notice);
         try self.risk_title.setTextContent(self.cx.allocator, title);
         try self.risk_detail.setTextContent(self.cx.allocator, detail);
-        self.risk_title.setTextColor(if (detail.len == 0) theme.current().ok_ink else theme.current().fg_1);
         self.risk_detail.setDisplay(if (detail.len == 0) .none else .flex);
-        const bytes = extra.writer.buffered();
+        const bytes = std.mem.trimEnd(u8, extra.writer.buffered(), "\n");
         try self.extra_text.setTextContent(self.cx.allocator, bytes);
         self.extra_text.setDisplay(if (bytes.len == 0) .none else .flex);
         ui.widgets.setScrollY(self.scroll.state, self.scroll.content, 0);
@@ -159,9 +174,8 @@ pub const View = struct {
         self.risk.setBackground(theme.popupAction());
         self.styleActions();
         _ = self.title_icon.setTint(c.accent);
-        for ([_]*ui.Node{ self.title, self.identity }) |node| node.setTextColor(c.fg_1);
+        for ([_]*ui.Node{ self.identity, self.risk_title }) |node| node.setTextColor(c.fg_1);
         for ([_]*ui.Node{ self.risk_detail, self.extra_text, self.notice }) |node| node.setTextColor(c.fg_2);
-        self.risk_title.setTextColor(if (self.risk_detail.style.display == .none) c.ok_ink else c.fg_1);
         self.colors = c;
         self.cx.requestRedraw();
     }

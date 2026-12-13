@@ -1,7 +1,10 @@
 const ui = @import("ui");
 const theme = @import("app_theme.zig");
 const shell = @import("shell_styles.zig");
-pub const gap = @import("group_layout.zig").pane_gap;
+pub fn gap() f32 {
+    return shell.layoutMetrics().gap;
+}
+
 pub const dark_idle_canvas = ui.Color.hex(0x1a1e24);
 pub const dark_idle_text = ui.Color.hex(0xb9c3ce);
 pub const dark_idle_cursor = ui.Color.hex(0x939eab);
@@ -37,7 +40,7 @@ pub const float_windows: ir.Asset = .{
 
 pub const header_status_text_min_width: f32 = 180;
 pub fn root(vertical: bool) ui.BoxStyle {
-    return .{ .width = .fill(), .height = .fill(), .direction = if (vertical) .column else .row, .gap = gap, .flex_shrink = 0 };
+    return .{ .width = .fill(), .height = .fill(), .direction = if (vertical) .column else .row, .gap = 0, .flex_shrink = 0 };
 }
 pub fn pane(tokens: *const ui.ThemeTokens) ui.BoxStyle {
     var style = shell.pane(tokens);
@@ -83,6 +86,11 @@ pub fn tab(active: bool) ui.BoxStyle {
 }
 
 // The full gutter remains a resize target.
-pub fn separator(vertical: bool) ui.BoxStyle {
-    return .{ .width = if (vertical) .fill() else .{ .px = gap }, .height = if (vertical) .{ .px = gap } else .fill(), .flex_shrink = 0, .cursor = if (vertical) .ns_resize else .ew_resize, .hit_behavior = .@"opaque" };
+pub fn separator(comptime vertical: bool) fn (*const ui.ThemeTokens) ui.BoxStyle {
+    return struct {
+        fn style(_: *const ui.ThemeTokens) ui.BoxStyle {
+            const spacing = gap();
+            return .{ .width = if (vertical) .fill() else .{ .px = spacing }, .height = if (vertical) .{ .px = spacing } else .fill(), .flex_shrink = 0, .cursor = if (vertical) .ns_resize else .ew_resize, .hit_behavior = .@"opaque" };
+        }
+    }.style;
 }
