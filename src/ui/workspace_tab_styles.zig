@@ -56,7 +56,7 @@ pub fn tab(width: f32, active: bool, _: bool) ui.BoxStyle {
         .gradient = if (lens) .{ .from = if (theme.windowActive()) lens_top else ui.Color.lerp(background, lens_top, 0.5), .to = background, .direction = .vertical } else null,
         .glass = null,
         .border = .{ .width = if (active) 0.65 else 0, .radius = height / 2, .color = if (lens) ui.Color.hex(0x737880) else c.fg_1.withAlpha(if (ui.a11y.preferences.increaseContrast()) 132 else 52) },
-        .inset_shadow = if (active) .{ .blur = 2, .offset_y = 1, .color = ui.Color.WHITE.withAlpha(if (theme.currentName() == .dark) 36 else 192) } else null,
+        .inset_shadow = if (active) .{ .blur = 2, .offset_y = 1, .color = ui.Color.WHITE.withAlpha(36) } else null,
         .shadow = if (active and theme.windowActive()) .{ .blur = 3.0, .offset_y = 1.0, .color = c.shadow } else null,
         .flex_shrink = 0,
     };
@@ -74,10 +74,38 @@ fn capsuleSurface() ui.Color {
 pub fn tabBackground(active: bool, hot: bool) ui.Color {
     const c = theme.current();
     if (active) {
-        const base = if (theme.currentName() == .dark or theme.surfaceStyle() == .use_theme) c.tab_on else ui.Color.lerp(c.tab_on, ui.Color.WHITE, 0.72);
-        return theme.patchPaint(base.withAlpha(if (theme.windowActive()) 248 else 211), capsuleSurface());
+        const fill = if (theme.currentName() == .dark)
+            c.tab_on.withAlpha(if (theme.windowActive()) 248 else 211)
+        else if (theme.windowActive())
+            c.tab_on
+        else
+            c.surface_2.withAlpha(c.tab_on.a);
+        return theme.patchPaint(fill, capsuleSurface());
     }
     return if (hot) theme.states().hover else ui.Color.TRANSPARENT;
+}
+
+test "workspace shell selected tab follows light material and retains dark fill" {
+    const testing = @import("std").testing;
+    const previous = theme.currentName();
+    defer theme.select(previous);
+    const style = theme.surfaceStyle();
+    const density = theme.density();
+    const active = theme.windowActive();
+    defer theme.setSurfacePreferences(style, density, active);
+
+    for ([_]theme.Name{ .sauber, .light, .dark }) |name| {
+        theme.select(name);
+        for ([_]bool{ true, false }) |focused| {
+            theme.setSurfacePreferences(.blend_theme, density, focused);
+            const c = theme.current();
+            const light = if (focused) c.tab_on else c.surface_2.withAlpha(c.tab_on.a);
+            const expected = if (name == .dark) c.tab_on.withAlpha(if (focused) 248 else 211) else light;
+            const selected = tab(120, true, false);
+            try testing.expectEqual(theme.patchPaint(expected, capsuleSurface()), selected.background.?);
+            try testing.expect(selected.inset_shadow.?.color.a <= 36);
+        }
+    }
 }
 
 pub fn titleLeft(is_group: bool) f32 {
