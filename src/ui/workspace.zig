@@ -10015,6 +10015,10 @@ test "sidebar chain resolves the host tab and reports a host without a session" 
 }
 
 test "mixed session group mounts terminal file KVM and future content and retains split proportions and resize cursor" {
+    // Exercise hover-only controls. Default dark keeps active pane controls visible.
+    const previous = app_theme.currentName();
+    defer app_theme.select(previous);
+    app_theme.select(.light);
     const a = std.testing.allocator;
     const cx = try ui.Cx.init(a, std.testing.io);
     defer cx.deinit();

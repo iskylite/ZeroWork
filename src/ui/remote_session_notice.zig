@@ -105,7 +105,7 @@ pub const View = struct {
     spinner_color: *ui.Signal(?ui.Color),
     painted_colors: ?theme.Colors = null,
     reconnect: *ui.Node,
-    retry: *ui.Node,
+    reconnect_label: *ui.Signal([]const u8),
     close: *ui.Node,
     logs_button: *ui.Node = undefined,
     logs: ?Logs = null,
@@ -132,11 +132,10 @@ pub const View = struct {
         const detail_node = try ui.text(cx, "", S.detail());
         detail_node.meta.ownership.meta.test_id = "remote.notice.detail";
         try copy.appendChild(cx.allocator, detail_node);
-        self.* = .{ .cx = cx, .hooks = hooks, .root = root, .title_node = title_node, .detail_node = detail_node, .icon = icon, .spinner = spinner, .spinner_color = spinner_color, .reconnect = undefined, .retry = undefined, .close = undefined, .without_initialization = undefined };
+        self.* = .{ .cx = cx, .hooks = hooks, .root = root, .title_node = title_node, .detail_node = detail_node, .icon = icon, .spinner = spinner, .spinner_color = spinner_color, .reconnect = undefined, .reconnect_label = try scope.createSignal([]const u8, "重新连接"), .close = undefined, .without_initialization = undefined };
         self.logs_button = try self.button(scope, "查看连接日志", "remote.notice.logs", false, onLogs);
         self.close = try self.button(scope, "关闭页签", "remote.notice.close", false, onClose);
-        self.reconnect = try self.button(scope, "重新连接", "remote.notice.reconnect", true, onReconnect);
-        self.retry = try self.button(scope, "重试连接", "remote.notice.retry", true, onReconnect);
+        self.reconnect = try self.button(scope, self.reconnect_label, "remote.notice.reconnect", true, onReconnect);
         self.without_initialization = try self.button(scope, "确认本次不初始化重连", "remote.notice.without-initialization", true, onWithoutInitialization);
         try scope.onCleanup(View, self, destroy);
         self.update(.{});
@@ -150,7 +149,7 @@ pub const View = struct {
         if (value.state != .cancelled and value.state != .failed) self.logs = null;
         visible(self.logs_button, self.logs != null);
     }
-    fn button(self: *View, scope: *ui.Scope, label: []const u8, id: []const u8, comptime primary: bool, comptime callback: fn (*View) void) !*ui.Node {
+    fn button(self: *View, scope: *ui.Scope, label: anytype, id: []const u8, comptime primary: bool, comptime callback: fn (*View) void) !*ui.Node {
         const node = try ui.widgets.Button(.{ .label = label, .variant = @as(ui.widgets.ButtonVariant, if (primary) .primary else .secondary), .size = .sm, .base_style = .{ .font_size = 12, .font_weight = 500 }, .on_click = self.cx.on(View, self, callback) }).mount(scope, self.cx);
         if (primary) try theme.stylePrimary(self.cx, scope, node, null);
         node.setStyleInline(self.cx.allocator, S.action());
@@ -177,8 +176,10 @@ pub const View = struct {
         visible(self.close, value.state != .connected);
         self.updateLogs(value);
         const initialization_failure = (value.failure != null and value.failure.? == error.ShellInitializationFailed);
-        visible(self.reconnect, !initialization_failure and value.canRetry() and value.state != .retry_failed);
-        visible(self.retry, !initialization_failure and value.canRetry() and value.state == .retry_failed);
+        const retry = value.state == .retry_failed;
+        self.reconnect_label.set(if (retry) "重试连接" else "重新连接");
+        self.reconnect.meta.ownership.meta.test_id = if (retry) "remote.notice.retry" else "remote.notice.reconnect";
+        visible(self.reconnect, !initialization_failure and value.canRetry());
         visible(self.without_initialization, initialization_failure and value.initialization_confirmation and value.canRetry() and self.hooks.without_initialization != null);
         _ = self.icon.setTint(if (value.state == .disconnected or value.state == .retry_failed) theme.current().danger else theme.current().fg_2);
         self.cx.requestRedraw();
@@ -290,14 +291,16 @@ test "Remote session notice native layout and actions preserve output and reject
             try std.testing.expectApproxEqAbs(@as(f32, 64), bar.h, 0.1);
             try std.testing.expectApproxEqAbs(bar.y + bar.h, output.globalRect().y, 0.1);
             try std.testing.expect(view.close.globalRect().x >= bar.x);
-            const action = if (state.state == .retry_failed) view.retry else view.reconnect;
+            const action = view.reconnect;
+            const retry = state.state == .retry_failed;
+            try std.testing.expectEqualStrings(if (retry) "remote.notice.retry" else "remote.notice.reconnect", action.meta.ownership.meta.test_id.?);
+            try std.testing.expectEqualStrings(if (retry) "重试连接" else "重新连接", action.behavior.interaction.a11y.?.label.?);
             if (state.canRetry()) {
                 const rect = action.globalRect();
                 try std.testing.expect(view.close.globalRect().x + view.close.globalRect().w <= rect.x);
                 try std.testing.expect(rect.x + rect.w <= bar.x + bar.w);
             } else {
                 try std.testing.expect(view.reconnect.style.display == .none);
-                try std.testing.expect(view.retry.style.display == .none);
             }
         }
     }
@@ -318,7 +321,7 @@ test "Remote session notice native layout and actions preserve output and reject
         const bar = view.root.globalRect();
         const action = view.without_initialization.globalRect();
         try std.testing.expect(action.w > 0 and action.x + action.w <= bar.x + bar.w);
-        try std.testing.expect(view.reconnect.style.display == .none and view.retry.style.display == .none);
+        try std.testing.expect(view.reconnect.style.display == .none);
     }
     view.without_initialization.behavior.events.on_click.?.invoke();
     try std.testing.expectEqual(@as(usize, 1), recorder.bypasses);
