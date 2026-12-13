@@ -1,0 +1,135 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="782" viewBox="0 0 840 782" fill="none" preserveAspectRatio="xMidYMid meet">
+<title>ZeroWork · 编辑连接 · 连接与认证</title>
+<defs>
+<style>text{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}.mono{font-family:"SF Mono",Menlo,monospace}</style>
+<filter id="shadow" x="-10%" y="-10%" width="120%" height="125%"><feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#252742" flood-opacity=".14"/></filter>
+<clipPath id="viewport"><rect x="60" y="153" width="720" height="520"/></clipPath>
+<clipPath id="viewport"><rect x="60" y="153" width="720" height="520"/></clipPath>
+<clipPath id="viewport"><rect x="60" y="153" width="720" height="520"/></clipPath>
+</defs>
+<rect x="0" y="0" width="840" height="782" rx="0" fill="#E9EBF2" stroke="none"/>
+<g filter="url(#shadow)">
+<rect x="40" y="36" width="760" height="710" rx="14" fill="#FFFFFF" stroke="#D8DAE4"/>
+</g>
+<g id="header">
+<text x="66" y="71" font-size="17" fill="#20212B" font-weight="650" text-anchor="start">编辑连接</text>
+<path d="M759 59l11 11m0-11-11 11" stroke="#626575" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M40 90H800" stroke="#DFE1EA" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+
+
+
+<g id="steps">
+<rect x="93" y="113" width="22" height="22" rx="11" fill="#4F5ED9" stroke="none"/>
+<text x="104" y="128" font-size="12" fill="#FFFFFF" font-weight="600" text-anchor="middle">1</text>
+<text x="124" y="129" font-size="13" fill="#4F5ED9" font-weight="600" text-anchor="start">连接与认证</text>
+<rect x="348" y="113" width="22" height="22" rx="11" fill="#EFF0F4" stroke="none"/>
+<text x="359" y="128" font-size="12" fill="#606371" font-weight="600" text-anchor="middle">2</text>
+<text x="379" y="129" font-size="13" fill="#606371" font-weight="500" text-anchor="start">连接路径</text>
+<rect x="589" y="113" width="22" height="22" rx="11" fill="#EFF0F4" stroke="none"/>
+<text x="600" y="128" font-size="12" fill="#606371" font-weight="600" text-anchor="middle">3</text>
+<text x="620" y="129" font-size="13" fill="#606371" font-weight="500" text-anchor="start">核对与测试</text>
+<path d="M218 124H327 M461 124H568" stroke="#DADDE6" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<g clip-path="url(#viewport)">
+<g id="connection">
+<rect x="64" y="155" width="348" height="248" rx="9" fill="#F6F7FA" stroke="none"/>
+<text x="78" y="181" font-size="14" fill="#22232B" font-weight="600" text-anchor="start">连接信息</text>
+<text x="78" y="209" font-size="12" fill="#606371" font-weight="500" text-anchor="start">连接名称</text>
+<rect x="78" y="217" width="320" height="34" rx="7" fill="#FFFFFF" stroke="#DADDE6"/>
+<text x="89" y="239" font-size="12" fill="#22232B" font-weight="450" text-anchor="start">app-prod-01</text>
+<text x="78" y="276" font-size="12" fill="#606371" font-weight="500" text-anchor="start">主机地址</text>
+<rect x="78" y="284" width="232" height="34" rx="7" fill="#FFFFFF" stroke="#DADDE6"/>
+<text x="89" y="306" font-size="12" fill="#22232B" font-weight="450" text-anchor="start" class="mono">10.0.8.16</text>
+<text x="322" y="276" font-size="12" fill="#606371" font-weight="500" text-anchor="start">端口</text>
+<rect x="322" y="284" width="76" height="34" rx="7" fill="#FFFFFF" stroke="#DADDE6"/>
+<text x="333" y="306" font-size="12" fill="#22232B" font-weight="450" text-anchor="start" class="mono">22</text>
+<text x="78" y="343" font-size="12" fill="#606371" font-weight="500" text-anchor="start">资产分组</text>
+<rect x="78" y="351" width="320" height="34" rx="7" fill="#FFFFFF" stroke="#DADDE6"/>
+<text x="89" y="373" font-size="12" fill="#22232B" font-weight="450" text-anchor="start">生产环境</text>
+<path d="M375 366l4 4 4-4" stroke="#606371" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<g id="authentication">
+<rect x="428" y="155" width="348" height="248" rx="9" fill="#F6F7FA" stroke="none"/>
+<text x="442" y="181" font-size="14" fill="#22232B" font-weight="600" text-anchor="start">认证</text>
+<text x="442" y="209" font-size="12" fill="#606371" font-weight="500" text-anchor="start">用户名</text>
+<rect x="442" y="217" width="320" height="34" rx="7" fill="#FFFFFF" stroke="#DADDE6"/>
+<text x="453" y="239" font-size="12" fill="#22232B" font-weight="450" text-anchor="start">deploy</text>
+<text x="442" y="276" font-size="12" fill="#606371" font-weight="500" text-anchor="start">认证方式</text>
+<rect x="442" y="294" width="14" height="14" rx="7" fill="#4F5ED9" stroke="#4F5ED9"/>
+<rect x="446" y="298" width="6" height="6" rx="3" fill="#FFFFFF" stroke="none"/>
+<text x="464" y="305" font-size="12" fill="#22232B" font-weight="500" text-anchor="start">密码</text>
+<rect x="526" y="294" width="14" height="14" rx="7" fill="#FFFFFF" stroke="#ADB1BE"/>
+<text x="548" y="305" font-size="12" fill="#22232B" font-weight="500" text-anchor="start">私钥文件</text>
+<rect x="638" y="294" width="14" height="14" rx="7" fill="#FFFFFF" stroke="#ADB1BE"/>
+<text x="660" y="305" font-size="12" fill="#22232B" font-weight="500" text-anchor="start">SSH Agent</text>
+<text x="442" y="343" font-size="12" fill="#606371" font-weight="500" text-anchor="start">密码</text>
+<rect x="442" y="351" width="220" height="34" rx="7" fill="#FFFFFF" stroke="#DADDE6"/>
+<text x="453" y="373" font-size="12" fill="#22232B" font-weight="450" text-anchor="start">••••••••••</text>
+<path d="M632 368q8-12 16 0-8 12-16 0Z" stroke="#606371" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="638" y="366" width="4" height="4" rx="2" fill="#606371" stroke="none"/>
+<rect x="680" y="361" width="14" height="14" rx="3" fill="#4F5ED9" stroke="#4F5ED9"/>
+<path d="M683 368l3 3 5-6" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="701" y="372" font-size="12" fill="#22232B" font-weight="450" text-anchor="start">保存密码</text>
+</g>
+<g id="advanced">
+<path d="M69 428l5 5 5-5" stroke="#22232B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="88" y="435" font-size="14" fill="#22232B" font-weight="600" text-anchor="start">高级选项</text>
+<rect x="64" y="450" width="712" height="562" rx="9" fill="#F6F7FA" stroke="none"/>
+<g id="network-proxy">
+<text x="80" y="481" font-size="13" fill="#22232B" font-weight="600" text-anchor="start">网络代理</text>
+<rect x="188" y="470" width="14" height="14" rx="7" fill="#FFFFFF" stroke="#ADB1BE"/>
+<text x="210" y="481" font-size="12" fill="#22232B" font-weight="500" text-anchor="start">跟随全局</text>
+<rect x="300" y="470" width="14" height="14" rx="7" fill="#FFFFFF" stroke="#ADB1BE"/>
+<text x="322" y="481" font-size="12" fill="#22232B" font-weight="500" text-anchor="start">不使用代理</text>
+<rect x="424" y="470" width="14" height="14" rx="7" fill="#4F5ED9" stroke="#4F5ED9"/>
+<rect x="428" y="474" width="6" height="6" rx="3" fill="#FFFFFF" stroke="none"/>
+<text x="446" y="481" font-size="12" fill="#22232B" font-weight="500" text-anchor="start">指定代理</text>
+<rect x="630" y="470" width="14" height="14" rx="3" fill="#4F5ED9" stroke="#4F5ED9"/>
+<path d="M633 477l3 3 5-6" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="651" y="481" font-size="12" fill="#22232B" font-weight="450" text-anchor="start">代理需要身份验证</text>
+<text x="80" y="512" font-size="12" fill="#606371" font-weight="500" text-anchor="start">代理协议</text>
+<rect x="80" y="520" width="144" height="34" rx="7" fill="#FFFFFF" stroke="#DADDE6"/>
+<text x="91" y="542" font-size="12" fill="#22232B" font-weight="450" text-anchor="start">SOCKS5</text>
+<path d="M201 535l4 4 4-4" stroke="#606371" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="236" y="512" font-size="12" fill="#606371" font-weight="500" text-anchor="start">代理地址</text>
+<rect x="236" y="520" width="388" height="34" rx="7" fill="#FFFFFF" stroke="#DADDE6"/>
+<text x="247" y="542" font-size="12" fill="#22232B" font-weight="450" text-anchor="start" class="mono">127.0.0.1</text>
+<text x="636" y="512" font-size="12" fill="#606371" font-weight="500" text-anchor="start">端口</text>
+<rect x="636" y="520" width="124" height="34" rx="7" fill="#FFFFFF" stroke="#DADDE6"/>
+<text x="647" y="542" font-size="12" fill="#22232B" font-weight="450" text-anchor="start" class="mono">1080</text>
+<text x="80" y="581" font-size="12" fill="#606371" font-weight="500" text-anchor="start">代理用户名</text>
+<rect x="80" y="589" width="324" height="34" rx="7" fill="#FFFFFF" stroke="#DADDE6"/>
+<text x="91" y="611" font-size="12" fill="#22232B" font-weight="450" text-anchor="start">proxy-user</text>
+<text x="436" y="581" font-size="12" fill="#606371" font-weight="500" text-anchor="start">代理密码</text>
+<rect x="436" y="589" width="324" height="34" rx="7" fill="#FFFFFF" stroke="#DADDE6"/>
+<text x="447" y="611" font-size="12" fill="#22232B" font-weight="450" text-anchor="start">••••••••</text>
+</g>
+<path d="M80 657H760" stroke="#DADDE6" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<g id="ssh-settings">
+<text x="80" y="687" font-size="12" fill="#606371" font-weight="500" text-anchor="start">主机密钥策略</text>
+<rect x="80" y="695" width="324" height="34" rx="7" fill="#FFFFFF" stroke="#DADDE6"/>
+<text x="91" y="717" font-size="12" fill="#22232B" font-weight="450" text-anchor="start">严格验证主机密钥（推荐）</text>
+<path d="M381 710l4 4 4-4" stroke="#606371" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="436" y="687" font-size="12" fill="#606371" font-weight="500" text-anchor="start">连接超时（全局默认）</text>
+<text x="436" y="717" font-size="13" fill="#22232B" font-weight="450" text-anchor="start">15 秒</text>
+<text x="80" y="772" font-size="12" fill="#606371" font-weight="450" text-anchor="start">SSH 传输压缩</text>
+<text x="436" y="772" font-size="12" fill="#606371" font-weight="450" text-anchor="start">保活间隔（全局默认）</text>
+<rect x="80" y="792" width="14" height="14" rx="7" fill="#4F5ED9" stroke="#4F5ED9"/>
+<rect x="84" y="796" width="6" height="6" rx="3" fill="#FFFFFF" stroke="none"/>
+<text x="102" y="803" font-size="12" fill="#22232B" font-weight="500" text-anchor="start">关闭</text>
+<rect x="165" y="792" width="14" height="14" rx="7" fill="#FFFFFF" stroke="#ADB1BE"/>
+<text x="187" y="803" font-size="12" fill="#22232B" font-weight="500" text-anchor="start">开启</text>
+<text x="436" y="803" font-size="13" fill="#22232B" font-weight="450" text-anchor="start">30 秒</text>
+</g>
+</g>
+</g>
+<rect x="788" y="155" width="4" height="243" rx="2" fill="#D1D3DA" stroke="none"/>
+<g id="footer">
+<path d="M40 673H800" stroke="#DADDE6" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="64" y="692" width="60" height="34" rx="8" fill="#FFFFFF" stroke="#DADDE6"/>
+<text x="94" y="714" font-size="13" fill="#22232B" font-weight="500" text-anchor="middle">取消</text>
+<rect x="682" y="692" width="94" height="34" rx="8" fill="#4F5ED9" stroke="none"/>
+<text x="729" y="714" font-size="13" fill="#FFFFFF" font-weight="550" text-anchor="middle">下一步</text>
+</g>
+</svg>

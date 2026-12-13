@@ -8,7 +8,10 @@ const LayerSlots = @FieldType(@FieldType(ui.Cx, "overlay_stack"), "layers");
 const Layer = @typeInfo(@typeInfo(LayerSlots).array.child).optional.child;
 const LayerKind = @FieldType(@FieldType(Layer, "config"), "kind");
 const Rect = ui.ComputedRect;
-pub const CardRole = enum { overlay, surface_1, surface_2, well, action, control, settings_card, custom, global_notification };
+pub const CardRole = enum { overlay, floating_terminal, surface_1, surface_2, well, action, control, settings_card, custom, global_notification };
+pub fn isFloatingTerminal(node: *ui.Node) bool {
+    return std.mem.eql(u8, node.meta.ownership.meta.component_name orelse "", "MaterialSurface.floating_terminal");
+}
 pub fn card(node: *ui.Node, comptime role: CardRole) void {
     const name = "MaterialSurface." ++ @tagName(role);
     if (node.meta.ownership.meta.component_name) |old| if (std.mem.eql(u8, old, name)) return;
@@ -71,9 +74,9 @@ const GlassRecipes = struct {
     fn matches(value: ui.GlassParams, recipe_: ui.GlassParams) bool {
         // Tint RGB, blur, and theme-tuned native rim follow the live theme. A
         // closed retained portal can miss multiple publications without changing its optical role.
-        const tint = value.glass_tint orelse return false;
+        if ((value.glass_tint == null) != (recipe_.glass_tint == null)) return false;
         var comparable = value;
-        comparable.glass_tint = recipe_.glass_tint.?.withAlpha(tint.a);
+        if (value.glass_tint) |tint| comparable.glass_tint = recipe_.glass_tint.?.withAlpha(tint.a);
         comparable.backdrop_blur = recipe_.backdrop_blur;
         comparable.native_rim_offset = recipe_.native_rim_offset;
         comparable.native_rim_luma = recipe_.native_rim_luma;
@@ -115,7 +118,16 @@ const SurfaceGlass = struct {
 };
 
 const Snapshot = geometry.Snapshot;
+/// Cursor-anchored menus retain a root-level trigger even when opened by
+/// a floating session. Resolve the live owner without changing input routing.
+pub const VirtualOwner = struct {
+    trigger_id: u32,
+    context: *anyopaque,
+    resolve: *const fn (*anyopaque) ?*ui.Node,
+};
+
 pub const Policy = struct {
+    virtual_owner: ?VirtualOwner = null,
     cx: *ui.Cx,
     entries: std.ArrayList(Entry) = .empty,
     variable_backdrops: std.ArrayList(*ui.Node) = .empty,
@@ -138,8 +150,11 @@ pub const Policy = struct {
     readability_cache: ?struct { overlay: ui.Color, fg_1: ui.Color, fg_2: ui.Color, alpha: u8 } = null,
 
     pub fn mount(cx: *ui.Cx, scope: *ui.Scope) !void {
+        try mountWithOwner(cx, scope, null);
+    }
+    pub fn mountWithOwner(cx: *ui.Cx, scope: *ui.Scope, owner: ?VirtualOwner) !void {
         try @import("floating_input.zig").Policy.mount(cx, scope);
-        const self = try scope.createState(Policy, .{ .cx = cx });
+        const self = try scope.createState(Policy, .{ .cx = cx, .virtual_owner = owner });
         try cx.addAfterLayoutHook(self, afterLayout);
         errdefer cx.removeAfterLayoutHook(self);
         try scope.onCleanup(Policy, self, cleanup);
@@ -171,6 +186,7 @@ pub const Policy = struct {
     }
     fn cardColor(node: *ui.Node) ui.Color {
         const name = node.meta.ownership.meta.component_name orelse return theme.baseColors().overlay;
+        if (isFloatingTerminal(node)) return theme.baseColors().terminal;
         if (std.mem.eql(u8, name, "MaterialSurface.overlay")) return theme.baseColors().overlay;
         inline for (.{ "surface_1", "surface_2", "well" }) |role| if (std.mem.eql(u8, name, "MaterialSurface." ++ role)) return @field(theme.current(), role);
         if (std.mem.eql(u8, name, "MaterialSurface.settings_card")) return theme.settingsCard();
@@ -195,6 +211,9 @@ pub const Policy = struct {
     fn portalKey(self: *Policy) u64 {
         var hash = std.hash.Wyhash.init(0);
         for (self.cx.overlay_stack.layers) |slot| if (slot) |layer| {
+            if (layer.trigger_handle) |handle| if (self.virtual_owner) |owner| {
+                if (handle.id == owner.trigger_id) std.hash.autoHash(&hash, if (owner.resolve(owner.context)) |n| n.id else @as(u32, 0));
+            };
             std.hash.autoHash(&hash, .{ layer.handle.id, layer.suspended, if (layer.content_node) |n| n.id else @as(u32, 0), layer.trigger_handle, layer.previous_focus, if (layer.content_node) |n| n.style.z_index() else @as(i32, 0) });
         };
         return hash.final();
@@ -212,7 +231,7 @@ pub const Policy = struct {
         if (node.meta.ownership.meta.test_id) |id| if (std.mem.eql(u8, id, "appearance.background") or std.mem.eql(u8, id, "appearance.material.compensation")) return;
         if (!portal_root) if (self.portal(node)) |layer| {
             if (layer.suspended) return;
-            const anchor = trigger(self.cx, layer.*);
+            const anchor = self.trigger(layer.*);
             return self.collect(node, 1 + self.ownerLevel(anchor, 32), self.nearest(anchor), layer.config.kind);
         };
         if (std.mem.eql(u8, node.meta.ownership.meta.component_name orelse "", "MaterialBackdrop.variable"))
@@ -328,7 +347,6 @@ pub const Policy = struct {
             const node = entry.node;
             const existing_glass = node.style.glass_params();
             const sample = geometry.snapshot(self.cx, node);
-            const floor = if (sample) |bounds| self.variableFloor(entry, bounds) else 0;
             const previous = self.surface_glass.get(node.id);
             const implicit_kind: ?GlassKind = if (entry.portal_kind) |portal_kind| switch (portal_kind) {
                 .modal => .floating_pane,
@@ -349,6 +367,12 @@ pub const Policy = struct {
                 .{ .kind = kind, .base = recipes.recipe(kind) }
             else
                 null;
+            // Standard glass leaves the sole fill to the depth compositor.
+            // Only explicitly tinted custom portals require a contrast floor.
+            const floor = if (sample != null and optics != null and optics.?.kind == null and optics.?.base.glass_tint != null)
+                self.variableFloor(entry, sample.?)
+            else
+                0;
             if (optics) |*surface| {
                 if (surface.kind) |kind| surface.base = recipes.recipe(kind);
                 surface.floor = floor;
@@ -512,7 +536,11 @@ pub const Policy = struct {
         } else if (!ui.Color.eql(value.color, color)) try value.repaint(self.cx, color);
         background(node, color);
     }
-    fn trigger(cx: *ui.Cx, layer: anytype) ?*ui.Node {
+    fn trigger(self: *Policy, layer: anytype) ?*ui.Node {
+        const cx = self.cx;
+        if (layer.trigger_handle) |handle| if (self.virtual_owner) |owner| {
+            if (handle.id == owner.trigger_id) return owner.resolve(owner.context);
+        };
         if (layer.trigger_handle) |handle| {
             if (cx.node_registry.resolve(handle, null)) |node| return node;
             // Hidden/reopened triggers can be outside the current frame's hit
@@ -552,7 +580,7 @@ pub const Policy = struct {
             for (self.cx.overlay_stack.layers) |slot| {
                 const layer = slot orelse continue;
                 if (layer.suspended or layer.config.retained_panel or layer.content_node != current) continue;
-                return 1 + self.ownerLevel(trigger(self.cx, layer), remaining - 1);
+                return 1 + self.ownerLevel(self.trigger(layer), remaining - 1);
             }
             if (marked(current) or floating(current)) {
                 return 1 + self.ownerLevel(current.parent, remaining - 1);

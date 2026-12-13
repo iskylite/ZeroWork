@@ -1874,35 +1874,26 @@ pub const Workspace = struct {
             var connection_dot: ?*ui.Node = null;
             if (group_id) |id| {
                 const group_color = self.groupTabColor(id) orelse app_theme.current().accent;
-                const back_border = app_theme.baseColors().overlay;
-                const back_mid = try ui.box(self.cx, .{
+                const back_icon = try ui.iconTintStyled(self.cx, tab_icon_asset, group_color, .{
                     .position = .absolute,
-                    .inset = .{ .left = .{ .px = 7 }, .top = .{ .px = 0 } },
-                    .width = .{ .px = 20 },
-                    .height = .{ .px = 18 },
-                    .background = group_color,
-                    .border = .{ .width = 1, .color = back_border, .radius = 5 },
+                    .inset = .{ .left = .{ .px = 9 }, .top = .{ .px = 1 } },
+                    .width = .{ .px = 16 },
+                    .height = .{ .px = 16 },
                     .hit_behavior = .pass_through,
-                }, .{});
-                back_mid.meta.ownership.meta.test_id = "tabs.group_stack_back";
-                try icon_slot.appendChild(self.cx.allocator, back_mid);
-                const front_card = try ui.box(self.cx, .{
+                });
+                back_icon.meta.ownership.meta.test_id = "tabs.group_stack_back";
+                try icon_slot.appendChild(self.cx.allocator, back_icon);
+                type_icon = try ui.iconTintStyled(self.cx, tab_icon_asset, icon_color, .{
                     .position = .absolute,
-                    .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 } },
-                    .width = .{ .px = 21 },
-                    .height = .{ .px = 18 },
-                    .background = if (tab_icon_asset.icon_id == ui.icons.terminal.icon_id) ui.Color.hex(0x354239) else app_theme.current().surface_1.withAlpha(255),
-                    .border = .{ .width = 1, .color = back_border, .radius = 5 },
-                    .align_items = .center,
-                    .justify = .center,
+                    .inset = .{ .left = .{ .px = 2 }, .top = .{ .px = 1 } },
+                    .width = .{ .px = 16 },
+                    .height = .{ .px = 16 },
                     .hit_behavior = .pass_through,
-                }, .{});
-                front_card.meta.ownership.meta.test_id = "tabs.group_stack_front";
-                type_icon = try ui.iconTint(self.cx, tab_icon_asset, if (tab_icon_asset.icon_id == ui.icons.terminal.icon_id) ui.Color.hex(0x9aefb9) else icon_color, .{ .width = .{ .px = 14 }, .height = .{ .px = 14 } });
+                });
                 type_icon.meta.ownership.meta.test_id = "tabs.type_icon";
-                try front_card.appendChild(self.cx.allocator, type_icon);
-                try front_card.appendChild(self.cx.allocator, number);
-                try icon_slot.appendChild(self.cx.allocator, front_card);
+                try icon_slot.appendChild(self.cx.allocator, type_icon);
+                number.style.translate_x = -4;
+                try icon_slot.appendChild(self.cx.allocator, number);
                 // Aggregate health badge on the stack's lower-right corner.
                 const group_dot = try ui.box(self.cx, .{ .position = .absolute, .inset = .{ .left = .{ .px = 20 }, .top = .{ .px = 11 } }, .width = .{ .px = 7 }, .height = .{ .px = 7 }, .background = self.tabConnectionColor(model_tab.id), .border = .{ .width = 1, .color = app_theme.baseColors().overlay, .radius = 3.5 }, .hit_behavior = .pass_through }, .{});
                 group_dot.meta.ownership.meta.test_id = "tabs.group.connection.state";
@@ -2144,7 +2135,7 @@ pub const Workspace = struct {
                 if (!ui.Color.eql(indicator.getBackground(), color)) indicator.setBackground(color);
             }
             if (node.type_icon.getIcon()) |icon| {
-                const tint = if (node.icon_asset.icon_id == ui.icons.terminal.icon_id and self.groupIdByTab(node.tab_id) != null) ui.Color.hex(0x9aefb9) else session_icon.tabTint(.normal, node.icon_asset);
+                const tint = session_icon.tabTint(.normal, node.icon_asset);
                 if (!ui.Color.eql(icon.tint, tint)) _ = node.type_icon.setTint(tint);
             }
         }
@@ -3120,8 +3111,7 @@ pub const Workspace = struct {
         const bottom = bounds.y + bounds.h;
         var top = bottom;
         for (view.panes.items) |pane| {
-            if (pane.node.children.items.len == 0) continue;
-            const header = pane.node.children.items[0].globalRect();
+            const header = (paneHeader(pane.node) orelse continue).globalRect();
             if (header.w > 0 and header.h > 0) top = @min(top, header.y + header.h);
         }
         if (top >= bottom) return null;
@@ -3807,8 +3797,9 @@ pub const Workspace = struct {
 
     fn placeFloat(self: *Workspace, node: *ui.Node, rect: ui.ComputedRect) void {
         node.setStyleInline(self.allocator, .{ .position = .absolute, .width = .{ .px = rect.w }, .height = .{ .px = rect.h }, .inset = .{ .left = .{ .px = rect.x }, .top = .{ .px = rect.y } } });
-        // The eight resize targets follow the header and live session.
-        for (node.children.items[2..], float_edges) |grip, edge| {
+        // Material compensation can precede the header, but grips stay last.
+        const children = node.children.items;
+        for (children[children.len - float_edges.len ..], float_edges) |grip, edge| {
             grip.setStyleInline(self.allocator, float_styles.handle(edge, rect.w, rect.h));
         }
         self.cx.requestRedraw();
@@ -3816,8 +3807,7 @@ pub const Workspace = struct {
 
     fn updateHeaderFocus(self: *Workspace, view: *group_view.View) void {
         for (view.panes.items) |pane| {
-            if (pane.node.children.items.len == 0) continue;
-            const header = pane.node.children.items[0];
+            const header = paneHeader(pane.node) orelse continue;
             const active = view.focused == pane.session;
             const floating = view.zoomed == null and view.floatingIndex(pane.session) != null;
             if (self.sessionTab(pane.session)) |tab| {
@@ -3931,6 +3921,14 @@ pub const Workspace = struct {
             self.workspace.cx.removeAfterLayoutHook(self);
         }
     };
+
+    // A floating pane can have a material compensation layer before its header.
+    pub fn paneHeader(node: *ui.Node) ?*ui.Node {
+        for (node.children.items) |child| {
+            if (std.mem.eql(u8, child.meta.ownership.meta.test_id orelse "", "groups.pane.header")) return child;
+        }
+        return null;
+    }
 
     pub fn paneLogo(header: *ui.Node) *ui.Node {
         return header.children.items[0].children.items[0].children.items[0].children.items[0];
@@ -7200,8 +7198,8 @@ pub const Workspace = struct {
             if (tab.terminal == null) {
                 if (tab.solo_header) |header| session_icon.setNode(paneLogo(header), asset);
                 for (self.group_views.items) |view| for (view.panes.items) |pane| {
-                    if (pane.session == tab.id and pane.node.children.items.len > 0)
-                        session_icon.setNode(paneLogo(pane.node.children.items[0]), asset);
+                    if (pane.session != tab.id) continue;
+                    if (paneHeader(pane.node)) |header| session_icon.setNode(paneLogo(header), asset);
                 };
             }
             for (self.tab_nodes.items) |*node| if (node.tab_id == tab.tab_id) {
@@ -9462,6 +9460,8 @@ test "mixed tab group identity unifies drag cursor rollback ordinals picker and 
     workspace.activateTabId(group_tab);
     try workspace.renderTabBar();
     cx.layout();
+    workspace.setCommandHeld(false);
+    cx.layout();
     const group_node = workspace.tab_nodes.items[1].node;
     var stack_back: ?*ui.Node = null;
     var stack_front: ?*ui.Node = null;
@@ -9473,14 +9473,20 @@ test "mixed tab group identity unifies drag cursor rollback ordinals picker and 
             const inner_id = grandchild.meta.ownership.meta.test_id orelse continue;
             try std.testing.expect(!std.mem.eql(u8, inner_id, "tabs.connection.state"));
             if (std.mem.eql(u8, inner_id, "tabs.group_stack_back")) stack_back = grandchild;
-            if (std.mem.eql(u8, inner_id, "tabs.group_stack_front")) stack_front = grandchild;
+            if (std.mem.eql(u8, inner_id, "tabs.type_icon")) stack_front = grandchild;
         }
     }
     const marker = stack_back orelse return error.MissingGroupStackBack;
-    try std.testing.expect(stack_front != null);
-    try std.testing.expectEqual(ui.Color.hex(0x67b88b), marker.getBackground());
-    try std.testing.expectApproxEqAbs(@as(f32, 20), marker.globalRect().w, 0.01);
-    try std.testing.expectApproxEqAbs(@as(f32, 18), marker.globalRect().h, 0.01);
+    const front = stack_front orelse return error.MissingGroupStackFront;
+    try std.testing.expectEqual(workspace.tab_nodes.items[1].type_icon, front);
+    try std.testing.expectEqual(ui.Color.hex(0x67b88b), marker.getIcon().?.tint);
+    for ([_]*ui.Node{ marker, front }) |icon| {
+        try std.testing.expectEqual(ui.Color.TRANSPARENT, icon.getBackground());
+        try std.testing.expectApproxEqAbs(@as(f32, 16), icon.globalRect().w, 0.01);
+        try std.testing.expectApproxEqAbs(@as(f32, 16), icon.globalRect().h, 0.01);
+    }
+    try std.testing.expect(front.globalRect().x < marker.globalRect().x);
+    try std.testing.expect(marker.globalRect().x - front.globalRect().x < front.globalRect().w / 2);
     // Actual pointer events must reach the holder's drag binding through the tab.
     const source_rect = workspace.tab_nodes.items[2].node.globalRect();
     const group_rect = group_node.globalRect();
@@ -10244,7 +10250,27 @@ test "mixed session group mounts terminal file KVM and future content and retain
         try std.testing.expect(!floating.style.glass_params().?.capture_current_target);
     }
     try std.testing.expectEqual(@import("shell_styles.zig").workspaceBorder(), floating.style.border);
-    try std.testing.expect(floating.getBackground().a >= 224);
+    try std.testing.expectEqualStrings("MaterialSurface.floating_terminal", floating.meta.ownership.meta.component_name.?);
+    {
+        const saved = app_theme.materialParameters();
+        defer {
+            _ = app_theme.setMaterialParameters(saved.transparency, saved.blur);
+            floating.meta.per_frame.hooks.on_theme.?(floating, cx.tokens, a);
+        }
+        for ([_]f32{ 0, 50, 100 }) |percent| {
+            _ = app_theme.setMaterialParameters(percent, 12);
+            floating.meta.per_frame.hooks.on_theme.?(floating, cx.tokens, a);
+            try std.testing.expectEqual(app_theme.layerAlpha(1), floating.getBackground().a);
+        }
+    }
+    // A material patch inserted before the header must not break focus, drag or resize.
+    const float_header = floating.children.items[0];
+    const patch = try ui.box(cx, .{ .position = .absolute, .hit_behavior = .pass_through }, .{});
+    patch.meta.ownership.meta.test_id = "appearance.material.compensation";
+    try floating.insertChildBefore(a, patch, float_header);
+    workspace.updateHeaderFocus(view);
+    try std.testing.expectEqual(float_header, Workspace.paneHeader(floating).?);
+    try std.testing.expectEqualStrings("MaterialSurface.floating_terminal", floating.meta.ownership.meta.component_name.?);
     cx.layout();
     const projected = floating.globalRect();
     const workspace_bounds = view.root.?.globalRect();
@@ -10253,7 +10279,7 @@ test "mixed session group mounts terminal file KVM and future content and retain
     try std.testing.expect(projected.x >= workspace_bounds.x + 16 and projected.x + projected.w <= workspace_bounds.x + workspace_bounds.w - 16);
     try std.testing.expect(projected.y >= workspace_bounds.y + 16 and projected.y + projected.h <= workspace_bounds.y + workspace_bounds.h - 16);
     const initial = view.floating.items[0].rect;
-    const handle = floating.children.items[0].children.items[0].children.items[0].globalRect();
+    const handle = float_header.children.items[0].children.items[0].globalRect();
     try std.testing.expectApproxEqAbs(projected.y + 8, handle.y, 0.1);
     try std.testing.expectApproxEqAbs(projected.x + 10, handle.x, 0.1);
     const hx = handle.x + handle.w / 2;
@@ -10265,7 +10291,8 @@ test "mixed session group mounts terminal file KVM and future content and retain
     cx.cancelPointerInteractions(.window_blur);
     try std.testing.expectEqual(initial, view.floating.items[0].rect);
     cx.layout();
-    const resize = floating.children.items[2].globalRect();
+    const grips = floating.children.items[3..];
+    const resize = grips[0].globalRect();
     cx.handleMouseMove(resize.x + 6, resize.y + 6);
     cx.handleMouseDown(resize.x + 6, resize.y + 6, .{});
     cx.handleMouseMove(resize.x - 24, resize.y - 30);
@@ -10273,7 +10300,7 @@ test "mixed session group mounts terminal file KVM and future content and retain
     try std.testing.expectApproxEqAbs(@max(@min(initial.w, 228), initial.w - 30), view.floating.items[0].rect.w, 0.1);
     try std.testing.expectApproxEqAbs(@max(@min(initial.h, 108), initial.h - 36), view.floating.items[0].rect.h, 0.1);
     const start = ui.ComputedRect{ .x = 80, .y = 80, .w = 320, .h = 200 };
-    for (floating.children.items[2..], Workspace.float_edges) |resize_target, direction| {
+    for (grips, Workspace.float_edges) |resize_target, direction| {
         view.floating.items[0].rect = start;
         workspace.placeFloat(floating, start);
         cx.layout();
@@ -10317,6 +10344,8 @@ test "mixed session group mounts terminal file KVM and future content and retain
     cx.layout();
     try std.testing.expectEqual(@as(usize, 0), view.floating.items.len);
     try std.testing.expect(!tabs[1].terminal.?.pane_floating);
+    try std.testing.expectEqualStrings("WorkspaceGlass", view.panes.items[1].node.meta.ownership.meta.component_name.?);
+    try std.testing.expectEqual(ui.Color.TRANSPARENT, view.panes.items[1].node.getBackground());
     try std.testing.expectApproxEqAbs(original_width, view.panes.items[1].node.globalRect().w, 0.1);
     try std.testing.expect(live.parent == view.panes.items[1].node and live == tabs[1].root);
     try std.testing.expect(ticket.matches(tabs[1].ticket()));

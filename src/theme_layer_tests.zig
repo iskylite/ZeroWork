@@ -44,16 +44,8 @@ test "floating glass differentiates pane, popover and tooltip without elevating 
                 try std.testing.expectEqual(@as(usize, 1), shadows.len);
                 const pane = node == panel or node == modal.dialog;
                 const expected = if (pane) theme.floatingPaneGlass() else theme.popoverGlass();
-                // The policy raises a floating tint's alpha over a variable
-                // backdrop so its plate stays readable, so compare the optical
-                // fields and only require the tint to be at least the recipe's.
                 const actual = node.style.glass_params().?;
-                // The policy raises a floating tint's alpha over a variable
-                // backdrop so its plate stays readable, so the tint is only
-                // required to be at least the recipe's. The native rim constants
-                // follow the light/dark appearance, so compare the stable optical
-                // fields that define the role.
-                try std.testing.expect(actual.glass_tint.?.a >= expected.glass_tint.?.a);
+                try std.testing.expect(actual.glass_tint == null);
                 try std.testing.expectEqual(expected.backdrop_blur, actual.backdrop_blur);
                 try std.testing.expectEqual(expected.glass_intensity, actual.glass_intensity);
                 try std.testing.expectEqual(expected.refraction_level, actual.refraction_level);
@@ -109,7 +101,7 @@ test "material snapshot ignores content clipped by a collapsed accordion" {
     try std.testing.expect(@import("ui/material_geometry.zig").snapshot(w.cx, child) != null);
 }
 
-test "floating text stays readable over changing video and terminal backdrops" {
+test "floating menus keep their layer over variable backdrops and custom tints retain protection" {
     const previous = theme.currentName();
     const parameters = theme.materialParameters();
     defer {
@@ -129,27 +121,20 @@ test "floating text stays readable over changing video and terminal backdrops" {
     try menu.trigger.appendChild(w.cx.allocator, try ui.box(w.cx, .{ .width = .{ .px = 32 }, .height = .{ .px = 32 } }, .{}));
     try menu.content.appendChild(w.cx.allocator, try ui.text(w.cx, "Readable menu", .{}));
     try w.cx.root.?.appendChild(w.cx.allocator, menu.wrapper);
-    const contrast = @import("ui/theme_states.zig").contrast;
     for (@import("config/theme_presets.zig").ids) |id| {
         theme.selectTokens(@import("config/theme_registry.zig").builtinTokens(id));
         for ([_]f32{ 0, 75, 100 }) |t| {
             _ = theme.setMaterialParameters(t, 0);
             w.publish.publish(w.cx, theme.widgetTheme(theme.currentName()));
             w.frame();
-            const fill = menu.chrome.getBackground();
-            const base = theme.baseColors();
-            for ([_]ui.Color{ ui.Color.BLACK, ui.Color.WHITE }) |behind| {
-                const composed = ui.Color.lerp(behind, fill.withAlpha(255), @as(f32, @floatFromInt(fill.a)) / 255);
-                for ([_]ui.Color{ base.fg_1, base.fg_2 }) |ink| try std.testing.expect(contrast(composed, ink) >= 4.5);
-            }
-            if (t == 0) try std.testing.expectEqual(@as(u8, 255), fill.a);
+            try std.testing.expectEqual(theme.layerBackground(1), menu.chrome.getBackground());
+            try std.testing.expect(menu.chrome.style.glass_params().?.glass_tint == null);
         }
     }
     const chrome = menu.chrome;
     const stable: ui.Inset = .{ .left = .{ .px = 1000 }, .top = .{ .px = 700 } };
     const variable: ui.Inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 } };
-    // Move only the backdrop: the same live glass surface must lose/gain its
-    // optical floor on the first painted frame, not a later theme publication.
+    // Moving a terminal behind a standard menu must not change its depth.
     for ([_]theme.Name{ .light, .dark }) |name| {
         theme.select(name);
         _ = theme.setMaterialParameters(if (name == .light) 100 else 90, if (name == .light) 0 else 48);
@@ -160,18 +145,8 @@ test "floating text stays readable over changing video and terminal backdrops" {
             w.oneFrame();
             const fill = chrome.getBackground();
             const actual = chrome.style.glass_params().?;
-            if (over_variable) {
-                try std.testing.expect(fill.a > theme.layerAlpha(1));
-                try std.testing.expect(actual.glass_tint.?.a >= 215);
-                try std.testing.expect(actual.glass_tint.?.a > base_glass.glass_tint.?.a);
-                var expected = base_glass;
-                expected.glass_tint = expected.glass_tint.?.withAlpha(actual.glass_tint.?.a);
-                try std.testing.expectEqual(expected, actual);
-            } else {
-                try std.testing.expectEqual(theme.layerBackground(1), fill);
-                try std.testing.expectEqual(base_glass.glass_tint.?.a, actual.glass_tint.?.a);
-                try std.testing.expectEqual(base_glass, actual);
-            }
+            try std.testing.expectEqual(theme.layerBackground(1), fill);
+            try std.testing.expectEqual(base_glass, actual);
         }
     }
     // Authors may replace the recipe while the policy is applying its floor.
@@ -187,6 +162,61 @@ test "floating text stays readable over changing video and terminal backdrops" {
     backdrop.setStyleInline(w.cx.allocator, .{ .inset = stable });
     w.oneFrame();
     try std.testing.expectEqual(custom, chrome.style.glass_params().?);
+}
+
+test "floating terminal uses one layer fill and passes its depth to a portaled menu" {
+    const materials = @import("ui/layer_materials.zig");
+    const parameters = theme.materialParameters();
+    defer _ = theme.setMaterialParameters(parameters.transparency, parameters.blur);
+    const w = try Window.init();
+    defer w.deinit();
+    const pane = try ui.box(w.cx, .{ .width = .{ .px = 680 }, .height = .{ .px = 540 } }, .{});
+    try w.cx.root.?.appendChild(w.cx.allocator, pane);
+    const styles = @import("ui/group_workspace_styles.zig");
+    styles.floatingPaneTheme(pane, w.cx.tokens, w.cx.allocator);
+    const open = try w.scope.createSignal(bool, true);
+    const menu = try ui.widgets.Popover(.{ .open = open, .trigger = .manual, .enter_transition = .none, .exit_transition = .none, .width = 180 }).mount(w.scope, w.cx);
+    // Place the virtual trigger clear of the pane so the same-level overlap
+    // compensation does not replace the menu fill when its owner changes.
+    menu.wrapper.setStyleInline(w.cx.allocator, .{ .position = .absolute, .inset = .{ .left = .{ .px = 970 }, .top = .{ .px = 160 } } });
+    try w.cx.root.?.appendChild(w.cx.allocator, menu.wrapper);
+    const Source = struct {
+        node: ?*ui.Node,
+        fn resolve(raw: *anyopaque) ?*ui.Node {
+            const source: *@This() = @ptrCast(@alignCast(raw));
+            return source.node;
+        }
+    };
+    var session = Source{ .node = pane };
+    try materials.Policy.mountWithOwner(w.cx, w.scope, .{
+        .trigger_id = menu.trigger.id,
+        .context = &session,
+        .resolve = Source.resolve,
+    });
+    try menu.content.appendChild(w.cx.allocator, try ui.text(w.cx, "Menu", .{}));
+    for ([_]f32{ 100, 50, 0, 75 }) |percent| {
+        _ = theme.setMaterialParameters(percent, 12);
+        w.frame();
+        try std.testing.expectEqual(theme.baseColors().terminal.withAlpha(theme.layerAlpha(1)), pane.getBackground());
+        if (pane.style.glass_params()) |glass| try std.testing.expect(glass.glass_tint == null);
+        try std.testing.expectEqual(theme.layerBackground(2), menu.chrome.getBackground());
+        try std.testing.expect(menu.chrome.style.glass_params().?.glass_tint == null);
+    }
+    session.node = null;
+    w.frame();
+    try std.testing.expectEqual(theme.layerBackground(1), menu.chrome.getBackground());
+    session.node = pane;
+    open.set(false);
+    w.frame();
+    const owner = try ui.box(w.cx, .{ .width = .fill(), .height = .fill() }, .{});
+    materials.card(owner, .overlay);
+    w.cx.detachChild(w.cx.root.?, pane);
+    try w.cx.root.?.appendChild(w.cx.allocator, owner);
+    try owner.appendChild(w.cx.allocator, pane);
+    open.set(true);
+    w.frame();
+    try std.testing.expectEqual(theme.layerAlpha(2), pane.getBackground().a);
+    try std.testing.expectEqual(theme.layerBackground(3), menu.chrome.getBackground());
 }
 
 test "floating material follows portaled owners rather than widget kinds" {

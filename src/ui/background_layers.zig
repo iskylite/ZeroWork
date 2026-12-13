@@ -7,6 +7,7 @@ const geometry = @import("../config/background_geometry.zig");
 const repeat = @import("background_repeat.zig");
 pub const Image = struct { id: u32, width: u32, height: u32, repeating: ?repeat.Texture = null };
 const theme = @import("app_theme.zig");
+const layer_materials = @import("layer_materials.zig");
 
 /// Compatibility for foreground rebuilders: global material has no surface nodes.
 pub fn isSurface(_: *const ui.Node) bool {
@@ -72,7 +73,8 @@ pub const View = struct {
     fn collectGroupPanes(allocator: std.mem.Allocator, node: *ui.Node, result: *std.ArrayList(*ui.Node)) !void {
         if (node.style.display == .none) return;
         if (std.mem.startsWith(u8, node.meta.ownership.meta.test_id orelse "", "groups.pane.") and !std.mem.eql(u8, node.meta.ownership.meta.test_id orelse "", "groups.pane.header")) {
-            try result.append(allocator, node);
+            // A floating pane already receives its fill from the material policy.
+            if (!layer_materials.isFloatingTerminal(node)) try result.append(allocator, node);
             return;
         }
         for (node.children.items) |child| try collectGroupPanes(allocator, child, result);
@@ -433,7 +435,7 @@ test "global material publication updates retained popup blur including zero wit
     }
 }
 
-test "group canvas paints only member cards and exposes the window in gutters" {
+test "group canvas paints only tiled cards and exposes the window in gutters" {
     const previous = theme.currentName();
     defer theme.select(previous);
     theme.select(.dark);
@@ -485,6 +487,25 @@ test "group canvas paints only member cards and exposes the window in gutters" {
         try std.testing.expectEqual(@as(u8, 255), paint.getBackground().a);
         try std.testing.expectEqual(@as(f32, 11), paint.style.effectiveRadius());
     }
+    // Floating the first pane must move the remaining canvas fill to the second pane.
+    const moved_pane = group.children.items[0];
+    layer_materials.card(moved_pane, .floating_terminal);
+    _ = View.syncShell(view, 0, false);
+    cx.layout();
+    try std.testing.expectEqual(.none, view.shell_paints[2].?.style.display);
+    try std.testing.expectEqual(.none, view.group_paints.items[1].style.display);
+    try std.testing.expectEqual(second, view.group_paints.items[0].globalRect());
+    try std.testing.expectEqual(theme.baseColors().terminal, view.group_paints.items[0].getBackground());
+
+    moved_pane.meta.ownership.meta.component_name = null;
+    @import("shell_styles.zig").markGlass(moved_pane);
+    _ = View.syncShell(view, 0, false);
+    cx.layout();
+    try std.testing.expectEqual(.flex, view.group_paints.items[1].style.display);
+    try std.testing.expectEqual(first, view.group_paints.items[0].globalRect());
+    try std.testing.expectEqual(second, view.group_paints.items[1].globalRect());
+    try std.testing.expectEqual(idle, view.group_paints.items[0].getBackground());
+
     const wide = ui.Color.rgb(9, 15, 26);
     sources[2].setStyleInline(a, .{ .corner_radius = 14 });
     view.setTerminalP3Backing(wide);

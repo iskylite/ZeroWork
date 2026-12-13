@@ -48,10 +48,11 @@ pub fn pane(tokens: *const ui.ThemeTokens) ui.BoxStyle {
 // Reapply only paint on theme changes to preserve the user's floating bounds.
 pub fn floatingPaneTheme(node: *ui.Node, _: *const ui.ThemeTokens, allocator: @import("std").mem.Allocator) void {
     const glass: ?ui.GlassParams = if (theme.surfaceStyle() == .use_theme) null else theme.floatingTerminalGlass();
-    const alpha: u8 = if (glass == null) 255 else 224;
+    @import("layer_materials.zig").card(node, .floating_terminal);
     shell.applyGlass(allocator, node, glass);
     node.setStyleInline(allocator, .{
-        .background = theme.baseColors().terminal.withAlpha(alpha),
+        // Seed the first frame. The material policy resolves depth and overlap.
+        .background = theme.baseColors().terminal.withAlpha(theme.layerAlpha(1)),
         .shadow = shell.terminalShadow(true),
         .border = shell.workspaceBorder(),
         .inset_shadow = shell.workspaceHighlight(),

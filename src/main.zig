@@ -12605,6 +12605,14 @@ const MenuHost = struct {
         }
     }
 
+    fn materialOwner(raw: *anyopaque) ?*ui.Node {
+        const self: *MenuHost = @ptrCast(@alignCast(raw));
+        if (self.state.open != .terminal) return null;
+        const owner = self.captured_owner orelse return null;
+        const workspace = self.workspace orelse return null;
+        return if (owner == .session) workspace.overlayOwner(owner.session) else null;
+    }
+
     fn popoverAnchor(raw: *anyopaque) ui.widgets.popover.AnchorRect {
         const self: *MenuHost = @ptrCast(@alignCast(raw));
         const host = self.state.open == .host_asset;
@@ -16394,7 +16402,7 @@ const AppNavHost = struct {
         for (workspace.host_rows.items) |row| self.paintHostArtwork(row.view.dot);
         for (workspace.tabs.items) |tab| if (tab.solo_header) |header| self.paintHostArtwork(@import("ui/workspace.zig").Workspace.paneLogo(header));
         for (workspace.group_views.items) |view| for (view.panes.items) |pane| {
-            if (pane.node.children.items.len > 0) self.paintHostArtwork(@import("ui/workspace.zig").Workspace.paneLogo(pane.node.children.items[0]));
+            if (@import("ui/workspace.zig").Workspace.paneHeader(pane.node)) |header| self.paintHostArtwork(@import("ui/workspace.zig").Workspace.paneLogo(header));
         };
         for (workspace.tab_nodes.items) |tab| self.paintTabArtwork(tab.type_icon, tab.icon_asset);
         if (self.session_menu) |menu| if (menu.isOpen()) {
@@ -20105,7 +20113,11 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     _ = try @import("ui/retained_panel.zig").Panel.mount(cx, scope, panel_parent, settings_panel);
     ai_host.retained_panel = try @import("ui/retained_panel.zig").Panel.mount(cx, scope, panel_parent, ai_panel);
     _ = try FloatingSurface.Surface.mount(cx, scope, ai_panel, .{ .coverage = ai_card_box });
-    try @import("ui/layer_materials.zig").Policy.mount(cx, scope);
+    try @import("ui/layer_materials.zig").Policy.mountWithOwner(cx, scope, .{
+        .trigger_id = menu_popover.trigger.id,
+        .context = menu_host,
+        .resolve = MenuHost.materialOwner,
+    });
     if (app_config.value.ui.materials.background.enabled) {
         const startup = try @import("ui/startup_view.zig").View.mount(cx, scope);
         try root.appendChild(cx.allocator, startup.root);

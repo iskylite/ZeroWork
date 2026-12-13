@@ -555,11 +555,6 @@ const modern_dual_blur = struct {
     pub const coarse_weight: f32 = 0.28;
 };
 
-/// A floating menu can sit over arbitrary dark content, where the modern
-/// halving alone leaves too little veil for its own text. layer_materials
-/// raises it further over dark variable backdrops.
-const modern_popover_alpha_floor: u8 = 204;
-
 /// Cap for the chroma restored against the veil; beyond it the boost clips.
 const max_backdrop_saturation: f32 = 1.6;
 
@@ -675,7 +670,6 @@ fn glass(layer: GlassLayer) ui.GlassParams {
     switch (surfaceStyle()) {
         .modern => {
             result.glass_tint = result.glass_tint.?.withAlpha(result.glass_tint.?.a / 2);
-            if (layer == .popover) result.glass_tint = result.glass_tint.?.withAlpha(@max(result.glass_tint.?.a, modern_popover_alpha_floor));
             // The plate calibrates its rim and bevel at full intensity; below 1
             // the shader gates the rim alpha and the edge refraction.
             result.glass_intensity = 1.0;
@@ -712,6 +706,12 @@ fn glass(layer: GlassLayer) ui.GlassParams {
             result.refraction_level = 0;
             result.warp_gain = 0;
         },
+    }
+    // Zenit attenuates the node fill even for a transparent non-null tint.
+    // Let the layer policy supply the only coat, including overlap patches.
+    if (layer == .floating_pane or layer == .popover or layer == .toast) {
+        result.glass_tint = null;
+        result.backdrop_saturation = 1;
     }
     if (layer == .sidebar and surfaceStyle() != .use_theme) result.specular_opacity *= 0.55;
     if (!window_active) switch (layer) {
@@ -751,7 +751,7 @@ pub fn floatingTerminalGlass() ui.GlassParams {
     result.blur_level = 1;
     result.lens_edge_blur = 0.85;
     result.backdrop_saturation = 1;
-    result.glass_tint = baseColors().terminal.withAlpha(236);
+    result.glass_tint = null;
     return result;
 }
 pub fn chromeIslandGlass() ui.GlassParams {
@@ -831,13 +831,15 @@ test "workspace glass layers use bounded optics and active-window retreat" {
         try std.testing.expectEqual(if (index == 0) rim * 0.55 else rim, layer.specular_opacity);
         try std.testing.expectEqual(@as(f32, 0.5), layer.bezel_width);
         try std.testing.expect(layer.lens_bezel_px >= 10 and layer.lens_height_px > 0 and layer.lens_base_px > 0);
-        if (index < 2) try std.testing.expectEqual(@as(f32, 1), layer.backdrop_saturation) else try std.testing.expect(layer.backdrop_saturation > 1.0 and layer.backdrop_saturation <= max_backdrop_saturation);
+        if (index == 2 or index == 3) {
+            try std.testing.expect(layer.backdrop_saturation > 1.0 and layer.backdrop_saturation <= max_backdrop_saturation);
+        } else try std.testing.expectEqual(@as(f32, 1), layer.backdrop_saturation);
     }
     try std.testing.expectEqual(@as(f32, 1.0), sidebarGlass().backdrop_blur);
     try std.testing.expectEqual(@as(f32, 0), sidebarGlass().blur_level);
     try std.testing.expectEqual(@as(f32, 1.0), contentCardGlass().backdrop_blur);
     try std.testing.expectEqual(@as(f32, 0), contentCardGlass().blur_level);
-    try std.testing.expectEqual(modern_popover_alpha_floor, popoverGlass().glass_tint.?.a);
+    try std.testing.expect(popoverGlass().glass_tint == null);
     try std.testing.expectEqual(@as(u8, 0), sidebarGlass().glass_tint.?.a);
     try std.testing.expectEqual(@as(u8, 0), contentCardGlass().glass_tint.?.a);
     // Dialogs use dual-scale blur. Workspace cards use a single radius.
@@ -890,7 +892,7 @@ test "workspace glass leaves tint and blur to the canvas and protects floating t
                         try std.testing.expect(tiled.specular_opacity > sidebarGlass().specular_opacity);
                         try std.testing.expectEqual(tiled.specular_opacity, raised.specular_opacity);
                         try std.testing.expectEqual(tiled.refraction_level, raised.refraction_level);
-                        try std.testing.expectEqual(tiled.glass_tint.?.withAlpha(236), raised.glass_tint.?);
+                        try std.testing.expect(raised.glass_tint == null);
                         try std.testing.expect(!raised.capture_current_target and raised.blur_level == 1);
                     }
                 }
