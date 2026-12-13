@@ -188,7 +188,7 @@ pub fn tabCapsuleCoat() ui.Color {
 pub fn body(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{ .width = .fill(), .height = .fill(), .flex = 1, .min_height = 0, .direction = .row, .gap = layoutMetrics().gap };
 }
-// A quiet contour outside the optical highlight keeps adjacent cards distinct
+// A single contour keeps adjacent cards distinct
 // even over a pale wallpaper. Preserve the matte and high-contrast palettes.
 pub fn workspaceBorder() ui.Border {
     const radius = layoutMetrics().card_radius;
@@ -208,26 +208,24 @@ pub fn workspaceHighlight() @typeInfo(@FieldType(ui.BoxStyle, "inset_shadow")).o
 
 pub fn sidebar(_: *const ui.ThemeTokens) ui.BoxStyle {
     const c = theme.current();
+    return .{ .shadow = workspaceShadow(), .width = .{ .px = sidebar_width }, .height = .fill(), .flex_shrink = 0, .direction = .column, .background = c.surface_1, .glass = theme.sidebarGlass(), .border = workspaceBorder(), .inset_shadow = cardHighlight(), .overflow = .hidden };
+}
+fn workspaceShadow() ui.Shadow {
     var shadow = cardShadow();
-    var highlight = workspaceHighlight();
-    if (!ui.a11y.preferences.increaseContrast()) {
-        shadow.color.a /= 2;
-        shadow.offset_y = 1;
-        highlight.color.a /= 2;
-    }
-    return .{ .shadow = shadow, .width = .{ .px = sidebar_width }, .height = .fill(), .flex_shrink = 0, .direction = .column, .background = c.surface_1, .glass = theme.sidebarGlass(), .border = workspaceBorder(), .inset_shadow = highlight, .overflow = .hidden };
+    shadow.offset_y = 1;
+    if (!ui.a11y.preferences.increaseContrast()) shadow.color.a /= 2;
+    return shadow;
 }
 pub fn terminalShadow(raised: bool) ui.Shadow {
     const dark = theme.currentName() == .dark;
     const shadow = theme.current().shadow;
     if (raised) return .{ .blur = 26, .offset_y = 10, .color = shadow.withAlpha(@max(shadow.a, if (dark) @as(u8, 112) else 59)) };
-    if (theme.isDefaultDark()) return .{ .blur = 4, .offset_y = 2, .color = shadow.withAlpha(115) };
-    return .{ .blur = if (dark) 12 else 8, .offset_y = if (dark) 4 else 3, .color = shadow.withAlpha(@max(shadow.a, 46)) };
+    return workspaceShadow();
 }
 pub fn pane(_: *const ui.ThemeTokens) ui.BoxStyle {
     const c = theme.current();
     const opacity: u8 = @intCast((@as(u16, c.surface_1.a) * 235 + 127) / 255);
-    return .{ .width = .fill(), .height = .fill(), .min_width = 0, .min_height = 0, .direction = .column, .background = c.terminal.withAlpha(opacity), .glass = theme.contentCardGlass(), .border = workspaceBorder(), .inset_shadow = workspaceHighlight(), .shadow = terminalShadow(false), .overflow = .hidden, .overflow_hidden = true };
+    return .{ .width = .fill(), .height = .fill(), .min_width = 0, .min_height = 0, .direction = .column, .background = c.terminal.withAlpha(opacity), .glass = theme.contentCardGlass(), .border = workspaceBorder(), .inset_shadow = cardHighlight(), .shadow = terminalShadow(false), .overflow = .hidden, .overflow_hidden = true };
 }
 pub fn status(_: *const ui.ThemeTokens) ui.BoxStyle {
     const c = theme.current();
@@ -339,10 +337,12 @@ test "workspace shell density preserves glass hierarchy and terminal insets" {
     try std.testing.expectEqual(@as(u8, 0), wash.multi_gradient.?.stops[2].color.a);
     try std.testing.expectEqual(@as(f32, 12), pane(tokens).border.?.radius);
     try std.testing.expectEqual(sidebar(tokens).border, pane(tokens).border);
-    try std.testing.expect(pane(tokens).border.?.width > 0 and pane(tokens).inset_shadow.?.color.a > 0);
+    try std.testing.expect(pane(tokens).border.?.width > 0);
+    try std.testing.expectEqual(@as(u8, 0), pane(tokens).inset_shadow.?.color.a);
     try std.testing.expectEqual(ui.Padding{ .left = -8, .right = -8 }, gripMargin());
     try std.testing.expectEqual(ui.Padding{ .left = 11, .right = 11, .top = 4, .bottom = 4 }, @import("terminal_styles.zig").contentPadding(false));
-    try std.testing.expect(sidebar(tokens).inset_shadow.?.color.a < pane(tokens).inset_shadow.?.color.a);
+    try std.testing.expectEqual(sidebar(tokens).inset_shadow, pane(tokens).inset_shadow);
+    try std.testing.expectEqual(sidebar(tokens).shadow, pane(tokens).shadow);
     const active_lens = @import("workspace_tab_styles.zig").tab(120, true, false);
     try std.testing.expect(active_lens.glass == null);
     try std.testing.expectEqual(@as(f32, 0.65), active_lens.border.?.width);
