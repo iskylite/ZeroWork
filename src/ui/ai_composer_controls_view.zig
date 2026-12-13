@@ -67,7 +67,6 @@ pub const Snapshot = struct {
     execution_mode_override: ?ExecutionMode = null,
     session_retention_override: ?SessionRetention = null,
     effort: ?Effort = null,
-    effort_fallback_from: ?Effort = null,
     thinking: ?bool = null,
     attachments: AttachmentState = .{},
     workspace: ?WorkspaceTicket = null,
@@ -112,7 +111,7 @@ pub fn effortLabel(value: Effort) []const u8 {
     };
 }
 const Model = struct { key: ModelKey, enabled: bool, context_window: u32, context_discovered: bool, reasoning: bool, toggle: bool, thinking_default: ?bool, vision: bool, efforts: [7]bool };
-const Projection = struct { owner: Owner, revision: u64, models: []const Model, current: ?ModelKey, model_selection_required: bool, default_model_status: DefaultStatus, permission: PermissionMode, allow_auto_permission: bool, global_execution_mode: ExecutionMode, global_session_retention: SessionRetention, execution_mode_override: ?ExecutionMode, session_retention_override: ?SessionRetention, effort: ?Effort, effort_fallback_from: ?Effort, thinking: ?bool, attachments: AttachmentState, workspace: ?WorkspaceTicket, usage: ?Usage, editable: bool, swarm_mode: ?@import("../ai/swarm_mode.zig").Mode, inventory_authorized: bool, inventory_conversation_id: ?identity.ConversationId, config_hash: u64 };
+const Projection = struct { owner: Owner, revision: u64, models: []const Model, current: ?ModelKey, model_selection_required: bool, default_model_status: DefaultStatus, permission: PermissionMode, allow_auto_permission: bool, global_execution_mode: ExecutionMode, global_session_retention: SessionRetention, execution_mode_override: ?ExecutionMode, session_retention_override: ?SessionRetention, effort: ?Effort, thinking: ?bool, attachments: AttachmentState, workspace: ?WorkspaceTicket, usage: ?Usage, editable: bool, swarm_mode: ?@import("../ai/swarm_mode.zig").Mode, inventory_authorized: bool, inventory_conversation_id: ?identity.ConversationId, config_hash: u64 };
 // Discovery provenance changes authority/configuration, but does not change a
 // model row when all resolved capabilities and displayed values are identical.
 fn modelRowsEql(a: Projection, b: Projection) bool {
@@ -153,7 +152,7 @@ const Owned = struct {
             value.parts = parts;
         }
         const current = if (snapshot.current) |key| try cloneKey(a, key) else null;
-        return .{ .arena = arena, .value = .{ .owner = snapshot.owner, .revision = snapshot.revision, .models = try models.toOwnedSlice(a), .current = current, .model_selection_required = snapshot.model_selection_required, .default_model_status = snapshot.default_model_status, .permission = snapshot.permission, .allow_auto_permission = snapshot.allow_auto_permission, .global_execution_mode = snapshot.global_execution_mode, .global_session_retention = snapshot.global_session_retention, .execution_mode_override = snapshot.execution_mode_override, .session_retention_override = snapshot.session_retention_override, .effort = snapshot.effort, .effort_fallback_from = snapshot.effort_fallback_from, .thinking = snapshot.thinking, .attachments = snapshot.attachments, .workspace = snapshot.workspace, .usage = usage, .editable = snapshot.editable, .swarm_mode = snapshot.swarm_mode, .inventory_authorized = snapshot.inventory_authorized, .inventory_conversation_id = snapshot.inventory_conversation_id, .config_hash = hash.final() } };
+        return .{ .arena = arena, .value = .{ .owner = snapshot.owner, .revision = snapshot.revision, .models = try models.toOwnedSlice(a), .current = current, .model_selection_required = snapshot.model_selection_required, .default_model_status = snapshot.default_model_status, .permission = snapshot.permission, .allow_auto_permission = snapshot.allow_auto_permission, .global_execution_mode = snapshot.global_execution_mode, .global_session_retention = snapshot.global_session_retention, .execution_mode_override = snapshot.execution_mode_override, .session_retention_override = snapshot.session_retention_override, .effort = snapshot.effort, .thinking = snapshot.thinking, .attachments = snapshot.attachments, .workspace = snapshot.workspace, .usage = usage, .editable = snapshot.editable, .swarm_mode = snapshot.swarm_mode, .inventory_authorized = snapshot.inventory_authorized, .inventory_conversation_id = snapshot.inventory_conversation_id, .config_hash = hash.final() } };
     }
     fn appendModel(a: std.mem.Allocator, models: *std.ArrayList(Model), hash: *std.hash.Wyhash, id: []const u8, kind: config.ProviderKind, endpoint: []const u8, enabled: bool, value: config.AiModel) !void {
         const key: ModelKey = .{ .provider_id = id, .model_id = value.id };
@@ -294,6 +293,7 @@ pub const View = struct {
     usage_scope: ?*ui.Scope = null,
     ring: *ui.Node = undefined,
     model_brand: *ui.Node = undefined,
+    model_truncated: *ui.Signal(bool) = undefined,
     model_hint_label: *ui.Node = undefined,
     model_brand_hash: ?u64 = null,
     model_has_effort: bool = false,
@@ -401,7 +401,8 @@ pub const View = struct {
         self.ordinary_spacer = try ui.spacer(cx);
         try self.root.appendChild(cx.allocator, self.ordinary_spacer);
         try self.root.appendChild(cx.allocator, try self.mountSelectorHint(4));
-        const model_hint = try @import("control_hint.zig").mount(cx, scope, self.buttons[2], "选择模型", .{ .id = "ai.composer.model.tooltip", .layout = S.selectorHint(), .width = 320, .wrap = .char });
+        self.model_truncated = try scope.createSignal(bool, false);
+        const model_hint = try @import("control_hint.zig").mount(cx, scope, self.buttons[2], "选择模型", .{ .id = "ai.composer.model.tooltip", .enabled = self.model_truncated, .layout = S.selectorHint(), .width = 320, .wrap = .char });
         self.model_hint_label = model_hint.content.children.items[0];
         self.selector_wrappers[2] = model_hint.wrapper;
         try self.root.appendChild(cx.allocator, model_hint.wrapper);
@@ -1395,14 +1396,9 @@ pub const View = struct {
         self.effort_area.setDisplay(if (!self.disabled[3].peek()) .flex else .none);
         self.effort_name.setDisplay(.flex);
         const effort_text = if (current == null or !current.?.enabled) "模型未就绪" else if (!current.?.reasoning) "不支持推理" else if (current.?.toggle and !any_effort) (if (source.?.thinking == null and current.?.thinking_default == null) "模型默认" else if (thinking_enabled) "思考开" else "思考关") else if (!any_effort) "推理未开放" else if (effort) |value| if (current.?.efforts[@backingInt(value)]) effortLabel(value) else "档位不支持" else "模型默认";
-        var fallback_label: [80]u8 = undefined;
-        const display_effort = if (effort != null and source.?.effort_fallback_from != null and any_effort)
-            try std.fmt.bufPrint(&fallback_label, "{s} · 已回落", .{effort_text})
-        else
-            effort_text;
         self.effort_title.setDisplay(if (!self.disabled[3].peek()) .flex else .none);
-        try self.effort_name.setTextContent(self.cx.allocator, if (std.mem.eql(u8, effort_text, "模型默认")) "跟随模型默认" else if (current != null and current.?.enabled and current.?.reasoning and !current.?.toggle and !any_effort) "未开放思考开关或推理档位" else display_effort);
-        try self.labels[3].?.setTextContent(self.cx.allocator, display_effort);
+        try self.effort_name.setTextContent(self.cx.allocator, if (std.mem.eql(u8, effort_text, "模型默认")) "跟随模型默认" else if (current != null and current.?.enabled and current.?.reasoning and !current.?.toggle and !any_effort) "未开放思考开关或推理档位" else effort_text);
+        try self.labels[3].?.setTextContent(self.cx.allocator, effort_text);
         self.model_has_effort = !unavailable and current != null and current.?.reasoning;
         if (self.buttons[2].behavior.interaction.a11y) |*attrs| attrs.value_text = if (self.model_has_effort) self.labels[3].?.getText().?.content else null;
         var selected_choice: ?usize = null;
@@ -1539,14 +1535,17 @@ pub const View = struct {
         const cx = self.cx;
         const usage_text = S.selectorTextWidth(cx, self.labels[4].?.getText().?.content);
         const execution_text = S.selectorTextWidth(cx, self.labels[5].?.getText().?.content);
+        const model_text = self.labels[2].?.getText().?;
+        const model_width = cx.text.measureTextWidth(model_text.content, model_text.font_size, model_text.font_weight, false);
         const plan = S.toolbarLayout(row_width, .{
-            .model = S.selectorTextWidth(cx, self.labels[2].?.getText().?.content),
+            .model = @ceil(model_width),
             .effort = if (self.model_has_effort) S.selectorTextWidth(cx, self.labels[3].?.getText().?.content) else 0,
             .execution = execution_text,
             .usage = usage_text,
             .branded = self.model_brand.children.items.len != 0,
             .mode_visible = self.source != null and self.source.?.value.swarm_mode != null,
         });
+        self.model_truncated.set(model_width > plan.model_name);
         if (self.toolbar_layout) |previous| if (std.meta.eql(previous, plan)) return false;
         self.toolbar_layout = plan;
         if (self.root.style.gap != plan.gap) self.root.setStyleInline(cx.allocator, .{ .gap = plan.gap });
@@ -1738,7 +1737,7 @@ fn controlsEql(first: Projection, second: Projection) bool {
     return projectionEql(one, two);
 }
 fn projectionEql(first: Projection, second: Projection) bool {
-    return first.owner.eql(second.owner) and first.revision == second.revision and first.config_hash == second.config_hash and optionalKeyEql(first.current, second.current) and first.model_selection_required == second.model_selection_required and first.default_model_status == second.default_model_status and first.permission == second.permission and first.allow_auto_permission == second.allow_auto_permission and first.global_execution_mode == second.global_execution_mode and first.global_session_retention == second.global_session_retention and first.execution_mode_override == second.execution_mode_override and first.session_retention_override == second.session_retention_override and first.effort == second.effort and first.effort_fallback_from == second.effort_fallback_from and first.thinking == second.thinking and std.meta.eql(first.attachments, second.attachments) and WorkspaceTicket.same(first.workspace, second.workspace) and first.editable == second.editable and first.swarm_mode == second.swarm_mode and first.inventory_authorized == second.inventory_authorized and std.meta.eql(first.inventory_conversation_id, second.inventory_conversation_id) and usageEql(first.usage, second.usage);
+    return first.owner.eql(second.owner) and first.revision == second.revision and first.config_hash == second.config_hash and optionalKeyEql(first.current, second.current) and first.model_selection_required == second.model_selection_required and first.default_model_status == second.default_model_status and first.permission == second.permission and first.allow_auto_permission == second.allow_auto_permission and first.global_execution_mode == second.global_execution_mode and first.global_session_retention == second.global_session_retention and first.execution_mode_override == second.execution_mode_override and first.session_retention_override == second.session_retention_override and first.effort == second.effort and first.thinking == second.thinking and std.meta.eql(first.attachments, second.attachments) and WorkspaceTicket.same(first.workspace, second.workspace) and first.editable == second.editable and first.swarm_mode == second.swarm_mode and first.inventory_authorized == second.inventory_authorized and std.meta.eql(first.inventory_conversation_id, second.inventory_conversation_id) and usageEql(first.usage, second.usage);
 }
 fn usageEql(first: ?Usage, second: ?Usage) bool {
     const one = first orelse return second == null;

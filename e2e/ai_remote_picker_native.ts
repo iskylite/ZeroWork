@@ -67,7 +67,9 @@ try{
   const n=await visible(id);await h.mouseMove(n.rect.x+n.rect.w/2,n.rect.y+n.rect.h/2);
   assert.equal(flat(await visible(tipId)).map(n=>n.text??'').join(''),expected);await h.sleep(220);assert((await h.screenshot(join(out,tipId+'.png'))).ok);await h.mouseMove(20,20);
  };
- await hoverText('ai.composer.model','ai.composer.model.tooltip','未配置模型');
+ const modelButton=await visible('ai.composer.model');
+ await h.mouseMove(modelButton.rect.x+modelButton.rect.w/2,modelButton.rect.y+modelButton.rect.h/2);
+ await h.sleep(650);assert.equal((await actual('ai.composer.model.tooltip')).length,0);await h.mouseMove(20,20);
  const setPath=async(path:string)=>{await click('ai.remote.path');await h.key('a',{cmd:true});await h.type_(path);await h.key('return')};
  await click('ai.prompt');await h.type_('检查 ');await h.type_('/');await h.sleep(200);
  assert.equal((await h.inputState('ai.prompt')).buffer,'检查 /');

@@ -87,6 +87,10 @@ const send = async (effort: string, model = 'reasoner') => {
 const report: any = {status: 'running', checks: []};
 try {
     await launch(); await click('workspace.empty.local'); await visible('terminal.surface'); await click('ai.strip');
+    const model = await visible('ai.composer.model');
+    await h.mouseMove(model.rect.x + model.rect.w / 2, model.rect.y + model.rect.h / 2);
+    await h.sleep(650);
+    assert(!(await h.query('ai.composer.model.tooltip')).some(shown), 'short model names need no tooltip');
     await expectEffort('低'); await h.key('escape');
     const first = flat(await h.query('tabs.strip')).find(n => /^tabs\.tab\.\d+$/.test(n.test_id ?? '')).test_id;
     await newLocal(); await expectEffort('低');
@@ -136,7 +140,8 @@ try {
     await h.key('escape'); await newConversation(); await menu();
     const limited = await h.waitFor(async () => (await h.query('ai.model.option')).find(n => shown(n) && flat(n).some(node => node.text === 'limited-reasoner')) ?? null, 10000);
     assert((await h.clickAt(limited.rect.x + limited.rect.w / 2, limited.rect.y + limited.rect.h / 2)).ok);
-    await expectEffort('中 · 已回落');
+    await expectEffort('中');
+    assert(!flat(await visible('ai.composer.model')).some(n => n.text?.includes('已回落')));
     assert((await h.screenshot(join(out, 'effort-fallback.png'))).ok);
     await send('medium', 'limited-reasoner');
     assert(/default_effort\s*=\s*"high"/.test(await readFile(configPath, 'utf8')));
