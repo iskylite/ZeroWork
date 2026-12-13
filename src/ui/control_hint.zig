@@ -3,6 +3,28 @@ const std = @import("std");
 const ui = @import("ui");
 const theme = @import("app_theme.zig");
 
+const keys = @import("../config/keybindings.zig");
+
+pub const Shortcut = struct {
+    map: *const keys.Map,
+    action: keys.Action,
+    label: []const u8,
+
+    // Read the current binding each time the tooltip opens, including after
+    // preferences change without remounting the control.
+    pub fn bind(self: Shortcut, scope: *ui.Scope, tip: ui.widgets.TooltipResult, text: *ui.Signal([]const u8)) !void {
+        const owner = tip.wrapper.meta.ownership.scope.scope orelse scope;
+        try owner.createEffect(.{ .shortcut = self, .open = tip.open.?, .text = text }, struct {
+            fn update(ctx: anytype) void {
+                if (!ctx.open.get()) return;
+                var buffer: [160]u8 = undefined;
+                const s = ctx.shortcut;
+                ctx.text.set(keys.hint(s.label, s.map.get(s.action), &buffer));
+            }
+        }.update);
+    }
+};
+
 pub const Options = struct {
     /// Optional test id for the hint content; omit when the control already
     /// carries the identity and the hint only repeats its name.
@@ -140,7 +162,12 @@ pub fn attach(cx: *ui.Cx, scope: *ui.Scope, control: *ui.Node, text: anytype, op
     const siblings = parent.children.items;
     const index = std.mem.indexOfScalar(*ui.Node, siblings, control) orelse return error.UnmountedControl;
     const next: ?*ui.Node = if (index + 1 < siblings.len) siblings[index + 1] else null;
-    const tip = try mount(cx, scope, control, text, options);
+    const tip = if (@TypeOf(text) == Shortcut) blk: {
+        const label = try scope.createText(text.label, .{});
+        const result = try mount(cx, scope, control, label, options);
+        try text.bind(scope, result, label);
+        break :blk result;
+    } else try mount(cx, scope, control, text, options);
     try parent.insertChildBefore(cx.allocator, tip.wrapper, next);
     return tip.wrapper;
 }

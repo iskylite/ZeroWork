@@ -17,6 +17,7 @@ pub fn mount(cx: *ui.Cx, scope: *ui.Scope, slot: *ui.Node, id: []const u8, empty
     button.meta.ownership.meta.test_id = id;
     button.applyTransition(cx.allocator, &(comptime ui.transition("background 160ms ease")));
     try slot.appendChild(cx.allocator, button);
+    _ = try @import("control_hint.zig").attach(cx, scope, button, "新建连接 ⌘N", .{ .layout = .{ .width = .fill(), .height = .fill() } });
     try scope.createEffect(.{ .cx = cx, .button = button, .base = base, .interaction = interaction, .tint = tint, .empty = empty, .disabled = disabled, .hovered = try ui.hooks.useHover(scope, button), .pressed = try ui.hooks.usePressed(scope, cx, button), .focused = (try ui.hooks.useFocusState(scope, cx, button)).visible, .publication = try cx.themeSignal(scope), .a11y = try cx.a11yPreferencesSignal(scope) }, struct {
         fn paint(ctx: anytype) void {
             _ = ctx.publication.get();

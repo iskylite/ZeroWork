@@ -146,7 +146,7 @@ try {
     assert(!(await h.query('socks.info.address')).some(visible));
     await click('socks.info.close');
     stage = 'show the saved web origin in Quick Connect';
-    await h.key('p', {cmd: true});
+    await h.key('o', {cmd: true, shift: true});
     await fill('quick.query', 'Owned direct web');
     await find('quick.saved.endpoint', node => content(node).includes(new URL(ready.direct).origin));
     await click('quick.close');

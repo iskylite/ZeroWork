@@ -368,7 +368,8 @@ test "catalog has unique stable ids and chords across every source" {
 }
 
 test "catalog reflects the updated default shortcuts" {
-    try std.testing.expectEqual(ActionId.quick_connect, fromShortcut(.{ .key = .p }).?);
+    try std.testing.expectEqual(ActionId.quick_connect, fromShortcut(.{ .key = .o, .shift = true }).?);
+    try std.testing.expect(fromShortcut(.{ .key = .p }) == null);
     try std.testing.expectEqual(ActionId.open_completion, fromShortcut(.{ .key = .i }).?);
     try std.testing.expect(descriptor(.toggle_broadcast).default_chord == null);
     try std.testing.expectEqual(keys.Action.broadcast, descriptor(.toggle_broadcast).shortcut_action.?);

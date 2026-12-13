@@ -367,6 +367,7 @@ test "global material composites opaque shell fills before applying canvas trans
     }
     try view.bindShell(sources);
     const entry = try ui.box(cx, @import("ai_strip_styles.zig").lip(theme.widgetTheme(theme.currentName())), .{});
+    const entry_alpha = entry.getBackground().a;
     try view.root.appendChild(cx.allocator, entry);
     var materials: material.Materials = .{ .background = .{ .enabled = true, .path = "/fixture", .fit = .fit } };
     for (std.enums.values(theme.Name)) |name| {
@@ -381,7 +382,7 @@ test "global material composites opaque shell fills before applying canvas trans
             cx.layout();
             try std.testing.expectEqual(1 - percent / 100, view.veil.getOpacity());
             try std.testing.expect(view.veil.style.composited_group());
-            try std.testing.expectEqual(@as(u8, 88), entry.getBackground().a);
+            try std.testing.expectEqual(entry_alpha, entry.getBackground().a);
             try std.testing.expect(!entry.style.glass_params().?.capture_current_target);
             try std.testing.expect(entry.style.backdrop_blur() > 0);
             for (sources, view.shell_paints[0..4], 0..) |source, paint, index| {

@@ -109,7 +109,7 @@ pub const View = struct {
         try history_heading.appendChild(cx.allocator, self.history_title);
         const history_close = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.x, .icon_size = 14, .a11y_label = "关闭会话历史", .base_style = S.rowAction(), .on_click = cx.on(View, self, closeHistory) }).mount(scope, cx);
         history_close.meta.ownership.meta.test_id = "ai.history.close";
-        const history_close_hint = try @import("control_hint.zig").mount(cx, scope, history_close, "关闭会话历史", .{ .id = "ai.history.close.tooltip", .visible = self.history_open });
+        const history_close_hint = try @import("control_hint.zig").mount(cx, scope, history_close, "关闭会话历史（Esc）", .{ .id = "ai.history.close.tooltip", .visible = self.history_open });
         try history_heading.appendChild(cx.allocator, history_close_hint.wrapper);
         try history_modal.body.appendChild(cx.allocator, history_heading);
         self.history_status = try ui.textStyled(cx, detailStyle, "只读查看");
@@ -402,7 +402,7 @@ pub const View = struct {
         close.meta.ownership.meta.test_id = "ai.sessions.close";
         try heading.appendChild(self.cx.allocator, try ui.spacer(self.cx));
         try heading.appendChild(self.cx.allocator, close);
-        _ = try @import("control_hint.zig").attach(self.cx, scope, close, "关闭 AI 会话列表", .{});
+        _ = try @import("control_hint.zig").attach(self.cx, scope, close, "关闭 AI 会话列表（Esc）", .{});
         try self.content.appendChild(self.cx.allocator, heading);
         if (entries.len == 0) {
             const empty_row = try ui.box(self.cx, .{ .width = .fill(), .height = .{ .px = 33 }, .padding = .{ .left = 8, .right = 8 }, .flex_shrink = 0 }, .{});

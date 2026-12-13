@@ -131,25 +131,6 @@ pub fn root(_: *const ui.ThemeTokens) ui.BoxStyle {
     // in flex gap. Space the three chrome sections themselves instead.
     return .{ .width = .fill(), .height = .fill(), .direction = .column, .padding = ui.Padding.all(layoutMetrics().outer), .gap = 0, .background = theme.current().app };
 }
-/// Extend a single non-interactive wash beneath the traffic lights and tools.
-/// Keep it inside the title subtree so immersive hide/reveal owns its lifetime.
-pub fn titleBackdrop(_: *const ui.ThemeTokens) ui.BoxStyle {
-    const metrics = layoutMetrics();
-    const c = theme.baseColors();
-    const tint = if (theme.isDefaultDark()) ui.Color.hex(0x303338) else if (theme.currentName() == .dark) c.app else ui.Color.lerp(c.terminal, ui.Color.WHITE, 0.45);
-    return .{
-        .position = .absolute,
-        .width = .fill(),
-        .height = .{ .px = metrics.outer + title_height + metrics.title_gap + 18 },
-        .inset = .{ .top = .{ .px = -metrics.outer }, .left = .{ .px = -metrics.outer }, .right = .{ .px = -metrics.outer } },
-        .hit_behavior = .pass_through,
-        .multi_gradient = ui.MultiGradient.fromSlice(&.{
-            .{ .position = 0, .color = tint.withAlpha(234) },
-            .{ .position = 0.56, .color = tint.withAlpha(198) },
-            .{ .position = 1, .color = tint.withAlpha(0) },
-        }, .vertical),
-    };
-}
 pub fn title(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .px = title_height }, .margin = .{ .bottom = layoutMetrics().title_gap }, .flex_shrink = 0, .direction = .row, .align_items = .center, .background = ui.Color.TRANSPARENT };
 }
@@ -330,11 +311,8 @@ test "workspace shell density preserves glass hierarchy and terminal insets" {
     try std.testing.expectEqual(ui.Padding.all(8), root(tokens).padding.?);
     try std.testing.expectEqual(@as(f32, 8), body(tokens).gap.?);
     try std.testing.expectEqual(@as(f32, 47), layoutMetrics().outer + title(tokens).height.?.px + title(tokens).margin.?.bottom);
-    const wash = titleBackdrop(tokens);
-    try std.testing.expectEqual(.pass_through, wash.hit_behavior.?);
-    try std.testing.expectEqual(@as(f32, -8), wash.inset.?.left.px);
-    try std.testing.expectEqual(@as(f32, -8), wash.inset.?.right.px);
-    try std.testing.expectEqual(@as(u8, 0), wash.multi_gradient.?.stops[2].color.a);
+    try std.testing.expectEqual(ui.Color.TRANSPARENT, title(tokens).background.?);
+    try std.testing.expect(title(tokens).glass == null);
     try std.testing.expectEqual(@as(f32, 12), pane(tokens).border.?.radius);
     try std.testing.expectEqual(sidebar(tokens).border, pane(tokens).border);
     try std.testing.expect(pane(tokens).border.?.width > 0);
@@ -401,8 +379,6 @@ test "shell publishes reused registry tokens and repaints retained chrome" {
     cx.root = shell;
     const titlebar = try ui.boxStyled(cx, title, .{});
     try shell.appendChild(cx.allocator, titlebar);
-    const wash = try ui.boxStyled(cx, titleBackdrop, .{});
-    try titlebar.appendChild(cx.allocator, wash);
     const side = try ui.boxStyled(cx, sidebar, .{});
     try shell.appendChild(cx.allocator, side);
     const title_id = titlebar.id;
@@ -424,9 +400,8 @@ test "shell publishes reused registry tokens and repaints retained chrome" {
         try std.testing.expectEqual(c.app, shell.getBackground());
         try std.testing.expectEqual(ui.Color.TRANSPARENT, titlebar.getBackground());
         cx.layout();
-        try std.testing.expectEqual(@as(f32, 0), wash.globalRect().x);
-        try std.testing.expectEqual(width, wash.globalRect().w);
-        try std.testing.expectEqual(titleBackdrop(cx.tokens).multi_gradient.?.stops[0], wash.style.multi_gradient().?.stops[0]);
+        try std.testing.expect(titlebar.style.multi_gradient() == null);
+        try std.testing.expect(titlebar.style.glass_params() == null);
         try std.testing.expectEqual(c.surface_1, side.getBackground());
         try std.testing.expectEqual(pane(cx.tokens).background.?, content.getBackground());
         try std.testing.expectEqual(content_id, content.id);
@@ -441,8 +416,6 @@ test "shell publishes reused registry tokens and repaints retained chrome" {
         try std.testing.expectEqual(title_height, titlebar.style.height.px);
         try std.testing.expectEqual(sidebar_width, side.style.width.px);
     }
-    titlebar.setDisplay(.none);
-    try std.testing.expect(!wash.isDisplayedInTree());
 }
 
 test "global material publication repaints retained shell after an image becomes ready" {

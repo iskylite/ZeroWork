@@ -46,7 +46,7 @@ pub const View = struct {
         close.meta.ownership.meta.test_id = "tabs.color.close";
         try close.appendChild(cx.allocator, try theme.icon(cx, ui.icons.x, "fg_2", .{ .width = .{ .px = 14 }, .height = .{ .px = 14 } }));
         try heading.appendChild(cx.allocator, close);
-        _ = try @import("control_hint.zig").attach(cx, popup.scope, close, "关闭页签颜色", .{});
+        _ = try @import("control_hint.zig").attach(cx, popup.scope, close, "关闭页签颜色（Esc）", .{});
         try body.appendChild(cx.allocator, heading);
         self.palette = try palette.View.mount(cx, popup.scope, "tabs.color", try popup.scope.createSignal(bool, false), .{ .context = self, .choose = chooseColor });
         self.palette.root.setStyleInline(cx.allocator, .{ .height = .{ .px = 78 }, .gap = 14 });

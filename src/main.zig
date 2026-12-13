@@ -6694,12 +6694,12 @@ const AiHost = struct {
         const opposite = self.previewInputRoute(if (mode == .steer) .queue else .steer);
         if (self.send_hint) |hint| {
             const text = switch (route) {
-                .start => "发送问题",
-                .steer => "引导当前回合 · ⌘⇧Enter 加入队列",
+                .start => "发送问题 Enter",
+                .steer => "引导当前回合 Enter · ⌘⇧Enter 加入队列",
                 .queue => switch (opposite) {
-                    .steer => "加入队列 · ⌘⇧Enter 引导当前回合",
-                    .start => "加入队列 · ⌘⇧Enter 发送为新一轮",
-                    .queue => "加入队列，当前任务就绪后处理",
+                    .steer => "加入队列 Enter · ⌘⇧Enter 引导当前回合",
+                    .start => "加入队列 Enter · ⌘⇧Enter 发送为新一轮",
+                    .queue => "加入队列 Enter · 当前任务就绪后处理",
                 },
             };
             if (!std.mem.eql(u8, hint.peek(), text)) hint.set(text);
@@ -15705,6 +15705,7 @@ fn onSettingsToggleClick(raw: *anyopaque) void {
 const MistChrome = @import("ui/workspace_chrome.zig");
 const WorkspaceCommands = @import("ui/workspace_command_palette.zig");
 const keybindings = @import("config/keybindings.zig");
+const ShortcutHint = @import("ui/control_hint.zig").Shortcut;
 const AppNavHost = struct {
     hosts_import_picker: ?FileSheet = null,
     mist: ?*MistChrome.View = null,
@@ -15799,6 +15800,8 @@ const AppNavHost = struct {
     appearance_window_active: ?bool = null,
     appearance_a11y_version: ?u32 = null,
     appearance_theme: *shell_styles.ThemePublication = undefined,
+    empty_choose_hint: ?*ui.Signal([]const u8) = null,
+    empty_choose_key: ?keybindings.Chord = null,
     empty_choose_label: ?*ui.Signal([]const u8) = null,
     empty_choose_icon: ?*ui.Signal(?ui.SvgAsset) = null,
     empty_has_hosts: ?bool = null,
@@ -16330,11 +16333,12 @@ const AppNavHost = struct {
     fn syncRailToggle(self: *AppNavHost, rail_shown: bool) void {
         // A plugin rail names its own object and shortcut; the host list keeps
         // the shell's wording. Both drive the same single control.
-        const labels: ?@import("ui/sidebar_view.zig").RailToggle.Labels = if (self.activeWorkspaceRailRenderer()) |renderer| blk: {
-            const text = renderer.vtable.workspace_rail_toggle_label orelse break :blk null;
-            break :blk .{ .show = text(renderer.context, false), .hide = text(renderer.context, true) };
-        } else null;
-        const same = self.rail_shown != null and self.rail_shown.? == rail_shown and std.meta.eql(self.rail_labels, labels);
+        const workspace = self.workspace orelse return;
+        const labels: @import("ui/sidebar_view.zig").RailToggle.Labels = if (self.activeWorkspaceRailRenderer()) |renderer| blk: {
+            const text = renderer.vtable.workspace_rail_toggle_label orelse return;
+            break :blk .{ .show = text(renderer.context, false), .hide = text(renderer.context, true), .chord = workspace.app_config.keys.get(.notes_directory) };
+        } else .{ .chord = workspace.app_config.keys.get(.sidebar) };
+        const same = self.rail_shown != null and self.rail_shown.? == rail_shown and self.rail_labels != null and std.meta.eql(self.rail_labels.?, labels);
         self.rail_shown = rail_shown;
         self.rail_labels = labels;
         if (same) return;
@@ -16427,7 +16431,11 @@ const AppNavHost = struct {
     fn syncHomeConnect(self: *AppNavHost) void {
         const workspace = self.workspace orelse return;
         const has_hosts = workspace.registry.hosts.len > 0;
-        if (self.empty_has_hosts == has_hosts) return;
+        const chord = workspace.app_config.keys.get(.quick_connect);
+        if (self.empty_has_hosts == has_hosts and self.empty_choose_key != null and self.empty_choose_key.?.eql(chord)) return;
+        self.empty_choose_key = chord;
+        var buffer: [128]u8 = undefined;
+        if (self.empty_choose_hint) |hint| hint.set(if (has_hosts) keybindings.hint("快速连接", chord, &buffer) else "新建连接 ⌘N");
         self.empty_has_hosts = has_hosts;
         if (self.empty_choose_label) |label| label.set(if (has_hosts) "快速连接" else "新建连接");
         if (self.empty_choose_icon) |icon| icon.set(if (has_hosts) @import("ui/quick_connect_icon.zig").asset else ui.icons.plus);
@@ -18887,7 +18895,6 @@ const WindowPin = struct {
 fn mountTitleBar(cx: *ui.Cx, scope: *ui.Scope, p: Palette, settings_host: *SettingsHost, workspace: *ws.Workspace, nav_host: *AppNavHost, history_host: *HistoryHost) !*ui.Node {
     const bar = try ui.boxStyled(cx, shell_styles.title, .{});
     bar.meta.ownership.meta.test_id = "workspace.titlebar";
-    try bar.appendChild(cx.allocator, try ui.boxStyled(cx, shell_styles.titleBackdrop, .{}));
     nav_host.title_bar = bar;
     const icon_tint = try scope.createSignal(?ui.Color, p.fg_secondary);
     nav_host.chrome.toolbar_tint = icon_tint;
@@ -18941,7 +18948,7 @@ fn mountTitleBar(cx: *ui.Cx, scope: *ui.Scope, p: Palette, settings_host: *Setti
     const settings_trigger = try titleSettingsIcon(cx, scope, icon_tint, onSettingsTitleClick, @ptrCast(settings_click));
     settings_host.focus_return = settings_trigger;
     try groups[0].appendChild(cx.allocator, settings_trigger);
-    _ = try @import("ui/control_hint.zig").attach(cx, scope, settings_trigger, "偏好设置", .{ .toolbar = true });
+    _ = try @import("ui/control_hint.zig").attach(cx, scope, settings_trigger, "偏好设置 ⌘,", .{ .toolbar = true });
     // Transfer/session controls remain owned by their real hosts; the mascot
     // island reparents their existing trigger nodes later.
     const xfer_click = try cx.allocator.create(NavClick);
@@ -18954,7 +18961,7 @@ fn mountTitleBar(cx: *ui.Cx, scope: *ui.Scope, p: Palette, settings_host: *Setti
     tab_add.meta.ownership.meta.test_id = "toolbar.new_session";
     nav_host.session_menu_anchor = tab_add;
     try controls.insertChildBefore(cx.allocator, tab_add, actions);
-    _ = try @import("ui/control_hint.zig").attach(cx, scope, tab_add, "新建会话", .{ .toolbar = true });
+    _ = try @import("ui/control_hint.zig").attach(cx, scope, tab_add, ShortcutHint{ .map = &workspace.app_config.keys, .action = .new_tab, .label = "新建会话" }, .{ .toolbar = true, .id = "toolbar.new_session.hint" });
     nav_host.mist.?.new_session = tab_add;
     nav_host.mist.?.host_bar = bar;
     return bar;
@@ -19019,6 +19026,7 @@ fn mountSidebar(cx: *ui.Cx, scope: *ui.Scope, p: Palette, workspace: *ws.Workspa
         }.run;
     }
     const view = try Sidebar.View.mount(cx, scope, workspace.sidebar_list, .{
+        .shortcuts = &workspace.app_config.keys,
         .context = nav_host,
         .local = AppNavHost.newLocalSession,
         .collapse = struct {
@@ -19166,7 +19174,7 @@ fn mountAssistantConversation(ai_host: *AiHost, scope: *ui.Scope, ai_card_box: *
     ai_send.meta.ownership.meta.test_id = "ai.send";
     ai_host.send_button = ai_send;
     try ai_send.appendChild(cx.allocator, try ui.iconTint(cx, ui.icons.get("arrow-up").?, app_theme.current().fg_1, ai_styles.icon()));
-    ai_host.send_hint = try scope.createText("发送问题", .{});
+    ai_host.send_hint = try scope.createText("发送问题 Enter", .{});
     const send_tooltip = try ui.widgets.Tooltip(.{ .text = ai_host.send_hint.? }).mount(scope, cx);
     send_tooltip.wrapper.meta.ownership.meta.test_id = "ai.send.hint";
     send_tooltip.content.meta.ownership.meta.test_id = "ai.send.tooltip";
@@ -19324,6 +19332,7 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     const ai_collapse_icon = try ui.iconTint(cx, ui.icons.get("minus").?, app_theme.current().fg_2, ai_styles.windowIcon());
     try ai_collapse.appendChild(cx.allocator, ai_collapse_icon);
     try ai_header.appendChild(cx.allocator, ai_collapse);
+    _ = try @import("ui/control_hint.zig").attach(cx, scope, ai_collapse, ShortcutHint{ .map = &app_config.value.keys, .action = .ai, .label = "收起 AI 助手" }, .{});
     const ai_maximize = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = "放大 AI 助手", .base_style = ai_window_base, .hover_style = ai_window_hovers[1], .on_click = cx.on(AiHost, ai_host, AiHost.maximize) }).mount(scope, cx);
     ai_maximize.meta.ownership.meta.test_id = "ai.maximize";
     const ai_maximize_icon = try ui.iconTint(cx, ui.icons.get("maximize-2").?, app_theme.current().fg_2, ai_styles.windowIcon());
@@ -19512,7 +19521,7 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     const settings_close = try ui.widgets.Button(.{ .icon_asset = ui.icons.x, .icon_size = @as(f32, 15), .icon_only = true, .a11y_label = "关闭偏好设置", .variant = .ghost, .base_style = ui.BoxStyle{ .width = .{ .px = 28 }, .height = .{ .px = 28 }, .padding = .ZERO, .flex_shrink = 0, .corner_radius = 14 }, .on_click = cx.on(SettingsHost, settings_host, SettingsHost.toggle) }).mount(scope, cx);
     settings_close.meta.ownership.meta.test_id = "settings.close";
     try settings_header.appendChild(cx.allocator, settings_close);
-    _ = try @import("ui/control_hint.zig").attach(cx, scope, settings_close, "关闭偏好设置", .{});
+    _ = try @import("ui/control_hint.zig").attach(cx, scope, settings_close, "关闭偏好设置（Esc）", .{});
     try scope.onCleanup(SettingsHost, settings_host, SettingsHost.cleanup);
     // Kept outside replaceable page scopes; shown only on a concrete error.
     const settings_status = try ui.text(cx, "", .{ .font_size = 10.5, .color = p.fg_secondary, .wrap = .word });
@@ -19621,6 +19630,8 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     empty_choose.meta.ownership.meta.test_id = "workspace.empty.choose";
     @import("ui/sidebar_view.zig").setFocusRing(empty_choose);
     try empty_btns.appendChild(cx.allocator, empty_choose);
+    const empty_choose_hint = try scope.createText("新建连接 ⌘N", .{});
+    _ = try @import("ui/control_hint.zig").attach(cx, scope, empty_choose, empty_choose_hint, .{ .id = "workspace.empty.choose.hint" });
     try empty_guide.appendChild(cx.allocator, empty_btns);
     try empty_state.appendChild(cx.allocator, empty_guide);
     try terminal_area.appendChild(cx.allocator, empty_state);
@@ -19684,6 +19695,7 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
         nav_host.quick.sidebar.initial_width_pending = false;
     }
     nav_host.appearance_theme = try cx.bindState(shell_styles.ThemePublication, .{});
+    nav_host.empty_choose_hint = empty_choose_hint;
     nav_host.empty_choose_label = empty_choose_label;
     nav_host.empty_choose_icon = empty_choose_icon;
     nav_host.chrome.empty_icon = empty_icon;

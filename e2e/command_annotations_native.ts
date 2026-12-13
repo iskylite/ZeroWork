@@ -64,7 +64,7 @@ try{
  await click('toolbar.new_session');await visible('session.menu');await hidden('status.theme');
  await h.key('escape');await hidden('session.menu');
  await click('toolbar.history');await visible('history.panel');
- await h.key('p',{cmd:true});await visible('quick.connect');await hidden('history.panel');
+ await h.key('o',{cmd:true,shift:true});await visible('quick.connect');await hidden('history.panel');
  await h.key('escape');await hidden('quick.connect');
  report.checks.push('Notifications, theme, session menu, command history, log catalogue and quick connect replace their peers across pointer and keyboard entry points');
  await click('toolbar.transfers');await visible('transfer.manager');

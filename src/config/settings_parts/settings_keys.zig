@@ -54,7 +54,7 @@ fn shortcutRow(cx: *ui.Cx, bound: *binding.Binding, parent: *ui.Node, label: []c
         click.* = .{ .bound = bound, .action = action };
         try bound.scope.onCleanup(Click, click, Click.cleanup);
         var buffer: [96]u8 = undefined;
-        const text = try chordText(bound.controller.model.value.keys.get(action), &buffer);
+        const text = try keys.chordText(bound.controller.model.value.keys.get(action), &buffer);
         const node = try ui.widgets.Button(.{ .label = try controls.owned(bound.scope, text), .a11y_label = if (fixed) "此快捷键不可修改" else @tagName(action), .variant = .secondary, .disabled = fixed or bound.controller.state() == .saving, .on_click = cx.on(Click, click, Click.run), .base_style = shortcutStyle(), .hover_style = S.buttonHover() }).mount(bound.scope, cx);
         click.node = node;
         node.meta.ownership.meta.test_id = try controls.stableId(bound.scope, "settings.key.", @tagName(action));
@@ -68,7 +68,7 @@ fn shortcutRow(cx: *ui.Cx, bound: *binding.Binding, parent: *ui.Node, label: []c
 fn actionMatches(bound: *binding.Binding, query: []const u8, action: keys.Action) !bool {
     var buffer: [96]u8 = undefined;
     return binding.matches(query, actionLabel(action)) or binding.matches(query, @tagName(action)) or
-        binding.matches(query, try chordText(bound.controller.model.value.keys.get(action), &buffer));
+        binding.matches(query, try keys.chordText(bound.controller.model.value.keys.get(action), &buffer));
 }
 
 fn shortcutStyle() S.ButtonStyle {
@@ -129,39 +129,3 @@ const Click = struct {
         self.bound.hooks.request_edit(self.bound.hooks.context, .{ .section = "keys", .key = @tagName(self.action) }, self.node);
     }
 };
-
-fn chordText(chord: keys.Chord, buffer: []u8) ![]const u8 {
-    var name_buffer: [32]u8 = undefined;
-    const name = switch (chord.key) {
-        .@"return" => "↩",
-        .tab => "Tab",
-        .space => "Space",
-        .delete => "⌫",
-        .escape => "Esc",
-        .forward_delete => "⌦",
-        .left => "←",
-        .right => "→",
-        .down => "↓",
-        .up => "↑",
-        .slash => "/",
-        .minus => "-",
-        .equal => "=",
-        .left_bracket => "[",
-        .right_bracket => "]",
-        .period => ".",
-        .comma => ",",
-        .semicolon => ";",
-        .quote => "'",
-        .backslash => "\\",
-        .grave => "`",
-        .page_up => "PageUp",
-        .page_down => "PageDown",
-        .unknown => "未设置",
-        else => blk: {
-            const raw = @tagName(chord.key);
-            for (raw, 0..) |char, index| name_buffer[index] = std.ascii.toUpper(char);
-            break :blk name_buffer[0..raw.len];
-        },
-    };
-    return std.fmt.bufPrint(buffer, "{s}{s}{s}{s}{s}", .{ if (chord.command) "⌘" else "", if (chord.control) "⌃" else "", if (chord.shift) "⇧" else "", if (chord.option) "⌥" else "", name });
-}

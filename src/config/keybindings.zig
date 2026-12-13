@@ -100,9 +100,8 @@ fn isNotesAction(action: Action) bool {
     return action == .notes_float or action == .notes_directory;
 }
 
-const layout_version = "2";
+const layout_version = "3";
 const previous_defaults = [_]struct { action: Action, chord: Chord }{
-    .{ .action = .quick_connect, .chord = .{ .key = .k } },
     .{ .action = .completion, .chord = .{ .key = .semicolon } },
     .{ .action = .broadcast, .chord = .{ .key = .i, .shift = true } },
 };
@@ -194,7 +193,7 @@ pub const Map = struct {
     pub fn parse(source: []const u8) !Map {
         var map: Map = .{};
         var active = false;
-        var current_layout = false;
+        var version: ?[]const u8 = null;
         var seen: [action_count]bool = @splat(false);
         var lines = std.mem.splitScalar(u8, source, '\n');
         while (lines.next()) |raw| {
@@ -209,8 +208,8 @@ pub const Map = struct {
             const name = std.mem.trim(u8, line[0..split], " ");
             const quoted = std.mem.trim(u8, line[split + 1 ..], " ");
             if (std.mem.eql(u8, name, "layout_version")) {
-                if (current_layout or !std.mem.eql(u8, quoted, layout_version)) return error.InvalidFormat;
-                current_layout = true;
+                if (version != null or (!std.mem.eql(u8, quoted, "2") and !std.mem.eql(u8, quoted, layout_version))) return error.InvalidFormat;
+                version = quoted;
                 continue;
             }
             const action = std.meta.stringToEnum(Action, name) orelse return error.UnknownAction;
@@ -234,7 +233,7 @@ pub const Map = struct {
         // keeping customized chords and any keys they already occupy.
         for (previous_defaults) |previous| {
             const index = @backingInt(previous.action);
-            if (seen[index] and (current_layout or !map.chords[index].eql(previous.chord))) continue;
+            if (seen[index] and (version != null or !map.chords[index].eql(previous.chord))) continue;
             const preferred = defaults()[index];
             map.chords[index] = if (preferred.key == .unknown or map.conflict(previous.action, preferred) == null)
                 preferred
@@ -242,6 +241,16 @@ pub const Map = struct {
                 previous.chord
             else
                 unbound;
+        }
+        // Version 2 used Cmd+P. Older files may still carry Cmd+K.
+        // Never take a custom binding or fall back to the conflicting print key.
+        const quick = @backingInt(Action.quick_connect);
+        const old = map.chords[quick];
+        if (!seen[quick] or (!std.mem.eql(u8, version orelse "", layout_version) and
+            (old.eql(.{ .key = .p }) or (version == null and old.eql(.{ .key = .k })))))
+        {
+            const preferred = defaults()[quick];
+            map.chords[quick] = if (map.conflict(.quick_connect, preferred) == null) preferred else unbound;
         }
         // Existing custom chords take precedence over newly introduced defaults.
         for (notes_actions ++ pane_actions) |action| {
@@ -275,6 +284,59 @@ pub const Map = struct {
         return error.UnknownRow;
     }
 };
+pub fn chordText(chord: Chord, buffer: []u8) ![]const u8 {
+    var name_buffer: [32]u8 = undefined;
+    const name = switch (chord.key) {
+        .@"return" => "↩",
+        .tab => "Tab",
+        .space => "Space",
+        .delete => "⌫",
+        .escape => "Esc",
+        .forward_delete => "⌦",
+        .left => "←",
+        .right => "→",
+        .down => "↓",
+        .up => "↑",
+        .slash => "/",
+        .minus => "-",
+        .equal => "=",
+        .left_bracket => "[",
+        .right_bracket => "]",
+        .period => ".",
+        .comma => ",",
+        .semicolon => ";",
+        .quote => "'",
+        .backslash => "\\",
+        .grave => "`",
+        .page_up => "PageUp",
+        .page_down => "PageDown",
+        .unknown => "未设置",
+        else => blk: {
+            const raw = @tagName(chord.key);
+            for (raw, 0..) |char, index| name_buffer[index] = std.ascii.toUpper(char);
+            break :blk name_buffer[0..raw.len];
+        },
+    };
+    return std.fmt.bufPrint(buffer, "{s}{s}{s}{s}{s}", .{ if (chord.command) "⌘" else "", if (chord.control) "⌃" else "", if (chord.shift) "⇧" else "", if (chord.option) "⌥" else "", name });
+}
+
+pub fn hint(label: []const u8, chord: Chord, buffer: []u8) []const u8 {
+    if (chord.key == .unknown) return label;
+    var shortcut: [48]u8 = undefined;
+    const text = chordText(chord, &shortcut) catch return label;
+    return std.fmt.bufPrint(buffer, "{s} {s}", .{ label, text }) catch label;
+}
+
+test "shortcut hint follows custom bindings and omits unbound keys" {
+    var keys: Map = .{};
+    var buffer: [128]u8 = undefined;
+    try std.testing.expectEqualStrings("新建会话 ⌘T", hint("新建会话", keys.get(.new_tab), &buffer));
+    try std.testing.expectEqualStrings("快速连接 ⌘⇧O", hint("快速连接", keys.get(.quick_connect), &buffer));
+    try keys.set(.quick_connect, .{ .key = .slash, .shift = true });
+    try std.testing.expectEqualStrings("快速连接 ⌘⇧/", hint("快速连接", keys.get(.quick_connect), &buffer));
+    try std.testing.expectEqualStrings("广播", hint("广播", keys.get(.broadcast), &buffer));
+}
+
 fn symbol(key: KeyCode) []const u8 {
     return switch (key) {
         .tab => "⇥",
@@ -335,7 +397,7 @@ fn defaults() [action_count]Chord {
         .{ .key = .f },
         .{ .key = .i },
         .{ .key = .right, .command = false },
-        .{ .key = .p },
+        .{ .key = .o, .shift = true },
         .{ .key = .r },
         .{ .key = .b },
         .{ .key = .j },
@@ -389,7 +451,7 @@ test "shortcut layout updates previous defaults and preserves customized binding
     const legacy = "[keys]\nquick_connect = \"cmd+k\"\ncompletion = \"cmd+semicolon\"\nbroadcast = \"cmd+shift+i\"\n";
     try std.testing.expectEqualDeep(Map{}, try Map.parse(legacy));
     var custom = try Map.parse("[keys]\nsearch = \"cmd+p\"\ncompletion = \"cmd+shift+space\"\nbroadcast = \"cmd+alt+i\"\n");
-    try std.testing.expectEqual(KeyCode.k, custom.get(.quick_connect).key);
+    try std.testing.expectEqualDeep((Map{}).get(.quick_connect), custom.get(.quick_connect));
     try std.testing.expectEqual(KeyCode.p, custom.get(.search).key);
     try std.testing.expect(custom.get(.completion).eql(.{ .key = .space, .shift = true }));
     try std.testing.expect(custom.get(.broadcast).eql(.{ .key = .i, .option = true }));
@@ -422,4 +484,21 @@ test "pane focus defaults respect existing custom arrow bindings" {
     try std.testing.expectEqual(Action.next_pane, legacy.match(KeyCode.right, Mods{}));
     var buffer: [4096]u8 = undefined;
     try std.testing.expectEqualDeep(legacy, try Map.parse(try legacy.format(&buffer)));
+}
+
+test "quick connect migrates print shortcut without stealing custom bindings" {
+    const v2 = "[keys]\nlayout_version = 2\n";
+    const migrated = try Map.parse(v2 ++ "quick_connect = \"cmd+p\"\n");
+    try std.testing.expectEqualDeep(Map{}, migrated);
+    const custom = try Map.parse(v2 ++ "quick_connect = \"cmd+k\"\ncompletion = \"cmd+semicolon\"\n");
+    try std.testing.expectEqual(KeyCode.k, custom.get(.quick_connect).key);
+    try std.testing.expectEqual(KeyCode.semicolon, custom.get(.completion).key);
+    const occupied = try Map.parse(v2 ++ "quick_connect = \"cmd+p\"\nsearch = \"cmd+shift+o\"\n");
+    try std.testing.expectEqual(KeyCode.unknown, occupied.get(.quick_connect).key);
+    try std.testing.expectEqualDeep(migrated.get(.quick_connect), occupied.get(.search));
+    try std.testing.expectEqual(KeyCode.unknown, (try Map.parse(v2 ++ "quick_connect = \"unbound\"\n")).get(.quick_connect).key);
+    var chosen: Map = .{};
+    try chosen.set(.quick_connect, .{ .key = .p });
+    var buffer: [4096]u8 = undefined;
+    try std.testing.expectEqualDeep(chosen, try Map.parse(try chosen.format(&buffer)));
 }

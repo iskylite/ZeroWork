@@ -713,25 +713,7 @@ fn glass(layer: GlassLayer) ui.GlassParams {
             result.warp_gain = 0;
         },
     }
-    if (surfaceStyle() != .use_theme and (layer == .sidebar or layer == .content_card)) {
-        const terminal = layer == .content_card;
-        if (!terminal) result.specular_opacity *= 0.55;
-        if (material_visible and material_transparency > 0) {
-            // The canvas group beneath these cards already follows the image
-            // slider. Limit detail *inside* reading surfaces, leaving the
-            // original image fit and the gaps between cards untouched.
-            result.backdrop_blur = @max(material_blur, if (terminal) @as(f32, 24) else 12);
-            result.blur_level = 1;
-            result.glass_tint = result.glass_tint.?.withAlpha(if (terminal) 196 else 120);
-            result.backdrop_saturation = 1;
-        } else if (material_blur < 0.5) {
-            // Enable Zenit's optical rim without blurring a flat canvas.
-            result.backdrop_blur = 1;
-            result.blur_level = 0;
-            result.lens_edge_blur = 0;
-            result.center_thickness = 0;
-        }
-    }
+    if (layer == .sidebar and surfaceStyle() != .use_theme) result.specular_opacity *= 0.55;
     if (!window_active) switch (layer) {
         .sidebar, .content_card, .chrome, .tab_selection => {
             result.specular_opacity *= 0.35;
@@ -742,16 +724,29 @@ fn glass(layer: GlassLayer) ui.GlassParams {
     return result;
 }
 
+/// The shared canvas owns both tint and blur. Zenit needs a nonzero
+/// backdrop radius to draw the optical rim, but no blur mix inside it.
+fn workspaceRim(layer: GlassLayer) ui.GlassParams {
+    var result = glass(layer);
+    result.glass_tint = result.glass_tint.?.withAlpha(0);
+    result.backdrop_blur = if (surfaceStyle() == .use_theme) 0 else 1;
+    result.backdrop_saturation = 1;
+    result.blur_level = 0;
+    result.lens_edge_blur = 0;
+    result.center_thickness = 0;
+    return result;
+}
+
 pub fn sidebarGlass() ui.GlassParams {
-    return glass(.sidebar);
+    return workspaceRim(.sidebar);
 }
 pub fn contentCardGlass() ui.GlassParams {
-    return glass(.content_card);
+    return workspaceRim(.content_card);
 }
 /// A floating terminal has the tiled pane's edge and ink, not a dialog's
 /// overlay tint. Blur the underlying grid even with a plain window background.
 pub fn floatingTerminalGlass() ui.GlassParams {
-    var result = contentCardGlass();
+    var result = glass(.content_card);
     result.backdrop_blur = @max(24, material_blur);
     result.blur_level = 1;
     result.lens_edge_blur = 0.85;
@@ -836,33 +831,20 @@ test "workspace glass layers use bounded optics and active-window retreat" {
         try std.testing.expectEqual(if (index == 0) rim * 0.55 else rim, layer.specular_opacity);
         try std.testing.expectEqual(@as(f32, 0.5), layer.bezel_width);
         try std.testing.expect(layer.lens_bezel_px >= 10 and layer.lens_height_px > 0 and layer.lens_base_px > 0);
-        try std.testing.expect(layer.backdrop_saturation > 1.0 and layer.backdrop_saturation <= max_backdrop_saturation);
+        if (index < 2) try std.testing.expectEqual(@as(f32, 1), layer.backdrop_saturation) else try std.testing.expect(layer.backdrop_saturation > 1.0 and layer.backdrop_saturation <= max_backdrop_saturation);
     }
     try std.testing.expectEqual(@as(f32, 1.0), sidebarGlass().backdrop_blur);
     try std.testing.expectEqual(@as(f32, 0), sidebarGlass().blur_level);
     try std.testing.expectEqual(@as(f32, 1.0), contentCardGlass().backdrop_blur);
     try std.testing.expectEqual(@as(f32, 0), contentCardGlass().blur_level);
     try std.testing.expectEqual(modern_popover_alpha_floor, popoverGlass().glass_tint.?.a);
-    try std.testing.expectEqual(@as(u8, 55), sidebarGlass().glass_tint.?.a);
-    try std.testing.expectEqual(@as(u8, 62), contentCardGlass().glass_tint.?.a);
+    try std.testing.expectEqual(@as(u8, 0), sidebarGlass().glass_tint.?.a);
+    try std.testing.expectEqual(@as(u8, 0), contentCardGlass().glass_tint.?.a);
     // Dialogs use dual-scale blur. Workspace cards use a single radius.
     try std.testing.expectEqual(@as(f32, 0), contentCardGlass().native_coarse_sigma);
     try std.testing.expectEqual(@as(f32, 0), sidebarGlass().native_coarse_sigma);
     try std.testing.expectEqual(modern_dual_blur.coarse_sigma, popoverGlass().native_coarse_sigma);
     try std.testing.expectEqual(modern_dual_blur.fine_sigma, floatingPaneGlass().native_fine_sigma);
-    // A wallpaper adds local diffusion without changing the global slider.
-    _ = setMaterialVisible(true);
-    _ = setMaterialParameters(50, 12);
-    try std.testing.expectEqual(baseColors().terminal.withAlpha(196), contentCardGlass().glass_tint.?);
-    try std.testing.expectEqual(@as(f32, 24), contentCardGlass().backdrop_blur);
-    try std.testing.expectEqual(@as(f32, 1), contentCardGlass().blur_level);
-    try std.testing.expectEqual(@as(u8, 120), sidebarGlass().glass_tint.?.a);
-    try std.testing.expectEqual(@as(f32, 12), materialParameters().blur);
-    _ = setMaterialParameters(0, 12);
-    try std.testing.expectEqual(@as(u8, 62), contentCardGlass().glass_tint.?.a);
-    _ = setMaterialParameters(0, 0);
-    _ = setMaterialVisible(false);
-
     ui.a11y.preferences.set(.{ .reduce_transparency = true });
     try std.testing.expectEqual(SurfaceStyle.use_theme, surfaceStyle());
     try std.testing.expectEqual(@as(f32, 0), sidebarGlass().backdrop_blur);
@@ -877,7 +859,7 @@ test "workspace glass layers use bounded optics and active-window retreat" {
     try std.testing.expect(contrast(glassRim(), baseColors().surface_1) >= 4.5);
 }
 
-test "workspace glass guards readable terminal plates across wallpaper and window changes" {
+test "workspace glass leaves tint and blur to the canvas and protects floating terminals" {
     const saved = .{ selected_surface_style, selected_density, window_active, materialParameters(), material_visible, ui.a11y.preferences.current() };
     defer {
         setSurfacePreferences(saved[0], saved[1], saved[2]);
@@ -886,21 +868,32 @@ test "workspace glass guards readable terminal plates across wallpaper and windo
         ui.a11y.preferences.set(saved[5]);
     }
     ui.a11y.preferences.set(.{});
-    _ = setMaterialVisible(true);
-    for ([_]SurfaceStyle{ .modern, .blend_theme }) |style| {
-        for ([_]bool{ true, false }) |active| {
-            setSurfacePreferences(style, .comfortable, active);
-            for ([_]f32{ 0, 12, 36 }) |blur| {
-                _ = setMaterialParameters(100, blur);
-                const tiled = contentCardGlass();
-                const raised = floatingTerminalGlass();
-                try std.testing.expectEqual(@max(24, blur), tiled.backdrop_blur);
-                try std.testing.expectEqual(@max(12, blur), sidebarGlass().backdrop_blur);
-                try std.testing.expect(tiled.specular_opacity > sidebarGlass().specular_opacity);
-                try std.testing.expectEqual(tiled.specular_opacity, raised.specular_opacity);
-                try std.testing.expectEqual(tiled.refraction_level, raised.refraction_level);
-                try std.testing.expectEqual(tiled.glass_tint.?.withAlpha(236), raised.glass_tint.?);
-                try std.testing.expect(!raised.capture_current_target and raised.blur_level == 1);
+    for ([_]bool{ false, true }) |visible| {
+        _ = setMaterialVisible(visible);
+        for (std.enums.values(SurfaceStyle)) |style| {
+            for ([_]bool{ true, false }) |active| {
+                setSurfacePreferences(style, .comfortable, active);
+                for ([_]f32{ 0, 1, 50, 100 }) |percent| {
+                    for ([_]f32{ 0, 12, 36, 96 }) |blur| {
+                        _ = setMaterialParameters(percent, blur);
+                        for ([_]ui.GlassParams{ sidebarGlass(), contentCardGlass() }) |card| {
+                            try std.testing.expectEqual(@as(u8, 0), card.glass_tint.?.a);
+                            try std.testing.expectEqual(@as(f32, if (style == .use_theme) 0 else 1), card.backdrop_blur);
+                            try std.testing.expectEqual(@as(f32, 0), card.blur_level);
+                            try std.testing.expectEqual(@as(f32, 0), card.lens_edge_blur);
+                            try std.testing.expectEqual(@as(f32, 1), card.backdrop_saturation);
+                        }
+                        if (style == .use_theme) continue;
+                        const tiled = contentCardGlass();
+                        const raised = floatingTerminalGlass();
+                        try std.testing.expectEqual(@max(24, blur), raised.backdrop_blur);
+                        try std.testing.expect(tiled.specular_opacity > sidebarGlass().specular_opacity);
+                        try std.testing.expectEqual(tiled.specular_opacity, raised.specular_opacity);
+                        try std.testing.expectEqual(tiled.refraction_level, raised.refraction_level);
+                        try std.testing.expectEqual(tiled.glass_tint.?.withAlpha(236), raised.glass_tint.?);
+                        try std.testing.expect(!raised.capture_current_target and raised.blur_level == 1);
+                    }
+                }
             }
         }
     }
@@ -918,22 +911,10 @@ test "global material parameters and actual depth follow the slider at endpoints
         try std.testing.expect(current().surface_2.a < current().well.a);
         try std.testing.expect(current().well.a < current().overlay.a);
         try std.testing.expectEqual(@max(18, percent * 0.5), popoverGlass().backdrop_blur);
-        // The shell cards never force visible blur when the slider is 0, keeping
-        // only the 1px rim gate with blur_level = 0 in glass modes.
-        const expected_card_blur: f32 = if (percent * 0.5 < 0.5 and surfaceStyle() != .use_theme) 1.0 else percent * 0.5;
-        const expected_card_blur_level: f32 = if (percent * 0.5 < 0.5 and surfaceStyle() != .use_theme) 0 else 0.9;
-        try std.testing.expectEqual(expected_card_blur, contentCardGlass().backdrop_blur);
-        try std.testing.expectEqual(expected_card_blur_level, contentCardGlass().blur_level);
-        try std.testing.expectEqual(expected_card_blur, sidebarGlass().backdrop_blur);
-        try std.testing.expectEqual(expected_card_blur_level, sidebarGlass().blur_level);
         try std.testing.expectEqual(current().overlay, widgetTheme(currentName()).tokens.color.tooltip_bg);
     }
     _ = setMaterialParameters(75, 0);
     try std.testing.expectEqual(@as(f32, 18), popoverGlass().backdrop_blur);
-    try std.testing.expectEqual(@as(f32, if (surfaceStyle() != .use_theme) 1.0 else 0), contentCardGlass().backdrop_blur);
-    try std.testing.expectEqual(@as(f32, if (surfaceStyle() != .use_theme) 0 else 0.9), contentCardGlass().blur_level);
-    try std.testing.expectEqual(@as(f32, if (surfaceStyle() != .use_theme) 1.0 else 0), sidebarGlass().backdrop_blur);
-    try std.testing.expectEqual(@as(f32, if (surfaceStyle() != .use_theme) 0 else 0.9), sidebarGlass().blur_level);
     try std.testing.expectEqual(@as(u8, 159), current().overlay.a);
 }
 

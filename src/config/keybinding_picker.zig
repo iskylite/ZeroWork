@@ -138,7 +138,7 @@ pub const Recorder = struct {
     fn record(self: *Recorder, chord: keys.Chord) void {
         var candidate = self.draft;
         var buffer: [96]u8 = undefined;
-        const shown = chordText(chord, &buffer) catch "?";
+        const shown = keys.chordText(chord, &buffer) catch "?";
         self.capture.setTextContent(self.cx.allocator, shown) catch {};
         candidate.set(self.action, chord) catch |err| {
             self.invalid.set(true);
@@ -175,31 +175,7 @@ pub const Recorder = struct {
         return .stop;
     }
 };
-fn chordText(chord: keys.Chord, buffer: []u8) ![]const u8 {
-    var upper: [32]u8 = undefined;
-    const raw = @tagName(chord.key);
-    for (raw, 0..) |char, i| upper[i] = std.ascii.toUpper(char);
-    const name = switch (chord.key) {
-        .space => "Space",
-        .semicolon => ";",
-        .left => "←",
-        .right => "→",
-        .left_bracket => "[",
-        .right_bracket => "]",
-        .slash => "/",
-        .minus => "-",
-        .equal => "=",
-        .period => ".",
-        .comma => ",",
-        .quote => "'",
-        .backslash => "\\",
-        .grave => "`",
-        .@"return" => "↩",
-        .delete => "⌫",
-        else => upper[0..raw.len],
-    };
-    return std.fmt.bufPrint(buffer, "{s}{s}{s}{s}{s}", .{ if (chord.command) "⌘" else "", if (chord.control) "⌃" else "", if (chord.shift) "⇧" else "", if (chord.option) "⌥" else "", name });
-}
+
 fn actionName(action: keys.Action) []const u8 {
     return switch (action) {
         .new_tab => "新建页签",

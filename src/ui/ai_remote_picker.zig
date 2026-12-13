@@ -100,7 +100,7 @@ pub const View = struct {
         try heading.appendChild(cx.allocator, try ui.box(cx, .{ .width = .fill() }, .{}));
         const close_button = try ui.widgets.Button(.{ .icon_only = true, .icon_asset = ui.icons.x, .icon_size = 14, .a11y_label = "关闭远程文件选择器", .variant = .ghost, .size = .sm, .base_style = try S.theme.paintSignal(S.ButtonStyle, cx, scope, S.closeButton, .{}), .hover_style = try S.theme.paintSignal(?S.ButtonStyle, cx, scope, S.hover, .{}), .on_click = cx.on(View, self, close) }).mount(scope, cx);
         close_button.meta.ownership.meta.test_id = "ai.remote.close";
-        const close_hint = try @import("control_hint.zig").mount(cx, scope, close_button, "关闭远程文件选择器", .{ .id = "ai.remote.close.tooltip", .visible = self.modal_open });
+        const close_hint = try @import("control_hint.zig").mount(cx, scope, close_button, "关闭远程文件选择器（Esc）", .{ .id = "ai.remote.close.tooltip", .visible = self.modal_open });
         try heading.appendChild(cx.allocator, close_hint.wrapper);
         try self.surface.appendChild(cx.allocator, heading);
         const path_row = try ui.boxStyled(cx, S.row, .{});

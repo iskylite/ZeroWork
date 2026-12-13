@@ -1824,7 +1824,8 @@ pub const Workspace = struct {
             const select_ctx = try self.newTabClickCtx(index);
             const full_name = try std.fmt.allocPrint(self.allocator, "{s}\n{s}\n{s}", .{ self.model.tabs.items[index].name(), self.model.tabs.items[index].details, self.tabStatus(model_tab.id) });
             defer self.allocator.free(full_name);
-            const tooltip = try ui.widgets.Tooltip(.{ .text = full_name, .position = .bottom_start, .open_delay_ms = 450, .background = app_theme.current().overlay, .text_color = app_theme.current().fg_1, .font_size = 11 }).mount(scope, self.cx);
+            const tab_hint = try scope.createText(full_name, .{});
+            const tooltip = try ui.widgets.Tooltip(.{ .text = tab_hint, .position = .bottom_start, .open_delay_ms = 450, .background = app_theme.current().overlay, .text_color = app_theme.current().fg_1, .font_size = 11 }).mount(scope, self.cx);
             select_ctx.tooltip_open = tooltip.open;
             tooltip.wrapper.behavior.events.on_hover = self.cx.on(ClickCtx, select_ctx, tabHintHover);
             tooltip.wrapper.behavior.events.on_leave = self.cx.on(ClickCtx, select_ctx, tabHintLeave);
@@ -1953,6 +1954,27 @@ pub const Workspace = struct {
             close.setHitTestVisible(false);
             close.setFocusable(false);
             try tab_box.appendChild(self.cx.allocator, close);
+            // The close button shares the tab's tooltip. Only the active tab
+            // is the target of the keyboard close command.
+            try scope.createEffect(.{ .workspace = self, .id = model_tab.id, .group = group_id != null, .open = tooltip.open.?, .closing = try ui.hooks.useHover(scope, close), .text = tab_hint }, struct {
+                fn update(ctx: anytype) void {
+                    if (!ctx.open.get()) return;
+                    const w = ctx.workspace;
+                    const position = w.model.visibleIndexOf(ctx.id) orelse return;
+                    const keys = w.app_config.keys;
+                    var buffer: [128]u8 = undefined;
+                    if (ctx.closing.get()) {
+                        const label = if (ctx.group) "关闭组内全部会话" else "关闭页签";
+                        ctx.text.set(if (w.model.active == ctx.id) keybindings.hint(label, keys.get(.close_tab), &buffer) else label);
+                        return;
+                    }
+                    const item = &w.model.tabs.items[w.model.visibleAt(position) orelse return];
+                    const shortcut = if (position < 9) keybindings.chordText(keys.get(@fromBackingInt(@intCast(@backingInt(keybindings.Action.tab_1) + position))), &buffer) catch "" else "";
+                    const text = std.fmt.allocPrint(w.allocator, "{s}{s}{s}\n{s}\n{s}", .{ item.name(), if (shortcut.len > 0) " " else "", shortcut, item.details, w.tabStatus(ctx.id) }) catch return;
+                    defer w.allocator.free(text);
+                    ctx.text.set(text);
+                }
+            }.update);
             try tooltip.trigger.appendChild(self.cx.allocator, tab_box);
             try holder.appendChild(self.cx.allocator, tooltip.wrapper);
             try content.appendChild(self.cx.allocator, holder);
@@ -4003,7 +4025,10 @@ pub const Workspace = struct {
             button.setStyleInline(a, .{ .padding = .{} });
             button.setOpacityRaw(if (disabled) 0.20 else if (selected) 1 else 0.64);
             try controls.appendChild(a, button);
-            if (!disabled) _ = try @import("control_hint.zig").attach(self.cx, scope, button, label, .{});
+            const hints = @import("control_hint.zig");
+            if (i < 2) {
+                _ = try hints.attach(self.cx, scope, button, hints.Shortcut{ .map = &self.app_config.keys, .action = if (i == 0) .split_vertical else .split_horizontal, .label = label }, .{});
+            } else if (!disabled) _ = try hints.attach(self.cx, scope, button, label, .{});
         }
         if (view != null) {
             if (can_drag) {

@@ -4,6 +4,7 @@ const std = @import("std");
 const ui = @import("ui");
 pub const styles = @import("sidebar_styles.zig");
 const S = styles;
+const keys = @import("../config/keybindings.zig");
 const shell = @import("shell_styles.zig");
 const search_glass = @import("search_glass.zig");
 const T = S.theme;
@@ -21,6 +22,7 @@ pub const Bridge = struct {
     group_action: ?*const fn (?*anyopaque, GroupRef, GroupAction) void = null,
 };
 pub const Actions = struct {
+    shortcuts: ?*const keys.Map = null,
     context: *anyopaque,
     /// Retained for callers that still route the shortcut; the visible control
     /// now lives on the fixed title bar (see RailToggle).
@@ -130,9 +132,19 @@ pub const View = struct {
         // Immersive chrome lifts the fixed title bar out of the flow, so the
         // rail card runs to the window top and keeps its own show/hide control
         // there. Docked chrome hides this copy: the title bar owns the control.
-        const collapse = try iconButton(cx, scope, "panel-left-close", "隐藏侧栏 ⌘B", "sidebar.collapse.card", S.headerAction(), tint, hover, ui.Cx.simpleHandler(actions.collapse, actions.context), null);
+        const collapse = try iconButton(cx, scope, "panel-left-close", "隐藏侧栏", "sidebar.collapse.card", S.headerAction(), tint, hover, ui.Cx.simpleHandler(actions.collapse, actions.context), null);
         const window_controls = try ui.box(cx, .{ .position = .absolute, .inset = .{ .top = .{ .px = 6 }, .right = .{ .px = 10 } }, .width = .{ .px = 24 }, .height = .{ .px = 24 } }, .{});
-        try window_controls.appendChild(cx.allocator, try hint(cx, scope, collapse, "隐藏侧栏 ⌘B", .right));
+        const collapse_hint = try mountHint(cx, scope, collapse, "隐藏侧栏 ⌘B", .right, null);
+        if (actions.shortcuts) |map| {
+            try scope.createEffect(.{ .map = map, .open = collapse_hint.open.?, .label = collapse_hint.content.children.items[0], .cx = cx }, struct {
+                fn update(ctx: anytype) void {
+                    if (!ctx.open.get()) return;
+                    var buffer: [96]u8 = undefined;
+                    ctx.label.setTextContent(ctx.cx.allocator, keys.hint("隐藏侧栏", ctx.map.get(.sidebar), &buffer)) catch {};
+                }
+            }.update);
+        }
+        try window_controls.appendChild(cx.allocator, collapse_hint.wrapper);
         window_controls.setDisplay(.none);
         try root.appendChild(cx.allocator, window_controls);
         self.window_controls = window_controls;
@@ -497,12 +509,12 @@ pub const RailToggle = struct {
 
     /// Rail-specific wording. The control reads out the action its next press
     /// performs, so each rail names its own object and shortcut.
-    pub const Labels = struct { show: []const u8, hide: []const u8 };
+    pub const Labels = struct { show: []const u8 = "显示侧栏", hide: []const u8 = "隐藏侧栏", chord: keys.Chord = (keys.Map{}).get(.sidebar) };
 
     pub fn mount(cx: *ui.Cx, scope: *ui.Scope, id: []const u8, click: ui.Handler(void)) !*RailToggle {
         const tint = try scope.createSignal(?ui.Color, T.current().fg_2);
         const icon = try scope.createSignal(?ui.SvgAsset, ui.icons.panel_left_close);
-        const a11y_label = try scope.createSignal([]const u8, "隐藏侧栏 ⌘B");
+        const a11y_label = try scope.createText("隐藏侧栏 ⌘B", .{});
         const button = try ui.widgets.Button(.{
             .variant = .ghost,
             .icon_only = false,
@@ -553,8 +565,9 @@ pub const RailToggle = struct {
     }
 
     fn paint(self: *RailToggle, colors: T.Colors) void {
-        const pair: Labels = self.labels orelse .{ .show = "显示侧栏 ⌘B", .hide = "隐藏侧栏 ⌘B" };
-        const hint_text = if (self.shown) pair.hide else pair.show;
+        const pair: Labels = self.labels orelse .{};
+        var buffer: [128]u8 = undefined;
+        const hint_text = keys.hint(if (self.shown) pair.hide else pair.show, pair.chord, &buffer);
         const asset = if (self.shown) ui.icons.panel_left_close else ui.icons.panel_left_open;
         self.icon.set(asset);
         self.a11y_label.set(hint_text);

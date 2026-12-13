@@ -60,7 +60,7 @@ pub const View = struct {
         const close = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.x, .a11y_label = "取消关闭本地会话", .on_click = cx.on(View, self, cancel) }).mount(scope, cx);
         close.setStyleInline(cx.allocator, .{ .width = .{ .px = 24 }, .height = .{ .px = 24 }, .padding = .{}, .border = .{ .radius = 7 } });
         close.meta.ownership.meta.test_id = "local.close.dismiss";
-        const close_hint = try @import("control_hint.zig").mount(cx, scope, close, "取消关闭", .{ .id = "local.close.dismiss.tooltip", .visible = open });
+        const close_hint = try @import("control_hint.zig").mount(cx, scope, close, "取消关闭（Esc）", .{ .id = "local.close.dismiss.tooltip", .visible = open });
         try head.appendChild(cx.allocator, close_hint.wrapper);
         try modal.body.appendChild(cx.allocator, head);
         const scroll = try ui.widgets.ScrollArea(.{ .direction = .vertical, .rubber_band_y = false }).mount(scope, cx);

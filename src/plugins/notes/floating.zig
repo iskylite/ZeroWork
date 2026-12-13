@@ -172,7 +172,10 @@ pub const View = struct {
         try window_tools.appendChild(cx.allocator, open_hint.wrapper);
         const close = try ui.widgets.Button(.{ .a11y_label = "收起笔记", .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.x, .icon_size = @as(f32, 16), .base_style = S.tool(), .on_click = cx.on(View, self, requestHide) }).mount(scope, cx);
         close.meta.ownership.meta.test_id = "notes.floating.close";
-        const close_hint = try ui.widgets.Tooltip(.{ .text = "收起笔记" }).mount(scope, cx);
+        const close_text = try scope.createText("收起笔记", .{});
+        const close_hint = try ui.widgets.Tooltip(.{ .text = close_text }).mount(scope, cx);
+        const shortcut = @import("../../ui/control_hint.zig").Shortcut{ .map = &workspace.app_config.keys, .action = .notes_float, .label = "收起笔记" };
+        try shortcut.bind(scope, close_hint, close_text);
         try close_hint.trigger.appendChild(cx.allocator, close);
         try window_tools.appendChild(cx.allocator, close_hint.wrapper);
         input.protect(cx, root);

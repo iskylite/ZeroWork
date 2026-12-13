@@ -461,7 +461,7 @@ pub const View = struct {
         try close.appendChild(self.cx.allocator, self.header_close_icon);
         close.setStyleInline(self.cx.allocator, S.close());
         close.meta.ownership.meta.test_id = "auth.challenge.close";
-        const close_hint = try @import("control_hint.zig").mount(self.cx, content_scope, close, "取消认证并停止本次连接", .{ .id = "auth.challenge.close.tooltip", .layout = .{ .width = .{ .px = 28 }, .height = .{ .px = 28 }, .flex_shrink = 0 } });
+        const close_hint = try @import("control_hint.zig").mount(self.cx, content_scope, close, "取消认证并停止本次连接（Esc）", .{ .id = "auth.challenge.close.tooltip", .layout = .{ .width = .{ .px = 28 }, .height = .{ .px = 28 }, .flex_shrink = 0 } });
         self.close_hint_open = close_hint.open;
         try header.appendChild(self.cx.allocator, close_hint.wrapper);
         try form.appendChild(self.cx.allocator, header);

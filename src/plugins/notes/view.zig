@@ -2283,7 +2283,7 @@ const View = struct {
         const button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.plus, .a11y_label = "插入块", .base_style = S.tool() }).mount(scope, self.cx);
         button.meta.ownership.meta.test_id = "notes.insert.menu";
         try menu.trigger.appendChild(self.cx.allocator, button);
-        _ = try @import("../../ui/control_hint.zig").attach(self.cx, scope, button, "插入块", .{});
+        _ = try @import("../../ui/control_hint.zig").attach(self.cx, scope, button, "插入块 (⌘/)", .{});
         try parent.appendChild(self.cx.allocator, menu.wrapper);
         return .{ .button = button, .open = menu.open.?, .wrapper = menu.wrapper };
     }
@@ -4463,11 +4463,11 @@ const View = struct {
         bar.behavior.interaction.pointer_down_focus = .preserve;
         bar.setDisplay(.none);
         const specs = [_]struct { action: Action, label: []const u8, asset: ui.SvgAsset, id: []const u8 }{
-            .{ .action = .{ .format_inline = .bold }, .label = "加粗", .asset = ui.icons.bold, .id = "notes.selection.bold" },
-            .{ .action = .{ .format_inline = .italic }, .label = "斜体", .asset = ui.icons.italic, .id = "notes.selection.italic" },
-            .{ .action = .{ .format_inline = .strikethrough }, .label = "删除线", .asset = ui.icons.strikethrough, .id = "notes.selection.strike" },
-            .{ .action = .{ .format_inline = .code }, .label = "行内代码", .asset = ui.icons.code_xml, .id = "notes.selection.code" },
-            .{ .action = .insert_link, .label = "插入链接", .asset = ui.icons.link_2, .id = "notes.selection.link" },
+            .{ .action = .{ .format_inline = .bold }, .label = "加粗 (⌘B)", .asset = ui.icons.bold, .id = "notes.selection.bold" },
+            .{ .action = .{ .format_inline = .italic }, .label = "斜体 (⌘I)", .asset = ui.icons.italic, .id = "notes.selection.italic" },
+            .{ .action = .{ .format_inline = .strikethrough }, .label = "删除线 (⌘⇧X)", .asset = ui.icons.strikethrough, .id = "notes.selection.strike" },
+            .{ .action = .{ .format_inline = .code }, .label = "行内代码 (⌘`)", .asset = ui.icons.code_xml, .id = "notes.selection.code" },
+            .{ .action = .insert_link, .label = "插入链接 (⌘K)", .asset = ui.icons.link_2, .id = "notes.selection.link" },
         };
         for (specs) |spec| {
             const click = try scope.createState(Click, .{ .view = self, .action = spec.action });
@@ -6318,7 +6318,7 @@ const View = struct {
     fn workspaceRailToggleLabel(raw: *anyopaque, shown: bool) []const u8 {
         const self: *View = @ptrCast(@alignCast(raw));
         _ = self;
-        return if (shown) "收起目录 ⌥⌘B" else "展开目录 ⌥⌘B";
+        return if (shown) "收起目录" else "展开目录";
     }
 
     /// Same action the rail's own toggle and ⌥⌘B perform. The shell calls this
@@ -6694,11 +6694,11 @@ pub fn mount(request: contract.ContentMount, store: *Store, documents: *sessions
     self.image_button.setDisplay(.none);
     try toolbar.appendChild(cx.allocator, self.image_button);
     const format_specs = [_]struct { mark: editor.InlineMark, label: []const u8, asset: ui.SvgAsset, id: []const u8 }{
-        .{ .mark = .bold, .label = "加粗", .asset = ui.icons.bold, .id = "notes.format.bold" },
-        .{ .mark = .italic, .label = "斜体", .asset = ui.icons.italic, .id = "notes.format.italic" },
-        .{ .mark = .strikethrough, .label = "删除线", .asset = ui.icons.strikethrough, .id = "notes.format.strikethrough" },
-        .{ .mark = .code, .label = "行内代码", .asset = ui.icons.code_xml, .id = "notes.format.code" },
-        .{ .mark = .bold, .label = "插入链接", .asset = ui.icons.link_2, .id = "notes.format.link" },
+        .{ .mark = .bold, .label = "加粗 (⌘B)", .asset = ui.icons.bold, .id = "notes.format.bold" },
+        .{ .mark = .italic, .label = "斜体 (⌘I)", .asset = ui.icons.italic, .id = "notes.format.italic" },
+        .{ .mark = .strikethrough, .label = "删除线 (⌘⇧X)", .asset = ui.icons.strikethrough, .id = "notes.format.strikethrough" },
+        .{ .mark = .code, .label = "行内代码 (⌘`)", .asset = ui.icons.code_xml, .id = "notes.format.code" },
+        .{ .mark = .bold, .label = "插入链接 (⌘K)", .asset = ui.icons.link_2, .id = "notes.format.link" },
     };
     for (format_specs, 0..) |spec, i| {
         const action: Action = if (i == 4) .insert_link else .{ .format_inline = spec.mark };
@@ -6786,7 +6786,7 @@ pub fn mount(request: contract.ContentMount, store: *Store, documents: *sessions
     self.reading_button.setStyle(cx.allocator, .corner_radius, .{ .all = 14 });
     self.reading_button.setDisplay(.none);
     try toolbar.insertChildBefore(cx.allocator, self.reading_button, self.lock);
-    self.find_button = try self.toolHint(try self.actionButton(scope, .find_document, "搜索当前文档", ui.icons.search, true, "notes.find.open"), "搜索当前文档");
+    self.find_button = try self.toolHint(try self.actionButton(scope, .find_document, "搜索当前文档", ui.icons.search, true, "notes.find.open"), "搜索当前文档 (⌘F)");
     self.source_button = try self.toolHint(try self.actionButton(scope, .toggle_source, "切换 Markdown 源码", ui.icons.file_code, true, "notes.document.source"), "切换 Markdown 源码");
     self.source_button.behavior.interaction.pointer_down_focus = .preserve;
     self.recent_button = try self.toolHint(try self.actionButton(scope, .{ .manage = .recent }, "最近删除", ui.icons.trash_2, true, "notes.document.recent"), "最近删除");
