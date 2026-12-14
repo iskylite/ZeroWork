@@ -231,6 +231,8 @@ pub const TextareaState = struct {
         start: usize,
         end: usize,
         display_line: u32,
+        subline: usize = 0,
+        fragment: ?usize = null,
         line: text_coordinates.VisualLine,
         viewport: ?f32 = null,
 
@@ -319,12 +321,39 @@ pub const TextareaState = struct {
         return .{ .start = start, .end = end, .display_line = display_line, .line = line, .viewport = if (self.content_gutter_right > 0) self.input_inner_w else null };
     }
 
+    // One VirtualList item per logical table row. Fragments are borrowed
+    // from the editor's projection arena until the next row is queried.
+    fn wrappedRow(self: *const TextareaState, dl: u32) ?Projection.Row {
+        if (self.markdown == null or !self.rowDecoration(dl).wrap_cells) return null;
+        const state = @constCast(self);
+        const info = self.wrap_map.displayLineInfo(dl, self.doc);
+        const row = (state.markdown.?.cells(self.doc, info.buffer_line, self.wrap_map.wrap_width) catch null) orelse return null;
+        return if (row.fragments.len == 0) null else row;
+    }
+
+    fn fragmentVisual(self: *const TextareaState, dl: u32, row: Projection.Row, i: usize) ?VisualSegment {
+        const p = &@constCast(self).markdown.?;
+        _ = p.geometry.reset(.{ .retain_with_limit = 256 * 1024 });
+        const part = row.fragments[i];
+        const info = self.wrap_map.displayLineInfo(dl, self.doc);
+        const line = p.cellsVisualPart(self.doc, info.buffer_line, row, self.wrap_map.wrap_width, self.cx_ref orelse return null, p.geometry.allocator(), i) catch return null;
+        return .{ .start = part.start, .end = part.end, .display_line = dl, .subline = part.subline, .fragment = i, .line = line, .viewport = self.wrap_map.wrap_width };
+    }
+
+    fn sublineY(self: *const TextareaState, dl: u32, line: usize) f32 {
+        return if (line == 0) 0 else self.visualTextHeight(dl) * @as(f32, @floatFromInt(line));
+    }
+
     fn visualLineAtOffset(self: *const TextareaState, global_byte: usize) ?VisualSegment {
         const byte = @min(global_byte, self.doc.totalLength());
         const lc = self.doc.offsetToLineCol(byte);
         var display_line = self.wrap_map.bufferToDisplay(lc.line, lc.col).display_line;
         const info = self.wrap_map.displayLineInfo(display_line, self.doc);
         var seg = safeSegRange(self.doc, info);
+        if (self.wrappedRow(display_line)) |row| {
+            const i = row.partAt(byte, self.cursor_affinity) orelse return null;
+            return self.fragmentVisual(display_line, row, i);
+        }
         // A soft-wrap boundary has two physical carets. Affinity chooses which
         // visual line owns the byte.
         if (self.cursor_affinity == .upstream and byte == seg.start and display_line > 0) {
@@ -339,6 +368,7 @@ pub const TextareaState = struct {
 
     const SelectionPlacement = struct {
         display_line: u32,
+        subline: usize = 0,
         rect: text_coordinates.SelectionRect,
     };
 
@@ -391,14 +421,14 @@ pub const TextareaState = struct {
             const lo = @max(start, seg.start);
             const hi = @min(end, seg.end);
             if (lo < hi) {
-                if (self.visualLineForSegment(seg.start, seg.end, display_line)) |geometry| {
-                    const storage = try allocator.alloc(text_coordinates.SelectionRect, @max(geometry.line.caret_stops.len, 1));
-                    defer allocator.free(storage);
-                    const rects = try geometry.line.selectionRects(.{ .value = lo - seg.start }, .{ .value = hi - seg.start }, storage);
-                    for (rects) |rect| if (geometry.clip(rect)) |visible| try output.append(allocator, .{
-                        .display_line = display_line,
-                        .rect = visible,
-                    });
+                if (self.wrappedRow(display_line)) |row| {
+                    for (row.fragments, 0..) |part, i| {
+                        if (part.end <= lo or part.start >= hi) continue;
+                        const geometry = self.fragmentVisual(display_line, row, i) orelse continue;
+                        try placeSelection(allocator, output, geometry, @max(lo, part.start), @min(hi, part.end));
+                    }
+                } else if (self.visualLineForSegment(seg.start, seg.end, display_line)) |geometry| {
+                    try placeSelection(allocator, output, geometry, lo, hi);
                 } else {
                     const seg_text = text[seg.start..seg.end];
                     const x0 = self.measurePrefix(seg_text, lo - seg.start);
@@ -412,6 +442,17 @@ pub const TextareaState = struct {
             if (display_line == last) break;
             display_line += 1;
         }
+    }
+
+    fn placeSelection(allocator: Allocator, output: *std.ArrayListUnmanaged(SelectionPlacement), geometry: VisualSegment, lo: usize, hi: usize) !void {
+        const storage = try allocator.alloc(text_coordinates.SelectionRect, @max(geometry.line.caret_stops.len, 1));
+        defer allocator.free(storage);
+        const rects = try geometry.line.selectionRects(.{ .value = lo - geometry.start }, .{ .value = hi - geometry.start }, storage);
+        for (rects) |rect| if (geometry.clip(rect)) |visible| try output.append(allocator, .{
+            .display_line = geometry.display_line,
+            .subline = geometry.subline,
+            .rect = visible,
+        });
     }
 
     // ===== Text operations =====
@@ -873,6 +914,21 @@ pub const TextareaState = struct {
                 }
             }
 
+            // Subline boundaries may share one byte. Move affinity first,
+            // preserving the source order across adjacent columns.
+            if (geometry.fragment) |i| if (self.wrappedRow(geometry.display_line)) |row| {
+                if (if (delta < 0) i > 0 else i + 1 < row.fragments.len) {
+                    if (self.fragmentVisual(geometry.display_line, row, if (delta < 0) i - 1 else i + 1)) |next| {
+                        const edge = next.line.caret_stops[if (delta < 0) next.line.caret_stops.len - 1 else 0].position;
+                        self.cursor.offset = next.start + edge.byte.value;
+                        self.cursor_affinity = edge.affinity;
+                        self.cursor.preferred_col = null;
+                        self.resetBlink();
+                        self.markDirty();
+                        return;
+                    }
+                }
+            };
             // Continue in physical row-major order at a soft/hard line edge.
             // This keeps horizontal movement visual even when the edge's
             // logical byte is not the logical start/end of an RTL line.
@@ -881,12 +937,13 @@ pub const TextareaState = struct {
             if (target_line_i >= 0 and target_line_i < @as(i64, self.wrap_map.total_display_lines)) {
                 const target_dl: u32 = @intCast(target_line_i);
                 const target_seg = safeSegRange(self.doc, self.wrap_map.displayLineInfo(target_dl, self.doc));
-                if (self.visualLineForSegment(target_seg.start, target_seg.end, target_dl)) |next_line| {
+                const next_geometry = if (self.wrappedRow(target_dl)) |row| self.fragmentVisual(target_dl, row, if (delta < 0) row.fragments.len - 1 else 0) else self.visualLineForSegment(target_seg.start, target_seg.end, target_dl);
+                if (next_geometry) |next_line| {
                     const target = if (delta < 0)
                         next_line.line.caret_stops[next_line.line.caret_stops.len - 1].position
                     else
                         next_line.line.caret_stops[0].position;
-                    self.cursor.offset = self.crlfBoundary(target_seg.start + target.byte.value, .before);
+                    self.cursor.offset = self.crlfBoundary(next_line.start + target.byte.value, .before);
                     self.cursor_affinity = target.affinity;
                     self.cursor.preferred_col = null;
                     self.resetBlink();
@@ -941,7 +998,10 @@ pub const TextareaState = struct {
         const dp = self.cursorDisplayPoint();
         const info = self.wrap_map.displayLineInfo(dp.display_line, self.doc);
         const seg = safeSegRange(self.doc, info);
-        const target = self.crlfBoundary(seg.start, .before);
+        const target = self.crlfBoundary(if (self.wrappedRow(dp.display_line)) |row| blk: {
+            const i = row.partAt(self.cursor.offset, self.cursor_affinity) orelse break :blk seg.start;
+            break :blk row.fragments[i].start;
+        } else seg.start, .before);
         if (shift) self.cursor.selectTo(target) else self.cursor.moveTo(target);
         self.cursor_affinity = .downstream;
         self.preferred_visual_x = null;
@@ -954,9 +1014,12 @@ pub const TextareaState = struct {
         const dp = self.cursorDisplayPoint();
         const info = self.wrap_map.displayLineInfo(dp.display_line, self.doc);
         const seg = safeSegRange(self.doc, info);
-        const target = self.crlfBoundary(seg.end, .before);
+        const target = self.crlfBoundary(if (self.wrappedRow(dp.display_line)) |row| blk: {
+            const i = row.partAt(self.cursor.offset, self.cursor_affinity) orelse break :blk seg.end;
+            break :blk row.fragments[i].end;
+        } else seg.end, .before);
         if (shift) self.cursor.selectTo(target) else self.cursor.moveTo(target);
-        self.cursor_affinity = .downstream;
+        self.cursor_affinity = if (self.wrappedRow(dp.display_line) != null) .upstream else .downstream;
         self.preferred_visual_x = null;
         self.resetBlink();
         self.markDirty();
@@ -1023,6 +1086,20 @@ pub const TextareaState = struct {
             0;
         self.preferred_visual_x = target_x;
 
+        if (current) |g| if (g.fragment) |i| if (self.wrappedRow(current_dl)) |row| {
+            const adjacent = if (direction < 0) i -| 1 else @min(i + 1, row.fragments.len - 1);
+            if (adjacent != i and row.fragments[adjacent].left == row.fragments[i].left) {
+                if (self.fragmentVisual(current_dl, row, adjacent)) |dest| {
+                    const pos = dest.line.xToPosition(.{ .value = target_x });
+                    self.cursor.offset = dest.start + pos.byte.value;
+                    self.cursor_affinity = pos.affinity;
+                    self.cursor.preferred_col = null;
+                    self.resetBlink();
+                    self.markDirty();
+                    return;
+                }
+            }
+        };
         if (target_dl_i < 0) {
             self.cursor.offset = 0;
             self.cursor_affinity = .downstream;
@@ -1034,7 +1111,12 @@ pub const TextareaState = struct {
             } else {
                 const info = self.wrap_map.displayLineInfo(target_dl, self.doc);
                 const seg = safeSegRange(self.doc, info);
-                if (self.visualLineForSegment(seg.start, seg.end, target_dl)) |target| {
+                if (self.wrappedRow(target_dl)) |row| {
+                    if (self.markdown.?.hitCellLine(self.doc, info.buffer_line, row, self.wrap_map.wrap_width, target_x, if (direction < 0) row.lines - 1 else 0, self.cx_ref.?)) |pos| {
+                        self.cursor.offset = pos.byte.value;
+                        self.cursor_affinity = pos.affinity;
+                    } else |_| {}
+                } else if (self.visualLineForSegment(seg.start, seg.end, target_dl)) |target| {
                     const position = target.line.xToPosition(.{ .value = target_x });
                     self.cursor.offset = seg.start + position.byte.value;
                     self.cursor_affinity = position.affinity;
@@ -1557,7 +1639,8 @@ pub const TextareaState = struct {
                 return 1 + decoration.before + decoration.after;
             }
         }
-        return (decoration.line_height orelse self.line_height) + self.imageHeight(row) + decoration.before + decoration.after;
+        const count = if (decoration.wrap_cells) if (self.wrappedRow(@intCast(row))) |table| table.lines else @as(usize, 1) else 1;
+        return (decoration.line_height orelse self.line_height) * @as(f32, @floatFromInt(count)) + self.imageHeight(row) + decoration.before + decoration.after;
     }
 
     fn textTop(self: *const TextareaState, row: u32) f32 {
@@ -1570,13 +1653,17 @@ pub const TextareaState = struct {
         return @intFromFloat(@floor(@max(0, y) / @max(self.line_height, 1)));
     }
 
-    fn scrollTextRow(self: *TextareaState, list: *VirtualListState, row: u32, alignment: @import("../scroll_area/mod.zig").ScrollAlign) void {
+    fn scrollTextRow(self: *TextareaState, list: *VirtualListState, row: u32, byte: usize, alignment: @import("../scroll_area/mod.zig").ScrollAlign) void {
         if (self.blockAtRow(row)) |b| {
             const first = self.wrap_map.bufferToDisplay(b.block.first_line, 0).display_line;
             @import("../scroll_area/mod.zig").scrollRectIntoView(list.scroll_state, list.content_node, self.textTop(first), b.block.height + 2 * live_markdown.Presentation.block_padding, alignment);
             return;
         }
-        @import("../scroll_area/mod.zig").scrollRectIntoView(list.scroll_state, list.content_node, self.textTop(row), self.visualTextHeight(row), alignment);
+        const y = if (self.wrappedRow(row)) |table| blk: {
+            const i = table.partAt(byte, self.cursor_affinity) orelse break :blk @as(f32, 0);
+            break :blk self.sublineY(row, table.fragments[i].subline);
+        } else 0;
+        @import("../scroll_area/mod.zig").scrollRectIntoView(list.scroll_state, list.content_node, self.textTop(row) + y, self.visualTextHeight(row), alignment);
     }
 
     // ===== Hit test =====
@@ -1607,7 +1694,8 @@ pub const TextareaState = struct {
         }
         if (self.markdown) |*p| if (self.cx_ref) |cx| {
             if (p.cells(self.doc, info.buffer_line, self.wrap_map.wrap_width) catch null) |cells| {
-                if (p.hitCell(self.doc, info.buffer_line, cells, self.wrap_map.wrap_width, target_x, cx)) |pos| {
+                const line: usize = if (cells.lines == 1) 0 else @intFromFloat(@floor(@max(0, local_y - self.textTop(dl)) / @max(1, self.visualTextHeight(dl))));
+                if (p.hitCellLine(self.doc, info.buffer_line, cells, self.wrap_map.wrap_width, target_x, line, cx)) |pos| {
                     self.cursor_affinity = pos.affinity;
                     return pos.byte.value;
                 } else |_| {}
@@ -1868,8 +1956,11 @@ pub const TextareaState = struct {
     fn composeProjectedPreedit(self: *TextareaState, projected: live_markdown.Segment, a: Allocator, lower: usize) !?RichPreedit {
         var upper = lower;
         if (self.ime_replacement) |replacement| {
-            if (replacement.start != lower or replacement.end > projected.source_end) return null;
-            upper = replacement.end;
+            // visibleCells has already checked the entire source cell.
+            // Keep the mark on its first visual line; the following
+            // fragments elide only their share of the replacement.
+            if (replacement.start != lower) return null;
+            upper = @min(replacement.end, projected.source_end);
         }
         const composed = try projected.withPreedit(a, lower, upper, self.preeditText());
         return .{ .segment = composed.segment, .insert = composed.insert };
@@ -1904,7 +1995,7 @@ pub const TextareaState = struct {
     fn imeVisualGeometry(self: *TextareaState, geometry: VisualSegment) ?ImeVisualGeometry {
         if (!self.hasImePreedit()) return null;
         const info = self.wrap_map.displayLineInfo(geometry.display_line, self.doc);
-        const insert = self.imeInsertOffsetForSegment(info.buffer_line, geometry.start, geometry.end) orelse return null;
+        const insert = if (geometry.fragment != null) self.cursor.offset - geometry.start else self.imeInsertOffsetForSegment(info.buffer_line, geometry.start, geometry.end) orelse return null;
         const cx = self.cx_ref orelse return null;
         if (self.markdown) |*presentation| {
             const arena = presentation.geometry.allocator();
@@ -1912,7 +2003,8 @@ pub const TextareaState = struct {
                 const width = self.wrap_map.wrap_width;
                 if (presentation.cells(self.doc, info.buffer_line, width) catch null) |row| {
                     const vp = presentation.viewOf(self.doc, info.buffer_line, row, width);
-                    for (row.cells) |cell| {
+                    for (row.parts(), 0..) |cell, i| {
+                        if (geometry.fragment) |part| if (part != i) continue;
                         const rich = (self.cellPreedit(arena, presentation.cellSegment(self.doc, cell)) catch return null) orelse continue;
                         const line = rich.segment.markedVisualLine(cx, arena) catch return null;
                         const origin = presentation.textOrigin(self.doc, cell, vp);
@@ -2093,7 +2185,7 @@ pub const TextareaState = struct {
         };
         if (presentation.provider) |provider| if (provider.decoration != null) {
             for (participants, 0..) |item, i| if (item) |line| {
-                if (!std.meta.eql(previous_decoration[i], presentation.decoration(self.doc, line))) self.structure_changed = true;
+                if ((moved and previous_decoration[i].wrap_cells) or !std.meta.eql(previous_decoration[i], presentation.decoration(self.doc, line))) self.structure_changed = true;
             };
         };
         presentation.refreshCode(self.doc) catch return;
@@ -2723,19 +2815,27 @@ fn paintTextareaRow(state: *TextareaState, item_node: *Node, index: usize, cx: *
             const vp = presentation.viewOf(state.doc, info.buffer_line, row, ww);
             var scratch = std.heap.ArenaAllocator.init(cx.allocator);
             defer scratch.deinit();
-            for (row.cells) |cell| {
+            const marked_part = if (state.hasImePreedit()) row.partAt(state.cursor.offset, state.cursor_affinity) else null;
+            for (row.parts(), 0..) |cell, part_index| {
                 const left = @max(0, cell.left - vp.x);
                 const right = @min(ww, cell.left + cell.width - vp.x);
                 if (right <= left) continue;
-                const child = try box(cx, .{ .position = .absolute, .inset = .{ .left = .{ .px = left }, .top = .{ .px = decoration.before } }, .width = .{ .px = right - left }, .height = .{ .px = row_lh }, .overflow_hidden = true, .hit_behavior = .pass_through }, .{});
+                const child = try box(cx, .{ .position = .absolute, .inset = .{ .left = .{ .px = left }, .top = .{ .px = decoration.before + state.sublineY(@intCast(index), cell.subline) } }, .width = .{ .px = right - left }, .height = .{ .px = row_lh }, .overflow_hidden = true, .hit_behavior = .pass_through }, .{});
                 errdefer cx.destroyDetached(child);
                 child.meta.ownership.meta.test_id = "textarea.cell";
                 if (cell.background) |color| child.setBackground(color);
                 const origin = presentation.textOrigin(state.doc, cell, vp);
                 var dx = origin - left;
                 const base = presentation.cellSegment(state.doc, cell);
-                const rich = try state.cellPreedit(scratch.allocator(), base);
-                const shown = if (rich) |value| value.segment else base;
+                const rich = if (marked_part == part_index) try state.cellPreedit(scratch.allocator(), base) else null;
+                var shown = if (rich) |value| value.segment else base;
+                if (marked_part) |mark| if (part_index > mark and cell.fragment != null) {
+                    if (state.ime_replacement) |range| {
+                        if (range.start <= cell.start and cell.start < range.end) {
+                            shown = (try base.withPreedit(scratch.allocator(), cell.start, @min(cell.end, range.end), "")).segment;
+                        }
+                    }
+                };
                 const width = if (rich) |value| blk: {
                     const line = try shown.markedVisualLine(cx, scratch.allocator());
                     dx = state.cellPreeditOrigin(value, line, origin, left, right) - left;
@@ -2749,17 +2849,18 @@ fn paintTextareaRow(state: *TextareaState, item_node: *Node, index: usize, cx: *
                 } else {
                     try shown.paint(cx, child, presentation.options.text_color, row_lh);
                 }
-                if (cell.border_right) |br_color| {
+                // A short label's divider still spans its neighbour's sublines.
+                if (cell.border_right) |br_color| if (cell.subline == 0) {
                     const sep = try box(cx, .{
                         .position = .absolute,
-                        .inset = .{ .top = .{ .px = 0 }, .bottom = .{ .px = 0 }, .right = .{ .px = 0 } },
+                        .inset = if (row.lines == 1) .{ .top = .{ .px = 0 }, .bottom = .{ .px = 0 }, .right = .{ .px = 0 } } else .{ .top = .{ .px = decoration.before }, .bottom = .{ .px = decoration.after }, .left = .{ .px = right - 1 } },
                         .width = .{ .px = 1 },
                         .hit_behavior = .pass_through,
                     }, .{});
                     errdefer cx.destroyDetached(sep);
                     sep.setBackground(br_color);
-                    try child.appendChild(cx.allocator, sep);
-                }
+                    if (row.lines == 1) try child.appendChild(cx.allocator, sep) else try item_node.appendChild(cx.allocator, sep);
+                };
                 try item_node.appendChild(cx.allocator, child);
             }
             return;
@@ -2915,7 +3016,7 @@ fn applyTextareaA11yScroll(state: *TextareaState) void {
     else
         null;
     const row = state.wrap_map.bufferToDisplay(point.line, point.col).display_line;
-    state.scrollTextRow(list, row, if (request.align_top) .start else .end);
+    state.scrollTextRow(list, row, offset, if (request.align_top) .start else .end);
     if (state.markdown) |*p| if (state.cx_ref) |cx| {
         if (p.cells(state.doc, point.line, state.wrap_map.wrap_width) catch null) |cells| {
             // Scroll the requested AX range, not the current editing selection.
@@ -2962,24 +3063,28 @@ fn textareaA11yGeometry(context: *anyopaque, allocator: Allocator) ![]core_ui.A1
         }
         const span = safeSegRange(state.doc, state.wrap_map.displayLineInfo(row, state.doc));
         if (span.start == span.end) continue;
-        const visual = state.visualLineForSegment(span.start, span.end, row) orelse return error.AccessibilityLayoutPending;
-        var segments = visual.line.selectionSegments();
-        while (segments.next()) |segment| {
-            if (segment.rect.width <= 0) continue;
-            const clipped = visual.clip(segment.rect) orelse continue;
-            if (output.items.len == core_ui.A11yProps.max_text_geometry_segments) return error.AccessibilityGeometryQuota;
-            const start = span.start + segment.start.value;
-            const end = span.start + segment.end.value;
-            try output.append(allocator, .{
-                .start = @intCast(start),
-                .end = @intCast(end),
-                .rect = state.inlineObjectFrame(row, start, end, scroll_y) orelse .{
-                    .x = state.container_x + state.padding_h + state.rowTextOffsetX(row) + clipped.x,
-                    .y = state.container_y + state.padding_v + state.textTop(row) - scroll_y,
-                    .width = clipped.width,
-                    .height = state.visualTextHeight(row),
-                },
-            });
+        const table = state.wrappedRow(row);
+        const count = if (table) |t| t.fragments.len else 1;
+        for (0..count) |i| {
+            const visual = (if (table) |t| state.fragmentVisual(row, t, i) else state.visualLineForSegment(span.start, span.end, row)) orelse return error.AccessibilityLayoutPending;
+            var segments = visual.line.selectionSegments();
+            while (segments.next()) |segment| {
+                if (segment.rect.width <= 0) continue;
+                const clipped = visual.clip(segment.rect) orelse continue;
+                if (output.items.len == core_ui.A11yProps.max_text_geometry_segments) return error.AccessibilityGeometryQuota;
+                const start = visual.start + segment.start.value;
+                const end = visual.start + segment.end.value;
+                try output.append(allocator, .{
+                    .start = @intCast(start),
+                    .end = @intCast(end),
+                    .rect = state.inlineObjectFrame(row, start, end, scroll_y) orelse .{
+                        .x = state.container_x + state.padding_h + state.rowTextOffsetX(row) + clipped.x,
+                        .y = state.container_y + state.padding_v + state.textTop(row) + state.sublineY(row, visual.subline) - scroll_y,
+                        .width = clipped.width,
+                        .height = state.visualTextHeight(row),
+                    },
+                });
+            }
         }
     }
     return output.toOwnedSlice(allocator);
@@ -3017,7 +3122,7 @@ fn textareaA11yRows(context: *anyopaque, allocator: Allocator) ![]core_ui.A11yPr
             .x = state.container_x + state.padding_h,
             .y = state.container_y + state.padding_v + state.textTop(row) - scroll_y,
             .width = state.input_inner_w,
-            .height = @min(state.visualTextHeight(row), TextareaState.rowHeight(row, state)),
+            .height = if (state.rowDecoration(row).wrap_cells) TextareaState.rowHeight(row, state) else @min(state.visualTextHeight(row), TextareaState.rowHeight(row, state)),
         } });
     }
     return output.toOwnedSlice(allocator);
@@ -3050,20 +3155,24 @@ fn textareaA11yCarets(context: *anyopaque, allocator: Allocator) ![]core_ui.A11y
             continue;
         }
         const span = safeSegRange(state.doc, state.wrap_map.displayLineInfo(row, state.doc));
-        const visual = state.visualLineForSegment(span.start, span.end, row) orelse return error.AccessibilityLayoutPending;
-        for (visual.line.caret_stops) |stop| {
-            if (visual.viewport) |limit| if (stop.x.value < 0 or stop.x.value > limit) continue;
-            if (output.items.len == core_ui.A11yProps.max_text_geometry_segments) return error.AccessibilityGeometryQuota;
-            try output.append(allocator, .{
-                .offset = @intCast(span.start + stop.position.byte.value),
-                .rect = .{
-                    .x = state.container_x + state.padding_h + state.rowTextOffsetX(row) + stop.x.value,
-                    .y = state.container_y + state.padding_v + state.textTop(row) - scroll_y,
-                    .width = 0,
-                    .height = state.visualTextHeight(row),
-                },
-                .downstream = stop.position.affinity == .downstream,
-            });
+        const table = state.wrappedRow(row);
+        const count = if (table) |t| t.fragments.len else 1;
+        for (0..count) |i| {
+            const visual = (if (table) |t| state.fragmentVisual(row, t, i) else state.visualLineForSegment(span.start, span.end, row)) orelse return error.AccessibilityLayoutPending;
+            for (visual.line.caret_stops) |stop| {
+                if (visual.viewport) |limit| if (stop.x.value < 0 or stop.x.value > limit) continue;
+                if (output.items.len == core_ui.A11yProps.max_text_geometry_segments) return error.AccessibilityGeometryQuota;
+                try output.append(allocator, .{
+                    .offset = @intCast(visual.start + stop.position.byte.value),
+                    .rect = .{
+                        .x = state.container_x + state.padding_h + state.rowTextOffsetX(row) + stop.x.value,
+                        .y = state.container_y + state.padding_v + state.textTop(row) + state.sublineY(row, visual.subline) - scroll_y,
+                        .width = 0,
+                        .height = state.visualTextHeight(row),
+                    },
+                    .downstream = stop.position.affinity == .downstream,
+                });
+            }
         }
     }
     return output.toOwnedSlice(allocator);
@@ -3239,7 +3348,7 @@ fn textareaBeforeRender(node: *Node) void {
                 vl_state.totalContentHeight() + state.padding_v * 2 <= limit
             else
                 false;
-            if (reveal_caret and !edge_scrolling and !content_will_fit) state.scrollTextRow(vl_state, dp.display_line, .nearest);
+            if (reveal_caret and !edge_scrolling and !content_will_fit) state.scrollTextRow(vl_state, dp.display_line, state.cursor.offset, .nearest);
         }
         node.markRenderDirty();
     }
@@ -3292,7 +3401,7 @@ fn textareaBeforeRender(node: *Node) void {
                 const txt = state.doc.getText();
                 cursor_x = state.measurePrefix(txt[seg.start..seg.end], state.cursor.offset -| seg.start);
             }
-            const cursor_y = state.textTop(display_line) - scroll_y;
+            const cursor_y = state.textTop(display_line) + (if (geometry) |g| state.sublineY(display_line, g.subline) else 0) - scroll_y;
             const row_x_offset = state.rowTextOffsetX(display_line);
             const on_screen = if (geometry) |g| if (g.viewport) |limit| cursor_x >= 0 and cursor_x <= limit else true else true;
             cnode.setLayoutRect(.{ .x = @round(container_inner_x + row_x_offset + cursor_x), .y = @round(container_inner_y + cursor_y), .w = @as(f32, if (on_screen) 1.5 else 0), .h = cursor_h });
@@ -3323,7 +3432,7 @@ fn textareaBeforeRender(node: *Node) void {
                     if (storage) |rects| {
                         defer state.allocator.free(rects);
                         const resolved = ime.line.selectionRects(.{ .value = ime.insert_offset + begin }, .{ .value = ime.insert_offset + end }, rects) catch rects[0..0];
-                        for (resolved) |rect| placements.append(state.allocator, .{ .display_line = geometry.display_line, .rect = .{ .x = ime.x + rect.x, .width = rect.width } }) catch {};
+                        for (resolved) |rect| placements.append(state.allocator, .{ .display_line = geometry.display_line, .subline = geometry.subline, .rect = .{ .x = ime.x + rect.x, .width = rect.width } }) catch {};
                     }
                 }
             }
@@ -3333,7 +3442,7 @@ fn textareaBeforeRender(node: *Node) void {
             const first = placements.items[0];
             sel.setLayoutRect(.{
                 .x = @round(container_inner_x + state.rowTextOffsetX(first.display_line) + first.rect.x),
-                .y = @round(container_inner_y + state.textTop(first.display_line) - scroll_y),
+                .y = @round(container_inner_y + state.textTop(first.display_line) + state.sublineY(first.display_line, first.subline) - scroll_y),
                 .w = @round(first.rect.width),
                 .h = state.visualTextHeight(first.display_line),
             });
@@ -3344,7 +3453,7 @@ fn textareaBeforeRender(node: *Node) void {
                 const extra = state.extra_sel_nodes.items[i];
                 extra.setLayoutRect(.{
                     .x = @round(container_inner_x + state.rowTextOffsetX(placement.display_line) + placement.rect.x),
-                    .y = @round(container_inner_y + state.textTop(placement.display_line) - scroll_y),
+                    .y = @round(container_inner_y + state.textTop(placement.display_line) + state.sublineY(placement.display_line, placement.subline) - scroll_y),
                     .w = @round(placement.rect.width),
                     .h = state.visualTextHeight(placement.display_line),
                 });
@@ -3365,10 +3474,12 @@ fn textareaBeforeRender(node: *Node) void {
         if (state.hasImePreedit()) {
             const fallback_dp = state.cursorDisplayPoint();
             var display_line = fallback_dp.display_line;
+            var y_offset: f32 = 0;
             var rects: std.ArrayListUnmanaged(text_coordinates.SelectionRect) = .empty;
             defer rects.deinit(state.allocator);
             if (state.visualLineAtOffset(state.cursor.offset)) |geometry| {
                 display_line = geometry.display_line;
+                y_offset = state.sublineY(display_line, geometry.subline);
                 if (state.imeVisualGeometry(geometry)) |ime_geometry| {
                     const storage_optional = state.allocator.alloc(text_coordinates.SelectionRect, @max(ime_geometry.line.caret_stops.len, 1)) catch null;
                     if (storage_optional) |storage| {
@@ -3392,7 +3503,7 @@ fn textareaBeforeRender(node: *Node) void {
             }
 
             const marked_height = @max(@as(f32, 12.0), state.visualTextHeight(display_line) - 2);
-            const underline_y = container_inner_y + state.textTop(display_line) - scroll_y + marked_height - 1;
+            const underline_y = container_inner_y + state.textTop(display_line) + y_offset - scroll_y + marked_height - 1;
             const accent = Color.rgba(state.tokens.tokens.color.accent.r, state.tokens.tokens.color.accent.g, state.tokens.tokens.color.accent.b, 220);
             const preedit_x_offset = state.rowTextOffsetX(display_line);
             if (rects.items.len > 0) {
@@ -3540,6 +3651,37 @@ fn textareaA11yFrame(context: *anyopaque, start_utf8: u32, end_utf8: u32, out: *
             return true;
         }
     }
+    if (first_row == last_row) if (state.wrappedRow(first_row)) |table| {
+        const left = state.container_x + state.padding_h + state.rowTextOffsetX(first_row);
+        const top = state.container_y + state.padding_v + state.textTop(first_row) - scroll_y;
+        const height = state.visualTextHeight(first_row);
+        if (range_start == range_end) {
+            const affinity = if (state.cursor.offset == range_start) state.cursor_affinity else .downstream;
+            const i = table.partAt(range_start, affinity) orelse return false;
+            const geometry = state.fragmentVisual(first_row, table, i) orelse return false;
+            const x = geometry.caretX(range_start, affinity);
+            if (x < 0 or x > state.wrap_map.wrap_width) return false;
+            out.* = .{ .x = left + x, .y = top + state.sublineY(first_row, geometry.subline), .width = 1, .height = height };
+            return true;
+        }
+        var placement: std.ArrayListUnmanaged(TextareaState.SelectionPlacement) = .empty;
+        defer placement.deinit(state.allocator);
+        state.collectRangePlacements(range_start, range_end, state.allocator, &placement) catch return false;
+        if (placement.items.len == 0) return false;
+        var min_x = std.math.floatMax(f32);
+        var min_y = std.math.floatMax(f32);
+        var max_x: f32 = 0;
+        var max_y: f32 = 0;
+        for (placement.items) |item| {
+            const y = state.sublineY(first_row, item.subline);
+            min_x = @min(min_x, item.rect.x);
+            min_y = @min(min_y, y);
+            max_x = @max(max_x, item.rect.x + item.rect.width);
+            max_y = @max(max_y, y + height);
+        }
+        out.* = .{ .x = left + min_x, .y = top + min_y, .width = @max(1, max_x - min_x), .height = max_y - min_y };
+        return true;
+    };
     const start_seg = safeSegRange(state.doc, state.wrap_map.displayLineInfo(start_dp.display_line, state.doc));
     var range_x: f32 = 0;
     var range_width: f32 = @max(state.input_inner_w, 1);

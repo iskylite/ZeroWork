@@ -1,6 +1,6 @@
 .{
     .name = .zerowork,
-    .version = "0.8.3",
+    .version = "0.8.4-alpha.1",
     .fingerprint = 0xaebecab990406644,
     .minimum_zig_version = "0.17.0",
     .dependencies = .{

@@ -116,6 +116,7 @@ const TableMeasurements = struct {
     theme: u32,
     font_size: f32,
     preferred: [256]f32 = undefined,
+    floors: [256]f32 = @splat(0),
     count: usize = 0,
 };
 const MathPreview = struct {
@@ -344,7 +345,10 @@ const View = struct {
     typing_line: ?struct { revision: u64, index: usize, parsed: markdown_document.Parsed } = null,
     code_context: code_highlight.Context = .{},
     code_palette: ?struct { bg: u24, fg: u24, ink: code_highlight.Palette } = null,
-    table_measurements: ?TableMeasurements = null,
+    // Adjacent tables share the viewport. Keep a small ring so alternating
+    // paint and hit tests don't repeatedly measure both tables' bodies.
+    table_measurements: [4]?TableMeasurements = @splat(null),
+    next_table_measurement: usize = 0,
     math_preview: MathPreview = .{},
     mermaid_preview: MermaidPreview = .{},
     native_blocks: NativeBlocks = .{},
@@ -3319,6 +3323,7 @@ const View = struct {
         if (block.kind == .table_row) {
             return .{
                 .line_height = S.table_row_height_px,
+                .wrap_cells = true,
                 .background = if (block.header) S.tableHeaderBg() else null,
                 .border_bottom_color = S.tableBorderColor(),
                 .border_bottom_width = 1,
@@ -3639,9 +3644,9 @@ const View = struct {
         const input = self.input orelse return null;
         const source = input.state.getText();
         const preferred = self.measureTableColumns(tree, row.table, line, source) orelse return null;
-        if (preferred.len == 0) return null;
-        const plan = try rich_projection.layoutColumns(a, width, preferred);
-        const cells = try a.alloc(NativeTextarea.Projection.Cell, preferred.len);
+        if (preferred.count == 0) return null;
+        const plan = try rich_projection.layoutColumnsWithFloors(a, width, preferred.preferred[0..preferred.count], preferred.floors[0..preferred.count]);
+        const cells = try a.alloc(NativeTextarea.Projection.Cell, preferred.count);
         var it = row.cells(tree);
         for (cells, plan, 0..) |*cell, column, col_idx| {
             const node = it.next() orelse return null;
@@ -3863,22 +3868,53 @@ const View = struct {
         return .stop;
     }
 
-    fn measureTableColumns(self: *View, tree: *const markdown_document.Parsed, table: usize, line: NativeTextarea.Projection.Line, source: []const u8) ?[]const f32 {
-        if (self.table_measurements) |*last| {
+    fn measureTableColumns(self: *View, tree: *const markdown_document.Parsed, table: usize, line: NativeTextarea.Projection.Line, source: []const u8) ?*const TableMeasurements {
+        for (&self.table_measurements) |*slot| if (slot.*) |*last| {
             if (last.table == table and last.revision == line.revision and last.font_size == line.options.base_font_size and last.theme == self.cx.theme_version) {
-                return last.preferred[0..last.count];
+                return last;
             }
-        }
+        };
         var measured: TableMeasurements = .{ .table = table, .revision = line.revision, .theme = self.cx.theme_version, .font_size = line.options.base_font_size };
-        const first_row = tree.nodes[tree.nodes[table].first_child orelse return null];
-        var header = rich_projection.CellIterator{ .parsed = tree, .next_id = first_row.first_child };
-        while (header.next()) |cell| {
-            if (measured.count == measured.preferred.len or cell.content.end > source.len) return null;
-            measured.preferred[measured.count] = self.cx.text.measureTextWidth(cell.content.text(source), line.options.base_font_size, 650, false);
-            measured.count += 1;
+        const state = (self.input orelse return null).state;
+        const presentation = if (state.markdown) |*value| value else return null;
+        var scratch = std.heap.ArenaAllocator.init(self.cx.allocator);
+        defer scratch.deinit();
+        // Cache intrinsic width, not viewport cuts. A resize recomputes
+        // only the column budget; exposing Markdown at the cursor may
+        // reflow the active cell but never moves adjacent columns.
+        var next = tree.nodes[table].first_child;
+        while (next) |id| {
+            const row = tree.nodes[id];
+            const index = tree.lineAt(row.range.start) orelse return null;
+            var cells = rich_projection.CellIterator{ .parsed = tree, .next_id = row.first_child };
+            var col: usize = 0;
+            while (cells.next()) |cell| : (col += 1) {
+                if (col == measured.preferred.len or cell.content.end > source.len) return null;
+                if (col == measured.count) {
+                    measured.preferred[col] = 0;
+                    measured.count += 1;
+                }
+                if (cell.content.len() == 0) continue;
+                _ = scratch.reset(.retain_capacity);
+                const display = rich_projection.projectTableCell(scratch.allocator(), tree, index, cell, cell.content.text(source), line.options, .{ .reading_mode = true }) catch return null;
+                const native: NativeTextarea.Projection.Cell = .{
+                    .start = cell.content.start,
+                    .end = cell.content.end,
+                    .left = 0,
+                    .width = 0,
+                    .display = display,
+                };
+                const width = presentation.textWidth(state.doc, native);
+                if (width > rich_projection.min_column_width - 2 * rich_projection.cell_padding_x)
+                    measured.floors[col] = @ceil(presentation.cellMinimum(state.doc, native, measured.floors[col]));
+                measured.preferred[col] = @max(measured.preferred[col], @ceil(width));
+            }
+            next = row.next_sibling;
         }
-        self.table_measurements = measured;
-        return self.table_measurements.?.preferred[0..measured.count];
+        const slot = &self.table_measurements[self.next_table_measurement];
+        self.next_table_measurement = (self.next_table_measurement + 1) % self.table_measurements.len;
+        slot.* = measured;
+        return &slot.*.?;
     }
 
     fn projectNativeBlocks(raw: *anyopaque, revision: u64) []const NativeTextarea.Projection.Block {
@@ -4340,7 +4376,7 @@ const View = struct {
         if (desc.role != .table_delimiter) return false;
         const input = self.input orelse return false;
         const preferred = self.measureTableColumns(tree, node, line, input.state.getText()) orelse return false;
-        return preferred.len > 0 and input.state.input_inner_w > 0;
+        return preferred.count > 0 and input.state.input_inner_w > 0;
     }
 
     fn prepareEditorSyntax(node: *ui.Node) void {
@@ -4411,7 +4447,7 @@ const View = struct {
         self.suspendSyntax();
         self.syntax_cache.deinit();
         self.code_context = .{};
-        self.table_measurements = null;
+        self.table_measurements = @splat(null);
     }
 
     fn mountDocumentEditor(self: *View, text: []const u8, read_only: bool) !void {
@@ -9175,6 +9211,244 @@ test "notes table Return and Tab retain current structure before the asynchronou
     try std.testing.expect(std.mem.indexOf(u8, input.state.getText(), "| 新\n中文 | 右侧 |") != null);
 }
 
+const TableSdk = @typeInfo(@typeInfo(@FieldType(ui.Cx, "system_sdk")).optional.child).pointer.child;
+const TableBackend = @typeInfo(@FieldType(TableSdk, "vtable")).pointer.child;
+const TablePump = @typeInfo(@FieldType(TableBackend, "pump_events")).pointer.child;
+const TableClipboard = struct {
+    copied: ?[]u8 = null,
+    fn deinit(_: *anyopaque, _: std.mem.Allocator) void {}
+    fn pump(_: *anyopaque, _: @typeInfo(TablePump).@"fn".param_types[1].?, _: u32) @typeInfo(TablePump).@"fn".return_type.? {
+        return .{ .should_continue = true };
+    }
+    fn set(raw: *anyopaque, value: []const u8) error{OutOfMemory}!void {
+        const self: *@This() = @ptrCast(@alignCast(raw));
+        if (self.copied) |old| std.testing.allocator.free(old);
+        self.copied = try std.testing.allocator.dupe(u8, value);
+    }
+    fn get(_: *anyopaque, out: []u8) error{}![]const u8 {
+        return out[0..0];
+    }
+    const vtable: TableBackend = .{ .name = "notes-copy-test", .deinit = deinit, .pump_events = pump, .clipboard = .{ .set_text = set, .get_text = get } };
+};
+
+const FindNoteCell = struct {
+    fn visit(node: *ui.Node, needle: []const u8) ?*ui.Node {
+        if (!node.isDisplayedInTree()) return null;
+        if (node.getText()) |text| if (std.mem.eql(u8, text.content, needle)) return node;
+        for (node.children.items) |child| {
+            if (visit(child, needle)) |found| return found;
+        }
+        return null;
+    }
+    fn search(rows: []*ui.Node, needle: []const u8) ?*ui.Node {
+        for (rows) |row_node| {
+            if (visit(row_node, needle)) |node| return node;
+        }
+        return null;
+    }
+};
+
+test "notes table wraps rich body cells to the last glyph without changing source" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    var store = try Store.init(a, io, temporary.dir);
+    defer store.deinit();
+    var documents = sessions.Sessions.init(a, &store);
+    defer documents.deinit();
+    const library = try store.createLibrary("清单");
+    const key = try store.createNote(library, null, "任务");
+    const path = "/models/qwen4/fp8/sglang/archive/2026-12/" ++
+        "weights-shard-00000001-of-00000031/model-parameters/layers/attention0001.safetensors/END-7F9";
+    const body =
+        "| 项目 | 路径 | 状态 |\n| --- | --- | ---: |\n" ++
+        "| 模型 | `" ++ path ++ "` | 就绪 |\n" ++
+        "| 样本区（压测用） | https://example.invalid/long/path/to/a/manifest.json | 已完成 |\n\n正文\n\n" ++
+        "| 版本 | 容器 |\n| --- | --- |\n| 回归区（演练用） | `image-2026-12-14-sglang-python` |\n";
+    _ = try store.changeNote(key, 1, .{ .save = .{ .title = "任务", .body_md = body } });
+
+    const NativeSystem = @typeInfo(@typeInfo(@TypeOf(@as(ui.Cx, undefined).text.font_system)).optional.child).pointer.child;
+    var fonts = try NativeSystem.init(a, io);
+    defer fonts.deinit();
+    const cx = try ui.Cx.init(a, io);
+    defer cx.deinit();
+    cx.text.setFontSystem(&fonts);
+    cx.setViewport(900, 600);
+    try cx.setTestFrameStep(16);
+    cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    const owner: identity.SessionHandle = .{ .session_id = @fromBackingInt(7), .generation = 1 };
+    const instance = try mount(.{
+        .cx = cx,
+        .scope = scope,
+        .slot = cx.root.?,
+        .owner = owner,
+        .connection = .{ .protocol_id = "notes", .name = "笔记", .payload_version = 1, .payload = "{}" },
+    }, &store, &documents);
+    defer instance.vtable.unmount(instance.context);
+    const view = from(instance).?;
+    instance.vtable.presentation_changed.?(instance.context, .active);
+    try std.testing.expect(openNote(instance, key));
+    layoutTestFrames(cx);
+    const state = view.input.?.state;
+    const revision = state.doc.revision;
+    for ([_]f32{ 660, 2100, 760 }, 0..) |width, step| {
+        cx.setViewport(width, 640);
+        if (step > 0) try view.perform(.toggle_reading_mode);
+        layoutTestFrames(cx);
+        const vp = state.wrap_map.wrap_width;
+        const presentation = &state.markdown.?;
+        const header = (try presentation.cells(state.doc, 0, vp)).?;
+        const middle = header.cells[1];
+        const row = (try presentation.cells(state.doc, 2, vp)).?;
+        try std.testing.expectEqual(@as(usize, 3), row.cells.len);
+        const code = row.cells[1];
+        const content = presentation.textWidth(state.doc, code);
+        try std.testing.expectEqual(middle.left, code.left);
+        try std.testing.expectEqual(middle.width, code.width);
+        try std.testing.expect(code.width < content);
+        try std.testing.expect(row.cells[0].width < code.width / 2);
+        const head = state.cursor.offset;
+        const list = state.vl_state.?;
+        const y = list.scroll_state.effectiveScrollY();
+        const ordinary = (FindNoteCell.search(list.pool_nodes, "正文") orelse return error.MissingProse).globalRect();
+        const label = (FindNoteCell.search(list.pool_nodes, "样本区（压测用）") orelse return error.MissingLabel).globalRect();
+        const viewport = state.input_container_node.?.globalRect();
+        const right = viewport.x + viewport.w;
+        try std.testing.expect(label.x >= viewport.x and label.x + label.w <= right);
+        try std.testing.expect(row.cells[0].width > rich_projection.min_column_width);
+        try std.testing.expect(row.lines > 1);
+        const lh = S.table_row_height_px;
+        try std.testing.expectApproxEqAbs(lh * @as(f32, @floatFromInt(row.lines)), list.offsetOf(3) - list.offsetOf(2), 0.5);
+        var bytes: usize = 0;
+        var first_y: f32 = 0;
+        var end_hit: usize = 0;
+        for (row.fragments) |frag| {
+            if (frag.left != code.left) continue;
+            const segment = presentation.cellSegment(state.doc, frag);
+            try std.testing.expectEqualStrings(path[bytes..][0..segment.text.len], segment.text);
+            try std.testing.expect(frag.width + 0.01 >= presentation.textWidth(state.doc, frag));
+            var shaped = std.heap.ArenaAllocator.init(a);
+            defer shaped.deinit();
+            const glyphs = try segment.visualLine(cx, shaped.allocator());
+            try std.testing.expect(glyphs.width <= frag.width + 0.01);
+            bytes += segment.text.len;
+            const rect = (FindNoteCell.search(list.pool_nodes, segment.text) orelse return error.MissingCode).globalRect();
+            if (frag.subline == 0) first_y = rect.y;
+            try std.testing.expectApproxEqAbs(first_y + lh * @as(f32, @floatFromInt(frag.subline)), rect.y, 0.5);
+            try std.testing.expect(rect.x >= viewport.x and rect.x + rect.w <= right + 1);
+            end_hit = state.hitTestAt(rect.x + rect.w - 1, rect.y + rect.h / 2);
+            try std.testing.expect(end_hit + 1 >= frag.end and end_hit <= frag.end);
+        }
+        try std.testing.expectEqual(path.len, bytes);
+        const status = (FindNoteCell.search(list.pool_nodes, "就绪") orelse return error.MissingStatus).globalRect();
+        const tail = std.mem.indexOf(u8, body, path).? + path.len;
+        try std.testing.expect(status.x + status.w <= right + 1);
+        try std.testing.expect(end_hit >= tail - 1 and end_hit <= tail + 1);
+        try std.testing.expect(!state.panRow(2, 10000));
+        const last = (try presentation.cells(state.doc, 3, vp)).?;
+        for (last.parts()) |cell| try std.testing.expect(cell.width + 0.01 >= presentation.textWidth(state.doc, cell));
+        const compact = (try presentation.cells(state.doc, 9, vp)).?;
+        try std.testing.expect(compact.cells[1].width > compact.cells[0].width);
+        for (compact.cells) |cell| try std.testing.expect(cell.width >= presentation.textWidth(state.doc, cell));
+        try std.testing.expectApproxEqAbs(vp - rich_projection.cell_padding_x, compact.cells[1].left + compact.cells[1].width, 0.1);
+        try std.testing.expect(!state.panRow(9, 10000));
+        try std.testing.expect(!state.panRow(5, 10000));
+        try std.testing.expectEqual(y, list.scroll_state.effectiveScrollY());
+        try std.testing.expectEqual(ordinary, FindNoteCell.search(list.pool_nodes, "正文").?.globalRect());
+        try std.testing.expectEqual(head, state.cursor.offset);
+        try std.testing.expect(!state.panRow(0, -10000));
+        layoutTestFrames(cx);
+        try std.testing.expectEqual(revision, state.doc.revision);
+        try std.testing.expectEqualStrings(body, state.getText());
+    }
+    const begin = std.mem.indexOf(u8, body, path).?;
+    const end = begin + path.len;
+    const native = view.input.?.input;
+    var clipboard: TableClipboard = .{};
+    defer if (clipboard.copied) |value| a.free(value);
+    var sdk = TableSdk.init(a, &clipboard, &TableClipboard.vtable, .{ .clipboard = true });
+    defer sdk.deinit();
+    cx.system_sdk = &sdk;
+    defer cx.system_sdk = null;
+    cx.setViewport(660, 640);
+    layoutTestFrames(cx);
+    const editable = native.behavior.interaction.a11y.?.editable_text.?;
+    const frame = editable.frame_for_range.?;
+    var box: ui.A11yRect = undefined;
+    try std.testing.expect(frame(editable.context, @intCast(end - 4), @intCast(end - 4), &box));
+    cx.handleMouseDown(box.x, box.y + box.height / 2, .{});
+    cx.handleMouseUp(box.x, box.y + box.height / 2);
+    layoutTestFrames(cx);
+    try std.testing.expectEqual(end - 4, state.cursor.offset);
+    try std.testing.expect(state.focused);
+    const back = state.cursor.offset;
+    cx.handleKeyDown(.up, .{});
+    layoutTestFrames(cx);
+    try std.testing.expect(state.cursor.offset > begin and state.cursor.offset < back);
+    cx.handleKeyDown(.down, .{});
+    layoutTestFrames(cx);
+    try std.testing.expectEqual(back, state.cursor.offset);
+    try std.testing.expect(state.setAccessibilitySelection(@intCast(begin), @intCast(end)));
+    for ([_]f32{ 660, 2100, 660 }) |width| {
+        cx.setViewport(width, 640);
+        layoutTestFrames(cx);
+        try std.testing.expect(state.focused and native == view.input.?.input);
+        try std.testing.expect(frame(editable.context, @intCast(begin), @intCast(end), &box));
+        try std.testing.expect(box.height > S.table_row_height_px);
+        try std.testing.expectEqualStrings(path, state.getSelectedText().?);
+        cx.handleKeyDown(.c, .{ .super = true });
+        try std.testing.expectEqualStrings(path, clipboard.copied orelse return error.ClipboardEmpty);
+        try std.testing.expectEqualStrings(body, state.getText());
+        try std.testing.expectEqual(revision, state.doc.revision);
+    }
+    // One replacement spanning several soft lines must paint the marked
+    // text once, at the start, hiding the selected tails until cancellation.
+    const Tail = struct {
+        fn visible(node: *ui.Node) bool {
+            if (!node.isDisplayedInTree()) return false;
+            if (node.getText()) |text| if (std.mem.endsWith(u8, text.content, "END-7F9")) return true;
+            for (node.children.items) |child| if (visible(child)) return true;
+            return false;
+        }
+    };
+    try std.testing.expect(Tail.visible(native));
+    cx.handleImePreeditReplace("ni", 2, @intCast(begin), @intCast(end));
+    layoutTestFrames(cx);
+    try std.testing.expectEqualStrings(body, state.getText());
+    try std.testing.expect(FindNoteCell.search(state.vl_state.?.pool_nodes, "ni") != null);
+    try std.testing.expect(!Tail.visible(native));
+    try std.testing.expect(frame(editable.context, @intCast(begin), @intCast(begin), &box));
+    try std.testing.expectApproxEqAbs(box.y, state.cursor_node.?.globalRect().y, 1);
+    try std.testing.expect(state.cursor_node.?.globalRect().x > box.x);
+    cx.handleImePreedit("", 0);
+    layoutTestFrames(cx);
+    try std.testing.expectEqualStrings(body, state.getText());
+    try std.testing.expect(Tail.visible(native));
+    try std.testing.expect(state.setAccessibilitySelection(@intCast(back), @intCast(back)));
+    layoutTestFrames(cx);
+    cx.handleImePreedit("ni", 2);
+    layoutTestFrames(cx);
+    try std.testing.expectEqualStrings(body, state.getText());
+    try std.testing.expect(frame(editable.context, @intCast(back), @intCast(back), &box));
+    const caret = state.cursor_node.?.globalRect();
+    try std.testing.expectApproxEqAbs(box.y, caret.y, 1);
+    try std.testing.expect(caret.x > box.x and caret.x < native.globalRect().x + native.globalRect().w);
+    try std.testing.expectApproxEqAbs(caret.y + caret.h - 1, state.preedit_underline_node.?.globalRect().y, 2);
+    cx.handleImeCommit("你");
+    layoutTestFrames(cx);
+    try std.testing.expectEqualStrings("你-7F9", state.getText()[back..][0.."你-7F9".len]);
+    cx.handleKeyDown(.z, .{ .super = true });
+    layoutTestFrames(cx);
+    try std.testing.expectEqualStrings(body, state.getText());
+    try std.testing.expect(state.setAccessibilitySelection(@intCast(back), @intCast(back)));
+    try std.testing.expect(view.routeDocumentKey(.tab, .{}));
+    try std.testing.expectEqualStrings("就绪", state.getSelectedText().?);
+    try std.testing.expectEqualStrings(body, state.getText());
+}
+
 test "notes renders Markdown tables, task checkboxes and fenced code" {
     const a = std.testing.allocator;
     const io = std.testing.io;
@@ -9217,22 +9491,7 @@ test "notes renders Markdown tables, task checkboxes and fenced code" {
     // Rich editing paints actual cells, not the reader or a spaced-out raw
     // pipe line. Both native hit testing and keyboard editing use their ranges.
     const active_table = view.input.?.state;
-    const findCell = struct {
-        fn visit(node: *ui.Node, needle: []const u8) ?*ui.Node {
-            if (!node.isDisplayedInTree()) return null;
-            if (node.getText()) |text| if (std.mem.eql(u8, text.content, needle)) return node;
-            for (node.children.items) |child| {
-                if (visit(child, needle)) |found| return found;
-            }
-            return null;
-        }
-        fn search(rows: []*ui.Node, needle: []const u8) ?*ui.Node {
-            for (rows) |row_node| {
-                if (visit(row_node, needle)) |node| return node;
-            }
-            return null;
-        }
-    }.search;
+    const findCell = FindNoteCell.search;
     const rows = active_table.vl_state.?.pool_nodes;
     const cell_source = std.mem.indexOf(u8, body, "| 源码 |").? + 2;
     const label = findCell(rows, "源码") orelse return error.TestExpectedEqual;

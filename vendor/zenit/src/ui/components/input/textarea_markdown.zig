@@ -12,7 +12,7 @@ const Document = @import("textarea_document.zig").TextareaDocument;
 pub const Projection = struct {
     context: *anyopaque,
     project: *const fn (*anyopaque, std.mem.Allocator, Line) anyerror!?markdown.LiveLine,
-    /// Single-height native cells, not text padded with spaces. Ranges are
+    /// Native cells, optionally soft-wrapped via Decoration. Ranges are
     /// absolute UTF-8; display mappings are relative to each cell's source.
     /// Unfittable cells retain normal editable wrapping, without truncation.
     row: ?*const fn (*anyopaque, std.mem.Allocator, Line, f32) anyerror!?Row = null,
@@ -43,6 +43,8 @@ pub const Projection = struct {
         after: f32 = 0,
         /// Optional per-line text height; defaults to TextareaState.line_height.
         line_height: ?f32 = null,
+        /// Keep one source row, with independent sublines in its cells.
+        wrap_cells: bool = false,
         /// Horizontal text insets inside the row (code padding, blockquote/list indent).
         inset_left: f32 = 0,
         inset_right: f32 = 0,
@@ -90,9 +92,26 @@ pub const Projection = struct {
     pub const Alignment = enum { left, center, right };
     pub const Row = struct {
         cells: []const Cell,
+        /// Internal, derived only from validated cells in the projection arena.
+        fragments: []const Cell = &.{},
+        lines: usize = 1,
+
         /// Source start of the containing structure. Its physical rows share
         /// a local horizontal viewport, never the document's ordinary rows.
         group: ?usize = null,
+        pub fn parts(row: Row) []const Cell {
+            return if (row.fragments.len == 0) row.cells else row.fragments;
+        }
+
+        pub fn partAt(row: Row, byte: usize, affinity: coordinates.Affinity) ?usize {
+            const list = row.parts();
+            for (list, 0..) |c, i| {
+                if (byte < c.start or byte > c.end) continue;
+                if (byte == c.end and affinity == .downstream and i + 1 < list.len and list[i + 1].subline > 0) continue;
+                return i;
+            }
+            return null;
+        }
     };
     pub const Cell = struct {
         start: usize,
@@ -101,6 +120,8 @@ pub const Projection = struct {
         width: f32,
         alignment: Alignment = .left,
         display: ?markdown.LiveLine = null,
+        fragment: ?*const Segment = null,
+        subline: usize = 0,
         background: ?core.Color = null,
         border_right: ?core.Color = null,
     };
@@ -349,7 +370,8 @@ pub const Presentation = struct {
             hashPaintValue(&h, vp.x);
             hashPaintValue(&h, vp.active_cell);
             hashPaintValue(&h, vp.cell_x);
-            for (row.cells) |c| {
+            for (row.parts()) |c| {
+                hashPaintValue(&h, c.subline);
                 const seg = self.cellSegment(doc, c);
                 h.update(seg.text);
                 hashPaintValue(&h, c.left);
@@ -515,8 +537,7 @@ pub const Presentation = struct {
 
     pub fn alignedLeft(self: *const Presentation, doc: *const Document, c: Projection.Cell) f32 {
         if (c.alignment == .left) return c.left;
-        const shown = self.cellSegment(doc, c).projected;
-        const spare = @max(0, c.width - layout.measureTextWidthWithSpans(shown.text, 0, @intCast(shown.text.len), shown.font_size, shown.font_weight, false, false, shown.spans));
+        const spare = @max(0, c.width - self.textWidth(doc, c));
         return c.left + if (c.alignment == .right) spare else spare * 0.5;
     }
 
@@ -541,7 +562,7 @@ pub const Presentation = struct {
             var prev: usize = start;
             var right: f32 = 0;
             for (row.cells) |c| {
-                if (c.start < prev or c.end < c.start or c.end > end or !boundary(raw, c.start - start) or !boundary(raw, c.end - start) or
+                if (c.fragment != null or c.subline != 0 or c.start < prev or c.end < c.start or c.end > end or !boundary(raw, c.start - start) or !boundary(raw, c.end - start) or
                     !std.math.isFinite(c.left) or !std.math.isFinite(c.width) or c.width <= 0 or c.left < right or !std.math.isFinite(c.left + c.width) or c.left + c.width > 32_000_000) break :check;
                 const t = doc.getText()[c.start..c.end];
                 if (c.display) |shown| if (!validLine(t, shown)) break :check;
@@ -561,10 +582,60 @@ pub const Presentation = struct {
                 v.measured_revision = doc.revision;
                 v.viewport = width;
             };
-            self.row_cache = row;
+            var resolved = Projection.Row{ .cells = row.cells, .group = row.group };
+            if (self.decoration(doc, index).wrap_cells) try self.wrapCells(arena.allocator(), doc, &resolved);
+            self.row_cache = resolved;
         }
         self.row_key = key;
         return self.visibleCells(index);
+    }
+
+    // Split each cell independently; a shortest-to-longest row cannot
+    // be represented as one monotonic array of WrapMap byte cuts. Keep
+    // source order within each column and use subline purely for y.
+    fn wrapCells(self: *const Presentation, a: std.mem.Allocator, doc: *const Document, row: *Projection.Row) !void {
+        var fragments: std.ArrayList(Projection.Cell) = .empty;
+        for (row.cells, 0..) |cell, i| {
+            const projected = self.cellSegment(doc, cell).projected;
+            const intrinsic = self.textWidth(doc, cell);
+            // Outside the render pass the fallback metric can be narrower
+            // than the actual font, e.g. for an uninterrupted run of W's.
+            const native = if (intrinsic <= cell.width and projected.text.len > 0 and self.native_wrap_cx != null)
+                nativeWidth(self.native_wrap_cx.?, projected, 0, @intCast(projected.text.len), true) catch intrinsic
+            else
+                intrinsic;
+            if (native <= cell.width and intrinsic <= cell.width) {
+                if (fragments.items.len != 0) try fragments.append(a, cell);
+                continue;
+            }
+            if (fragments.items.len == 0) try fragments.appendSlice(a, row.cells[0..i]);
+            var from: u32 = 0;
+            var start = cell.start;
+            var subline: usize = 0;
+            while (from < projected.text.len) {
+                // The native word breaker uses extended grapheme boundaries
+                // even for unspaced identifiers. Never introduce a new byte.
+                var to = layout.nextWordWrapBoundary(projected.text, from, cell.width, projected.font_size, projected.font_weight, projected.spans);
+                if (to <= from) return error.InvalidCellProjection;
+                if (self.native_wrap_cx) |cx| {
+                    to = try nativeBoundary(a, cx, projected, from, to, cell.width, true);
+                }
+                const end = if (to == projected.text.len) cell.end else cell.start + projected.displayToSource(to);
+                const slice = try a.create(Segment);
+                slice.* = try slicedSegment(a, projected, cell.start, start, end, from, to);
+                var part = cell;
+                part.start = start;
+                part.end = end;
+                part.fragment = slice;
+                part.subline = subline;
+                try fragments.append(a, part);
+                start = end;
+                from = to;
+                subline += 1;
+            }
+            row.lines = @max(row.lines, subline);
+        }
+        if (row.lines > 1) row.fragments = fragments.items;
     }
 
     // Keep the native cell row as long as composition is entirely inside
@@ -581,6 +652,7 @@ pub const Presentation = struct {
     }
 
     pub fn cellSegment(self: *const Presentation, doc: *const Document, c: Projection.Cell) Segment {
+        if (c.fragment) |f| return f.*;
         const shown: markdown.LiveLine = c.display orelse .{ .text = doc.getText()[c.start..c.end], .spans = &.{}, .edits = &.{}, .font_size = self.options.base_font_size };
         return .{ .text = shown.text, .spans = shown.spans, .font_size = shown.font_size, .font_weight = shown.font_weight, .line_start = c.start, .source_start = c.start, .source_end = c.end, .display_start = 0, .projected = shown };
     }
@@ -637,16 +709,28 @@ pub const Presentation = struct {
         };
     }
     pub fn textWidth(self: *const Presentation, doc: *const Document, cell: Projection.Cell) f32 {
-        const v = self.cellSegment(doc, cell).projected;
+        const v = self.cellSegment(doc, cell);
         return layout.measureTextWidthWithSpans(v.text, 0, @intCast(v.text.len), v.font_size, v.font_weight, false, false, v.spans);
+    }
+    /// A single extended grapheme (e.g. an emoji sequence with no
+    /// supported ligature) cannot be broken. Expose its intrinsic floor
+    /// to hosts that can widen the column and pan the whole table.
+    pub fn cellMinimum(self: *const Presentation, doc: *const Document, cell: Projection.Cell, floor: f32) f32 {
+        const v = self.cellSegment(doc, cell);
+        var cursor = @import("text_core").grapheme.BoundaryCursor.init(v.text);
+        var start: usize = 0;
+        var widest = floor;
+        while (start < v.text.len) {
+            const end = cursor.next(start);
+            if (end <= start) break;
+            if (end - start > 1) widest = @max(widest, layout.measureTextWidthWithSpans(v.text, @intCast(start), @intCast(end), v.font_size, v.font_weight, false, false, v.spans));
+            start = end;
+        }
+        return widest;
     }
     pub fn textOrigin(self: *const Presentation, doc: *const Document, cell: Projection.Cell, vp: Pan) f32 {
         const extra = if (vp.active_cell == cell.start) std.math.clamp(vp.cell_x, 0, @max(0, self.textWidth(doc, cell) - cell.width)) else 0;
         return self.alignedLeft(doc, cell) - vp.x - extra;
-    }
-    fn positionedCell(row: Projection.Row, byte: usize) ?Projection.Cell {
-        for (row.cells) |c| if (byte >= c.start and byte <= c.end) return c;
-        return null;
     }
 
     /// Follow a *changed* keyboard/AX selection or text revision. A manual
@@ -655,13 +739,14 @@ pub const Presentation = struct {
         const group = groupFor(doc, index, row);
         const key: FollowKey = .{ .group = group, .head = head, .width = width, .revision = doc.revision };
         if (self.follow_key) |old| if (std.meta.eql(old, key)) return false;
-        const c = positionedCell(row, head) orelse {
+        const idx = row.partAt(head, .downstream) orelse {
             self.follow_key = key;
             return false;
         };
+        const c = row.parts()[idx];
         const seg = self.cellSegment(doc, c);
         const local = head - c.start;
-        const display: u32 = @intCast(seg.projected.sourceToDisplay(local));
+        const display: u32 = @intCast(@min(seg.text.len, seg.projected.sourceToDisplay(head - seg.line_start) -| seg.display_start));
         const arena = &self.geometry;
         _ = arena.reset(.{ .retain_with_limit = 256 * 1024 });
         var glyph_x = layout.measureTextWidthWithSpans(seg.text, 0, display, seg.font_size, seg.font_weight, false, false, seg.spans);
@@ -691,6 +776,10 @@ pub const Presentation = struct {
     /// cannot currently shape (e.g. headless), do not measure the pipe text
     /// or let a hit in one column select bytes in its neighbour.
     pub fn hitCell(self: *Presentation, doc: *const Document, index: usize, row: Projection.Row, width: f32, x: f32, cx: *core.Cx) !coordinates.TextPosition {
+        return self.hitCellLine(doc, index, row, width, x, 0, cx);
+    }
+
+    pub fn hitCellLine(self: *Presentation, doc: *const Document, index: usize, row: Projection.Row, width: f32, x: f32, subline: usize, cx: *core.Cx) !coordinates.TextPosition {
         const vp = self.viewOf(doc, index, row, width);
         const logical = x + vp.x;
         var best = row.cells[0];
@@ -702,6 +791,14 @@ pub const Presentation = struct {
                 distance = d;
             }
         }
+        return self.hitPart(doc, row, best, subline, vp, x, cx);
+    }
+
+    fn hitPart(self: *Presentation, doc: *const Document, row: Projection.Row, column: Projection.Cell, subline: usize, vp: Pan, x: f32, cx: *core.Cx) !coordinates.TextPosition {
+        var best = column;
+        for (row.fragments) |part| if (part.left == column.left and part.subline <= subline) {
+            best = part;
+        };
         const seg = self.cellSegment(doc, best);
         const at = x - self.textOrigin(doc, best, vp);
         const arena = &self.geometry;
@@ -709,6 +806,7 @@ pub const Presentation = struct {
         if (seg.text.len != 0) if (seg.visualLine(cx, arena.allocator()) catch null) |shaped| {
             var pos = shaped.xToPosition(.{ .value = at });
             pos.byte.value += best.start;
+            if (pos.byte.value == best.end and best.subline + 1 < row.lines) pos.affinity = .upstream;
             return pos;
         };
         var cursor = @import("text_core").grapheme.BoundaryCursor.init(seg.text);
@@ -728,15 +826,21 @@ pub const Presentation = struct {
             byte = next;
             previous = next_width;
         }
-        return .{ .byte = .{ .value = best.start + seg.projected.displayToSource(offset) } };
+        return .{ .byte = .{ .value = best.start + seg.sourceOffset(offset) }, .affinity = if (offset == seg.text.len and best.subline + 1 < row.lines) .upstream else .downstream };
     }
 
     pub fn cellsVisual(self: *const Presentation, doc: *const Document, index: usize, row: Projection.Row, viewport_width: f32, cx: *core.Cx, a: std.mem.Allocator) !coordinates.VisualLine {
+        return self.cellsVisualPart(doc, index, row, viewport_width, cx, a, null);
+    }
+
+    pub fn cellsVisualPart(self: *const Presentation, doc: *const Document, index: usize, row: Projection.Row, viewport_width: f32, cx: *core.Cx, a: std.mem.Allocator, part: ?usize) !coordinates.VisualLine {
         var stops: std.ArrayList(coordinates.CaretStop) = .empty;
-        const start = doc.getLineStart(index);
+        const start = if (part) |i| row.fragments[i].start else doc.getLineStart(index);
+        const end = if (part) |i| row.fragments[i].end else doc.getLineEnd(index);
         const vp = self.viewOf(doc, index, row, viewport_width);
         var width: f32 = 0;
-        for (row.cells) |c| {
+        const parts = if (part) |i| row.fragments[i .. i + 1] else row.cells;
+        for (parts) |c| {
             const left = self.textOrigin(doc, c, vp);
             const local = c.start - start;
             const seg = self.cellSegment(doc, c);
@@ -747,6 +851,10 @@ pub const Presentation = struct {
                 for (visual.caret_stops) |stop| {
                     var adjusted = stop;
                     adjusted.position.byte.value += local;
+                    if (part) |i| {
+                        if (stop.position.byte.value == 0 and c.subline != 0) adjusted.position.affinity = .downstream;
+                        if (stop.position.byte.value == c.end - c.start and i + 1 < row.fragments.len and row.fragments[i + 1].subline != 0) adjusted.position.affinity = .upstream;
+                    }
                     adjusted.x.value = std.math.clamp(adjusted.x.value + left, c.left - vp.x, c.left + c.width - vp.x);
                     try stops.append(a, adjusted);
                 }
@@ -754,7 +862,7 @@ pub const Presentation = struct {
             width = c.left + c.width;
         }
         if (stops.items.len == 0) return error.NoVisualGeometry;
-        return .{ .source_start = .{ .value = 0 }, .source_end = .{ .value = doc.getLineLength(index) }, .caret_stops = stops.items, .width = width };
+        return .{ .source_start = .{ .value = 0 }, .source_end = .{ .value = end - start }, .caret_stops = stops.items, .width = width };
     }
 
     pub fn breaks(self: *Presentation, a: std.mem.Allocator, doc: *const Document, index: usize, raw: []const u8, width: f32) !?[]u32 {
@@ -792,7 +900,7 @@ pub const Presentation = struct {
             const row_width = if (start == 0) first_width else cont_width;
             const proposed = layout.nextWordWrapBoundary(projected.text, start, row_width, projected.font_size, projected.font_weight, projected.spans);
             start = if (self.native_wrap_cx) |cx|
-                if (uniformMonospace(projected)) try nativeCodeBoundary(a, cx, projected, start, proposed, row_width) else proposed
+                if (uniformMonospace(projected)) try nativeBoundary(a, cx, projected, start, proposed, row_width, false) else proposed
             else
                 proposed;
             if (start >= projected.text.len) break;
@@ -815,10 +923,18 @@ pub const Presentation = struct {
         return covered == shown.text.len and covered != 0;
     }
 
-    fn nativeCodeBoundary(a: std.mem.Allocator, cx: *core.Cx, shown: markdown.LiveLine, start: u32, proposed: u32, width: f32) !u32 {
+    fn nativeWidth(cx: *core.Cx, shown: markdown.LiveLine, start: u32, end: u32, comptime rich: bool) !f32 {
+        if (!rich) return (try cx.text.visualLine(.{ .text = shown.text[start..end], .font_family = "system", .font_size = shown.font_size, .font_weight = shown.font_weight, .use_monospace = true })).width;
+        var scratch = std.heap.ArenaAllocator.init(cx.allocator);
+        defer scratch.deinit();
+        const segment_view = try slicedSegment(scratch.allocator(), shown, 0, shown.displayToSource(start), shown.displayToSource(end), start, end);
+        return (try segment_view.markedVisualLine(cx, scratch.allocator())).width;
+    }
+
+    fn nativeBoundary(a: std.mem.Allocator, cx: *core.Cx, shown: markdown.LiveLine, start: u32, proposed: u32, width: f32, comptime rich: bool) !u32 {
         if (proposed <= start or proposed > shown.text.len) return proposed;
-        const full = cx.text.visualLine(.{ .text = shown.text[start..proposed], .font_family = "system", .font_size = shown.font_size, .font_weight = shown.font_weight, .use_monospace = true }) catch return proposed;
-        if (full.width <= width + 0.01) return proposed;
+        const full = nativeWidth(cx, shown, start, proposed, rich) catch return proposed;
+        if (full <= width + 0.01) return proposed;
         // Before-render wrapping can run outside layout's native measurement
         // hook. Its fallback may pack too many code glyphs onto a row. Shrink
         // that row at a grapheme boundary using actual native font advances;
@@ -838,8 +954,8 @@ pub const Presentation = struct {
         var hi = boundaries.items.len;
         while (lo < hi) {
             const mid = lo + (hi - lo) / 2;
-            const shaped = cx.text.visualLine(.{ .text = shown.text[start..boundaries.items[mid]], .font_family = "system", .font_size = shown.font_size, .font_weight = shown.font_weight, .use_monospace = true }) catch return proposed;
-            if (shaped.width <= width + 0.01) lo = mid + 1 else hi = mid;
+            const shaped = nativeWidth(cx, shown, start, boundaries.items[mid], rich) catch return proposed;
+            if (shaped <= width + 0.01) lo = mid + 1 else hi = mid;
         }
         // A single oversized grapheme remains editable; never split or drop it.
         return boundaries.items[@max(lo, 1) - 1];
@@ -851,6 +967,10 @@ pub const Presentation = struct {
         const projected = try self.line(doc, index, raw) orelse return null;
         const from: u32 = @intCast(projected.sourceToDisplay(start - line_start));
         const to: u32 = @intCast(projected.sourceToDisplay(end - line_start));
+        return try slicedSegment(a, projected, line_start, start, end, from, to);
+    }
+
+    fn slicedSegment(a: std.mem.Allocator, projected: markdown.LiveLine, line_start: usize, start: usize, end: usize, from: u32, to: u32) !Segment {
         var spans: std.ArrayList(core.TextSpan) = .empty;
         for (projected.spans) |style| {
             const lo = @max(from, style.start);
@@ -996,8 +1116,8 @@ pub const Segment = struct {
     /// reversible mapping untouched. This result is used only for paint
     /// and the marked-text cursor, never for editing the document.
     pub fn withPreedit(self: Segment, a: std.mem.Allocator, lower: usize, upper: usize, marked: []const u8) !struct { segment: Segment, insert: usize } {
-        const from = self.projected.sourceToDisplay(lower - self.line_start) - self.display_start;
-        const to = self.projected.sourceToDisplay(upper - self.line_start) - self.display_start;
+        const from = @min(self.text.len, self.projected.sourceToDisplay(lower - self.line_start) -| self.display_start);
+        const to = @min(self.text.len, self.projected.sourceToDisplay(upper - self.line_start) -| self.display_start);
         const text = try std.mem.concat(a, u8, &.{ self.text[0..from], marked, self.text[to..] });
         if (text.len > std.math.maxInt(u32)) return error.OutOfMemory;
         var spans: std.ArrayList(core.TextSpan) = .empty;

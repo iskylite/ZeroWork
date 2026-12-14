@@ -630,33 +630,50 @@ pub fn tableRow(parsed: *const markdown.Parsed, index: usize) ?TableRow {
 
 pub const Column = struct { left: f32, width: f32 };
 pub const min_column_width: f32 = 76;
-const max_preferred_column_width: f32 = 360;
 pub const cell_padding_x: f32 = 10;
 
-/// Use one plan for every visible row of a table. `measured` is the width of
-/// each column's text, from a bounded sampling of cells; stable table identity
-/// and width belong to the viewport cache. Give the table local scroll room
-/// rather than crushing columns or moving the entire note horizontally.
+/// Keep short columns at intrinsic width. Cap the widest columns at a
+/// common waterline, leaving surplus to the cells that need it. If even
+/// minimum touch widths do not fit, retain the native table-local pan.
 pub fn layoutColumns(a: std.mem.Allocator, available: f32, measured: []const f32) ![]Column {
+    return layoutColumnsWithFloors(a, available, measured, null);
+}
+
+pub fn layoutColumnsWithFloors(a: std.mem.Allocator, available: f32, measured: []const f32, floors: ?[]const f32) ![]Column {
     if (!std.math.isFinite(available) or available < 0 or measured.len > (markdown.Limits{}).max_table_columns) return error.InvalidTableGeometry;
+    if (floors) |values| if (values.len != measured.len) return error.InvalidTableGeometry;
     if (measured.len == 0) return &.{};
     const result = try a.alloc(Column, measured.len);
     errdefer a.free(result);
-    const count: f32 = @floatFromInt(result.len);
-    const floor = count * min_column_width;
-    var comfortable: f32 = 0;
-    for (result, measured) |*column, width| {
-        if (!std.math.isFinite(width) or width < 0) return error.InvalidTableGeometry;
-        column.width = std.math.clamp(width + cell_padding_x * 2, min_column_width, max_preferred_column_width);
-        comfortable += column.width;
+    var minimum: [(markdown.Limits{}).max_table_columns]f32 = undefined;
+    var natural: f32 = 0;
+    for (result, measured, 0..) |*column, width, i| {
+        const floor = if (floors) |values| values[i] else 0;
+        if (!std.math.isFinite(width) or width < 0 or !std.math.isFinite(floor) or floor < 0) return error.InvalidTableGeometry;
+        minimum[i] = @max(min_column_width, floor + 2 * cell_padding_x);
+        column.width = @max(minimum[i], width + 2 * cell_padding_x);
+        natural += column.width;
     }
-    const fitted = @max(available, floor);
-    const slack = @max(0, fitted - comfortable) / count;
-    const scale = if (comfortable > floor) @min(1, (fitted - floor) / (comfortable - floor)) else 1;
+    // A shared cap keeps small labels whole before taking room from
+    // the text-heavy columns. Bounds converge below a device pixel.
+    var limit = natural;
+    if (natural > available) {
+        var low: f32 = min_column_width;
+        var high = natural;
+        while (high - low > 0.01) {
+            const mid = (high + low) * 0.5;
+            if (mid <= low or mid >= high) break;
+            var occupied: f32 = 0;
+            for (result, 0..) |column, i| occupied += std.math.clamp(mid, minimum[i], column.width);
+            if (occupied > available) high = mid else low = mid;
+        }
+        limit = low;
+    }
+    const scale = @max(1, available / natural);
     var left: f32 = 0;
-    for (result) |*column| {
+    for (result, 0..) |*column, i| {
         column.left = left;
-        column.width = min_column_width + scale * (column.width - min_column_width) + slack;
+        column.width = std.math.clamp(limit, minimum[i], column.width) * scale;
         left += column.width;
     }
     return result;
@@ -1621,12 +1638,16 @@ test "rich projection table geometry has stable aligned columns and a local scro
     try std.testing.expectEqualStrings("1", cells.next().?.content.text(source));
     const compact = try layoutColumns(a, 140, &.{ 26, 130, 8 });
     defer a.free(compact);
-    try std.testing.expectEqual(@as(f32, min_column_width), compact[1].width);
-    try std.testing.expectEqual(@as(?usize, 2), columnAt(compact, 100, 52));
+    try std.testing.expectEqual(min_column_width, compact[1].width);
+    try std.testing.expectEqual(@as(?usize, 2), columnAt(compact, 105, 52));
     const normal = try layoutColumns(a, 320, &.{ 26, 130, 8 });
     defer a.free(normal);
     try std.testing.expect(normal[1].width > normal[0].width);
     try std.testing.expectApproxEqAbs(@as(f32, 320), normal[2].left + normal[2].width, 0.01);
+    const indivisible = try layoutColumnsWithFloors(a, 200, &.{ 28, 400, 24 }, &.{ 0, 180, 0 });
+    defer a.free(indivisible);
+    try std.testing.expectEqual(@as(f32, 200), indivisible[1].width);
+    try std.testing.expect(indivisible[2].left > 200);
     try std.testing.expectError(error.InvalidTableGeometry, layoutColumns(a, std.math.nan(f32), &.{20}));
 }
 

@@ -5,17 +5,19 @@
 - Upstream: https://github.com/version-next/zenit
 - Revision: `9c1ba9bfea58210404e447b04b6ff25b6442f0ff`
 - Package: `zenit` (`dev/zig-0.17.0`, complete source snapshot tracked by ZeroWork)
-- Local patch revision: `note-native-editor-bridge` (includes selection placement and rich-text IME composition fixes; upstream revision and license unchanged)
+- Local patch revision: `note-native-editor-bridge+cell-wrap-1` (includes selection placement and rich-text IME composition fixes; upstream revision and license unchanged)
 - Minimum Zig: `0.17.0`
 - License: GPL-3.0-only (commercial alternative documented upstream)
-- Canonical source files: `3509` (tracked sources plus declared working-tree additions)
-- Canonical tracked-tree SHA-256: `1fd10922cc484f7e1dfe4e087c5a81d614b099abb8c610d0328e26dd367fe5c7`
+- Canonical source files: `3511` (tracked sources plus declared working-tree additions)
+- Canonical tracked-tree SHA-256: `7d9a5897b471284095f59a3d066b298ded88fb1b462b389691213d36408f2cb7`
 - Hash algorithm: sort and deduplicate `git ls-files --cached --others --exclude-standard vendor/zenit`; for each path hash big-endian u64 path length, path relative to `vendor/zenit`, big-endian u64 content length, then raw content bytes
 - Project decision: GPL-3.0-only use authorized for current development; distribution obligations remain active.
 
 The upstream `LICENSE`, `LICENSING.md`, source, and package metadata are retained under `vendor/zenit/`. Do not update this tree without recording a new fixed revision and reviewing its license and build contract.
 
-The latest Note bridge patch adds opt-in source-line decoration (vertical heading spacing, code backgrounds and folded rows), opt-in zero-height virtual rows that do not consume pool nodes, a right-side text gutter, and a readiness callback that retains unchanged native row paint and geometry while an asynchronous grammar revision is pending. Source bytes, IME, selection, wrapping and accessibility remain owned by the same Textarea. The local patch does not change the pinned upstream revision, license or toolchain.
+ZeroWork local patch `cell-wrap-1` opts Note Markdown tables into grapheme-safe soft lines sharing one source-aware geometry for painting, row heights, navigation, selection, accessibility and IME composition (including marked replacements spanning soft lines). It does not modify the Markdown source, upstream revision, build contract, toolchain or license.
+
+The earlier Note bridge patch adds opt-in source-line decoration (vertical heading spacing, code backgrounds and folded rows), opt-in zero-height virtual rows that do not consume pool nodes, a right-side text gutter, and a readiness callback that retains unchanged native row paint and geometry while an asynchronous grammar revision is pending. Source bytes, IME, selection, wrapping and accessibility remain owned by the same Textarea. The local patch does not change the pinned upstream revision, license or toolchain.
 
 The Note editor bridge is opt-in. It keeps the editable source and its UTF-8 ranges in the Textarea document while a host supplies rendered regions, structural cells and inline attachment geometry. Layout, caret, hit testing and accessibility share that geometry; ordinary Textarea callers do not enable the bridge. On macOS, the optional native projection borrows the active window's selected CoreText font without bypassing a per-range font policy. This is a local patch on the pinned upstream revision, not an upstream IME upgrade.
 
