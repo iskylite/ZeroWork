@@ -2687,6 +2687,7 @@ fn textareaRenderItem(item_node: *Node, index: usize, cx: *Cx, user_context: ?*a
 fn paintTextareaRow(state: *TextareaState, item_node: *Node, index: usize, cx: *Cx) !void {
     const decoration = state.rowDecoration(index);
     const row_lh = decoration.line_height orelse state.line_height;
+    item_node.meta.ownership.meta.test_id = "textarea.row";
     item_node.setBackground(decoration.background orelse Color.TRANSPARENT);
     const radii: core_ui.CornerRadius = .{ .each = .{ decoration.radius_top, decoration.radius_top, decoration.radius_bottom, decoration.radius_bottom } };
     if (!std.meta.eql(if (item_node.style.ext) |ext| ext.corner_radius else null, @as(?core_ui.CornerRadius, radii))) {
@@ -2875,24 +2876,35 @@ fn paintTextareaRow(state: *TextareaState, item_node: *Node, index: usize, cx: *
                 } else {
                     try shown.paint(cx, child, presentation.options.text_color, row_lh);
                 }
-                // A short label's divider still spans its neighbour's sublines.
-                if (cell.border_right) |br_color| if (cell.subline == 0) {
-                    const sep_height = row_lh * @as(f32, @floatFromInt(@max(row.lines, 1)));
-                    const sep = try box(cx, .{
-                        .position = .absolute,
-                        .inset = if (row.lines == 1)
-                            .{ .top = .{ .px = 0 }, .left = .{ .px = @max(0, (right - left) - 1) } }
-                        else
-                            .{ .top = .{ .px = decoration.before }, .left = .{ .px = @max(0, right - 1) } },
-                        .width = .{ .px = 1 },
-                        .height = .{ .px = sep_height },
-                        .hit_behavior = .pass_through,
-                    }, .{});
-                    errdefer cx.destroyDetached(sep);
-                    sep.setBackground(br_color);
-                    sep.meta.ownership.meta.test_id = "textarea.cell-divider";
-                    if (row.lines == 1) try child.appendChild(cx.allocator, sep) else try item_node.appendChild(cx.allocator, sep);
-                };
+                // Paint one divider segment per soft line so a wrapped cell
+                // keeps a continuous rule even when its neighbour is shorter.
+                // A cell that never wraps still repeats the segment down the
+                // full group height so its neighbour's wrapped lines stay
+                // enclosed on both sides.
+                if (cell.border_right) |br_color| {
+                    const full_h = TextareaState.rowHeight(index, @ptrCast(state));
+                    const segments: usize = if (cell.fragment == null and row.lines > 1)
+                        @intFromFloat(@ceil(full_h / row_lh))
+                    else
+                        1;
+                    var segment: usize = 0;
+                    while (segment < segments) : (segment += 1) {
+                        const sep = try box(cx, .{
+                            .position = .absolute,
+                            .inset = .{
+                                .top = .{ .px = decoration.before + state.sublineY(@intCast(index), cell.subline) + row_lh * @as(f32, @floatFromInt(segment)) },
+                                .left = .{ .px = @max(0, right - 1) },
+                            },
+                            .width = .{ .px = 1 },
+                            .height = .{ .px = row_lh + 1 },
+                            .hit_behavior = .pass_through,
+                        }, .{});
+                        errdefer cx.destroyDetached(sep);
+                        sep.setBackground(br_color);
+                        sep.meta.ownership.meta.test_id = "textarea.cell-divider";
+                        try item_node.appendChild(cx.allocator, sep);
+                    }
+                }
                 try item_node.appendChild(cx.allocator, child);
             }
             return;
