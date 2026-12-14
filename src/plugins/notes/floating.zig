@@ -9,6 +9,7 @@ const ApplicationHost = @import("../../ui/application_host.zig").ApplicationHost
 const Surface = @import("../../ui/floating_surface.zig").Surface;
 const input = @import("../../ui/floating_input.zig");
 const theme = @import("../../ui/app_theme.zig");
+const motion = @import("../../ui/layout_motion.zig");
 const plugin = @import("plugin.zig");
 const notes_view = @import("view.zig");
 const S = @import("styles.zig");
@@ -44,6 +45,8 @@ pub const View = struct {
     pending_source: ?@import("queries.zig").SourceRef = null,
     frame: struct { x: f32 = 0, y: f32 = 0, w: f32 = 0, h: f32 = 0 } = .{},
     theme_version: u32,
+    reveal: motion.Reveal = .{ .enter_ms = 230, .exit_ms = 170 },
+    closing_animation: bool = false,
 
     pub fn mount(workspace: *Workspace, scope: *ui.Scope, parent: *ui.Node) !*View {
         const cx = workspace.cx;
@@ -182,6 +185,7 @@ pub const View = struct {
         try clip.appendChild(cx.allocator, root);
         self.surface = try Surface.mount(cx, scope, clip, .{ .coverage = root });
         try parent.appendChild(cx.allocator, clip);
+        self.reveal.snap(cx, false);
         workspace.notes_float_surface = root;
         workspace.dismiss_notes_float = cx.on(View, self, dismissOnContentPress);
         return self;
@@ -375,8 +379,23 @@ pub const View = struct {
         };
         if (!self.want_visible and !self.want_tab) {
             const was_visible = self.clip.style.display != .none;
-            if (was_visible) self.hide();
-            return was_visible;
+            if (!was_visible) return false;
+            if (!self.closing_animation) {
+                self.beginClosing();
+            }
+            const frame = self.reveal.step(self.cx, false);
+            if (frame.moving) {
+                _ = self.syncFrame();
+                self.applyMotion(frame);
+                return true;
+            }
+            self.hide();
+            return true;
+        }
+        if (self.closing_animation) {
+            self.closing_animation = false;
+            self.root.setHitTestVisible(true);
+            if (self.detached != null) self.setDetachedVisibility(true);
         }
         var changed = self.syncFrame();
         if (self.tab()) |existing| {
@@ -417,6 +436,10 @@ pub const View = struct {
                 changed = true;
             }
             if (self.want_tab) self.cx.requestRedraw();
+        }
+        if (self.clip.style.display != .none and self.want_visible) {
+            const frame = self.reveal.step(self.cx, true);
+            self.applyMotion(frame);
         }
         return changed;
     }
@@ -540,11 +563,34 @@ pub const View = struct {
         }
     }
 
+    fn beginClosing(self: *View) void {
+        const restore = self.focused() != null;
+        self.closing_animation = true;
+        self.surface.deactivate();
+        self.root.setHitTestVisible(false);
+        self.setDetachedVisibility(false);
+        if (restore) if (self.workspace.active_tab) |index| {
+            const active = self.workspace.tabs.items[index];
+            self.cx.setFocus(if (active.terminal) |terminal| terminal.root else active.root);
+        };
+    }
+
+    fn applyMotion(self: *View, frame: motion.Reveal.Frame) void {
+        const reduced = motion.reduced(self.cx);
+        const width = self.root.style.width.px;
+        const slide_px: f32 = if (reduced) 0 else @min(44.0, @max(16.0, width * 0.08));
+        const scale: f32 = if (reduced) 1 else 0.985 + 0.015 * frame.eased;
+        motion.applyCompositeMotion(self.root, self.cx.allocator, frame.eased, (1 - frame.eased) * slide_px, 0, scale, frame.moving);
+    }
+
     pub fn hide(self: *View) void {
         const restore = self.focused() != null;
         self.want_visible = false;
         self.tools_expanded = false;
         self.focus_on_reveal = null;
+        self.closing_animation = false;
+        self.reveal.snap(self.cx, false);
+        motion.applyCompositeMotion(self.root, self.cx.allocator, 1, 0, 0, 1, false);
         self.setDisplay(false);
         if (self.floated_tab) |id| {
             if (self.workspace.sessionTab(id)) |candidate| {
@@ -565,6 +611,7 @@ pub const View = struct {
         const display: @TypeOf(self.root.style.display) = if (visible) .flex else .none;
         self.clip.setDisplay(display);
         self.root.setDisplay(display);
+        if (visible) self.root.setHitTestVisible(true);
     }
 
     fn setDetachedVisibility(self: *View, visible: bool) void {

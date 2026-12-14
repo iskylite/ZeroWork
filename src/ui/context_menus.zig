@@ -22,6 +22,7 @@ pub const Action = enum {
     reuse_connection,
     clone_host,
     edit_host,
+    export_host_config,
     save_host,
     pin_host,
     move_group,
@@ -53,6 +54,7 @@ pub const Item = struct {
 pub fn isVisible(action: Action, context: Context) bool {
     if (action == .duplicate_into_group and !context.single_session) return false;
     if (context.has_saved_connection) |saved| if (!saved and action == .edit_host) return false;
+    if (context.has_exportable_node_config) |exportable| if (!exportable and action == .export_host_config) return false;
     if (action == .save_host and !context.has_unsaved_connection) return false;
     if (context.capability_snapshot) |snapshot| if (catalogAction(action)) |id| return actions.project(id, snapshot).visible;
     return true;
@@ -124,6 +126,7 @@ pub fn isEnabled(action: Action, context: Context) bool {
 pub const Context = struct {
     capability_snapshot: ?capabilities.Snapshot = null,
     has_saved_connection: ?bool = null,
+    has_exportable_node_config: ?bool = null,
     has_unsaved_connection: bool = false,
     new_window_available: bool = false,
     reuse_connection_available: bool = false,
@@ -182,10 +185,10 @@ pub fn panelSize(kind: Kind, context: Context) @import("overlay_anchor.zig").Siz
 }
 
 test "menu bounds include headings and only the visible rows and separators" {
-    try std.testing.expectEqual(@as(f32, 370), panelSize(.host_asset, .{ .background_socks = true }).height);
-    try std.testing.expectEqual(@as(f32, 340), panelSize(.host_asset, .{}).height);
+    try std.testing.expectEqual(@as(f32, 400), panelSize(.host_asset, .{ .background_socks = true }).height);
+    try std.testing.expectEqual(@as(f32, 370), panelSize(.host_asset, .{}).height);
     try std.testing.expectEqual(@as(f32, 384), panelSize(.tab, .{ .local_session = true, .single_session = true }).height);
-    try std.testing.expectEqual(@as(f32, 444), panelSize(.tab, .{ .single_session = true, .has_saved_connection = true }).height);
+    try std.testing.expectEqual(@as(f32, 474), panelSize(.tab, .{ .single_session = true, .has_saved_connection = true }).height);
     try std.testing.expectEqual(@as(f32, 440), panelSize(.terminal, .{ .single_session = true }).height);
 }
 
@@ -199,6 +202,7 @@ const tab_menu = [_]Item{
     .{ .action = .duplicate_into_group, .label = "复制并创建会话组", .icon = "panels-top-left" },
     .{ .action = .edit_host, .label = "编辑主机配置", .icon = "settings", .separator_before = true },
     .{ .action = .save_host, .label = "保存连接配置", .icon = "save" },
+    .{ .action = .export_host_config, .label = "导出节点配置", .icon = "clipboard-copy" },
     .{ .action = .view_jump_chain, .label = "通信链路", .icon = "network" },
     .{ .action = .export_session, .label = "导出记录", .icon = "download" },
     .{ .action = .rename_tab, .label = "重命名页签", .icon = "pencil", .shortcut = "⌘⇧R", .separator_before = true },
@@ -299,6 +303,7 @@ const host_asset = [_]Item{
     .{ .action = .history, .label = "历史会话", .icon = "📜", .separator_before = true },
     .{ .action = .edit_host, .label = "编辑主机配置", .icon = "✏️" },
     .{ .action = .clone_host, .label = "复制主机配置", .icon = "⧉" },
+    .{ .action = .export_host_config, .label = "导出节点配置", .icon = "clipboard-copy" },
     .{ .action = .pin_host, .label = "置顶主机", .icon = "📌", .separator_before = true },
     .{ .action = .move_group, .label = "移动到分组", .icon = "folder-input", .shortcut = "›" },
     .{ .action = .delete_host, .label = "删除主机资产", .icon = "🗑", .danger = true, .separator_before = true },
@@ -342,14 +347,16 @@ test "context menus keep terminal and host actions separate" {
     try std.testing.expectEqual(Action.duplicate_into_group, terminal[10].action);
     try std.testing.expectEqual(Action.copy, terminal[0].action);
     try std.testing.expectEqual(Action.new_tab, host[0].action);
-    try std.testing.expect(host[8].danger);
+    try std.testing.expectEqual(Action.export_host_config, host[6].action);
+    try std.testing.expect(host[9].danger);
     try std.testing.expectEqual(Action.reconnect, items(.session_ended, .{ .session_ended = true })[0].action);
 }
 
 test "tab menu carries session lifecycle actions, disjoint from text ops" {
     const tab = items(.tab, .{});
-    try std.testing.expectEqual(@as(usize, 14), tab.len);
-    try std.testing.expectEqual(Action.rename_tab, tab[9].action);
+    try std.testing.expectEqual(@as(usize, 15), tab.len);
+    try std.testing.expectEqual(Action.export_host_config, tab[7].action);
+    try std.testing.expectEqual(Action.rename_tab, tab[10].action);
     // Terminal text operations never appear on the tab menu (zero-overlap rule).
     for (tab) |item| {
         try std.testing.expect(item.action != .copy);
@@ -357,11 +364,13 @@ test "tab menu carries session lifecycle actions, disjoint from text ops" {
         try std.testing.expect(item.action != .search);
     }
     // Danger styling on disconnect+close.
-    try std.testing.expect(tab[13].danger);
-    try std.testing.expectEqual(Action.close_session, tab[13].action);
+    try std.testing.expect(tab[14].danger);
+    try std.testing.expectEqual(Action.close_session, tab[14].action);
     // "Close others" requires multiple open tabs.
     try std.testing.expect(!isEnabled(.close_others, .{ .multi_tabs = false }));
     try std.testing.expect(isEnabled(.close_others, .{ .multi_tabs = true }));
+    try std.testing.expect(!isVisible(.export_host_config, .{ .has_exportable_node_config = false }));
+    try std.testing.expect(isVisible(.export_host_config, .{ .has_exportable_node_config = true }));
 }
 
 test "SSH connection actions are confined to the tab menu" {

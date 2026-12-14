@@ -127,8 +127,11 @@ test "restoring the unbound broadcast default stays staged until confirmation" {
     var probe: Probe = .{};
     const picker = try recorder.mount(cx, scope, root, root, &map, "broadcast", .{ .context = &probe, .changed = Probe.changed, .dismiss = Probe.dismissed });
     try root.appendChild(cx.allocator, picker.root);
-    cx.advanceFrameClock();
-    _ = cx.render();
+    for (0..14) |_| {
+        cx.advanceFrameClock();
+        cx.layout();
+        _ = cx.render();
+    }
     const button = tagged(picker.root, "settings.keybinding.reset").?.globalRect();
     cx.handleMouseDown(button.x + button.w / 2, button.y + button.h / 2, .{});
     cx.handleMouseUp(button.x + button.w / 2, button.y + button.h / 2);

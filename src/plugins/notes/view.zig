@@ -6228,8 +6228,8 @@ const View = struct {
             .width = @as(f32, 352),
             .managed_focus = false,
             .close_on_overlay = false,
-            .enter_transition = .none,
-            .exit_transition = .none,
+            .enter_transition = .scale_fade,
+            .exit_transition = .scale_fade,
         }).mount(scope, cx);
         modal.overlay.meta.ownership.meta.test_id = "notes.directory.overlay";
         if (!modal.portaled) try self.root.appendChild(cx.allocator, modal.overlay);
@@ -6264,8 +6264,8 @@ const View = struct {
             .managed_focus = false,
             .background = S.theme.current().overlay,
             .close_on_overlay = false,
-            .enter_transition = .none,
-            .exit_transition = .none,
+            .enter_transition = .scale_fade,
+            .exit_transition = .scale_fade,
         }).mount(scope, cx);
         modal.dialog.meta.ownership.meta.test_id = "notes.read-only.import-choice";
         modal.dialog.setStyleInline(cx.allocator, .{ .border = .{ .radius = 14 } });

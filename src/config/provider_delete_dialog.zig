@@ -25,7 +25,7 @@ pub const Dialog = struct {
         const self = try scope.allocator.create(Dialog);
         self.* = .{ .cx = cx, .scope = scope, .target = .{ .provider = target.provider, .model = target.model, .provider_name = try controls.owned(scope, target.provider_name), .model_id = try controls.owned(scope, target.model_id) }, .hooks = hooks, .open = try scope.createSignal(bool, true), .modal = undefined, .content = undefined, .problem = undefined };
         try scope.onCleanup(Dialog, self, release);
-        self.modal = try ui.widgets.Modal(.{ .managed_focus = hooks.overlay_owner == null, .open = ui.split(self.open, cx.on(Dialog, self, opened)), .width = @as(f32, 390), .max_height = @as(f32, 640), .background = S.theme.current().overlay, .close_on_overlay = true, .enter_transition = .none, .exit_transition = .none }).mount(scope, cx);
+        self.modal = try ui.widgets.Modal(.{ .managed_focus = hooks.overlay_owner == null, .open = ui.split(self.open, cx.on(Dialog, self, opened)), .width = @as(f32, 390), .max_height = @as(f32, 640), .background = S.theme.current().overlay, .close_on_overlay = true, .enter_transition = .scale_fade, .exit_transition = .scale_fade }).mount(scope, cx);
         if (hooks.overlay_owner) |owner| _ = try @import("../ui/scoped_modal.zig").bind(cx, scope, self.modal, .{ .owner = .{ .node = owner } });
         self.modal.overlay.meta.ownership.meta.test_id = "settings.ai.delete.overlay";
         self.modal.dialog.meta.ownership.meta.test_id = "settings.ai.delete.dialog";

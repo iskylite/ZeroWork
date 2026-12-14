@@ -62,7 +62,7 @@ pub const View = struct {
         try scope.onCleanup(View, self, cleanup);
 
         self.open = try scope.createSignal(bool, false);
-        const modal = try ui.widgets.Modal(.{ .open = self.open, .width = 430, .max_height = 450, .background = theme.current().overlay, .managed_focus = hooks.overlay_owner == null, .close_on_overlay = false, .enter_transition = .none, .exit_transition = .none, .on_open_change = cx.on(View, self, modalChanged) }).mount(scope, cx);
+        const modal = try ui.widgets.Modal(.{ .open = self.open, .width = 430, .max_height = 450, .background = theme.current().overlay, .managed_focus = hooks.overlay_owner == null, .close_on_overlay = false, .enter_transition = .scale_fade, .exit_transition = .scale_fade, .on_open_change = cx.on(View, self, modalChanged) }).mount(scope, cx);
         if (hooks.overlay_owner) |get| _ = try @import("scoped_modal.zig").bind(cx, scope, modal, .{ .owner = .{ .resolve = .{ .context = hooks.context, .get = get } } });
         self.root = modal.overlay;
         self.root.setDisplay(.none);

@@ -40,8 +40,8 @@ pub const Settings = struct {
             .shift_main_axis = true,
             .offset = .{ .static = 12 },
             .size_policy = .fit_content,
-            .enter_transition = .none,
-            .exit_transition = .none,
+            .enter_transition = .dropdown,
+            .exit_transition = .dropdown,
         }).mount(scope, cx);
         self.popup.chrome.meta.ownership.meta.test_id = "notes.library.settings.popover";
         const stack = try ui.box(cx, S.stack(14), .{});

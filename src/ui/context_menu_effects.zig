@@ -17,6 +17,7 @@ pub fn classify(action: menus.Action, allowed: bool) Effect {
         .new_tab => .open_tab,
         .new_window => .open_window,
         .clone_host, .edit_host => .edit_host,
+        .export_host_config => .copied,
         .pin_host, .move_group => .none,
         .delete_host => .confirm_required,
         .reconnect => .reconnect,

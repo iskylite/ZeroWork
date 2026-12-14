@@ -143,8 +143,8 @@ pub const View = struct {
             .max_height = 480.0,
             .overlay_color = S.theme.modal_barrier,
             .close_on_escape = false,
-            .enter_transition = .none,
-            .exit_transition = .none,
+            .enter_transition = .scale_fade,
+            .exit_transition = .scale_fade,
         }).mount(scope, cx);
         // Native Modal drives the focus trap. Return to the actual opener of
         // each presentation, rather than the node present at component mount.
@@ -504,9 +504,11 @@ const TestHost = struct {
 };
 
 fn frame(cx: *ui.Cx) void {
-    cx.advanceFrameClock();
-    cx.layout();
-    _ = cx.render();
+    for (0..15) |_| {
+        cx.advanceFrameClock();
+        cx.layout();
+        _ = cx.render();
+    }
 }
 
 test "command palette keeps keyboard focus, restores theme previews and activates current results" {

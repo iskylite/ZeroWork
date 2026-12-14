@@ -4,6 +4,7 @@ const std = @import("std");
 const ui = @import("ui");
 const styles = @import("ai_assistant_styles.zig");
 const layout = @import("../config/workspace_layout.zig");
+const motion = @import("layout_motion.zig");
 
 pub const min_width: f32 = 360;
 pub const default_width: f32 = layout.default_ai_dock_width;
@@ -46,6 +47,8 @@ pub const View = struct {
     drag_start: f32 = default_width,
     drag_restore: f32 = default_width,
     dragging: bool = false,
+    open_target: bool = false,
+    motion: motion.Reveal = .{ .enter_ms = 220, .exit_ms = 170 },
 
     pub fn mount(cx: *ui.Cx, scope: *ui.Scope, parent: *ui.Node, hooks: Hooks, initial: f32) !*View {
         const root = try ui.box(cx, .{ .height = .fill(), .flex_shrink = 0, .direction = .row, .align_items = .stretch, .gap = 0, .min_width = 0 }, .{});
@@ -68,7 +71,23 @@ pub const View = struct {
     }
 
     pub fn setOpen(self: *View, open: bool) void {
+        if (self.open_target == open and (open == (self.root.style.display != .none))) return;
+        self.open_target = open;
+        if (open) {
+            self.root.setDisplay(.flex);
+            _ = self.applyWidth();
+        }
+        _ = self.syncAnimation();
+        self.cx.requestRedraw();
+    }
+
+    pub fn snapOpen(self: *View, open: bool) void {
+        self.open_target = open;
+        self.motion.snap(self.cx, open);
         self.root.setDisplay(if (open) .flex else .none);
+        self.root.style.overflow_hidden = false;
+        self.root.style.overflow = .visible;
+        motion.applyCompositeMotion(self.card_slot, self.cx.allocator, 1, 0, 0, 1, false);
         if (open) _ = self.applyWidth();
     }
 
@@ -88,14 +107,41 @@ pub const View = struct {
     }
 
     fn applyWidth(self: *View) bool {
+        return self.syncAnimation();
+    }
+
+    fn syncAnimation(self: *View) bool {
         const range = self.limits();
         const current_gap = dockGap();
         self.effective_width = std.math.clamp(self.preferred_width, range.min, range.max);
-        self.grip.setHitTestVisible(range.max - range.min > 0.5);
+        const frame = self.motion.step(self.cx, self.open_target);
+        if (!self.open_target and !frame.moving) {
+            var changed = false;
+            if (self.root.style.display != .none) {
+                self.root.setDisplay(.none);
+                changed = true;
+            }
+            self.root.style.overflow_hidden = false;
+            self.root.style.overflow = .visible;
+            self.grip.setHitTestVisible(false);
+            motion.applyCompositeMotion(self.card_slot, self.cx.allocator, 1, 0, 0, 1, false);
+            return changed;
+        }
+        var changed = false;
+        if (self.root.style.display != .flex) {
+            self.root.setDisplay(.flex);
+            changed = true;
+        }
+        self.grip.setHitTestVisible(!frame.moving and (range.max - range.min > 0.5));
         const grip_width: ui.Sizing = .{ .px = current_gap };
         const width: ui.Sizing = .{ .px = self.effective_width };
-        const root_width: ui.Sizing = .{ .px = self.effective_width + current_gap };
-        var changed = false;
+        const target_root = self.effective_width + current_gap;
+        const root_width: ui.Sizing = .{ .px = if (frame.moving) target_root * frame.eased else target_root };
+        if (self.root.style.overflow_hidden != frame.moving) {
+            self.root.style.overflow_hidden = frame.moving;
+            self.root.style.overflow = if (frame.moving) .hidden else .visible;
+            changed = true;
+        }
         if (!std.meta.eql(self.grip.style.width, grip_width)) {
             self.grip.setStyleInline(self.cx.allocator, .{ .width = grip_width });
             changed = true;
@@ -108,12 +154,16 @@ pub const View = struct {
             self.card_slot.setStyleInline(self.cx.allocator, .{ .width = width });
             changed = true;
         }
+        const slide_x: f32 = if (motion.reduced(self.cx)) 0 else (1 - frame.eased) * 24.0;
+        const opacity: f32 = std.math.clamp(frame.eased * 1.25, 0.0, 1.0);
+        motion.applyCompositeMotion(self.card_slot, self.cx.allocator, opacity, slide_x, 0, 1, frame.moving);
         return changed;
     }
 
     fn afterLayout(raw: *anyopaque, _: u8, _: bool) ui.AfterLayoutResult {
         const self: *View = @ptrCast(@alignCast(raw));
-        return if (self.root.style.display != .none and self.applyWidth()) .needs_layout else .done;
+        if (!self.open_target and self.root.style.display == .none and !self.motion.target) return .done;
+        return if (self.syncAnimation()) .needs_layout else .done;
     }
 
     fn cleanup(self: *View) void {

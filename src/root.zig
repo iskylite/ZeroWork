@@ -101,6 +101,7 @@ pub const tab_strip_layout = @import("ui/tab_strip_layout.zig");
 pub const overlay_model = @import("ui/overlay_model.zig");
 pub const status_controller = @import("ui/status_controller.zig");
 pub const hosts = @import("config/hosts.zig");
+pub const node_export = @import("config/node_export.zig");
 pub const config_store = @import("config/store.zig");
 pub const runtime_config = @import("config/runtime_config.zig");
 pub const appearance_apply = @import("config/appearance_apply.zig");
@@ -295,6 +296,7 @@ test {
     _ = @import("proto/ssh/socks_proxy_probe.zig");
     _ = config;
     _ = hosts;
+    _ = node_export;
     _ = config_store;
     _ = runtime_config;
     _ = settings_pages;

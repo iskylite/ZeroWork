@@ -48,6 +48,8 @@ test "notes floating quick creation reuses the same renderer in the tab and gate
     const owner = app.detached_quick_content.?.handle;
     _ = try app.safeTick();
     try std.testing.expect(try panel.tick(app));
+    cx.frame_time_ms += 250;
+    _ = try panel.tick(app);
     cx.layout();
     const available = workspace.terminal_area.globalRect();
     const visible = panel.root.globalRect();
@@ -89,6 +91,8 @@ test "notes floating quick creation reuses the same renderer in the tab and gate
     try std.testing.expectEqualStrings("保存失败时保留这行", (try documents.snapshot(lease)).body_md);
     try panel.toggle(app);
     try std.testing.expect(try panel.tick(app));
+    cx.frame_time_ms += 250;
+    _ = try panel.tick(app);
     try std.testing.expectEqual(.none, panel.root.style.display);
     panel.setWindowVisible(app, false);
     panel.setWindowVisible(app, true);

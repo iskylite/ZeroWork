@@ -7,6 +7,7 @@ const identity = @import("../host/identity.zig");
 const S = @import("transfer_styles.zig");
 const formatSpeed = @import("status_transfer_view.zig").formatSpeed;
 const progress_display = @import("../transfer/progress_display.zig");
+const motion = @import("layout_motion.zig");
 
 pub const Action = enum { pause, resume_transfer, cancel, retry, promote, reveal, resolve_conflict };
 pub const Callbacks = struct {
@@ -459,6 +460,8 @@ pub const Panel = struct {
     scope: *ui.Scope,
     root: *ui.Node,
     floating: ?*@import("floating_surface.zig").Surface = null,
+    open_target: bool = false,
+    reveal: motion.Reveal = .{ .enter_ms = 210, .exit_ms = 160, .easing = .cubic_out },
     options: Options,
     hooks: Hooks,
     manager: ?*backend.Manager = null,
@@ -539,7 +542,7 @@ pub const Panel = struct {
         @import("floating_input.zig").protect(cx, p.root);
         p.root.meta.ownership.meta.test_id = "transfer.manager";
         if (!native_window and !tray) {
-            p.root.setStyleInline(cx.allocator, .{ .padding = .{ .top = 17, .left = 14, .right = 14, .bottom = 6 }, .position = .absolute, .inset = .{ .top = .{ .px = 46 }, .right = .{ .px = 14 } } });
+            p.root.setStyleInline(cx.allocator, .{ .composited_group = true, .padding = .{ .top = 17, .left = 14, .right = 14, .bottom = 6 }, .position = .absolute, .inset = .{ .top = .{ .px = 46 }, .right = .{ .px = 14 } } });
             p.floating = try @import("floating_surface.zig").Surface.mount(cx, scope, p.root, .{ .close = cx.on(Panel, p, closeGlobal), .outside_click = true, .group = @import("floating_surface.zig").workspace_popup });
         }
         p.root.setDisplay(.none);
@@ -1566,7 +1569,24 @@ pub const Panel = struct {
         ui.widgets.scroll_area.setScrollY(self.list.state, self.list.content, 0);
         self.invalidate();
     }
+    pub fn isOpen(self: *const Panel) bool {
+        if (self.floating != null) return self.open_target;
+        return self.root.style.display != .none;
+    }
     pub fn show(self: *Panel) void {
+        if (self.floating != null) {
+            if (!self.open_target) {
+                self.cx.dispatcher.cancelScrollGesture();
+                if (self.options.default_filter != .all) self.setFilter(self.options.default_filter);
+                if (self.root.style.display == .none) self.reveal.snap(self.cx, false);
+            }
+            self.tray_requested_show = true;
+            self.open_target = true;
+            self.syncReveal();
+            if (self.floating) |surface| surface.activate();
+            self.cx.requestRedraw();
+            return;
+        }
         if (self.root.style.display == .none) {
             self.cx.dispatcher.cancelScrollGesture();
             if (self.options.default_filter != .all) self.setFilter(self.options.default_filter);
@@ -1580,21 +1600,51 @@ pub const Panel = struct {
     pub fn dismiss(self: *Panel) void {
         if (self.floating) |surface| surface.deactivate();
         self.tray_requested_show = false;
+        self.open_target = false;
         if (self.event_view) |view| view.close();
         self.cx.invalidateReferencesTo(self.root);
-        self.root.setDisplay(.none);
+        if (self.floating != null and !motion.reduced(self.cx)) {
+            self.syncReveal();
+        } else {
+            self.reveal.snap(self.cx, false);
+            motion.applyCompositeMotion(self.root, self.cx.allocator, 1, 0, 0, 1, false);
+            self.root.setDisplay(.none);
+        }
         self.cx.requestRedraw();
     }
     pub fn hide(self: *Panel) void {
         if (self.floating) |surface| surface.deactivate();
         self.tray_requested_show = false;
+        self.open_target = false;
         if (self.event_view) |view| view.close();
         if (self.options.presentation != .window) {
             self.cx.invalidateReferencesTo(self.root);
             if (self.cx.root) |root| if (self.anchor_id) |anchor| if (findNode(root, anchor)) |node| self.cx.setFocus(node);
         }
-        self.root.setDisplay(.none);
+        if (self.floating != null and !motion.reduced(self.cx)) {
+            self.syncReveal();
+        } else {
+            self.reveal.snap(self.cx, false);
+            motion.applyCompositeMotion(self.root, self.cx.allocator, 1, 0, 0, 1, false);
+            self.root.setDisplay(.none);
+        }
         self.cx.requestRedraw();
+    }
+    fn syncReveal(self: *Panel) void {
+        if (self.floating == null) return;
+        const frame = self.reveal.step(self.cx, self.open_target);
+        const show_node = self.open_target or frame.linear > 0.001;
+        if (!show_node) {
+            motion.applyCompositeMotion(self.root, self.cx.allocator, 1, 0, 0, 1, false);
+            self.root.setHitTestVisible(false);
+            if (self.root.style.display != .none) self.root.setDisplay(.none);
+            return;
+        }
+        if (self.root.style.display == .none) self.root.setDisplay(.flex);
+        self.root.setHitTestVisible(self.open_target);
+        const offset_y: f32 = if (motion.reduced(self.cx)) 0 else -8.0 * (1.0 - frame.eased);
+        const scale: f32 = if (motion.reduced(self.cx)) 1 else 0.97 + 0.03 * frame.eased;
+        motion.applyCompositeMotion(self.root, self.cx.allocator, frame.eased, 0, offset_y, scale, frame.moving or !self.open_target);
     }
     fn closeGlobal(self: *Panel) void {
         self.hide();
@@ -1743,6 +1793,7 @@ pub const Panel = struct {
     }
     fn afterLayout(raw: *anyopaque, _: u8, _: bool) ui.AfterLayoutResult {
         const p: *Panel = @ptrCast(@alignCast(raw));
+        p.syncReveal();
         if (p.pending_refresh) |pending| {
             p.pending_refresh = null;
             p.refresh(pending.now, pending.stats) catch {};

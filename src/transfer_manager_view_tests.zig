@@ -306,7 +306,7 @@ const H = struct {
         self.cx.deinit();
     }
     fn frames(self: H) void {
-        for (0..4) |_| {
+        for (0..15) |_| {
             self.cx.frame_count += 1;
             self.cx.frame_time_ms += 16;
             _ = self.cx.render();

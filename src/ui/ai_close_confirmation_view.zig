@@ -38,7 +38,7 @@ pub const View = struct {
 
     pub fn mount(cx: *ui.Cx, scope: *ui.Scope, anchor: *ui.Node, callbacks: Callbacks) !*View {
         const self = try scope.createState(View, .{ .cx = cx, .anchor = anchor, .callbacks = callbacks, .open = try scope.createSignal(bool, false), .disabled = try scope.createSignal(bool, true), .confirm_label = try scope.createSignal([]const u8, "结束会话") });
-        const popup = try ui.widgets.Popover(.{ .open = self.open, .trigger = .manual, .anchor = .{ .node = anchor }, .position = .bottom_end, .offset = .{ .static = 8 }, .width = S.width, .max_width = S.width, .constrain_width_to_viewport = true, .viewport_padding = 8, .flip = true, .shift_main_axis = true, .size_policy = .fit_content, .close_on_outside_click = true, .consume_outside_click = true, .close_on_escape = true, .on_open_change = cx.on(View, self, openChanged), .enter_transition = .none, .exit_transition = .none, .a11y_role = .dialog }).mount(scope, cx);
+        const popup = try ui.widgets.Popover(.{ .open = self.open, .trigger = .manual, .anchor = .{ .node = anchor }, .position = .bottom_end, .offset = .{ .static = 8 }, .width = S.width, .max_width = S.width, .constrain_width_to_viewport = true, .viewport_padding = 8, .flip = true, .shift_main_axis = true, .size_policy = .fit_content, .close_on_outside_click = true, .consume_outside_click = true, .close_on_escape = true, .on_open_change = cx.on(View, self, openChanged), .enter_transition = .scale_fade, .exit_transition = .scale_fade, .a11y_role = .dialog }).mount(scope, cx);
         // Caller mounts this zero-layout owner; Popover independently portals its content.
         self.root = popup.wrapper;
         self.root.setDisplay(.none);

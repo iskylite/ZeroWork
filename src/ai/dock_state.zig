@@ -54,7 +54,7 @@ pub const Reveal = struct {
     started_at: i64 = 0,
     pub const Frame = struct { opacity: f32, moving: bool };
     fn sample(self: Reveal, now: i64) Frame {
-        const duration: f32 = if (self.target) 180 else 130;
+        const duration: f32 = if (self.target) 220 else 160;
         const t = std.math.clamp(@as(f32, @floatFromInt(now - self.started_at)) / duration, 0, 1);
         const eased = 1 - (1 - t) * (1 - t) * (1 - t);
         const end: f32 = if (self.target) 1 else 0;

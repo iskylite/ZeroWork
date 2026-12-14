@@ -9,6 +9,7 @@ const loading = @import("history_archive.zig");
 const S = @import("history_styles.zig");
 const Segmented = @import("segmented_control.zig");
 const Action = @import("history_row.zig").Action;
+const motion = @import("layout_motion.zig");
 
 pub const Host = struct {
     allocator: std.mem.Allocator,
@@ -60,6 +61,8 @@ pub const Host = struct {
     cancel_button: *ui.Node,
     clear_disabled: *ui.Signal(bool),
     actions_disabled: *ui.Signal(bool),
+    open_target: bool = false,
+    reveal: motion.Reveal = .{ .enter_ms = 210, .exit_ms = 160 },
 
     pub fn mount(cx: *ui.Cx, scope: *ui.Scope, directory: []const u8) !*Host {
         try std.Io.Dir.cwd().createDirPath(cx.io, directory);
@@ -143,7 +146,7 @@ pub const Host = struct {
         retry_button.setDisplay(.none);
         try catalog_content.appendChild(cx.allocator, retry_button);
         const confirmation_open = try scope.createSignal(bool, false);
-        const popup = try ui.widgets.Popover(.{ .open = confirmation_open, .trigger = .manual, .anchor = .{ .virtual = .{ .ctx = self, .getRect = confirmationAnchor } }, .position = .bottom_end, .offset = .{ .static = 6 }, .width = 288, .max_width = 288, .constrain_width_to_viewport = true, .viewport_padding = 12, .flip = true, .shift_main_axis = true, .size_policy = .fit_content, .close_on_outside_click = true, .consume_outside_click = true, .close_on_escape = true, .on_open_change = cx.on(Host, self, confirmationChanged), .enter_transition = .none, .exit_transition = .none, .a11y_role = .dialog }).mount(scope, cx);
+        const popup = try ui.widgets.Popover(.{ .open = confirmation_open, .trigger = .manual, .anchor = .{ .virtual = .{ .ctx = self, .getRect = confirmationAnchor } }, .position = .bottom_end, .offset = .{ .static = 6 }, .width = 288, .max_width = 288, .constrain_width_to_viewport = true, .viewport_padding = 12, .flip = true, .shift_main_axis = true, .size_policy = .fit_content, .close_on_outside_click = true, .consume_outside_click = true, .close_on_escape = true, .on_open_change = cx.on(Host, self, confirmationChanged), .enter_transition = .dropdown, .exit_transition = .dropdown, .a11y_role = .dialog }).mount(scope, cx);
         popup.wrapper.setDisplay(.none);
         try panel.appendChild(cx.allocator, popup.wrapper);
         const confirmation = popup.chrome;
@@ -177,6 +180,7 @@ pub const Host = struct {
         });
         self.* = .{ .allocator = cx.allocator, .cx = cx, .scope = scope, .panel = panel, .floating = floating, .card = card, .catalog_content = catalog_content, .no_history = no_history, .list = list, .count = count, .message = message, .query_input = query_input, .scroll = scroll, .close_button = close_button, .close_hint = close_hint.open.?, .filters = filter_group, .retry_button = retry_button, .archive = .{ .allocator = cx.allocator, .io = cx.io, .dir = dir }, .model = undefined, .colors = theme.current(), .confirmation = confirmation, .confirmation_open = confirmation_open, .clear_button = clear, .confirmation_text = confirmation_text, .cancel_button = cancel_button, .clear_disabled = clear_disabled, .actions_disabled = actions_disabled };
         self.model = catalog.Model.init(cx.allocator, &self.archive);
+        self.reveal.snap(cx, false);
         try cx.addAfterLayoutHook(self, frame);
         try scope.onCleanup(Host, self, cleanup);
         return self;
@@ -186,11 +190,14 @@ pub const Host = struct {
     }
     /// The host string is display context only. Filtering captures stable identity.
     pub fn show(self: *Host, _: []const u8, source: ?catalog.SourceFilter) !void {
-        if (self.panel.style.display == .none) self.cx.dispatcher.cancelScrollGesture();
+        const was_hidden = !self.open_target and self.panel.style.display == .none;
+        if (was_hidden) self.cx.dispatcher.cancelScrollGesture();
+        self.open_target = true;
+        self.card.setHitTestVisible(true);
         self.no_history.setDisplay(.none);
         self.catalog_content.setDisplay(.flex);
         if (self.refresh_job != null or self.open_job != null or self.delete_job != null) {
-            if (self.panel.style.display == .none) {
+            if (was_hidden) {
                 self.source = source;
                 self.restore_focus = self.cx.focused_handle;
                 if (self.cx.focus_manager.activeScope() != self.panel) self.cx.focus_manager.pushScope(self.panel);
@@ -198,6 +205,7 @@ pub const Host = struct {
             }
             self.panel.setDisplay(.flex);
             self.floating.activate();
+            self.syncReveal();
             self.cx.setFocus(self.query_input.input_container);
             return;
         }
@@ -222,6 +230,7 @@ pub const Host = struct {
         self.needs_rebuild = true;
         self.pending_focus = true;
         self.resize();
+        self.syncReveal();
         self.cx.setFocus(self.query_input.input_container);
         self.cx.requestRedraw();
     }
@@ -233,13 +242,28 @@ pub const Host = struct {
         self.generation +%= 1;
         if (self.open_job) |job| job.cancel.store(true, .release);
         if (self.refresh_job) |job| job.cancel.store(true, .release);
-        self.panel.setDisplay(.none);
+        self.open_target = false;
+        self.card.setHitTestVisible(false);
         if (self.cx.focus_manager.activeScope() == self.panel) self.cx.focus_manager.popScope();
         if (self.cx.focus_manager.getFocused()) |focused| {
             if (@import("floating_input.zig").containsPress(self.cx, self.panel, focused))
                 self.cx.setFocus(if (self.restore_focus) |handle| self.cx.node_registry.resolve(handle, null) else self.cx.root);
         }
+        self.syncReveal();
         self.cx.requestRedraw();
+    }
+    fn syncReveal(self: *Host) void {
+        if (!self.open_target and self.panel.style.display == .none and !self.reveal.target) return;
+        const step_frame = self.reveal.step(self.cx, self.open_target);
+        if (!self.open_target and !step_frame.moving) {
+            self.panel.setDisplay(.none);
+            motion.applyCompositeMotion(self.card, self.allocator, 1, 0, 0, 1, false);
+            return;
+        }
+        const reduced = motion.reduced(self.cx);
+        const offset_y: f32 = if (reduced) 0 else -8.0 * (1 - step_frame.eased);
+        const scale: f32 = if (reduced) 1 else 0.97 + 0.03 * step_frame.eased;
+        motion.applyCompositeMotion(self.card, self.allocator, step_frame.eased, 0, offset_y, scale, step_frame.moving);
     }
     fn queryChanged(self: *Host, query: []const u8) void {
         self.cancelDelete();
@@ -651,6 +675,7 @@ pub const Host = struct {
     fn frame(raw: *anyopaque, _: u8, _: bool) ui.AfterLayoutResult {
         const self: *Host = @ptrCast(@alignCast(raw));
         self.poll();
+        self.syncReveal();
         return .done;
     }
     fn onPanelEvent(event: ui.events.Event, raw: ?*anyopaque) ui.events.EventResult {

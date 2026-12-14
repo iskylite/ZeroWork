@@ -121,8 +121,11 @@ test "V3 key recorder centers its 390px dialog within the settings card and leav
     anchor.setStyleInline(cx.allocator, .{ .position = .absolute, .inset = .{ .left = .{ .px = 520 }, .top = .{ .px = 348 } } });
     try card.appendChild(cx.allocator, anchor);
     const p = try @import("config/keybinding_picker.zig").mount(cx, scope, card, anchor, &map, "search", .{ .context = &context, .changed = call, .dismiss = call });
-    cx.layout();
-    _ = cx.render();
+    for (0..14) |_| {
+        cx.advanceFrameClock();
+        cx.layout();
+        _ = cx.render();
+    }
     const Find = struct {
         fn tagged(node: *ui.Node, id: []const u8) ?*ui.Node {
             if (node.meta.ownership.meta.test_id) |test_id| if (std.mem.eql(u8, id, test_id)) return node;

@@ -101,7 +101,7 @@ pub const View = struct {
         self.route_options = try scope.createList(ui.widgets.SelectOption, &.{});
         self.route_value = try scope.createSignal(?[]const u8, null);
         self.modal_open = try scope.createSignal(bool, false);
-        const modal = try ui.widgets.Modal(.{ .open = self.modal_open, .width = S.width, .max_height = S.panel_height, .background = S.theme.current().overlay, .managed_focus = hooks.overlay_owner == null, .close_on_overlay = false, .enter_transition = .none, .exit_transition = .none, .on_open_change = cx.on(View, self, modalChanged) }).mount(scope, cx);
+        const modal = try ui.widgets.Modal(.{ .open = self.modal_open, .width = S.width, .max_height = S.panel_height, .background = S.theme.current().overlay, .managed_focus = hooks.overlay_owner == null, .close_on_overlay = false, .enter_transition = .scale_fade, .exit_transition = .scale_fade, .on_open_change = cx.on(View, self, modalChanged) }).mount(scope, cx);
         if (hooks.overlay_owner) |get| _ = try @import("scoped_modal.zig").bind(cx, scope, modal, .{ .owner = .{ .resolve = .{ .context = hooks.context, .get = get } } });
         self.root = modal.overlay;
         self.root.setDisplay(.none);

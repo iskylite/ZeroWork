@@ -432,7 +432,7 @@ pub const View = struct {
         try self.jump_button.appendChild(cx.allocator, self.jump_label);
         try log_controls.appendChild(cx.allocator, self.jump_button);
         self.diagnostic_open = try scope.createSignal(bool, false);
-        const diagnostic = try ui.widgets.Popover(.{ .trigger = .manual, .open = self.diagnostic_open, .anchor = .{ .virtual = .{ .ctx = self, .getRect = diagnosticAnchor } }, .open_delay_ms = 350, .position = .bottom_start, .width = 520, .max_width = 520, .max_height = 260, .constrain_width_to_viewport = true, .shift_main_axis = true, .offset = .{ .static = 6 }, .enter_transition = .none, .exit_transition = .none }).mount(scope, cx);
+        const diagnostic = try ui.widgets.Popover(.{ .trigger = .manual, .open = self.diagnostic_open, .anchor = .{ .virtual = .{ .ctx = self, .getRect = diagnosticAnchor } }, .open_delay_ms = 350, .position = .bottom_start, .width = 520, .max_width = 520, .max_height = 260, .constrain_width_to_viewport = true, .shift_main_axis = true, .offset = .{ .static = 6 }, .enter_transition = .dropdown, .exit_transition = .dropdown }).mount(scope, cx);
         diagnostic.wrapper.setStyleInline(cx.allocator, .{ .position = .absolute, .width = .{ .px = 0 }, .height = .{ .px = 0 } });
         try modal.body.appendChild(cx.allocator, diagnostic.wrapper);
         self.diagnostic_panel = diagnostic.content;

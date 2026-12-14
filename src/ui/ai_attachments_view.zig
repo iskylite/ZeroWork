@@ -222,7 +222,7 @@ pub const View = struct {
         const scope = try self.scope.childScope();
         self.preview_scope = scope;
         self.modal_open = try scope.createSignal(bool, false);
-        const modal = try ui.widgets.Modal(.{ .managed_focus = self.callbacks.overlay_owner == null, .open = self.modal_open.?, .width = 480, .max_height = @max(200, cx.viewport.height - 32), .background = S.theme.current().overlay, .enter_transition = .none, .exit_transition = .none, .on_open_change = cx.on(View, self, openChanged) }).mount(scope, cx);
+        const modal = try ui.widgets.Modal(.{ .managed_focus = self.callbacks.overlay_owner == null, .open = self.modal_open.?, .width = 480, .max_height = @max(200, cx.viewport.height - 32), .background = S.theme.current().overlay, .enter_transition = .scale_fade, .exit_transition = .scale_fade, .on_open_change = cx.on(View, self, openChanged) }).mount(scope, cx);
         self.modal = modal;
         if (self.callbacks.overlay_owner) |owner| {
             _ = try @import("scoped_modal.zig").bind(cx, scope, modal, .{ .owner = .{ .node = owner } });

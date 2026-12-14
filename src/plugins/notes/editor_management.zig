@@ -153,8 +153,8 @@ pub const Manager = struct {
             .background = colors.overlay,
             .overlay_color = barrierColor(),
             .close_on_overlay = false,
-            .enter_transition = .none,
-            .exit_transition = .none,
+            .enter_transition = .scale_fade,
+            .exit_transition = .scale_fade,
         }).mount(scope, cx);
         // The dialog and its barrier keep their mount-time fills, so publications
         // repaint both here.

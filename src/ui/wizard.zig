@@ -425,7 +425,7 @@ pub const Wizard = struct {
         if (self.probe_host) |host| host.cancelParent(self.draft_id) catch {};
         self.open.?.set(false);
         root.setHitTestVisible(false);
-        root.setDisplay(.none);
+        if (@import("layout_motion.zig").reduced(self.cx)) root.setDisplay(.none);
     }
     pub fn cancel(self: *Wizard) void {
         if (self.plugin_editor) |editor| if (editor.vtable.cancel) |request| {
@@ -509,6 +509,16 @@ pub const Wizard = struct {
     }
     fn viewportHook(raw: *anyopaque, _: u8, _: bool) ui.AfterLayoutResult {
         const self: *Wizard = @ptrCast(@alignCast(raw));
+        if (!self.presenting) {
+            if (self.root) |root| if (root.style.display != .none) {
+                if (self.cx.overlay_stack.findLayerForNode(root)) |found| {
+                    if (self.cx.overlay_stack.findLayer(found.handle)) |layer| {
+                        if (layer.suspended) root.setDisplay(.none);
+                    }
+                } else root.setDisplay(.none);
+            };
+            return .done;
+        }
         if (self.queued_protocol) |selected| {
             self.queued_protocol = null;
             self.selectContribution(selected) catch |err| self.showError(err);

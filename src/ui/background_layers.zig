@@ -8,6 +8,7 @@ const repeat = @import("background_repeat.zig");
 pub const Image = struct { id: u32, width: u32, height: u32, repeating: ?repeat.Texture = null };
 const theme = @import("app_theme.zig");
 const layer_materials = @import("layer_materials.zig");
+const motion = @import("layout_motion.zig");
 
 /// Compatibility for foreground rebuilders: global material has no surface nodes.
 pub fn isSurface(_: *const ui.Node) bool {
@@ -17,12 +18,19 @@ pub fn isSurface(_: *const ui.Node) bool {
 pub const View = struct {
     cx: *ui.Cx,
     root: *ui.Node,
+    outgoing_images: *ui.Node,
     images: *ui.Node,
     blur: *ui.Node,
     veil: *ui.Node,
+    outgoing_tiles: std.ArrayList(*ui.Node) = .empty,
     tiles: std.ArrayList(*ui.Node) = .empty,
-    group_paints: std.ArrayList(*ui.Node) = .empty,
     fingerprint: ?u64 = null,
+    active_texture_id: ?u32 = null,
+    active_tile_count: usize = 0,
+    has_painted: bool = false,
+    crossfade: motion.Reveal = .{ .enter_ms = 650, .exit_ms = 650, .easing = .sine_in_out },
+    crossfading: bool = false,
+    group_paints: std.ArrayList(*ui.Node) = .empty,
     shell_sources: [5]?*ui.Node = @splat(null),
     shell_paints: [5]?*ui.Node = @splat(null),
     terminal_p3_backing: ?ui.Color = null,
@@ -33,19 +41,27 @@ pub const View = struct {
         const root = try ui.box(cx, layer(), .{});
         root.meta.ownership.meta.test_id = "appearance.background";
         root.setStyleInline(cx.allocator, .{ .overflow = .hidden, .background = theme.baseColors().app });
-        const images = try ui.box(cx, layer(), .{});
+        const image_layer = layer();
+        const outgoing_images = try ui.box(cx, image_layer, .{});
+        const images = try ui.box(cx, image_layer, .{});
         const blur = try ui.box(cx, layer(), .{});
         const veil = try ui.box(cx, layer(), .{});
+        try root.appendChild(cx.allocator, outgoing_images);
         try root.appendChild(cx.allocator, images);
         try root.appendChild(cx.allocator, blur);
         try root.appendChild(cx.allocator, veil);
+        outgoing_images.setDisplay(.none);
         images.setDisplay(.none);
         blur.setDisplay(.none);
         veil.setDisplay(.none);
-        self.* = .{ .cx = cx, .root = root, .images = images, .blur = blur, .veil = veil };
+        self.* = .{ .cx = cx, .root = root, .outgoing_images = outgoing_images, .images = images, .blur = blur, .veil = veil };
         try scope.onCleanup(View, self, cleanup);
         try cx.addAfterLayoutHook(self, syncShell);
         return self;
+    }
+
+    pub fn isCrossfading(self: *const View) bool {
+        return self.crossfading;
     }
 
     /// Move only the four shell background fills into the canvas tint group.
@@ -163,6 +179,17 @@ pub const View = struct {
             if (fill.style.effectiveRadius() != source.style.effectiveRadius()) fill.setStyle(self.cx.allocator, .corner_radius, .{ .all = source.style.effectiveRadius() });
             if (source.getBackground().a != 0) source.setBackground(ui.Color.TRANSPARENT);
         }
+        if (self.crossfading) {
+            const frame = self.crossfade.step(self.cx, true);
+            self.setLayerComposite(self.images, frame.moving);
+            self.images.setOpacityRaw(frame.eased);
+            self.images.markCompositeAnimFrameDirty();
+            if (!frame.moving) {
+                self.crossfading = false;
+                self.setLayerComposite(self.outgoing_images, false);
+                self.outgoing_images.setDisplay(.none);
+            }
+        }
         return if (needs_layout) .needs_layout else .done;
     }
 
@@ -203,9 +230,19 @@ pub const View = struct {
         std.hash.autoHash(&hash, .{ if (texture) |image| image.id else @as(u32, 0), if (texture) |image| image.width else @as(u32, 0), if (texture) |image| image.height else @as(u32, 0), if (texture) |image| image.repeating else null, background.enabled, @as(u32, @bitCast(width)), @as(u32, @bitCast(height)), background.fit, background.alignment_x, background.alignment_y, @as(u32, @bitCast(background.transparency)), materials.blur_px, materials.surface_style, base.app, base.surface_1, base.terminal });
         const fingerprint = hash.final();
         if (self.fingerprint == fingerprint) return;
+        const next_texture_id: ?u32 = if (background.enabled and texture != null) texture.?.id else null;
+        const texture_changed = self.has_painted and self.active_texture_id != null and next_texture_id != null and self.active_texture_id.? != next_texture_id.?;
         // Apply the one canvas alpha only when effective material changes.
         self.veil.setStyleInline(self.cx.allocator, .{ .composited_group = true, .opacity = 1 - background.alpha(), .background = theme.baseColors().app.withAlpha(255) });
         if (!background.enabled or texture == null) {
+            self.crossfading = false;
+            self.setLayerComposite(self.images, false);
+            self.setLayerComposite(self.outgoing_images, false);
+            self.images.setOpacityRaw(1);
+            self.outgoing_images.setDisplay(.none);
+            self.active_texture_id = null;
+            self.active_tile_count = 0;
+            self.has_painted = true;
             self.root.setBackground(theme.baseColors().app);
             self.root.setDisplay(.flex);
             self.images.setDisplay(.none);
@@ -214,6 +251,28 @@ pub const View = struct {
             self.fingerprint = fingerprint;
             self.repaintShell();
             return;
+        }
+        if (texture_changed and !motion.reduced(self.cx)) {
+            if (self.active_tile_count > 0) {
+                try self.snapshotOutgoingTiles();
+                self.outgoing_images.setDisplay(.flex);
+                self.setLayerComposite(self.outgoing_images, true);
+                self.outgoing_images.setOpacityRaw(1);
+            } else {
+                self.setLayerComposite(self.outgoing_images, false);
+                self.outgoing_images.setDisplay(.none);
+            }
+            self.crossfade.snap(self.cx, false);
+            self.crossfading = true;
+            self.setLayerComposite(self.images, true);
+            self.images.setOpacityRaw(0);
+            self.images.markCompositeAnimFrameDirty();
+            self.cx.scheduleRedrawAfterNs(8 * std.time.ns_per_ms);
+        } else if (!self.crossfading) {
+            self.setLayerComposite(self.images, false);
+            self.setLayerComposite(self.outgoing_images, false);
+            self.images.setOpacityRaw(1);
+            self.outgoing_images.setDisplay(.none);
         }
         const image = texture.?;
         const transform = try geometry.resolve(.{ .source = .{ .pixel_width = image.width, .pixel_height = image.height }, .window = .{ .width = width, .height = height }, .fit = background.fit, .horizontal = background.alignment_x, .vertical = background.alignment_y });
@@ -247,6 +306,9 @@ pub const View = struct {
             node.setImage(.{ .texture_id = texture_id });
             node.setStyleInline(self.cx.allocator, .{ .position = .absolute, .width = .{ .px = @floatCast(rect.width) }, .height = .{ .px = @floatCast(rect.height) }, .inset = .{ .left = .{ .px = @floatCast(first_x + @as(f64, @floatFromInt(col)) * rect.width) }, .top = .{ .px = @floatCast(first_y + @as(f64, @floatFromInt(row)) * rect.height) } } });
         }
+        self.active_texture_id = image.id;
+        self.active_tile_count = count;
+        self.has_painted = true;
         self.root.setBackground(theme.baseColors().app);
         self.images.setDisplay(.flex);
         self.veil.setDisplay(.flex);
@@ -268,9 +330,40 @@ pub const View = struct {
     fn layer() ui.BoxStyle {
         return .{ .hit_behavior = .pass_through, .hit_roles = .{ .pointer = false, .scroll = false, .inspect = false }, .position = .absolute, .inset = .{ .left = .{ .px = 0 }, .right = .{ .px = 0 }, .top = .{ .px = 0 }, .bottom = .{ .px = 0 } }, .width = .fill(), .height = .fill() };
     }
+    fn setLayerComposite(self: *View, node: *ui.Node, active: bool) void {
+        motion.setManualCompositeFlags(node, active, false);
+        node.style.ensureExtPanic(self.cx.allocator).composited_group = active;
+        node.markCompositeDirty();
+    }
+    fn snapshotOutgoingTiles(self: *View) !void {
+        const count = @min(self.active_tile_count, self.tiles.items.len);
+        try self.outgoing_tiles.ensureTotalCapacity(self.cx.allocator, count);
+        while (self.outgoing_tiles.items.len < count) {
+            const node = try ui.image(self.cx, 0, .{ .position = .absolute, .flex_shrink = 0 });
+            errdefer self.cx.destroyDetached(node);
+            try self.outgoing_images.appendChild(self.cx.allocator, node);
+            self.outgoing_tiles.appendAssumeCapacity(node);
+        }
+        for (self.outgoing_tiles.items, 0..) |node, index| {
+            if (index >= count) {
+                node.setDisplay(.none);
+                continue;
+            }
+            const src = self.tiles.items[index];
+            node.setDisplay(.flex);
+            if (src.getImage()) |img| node.setImage(img);
+            node.setStyleInline(self.cx.allocator, .{
+                .position = .absolute,
+                .width = src.style.width,
+                .height = src.style.height,
+                .inset = src.style.inset(),
+            });
+        }
+    }
     fn cleanup(self: *View) void {
         self.cx.removeAfterLayoutHook(self);
         self.group_paints.deinit(self.cx.allocator);
+        self.outgoing_tiles.deinit(self.cx.allocator);
         self.tiles.deinit(self.cx.allocator);
         self.cx.allocator.destroy(self);
     }
@@ -527,4 +620,39 @@ test "group canvas paints only tiled cards and exposes the window in gutters" {
     try std.testing.expectEqual(theme.baseColors().terminal.withAlpha(255), view.shell_paints[2].?.getBackground());
     try std.testing.expect(!view.shell_paints[2].?.frame_state.state_bits.flags.paint_display_p3);
     for (view.group_paints.items) |paint| try std.testing.expectEqual(.none, paint.style.display);
+}
+
+test "background rotation crossfades outgoing and incoming image layers cleanly" {
+    const cx = try ui.Cx.init(std.testing.allocator, std.testing.io);
+    defer cx.deinit();
+    const scope = try ui.Scope.init(std.testing.allocator, null, cx.owner);
+    defer scope.dispose();
+    cx.setViewport(800, 600);
+    const view = try View.mount(cx, scope);
+    cx.root = view.root;
+    const materials: material.Materials = .{ .background = .{ .enabled = true, .path = "/fixture", .fit = .fill } };
+
+    cx.frame_time_ms = 100;
+    try view.update(.{ .id = 11, .width = 800, .height = 600 }, materials, 800, 600);
+    try std.testing.expect(!view.isCrossfading());
+    try std.testing.expectEqual(@as(f32, 1), view.images.getOpacity());
+    try std.testing.expectEqual(.none, view.outgoing_images.style.display);
+
+    try view.update(.{ .id = 12, .width = 800, .height = 600 }, materials, 800, 600);
+    try std.testing.expect(view.isCrossfading());
+    try std.testing.expectEqual(.flex, view.outgoing_images.style.display);
+    try std.testing.expectEqual(@as(u32, 11), view.outgoing_tiles.items[0].getImage().?.texture_id);
+    try std.testing.expectEqual(@as(u32, 12), view.tiles.items[0].getImage().?.texture_id);
+    try std.testing.expectApproxEqAbs(@as(f32, 0), view.images.getOpacity(), 0.001);
+
+    cx.frame_time_ms = 425;
+    _ = View.syncShell(view, 0, false);
+    try std.testing.expect(view.isCrossfading());
+    try std.testing.expect(view.images.getOpacity() > 0.3 and view.images.getOpacity() < 0.7);
+
+    cx.frame_time_ms = 800;
+    _ = View.syncShell(view, 0, false);
+    try std.testing.expect(!view.isCrossfading());
+    try std.testing.expectEqual(@as(f32, 1), view.images.getOpacity());
+    try std.testing.expectEqual(.none, view.outgoing_images.style.display);
 }

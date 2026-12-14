@@ -5195,10 +5195,10 @@ const AiHost = struct {
             slot.attach(card) catch return false;
             self.panel.setDisplay(.none);
             self.reveal = .{};
-            slot.setOpen(was_open);
+            slot.snapOpen(was_open);
         } else {
             self.panel.appendChild(self.cx.allocator, card) catch return false;
-            slot.setOpen(false);
+            slot.snapOpen(false);
             const styles = @import("ui/ai_assistant_styles.zig");
             card.setStyleInline(self.cx.allocator, styles.panel(self.cx.tokens));
             styles.panelMaterial(self.cx, card, false);
@@ -5235,7 +5235,7 @@ const AiHost = struct {
             slot.attach(card) catch return;
         } else {
             self.panel.appendChild(self.cx.allocator, card) catch return;
-            slot.setOpen(false);
+            slot.snapOpen(false);
             const styles = @import("ui/ai_assistant_styles.zig");
             card.setStyleInline(self.cx.allocator, styles.panel(self.cx.tokens));
             styles.panelMaterial(self.cx, card, false);
@@ -5318,15 +5318,17 @@ const AiHost = struct {
             if (self.dock_slot) |slot| slot.setOpen(self.controller.model.visible);
             return;
         }
+        const layout_motion = @import("ui/layout_motion.zig");
         const visible = self.controller.model.visible;
-        const frame = self.reveal.update(visible, @import("platform/realtime.zig").milliseconds(self), self.cx.reduced_motion);
+        const reduced = layout_motion.reduced(self.cx);
+        const frame = self.reveal.update(visible, @import("platform/realtime.zig").milliseconds(self), reduced);
         if (visible and self.panel.style.display == .none) self.cx.dispatcher.cancelScrollGesture();
         self.panel.setDisplay(if (visible or frame.opacity > 0.001) .flex else .none);
-        if (@abs(self.panel.getOpacity() - frame.opacity) > 0.0001) self.panel.setOpacity(frame.opacity);
-        const offset: f32 = if (self.cx.reduced_motion) 0 else -6 * (1 - frame.opacity);
-        if (@abs(self.panel.style.translate_y - offset) > 0.0001) self.panel.setStyle(self.cx.allocator, .translate_y, offset);
+        const offset: f32 = if (reduced) 0 else -10 * (1 - frame.opacity);
+        const scale: f32 = if (reduced) 1 else 0.97 + 0.03 * frame.opacity;
+        layout_motion.applyCompositeMotion(self.panel, self.cx.allocator, frame.opacity, 0, offset, scale, frame.moving);
         self.panel.setHitTestVisible(visible);
-        if (frame.moving) self.cx.scheduleRedrawAfterNs(16 * 1_000_000);
+        if (frame.moving) self.cx.scheduleRedrawAfterNs(8 * 1_000_000);
     }
 
     fn focusComposer(self: *AiHost) void {
@@ -12522,6 +12524,11 @@ const MenuHost = struct {
         self.state.show(kind, .{
             .capability_snapshot = self.capabilitiesForTab(self.context_tab),
             .has_saved_connection = if (self.workspace) |workspace| if (self.context_tab) |index| workspace.savedConnectionForTab(index) != null else null else null,
+            .has_exportable_node_config = switch (kind) {
+                .host_asset => self.exportableHostAsset(),
+                .tab => self.exportableTab(self.context_tab),
+                else => false,
+            },
             .has_unsaved_connection = if (self.context_tab) |index| self.unsavedConnectionForTab(index) != null else false,
             .new_window_available = process_windows != null and (self.captured_asset != null or self.captured_tab != null),
             .reuse_connection_available = if (self.context_tab) |index| if (self.workspace) |workspace| workspace.tabs.items[index].runtime != null else false else false,
@@ -12687,6 +12694,66 @@ const MenuHost = struct {
         const manifest = workspace.plugins.find(value.protocol_id) orelse return null;
         _ = manifest.connection orelse return null;
         return .{ .plugin = value };
+    }
+
+    fn exportableHostAsset(self: *MenuHost) bool {
+        const workspace = self.workspace orelse return false;
+        const owner = self.captured_asset orelse return false;
+        const host = workspace.registry.get(owner) catch return false;
+        return @import("config/node_export.zig").canExportHost(host);
+    }
+
+    fn exportableTab(self: *MenuHost, index: ?usize) bool {
+        const node_export = @import("config/node_export.zig");
+        const workspace = self.workspace orelse return false;
+        const selected = index orelse return false;
+        if (selected >= workspace.tabs.items.len) return false;
+        const tab = workspace.tabs.items[selected];
+        if (tab.local or tab.closing or tab.archived or tab.content_owner != .session) return false;
+        if (workspace.savedConnectionForTab(selected)) |owner| {
+            const host = workspace.registry.get(owner) catch return false;
+            return node_export.canExportHost(host);
+        }
+        if (tab.host_snapshot) |snapshot| return node_export.canExportHost(snapshot.value);
+        if (tab.plugin_protocol_id.len != 0) {
+            if (!node_export.canExportProtocol(tab.plugin_protocol_id)) return false;
+            const wizard = self.wizard_host orelse return false;
+            return wizard.application_host.sessions.connectionEnvelope(tab.content_owner.session) != null;
+        }
+        return false;
+    }
+
+    fn exportNodeConfigText(self: *MenuHost) ![]u8 {
+        const node_export = @import("config/node_export.zig");
+        const workspace = self.workspace orelse return error.MissingWorkspace;
+        if (self.context_host) |host_index| {
+            const host = if (self.captured_asset) |owner|
+                try workspace.registry.get(owner)
+            else if (host_index < workspace.registry.hosts.len)
+                workspace.registry.hosts[host_index]
+            else
+                return error.InvalidHost;
+            return node_export.formatHost(self.allocator, host, &workspace.registry);
+        }
+        if (self.context_tab) |tab_index| {
+            if (tab_index >= workspace.tabs.items.len) return error.InvalidTab;
+            const tab = workspace.tabs.items[tab_index];
+            if (tab.local or tab.closing or tab.archived or tab.content_owner != .session) return error.UnsupportedProtocol;
+            if (workspace.savedConnectionForTab(tab_index)) |owner| {
+                const host = try workspace.registry.get(owner);
+                return node_export.formatHost(self.allocator, host, &workspace.registry);
+            }
+            if (tab.host_snapshot) |snapshot| {
+                return node_export.formatHost(self.allocator, snapshot.value, &workspace.registry);
+            }
+            if (tab.plugin_protocol_id.len != 0) {
+                const wizard = self.wizard_host orelse return error.UnsupportedProtocol;
+                const envelope = wizard.application_host.sessions.connectionEnvelope(tab.content_owner.session) orelse return error.UnsupportedProtocol;
+                return node_export.formatEnvelope(self.allocator, envelope, &workspace.registry);
+            }
+            return error.UnsupportedProtocol;
+        }
+        return error.InvalidHost;
     }
 
     fn backgroundAvailable(self: *MenuHost) bool {
@@ -12928,6 +12995,7 @@ const MenuHost = struct {
             .new_window => "app-window",
             .start_background_socks, .manage_background_socks => "plug-zap",
             .edit_host => "settings",
+            .export_host_config => "clipboard-copy",
             .save_host => "save",
             .pin_host => "pin",
             .move_group => "folder",
@@ -13097,6 +13165,7 @@ const MenuHost = struct {
         else
             false;
         var action_context: @import("ui/context_menus.zig").Context = if (self.using_capture) self.state.context else .{
+            .has_exportable_node_config = self.exportableTab(self.context_tab),
             .local_session = self.isLocalTarget(),
             .read_only = self.targetReadOnly(self.context_tab),
             .has_selection = self.activeHasSelection(),
@@ -13264,6 +13333,26 @@ const MenuHost = struct {
                 };
                 if (self.context_tab) |index| scopeWizardToTab(workspace, host.wizard, index);
                 self.edit_host_index = host_index;
+            },
+            .export_host_config => {
+                const text = self.exportNodeConfigText() catch |err| {
+                    workspace.statusFailure(@import("ui/feedback_message.zig").knownMessage(@errorName(err)) orelse "导出节点配置失败");
+                    return;
+                };
+                defer {
+                    std.crypto.secureZero(u8, text);
+                    self.allocator.free(text);
+                }
+                if (!ui.platform_services.clipboardSetText(self.cx.system_sdk, text)) {
+                    workspace.statusFailure("复制失败：剪贴板不可用");
+                    return;
+                }
+                if (self.using_capture) {
+                    var anchor = self.anchor;
+                    anchor.w = @max(1, anchor.w);
+                    anchor.h = @max(1, anchor.h);
+                    @import("ui/notification_presenter.zig").acknowledgeAt(self.cx, anchor, "已复制节点配置") catch {};
+                } else workspace.status("已复制节点配置");
             },
             .save_host => {
                 const index = self.context_tab orelse return;
@@ -13567,6 +13656,7 @@ const SettingsHost = struct {
     /// Right content column (rebuilt on page switch / save / discard).
     content: *ui.Node = undefined,
     open: bool = false,
+    reveal: @import("ui/layout_motion.zig").Reveal = .{ .enter_ms = 220, .exit_ms = 170, .easing = .cubic_out },
     content_scope: ?*ui.Scope = null,
     nav_scope: ?*ui.Scope = null,
     picker_nodes: std.ArrayList(*ui.Node) = .empty,
@@ -13630,6 +13720,7 @@ const SettingsHost = struct {
     draft_texture: ?BackgroundTexture = null,
     pending_texture: ?BackgroundTexture = null,
     committed_texture: ?BackgroundTexture = null,
+    retiring_texture: ?BackgroundTexture = null,
     preview_scope: ?*ui.Scope = null,
     preview_root: ?*ui.Node = null,
     preview_actions: ?settings_content_view.MaterialPreview = null,
@@ -13819,8 +13910,7 @@ const SettingsHost = struct {
                     if (self.appearance_state.asset) |*old| old.deinit(self.allocator);
                     self.appearance_state.asset = saved_asset;
                     self.updateBackgroundIdentity();
-                    if (self.committed_texture) |*old| old.deinit();
-                    self.committed_texture = self.draft_texture;
+                    self.replaceCommittedTexture(self.draft_texture);
                     self.draft_texture = null;
                     self.background_rotation.deadline_ms = null;
                     if (self.on_appearance_publish) |publish| publish(self);
@@ -13896,8 +13986,7 @@ const SettingsHost = struct {
                         if (self.appearance_state.asset) |*old| old.deinit(self.allocator);
                         self.appearance_state.asset = prepared.*;
                         job.result = null;
-                        if (self.committed_texture) |*old| old.deinit();
-                        self.committed_texture = texture;
+                        self.replaceCommittedTexture(texture);
                         self.appearance_state.material_revision +%= 1;
                         self.updateBackgroundIdentity();
                         if (self.open) self.pending_rebuild = true;
@@ -14002,11 +14091,50 @@ const SettingsHost = struct {
         if (active and self.busy()) return;
         if (active) self.rememberScroll() else self.mounted_page = null;
         self.appearance_context.preview_active = active;
+        self.reveal.snap(self.cx, self.open and !active);
         self.panel.setDisplay(if (active) .none else .flex);
+        self.syncReveal();
         self.pending_rebuild = true;
         if (self.preview_root) |root| root.setDisplay(if (active) .flex else .none);
         if (self.on_material_preview) |update| update(self, active);
         self.cx.requestRedraw();
+    }
+    fn replaceCommittedTexture(self: *SettingsHost, next: ?BackgroundTexture) void {
+        if (self.committed_texture) |previous| {
+            if (self.retiring_texture) |*stale| stale.deinit();
+            self.retiring_texture = previous;
+        }
+        self.committed_texture = next;
+    }
+    fn releaseRetiringTexture(self: *SettingsHost) void {
+        if (self.retiring_texture) |*stale| stale.deinit();
+        self.retiring_texture = null;
+    }
+    fn syncReveal(self: *SettingsHost) void {
+        const layout_motion = @import("ui/layout_motion.zig");
+        if (self.appearance_context.preview_active) {
+            layout_motion.applyCompositeMotion(self.panel, self.allocator, 1, 0, 0, 1, false);
+            if (self.card) |card| layout_motion.applyCompositeMotion(card, self.allocator, 1, 0, 0, 1, false);
+            return;
+        }
+        const frame = self.reveal.step(self.cx, self.open);
+        const show = self.open or frame.linear > 0.001;
+        if (!show) {
+            layout_motion.applyCompositeMotion(self.panel, self.allocator, 1, 0, 0, 1, false);
+            if (self.card) |card| layout_motion.applyCompositeMotion(card, self.allocator, 1, 0, 0, 1, false);
+            self.panel.setHitTestVisible(false);
+            if (self.panel.style.display != .none) self.panel.setDisplay(.none);
+            return;
+        }
+        if (self.panel.style.display == .none) self.panel.setDisplay(.flex);
+        self.panel.setHitTestVisible(self.open);
+        layout_motion.applyCompositeMotion(self.panel, self.allocator, frame.eased, 0, 0, 1, frame.moving);
+        if (self.card) |card| {
+            const reduced = layout_motion.reduced(self.cx);
+            const offset_y: f32 = if (reduced) 0 else 10.0 * (1.0 - frame.eased);
+            const scale: f32 = if (reduced) 1 else 0.96 + 0.04 * frame.eased;
+            layout_motion.applyCompositeMotion(card, self.allocator, frame.eased, 0, offset_y, scale, frame.moving);
+        }
     }
 
     fn refresh(self: *SettingsHost, prefix: []const u8) void {
@@ -14076,7 +14204,9 @@ const SettingsHost = struct {
             self.validateFont();
             self.loadCurrentBackground();
             self.cx.dispatcher.cancelScrollGesture();
+            if (self.panel.style.display == .none) self.reveal.snap(self.cx, false);
             self.panel.setDisplay(.flex);
+            self.syncReveal();
             self.status.setDisplay(.none);
             self.pending_rebuild = true;
         }
@@ -14095,8 +14225,17 @@ const SettingsHost = struct {
             if (self.preview_root) |root| root.setDisplay(.none);
             if (self.on_material_preview) |update| update(self, false);
         }
+        const layout_motion = @import("ui/layout_motion.zig");
         self.open = false;
-        self.panel.setDisplay(.none);
+        const closing_window = if (self.native_close_waiter) |waiter| waiter.* else false;
+        if (closing_window or layout_motion.reduced(self.cx)) {
+            self.reveal.snap(self.cx, false);
+            layout_motion.applyCompositeMotion(self.panel, self.allocator, 1, 0, 0, 1, false);
+            if (self.card) |card| layout_motion.applyCompositeMotion(card, self.allocator, 1, 0, 0, 1, false);
+            self.panel.setDisplay(.none);
+        } else {
+            self.syncReveal();
+        }
         if (self.record_cleanup_view) |view| view.hide();
         self.record_cleanup_origin = null;
         if (self.decision_open) |open| open.set(false);
@@ -14320,12 +14459,10 @@ const SettingsHost = struct {
         if (self.installation) |*receipt| receipt.deinit();
         self.installation = null;
         if (self.pending_texture) |texture| {
-            if (self.committed_texture) |*old| old.deinit();
-            self.committed_texture = texture;
+            self.replaceCommittedTexture(texture);
             self.pending_texture = null;
         } else if (self.draft_texture) |texture| {
-            if (self.committed_texture) |*old| old.deinit();
-            self.committed_texture = texture;
+            self.replaceCommittedTexture(texture);
             self.draft_texture = null;
         }
         if (self.appearance_state.theme) |theme| {
@@ -14366,8 +14503,7 @@ const SettingsHost = struct {
         }
         try self.appearance_state.commit(self.io, std.Io.Dir.cwd(), &self.registry, self.runtime, &config, &resource, null);
         if (self.pending_texture) |texture| {
-            if (self.committed_texture) |*previous| previous.deinit();
-            self.committed_texture = texture;
+            self.replaceCommittedTexture(texture);
             self.pending_texture = null;
         }
         app_theme.selectTokens(self.appearance_state.theme.?.ui_tokens);
@@ -15646,6 +15782,7 @@ const SettingsHost = struct {
             if (self.pending_texture) |*texture| texture.deinit();
             if (self.draft_texture) |*texture| texture.deinit();
             if (self.committed_texture) |*texture| texture.deinit();
+            if (self.retiring_texture) |*texture| texture.deinit();
             self.appearance_state.deinit();
             self.registry.deinit();
             if (self.resource_dir) |directory| directory.close(self.io);
@@ -15729,8 +15866,10 @@ const AppNavHost = struct {
     quick_panel: *ui.Node,
     quick_host: ?*QuickConnectHost = null,
     sidebar_panel: *ui.Node = undefined,
+    sidebar_motion: @import("ui/layout_motion.zig").Reveal = .{ .enter_ms = 230, .exit_ms = 180, .easing = .cubic_out },
     workspace_rail_slot: ?*ui.Node = null,
     workspace_rail_visible: bool = false,
+    rail_motion: @import("ui/layout_motion.zig").Reveal = .{ .enter_ms = 230, .exit_ms = 180, .easing = .cubic_out },
     sidebar_grip: ?*ui.Node = null,
     sidebar_resizing: bool = false,
     host_sidebar_allowed: bool = true,
@@ -15761,6 +15900,8 @@ const AppNavHost = struct {
     transfer_anchor: ?*ui.Node = null,
     notification_anchor: ?*ui.Node = null,
     help_overlay: ?*ui.Node = null,
+    help_open: bool = false,
+    help_reveal: @import("ui/layout_motion.zig").Reveal = .{ .enter_ms = 200, .exit_ms = 160, .easing = .cubic_out },
     last_width: f32 = 0,
     last_height: f32 = 0,
     window_focused: ?bool = null,
@@ -16275,7 +16416,8 @@ const AppNavHost = struct {
         } else false;
         if (self.workspace_rail_visible != visible) {
             self.workspace_rail_visible = visible;
-            slot.setDisplay(if (visible) .flex else .none);
+            if (visible and slot.style.display == .none) self.rail_motion.snap(self.cx, false);
+            _ = self.syncColumnMotion(slot, &self.rail_motion, visible, self.targetSidebarWidth(), false, null);
             changed = true;
         }
         return changed;
@@ -16322,16 +16464,142 @@ const AppNavHost = struct {
         return @min(max_width, @max(@import("ui/sidebar_model.zig").minimum_width, layout_width - @import("ui/ai_dock_slot.zig").min_row_width));
     }
 
+    fn targetSidebarWidth(self: *const AppNavHost) f32 {
+        const width = self.cx.viewport.width;
+        const compact = if (self.settings) |settings| settings.runtime.value.ui.sidebar_width == null and width < 1000 and !self.sidebar_resizing else width < 1000 and !self.sidebar_resizing;
+        const preferred: f32 = if (compact) 220 else self.quick.sidebar.expanded_width;
+        return @min(preferred, self.sidebarDockLimit(width));
+    }
+
     fn applySidebar(self: *AppNavHost) void {
         const allowed = self.host_sidebar_allowed;
         const hidden = self.quick.sidebar.collapsed or !allowed;
-        self.sidebar_panel.setDisplay(if (hidden) .none else .flex);
-        self.sidebar_panel.setStyle(self.allocator, .width, .{ .px = @min(self.quick.sidebar.expanded_width, self.sidebarDockLimit(self.cx.viewport.width)) });
-        if (self.sidebar_grip) |grip| grip.setDisplay(if (hidden) .none else .flex);
+        const target_w = self.targetSidebarWidth();
+        if (!hidden and self.sidebar_panel.style.display == .none and !self.sidebar_resizing) {
+            self.sidebar_motion.snap(self.cx, false);
+        }
+        _ = self.syncColumnMotion(self.sidebar_panel, &self.sidebar_motion, !hidden, target_w, self.sidebar_resizing, self.sidebar_grip);
         // Mist chrome keeps its single show/hide control on the fixed title bar;
         // the legacy status-bar capsule would be a second restore entry.
         if (self.mist == null) if (self.collapsed_sidebar) |collapsed| collapsed.setCollapsed(allowed and self.quick.sidebar.collapsed);
         self.syncRailToggle(!hidden or self.workspace_rail_visible);
+    }
+
+    fn syncColumnMotion(self: *AppNavHost, panel: *ui.Node, reveal: *@import("ui/layout_motion.zig").Reveal, want_open: bool, target_width: f32, snap: bool, grip_opt: ?*ui.Node) bool {
+        const layout_motion = @import("ui/layout_motion.zig");
+        if (snap) reveal.snap(self.cx, want_open);
+        const frame = reveal.step(self.cx, want_open);
+        var changed = false;
+        const show = want_open or frame.linear > 0.001;
+        const gap = shell_styles.layoutMetrics().gap;
+        const reduced = layout_motion.reduced(self.cx);
+        if (!show) {
+            for (panel.children.items) |child| {
+                if (!std.meta.eql(child.style.width, ui.Sizing.fill())) {
+                    child.setStyle(self.allocator, .width, .fill());
+                    changed = true;
+                }
+                layout_motion.applyCompositeMotion(child, self.allocator, 1, 0, 0, 1, false);
+            }
+            layout_motion.applyCompositeMotion(panel, self.allocator, 1, 0, 0, 1, false);
+            if (!std.meta.eql(panel.style.margin, ui.Padding{})) {
+                panel.setStyle(self.allocator, .margin, .{});
+                changed = true;
+            }
+            if (panel.style.overflow_hidden) {
+                panel.style.overflow_hidden = false;
+                panel.markLayoutDirty();
+                changed = true;
+            }
+            if (panel.style.display != .none) {
+                panel.setDisplay(.none);
+                changed = true;
+            }
+            if (grip_opt) |grip| if (grip.style.display != .none) {
+                grip.setDisplay(.none);
+                changed = true;
+            };
+            return changed;
+        }
+        if (panel.style.display == .none) {
+            panel.setDisplay(.flex);
+            changed = true;
+        }
+        const width_px: f32 = if (reduced or !frame.moving) target_width else @max(0, target_width * frame.eased);
+        const next_width: ui.Sizing = .{ .px = width_px };
+        if (!std.meta.eql(panel.style.width, next_width)) {
+            panel.setStyle(self.allocator, .width, next_width);
+            changed = true;
+        }
+        const right_margin: f32 = if (reduced or !frame.moving) 0 else -gap * (1.0 - frame.eased);
+        const next_margin: ui.Padding = .{ .right = right_margin };
+        if (!std.meta.eql(panel.style.margin, next_margin)) {
+            panel.setStyle(self.allocator, .margin, next_margin);
+            changed = true;
+        }
+        const animating = frame.moving and !reduced;
+        if (panel.style.overflow_hidden != animating) {
+            panel.style.overflow_hidden = animating;
+            panel.markLayoutDirty();
+            changed = true;
+        }
+        const child_width: ui.Sizing = if (animating) .{ .px = target_width } else .fill();
+        const child_offset: f32 = if (animating) -target_width * (1.0 - frame.eased) * 0.25 else 0;
+        const opacity: f32 = if (animating) frame.eased else 1;
+        for (panel.children.items) |child| {
+            if (!std.meta.eql(child.style.width, child_width)) {
+                child.setStyle(self.allocator, .width, child_width);
+                changed = true;
+            }
+            layout_motion.applyCompositeMotion(child, self.allocator, opacity, child_offset, 0, 1, animating);
+        }
+        layout_motion.applyCompositeMotion(panel, self.allocator, opacity, 0, 0, 1, animating);
+        if (grip_opt) |grip| {
+            const want_grip: @TypeOf(grip.style.display) = if (!want_open or animating) .none else .flex;
+            if (grip.style.display != want_grip) {
+                grip.setDisplay(want_grip);
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    fn openHelpOverlay(self: *AppNavHost) void {
+        const help = self.help_overlay orelse return;
+        if (help.style.display == .none) self.help_reveal.snap(self.cx, false);
+        self.help_open = true;
+        self.syncHelpOverlay();
+        self.cx.requestRedraw();
+    }
+
+    fn closeHelpOverlay(self: *AppNavHost) void {
+        if (!self.help_open and (self.help_overlay == null or self.help_overlay.?.style.display == .none)) return;
+        self.help_open = false;
+        self.syncHelpOverlay();
+        self.cx.requestRedraw();
+    }
+
+    fn syncHelpOverlay(self: *AppNavHost) void {
+        const help = self.help_overlay orelse return;
+        const layout_motion = @import("ui/layout_motion.zig");
+        const frame = self.help_reveal.step(self.cx, self.help_open);
+        const show = self.help_open or frame.linear > 0.001;
+        if (!show) {
+            layout_motion.applyCompositeMotion(help, self.allocator, 1, 0, 0, 1, false);
+            if (help.children.items.len != 0) layout_motion.applyCompositeMotion(help.children.items[0], self.allocator, 1, 0, 0, 1, false);
+            help.setHitTestVisible(false);
+            if (help.style.display != .none) help.setDisplay(.none);
+            return;
+        }
+        if (help.style.display == .none) help.setDisplay(.flex);
+        help.setHitTestVisible(self.help_open);
+        layout_motion.applyCompositeMotion(help, self.allocator, frame.eased, 0, 0, 1, frame.moving);
+        if (help.children.items.len != 0) {
+            const reduced = layout_motion.reduced(self.cx);
+            const offset_y: f32 = if (reduced) 0 else 8.0 * (1.0 - frame.eased);
+            const scale: f32 = if (reduced) 1 else 0.96 + 0.04 * frame.eased;
+            layout_motion.applyCompositeMotion(help.children.items[0], self.allocator, frame.eased, 0, offset_y, scale, frame.moving);
+        }
     }
 
     /// The single control above the rail column serves both rail states: it
@@ -16623,6 +16891,8 @@ const AppNavHost = struct {
                 }
             } else self.cx.scheduleRedrawAfterNs(50 * std.time.ns_per_ms);
         };
+        if (self.settings) |settings| settings.syncReveal();
+        self.syncHelpOverlay();
         if (self.settings) |settings| if (settings.open and settings.pending_rebuild) {
             const composing = (if (settings.mounted_page) |page| page.isComposing() else false) or (if (settings.providers) |providers| providers.isComposing() else false);
             if (!composing) {
@@ -16638,18 +16908,16 @@ const AppNavHost = struct {
         var sidebar_width_changed = false;
         // Content-fit tabs no longer determine the width of the independent sidebar.
         self.quick.sidebar.initial_width_pending = false;
-        const compact_sidebar = if (self.settings) |settings| settings.runtime.value.ui.sidebar_width == null and width < 1000 and !self.sidebar_resizing else width < 1000 and !self.sidebar_resizing;
-        const preferred_sidebar_width: f32 = if (compact_sidebar) 220 else self.quick.sidebar.expanded_width;
-        const effective_sidebar_width = @min(preferred_sidebar_width, self.sidebarDockLimit(width));
-        const sidebar_width: ui.Sizing = .{ .px = effective_sidebar_width };
-        if (!std.meta.eql(self.sidebar_panel.style.width, sidebar_width)) {
-            self.sidebar_panel.setStyle(self.allocator, .width, sidebar_width);
-            sidebar_width_changed = true;
+        const effective_sidebar_width = self.targetSidebarWidth();
+        const before = self.quick.sidebar.collapsed;
+        if (self.settings) |settings| {
+            self.quick.sidebar.applyCommittedPreference(settings.runtime.value.ui.sidebar_collapsed, width);
+        } else self.quick.sidebar.updateForWindow(width);
+        const want_sidebar = !self.quick.sidebar.collapsed and self.host_sidebar_allowed;
+        if (self.syncColumnMotion(self.sidebar_panel, &self.sidebar_motion, want_sidebar, effective_sidebar_width, self.sidebar_resizing, self.sidebar_grip)) sidebar_width_changed = true;
+        if (self.workspace_rail_slot) |slot| {
+            if (self.syncColumnMotion(slot, &self.rail_motion, self.workspace_rail_visible, effective_sidebar_width, false, null)) sidebar_width_changed = true;
         }
-        if (self.workspace_rail_slot) |slot| if (!std.meta.eql(slot.style.width, sidebar_width)) {
-            slot.setStyle(self.allocator, .width, sidebar_width);
-            sidebar_width_changed = true;
-        };
         // The title-bar rail slot is only as wide as the native controls plus
         // the show/hide control. The adjacent tabs do not move with rail width.
         if (self.title_rail) |rail| {
@@ -16676,10 +16944,6 @@ const AppNavHost = struct {
                 }
             }
         }
-        const before = self.quick.sidebar.collapsed;
-        if (self.settings) |settings| {
-            self.quick.sidebar.applyCommittedPreference(settings.runtime.value.ui.sidebar_collapsed, width);
-        } else self.quick.sidebar.updateForWindow(width);
         if (self.workspace) |workspace| _ = self.quick.sidebar.setSessionCount(workspace.tabs.items.len);
         const resize = @abs(width - self.last_width) > 0.5 or @abs(self.cx.viewport.height - self.last_height) > 0.5;
         self.last_width = width;
@@ -16788,7 +17052,9 @@ const AppNavHost = struct {
                 if (self.ai) |ai| {
                     ai.controller.model.visible = false;
                     ai.controller.model.expanded = false;
+                    ai.reveal = .{};
                     ai.panel.setDisplay(.none);
+                    if (ai.dock_slot) |slot| slot.snapOpen(false);
                 }
             }
         }
@@ -16978,11 +17244,9 @@ const AppNavHost = struct {
                             return .handled;
                         }
                     }
-                    if (self.help_overlay) |help| {
-                        if (help.style.display != .none) {
-                            help.setDisplay(.none);
-                            return .handled;
-                        }
+                    if (self.help_overlay != null and self.help_open) {
+                        self.closeHelpOverlay();
+                        return .handled;
                     }
                     if (self.settings) |settings| if (settings.open) {
                         if (settings.providers) |providers| if (providers.consumeEscape()) return .handled;
@@ -17176,7 +17440,7 @@ const AppNavHost = struct {
         if (self.socks_host) |socks| {
             if (socks.info) |view| if (view.root.style.display != .none) return true;
         }
-        if (self.help_overlay) |view| if (view.style.display != .none) return true;
+        if (self.help_overlay != null and self.help_open) return true;
         if (self.ai) |ai| if (ai.controller.model.visible) return true;
         return false;
     }
@@ -17591,6 +17855,7 @@ const AppNavHost = struct {
             const wide = if (runtime.ui.use_display_p3 and self.cx.window_display_p3 and terminal_active) visual_record.theme.display_p3 else null;
             view.setTerminalP3Backing(if (wide) |palette| @import("ui/terminal_surface.zig").p3Color(palette.bg, 255) else null);
             try view.update(image, materials, self.cx.viewport.width, self.cx.viewport.height);
+            if (!view.isCrossfading()) settings.releaseRetiringTexture();
         }
         if (self.shell_root) |root| if (root.getBackground().a != 0) root.setBackground(ui.Color.TRANSPARENT);
         if (self.workspace) |workspace| for (workspace.tabs.items) |tab| {
@@ -18529,9 +18794,9 @@ const AppNavHost = struct {
                         return;
                     };
                     self.commandSuccess(help);
-                } else if (self.help_overlay) |help| {
+                } else if (self.help_overlay != null) {
                     self.cx.dispatcher.cancelScrollGesture();
-                    help.setDisplay(.flex);
+                    self.openHelpOverlay();
                 } else workspace.status("内置指令帮助暂不可用");
             },
             .ai => |question| if (self.ai) |ai| {
@@ -22044,7 +22309,7 @@ const TransferHost = struct {
     }
     fn toggleManager(self: *TransferHost) void {
         const panel = self.manager_panel orelse return;
-        if (panel.root.style.display != .none) {
+        if (panel.isOpen()) {
             self.closeManagerPopover();
             return;
         }
@@ -22052,7 +22317,7 @@ const TransferHost = struct {
     }
 
     fn closeManagerPopover(self: *TransferHost) void {
-        const was_visible = if (self.manager_panel) |panel| panel.root.style.display != .none else false;
+        const was_visible = if (self.manager_panel) |panel| panel.isOpen() else false;
         if (self.manager_panel) |panel| panel.hide();
         self.manager_visible = false;
         if (was_visible) managerClosed(self);

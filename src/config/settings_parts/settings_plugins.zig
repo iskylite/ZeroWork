@@ -255,7 +255,7 @@ const InfoAction = struct {
 fn mountDetails(cx: *ui.Cx, bound: *binding.Binding, root: *ui.Node) !*Info {
     const state = try bound.scope.allocator.create(Info);
     const open = try bound.scope.createSignal(bool, false);
-    const modal = try ui.widgets.Modal(.{ .managed_focus = bound.hooks.overlay_owner == null, .open = open, .width = @as(f32, 390), .max_height = @as(f32, 240), .background = S.theme.current().overlay, .close_on_overlay = true, .enter_transition = .none, .exit_transition = .none }).mount(bound.scope, cx);
+    const modal = try ui.widgets.Modal(.{ .managed_focus = bound.hooks.overlay_owner == null, .open = open, .width = @as(f32, 390), .max_height = @as(f32, 240), .background = S.theme.current().overlay, .close_on_overlay = true, .enter_transition = .scale_fade, .exit_transition = .scale_fade }).mount(bound.scope, cx);
     state.* = .{ .scope = bound.scope, .cx = cx, .open = open, .modal = modal, .title = undefined, .message = undefined, .header = undefined, .viewport = undefined, .footer = undefined, .close_button = undefined };
     try bound.scope.onCleanup(Info, state, Info.cleanup);
     try bound.registerTooltip(open);
