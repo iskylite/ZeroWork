@@ -75,11 +75,13 @@ pub fn codeBorderColor() ui.Color {
 }
 
 pub fn tableHeaderBg() ui.Color {
-    return theme.current().fg_1.withAlpha(12);
+    return theme.current().fg_1.withAlpha(16);
 }
 
+/// Table rules carry the row/column separation, so they need more contrast than
+/// the decorative hairlines built from `border`.
 pub fn tableBorderColor() ui.Color {
-    return theme.current().border.withAlpha(150);
+    return theme.current().fg_2.withAlpha(120);
 }
 
 pub fn headingRuleColor() ui.Color {

@@ -2711,33 +2711,51 @@ fn paintTextareaRow(state: *TextareaState, item_node: *Node, index: usize, cx: *
     if (decoration.border_x_width > 0) if (decoration.border_x_color) |bx_color| {
         const left_edge = try box(cx, .{
             .position = .absolute,
-            .inset = .{ .top = .{ .px = 0 }, .bottom = .{ .px = 0 }, .left = .{ .px = 0 } },
+            .inset = .{ .top = .{ .px = 0 }, .left = .{ .px = 0 } },
             .width = .{ .px = decoration.border_x_width },
+            .height = .{ .px = row_lh },
             .hit_behavior = .pass_through,
         }, .{});
         errdefer cx.destroyDetached(left_edge);
         left_edge.setBackground(bx_color);
+        left_edge.meta.ownership.meta.test_id = "textarea.border-left";
         try item_node.appendChild(cx.allocator, left_edge);
         const right_edge = try box(cx, .{
             .position = .absolute,
-            .inset = .{ .top = .{ .px = 0 }, .bottom = .{ .px = 0 }, .right = .{ .px = 0 } },
+            .inset = .{ .top = .{ .px = 0 }, .left = .{ .px = @max(0, state.wrap_map.wrap_width - decoration.border_x_width) } },
             .width = .{ .px = decoration.border_x_width },
+            .height = .{ .px = row_lh },
             .hit_behavior = .pass_through,
         }, .{});
         errdefer cx.destroyDetached(right_edge);
         right_edge.setBackground(bx_color);
+        right_edge.meta.ownership.meta.test_id = "textarea.border-right";
         try item_node.appendChild(cx.allocator, right_edge);
     };
     if (decoration.border_bottom_width > 0) if (decoration.border_bottom_color) |bb_color| {
         const divider = try box(cx, .{
             .position = .absolute,
-            .inset = .{ .bottom = .{ .px = 0 }, .left = .{ .px = 0 }, .right = .{ .px = 0 } },
+            .inset = .{ .bottom = .{ .px = 0 }, .left = .{ .px = 0 } },
+            .width = .{ .px = @max(0, state.wrap_map.wrap_width) },
             .height = .{ .px = decoration.border_bottom_width },
             .hit_behavior = .pass_through,
         }, .{});
         errdefer cx.destroyDetached(divider);
         divider.setBackground(bb_color);
         divider.meta.ownership.meta.test_id = "textarea.border-bottom";
+        try item_node.appendChild(cx.allocator, divider);
+    };
+    if (decoration.border_top_width > 0) if (decoration.border_top_color) |bt_color| {
+        const divider = try box(cx, .{
+            .position = .absolute,
+            .inset = .{ .top = .{ .px = 0 }, .left = .{ .px = 0 } },
+            .width = .{ .px = @max(0, state.wrap_map.wrap_width) },
+            .height = .{ .px = decoration.border_top_width },
+            .hit_behavior = .pass_through,
+        }, .{});
+        errdefer cx.destroyDetached(divider);
+        divider.setBackground(bt_color);
+        divider.meta.ownership.meta.test_id = "textarea.border-top";
         try item_node.appendChild(cx.allocator, divider);
     };
     if (state.inlineAtRow(index)) |inline_row| {
@@ -2812,6 +2830,14 @@ fn paintTextareaRow(state: *TextareaState, item_node: *Node, index: usize, cx: *
         if (try presentation.cells(state.doc, info.buffer_line, state.wrap_map.wrap_width)) |row| {
             item_node.setText(.{});
             const ww = state.wrap_map.wrap_width;
+            // Cells are absolutely positioned, so a table row has no in-flow
+            // content and would collapse to zero width inside the list's
+            // content node. The inset-based row borders and the bottom divider
+            // resolve their width from this node, so pin it to the cell viewport.
+            const row_width: core_ui.Sizing = .{ .px = ww };
+            if (ww > 0 and !std.meta.eql(item_node.style.width, row_width)) {
+                item_node.setStyle(cx.allocator, .width, row_width);
+            }
             const vp = presentation.viewOf(state.doc, info.buffer_line, row, ww);
             var scratch = std.heap.ArenaAllocator.init(cx.allocator);
             defer scratch.deinit();
@@ -2851,14 +2877,20 @@ fn paintTextareaRow(state: *TextareaState, item_node: *Node, index: usize, cx: *
                 }
                 // A short label's divider still spans its neighbour's sublines.
                 if (cell.border_right) |br_color| if (cell.subline == 0) {
+                    const sep_height = row_lh * @as(f32, @floatFromInt(@max(row.lines, 1)));
                     const sep = try box(cx, .{
                         .position = .absolute,
-                        .inset = if (row.lines == 1) .{ .top = .{ .px = 0 }, .bottom = .{ .px = 0 }, .right = .{ .px = 0 } } else .{ .top = .{ .px = decoration.before }, .bottom = .{ .px = decoration.after }, .left = .{ .px = right - 1 } },
+                        .inset = if (row.lines == 1)
+                            .{ .top = .{ .px = 0 }, .left = .{ .px = @max(0, (right - left) - 1) } }
+                        else
+                            .{ .top = .{ .px = decoration.before }, .left = .{ .px = @max(0, right - 1) } },
                         .width = .{ .px = 1 },
+                        .height = .{ .px = sep_height },
                         .hit_behavior = .pass_through,
                     }, .{});
                     errdefer cx.destroyDetached(sep);
                     sep.setBackground(br_color);
+                    sep.meta.ownership.meta.test_id = "textarea.cell-divider";
                     if (row.lines == 1) try child.appendChild(cx.allocator, sep) else try item_node.appendChild(cx.allocator, sep);
                 };
                 try item_node.appendChild(cx.allocator, child);

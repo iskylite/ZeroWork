@@ -3325,11 +3325,12 @@ const View = struct {
                 .line_height = S.table_row_height_px,
                 .wrap_cells = true,
                 .background = if (block.header) S.tableHeaderBg() else null,
+                .border_top_color = if (block.header) S.tableBorderColor() else null,
+                .border_top_width = if (block.header) 1 else 0,
                 .border_bottom_color = S.tableBorderColor(),
                 .border_bottom_width = 1,
                 .border_x_color = S.tableBorderColor(),
                 .border_x_width = 1,
-                .radius_top = if (block.header) 6 else 0,
             };
         }
         if (block.kind == .fenced_code or block.kind == .indented_code) {

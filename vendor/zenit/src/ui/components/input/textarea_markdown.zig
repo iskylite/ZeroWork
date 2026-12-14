@@ -58,6 +58,9 @@ pub const Projection = struct {
         /// Optional bottom divider (e.g. H1/H2 underline, table row border).
         border_bottom_color: ?core.Color = null,
         border_bottom_width: f32 = 0,
+        /// Optional top divider (e.g. the first row of a table grid).
+        border_top_color: ?core.Color = null,
+        border_top_width: f32 = 0,
         /// Optional left/right 1px frame border (e.g. code block or table card).
         border_x_color: ?core.Color = null,
         border_x_width: f32 = 0,

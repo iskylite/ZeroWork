@@ -7,7 +7,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 VENDOR = ROOT / "vendor" / "zenit"
 EXPECTED_COUNT = 3511
-EXPECTED_SHA256 = "7d9a5897b471284095f59a3d066b298ded88fb1b462b389691213d36408f2cb7"
+EXPECTED_SHA256 = "65aa93dba9b90afb35b290add0c25230a80d0e507a67d69e4c36b9a8df69d6a8"
 
 paths = subprocess.check_output(
     ["git", "ls-files", "--cached", "--others", "--exclude-standard", "vendor/zenit"], cwd=ROOT, text=True
