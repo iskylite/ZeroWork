@@ -2710,28 +2710,37 @@ fn paintTextareaRow(state: *TextareaState, item_node: *Node, index: usize, cx: *
         try item_node.appendChild(cx.allocator, bar);
     };
     if (decoration.border_x_width > 0) if (decoration.border_x_color) |bx_color| {
-        const left_edge = try box(cx, .{
-            .position = .absolute,
-            .inset = .{ .top = .{ .px = 0 }, .left = .{ .px = 0 } },
-            .width = .{ .px = decoration.border_x_width },
-            .height = .{ .px = row_lh },
-            .hit_behavior = .pass_through,
-        }, .{});
-        errdefer cx.destroyDetached(left_edge);
-        left_edge.setBackground(bx_color);
-        left_edge.meta.ownership.meta.test_id = "textarea.border-left";
-        try item_node.appendChild(cx.allocator, left_edge);
-        const right_edge = try box(cx, .{
-            .position = .absolute,
-            .inset = .{ .top = .{ .px = 0 }, .left = .{ .px = @max(0, state.wrap_map.wrap_width - decoration.border_x_width) } },
-            .width = .{ .px = decoration.border_x_width },
-            .height = .{ .px = row_lh },
-            .hit_behavior = .pass_through,
-        }, .{});
-        errdefer cx.destroyDetached(right_edge);
-        right_edge.setBackground(bx_color);
-        right_edge.meta.ownership.meta.test_id = "textarea.border-right";
-        try item_node.appendChild(cx.allocator, right_edge);
+        // A wrapped table row is taller than one soft line: repeat the side
+        // edge per soft line so the outer frame has no gap next to wrapped
+        // cells. Code block rows keep `wrap_cells` false and paint one edge.
+        const full_h = if (decoration.wrap_cells) TextareaState.rowHeight(index, @ptrCast(state)) else row_lh;
+        const segments: usize = @intFromFloat(@ceil(full_h / row_lh));
+        var segment: usize = 0;
+        while (segment < segments) : (segment += 1) {
+            const top = row_lh * @as(f32, @floatFromInt(segment));
+            const left_edge = try box(cx, .{
+                .position = .absolute,
+                .inset = .{ .top = .{ .px = top }, .left = .{ .px = 0 } },
+                .width = .{ .px = decoration.border_x_width },
+                .height = .{ .px = row_lh },
+                .hit_behavior = .pass_through,
+            }, .{});
+            errdefer cx.destroyDetached(left_edge);
+            left_edge.setBackground(bx_color);
+            left_edge.meta.ownership.meta.test_id = "textarea.border-left";
+            try item_node.appendChild(cx.allocator, left_edge);
+            const right_edge = try box(cx, .{
+                .position = .absolute,
+                .inset = .{ .top = .{ .px = top }, .left = .{ .px = @max(0, state.wrap_map.wrap_width - decoration.border_x_width) } },
+                .width = .{ .px = decoration.border_x_width },
+                .height = .{ .px = row_lh },
+                .hit_behavior = .pass_through,
+            }, .{});
+            errdefer cx.destroyDetached(right_edge);
+            right_edge.setBackground(bx_color);
+            right_edge.meta.ownership.meta.test_id = "textarea.border-right";
+            try item_node.appendChild(cx.allocator, right_edge);
+        }
     };
     if (decoration.border_bottom_width > 0) if (decoration.border_bottom_color) |bb_color| {
         const divider = try box(cx, .{
