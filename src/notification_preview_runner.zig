@@ -30,6 +30,7 @@ const Fixture = struct {
             .transfer_done => "已定位传输任务",
             .reconnect => "已定位 SSH 连接",
             .ai_ready => "已定位 AI 对话",
+            .app_update => "已打开应用更新",
         }) catch return false;
         self.cx.requestRedraw();
         return true;

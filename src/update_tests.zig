@@ -12,15 +12,21 @@ test "update automatic checking defaults on and participates in config draft sav
     const schema = @import("config/settings_schema.zig");
     const original: Config = .{};
     try std.testing.expect(original.updates.auto_check);
+    try std.testing.expect(!original.updates.auto_download);
     var draft = original;
     try values.writeConfig(&draft, "updates", "auto_check", .{ .boolean = false });
+    try values.writeConfig(&draft, "updates", "auto_download", .{ .boolean = true });
     try std.testing.expect(original.updates.auto_check);
+    try std.testing.expect(!original.updates.auto_download);
     try std.testing.expect(!draft.updates.auto_check);
+    try std.testing.expect(draft.updates.auto_download);
     try std.testing.expect(schema.changed(original, draft).isSet(schema.find("updates", "auto_check").?));
+    try std.testing.expect(schema.changed(original, draft).isSet(schema.find("updates", "auto_download").?));
     var out: [65536]u8 = undefined;
     const bytes = try draft.format(&out);
     const loaded = try Config.parse(bytes);
     try std.testing.expect(!loaded.updates.auto_check);
+    try std.testing.expect(loaded.updates.auto_download);
 }
 
 test "update failures describe the phase before installation" {

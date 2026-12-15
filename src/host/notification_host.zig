@@ -125,6 +125,15 @@ pub const Host = struct {
             // window may not remain dispatchable after its Cx is destroyed.
             for (self.coordinator.notification_records.items) |*record| if (record.event.owner.window_id == @backingInt(id)) {
                 if (record.event.owner.window_only) {
+                    if (std.mem.eql(u8, record.event.definition_id, "host.app_update")) {
+                        var rebound = false;
+                        for (self.windows.items) |other| if (other.id != id) {
+                            record.event.owner.window_id = @backingInt(other.id);
+                            rebound = true;
+                            break;
+                        };
+                        if (rebound) continue;
+                    }
                     record.owner_ended = true;
                     self.coordinator.dismissNotification(record.fact_id);
                     self.coordinator.history_revision +|= 1;
@@ -448,6 +457,7 @@ pub const Host = struct {
                 .transfer_done => "host.transfer_done",
                 .reconnect => "host.reconnect",
                 .ai_ready => "host.ai_ready",
+                .app_update => "host.app_update",
             };
             var previous: ?*const notifications.NotificationRecord = null;
             if (event.kind == .reconnect) {
@@ -459,6 +469,7 @@ pub const Host = struct {
                 .transfer_done => "查看传输",
                 .reconnect => "查看连接",
                 .ai_ready => "查看对话",
+                .app_update => "查看更新",
             } }};
             const transfer_failed = event.kind == .transfer_done and event.result == .failed;
             const presentation = try self.coordinator.publishNotification(.{
@@ -629,7 +640,70 @@ pub const Host = struct {
         }, try localClock());
     }
 
-    pub const OperationAction = enum(u64) { settings_problem = 1, ai_settings = 2, open_content = 3 };
+    pub const OperationAction = enum(u64) { settings_problem = 1, ai_settings = 2, open_content = 3, open_update = 4, install_update = 5 };
+    pub const AppUpdateNotice = struct {
+        window_id: WindowId,
+        operation_id: u64,
+        attempt_id: u64 = 1,
+        phase: notifications.Phase,
+        severity: notifications.Severity,
+        title: []const u8,
+        detail: []const u8,
+        requires_action: bool = true,
+        action_label: []const u8,
+        action: OperationAction,
+        system_enabled: bool = true,
+    };
+    pub const AppUpdatePublication = struct { fact_id: u64, shown_in_app: bool };
+    pub fn publishAppUpdate(self: *Host, notice: AppUpdateNotice) !AppUpdatePublication {
+        if (self.windowFor(notice.window_id) == null) return error.NotificationWindowClosed;
+        const focused = self.appFocused();
+        const actions: [1]notifications.NotificationAction = .{.{ .kind = .view_result, .label = notice.action_label, .action_id = @backingInt(notice.action) }};
+        const published = try self.coordinator.publishNotification(.{
+            .definition_id = "host.app_update",
+            .owner = .{ .window_id = @backingInt(notice.window_id), .window_only = true },
+            .operation_id = notice.operation_id,
+            .attempt_id = notice.attempt_id,
+            .event_revision = 1,
+            .phase = notice.phase,
+            .severity = notice.severity,
+            .title = bounded(notice.title, 256),
+            .detail = bounded(notice.detail, 4096),
+            .owner_name = "应用更新",
+            .system_enabled = notice.system_enabled and !focused,
+            .attention = .{
+                .kind = if (notice.severity == .failure) .operation_failed else .advisory,
+                .requires_action = notice.requires_action,
+                .time_sensitive = notice.severity == .failure,
+                .app_focused = focused,
+            },
+            .actions = &actions,
+        }, try localClock());
+        const shown = if (self.coordinator.recordFor(published.fact_id)) |record| record.presentation == .queued or record.presentation == .visible else false;
+        return .{ .fact_id = published.fact_id, .shown_in_app = shown };
+    }
+    pub fn revealAppUpdate(self: *Host, fact_id: u64, window_id: WindowId) !bool {
+        if (self.windowFor(window_id) == null) return false;
+        const now = try localClock();
+        for (self.coordinator.notification_records.items) |*record| if (record.fact_id == fact_id) {
+            if (record.owner_ended or record.dismissed_by_user or record.event.attention.resolved or !std.mem.eql(u8, record.event.definition_id, "host.app_update")) return false;
+            if (record.presentation != .hidden) return false;
+            record.event.owner.window_id = @backingInt(window_id);
+            record.published_ms = now.monotonic_ms;
+            self.coordinator.revealNotification(record.fact_id);
+            return record.presentation == .queued or record.presentation == .visible;
+        };
+        return false;
+    }
+    pub fn resolveAppUpdates(self: *Host, attempt_id: ?u64) void {
+        for (self.coordinator.notification_records.items) |*record| {
+            if (!std.mem.eql(u8, record.event.definition_id, "host.app_update") or record.event.attention.resolved) continue;
+            if (attempt_id) |target_attempt| if (record.event.attempt_id != target_attempt) continue;
+            record.event.attention.resolved = true;
+            self.coordinator.dismissNotification(record.fact_id);
+            self.coordinator.history_revision +|= 1;
+        }
+    }
     pub fn publishOperationError(self: *Host, window_id: WindowId, owner: ?ContentOwner, topic: []const u8, title: []const u8, detail: []const u8, action: ?OperationAction) !void {
         const window = self.windowFor(window_id) orelse return error.NotificationWindowClosed;
         const source: notifications.NotificationOwner = if (owner) |content| .{ .window_id = @backingInt(window_id), .content = content } else .{ .window_id = @backingInt(window_id), .window_only = true };
@@ -650,6 +724,8 @@ pub const Host = struct {
             .settings_problem => "定位问题",
             .ai_settings => "AI 设置",
             .open_content => "打开笔记",
+            .open_update => "查看更新",
+            .install_update => "重启并更新",
         }, .action_id = if (action) |value| @backingInt(value) else 0 }};
         var focused = false;
         for (self.windows.items) |registration| if (registration.id == window_id) {
@@ -703,9 +779,12 @@ pub const Host = struct {
         const record = self.coordinator.recordFor(fact_id) orelse return error.UnknownNotificationEvent;
         if (action_index >= record.event.actions.len) return error.UnknownNotificationAction;
         const action = record.event.actions[action_index];
-        if (std.mem.eql(u8, record.event.definition_id, "host.operation_error")) {
+        if (std.mem.eql(u8, record.event.definition_id, "host.operation_error") or std.mem.eql(u8, record.event.definition_id, "host.app_update")) {
             if (record.owner_ended) return error.NotificationOwnerEnded;
-            const window = self.windowFor(@fromBackingInt(record.event.owner.window_id)) orelse return error.NotificationWindowClosed;
+            const window = self.windowFor(@fromBackingInt(record.event.owner.window_id)) orelse blk: {
+                if (std.mem.eql(u8, record.event.definition_id, "host.app_update") and self.windows.items.len != 0) break :blk self.windows.items[0].value;
+                return error.NotificationWindowClosed;
+            };
             if (action.action_id == @backingInt(OperationAction.open_content)) {
                 if (record.event.owner.window_only or record.event.attention.resolved) return error.NotificationOwnerEnded;
                 const open = window.open_content orelse return error.UnregisteredNotificationAction;
@@ -824,6 +903,14 @@ pub const Host = struct {
                         if (original != null and std.meta.eql(original.?, value.target)) {
                             if (value.target.kind == .ai_ready) {
                                 activated = self.activateAi(value.target);
+                            } else if (value.target.kind == .app_update) {
+                                for (self.windows.items) |window| {
+                                    if (window.value.operation_action) |invoke| {
+                                        invoke(window.value.context, @backingInt(OperationAction.open_update));
+                                        activated = true;
+                                        break;
+                                    }
+                                }
                             } else {
                                 for (self.windows.items) |window| {
                                     if (window.value.activate(window.value.context, value.target)) {

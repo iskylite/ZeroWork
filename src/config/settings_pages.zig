@@ -70,6 +70,7 @@ pub const keys = [_]ConfigKey{
     .{ .page = "AI 助手行为", .section = "ai", .key = "session_retention" },
     .{ .page = "终端配置", .section = "ui", .key = "command_info" },
     .{ .page = "关于与更新", .section = "updates", .key = "auto_check" },
+    .{ .page = "关于与更新", .section = "updates", .key = "auto_download" },
     .{ .page = "AI 助手行为", .section = "ai", .key = "step_display" },
     .{ .page = "AI 助手行为", .section = "ai", .key = "follow_up_mode" },
     .{ .page = "AI 子 Agent", .section = "ai", .key = "child_context_mode" },
@@ -149,7 +150,8 @@ test "settings page map covers thirteen documented pages" {
     var buffer: [2048]u8 = undefined;
     const text = try formatPages(&buffer);
     try std.testing.expect(std.mem.indexOf(u8, text, "AI 模型服务 [ai]") != null);
-    try std.testing.expectEqual(@as(usize, 89), keys.len);
+    try std.testing.expectEqual(@as(usize, 90), keys.len);
+    try std.testing.expect(keyExists("updates", "auto_download"));
     try std.testing.expect(keyExists("ai", "child_context_mode"));
     try std.testing.expect(keyExists("ai", "child_reuse_policy"));
     try std.testing.expect(keyExists("ai", "step_display"));

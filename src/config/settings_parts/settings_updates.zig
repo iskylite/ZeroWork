@@ -26,6 +26,14 @@ fn ink(cx: *ui.Cx, parent: *ui.Node, value: []const u8, size: f32, height: f32, 
     return node;
 }
 
+fn appendToggleNote(cx: *ui.Cx, body: *ui.Node, before_count: usize, note: []const u8) !void {
+    if (body.children.items.len <= before_count) return;
+    const field_root = body.children.items[before_count];
+    const field_row = field_root.children.items[0];
+    const labels = field_row.children.items[0];
+    _ = try ink(cx, labels, note, 11, 16, 400, "fg_3");
+}
+
 /// Read runtime metadata into retained text/control nodes. Updating a check never
 /// replaces the preference field, its draft, or the user's current focus.
 const Live = struct {
@@ -68,7 +76,8 @@ const Live = struct {
             if (self.badge_container) |container| if (!ui.Color.eql(container.getBackground(), color.withAlpha(26))) container.setBackground(color.withAlpha(26));
         }
         const checking = std.mem.eql(u8, state, "checking");
-        const label: []const u8 = if (std.mem.eql(u8, state, "draining")) "查看收尾进度" else if (checking) "正在检查…" else if (read(self.bound, "available_version", "").len != 0) "查看更新" else "检查更新";
+        const ready = std.mem.eql(u8, state, "ready");
+        const label: []const u8 = if (std.mem.eql(u8, state, "draining")) "查看收尾进度" else if (checking) "正在检查…" else if (ready) "重启并更新" else if (read(self.bound, "available_version", "").len != 0) "查看更新" else "检查更新";
         if (!std.mem.eql(u8, self.action_label.peek(), label)) {
             self.action_label.set(label);
             changed = true;
@@ -133,7 +142,7 @@ pub fn mountContent(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
         try theme.stylePrimary(cx, bound.scope, button, live.disabled);
         try detail.appendChild(cx.allocator, button);
     }
-    if (binding.matches(bound.controller.search_query, "自动 检查 更新 偏好 通道 正式版 auto_check channel")) {
+    if (binding.matches(bound.controller.search_query, "自动 检查 下载 更新 偏好 通道 正式版 auto_check auto_download channel")) {
         const section = try page.section("更新偏好", "", ui.icons.bell, 59, "settings.updates.preferences", null);
         live.section = section;
         section.expanded.set(true);
@@ -149,13 +158,12 @@ pub fn mountContent(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
         section.heading.title.behavior.events.on_event = null;
         // Keep the shared heading and switch, without a folding affordance.
         section.heading.chevron.setDisplay(.none);
+        const auto_check_index = section.body.children.items.len;
         try section.toggle(.{ .section = "updates", .key = "auto_check" }, "自动检查更新", "", null);
-        if (section.body.children.items.len != 0) {
-            const field_root = section.body.children.items[0];
-            const field_row = field_root.children.items[0];
-            const labels = field_row.children.items[0];
-            _ = try ink(cx, labels, "启动后检查，自动检查按 24 小时限频", 11, 16, 400, "fg_3");
-        }
+        try appendToggleNote(cx, section.body, auto_check_index, "启动后检查，自动检查按 24 小时限频");
+        const auto_download_index = section.body.children.items.len;
+        try section.toggle(.{ .section = "updates", .key = "auto_download" }, "自动下载更新", "", null);
+        try appendToggleNote(cx, section.body, auto_download_index, "发现新版本后自动在后台下载并校验，重启应用后生效");
         const channel = try ui.boxStyled(cx, S.preferenceRow, .{});
         channel.meta.ownership.meta.test_id = "settings.updates.channel";
         try section.body.appendChild(cx.allocator, channel);

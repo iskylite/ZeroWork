@@ -6,7 +6,7 @@ const config = @import("../config/config.zig");
 const identity = @import("identity.zig");
 
 pub const Owner = identity.ContentOwner;
-pub const Kind = enum { transfer_done, reconnect, ai_ready };
+pub const Kind = enum { transfer_done, reconnect, ai_ready, app_update };
 pub const Result = enum { succeeded, disconnected, recovered, failed, cancelled, unverified, pending, stream_done };
 pub const Authorization = enum { unavailable, not_determined, denied, restricted, authorized, provisional };
 pub const Disposition = enum { delivered, pending, scheduled, disabled, quiet, unauthorized, unsupported, failed, duplicate, not_applicable, rate_limited };
@@ -50,6 +50,7 @@ pub const Policy = struct {
             .transfer_done => self.transfer_done,
             .reconnect => self.reconnect,
             .ai_ready => self.ai_ready,
+            .app_update => true,
         };
     }
 };
@@ -145,6 +146,7 @@ pub const Coordinator = struct {
         try self.registerDefinition(.{ .id = "host.ai_unknown", .category = .attention, .default_channels = .{ .system = true }, .system_policy = .ai_ready });
         try self.registerDefinition(.{ .id = "host.recording_risk", .category = .attention, .default_channels = .{ .system = true }, .system_policy = .reconnect });
         try self.registerDefinition(.{ .id = "host.transfer_blocked", .category = .attention, .default_channels = .{ .system = true }, .system_policy = .transfer_done });
+        try self.registerDefinition(.{ .id = "host.app_update", .category = .attention, .default_channels = .{ .in_app = true, .system = true, .attention = false } });
         return self;
     }
     pub fn deinit(self: *Coordinator) void {
@@ -275,7 +277,7 @@ pub const Coordinator = struct {
                 state.notification_sequence +|= 1;
             }
             if (record.listed and !was_listed and !record.owner_ended) {
-                if (event.attention.app_focused and definition.default_channels.in_app and !self.policy.quiet_hours.contains(clock.local_minute) and self.open_centers == 0) self.enqueue(record.fact_id);
+                if (event.attention.app_focused and definition.default_channels.in_app and (event.attention.kind == .operation_failed or std.mem.eql(u8, event.definition_id, "host.app_update") or !self.policy.quiet_hours.contains(clock.local_minute)) and self.open_centers == 0) self.enqueue(record.fact_id);
             }
             if (record.listed and !event.attention.app_focused and !record.owner_ended and
                 (!was_listed or (record.pending() and record.system_event_id == null and std.mem.eql(u8, event.definition_id, "host.ai_attention"))))
@@ -293,7 +295,7 @@ pub const Coordinator = struct {
         try self.notification_records.ensureUnusedCapacity(self.allocator, 1);
         try self.consumed_notifications.ensureUnusedCapacity(self.allocator, 1);
         const show = record.listed and event.attention.app_focused and event.attention.kind != .completion and
-            definition.default_channels.in_app and (event.attention.kind == .operation_failed or !self.policy.quiet_hours.contains(clock.local_minute)) and self.open_centers == 0;
+            definition.default_channels.in_app and (event.attention.kind == .operation_failed or std.mem.eql(u8, event.definition_id, "host.app_update") or !self.policy.quiet_hours.contains(clock.local_minute)) and self.open_centers == 0;
         if (!show) record.presentation = .hidden;
         if (self.notification_records.items.len >= history_limit) {
             for (self.notification_records.items, 0..) |old, index| if (!self.incidentPending(old)) {
@@ -404,15 +406,17 @@ pub const Coordinator = struct {
         self.open_centers -|= 1;
     }
     fn deliverNotification(self: *Coordinator, record: *NotificationRecord, definition: NotificationDefinition, clock: Clock) void {
-        if (!definition.default_channels.system or definition.system_policy == null) return;
+        const is_app_update = std.mem.eql(u8, record.event.definition_id, "host.app_update");
+        if (!definition.default_channels.system or (definition.system_policy == null and !is_app_update)) return;
         const event = record.event;
-        const policy_kind = definition.system_policy.?;
+        const policy_kind = definition.system_policy orelse .app_update;
         const id = record.fact_id | (@as(u64, 1) << 63);
-        const legacy: Event = .{ .event_id = id, .kind = policy_kind, .owner = event.owner.content, .operation_id = event.operation_id, .attempt_or_turn_id = event.attempt_id, .result = switch (event.phase) {
-            .succeeded => if (policy_kind == .reconnect) .recovered else .succeeded,
+        const owner: Owner = if (event.owner.window_only) .{ .history = @fromBackingInt(event.owner.window_id) } else event.owner.content;
+        const legacy: Event = .{ .event_id = id, .kind = policy_kind, .owner = owner, .operation_id = event.operation_id, .attempt_or_turn_id = event.attempt_id, .result = switch (event.phase) {
+            .succeeded, .accepted => if (policy_kind == .reconnect) .recovered else .succeeded,
             .failed => .failed,
             else => .pending,
-        }, .summary = event.title, .terminal_confirmed = true, .resources_released = true, .final_answer = true, .system_enabled = event.system_enabled, .requires_attention = record.pending() };
+        }, .summary = event.title, .terminal_confirmed = true, .resources_released = true, .final_answer = true, .system_enabled = event.system_enabled, .requires_attention = if (is_app_update) event.phase != .failed else record.pending() };
         record.system = self.deliver(legacy, clock);
         if (record.system.disposition != .not_applicable) record.system_event_id = id;
     }
@@ -622,7 +626,9 @@ pub const Coordinator = struct {
         for (self.records.items) |record| if (record.event.event_id == event_id) return record.target();
         for (self.notification_records.items) |record| if (record.system_event_id == event_id) {
             const definition = self.definitionFor(record.event.definition_id) orelse return null;
-            return .{ .owner = record.event.owner.content, .kind = definition.system_policy orelse return null, .operation_id = record.event.operation_id, .attempt_or_turn_id = record.event.attempt_id };
+            const kind = definition.system_policy orelse if (std.mem.eql(u8, record.event.definition_id, "host.app_update")) Kind.app_update else return null;
+            const owner: Owner = if (record.event.owner.window_only) .{ .history = @fromBackingInt(record.event.owner.window_id) } else record.event.owner.content;
+            return .{ .owner = owner, .kind = kind, .operation_id = record.event.operation_id, .attempt_or_turn_id = record.event.attempt_id };
         };
         return null;
     }
@@ -651,7 +657,9 @@ pub const Coordinator = struct {
         };
         for (self.notification_records.items) |*record| if (record.system_event_id == event_id) {
             const definition = self.definitionFor(record.event.definition_id) orelse return error.UnknownNotificationDefinition;
-            const original: Target = .{ .owner = record.event.owner.content, .kind = definition.system_policy orelse return error.UnknownNotificationDefinition, .operation_id = record.event.operation_id, .attempt_or_turn_id = record.event.attempt_id };
+            const kind = definition.system_policy orelse if (std.mem.eql(u8, record.event.definition_id, "host.app_update")) Kind.app_update else return error.UnknownNotificationDefinition;
+            const owner: Owner = if (record.event.owner.window_only) .{ .history = @fromBackingInt(record.event.owner.window_id) } else record.event.owner.content;
+            const original: Target = .{ .owner = owner, .kind = kind, .operation_id = record.event.operation_id, .attempt_or_turn_id = record.event.attempt_id };
             if (!std.meta.eql(original, target)) return error.EventIdentityConflict;
             if (record.system.disposition == .pending) {
                 record.system = receipt;
@@ -674,6 +682,7 @@ pub const Coordinator = struct {
         const applicable = switch (event.kind) {
             .transfer_done, .ai_ready => event.result == .succeeded,
             .reconnect => event.result == .disconnected or event.result == .recovered or event.result == .failed,
+            .app_update => event.result == .succeeded or event.result == .failed,
         };
         if (!applicable and !event.requires_attention) return .{ .disposition = .not_applicable };
         if (!event.system_enabled) return .{ .disposition = .disabled };
@@ -711,6 +720,7 @@ fn validEvent(event: Event) !void {
             if (event.result == .succeeded and (!event.final_answer or !event.resources_released)) return error.AnswerNotFinal;
         },
         .reconnect => if (event.result != .disconnected and event.result != .recovered and event.result != .failed) return error.InvalidEventResult,
+        .app_update => if (event.result != .succeeded and event.result != .failed and event.result != .pending) return error.InvalidEventResult,
     }
 }
 fn sameOperation(a: Event, b: Event) bool {

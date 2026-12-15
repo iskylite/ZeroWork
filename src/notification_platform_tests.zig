@@ -1069,3 +1069,57 @@ test "notification notes save recovery opens and resolves only the original cont
     try std.testing.expect(!host.coordinator.recordFor(stale_notice).?.event.attention.resolved);
     try std.testing.expectError(error.NotificationOwnerEnded, host.dispatchAction(live_notice, 0));
 }
+
+test "notification app update supports background system delivery, focus reveal, action dispatch and rebind across windows" {
+    const UpdateWindowProbe = struct {
+        actions: std.ArrayList(u64) = .empty,
+        fn owns(_: *anyopaque, _: notifications.Target) bool {
+            return false;
+        }
+        fn activate(_: *anyopaque, _: notifications.Target) bool {
+            return false;
+        }
+        fn feedback(_: *anyopaque, _: []const u8) void {}
+        fn operationAction(raw: *anyopaque, action: u64) void {
+            const self: *@This() = @ptrCast(@alignCast(raw));
+            self.actions.append(a, action) catch unreachable;
+        }
+    };
+    var fake: Fake = .{};
+    const host = try notification_host.Host.createWithApi(a, .{ .quiet_hours = "22:00-08:00" }, fake.api());
+    defer host.destroy();
+    try fake.reportAuthorization(&host.driver, authorized);
+    host.coordinator.reportAuthorization(.authorized);
+    var first: UpdateWindowProbe = .{};
+    defer first.actions.deinit(a);
+    var second: UpdateWindowProbe = .{};
+    defer second.actions.deinit(a);
+    const w1 = try host.registerWindow(.{ .context = &first, .owns = UpdateWindowProbe.owns, .activate = UpdateWindowProbe.activate, .feedback = UpdateWindowProbe.feedback, .operation_action = UpdateWindowProbe.operationAction });
+    const w2 = try host.registerWindow(.{ .context = &second, .owns = UpdateWindowProbe.owns, .activate = UpdateWindowProbe.activate, .feedback = UpdateWindowProbe.feedback, .operation_action = UpdateWindowProbe.operationAction });
+
+    // Background (unfocused) update discovery sends OS notification and stays hidden until reveal.
+    host.setWindowFocus(w1, false);
+    host.setWindowFocus(w2, false);
+    const available = try host.publishAppUpdate(.{ .window_id = w1, .operation_id = 1, .attempt_id = 1, .phase = .accepted, .severity = .info, .title = "发现新版本 0.3.1", .detail = "点击查看更新", .action_label = "查看更新", .action = .open_update });
+    try std.testing.expect(!available.shown_in_app);
+    try std.testing.expectEqual(@as(usize, 1), fake.sends);
+    try std.testing.expectEqual(@as(u32, 4), fake.last_target.kind);
+    try std.testing.expect(try host.revealAppUpdate(available.fact_id, w2));
+    try std.testing.expectEqual(@as(usize, 1), host.coordinator.presentation_count);
+
+    // Resolving available notice and publishing ready notice while focused shows toast and dispatches install_update.
+    host.resolveAppUpdates(null);
+    host.setWindowFocus(w2, true);
+    const ready = try host.publishAppUpdate(.{ .window_id = w2, .operation_id = 2, .attempt_id = 3, .phase = .succeeded, .severity = .success, .title = "新版本 0.3.1 已下载完成", .detail = "重启后生效", .action_label = "重启并更新", .action = .install_update });
+    try std.testing.expect(ready.shown_in_app);
+    try std.testing.expectEqual(@as(usize, 1), fake.sends);
+    try std.testing.expectEqual(@as(usize, 1), host.coordinator.historyCount(true));
+    host.removeWindow(w2);
+    try host.dispatchAction(ready.fact_id, 0);
+    try std.testing.expectEqualSlices(u64, &.{@backingInt(notification_host.Host.OperationAction.install_update)}, first.actions.items);
+
+    // Clicking the OS notification activates open_update on a live window.
+    fake.push(.{ .kind = 4, .result = 1, .event_id = fake.last_event, .target = fake.last_target, .current_instance = 1 });
+    _ = try host.poll();
+    try std.testing.expectEqualSlices(u64, &.{ @backingInt(notification_host.Host.OperationAction.install_update), @backingInt(notification_host.Host.OperationAction.open_update) }, first.actions.items);
+}

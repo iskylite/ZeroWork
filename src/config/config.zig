@@ -313,7 +313,7 @@ pub const Config = struct {
         try writer.print("\nsource = \"{s}\"\norder = \"{s}\"\ninterval_minutes = {d}", .{ @tagName(background.source), @tagName(background.order), background.interval_minutes });
         try writer.print("\nfit = \"{s}\"\nalignment_x = \"{s}\"\nalignment_y = \"{s}\"\ntransparency = {d}\n\n", .{ @tagName(background.fit), @tagName(background.alignment_x), @tagName(background.alignment_y), background.transparency });
         try self.writeUnknown(&writer, .@"ui.materials.background", null, null, null);
-        try writer.print("[updates]\nauto_check = {}\n", .{self.updates.auto_check});
+        try writer.print("[updates]\nauto_check = {}\nauto_download = {}\n", .{ self.updates.auto_check, self.updates.auto_download });
         try self.writeUnknown(&writer, .updates, null, null, null);
         try writer.writeByte('\n');
         try writer.print("[completion]\nenabled = {}\n", .{self.completion.enabled});
@@ -591,7 +591,7 @@ pub const Config = struct {
                 if (eq(key, "ring_mb")) self.log.ring_mb = try parseInt(u16, value) else if (eq(key, "checkpoint_sec")) self.log.checkpoint_sec = try parseInt(u16, value) else if (eq(key, "retention_days")) self.log.retention_days = try parseInt(u16, value) else if (eq(key, "export_format")) self.log.export_format = try parseString(value) else return error.UnknownKey;
             },
             .updates => {
-                if (eq(key, "auto_check")) self.updates.auto_check = try parseBool(value) else return error.UnknownKey;
+                if (eq(key, "auto_check")) self.updates.auto_check = try parseBool(value) else if (eq(key, "auto_download")) self.updates.auto_download = try parseBool(value) else return error.UnknownKey;
             },
             .notify => {
                 if (eq(key, "transfer_done")) self.notify.transfer_done = try parseBool(value) else if (eq(key, "reconnect")) self.notify.reconnect = try parseBool(value) else if (eq(key, "ai_ready")) self.notify.ai_ready = try parseBool(value) else if (eq(key, "bell")) self.notify.bell = try parseBool(value) else if (eq(key, "tab_dot")) self.notify.tab_dot = try parseBool(value) else if (eq(key, "quiet_hours")) self.notify.quiet_hours = try parseString(value) else if (eq(key, "position")) self.notify.position = std.meta.stringToEnum(NotificationPosition, try parseString(value)) orelse return error.InvalidValue else return error.UnknownKey;
@@ -929,7 +929,7 @@ pub const Ai = struct {
 };
 pub const Log = struct { ring_mb: u16 = 64, checkpoint_sec: u16 = 30, retention_days: u16 = 14, export_format: []const u8 = "txt_cast" };
 
-pub const Updates = struct { auto_check: bool = true };
+pub const Updates = struct { auto_check: bool = true, auto_download: bool = false };
 
 pub const Notify = struct { transfer_done: bool = false, reconnect: bool = true, ai_ready: bool = false, bell: bool = false, tab_dot: bool = true, quiet_hours: []const u8 = "22:00-08:00", position: NotificationPosition = .top_right };
 

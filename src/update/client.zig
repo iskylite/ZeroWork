@@ -8,6 +8,7 @@ pub const Status = extern struct {
     received: u64 = 0,
     expected: u64 = 0,
     failure_stage: c_int = 0,
+    automatic_mode: c_int = 0,
     version: [96]u8 = @splat(0),
     message: [2048]u8 = @splat(0),
     notes: [16385]u8 = @splat(0),
@@ -54,6 +55,7 @@ pub extern fn zw_update_startup_gate(data: [*:0]const u8) c_int;
 pub extern fn zw_update_healthy() void;
 pub extern fn zw_update_start(auto_check: c_int) void;
 pub extern fn zw_update_set_automatic(enabled: c_int) void;
+pub extern fn zw_update_set_auto_download(enabled: c_int) void;
 pub extern fn zw_update_status(out: *Status) void;
 pub extern fn zw_update_tick() void;
 pub extern fn zw_update_open() void;

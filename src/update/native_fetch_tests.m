@@ -84,6 +84,30 @@ void zw_update_test_fetch_contracts(void){
         [checks addObject:@"interrupted-download-isolation"];
         // A superseded probe must not overwrite a newer result.
         fetchScenario=@"no-stable";Fetch(NO);Fetch(NO);s=FetchTestWait();FetchTestAssert(s.state==12,@"superseded request");[checks addObject:@"superseded-check"];
+        // Auto-download starts when an available update is present and suppresses restart after explicit cancel.
+        fetchScenario=@"verify";manifest=@{@"bytes":@4,@"url":ZWFeed,@"sha256":@"incorrect"};
+        pthread_mutex_lock(&statusLock);strlcpy(status.version,"9.9.9",sizeof(status.version));pthread_mutex_unlock(&statusLock);
+        Publish(2,@"发现新版本");
+        zw_update_set_auto_download(1);zw_update_tick();
+        zw_update_status(&s);FetchTestAssert(s.state==3 && s.automatic_mode==2,@"auto download transitions available to downloading");
+        s=FetchTestWait();FetchTestAssert(s.state==10 && s.failure_stage==4 && s.automatic_mode==2,@"auto download records automatic failure");
+        Publish(2,@"发现新版本");
+        zw_update_tick();zw_update_status(&s);FetchTestAssert(s.state==3,@"auto download retries on new available state");
+        zw_update_command(3);zw_update_status(&s);FetchTestAssert(s.state==2 && autoDownloadSuppressed,@"cancel suppresses auto download");
+        zw_update_tick();zw_update_status(&s);FetchTestAssert(s.state==2,@"suppressed cancel does not restart auto download");
+        zw_update_set_auto_download(0);zw_update_set_auto_download(1);zw_update_tick();
+        zw_update_status(&s);FetchTestAssert(s.state==3,@"re-enabling auto download clears suppression");
+        FetchTestWait();zw_update_set_auto_download(0);
+        [checks addObject:@"auto-download-trigger-and-cancel-suppression"];
+        // Corrupt cached verified package is cleaned up on startup restore.
+        FetchTestAssert([@"bad" writeToFile:EnvelopePath() atomically:NO encoding:NSUTF8StringEncoding error:nil],@"seed corrupt envelope");
+        FetchTestAssert([@"bad" writeToFile:ArchivePath() atomically:NO encoding:NSUTF8StringEncoding error:nil],@"seed corrupt archive");
+        pthread_mutex_lock(&statusLock);status.state=0;status.generation=0;status.automatic_mode=0;pthread_mutex_unlock(&statusLock);
+        zw_update_start(0);
+        double restoreDeadline=NSDate.date.timeIntervalSince1970+3;
+        while(restoringCached && NSDate.date.timeIntervalSince1970<restoreDeadline)[NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.005]];
+        FetchTestAssert(!restoringCached && ![NSFileManager.defaultManager fileExistsAtPath:ArchivePath()] && ![NSFileManager.defaultManager fileExistsAtPath:EnvelopePath()],@"corrupt cached package removed on startup");
+        [checks addObject:@"startup-cache-cleanup"];
         puts([[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:@{@"status":@"passed",@"checks":checks} options:NSJSONWritingPrettyPrinted error:nil] encoding:NSUTF8StringEncoding].UTF8String);
     }@finally{
         [fetch.session invalidateAndCancel];fetch=nil;fetchProtocol=Nil;manifest=nil;manifestEnvelope=nil;rootPath=savedRoot;

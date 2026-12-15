@@ -10,6 +10,7 @@ const theme = @import("../ui/app_theme.zig");
 const View = @import("../ui/app_update_view.zig");
 const allocator = std.heap.c_allocator;
 pub const Source = union(enum) { job: u64, session: identity.SessionHandle, aux: identity.WindowId };
+pub const NoticeKind = enum { available, downloading, ready, failed };
 pub fn Host(comptime Process: type) type {
     return struct {
         const Self = @This();
@@ -35,6 +36,14 @@ pub fn Host(comptime Process: type) type {
         install_blocked: bool = false,
         allow_unsaved: bool = false,
         can_force: bool = false,
+        notified_kind: enum { none, available, downloading, ready, failed } = .none,
+        notified_generation: u64 = 0,
+        notified_available_version: [96]u8 = @splat(0),
+        notified_ready_version: [96]u8 = @splat(0),
+        notified_fact_id: ?u64 = null,
+        notified_pending_reveal: bool = false,
+        last_menu_state: c_int = -1,
+        last_menu_version: [96]u8 = @splat(0),
         pub fn deinit(self: *Self) void {
             self.coordinator.deinit(allocator);
             self.sources.deinit(allocator);
@@ -72,6 +81,33 @@ pub fn Host(comptime Process: type) type {
         pub fn openFromWindow(self: *Self, window: identity.WindowId) void {
             self.requested_window = window;
             client.zw_update_open();
+        }
+        pub fn installFromWindow(self: *Self, window: identity.WindowId) void {
+            self.requested_window = window;
+            self.show() catch |err| {
+                self.note(@errorName(err));
+                return;
+            };
+            if (self.phase == .idle and (self.status.state == 5 or self.status.state == 9 or self.status.state == 11)) {
+                self.activate() catch |err| {
+                    self.note(@errorName(err));
+                    return;
+                };
+                if (self.phase == .confirm) {
+                    var has_visible_work = false;
+                    for (self.sources.items, 0..) |source_value, index| {
+                        if (self.visible_sources.items[index] and self.receipt(source_value) != .released) {
+                            has_visible_work = true;
+                            break;
+                        }
+                    }
+                    if (!has_visible_work) {
+                        self.begin() catch |err| self.note(@errorName(err));
+                    }
+                }
+            } else {
+                client.zw_update_open();
+            }
         }
         fn presentationWindow(self: *Self, requested: ?identity.WindowId) ?*App {
             if (requested) |id| {
@@ -321,6 +357,12 @@ pub fn Host(comptime Process: type) type {
             var parsed = std.json.parseFromSlice(Input, allocator, body, .{}) catch return "{\"ok\":false}";
             defer parsed.deinit();
             const command = parsed.value;
+            if (std.mem.eql(u8, command.action, "expire_check")) {
+                const Native = struct {
+                    extern fn zw_update_test_expire_check() void;
+                };
+                Native.zw_update_test_expire_check();
+            }
             if (std.mem.eql(u8, command.action, "fixture_feed")) {
                 const Native = struct {
                     extern fn zw_update_test_package_feed([*:0]const u8, [*:0]const u8) void;
@@ -378,6 +420,8 @@ pub fn Host(comptime Process: type) type {
                 self.windowGone(id);
             };
             if (client.zw_update_take_present() != 0) try self.show();
+            self.syncNotifications();
+            self.syncMenuTitle();
             for (self.coordinator.work.items) |work| if (work.operation == null and self.receipt(self.sources.items[work.owner - 1]) == .released) self.coordinator.observeReleased(work.owner);
             // Poll issued operations even after cancellation and before a new plan.
             for (self.coordinator.work.items) |work| if (work.operation) |operation| {
@@ -633,6 +677,148 @@ pub fn Host(comptime Process: type) type {
             }
             p.blocking = self.phase == .confirm or admission.blocked();
             try v.update(p);
+        }
+        fn modalOpen(self: *const Self) bool {
+            return if (self.view) |v| v.open.peek() else false;
+        }
+        fn copyVersion(dst: *[96]u8, value: []const u8) void {
+            @memset(dst, 0);
+            const count = @min(value.len, dst.len - 1);
+            @memcpy(dst[0..count], value[0..count]);
+        }
+        fn syncNotifications(self: *Self) void {
+            const modal_open = self.modalOpen();
+            if (self.phase == .committed or self.status.state == 0) {
+                if (self.notified_kind != .none) {
+                    self.process.updateResolveNotices();
+                    self.notified_kind = .none;
+                    self.notified_fact_id = null;
+                    self.notified_pending_reveal = false;
+                }
+                if (self.status.state == 0) {
+                    @memset(&self.notified_available_version, 0);
+                    @memset(&self.notified_ready_version, 0);
+                }
+                return;
+            }
+            if (modal_open) self.notified_pending_reveal = false;
+            const version = self.status.versionText();
+            switch (self.status.state) {
+                1 => {
+                    if (self.notified_kind == .failed) {
+                        self.process.updateResolveNotices();
+                        self.notified_kind = .none;
+                        self.notified_fact_id = null;
+                        self.notified_pending_reveal = false;
+                    }
+                },
+                2 => {
+                    if (version.len == 0) return;
+                    if (modal_open) {
+                        copyVersion(&self.notified_available_version, version);
+                        self.notified_kind = .available;
+                        self.notified_generation = self.status.generation;
+                        return;
+                    }
+                    if (!std.mem.eql(u8, std.mem.sliceTo(&self.notified_available_version, 0), version)) {
+                        var title_buf: [256]u8 = undefined;
+                        var detail_buf: [512]u8 = undefined;
+                        const title = std.fmt.bufPrint(&title_buf, "发现新版本 {s}", .{version}) catch "发现新版本";
+                        const detail = std.fmt.bufPrint(&detail_buf, "ZeroWork {s} 正式版已发布，点击查看更新说明并下载安装。", .{version}) catch "新版本已发布，点击查看更新。";
+                        if (self.process.updateNotify(.available, self.status.generation, title, detail)) |pub_res| {
+                            copyVersion(&self.notified_available_version, version);
+                            self.notified_kind = .available;
+                            self.notified_generation = self.status.generation;
+                            self.notified_fact_id = pub_res.fact_id;
+                            self.notified_pending_reveal = !pub_res.shown_in_app;
+                        }
+                    }
+                },
+                3 => {
+                    if (version.len == 0 or self.status.automatic_mode != 2) return;
+                    if (modal_open) {
+                        self.notified_kind = .downloading;
+                        self.notified_generation = self.status.generation;
+                        return;
+                    }
+                    if (self.notified_kind != .downloading or self.notified_generation != self.status.generation) {
+                        var title_buf: [256]u8 = undefined;
+                        const title = std.fmt.bufPrint(&title_buf, "发现新版本 {s}，正在自动下载", .{version}) catch "正在自动下载更新";
+                        self.process.updateResolveNotices();
+                        if (self.process.updateNotify(.downloading, self.status.generation, title, "更新包正在后台下载并校验，完成后将提示重启应用以生效。")) |pub_res| {
+                            copyVersion(&self.notified_available_version, version);
+                            self.notified_kind = .downloading;
+                            self.notified_generation = self.status.generation;
+                            self.notified_fact_id = pub_res.fact_id;
+                            self.notified_pending_reveal = !pub_res.shown_in_app;
+                        }
+                    }
+                },
+                5 => {
+                    if (version.len == 0) return;
+                    if (modal_open) {
+                        copyVersion(&self.notified_ready_version, version);
+                        self.notified_kind = .ready;
+                        self.notified_generation = self.status.generation;
+                        return;
+                    }
+                    if (!std.mem.eql(u8, std.mem.sliceTo(&self.notified_ready_version, 0), version)) {
+                        var title_buf: [256]u8 = undefined;
+                        const title = std.fmt.bufPrint(&title_buf, "新版本 {s} 已下载完成", .{version}) catch "更新已下载完成";
+                        self.process.updateResolveNotices();
+                        if (self.process.updateNotify(.ready, self.status.generation, title, "更新包已校验通过，重启 ZeroWork 后生效。")) |pub_res| {
+                            copyVersion(&self.notified_ready_version, version);
+                            self.notified_kind = .ready;
+                            self.notified_generation = self.status.generation;
+                            self.notified_fact_id = pub_res.fact_id;
+                            self.notified_pending_reveal = !pub_res.shown_in_app;
+                        }
+                    }
+                },
+                10 => {
+                    if (self.status.automatic_mode != 2 or (self.status.failure_stage != 3 and self.status.failure_stage != 4)) return;
+                    if (modal_open) {
+                        self.notified_kind = .failed;
+                        self.notified_generation = self.status.generation;
+                        return;
+                    }
+                    if (self.notified_kind != .failed or self.notified_generation != self.status.generation) {
+                        self.process.updateResolveNotices();
+                        const detail = self.status.messageText();
+                        if (self.process.updateNotify(.failed, self.status.generation, self.status.failureTitle(), if (detail.len != 0) detail else "自动下载更新未能完成，请打开更新窗口重试。")) |pub_res| {
+                            self.notified_kind = .failed;
+                            self.notified_generation = self.status.generation;
+                            self.notified_fact_id = pub_res.fact_id;
+                            self.notified_pending_reveal = !pub_res.shown_in_app;
+                        }
+                    }
+                },
+                else => {},
+            }
+            if (self.notified_pending_reveal and !modal_open) {
+                if (self.notified_fact_id) |fact_id| {
+                    if (self.process.updateRevealNotice(fact_id)) self.notified_pending_reveal = false;
+                } else self.notified_pending_reveal = false;
+            }
+        }
+        fn syncMenuTitle(self: *Self) void {
+            const version = self.status.versionText();
+            if (self.last_menu_state == self.status.state and std.mem.eql(u8, std.mem.sliceTo(&self.last_menu_version, 0), version)) return;
+            self.last_menu_state = self.status.state;
+            copyVersion(&self.last_menu_version, version);
+            var buf: [160]u8 = @splat(0);
+            const title: [:0]const u8 = if (version.len == 0) "检查更新…" else switch (self.status.state) {
+                2 => formatZ(&buf, "发现新版本 {s}…", .{version}) orelse "发现新版本…",
+                3, 4 => formatZ(&buf, "正在下载更新 {s}…", .{version}) orelse "正在下载更新…",
+                5, 9, 11 => formatZ(&buf, "重启并更新到 {s}…", .{version}) orelse "重启并更新…",
+                else => "检查更新…",
+            };
+            self.process.updateMenuTitle(title);
+        }
+        fn formatZ(buf: *[160]u8, comptime fmt: []const u8, args: anytype) ?[:0]const u8 {
+            const text = std.fmt.bufPrint(buf[0 .. buf.len - 1], fmt, args) catch return null;
+            buf[text.len] = 0;
+            return buf[0..text.len :0];
         }
         fn now() u64 {
             return @intCast(@max(0, @import("../platform/realtime.zig").monotonicNs()));

@@ -3,6 +3,7 @@
 extern void zw_update_open(void);
 extern const char *zw_update_current_version(void);
 static NSString *versionMetadata;
+static NSString *updateMenuTitle;
 static void applyMenuBranding(void);
 static char mainMenuObservation;
 static BOOL observingMainMenu;
@@ -42,8 +43,10 @@ static void applyMenuBranding(void) {
     appMenuItem.title = @"ZeroWork";
     appMenu.title = @"ZeroWork";
     if (![appMenu itemWithTag:59301]) {
-        NSMenuItem *update = [[NSMenuItem alloc] initWithTitle:@"检查更新…" action:@selector(check:) keyEquivalent:@""];
+        NSMenuItem *update = [[NSMenuItem alloc] initWithTitle:updateMenuTitle ?: @"检查更新…" action:@selector(check:) keyEquivalent:@""];
         update.target = updateMenuAction; update.tag = 59301; [appMenu insertItem:update atIndex:MIN(1, appMenu.numberOfItems)];
+    } else if (updateMenuTitle) {
+        [appMenu itemWithTag:59301].title = updateMenuTitle;
     }
     for (NSMenuItem *item in appMenu.itemArray.copy) {
         if (item.action == NSSelectorFromString(@"zenitInstallCli:")) {
@@ -84,4 +87,12 @@ void zw_app_menu_apply_branding(const char *metadata) {
         observingMainMenu = YES;
     }
     applyMenuBranding();
+}
+
+void zw_app_menu_set_update_title(const char *title) {
+    if (![NSThread isMainThread] || !NSApp) return;
+    updateMenuTitle = title && title[0] ? [NSString stringWithUTF8String:title] : @"检查更新…";
+    NSMenu *appMenu = NSApp.mainMenu.itemArray.firstObject.submenu;
+    NSMenuItem *item = [appMenu itemWithTag:59301];
+    if (item && ![item.title isEqualToString:updateMenuTitle]) item.title = updateMenuTitle;
 }

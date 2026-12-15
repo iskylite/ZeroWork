@@ -364,6 +364,82 @@ const ProcessWindows = struct {
         }
         return .released;
     }
+    fn updateNotificationTarget(self: *ProcessWindows) ?struct { app: *App, window_id: @import("host/notification_host.zig").WindowId } {
+        if (self.runtime.activeWindow()) |app| {
+            if (navFor(app)) |nav| if (nav.settings) |settings| if (settings.notification_window) |id| {
+                return .{ .app = app, .window_id = id };
+            };
+        }
+        for (self.runtime.windows.items) |managed| {
+            const nav = navFor(managed.app) orelse continue;
+            if (nav.settings) |settings| if (settings.notification_window) |id| {
+                return .{ .app = managed.app, .window_id = id };
+            };
+        }
+        return null;
+    }
+    pub fn updateNotify(self: *ProcessWindows, kind: @import("update/app_host.zig").NoticeKind, generation: u64, title: []const u8, detail: []const u8) ?struct { fact_id: u64, shown_in_app: bool } {
+        const notifications = process_notifications orelse return null;
+        const target = self.updateNotificationTarget() orelse return null;
+        const attempt_id: u64 = switch (kind) {
+            .available => 1,
+            .downloading => 2,
+            .ready => 3,
+            .failed => 4,
+        };
+        const result = notifications.publishAppUpdate(.{
+            .window_id = target.window_id,
+            .operation_id = @max(1, generation),
+            .attempt_id = attempt_id,
+            .phase = switch (kind) {
+                .available => .accepted,
+                .downloading => .verifying,
+                .ready => .succeeded,
+                .failed => .failed,
+            },
+            .severity = switch (kind) {
+                .available, .downloading => .info,
+                .ready => .success,
+                .failed => .failure,
+            },
+            .title = title,
+            .detail = detail,
+            .requires_action = kind != .downloading,
+            .action_label = switch (kind) {
+                .available, .failed => "查看更新",
+                .downloading => "查看进度",
+                .ready => "重启并更新",
+            },
+            .action = if (kind == .ready) .install_update else .open_update,
+        }) catch |err| {
+            applog.warn(.app, "update notification: {s}", .{@errorName(err)});
+            return null;
+        };
+        target.app.cx.requestRedraw();
+        return .{ .fact_id = result.fact_id, .shown_in_app = result.shown_in_app };
+    }
+    pub fn updateRevealNotice(self: *ProcessWindows, fact_id: u64) bool {
+        const notifications = process_notifications orelse return false;
+        const active = self.runtime.activeWindow() orelse return false;
+        if (!active.cx.window_active) return false;
+        const nav = navFor(active) orelse return false;
+        const settings = nav.settings orelse return false;
+        const window_id = settings.notification_window orelse return false;
+        const revealed = notifications.revealAppUpdate(fact_id, window_id) catch return false;
+        if (revealed) active.cx.requestRedraw();
+        return revealed;
+    }
+    pub fn updateResolveNotices(self: *ProcessWindows) void {
+        const notifications = process_notifications orelse return;
+        notifications.resolveAppUpdates(null);
+        for (self.runtime.windows.items) |managed| managed.app.cx.requestRedraw();
+    }
+    pub fn updateMenuTitle(_: *ProcessWindows, title: [:0]const u8) void {
+        const Native = struct {
+            extern fn zw_app_menu_set_update_title([*:0]const u8) void;
+        };
+        Native.zw_app_menu_set_update_title(title.ptr);
+    }
 
     /// AppKit menu actions originate outside the Zenit node tree. Apply the
     /// selection while dispatching that native event, before tick renders it.
@@ -21036,6 +21112,12 @@ const NotificationWindowHook = struct {
                 ai.settings_request = false;
                 ai.openRequestedSettings();
             },
+            4 => if (process_windows) |process| if (process.updater) |updater| if (self.nav.application_host) |host| {
+                updater.openFromWindow(host.window_id);
+            },
+            5 => if (process_windows) |process| if (process.updater) |updater| if (self.nav.application_host) |host| {
+                updater.installFromWindow(host.window_id);
+            },
             else => {},
         }
         self.cx.requestRedraw();
@@ -23697,6 +23779,7 @@ fn runApplication(startup: *@import("platform/startup_alert.zig").StartupAlert) 
         }
     }.route;
     defer updater.deinit();
+    @import("update/client.zig").zw_update_set_auto_download(@intFromBool(process.runtime_config.?.value.updates.auto_download));
     @import("update/client.zig").zw_update_start(@intFromBool(process.runtime_config.?.value.updates.auto_check));
     var update_healthy_sent = false;
     var next_config_check_ms: i64 = 0;
@@ -23848,6 +23931,7 @@ fn runApplication(startup: *@import("platform/startup_alert.zig").StartupAlert) 
         }
         if (process.data_cleanup_owner == null and !@import("update/admission.zig").blocked()) process.drain(&registry);
         @import("update/client.zig").zw_update_set_automatic(@intFromBool(process.runtime_config.?.value.updates.auto_check));
+        @import("update/client.zig").zw_update_set_auto_download(@intFromBool(process.runtime_config.?.value.updates.auto_download));
         updater.tick() catch |err| {
             applog.warn(.app, "updater: {s}", .{@errorName(err)});
             updater.failed(err);

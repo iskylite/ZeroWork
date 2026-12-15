@@ -14,7 +14,7 @@ static NSString *const ZWNotificationPrefix = @"zerowork.notification.";
 
 static BOOL valid_target(const ZW_NOTIFICATION_TARGET *target) {
     if (!target || !target->owner_id || !target->operation_id ||
-        target->owner_kind < 1 || target->owner_kind > 3 || target->kind < 1 || target->kind > 3 ||
+        target->owner_kind < 1 || target->owner_kind > 3 || target->kind < 1 || target->kind > 4 ||
         target->has_attempt_or_turn > 1) return NO;
     if (target->owner_kind == 3 ? target->owner_revision != 0 : target->owner_revision == 0) return NO;
     return target->has_attempt_or_turn ? target->attempt_or_turn_id != 0 : target->attempt_or_turn_id == 0;
