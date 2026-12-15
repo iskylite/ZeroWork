@@ -83,12 +83,20 @@ const app = spawn(join(prefix, 'bin/zerowork'), [], {
 });
 const exited = once(app, 'close');
 const shown = (n: any) => n && !n.hidden && n.visible !== false && (n.effective_opacity ?? 1) > 0.01 && n.rect?.w > 0 && n.rect?.h > 0;
+const flat = (n: any): any[] => Array.isArray(n) ? n.flatMap(flat) : n ? [n, ...(n.children ?? []).flatMap(flat)] : [];
 const nodes = async (id: string) => (await h.query(id)).filter(shown);
 const visible = async (id: string) => h.waitFor(async () => (await nodes(id))[0] ?? null, 5000);
 const hidden = async (id: string) => h.waitFor(async () => (await nodes(id)).length === 0 ? true : null, 5000);
 const draft = async (text: string) => h.waitFor(async () => (await h.inputState('ai.prompt')).buffer === text ? true : null, 5000);
 const click = async (id: string) => { await visible(id); assert((await h.clickTestId(id)).ok, id); };
 const hover = async (id: string) => { const { rect: r } = await visible(id); assert((await h.mouseMove(r.x + r.w / 2, r.y + r.h / 2)).ok); };
+const dockRight = async () => {
+  const brand = (await visible('ai.brand')).rect, area = (await visible('workspace.content.row')).rect;
+  const px = brand.x + brand.w / 2, py = brand.y + brand.h / 2;
+  await h.mouseMove(px, py); await h.mouseDown(px, py);
+  await h.mouseMove(px + 8, py); await h.mouseMove(area.x + area.w - 6, area.y + area.h / 2); await h.mouseUp(area.x + area.w - 6, area.y + area.h / 2);
+  await visible('workspace.ai_dock');
+};
 const same = async (id: string, rect: any) => {
   const visible = await nodes(id);
   assert.equal(visible.length, 1, id);
@@ -103,8 +111,9 @@ try {
   await hidden('tabs.color_marker');
   await hidden('tabs.active_underline');
   await visible('tabs.connection.state');
-  const tools = (await visible('toolbar.group.global')).children.map((n: any) => n.test_id);
-  assert.deepEqual(tools, ['toolbar.window_pin','toolbar.history','toolbar.notifications','status.connection.theme','toolbar.settings']);
+  const toolbarIds = flat(await visible('toolbar.group.global')).map((n: any) => n.test_id).filter(Boolean);
+  for (const id of ['toolbar.window_pin','toolbar.history','toolbar.notifications','status.connection.theme','toolbar.settings']) assert(toolbarIds.includes(id), id);
+  assert(!toolbarIds.some((id: any) => /ai/i.test(String(id))), 'retired standalone AI entry absent');
   const mascot = (await visible('workspace.mascot.body')).rect;
   const entrance = (await visible('ai.strip')).rect;
   await hover('ai.strip');
@@ -126,14 +135,14 @@ try {
   assert((await h.key('j', {cmd:true})).ok);
   await click('ai.prompt');
   await h.type_(unsent);
-  if (!dockPreference) await click('ai.dock_right');
+  if (!dockPreference) await dockRight();
   await visible('workspace.ai_dock');
   await draft(unsent);
   const composerFitsDock = async (action = 'ai.send') => {
     let geometry: Record<string, any> = {};
     try {
       return await h.waitFor(async () => {
-        const ids = ['workspace.content.row', 'workspace.pane', 'workspace.ai_dock.slot', 'ai.panel', 'ai.composer.surface', 'ai.prompt', action, 'ai.header', 'ai.strip', 'ai.sessions', 'ai.session.new', 'ai.dock_right', 'ai.close', 'ai.maximize'];
+        const ids = ['workspace.content.row', 'workspace.pane', 'workspace.ai_dock.slot', 'ai.panel', 'ai.composer.surface', 'ai.prompt', action, 'ai.header', 'ai.strip', 'ai.sessions', 'ai.session.new', 'ai.float', 'ai.close', 'ai.maximize'];
         const found = await Promise.all(ids.map(nodes));
         geometry = Object.fromEntries(ids.map((id, i) => [id, found[i][0]?.rect]));
         if (found.some(row => row.length !== 1)) return null;
@@ -238,7 +247,7 @@ try {
   assert(Math.abs(await composerFitsDock() - preferred) < 0.75, 'a narrow window must not overwrite the saved dock width');
   if (savedDock) assert.match(await readFile(join(data, 'config.toml'), 'utf8'), /^ai_dock_width\s*=\s*480$/m, 'window changes must not rewrite the saved width');
   await checkControls(savedDock ? 118 : 130);
-  await click('ai.dock_right');
+  await click('ai.float');
   await hidden('workspace.ai_dock');
   await visible('ai.prompt');
   await draft(unsent);

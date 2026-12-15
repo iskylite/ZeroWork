@@ -60,6 +60,13 @@ const floating = async () => {
     await hidden('workspace.ai_dock'); await visible('ai.float.drag');
     return (await visible('ai.panel')).rect;
 };
+const dockRight = async () => {
+    const brand = (await visible('ai.brand')).rect, area = (await visible('workspace.content.row')).rect;
+    const px = brand.x + brand.w / 2, py = brand.y + brand.h / 2;
+    await h.mouseMove(px, py); await h.mouseDown(px, py);
+    await h.mouseMove(px + 8, py); await h.mouseMove(area.x + area.w - 6, area.y + area.h / 2); await h.mouseUp(area.x + area.w - 6, area.y + area.h / 2);
+    await visible('workspace.ai_dock');
+};
 const maximized = async () => {
     await hidden('workspace.ai_dock');
     return h.waitFor(async () => {
@@ -93,7 +100,7 @@ try {
     await h.resizeWindow(1440, 900); await click('workspace.empty.local'); await visible('terminal.surface'); await click('ai.strip');
     const firstTab = flat(await h.query('tabs.strip')).find((n: any) => /^tabs\.tab\.\d+$/.test(n.test_id ?? '')).test_id;
     await send('ROOT_LAYOUT_A'); const [a] = await roots(); assert(a);
-    await click('ai.dock_right'); const aDock = await docked(); await cap('01-root-a-docked');
+    await dockRight(); const aDock = await docked(); await cap('01-root-a-docked');
     await newRoot(); const bInitial = await floating(); assert(bInitial.w < 800, 'new root does not inherit A docking');
     await send('ROOT_LAYOUT_B'); const b = (await roots()).find(id => id !== a); assert(b);
     await click('ai.maximize'); await maximized(); await cap('02-root-b-maximized');
@@ -105,7 +112,7 @@ try {
     await cap('05-new-root-c-normal');
     await click('ai.close'); await click('toolbar.new_session'); await click('session.menu.local'); await visible('terminal.surface'); await click('ai.strip');
     const newTab = flat(await h.query('tabs.strip')).find((n: any) => /^tabs\.tab\.\d+$/.test(n.test_id ?? '') && n.test_id !== firstTab).test_id;
-    await floating(); await send('ROOT_LAYOUT_D'); await click('ai.dock_right'); await docked();
+    await floating(); await send('ROOT_LAYOUT_D'); await dockRight(); await docked();
     await click(firstTab); await floating();
     assert((await h.inputState('ai.prompt')).buffer === '', 'C draft remains independent');
     await click(newTab); await docked(); await cap('06-second-tab-docked');
