@@ -69,7 +69,7 @@ try {
         assert.equal((await h.inputState('ai.prompt')).buffer, 'a');
         await focus('assistant first letter ' + i, 'ai.prompt');
         await h.key('a', {cmd: true}); await h.key('backspace');
-        await click(i % 2 === 0 ? 'ai.collapse' : 'ai.strip');
+        await click(i % 2 === 0 ? 'ai.close' : 'ai.strip');
         await focus('assistant collapse ' + i, firstFocus);
         assert.equal(await receipt('after-ai-' + i), firstPid);
     }

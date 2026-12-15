@@ -34,6 +34,8 @@ test "v0.4 child list retains exact identity under updates, hides removed rows a
     try cx.root.?.appendChild(a, view.root);
     view.open.set(true);
     try view.update(&.{});
+    for (0..4) |_| cx.layout();
+    try std.testing.expectEqual(@as(f32, 180), view.chrome.globalRect().w);
     try std.testing.expectEqualStrings("暂无子智能体", view.content.children.items[0].getText().?.content);
     const first: projection.Entry = .{ .agent = .generate(), .conversation = .generate(), .revision = 1, .name = "很长的日志核验名称 / 包含多字节 UTF-8 的独立任务", .summary = "核验明确授权范围", .status = "等待用户", .group = .attention, .running = false, .reusable = false };
     const second: projection.Entry = .{ .agent = .generate(), .conversation = .generate(), .revision = 1, .name = "运行任务", .status = "运行中", .group = .active, .running = true, .reusable = true };

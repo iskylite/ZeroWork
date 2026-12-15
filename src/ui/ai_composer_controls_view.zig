@@ -96,6 +96,14 @@ pub const Callbacks = struct { context: *anyopaque, action: *const fn (*anyopaqu
 pub fn providerId(value: config.AiProvider) []const u8 {
     return if (value.name.len != 0) value.name else @tagName(value.kind);
 }
+pub fn executionModeIcon(mode: ExecutionMode) []const u8 {
+    return switch (mode) {
+        .auto => "sparkles",
+        .ask => "circle-help",
+        .isolated_exec => "layers",
+        .interactive => "terminal",
+    };
+}
 pub fn permissionLabel(value: PermissionMode) []const u8 {
     return if (value == .confirm) "确认后执行" else "自动执行";
 }
@@ -256,6 +264,7 @@ pub const View = struct {
     permission_styles: [2]*ui.Signal(ui.BoxStyle) = undefined,
     permission_checks: [2]*ui.Node = undefined,
     execution_scroll: ui.widgets.ScrollAreaResult = undefined,
+    execution_glyphs: [execution_mode_count]*ui.Node = undefined,
     execution_rows: [execution_mode_count]*ui.Node = undefined,
     execution_styles: [execution_mode_count]*ui.Signal(ui.BoxStyle) = undefined,
     execution_checks: [execution_mode_count]*ui.Node = undefined,
@@ -596,9 +605,11 @@ pub const View = struct {
                 .interactive => "ai.execution.interactive",
             };
             self.execution_rows[index] = button;
-            self.execution_checks[index] = try ui.iconTint(self.cx, ui.icons.circle, S.theme.current().accent, S.icon(14));
-            try button.appendChild(self.cx.allocator, self.execution_checks[index]);
+            self.execution_glyphs[index] = try ui.iconTint(self.cx, ui.icons.get(executionModeIcon(mode)).?, S.theme.current().fg_2, S.icon(14));
+            try button.appendChild(self.cx.allocator, self.execution_glyphs[index]);
             _ = try self.label(button, name, S.text(11.5, 400, 18, false), S.flexibleLabel(18));
+            self.execution_checks[index] = try ui.iconTint(self.cx, ui.icons.get("check").?, S.theme.current().accent, S.icon(14));
+            try button.appendChild(self.cx.allocator, self.execution_checks[index]);
             try scroll.content.appendChild(self.cx.allocator, button);
         }
         const policy = try ui.box(self.cx, S.policySection(), .{});
@@ -663,7 +674,9 @@ pub const View = struct {
         for (0..execution_mode_count) |index| {
             const active = index == @as(usize, @intCast(@backingInt(selected orelse global)));
             self.execution_styles[index].set(S.executionOption(active));
-            setAsset(self.execution_checks[index], if (active) "check" else "circle", 14, colors.accent);
+            _ = self.execution_glyphs[index].setTint(if (active) colors.accent_ink else colors.fg_2);
+            _ = self.execution_checks[index].setTint(colors.accent);
+            self.execution_checks[index].setOpacityRaw(if (active) 1 else 0);
             if (self.execution_rows[index].behavior.interaction.a11y) |*attrs| attrs.selected = active;
         }
         const retention = if (source) |value| value.session_retention_override else null;

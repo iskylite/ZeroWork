@@ -74,13 +74,13 @@ try {
     await click('tabs.tab.2'); await absent('ai.panel');
     report.checks.push('new tab starts collapsed; returning to first session restores its open panel, draft and running task');
     await click('ai.strip'); await input('SECOND_SESSION_DRAFT');
-    await click('tabs.tab.1'); await draft('FIRST_SESSION_DRAFT'); await click('ai.collapse'); await absent('ai.panel');
+    await click('tabs.tab.1'); await draft('FIRST_SESSION_DRAFT'); await click('ai.close'); await absent('ai.panel');
     await click('tabs.tab.2'); await visible('ai.panel'); await draft('SECOND_SESSION_DRAFT');
     await absent('ai.stop'); await capture('second-open-first-collapsed');
     await h.key('1', {cmd: true}); await absent('ai.panel');
     await h.key('2', {cmd: true}); await visible('ai.panel'); await draft('SECOND_SESSION_DRAFT');
     report.checks.push('collapse is session-local; mouse and keyboard switching restore independent visibility without moving task or draft');
-    await h.resizeWindow(860, 480); await click('ai.collapse'); await absent('ai.panel');
+    await h.resizeWindow(860, 480); await click('ai.close'); await absent('ai.panel');
     await h.key('1', {cmd: true}); await absent('ai.panel'); await click('ai.strip');
     await visible('ai.panel'); await draft('FIRST_SESSION_DRAFT'); await visible('ai.stop');
     await capture('first-open-compact');

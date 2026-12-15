@@ -140,7 +140,7 @@ try {
     if (rejectAuth) assert.equal(JSON.parse(await readFile(join(out, 'peer/auth-rejected.json'), 'utf8')).rejected, true);
     report.status = 'passed';
   } else {
-  await click('ai.collapse');
+  await click('ai.close');
   const row = await visible('sidebar.host');
   assert((await h.clickAt(row.rect.x + 60, row.rect.y + row.rect.h / 2)).ok);
   await h.waitFor(async () => {

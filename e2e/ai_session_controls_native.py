@@ -111,7 +111,7 @@ try:
  assert requests[0]['messages'][-1]['content']=='FIRST_LINE\n第二行'
  print('phase: multiline submit passed',flush=True)
  report['multiline']='Shift+Return inserts one newline without submitting; Return sends both lines'
- click('ai.collapse');click('terminal.input');text('@');visible('terminal.commands');text('grp SessionFix');key('right');time.sleep(.1);key('return');visible('groups.workspace')
+ click('ai.close');click('terminal.input');text('@');visible('terminal.commands');text('grp SessionFix');key('right');time.sleep(.1);key('return');visible('groups.workspace')
  click('ai.strip');click('ai.prompt');text('GROUP_REASONING_TEST');key('return')
  print('phase: group message submitted',flush=True)
  wait(group_started.is_set)

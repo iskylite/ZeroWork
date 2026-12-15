@@ -43,7 +43,7 @@ try{
    await capture('bubble',['ai.panel','ai.message.user.bubble','ai.response','ai.strip.lip']);
    const bubble=await visible('ai.message.user.bubble');assert(bubble.rect.w>0&&bubble.rect.w<=429.5,'bubble preserves 75% width limit');
    await click('ai.composer.permission');await visible('ai.permission.menu');await capture('popover',['ai.permission.menu']);await h.key('Escape');
-   await click('ai.collapse');await click('toolbar.settings');await click('settings.nav.ai');
+   await click('ai.close');await click('toolbar.settings');await click('settings.nav.ai');
    await visible('settings.ai.provider.0.header');
    if(!(await h.query('settings.ai.provider.0.endpoint')).some(shown))await click('settings.ai.provider.0.header');
    await visible('settings.ai.provider.0.endpoint');

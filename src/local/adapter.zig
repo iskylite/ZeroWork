@@ -858,9 +858,8 @@ pub const LocalAdapter = struct {
         if (!entry.mutex.tryLock()) return error.WorkerBusy;
         defer entry.mutex.unlock();
         const execution = if (entry.execution) |*value| value else return error.IntegrationUnavailable;
-        const was_submitted = execution.snapshot.submit_sent;
         try execution.revoke(grant, takeover, nowMs());
-        if (!takeover and was_submitted) {
+        if (!takeover and execution.snapshot.state == .running and execution.snapshot.process == null) {
             entry.execution_interrupt_requested = true;
             entry.execution_interrupt_deadline = nowMs() + 2000;
         }
@@ -1364,16 +1363,6 @@ fn run(entry: *Entry) void {
             if (closing) bridge.revoke(.integration_lost) else if (entry.pid) |pid| bridge.poll(pid, nowMs());
             if (before != bridge.last_received or was_pending != (bridge.pending != null) or was_hello != bridge.hello or was_disabled != bridge.disabled) @import("../platform/presentation_wakeup.zig").notify();
         }
-        if (entry.execution_interrupt_requested) {
-            // A private preexec event can precede the external process's
-            // foreground-group installation. Retry only a known-unsent local
-            // interrupt request, never an acknowledged signal or Ctrl+C write.
-            const interrupted = if (entry.process) |*process| if (process.process) |native_process| native.zw_local_interrupt_foreground(native_process) == 1 else false else false;
-            if (interrupted) entry.execution_interrupt_requested = false else if (nowMs() >= entry.execution_interrupt_deadline) {
-                entry.execution_interrupt_requested = false;
-                if (entry.execution) |*execution| execution.snapshot.failure = "InterruptUnconfirmed";
-            }
-        }
         if (entry.execution) |*execution| {
             if (closing) {
                 if (execution.observationGrant() != null or execution.lease.holder != null) execution.fail("SessionClosed", false);
@@ -1381,6 +1370,24 @@ fn run(entry: *Entry) void {
             registerNativeAiSubmission(entry);
             advanceExecution(entry);
             settleFailedExecution(entry);
+        }
+        if (entry.execution_interrupt_requested) {
+            // Observe the private finish first: a foreground that already
+            // ended must never receive a late Ctrl+C at the prompt. Retry only
+            // a known-unsent local interrupt request; never an acknowledged
+            // signal or Ctrl+C write.
+            const running = if (entry.execution) |*execution| execution.snapshot.state == .running and execution.snapshot.process == null else false;
+            if (!running) {
+                entry.execution_interrupt_requested = false;
+            } else {
+                // A private preexec event can precede the external process's
+                // foreground-group installation.
+                const interrupted = if (entry.process) |*process| if (process.process) |native_process| native.zw_local_interrupt_foreground(native_process) == 1 else false else false;
+                if (interrupted) entry.execution_interrupt_requested = false else if (nowMs() >= entry.execution_interrupt_deadline) {
+                    entry.execution_interrupt_requested = false;
+                    if (entry.execution) |*execution| execution.snapshot.failure = "InterruptUnconfirmed";
+                }
+            }
         }
         if (closing) {
             if (entry.pty_transfer.active()) {

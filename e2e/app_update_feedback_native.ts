@@ -58,7 +58,7 @@ try{
  checks.push('Ended history draft does not block; deleting every listed AI conversation with a draft through native UI then installing reaches normal confirmation without force');
  // Confirm force really enters the normal snapshot/close coordinator, then cancel
  // while an isolated PTY is still releasing. No installer can be reached here.
- if((await h.query('ai.collapse')).some(shown))await click('ai.collapse');
+ if((await h.query('ai.close')).some(shown))await click('ai.close');
  await click('terminal.surface');await h.type_("trap '' HUP TERM; while :; do sleep 1; done");await h.key('return');await h.sleep(200);
  await click('ai.strip');await click('ai.prompt');await h.type_('FORCE_INSTALL_DRAFT');
  await route('open');await click('update.primary');await h.waitFor(async()=> (await route()).can_force||null);

@@ -44,6 +44,7 @@ pub fn title(name: []const u8) ?[]const u8 {
         .{ "host.create_host", "保存新主机" },
         .{ "host.upload_file", "上传文件" },
         .{ "host.download_file", "下载文件" },
+        .{ "host.list_transfers", "列出传输任务" },
         .{ "host.get_transfer", "查询传输进度" },
         .{ "host.wait_transfer", "等待文件传输" },
         .{ "host.cancel_transfer", "取消文件传输" },

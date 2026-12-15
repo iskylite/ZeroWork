@@ -45,7 +45,7 @@ try{
  await click('ai.strip');await capture('opened');
  await click('ai.maximize');await capture('maximized',true);
  await click('ai.maximize');await capture('restored');
- await click('ai.collapse');await click('ai.strip');await h.resizeWindow(1000,700);await capture('reopened-compact',false,false);
+ await click('ai.close');await click('ai.strip');await h.resizeWindow(1000,700);await capture('reopened-compact',false,false);
  const prompt=await visible('ai.prompt');await h.clickAt(prompt.rect.x+30,prompt.rect.y+20);await h.type_('KVM layout draft');assert.equal((await h.inputState('ai.prompt')).buffer,'KVM layout draft');
  assert((await h.request('POST','/zerowork/windows',{action:'quit'})).ok);
  const quitStarted=performance.now();while(app.exitCode===null&&app.signalCode===null&&performance.now()-quitStarted<15000){

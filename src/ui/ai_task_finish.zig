@@ -322,6 +322,23 @@ pub const Controller = struct {
         };
         return if (latest) |task| projected(task) else null;
     }
+    /// Read one task's visible projection for a rendered turn. Completion
+    /// notices stay tied to their own turn but still expire or yield to a
+    /// newer task exactly like the conversation-level query.
+    pub fn visibleSnapshotForTask(self: *Controller, task_id: identity.TaskId, conversation: identity.ConversationId, now_ns: i128) ?Snapshot {
+        const task = self.find(task_id) orelse return null;
+        if (!task.context.conversation_id.eql(conversation)) return null;
+        const snapshot = projected(task);
+        if (snapshot.completion_notice_until_ns) |deadline| {
+            var latest: ?*Task = null;
+            for (self.tasks.items) |*candidate| if (candidate.context.conversation_id.eql(conversation) and (latest == null or candidate.order > latest.?.order)) {
+                latest = candidate;
+            };
+            if (latest == null or snapshot.sequence != latest.?.order or now_ns >= deadline) return null;
+        }
+        if (!snapshot.visible) return null;
+        return snapshot;
+    }
     /// Bounded read-only projection in registration order. Completion notices
     /// belong to the latest task; older tasks can still need controls.
     pub fn snapshotsForConversation(self: *Controller, conversation: identity.ConversationId, now_ns: i128, buffer: []Snapshot) ![]Snapshot {
@@ -415,12 +432,16 @@ pub const Controller = struct {
     /// revalidates ownership before touching resources or showing native close.
     pub fn decide(self: *Controller, task_id: identity.TaskId, revision: u64, decision: Decision) !void {
         const task = self.find(task_id) orelse return error.NotFound;
-        if (task.phase != .choice or task.revision != revision) return error.ScopeChanged;
+        const explicit_retained_close = task.phase == .retained and decision == .close;
+        if ((task.phase != .choice and !explicit_retained_close) or task.revision != revision) return error.ScopeChanged;
         if (task.decision != null) return error.OperationBusy;
         task.selection.clearRetainingCapacity();
-        for (task.resources.items) |resource| if (resource.ownership == .created_task and resource.retention == .ask and resource.state != .closed and resource.state != .failed and resource.state != .cancelled) {
+        for (task.resources.items) |resource| {
+            const eligible: bool = if (explicit_retained_close) (resource.ownership == .created_task and resource.retention != .keep) else (resource.ownership == .created_task and resource.retention == .ask);
+            if (!eligible or resource.state == .closed or resource.state == .failed or resource.state == .cancelled) continue;
             try task.selection.append(self.allocator, .{ .handle = resource.handle, .ownership_revision = resource.ownership_revision });
-        };
+        }
+        if (task.selection.items.len == 0) return error.ScopeChanged;
         task.decision = decision;
         task.close_cursor = 0;
         task.close_presented = false;
@@ -492,7 +513,7 @@ pub const Controller = struct {
                 continue;
             };
             if (!entry.request.context.task_id.eql(task.context.task_id) or entry.snapshot.ownership != .created_task or entry.snapshot.ownership_revision != selected.ownership_revision) {
-                task.feedback = "终端所有权已变化，已保留该终端";
+                task.feedback = "终端状态已变化，未关闭该终端。";
                 task.close_cursor += 1;
                 task.close_presented = false;
                 continue;
@@ -508,7 +529,7 @@ pub const Controller = struct {
             }
             if (state.lifecycle == .cleanup_unknown) {
                 task.phase = .cleanup_pending;
-                task.feedback = "尚未标记为已清理。";
+                task.feedback = "还未确认终端是否关闭，请稍后查看。";
                 task.decision = null;
                 return;
             }
@@ -523,7 +544,7 @@ pub const Controller = struct {
             if (state.close_operation != null or tab.closing or app.workspace.confirming_id == tab.tab_id) return;
             if (task.close_presented) {
                 task.phase = .choice;
-                task.feedback = "已取消关闭，任务会话仍保留";
+                task.feedback = "已取消关闭，终端保持打开。";
                 task.decision = null;
                 return;
             }
@@ -610,7 +631,7 @@ pub const Controller = struct {
                     // The execution controller's accepted exact target invokes
                     // Backend.handedToUser. Queue admission must not hand over
                     // unrelated idle resources or pre-change its fenced scope.
-                    task.feedback = "已请求接管；输入释放前仍由执行器保护";
+                    task.feedback = "已请求接管，等待当前命令释放输入。";
                 } else {
                     app.cancelOwnedTask(task.context.task_id);
                     source.stop(source.context, task.context) catch {
@@ -618,7 +639,7 @@ pub const Controller = struct {
                         continue;
                     };
                     task.stop_sent = true;
-                    task.feedback = "已请求停止，正在等待真实执行与输入释放";
+                    task.feedback = "已请求停止，正在等待命令结束。";
                 }
                 task.pending_control = null;
             }
@@ -651,12 +672,12 @@ pub const Controller = struct {
                                 task.takeover_requested = false;
                                 task.takeover_sent = false;
                                 task.pending_target = null;
-                                task.feedback = "终端输入已交给用户；AI 回合继续，可只读原执行或使用其他终端";
+                                task.feedback = "已把终端输入交给你，AI 仍会继续运行。";
                             } else if (input_state.terminal and !input_state.input_handed_off) {
                                 task.takeover_requested = false;
                                 task.takeover_sent = false;
                                 task.pending_target = null;
-                                task.feedback = "原执行已结束，接管未生效；请重新选择当前终端";
+                                task.feedback = "命令已结束，接管未生效；如需操作请重新选择终端。";
                             }
                         }
                     }
@@ -786,19 +807,19 @@ pub const View = struct {
         self.resources.meta.ownership.meta.test_id = "ai.task_finish.resources";
         try scroll.content.appendChild(cx.allocator, self.resources);
         try body.appendChild(cx.allocator, scroll.container);
-        self.detail = try ui.textStyled(cx, styles.secondary, "原会话与会话组保持打开");
+        self.detail = try ui.textStyled(cx, styles.secondary, "");
         self.detail.setStyleInline(cx.allocator, .{ .width = .fill(), .flex_shrink = 0 });
         self.detail.meta.ownership.meta.test_id = "ai.task_finish.detail";
         try body.appendChild(cx.allocator, self.detail);
         self.actions = try ui.box(cx, .{ .direction = .row, .align_items = .center, .gap = 8, .flex_shrink = 0 }, .{});
         try self.header.appendChild(cx.allocator, self.actions);
-        self.keep_button = try ui.widgets.Button(.{ .label = "交给我保留", .variant = .secondary, .base_style = self.keep_style, .disabled = self.disabled, .on_click = cx.on(View, self, keep) }).mount(scope, cx);
+        self.keep_button = try ui.widgets.Button(.{ .label = "保留终端", .variant = .secondary, .base_style = self.keep_style, .disabled = self.disabled, .on_click = cx.on(View, self, keep) }).mount(scope, cx);
         self.keep_button.meta.ownership.meta.test_id = "ai.task_finish.keep";
-        self.close_button = try ui.widgets.Button(.{ .label = "关闭任务会话", .variant = .secondary, .base_style = self.close_style, .disabled = self.disabled, .on_click = cx.on(View, self, close) }).mount(scope, cx);
+        self.close_button = try ui.widgets.Button(.{ .label = "关闭终端", .variant = .secondary, .base_style = self.close_style, .disabled = self.disabled, .on_click = cx.on(View, self, close) }).mount(scope, cx);
         self.close_button.meta.ownership.meta.test_id = "ai.task_finish.close";
         try self.actions.appendChild(cx.allocator, self.keep_button);
         try self.actions.appendChild(cx.allocator, self.close_button);
-        self.stop_button = try ui.widgets.Button(.{ .label = "停止执行", .variant = .secondary, .base_style = self.keep_style, .disabled = self.disabled, .on_click = cx.on(View, self, stop) }).mount(scope, cx);
+        self.stop_button = try ui.widgets.Button(.{ .label = "停止命令", .variant = .secondary, .base_style = self.keep_style, .disabled = self.disabled, .on_click = cx.on(View, self, stop) }).mount(scope, cx);
         self.stop_button.meta.ownership.meta.test_id = "ai.task_finish.stop";
         self.takeover_button = try ui.widgets.Button(.{ .label = "接管终端", .variant = .secondary, .base_style = self.close_style, .disabled = self.disabled, .on_click = cx.on(View, self, takeover) }).mount(scope, cx);
         self.takeover_button.meta.ownership.meta.test_id = "ai.task_finish.takeover";
@@ -936,14 +957,15 @@ pub const View = struct {
         const glyph = if (snapshot.phase == .working or snapshot.phase == .settling or snapshot.phase == .closing) ui.icons.clock else if (snapshot.phase == .cleanup_pending) ui.icons.circle_help else ui.icons.check;
         if (glyph.icon_id) |id| if (glyph.pickRep(15)) |rep| self.icon.setIcon(.{ .icon_id = id, .rep = rep, .tint = if (snapshot.phase == .working or snapshot.phase == .settling or snapshot.phase == .closing) theme.current().accent else if (snapshot.phase == .cleanup_pending) theme.current().warn_ink else theme.current().ok_ink });
         const title: []const u8 = switch (snapshot.phase) {
-            .working => "执行仍在进行",
-            .settling => "正在收尾",
-            .choice, .finished => "任务已结束",
-            .closing => "正在关闭任务会话",
-            .kept => "已保留任务会话",
-            .retained => "任务会话已保留",
-            .closed => "已清理任务会话",
-            .cleanup_pending => "关闭结果待核实",
+            .working => "命令仍在运行",
+            .settling => "正在等待命令结束",
+            .choice => "如何处理新建的终端",
+            .finished => "任务已结束",
+            .closing => "正在关闭终端",
+            .kept => "已保留终端",
+            .retained => "终端未自动关闭",
+            .closed => "终端已关闭",
+            .cleanup_pending => "正在确认关闭结果",
         };
         try self.title.setTextContent(self.cx.allocator, title);
         var list: std.Io.Writer.Allocating = .init(self.cx.allocator);
@@ -954,10 +976,10 @@ pub const View = struct {
                 try list.writer.writeAll(resource.label());
                 continue;
             }
-            try list.writer.print("{s} · {s}", .{ resource.label(), if (resource.state == .closed) @as([]const u8, "已关闭，记录保留") else if (resource.ownership == .handed_to_user) "已交给用户" else if (resource.state == .closing) "正在关闭" else if (resource.state == .cleanup_pending or resource.state == .failed_cleanup_pending) "关闭结果待核实" else switch (resource.idle) {
-                .confirmed => "已空闲",
-                .active => "仍在使用中",
-                .unknown => "空闲状态尚未确认",
+            try list.writer.print("{s} · {s}", .{ resource.label(), if (resource.state == .closed) @as([]const u8, "已关闭") else if (resource.ownership == .handed_to_user) "已交给你" else if (resource.state == .closing) "正在关闭" else if (resource.state == .cleanup_pending or resource.state == .failed_cleanup_pending) "关闭结果待确认" else switch (resource.idle) {
+                .confirmed => "空闲",
+                .active => "正在运行命令",
+                .unknown => "无法确认是否空闲",
             } });
         }
         if (snapshot.resources.len == 0) {
@@ -984,15 +1006,38 @@ pub const View = struct {
             self.title.setStyle(self.cx.allocator, .width, .fill());
         }
         self.resources_viewport.setStyle(self.cx.allocator, .height, .{ .px = @floatFromInt(@as(usize, @min(@max(@as(usize, 1), snapshot.resources.len), 5)) * 16) });
-        const detail: ?[]const u8 = snapshot.feedback orelse if (snapshot.phase == .working) (if (snapshot.model_done) "模型答复已结束，前台执行继续运行" else null) else if (snapshot.phase == .cleanup_pending) "尚未标记为已清理。" else if (snapshot.remote_effect_unknown) "远端效果未知；原会话与会话组保持打开" else if (snapshot.phase == .choice) "仅处理任务新建的终端，原会话与组保持打开。" else "原会话与会话组保持打开";
+        var closeable_retained = false;
+        var retained_needs_check = false;
+        var retained_has_borrowed = false;
+        if (snapshot.phase == .retained) for (snapshot.resources) |resource| {
+            if (resource.state == .closed or resource.state == .failed or resource.state == .cancelled) continue;
+            if (resource.ownership == .created_task and resource.retention != .keep) {
+                closeable_retained = true;
+                if (resource.idle != .confirmed) retained_needs_check = true;
+            } else if (resource.ownership == .borrowed_user) retained_has_borrowed = true;
+        };
+        const detail: ?[]const u8 = snapshot.feedback orelse switch (snapshot.phase) {
+            .working => if (snapshot.model_done) "AI 已回复，但终端里的命令仍在运行。" else null,
+            .settling => "正在等待命令结束。",
+            .choice => if (snapshot.remote_effect_unknown) "只处理本次任务新建的终端，其他终端不受影响。上一条命令的执行结果无法确认。" else "只处理本次任务新建的终端，其他终端不受影响。",
+            .closing => null,
+            .kept => if (snapshot.remote_effect_unknown) "终端保持打开，但上一条命令的执行结果无法确认。" else null,
+            .retained => if (retained_needs_check) (if (snapshot.remote_effect_unknown)
+                "无法确认终端是否空闲，也无法确认上一条命令是否生效，因此没有自动关闭。请检查后手动关闭。"
+            else
+                "无法确认终端是否空闲，因此没有自动关闭。请检查后手动关闭。") else if (retained_has_borrowed) (if (snapshot.remote_effect_unknown) "原有终端不会自动关闭；上一条命令的执行结果无法确认。" else "原有终端不会自动关闭。") else if (snapshot.remote_effect_unknown) "终端保持打开，但上一条命令的执行结果无法确认。" else "终端保持打开。",
+            .cleanup_pending => "还未确认终端是否关闭，请稍后查看。",
+            .closed => if (snapshot.remote_effect_unknown) "终端已关闭，但上一条命令的执行结果无法确认。" else null,
+            .finished => if (snapshot.remote_effect_unknown) "有命令的执行结果无法确认。" else null,
+        };
         if (detail) |message| try self.detail.setTextContent(self.cx.allocator, message);
         self.detail.setDisplay(if (detail != null) .flex else .none);
         const can_control = snapshot.phase == .working and snapshot.active_executions > 0 and self.callbacks.on_control != null;
         self.keep_button.setDisplay(if (snapshot.phase == .choice) .flex else .none);
-        self.close_button.setDisplay(if (snapshot.phase == .choice) .flex else .none);
+        self.close_button.setDisplay(if (snapshot.phase == .choice or closeable_retained) .flex else .none);
         self.stop_button.setDisplay(if (can_control) .flex else .none);
         self.takeover_button.setDisplay(if (can_control and self.target_count > 0) .flex else .none);
-        self.actions.setDisplay(if (snapshot.phase == .choice or can_control) .flex else .none);
+        self.actions.setDisplay(if (snapshot.phase == .choice or closeable_retained or can_control) .flex else .none);
         self.cx.requestRedraw();
     }
     fn choose(self: *View, decision: Decision) void {
@@ -1156,7 +1201,7 @@ test "task finish native choice actions fit compact widths and working has no cl
         snapshot.active_executions = 1;
         snapshot.revision += 1;
         try view.update(snapshot);
-        try std.testing.expectEqualStrings("执行仍在进行", view.title.getText().?.content);
+        try std.testing.expectEqualStrings("命令仍在运行", view.title.getText().?.content);
         try std.testing.expect(view.close_button.style.display == .none);
         try std.testing.expect(view.keep_button.style.display == .none);
         for ([_]Control{ .stop, .takeover }) |action| {
@@ -1289,4 +1334,45 @@ test "task finish history does not impose a lifetime task quota" {
         try std.testing.expect(controller.snapshotFor(context) != null);
     }
     try std.testing.expectEqual(@as(usize, 256), controller.tasks.items.len);
+}
+
+test "task finish visible snapshot follows the owning turn and expiry" {
+    const a = std.testing.allocator;
+    var controller = Controller.init(a);
+    defer controller.deinit();
+    const context: host.Context = .{ .conversation_id = .generate(), .task_id = .generate(), .binding = .{ .session = 1 }, .binding_revision = 1, .grant_revision = 1 };
+    try controller.registerTask(context);
+    const task = controller.find(context.task_id).?;
+    try task.resources.append(a, .{ .handle = .{ .session_id = @fromBackingInt(7), .generation = 1 }, .ownership_revision = 1, .ownership = .created_task, .retention = .auto_idle, .state = .ready });
+    task.phase = .retained;
+    const shown_at = @as(i128, 10);
+    task.updateCompletionNotice(shown_at);
+    const expires_at = shown_at + completion_notice_duration_ns;
+    try std.testing.expect(controller.visibleSnapshotForTask(context.task_id, context.conversation_id, expires_at - 1) != null);
+    try std.testing.expect(controller.visibleSnapshotForTask(context.task_id, context.conversation_id, expires_at) == null);
+    try std.testing.expect(controller.visibleSnapshotForTask(context.task_id, .generate(), expires_at - 1) == null);
+
+    var next = context;
+    next.task_id = .generate();
+    try controller.registerTask(next);
+    try std.testing.expect(controller.visibleSnapshotForTask(context.task_id, context.conversation_id, expires_at - 1) == null);
+}
+
+test "task finish retained state only closes owned open terminals" {
+    const a = std.testing.allocator;
+    var controller = Controller.init(a);
+    defer controller.deinit();
+    const context: host.Context = .{ .conversation_id = .generate(), .task_id = .generate(), .binding = .{ .session = 1 }, .binding_revision = 1, .grant_revision = 1 };
+    try controller.registerTask(context);
+    const task = controller.find(context.task_id).?;
+    task.phase = .retained;
+    task.revision = 9;
+    try task.resources.append(a, .{ .handle = .{ .session_id = @fromBackingInt(7), .generation = 1 }, .ownership_revision = 3, .ownership = .created_task, .retention = .auto_idle, .state = .ready, .idle = .unknown });
+    try task.resources.append(a, .{ .handle = .{ .session_id = @fromBackingInt(8), .generation = 1 }, .ownership_revision = 1, .ownership = .borrowed_user, .retention = .auto_idle, .state = .ready, .idle = .unknown });
+    try task.resources.append(a, .{ .handle = .{ .session_id = @fromBackingInt(9), .generation = 1 }, .ownership_revision = 1, .ownership = .created_task, .retention = .keep, .state = .ready, .idle = .unknown });
+    try std.testing.expectError(error.ScopeChanged, controller.decide(context.task_id, 9, .keep));
+    try controller.decide(context.task_id, 9, .close);
+    try std.testing.expectEqual(@as(usize, 1), task.selection.items.len);
+    try std.testing.expectEqual(@as(u64, 7), @backingInt(task.selection.items[0].handle.session_id));
+    try std.testing.expectEqual(@as(u64, 3), task.selection.items[0].ownership_revision);
 }

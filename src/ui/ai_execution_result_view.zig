@@ -176,10 +176,19 @@ pub fn mount(cx: *ui.Cx, scope: *ui.Scope, store: *facts.Store, record: *facts.R
         try (if (recording_only) collection.content else scroll.content).appendChild(cx.allocator, reason);
     }
     if (projection.stop_requested or projection.input_handed_off or projection.recording_failed) {
-        const effect = try ui.textStyled(cx, S.text, if (projection.recording_failed) "终端记录保存失败，可查看原终端。" else if (projection.input_handed_off) "输入权已交给用户；当前命令与输出观察可继续。" else if (projection.process != null and projection.process.?.foreground_finished) "已请求停止，前台命令已结束。" else "已请求停止；尚未确认前台结束或输入权释放。");
+        const effect = try ui.textStyled(cx, S.text, if (projection.recording_failed) "终端记录保存失败，可查看原终端。" else if (projection.stop_requested and projection.process != null and projection.process.?.foreground_finished) "已请求停止，前台命令已结束。" else if (projection.stop_requested) "已请求停止；正在等待真实结束回执。" else if (projection.input_handed_off) "输入权已交给用户；当前命令与输出观察可继续。" else "已请求停止；尚未确认前台结束或输入权释放。");
         effect.meta.ownership.meta.test_id = "ai.execution.result.effect";
         effect.setStyleInline(cx.allocator, .{ .width = .fill(), .min_width = 0, .flex_shrink = 0 });
         try scroll.content.appendChild(cx.allocator, effect);
+    }
+    if (projection.effectLabel()) |label| {
+        const effect_state = if (projection.effect_state == .partial_possible or projection.effect_state == .unknown)
+            try ui.textStyled(cx, S.warning, label)
+        else
+            try ui.textStyled(cx, S.metadata, label);
+        effect_state.meta.ownership.meta.test_id = "ai.execution.result.effect_state";
+        effect_state.setStyleInline(cx.allocator, .{ .width = .fill(), .min_width = 0, .flex_shrink = 0 });
+        try scroll.content.appendChild(cx.allocator, effect_state);
     }
     var process_buffer: [128]u8 = undefined;
     if (try projection.processLabel(&process_buffer)) |process_text| {

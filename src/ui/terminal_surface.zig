@@ -1703,7 +1703,7 @@ pub const Surface = struct {
                     self.cx.allocator.free(bytes);
                 }
                 _ = self.pending.orderedRemove(0);
-                self.showError(err);
+                if (!input.isSilentBlockedInputError(err)) self.showError(err);
                 self.force_snapshot = true;
                 continue;
             };

@@ -126,7 +126,7 @@ default=true
             if (state === 'failed') await visible('ai.recovery');
             await measure('ai-' + state, 'ai.message.user.row');
         }
-        await click('ai.collapse');
+        await click('ai.close');
         await connect('Idle failed SSH');
         await h.waitFor(async () => (await h.query('connection.progress.close')).find((n: any) => shown(n) && !n.disabled) ?? null, 30000);
         await measure('connection-failed-visible', 'connection.progress');

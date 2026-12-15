@@ -5,7 +5,10 @@
 //!
 //! 线程模型：每个引擎只有一个 IO owner，所有冻结的 Session/SFTP 调用
 //! 都由该线程执行。多个 Job 各自保存句柄、offset 和稳定 buffer；每轮最多
-//! 32 KiB、一次远端 read/write，完整 blocking API 返回后才换 Job。
+//! 256 KiB、一次远端 read/write，完整 blocking API 返回后才换 Job。
+//! 上传使用滑动缓冲：每个 ACK 确认的前缀立即移除并补入新数据，使 libssh2
+//! 在一次 blocking write 内持续排队多个 FXP_WRITE，而不是等整批 ACK 后
+//! 才排空重填。
 //! open() 只深拷贝输入/绑定并入队，不在调用线程执行文件或网络 IO。
 //! owner 自有 std.Io.Threaded；进度通过原子字段发布给 poll/Manager。
 //! 当前适配要求专用 blocking Session，不在同一 SFTP 上下文的 EAGAIN 中
@@ -38,8 +41,11 @@ pub const JobSpec = manager.JobSpec;
 pub const EngineProgress = manager.EngineProgress;
 pub const EngineJobId = manager.EngineJobId;
 
-/// Fair IO turn limit, independent of the frozen logical chunk size.
-pub const chunk_bytes: u32 = 32 * 1024;
+/// Per-turn IO buffer and remote request batch bound, independent of the
+/// frozen logical chunk size. Large enough to keep several 30 KB
+/// FXP_WRITE packets in flight on high-RTT/lossy links; 8x the old 32 KiB
+/// stop-and-wait slice while staying below the 2 MiB job-window budget.
+pub const chunk_bytes: u32 = 256 * 1024;
 /// Previous fixed capacity, retained for compatibility tests; jobs use their own policy.
 pub const window_capacity: u16 = 64;
 const metadata_budget_ns: u64 = 30 * std.time.ns_per_s;
@@ -453,9 +459,10 @@ const Runtime = struct {
         window: ?transfer_window.Window = null,
         chunk: ?transfer_window.Chunk = null,
         chunk_done: usize = 0,
-        buffered: bool = false,
+        // Upload sliding window: bytes at buffer[0..buffer_len] start at the
+        // acknowledged chunk offset and contain unacknowledged sent bytes
+        // followed by newly read bytes waiting to be queued.
         buffer_len: usize = 0,
-        buffer_done: usize = 0,
         fingerprint: ?Fingerprint = null,
         // Fresh uploads hash acknowledged bytes in order; until completion
         // the checkpoint only vouches for bytes the writer acknowledged.
@@ -888,7 +895,7 @@ pub const SftpEngine = struct {
     transport_failed: bool = false,
     io_cursor: usize = 0,
     // One budget per sole IO owner/Session, shared by all accepted jobs.
-    pacing: PacingBudget = .{},
+    pacing: PacingBudget = .{ .capacity = chunk_bytes },
     mutex: SpinMutex = .{},
     next_id: EngineJobId = 1,
     jobs: std.ArrayList(*Job) = .empty,
@@ -2040,7 +2047,7 @@ pub const SftpEngine = struct {
                     // window, so discard the old window's chunk cursor too.
                     file.chunk = null;
                     file.chunk_done = 0;
-                    file.buffered = false;
+                    file.buffer_len = 0;
                     file.skipped = 0;
                     file.window = try transfer_window.Window.init(file.size, try window_policy.chunkBytes(job.spec.chunk_kb), job.spec.window_chunks);
                     rt.phase = .target_stat;
@@ -2067,7 +2074,7 @@ pub const SftpEngine = struct {
                 file.offset = file.resume_offset;
                 file.chunk = null;
                 file.chunk_done = 0;
-                file.buffered = false;
+                file.buffer_len = 0;
                 file.skipped = 0;
                 file.window = try transfer_window.Window.init(file.size, try window_policy.chunkBytes(job.spec.chunk_kb), job.spec.window_chunks);
                 try file.window.?.resumeAt(file.resume_offset);
@@ -2445,30 +2452,36 @@ pub const SftpEngine = struct {
                 return;
             }
             file.chunk_done = 0;
-            file.buffered = false;
+            file.buffer_len = 0;
         }
         const chunk = file.chunk.?;
         const start = file.chunk_done;
         const want = @min(chunk.len - start, file.buffer.len);
         const n: usize = switch (job.spec.direction) {
             .upload => blk: {
-                if (!file.buffered) {
-                    file.buffer_len = want;
-                    file.buffer_done = 0;
-                    const got = try file.local.?.readPositionalAll(io, file.buffer[0..want], chunk.offset + start);
-                    if (got != want) return error.SourceChanged;
-                    file.buffered = true;
+                // Keep the pipe full: libssh2 skips the already-sent prefix of
+                // this buffer itself (offset_sent - offset). Remove only the
+                // newly acknowledged prefix and append more source bytes.
+                const free = file.buffer.len - file.buffer_len;
+                const unread = chunk.len - file.chunk_done - file.buffer_len;
+                if (free > 0 and unread > 0) {
+                    const append = @min(free, unread);
+                    const got = try file.local.?.readPositionalAll(io, file.buffer[file.buffer_len..][0..append], chunk.offset + file.chunk_done + file.buffer_len);
+                    if (got != append) return error.SourceChanged;
+                    file.buffer_len += append;
                 }
+                if (file.buffer_len == 0) return error.SftpWriteFailed;
                 try stopCheckpoint(job);
-                const written = try self.writeRemote(job, file.buffer[file.buffer_done..file.buffer_len]);
-                if (written > file.buffer_len - file.buffer_done) return error.SftpWriteFailed;
+                const written = try self.writeRemote(job, file.buffer[0..file.buffer_len]);
+                if (written == 0 or written > file.buffer_len) return error.SftpWriteFailed;
                 if (file.fingerprint == null) {
                     if (file.upload_hashed != file.offset) return error.InvalidAck;
-                    file.upload_hash.update(file.buffer[file.buffer_done..][0..written]);
+                    file.upload_hash.update(file.buffer[0..written]);
                     file.upload_hashed += written;
                 }
-                file.buffer_done += written;
-                if (file.buffer_done == file.buffer_len) file.buffered = false;
+                const left = file.buffer_len - written;
+                if (left > 0) std.mem.copyForwards(u8, file.buffer[0..left], file.buffer[written..file.buffer_len]);
+                file.buffer_len = left;
                 break :blk written;
             },
             .download => blk: {
@@ -2680,7 +2693,7 @@ pub const SftpEngine = struct {
         try file.window.?.resumeAt(from);
         file.chunk = null;
         file.chunk_done = 0;
-        file.buffered = false;
+        file.buffer_len = 0;
         rt.phase = if (job.spec.direction == .download and from > 0) .skip_remote else .transfer;
     }
 
@@ -3290,7 +3303,7 @@ test "open validates JobSpec like manager semantics" {
 }
 
 test "window resumeAt yields aligned first chunk and tail chunk" {
-    const total: u64 = 100_000;
+    const total: u64 = 3 * @as(u64, chunk_bytes) + 100_000;
 
     // 从第 1 块继续：首块 index=1、offset 对齐、长度为整块。
     var window = try transfer_window.Window.init(total, chunk_bytes, window_capacity);
@@ -3300,7 +3313,7 @@ test "window resumeAt yields aligned first chunk and tail chunk" {
     try std.testing.expectEqual(@as(u64, chunk_bytes), first.offset);
     try std.testing.expectEqual(chunk_bytes, first.len);
 
-    // 从第 3 块继续（尾部）：首块即收尾块，长度为余数 100_000 - 3*32KiB。
+    // 从第 3 块继续（尾部）：首块即收尾块，长度为余数 100_000。
     var tail_window = try transfer_window.Window.init(total, chunk_bytes, window_capacity);
     try tail_window.resumeAt(3 * chunk_bytes);
     const tail = tail_window.next().?;
@@ -3638,7 +3651,7 @@ const OwnerTestService = struct {
         return stat(raw, session, path);
     }
     fn record(self: *OwnerTestService, item: *Slot, size_bytes: usize) void {
-        self.oversize = self.oversize or size_bytes > 32 * 1024;
+        self.oversize = self.oversize or size_bytes > chunk_bytes;
         self.progressed_mask |= @as(u8, 1) << @intCast(item.id);
         if (self.data_count < self.data_turns.len) self.data_turns[self.data_count] = item.id;
         self.data_count += 1;
@@ -4555,6 +4568,35 @@ test "sftp engine safe resume downloads and uploads partial first chunk using ex
     }
 }
 
+test "sftp upload sliding window streams a logical chunk larger than the IO buffer" {
+    var local = std.testing.tmpDir(.{});
+    defer local.cleanup();
+    var remote = std.testing.tmpDir(.{});
+    defer remote.cleanup();
+    const directory = try local.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
+    defer std.testing.allocator.free(directory);
+    const bytes = resumeBytes();
+    try local.dir.writeFile(std.testing.io, .{ .sub_path = "a", .data = &bytes });
+    var peer: ResumePeer = .{ .dir = remote.dir, .block_at = null };
+    const engine = try SftpEngine.init(std.testing.allocator);
+    defer {
+        peer.unblock();
+        engine.deinit();
+    }
+    var session: ssh_session.Session = .{};
+    engine.attachSession(&session);
+    peer.bind(engine);
+    _ = try engine.open(.{ .direction = .upload, .sources = &.{"a"}, .remote_dir = "/remote", .local_dir = directory, .chunk_kb = 512, .window_chunks = 1, .md5_check = true });
+    try awaitWorker(&engine.owner_done);
+    const job = engine.jobs.items[0];
+    try std.testing.expectEqual(manager.EngineState.succeeded, engineStateOf(job.state.load(.acquire)));
+    try std.testing.expectEqual(manager.JobCleanup.released, SftpEngine.cleanupOf(job));
+    try std.testing.expectEqual(.passed, job.verification.get().value.?.state);
+    try expectFileBytes(remote.dir, "a", &bytes);
+    try std.testing.expect(!peer.oversize.load(.acquire));
+    try std.testing.expect(!peer.caller_io.load(.acquire));
+}
+
 test "sftp fresh upload writes before a full source fingerprint and resumes its acknowledged hash" {
     var local = std.testing.tmpDir(.{});
     defer local.cleanup();
@@ -5430,8 +5472,9 @@ test "sftp engine paused MD5 final block repair retains one repair and revalidat
         defer std.testing.allocator.free(directory);
         const all = resumeBytes();
         const bytes = all[0 .. 2 * chunk_bytes];
+        const final_block = lastBlockOffset(bytes.len, 32 * 1024);
         if (direction == .download) try remote.dir.writeFile(std.testing.io, .{ .sub_path = "a", .data = bytes }) else try local.dir.writeFile(std.testing.io, .{ .sub_path = "a", .data = bytes });
-        var peer: ResumePeer = .{ .dir = remote.dir, .block_purpose = .repair, .block_preserve_write = true, .block_at = chunk_bytes + 4093, .corrupt_offsets = .{ 2 * chunk_bytes - 8, null } };
+        var peer: ResumePeer = .{ .dir = remote.dir, .block_purpose = .repair, .block_preserve_write = true, .block_at = final_block + 4093, .corrupt_offsets = .{ bytes.len - 8, null } };
         const engine = try SftpEngine.init(std.testing.allocator);
         defer {
             peer.unblock();
@@ -5449,8 +5492,8 @@ test "sftp engine paused MD5 final block repair retains one repair and revalidat
         try std.testing.expectEqual(manager.EngineState.paused, engineStateOf(paused.state.load(.acquire)));
         const partial = paused.verification.get().value.?;
         try std.testing.expectEqual(@as(u8, 1), partial.repair_count);
-        try std.testing.expectEqual(@as(u64, chunk_bytes), partial.repair_start.?);
-        try std.testing.expect(partial.repair_end.? > chunk_bytes and partial.repair_end.? < 2 * chunk_bytes);
+        try std.testing.expectEqual(final_block, partial.repair_start.?);
+        try std.testing.expect(partial.repair_end.? > final_block and partial.repair_end.? < bytes.len);
         try std.testing.expect(engine.canResume(first));
         const second = try engine.resumeJob(first);
         try awaitWorker(&engine.owner_done);
@@ -5460,9 +5503,9 @@ test "sftp engine paused MD5 final block repair retains one repair and revalidat
         const verified = done.verification.get().value.?;
         try std.testing.expectEqual(.passed, verified.state);
         try std.testing.expectEqual(@as(u8, 1), verified.repair_count);
-        try std.testing.expectEqual(@as(u64, chunk_bytes), verified.repair_start.?);
-        try std.testing.expectEqual(@as(u64, 2 * chunk_bytes), verified.repair_end.?);
-        try std.testing.expectEqual(@as(u64, 3 * 2 * chunk_bytes), peer.checksum_bytes.load(.acquire));
+        try std.testing.expectEqual(final_block, verified.repair_start.?);
+        try std.testing.expectEqual(@as(u64, bytes.len), verified.repair_end.?);
+        try std.testing.expectEqual(@as(u64, 3 * bytes.len), peer.checksum_bytes.load(.acquire));
         try expectFileBytes(if (direction == .download) local.dir else remote.dir, "a", bytes);
     }
 }
@@ -6246,10 +6289,11 @@ test "sftp configured logical final block controls MD5 repair while IO turns sta
         const verified = done.verification.get().value.?;
         try std.testing.expectEqual(.passed, verified.state);
         try std.testing.expectEqual(@as(u8, 1), verified.repair_count);
-        try std.testing.expectEqual(@as(u64, 48 * 1024), verified.repair_start.?);
+        const final_block = lastBlockOffset(resume_test_size, 48 * 1024);
+        try std.testing.expectEqual(final_block, verified.repair_start.?);
         try std.testing.expectEqual(@as(u64, resume_test_size), verified.repair_end.?);
         try std.testing.expectEqual(@as(u64, 2 * resume_test_size), peer.checksum_bytes.load(.acquire));
-        if (direction == .upload) try std.testing.expectEqual(@as(u64, resume_test_size - 48 * 1024), peer.preserve_bytes.load(.acquire));
+        if (direction == .upload) try std.testing.expectEqual(@as(u64, resume_test_size - final_block), peer.preserve_bytes.load(.acquire));
         try expectFileBytes(if (direction == .download) local.dir else remote.dir, "a", &bytes);
         try std.testing.expect(!peer.oversize.load(.acquire));
         try std.testing.expect(!peer.caller_io.load(.acquire));
@@ -6462,7 +6506,7 @@ test "sftp staged download fault after one destination write retains the exact p
         }
     };
 
-    for (0..64) |_| {
+    for (0..512) |_| {
         if (job.runtime.phase == .transfer) break;
         _ = try engine.advance(io, job);
     }

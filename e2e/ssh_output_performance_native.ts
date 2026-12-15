@@ -132,9 +132,9 @@ try {
         assert(closedTree < openTree, 'closed settings leaves the traversed tree');
         await click('toolbar.settings'); await visible('settings.panel'); await click('settings.close');
         await click('ai.strip'); await click('ai.prompt'); await h.type_('PERFORMANCE_LOCAL_DRAFT');
-        await click('ai.collapse'); await click('ai.strip'); await visible('ai.prompt');
+        await click('ai.close'); await click('ai.strip'); await visible('ai.prompt');
         assert.equal((await h.inputState('ai.prompt')).buffer, 'PERFORMANCE_LOCAL_DRAFT', 'AI draft survives retained detach/reopen');
-        await h.key('a', {cmd: true}); await h.key('backspace'); await click('ai.collapse');
+        await h.key('a', {cmd: true}); await h.key('backspace'); await click('ai.close');
         await click('terminal.input'); await h.key('f', {cmd: true}); await click('terminal.search.query'); await h.type_('AUDIT_SCREEN');
         const searched = await h.waitFor(async () => {const m = await metrics(); return m.search_matches > 0 && !m.search_task_pending ? m : null;}, 30000, 100);
         assert(searched.search_background_scans > 0, 'real Ctrl+F uses background search');

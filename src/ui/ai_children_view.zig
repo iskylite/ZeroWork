@@ -101,6 +101,7 @@ pub const View = struct {
     graph_fingerprint: u64 = 0,
     rounds_fingerprint: u64 = 0,
     decisions_fingerprint: u64 = 0,
+    empty_list: bool = true,
     /// V0.7 §14.2 Board filters: member (#seq), category, ask-only.
     board_filter_member: ?u32 = null,
     board_filter_ask_only: bool = false,
@@ -111,7 +112,7 @@ pub const View = struct {
         const open = try scope.createSignal(bool, false);
         const popup = try ui.widgets.Popover(.{ .open = open, .trigger = .manual, .anchor = .{ .node = button }, .position = .bottom_start, .offset = .{ .static = 6 }, .max_height = 440, .close_on_escape = true, .close_on_outside_click = true, .flip = true, .shift_main_axis = true, .viewport_padding = 8 }).mount(scope, cx);
         popup.wrapper.setStyleInline(cx.allocator, .{ .position = .absolute, .width = .{ .px = 0 }, .height = .{ .px = 0 } });
-        popup.chrome.setStyleInline(cx.allocator, S.panel(cx.tokens, cx.viewport));
+        popup.chrome.setStyleInline(cx.allocator, S.panelSized(cx.tokens, cx.viewport, true));
         popup.chrome.meta.ownership.meta.test_id = "ai.children.panel";
         const heading = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 32 }, .direction = .row, .align_items = .center, .gap = 8, .padding = .{ .left = 4, .right = 4 }, .flex_shrink = 0 }, .{});
         heading.meta.ownership.meta.test_id = "ai.children.heading";
@@ -223,6 +224,10 @@ pub const View = struct {
         self.fingerprint = 0;
         self.cx.requestRedraw();
     }
+    fn applyPanelWidth(self: *View) void {
+        const compact = self.empty_list and self.tabs.style.display == .none and self.stall_task == null and self.page == .members;
+        self.chrome.setStyleInline(self.cx.allocator, S.panelSized(self.cx.tokens, self.viewport, compact));
+    }
     /// V0.7 §12.2/§14.4: show or clear the level-2 stall banner.
     pub fn setStallTask(self: *View, task: ?id.TaskId) void {
         const banner = self.stall_banner orelse return;
@@ -231,6 +236,7 @@ pub const View = struct {
         if ((previous == null) == (task == null)) return;
         banner.setDisplay(if (task != null) .flex else .none);
         self.scroll.container.setStyleInline(self.cx.allocator, S.panelBody(self.viewport, task != null, self.page == .rounds));
+        self.applyPanelWidth();
     }
     fn tabState(tab_scope: *ui.Scope, view: *View, page: Page) !*TabPick {
         return tab_scope.createState(TabPick, .{ .view = view, .page = page });
@@ -268,6 +274,7 @@ pub const View = struct {
             .graph => !graph,
             .rounds => !rounds,
         }) self.selectPage(.members);
+        self.applyPanelWidth();
     }
 
     fn applyPageVisibility(self: *View) void {
@@ -581,22 +588,25 @@ pub const View = struct {
     /// Historical lists may show another parent's children. The header badge
     /// continues to describe only the currently displayed main conversation.
     pub fn updateWithCount(self: *View, entries: []const projection.Entry, running_count: ?usize) !void {
-        if (!std.meta.eql(self.viewport, self.cx.viewport)) {
+        const viewport_changed = !std.meta.eql(self.viewport, self.cx.viewport);
+        const theme_changed = !std.meta.eql(self.painted_colors, theme.current());
+        const empty_changed = (entries.len == 0) != self.empty_list;
+        self.empty_list = entries.len == 0;
+        if (viewport_changed) {
             self.viewport = self.cx.viewport;
             self.graph_dialog.setStyleInline(self.cx.allocator, .{ .width = .{ .px = @max(0, self.viewport.width - 24) }, .height = .{ .px = @max(0, self.viewport.height - 24) } });
-            self.chrome.setStyleInline(self.cx.allocator, S.panel(self.cx.tokens, self.viewport));
             self.scroll.container.setStyleInline(self.cx.allocator, S.panelBody(self.viewport, self.stall_task != null, self.page == .rounds));
             self.graph_fingerprint = 0;
         }
-        if (!std.meta.eql(self.painted_colors, theme.current())) {
+        if (theme_changed) {
             self.painted_colors = theme.current();
-            self.chrome.setStyleInline(self.cx.allocator, S.panel(self.cx.tokens, self.viewport));
             self.applyPageVisibility();
             Header.repaintCountBadge(self.cx, self.badge);
             self.badge.setTextColor(theme.current().danger_ink);
             self.graph_fingerprint = 0;
             for (self.rows.items) |row| row.repaint();
         }
+        if (viewport_changed or theme_changed or empty_changed) self.applyPanelWidth();
         var count: usize = 0;
         var active_count: usize = 0;
         var hash = std.hash.Wyhash.init(0);
@@ -678,7 +688,11 @@ pub const View = struct {
             self.cx.detachChild(self.content, node);
             self.cx.destroyDetached(node);
         }
-        if (entries.len == 0) try self.content.appendChild(self.cx.allocator, try ui.textStyled(self.cx, S.secondary, "暂无子智能体"));
+        if (entries.len == 0) {
+            const empty_note = try ui.textStyled(self.cx, S.secondary, "暂无子智能体");
+            empty_note.setStyleInline(self.cx.allocator, .{ .padding = .{ .left = 4, .right = 4 } });
+            try self.content.appendChild(self.cx.allocator, empty_note);
+        }
         const grouped = entries.len > 1 and entries[0].group != entries[entries.len - 1].group;
         var group: ?projection.Group = null;
         for (entries) |entry| {

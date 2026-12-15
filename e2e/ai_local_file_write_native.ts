@@ -507,7 +507,7 @@ async function clickNode(node: any) {
 }
 
 async function collapseGroupPanel() {
-  const control = (await h.query('ai.collapse')).find(shown);
+  const control = (await h.query('ai.close')).find(shown);
   if (!control) return;
   await clickNode(control);
   await h.waitFor(async () => !(await h.query('ai.prompt')).some(shown) || null, 15000);

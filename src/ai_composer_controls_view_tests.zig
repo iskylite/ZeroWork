@@ -992,6 +992,12 @@ test "AI composer execution mode selects effective default without duplicate inh
     try std.testing.expectEqual(@as(f32, 296), menu.globalRect().w);
     try std.testing.expect(find(menu, "ai.execution.inherit") == null);
     try std.testing.expect(find(menu, "ai.execution.isolated_exec").?.behavior.interaction.a11y.?.selected);
+    const controls_view = @import("ui/ai_composer_controls_view.zig");
+    for (0..4) |index| {
+        const mode: config.ExecutionMode = @fromBackingInt(@intCast(index));
+        try std.testing.expectEqual(ui.icons.get(controls_view.executionModeIcon(mode)).?.icon_id.?, f.view.execution_glyphs[index].getIcon().?.icon_id);
+        try std.testing.expectApproxEqAbs(@as(f32, if (mode == .isolated_exec) 1 else 0), f.view.execution_checks[index].getOpacity(), 0.001);
+    }
     try std.testing.expect(hasText(f.view.retention_select.trigger, "每次询问"));
     f.enter(find(menu, "ai.execution.interactive").?);
     try std.testing.expectEqual(config.ExecutionMode.interactive, f.last.?.action.execution_mode.?);

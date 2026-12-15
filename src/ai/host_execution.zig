@@ -13,11 +13,11 @@ const until_field = "\"until\":{\"type\":\"string\",\"enum\":[\"revision\",\"dec
 const output_fields = "\"output_cursor\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":128,\"description\":\"Use the exact next_cursor string from the previous result.\"},\"max_bytes\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":65536}";
 const default_decision_wait_ms = 5 * std.time.ms_per_min;
 pub const contributions = [_]host.Contribution{
-    tool("run_in_terminal", "Execute the exact approved command in the same authorized, ready terminal and shell. Local private integration and SSH shell events provide different evidence: inspect snapshot.completion_source. shell_reported events are cooperative shell reports, not tamper-proof private receipts. Saves the same-PTY START/END observation interval; output_scope=session_interval and output_attribution describe its limits, never complete exclusive command output. Requires a durable recording barrier and a ready input boundary. Fixed modes and write approvals still apply. Optional wait_ms (suggest 2000 for short commands) waits for a decision in this same call. Returns the real result or original execution_ref; use host.wait_execution with until=decision for ongoing work. wait_interrupted describes only an interrupted observation wait: preserve the original execution and never assume the command was unsent. Provide shell_id and shell_revision together or omit both. For nested shells, both are required; map control.shell_context.id and revision from host.read_terminal (include_control=true) or host.get_session to shell_id and shell_revision, only for the same intended terminal and shell. On ShellContextRequired no command was sent: follow the read-only next_tool hint, then use the observed pair and a fresh request_key only after verifying the intended shell. Do not retry unchanged or switch to a parent shell. Use ordinary ssh/su/bash/zsh/container interactive commands. A shell_switch notice is a candidate, not proof of entry. When the terminal is occupied, occupied_policy selects the behavior: wait (default) waits up to 30 seconds for the same terminal and shell, revalidates its authority, and then requests command approval; new_session returns the next read-only discovery or lifecycle approval step without creating a session; reject fails immediately with the known occupancy information. A timed-out or interrupted wait has not sent the command. On ShellPromptNotObserved the host recovers the shell automatically within this same call; only when automatic recovery fails, inspect host.read_terminal/host.get_session and use host.attach_shell manually, then submit only the unsent business command. For unknown outcomes read the screen/output and verify results; never invent an exit code or replay effects. After ShellContextExitedWithoutCompletion, use host.get_session to confirm the parent Shell is prompt_ready and input_ready. Use its current shell_id and shell_revision for a new command on that parent. The child result stays unknown. Do not repeat failed execution until readiness or shell context changes. IntegrationUnavailable writes no command. Never replay an unknown outcome with a new request_key.", "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"session_ref\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":128},\"command\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":65534},\"shell_id\":{\"type\":\"string\",\"minLength\":32,\"maxLength\":32},\"shell_revision\":{\"type\":\"integer\",\"minimum\":0},\"occupied_policy\":{\"type\":\"string\",\"enum\":[\"wait\",\"new_session\",\"reject\"]}," ++ key_field ++ "," ++ wait_fields ++ "},\"required\":[\"session_ref\",\"command\",\"request_key\"]}"),
+    tool("run_in_terminal", "Execute the exact approved command in the same authorized, ready terminal and shell. Local private integration and SSH shell events provide different evidence: inspect snapshot.completion_source. shell_reported events are cooperative shell reports, not tamper-proof private receipts. Saves the same-PTY START/END observation interval; output_scope=session_interval and output_attribution describe its limits, never complete exclusive command output. Requires a durable recording barrier and a ready input boundary. Fixed modes and write approvals still apply. Optional wait_ms (suggest 2000 for short commands) waits for a decision in this same call. Returns the real result or original execution_ref; use host.wait_execution with until=decision for ongoing work. wait_interrupted describes only an interrupted observation wait: preserve the original execution and never assume the command was unsent. Provide shell_id and shell_revision together or omit both. For nested shells, both are required; map control.shell_context.id and revision from host.read_terminal (include_control=true) or host.get_session to shell_id and shell_revision, only for the same intended terminal and shell. On ShellContextRequired no command was sent: follow the read-only next_tool hint, then use the observed pair and a fresh request_key only after verifying the intended shell. Do not retry unchanged or switch to a parent shell. Use ordinary ssh/su/bash/zsh/container interactive commands. A shell_switch notice is a candidate, not proof of entry. When the terminal is occupied, occupied_policy selects the behavior: wait (default) waits up to 30 seconds for the same terminal and shell, revalidates its authority, and then requests command approval; new_session returns the next read-only discovery or lifecycle approval step without creating a session; reject fails immediately with the known occupancy information. A timed-out or interrupted wait has not sent the command. On ShellPromptNotObserved the host recovers the shell automatically within this same call; only when automatic recovery fails, inspect host.read_terminal/host.get_session and use host.attach_shell manually, then submit only the unsent business command. For unknown outcomes read the screen/output and verify results; never invent an exit code or replay effects. effect_state is separate from process completion: not_started means no command bytes were submitted; executed means the approved command reached a known normal end (its ordinary business-effect limits still apply); partial_possible means a submitted command was stopped or ended by interrupt/signal and only part of its changes may exist; unknown means even submission/outcome is unconfirmed. On partial_possible, verify the observed target state read-only before retrying or starting dependent writes; never retry the interrupted command automatically. After ShellContextExitedWithoutCompletion, use host.get_session to confirm the parent Shell is prompt_ready and input_ready. Use its current shell_id and shell_revision for a new command on that parent. The child result stays unknown. Do not repeat failed execution until readiness or shell context changes. IntegrationUnavailable writes no command. Never replay an unknown outcome with a new request_key.", "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"session_ref\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":128},\"command\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":65534},\"shell_id\":{\"type\":\"string\",\"minLength\":32,\"maxLength\":32},\"shell_revision\":{\"type\":\"integer\",\"minimum\":0},\"occupied_policy\":{\"type\":\"string\",\"enum\":[\"wait\",\"new_session\",\"reject\"]}," ++ key_field ++ "," ++ wait_fields ++ "},\"required\":[\"session_ref\",\"command\",\"request_key\"]}"),
     tool("get_execution", "Read a previously admitted execution by its original execution_ref. This read uses no new shell command or recording slot. Use next_cursor to read new bytes. output_retained means only previously captured output is available and later progress is unconfirmed. After reconnect use the same reference for old evidence, and an authorized read-only file tool for an existing job log. A new shell prompt or printed marker never proves the old command completed.", "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{" ++ ref_field ++ "," ++ output_fields ++ "},\"required\":[\"execution_ref\"]}"),
     tool("wait_execution", "For an ongoing command, call once with its execution_ref and until=decision, omitting wait_ms. The host waits within the task budget, or up to five minutes when no task deadline is set, for a foreground result, explicit input request, failure, unknown outcome or takeover. Ordinary output stays buffered. Explicit wait_ms requests a shorter bounded observation. Use after_revision with until=revision to wait for a newer revision. If the wait times out or is interrupted, use the returned state and preserve the original execution_ref; do not replay the command or start a shell sleep to check it.", "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{" ++ ref_field ++ "," ++ output_fields ++ "," ++ until_field ++ ",\"after_revision\":{\"type\":\"integer\",\"minimum\":0},\"wait_ms\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":30000}},\"required\":[\"execution_ref\"]}"),
     tool("send_execution_input", "Send input to the current execution using its live input capability, current fence and fresh per-input approval. Supply exactly one of text, key=enter, or host_secret_request=true. Omit the other two fields. controlled_line is a helper-attested consumer; terminal_stream only authorizes ordinary PTY bytes and does not prove which foreground program consumes them or that it is waiting. A written receipt means native write completed, not foreground consumption. Text is a single line of UTF-8, at most 4096 bytes, with no control characters. host_secret_request is supported only by the explicit Local native zerowork_secret_consume sink, which consumes and erases a secret without delivering it to arbitrary programs. Unknown password/OTP consumers require user takeover; never send secrets as text. Use user takeover for unknown input targets, raw/TUI interaction or secrets; never infer input authority from prompt text.", "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{" ++ ref_field ++ "," ++ key_field ++ ",\"text\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":4096},\"key\":{\"type\":\"string\",\"enum\":[\"enter\"]},\"host_secret_request\":{\"type\":\"boolean\",\"enum\":[true],\"description\":\"Set to true only to request the supported native secret collector. Omit when sending text or Enter.\"}},\"required\":[\"execution_ref\",\"request_key\"]}"),
-    tool("stop_execution", "Revoke future AI input for this exact execution and request only its supported foreground interrupt. Release is distinct from process exit; unknown effects stay unknown. This never aborts a shared SSH transport or closes a borrowed terminal.", "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{" ++ ref_field ++ "," ++ key_field ++ "},\"required\":[\"execution_ref\",\"request_key\"]}"),
+    tool("stop_execution", "Revoke future AI input for this exact execution and request only its supported foreground interrupt. A successful stop response is only a request, not proof that the process exited, that the command was interrupted, or that its side effects are settled. Use host.wait_execution with until=decision, or wait_ms here, for the real completion or unknown outcome. Do not describe the command as stopped or cancelled from terminal output or a returned prompt. When the real finish arrives, effect_state separate from process completion reports not_started, executed, partial_possible, or unknown; partial_possible requires read-only verification of the target before retrying or dependent writes. Release is distinct from process exit; unknown effects stay unknown. This never aborts a shared SSH transport or closes a borrowed terminal.", "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{" ++ ref_field ++ "," ++ key_field ++ "," ++ wait_fields ++ "},\"required\":[\"execution_ref\",\"request_key\"]}"),
     tool("attach_shell", @import("shell_attachment.zig").description, @import("shell_attachment.zig").schema),
 };
 fn tool(comptime name: []const u8, description: []const u8, schema: []const u8) host.Contribution {
@@ -242,6 +242,7 @@ const Entry = struct {
     submitted_command: ?[]const u8 = null,
     dispatch_pending: ?execution.Request = null,
     stop_intent: enum { none, stop, takeover } = .none,
+    stop_requested: bool = false,
 };
 /// Wait owns only copied metadata, never an invocation's JSON arena or strings.
 pub const WaitUntil = enum { revision, decision, terminal };
@@ -334,6 +335,7 @@ pub const Controller = struct {
         };
         if (is_stop) {
             _ = try string(invocation.arguments, "request_key");
+            const wait_ms = try integer(invocation.arguments, "wait_ms", 0, 0, 30000);
             const operation = try self.beginJournal(invocation);
             if (!operation.reused) {
                 const record = try self.journal.snapshot(self.allocator, operation);
@@ -346,6 +348,10 @@ pub const Controller = struct {
                 self.requestStop(index, false, now);
                 try self.journal.update(operation, record.revision + 1, .{ .stage = .succeeded, .execution = self.entries.items[index].id });
                 try self.refresh(index, now);
+            }
+            if (wait_ms > 0) {
+                const current = self.entries.items[index].snapshot;
+                if (!waitReady(current, .decision, 0)) return .{ .wait = .{ .until = .decision, .context = invocation.context, .operation_id = invocation.operation_id, .index = index, .after_revision = current.revision, .deadline = now + @as(i64, @intCast(wait_ms)), .output_cursor = 0, .max_bytes = 8192 } };
             }
         } else if (std.mem.eql(u8, invocation.tool_id, "host.send_execution_input")) {
             _ = try string(invocation.arguments, "request_key");
@@ -425,6 +431,7 @@ pub const Controller = struct {
     }
     fn requestStop(self: *Controller, index: usize, takeover_value: bool, now: i64) void {
         const entry = &self.entries.items[index];
+        if (!takeover_value) entry.stop_requested = true;
         if (takeover_value or entry.stop_intent == .none) entry.stop_intent = if (takeover_value) .takeover else .stop;
         self.refresh(index, now) catch {};
     }
@@ -859,7 +866,7 @@ pub const Controller = struct {
             defer self.allocator.free(safe);
             const next_cursor = try std.fmt.allocPrint(self.allocator, "{d}", .{if (output) |value| value.start_cursor + keep else output_cursor});
             defer self.allocator.free(next_cursor);
-            const body = try std.json.Stringify.valueAlloc(self.allocator, .{ .execution_ref = ref, .execution_task_id = entry.context.task_id, .command_ref = command_ref, .recording_query_ref = recording_query_ref, .path = "interactive", .observed_at = @import("../platform/realtime.zig").milliseconds(undefined), .state = entry.snapshot.state, .source_revision = entry.snapshot.revision, .snapshot = entry.snapshot, .stop_requested = entry.stop_intent != .none, .output_available = output != null, .output_error = output_error, .output_retained = output_retained, .recording_ref = if (entry.snapshot.recording_id) |*value| @as([]const u8, value) else null, .output = safe, .output_cursor = if (output) |value| value.start_cursor else output_cursor, .next_cursor = next_cursor, .gap = if (output) |value| value.gap else false, .truncated = if (output) |value| value.truncated or keep < value.bytes.len else false, .requested_max_bytes = max_bytes, .returned_bytes = keep, .response_limited = if (output) |value| keep < value.bytes.len else false, .timed_out = timed_out, .wait_interrupted = interruption }, .{});
+            const body = try std.json.Stringify.valueAlloc(self.allocator, .{ .execution_ref = ref, .execution_task_id = entry.context.task_id, .command_ref = command_ref, .recording_query_ref = recording_query_ref, .path = "interactive", .observed_at = @import("../platform/realtime.zig").milliseconds(undefined), .state = entry.snapshot.state, .source_revision = entry.snapshot.revision, .snapshot = entry.snapshot, .stop_requested = entry.stop_requested or entry.stop_intent == .stop or entry.snapshot.stop_requested, .effect_state = execution.effectStateOf(entry.snapshot, entry.stop_requested or entry.stop_intent == .stop or entry.snapshot.stop_requested), .output_available = output != null, .output_error = output_error, .output_retained = output_retained, .recording_ref = if (entry.snapshot.recording_id) |*value| @as([]const u8, value) else null, .output = safe, .output_cursor = if (output) |value| value.start_cursor else output_cursor, .next_cursor = next_cursor, .gap = if (output) |value| value.gap else false, .truncated = if (output) |value| value.truncated or keep < value.bytes.len else false, .requested_max_bytes = max_bytes, .returned_bytes = keep, .response_limited = if (output) |value| keep < value.bytes.len else false, .timed_out = timed_out, .wait_interrupted = interruption }, .{});
             if (body.len <= 65536) {
                 var response = try ownedResult(self.allocator, context, operation_id, body, entry.snapshot.submit_sent or entry.snapshot.submit_native_bytes != 0, entry.snapshot.remote_effect_unknown or entry.snapshot.state == .outcome_unknown);
                 response.verification = entry.verification;
@@ -885,7 +892,7 @@ pub const Controller = struct {
     }
 
     fn recoveredResult(self: *Controller, invocation: host.Invocation, record: journal_mod.Record) !host.Result {
-        const body = try std.json.Stringify.valueAlloc(self.allocator, .{ .operation_ref = record.operation_ref, .execution_id = record.execution, .state = record.stage, .execution_receipt = record.execution_receipt, .local_released = record.local_released, .remote_effect_unknown = record.remote_effect_unknown, .replayed = false, .recovery_hint = "Inspect the persisted recording; reconnect/replay requires new explicit user intent." }, .{});
+        const body = try std.json.Stringify.valueAlloc(self.allocator, .{ .operation_ref = record.operation_ref, .execution_id = record.execution, .state = record.stage, .execution_receipt = record.execution_receipt, .local_released = record.local_released, .remote_effect_unknown = record.remote_effect_unknown, .effect_state = @as(execution.EffectState, if (record.execution_receipt) |receipt| execution.effectStateFromReceipt(receipt) else if (record.remote_effect_unknown or record.stage == .outcome_unknown) .unknown else if (record.dispatch_started) .executed else .not_started), .replayed = false, .recovery_hint = "Inspect the persisted recording; reconnect/replay requires new explicit user intent." }, .{});
         errdefer self.allocator.free(body);
         var response = try ownedResult(self.allocator, invocation.context, invocation.operation_id, body, record.dispatch_started, record.remote_effect_unknown or record.stage == .outcome_unknown);
         response.verification = record.verification;
@@ -1137,11 +1144,112 @@ test "execution target stop keeps other members running and preserves revocation
     }
     controller.stopTarget(context, first);
     try std.testing.expect(controller.entries.items[0].stop_intent == .stop);
+    try std.testing.expect(controller.entries.items[0].stop_requested);
     try std.testing.expect(controller.entries.items[1].stop_intent == .none);
+    try std.testing.expect(!controller.entries.items[1].stop_requested);
     controller.tick(10);
     try std.testing.expect(controller.entries.items[0].stop_intent == .stop);
     try std.testing.expect(controller.entries.items[1].stop_intent == .none);
     try std.testing.expect(!controller.taskFinishing(context));
+}
+
+test "execution stop wait remains pending until the real finish receipt" {
+    const Mock = struct {
+        snapshot: execution.Snapshot,
+        revokes: usize = 0,
+        fn authorize(_: *anyopaque, _: host.Invocation, _: []const u8, _: []const u8, _: [32]u8) !Target {
+            return error.NotAuthorized;
+        }
+        fn resolve(raw: *anyopaque, _: host.Context, _: identity.SessionHandle) !terminal.Service {
+            return .{ .context = raw, .binding = undefined, .vtable = undefined };
+        }
+        fn call(raw: *anyopaque, _: terminal.Service, action: TerminalAction) !TerminalResult {
+            const self: *@This() = @ptrCast(@alignCast(raw));
+            return switch (action) {
+                .snapshot => .{ .snapshot = self.snapshot },
+                .revoke => blk: {
+                    self.revokes += 1;
+                    self.snapshot.grant = null;
+                    self.snapshot.local_released = true;
+                    self.snapshot.input_ready = true;
+                    self.snapshot.revision += 1;
+                    break :blk .done;
+                },
+                .output => |request| .{ .output = .{ .bytes = try request.allocator.alloc(u8, 0), .start_cursor = 0, .next_cursor = 0, .gap = false, .truncated = false } },
+                else => error.UnexpectedTerminalAction,
+            };
+        }
+    };
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var journal = try journal_mod.Journal.open(a, std.testing.io, tmp.dir, "stop-wait.json");
+    defer journal.deinit();
+    const context: host.Context = .{ .conversation_id = .generate(), .task_id = .generate(), .binding = .{ .session = 1 }, .binding_revision = 1, .grant_revision = 1 };
+    const target: identity.SessionHandle = .{ .session_id = @fromBackingInt(1), .generation = 1 };
+    const id = identity.ExecutionId.generate();
+    const grant: execution.Grant = .{ .execution_id = id, .task_id = context.task_id, .fence = 2, .input_epoch = 1, .ownership_revision = 1 };
+    const original = try journal.begin(.{ .context = context, .tool_id = "host.run_in_terminal", .request_key = "run", .canonical_hash = @splat(1), .turn_id = 1, .call_id = "run" });
+    try journal.update(original, 1, .{ .stage = .dispatch_started, .execution = id });
+    var mock: Mock = .{ .snapshot = .{
+        .owner = target,
+        .completion_source = .private_protocol,
+        .execution_id = id,
+        .execution_fence = 2,
+        .execution_input_epoch = 1,
+        .state = .running,
+        .grant = grant,
+        .command_accepted = true,
+        .submit_sent = true,
+        .accepted_sequence = 1,
+        .submit_sequence = 2,
+        .submit_ack_sequence = 3,
+        .submit_native_bytes = 5,
+        .native_wake_written = true,
+        .local_released = false,
+        .input_ready = false,
+        .revision = 1,
+        .start = .{ .raw_offset = 0, .sequence = 1, .event_sequence = 1 },
+        .recording_id = "0123456789abcdef0123456789abcdef".*,
+        .recording_generation = 1,
+        .manifest_revision = 1,
+        .output_scope = .session_interval,
+        .output_attribution_reason = "OutputProcessIdentityUnknown",
+    } };
+    var controller = Controller.init(a, &journal, .{ .context = &mock, .authorize = Mock.authorize, .resolve = Mock.resolve, .terminal_call = Mock.call });
+    defer controller.deinit();
+    try controller.entries.append(a, .{ .context = context, .id = id, .target = target, .journal = original, .journal_revision = 2, .journal_stage = .running, .snapshot = mock.snapshot, .next_renew_at = std.math.maxInt(i64) });
+    const reference = try std.fmt.allocPrint(a, "x1:{s}", .{std.fmt.bytesToHex(id.bytes, .lower)});
+    defer a.free(reference);
+    const json = try std.fmt.allocPrint(a, "{{\"execution_ref\":\"{s}\",\"request_key\":\"stop-1\",\"wait_ms\":2000}}", .{reference});
+    defer a.free(json);
+    var args = try std.json.parseFromSlice(std.json.Value, a, json, .{});
+    defer args.deinit();
+    const invocation: host.Invocation = .{ .context = context, .authority = .execution_control, .operation_id = 9, .turn_id = 1, .call_id = "stop", .tool_id = "host.stop_execution", .arguments = args.value, .arguments_json = json, .arguments_hash = execution.digest(json), .canonical_arguments_hash = try @import("canonical_arguments.zig").digest(a, args.value) };
+    const response = try controller.execute(invocation, 10);
+    try std.testing.expect(response == .wait);
+    try std.testing.expectEqual(@as(usize, 1), mock.revokes);
+    try std.testing.expect(response.wait.until == .decision and response.wait.deadline == 2010);
+    // Revocation alone did not end the command; the wait stays pending.
+    try std.testing.expect((try controller.pollWait(response.wait, 11)) == null);
+    mock.snapshot.state = .interval_recorded;
+    mock.snapshot.process = .{ .foreground_finished = true, .exit_code = 130 };
+    mock.snapshot.recording_settled = true;
+    mock.snapshot.interval_saved = true;
+    mock.snapshot.end = .{ .raw_offset = 20, .sequence = 2, .event_sequence = 2 };
+    mock.snapshot.manifest_revision = 2;
+    mock.snapshot.revision += 1;
+    var finished = (try controller.pollWait(response.wait, 12)).?;
+    defer finished.deinit(a);
+    try finished.validate(context, 9);
+    try std.testing.expectEqual(.succeeded, finished.status);
+    try std.testing.expect(!finished.receipt.remote_effect_unknown);
+    const body = try std.json.parseFromSlice(std.json.Value, a, finished.blocks[0].structured, .{});
+    defer body.deinit();
+    try std.testing.expect(body.value.object.get("stop_requested").?.bool);
+    try std.testing.expectEqualStrings("partial_possible", body.value.object.get("effect_state").?.string);
+    try std.testing.expectEqualStrings("interval_recorded", body.value.object.get("state").?.string);
+    try std.testing.expectEqual(@as(i64, 130), body.value.object.get("snapshot").?.object.get("process").?.object.get("exit_code").?.integer);
 }
 
 test "execution interval publication retains durable receipt before next input prompt" {

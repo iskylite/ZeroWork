@@ -1894,8 +1894,8 @@ pub const Workspace = struct {
                 try icon_slot.appendChild(self.cx.allocator, type_icon);
                 number.style.translate_x = -4;
                 try icon_slot.appendChild(self.cx.allocator, number);
-                // Aggregate health badge on the stack's lower-right corner.
-                const group_dot = try ui.box(self.cx, .{ .position = .absolute, .inset = .{ .left = .{ .px = 20 }, .top = .{ .px = 11 } }, .width = .{ .px = 7 }, .height = .{ .px = 7 }, .background = self.tabConnectionColor(model_tab.id), .border = .{ .width = 1, .color = app_theme.baseColors().overlay, .radius = 3.5 }, .hit_behavior = .pass_through }, .{});
+                // Aggregate health badge on the stack's upper-right corner, aligned with single-tab badges.
+                const group_dot = try ui.box(self.cx, .{ .position = .absolute, .inset = .{ .left = .{ .px = 20 }, .top = .{ .px = -2 } }, .width = .{ .px = 7 }, .height = .{ .px = 7 }, .background = self.tabConnectionColor(model_tab.id), .border = .{ .width = 1, .color = app_theme.baseColors().overlay, .radius = 3.5 }, .hit_behavior = .pass_through }, .{});
                 group_dot.meta.ownership.meta.test_id = "tabs.group.connection.state";
                 try icon_slot.appendChild(self.cx.allocator, group_dot);
                 connection_dot = group_dot;

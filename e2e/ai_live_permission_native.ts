@@ -156,7 +156,7 @@ try{
  for(const record of runs){assert.equal(record.stage,'succeeded');assert.equal(record.execution_receipt.interval_saved,true)}
  report.checks.push('exactly the two authorized original calls have saved PTY execution receipts');
  await capture('06-complete');
- await click('ai.collapse');assert((await h.request('POST','/zerowork/windows',{action:'quit'})).ok);
+ await click('ai.close');assert((await h.request('POST','/zerowork/windows',{action:'quit'})).ok);
  const quitAt=performance.now();
  while(app.exitCode===null&&app.signalCode===null&&performance.now()-quitAt<15000){
   try{for(const id of ['groups.close.accept','local.close.accept','session.close.accept'])if((await h.query(id)).some(shown))await click(id)}catch{}

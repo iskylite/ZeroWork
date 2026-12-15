@@ -1070,7 +1070,7 @@ try {
       await visible('groups.workspace');
     };
     const groupPanes = async () => flat(await visible('groups.workspace')).filter(node => /^groups\.pane\.\d+$/.test(node.test_id ?? '') && shown(node));
-    if ((await h.query('ai.collapse')).some(shown)) await click('ai.collapse');
+    if ((await h.query('ai.close')).some(shown)) await click('ai.close');
     await joinGroup();
     const hostRow = (await h.query('sidebar.host')).find(node => shown(node) && text(node).includes(siblingName));
     assert(hostRow, 'The second SSH fixture must be in the sidebar');

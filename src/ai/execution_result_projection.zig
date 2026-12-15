@@ -18,7 +18,7 @@ pub fn modelContent(a: std.mem.Allocator, name: []const u8, text: []const u8) ![
     if (snapshot.* != .object) return text;
     var compact: std.json.ObjectMap = .empty;
     defer compact.deinit(a);
-    for ([_][]const u8{ "owner", "execution_id", "state", "revision", "submit_sent", "process", "completion_source", "elapsed_ms", "output_received", "interactive_execution", "input_ready", "input_wait", "input_receipt", "input_handed_off", "local_released", "remote_effect_unknown", "recording_id", "recording_settled", "recording_failed", "interval_saved", "output_scope", "output_attribution", "output_attribution_reason", "failure" }) |key| {
+    for ([_][]const u8{ "owner", "execution_id", "state", "revision", "submit_sent", "process", "completion_source", "elapsed_ms", "output_received", "interactive_execution", "input_ready", "input_wait", "input_receipt", "input_handed_off", "stop_requested", "local_released", "remote_effect_unknown", "recording_id", "recording_settled", "recording_failed", "interval_saved", "output_scope", "output_attribution", "output_attribution_reason", "failure" }) |key| {
         if (snapshot.object.get(key)) |value| try compact.put(a, key, value);
     }
     var shell: std.json.ObjectMap = .empty;
@@ -74,6 +74,7 @@ pub const Projection = struct {
     output_truncated: bool = false,
     elapsed_ms: ?u64 = null,
     stop_requested: bool = false,
+    effect_state: terminal.EffectState = .executed,
     input_handed_off: bool = false,
     has_input_grant: bool = false,
     local_released: bool = false,
@@ -138,7 +139,17 @@ pub const Projection = struct {
         if (self.call_status == .cancelled_unsent) return "未派发 · 已取消";
         if (self.remote_effect_unknown or self.state == .outcome_unknown or self.call_status == .outcome_unknown) return "结果待核实";
         if (self.not_dispatched) return "未执行 · 调用失败";
-        if (self.stop_requested and self.active()) return "停止已请求 · 等待执行结果";
+        if (self.stop_requested) {
+            if (self.process) |process| if (process.foreground_finished) {
+                if (process.signal != null or (process.exit_code != null and (process.exit_code.? == 2 or process.exit_code.? == 130))) return "命令已中断";
+                return "停止已请求 · 命令已结束";
+            };
+            if (self.active()) return "停止已请求 · 等待执行结果";
+            if (self.state) |state| switch (state) {
+                .process_finished, .output_draining, .recording_sealing => return "停止已请求 · 正在处理执行结果",
+                else => {},
+            };
+        }
         if (self.input_handed_off and self.active()) return "用户已接管 · 命令继续运行";
         // A process receipt describes the command result independently of output
         // collection and recording. Saving a recording never proves execution.
@@ -157,6 +168,15 @@ pub const Projection = struct {
             .cancelled_unsent => "未派发 · 已取消",
             .handed_off => "输入权已交给用户",
             .outcome_unknown => "结果待核实",
+        };
+    }
+    pub fn effectLabel(self: Projection) ?[]const u8 {
+        if (self.input_result) return null;
+        return switch (self.effect_state) {
+            .not_started => "副作用 · 未执行，未产生副作用",
+            .executed => null,
+            .partial_possible => "副作用 · 可能已部分生效，请先只读核对目标状态",
+            .unknown => "副作用 · 尚未核实",
         };
     }
     pub fn processLabel(self: Projection, buffer: []u8) !?[]const u8 {
@@ -269,6 +289,7 @@ const Snapshot = struct {
     recording_id: ?[32]u8 = null,
     elapsed_ms: ?u64 = null,
     input_handed_off: bool = false,
+    stop_requested: bool = false,
     grant: ?struct { execution_id: ?identity.ExecutionId = null } = null,
     local_released: bool = false,
     remote_effect_unknown: bool = false,
@@ -297,6 +318,7 @@ const Wire = struct {
     output_error: ?[]const u8 = null,
     output_retained: bool = false,
     stop_requested: bool = false,
+    effect_state: ?[]const u8 = null,
     gap: bool = false,
     truncated: bool = false,
 };
@@ -335,6 +357,18 @@ fn onlyShellFraming(output: []const u8, shell: @FieldType(Snapshot, "shell"), ex
     return true;
 }
 
+fn fallbackEffectState(result: Projection) terminal.EffectState {
+    if (result.remote_effect_unknown or result.state == .outcome_unknown or result.state == .recording_degraded) return .unknown;
+    if (result.state) |state| switch (state) {
+        .unavailable, .idle, .preparing, .awaiting_start_boundary, .awaiting_accept, .awaiting_submit, .cancelled_unsent => return .not_started,
+        else => {},
+    };
+    if (result.stop_requested) return .partial_possible;
+    if (result.process) |process| if (process.signal != null or (process.exit_code != null and process.exit_code.? == 130)) return .partial_possible;
+    if (result.state == null) return .unknown;
+    return .executed;
+}
+
 pub fn parse(allocator: std.mem.Allocator, name: []const u8, arguments: []const u8, status: plugin.Status, receipt: host.Receipt, content: []const u8) !?Projection {
     if (!supports(name)) return null;
     var result: Projection = .{ .conversation_id = receipt.conversation_id, .task_id = receipt.task_id, .call_status = status, .input_result = isInput(name), .remote_effect_unknown = receipt.remote_effect_unknown };
@@ -367,6 +401,7 @@ pub fn parse(allocator: std.mem.Allocator, name: []const u8, arguments: []const 
         result.completion_source = snapshot.completion_source;
         result.elapsed_ms = snapshot.elapsed_ms;
         result.input_handed_off = snapshot.input_handed_off;
+        result.stop_requested = result.stop_requested or snapshot.stop_requested;
         result.has_input_grant = if (snapshot.grant) |grant| grant.execution_id != null and result.execution_id != null and grant.execution_id.?.eql(result.execution_id.?) else false;
         result.local_released = snapshot.local_released;
         result.remote_effect_unknown = result.remote_effect_unknown or snapshot.remote_effect_unknown;
@@ -401,6 +436,7 @@ pub fn parse(allocator: std.mem.Allocator, name: []const u8, arguments: []const 
         result.state = if (persisted.interval_saved) .interval_recorded else if (persisted.sealed) .sealed else null;
         result.local_released = persisted.local_released;
         result.input_handed_off = persisted.input_handed_off;
+        result.stop_requested = result.stop_requested or persisted.stop_requested;
         result.remote_effect_unknown = result.remote_effect_unknown or persisted.remote_effect_unknown;
         result.recording_failed = persisted.recording_failed;
         result.recording_settled = persisted.recording_settled;
@@ -429,7 +465,8 @@ pub fn parse(allocator: std.mem.Allocator, name: []const u8, arguments: []const 
     result.output_retained = wire.output_retained;
     result.output_gap = wire.gap;
     result.output_truncated = wire.truncated;
-    result.stop_requested = wire.stop_requested;
+    result.stop_requested = result.stop_requested or wire.stop_requested;
+    result.effect_state = if (wire.effect_state) |text| std.meta.stringToEnum(terminal.EffectState, text) orelse .unknown else fallbackEffectState(result);
     if (wire.snapshot) |snapshot| {
         if (result.completion_source == .shell_reported and result.intervalRecorded() and
             result.output_available and result.output_cursor == 0 and result.output_error == null and
@@ -461,7 +498,7 @@ pub fn parseFailure(allocator: std.mem.Allocator, name: []const u8, arguments: [
     const source = if (body) |bytes| std.json.parseFromSliceLeaky(ErrorBody, allocator, bytes, .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch ErrorBody{} else ErrorBody{};
     const cancelled = source.error_code != null and std.mem.eql(u8, source.error_code.?, "CancelledBeforeDispatch");
     const status: plugin.Status = if (cancelled) .cancelled_unsent else if (source.status) |text| if (std.mem.eql(u8, text, "cancelled")) .cancelled_unsent else if (std.mem.eql(u8, text, "unknown")) .outcome_unknown else std.meta.stringToEnum(plugin.Status, text) orelse .failed else .failed;
-    var result: Projection = .{ .conversation_id = source.conversation_id, .task_id = source.task_id, .call_status = status, .input_result = isInput(name), .not_dispatched = !dispatched, .remote_effect_unknown = source.remote_effect_unknown or status == .outcome_unknown, .failure = source.error_code };
+    var result: Projection = .{ .conversation_id = source.conversation_id, .task_id = source.task_id, .call_status = status, .input_result = isInput(name), .not_dispatched = !dispatched, .remote_effect_unknown = source.remote_effect_unknown or status == .outcome_unknown, .failure = source.error_code, .effect_state = if (cancelled or !dispatched) .not_started else if (status == .outcome_unknown) .unknown else .executed };
     if (!result.input_result) {
         const args = std.json.parseFromSliceLeaky(struct { command: ?[]const u8 = null }, allocator, arguments, .{ .ignore_unknown_fields = true, .allocate = .alloc_always }) catch null;
         if (args) |value| result.command = value.command;
@@ -678,6 +715,60 @@ test "execution interval projection keeps command completion independent of reco
     try std.testing.expectEqualStrings("命令已结束", result.statusLabel());
     result.output_scope = .exact;
     try std.testing.expect(!result.intervalRecorded());
+}
+
+test "execution stop projection waits for a real receipt and labels a known interrupted exit" {
+    var result: Projection = .{
+        .conversation_id = .generate(),
+        .task_id = .generate(),
+        .call_status = .succeeded,
+        .execution_id = .generate(),
+        .target = .{ .session_id = @fromBackingInt(101), .generation = 9 },
+        .state = .running,
+        .output_scope = .session_interval,
+        .stop_requested = true,
+    };
+    // A stop request alone is not completion, even after the input lease ends.
+    try std.testing.expect(result.active());
+    try std.testing.expectEqualStrings("停止已请求 · 等待执行结果", result.statusLabel());
+    try std.testing.expect(!result.canStop() and !result.canTakeover());
+    // Only an authenticated foreground finish can settle the same execution.
+    result.state = .interval_recorded;
+    result.process = .{ .foreground_finished = true, .exit_code = 130 };
+    result.recording_id = .generate();
+    result.recording_settled = true;
+    result.interval_saved = true;
+    result.effect_state = .partial_possible;
+    try std.testing.expect(result.intervalRecorded());
+    try std.testing.expectEqualStrings("命令已中断", result.statusLabel());
+    try std.testing.expectEqualStrings("副作用 · 可能已部分生效，请先只读核对目标状态", result.effectLabel().?);
+    var unknown = result;
+    unknown.remote_effect_unknown = true;
+    try std.testing.expectEqualStrings("结果待核实", unknown.statusLabel());
+}
+
+test "execution effect projection keeps partial business effect separate from known process completion" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const receipt: host.Receipt = .{ .conversation_id = .generate(), .task_id = .generate(), .operation_id = 1, .binding_revision = 1 };
+    const explicit = (try parse(a, "host.get_execution", "{}", .succeeded, receipt, "{\"snapshot\":{\"state\":\"interval_recorded\",\"process\":{\"foreground_finished\":true,\"exit_code\":130},\"stop_requested\":true},\"effect_state\":\"partial_possible\"}")).?;
+    try std.testing.expectEqual(terminal.EffectState.partial_possible, explicit.effect_state);
+    try std.testing.expectEqualStrings("命令已中断", explicit.statusLabel());
+    try std.testing.expectEqualStrings("副作用 · 可能已部分生效，请先只读核对目标状态", explicit.effectLabel().?);
+    const fallback = (try parse(a, "host.get_execution", "{}", .succeeded, receipt, "{\"snapshot\":{\"state\":\"interval_recorded\",\"process\":{\"foreground_finished\":true,\"exit_code\":130},\"stop_requested\":true}}")).?;
+    try std.testing.expectEqual(terminal.EffectState.partial_possible, fallback.effect_state);
+    const unsent = (try parse(a, "host.get_execution", "{}", .rejected, receipt, "{\"snapshot\":{\"state\":\"cancelled_unsent\"},\"effect_state\":\"not_started\"}")).?;
+    try std.testing.expectEqual(terminal.EffectState.not_started, unsent.effect_state);
+    try std.testing.expectEqualStrings("副作用 · 未执行，未产生副作用", unsent.effectLabel().?);
+    const unknown = (try parse(a, "host.get_execution", "{}", .outcome_unknown, receipt, "{\"snapshot\":{\"state\":\"outcome_unknown\",\"remote_effect_unknown\":true},\"effect_state\":\"unknown\"}")).?;
+    try std.testing.expectEqual(terminal.EffectState.unknown, unknown.effect_state);
+    try std.testing.expectEqualStrings("结果待核实", unknown.statusLabel());
+    try std.testing.expectEqualStrings("副作用 · 尚未核实", unknown.effectLabel().?);
+    const body = "{\"execution_ref\":\"x1:00000000000000000000000000000000\",\"snapshot\":{\"state\":\"interval_recorded\",\"stop_requested\":true,\"submit_sent\":true},\"effect_state\":\"partial_possible\"}";
+    const compact = try modelContent(a, "host.get_execution", body);
+    try std.testing.expect(std.mem.indexOf(u8, compact, "\"effect_state\":\"partial_possible\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, compact, "\"stop_requested\":true") != null);
 }
 
 test "execution interval projection validates typed recovered journal receipt without fabricating terminal control" {

@@ -41,18 +41,18 @@ try{for(const theme of themes){
   await click('workspace.empty.local');await visible('terminal.surface');await click('terminal.surface');await type_("printf 'ZW_CONTEXT_VISIBLE_VANTA\\n'");await key('enter');await sleep(400);
   await visible('ai.strip');await cap('strip-idle');const lip=await visible('ai.strip.lip');assert.equal(lip.rect.w,88);assert.equal(lip.rect.h,18);const strip=await visible('ai.strip');await mouseMove(strip.rect.x+50,strip.rect.y+2);await visible('ai.prompt');await mouseMove(20,20);run.checks.push('88×18 floating capsule inside 100×28 target; hover opens assistant');
   if(process.env.ZW_STRIP_ONLY==='1'){
-   await cap('assistant-open-compact');await click('ai.collapse');await visible('ai.strip');await cap('strip-capsule-compact');
+   await cap('assistant-open-compact');await click('ai.close');await visible('ai.strip');await cap('strip-capsule-compact');
    await resizeWindow(1440,900);await sleep(350);await cap('strip-capsule-wide');await click('ai.strip');const panel=await visible('ai.panel');assert.equal(panel.rect.h,456);await cap('assistant-open-wide');run.checks.push('Wide and compact capsule, click and hover restore, 456px default assistant height');run.status='passed';continue;
   }
 
-  await edit('ai.prompt','检查当前目录');await click('ai.send');await waitFor(()=>run.requests.length?true:null,10000);await click('ai.collapse');await visible('ai.strip');await cap('strip-working');
+  await edit('ai.prompt','检查当前目录');await click('ai.send');await waitFor(()=>run.requests.length?true:null,10000);await click('ai.close');await visible('ai.strip');await cap('strip-working');
   await waitFor(async()=>{const content=await readFile(join(dir,'app.log'),'utf8');return content.includes('need_confirm')||null},20000);await cap('strip-approval');await click('ai.strip');await visible('ai.approval');await cap('ai-approval-compact');await click('ai.approval.accept');
   await waitFor(async()=>{const content=await readFile(join(dir,'app.log'),'utf8');return content.includes('tool_feedback')&&run.requests.length>=2||null},20000);
   await waitFor(async()=>txt((await query('ai.panel')).find(shown)).includes('VANTA_COMPLETE')&&!(await query('ai.stop')).some(shown)||null,20000);
   assert(!run.server_error,run.server_error);const result=await visible('ai.tool.results'),card=flat(result).find(n=>/^ai\.tool\.result\./.test(n.test_id??'')&&n.test_id!=='ai.tool.result.disclosure');assert(card,'Retained tool result exists');assert.equal(card.rect.h,32,'Tool result is collapsed by default');run.checks.push('Actual pwd executed once, feedback returned, result card defaults to 32px collapsed');
   await cap('ai-markdown-collapsed-compact');await click('ai.tool.result.disclosure');await cap('ai-tool-expanded-compact');await click('ai.tool.result.disclosure');
   await click('ai.composer.usage');const usage=await visible('ai.usage.menu');assert(txt(usage).includes('~'));assert(txt(usage).includes('系统提示词'));assert(!txt(await visible('ai.composer.usage')).includes('—'));await cap('ai-context-compact');await key('escape');
-  await resizeWindow(1440,900);await cap('ai-markdown-wide');await mouseMove(20,20);await click('ai.collapse');await visible('ai.strip');await sleep(350);await cap('strip-success');
+  await resizeWindow(1440,900);await cap('ai-markdown-wide');await mouseMove(20,20);await click('ai.close');await visible('ai.strip');await sleep(350);await cap('strip-success');
   const events=(await readFile(join(dir,'app.log'),'utf8')).split('\n').flatMap(l=>{const i=l.indexOf('AI_TOOL_TRACE ');try{return i<0?[]:[JSON.parse(l.slice(i+14))]}catch{return[]}});assert.equal(events.filter(e=>e.event==='exec_started').length,1);run.checks.push('Wire request contains terminal sentinel; context breakdown shows estimated counts; Markdown headings/list/code render; no duplicate execution');run.status='passed';
  }catch(e){run.status='failed';run.error=String(e);await cap('failure').catch(()=>{});throw e;}
  finally{app.kill('SIGTERM');await Promise.race([ended,sleep(2000)]);if(app.exitCode===null&&app.signalCode===null){app.kill('SIGKILL');await ended;}await log.close();await new Promise<void>(done=>server.close(()=>done()));await rm(iso,{recursive:true,force:true});}

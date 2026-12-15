@@ -3587,3 +3587,63 @@ test "terminal surface multiline paste in vim focus-reporting mode commits witho
     _ = try view.refreshTerminalService(owner, true);
     try std.testing.expectEqualStrings("first\nsecondthird\nfourthenter\nconfirm\x1b[O\x1b[I", transport.written.items);
 }
+
+test "terminal ordinary input on unready, read-only, keyboard-disabled, or controlled surface stays silent without error banner" {
+    const Feedback = struct {
+        count: usize = 0,
+        fn publish(raw: ?*anyopaque, _: *ui.Cx, _: identity.SessionHandle, _: []const u8) !void {
+            const self: *@This() = @ptrCast(@alignCast(raw.?));
+            self.count += 1;
+        }
+    };
+    var transport: FakeTransport = undefined;
+    try transport.init(3, 16);
+    defer transport.deinit();
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(600, 160);
+    var view = try View.mount(cx);
+    cx.root = view.root;
+    defer view.releaseBuffers(cx);
+    try view.bindTerminalService(transport.service());
+    _ = cx.render();
+    cx.setFocus(view.root);
+    const surface = view.terminal_surface.?;
+    var feedback: Feedback = .{};
+    surface.feedback = .{ .context = &feedback, .publish = Feedback.publish };
+
+    // 1. Before any snapshot is published (surface not ready), text/IME/Ctrl-C stay quiet.
+    cx.handleTextInput("abc");
+    _ = view.root.behavior.events.on_event.?(.{ .ime_commit = .{ .text = "中文" } }, view.root.behavior.events.event_context);
+    cx.handleKeyDown(.c, .{ .ctrl = true });
+    try std.testing.expect(surface.error_message == null);
+    try std.testing.expectEqual(@as(usize, 0), feedback.count);
+
+    // 2. Read-only surface drops typing, IME, Ctrl-C, and alternate-scroll without error toast.
+    transport.read_only = true;
+    _ = try view.refreshTerminalService(owner, false);
+    cx.handleTextInput("ro");
+    _ = view.root.behavior.events.on_event.?(.{ .ime_commit = .{ .text = "只读" } }, view.root.behavior.events.event_context);
+    cx.handleKeyDown(.c, .{ .super = true });
+    try std.testing.expect(surface.error_message == null);
+    try std.testing.expectEqual(@as(usize, 0), feedback.count);
+    try std.testing.expectError(error.ReadOnlyTerminal, surface.queueText("ro"));
+
+    // 3. Keyboard disabled / AI controlled also drop ordinary input silently.
+    transport.read_only = false;
+    _ = try view.refreshTerminalService(owner, false);
+    surface.snapshot.?.projection.modes.keyboard_disabled = true;
+    cx.handleTextInput("kb");
+    try std.testing.expect(surface.error_message == null);
+    try std.testing.expectEqual(@as(usize, 0), feedback.count);
+
+    surface.snapshot.?.projection.modes.keyboard_disabled = false;
+    const execution_id = identity.ExecutionId.generate();
+    transport.execution = .{ .owner = owner, .execution_id = execution_id, .state = .running, .input_ready = false, .local_released = false, .grant = .{ .execution_id = execution_id, .task_id = .generate(), .fence = 2, .input_epoch = 3, .ownership_revision = 1 } };
+    _ = try view.refreshTerminalService(owner, true);
+    cx.handleTextInput("ai");
+    _ = view.root.behavior.events.on_event.?(.{ .ime_commit = .{ .text = "控制" } }, view.root.behavior.events.event_context);
+    cx.handleKeyDown(.@"return", .{});
+    try std.testing.expect(surface.error_message == null);
+    try std.testing.expectEqual(@as(usize, 0), feedback.count);
+}

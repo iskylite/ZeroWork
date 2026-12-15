@@ -144,7 +144,7 @@ const capture=async(name:string)=>{await h.mouseMove(1,1);assert((await h.screen
 const send=async(stage:Stage)=>{activeCall=null;finalEmitted=false;await click('ai.prompt');await h.key('a',{cmd:true});const prompt=stage==='INTENT'?`这次在当前终端执行 \`${cases.INTENT.command}\` [R-INTENT]`:`[R-${stage}] 验收此条精确命令的真实运行方式，仅按实际审批执行。`;facts[stage]={submitted:prompt};await h.type_(prompt);await click('ai.send')};
 async function normalQuit(){
  if(app.exitCode!==null||app.signalCode!==null)return;
- if((await h.query('ai.collapse')).some(shown))await click('ai.collapse');
+ if((await h.query('ai.close')).some(shown))await click('ai.close');
  const at=performance.now();assert((await h.request('POST','/quit')).ok);report.close_confirmations=[];let unbound=false;
  while(app.exitCode===null&&app.signalCode===null&&performance.now()-at<15000){
   if(unbound){await Promise.race([ended,h.sleep(80)]);continue}

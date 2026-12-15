@@ -177,7 +177,7 @@ try{
  report.checks.push('Ordinary nested SSH entry -> bound model notice -> terminal read -> AI attach -> verified business execution; zero human attach or permission clicks');
  phase='return-to-parent';await ask();await capture('04-return-to-parent-in-same-turn');
  report.checks.push('Nested SSH exit preserves its unknown receipt, rejects replay and stale parent fences, then runs a new command on the ready parent within the same AI turn');
- await click('ai.collapse');await command("alias inner='bash --noprofile --norc -i'");await h.sleep(200);await command('inner');await h.sleep(250);phase='fallback';await click('ai.strip');await click('ai.maximize');await ask();await capture('02-missed-alias-ai-recovery');
+ await click('ai.close');await command("alias inner='bash --noprofile --norc -i'");await h.sleep(200);await command('inner');await h.sleep(250);phase='fallback';await click('ai.strip');await click('ai.maximize');await ask();await capture('02-missed-alias-ai-recovery');
  report.checks.push('Alias entry missed by classifier -> known-unsent business rejection -> terminal read -> same AI attachment API -> one successful execution');
  phase='unknown';await writeFile(join(iso,'peer','drop-completion'),'');
  await ask();await capture('03-unknown-result-screen-observation');

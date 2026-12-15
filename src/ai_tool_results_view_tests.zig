@@ -1273,6 +1273,37 @@ test "execution interval native result separates saved observation foreground fa
     }
 }
 
+test "execution effect state warning renders separately from process completion" {
+    const Execution = @import("ui/ai_execution_result_view.zig");
+    const terminal = @import("host/terminal_execution.zig");
+    var record = executionFixture(.interval_recorded, "ACTUAL_OBSERVED_BYTES\n");
+    defer record.deinit();
+    const projection = &record.execution.?;
+    projection.process = .{ .foreground_finished = true, .exit_code = 130 };
+    projection.stop_requested = true;
+    projection.effect_state = .partial_possible;
+    try std.testing.expectEqual(terminal.EffectState.partial_possible, projection.effect_state);
+    var store = facts.Store.init(a);
+    defer store.records.deinit(a);
+    try store.records.append(a, &record);
+    var recorder: ExecutionRecorder = .{};
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(332, 358);
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    cx.root = try ui.box(cx, .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column }, .{});
+    const root = try Execution.mount(cx, scope, &store, &record, .{ .context = &recorder, .perform = ExecutionRecorder.perform }, null);
+    try cx.root.?.appendChild(a, root);
+    root.setStyleInline(a, .{ .width = .{ .px = 332 } });
+    for (0..4) |_| {
+        cx.layout();
+        _ = cx.render();
+    }
+    try std.testing.expectEqualStrings("命令已中断", find(root, "ai.execution.result.summary").?.getText().?.content);
+    try std.testing.expectEqualStrings("副作用 · 可能已部分生效，请先只读核对目标状态", find(root, "ai.execution.result.effect_state").?.getText().?.content);
+}
+
 fn settleCard(cx: *ui.Cx) void {
     for (0..4) |_| {
         cx.advanceFrameClock();

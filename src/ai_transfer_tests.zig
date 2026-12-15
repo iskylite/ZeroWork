@@ -25,9 +25,10 @@ const Fake = struct {
     denied: bool = false,
     default_directory: []const u8 = "/Users/test/Downloads",
     captured_target: []const u8 = "",
+    tasks: []const tools.Task = &.{},
     progress: transfer.Progress = .{ .job = 41, .done_bytes = 0, .total_bytes = 1024 * 1024 * 1024, .speed_bps = 0, .state = .queued, .attempt = 0, .retry_at_ms = null, .failure = null },
     fn backend(self: *@This()) tools.Backend {
-        return .{ .context = self, .validate = validate, .submit = submit, .progress = get, .cancel = cancel, .downloadDirectory = directory };
+        return .{ .context = self, .validate = validate, .submit = submit, .progress = get, .cancel = cancel, .downloadDirectory = directory, .task_count = taskCount, .task_at = taskAt };
     }
     fn validate(raw: *anyopaque, ctx: host.Context, target: identity.SessionHandle, live: bool) !void {
         _ = live;
@@ -54,11 +55,19 @@ const Fake = struct {
         const self: *@This() = @ptrCast(@alignCast(raw));
         return allocator.dupe(u8, self.default_directory);
     }
+    fn taskCount(raw: *anyopaque) usize {
+        const self: *@This() = @ptrCast(@alignCast(raw));
+        return self.tasks.len;
+    }
+    fn taskAt(raw: *anyopaque, index: usize) ?tools.Task {
+        const self: *@This() = @ptrCast(@alignCast(raw));
+        return if (index < self.tasks.len) self.tasks[index] else null;
+    }
 };
 test "AI transfer strict schemas and absolute paths reject escalation and stale references" {
     var table = try @import("ai/plugin_tools.zig").RequestTable.initWithHost(a, .{ .owner = context().binding, .members = .{} }, &.{}, &.{}, context(), &tools.contributions);
     defer table.deinit();
-    try std.testing.expectEqual(@as(usize, 5), table.entries.len);
+    try std.testing.expectEqual(@as(usize, 6), table.entries.len);
     const parsed = try json(upload);
     defer parsed.deinit();
     const call = try invocation("host.upload_file", parsed.value, upload);
@@ -172,6 +181,87 @@ test "AI transfer progress requires actual cleanup and cancellation never replac
     try std.testing.expectEqual(@as(usize, 1), fake.cancellations);
     fake.progress.conflict_waiting = true;
     try std.testing.expect(tools.waitSettled(fake.progress));
+}
+test "AI transfer lists and controls manual tasks in the current authorized binding" {
+    const other: identity.SessionHandle = .{ .session_id = owner.session_id, .generation = owner.generation + 1 };
+    var fake: Fake = .{ .tasks = &.{
+        .{ .job = 41, .owner = owner, .direction = .upload, .source = "/tmp/manual.bin", .destination = "/root" },
+        .{ .job = 42, .owner = other, .direction = .download, .source = "/remote/other.bin", .destination = "/tmp" },
+    } };
+    var registry = tools.Registry.init(a);
+    defer registry.deinit();
+
+    const list_wire = "{}";
+    const list_args = try json(list_wire);
+    defer list_args.deinit();
+    const list_call = try invocation("host.list_transfers", list_args.value, list_wire);
+    var listed = try registry.list(list_call, fake.backend(), a);
+    defer listed.deinit(a);
+    const listed_value = try json(listed.blocks[0].structured);
+    defer listed_value.deinit();
+    const transfers = listed_value.value.object.get("transfers").?.array.items;
+    try std.testing.expectEqual(@as(usize, 1), transfers.len);
+    try std.testing.expectEqual(@as(i64, 41), transfers[0].object.get("task_id").?.integer);
+    try std.testing.expectEqualStrings("/tmp/manual.bin", transfers[0].object.get("source").?.string);
+    try std.testing.expectEqualStrings("/root", transfers[0].object.get("destination_directory").?.string);
+    try std.testing.expect(!transfers[0].object.contains("transfer_ref"));
+    try std.testing.expectEqual(@as(i64, 1), listed_value.value.object.get("total").?.integer);
+    try std.testing.expect(!listed_value.value.object.contains("next_offset"));
+
+    const get_wire = "{\"task_id\":41}";
+    const get_args = try json(get_wire);
+    defer get_args.deinit();
+    const get_call = try invocation("host.get_transfer", get_args.value, get_wire);
+    var got = try registry.query(get_call, fake.backend(), a, false);
+    defer got.deinit(a);
+    const got_value = try json(got.blocks[0].structured);
+    defer got_value.deinit();
+    try std.testing.expectEqual(@as(i64, 41), got_value.value.object.get("task_id").?.integer);
+    try std.testing.expectEqualStrings("/tmp/manual.bin", got_value.value.object.get("source").?.string);
+    try std.testing.expect(!got_value.value.object.contains("transfer_ref"));
+
+    const cancel_wire = "{\"task_id\":41}";
+    const cancel_args = try json(cancel_wire);
+    defer cancel_args.deinit();
+    var cancel_call = try invocation("host.cancel_transfer", cancel_args.value, cancel_wire);
+    try std.testing.expectError(error.HostApprovalRequired, registry.cancel(cancel_call, fake.backend(), a));
+    cancel_call.approval_sequence = 2;
+    var cancelled = try registry.cancel(cancel_call, fake.backend(), a);
+    defer cancelled.deinit(a);
+    try std.testing.expectEqual(@as(usize, 1), fake.cancellations);
+    const cancelled_value = try json(cancelled.blocks[0].structured);
+    defer cancelled_value.deinit();
+    try std.testing.expectEqual(@as(i64, 41), cancelled_value.value.object.get("task_id").?.integer);
+
+    const wait_wire = "{\"task_id\":41,\"wait_ms\":0}";
+    const wait_args = try json(wait_wire);
+    defer wait_args.deinit();
+    const wait_call = try invocation("host.wait_transfer", wait_args.value, wait_wire);
+    fake.progress.state = .succeeded;
+    fake.progress.job_cleanup = .released;
+    var waited = try registry.query(wait_call, fake.backend(), a, false);
+    defer waited.deinit(a);
+    const waited_value = try json(waited.blocks[0].structured);
+    defer waited_value.deinit();
+    try std.testing.expect(waited_value.value.object.get("completed").?.bool);
+    try std.testing.expect(try registry.settledFor(wait_call, fake.backend()));
+
+    const other_wire = "{\"task_id\":42}";
+    const other_args = try json(other_wire);
+    defer other_args.deinit();
+    const other_call = try invocation("host.get_transfer", other_args.value, other_wire);
+    try std.testing.expectError(error.TargetNotAuthorized, registry.query(other_call, fake.backend(), a, false));
+
+    const missing_wire = "{\"task_id\":99}";
+    const missing_args = try json(missing_wire);
+    defer missing_args.deinit();
+    const missing_call = try invocation("host.get_transfer", missing_args.value, missing_wire);
+    try std.testing.expectError(error.TransferUnavailable, registry.query(missing_call, fake.backend(), a, false));
+
+    const both_wire = "{\"transfer_ref\":\"t1:x:y\",\"task_id\":41}";
+    const both_args = try json(both_wire);
+    defer both_args.deinit();
+    try std.testing.expectError(error.InvalidArguments, tools.parse(try invocation("host.get_transfer", both_args.value, both_wire)));
 }
 test "AI transfer durable request key survives lost reply and restart without redispatch" {
     const ProcessJournal = @import("ai/lifecycle_runtime.zig").ProcessJournal;
@@ -315,6 +405,20 @@ pub fn exerciseWorker(bridge: *@import("ui/ai_tools.zig").Bridge, pump: *const f
         try std.testing.expectEqualStrings(reference, value.value.object.get("transfer_ref").?.string);
         if (std.mem.eql(u8, name, "host.wait_transfer")) try std.testing.expect(value.value.object.get("wait_timed_out").?.bool);
     }
+    const manual = [1]tools.Task{.{ .job = 41, .owner = owner, .direction = .upload, .source = "/tmp/manual.bin", .destination = "/remote/目标" }};
+    fake.tasks = &manual;
+    const list_wire = "{}";
+    const list_args = try json(list_wire);
+    defer list_args.deinit();
+    var list_worker: Worker = .{ .access = .{ .registry = &registry, .backend = fake.backend(), .approvals = &broker, .journal = journal, .policy_revision = 17, .validate_context = Worker.validate }, .bridge = bridge, .call = try invocation("host.list_transfers", list_args.value, list_wire) };
+    var listed = try list_worker.await(pump);
+    defer listed.deinit(a);
+    const listed_value = try json(listed.blocks[0].structured);
+    defer listed_value.deinit();
+    const listed_tasks = listed_value.value.object.get("transfers").?.array.items;
+    try std.testing.expectEqual(@as(usize, 1), listed_tasks.len);
+    try std.testing.expectEqual(@as(i64, 41), listed_tasks[0].object.get("task_id").?.integer);
+    try std.testing.expectEqualStrings("/tmp/manual.bin", listed_tasks[0].object.get("source").?.string);
     try std.testing.expectEqual(@as(usize, 1), fake.submissions);
     try std.testing.expectEqual(@as(usize, 1), fake.cancellations);
 }

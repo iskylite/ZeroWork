@@ -983,7 +983,7 @@ test "SFTP AI registration prepares only file tools and rejects terminal or revo
     const host_contributions = @import("ai/host_queries.zig").contributions ++ @import("ai/host_terminal_queries.zig").contributions ++ @import("ai/host_execution.zig").contributions ++ .{@import("ai/batch_output.zig").contribution} ++ @import("ai/host_transfer.zig").contributions;
     try bridge.configureHost(.{ .context = .{ .conversation_id = .{ .bytes = @splat(1) }, .task_id = .{ .bytes = @splat(2) }, .binding = .{ .session = @backingInt(accepted.handle.session_id) }, .binding_revision = 1, .grant_revision = 1 }, .handler_context = &adapter, .invoke = Query.invoke, .contributions = &host_contributions });
     try bridge.prepare(f.app, accepted.handle);
-    try std.testing.expectEqual(@as(usize, 13), bridge.requestTable().?.entries.len);
+    try std.testing.expectEqual(@as(usize, 14), bridge.requestTable().?.entries.len);
     const transfer_source = try @import("ui/ai_transfer_source.zig").resolve(f.app, accepted.handle, true);
     try std.testing.expect(!transfer_source.auxiliary and transfer_source.binding != null);
     try std.testing.expect(f.workspace.sessionTab(f.app.legacyForHandle(accepted.handle).?).?.runtime == null);

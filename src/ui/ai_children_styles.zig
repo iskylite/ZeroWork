@@ -4,13 +4,19 @@ const theme = @import("app_theme.zig");
 pub fn popup(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{ .background = theme.current().overlay, .glass = theme.popoverGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 12 }, .padding = ui.Padding.all(8), .shadows = ui.ShadowList.of(&.{theme.floatingShadow()}) };
 }
+pub const empty_panel_width: f32 = 180;
+
 pub fn panelWidth(viewport: ui.Size) f32 {
     return if (viewport.width < 1000) 360 else 560;
 }
 
 pub fn panel(tokens: *const ui.ThemeTokens, viewport: ui.Size) ui.BoxStyle {
+    return panelSized(tokens, viewport, false);
+}
+
+pub fn panelSized(tokens: *const ui.ThemeTokens, viewport: ui.Size, empty: bool) ui.BoxStyle {
     var result = popup(tokens);
-    const width = panelWidth(viewport);
+    const width = if (empty) @min(empty_panel_width, panelWidth(viewport)) else panelWidth(viewport);
     result.width = .{ .px = width };
     result.min_width = width;
     result.max_width = width;

@@ -133,7 +133,7 @@ try {
     let geometry: Record<string, any> = {};
     try {
       return await h.waitFor(async () => {
-        const ids = ['workspace.content.row', 'workspace.pane', 'workspace.ai_dock.slot', 'ai.panel', 'ai.composer.surface', 'ai.prompt', action, 'ai.header', 'ai.strip', 'ai.sessions', 'ai.session.new', 'ai.dock_right', 'ai.collapse', 'ai.maximize'];
+        const ids = ['workspace.content.row', 'workspace.pane', 'workspace.ai_dock.slot', 'ai.panel', 'ai.composer.surface', 'ai.prompt', action, 'ai.header', 'ai.strip', 'ai.sessions', 'ai.session.new', 'ai.dock_right', 'ai.close', 'ai.maximize'];
         const found = await Promise.all(ids.map(nodes));
         geometry = Object.fromEntries(ids.map((id, i) => [id, found[i][0]?.rect]));
         if (found.some(row => row.length !== 1)) return null;
@@ -210,7 +210,7 @@ try {
     assert((await h.key('escape')).ok);
     await hidden(menu).catch(error => { throw new Error(`Escape should close ${menu}`, { cause: error }); });
   }
-  await click('ai.collapse');
+  await click('ai.close');
   await hidden('ai.prompt');
   assert((await h.key('j', {cmd:true})).ok);
   await composerFitsDock();

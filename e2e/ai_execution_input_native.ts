@@ -270,7 +270,7 @@ try{
     const notice=text(await visible('ai.host_notice.body'));assert(notice.includes('你已接管终端')&&notice.includes('不会中断 AI')&&notice.includes('重新申请权限'));states.TAKEOVER.native_notice=notice;await visible('ai.stop');await capture('takeover-same-task-host-notice');release('takeover-before-handoff',[get('takeover-handed',states.TAKEOVER.execution_ref)]);
    }
    if(held?.kind==='takeover-before-user-input'){
-    await visible('ai.stop');assert.equal(await exists(paths.takeoverDone),false);await click('ai.collapse');await absent('terminal.ai_control');const surface=await visible('terminal.surface');
+    await visible('ai.stop');assert.equal(await exists(paths.takeoverDone),false);await click('ai.close');await absent('terminal.ai_control');const surface=await visible('terminal.surface');
     assert((await h.clickAt(surface.rect.x+surface.rect.w/2,surface.rect.y+surface.rect.h/2)).ok);assert((await h.type_(userInput)).ok);assert((await h.key('return')).ok);
     await h.waitFor(async()=>{try{return await readFile(paths.takeoverDone,'utf8')===userInput+'\n'||null}catch{return null}},15000);await click('ai.strip');await visible('ai.stop');await capture('takeover-original-helper-ended-by-user');release('takeover-before-user-input',[get('takeover-finished',states.TAKEOVER.execution_ref)]);
    }

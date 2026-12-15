@@ -35,7 +35,7 @@ for(const fixture of selectedFixtures){
  try{
   await h.waitForServerReady(10000);await h.resizeWindow(fixture.width,240);
   const row=await visible('ai.task_finish'),title=await visible('ai.task_finish.title');
-  assert.equal(text(title),fixture.state==='working'?'执行仍在进行':fixture.state==='cleanup_pending'?'关闭结果待核实':'任务已结束');
+  assert.equal(text(title),fixture.state==='working'?'命令仍在运行':fixture.state==='cleanup_pending'?'正在确认关闭结果':'如何处理新建的终端');
   assert(row.rect.x>=0&&row.rect.y>=0&&row.rect.x+row.rect.w<=fixture.width+.5&&row.rect.y+row.rect.h<=240);
   const working=fixture.state==='working';
   const viewport=await visible(working?'ai.task_finish.session_tag':'ai.task_finish.resources_viewport');
@@ -93,7 +93,7 @@ for(const fixture of selectedFixtures){
   }
   if(fixture.decision){
    assert((await h.clickTestId(`ai.task_finish.${fixture.decision}`)).ok);
-   await h.waitFor(async()=>text(await visible('ai.task_finish.title'))===(fixture.decision==='keep'?'已保留任务会话':'已清理任务会话')||null,10000);
+   await h.waitFor(async()=>text(await visible('ai.task_finish.title'))===(fixture.decision==='keep'?'已保留终端':'终端已关闭')||null,10000);
    assert(!(await h.query('ai.task_finish.keep')).some(shown));
    assert(text(await visible('task_finish.preview.result')).includes(fixture.decision==='keep'?'保留选择':'关闭选择'));
    await h.mouseMove(1,239);assert((await h.screenshot(join(out,`${fixture.name}-result.png`))).ok);

@@ -251,7 +251,7 @@ pub const Store = struct {
             execution.source_revision,                  execution.state,               execution.call_status,      execution.output_cursor,
             @intFromPtr(execution.terminal_output.ptr), execution.terminal_output.len, execution.output_available, execution.output_gap,
             execution.output_truncated,                 execution.output_retained,     execution.stop_requested,   execution.process,
-            execution.output_from_earlier,              execution.shell_framing_only,
+            execution.effect_state,                     execution.output_from_earlier, execution.shell_framing_only,
         });
     }
 

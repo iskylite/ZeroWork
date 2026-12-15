@@ -619,15 +619,25 @@ const AiHost = struct {
     /// never re-created, so the AgentRuntime and draft survive the switch.
     dock_slot: ?*@import("ui/ai_dock_slot.zig").View = null,
     docked: bool = false,
-    dock_toggle_requested: bool = false,
+    restore_float_requested: bool = false,
+    split_dock_request: ?@import("ui/ai_dock_slot.zig").Edge = null,
     dock_maximized: bool = false,
     dock_maximize_requested: bool = false,
     strip_layout_owner: ?*ui.Node = null,
     /// Undocking must recompute the floating rect even if the last docked
     /// width happens to equal a valid floating width.
     force_float_geometry: bool = false,
-    dock_button: ?*ui.Node = null,
-    dock_icon: ?*ui.Node = null,
+    float_button: ?*ui.Node = null,
+    float_icon: ?*ui.Node = null,
+    brand_pill: ?*ui.Node = null,
+    brand_logo: ?*ui.Node = null,
+    brand_drag: ?*ui.Node = null,
+    brand_hover: ?*ui.Signal(bool) = null,
+    brand_dragging: bool = false,
+    brand_drop_edge: ?@import("ui/ai_dock_slot.zig").Edge = null,
+    brand_drop_preview: ?*ui.Node = null,
+    brand_drag_ghost: ?*ui.Node = null,
+    brand_drag_offset: ui.interaction.drag.Point = .{ .x = 0, .y = 0 },
     /// The attached assistant header is shared by floating and docked modes.
     header_bar: ?*ui.Node = null,
     header_grip: ?*ui.Node = null,
@@ -766,8 +776,7 @@ const AiHost = struct {
     execution_close_sent: std.ArrayList(@import("host/identity.zig").SessionHandle) = .empty,
     execution_bridge: @import("ui/ai_tools.zig").Bridge,
     task_finish: ?@import("ui/ai_task_finish.zig").Controller = null,
-    task_finish_holder: ?*ui.Node = null,
-    task_finish_views: std.ArrayList(TaskFinishView) = .empty,
+    task_finish_display: ?u64 = null,
     pending_host_notices: std.ArrayList(?PendingHostNotice) = .empty,
     pending_execution_action: ?ExecutionAction = null,
     released_task_contexts: std.ArrayList(@import("ai/host_tools.zig").Context) = .empty,
@@ -911,7 +920,6 @@ const AiHost = struct {
     child_dialog: ?*ChildDialog = null,
 
     history: std.ArrayList(HistoryMessage) = .empty,
-    const TaskFinishView = struct { task: @import("host/identity.zig").TaskId, view: *@import("ui/ai_task_finish.zig").View };
     const PendingHostNotice = struct {
         context: @import("ai/host_tools.zig").Context,
         revision: u64,
@@ -4488,6 +4496,7 @@ const AiHost = struct {
             }
             if (user) |index| {
                 try host.appendTurnFooter(root, index);
+                if (host.turnAt(index)) |turn| try host.appendTaskFinish(root, turn.task_id);
                 if (host.compactionActivity()) |activity| if (activity.after_message == index)
                     try host.appendCompactionActivity(root, scope, activity);
                 if (self.resumed_history_end == index) try @import("ui/ai_host_notice_view.zig").mountResumedHistory(cx, root);
@@ -4804,6 +4813,7 @@ const AiHost = struct {
                 for (record.targets) |target| std.hash.autoHash(&hash, target.checks.items.items.len);
             }
             self.hashTurnInbox(&hash, turn.id);
+            self.hashTaskFinishSnapshot(&hash, turn.task_id);
         }
         return hash.final();
     }
@@ -4846,6 +4856,7 @@ const AiHost = struct {
         // section must be re-rendered each round so partial output is never stale.
         if (self.live_timeline == null and self.live_card == null)
             std.hash.autoHash(&hash, self.transcript_frame);
+        self.hashTaskFinishSnapshot(&hash, turn.task_id);
         return hash.final();
     }
 
@@ -4871,6 +4882,7 @@ const AiHost = struct {
             if (!timeline_prose) try root.appendChild(self.allocator, try self.markdown(self.history.items[i].text));
         }
         try self.appendTurnFooter(root, index);
+        if (self.turnAt(index)) |turn| try self.appendTaskFinish(root, turn.task_id);
     }
 
     fn renderVirtualHistory(raw: *anyopaque, arg: usize, scope: *ui.Scope, root: *ui.Node) anyerror!void {
@@ -4958,6 +4970,7 @@ const AiHost = struct {
         }, self.history.items.len, self.transcript_width, null);
         try self.appendTurnSteps(root, &self.current_turn);
         if (self.current_turn.ended_at_ms != null) try self.appendTurnFooter(root, self.history.items.len);
+        try self.appendTaskFinish(root, self.current_turn.task_id);
         self.image_render_turn = &self.current_turn;
     }
 
@@ -5138,9 +5151,13 @@ const AiHost = struct {
     }
     fn updateDock(self: *AiHost) void {
         const strip = self.strip orelse return;
-        if (self.dock_toggle_requested) {
-            self.dock_toggle_requested = false;
-            _ = self.setDocked(!self.docked);
+        if (self.restore_float_requested) {
+            self.restore_float_requested = false;
+            _ = self.setDocked(false);
+        }
+        if (self.split_dock_request) |edge| {
+            self.split_dock_request = null;
+            self.applySplitDock(edge);
         }
         if (self.dock_maximize_requested) {
             self.dock_maximize_requested = false;
@@ -5208,19 +5225,35 @@ const AiHost = struct {
         self.dock_maximized = false;
         if (docked) if (self.gestures) |gestures| gestures.disableForDock();
         self.updateMaximizeControl();
+        self.syncFloatButton();
         if (self.header_grip) |grip| grip.setDisplay(if (docked) .none else .flex);
         self.controller.model.expanded = was_open;
         if (self.conversation_viewport) |viewport| viewport.setStyleInline(self.cx.allocator, .{ .height = if (docked) .fill() else .{ .px = 276 }, .flex = if (docked) 1 else 0, .min_height = 0 });
         if (was_open) self.dock.pin();
         self.updatePresentation();
         if (focus_composer and was_open) self.focusComposer();
-        if (self.dock_button) |button| if (button.behavior.interaction.a11y) |*attrs| {
-            attrs.label = if (docked) "取消固定，恢复悬浮" else "固定到右侧";
-            attrs.pressed = docked;
-        };
-        if (self.dock_icon) |icon| _ = icon.setTint(app_theme.current().fg_2);
         self.cx.requestRedraw();
         return true;
+    }
+
+    fn applySplitDock(self: *AiHost, edge: @import("ui/ai_dock_slot.zig").Edge) void {
+        const slot = self.dock_slot orelse return;
+        slot.setEdge(edge);
+        if (!self.docked) {
+            _ = self.setDocked(true);
+            return;
+        }
+        if (self.dock_maximized) {
+            self.toggleDockMaximized();
+            return;
+        }
+        self.controller.model.visible = true;
+        self.controller.model.expanded = true;
+        self.dock.pin();
+        slot.snapOpen(true);
+        self.syncFloatButton();
+        self.updatePresentation();
+        self.cx.requestRedraw();
     }
 
     fn isSideBySide(self: *const AiHost) bool {
@@ -5252,14 +5285,112 @@ const AiHost = struct {
         self.reveal = .{ .target = self.dock_maximized, .from = if (self.dock_maximized) 1 else 0 };
         self.updatePresentation();
         self.updateMaximizeControl();
+        self.syncFloatButton();
         if (focus_composer) self.focusComposer();
         self.cx.requestRedraw();
     }
 
-    fn toggleDock(self: *AiHost) void {
+    fn restoreFloat(self: *AiHost) void {
         // Mouse dispatch still owns header paths until this callback returns.
-        self.dock_toggle_requested = true;
+        self.restore_float_requested = true;
         self.cx.requestRedraw();
+    }
+
+    fn syncFloatButton(self: *AiHost) void {
+        const button = self.float_button orelse return;
+        button.setDisplay(if (self.docked) .flex else .none);
+        if (self.float_icon) |icon| _ = icon.setTint(app_theme.current().fg_2);
+    }
+
+    fn syncBrandVisual(self: *AiHost) void {
+        const pill = self.brand_pill orelse return;
+        const logo = self.brand_logo orelse return;
+        const drag_icon = self.brand_drag orelse return;
+        const hovered = if (self.brand_hover) |signal| signal.get() else false;
+        const show_move = hovered or self.brand_dragging;
+        logo.setDisplay(if (show_move) .none else .flex);
+        drag_icon.setDisplay(if (show_move) .flex else .none);
+        _ = logo.setTint(app_theme.current().accent);
+        _ = drag_icon.setTint(app_theme.current().fg_1);
+        pill.setBackground(if (show_move) app_theme.current().fg_1.withAlpha(if (self.brand_dragging) 32 else 17) else ui.Color.TRANSPARENT);
+    }
+
+    fn splitEdgeForPoint(rect: ui.ComputedRect, point: ui.interaction.drag.Point) @import("ui/ai_dock_slot.zig").Edge {
+        const x = (point.x - rect.x) / @max(1, rect.w);
+        const y = (point.y - rect.y) / @max(1, rect.h);
+        const nearest = @min(@min(x, 1 - x), @min(y, 1 - y));
+        if (nearest == y) return .top;
+        if (nearest == 1 - y) return .bottom;
+        return if (x < 0.5) .left else .right;
+    }
+
+    fn brandDrag(event: ui.interaction.drag.Event, raw: ?*anyopaque) void {
+        const self: *AiHost = @ptrCast(@alignCast(raw));
+        const DockSlot = @import("ui/ai_dock_slot.zig");
+        const GroupLayout = @import("ui/group_layout.zig");
+        const target_node = self.strip_layout_owner orelse (if (self.workspace) |w| w.terminal_area else null);
+        switch (event.phase) {
+            .start => {
+                self.brand_dragging = true;
+                self.brand_drop_edge = null;
+                if (self.brand_pill) |pill| {
+                    const rect = pill.globalRect();
+                    self.brand_drag_offset = .{ .x = event.origin_window.x - rect.x, .y = event.origin_window.y - rect.y };
+                }
+                self.syncBrandVisual();
+            },
+            .move => {
+                const overlay_parent = self.panel.parent orelse self.cx.root;
+                const overlay_rect: ui.ComputedRect = if (overlay_parent) |p| p.globalRect() else .{ .x = 0, .y = 0, .w = 0, .h = 0 };
+                if (self.brand_drag_ghost) |ghost| {
+                    const gx = event.position_window.x - self.brand_drag_offset.x - overlay_rect.x;
+                    const gy = event.position_window.y - self.brand_drag_offset.y - overlay_rect.y;
+                    ghost.setStyleInline(self.cx.allocator, .{ .display = .flex, .inset = .{ .left = .{ .px = gx }, .top = .{ .px = gy } } });
+                }
+                if (target_node) |target| {
+                    const area = target.globalRect();
+                    const p = event.position_window;
+                    if (area.w > 1 and area.h > 1 and p.x >= area.x - 16 and p.x <= area.x + area.w + 16 and p.y >= area.y - 16 and p.y <= area.y + area.h + 16) {
+                        const edge = splitEdgeForPoint(area, p);
+                        self.brand_drop_edge = edge;
+                        if (self.brand_drop_preview) |preview| {
+                            const layout_edge: GroupLayout.Edge = switch (edge) {
+                                .left => .left,
+                                .right => .right,
+                                .top => .top,
+                                .bottom => .bottom,
+                            };
+                            const dest = GroupLayout.dropRegion(area, layout_edge, DockSlot.dockGap());
+                            const tint = app_theme.current().accent;
+                            preview.setStyleInline(self.cx.allocator, .{
+                                .display = .flex,
+                                .width = .{ .px = @max(0, dest.w - 8) },
+                                .height = .{ .px = @max(0, dest.h - 8) },
+                                .inset = .{ .left = .{ .px = dest.x - overlay_rect.x + 4 }, .top = .{ .px = dest.y - overlay_rect.y + 4 } },
+                                .background = tint.withAlpha(32),
+                                .border = .{ .color = tint.withAlpha(180), .radius = @import("ui/shell_styles.zig").layoutMetrics().card_radius - 4, .width = 1.5 },
+                            });
+                        }
+                    } else {
+                        self.brand_drop_edge = null;
+                        if (self.brand_drop_preview) |preview| preview.setDisplay(.none);
+                    }
+                }
+                self.cx.requestRedraw();
+            },
+            .end, .cancel => {
+                const dropped = if (event.phase == .end) self.brand_drop_edge else null;
+                self.brand_dragging = false;
+                self.brand_drop_edge = null;
+                if (self.brand_drop_preview) |preview| preview.setDisplay(.none);
+                if (self.brand_drag_ghost) |ghost| ghost.setDisplay(.none);
+                self.syncBrandVisual();
+                if (dropped) |edge| {
+                    self.split_dock_request = edge;
+                }
+                self.cx.requestRedraw();
+            },
+        }
     }
 
     fn defaultDockPreference(self: *const AiHost) bool {
@@ -5498,7 +5629,7 @@ const AiHost = struct {
     }
 
     fn dismissOnOutsidePress(self: *AiHost, target: *ui.Node) void {
-        if (!self.controller.model.visible or self.docked) return;
+        if (!self.controller.model.visible or self.docked or self.brand_dragging) return;
         if (@import("ui/notification_presenter.zig").containsPress(target)) return;
         if (self.strip) |strip| if (target.isDescendantOf(strip.root)) return;
         if (self.child_dialog) |dialog| {
@@ -5506,11 +5637,6 @@ const AiHost = struct {
         }
         if (@import("ui/floating_input.zig").containsPress(self.cx, self.card_box orelse self.panel, target)) return;
         self.collapse();
-    }
-
-    fn closeAssistant(self: *AiHost) void {
-        const id = self.display_conversation orelse return;
-        conversationAction(self, id, .end);
     }
     fn validateCloseWindowRequest(self: *AiHost, request: CloseWindowRequest) !void {
         const store = if (self.assistant_states) |value| value else return error.StaleCloseConfirmation;
@@ -8960,7 +9086,7 @@ const AiHost = struct {
         try self.validateHostContext(context);
     }
     fn transferBackend(self: *AiHost) @import("ai/host_transfer.zig").Backend {
-        return .{ .context = self, .validate = validateTransferOwner, .submit = enqueueAiTransfer, .progress = aiTransferProgress, .cancel = cancelAiTransfer, .downloadDirectory = aiDownloadDirectory };
+        return .{ .context = self, .validate = validateTransferOwner, .submit = enqueueAiTransfer, .progress = aiTransferProgress, .cancel = cancelAiTransfer, .downloadDirectory = aiDownloadDirectory, .task_count = aiTransferTaskCount, .task_at = aiTransferTaskAt };
     }
     fn validateTransferOwner(raw: *anyopaque, context: @import("ai/host_tools.zig").Context, owner: @import("host/identity.zig").SessionHandle, require_live: bool) !void {
         const self: *AiHost = @ptrCast(@alignCast(raw));
@@ -8990,6 +9116,20 @@ const AiHost = struct {
     fn aiTransferProgress(raw: *anyopaque, job: transfer_mod.JobId) ?transfer_mod.Progress {
         const self: *AiHost = @ptrCast(@alignCast(raw));
         return (self.ai_transfer_host orelse return null).manager.progress(job);
+    }
+    fn aiTransferTaskCount(raw: *anyopaque) usize {
+        const self: *AiHost = @ptrCast(@alignCast(raw));
+        return (self.ai_transfer_host orelse return 0).manager.count();
+    }
+    fn aiTransferTaskAt(raw: *anyopaque, index: usize) ?@import("ai/host_transfer.zig").Task {
+        const self: *AiHost = @ptrCast(@alignCast(raw));
+        const target = self.ai_transfer_host orelse return null;
+        const jobs = target.manager.jobs.items;
+        if (index >= jobs.len) return null;
+        const job = &jobs[index];
+        if (job.spec.sources.len == 0) return null;
+        const owner = target.tasks.ownerForJob(job.id) orelse return null;
+        return .{ .job = job.id, .owner = owner, .direction = job.spec.direction, .source = job.spec.sources[0], .destination = if (job.spec.direction == .upload) job.spec.remote_dir else job.spec.local_dir, .source_count = job.spec.sources.len, .pty = job.pty != null };
     }
     fn cancelAiTransfer(raw: *anyopaque, job: transfer_mod.JobId) !void {
         const self: *AiHost = @ptrCast(@alignCast(raw));
@@ -10900,38 +11040,51 @@ const AiHost = struct {
             self.setFeedback(@errorName(err));
             return true;
         };
-        if (self.requestDisplayed()) if (self.task_finish_holder) |holder| if (self.assistant_states) |store| if (self.display_conversation) |id| if (store.find(id)) |state| {
+        if (self.requestDisplayed()) if (self.assistant_states) |store| if (self.display_conversation) |id| if (store.find(id)) |state| {
             const buffer = self.allocator.alloc(@import("ui/ai_task_finish.zig").Snapshot, finish.tasks.items.len) catch return true;
             defer self.allocator.free(buffer);
             const now = @import("platform/realtime.zig").monotonicNs();
             const snapshots = finish.snapshotsForConversation(state.conversation_id, now, buffer) catch &.{};
-            const awaiting_decision = self.approvalsRef().snapshot() != null or self.execution().tool_bridge.pendingApproval() != null or self.questionsRef().snapshot() != null;
-            holder.setDisplay(if (snapshots.len != 0 and !awaiting_decision) .flex else .none);
-            for (snapshots) |snapshot| if (snapshot.completion_notice_until_ns) |deadline| {
-                self.cx.scheduleRedrawAfterNs(@intCast(deadline - now));
-            };
-            for (self.task_finish_views.items) |entry| {
-                const visible = for (snapshots) |snapshot| {
-                    if (snapshot.context.task_id.eql(entry.task) and snapshot.visible) break snapshot;
-                } else null;
-                entry.view.update(visible) catch {};
-            }
+            var hash = std.hash.Wyhash.init(0x5446494e);
+            hash.update(&state.conversation_id.bytes);
             for (snapshots) |snapshot| {
-                if (!snapshot.visible) continue;
-                const existing = for (self.task_finish_views.items) |entry| {
-                    if (entry.task.eql(snapshot.context.task_id)) break true;
-                } else false;
-                if (existing) continue;
-                const view = blk: {
-                    const view = @import("ui/ai_task_finish.zig").View.mount(self.cx, self.scope orelse break :blk null, .{ .context = self, .on_decision = decideTaskFinish, .on_control = controlTaskFinish, .on_control_target = controlTaskFinishTarget }) catch break :blk null;
-                    self.task_finish_views.append(self.allocator, .{ .task = snapshot.context.task_id, .view = view }) catch break :blk null;
-                    holder.appendChild(self.allocator, view.root) catch break :blk null;
-                    break :blk view;
-                } orelse continue;
-                view.update(snapshot) catch {};
+                std.hash.autoHash(&hash, snapshot.revision);
+                std.hash.autoHash(&hash, snapshot.sequence);
+                std.hash.autoHash(&hash, snapshot.phase);
+                if (snapshot.completion_notice_until_ns) |deadline| self.cx.scheduleRedrawAfterNs(@intCast(deadline - now));
+            }
+            const display = hash.final();
+            if (self.task_finish_display == null or self.task_finish_display.? != display) {
+                self.task_finish_display = display;
+                self.conversation_dirty = true;
             }
         };
         return pending;
+    }
+
+    fn taskFinishSnapshot(self: *AiHost, task_id: ?@import("host/identity.zig").TaskId) ?@import("ui/ai_task_finish.zig").Snapshot {
+        const id = task_id orelse return null;
+        const finish = if (self.execution().task_finish) |*value| value else return null;
+        const store = self.assistant_states orelse return null;
+        const state = store.find(self.display_conversation orelse return null) orelse return null;
+        return finish.visibleSnapshotForTask(id, state.conversation_id, @import("platform/realtime.zig").monotonicNs());
+    }
+
+    fn hashTaskFinishSnapshot(self: *AiHost, hash: *std.hash.Wyhash, task_id: ?@import("host/identity.zig").TaskId) void {
+        if (self.taskFinishSnapshot(task_id)) |snapshot| {
+            std.hash.autoHash(hash, @as(u8, 1));
+            std.hash.autoHash(hash, snapshot.revision);
+            std.hash.autoHash(hash, snapshot.sequence);
+            std.hash.autoHash(hash, snapshot.phase);
+        } else std.hash.autoHash(hash, @as(u8, 0));
+    }
+
+    fn appendTaskFinish(self: *AiHost, parent: *ui.Node, task_id: ?@import("host/identity.zig").TaskId) !void {
+        const snapshot = self.taskFinishSnapshot(task_id) orelse return;
+        const scope = self.conversation_scope orelse return;
+        const view = try @import("ui/ai_task_finish.zig").View.mount(self.cx, scope, .{ .context = self, .on_decision = decideTaskFinish, .on_control = controlTaskFinish, .on_control_target = controlTaskFinishTarget });
+        try parent.appendChild(self.allocator, view.root);
+        try view.update(snapshot);
     }
 
     fn wireHistoryFailureLabel(err: anyerror) []const u8 {
@@ -11771,7 +11924,6 @@ const AiHost = struct {
             self.allocator.destroy(controller);
         }
         self.lifecycle_controllers.deinit(self.allocator);
-        self.task_finish_views.deinit(self.allocator);
         self.execution_close_sent.deinit(self.allocator);
         self.released_task_contexts.deinit(self.allocator);
         self.pending_ai_completions.deinit(self.allocator);
@@ -16212,7 +16364,7 @@ const AppNavHost = struct {
     fn persistAiDock(raw: *anyopaque, width: f32) void {
         const self: *AppNavHost = @ptrCast(@alignCast(raw));
         const ai = self.ai orelse return;
-        if (ai.dock_slot) |slot| slot.setWidth(width);
+        if (ai.dock_slot) |slot| if (slot.isHorizontal()) slot.setWidth(width);
         ai.rememberPanelLayout();
     }
 
@@ -16461,6 +16613,7 @@ const AppNavHost = struct {
         const dock = self.ai_dock orelse return max_width;
         if (dock.root.style.display == .none) return max_width;
         const layout_width = viewport_width - 2 * shell_styles.layoutMetrics().outer - shell_styles.layoutMetrics().gap;
+        if (!dock.isHorizontal()) return max_width;
         return @min(max_width, @max(@import("ui/sidebar_model.zig").minimum_width, layout_width - @import("ui/ai_dock_slot.zig").min_row_width));
     }
 
@@ -18671,8 +18824,9 @@ const AppNavHost = struct {
         if (std.mem.eql(u8, command, "@theme")) {
             if (self.settings) |settings| for (settings.registry.records.items) |record| try names.append(a, record.id);
         } else if (std.mem.eql(u8, command, "@new")) {
-            try names.append(a, "--pick");
+            try names.append(a, "本地终端");
             for (workspace.registry.hosts) |host| try names.append(a, host.name);
+            try names.append(a, "--pick");
         } else if (std.mem.eql(u8, command, "@grp")) {
             try names.appendSlice(a, &.{ "off", "leave" });
             for (self.roster.groups.items) |group| try names.append(a, group.name);
@@ -18759,6 +18913,11 @@ const AppNavHost = struct {
                     self.commandSuccess("请选择本地终端或已保存的主机");
                 } else if (target.len == 0) {
                     workspace.newSessionFromTab(active) catch |err| workspace.statusFailure(@errorName(err));
+                } else if (std.ascii.eqlIgnoreCase(target, "local") or std.mem.eql(u8, target, "本地终端")) {
+                    const previous = workspace.creation_group;
+                    workspace.creation_group = workspace.active_group_view;
+                    defer workspace.creation_group = previous;
+                    workspace.newLocalSession(null) catch |err| self.commandFailure(@errorName(err));
                 } else {
                     var match: ?usize = null;
                     for (workspace.registry.hosts, 0..) |host, index| if (std.mem.eql(u8, host.name, target)) {
@@ -19373,9 +19532,6 @@ fn mountAssistantConversation(ai_host: *AiHost, scope: *ui.Scope, ai_card_box: *
     ai_host.host_approval_view = try @import("ui/ai_host_approval_view.zig").View.mount(cx, scope, .{ .context = ai_host, .on_decision = AiHost.decideHostApproval, .on_route = AiHost.chooseHostRoute });
     try ai_scroll.content.appendChild(cx.allocator, ai_host.host_approval_view.?.root);
 
-    ai_host.task_finish_holder = try ui.box(cx, .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .gap = 8, .padding = .{ .left = 14, .right = 14, .top = 12 }, .flex_shrink = 0 }, .{});
-    ai_host.task_finish_holder.?.meta.ownership.meta.test_id = "ai.task_finish.list";
-    try ai_scroll.content.insertChildBefore(cx.allocator, ai_host.task_finish_holder.?, ai_host.approval_view.?.root);
     // The current lifecycle row follows every current-turn surface, including approval.
     const ai_turn_footer = try ui.box(cx, .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .padding = .{ .left = 14, .right = 14, .top = 12 }, .flex_shrink = 0 }, .{});
     ai_turn_footer.meta.ownership.meta.test_id = "ai.turn.footer";
@@ -19564,11 +19720,8 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
         try scope.createSignal(?ai_styles.ButtonStyle, ai_styles.controlHover(.close)),
     };
     const ai_header_view = try @import("ui/ai_assistant_header.zig").mount(cx, ai_card_box, "");
-    // The header's leading sparkles glyph is mounted by ai_assistant_header; bind
-    // its ink here so a palette switch repaints it with the rest of the float chrome.
-    for (ai_header_view.bar.children.items) |child| if (child.getIcon()) |icon| {
-        if (icon.icon_id == ui.icons.sparkles.icon_id) app_theme.bindInk(child, "accent");
-    };
+    app_theme.bindInk(ai_header_view.brand_logo, "accent");
+    app_theme.bindInk(ai_header_view.brand_drag, "fg_1");
     const ai_workspace_view = try AiHost.WorkspaceUI.View.mount(cx, scope, ai_header_view, .{ .context = ai_host, .action = AiHost.workspaceAction });
     const ai_header = ai_header_view.bar;
     const ai_status = ai_header_view.owner;
@@ -19591,30 +19744,23 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     try ai_sessions.appendChild(cx.allocator, ai_sessions_icon);
     try ai_header.appendChild(cx.allocator, ai_sessions);
     try ai_header.appendChild(cx.allocator, ai_new);
-    const ai_dock_button = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = "固定到右侧", .base_style = ai_window_base, .hover_style = ai_window_hovers[0], .on_click = cx.on(AiHost, ai_host, AiHost.toggleDock) }).mount(scope, cx);
-    ai_dock_button.meta.ownership.meta.test_id = "ai.dock_right";
-    const ai_dock_icon = try ui.iconTint(cx, ui.icons.get("panel-right").?, app_theme.current().fg_2, ai_styles.windowIcon());
-    app_theme.bindInk(ai_dock_icon, "fg_2");
-    try ai_dock_button.appendChild(cx.allocator, ai_dock_icon);
-    try ai_header.appendChild(cx.allocator, ai_dock_button);
-    ai_host.dock_button = ai_dock_button;
-    ai_host.dock_icon = ai_dock_icon;
-    const ai_collapse = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = "收起 AI 助手", .base_style = ai_window_base, .hover_style = ai_window_hovers[0], .on_click = cx.on(AiHost, ai_host, AiHost.collapse) }).mount(scope, cx);
-    ai_collapse.meta.ownership.meta.test_id = "ai.collapse";
-    const ai_collapse_icon = try ui.iconTint(cx, ui.icons.get("minus").?, app_theme.current().fg_2, ai_styles.windowIcon());
-    try ai_collapse.appendChild(cx.allocator, ai_collapse_icon);
-    try ai_header.appendChild(cx.allocator, ai_collapse);
-    _ = try @import("ui/control_hint.zig").attach(cx, scope, ai_collapse, ShortcutHint{ .map = &app_config.value.keys, .action = .ai, .label = "收起 AI 助手" }, .{});
+    const ai_float_button = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = "恢复浮动", .base_style = ai_window_base, .hover_style = ai_window_hovers[0], .on_click = cx.on(AiHost, ai_host, AiHost.restoreFloat) }).mount(scope, cx);
+    ai_float_button.meta.ownership.meta.test_id = "ai.float";
+    ai_float_button.setDisplay(.none);
+    const ai_float_icon = try ui.iconTint(cx, @import("ui/group_workspace_styles.zig").float_windows, app_theme.current().fg_2, ai_styles.windowIcon());
+    try ai_float_button.appendChild(cx.allocator, ai_float_icon);
+    try ai_header.appendChild(cx.allocator, ai_float_button);
     const ai_maximize = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = "放大 AI 助手", .base_style = ai_window_base, .hover_style = ai_window_hovers[1], .on_click = cx.on(AiHost, ai_host, AiHost.maximize) }).mount(scope, cx);
     ai_maximize.meta.ownership.meta.test_id = "ai.maximize";
     const ai_maximize_icon = try ui.iconTint(cx, ui.icons.get("maximize-2").?, app_theme.current().fg_2, ai_styles.windowIcon());
     try ai_maximize.appendChild(cx.allocator, ai_maximize_icon);
     try ai_header.appendChild(cx.allocator, ai_maximize);
-    const ai_close = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = "结束当前 AI 会话", .base_style = ai_window_base, .hover_style = ai_window_hovers[2], .on_click = cx.on(AiHost, ai_host, AiHost.closeAssistant) }).mount(scope, cx);
+    const ai_close = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = "收起 AI 助手", .base_style = ai_window_base, .hover_style = ai_window_hovers[0], .on_click = cx.on(AiHost, ai_host, AiHost.collapse) }).mount(scope, cx);
     ai_close.meta.ownership.meta.test_id = "ai.close";
     const ai_close_icon = try ui.iconTint(cx, ui.icons.x, app_theme.current().fg_2, ai_styles.windowIcon());
     try ai_close.appendChild(cx.allocator, ai_close_icon);
     try ai_header.appendChild(cx.allocator, ai_close);
+    _ = try @import("ui/control_hint.zig").attach(cx, scope, ai_close, ShortcutHint{ .map = &app_config.value.keys, .action = .ai, .label = "收起 AI 助手" }, .{});
     const ai_conversation = try ui.boxStyled(cx, ai_styles.conversation, .{});
     ai_conversation.meta.ownership.meta.test_id = "ai.conversation";
     const ai_scroll = try ui.widgets.ScrollArea(.{ .height = 276, .direction = .vertical }).mount(scope, cx);
@@ -19666,24 +19812,53 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     ai_host.data_root = data_paths.directory;
     ai_host.manager.observer = .{ .context = ai_host, .reset = AiHost.streamReset, .delta = AiHost.streamDelta, .tool_rejected = AiHost.streamToolRejected, .round_start = AiHost.streamRoundStart, .context_usage = AiHost.streamContextUsage, .input_consumed = AiHost.streamInputConsumed };
     ai_host.window_base = ai_window_base;
-    try ai_host.mountShareButton(scope, ai_header, ai_collapse, "ai.share", .{ .signal = ai_window_base }, .{ .signal = ai_window_hovers[0] });
+    ai_host.float_button = ai_float_button;
+    ai_host.float_icon = ai_float_icon;
+    ai_host.brand_pill = ai_header_view.brand_pill;
+    ai_host.brand_logo = ai_header_view.brand_logo;
+    ai_host.brand_drag = ai_header_view.brand_drag;
+    try ai_host.mountShareButton(scope, ai_header, ai_float_button, "ai.share", .{ .signal = ai_window_base }, .{ .signal = ai_window_hovers[0] });
     for (ai_window_hovers, 0..) |hover, index| ai_host.window_hovers[index] = hover;
-    ai_host.window_icons = .{ ai_collapse_icon, ai_maximize_icon, ai_close_icon };
+    ai_host.window_icons = .{ ai_float_icon, ai_maximize_icon, ai_close_icon };
     ai_host.session_icons = .{ ai_new_icon, ai_sessions_icon };
-    for ([_]*ui.Node{ ai_collapse, ai_maximize, ai_close }, ai_host.window_icons, 0..) |button, icon_node, index| {
+    for ([_]*ui.Node{ ai_float_button, ai_maximize, ai_close }, ai_host.window_icons, 0..) |button, icon_node, index| {
         const hovered = try ui.hooks.useHover(scope, button);
         try scope.createEffect(.{ .hovered = hovered, .icon = icon_node.?, .index = index, .theme = try cx.themeSignal(scope) }, struct {
             fn run(ctx: anytype) void {
                 _ = ctx.theme.get();
                 const colors = app_theme.current();
                 _ = ctx.icon.setTint(if (!ctx.hovered.get()) colors.fg_2 else switch (ctx.index) {
-                    0 => colors.warn,
+                    0 => colors.accent,
                     1 => colors.ok,
-                    else => colors.danger,
+                    else => colors.warn,
                 });
             }
         }.run);
     }
+
+    ai_host.brand_hover = try ui.hooks.useHover(scope, ai_header_view.brand_pill);
+    try scope.createEffect(.{ .hovered = ai_host.brand_hover.?, .host = ai_host, .theme = try cx.themeSignal(scope) }, struct {
+        fn run(ctx: anytype) void {
+            _ = ctx.hovered.get();
+            _ = ctx.theme.get();
+            ctx.host.syncBrandVisual();
+        }
+    }.run);
+    _ = try ui.interaction.drag.Binding.attach(scope, cx, ai_header_view.brand_pill, .{ .axis = .both, .activation_distance = 5 }, AiHost.brandDrag, ai_host);
+    const ai_drop_preview = try ui.box(cx, .{ .position = .absolute, .display = .none, .hit_behavior = .pass_through, .z_index = 180 }, .{});
+    ai_drop_preview.meta.ownership.meta.test_id = "ai.split.drop_hint";
+    try panel_parent.appendChild(cx.allocator, ai_drop_preview);
+    ai_host.brand_drop_preview = ai_drop_preview;
+    const ai_drag_ghost = try ui.box(cx, .{ .position = .absolute, .display = .none, .direction = .row, .align_items = .center, .gap = 6, .height = .{ .px = 28 }, .padding = .{ .left = 10, .right = 12 }, .background = app_theme.current().overlay, .glass = app_theme.popoverGlass(), .border = .{ .width = app_theme.glassRimWidth(), .color = app_theme.glassRim(), .radius = 8 }, .shadow = app_theme.floatingShadow(), .hit_behavior = .pass_through, .z_index = 185 }, .{});
+    ai_drag_ghost.meta.ownership.meta.test_id = "ai.split.drag_ghost";
+    const ghost_icon = try ui.iconTint(cx, ui.icons.sparkles, app_theme.current().accent, ai_styles.icon());
+    app_theme.bindInk(ghost_icon, "accent");
+    try ai_drag_ghost.appendChild(cx.allocator, ghost_icon);
+    const ghost_label = try ui.text(cx, "AI 助手", .{ .font_size = 12, .font_weight = 600, .color = app_theme.current().fg_1, .selectable = false });
+    app_theme.bindInk(ghost_label, "fg_1");
+    try ai_drag_ghost.appendChild(cx.allocator, ghost_label);
+    try panel_parent.appendChild(cx.allocator, ai_drag_ghost);
+    ai_host.brand_drag_ghost = ai_drag_ghost;
 
     ai_host.children_view = try @import("ui/ai_children_view.zig").View.mount(cx, scope, ai_children, .{ .context = ai_host, .select = AiHost.childSelected, .open_approval = AiHost.childApprovalSelected, .urge_parent = AiHost.stallUrgeParent, .stop_all = AiHost.stallStopAll });
     try ai_header.appendChild(cx.allocator, ai_host.children_view.?.root);

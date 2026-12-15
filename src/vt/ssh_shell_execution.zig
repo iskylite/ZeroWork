@@ -201,6 +201,7 @@ pub const Bridge = struct {
     }
     pub fn revoke(self: *Bridge, grant: execution.Grant, takeover: bool, queue: *Queue, write_inflight: bool, now: i64) !void {
         try self.lease.check(grant, now);
+        if (!takeover) self.snapshot.stop_requested = true;
         // Preserve an in-flight native write's exact buffer. The controller
         // retries Stop against this same grant once that write has drained.
         if (!takeover and (write_inflight or (self.queued_end != null and self.snapshot.submit_native_bytes != 0))) return error.WorkerBusy;
@@ -815,6 +816,7 @@ test "SSH shell Stop sends one Ctrl+C and waits for native drain and real comple
     try std.testing.expect(bridge.snapshot.local_released and bridge.snapshot.process == null);
     bridge.output("\x1b]133;D;130\x07\x1b]133;A\x07\x1b]133;B\x07", harness.sink(), 10);
     try std.testing.expectEqual(@as(?u8, 130), bridge.snapshot.process.?.exit_code);
+    try std.testing.expect(bridge.snapshot.stop_requested);
     bridge.recorded(2);
     var successor = Harness.request("sleep 30");
     successor.execution_id = .generate();

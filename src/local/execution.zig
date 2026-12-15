@@ -490,23 +490,24 @@ pub const Bridge = struct {
         try self.lease.check(grant, now);
         if (!self.cancelInput()) return;
         const had_wait = self.snapshot.input_wait != null;
-        if (takeover) {
-            self.snapshot.input_handed_off = true;
-            if (self.snapshot.submit_sent) {
-                // The original exact submit may already be in flight. Keep
-                // only its authenticated observation/drain path; do not send
-                // shell revoke, which would discard the real finish hooks.
-                self.lease.revoke((self.tx_offset > 0 and self.tx_offset < self.tx.items.len) or self.wake_pending or self.awaiting_submit_ack or self.streamInputPending());
-                if (!self.lease.draining) {
-                    self.clearTransmit();
-                    self.tx_offset = 0;
-                    self.tx_submit = false;
-                }
-                if (had_wait) try self.releaseHelper(grant);
-                self.snapshot.input_wait = null;
-                self.changed();
-                return;
+        if (!takeover) self.snapshot.stop_requested = true;
+        // An explicit stop after submit releases input authority, but must not
+        // discard the shell's finish hooks. The native foreground interrupt is
+        // only a request; keep authenticated observation until the real
+        // finished event and END/recording seal arrive. The same applies when
+        // the foreground already finished but its interval is still sealing.
+        if ((takeover or self.snapshot.state == .running or self.snapshot.process != null) and self.snapshot.submit_sent) {
+            if (takeover) self.snapshot.input_handed_off = true;
+            self.lease.revoke((self.tx_offset > 0 and self.tx_offset < self.tx.items.len) or self.wake_pending or self.awaiting_submit_ack or self.streamInputPending());
+            if (!self.lease.draining) {
+                self.clearTransmit();
+                self.tx_offset = 0;
+                self.tx_submit = false;
             }
+            if (had_wait) try self.releaseHelper(grant);
+            self.snapshot.input_wait = null;
+            self.changed();
+            return;
         }
         self.fail(if (takeover) "HandedToUser" else "Stopped", false);
         if (!self.lease.draining and !self.tx_secret_channel) {

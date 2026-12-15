@@ -91,7 +91,7 @@ try{
  await h.resizeWindow(860,600);const compact=await geometry('05-window-compact');assert(compact.rect.w<wide.rect.w);
  await h.resizeWindow(1440,1000);await geometry('06-window-restored');
  await click('ai.maximize');await geometry('07-float-restored');
- await click('ai.collapse');await click('ai.strip');await geometry('08-reopened');
+ await click('ai.close');await click('ai.strip');await geometry('08-reopened');
  const natural=wide.children[0].rect.w;assert(natural<wide.rect.w,'Long table should stop at its content width');
  for(const item of report.geometry)assert(Math.abs(item.content.w-Math.max(400,Math.min(natural,item.viewport.w)))<.5,'Long table should fit the viewport up to its content width');
  const overflow=async()=>h.waitFor(async()=>(await h.query('ai.message.table')).find((n:any)=>shown(n)&&n.children[0]?.children[0]?.children.length===8)??null,5000);

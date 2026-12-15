@@ -30,7 +30,7 @@ try{for(const theme of themes){
    await click('terminal.surface');await h.type_(`printf '\\033[38;2;${255-value};${255-value};${255-value};48;2;${value};${value};${value}m'; repeat 28 { printf '%136s\\n' 'ANSI background'; }; printf '\\033[0m'; printf ready > '${join(iso,name)}'`);await h.key('return');await h.waitFor(async()=>{try{return(await readFile(join(iso,name),'utf8'))==='ready'||null}catch{return null}},15000);await capture('terminal',['terminal.surface']);
    await h.key('o',{cmd:true,shift:true});await vis('quick.connect');await capture('quick',['quick.connect']);await h.key('escape');await h.sleep(150);
    await click('ai.strip');await vis('ai.panel');await capture('ai',['ai.panel']);
-   await click('ai.composer.permission');await vis('ai.permission.menu');await capture('permission',['ai.permission.menu']);await h.key('escape');await click('ai.collapse');await h.sleep(180);
+   await click('ai.composer.permission');await vis('ai.permission.menu');await capture('permission',['ai.permission.menu']);await h.key('escape');await click('ai.close');await h.sleep(180);
    item.status='captured';console.log(theme,name,'captured');await writeFile(join(out,'report.json'),JSON.stringify(report,null,2));
   }
  }finally{if(app.exitCode===null&&app.signalCode===null)app.kill('SIGTERM');await ended;await log.close();await rm(iso,{recursive:true,force:true})}

@@ -405,7 +405,7 @@ test "host execution catalog and journal controller instantiate without a sessio
     try std.testing.expectError(error.ExecutionNotFound, controller.pollWait(wait, 0));
 }
 
-test "production Local explicit stop requests a real foreground interrupt and keeps outcome unknown" {
+test "production Local explicit stop keeps observation until the real interrupted finish" {
     try expectExplicitStop("/bin/sleep 30");
 }
 
@@ -429,10 +429,20 @@ fn expectExplicitStop(command: []const u8) !void {
         };
         break;
     }
-    const stopped = try f.wait(.outcome_unknown);
-    try std.testing.expect(stopped.local_released and stopped.remote_effect_unknown);
-    // The actual shell must return to a fresh trusted empty prompt; an
-    // interrupt request alone cannot satisfy this observation.
+    const stopped = try f.awaitSnapshot();
+    try std.testing.expect(stopped.state == .running and stopped.process == null);
+    try std.testing.expect(stopped.grant == null and stopped.local_released and stopped.input_ready);
+    try std.testing.expect(!stopped.remote_effect_unknown and !stopped.input_handed_off);
+    // The real shell must report finished/END and seal the interval; the
+    // stop request alone cannot manufacture an exit receipt.
+    const finished = try f.wait(.interval_recorded);
+    try std.testing.expect(finished.process != null and finished.process.?.foreground_finished);
+    try std.testing.expect(finished.process.?.exit_code != null and finished.process.?.exit_code.? != 0);
+    try std.testing.expect(!finished.remote_effect_unknown and finished.local_released and finished.grant == null);
+    try std.testing.expect(finished.start != null and finished.end != null and finished.interval_saved and finished.recording_settled);
+    try std.testing.expect(finished.stop_requested);
+    try std.testing.expectEqual(execution.EffectState.partial_possible, execution.effectStateOf(finished, false));
+    // The shell is back at a fresh trusted empty prompt, not merely idle-looking.
     _ = try f.ready();
 }
 

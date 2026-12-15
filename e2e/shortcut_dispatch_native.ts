@@ -57,7 +57,7 @@ try{
  await click('ai.prompt');await h.key('b',{cmd:true,shift:true});await node('session.menu');
  assert.equal((await visible('terminal.command-history')).length,0);
  report.checks.push('saved Cmd+Shift+B also takes priority from the AI input');
- await h.key('escape');await click('ai.collapse');
+ await h.key('escape');await click('ai.close');
  const surface=await node('terminal.surface');await h.clickAt(surface.rect.x+surface.rect.w/2,surface.rect.y+surface.rect.h/2);
  const seed=isolated+'/seed';await readyCommand(`printf ready > '${seed}'`,seed);
  await h.type_('printf rea');await h.sleep(200);

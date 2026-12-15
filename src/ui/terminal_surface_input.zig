@@ -47,7 +47,7 @@ pub fn onKey(self: *Surface, key: ui.events.KeyCode, modifiers: ui.events.Modifi
                 self.showError(err);
                 return .stop;
             };
-            if (selected) copySelection(self) catch |err| self.showError(err) else enqueueKey(self, .{ .key = .c, .modifiers = .{ .control = true }, .utf8 = "c", .unshifted_codepoint = 'c' }) catch |err| self.showError(err);
+            if (selected) copySelection(self) catch |err| self.showError(err) else enqueueKey(self, .{ .key = .c, .modifiers = .{ .control = true }, .utf8 = "c", .unshifted_codepoint = 'c' }) catch |err| reportOrdinaryInputError(self, err);
             return .stop;
         }
         if (key == .v) {
@@ -64,8 +64,28 @@ pub fn onKey(self: *Surface, key: ui.events.KeyCode, modifiers: ui.events.Modifi
     const ascii = asciiFor(key);
     // The mailbox owns queued bytes; avoid storing this stack slice in a key.
     // Control-letter encoding needs only the stable physical key/codepoint.
-    enqueueKey(self, .{ .key = mapped, .modifiers = mods(modifiers), .unshifted_codepoint = ascii, .utf8 = if (modifiers.alt and ascii > 0 and ascii < 128) ascii_bytes[ascii..][0..1] else "" }) catch |err| self.showError(err);
+    enqueueKey(self, .{ .key = mapped, .modifiers = mods(modifiers), .unshifted_codepoint = ascii, .utf8 = if (modifiers.alt and ascii > 0 and ascii < 128) ascii_bytes[ascii..][0..1] else "" }) catch |err| reportOrdinaryInputError(self, err);
     return .stop;
+}
+fn reportOrdinaryInputError(self: *Surface, err: anyerror) void {
+    if (isSilentBlockedInputError(err)) return;
+    self.showError(err);
+}
+pub fn isSilentBlockedInputError(err: anyerror) bool {
+    return switch (err) {
+        error.ReadOnlyTerminal,
+        error.TerminalControlled,
+        error.KeyboardDisabled,
+        error.SessionNotWritable,
+        error.DisconnectedTerminal,
+        error.DisconnectedInputDisabled,
+        error.SessionClosed,
+        error.TerminalClosed,
+        error.SnapshotUnavailable,
+        error.StaleSession,
+        => true,
+        else => false,
+    };
 }
 fn enqueueKey(self: *Surface, event: terminal.KeyEvent) !void {
     if (self.control_grant != null) return error.TerminalControlled;
@@ -79,17 +99,17 @@ pub fn onEvent(self: *Surface, event: ui.events.Event) ui.events.EventResult {
     switch (event) {
         .key_down => |key| {
             if (key.key == .unknown) if (numpadFromRaw(key.raw_keycode)) |mapped| {
-                if (self.preedit.len == 0) enqueueKey(self, .{ .key = mapped, .modifiers = mods(key.modifiers) }) catch |err| self.showError(err);
+                if (self.preedit.len == 0) enqueueKey(self, .{ .key = mapped, .modifiers = mods(key.modifiers) }) catch |err| reportOrdinaryInputError(self, err);
                 return .stop;
             };
         },
         .key_up => |key| {
             if (self.snapshot != null and self.snapshot.?.projection.modes.kitty_keyboard_flags & 2 != 0 and self.preedit.len == 0) {
-                if (numpadFromRaw(key.raw_keycode) orelse keyFrom(key.key)) |mapped| enqueueKey(self, .{ .key = mapped, .action = .release, .modifiers = mods(key.modifiers), .unshifted_codepoint = asciiFor(key.key) }) catch |err| self.showError(err);
+                if (numpadFromRaw(key.raw_keycode) orelse keyFrom(key.key)) |mapped| enqueueKey(self, .{ .key = mapped, .action = .release, .modifiers = mods(key.modifiers), .unshifted_codepoint = asciiFor(key.key) }) catch |err| reportOrdinaryInputError(self, err);
             }
         },
         .text_input => |value| {
-            if (self.preedit.len == 0 and self.pending_paste == null and self.paste_requested == null) self.queueText(value.text) catch |err| self.showError(err);
+            if (self.preedit.len == 0 and self.pending_paste == null and self.paste_requested == null) self.queueText(value.text) catch |err| reportOrdinaryInputError(self, err);
             return .stop;
         },
         .ime_preedit => |value| {
@@ -102,7 +122,7 @@ pub fn onEvent(self: *Surface, event: ui.events.Event) ui.events.EventResult {
         },
         .ime_commit => |value| {
             self.setPreedit("");
-            if (self.pending_paste == null and self.paste_requested == null) self.queueText(value.text) catch |err| self.showError(err);
+            if (self.pending_paste == null and self.paste_requested == null) self.queueText(value.text) catch |err| reportOrdinaryInputError(self, err);
             return .stop;
         },
         .blur => {
@@ -130,7 +150,7 @@ pub fn onEvent(self: *Surface, event: ui.events.Event) ui.events.EventResult {
                     .right => .right,
                     .middle => .middle,
                 };
-                mouseReport(self, .press, button, mouse.x, mouse.y, mouse.modifiers) catch |err| self.showError(err);
+                mouseReport(self, .press, button, mouse.x, mouse.y, mouse.modifiers) catch |err| reportOrdinaryInputError(self, err);
                 self.mouse_reporting = true;
                 self.reported_button = button;
                 self.cx.setPointerCapture(self.host);
@@ -163,7 +183,7 @@ pub fn onEvent(self: *Surface, event: ui.events.Event) ui.events.EventResult {
         },
         .mouse_move => |mouse| {
             if (self.mouse_reporting or (reportsMouse(self) and self.snapshot.?.projection.modes.mouse_tracking == .any)) {
-                mouseReport(self, .motion, if (self.mouse_reporting) self.reported_button else .none, mouse.x, mouse.y, mouse.modifiers) catch |err| self.showError(err);
+                mouseReport(self, .motion, if (self.mouse_reporting) self.reported_button else .none, mouse.x, mouse.y, mouse.modifiers) catch |err| reportOrdinaryInputError(self, err);
                 return .stop;
             }
             if (self.dragging) {
@@ -186,7 +206,7 @@ pub fn onEvent(self: *Surface, event: ui.events.Event) ui.events.EventResult {
             if (!self.mouse_reporting and mouse.button != .left) return .ignored;
             defer self.cx.releasePointerCapture();
             if (self.mouse_reporting) {
-                mouseReport(self, .release, self.reported_button, mouse.x, mouse.y, mouse.modifiers) catch |err| self.showError(err);
+                mouseReport(self, .release, self.reported_button, mouse.x, mouse.y, mouse.modifiers) catch |err| reportOrdinaryInputError(self, err);
                 self.mouse_reporting = false;
                 self.reported_button = .none;
             }
@@ -225,10 +245,10 @@ pub fn onEvent(self: *Surface, event: ui.events.Event) ui.events.EventResult {
             {
                 if (reportsMouse(self) and !wheel.modifiers.alt) {
                     var count: u32 = @intCast(@min(@abs(delta), 64));
-                    while (count > 0) : (count -= 1) mouseReport(self, .press, if (delta < 0) .four else .five, wheel.x, wheel.y, wheel.modifiers) catch |err| self.showError(err);
+                    while (count > 0) : (count -= 1) mouseReport(self, .press, if (delta < 0) .four else .five, wheel.x, wheel.y, wheel.modifiers) catch |err| reportOrdinaryInputError(self, err);
                 } else if (self.snapshot.?.projection.modes.alternate_scroll) {
                     var count: u32 = @intCast(@min(@abs(delta), 64));
-                    while (count > 0) : (count -= 1) enqueueKey(self, .{ .key = if (delta < 0) .arrow_up else .arrow_down }) catch |err| self.showError(err);
+                    while (count > 0) : (count -= 1) enqueueKey(self, .{ .key = if (delta < 0) .arrow_up else .arrow_down }) catch |err| reportOrdinaryInputError(self, err);
                 }
             }
             return .stop;

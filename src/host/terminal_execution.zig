@@ -12,6 +12,13 @@ pub const State = enum { unavailable, idle, preparing, awaiting_start_boundary, 
 /// requests record a same-PTY interval and never imply exclusive writer identity.
 pub const OutputScope = enum { exact, session_interval };
 pub const OutputAttribution = enum { unverified, no_concurrent_owner_observed, concurrent_observed };
+/// Separates whether the process ended from whether its business effect is
+/// settled. `not_started` proves no command bytes were submitted. `executed`
+/// means the approved command reached a normal known end; its ordinary business
+/// effect limits still apply. `partial_possible` means a submitted command was
+/// explicitly stopped or ended by an interrupt/signal, so only part of its
+/// changes may exist. `unknown` means even submission/outcome is unconfirmed.
+pub const EffectState = enum { not_started, executed, partial_possible, unknown };
 /// Shell integration is cooperative reporting, not a private control channel.
 /// Unknown preserves compatibility with receipts recorded before provenance.
 pub const CompletionSource = enum { unknown, private_protocol, shell_reported };
@@ -149,6 +156,7 @@ pub const Snapshot = struct {
     manifest_revision: u64 = 0,
     recording_settled: bool = false,
     recording_failed: bool = false,
+    stop_requested: bool = false,
     output_scope: OutputScope = .exact,
     output_attribution: OutputAttribution = .unverified,
     output_attribution_reason: ?[]const u8 = null,
@@ -156,6 +164,13 @@ pub const Snapshot = struct {
     interval_saved: bool = false,
     failure: ?[]const u8 = null,
 };
+pub fn effectStateOf(snapshot: Snapshot, stop_requested: bool) EffectState {
+    if (!snapshot.submit_sent) return .not_started;
+    if (snapshot.remote_effect_unknown or snapshot.state == .outcome_unknown or snapshot.state == .recording_degraded) return .unknown;
+    if (stop_requested or snapshot.stop_requested) return .partial_possible;
+    if (snapshot.process) |process| if (process.signal != null or (process.exit_code != null and process.exit_code.? == 130)) return .partial_possible;
+    return .executed;
+}
 
 /// Execution state changes that can affect a wait. Output bytes and lease
 /// heartbeats have their own revision and do not wake decision observers.
@@ -298,11 +313,12 @@ pub const PublicReceipt = struct {
     interval_saved: bool = false,
     local_released: bool = false,
     input_handed_off: bool = false,
+    stop_requested: bool = false,
     remote_effect_unknown: bool = false,
     pub fn fromSnapshot(value: Snapshot) ?PublicReceipt {
         const id = value.execution_id orelse return null;
         if (value.execution_fence == 0) return null;
-        return .{ .execution_id = id, .command_hash = value.command_hash, .completion_source = value.completion_source, .input_receipt = value.input_receipt, .input_fence = value.execution_fence, .input_epoch = value.execution_input_epoch, .accepted_sequence = value.accepted_sequence, .submit_sequence = value.submit_sequence, .submit_ack_sequence = value.submit_ack_sequence, .submit_native_bytes = value.submit_native_bytes, .native_wake_written = value.native_wake_written, .recording_id = value.recording_id, .recording_generation = value.recording_generation, .start = value.start, .end = value.end, .manifest_revision = value.manifest_revision, .process = value.process, .recording_settled = value.recording_settled, .recording_failed = value.recording_failed, .sealed = value.state == .sealed, .output_scope = value.output_scope, .output_attribution = value.output_attribution, .output_attribution_reason = value.output_attribution_reason, .interval_saved = value.interval_saved, .local_released = value.local_released, .input_handed_off = value.input_handed_off, .remote_effect_unknown = value.remote_effect_unknown };
+        return .{ .execution_id = id, .command_hash = value.command_hash, .completion_source = value.completion_source, .input_receipt = value.input_receipt, .input_fence = value.execution_fence, .input_epoch = value.execution_input_epoch, .accepted_sequence = value.accepted_sequence, .submit_sequence = value.submit_sequence, .submit_ack_sequence = value.submit_ack_sequence, .submit_native_bytes = value.submit_native_bytes, .native_wake_written = value.native_wake_written, .recording_id = value.recording_id, .recording_generation = value.recording_generation, .start = value.start, .end = value.end, .manifest_revision = value.manifest_revision, .process = value.process, .recording_settled = value.recording_settled, .recording_failed = value.recording_failed, .sealed = value.state == .sealed, .output_scope = value.output_scope, .output_attribution = value.output_attribution, .output_attribution_reason = value.output_attribution_reason, .interval_saved = value.interval_saved, .local_released = value.local_released, .input_handed_off = value.input_handed_off, .stop_requested = value.stop_requested, .remote_effect_unknown = value.remote_effect_unknown };
     }
     pub fn validate(self: PublicReceipt) !void {
         if (!self.execution_id.valid() or self.input_fence == 0) return error.InvalidExecutionReceipt;
@@ -339,6 +355,7 @@ pub const PublicReceipt = struct {
         if (prior.output_attribution == .concurrent_observed and self.output_attribution != .concurrent_observed) return error.ExecutionReceiptRegression;
         if (prior.interval_saved and (self.output_attribution != prior.output_attribution or !sameReason(self.output_attribution_reason, prior.output_attribution_reason))) return error.ExecutionReceiptRegression;
         if (prior.input_handed_off and !self.input_handed_off) return error.ExecutionReceiptRegression;
+        if (prior.stop_requested and !self.stop_requested) return error.ExecutionReceiptRegression;
         if (!self.execution_id.eql(prior.execution_id) or !std.mem.eql(u8, &self.command_hash, &prior.command_hash) or self.input_fence != prior.input_fence or self.input_epoch != prior.input_epoch or self.accepted_sequence < prior.accepted_sequence or self.submit_sequence < prior.submit_sequence or self.submit_ack_sequence < prior.submit_ack_sequence or self.submit_native_bytes < prior.submit_native_bytes or self.manifest_revision < prior.manifest_revision or (prior.native_wake_written and !self.native_wake_written) or (prior.recording_settled and !self.recording_settled) or (prior.recording_failed and !self.recording_failed) or (prior.sealed and !self.sealed) or (prior.local_released and !self.local_released) or (prior.remote_effect_unknown and !self.remote_effect_unknown)) return error.ExecutionReceiptRegression;
         if (prior.recording_id != null and (!std.meta.eql(prior.recording_id, self.recording_id) or prior.recording_generation != self.recording_generation)) return error.ExecutionReceiptRegression;
         if (prior.start != null and !std.meta.eql(prior.start, self.start)) return error.ExecutionReceiptRegression;
@@ -346,6 +363,14 @@ pub const PublicReceipt = struct {
         if (prior.process != null and !std.meta.eql(prior.process, self.process)) return error.ExecutionReceiptRegression;
     }
 };
+pub fn effectStateFromReceipt(receipt: PublicReceipt) EffectState {
+    const submitted = receipt.submit_native_bytes > 0 or receipt.submit_sequence > 0 or receipt.accepted_sequence > 0;
+    if (!submitted) return .not_started;
+    if (receipt.remote_effect_unknown) return .unknown;
+    if (receipt.stop_requested) return .partial_possible;
+    if (receipt.process) |process| if (process.signal != null or (process.exit_code != null and process.exit_code.? == 130)) return .partial_possible;
+    return .executed;
+}
 fn sameReason(left: ?[]const u8, right: ?[]const u8) bool {
     if (left) |value| return if (right) |other| std.mem.eql(u8, value, other) else false;
     return right == null;

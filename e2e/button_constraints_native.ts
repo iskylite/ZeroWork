@@ -62,7 +62,7 @@ try{
  await click('workspace.empty.local');await visible('terminal.surface');report.checks.push('Local terminal actually opens');
  for(const [w,h] of [[1440,900],[860,480]]){
   await resizeWindow(w,h);await capture(`local-${w}`,['local.statusbar','tabs.strip']);
-  await click('ai.strip');await visible('ai.prompt');await capture(`ai-${w}`,['ai.panel']);await click('ai.collapse');await visible('ai.strip');report.checks.push(`assistant open/collapse ${w}`);
+  await click('ai.strip');await visible('ai.prompt');await capture(`ai-${w}`,['ai.panel']);await click('ai.close');await visible('ai.strip');report.checks.push(`assistant open/collapse ${w}`);
   await key('r',{cmd:true,shift:true});await visible('tabs.rename');await capture(`rename-${w}`,['tabs.rename']);await key('escape');await hidden('tabs.rename');report.checks.push(`rename cancel ${w}`);
  }
  }

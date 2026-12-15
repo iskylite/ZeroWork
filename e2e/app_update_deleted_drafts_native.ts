@@ -50,7 +50,7 @@ try{
  if(mode==='active')await visible('ai.stop');else await h.waitFor(async()=> (await text('ai.panel')).includes('ISOLATED_ANSWER')&&!(await h.query('ai.stop')).some(shown)||null);
  await input('DELETE_DRAFT_A');await snap('A-before-end');
  if(mode==='tabs'){
-  await click('ai.collapse');await h.key('t',{cmd:true});await click('session.menu.local');await panel();await input('SENT_B');await click('ai.send');
+  await click('ai.close');await h.key('t',{cmd:true});await click('session.menu.local');await panel();await input('SENT_B');await click('ai.send');
   await h.waitFor(async()=> (await text('ai.panel')).includes('ISOLATED_ANSWER')&&!(await h.query('ai.stop')).some(shown)||null);await input('DELETE_DRAFT_B');await snap('B-before-end');await end();
   const tabs=flat(await h.query('tabs.strip')).filter(n=>shown(n)&&/^tabs.tab.\d+$/.test(n.test_id??''));await click(tabs[0].test_id);await panel();
  }

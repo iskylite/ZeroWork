@@ -102,7 +102,7 @@ try{
  assert((await readFile(join(data,'hosts.toml'),'utf8')).includes('Auto saved host fixture'));
  report.checks.push('session creation and saving nonsecret host configuration follow auto mode without another approval');
  await capture('02-auto-group-complete');
- await click('ai.collapse');assert((await h.request('POST','/quit')).ok);
+ await click('ai.close');assert((await h.request('POST','/quit')).ok);
  const quitAt=performance.now();while(app.exitCode===null&&app.signalCode===null&&performance.now()-quitAt<15000){
   try{for(const id of ['groups.close.accept','local.close.accept','session.close.accept'])if((await h.query(id)).some(shown))await click(id)}catch{}
   await Promise.race([ended,h.sleep(100)]);

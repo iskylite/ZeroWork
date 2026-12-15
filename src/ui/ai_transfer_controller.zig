@@ -42,7 +42,7 @@ const Exchange = struct {
         try self.validate();
         const operation = self.operation.?;
         if (self.access.registry.byOperation(self.invocation.context, operation.handle.operation_ref)) |entry| {
-            self.result = try self.access.registry.result(self.invocation, entry, self.access.backend, self.allocator, false);
+            self.result = try self.access.registry.resultEntry(self.invocation, entry, self.access.backend, self.allocator, false);
         } else self.result = try operation.failureResult(self.invocation, null, self.allocator);
     }
     fn dispatch(raw: *anyopaque) !void {
@@ -71,16 +71,22 @@ const Exchange = struct {
             self.result.?.deinit(self.allocator);
             self.result = null;
         }
-        const request = try transfers.parse(self.invocation);
-        const entry = try self.access.registry.find(self.invocation.context, request.reference);
-        const progress = self.access.backend.progress(self.access.backend.context, entry.job) orelse return error.TransferUnavailable;
-        self.settled = transfers.waitSettled(progress);
+        self.settled = try self.access.registry.settledFor(self.invocation, self.access.backend);
+    }
+    fn list(raw: *anyopaque) !void {
+        const self: *@This() = @ptrCast(@alignCast(raw));
+        try self.validate();
+        self.result = try self.access.registry.list(self.invocation, self.access.backend, self.allocator);
     }
 };
 pub fn execute(access: Access, bridge: *Bridge, invocation: host.Invocation, a: std.mem.Allocator, cancel: ?*provider.CancelToken) !host.Result {
     const request = try transfers.parse(invocation);
     var exchange: Exchange = .{ .access = access, .invocation = invocation, .allocator = a };
     defer if (exchange.prepared) |*prepared| prepared.deinit(a);
+    if (request.kind == .list_transfers) {
+        try bridge.callController(&exchange, Exchange.list, cancel);
+        return exchange.result orelse error.InvalidControllerReceipt;
+    }
     if (!transfers.mutates(request.kind)) {
         const clock: @import("../ai/retry.zig").Clock = .{};
         const deadline = clock.now() + @as(i128, request.wait_ms) * std.time.ns_per_ms;

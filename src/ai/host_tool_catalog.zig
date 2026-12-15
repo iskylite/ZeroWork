@@ -34,6 +34,7 @@ test "AI group host catalog fits every contribution and builds a valid request t
     try std.testing.expect(table.lookup("host__upload_ufile") != null);
     try std.testing.expect(table.lookup("host__download_ufile") != null);
     try std.testing.expect(table.lookup("host__get_utransfer") != null);
+    try std.testing.expect(table.lookup("host__list_utransfers") != null);
     try std.testing.expect(table.lookup("host__wait_utransfer") != null);
     try std.testing.expect(table.lookup("host__cancel_utransfer") != null);
     try std.testing.expectEqual(buffer.len, table.entries.len);

@@ -103,7 +103,7 @@ try {
     await newRoot(); const cRect = await floating(); assert(cRect.w < 800, 'new root does not inherit B maximization');
     await send('ROOT_LAYOUT_C'); const c = (await roots()).find(id => id !== a && id !== b); assert(c);
     await cap('05-new-root-c-normal');
-    await click('ai.collapse'); await click('toolbar.new_session'); await click('session.menu.local'); await visible('terminal.surface'); await click('ai.strip');
+    await click('ai.close'); await click('toolbar.new_session'); await click('session.menu.local'); await visible('terminal.surface'); await click('ai.strip');
     const newTab = flat(await h.query('tabs.strip')).find((n: any) => /^tabs\.tab\.\d+$/.test(n.test_id ?? '') && n.test_id !== firstTab).test_id;
     await floating(); await send('ROOT_LAYOUT_D'); await click('ai.dock_right'); await docked();
     await click(firstTab); await floating();

@@ -247,10 +247,18 @@ pub const TerminalViewNode = struct {
     builtin_completion: @import("builtin_completion.zig").State = .{},
     builtin_cwd_requested: bool = false,
     parameter_panel: ?*ui.Node = null,
+    parameter_scroll: ?ui.widgets.ScrollAreaResult = null,
+    parameter_rows_box: ?*ui.Node = null,
+    parameter_hint: ?*ui.Node = null,
+    parameter_scope: ?*ui.Scope = null,
     parameter_cache: OverlayCache = .{},
     parameter_color: ?ui.Color = null,
-    parameter_rows: [2]?*ui.Node = .{ null, null },
-    parameter_choice: usize = 0,
+    parameter_rows: std.ArrayList(*ui.Node) = .empty,
+    parameter_items: std.ArrayList([]u8) = .empty,
+    parameter_selected: usize = 0,
+    parameter_browsing: bool = false,
+    parameter_filter: std.ArrayList(u8) = .empty,
+    parameter_render_hash: u64 = 0,
     active_command_record: ?u64 = null,
     command_record_retry: bool = false,
     command_message: ?*ui.Node = null,
@@ -2136,9 +2144,11 @@ pub const TerminalViewNode = struct {
         const scope = try ui.Scope.init(cx.allocator, null, cx.owner);
         errdefer scope.dispose();
         const scroll = try ui.widgets.ScrollArea(.{ .height = overlay_styles.catalogue_viewport_height, .direction = .vertical }).mount(scope, cx);
-        scroll.container.setStyleInline(cx.allocator, .{ .width = .fill(), .flex_shrink = 0, .min_width = 0, .min_height = 0 });
+        @import("ai_card_scroll.zig").containVertical(scroll);
+        scroll.container.setStyleInline(cx.allocator, .{ .width = .fill(), .flex_shrink = 0, .min_width = 0, .min_height = 0, .overflow_hidden = true, .composited_group = true });
         scroll.container.meta.ownership.meta.test_id = "terminal.commands.rows";
         scroll.content.setStyleInline(cx.allocator, overlay_styles.catalogueRows());
+        scroll.content.setStyleInline(cx.allocator, .{ .will_change_transform = false });
         try panel.appendChild(cx.allocator, scroll.container);
         const footer = try ui.box(cx, overlay_styles.catalogueFooter(), .{});
         const count = try ui.text(cx, "", overlay_styles.catalogueCount());
@@ -2547,6 +2557,24 @@ pub const TerminalViewNode = struct {
         return true;
     }
 
+    fn handleLocalEditorKey(self: *TerminalViewNode, key: ui.events.KeyCode, modifiers: ui.events.Modifiers) bool {
+        if (key == .tab) return self.completeBuiltinParameter(modifiers.shift);
+        if (key == .@"return") {
+            self.parameter_browsing = false;
+            self.executeLocalCommand();
+            return true;
+        }
+        if (self.parameterCommand() != null and (key == .up or key == .down) and !modifiers.super and !modifiers.ctrl and !modifiers.alt) {
+            if (self.stepParameterCandidate(key == .up)) return true;
+        }
+        self.parameter_browsing = false;
+        const mapped = localEditorKey(key, modifiers);
+        if (mapped) |value| _ = self.local_editor.key(value);
+        if (!self.local_editor.active and self.trusted_lease != 0) if (self.terminal_surface) |surface| self.requestTrusted(.end, "") catch |err| surface.showError(err);
+        self.renderLocalInput();
+        return true;
+    }
+
     fn serviceEditKey(raw: *anyopaque, key: ui.events.KeyCode, modifiers: ui.events.Modifiers) bool {
         const self: *TerminalViewNode = @ptrCast(@alignCast(raw));
         const surface = self.terminal_surface orelse return false;
@@ -2574,16 +2602,7 @@ pub const TerminalViewNode = struct {
             if (key == .@"return") self.trusted_submit = true;
             return true;
         }
-        if (self.local_editor.active) {
-            if (key == .tab and (self.completeBuiltinParameter(modifiers.shift))) return true;
-            if (key == .@"return") self.executeLocalCommand() else {
-                const mapped = localEditorKey(key, modifiers);
-                if (mapped) |value| _ = self.local_editor.key(value);
-                if (!self.local_editor.active and self.trusted_lease != 0) self.requestTrusted(.end, "") catch |err| surface.showError(err);
-                self.renderLocalInput();
-            }
-            return true;
-        }
+        if (self.local_editor.active) return self.handleLocalEditorKey(key, modifiers);
         if (self.editPaletteKey(key, modifiers)) return true;
         if (self.palette.isOpen()) {
             if (key == .tab) {
@@ -2622,6 +2641,7 @@ pub const TerminalViewNode = struct {
             return true;
         }
         if (self.local_editor.active) {
+            self.parameter_browsing = false;
             _ = self.local_editor.insert(self.cx.allocator, text) catch false;
             self.hideCommandMessage();
             self.renderLocalInput();
@@ -2655,7 +2675,14 @@ pub const TerminalViewNode = struct {
             if (self.worker != null or self.local_ssh_palette or self.clientCommandsOffline()) {
                 if (self.palette.query.items.len == 0 and std.mem.startsWith(u8, text, "@")) {
                     self.closeCommandPalette();
-                    surface.queueText(text) catch |err| surface.showError(err);
+                    surface.queueText(text) catch |err| if (!@import("terminal_surface_input.zig").isSilentBlockedInputError(err)) surface.showError(err);
+                } else if ((std.mem.eql(u8, text, " ") or std.mem.eql(u8, text, "\t")) and self.palette.query.items.len > 0 and std.mem.indexOfAny(u8, self.palette.query.items, " \t") == null and isPaletteSpaceCommand(self.palette.query.items)) {
+                    if (self.adoptPaletteDraft()) {
+                        self.parameter_browsing = false;
+                        _ = self.local_editor.insert(self.cx.allocator, " ") catch false;
+                        self.hideCommandMessage();
+                        self.renderLocalInput();
+                    }
                 } else if (self.palette.handleChar(self.cx.allocator, text) == .filtered) self.refreshCommandPaletteRows();
                 return true;
             }
@@ -2665,7 +2692,7 @@ pub const TerminalViewNode = struct {
                     surface.showError(err);
                     return true;
                 };
-                if (text.len > 1) surface.queueText(text[1..]) catch |err| surface.showError(err);
+                if (text.len > 1) surface.queueText(text[1..]) catch |err| if (!@import("terminal_surface_input.zig").isSilentBlockedInputError(err)) surface.showError(err);
                 return true;
             }
             switch (self.palette.handleChar(self.cx.allocator, text)) {
@@ -3121,6 +3148,18 @@ pub const TerminalViewNode = struct {
 
     fn palettePointer(event: ui.events.Event, raw: ?*anyopaque) ui.events.EventResult {
         const self: *TerminalViewNode = @ptrCast(@alignCast(raw orelse return .ignored));
+        if (event == .scroll) {
+            const wheel = event.scroll;
+            const rect = self.palette_scroll.container.globalRect();
+            const inside = wheel.x >= rect.x and wheel.x < rect.x + rect.w and wheel.y >= rect.y and wheel.y < rect.y + rect.h;
+            if (!inside) {
+                if (self.palette_scroll.container.behavior.events.on_event_capture) |capture| {
+                    _ = capture(.{ .scroll = wheel }, self.palette_scroll.container.behavior.events.capture_context);
+                }
+                return .stop;
+            }
+            return .ignored;
+        }
         if (event != .mouse_down or event.mouse_down.button != .left) return .ignored;
         const mouse = event.mouse_down;
         const rect = self.palette_scroll.container.globalRect();
@@ -3413,7 +3452,7 @@ pub const TerminalViewNode = struct {
         } else {
             var arena = std.heap.ArenaAllocator.init(self.cx.allocator);
             defer arena.deinit();
-            const choices: []const []const u8 = if (std.mem.eql(u8, name, "@shell")) &.{ "status", "attach" } else if (self.parameterCommand() != null) &.{ "on", "off" } else choices: {
+            const choices: []const []const u8 = if (std.mem.eql(u8, name, "@shell")) &.{ "status", "attach" } else if (isToggleParameterCommand(name)) &.{ "on", "off" } else choices: {
                 const observer = self.palette_observer orelse return false;
                 const callback = observer.parameter_candidates orelse return false;
                 break :choices callback(observer.context, name, arena.allocator()) catch return true;
@@ -3433,6 +3472,7 @@ pub const TerminalViewNode = struct {
     fn applyBuiltinCompletion(self: *TerminalViewNode, reverse: bool, common: bool) void {
         const next = (self.builtin_completion.next(self.cx.allocator, reverse, common) catch null) orelse return;
         defer self.cx.allocator.free(next);
+        self.parameter_browsing = true;
         self.local_editor.adopt(self.cx.allocator, next) catch return;
         const path = @import("builtin_completion.zig").State.path(next) orelse "";
         if ((self.builtin_completion.prefix_only or std.mem.endsWith(u8, path, "/")) and next.len > 0 and (next[next.len - 1] == '"' or next[next.len - 1] == '\'')) self.local_editor.caret -= 1;
@@ -3520,64 +3560,281 @@ pub const TerminalViewNode = struct {
         if ((call.bridge.closeCall(call.handle) catch .releasing) == .released) state.call = null else self.cx.scheduleRedrawAfterNs(16 * std.time.ns_per_ms);
     }
 
+    fn isToggleParameterCommand(name: []const u8) bool {
+        for ([_][]const u8{ "@sync", "@ts", "@socks", "@history" }) |command| if (std.mem.eql(u8, name, command)) return true;
+        return false;
+    }
+
+    fn isPaletteSpaceCommand(query: []const u8) bool {
+        for ([_][]const u8{ "up", "dl", "theme", "new", "grp", "shell", "history", "sync", "ts", "socks" }) |command| if (std.mem.eql(u8, query, command)) return true;
+        return false;
+    }
+
     fn parameterCommand(self: *TerminalViewNode) ?[]const u8 {
         if (!self.local_editor.active) return null;
         const text = self.local_editor.text.items;
         const end = std.mem.indexOfAny(u8, text, " \t") orelse text.len;
         const name = text[0..end];
-        for ([_][]const u8{ "@sync", "@ts", "@socks", "@history" }) |command| if (std.mem.eql(u8, name, command)) return name;
+        if (isToggleParameterCommand(name)) return name;
+        for ([_][]const u8{ "@new", "@theme", "@grp", "@shell" }) |command| if (std.mem.eql(u8, name, command)) return name;
         return null;
     }
+
     const ParameterClick = struct {
         view: *TerminalViewNode,
         index: usize,
         fn click(self: *@This()) void {
-            self.view.acceptParameter(self.index);
+            self.view.acceptParameter(self.index, true);
         }
     };
-    fn acceptParameter(self: *TerminalViewNode, index: usize) void {
+
+    fn parameterPointer(event: ui.events.Event, raw: ?*anyopaque) ui.events.EventResult {
+        const self: *TerminalViewNode = @ptrCast(@alignCast(raw orelse return .ignored));
+        if (event != .scroll) return .ignored;
+        const scroll = self.parameter_scroll orelse return .ignored;
+        const wheel = event.scroll;
+        const rect = scroll.container.globalRect();
+        const inside = wheel.x >= rect.x and wheel.x < rect.x + rect.w and wheel.y >= rect.y and wheel.y < rect.y + rect.h;
+        if (!inside) {
+            if (scroll.container.behavior.events.on_event_capture) |capture| {
+                _ = capture(.{ .scroll = wheel }, scroll.container.behavior.events.capture_context);
+            }
+            return .stop;
+        }
+        return .ignored;
+    }
+
+    fn formatParameterDraft(a: std.mem.Allocator, cmd: []const u8, value: []const u8) ![]u8 {
+        const needs_quotes = std.mem.indexOfAny(u8, value, " \t") != null;
+        if (!needs_quotes) return std.fmt.allocPrint(a, "{s} {s}", .{ cmd, value });
+        const delimiter: u8 = if (std.mem.indexOfScalar(u8, value, '"') == null) '"' else '\'';
+        if (std.mem.indexOfScalar(u8, value, delimiter) != null) return error.UnsupportedPathQuotes;
+        return std.fmt.allocPrint(a, "{s} {c}{s}{c}", .{ cmd, delimiter, value, delimiter });
+    }
+
+    fn containsIgnoreCase(haystack: []const u8, needle: []const u8) bool {
+        if (needle.len == 0) return true;
+        if (needle.len > haystack.len) return false;
+        for (0..haystack.len - needle.len + 1) |i| {
+            if (std.ascii.eqlIgnoreCase(haystack[i .. i + needle.len], needle)) return true;
+        }
+        return false;
+    }
+
+    fn candidateMatchesFilter(cmd: []const u8, candidate: []const u8, filter: []const u8) bool {
+        if (filter.len == 0) return true;
+        if (containsIgnoreCase(candidate, filter)) return true;
+        if (std.mem.eql(u8, cmd, "@new") and std.mem.eql(u8, candidate, "本地终端") and filter.len <= "local".len and std.ascii.eqlIgnoreCase("local"[0..filter.len], filter)) return true;
+        return false;
+    }
+
+    fn acceptParameter(self: *TerminalViewNode, index: usize, from_click: bool) void {
         const name = self.parameterCommand() orelse return;
-        var buffer: [64]u8 = undefined;
-        const next = std.fmt.bufPrint(&buffer, "{s} {s}", .{ name, if (index % 2 == 0) "on" else "off" }) catch return;
+        if (index >= self.parameter_items.items.len) return;
+        const value = self.parameter_items.items[index];
+        const next = formatParameterDraft(self.cx.allocator, name, value) catch return;
+        defer self.cx.allocator.free(next);
+        self.parameter_browsing = true;
+        self.parameter_selected = index;
         self.local_editor.adopt(self.cx.allocator, next) catch return;
-        self.parameter_choice = (index + 1) % 2;
         self.hideCommandMessage();
-        self.renderLocalInput();
+        if (from_click and !isToggleParameterCommand(name)) {
+            self.parameter_browsing = false;
+            self.executeLocalCommand();
+        } else {
+            self.renderLocalInput();
+        }
         self.focus();
     }
-    fn completeParameter(self: *TerminalViewNode, reverse: bool) bool {
-        if (self.parameterCommand() == null) return false;
-        self.acceptParameter(if (reverse) (self.parameter_choice + 1) % 2 else self.parameter_choice);
+
+    fn stepParameterCandidate(self: *TerminalViewNode, up: bool) bool {
+        if (self.parameterCommand() == null or self.parameter_items.items.len == 0) return false;
+        const count = self.parameter_items.items.len;
+        const next_index = if (!self.parameter_browsing)
+            (if (up) count - 1 else 0)
+        else if (up)
+            (self.parameter_selected + count - 1) % count
+        else
+            (self.parameter_selected + 1) % count;
+        self.acceptParameter(next_index, false);
+        if (self.parameter_scroll) |scroll| {
+            ui.widgets.scrollRectIntoView(scroll.state, scroll.content, @as(f32, @floatFromInt(next_index)) * 27, 25, .nearest);
+        }
         return true;
     }
+
+    fn clearParameterRows(self: *TerminalViewNode) void {
+        if (self.parameter_rows_box) |box| {
+            for (self.parameter_rows.items) |row| {
+                self.cx.detachChild(box, row);
+                self.cx.destroyDetached(row);
+            }
+        }
+        self.parameter_rows.clearRetainingCapacity();
+        for (self.parameter_items.items) |item| self.cx.allocator.free(item);
+        self.parameter_items.clearRetainingCapacity();
+        if (self.parameter_scope) |scope| {
+            scope.dispose();
+            self.parameter_scope = null;
+        }
+    }
+
+    fn ensureParameterPanel(self: *TerminalViewNode) bool {
+        if (self.parameter_panel != null) return true;
+        const panel = ui.box(self.cx, .{ .position = .absolute, .width = .{ .px = 248 }, .direction = .column, .gap = 4, .padding = ui.Padding.all(6), .background = app_theme.current().overlay, .glass = app_theme.popoverGlass(), .border = .{ .width = app_theme.glassRimWidth(), .color = app_theme.glassRim(), .radius = 8 }, .z_index = 35, .hit_behavior = .@"opaque", .overflow = .hidden }, .{}) catch return false;
+        panel.meta.ownership.meta.test_id = "terminal.parameters";
+        @import("floating_input.zig").protect(self.cx, panel);
+        panel.behavior.events.capture_context = @ptrCast(self);
+        panel.behavior.events.on_event_capture = parameterPointer;
+        const scroll = ui.widgets.ScrollArea(.{ .height = 156, .direction = .vertical }).mount(self.palette_scope, self.cx) catch return false;
+        @import("ai_card_scroll.zig").containVertical(scroll);
+        scroll.container.setStyleInline(self.cx.allocator, .{ .width = .fill(), .flex_shrink = 0, .min_width = 0, .min_height = 0, .overflow_hidden = true, .composited_group = true });
+        scroll.container.meta.ownership.meta.test_id = "terminal.parameters.rows";
+        scroll.content.setStyleInline(self.cx.allocator, .{ .width = .fill(), .direction = .column, .gap = 2, .padding = .{ .right = 4 }, .flex_shrink = 0, .will_change_transform = false });
+        panel.appendChild(self.cx.allocator, scroll.container) catch return false;
+        const hint = ui.text(self.cx, "↑↓ 选择 · ↵ 执行", .{ .font_size = 10, .color = app_theme.current().fg_2, .selectable = false }) catch return false;
+        hint.setStyleInline(self.cx.allocator, .{ .padding = .{ .left = 4, .right = 4 }, .flex_shrink = 0 });
+        panel.appendChild(self.cx.allocator, hint) catch return false;
+        self.root.appendChild(self.cx.allocator, panel) catch return false;
+        self.parameter_panel = panel;
+        self.parameter_scroll = scroll;
+        self.parameter_rows_box = scroll.content;
+        self.parameter_hint = hint;
+        return true;
+    }
+
     fn renderParameterCandidates(self: *TerminalViewNode) void {
-        if (self.parameterCommand() == null) {
+        const name = self.parameterCommand() orelse {
+            self.parameter_browsing = false;
+            self.parameter_render_hash = 0;
             if (self.parameter_panel) |panel| hideOverlay(panel, &self.parameter_cache);
             return;
+        };
+        if (!self.ensureParameterPanel()) return;
+
+        const text = self.local_editor.text.items;
+        const end = std.mem.indexOfAny(u8, text, " \t") orelse text.len;
+        const raw_arg = if (end < text.len) std.mem.trim(u8, text[end + 1 ..], " \t") else "";
+        const unquoted = std.mem.trim(u8, raw_arg, "\"'");
+        if (!self.parameter_browsing) {
+            self.parameter_filter.clearRetainingCapacity();
+            self.parameter_filter.appendSlice(self.cx.allocator, unquoted) catch {};
         }
-        if (self.parameter_panel == null) {
-            const panel = ui.box(self.cx, .{ .position = .absolute, .width = .{ .px = 208 }, .height = .{ .px = 88 }, .direction = .column, .gap = 3, .padding = ui.Padding.all(6), .background = app_theme.current().overlay, .border = .{ .radius = 8 }, .z_index = 35, .hit_behavior = .@"opaque" }, .{}) catch return;
-            panel.meta.ownership.meta.test_id = "terminal.parameters";
-            self.root.appendChild(self.cx.allocator, panel) catch return;
-            self.parameter_panel = panel;
-            for ([_][]const u8{ "on · 开启", "off · 关闭" }, 0..) |caption, index| {
-                const click = self.palette_scope.createState(ParameterClick, .{ .view = self, .index = index }) catch return;
-                const button = ui.widgets.Button(.{ .label = caption, .variant = .ghost, .base_style = @as(ui.BoxStyle, .{ .width = .fill(), .height = .{ .px = 25 }, .justify = .start, .font_size = 11, .padding = .{ .left = 8, .right = 8 } }), .on_click = self.cx.on(ParameterClick, click, ParameterClick.click) }).mount(self.palette_scope, self.cx) catch return;
-                self.parameter_rows[index] = button;
-                panel.appendChild(self.cx.allocator, button) catch return;
+        const filter = self.parameter_filter.items;
+
+        var arena = std.heap.ArenaAllocator.init(self.cx.allocator);
+        defer arena.deinit();
+        const raw_choices: []const []const u8 = if (isToggleParameterCommand(name))
+            &.{ "on", "off" }
+        else if (std.mem.eql(u8, name, "@shell"))
+            &.{ "status", "attach" }
+        else blk: {
+            if (self.palette_observer) |observer| {
+                if (observer.parameter_candidates) |callback| {
+                    break :blk callback(observer.context, name, arena.allocator()) catch &.{};
+                }
             }
-            const hint = ui.text(self.cx, "Tab 切换参数 · Enter 执行", .{ .font_size = 10, .color = app_theme.current().fg_2 }) catch return;
-            panel.appendChild(self.cx.allocator, hint) catch return;
+            break :blk if (std.mem.eql(u8, name, "@new")) &.{ "本地终端", "--pick" } else &.{};
+        };
+
+        var filtered: std.ArrayList([]const u8) = .empty;
+        for (raw_choices) |item| {
+            if (candidateMatchesFilter(name, item, filter)) filtered.append(arena.allocator(), item) catch {};
         }
+
+        const c = app_theme.current();
+        var hash = std.hash.Wyhash.init(0);
+        hash.update(name);
+        std.hash.autoHash(&hash, c);
+        std.hash.autoHash(&hash, self.parameter_browsing);
+        for (filtered.items) |item| {
+            hash.update(item);
+            hash.update(&.{0});
+        }
+        var selected_index: ?usize = null;
+        for (filtered.items, 0..) |item, i| {
+            if (self.parameter_browsing and i == self.parameter_selected) {
+                selected_index = i;
+                break;
+            }
+            if (unquoted.len > 0 and std.mem.eql(u8, item, unquoted)) {
+                selected_index = i;
+                break;
+            }
+        }
+        std.hash.autoHash(&hash, selected_index);
+        const stamp = hash.final();
+
+        if (stamp != self.parameter_render_hash) {
+            self.parameter_render_hash = stamp;
+            self.clearParameterRows();
+            self.parameter_scope = self.palette_scope.childScope() catch null;
+            const rows_box = self.parameter_rows_box.?;
+            const row_scope = self.parameter_scope orelse self.palette_scope;
+            if (filtered.items.len == 0) {
+                const empty = ui.text(self.cx, "无匹配候选项", .{ .font_size = 11, .color = c.fg_2, .selectable = false }) catch return;
+                empty.setStyleInline(self.cx.allocator, .{ .padding = .{ .left = 6, .top = 4, .bottom = 4 } });
+                rows_box.appendChild(self.cx.allocator, empty) catch {};
+                self.parameter_rows.append(self.cx.allocator, empty) catch {};
+            } else {
+                for (filtered.items) |item| {
+                    const owned = self.cx.allocator.dupe(u8, item) catch continue;
+                    self.parameter_items.append(self.cx.allocator, owned) catch {
+                        self.cx.allocator.free(owned);
+                        continue;
+                    };
+                    const row_index = self.parameter_items.items.len - 1;
+                    const caption = if (isToggleParameterCommand(name))
+                        (if (std.mem.eql(u8, item, "on")) "on · 开启" else "off · 关闭")
+                    else if (std.mem.eql(u8, name, "@new") and std.mem.eql(u8, item, "--pick"))
+                        "--pick · 打开选择器"
+                    else
+                        item;
+                    const click = row_scope.createState(ParameterClick, .{ .view = self, .index = row_index }) catch continue;
+                    const selected = if (selected_index) |s| s == row_index else false;
+                    const button = ui.widgets.Button(.{ .label = caption, .variant = .ghost, .base_style = @as(ui.BoxStyle, .{ .width = .fill(), .height = .{ .px = 25 }, .justify = .start, .font_size = 11, .padding = .{ .left = 8, .right = 8 }, .border = .{ .radius = 5 }, .flex_shrink = 0, .background = if (selected) overlay_styles.rowBackground(true) else ui.Color.TRANSPARENT }), .on_click = self.cx.on(ParameterClick, click, ParameterClick.click) }).mount(row_scope, self.cx) catch continue;
+                    self.parameter_rows.append(self.cx.allocator, button) catch continue;
+                    rows_box.appendChild(self.cx.allocator, button) catch continue;
+                }
+            }
+            if (self.parameter_hint) |hint| {
+                const hint_text = if (isToggleParameterCommand(name)) "Tab / ↑↓ 切换 · Enter 执行" else "↑↓ / Tab 选择 · 点击或 Enter 执行";
+                hint.setTextContent(self.cx.allocator, hint_text) catch {};
+                hint.setTextColor(c.fg_2);
+            }
+            if (self.parameter_scroll) |scroll| {
+                const count = self.parameter_items.items.len;
+                scroll.state.content_height = if (count == 0) 24 else @as(f32, @floatFromInt(count)) * 27 - 2;
+                if (selected_index) |s| {
+                    self.parameter_selected = s;
+                    ui.widgets.scrollRectIntoView(scroll.state, scroll.content, @as(f32, @floatFromInt(s)) * 27, 25, .nearest);
+                } else {
+                    self.parameter_selected = 0;
+                    ui.widgets.scroll_area.setScrollY(scroll.state, scroll.content, 0);
+                }
+            }
+        }
+
         const panel = self.parameter_panel.?;
         const bounds = self.root.globalRect();
-        const left = std.math.clamp(self.local_input_cache.x, 4, @max(4, bounds.w - 212));
-        const top = if (self.local_input_cache.y >= 92) self.local_input_cache.y - 92 else @min(bounds.h - 88, self.local_input_cache.y + self.cell_height + 4);
-        const next: OverlayCache = .{ .placed = true, .x = left, .y = @max(0, top), .w = 208, .h = 88 };
-        if (std.meta.eql(self.parameter_cache, next) and std.meta.eql(self.parameter_color, @as(?ui.Color, app_theme.current().overlay))) return;
+        const panel_w = @min(@as(f32, 248), @max(@as(f32, 160), bounds.w - 8));
+        const visible_rows: f32 = @floatFromInt(@min(self.parameter_items.items.len, 6));
+        const rows_h: f32 = if (self.parameter_items.items.len == 0) 24 else visible_rows * 27 - 2;
+        const panel_h = rows_h + 34;
+        if (self.parameter_scroll) |scroll| {
+            if (scroll.state.viewport_height != rows_h) {
+                scroll.container.style.height = .{ .px = rows_h };
+                scroll.container.markLayoutDirty();
+                scroll.state.viewport_height = rows_h;
+            }
+        }
+        const left = std.math.clamp(self.local_input_cache.x, 4, @max(4, bounds.w - panel_w - 4));
+        const top = if (self.local_input_cache.y >= panel_h + 4) self.local_input_cache.y - panel_h - 4 else @min(@max(0, bounds.h - panel_h), self.local_input_cache.y + self.cell_height + 4);
+        const next: OverlayCache = .{ .placed = true, .x = left, .y = @max(0, top), .w = panel_w, .h = panel_h };
+        if (std.meta.eql(self.parameter_cache, next) and std.meta.eql(self.parameter_color, @as(?ui.Color, c.overlay))) return;
         self.parameter_cache = next;
-        self.parameter_color = app_theme.current().overlay;
-        panel.setStyleInline(self.cx.allocator, .{ .inset = .{ .left = .{ .px = left }, .top = .{ .px = next.y } }, .background = app_theme.current().overlay });
+        self.parameter_color = c.overlay;
+        panel.setStyleInline(self.cx.allocator, .{ .inset = .{ .left = .{ .px = left }, .top = .{ .px = next.y } }, .width = .{ .px = panel_w }, .height = .{ .px = panel_h }, .background = c.overlay, .glass = app_theme.popoverGlass(), .border = .{ .width = app_theme.glassRimWidth(), .color = app_theme.glassRim(), .radius = 8 } });
         panel.setDisplay(.flex);
     }
 
@@ -5173,14 +5430,7 @@ pub const TerminalViewNode = struct {
         if (view.history.selected != null) return .handled;
         if (view.preedit != null) return .handled;
         if (view.local_editor.active) {
-            if (key == .tab and (view.completeBuiltinParameter(modifiers.shift))) return .handled;
-            if (key == .@"return") {
-                view.executeLocalCommand();
-            } else {
-                const editor_key = localEditorKey(key, modifiers);
-                if (editor_key) |input| _ = view.local_editor.key(input);
-                view.renderLocalInput();
-            }
+            _ = view.handleLocalEditorKey(key, modifiers);
             return .handled;
         }
 
@@ -5640,6 +5890,10 @@ pub const TerminalViewNode = struct {
         self.history.deinit();
         self.history_search_wire.deinit(cx.allocator);
         self.search_marks.deinit(cx.allocator);
+        self.clearParameterRows();
+        self.parameter_rows.deinit(cx.allocator);
+        self.parameter_items.deinit(cx.allocator);
+        self.parameter_filter.deinit(cx.allocator);
         for (self.palette_rows.items) |row| {
             self.palette_rows_box.removeChild(row);
             cx.freeNode(row);
@@ -9608,4 +9862,116 @@ test "builtin editor shares shell editing keys and completes each parameter doma
         } else try std.testing.expectEqualStrings(item.expected, view.local_editor.text.items);
     }
     try std.testing.expectEqualStrings("", transport.written.items);
+}
+
+test "palette panel scroll capture forwards header wheel events to scrollable rows" {
+    const a = std.testing.allocator;
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(900, 600);
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    var view = try TerminalViewNode.mount(cx);
+    defer view.releaseBuffers(cx);
+    cx.root = view.root;
+    try view.attachSearch(scope);
+    _ = cx.render();
+    view.updateMetrics();
+    view.openCommandPalette();
+    for (0..4) |_| {
+        cx.advanceFrameClock();
+        _ = cx.render();
+    }
+    try std.testing.expect(view.palette_scroll.state.maxScrollY() > 0);
+    const header = view.palette_panel.children.items[0].globalRect();
+    cx.handleScroll(.{ .x = header.x + 12, .y = header.y + header.h * 0.5, .dx = 0, .dy = -68 });
+    try std.testing.expect(view.palette_scroll.state.scroll_y > 0);
+}
+
+test "@new shows secondary host and local terminal candidates, filters, and executes clicked choice" {
+    const a = std.testing.allocator;
+    const fixture = @import("terminal_surface_tests.zig");
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(800, 400);
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    var transport: fixture.FakeTransport = undefined;
+    try transport.init(8, 80);
+    defer transport.deinit();
+    var view = try TerminalViewNode.mount(cx);
+    defer view.releaseBuffers(cx);
+    var worker_fixture: ClipboardTestWorker = .{};
+    try worker_fixture.init();
+    defer worker_fixture.deinit();
+    view.bindWorker(worker_fixture.presentation());
+    cx.root = view.root;
+    try view.attachSearch(scope);
+    try view.bindTerminalService(transport.service());
+    _ = try view.refreshTerminalService(fixture.owner, false);
+    const Capture = struct {
+        buf: [128]u8 = @splat(0),
+        len: usize = 0,
+        executed: bool = false,
+        fn last(self: *const @This()) []const u8 {
+            return self.buf[0..self.len];
+        }
+        fn candidates(_: ?*anyopaque, cmd: []const u8, alloc: std.mem.Allocator) ![]const []const u8 {
+            if (std.mem.eql(u8, cmd, "@new")) {
+                return alloc.dupe([]const u8, &.{ "本地终端", "prod-db", "staging web", "--pick" });
+            }
+            return &.{};
+        }
+        fn onCommand(raw: ?*anyopaque, cmd: []const u8, executed: bool) void {
+            const self: *@This() = @ptrCast(@alignCast(raw.?));
+            const n = @min(cmd.len, self.buf.len);
+            @memcpy(self.buf[0..n], cmd[0..n]);
+            self.len = n;
+            self.executed = executed;
+        }
+    };
+    var cap: Capture = .{};
+    view.palette_observer = .{ .context = &cap, .on_command = Capture.onCommand, .parameter_candidates = Capture.candidates };
+    cx.setFocus(view.root);
+    _ = cx.render();
+    view.updateMetrics();
+
+    // Adopting @new opens the secondary candidate list including 本地终端 and saved hosts.
+    try view.local_editor.adopt(a, "@new");
+    view.renderLocalInput();
+    for (0..4) |_| {
+        cx.advanceFrameClock();
+        _ = cx.render();
+    }
+    try std.testing.expect(view.parameter_panel != null);
+    try std.testing.expectEqual(@as(usize, 4), view.parameter_items.items.len);
+    try std.testing.expectEqualStrings("本地终端", view.parameter_items.items[0]);
+
+    // Arrow down steps candidates without collapsing the remaining options.
+    cx.handleKeyDown(.down, .{});
+    _ = cx.render();
+    try std.testing.expectEqualStrings("@new 本地终端", view.local_editor.text.items);
+    cx.handleKeyDown(.down, .{});
+    cx.handleKeyDown(.down, .{});
+    _ = cx.render();
+    try std.testing.expectEqualStrings("@new \"staging web\"", view.local_editor.text.items);
+
+    // Manual filter narrows to 本地终端 when typing "local" or host substring.
+    try view.local_editor.adopt(a, "@new local");
+    view.parameter_browsing = false;
+    view.renderLocalInput();
+    for (0..4) |_| {
+        cx.advanceFrameClock();
+        _ = cx.render();
+    }
+    try std.testing.expectEqual(@as(usize, 1), view.parameter_items.items.len);
+    try std.testing.expectEqualStrings("本地终端", view.parameter_items.items[0]);
+
+    // Clicking the candidate executes @new 本地终端.
+    const row = view.parameter_rows.items[0];
+    const rect = row.globalRect();
+    cx.handleMouseDownEx(rect.x + rect.w * 0.5, rect.y + rect.h * 0.5, .left, .{});
+    cx.handleMouseUpEx(rect.x + rect.w * 0.5, rect.y + rect.h * 0.5, .left, .{});
+    try std.testing.expect(cap.executed);
+    try std.testing.expectEqualStrings("@new 本地终端", cap.last());
 }

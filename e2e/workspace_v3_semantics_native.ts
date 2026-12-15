@@ -111,7 +111,7 @@ try {
  const grip=await visible(`groups.drag.${firstId}`);await mouseMove(grip.rect.x+grip.rect.w/2,grip.rect.y+grip.rect.h/2);
  const firstControl=await visible(`groups.close.${firstId}`), assistantStrip=await visible("ai.strip");
  assert(assistantStrip.rect.y>=firstControl.rect.y+firstControl.rect.h,"AI strip must clear member controls");
- await click("ai.strip");await visible("ai.panel");await click("ai.sessions");await sleep(100);await click("ai.sessions");await click("ai.collapse");await hidden("ai.panel");
+ await click("ai.strip");await visible("ai.panel");await click("ai.sessions");await sleep(100);await click("ai.sessions");await click("ai.close");await hidden("ai.panel");
  check("group AI strip clears member controls and opens pinned panel without stealing member menu",{});
  await openMemberMenu(request,visible,firstId);await menuItem("全部改为上下排列");await sleep(200);pp=await panes();assert(Math.abs(pp[0].rect.x-pp[1].rect.x)<1);assert(Math.abs(pp[1].rect.y-pp[0].rect.y-pp[0].rect.h-4)<=1);await capture("03-stacked");
  for(const [sessionId,marker] of [[firstId,"first"],[secondId,"second"]]) {

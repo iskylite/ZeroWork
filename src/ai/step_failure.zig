@@ -70,7 +70,7 @@ pub fn explanation(code: []const u8) []const u8 {
         .{ "ChildTaskLimit", "已达到子任务数量上限，本次未派发；请等待现有任务结束后再试。" },
         .{ "ChildRequestConflict", "请求标识已属于不同的子任务内容。本次未派发；请核对原任务和当前请求。" },
         .{ "ChildNeedsVerification", "本次子任务未派发。先核实原任务的未知效果，不要直接重跑。" },
-        .{ "EarlierToolOutcomeUnknown", "前一次工具调用的结果待核实。请先查询原调用的状态，不要自动重发。" },
+        .{ "EarlierToolOutcomeUnknown", "前一次工具调用的结果待核实。停止请求不等于命令已结束；请先只读查询原调用的真实状态与结束回执，不要自动重发。" },
         .{ "InvalidSearchPattern", "搜索词必须是有效的单行文本，且不超过 256 个 UTF-8 字节。" },
         .{ "InvalidToolArguments", "AI 提供的工具参数不完整或格式错误，本次操作未执行。" },
     };

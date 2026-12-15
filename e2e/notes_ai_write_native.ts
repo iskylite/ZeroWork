@@ -200,7 +200,7 @@ try {
   assert(createdId);
   assert.equal((await record(createdId)).body_md, createdBody);
   assert.equal((await record(createdId)).title, 'AI 新笔记');
-  await click('ai.collapse');
+  await click('ai.close');
   await click('notes.breadcrumb.open-tree');
   await h.waitFor(async () => (await h.query('notes.document.select')).some((n: any) => shown(n) && text(n).includes('AI 新笔记')) || null, 10000);
   await capture('02-created-note-tree');
@@ -226,7 +226,7 @@ try {
   report.checks.push('Auto mode updates the open note without approval; native title and body refresh while the original editor remains mounted.');
   report.checks.push('Stale-revision and read-only updates are rejected; both stored contents and the live canvas retain the successful version.');
   await capture('03-auto-results');
-  await click('ai.collapse');
+  await click('ai.close');
   await h.waitFor(async () => !flatten(await h.query('ai.panel')).some(shown) || null, 10000);
   await capture('04-updated-live-note');
   await writeFile(join(out, 'updated-notes.json'), JSON.stringify(await h.query('notes.floating'), null, 2));
