@@ -194,14 +194,17 @@ pub const Bridge = struct {
             .source_name = std.mem.span(request.origin),
             .material = material,
             .fields = fields,
-            .choices = if (fields.len == 0) &.{.{ .value = "accept", .label = "确定" }} else &.{},
+            .choices = if (fields.len == 0) switch (request.kind) {
+                .notice, .alert => &.{.{ .value = "dismiss", .label = "确定" }},
+                else => &.{.{ .value = "accept", .label = "确定" }},
+            } else &.{},
         }, now + 120_000);
     }
 
     fn submit(surface: anytype, pending: Pending, value: host_api.Reply) !void {
         switch (pending.kind) {
             .alert, .confirm, .notice => {
-                if (value != .choice or !std.mem.eql(u8, value.choice, "accept")) return error.InvalidWebPageReply;
+                if (value != .choice or (!std.mem.eql(u8, value.choice, "accept") and !std.mem.eql(u8, value.choice, "dismiss"))) return error.InvalidWebPageReply;
                 _ = try surface.replyRequest(pending.token, true, "", "");
             },
             .prompt => {

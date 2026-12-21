@@ -205,6 +205,182 @@ static BOOL zw_point_in_rounded_rect(NSPoint point, ZWWebOcclusion occ) {
 @end
 
 @class ZWWebPopupOwner;
+@class ZWWebSurfaceOwner;
+
+static const long long zw_max_text_preview_bytes = 16LL * 1024 * 1024;
+static NSString *const zw_preview_save_handler_name = @"zwPreviewSave";
+
+@interface ZWWebDownloadTask : NSObject
+@property (nonatomic, strong) WKDownload *download;
+@property (nonatomic, weak) WKWebView *targetWebView;
+@property (nonatomic, copy) NSURL *sourceURL;
+@property (nonatomic, copy) NSString *suggestedFilename;
+@property (nonatomic, copy) NSString *tempPath;
+@property (nonatomic, copy) NSURL *destinationURL;
+@property (nonatomic) BOOL previewAsText;
+@property (nonatomic) BOOL closeEmptyTab;
+@end
+@implementation ZWWebDownloadTask
+@end
+
+@interface ZWWebView : WKWebView
+@property (nonatomic, weak) ZWWebSurfaceOwner *zwOwner;
+@property (nonatomic, copy) NSString *zwPreviewFilePath;
+@property (nonatomic, copy) NSString *zwPreviewFilename;
+@property (nonatomic, copy) NSURL *zwPreviewSourceURL;
+@property (nonatomic) BOOL zwLoadingPreview;
+- (void)zwClearPreview;
+- (void)zwSavePreviewFile:(id)sender;
+@end
+
+@interface ZWWebPreviewMessageHandler : NSObject <WKScriptMessageHandler>
+@end
+
+@implementation ZWWebPreviewMessageHandler
+- (void)userContentController:(WKUserContentController *)userContentController
+      didReceiveScriptMessage:(WKScriptMessage *)message {
+    if ([message.name isEqualToString:zw_preview_save_handler_name] &&
+        [message.webView isKindOfClass:ZWWebView.class]) {
+        [(ZWWebView *)message.webView zwSavePreviewFile:nil];
+    }
+}
+@end
+
+static NSString *zw_sanitize_filename(NSString *raw) {
+    NSString *name = [[raw ?: @"" stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] lastPathComponent];
+    if (!name.length || [name isEqualToString:@"."] || [name isEqualToString:@".."] || [name isEqualToString:@"/"]) {
+        return @"download";
+    }
+    return name;
+}
+
+static BOOL zw_is_explicit_text_response(NSURLResponse *response) {
+    if (!response) return NO;
+    if (response.expectedContentLength > zw_max_text_preview_bytes) return NO;
+    NSString *mime = response.MIMEType.lowercaseString ?: @"";
+    if ([mime hasPrefix:@"text/"] && ![mime isEqualToString:@"text/html"]) return YES;
+    static NSSet<NSString *> *textMIMEs;
+    static NSSet<NSString *> *textExts;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        textMIMEs = [NSSet setWithArray:@[
+            @"application/json", @"application/xml", @"application/javascript",
+            @"application/x-javascript", @"application/x-yaml", @"application/yaml",
+            @"application/toml", @"application/x-sh", @"application/sql",
+            @"application/x-ndjson", @"application/ld+json", @"application/problem+json",
+        ]];
+        textExts = [NSSet setWithArray:@[
+            @"log", @"txt", @"json", @"jsonl", @"ndjson", @"xml", @"yaml", @"yml",
+            @"ini", @"conf", @"cfg", @"csv", @"tsv", @"md", @"markdown", @"sh",
+            @"bash", @"zsh", @"py", @"js", @"ts", @"css", @"sql", @"toml",
+            @"properties", @"env", @"out", @"err", @"diff", @"patch",
+        ]];
+    });
+    if ([textMIMEs containsObject:mime]) return YES;
+    if (mime.length == 0 || [mime isEqualToString:@"application/octet-stream"] || [mime isEqualToString:@"binary/octet-stream"]) {
+        NSString *ext = response.suggestedFilename.pathExtension.lowercaseString;
+        if (!ext.length) ext = response.URL.pathExtension.lowercaseString;
+        if (ext.length && [textExts containsObject:ext]) return YES;
+    }
+    return NO;
+}
+
+static BOOL zw_data_looks_binary(NSData *data) {
+    if (!data.length) return NO;
+    NSUInteger sample = MIN(data.length, (NSUInteger)8192);
+    return memchr(data.bytes, 0, sample) != NULL;
+}
+
+static NSString *zw_decode_text_data(NSData *data, NSString **encodingName) {
+    NSString *text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    if (text) {
+        if (encodingName) *encodingName = @"UTF-8";
+        return text;
+    }
+    NSStringEncoding gb18030 = CFStringConvertEncodingToNSStringEncoding(kCFStringEncodingGB_18030_2000);
+    text = [[NSString alloc] initWithData:data encoding:gb18030];
+    if (text) {
+        if (encodingName) *encodingName = @"GB18030";
+        return text;
+    }
+    text = [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding] ?: @"";
+    if (encodingName) *encodingName = @"ISO-8859-1";
+    return text;
+}
+
+static NSString *zw_html_escape(NSString *text) {
+    if (!text.length) return @"";
+    NSMutableString *out = [text mutableCopy];
+    [out replaceOccurrencesOfString:@"&" withString:@"&amp;" options:0 range:NSMakeRange(0, out.length)];
+    [out replaceOccurrencesOfString:@"<" withString:@"&lt;" options:0 range:NSMakeRange(0, out.length)];
+    [out replaceOccurrencesOfString:@">" withString:@"&gt;" options:0 range:NSMakeRange(0, out.length)];
+    [out replaceOccurrencesOfString:@"\"" withString:@"&quot;" options:0 range:NSMakeRange(0, out.length)];
+    [out replaceOccurrencesOfString:@"'" withString:@"&#39;" options:0 range:NSMakeRange(0, out.length)];
+    return out;
+}
+
+static NSString *zw_format_byte_size(NSUInteger bytes) {
+    if (bytes < 1024) return [NSString stringWithFormat:@"%lu B", (unsigned long)bytes];
+    if (bytes < 1024 * 1024) return [NSString stringWithFormat:@"%.1f KB", (double)bytes / 1024.0];
+    return [NSString stringWithFormat:@"%.2f MB", (double)bytes / (1024.0 * 1024.0)];
+}
+
+static NSString *zw_build_text_preview_html(NSString *filename, NSString *encodingName, NSUInteger byteCount, NSString *content) {
+    NSString *safeName = zw_html_escape(zw_sanitize_filename(filename));
+    NSString *safeEnc = zw_html_escape(encodingName ?: @"UTF-8");
+    NSString *safeSize = zw_html_escape(zw_format_byte_size(byteCount));
+    NSString *safeBody = zw_html_escape(content ?: @"");
+    return [NSString stringWithFormat:
+        @"<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
+        "<meta name=\"color-scheme\" content=\"light dark\">"
+        "<title>%@</title>"
+        "<style>"
+        "html,body{margin:0;padding:0;height:100%%;font-family:-apple-system,BlinkMacSystemFont,sans-serif;}"
+        "body{background:#f7f8fa;color:#1d2129;display:flex;flex-direction:column;}"
+        "@media(prefers-color-scheme:dark){body{background:#181a1f;color:#e6e8ec;}"
+        ".bar{background:#22252c;border-bottom-color:#323640;}"
+        "button{background:#2e333d;color:#e6e8ec;border-color:#404654;}button:hover{background:#3a404d;}"
+        "button.primary{background:#2c7a5b;border-color:#2c7a5b;color:#fff;}"
+        ".meta{color:#9aa2b1;}}"
+        ".bar{position:sticky;top:0;z-index:10;display:flex;align-items:center;gap:10px;padding:8px 14px;"
+        "background:#ffffff;border-bottom:1px solid #e5e7eb;font-size:12px;}"
+        ".name{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0;}"
+        ".meta{color:#6b7280;white-space:nowrap;}"
+        "button{appearance:none;border:1px solid #d1d5db;background:#f9fafb;color:#111827;"
+        "border-radius:6px;padding:4px 10px;font-size:12px;cursor:pointer;white-space:nowrap;}"
+        "button:hover{background:#f3f4f6;}"
+        "button.primary{background:#0b7a62;border-color:#0b7a62;color:#ffffff;}"
+        "button.primary:hover{background:#096853;}"
+        "pre{margin:0;padding:14px;flex:1;overflow:auto;font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;"
+        "white-space:pre;tab-size:4;user-select:text;-webkit-user-select:text;}"
+        "pre.wrap{white-space:pre-wrap;word-break:break-word;}"
+        "</style></head><body>"
+        "<div class=\"bar\"><span class=\"name\" title=\"%@\">%@</span>"
+        "<span class=\"meta\">%@ · %@</span>"
+        "<button id=\"wrapBtn\" type=\"button\">自动换行</button>"
+        "<button id=\"saveBtn\" class=\"primary\" type=\"button\">下载</button></div>"
+        "<pre id=\"content\">%@</pre>"
+        "<script>"
+        "document.getElementById('wrapBtn').onclick=function(){"
+        "var p=document.getElementById('content');var w=p.classList.toggle('wrap');"
+        "this.textContent=w?'取消换行':'自动换行';};"
+        "document.getElementById('saveBtn').onclick=function(){"
+        "if(window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.%@){"
+        "window.webkit.messageHandlers.%@.postMessage(null);}};"
+        "</script></body></html>",
+        safeName, safeName, safeName, safeSize, safeEnc, safeBody,
+        zw_preview_save_handler_name, zw_preview_save_handler_name];
+}
+
+static void zw_install_preview_message_handler(WKWebViewConfiguration *configuration) {
+    WKUserContentController *controller = configuration.userContentController;
+    if (!controller) {
+        controller = [[WKUserContentController alloc] init];
+        configuration.userContentController = controller;
+    }
+    [controller removeScriptMessageHandlerForName:zw_preview_save_handler_name];
+    [controller addScriptMessageHandler:[[ZWWebPreviewMessageHandler alloc] init] name:zw_preview_save_handler_name];
+}
 
 @interface ZWWebTab : NSObject
 @property (nonatomic, strong) WKWebView *webView;
@@ -229,7 +405,7 @@ static BOOL zw_point_in_rounded_rect(NSPoint point, ZWWebOcclusion occ) {
 
 static const NSUInteger zw_max_tabs_per_session = 16;
 
-@interface ZWWebSurfaceOwner : NSObject <WKNavigationDelegate, WKUIDelegate>
+@interface ZWWebSurfaceOwner : NSObject <WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate>
 @property (nonatomic, strong) ZWWebClipView *clipView;
 @property (nonatomic, strong) WKWebsiteDataStore *dataStore;
 @property (nonatomic, strong) NSMutableArray<ZWWebTab *> *tabs;
@@ -259,6 +435,8 @@ static const NSUInteger zw_max_tabs_per_session = 16;
 @property (nonatomic, copy) NSURL *mainFrameURL;
 @property (nonatomic, strong) NSMutableArray<ZWWebPendingRequest *> *requests;
 @property (nonatomic, strong) NSMutableArray<ZWWebPopupOwner *> *popups;
+@property (nonatomic, strong) NSMutableArray<ZWWebDownloadTask *> *downloads;
+@property (nonatomic, strong) NSMapTable<WKWebView *, NSDictionary *> *pendingDownloadHints;
 @property (nonatomic, copy) NSString *popupOwnerText;
 @property (nonatomic, strong) id<ZWNativeWebInspector> nativeInspector;
 - (void)installWebView:(WKWebViewConfiguration *)configuration;
@@ -280,6 +458,44 @@ static const NSUInteger zw_max_tabs_per_session = 16;
 - (void)forgetPopup:(ZWWebPopupOwner *)popup;
 - (void)closeAllPopups;
 - (BOOL)popupTlsReview;
+- (void)promptSaveFileFromTempPath:(NSString *)tempPath suggestedFilename:(NSString *)filename
+    forWindow:(NSWindow *)window deleteTempAfter:(BOOL)deleteAfter;
+- (void)promptSaveFileFromTempPath:(NSString *)tempPath suggestedFilename:(NSString *)filename
+    forWindow:(NSWindow *)window;
+- (void)registerDownload:(WKDownload *)download forWebView:(WKWebView *)view;
+- (void)setDownloadHint:(NSDictionary *)hint forWebView:(WKWebView *)view;
+@end
+
+@implementation ZWWebView
+- (void)zwClearPreview {
+    if (self.zwPreviewFilePath.length) {
+        [NSFileManager.defaultManager removeItemAtPath:self.zwPreviewFilePath error:nil];
+    }
+    self.zwPreviewFilePath = nil;
+    self.zwPreviewFilename = nil;
+    self.zwPreviewSourceURL = nil;
+}
+- (void)dealloc {
+    if (_zwPreviewFilePath.length) {
+        [NSFileManager.defaultManager removeItemAtPath:_zwPreviewFilePath error:nil];
+    }
+}
+- (void)willOpenMenu:(NSMenu *)menu withEvent:(NSEvent *)event {
+    [super willOpenMenu:menu withEvent:event];
+    if (self.zwPreviewFilePath.length > 0 && self.zwOwner) {
+        if (menu.numberOfItems > 0) [menu addItem:[NSMenuItem separatorItem]];
+        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:@"下载文件…"
+            action:@selector(zwSavePreviewFile:) keyEquivalent:@""];
+        item.target = self;
+        [menu addItem:item];
+    }
+}
+- (void)zwSavePreviewFile:(id)sender {
+    (void)sender;
+    if (!self.zwPreviewFilePath.length || !self.zwOwner) return;
+    [self.zwOwner promptSaveFileFromTempPath:self.zwPreviewFilePath
+        suggestedFilename:self.zwPreviewFilename forWindow:self.window];
+}
 @end
 
 static NSArray<NSString *> *zw_observed_properties(void) {
@@ -574,7 +790,10 @@ static NSRect zw_popup_window_frame(NSWindow *parent, WKWindowFeatures *features
     _tlsReview = [surface popupTlsReview];
     _pendingURL = action.request.URL;
 
-    _webView = [[WKWebView alloc] initWithFrame:NSZeroRect configuration:configuration];
+    zw_install_preview_message_handler(configuration);
+    ZWWebView *zwView = [[ZWWebView alloc] initWithFrame:NSZeroRect configuration:configuration];
+    zwView.zwOwner = surface;
+    _webView = zwView;
     _webView.navigationDelegate = self;
     _webView.UIDelegate = self;
     for (NSString *key in @[@"loading", @"title", @"URL", @"estimatedProgress"]) {
@@ -797,8 +1016,16 @@ static NSRect zw_popup_window_frame(NSWindow *parent, WKWindowFeatures *features
 - (void)webView:(WKWebView *)view decidePolicyForNavigationAction:(WKNavigationAction *)action
     decisionHandler:(void (^)(WKNavigationActionPolicy))completion {
     if (action.shouldPerformDownload) {
-        if (self.surface) [self.surface notice:@"暂不支持下载文件。" origin:zw_url_origin(action.request.URL)];
-        ZW_COMPLETE(WKNavigationActionPolicyCancel);
+        if (self.surface) {
+            [self.surface setDownloadHint:@{
+                @"previewAsText": @NO,
+                @"closeEmptyTab": @NO,
+                @"url": action.request.URL ?: NSNull.null,
+            } forWebView:view];
+            ZW_COMPLETE(WKNavigationActionPolicyDownload);
+        } else {
+            ZW_COMPLETE(WKNavigationActionPolicyCancel);
+        }
         return;
     }
     NSURL *url = action.request.URL;
@@ -821,16 +1048,41 @@ static NSRect zw_popup_window_frame(NSWindow *parent, WKWindowFeatures *features
     BOOL attachment = [[[disposition stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet]
         lowercaseString] hasPrefix:@"attachment"];
     if (!response.canShowMIMEType || attachment) {
-        if (self.surface) [self.surface notice:@"暂不支持下载文件。" origin:zw_url_origin(response.response.URL)];
-        ZW_COMPLETE(WKNavigationResponsePolicyCancel);
+        if (self.surface) {
+            BOOL previewText = response.isForMainFrame && zw_is_explicit_text_response(response.response);
+            [self.surface setDownloadHint:@{
+                @"previewAsText": @(previewText),
+                @"closeEmptyTab": @NO,
+                @"url": response.response.URL ?: NSNull.null,
+                @"filename": response.response.suggestedFilename ?: @"",
+            } forWebView:view];
+            ZW_COMPLETE(WKNavigationResponsePolicyDownload);
+        } else {
+            ZW_COMPLETE(WKNavigationResponsePolicyCancel);
+        }
     } else {
         ZW_COMPLETE(WKNavigationResponsePolicyAllow);
     }
 }
+- (void)webView:(WKWebView *)view navigationAction:(WKNavigationAction *)navigationAction didBecomeDownload:(WKDownload *)download {
+    (void)navigationAction;
+    if (self.surface) [self.surface registerDownload:download forWebView:view];
+    else [download cancel:nil];
+}
+- (void)webView:(WKWebView *)view navigationResponse:(WKNavigationResponse *)navigationResponse didBecomeDownload:(WKDownload *)download {
+    (void)navigationResponse;
+    if (self.surface) [self.surface registerDownload:download forWebView:view];
+    else [download cancel:nil];
+}
 - (void)webView:(WKWebView *)view didStartProvisionalNavigation:(WKNavigation *)navigation {
+    if ([view isKindOfClass:ZWWebView.class]) {
+        ZWWebView *zwView = (ZWWebView *)view;
+        if (!zwView.zwLoadingPreview) [zwView zwClearPreview];
+    }
     [self refreshToolbar];
 }
 - (void)webView:(WKWebView *)view didCommitNavigation:(WKNavigation *)navigation {
+    if ([view isKindOfClass:ZWWebView.class]) ((ZWWebView *)view).zwLoadingPreview = NO;
     self.committed = YES;
     self.pendingURL = view.URL;
     [self refreshToolbar];
@@ -839,6 +1091,7 @@ static NSRect zw_popup_window_frame(NSWindow *parent, WKWindowFeatures *features
     [self refreshToolbar];
 }
 - (void)webView:(WKWebView *)view didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+    if ([view isKindOfClass:ZWWebView.class]) ((ZWWebView *)view).zwLoadingPreview = NO;
     [self refreshToolbar];
 }
 - (void)webView:(WKWebView *)view didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
@@ -1105,7 +1358,9 @@ static NSRect zw_popup_window_frame(NSWindow *parent, WKWindowFeatures *features
 - (ZWWebTab *)addTabWithConfiguration:(WKWebViewConfiguration *)configuration initialURL:(NSURL *)url select:(BOOL)select {
     if (self.closing || self.tabs.count >= zw_max_tabs_per_session || !configuration) return nil;
     NSRect currentFrame = self.webView ? self.webView.frame : self.clipView.bounds;
-    WKWebView *view = [[WKWebView alloc] initWithFrame:currentFrame configuration:configuration];
+    zw_install_preview_message_handler(configuration);
+    ZWWebView *view = [[ZWWebView alloc] initWithFrame:currentFrame configuration:configuration];
+    view.zwOwner = self;
     view.navigationDelegate = self;
     view.UIDelegate = self;
     view.hidden = YES;
@@ -1151,6 +1406,7 @@ static NSRect zw_popup_window_frame(NSWindow *parent, WKWindowFeatures *features
         [target.webView removeObserver:self forKeyPath:key];
     }
     [target.webView stopLoading];
+    if ([target.webView isKindOfClass:ZWWebView.class]) [(ZWWebView *)target.webView zwClearPreview];
     [target.webView removeFromSuperview];
     target.webView = nil;
     [self.tabs removeObjectAtIndex:index];
@@ -1169,7 +1425,10 @@ static NSRect zw_popup_window_frame(NSWindow *parent, WKWindowFeatures *features
     self.dataStore = configuration.websiteDataStore;
     self.tabs = [NSMutableArray array];
     self.activeTabIndex = 0;
-    self.webView = [[WKWebView alloc] initWithFrame:NSZeroRect configuration:configuration];
+    zw_install_preview_message_handler(configuration);
+    ZWWebView *zwView = [[ZWWebView alloc] initWithFrame:NSZeroRect configuration:configuration];
+    zwView.zwOwner = self;
+    self.webView = zwView;
     self.webView.navigationDelegate = self;
     self.webView.UIDelegate = self;
     for (NSString *key in zw_observed_properties()) {
@@ -1293,11 +1552,179 @@ static NSRect zw_popup_window_frame(NSWindow *parent, WKWindowFeatures *features
     self.tlsFailed = NO;
     [self notifyChanged];
 }
+- (void)setDownloadHint:(NSDictionary *)hint forWebView:(WKWebView *)view {
+    if (!view || !hint) return;
+    if (!self.pendingDownloadHints) {
+        self.pendingDownloadHints = [NSMapTable weakToStrongObjectsMapTable];
+    }
+    [self.pendingDownloadHints setObject:hint forKey:view];
+}
+- (void)registerDownload:(WKDownload *)download forWebView:(WKWebView *)view {
+    if (!download) return;
+    if (self.closing) {
+        [download cancel:nil];
+        return;
+    }
+    NSDictionary *hint = [self.pendingDownloadHints objectForKey:view];
+    [self.pendingDownloadHints removeObjectForKey:view];
+    BOOL previewAsText = [hint[@"previewAsText"] boolValue];
+    BOOL closeEmptyTab = [hint[@"closeEmptyTab"] boolValue];
+    id rawURL = hint[@"url"];
+    NSURL *sourceURL = [rawURL isKindOfClass:NSURL.class] ? (NSURL *)rawURL : nil;
+    NSString *filename = [hint[@"filename"] isKindOfClass:NSString.class] ? (NSString *)hint[@"filename"] : nil;
+
+    ZWWebDownloadTask *task = [[ZWWebDownloadTask alloc] init];
+    task.download = download;
+    task.targetWebView = view;
+    task.sourceURL = sourceURL;
+    task.suggestedFilename = filename;
+    task.previewAsText = previewAsText;
+    task.closeEmptyTab = closeEmptyTab;
+    download.delegate = self;
+    if (!self.downloads) self.downloads = [NSMutableArray array];
+    [self.downloads addObject:task];
+
+    if (closeEmptyTab && self.tabs.count > 1 && view == self.webView && !self.committed && !self.displayed) {
+        [self closeTabAtIndex:self.activeTabIndex];
+    }
+}
+- (ZWWebDownloadTask *)taskForDownload:(WKDownload *)download {
+    for (ZWWebDownloadTask *task in self.downloads) {
+        if (task.download == download) return task;
+    }
+    return nil;
+}
+- (void)promptSaveFileFromTempPath:(NSString *)tempPath suggestedFilename:(NSString *)filename
+    forWindow:(NSWindow *)window {
+    [self promptSaveFileFromTempPath:tempPath suggestedFilename:filename forWindow:window deleteTempAfter:NO];
+}
+- (void)promptSaveFileFromTempPath:(NSString *)tempPath suggestedFilename:(NSString *)filename
+    forWindow:(NSWindow *)window deleteTempAfter:(BOOL)deleteAfter {
+    if (!tempPath.length) return;
+    NSSavePanel *panel = [NSSavePanel savePanel];
+    panel.canCreateDirectories = YES;
+    panel.nameFieldStringValue = zw_sanitize_filename(filename);
+    NSURL *downloadsDir = [NSFileManager.defaultManager URLsForDirectory:NSDownloadsDirectory
+        inDomains:NSUserDomainMask].firstObject;
+    if (downloadsDir) panel.directoryURL = downloadsDir;
+    void (^handleResult)(NSModalResponse) = ^(NSModalResponse result) {
+        if (result == NSModalResponseOK && panel.URL) {
+            NSError *error = nil;
+            NSFileManager *fm = NSFileManager.defaultManager;
+            [fm removeItemAtURL:panel.URL error:nil];
+            BOOL ok = [fm copyItemAtURL:[NSURL fileURLWithPath:tempPath] toURL:panel.URL error:&error];
+            if (!ok) {
+                [self notice:[NSString stringWithFormat:@"保存文件失败：%@", error.localizedDescription ?: @"未知错误"]
+                    origin:@"本地文件"];
+            }
+        }
+        if (deleteAfter) {
+            [NSFileManager.defaultManager removeItemAtPath:tempPath error:nil];
+        }
+    };
+    NSWindow *host = window ?: (self.clipView.window ?: NSApp.keyWindow);
+    if (host) {
+        [panel beginSheetModalForWindow:host completionHandler:handleResult];
+    } else {
+        handleResult([panel runModal]);
+    }
+}
+- (void)download:(WKDownload *)download decideDestinationUsingResponse:(NSURLResponse *)response
+    suggestedFilename:(NSString *)suggestedFilename completionHandler:(void (^)(NSURL *))completionHandler {
+    ZWWebDownloadTask *task = [self taskForDownload:download];
+    if (!task) {
+        completionHandler(nil);
+        return;
+    }
+    if (!task.sourceURL) task.sourceURL = response.URL;
+    if (!task.suggestedFilename.length) task.suggestedFilename = suggestedFilename;
+    if (task.previewAsText) {
+        if (response.expectedContentLength > zw_max_text_preview_bytes) {
+            task.previewAsText = NO;
+        } else {
+            NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                [NSString stringWithFormat:@"zerowork-web-preview-%@.tmp", NSUUID.UUID.UUIDString]];
+            [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+            task.tempPath = path;
+            completionHandler([NSURL fileURLWithPath:path]);
+            return;
+        }
+    }
+    NSSavePanel *panel = [NSSavePanel savePanel];
+    panel.canCreateDirectories = YES;
+    panel.nameFieldStringValue = zw_sanitize_filename(suggestedFilename ?: response.suggestedFilename);
+    NSURL *downloadsDir = [NSFileManager.defaultManager URLsForDirectory:NSDownloadsDirectory
+        inDomains:NSUserDomainMask].firstObject;
+    if (downloadsDir) panel.directoryURL = downloadsDir;
+    void (^handleResult)(NSModalResponse) = ^(NSModalResponse result) {
+        if (result == NSModalResponseOK && panel.URL) {
+            [NSFileManager.defaultManager removeItemAtURL:panel.URL error:nil];
+            task.destinationURL = panel.URL;
+            completionHandler(panel.URL);
+        } else {
+            completionHandler(nil);
+        }
+    };
+    NSWindow *host = self.clipView.window ?: NSApp.keyWindow;
+    if (host) {
+        [panel beginSheetModalForWindow:host completionHandler:handleResult];
+    } else {
+        handleResult([panel runModal]);
+    }
+}
+- (void)downloadDidFinish:(WKDownload *)download {
+    ZWWebDownloadTask *task = [self taskForDownload:download];
+    if (!task) return;
+    [self.downloads removeObjectIdenticalTo:task];
+    if (!task.previewAsText) return;
+    NSString *tempPath = task.tempPath;
+    if (!tempPath.length) return;
+    NSData *data = [NSData dataWithContentsOfFile:tempPath options:0 error:nil];
+    WKWebView *target = task.targetWebView;
+    if (!target || self.closing) {
+        [NSFileManager.defaultManager removeItemAtPath:tempPath error:nil];
+        return;
+    }
+    if (!data || data.length > (NSUInteger)zw_max_text_preview_bytes || zw_data_looks_binary(data)) {
+        [self promptSaveFileFromTempPath:tempPath suggestedFilename:task.suggestedFilename
+            forWindow:target.window deleteTempAfter:YES];
+        return;
+    }
+    NSString *encodingName = nil;
+    NSString *decoded = zw_decode_text_data(data, &encodingName);
+    NSString *html = zw_build_text_preview_html(task.suggestedFilename, encodingName, data.length, decoded);
+    if ([target isKindOfClass:ZWWebView.class]) {
+        ZWWebView *zwView = (ZWWebView *)target;
+        [zwView zwClearPreview];
+        zwView.zwPreviewFilePath = tempPath;
+        zwView.zwPreviewFilename = zw_sanitize_filename(task.suggestedFilename);
+        zwView.zwPreviewSourceURL = task.sourceURL;
+        zwView.zwLoadingPreview = YES;
+    }
+    [target loadHTMLString:html baseURL:task.sourceURL];
+}
+- (void)download:(WKDownload *)download didFailWithError:(NSError *)error resumeData:(NSData *)resumeData {
+    (void)resumeData;
+    ZWWebDownloadTask *task = [self taskForDownload:download];
+    if (!task) return;
+    [self.downloads removeObjectIdenticalTo:task];
+    if (task.tempPath.length) {
+        [NSFileManager.defaultManager removeItemAtPath:task.tempPath error:nil];
+    }
+    if (error && error.code != NSURLErrorCancelled) {
+        [self notice:[NSString stringWithFormat:@"下载失败：%@", error.localizedDescription ?: @"未知错误"]
+            origin:zw_url_origin(task.sourceURL)];
+    }
+}
 - (void)webView:(WKWebView *)view decidePolicyForNavigationAction:(WKNavigationAction *)action
     decisionHandler:(void (^)(WKNavigationActionPolicy))completion {
     if (action.shouldPerformDownload) {
-        [self notice:@"暂不支持下载文件。" origin:zw_frame_origin(action.sourceFrame)];
-        ZW_COMPLETE(WKNavigationActionPolicyCancel);
+        [self setDownloadHint:@{
+            @"previewAsText": @NO,
+            @"closeEmptyTab": @(self.tabs.count > 1 && view == self.webView && !self.committed && !self.displayed),
+            @"url": action.request.URL ?: NSNull.null,
+        } forWebView:view];
+        ZW_COMPLETE(WKNavigationActionPolicyDownload);
         return;
     }
     if (action.targetFrame && !action.targetFrame.mainFrame) {
@@ -1329,17 +1756,33 @@ static NSRect zw_popup_window_frame(NSWindow *parent, WKWindowFeatures *features
     BOOL attachment = [[[disposition stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet]
         lowercaseString] hasPrefix:@"attachment"];
     if (!response.canShowMIMEType || attachment) {
-        [self notice:@"暂不支持下载文件。" origin:zw_url_origin(response.response.URL)];
-        ZW_COMPLETE(WKNavigationResponsePolicyCancel);
-        if (response.isForMainFrame) {
-            self.failed = YES;
-            [self notifyChanged];
-        }
+        BOOL previewText = response.isForMainFrame && zw_is_explicit_text_response(response.response);
+        BOOL closeEmptyTab = !previewText && response.isForMainFrame &&
+            self.tabs.count > 1 && view == self.webView && !self.committed && !self.displayed;
+        [self setDownloadHint:@{
+            @"previewAsText": @(previewText),
+            @"closeEmptyTab": @(closeEmptyTab),
+            @"url": response.response.URL ?: NSNull.null,
+            @"filename": response.response.suggestedFilename ?: @"",
+        } forWebView:view];
+        ZW_COMPLETE(WKNavigationResponsePolicyDownload);
     } else {
         ZW_COMPLETE(WKNavigationResponsePolicyAllow);
     }
 }
+- (void)webView:(WKWebView *)view navigationAction:(WKNavigationAction *)navigationAction didBecomeDownload:(WKDownload *)download {
+    (void)navigationAction;
+    [self registerDownload:download forWebView:view];
+}
+- (void)webView:(WKWebView *)view navigationResponse:(WKNavigationResponse *)navigationResponse didBecomeDownload:(WKDownload *)download {
+    (void)navigationResponse;
+    [self registerDownload:download forWebView:view];
+}
 - (void)webView:(WKWebView *)view didStartProvisionalNavigation:(WKNavigation *)navigation {
+    if ([view isKindOfClass:ZWWebView.class]) {
+        ZWWebView *zwView = (ZWWebView *)view;
+        if (!zwView.zwLoadingPreview) [zwView zwClearPreview];
+    }
     if (view != self.webView) {
         ZWWebTab *tab = [self tabForWebView:view];
         if (!tab || [tab.retiredNavigations containsObject:navigation]) return;
@@ -1366,6 +1809,7 @@ static NSRect zw_popup_window_frame(NSWindow *parent, WKWindowFeatures *features
     if (navigation == self.activeNavigation) [self notifyChanged];
 }
 - (void)webView:(WKWebView *)view didCommitNavigation:(WKNavigation *)navigation {
+    if ([view isKindOfClass:ZWWebView.class]) ((ZWWebView *)view).zwLoadingPreview = NO;
     if (view != self.webView) {
         ZWWebTab *tab = [self tabForWebView:view];
         if (!tab || navigation != tab.activeNavigation) return;
@@ -1395,9 +1839,11 @@ static NSRect zw_popup_window_frame(NSWindow *parent, WKWindowFeatures *features
     if (navigation == self.activeNavigation) [self notifyChanged];
 }
 - (void)webView:(WKWebView *)view didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+    if ([view isKindOfClass:ZWWebView.class]) ((ZWWebView *)view).zwLoadingPreview = NO;
+    BOOL policyInterrupted = [error.domain isEqualToString:@"WebKitErrorDomain"] && error.code == 102;
     if (view != self.webView) {
         ZWWebTab *tab = [self tabForWebView:view];
-        if (tab && navigation == tab.activeNavigation && error.code != NSURLErrorCancelled) {
+        if (tab && navigation == tab.activeNavigation && error.code != NSURLErrorCancelled && !policyInterrupted) {
             tab.failed = YES;
             [self notifyChanged];
         }
@@ -1405,7 +1851,7 @@ static NSRect zw_popup_window_frame(NSWindow *parent, WKWindowFeatures *features
     }
     BOOL cancelledAuthentication = navigation == self.cancelledAuthNavigation;
     if (cancelledAuthentication) self.cancelledAuthNavigation = nil;
-    if (navigation == self.activeNavigation && (cancelledAuthentication || error.code != NSURLErrorCancelled)) {
+    if (navigation == self.activeNavigation && (cancelledAuthentication || (error.code != NSURLErrorCancelled && !policyInterrupted))) {
         self.failed = YES;
         self.tlsFailed = self.tlsFailed || ([error.domain isEqualToString:NSURLErrorDomain] &&
             (error.code == NSURLErrorServerCertificateUntrusted ||
@@ -1590,6 +2036,8 @@ static ZWWebSurfaceOwner *zw_surface_owner(void) {
     owner.retiredNavigations = [NSHashTable weakObjectsHashTable];
     owner.requests = [NSMutableArray array];
     owner.popups = [NSMutableArray array];
+    owner.downloads = [NSMutableArray array];
+    owner.pendingDownloadHints = [NSMapTable weakToStrongObjectsMapTable];
     owner.popupOwnerText = @"关联自: 浏览器";
     owner.clipView = [[ZWWebClipView alloc] initWithFrame:NSZeroRect];
     owner.clipView.wantsLayer = YES;
@@ -1731,6 +2179,14 @@ void zw_web_surface_destroy(ZWWebSurface *surface) {
         [owner closeAllPopups];
         zw_web_surface_detach(surface);
         [owner cancelRequests];
+        for (ZWWebDownloadTask *task in [owner.downloads copy]) {
+            [task.download cancel:nil];
+            if (task.tempPath.length) {
+                [NSFileManager.defaultManager removeItemAtPath:task.tempPath error:nil];
+            }
+        }
+        [owner.downloads removeAllObjects];
+        [owner.pendingDownloadHints removeAllObjects];
         for (ZWWebTab *tab in owner.tabs) {
             tab.webView.navigationDelegate = nil;
             tab.webView.UIDelegate = nil;
@@ -1738,6 +2194,7 @@ void zw_web_surface_destroy(ZWWebSurface *surface) {
                 [tab.webView removeObserver:owner forKeyPath:key];
             }
             [tab.webView stopLoading];
+            if ([tab.webView isKindOfClass:ZWWebView.class]) [(ZWWebView *)tab.webView zwClearPreview];
             [tab.webView removeFromSuperview];
             tab.webView = nil;
         }

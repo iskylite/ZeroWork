@@ -188,10 +188,7 @@ int main(void) {
         assert(strcmp(request.message, "暂不支持上传文件。") == 0);
         accept_request(surface, &request);
         [nav webView:view decidePolicyForNavigationAction:(WKNavigationAction *)[[FixtureAction alloc] init]
-            decisionHandler:^(WKNavigationActionPolicy policy) { assert(policy == WKNavigationActionPolicyCancel); ++callbacks; }];
-        request = pending(surface, ZWWebRequestNotice);
-        assert(strcmp(request.message, "暂不支持下载文件。") == 0);
-        accept_request(surface, &request);
+            decisionHandler:^(WKNavigationActionPolicy policy) { assert(policy == WKNavigationActionPolicyDownload); ++callbacks; }];
         assert(!open_popup(view, view.configuration, @"file:///fixture-not-opened"));
         request = pending(surface, ZWWebRequestNotice);
         assert(strcmp(request.message, "暂不支持打开此类型的链接。") == 0);
@@ -200,7 +197,7 @@ int main(void) {
         request = pending(surface, ZWWebRequestNotice);
         assert(strcmp(request.message, "无法继承此网页会话的连接配置。") == 0);
         accept_request(surface, &request);
-        puts("PASS: unsupported upload, download, popup schemes and unowned data stores retain explicit notices");
+        puts("PASS: unsupported upload, popup schemes and unowned data stores retain explicit notices; download action requests download");
 
         before = callbacks;
         [ui webView:view runJavaScriptAlertPanelWithMessage:@"Timeout" initiatedByFrame:frame completionHandler:^{ ++callbacks; }];

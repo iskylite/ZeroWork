@@ -212,6 +212,7 @@ const View = struct {
     strip_overflow: bool = false,
     active: bool = true,
     address_edited: bool = false,
+    last_active_tab: usize = 0,
     focus_address_pending: bool = false,
     focus_edit_pending: bool = false,
     hook_installed: bool = false,
@@ -269,6 +270,10 @@ const View = struct {
                     try facade.sync(binding.surface, binding.binding, self.document, visible);
                 }
             }
+        }
+        if (state.active_tab != self.last_active_tab) {
+            self.last_active_tab = state.active_tab;
+            self.address_edited = false;
         }
         if (!self.address_edited) self.address_text.set(self.displayAddress());
         self.back_disabled.set(!state.can_go_back or connection_down);
@@ -330,7 +335,10 @@ const View = struct {
 
     fn displayAddress(self: *const View) []const u8 {
         const state = self.snapshot orelse return "";
-        return state.pending_url orelse state.current_url orelse state.start_url orelse "";
+        if (state.pending_url) |url| return url;
+        if (state.current_url) |url| return url;
+        if (state.tabs.len > 1 and state.page == .blank) return "";
+        return state.start_url orelse "";
     }
 
     fn bookmarkList(self: *const View) []const books.Bookmark {
@@ -1295,7 +1303,7 @@ fn buildDocument(self: *View) !void {
     show(self.state_warning, false);
 
     self.blank_bookmarks = try ui.box(cx, .{
-        .width = .fill(),
+        .width = .{ .fit = .{ .max = 516 } },
         .direction = .row,
         .flex_wrap = .wrap,
         .justify = .center,

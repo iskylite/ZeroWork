@@ -65,6 +65,7 @@ pub const Presenter = struct {
     prefill_guard: ?PrefillGuard = null,
     prefill_edited: bool = false,
     footer: *ui.Node = undefined,
+    cancel_button: *ui.Node = undefined,
     submit_button: *ui.Node = undefined,
     submit_disabled: *ui.Signal(bool) = undefined,
     submit_label: *ui.Signal([]const u8) = undefined,
@@ -72,6 +73,8 @@ pub const Presenter = struct {
     choice_scroll: *ui.Node = undefined,
     trust_actions: [2]*ui.Node = undefined,
     trust_labels: [2]*ui.Signal([]const u8) = undefined,
+    single_action: *ui.Node = undefined,
+    single_action_label: *ui.Signal([]const u8) = undefined,
     certificate: *Certificate.View = undefined,
     certificate_mode: bool = false,
     current: ?Current = null,
@@ -178,6 +181,7 @@ pub const Presenter = struct {
         }).mount(scope, cx);
         cancel_button.setStyle(cx.allocator, .flex_shrink, 0);
         cancel_button.meta.ownership.meta.test_id = "plugin.challenge.cancel";
+        self.cancel_button = cancel_button;
         try footer.appendChild(cx.allocator, cancel_button);
         for (&self.trust_actions, 0..) |*action, i| {
             const label_signal = try scope.createText(" ", .{});
@@ -195,6 +199,17 @@ pub const Presenter = struct {
             try footer.appendChild(cx.allocator, button);
             button.setDisplay(.none);
         }
+        self.single_action_label = try scope.createText(" ", .{});
+        self.single_action = try ui.widgets.Button(.{
+            .label = self.single_action_label,
+            .variant = .primary,
+            .base_style = try @import("app_theme.zig").paintSignal(ui.BoxStyle, cx, scope, compactButton, .{ @as(f32, 68), true }),
+            .on_click = cx.on(Choice, &self.choices[0], Choice.choose),
+        }).mount(scope, cx);
+        self.single_action.setStyle(cx.allocator, .flex_shrink, 0);
+        try @import("app_theme.zig").stylePrimary(cx, scope, self.single_action, null);
+        try footer.appendChild(cx.allocator, self.single_action);
+        self.single_action.setDisplay(.none);
         self.submit_disabled = try scope.createSignal(bool, true);
         self.submit_label = try scope.createText("确认", .{});
         self.submit_button = try ui.widgets.Button(.{ .label = self.submit_label, .disabled = self.submit_disabled, .variant = .primary, .on_click = cx.on(Presenter, self, submit) }).mount(scope, cx);
@@ -268,6 +283,10 @@ pub const Presenter = struct {
         self.source.markSizingDirty();
         self.source.setDisplay(if (view.background or view.payload.source_name.len > 0) .flex else .none);
         const trust_actions = view.payload.choices.len == 2 and std.mem.eql(u8, view.payload.choices[0].value, "trust_once") and std.mem.eql(u8, view.payload.choices[1].value, "trust_save");
+        const dismiss_action = view.payload.choices.len == 1 and std.mem.eql(u8, view.payload.choices[0].value, "dismiss");
+        const confirm_action = view.payload.choices.len == 1 and std.mem.eql(u8, view.payload.choices[0].value, "accept");
+        const single_footer_action = dismiss_action or confirm_action;
+        const footer_choices = trust_actions or single_footer_action;
         const split = if (trust_actions) std.mem.indexOfScalar(u8, view.payload.material, '\n') else null;
         self.algorithm.setDisplay(if (split != null) .flex else .none);
         try self.algorithm.setTextContent(self.cx.allocator, if (split) |i| view.payload.material[0..i] else "");
@@ -277,7 +296,8 @@ pub const Presenter = struct {
         self.key.setDisplay(if (view.payload.material.len != 0) .flex else .none);
         self.material_scroll.setDisplay(if (view.background or view.payload.source_name.len != 0 or view.payload.material.len != 0 or view.payload.detail.len != 0) .flex else .none);
         self.material_scroll.setStyleInline(self.cx.allocator, .{ .width = .fill(), .height = .{ .fit = .{} }, .max_height = @max(80, self.cx.viewport.height - @as(f32, if (trust_actions) 120 else 320)), .padding = .{ .left = if (trust_actions) 26 else 0 } });
-        self.footer.setStyleInline(self.cx.allocator, .{ .height = .{ .px = if (trust_actions) 28 else S.footer_height }, .margin = .{ .top = if (trust_actions) 2 else 0 } });
+        self.cancel_button.setDisplay(if (dismiss_action) .none else .flex);
+        self.footer.setStyleInline(self.cx.allocator, .{ .height = .{ .px = if (footer_choices) 28 else S.footer_height }, .margin = .{ .top = if (footer_choices) 2 else 0 } });
         self.input.node.setDisplay(if (view.kind == .secret_input and view.payload.fields.len == 0) .flex else .none);
         self.fields_scroll.setDisplay(if (view.payload.fields.len != 0) .flex else .none);
         self.fields_scroll.setStyle(self.cx.allocator, .height, .{ .fit = .{} });
@@ -295,7 +315,7 @@ pub const Presenter = struct {
             field.input.state.dirty = true;
             field.root.setDisplay(.flex);
         }
-        self.choice_scroll.setDisplay(if (view.payload.choices.len != 0 and !trust_actions) .flex else .none);
+        self.choice_scroll.setDisplay(if (view.payload.choices.len != 0 and !footer_choices) .flex else .none);
         self.choice_scroll.setStyle(self.cx.allocator, .height, .{ .px = @min(@as(f32, @floatFromInt(view.payload.choices.len)) * 40, @max(80, self.cx.viewport.height - 360)) });
         self.submit_button.setDisplay(if (view.payload.choices.len != 0) .none else .flex);
         self.submit_label.set(view.payload.submit_label);
@@ -305,14 +325,17 @@ pub const Presenter = struct {
                 continue;
             }
             choice.value.set(view.payload.choices[i].label);
-            choice.root.setDisplay(if (trust_actions) .none else .flex);
-            choice.root.meta.ownership.meta.test_id = if (trust_actions) null else std.fmt.bufPrint(&choice.id, "plugin.challenge.choice.{d}", .{i}) catch unreachable;
+            choice.root.setDisplay(if (footer_choices) .none else .flex);
+            choice.root.meta.ownership.meta.test_id = if (footer_choices) null else std.fmt.bufPrint(&choice.id, "plugin.challenge.choice.{d}", .{i}) catch unreachable;
         }
         for (self.trust_actions, 0..) |button, i| {
             if (trust_actions) self.trust_labels[i].set(view.payload.choices[i].label);
             button.setDisplay(if (trust_actions) .flex else .none);
             button.meta.ownership.meta.test_id = if (trust_actions) (if (i == 0) "plugin.challenge.choice.0" else "plugin.challenge.choice.1") else null;
         }
+        if (single_footer_action) self.single_action_label.set(view.payload.choices[0].label);
+        self.single_action.setDisplay(if (single_footer_action) .flex else .none);
+        self.single_action.meta.ownership.meta.test_id = if (single_footer_action) "plugin.challenge.choice.0" else null;
         self.refreshSubmit();
         self.showProjection();
     }
@@ -845,4 +868,52 @@ test "trust material host key layout check" {
     try std.testing.expectEqual(@as(f32, 84), presenter.trust_actions[0].globalRect().w);
     try std.testing.expectEqual(@as(f32, 84), presenter.trust_actions[1].globalRect().w);
     try std.testing.expectEqual(@as(f32, 28), presenter.trust_actions[1].globalRect().h);
+}
+
+test "single-choice dismiss and accept actions render cleanly in the footer" {
+    const allocator = std.testing.allocator;
+    const cx = try ui.Cx.init(allocator, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(860, 600);
+    cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+    const scope = try ui.Scope.init(allocator, null, cx.owner);
+    defer scope.dispose();
+    var host = challenge.Host.init(allocator);
+    defer host.deinit();
+    const presenter = try Presenter.mount(cx, scope, &host);
+    const owner: identity.SessionHandle = .{ .session_id = @fromBackingInt(99) };
+
+    try host.offer(owner, 1, 1, .choice, .{
+        .title = "暂不支持此操作",
+        .source_name = "http://10.2.68.104",
+        .detail = "暂不支持下载文件。",
+        .choices = &.{.{ .value = "dismiss", .label = "确定" }},
+    }, std.math.maxInt(u64));
+    try presenter.update(owner);
+    cx.layout();
+    try std.testing.expectEqual(ui.types.Display.none, presenter.choice_scroll.style.display);
+    try std.testing.expectEqual(ui.types.Display.none, presenter.cancel_button.style.display);
+    try std.testing.expectEqual(ui.types.Display.flex, presenter.single_action.style.display);
+    try std.testing.expectEqualStrings("plugin.challenge.choice.0", presenter.single_action.meta.ownership.meta.test_id.?);
+    presenter.choose(0);
+    var dismiss_answer = host.takeAnswer(owner, 1, 1).?;
+    defer dismiss_answer.deinit();
+    try std.testing.expectEqualStrings("dismiss", dismiss_answer.value.choice);
+
+    try host.offer(owner, 2, 1, .choice, .{
+        .title = "网页确认",
+        .source_name = "http://10.2.68.104",
+        .detail = "确认继续？",
+        .choices = &.{.{ .value = "accept", .label = "确定" }},
+    }, std.math.maxInt(u64));
+    try presenter.update(owner);
+    cx.layout();
+    try std.testing.expectEqual(ui.types.Display.none, presenter.choice_scroll.style.display);
+    try std.testing.expectEqual(ui.types.Display.flex, presenter.cancel_button.style.display);
+    try std.testing.expectEqual(ui.types.Display.flex, presenter.single_action.style.display);
+    try std.testing.expectEqualStrings("plugin.challenge.choice.0", presenter.single_action.meta.ownership.meta.test_id.?);
+    presenter.choose(0);
+    var accept_answer = host.takeAnswer(owner, 2, 1).?;
+    defer accept_answer.deinit();
+    try std.testing.expectEqualStrings("accept", accept_answer.value.choice);
 }
