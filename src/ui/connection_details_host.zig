@@ -338,6 +338,20 @@ pub const Host = struct {
     pub fn showForTab(self: *Host, index: usize) void {
         if (index >= self.workspace.tabs.items.len) return;
         const tab = self.workspace.tabs.items[index];
+        if (tab.plugin_renderer) |renderer| if (renderer.vtable.connection_details_snapshot) |get| {
+            if (get(renderer.context)) |snapshot| {
+                if (snapshot.hop_count > 0 and snapshot.hop_count <= snapshot.hops.len) {
+                    self.feedback.close.invoke();
+                    self.feedback_until_ms = null;
+                    self.logs.hide();
+                    self.ssh_status.info.dismiss();
+                    self.ssh_status.detail.hide();
+                    self.capture(snapshot);
+                    self.view.show(snapshot, self.trigger, self.status_bar.globalRect().y) catch |err| self.workspace.statusFailure(@errorName(err));
+                    return;
+                }
+            }
+        };
         if (tab.plugin_renderer) |renderer| if (renderer.vtable.show_connection_details) |show| {
             self.logs.hide();
             self.view.dismiss();
@@ -415,7 +429,32 @@ pub const Host = struct {
             self.ssh_status.info.dismiss();
             return .done;
         }
-        const snapshot = self.application.sshConnectionDetails(key.owner.session) catch |err| {
+        const snapshot = if (self.workspace.active_tab) |idx| active_snap: {
+            if (idx < self.workspace.tabs.items.len) {
+                const tab = self.workspace.tabs.items[idx];
+                if (tab.content_owner == .session and tab.content_owner.session.eql(key.owner.session)) {
+                    if (tab.plugin_renderer) |renderer| if (renderer.vtable.connection_details_snapshot) |get| {
+                        if (get(renderer.context)) |plugin_snapshot| break :active_snap plugin_snapshot;
+                    };
+                }
+            }
+            break :active_snap self.application.sshConnectionDetails(key.owner.session) catch |err| {
+                // A contended snapshot is not a stale session. Invalidating here
+                // cancels the live RTT and permanently expires the open card.
+                if (err == error.WorkerBusy) {
+                    self.cx.scheduleRedrawAfterNs(33 * std.time.ns_per_ms);
+                    return .done;
+                }
+                self.view.invalidate(key);
+                self.ssh_status.invalidate(key);
+                self.log_expired = true;
+                self.logs.invalidate(key);
+                self.view.flush() catch {};
+                self.logs.flush() catch {};
+                self.ssh_status.info.flush() catch {};
+                return .done;
+            };
+        } else self.application.sshConnectionDetails(key.owner.session) catch |err| {
             // A contended snapshot is not a stale session. Invalidating here
             // cancels the live RTT and permanently expires the open card.
             if (err == error.WorkerBusy) {

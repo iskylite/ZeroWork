@@ -604,7 +604,7 @@ pub const Host = struct {
         const show = visible and !settings_visible and slot.isDisplayedInTree() and rect.w > 0 and rect.h > 0;
         if (!show and binding.* == null) return;
         if (binding.* == null) binding.* = try surface.bind(owner, app.windowId());
-        var covers: [self.cx.overlay_stack.layers.len * 2 + 2]web_surface.Occlusion = undefined;
+        var covers: [self.cx.overlay_stack.layers.len * 2 + 4]web_surface.Occlusion = undefined;
         const cover_count = if (show) collectWebOcclusions(self.cx, workspace.notes_float_surface, workspace.mascot_occlusion, rect, &covers) else 0;
         // Entering native focus clears Zenit focus. A subsequent explicit
         // focus change to Zenit must also move the AppKit first responder.
@@ -822,19 +822,35 @@ fn collectWebOcclusions(cx: *const ui.Cx, notes: ?*ui.Node, mascot: ?@import("wo
         }
     };
     if (!covered_notes) if (notes) |node| appendWebOcclusion(node, slot, covers, &count);
-    if (mascot) |provider| if (provider.rect(provider.context)) |rect| {
-        if (overlay_bounds.intersects(slot, rect) and count < covers.len) {
-            covers[count] = .{ .x = rect.x, .y = rect.y, .w = rect.w, .h = rect.h };
-            count += 1;
+    if (mascot) |provider| {
+        var mascot_covers: [4]web_surface.Occlusion = undefined;
+        const n = provider.collect(provider.context, &mascot_covers);
+        for (mascot_covers[0..n]) |item| {
+            const rect = ui.ComputedRect{ .x = item.x, .y = item.y, .w = item.w, .h = item.h };
+            if (overlay_bounds.intersects(slot, rect) and count < covers.len) {
+                covers[count] = item;
+                count += 1;
+            }
         }
-    };
+    }
     return count;
+}
+
+fn occlusionRadius(node: *const ui.Node) f32 {
+    if (node.style.border.radius > 0.5) return node.style.border.radius;
+    // Popover shells often wrap a rounded content plate inside a transparent container.
+    if (node.getBackground().a == 0) {
+        for (node.children.items) |child| {
+            if (child.style.display != .none and child.style.border.radius > 0.5) return child.style.border.radius;
+        }
+    }
+    return 0;
 }
 
 fn appendWebOcclusion(node: *const ui.Node, slot: ui.ComputedRect, covers: []web_surface.Occlusion, count: *usize) void {
     const rect = overlay_bounds.visibleRect(node) orelse return;
-    if (!overlay_bounds.intersects(slot, rect)) return;
-    covers[count.*] = .{ .x = rect.x, .y = rect.y, .w = rect.w, .h = rect.h };
+    if (!overlay_bounds.intersects(slot, rect) or count.* >= covers.len) return;
+    covers[count.*] = .{ .x = rect.x, .y = rect.y, .w = rect.w, .h = rect.h, .radius = occlusionRadius(node) };
     count.* += 1;
 }
 // Explicit host-owned floating surfaces only; ordinary workspace panels and

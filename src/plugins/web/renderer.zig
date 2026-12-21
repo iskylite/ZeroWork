@@ -24,19 +24,34 @@ const BookmarkControl = struct {
     style: *ui.Signal(ui.BoxStyle),
     width: f32 = 0,
     strip: bool,
+    blank_chip: bool = false,
 
     fn activate(self: *BookmarkControl) void {
         const item = self.view.bookmarkAt(self.index) orelse return;
         self.view.more_open.set(false);
+        self.view.bookmarks_open.set(false);
         self.view.navigate(item.url);
+    }
+
+    fn openInNewTab(self: *BookmarkControl) void {
+        const item = self.view.bookmarkAt(self.index) orelse return;
+        self.view.more_open.set(false);
+        self.view.bookmarks_open.set(false);
+        self.view.action(.{ .new_tab = item.url });
     }
 
     fn event(input: ui.events.Event, raw: ?*anyopaque) ui.events.EventResult {
         const self: *BookmarkControl = @ptrCast(@alignCast(raw orelse return .ignored));
         switch (input) {
-            .mouse_down => |mouse| if (mouse.button == .right) {
-                self.context();
-                return .stop;
+            .mouse_down => |mouse| {
+                if (mouse.button == .right) {
+                    self.context();
+                    return .stop;
+                }
+                if (mouse.button == .middle or (mouse.button == .left and mouse.modifiers.super)) {
+                    self.openInNewTab();
+                    return .stop;
+                }
             },
             .key_down => |key| if (key.key == .f10 and key.modifiers.shift) {
                 self.context();
@@ -51,11 +66,44 @@ const BookmarkControl = struct {
     fn context(self: *BookmarkControl) void {
         const view = self.view;
         const item = view.bookmarkAt(self.index) orelse return;
-        view.popup_anchor = if (self.strip) self.node else view.more_button;
+        view.popup_anchor = if (self.strip or self.blank_chip) self.node else view.bookmarks_button;
         view.selected_bookmark = item.id;
         view.more_open.set(false);
+        view.bookmarks_open.set(false);
         view.context_open.set(true);
         view.request.cx.requestRedraw();
+    }
+};
+
+const WebTabControl = struct {
+    view: *View,
+    index: usize,
+    node: *ui.Node = undefined,
+    title_node: *ui.Node = undefined,
+    close_button: *ui.Node = undefined,
+    label: *ui.Signal([]const u8) = undefined,
+    style: *ui.Signal(ui.BoxStyle) = undefined,
+
+    fn activate(self: *WebTabControl) void {
+        self.view.action(.{ .select_tab = self.index });
+    }
+
+    fn close(self: *WebTabControl) void {
+        self.view.action(.{ .close_tab = self.index });
+    }
+
+    fn event(input: ui.events.Event, raw: ?*anyopaque) ui.events.EventResult {
+        const self: *WebTabControl = @ptrCast(@alignCast(raw orelse return .ignored));
+        switch (input) {
+            .mouse_down => |mouse| {
+                if (mouse.button == .middle) {
+                    self.close();
+                    return .stop;
+                }
+            },
+            else => {},
+        }
+        return .ignored;
     }
 };
 
@@ -75,7 +123,19 @@ const View = struct {
     page: api.Page,
     preset: bool,
     root: *ui.Node = undefined,
+    chrome_shell: *ui.Node = undefined,
+    tab_strip: *ui.Node = undefined,
+    tab_controls: [api.max_tabs]*WebTabControl = undefined,
+    new_tab_strip_button: *ui.Node = undefined,
+    new_tab_toolbar_button: *ui.Node = undefined,
     toolbar: *ui.Node = undefined,
+    bookmark_bar: *ui.Node = undefined,
+    bookmark_bar_visible: bool = false,
+    bookmark_bar_toggle_label: *ui.Signal([]const u8) = undefined,
+    bookmarks_button: *ui.Node = undefined,
+    bookmarks_open: *ui.Signal(bool) = undefined,
+    blank_bookmarks: *ui.Node = undefined,
+    blank_bookmark_controls: [books.max_count]*BookmarkControl = undefined,
     document: *ui.Node = undefined,
     address_shell: *ui.Node = undefined,
     address_icon: *ui.Node = undefined,
@@ -185,9 +245,10 @@ const View = struct {
         if (rect.w <= 0 or rect.h <= 0) return .done;
         if (self.token == null) self.token = self.page.attach() catch return .done;
         const status_changed = self.refresh() catch return .done;
+        const tabs_changed = self.projectTabs();
         const bookmarks_changed = self.projectBookmarks();
         const popups_changed = self.projectPopups();
-        return if (status_changed or bookmarks_changed or popups_changed) .needs_layout else .done;
+        return if (status_changed or tabs_changed or bookmarks_changed or popups_changed) .needs_layout else .done;
     }
 
     fn refresh(self: *View) !bool {
@@ -294,6 +355,62 @@ const View = struct {
         return null;
     }
 
+    fn projectTabs(self: *View) bool {
+        const state = self.snapshot orelse return false;
+        const count = @min(state.tabs.len, api.max_tabs);
+        const show_strip = count > 1;
+        const changed = (self.tab_strip.style.display != .none) != show_strip;
+        show(self.tab_strip, show_strip);
+        show(self.new_tab_toolbar_button, !show_strip);
+        if (!show_strip) return changed;
+        for (self.tab_controls, 0..) |control, index| {
+            const visible = index < count;
+            show(control.node, visible);
+            if (!visible) continue;
+            const info = state.tabs[index];
+            const title = if (info.title.len != 0)
+                info.title
+            else if (info.url.len != 0)
+                info.url
+            else
+                "新标签页";
+            control.label.set(title);
+            setText(self.request.cx, control.title_node, title);
+            control.style.set(S.tabItem(info.active));
+            control.node.setStyleInline(self.request.cx.allocator, S.tabItem(info.active));
+        }
+        return changed;
+    }
+
+    fn newTab(self: *View) void {
+        if (self.closed or !self.active) return;
+        self.more_open.set(false);
+        self.bookmarks_open.set(false);
+        self.action(.{ .new_tab = null });
+    }
+
+    fn closeInnerTab(raw: *anyopaque) bool {
+        const self: *View = @ptrCast(@alignCast(raw));
+        if (self.closed or !self.active) return false;
+        const state = self.snapshot orelse return false;
+        if (state.tabs.len <= 1) return false;
+        self.action(.{ .close_tab = state.active_tab });
+        return true;
+    }
+
+    fn toggleBookmarks(self: *View) void {
+        self.bookmarks_open.set(!self.bookmarks_open.peek());
+        self.request.cx.requestRedraw();
+    }
+
+    fn toggleBookmarkBar(self: *View) void {
+        self.bookmark_bar_visible = !self.bookmark_bar_visible;
+        self.bookmark_bar_toggle_label.set(if (self.bookmark_bar_visible) "隐藏书签栏" else "显示书签栏");
+        self.bookmarks_open.set(false);
+        self.more_open.set(false);
+        self.request.cx.requestRedraw();
+    }
+
     fn projectPopups(self: *View) bool {
         const state = self.snapshot orelse return false;
         const count = @min(state.popup_count, popup_contract.max_popups);
@@ -344,6 +461,7 @@ const View = struct {
             ((self.state_warning.style.display != .none) != warning_visible) or
             ((self.state_actions.style.display != .none) != (disconnected or failed));
         show(self.state_panel, !page_visible);
+        show(self.blank_bookmarks, !page_visible and !disconnected and !failed and !connecting and state.page == .blank and self.bookmarkList().len != 0);
         show(self.state_actions, disconnected or failed);
         show(self.reconnect_button, disconnected);
         show(self.retry_button, failed and !disconnected);
@@ -416,31 +534,37 @@ const View = struct {
         const list = self.bookmarkList();
         const current = self.currentBookmark();
         var total: f32 = 0;
-        for (self.strip_bookmarks, self.menu_bookmarks, 0..) |strip, menu, index| {
+        for (self.strip_bookmarks, self.menu_bookmarks, self.blank_bookmark_controls, 0..) |strip, menu, chip, index| {
             const item = if (index < list.len) list[index] else null;
             show(strip.wrapper, item != null);
             show(menu.wrapper, item != null);
+            show(chip.wrapper, item != null);
             if (item) |entry| {
                 if (!std.mem.eql(u8, strip.full_title.peek(), entry.title)) {
-                    strip.width = std.math.clamp(@ceil(cx.text.measureTextWidth(entry.title, 12, 500, false)) + 20, S.bookmark_min, S.bookmark_max);
+                    strip.width = std.math.clamp(@ceil(cx.text.measureTextWidth(entry.title, 12, 500, false)) + 16, S.bookmark_min, S.bookmark_max);
                     strip.full_title.set(entry.title);
                     menu.full_title.set(entry.title);
                     menu.label.set(entry.title);
+                    chip.full_title.set(entry.title);
+                    chip.label.set(entry.title);
                     var prefix: [128]u8 = undefined;
-                    strip.label.set(fitBookmarkLabel(cx, entry.title, strip.width - 20, &prefix));
+                    strip.label.set(fitBookmarkLabel(cx, entry.title, strip.width - 14, &prefix));
                 }
                 total += strip.width + if (index == 0) @as(f32, 0) else S.bookmark_gap;
                 strip.style.set(S.bookmark(strip.width, if (current) |active| active.id.eql(entry.id) else false));
+                chip.style.set(S.bookmark(@min(160, @max(76, @ceil(cx.text.measureTextWidth(entry.title, 12, 500, false)) + 20)), false));
             }
         }
         self.strip_total = total;
         const width = self.toolbar.globalRect().w;
-        // Four toolbar controls, separator, their spacing and 132pt address.
-        const available = @max(0, @min(S.strip_max, width - 292));
+        const bar_visible = self.bookmark_bar_visible and list.len != 0;
+        const available = @max(0, width - 24);
         const needs_arrows = total > available;
-        const strip_visible = list.len != 0 and available >= S.bookmark_min + if (needs_arrows) @as(f32, 64) else @as(f32, 0);
-        const viewport = if (strip_visible) @min(total, available - if (needs_arrows) @as(f32, 64) else @as(f32, 0)) else 0;
-        const menu_height: f32 = if (strip_visible) 0 else @min(238, @as(f32, @floatFromInt(list.len)) * 30);
+        const strip_visible = bar_visible and available >= S.bookmark_min + if (needs_arrows) @as(f32, 56) else @as(f32, 0);
+        const viewport = if (strip_visible) @min(total, available - if (needs_arrows) @as(f32, 56) else @as(f32, 0)) else 0;
+        const menu_height: f32 = if (list.len == 0) 0 else @min(238, @as(f32, @floatFromInt(list.len)) * 30);
+        const bar_changed = (self.bookmark_bar.style.display != .none) != strip_visible;
+        show(self.bookmark_bar, strip_visible);
         show(self.strip, strip_visible);
         show(self.menu_list.container, menu_height > 0);
         show(self.left_button, strip_visible and needs_arrows);
@@ -455,15 +579,15 @@ const View = struct {
             else if (strip_visible)
                 self.strip_bookmarks[@min(old_index, list.len - 1)].node
             else
-                self.more_button;
+                self.bookmarks_button;
             cx.setFocus(target);
             self.focus_bookmark_after_remove = null;
         }
 
-        const changed = self.strip_width != viewport or self.list_height != menu_height;
+        const changed = bar_changed or self.strip_width != viewport or self.list_height != menu_height;
         if (self.strip_width != viewport) {
             self.strip_width = viewport;
-            self.scroll.container.setStyleInline(cx.allocator, .{ .width = .{ .px = viewport }, .height = .{ .px = 32 }, .flex_shrink = 0 });
+            self.scroll.container.setStyleInline(cx.allocator, .{ .width = .{ .px = viewport }, .height = .{ .px = 24 }, .flex_shrink = 0 });
         }
         if (self.list_height != menu_height) {
             self.list_height = menu_height;
@@ -526,6 +650,7 @@ const View = struct {
         self.active = active;
         if (!active) {
             self.more_open.set(false);
+            self.bookmarks_open.set(false);
             self.context_open.set(false);
             self.edit_open.set(false);
             self.route_open.set(false);
@@ -691,6 +816,40 @@ const View = struct {
     fn connectionDetailsOpen(raw: *anyopaque) bool {
         const self: *View = @ptrCast(@alignCast(raw));
         return self.active and !self.closed and self.route_open.peek();
+    }
+
+    fn connectionDetailsSnapshot(raw: *anyopaque) ?@import("../../proto/ssh/connection_details.zig").ConnectionDetailsSnapshot {
+        const details = @import("../../proto/ssh/connection_details.zig");
+        const self: *View = @ptrCast(@alignCast(raw));
+        const state = self.snapshot orelse return null;
+        if (state.route_mode != .ssh or state.hops.len == 0) return null;
+        var out: details.ConnectionDetailsSnapshot = .{
+            .key = .{ .owner = .{ .session = self.request.owner }, .operation_id = 1, .attempt_id = 1 },
+            .revision = 1,
+            .source = .session,
+            .hops = @splat(.{}),
+            .hop_count = @min(state.hops.len, details.max_hops),
+            .target_rtt_sample = null,
+            .sampled_at = null,
+        };
+        const hop_status: details.Status = switch (state.path) {
+            .ready => .online,
+            .connecting => .negotiating,
+            .disconnected, .closed => .released,
+            .idle => .not_attempted,
+        };
+        for (state.hops[0..out.hop_count], 0..) |hop, i| {
+            out.hops[i] = .{
+                .endpoint = .{
+                    .name = details.Text(512).init(hop.name) catch .{},
+                    .host = details.Text(1024).init(hop.host) catch .{},
+                    .port = hop.port,
+                },
+                .configured = true,
+                .status = hop_status,
+            };
+        }
+        return out;
     }
 
     fn projectForwarding(raw: *anyopaque) contract.ForwardingStatus {
@@ -895,6 +1054,8 @@ pub fn mount(_: ?*anyopaque, request: contract.ContentMount) !contract.RendererI
     self.native_console_disabled = try scope.createSignal(bool, true);
     self.developer_mode_label = try scope.createText("开启开发者模式", .{});
     self.more_open = try scope.createSignal(bool, false);
+    self.bookmarks_open = try scope.createSignal(bool, false);
+    self.bookmark_bar_toggle_label = try scope.createText("显示书签栏", .{});
     self.context_open = try scope.createSignal(bool, false);
     self.edit_open = try scope.createSignal(bool, false);
     self.route_open = try scope.createSignal(bool, false);
@@ -907,8 +1068,8 @@ pub fn mount(_: ?*anyopaque, request: contract.ContentMount) !contract.RendererI
         .height = .fill(),
         .min_height = 0,
         .direction = .column,
-        .gap = 12,
-        .padding = .{ .top = 10 },
+        .gap = 4,
+        .padding = .{ .top = 4 },
     }, .{});
     self.root.meta.ownership.meta.test_id = "web.content";
     try request.slot.appendChild(cx.allocator, self.root);
@@ -920,7 +1081,10 @@ pub fn mount(_: ?*anyopaque, request: contract.ContentMount) !contract.RendererI
         fn repaint(ctx: anytype) void {
             _ = ctx.publication.get();
             const view = ctx.view;
+            view.chrome_shell.setStyleInline(view.request.cx.allocator, S.chromeShell());
+            view.tab_strip.setStyleInline(view.request.cx.allocator, S.tabStrip());
             view.toolbar.setStyleInline(view.request.cx.allocator, S.toolbar());
+            view.bookmark_bar.setStyleInline(view.request.cx.allocator, S.bookmarkBar());
             view.address_shell.setStyleInline(view.request.cx.allocator, S.address(ctx.focused.get()));
             _ = view.address_icon.setTint(session_icon.browserInk());
             view.document.setStyleInline(view.request.cx.allocator, S.document());
@@ -935,6 +1099,8 @@ pub fn mount(_: ?*anyopaque, request: contract.ContentMount) !contract.RendererI
         .connection_status = View.status,
         .show_connection_details = View.showDetailsRaw,
         .connection_details_open = View.connectionDetailsOpen,
+        .connection_details_snapshot = View.connectionDetailsSnapshot,
+        .close_inner_tab = View.closeInnerTab,
         .forwarding_status = View.projectForwarding,
         .focus_address = View.focusAddressRaw,
     } };
@@ -943,18 +1109,65 @@ pub fn mount(_: ?*anyopaque, request: contract.ContentMount) !contract.RendererI
 fn buildToolbar(self: *View) !void {
     const cx = self.request.cx;
     const scope = self.request.scope;
+    self.chrome_shell = try ui.box(cx, S.chromeShell(), .{});
+    self.chrome_shell.meta.ownership.meta.component_name = "WorkspaceGlass";
+    try self.root.appendChild(cx.allocator, self.chrome_shell);
+
+    // Row 1 (Option A): slim 28pt inner web tab strip, visible only when > 1 tab exists.
+    self.tab_strip = try ui.box(cx, S.tabStrip(), .{});
+    self.tab_strip.meta.ownership.meta.test_id = "web.tabs";
+    try self.chrome_shell.appendChild(cx.allocator, self.tab_strip);
+    for (&self.tab_controls, 0..) |*slot, index| {
+        const control = try scope.createState(WebTabControl, .{
+            .view = self,
+            .index = index,
+            .label = try scope.createText("", .{}),
+            .style = try scope.createSignal(ui.BoxStyle, S.tabItem(false)),
+        });
+        slot.* = control;
+        control.node = try ui.box(cx, S.tabItem(false), .{});
+        control.node.meta.ownership.meta.test_id = try scopedId(scope, "web.tabs.item.{d}", index + 1);
+        control.node.behavior.interaction.focusable = true;
+        control.node.behavior.events.on_click = cx.on(WebTabControl, control, WebTabControl.activate);
+        control.node.behavior.events.on_event_capture = WebTabControl.event;
+        control.node.behavior.events.capture_context = control;
+        const tab_icon = try ui.iconTint(cx, ui.icons.globe, session_icon.browserInk(), .{ .width = .{ .px = 12 }, .height = .{ .px = 12 }, .flex_shrink = 0 });
+        try control.node.appendChild(cx.allocator, tab_icon);
+        control.title_node = try ui.text(cx, "", .{ .font_size = 11.5, .font_weight = 500, .color = theme.current().fg_1, .wrap = .none, .selectable = false });
+        control.title_node.setStyleInline(cx.allocator, .{ .width = .fill(), .min_width = 0, .overflow = .hidden });
+        theme.bindInk(control.title_node, "fg_1");
+        try control.node.appendChild(cx.allocator, control.title_node);
+        control.close_button = try ui.widgets.Button(.{
+            .a11y_label = "关闭标签页",
+            .icon_only = true,
+            .icon_asset = ui.icons.x,
+            .icon_size = @as(f32, 11),
+            .variant = .ghost,
+            .size = .sm,
+            .base_style = .{ .width = .{ .px = 18 }, .height = .{ .px = 18 }, .min_width = 18, .flex_shrink = 0, .padding = ui.Padding.ZERO, .border = .{ .radius = 4 } },
+            .on_click = cx.on(WebTabControl, control, WebTabControl.close),
+        }).mount(scope, cx);
+        control.close_button.meta.ownership.meta.test_id = try scopedId(scope, "web.tabs.close.{d}", index + 1);
+        try control.node.appendChild(cx.allocator, control.close_button);
+        try self.tab_strip.appendChild(cx.allocator, control.node);
+        show(control.node, false);
+    }
+    self.new_tab_strip_button = try iconButton(cx, scope, "web.tabs.new", "新建标签页", ui.icons.plus, false, @as(?ui.Color, null), cx.on(View, self, View.newTab));
+    try self.tab_strip.appendChild(cx.allocator, self.new_tab_strip_button);
+    show(self.tab_strip, false);
+
+    // Row 2: compressed 32pt URL toolbar.
     self.toolbar = try ui.box(cx, S.toolbar(), .{});
     self.toolbar.meta.ownership.meta.test_id = "web.toolbar";
-    self.toolbar.meta.ownership.meta.component_name = "WorkspaceGlass";
-    try self.root.appendChild(cx.allocator, self.toolbar);
+    try self.chrome_shell.appendChild(cx.allocator, self.toolbar);
     try self.toolbar.appendChild(cx.allocator, try iconButton(cx, scope, "web.back", "后退", ui.icons.arrow_left, self.back_disabled, @as(?ui.Color, null), cx.on(View, self, View.back)));
     try self.toolbar.appendChild(cx.allocator, try iconButton(cx, scope, "web.forward", "前进", ui.icons.arrow_right, self.forward_disabled, @as(?ui.Color, null), cx.on(View, self, View.forward)));
     try self.toolbar.appendChild(cx.allocator, try iconButton(cx, scope, "web.reload", self.reload_label, self.reload_icon, self.reload_disabled, @as(?ui.Color, null), cx.on(View, self, View.reloadOrStop)));
     const divider = try ui.box(cx, .{
         .width = .{ .px = 1 },
-        .height = .{ .px = 16 },
+        .height = .{ .px = 14 },
         .flex_shrink = 0,
-        .margin = .{ .left = 4, .right = 5 },
+        .margin = .{ .left = 3, .right = 3 },
         .background = theme.current().border,
     }, .{});
     try theme.bindMaterial(cx, scope, divider, "border");
@@ -962,7 +1175,7 @@ fn buildToolbar(self: *View) !void {
 
     self.address_shell = try ui.box(cx, S.address(false), .{});
     try self.toolbar.appendChild(cx.allocator, self.address_shell);
-    self.address_icon = try ui.iconTint(cx, ui.icons.globe, session_icon.browserInk(), .{ .width = .{ .px = 16 }, .height = .{ .px = 16 }, .flex_shrink = 0 });
+    self.address_icon = try ui.iconTint(cx, ui.icons.globe, session_icon.browserInk(), .{ .width = .{ .px = 14 }, .height = .{ .px = 14 }, .flex_shrink = 0 });
     try self.address_shell.appendChild(cx.allocator, self.address_icon);
     self.address_text = try scope.createText("", .{});
     self.address = try ui.widgets.Input(.{
@@ -973,8 +1186,8 @@ fn buildToolbar(self: *View) !void {
         .on_change = cx.on(View, self, View.addressChanged),
         .on_submit = cx.on(View, self, View.navigate),
     }).mountResult(scope, cx);
-    self.address.node.setStyleInline(cx.allocator, .{ .width = .fill(), .min_width = 0, .height = .{ .px = 32 } });
-    self.address.input_container.setStyleInline(cx.allocator, .{ .min_width = 0, .height = .{ .px = 32 } });
+    self.address.node.setStyleInline(cx.allocator, .{ .width = .fill(), .min_width = 0, .height = .{ .px = 24 } });
+    self.address.input_container.setStyleInline(cx.allocator, .{ .min_width = 0, .height = .{ .px = 24 } });
     self.address.input_container.meta.ownership.meta.test_id = "web.address";
     self.address.input_container.behavior.events.on_event_capture = View.addressEvent;
     self.address.input_container.behavior.events.capture_context = self;
@@ -992,22 +1205,31 @@ fn buildToolbar(self: *View) !void {
     try self.address_shell.appendChild(cx.allocator, self.popups_button);
     show(self.popups_button, false);
 
-    self.strip = try ui.box(cx, .{ .width = .{ .fit = .{} }, .height = .{ .px = 32 }, .flex_shrink = 0, .direction = .row, .gap = S.bookmark_gap, .align_items = .center }, .{});
+    self.bookmarks_button = try iconButton(cx, scope, "web.bookmarks.button", "书签", ui.icons.bookmark, false, @as(?ui.Color, null), cx.on(View, self, View.toggleBookmarks));
+    try self.toolbar.appendChild(cx.allocator, self.bookmarks_button);
+    self.new_tab_toolbar_button = try iconButton(cx, scope, "web.new_tab", "新建标签页", ui.icons.plus, false, @as(?ui.Color, null), cx.on(View, self, View.newTab));
+    try self.toolbar.appendChild(cx.allocator, self.new_tab_toolbar_button);
+    self.more_button = try iconButton(cx, scope, "web.menu", "浏览器操作", ui.icons.ellipsis, false, @as(?ui.Color, null), cx.on(View, self, View.toggleMore));
+    try self.toolbar.appendChild(cx.allocator, self.more_button);
+
+    // Optional Row 3: standalone slim bookmark bar (hidden by default).
+    self.bookmark_bar = try ui.box(cx, S.bookmarkBar(), .{});
+    self.bookmark_bar.meta.ownership.meta.test_id = "web.bookmark.bar";
+    try self.chrome_shell.appendChild(cx.allocator, self.bookmark_bar);
+    self.strip = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 24 }, .flex_shrink = 0, .direction = .row, .gap = S.bookmark_gap, .align_items = .center }, .{});
     self.strip.meta.ownership.meta.test_id = "web.bookmarks";
-    try self.toolbar.appendChild(cx.allocator, self.strip);
+    try self.bookmark_bar.appendChild(cx.allocator, self.strip);
     self.left_button = try iconButton(cx, scope, "web.bookmarks.scroll.left", "向左滚动书签", ui.icons.chevron_left, self.left_disabled, @as(?ui.Color, null), cx.on(View, self, View.scrollLeft));
     try self.strip.appendChild(cx.allocator, self.left_button);
-    self.scroll = try ui.widgets.ScrollArea(.{ .width = 1, .height = 32, .direction = .horizontal, .rubber_band_x = false }).mount(scope, cx);
+    self.scroll = try ui.widgets.ScrollArea(.{ .width = 1, .height = 24, .direction = .horizontal, .rubber_band_x = false }).mount(scope, cx);
     self.scroll.container.meta.ownership.meta.test_id = "web.bookmarks.viewport";
     try self.strip.appendChild(cx.allocator, self.scroll.container);
     self.right_button = try iconButton(cx, scope, "web.bookmarks.scroll.right", "向右滚动书签", ui.icons.chevron_right, self.right_disabled, @as(?ui.Color, null), cx.on(View, self, View.scrollRight));
     try self.strip.appendChild(cx.allocator, self.right_button);
     for (&self.strip_bookmarks, 0..) |*control, index|
-        control.* = try bookmarkControl(self, scope, self.scroll.content, index, true);
+        control.* = try bookmarkControl(self, scope, self.scroll.content, index, true, false);
     show(self.strip, false);
-
-    self.more_button = try iconButton(cx, scope, "web.menu", "浏览器操作", ui.icons.ellipsis, false, @as(?ui.Color, null), cx.on(View, self, View.toggleMore));
-    try self.toolbar.appendChild(cx.allocator, self.more_button);
+    show(self.bookmark_bar, false);
 }
 
 fn buildDocument(self: *View) !void {
@@ -1072,6 +1294,21 @@ fn buildDocument(self: *View) !void {
     try self.state_panel.appendChild(cx.allocator, self.state_warning);
     show(self.state_warning, false);
 
+    self.blank_bookmarks = try ui.box(cx, .{
+        .width = .fill(),
+        .direction = .row,
+        .flex_wrap = .wrap,
+        .justify = .center,
+        .align_items = .center,
+        .gap = 8,
+        .padding = .{ .top = 4 },
+    }, .{});
+    self.blank_bookmarks.meta.ownership.meta.test_id = "web.blank.bookmarks";
+    for (&self.blank_bookmark_controls, 0..) |*control, index|
+        control.* = try bookmarkControl(self, scope, self.blank_bookmarks, index, false, true);
+    show(self.blank_bookmarks, false);
+    try self.state_panel.appendChild(cx.allocator, self.blank_bookmarks);
+
     self.state_actions = try ui.box(cx, .{ .direction = .row, .align_items = .center, .justify = .center, .gap = 8 }, .{});
     try self.state_panel.appendChild(cx.allocator, self.state_actions);
     self.reconnect_button = try textButton(cx, scope, "web.reconnect", "重新连接", .primary, cx.on(View, self, View.reconnect));
@@ -1124,12 +1361,25 @@ fn buildPopups(self: *View) !void {
     self.developer_mode_button.meta.ownership.meta.test_id = "web.menu.developer_mode";
     try more.content.appendChild(cx.allocator, self.developer_mode_button);
     show(self.developer_mode_button, false);
-    self.menu_list = try ui.widgets.ScrollArea(.{ .height = 1, .direction = .vertical, .rubber_band_y = false }).mount(more.scope, cx);
+
+    const bookmarks_popup = try makePopup(self, "web.bookmarks.popup", self.bookmarks_open, .{ .node = self.bookmarks_button }, 236, null);
+    bookmarks_popup.chrome.setStyleInline(cx.allocator, .{ .padding = ui.Padding.all(4) });
+    self.menu_list = try ui.widgets.ScrollArea(.{ .height = 1, .direction = .vertical, .rubber_band_y = false }).mount(bookmarks_popup.scope, cx);
     self.menu_list.container.meta.ownership.meta.test_id = "web.menu.bookmarks";
-    try more.content.appendChild(cx.allocator, self.menu_list.container);
+    try bookmarks_popup.content.appendChild(cx.allocator, self.menu_list.container);
     for (&self.menu_bookmarks, 0..) |*control, index|
-        control.* = try bookmarkControl(self, more.scope, self.menu_list.content, index, false);
+        control.* = try bookmarkControl(self, bookmarks_popup.scope, self.menu_list.content, index, false, false);
     show(self.menu_list.container, false);
+    try bookmarks_popup.content.appendChild(cx.allocator, try ui.boxStyled(cx, @import("../../ui/context_menu_styles.zig").separator, .{}));
+    const toggle_bar = try ui.widgets.Button(.{
+        .label = self.bookmark_bar_toggle_label,
+        .variant = .ghost,
+        .base_style = S.menuRow(),
+        .on_click = cx.on(View, self, View.toggleBookmarkBar),
+    }).mount(bookmarks_popup.scope, cx);
+    toggle_bar.setStyleInline(cx.allocator, .{ .justify = .start });
+    toggle_bar.meta.ownership.meta.test_id = "web.bookmarks.toggle_bar";
+    try bookmarks_popup.content.appendChild(cx.allocator, toggle_bar);
 
     const anchor: ui.widgets.popover.Anchor = .{ .virtual = .{ .ctx = self, .getRect = View.popupAnchor } };
     const context = try makePopup(self, "web.bookmark.context", self.context_open, anchor, 150, null);
@@ -1258,15 +1508,16 @@ fn makePopup(
     return popup;
 }
 
-fn bookmarkControl(self: *View, scope: *ui.Scope, parent: *ui.Node, index: usize, strip: bool) !*BookmarkControl {
+fn bookmarkControl(self: *View, scope: *ui.Scope, parent: *ui.Node, index: usize, strip: bool, blank_chip: bool) !*BookmarkControl {
     const cx = self.request.cx;
     const control = try scope.createState(BookmarkControl, .{
         .view = self,
         .index = index,
         .strip = strip,
+        .blank_chip = blank_chip,
         .label = try scope.createText("", .{}),
         .full_title = try scope.createText("", .{}),
-        .style = try scope.createSignal(ui.BoxStyle, if (strip) S.bookmark(S.bookmark_min, false) else S.menuRow()),
+        .style = try scope.createSignal(ui.BoxStyle, if (strip or blank_chip) S.bookmark(S.bookmark_min, false) else S.menuRow()),
     });
     control.node = try ui.widgets.Button(.{
         .label = control.label,
@@ -1278,18 +1529,13 @@ fn bookmarkControl(self: *View, scope: *ui.Scope, parent: *ui.Node, index: usize
     }).mount(scope, cx);
     control.node.meta.ownership.meta.test_id = if (strip)
         try scopedId(scope, "web.bookmarks.item.{d}", index + 1)
+    else if (blank_chip)
+        try scopedId(scope, "web.blank.bookmark.{d}", index + 1)
     else
         try scopedId(scope, "web.menu.bookmark.{d}", index + 1);
     control.node.behavior.events.on_event_capture = BookmarkControl.event;
     control.node.behavior.events.capture_context = control;
     control.wrapper = control.node;
-    if (strip) {
-        const tooltip = try hint.mount(cx, scope, control.node, control.full_title, .{
-            .id = try scopedId(scope, "web.bookmarks.tooltip.{d}", index + 1),
-            .width = 180,
-        });
-        control.wrapper = tooltip.wrapper;
-    }
     try parent.appendChild(cx.allocator, control.wrapper);
     show(control.wrapper, false);
     return control;
@@ -1301,7 +1547,7 @@ fn iconButton(cx: *ui.Cx, scope: *ui.Scope, id: []const u8, label: anytype, icon
         .icon_only = true,
         .icon_asset = icon,
         .icon_tint = tint,
-        .icon_size = @as(f32, 16),
+        .icon_size = @as(f32, 14),
         .variant = .ghost,
         .size = .sm,
         .disabled = disabled,

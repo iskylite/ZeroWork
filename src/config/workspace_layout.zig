@@ -1,6 +1,8 @@
 //! Read-only import of layout preferences written by the earlier V0.8 build.
 //! config.toml is the authoritative store after the first successful import.
 pub const default_ai_dock_width: f32 = 600;
+pub const default_ai_dock_height: f32 = 300;
+pub const DockEdge = enum { left, right, top, bottom };
 
 const std = @import("std");
 

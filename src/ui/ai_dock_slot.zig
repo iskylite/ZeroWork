@@ -10,10 +10,10 @@ pub const min_width: f32 = 360;
 pub const default_width: f32 = layout.default_ai_dock_width;
 const comfortable_width: f32 = 480;
 pub const min_height: f32 = 220;
-pub const default_height: f32 = 300;
+pub const default_height: f32 = layout.default_ai_dock_height;
 pub const gap: f32 = 12;
 
-pub const Edge = enum { left, right, top, bottom };
+pub const Edge = layout.DockEdge;
 
 pub fn dockGap() f32 {
     return @import("shell_styles.zig").layoutMetrics().gap;
@@ -167,6 +167,26 @@ pub const View = struct {
         const parent_height = self.parent.globalRect().h;
         const window_height = self.cx.viewport.height;
         return heightRange(if (parent_height > 0) parent_height else window_height, window_height);
+    }
+
+    /// Bounds of the dock after dropping `edge`. The drop preview and the
+    /// final slot must show the same box; a half-area preview (as used for
+    /// equal-ratio session splits) lies about a dump whose width/height comes
+    /// from the saved dock extent.
+    pub fn dropBounds(self: *const View, edge: Edge, area: ui.ComputedRect) ui.ComputedRect {
+        const extent = if (edge == .left or edge == .right) blk: {
+            const range = widthRange(area.w, self.cx.viewport.width);
+            break :blk std.math.clamp(self.preferred_width, range.min, range.max);
+        } else blk: {
+            const range = heightRange(area.h, self.cx.viewport.height);
+            break :blk std.math.clamp(self.preferred_height, range.min, range.max);
+        };
+        return switch (edge) {
+            .left => .{ .x = area.x, .y = area.y, .w = extent, .h = area.h },
+            .right => .{ .x = area.x + area.w - extent, .y = area.y, .w = extent, .h = area.h },
+            .top => .{ .x = area.x, .y = area.y, .w = area.w, .h = extent },
+            .bottom => .{ .x = area.x, .y = area.y + area.h - extent, .w = area.w, .h = extent },
+        };
     }
 
     pub fn syncDensity(self: *View) void {
@@ -406,4 +426,42 @@ test "dock slot supports left, right, top and bottom split ordering without crea
     try std.testing.expectEqual(dock.root, row.children.items[1]);
     try std.testing.expectEqual(dock.grip, dock.root.children.items[0]);
     try std.testing.expectEqual(ui.CursorShape.ns_resize, dock.grip.style.cursor);
+}
+
+test "dock drop preview box uses the resolved dock extent on every edge" {
+    const a = std.testing.allocator;
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(1200, 800);
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    const row = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .direction = .row }, .{});
+    const pane = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .min_width = 0, .min_height = 0 }, .{});
+    try row.appendChild(a, pane);
+    cx.root = row;
+    const Sink = struct {
+        fn persist(_: *anyopaque, _: f32) void {}
+    };
+    var dummy: u8 = 0;
+    const dock = try View.mount(cx, scope, row, .{ .context = &dummy, .persist = Sink.persist }, 420);
+    dock.snapOpen(true);
+    const area: ui.ComputedRect = .{ .x = 10, .y = 20, .w = 1000, .h = 800 };
+    const right = dock.dropBounds(.right, area);
+    try std.testing.expectEqual(area.x + area.w, right.x + right.w);
+    try std.testing.expectEqual(area.y, right.y);
+    try std.testing.expectEqual(area.h, right.h);
+    try std.testing.expectEqual(@as(f32, 480), right.w); // saved 420 is below the comfortable minimum
+    const left = dock.dropBounds(.left, area);
+    try std.testing.expectEqual(area.x, left.x);
+    try std.testing.expectEqual(right.w, left.w);
+    const top = dock.dropBounds(.top, area);
+    try std.testing.expectEqual(area.y, top.y);
+    try std.testing.expectEqual(area.w, top.w);
+    try std.testing.expectEqual(@as(f32, 300), top.h);
+    const bottom = dock.dropBounds(.bottom, area);
+    try std.testing.expectEqual(area.y + area.h, bottom.y + bottom.h);
+    try std.testing.expectEqual(top.h, bottom.h);
+    // The preview is the final dock box, not half of the full content area.
+    try std.testing.expect(right.w < area.w / 2 or right.w != area.w / 2);
+    try std.testing.expect(top.h != area.h / 2);
 }

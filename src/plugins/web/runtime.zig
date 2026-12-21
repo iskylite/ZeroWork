@@ -45,6 +45,7 @@ pub const Runtime = struct {
     page_prompts: ?page_requests.Bridge = null,
     surface_state: ?web.Snapshot = null,
     displayed_url_revision: u64 = 0,
+    active_tab_index: usize = 0,
     native_mount: ?web.Mount = null,
     presentation: ?u64 = null,
     next_presentation: u64 = 1,
@@ -296,6 +297,7 @@ pub const Runtime = struct {
         errdefer surface.deinit();
         if (self.developer_mode) try surface.setInspectable(true);
         try surface.setChangeCallback(nativeChanged);
+        try surface.setTabMode(true);
         try surface.setPopupContext(self.popup_owner_label orelse "关联自: 浏览器");
         if (self.context) |ctx| if (ctx.challenges) |host| {
             self.page_prompts = page_requests.Bridge.init(self.owner, host, &self.ssh_prompt_ids);
@@ -316,6 +318,7 @@ pub const Runtime = struct {
         self.surface = null;
         self.surface_state = null;
         self.displayed_url_revision = 0;
+        self.active_tab_index = 0;
         self.native_navigation_id = 0;
         self.awaiting_navigation = false;
     }
@@ -329,10 +332,59 @@ pub const Runtime = struct {
         self.native_mount = null;
     }
 
+    fn syncActiveTab(self: *Runtime, surface: *web.Surface) !bool {
+        const index = surface.activeTab() catch return false;
+        if (index == self.active_tab_index) return false;
+        self.active_tab_index = index;
+        const state = try surface.snapshot();
+        self.surface_state = state;
+        self.native_navigation_id = state.navigation_id;
+        self.displayed_url_revision = state.url_revision;
+        self.awaiting_navigation = false;
+        self.page_error = null;
+        if (self.page_prompts) |*prompts| prompts.tls_error = null;
+        self.controller.navigation = null;
+        self.controller.navigation_committed = false;
+        if (self.controller.pending_url) |p| {
+            self.allocator.free(p);
+            self.controller.pending_url = null;
+        }
+        if (self.controller.opening_url) |o| {
+            self.allocator.free(o);
+            self.controller.opening_url = null;
+        }
+        if (self.controller.failed_url) |f| {
+            self.allocator.free(f);
+            self.controller.failed_url = null;
+        }
+        if (self.controller.document) |doc| {
+            self.allocator.free(doc.url);
+            self.controller.document = null;
+        }
+        if (state.failed) {
+            self.controller.page = .failed;
+            if (try surface.copyUrl(self.allocator)) |url| self.controller.failed_url = url;
+        } else if (state.displayed) {
+            self.controller.page = .displayed;
+            if (try surface.copyUrl(self.allocator)) |url| {
+                self.controller.document = .{ .url = url, .method = if (state.committed_get) .get else .other_or_unknown };
+            }
+        } else if (state.loading or state.committed) {
+            self.controller.page = .loading;
+            if (try surface.copyUrl(self.allocator)) |url| {
+                self.controller.document = .{ .url = url, .method = if (state.committed_get) .get else .other_or_unknown };
+            }
+        } else {
+            self.controller.page = .blank;
+        }
+        return true;
+    }
+
     fn pollSurface(self: *Runtime, surface: *web.Surface) !bool {
         if (self.controller.path == .disconnected) return false;
+        const tab_switched = try self.syncActiveTab(surface);
         const state = try surface.snapshot();
-        var changed = !std.meta.eql(self.surface_state, @as(?web.Snapshot, state));
+        var changed = tab_switched or !std.meta.eql(self.surface_state, @as(?web.Snapshot, state));
         if (self.page_prompts) |*prompts| {
             if (self.surface_state) |previous| {
                 if (previous.navigation_id != state.navigation_id) prompts.tls_error = null;
@@ -461,6 +513,27 @@ pub const Runtime = struct {
                 self.page_error = null;
                 if (self.controller.path == .disconnected and self.controller.reset_warning != .needs_display) try self.reconnect();
             },
+            .new_tab => |maybe_url| {
+                const surface = try self.readySurface();
+                if (maybe_url) |raw_url| {
+                    const normalized = try @import("urls.zig").normalize(self.allocator, raw_url);
+                    defer normalized.deinit(self.allocator);
+                    if (!try surface.newTab(normalized.text)) return error.WebTabLimitReached;
+                } else {
+                    if (!try surface.newTab(null)) return error.WebTabLimitReached;
+                }
+                _ = try self.syncActiveTab(surface);
+            },
+            .select_tab => |index| {
+                const surface = try self.readySurface();
+                if (!try surface.selectTab(index)) return error.WebTabUnavailable;
+                _ = try self.syncActiveTab(surface);
+            },
+            .close_tab => |index| {
+                const surface = try self.readySurface();
+                if (!try surface.closeTab(index)) return error.WebTabUnavailable;
+                _ = try self.syncActiveTab(surface);
+            },
             .acknowledge_reset => self.controller.markResetWarningShown(),
             .dismiss_login_notice => _ = self.controller.takeLoginNotice(),
             .open_native_console => try (try self.readySurface()).openNativeConsole(),
@@ -569,6 +642,8 @@ pub const Runtime = struct {
         const proxy = if (self.proxy) |value| value.snapshot() else null;
         var popup_count: usize = 0;
         var popup_titles: []const []const u8 = &.{};
+        var tab_items: []const page_api.TabInfo = &.{};
+        var active_tab: usize = 0;
         if (self.surface) |*surface| {
             popup_count = surface.popupCount() catch 0;
             if (popup_count != 0) {
@@ -577,6 +652,20 @@ pub const Runtime = struct {
                     copy.* = (try surface.copyPopupTitle(index, out)) orelse "";
                 }
                 popup_titles = titles;
+            }
+            const tab_count = @min(surface.tabCount() catch 0, page_api.max_tabs);
+            active_tab = surface.activeTab() catch 0;
+            if (tab_count != 0) {
+                const tabs = try out.alloc(page_api.TabInfo, tab_count);
+                for (tabs, 0..) |*item, index| {
+                    item.* = .{
+                        .title = (try surface.copyTabTitle(index, out)) orelse "",
+                        .url = (try surface.copyTabUrl(index, out)) orelse "",
+                        .loading = surface.tabLoading(index) catch false,
+                        .active = index == active_tab,
+                    };
+                }
+                tab_items = tabs;
             }
         }
         var log_buffer: [4096]u8 = undefined;
@@ -609,6 +698,8 @@ pub const Runtime = struct {
             .hops = route_hops,
             .popup_count = popup_count,
             .popup_titles = popup_titles,
+            .tabs = tab_items,
+            .active_tab = active_tab,
         };
     }
 

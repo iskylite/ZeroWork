@@ -19,12 +19,24 @@ void macos_release_native_event_window(void *raw) {
 static BOOL zenitDispatchNativePanelEvent(NSEvent *event) {
     const BOOL keyboard = event.type == NSEventTypeKeyDown || event.type == NSEventTypeKeyUp || event.type == NSEventTypeFlagsChanged;
     NSWindow *owned = g_zenit_native_event_window;
-    if (!owned || !owned.isVisible) return NO;
-    NSWindow *window = keyboard ? owned : (event.window ?: NSApp.keyWindow);
-    if (window != owned) return NO;
-    if (![window respondsToSelector:@selector(zenitHandlesNativeEvents)] ||
-        ![(id<ZenitNativeEventWindow>)window zenitHandlesNativeEvents]) return NO;
-    [window sendEvent:event];
+    NSWindow *candidate = (owned && owned.isVisible) ? owned : (keyboard ? NSApp.keyWindow : (event.window ?: NSApp.keyWindow));
+    if (!candidate || !candidate.isVisible) return NO;
+    if (owned && owned.isVisible) {
+        NSWindow *window = keyboard ? owned : (event.window ?: NSApp.keyWindow);
+        if (window != owned) return NO;
+        candidate = owned;
+    }
+    if (![candidate respondsToSelector:@selector(zenitHandlesNativeEvents)] ||
+        ![(id<ZenitNativeEventWindow>)candidate zenitHandlesNativeEvents]) return NO;
+    if (keyboard && event.type == NSEventTypeKeyDown) {
+        NSEventModifierFlags mods = event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagOption | NSEventModifierFlagControl);
+        if (mods == NSEventModifierFlagCommand && [event.charactersIgnoringModifiers.lowercaseString isEqualToString:@"w"]) {
+            [candidate performClose:nil];
+            [NSApp updateWindows];
+            return YES;
+        }
+    }
+    [candidate sendEvent:event];
     [NSApp updateWindows];
     return YES;
 }

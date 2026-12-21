@@ -6,7 +6,7 @@ const theme = @import("app_theme.zig");
 const animation_ms: f64 = 220;
 const enter_ms: f64 = 150;
 const leave_ms: f64 = 270;
-const slot_count = 5;
+pub const slot_count = 6;
 const Direction = enum { left, right, up, down };
 
 pub const ToolFootprint = struct {
@@ -118,7 +118,7 @@ pub fn lateralPanelRect(bounds: ui.ComputedRect, tools: ui.ComputedRect, trigger
     return .{ .x = if (to_left) left_edge - w else right_edge, .y = std.math.clamp(anchor_y, top, bottom - h), .w = w, .h = h };
 }
 
-pub const Slot = enum(u8) { transfer = 0, forward = 1, broadcast = 2, chain = 3, history = 4 };
+pub const Slot = enum(u8) { notes = 0, transfer = 1, forward = 2, broadcast = 3, chain = 4, history = 5 };
 
 pub const Activity = struct {
     transfer_active: bool = false,
@@ -149,8 +149,8 @@ pub const View = struct {
     rail: *ui.Node,
     logo: *ui.Node,
     grab: *ui.Node,
-    slots: [5]*ui.Node = undefined,
-    dots: [5]*ui.Node = undefined,
+    slots: [slot_count]*ui.Node = undefined,
+    dots: [slot_count]*ui.Node = undefined,
     activity: Activity = .{},
     // Mirrors the persisted default (config.Ui.mascot_anchor_*): the right
     // edge, a little below the vertical middle. mount() replaces both values
@@ -206,6 +206,7 @@ pub const View = struct {
         for (&self.slots, 0..) |*slot_node, index| {
             slot_node.* = try ui.box(cx, S.slot(), .{});
             slot_node.*.meta.ownership.meta.test_id = switch (@as(Slot, @fromBackingInt(@intCast(index)))) {
+                .notes => "workspace.mascot.notes",
                 .transfer => "workspace.mascot.transfer",
                 .forward => "workspace.mascot.forward",
                 .broadcast => "workspace.mascot.broadcast",
@@ -323,6 +324,28 @@ pub const View = struct {
         self.cx.requestRedraw();
     }
 
+    /// Collect exact rounded shapes for the mascot body and visible tool rail
+    /// instead of unioning them into a single bounding rectangle.
+    pub fn collectOcclusions(self: *View, out: []@import("../host/web_surface.zig").Occlusion) usize {
+        if (out.len == 0 or self.root.style.display == .none or !self.root.isDisplayedInTree()) return 0;
+        const canvas = self.root.globalRect();
+        if (canvas.w <= 0 or canvas.h <= 0) return 0;
+        var count: usize = 0;
+        const base = self.body.globalRect();
+        if (base.w > 0 and base.h > 0 and count < out.len) {
+            out[count] = .{ .x = base.x, .y = base.y, .w = base.w, .h = base.h, .radius = S.body_size / 2 };
+            count += 1;
+        }
+        if (self.rail.style.display != .none and self.rail.isDisplayedInTree() and count < out.len) {
+            const rail = self.rail.globalRect();
+            if (rail.w > 0 and rail.h > 0) {
+                out[count] = .{ .x = rail.x, .y = rail.y, .w = rail.w, .h = rail.h, .radius = 14 };
+                count += 1;
+            }
+        }
+        return count;
+    }
+
     /// Also include active controls outside the collapsed badge. Otherwise
     /// those controls paint over the WKWebView but cannot receive input.
     pub fn occlusionRect(self: *View) ?ui.ComputedRect {
@@ -397,21 +420,21 @@ pub const View = struct {
     }
 
     fn applicable(self: *const View, index: usize) bool {
-        return switch (index) {
-            0 => true,
-            1 => self.activity.forward_available,
-            2 => self.activity.broadcast_available,
-            3 => self.activity.chain_available,
-            else => self.activity.history_available,
+        return switch (@as(Slot, @fromBackingInt(@intCast(index)))) {
+            .notes, .transfer => true,
+            .forward => self.activity.forward_available,
+            .broadcast => self.activity.broadcast_available,
+            .chain => self.activity.chain_available,
+            .history => self.activity.history_available,
         };
     }
 
     fn active(self: *const View, index: usize) bool {
-        return switch (index) {
-            0 => self.activity.transfer_active,
-            1 => self.activity.forward_active,
-            2 => self.activity.broadcast_active,
-            else => false,
+        return switch (@as(Slot, @fromBackingInt(@intCast(index)))) {
+            .transfer => self.activity.transfer_active,
+            .forward => self.activity.forward_active,
+            .broadcast => self.activity.broadcast_active,
+            .notes, .chain, .history => false,
         };
     }
 
@@ -671,7 +694,8 @@ pub const View = struct {
                 (if (active_) from + (to - from) * t else to * t) * stride - (if (active_) @as(f32, 0) else 10 * (1 - t));
             dirty = self.place(3 + index, slot_node, boxAt(onAxis(c, dir, radius), S.slot_size, S.slot_size)) or dirty;
             slot_node.setOpacityRaw(if (active_) 1 else t);
-            const shows_dot = index == 1 and self.activity.forward_active or index == 2 and self.activity.broadcast_active;
+            const which_slot: Slot = @fromBackingInt(@intCast(index));
+            const shows_dot = which_slot == .forward and self.activity.forward_active or which_slot == .broadcast and self.activity.broadcast_active;
             dirty = display(self.dots[index], shows_dot) or dirty;
             rank += 1;
             active_rank += @intFromBool(active_);
@@ -707,9 +731,9 @@ test "mascot tools prefer up and fall back inside all viewport edges" {
         .{ .c = .{ 72, 412 }, .w = 140, .h = 450, .dir = .up },
     };
     for (cases) |c| {
-        const dir = directionFor(c.c, c.w, c.h, 5);
+        const dir = directionFor(c.c, c.w, c.h, slot_count);
         try std.testing.expectEqual(c.dir, dir);
-        for (0..5) |i| {
+        for (0..slot_count) |i| {
             const center = onAxis(c.c, dir, S.body_size / 2 + S.rail_gap + S.rail_padding + S.slot_size / 2 + @as(f32, @floatFromInt(i)) * (S.slot_size + S.slot_gap));
             const rect = boxAt(center, S.slot_size, S.slot_size);
             try std.testing.expect(rect.x >= 0 and rect.y >= 0 and rect.x + rect.w <= c.w and rect.y + rect.h <= c.h);
@@ -780,4 +804,39 @@ test "mascot side panels stay outside the complete function group" {
     const chain = lateralPanelRect(bounds, left_rail, left_rail, 380, 312, 284, 190).?;
     try std.testing.expect(chain.x >= left_rail.x + left_rail.w + 12);
     try std.testing.expect(lateralPanelRect(tight, right_rail, right_rail, 380, 312, 284, 190) == null);
+}
+
+test "mascot notes slot sits directly below transfer when expanded upward" {
+    const cx = try ui.Cx.init(std.testing.allocator, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(900, 600);
+    try cx.setTestFrameStep(60);
+    const scope = try ui.Scope.init(std.testing.allocator, null, cx.owner);
+    defer scope.dispose();
+    const root = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+    cx.root = root;
+    const hooks = struct {
+        fn save(_: *anyopaque, _: f32, _: f32) void {}
+        fn noop(_: *anyopaque, _: Slot) void {}
+        fn panel(_: *anyopaque, _: Slot) ?*ui.Node {
+            return null;
+        }
+    };
+    const mascot = try View.mount(cx, scope, root, .{ .context = root, .save_anchor = hooks.save, .open_preview = hooks.noop, .close_preview = hooks.noop, .panel = hooks.panel, .pin_preview = hooks.noop }, 1, 1);
+    mascot.expanded = true;
+    mascot.pinned = true;
+    cx.focus_manager.setFocusWithReason(mascot.grab, .tab);
+    for (0..10) |_| {
+        cx.requestRedraw();
+        cx.advanceFrameClock();
+        cx.layout();
+        _ = cx.render();
+    }
+    const notes_rect = mascot.slot(.notes).globalRect();
+    const transfer_rect = mascot.slot(.transfer).globalRect();
+    const body_rect = mascot.body.globalRect();
+    try std.testing.expect(mascot.slot(.notes).isDisplayedInTree());
+    try std.testing.expect(mascot.slot(.transfer).isDisplayedInTree());
+    try std.testing.expect(notes_rect.y > transfer_rect.y);
+    try std.testing.expect(notes_rect.y + notes_rect.h <= body_rect.y);
 }

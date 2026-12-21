@@ -96,38 +96,80 @@ extern int macos_set_embedded_input_view(void *view, int enabled, ZWWebHostKey h
 #endif
 
 @interface ZWWebClipView : NSView
-@property (nonatomic, copy) NSArray<NSValue *> *occlusions;
+@property (nonatomic, strong) NSData *occlusionData;
 @property (nonatomic) NSRect maskedBounds;
-- (BOOL)applyOcclusions:(NSArray<NSValue *> *)occlusions;
+- (BOOL)applyOcclusionData:(NSData *)occlusionData;
 @end
 
 static void zw_add_nonempty_rect(NSMutableArray<NSValue *> *rects, NSRect rect) {
     if (!NSIsEmptyRect(rect)) [rects addObject:[NSValue valueWithRect:rect]];
 }
 
+static BOOL zw_point_in_rounded_rect(NSPoint point, ZWWebOcclusion occ) {
+    NSRect rect = NSMakeRect(occ.x, occ.y, occ.w, occ.h);
+    if (!NSPointInRect(point, rect)) return NO;
+    CGFloat r = MIN((CGFloat)occ.radius, MIN(rect.size.width, rect.size.height) * 0.5);
+    if (r <= 0.5) return YES;
+    CGFloat dx = 0;
+    CGFloat dy = 0;
+    if (point.x < NSMinX(rect) + r) dx = (NSMinX(rect) + r) - point.x;
+    else if (point.x > NSMaxX(rect) - r) dx = point.x - (NSMaxX(rect) - r);
+    if (point.y < NSMinY(rect) + r) dy = (NSMinY(rect) + r) - point.y;
+    else if (point.y > NSMaxY(rect) - r) dy = point.y - (NSMaxY(rect) - r);
+    if (dx > 0 && dy > 0) return (dx * dx + dy * dy) <= (r * r);
+    return YES;
+}
+
 @implementation ZWWebClipView {
     BOOL _hasVisibleArea;
 }
-- (BOOL)applyOcclusions:(NSArray<NSValue *> *)occlusions {
-    if ([self.occlusions isEqualToArray:occlusions] && NSEqualRects(self.maskedBounds, self.bounds)) {
+- (BOOL)applyOcclusionData:(NSData *)occlusionData {
+    NSUInteger count = occlusionData.length / sizeof(ZWWebOcclusion);
+    BOOL sameData = (count == 0 && self.occlusionData.length == 0) ||
+        (self.occlusionData && [self.occlusionData isEqualToData:occlusionData]);
+    if (sameData && NSEqualRects(self.maskedBounds, self.bounds)) {
         return _hasVisibleArea;
     }
-    self.occlusions = occlusions;
+    self.occlusionData = occlusionData;
     self.maskedBounds = self.bounds;
-    if (occlusions.count == 0) {
+    if (count == 0) {
         self.layer.mask = nil;
         _hasVisibleArea = YES;
         return YES;
     }
+    const ZWWebOcclusion *items = (const ZWWebOcclusion *)occlusionData.bytes;
+    if (@available(macOS 13.0, *)) {
+        CGPathRef visible = CGPathCreateWithRect(NSRectToCGRect(self.bounds), NULL);
+        for (NSUInteger i = 0; i < count; ++i) {
+            CGRect r = CGRectMake(items[i].x, items[i].y, items[i].w, items[i].h);
+            if (CGRectIsEmpty(r)) continue;
+            CGFloat rad = MIN((CGFloat)items[i].radius, MIN(r.size.width, r.size.height) * 0.5);
+            CGPathRef hole = (rad > 0.5)
+                ? CGPathCreateWithRoundedRect(r, rad, rad, NULL)
+                : CGPathCreateWithRect(r, NULL);
+            CGPathRef next = CGPathCreateCopyBySubtractingPath(visible, hole, false);
+            CGPathRelease(hole);
+            CGPathRelease(visible);
+            visible = next ? next : CGPathCreateMutable();
+            if (CGPathIsEmpty(visible)) break;
+        }
+        CAShapeLayer *mask = [CAShapeLayer layer];
+        mask.frame = self.layer.bounds;
+        mask.path = visible;
+        _hasVisibleArea = !CGPathIsEmpty(visible);
+        CGPathRelease(visible);
+        self.layer.mask = mask;
+        return _hasVisibleArea;
+    }
 
-    // Subtract each cover from disjoint visible rectangles. Intersecting
-    // overlays must remain covered where their rectangles overlap.
+    // Fallback for macOS < 13: subtract rectangular holes.
     NSMutableArray<NSValue *> *visible = [NSMutableArray arrayWithObject:[NSValue valueWithRect:self.bounds]];
-    for (NSValue *cover in occlusions) {
+    for (NSUInteger i = 0; i < count; ++i) {
+        NSRect occRect = NSMakeRect(items[i].x, items[i].y, items[i].w, items[i].h);
         NSMutableArray<NSValue *> *remaining = [NSMutableArray array];
         for (NSValue *value in visible) {
             NSRect rect = value.rectValue;
-            NSRect cut = NSIntersectionRect(rect, cover.rectValue);
+            NSRect cut = NSIntersectionRect(rect, occRect);
             if (NSIsEmptyRect(cut)) {
                 [remaining addObject:value];
                 continue;
@@ -153,8 +195,10 @@ static void zw_add_nonempty_rect(NSMutableArray<NSValue *> *rects, NSRect rect) 
 
 - (NSView *)hitTest:(NSPoint)point {
     NSPoint local = [self convertPoint:point fromView:self.superview];
-    for (NSValue *cover in self.occlusions) {
-        if (NSPointInRect(local, cover.rectValue)) return nil;
+    NSUInteger count = self.occlusionData.length / sizeof(ZWWebOcclusion);
+    const ZWWebOcclusion *items = (const ZWWebOcclusion *)self.occlusionData.bytes;
+    for (NSUInteger i = 0; i < count; ++i) {
+        if (zw_point_in_rounded_rect(local, items[i])) return nil;
     }
     return [super hitTest:point];
 }
@@ -162,8 +206,35 @@ static void zw_add_nonempty_rect(NSMutableArray<NSValue *> *rects, NSRect rect) 
 
 @class ZWWebPopupOwner;
 
+@interface ZWWebTab : NSObject
+@property (nonatomic, strong) WKWebView *webView;
+@property (nonatomic, strong) WKNavigation *activeNavigation;
+@property (nonatomic, strong) WKNavigation *cancelledAuthNavigation;
+@property (nonatomic, strong) NSHashTable<WKNavigation *> *retiredNavigations;
+@property (nonatomic) uint64_t navigationId;
+@property (nonatomic) uint64_t urlRevision;
+@property (nonatomic) BOOL displayed;
+@property (nonatomic) BOOL failed;
+@property (nonatomic) BOOL tlsFailed;
+@property (nonatomic) BOOL committed;
+@property (nonatomic) BOOL committedGet;
+@property (nonatomic, copy) NSURL *committedURL;
+@property (nonatomic) BOOL activeGet;
+@property (nonatomic) BOOL pendingGet;
+@property (nonatomic, copy) NSURL *mainFrameURL;
+@property (nonatomic, copy) NSURL *pendingURL;
+@end
+@implementation ZWWebTab
+@end
+
+static const NSUInteger zw_max_tabs_per_session = 16;
+
 @interface ZWWebSurfaceOwner : NSObject <WKNavigationDelegate, WKUIDelegate>
 @property (nonatomic, strong) ZWWebClipView *clipView;
+@property (nonatomic, strong) WKWebsiteDataStore *dataStore;
+@property (nonatomic, strong) NSMutableArray<ZWWebTab *> *tabs;
+@property (nonatomic) NSUInteger activeTabIndex;
+@property (nonatomic) BOOL tabMode;
 @property (nonatomic, strong) WKWebView *webView;
 @property (nonatomic, strong) WKNavigation *activeNavigation;
 @property (nonatomic, strong) WKNavigation *cancelledAuthNavigation;
@@ -191,6 +262,13 @@ static void zw_add_nonempty_rect(NSMutableArray<NSValue *> *rects, NSRect rect) 
 @property (nonatomic, copy) NSString *popupOwnerText;
 @property (nonatomic, strong) id<ZWNativeWebInspector> nativeInspector;
 - (void)installWebView:(WKWebViewConfiguration *)configuration;
+- (ZWWebTab *)activeTab;
+- (ZWWebTab *)tabForWebView:(WKWebView *)view;
+- (void)saveActiveTabState;
+- (void)loadActiveTabState;
+- (void)switchToTabIndex:(NSUInteger)index;
+- (ZWWebTab *)addTabWithConfiguration:(WKWebViewConfiguration *)configuration initialURL:(NSURL *)url select:(BOOL)select;
+- (BOOL)closeTabAtIndex:(NSUInteger)index;
 - (void)observeNavigation:(WKNavigation *)navigation explicitGet:(BOOL)explicitGet;
 - (void)notifyChanged;
 - (ZWWebPendingRequest *)enqueueKind:(int)kind origin:(NSString *)origin message:(NSString *)message
@@ -469,6 +547,7 @@ static NSRect zw_popup_window_frame(NSWindow *parent, WKWindowFeatures *features
 @implementation ZWWebPopupWindow
 - (BOOL)canBecomeKeyWindow { return YES; }
 - (BOOL)canBecomeMainWindow { return YES; }
+- (BOOL)zenitHandlesNativeEvents { return YES; }
 - (void)performClose:(id)sender {
     if (self.popupOwner) {
         [self.popupOwner closePopup];
@@ -962,13 +1041,144 @@ static NSRect zw_popup_window_frame(NSWindow *parent, WKWindowFeatures *features
 - (BOOL)popupTlsReview {
     return self.tlsReview;
 }
+- (ZWWebTab *)activeTab {
+    if (self.activeTabIndex < self.tabs.count) return self.tabs[self.activeTabIndex];
+    return self.tabs.firstObject;
+}
+- (ZWWebTab *)tabForWebView:(WKWebView *)view {
+    if (!view) return nil;
+    for (ZWWebTab *tab in self.tabs) {
+        if (tab.webView == view) return tab;
+    }
+    return nil;
+}
+- (void)saveActiveTabState {
+    ZWWebTab *tab = [self activeTab];
+    if (!tab) return;
+    tab.activeNavigation = self.activeNavigation;
+    tab.cancelledAuthNavigation = self.cancelledAuthNavigation;
+    tab.retiredNavigations = self.retiredNavigations;
+    tab.navigationId = self.navigationId;
+    tab.urlRevision = self.urlRevision;
+    tab.displayed = self.displayed;
+    tab.failed = self.failed;
+    tab.tlsFailed = self.tlsFailed;
+    tab.committed = self.committed;
+    tab.committedGet = self.committedGet;
+    tab.committedURL = self.committedURL;
+    tab.activeGet = self.activeGet;
+    tab.pendingGet = self.pendingGet;
+    tab.mainFrameURL = self.mainFrameURL;
+}
+- (void)loadActiveTabState {
+    ZWWebTab *tab = [self activeTab];
+    if (!tab) return;
+    self.webView = tab.webView;
+    self.activeNavigation = tab.activeNavigation;
+    self.cancelledAuthNavigation = tab.cancelledAuthNavigation;
+    self.retiredNavigations = tab.retiredNavigations;
+    self.navigationId = tab.navigationId;
+    self.urlRevision = tab.urlRevision;
+    self.displayed = tab.displayed;
+    self.failed = tab.failed;
+    self.tlsFailed = tab.tlsFailed;
+    self.committed = tab.committed;
+    self.committedGet = tab.committedGet;
+    self.committedURL = tab.committedURL;
+    self.activeGet = tab.activeGet;
+    self.pendingGet = tab.pendingGet;
+    self.mainFrameURL = tab.mainFrameURL;
+}
+- (void)switchToTabIndex:(NSUInteger)index {
+    if (index >= self.tabs.count) return;
+    if (index == self.activeTabIndex && self.webView == self.tabs[index].webView) return;
+    [self saveActiveTabState];
+    ZWWebTab *previous = [self activeTab];
+    NSRect currentFrame = previous.webView ? previous.webView.frame : self.clipView.bounds;
+    if (previous.webView) previous.webView.hidden = YES;
+    self.activeTabIndex = index;
+    [self loadActiveTabState];
+    if (!NSEqualRects(self.webView.frame, currentFrame)) self.webView.frame = currentFrame;
+    self.webView.hidden = NO;
+    [self notifyChanged];
+}
+- (ZWWebTab *)addTabWithConfiguration:(WKWebViewConfiguration *)configuration initialURL:(NSURL *)url select:(BOOL)select {
+    if (self.closing || self.tabs.count >= zw_max_tabs_per_session || !configuration) return nil;
+    NSRect currentFrame = self.webView ? self.webView.frame : self.clipView.bounds;
+    WKWebView *view = [[WKWebView alloc] initWithFrame:currentFrame configuration:configuration];
+    view.navigationDelegate = self;
+    view.UIDelegate = self;
+    view.hidden = YES;
+    if (@available(macOS 13.3, *)) {
+        if (self.webView) view.inspectable = self.webView.inspectable;
+    }
+    for (NSString *key in zw_observed_properties()) {
+        [view addObserver:self forKeyPath:key options:0 context:NULL];
+    }
+    ZWWebTab *tab = [[ZWWebTab alloc] init];
+    tab.webView = view;
+    tab.retiredNavigations = [NSHashTable weakObjectsHashTable];
+    if (!self.tabs) self.tabs = [NSMutableArray array];
+    [self.tabs addObject:tab];
+    [self.clipView addSubview:view];
+    if (select) {
+        [self switchToTabIndex:self.tabs.count - 1];
+    }
+    if (url && zw_is_web_url(url)) {
+        if (select) {
+            self.mainFrameURL = url;
+            WKNavigation *navigation = [view loadRequest:[NSURLRequest requestWithURL:url]];
+            [self observeNavigation:navigation explicitGet:YES];
+        } else {
+            tab.mainFrameURL = url;
+            WKNavigation *navigation = [view loadRequest:[NSURLRequest requestWithURL:url]];
+            tab.activeNavigation = navigation;
+            tab.navigationId += 1;
+            tab.activeGet = YES;
+        }
+    }
+    [self notifyChanged];
+    return tab;
+}
+- (BOOL)closeTabAtIndex:(NSUInteger)index {
+    if (self.tabs.count <= 1 || index >= self.tabs.count) return NO;
+    [self saveActiveTabState];
+    ZWWebTab *target = self.tabs[index];
+    BOOL wasActive = (index == self.activeTabIndex);
+    target.webView.navigationDelegate = nil;
+    target.webView.UIDelegate = nil;
+    for (NSString *key in zw_observed_properties()) {
+        [target.webView removeObserver:self forKeyPath:key];
+    }
+    [target.webView stopLoading];
+    [target.webView removeFromSuperview];
+    target.webView = nil;
+    [self.tabs removeObjectAtIndex:index];
+    if (wasActive) {
+        [self cancelRequests];
+        self.activeTabIndex = MIN(index, self.tabs.count - 1);
+        [self loadActiveTabState];
+        self.webView.hidden = NO;
+    } else if (index < self.activeTabIndex) {
+        self.activeTabIndex -= 1;
+    }
+    [self notifyChanged];
+    return YES;
+}
 - (void)installWebView:(WKWebViewConfiguration *)configuration {
+    self.dataStore = configuration.websiteDataStore;
+    self.tabs = [NSMutableArray array];
+    self.activeTabIndex = 0;
     self.webView = [[WKWebView alloc] initWithFrame:NSZeroRect configuration:configuration];
     self.webView.navigationDelegate = self;
     self.webView.UIDelegate = self;
     for (NSString *key in zw_observed_properties()) {
         [self.webView addObserver:self forKeyPath:key options:0 context:NULL];
     }
+    ZWWebTab *first = [[ZWWebTab alloc] init];
+    first.webView = self.webView;
+    first.retiredNavigations = self.retiredNavigations;
+    [self.tabs addObject:first];
     [self.clipView addSubview:self.webView];
 }
 - (void)notifyChanged {
@@ -1052,7 +1262,14 @@ static NSRect zw_popup_window_frame(NSWindow *parent, WKWindowFeatures *features
 }
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object
     change:(NSDictionary<NSKeyValueChangeKey, id> *)change context:(void *)context {
-    if ([keyPath isEqualToString:@"URL"]) self.urlRevision += 1;
+    if ([keyPath isEqualToString:@"URL"]) {
+        if (object == self.webView) {
+            self.urlRevision += 1;
+        } else if ([object isKindOfClass:[WKWebView class]]) {
+            ZWWebTab *tab = [self tabForWebView:(WKWebView *)object];
+            if (tab) tab.urlRevision += 1;
+        }
+    }
     [self notifyChanged];
 }
 - (void)observeNavigation:(WKNavigation *)navigation explicitGet:(BOOL)explicitGet {
@@ -1123,15 +1340,43 @@ static NSRect zw_popup_window_frame(NSWindow *parent, WKWindowFeatures *features
     }
 }
 - (void)webView:(WKWebView *)view didStartProvisionalNavigation:(WKNavigation *)navigation {
+    if (view != self.webView) {
+        ZWWebTab *tab = [self tabForWebView:view];
+        if (!tab || [tab.retiredNavigations containsObject:navigation]) return;
+        if (tab.activeNavigation) [tab.retiredNavigations addObject:tab.activeNavigation];
+        tab.activeNavigation = navigation;
+        tab.navigationId += 1;
+        tab.activeGet = tab.pendingGet;
+        tab.pendingGet = NO;
+        tab.committed = NO;
+        tab.committedGet = NO;
+        tab.committedURL = nil;
+        tab.failed = NO;
+        tab.tlsFailed = NO;
+        [self notifyChanged];
+        return;
+    }
     [self observeNavigation:navigation explicitGet:NO];
     self.pendingGet = NO;
 }
 - (void)webView:(WKWebView *)view didReceiveServerRedirectForProvisionalNavigation:(WKNavigation *)navigation {
     // A redirect does not by itself change GET into an unsafe method. Any
     // redirected action supplies its actual method through the policy callback.
+    if (view != self.webView) return;
     if (navigation == self.activeNavigation) [self notifyChanged];
 }
 - (void)webView:(WKWebView *)view didCommitNavigation:(WKNavigation *)navigation {
+    if (view != self.webView) {
+        ZWWebTab *tab = [self tabForWebView:view];
+        if (!tab || navigation != tab.activeNavigation) return;
+        tab.displayed = YES;
+        tab.committed = YES;
+        tab.committedGet = tab.activeGet;
+        tab.committedURL = view.URL;
+        tab.pendingGet = NO;
+        [self notifyChanged];
+        return;
+    }
     if (navigation != self.activeNavigation) return;
     if (navigation == self.cancelledAuthNavigation) self.cancelledAuthNavigation = nil;
     self.displayed = YES;
@@ -1142,9 +1387,22 @@ static NSRect zw_popup_window_frame(NSWindow *parent, WKWindowFeatures *features
     [self notifyChanged];
 }
 - (void)webView:(WKWebView *)view didFinishNavigation:(WKNavigation *)navigation {
+    if (view != self.webView) {
+        ZWWebTab *tab = [self tabForWebView:view];
+        if (tab && navigation == tab.activeNavigation) [self notifyChanged];
+        return;
+    }
     if (navigation == self.activeNavigation) [self notifyChanged];
 }
 - (void)webView:(WKWebView *)view didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+    if (view != self.webView) {
+        ZWWebTab *tab = [self tabForWebView:view];
+        if (tab && navigation == tab.activeNavigation && error.code != NSURLErrorCancelled) {
+            tab.failed = YES;
+            [self notifyChanged];
+        }
+        return;
+    }
     BOOL cancelledAuthentication = navigation == self.cancelledAuthNavigation;
     if (cancelledAuthentication) self.cancelledAuthNavigation = nil;
     if (navigation == self.activeNavigation && (cancelledAuthentication || error.code != NSURLErrorCancelled)) {
@@ -1156,6 +1414,13 @@ static NSRect zw_popup_window_frame(NSWindow *parent, WKWindowFeatures *features
              error.code == NSURLErrorServerCertificateNotYetValid));
         [self notifyChanged];
     }
+}
+- (void)webViewDidClose:(WKWebView *)view {
+    if (self.tabs.count <= 1) return;
+    NSUInteger index = [self.tabs indexOfObjectPassingTest:^BOOL(ZWWebTab *tab, NSUInteger i, BOOL *stop) {
+        return tab.webView == view;
+    }];
+    if (index != NSNotFound) [self closeTabAtIndex:index];
 }
 - (void)webView:(WKWebView *)view didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
     [self webView:view didFailProvisionalNavigation:navigation withError:error];
@@ -1196,13 +1461,25 @@ static NSRect zw_popup_window_frame(NSWindow *parent, WKWindowFeatures *features
         [self notice:@"暂不支持打开此类型的链接。" origin:zw_frame_origin(action.sourceFrame)];
         return nil;
     }
-    if (zw_live_popup_count(self) >= zw_max_popups_per_session) {
-        [self notice:@"已达到单会话子窗口数量上限。" origin:zw_frame_origin(action.sourceFrame)];
-        return nil;
-    }
     WKWebsiteDataStore *store = self.webView.configuration.websiteDataStore;
     if (!store || store.isPersistent || configuration.websiteDataStore != store) {
         [self notice:@"无法继承此网页会话的连接配置。" origin:zw_frame_origin(action.sourceFrame)];
+        return nil;
+    }
+    if (self.tabMode) {
+        if (self.tabs.count >= zw_max_tabs_per_session) {
+            [self notice:@"已达到单会话标签页数量上限。" origin:zw_frame_origin(action.sourceFrame)];
+            return nil;
+        }
+        ZWWebTab *tab = [self addTabWithConfiguration:configuration initialURL:nil select:YES];
+        if (!tab) {
+            [self notice:@"无法创建新标签页。" origin:zw_frame_origin(action.sourceFrame)];
+            return nil;
+        }
+        return tab.webView;
+    }
+    if (zw_live_popup_count(self) >= zw_max_popups_per_session) {
+        [self notice:@"已达到单会话子窗口数量上限。" origin:zw_frame_origin(action.sourceFrame)];
         return nil;
     }
     ZWWebPopupOwner *popup = [[ZWWebPopupOwner alloc] initWithSurface:self configuration:configuration
@@ -1378,7 +1655,7 @@ static NSRect zw_view_rect(NSView *view, ZWWebRect logical) {
 }
 
 int zw_web_surface_sync(ZWWebSurface *surface, void *zenit_window, ZWWebRect slot,
-    ZWWebRect clip, const ZWWebRect *occlusions, size_t occlusion_count, int visible, ZWWebHostKey host_key,
+    ZWWebRect clip, const ZWWebOcclusion *occlusions, size_t occlusion_count, int visible, ZWWebHostKey host_key,
     ZWWebInputCallback focus_entered, ZWWebInputCallback left_press, void *input_context) {
     if (!NSThread.isMainThread || !surface || !zenit_window) return 0;
     @autoreleasepool {
@@ -1399,12 +1676,22 @@ int zw_web_surface_sync(ZWWebSurface *surface, void *zenit_window, ZWWebRect slo
         if (!NSEqualRects(container.frame, clipped)) container.frame = clipped;
         NSRect webFrame = [container convertRect:document fromView:parent];
         if (!NSEqualRects(owner.webView.frame, webFrame)) owner.webView.frame = webFrame;
-        NSMutableArray<NSValue *> *covers = [NSMutableArray array];
+        NSMutableData *coverData = [NSMutableData dataWithCapacity:occlusion_count * sizeof(ZWWebOcclusion)];
         for (size_t i = 0; i < occlusion_count; ++i) {
-            NSRect cover = NSIntersectionRect(clipped, zw_view_rect(parent, occlusions[i]));
-            zw_add_nonempty_rect(covers, [container convertRect:cover fromView:parent]);
+            NSRect rawCover = zw_view_rect(parent, (ZWWebRect){ occlusions[i].x, occlusions[i].y, occlusions[i].w, occlusions[i].h });
+            NSRect cover = NSIntersectionRect(clipped, rawCover);
+            if (NSIsEmptyRect(cover)) continue;
+            NSRect local = [container convertRect:cover fromView:parent];
+            ZWWebOcclusion item = {
+                .x = (float)local.origin.x,
+                .y = (float)local.origin.y,
+                .w = (float)local.size.width,
+                .h = (float)local.size.height,
+                .radius = occlusions[i].radius,
+            };
+            [coverData appendBytes:&item length:sizeof(item)];
         }
-        BOOL exposed = [container applyOcclusions:covers];
+        BOOL exposed = [container applyOcclusionData:coverData];
         if (!macos_set_embedded_input_view((__bridge void *)container, exposed, host_key, focus_entered, left_press, input_context)) return 0;
         container.hidden = !exposed;
         return 1;
@@ -1444,13 +1731,17 @@ void zw_web_surface_destroy(ZWWebSurface *surface) {
         [owner closeAllPopups];
         zw_web_surface_detach(surface);
         [owner cancelRequests];
-        owner.webView.navigationDelegate = nil;
-        owner.webView.UIDelegate = nil;
-        for (NSString *key in zw_observed_properties()) {
-            [owner.webView removeObserver:owner forKeyPath:key];
+        for (ZWWebTab *tab in owner.tabs) {
+            tab.webView.navigationDelegate = nil;
+            tab.webView.UIDelegate = nil;
+            for (NSString *key in zw_observed_properties()) {
+                [tab.webView removeObserver:owner forKeyPath:key];
+            }
+            [tab.webView stopLoading];
+            [tab.webView removeFromSuperview];
+            tab.webView = nil;
         }
-        [owner.webView stopLoading];
-        [owner.webView removeFromSuperview];
+        [owner.tabs removeAllObjects];
         owner.webView = nil;
         owner.clipView = nil;
     }
@@ -1747,4 +2038,86 @@ int zw_web_surface_set_popup_context(ZWWebSurface *surface, const uint8_t *label
         for (ZWWebPopupOwner *popup in owner.popups) [popup updateOwnerText:value];
         return 1;
     }
+}
+
+int zw_web_surface_set_tab_mode(ZWWebSurface *surface, int enabled) {
+    if (!NSThread.isMainThread || !surface) return 0;
+    ((__bridge ZWWebSurfaceOwner *)surface).tabMode = enabled != 0;
+    return 1;
+}
+
+size_t zw_web_surface_tab_count(ZWWebSurface *surface) {
+    if (!NSThread.isMainThread || !surface) return 0;
+    ZWWebSurfaceOwner *owner = (__bridge ZWWebSurfaceOwner *)surface;
+    return owner.tabs.count;
+}
+
+size_t zw_web_surface_active_tab(ZWWebSurface *surface) {
+    if (!NSThread.isMainThread || !surface) return 0;
+    ZWWebSurfaceOwner *owner = (__bridge ZWWebSurfaceOwner *)surface;
+    return owner.activeTabIndex;
+}
+
+int zw_web_surface_new_tab(ZWWebSurface *surface, const uint8_t *url, size_t len) {
+    if (!NSThread.isMainThread || !surface) return 0;
+    @autoreleasepool {
+        ZWWebSurfaceOwner *owner = (__bridge ZWWebSurfaceOwner *)surface;
+        if (owner.closing || owner.tabs.count >= zw_max_tabs_per_session || !owner.dataStore) return 0;
+        NSURL *target = nil;
+        if (url && len) {
+            NSString *value = [[NSString alloc] initWithBytes:url length:len encoding:NSUTF8StringEncoding];
+            target = value ? [NSURL URLWithString:value] : nil;
+            if (!zw_is_web_url(target)) return 0;
+        }
+        WKWebViewConfiguration *configuration = [[WKWebViewConfiguration alloc] init];
+        configuration.websiteDataStore = owner.dataStore;
+        ZWWebTab *tab = [owner addTabWithConfiguration:configuration initialURL:target select:YES];
+        return tab != nil;
+    }
+}
+
+int zw_web_surface_select_tab(ZWWebSurface *surface, size_t index) {
+    if (!NSThread.isMainThread || !surface) return 0;
+    @autoreleasepool {
+        ZWWebSurfaceOwner *owner = (__bridge ZWWebSurfaceOwner *)surface;
+        if (owner.closing || index >= owner.tabs.count) return 0;
+        [owner switchToTabIndex:index];
+        return 1;
+    }
+}
+
+int zw_web_surface_close_tab(ZWWebSurface *surface, size_t index) {
+    if (!NSThread.isMainThread || !surface) return 0;
+    @autoreleasepool {
+        ZWWebSurfaceOwner *owner = (__bridge ZWWebSurfaceOwner *)surface;
+        if (owner.closing) return 0;
+        return [owner closeTabAtIndex:index] ? 1 : 0;
+    }
+}
+
+char *zw_web_surface_copy_tab_title(ZWWebSurface *surface, size_t index) {
+    if (!NSThread.isMainThread || !surface) return NULL;
+    @autoreleasepool {
+        ZWWebSurfaceOwner *owner = (__bridge ZWWebSurfaceOwner *)surface;
+        if (index >= owner.tabs.count) return NULL;
+        const char *value = owner.tabs[index].webView.title.UTF8String;
+        return value ? strdup(value) : NULL;
+    }
+}
+
+char *zw_web_surface_copy_tab_url(ZWWebSurface *surface, size_t index) {
+    if (!NSThread.isMainThread || !surface) return NULL;
+    @autoreleasepool {
+        ZWWebSurfaceOwner *owner = (__bridge ZWWebSurfaceOwner *)surface;
+        if (index >= owner.tabs.count) return NULL;
+        const char *value = owner.tabs[index].webView.URL.absoluteString.UTF8String;
+        return value ? strdup(value) : NULL;
+    }
+}
+
+int zw_web_surface_tab_loading(ZWWebSurface *surface, size_t index) {
+    if (!NSThread.isMainThread || !surface) return 0;
+    ZWWebSurfaceOwner *owner = (__bridge ZWWebSurfaceOwner *)surface;
+    if (index >= owner.tabs.count) return 0;
+    return owner.tabs[index].webView.loading ? 1 : 0;
 }

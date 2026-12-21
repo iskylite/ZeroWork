@@ -11,8 +11,20 @@ const nav = @import("navigation.zig");
 pub const key: typed.ServiceKey = .{ .name = "web.page", .major = 1 };
 pub const definition = typed.Definition.of(VTable, key);
 
+pub const max_tabs: usize = 16;
+
+pub const TabInfo = struct {
+    title: []const u8,
+    url: []const u8,
+    loading: bool,
+    active: bool,
+};
+
 pub const Command = union(enum) {
     navigate: []const u8,
+    new_tab: ?[]const u8,
+    select_tab: usize,
+    close_tab: usize,
     back,
     forward,
     focus_popup: usize,
@@ -64,6 +76,8 @@ pub const Snapshot = struct {
     hops: []const Hop,
     popup_count: usize = 0,
     popup_titles: []const []const u8 = &.{},
+    tabs: []const TabInfo = &.{},
+    active_tab: usize = 0,
 
     pub fn deinit(self: *Snapshot) void {
         self.arena.deinit();

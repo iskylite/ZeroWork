@@ -46,7 +46,7 @@ var history_ids: identity.Allocator(identity.HistoryId) = .{};
 
 pub const MascotOcclusion = struct {
     context: *anyopaque,
-    rect: *const fn (*anyopaque) ?ui.ComputedRect,
+    collect: *const fn (*anyopaque, []@import("../host/web_surface.zig").Occlusion) usize,
 };
 
 pub const Palette = struct {

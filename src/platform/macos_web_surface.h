@@ -14,6 +14,10 @@ typedef struct {
 } ZWWebRect;
 
 typedef struct {
+    float x, y, w, h, radius;
+} ZWWebOcclusion;
+
+typedef struct {
     double progress;
     uint64_t navigation_id;
     uint64_t url_revision;
@@ -65,7 +69,7 @@ ZWWebSurface *zw_web_surface_create_proxied(uint16_t port, const uint8_t *userna
 void zw_web_surface_destroy(ZWWebSurface *surface);
 void zw_web_surface_set_change_callback(ZWWebSurface *surface, ZWWebSurfaceChanged callback);
 int zw_web_surface_sync(ZWWebSurface *surface, void *zenit_window, ZWWebRect slot,
-    ZWWebRect clip, const ZWWebRect *occlusions, size_t occlusion_count, int visible, ZWWebHostKey host_key,
+    ZWWebRect clip, const ZWWebOcclusion *occlusions, size_t occlusion_count, int visible, ZWWebHostKey host_key,
     ZWWebInputCallback focus_entered, ZWWebInputCallback left_press, void *input_context);
 void zw_web_surface_detach(ZWWebSurface *surface);
 void zw_web_surface_release_focus(ZWWebSurface *surface);
@@ -102,5 +106,16 @@ char *zw_web_surface_copy_popup_title(ZWWebSurface *surface, size_t index);
 void zw_web_surface_close_popups(ZWWebSurface *surface);
 // The label is the popup badge text, e.g. "关联自: BMC 控制台 · SSH 代理".
 int zw_web_surface_set_popup_context(ZWWebSurface *surface, const uint8_t *label, size_t label_len);
+
+// In-session multi-tab WKWebView pool sharing one non-persistent data store and proxy.
+int zw_web_surface_set_tab_mode(ZWWebSurface *surface, int enabled);
+size_t zw_web_surface_tab_count(ZWWebSurface *surface);
+size_t zw_web_surface_active_tab(ZWWebSurface *surface);
+int zw_web_surface_new_tab(ZWWebSurface *surface, const uint8_t *url, size_t len);
+int zw_web_surface_select_tab(ZWWebSurface *surface, size_t index);
+int zw_web_surface_close_tab(ZWWebSurface *surface, size_t index);
+char *zw_web_surface_copy_tab_title(ZWWebSurface *surface, size_t index);
+char *zw_web_surface_copy_tab_url(ZWWebSurface *surface, size_t index);
+int zw_web_surface_tab_loading(ZWWebSurface *surface, size_t index);
 
 #endif

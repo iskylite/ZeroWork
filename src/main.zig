@@ -5430,13 +5430,12 @@ const AiHost = struct {
                         const edge = splitEdgeForPoint(area, p);
                         self.brand_drop_edge = edge;
                         if (self.brand_drop_preview) |preview| {
-                            const layout_edge: GroupLayout.Edge = switch (edge) {
+                            const dest = if (self.dock_slot) |slot| slot.dropBounds(edge, area) else GroupLayout.dropRegion(area, switch (edge) {
                                 .left => .left,
                                 .right => .right,
                                 .top => .top,
                                 .bottom => .bottom,
-                            };
-                            const dest = GroupLayout.dropRegion(area, layout_edge, DockSlot.dockGap());
+                            }, DockSlot.dockGap());
                             const tint = app_theme.current().accent;
                             preview.setStyleInline(self.cx.allocator, .{
                                 .display = .flex,
@@ -5478,7 +5477,12 @@ const AiHost = struct {
     }
 
     fn capturePanelLayout(self: *const AiHost) @import("ai/assistant_store.zig").PanelLayout {
-        return .capture(self.controller.model, self.docked, self.dock_maximized, if (self.dock_slot) |slot| slot.preferred_width else self.defaultDockWidth());
+        var layout = @import("ai/assistant_store.zig").PanelLayout.capture(self.controller.model, self.docked, self.dock_maximized, if (self.dock_slot) |slot| slot.preferred_width else self.defaultDockWidth());
+        if (self.dock_slot) |slot| {
+            layout.dock_edge = slot.edge;
+            layout.dock_height = slot.preferred_height;
+        }
+        return layout;
     }
 
     fn rememberPanelLayout(self: *AiHost) void {
@@ -5492,7 +5496,11 @@ const AiHost = struct {
     fn restorePanelLayout(self: *AiHost, layout: @import("ai/assistant_store.zig").PanelLayout) void {
         if (self.docked != layout.docked) _ = self.setDocked(layout.docked);
         if (self.docked and self.dock_maximized != layout.dock_maximized) self.toggleDockMaximized();
-        if (self.dock_slot) |slot| slot.setWidth(layout.dock_width);
+        if (self.dock_slot) |slot| {
+            slot.setEdge(layout.dock_edge);
+            slot.setHeight(layout.dock_height);
+            slot.setWidth(layout.dock_width);
+        }
         layout.applyFloat(&self.controller.model);
         self.force_float_geometry = true;
         self.updateMaximizeControl();
@@ -16456,6 +16464,7 @@ const AppNavHost = struct {
         const mascot = self.mascot orelse return null;
         if (mascot.glanceFor(which)) |glance| return glance;
         return switch (which) {
+            .notes => null,
             .transfer => if (self.transfer_host) |host| if (host.manager_panel) |p| if (p.root.style.display != .none) p.root else null else null else null,
             .forward => if (self.socks_host) |host| if (host.info) |view|
                 if (view.open.peek()) view.root else if (view.logs_open.peek()) view.logs_root else null
@@ -16473,6 +16482,7 @@ const AppNavHost = struct {
         const mascot = self.mascot orelse return;
         const workspace = self.workspace orelse return;
         switch (which) {
+            .notes => {},
             .transfer => if (self.transfer_host) |host| host.presentGlobalManager(false),
             .forward => self.showSessionForward(),
             .history => if (self.command_history) |view| view.show(true),
@@ -16495,6 +16505,12 @@ const AppNavHost = struct {
                 const tab = workspace.tabs.items[index];
                 const host = self.connection_details_host orelse return;
                 if (tab.plugin_renderer) |renderer| {
+                    if (renderer.vtable.connection_details_snapshot) |get| {
+                        if (get(renderer.context) != null) {
+                            host.showForTab(index);
+                            return;
+                        }
+                    }
                     if (renderer.vtable.connection_status) |get| {
                         const status = get(renderer.context);
                         mascot.showGlance(.chain, "通信链路", tab.titleSlice(), status.label) catch {};
@@ -16519,6 +16535,7 @@ const AppNavHost = struct {
             return;
         };
         switch (which) {
+            .notes => {},
             .transfer => if (self.transfer_host) |host| {
                 if (host.manager_panel) |panel| panel.dismiss();
                 host.manager_visible = false;
@@ -17324,7 +17341,10 @@ const AppNavHost = struct {
 
     fn dismissTransientSurfaces(self: *AppNavHost, target: *ui.Node) void {
         if (self.modalOwnsInput()) return;
-        if (self.notes_float) |notes| notes.dismissOnOutsidePress(target);
+        const notes_trigger = if (self.mascot) |mascot| target.isDescendantOf(mascot.slot(.notes)) else false;
+        if (!notes_trigger) {
+            if (self.notes_float) |notes| notes.dismissOnOutsidePress(target);
+        }
         const persistent = for (&self.cx.overlay_stack.layers) |*slot| {
             const layer = if (slot.*) |*entry| entry else continue;
             if (!layer.config.retained_panel or layer.config.group != null or layer.config.tier != .overlay) continue;
@@ -17504,6 +17524,12 @@ const AppNavHost = struct {
                             return .handled;
                         },
                         .close_tab => {
+                            if (workspace.active_tab) |index| if (index < workspace.tabs.items.len) {
+                                const tab = workspace.tabs.items[index];
+                                if (tab.plugin_renderer) |renderer| if (renderer.vtable.close_inner_tab) |close_inner| {
+                                    if (close_inner(renderer.context)) return .handled;
+                                };
+                            };
                             if (key.key == .w and !key.modifiers.shift and !key.modifiers.alt and !key.modifiers.ctrl)
                                 workspace.requestCommandWClose()
                             else
@@ -20553,6 +20579,20 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
         command_history.mascot = mascot;
         download_list.mascot = mascot;
         details_host.view.mascot = mascot;
+        const mascot_notes = try ui.widgets.Button(.{
+            .variant = .ghost,
+            .icon_only = true,
+            .a11y_label = "笔记浮窗",
+            .base_style = @import("ui/status_connection_styles.zig").metricTrigger(28),
+            .hover_style = .{ .background = app_theme.states().hover },
+            .on_click = ui.Handler(void){ .callback = AppNavHost.toggleNotesFloat, .context = nav_host },
+        }).mount(scope, cx);
+        mascot_notes.setStyleInline(cx.allocator, .{ .align_items = .center, .justify = .center, .padding = .{}, .gap = 0 });
+        mascot_notes.meta.ownership.meta.test_id = "mascot.notes";
+        try mascot_notes.appendChild(cx.allocator, try app_theme.icon(cx, ui.icons.notebook, "fg_2", .{ .width = .{ .px = 16 }, .height = .{ .px = 16 } }));
+        try mascot.slot(.notes).appendChild(cx.allocator, mascot_notes);
+        fitMascotSlot(cx, mascot_notes);
+        _ = try @import("ui/control_hint.zig").attach(cx, scope, mascot_notes, @import("ui/control_hint.zig").Shortcut{ .map = &workspace.app_config.keys, .action = .notes_float, .label = "笔记浮窗" }, .{});
         if (nav_host.transfer_anchor) |node| {
             try MistChrome.move(cx, mascot.slot(.transfer), node);
             fitMascotSlot(cx, node);
@@ -20570,12 +20610,12 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
         c.chain_button.behavior.events.on_click = cx.on(AppNavHost, nav_host, AppNavHost.openMascotChain);
         try MistChrome.move(cx, mascot.slot(.history), command_history.buttons[0]);
         fitMascotSlot(cx, command_history.buttons[0]);
-        workspace.mascot_occlusion = .{ .context = mascot, .rect = struct {
-            fn get(raw: *anyopaque) ?ui.ComputedRect {
+        workspace.mascot_occlusion = .{ .context = mascot, .collect = struct {
+            fn collect(raw: *anyopaque, out: []@import("host/web_surface.zig").Occlusion) usize {
                 const view: *@import("ui/mascot_island.zig").View = @ptrCast(@alignCast(raw));
-                return view.occlusionRect();
+                return view.collectOcclusions(out);
             }
-        }.get };
+        }.collect };
         chrome.ownPanel(settings_panel);
         chrome.ownPanel(history_host.panel);
         chrome.ownPanel(download_list.root);

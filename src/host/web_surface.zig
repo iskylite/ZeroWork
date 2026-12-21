@@ -59,7 +59,7 @@ extern fn zw_web_surface_create() ?*NativeSurface;
 extern fn zw_web_surface_create_proxied(u16, [*]const u8, usize, [*]const u8, usize) ?*NativeSurface;
 extern fn zw_web_surface_destroy(*NativeSurface) void;
 extern fn zw_web_surface_set_change_callback(*NativeSurface, ?ChangeCallback) void;
-extern fn zw_web_surface_sync(*NativeSurface, *anyopaque, Rect, Rect, [*]const Rect, usize, c_int, ?HostKey, ?InputCallback, ?InputCallback, ?*anyopaque) c_int;
+extern fn zw_web_surface_sync(*NativeSurface, *anyopaque, Rect, Rect, [*]const Occlusion, usize, c_int, ?HostKey, ?InputCallback, ?InputCallback, ?*anyopaque) c_int;
 extern fn zw_web_surface_detach(*NativeSurface) void;
 extern fn zw_web_surface_release_focus(*NativeSurface) void;
 extern fn zw_web_surface_navigate(*NativeSurface, [*]const u8, usize) c_int;
@@ -82,6 +82,15 @@ extern fn zw_web_surface_focus_popup(*NativeSurface, usize) c_int;
 extern fn zw_web_surface_copy_popup_title(*NativeSurface, usize) ?[*:0]u8;
 extern fn zw_web_surface_close_popups(*NativeSurface) void;
 extern fn zw_web_surface_set_popup_context(*NativeSurface, [*]const u8, usize) c_int;
+extern fn zw_web_surface_set_tab_mode(*NativeSurface, c_int) c_int;
+extern fn zw_web_surface_tab_count(*NativeSurface) usize;
+extern fn zw_web_surface_active_tab(*NativeSurface) usize;
+extern fn zw_web_surface_new_tab(*NativeSurface, ?[*]const u8, usize) c_int;
+extern fn zw_web_surface_select_tab(*NativeSurface, usize) c_int;
+extern fn zw_web_surface_close_tab(*NativeSurface, usize) c_int;
+extern fn zw_web_surface_copy_tab_title(*NativeSurface, usize) ?[*:0]u8;
+extern fn zw_web_surface_copy_tab_url(*NativeSurface, usize) ?[*:0]u8;
+extern fn zw_web_surface_tab_loading(*NativeSurface, usize) c_int;
 
 pub fn supportsProxy() bool {
     return zw_web_surface_supports_proxy() != 0;
@@ -143,13 +152,19 @@ pub const Layout = struct {
     /// owns backing scale and intersects with the actual native window bounds.
     slot: ui.ComputedRect,
     clip: ui.ComputedRect,
-    occlusions: []const Rect = &.{},
+    occlusions: []const Occlusion = &.{},
     visible: bool,
     host_key: ?HostKey = null,
     input: ?InputCallbacks = null,
 };
 
-pub const Occlusion = Rect;
+pub const Occlusion = extern struct {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    radius: f32 = 0,
+};
 
 pub const Surface = struct {
     native: ?*NativeSurface,
@@ -349,6 +364,49 @@ pub const Surface = struct {
     /// its WebKit callbacks before tearing down the proxy generation.
     pub fn closePopups(self: *Surface) !void {
         zw_web_surface_close_popups(try self.nativeOnMain());
+    }
+
+    pub fn setTabMode(self: *Surface, enabled: bool) !void {
+        if (zw_web_surface_set_tab_mode(try self.nativeOnMain(), @intFromBool(enabled)) == 0)
+            return error.WebTabModeRejected;
+    }
+
+    pub fn tabCount(self: *const Surface) !usize {
+        return zw_web_surface_tab_count(try self.nativeOnMain());
+    }
+
+    pub fn activeTab(self: *const Surface) !usize {
+        return zw_web_surface_active_tab(try self.nativeOnMain());
+    }
+
+    pub fn newTab(self: *Surface, url: ?[]const u8) !bool {
+        const ptr: ?[*]const u8 = if (url) |value| value.ptr else null;
+        const len: usize = if (url) |value| value.len else 0;
+        return zw_web_surface_new_tab(try self.nativeOnMain(), ptr, len) != 0;
+    }
+
+    pub fn selectTab(self: *Surface, index: usize) !bool {
+        return zw_web_surface_select_tab(try self.nativeOnMain(), index) != 0;
+    }
+
+    pub fn closeTab(self: *Surface, index: usize) !bool {
+        return zw_web_surface_close_tab(try self.nativeOnMain(), index) != 0;
+    }
+
+    pub fn copyTabTitle(self: *const Surface, index: usize, allocator: std.mem.Allocator) !?[]u8 {
+        const value = zw_web_surface_copy_tab_title(try self.nativeOnMain(), index) orelse return null;
+        defer std.c.free(value);
+        return try allocator.dupe(u8, std.mem.span(value));
+    }
+
+    pub fn copyTabUrl(self: *const Surface, index: usize, allocator: std.mem.Allocator) !?[]u8 {
+        const value = zw_web_surface_copy_tab_url(try self.nativeOnMain(), index) orelse return null;
+        defer std.c.free(value);
+        return try allocator.dupe(u8, std.mem.span(value));
+    }
+
+    pub fn tabLoading(self: *const Surface, index: usize) !bool {
+        return zw_web_surface_tab_loading(try self.nativeOnMain(), index) != 0;
     }
 
     fn nativeOnMain(self: *const Surface) !*NativeSurface {

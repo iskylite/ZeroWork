@@ -293,11 +293,16 @@ test "socks card action buttons share geometry and preserve accessible state col
 }
 
 const DockFixture = struct {
+    const notes_idx = @backingInt(mascot_mod.Slot.notes);
+    const transfer_idx = @backingInt(mascot_mod.Slot.transfer);
+    const forward_idx = @backingInt(mascot_mod.Slot.forward);
+    const broadcast_idx = @backingInt(mascot_mod.Slot.broadcast);
+    const history_idx = @backingInt(mascot_mod.Slot.history);
     cx: *ui.Cx,
     view: *view_mod.View = undefined,
     mascot: *mascot_mod.View = undefined,
     pane: *ui.Node = undefined,
-    buttons: [5]*ui.Node = undefined,
+    buttons: [mascot_mod.slot_count]*ui.Node = undefined,
     sink: Sink = .{},
     peer_clicks: u32 = 0,
     saved: u32 = 0,
@@ -322,9 +327,9 @@ const DockFixture = struct {
         self.mascot.setActivity(.{ .forward_available = true, .forward_active = true, .broadcast_available = true, .chain_available = true, .history_available = true });
         for (&self.buttons, 0..) |*item, i| {
             item.* = try ui.widgets.Button(.{
-                .a11y_label = if (i == 1) "端口转发" else "其他工具",
+                .a11y_label = if (i == forward_idx) "端口转发" else "其他工具",
                 .base_style = .{ .width = .{ .px = 28 }, .height = .{ .px = 28 }, .padding = .{} },
-                .on_click = if (i == 1) cx.on(DockFixture, self, forwardClick) else cx.on(DockFixture, self, peerClick),
+                .on_click = if (i == forward_idx) cx.on(DockFixture, self, forwardClick) else cx.on(DockFixture, self, peerClick),
             }).mount(scope, cx);
             try self.mascot.slot(@fromBackingInt(@as(u8, @intCast(i)))).appendChild(cx.allocator, item.*);
         }
@@ -351,7 +356,7 @@ const DockFixture = struct {
         self.saved += 1;
     }
     fn forwardClick(self: *DockFixture) void {
-        self.view.showNode(self.buttons[1]);
+        self.view.showNode(self.buttons[forward_idx]);
     }
     fn peerClick(self: *DockFixture) void {
         self.peer_clicks += 1;
@@ -390,7 +395,7 @@ test "socks card docks beside the entire mascot rail, keyboard works, and draggi
         fix.mascot.setVisible(false);
         settle(cx);
     }
-    try std.testing.expect(!fix.buttons[0].isDisplayedInTree() and fix.buttons[1].isDisplayedInTree());
+    try std.testing.expect(!fix.buttons[DockFixture.transfer_idx].isDisplayedInTree() and fix.buttons[DockFixture.forward_idx].isDisplayedInTree());
     try std.testing.expectEqual(ui.Color.TRANSPARENT, fix.mascot.body.getBackground());
     try std.testing.expectEqual(ui.Color.TRANSPARENT, fix.mascot.grab.getBackground());
     const body_style = @import("ui/mascot_island_styles.zig").body();
@@ -402,18 +407,20 @@ test "socks card docks beside the entire mascot rail, keyboard works, and draggi
     try std.testing.expectEqual(fix.mascot.grab, cx.focus_manager.getFocused().?);
     cx.handleKeyDown(.@"return", .{});
     settle(cx);
-    try std.testing.expect(fix.mascot.pinned and fix.buttons[4].isDisplayedInTree());
+    try std.testing.expect(fix.mascot.pinned and fix.buttons[DockFixture.history_idx].isDisplayedInTree());
     cx.handleKeyDown(.tab, .{});
-    try std.testing.expectEqual(fix.buttons[0], cx.focus_manager.getFocused().?);
+    try std.testing.expectEqual(fix.buttons[DockFixture.notes_idx], cx.focus_manager.getFocused().?);
     cx.handleKeyDown(.tab, .{});
-    try std.testing.expectEqual(fix.buttons[1], cx.focus_manager.getFocused().?);
+    try std.testing.expectEqual(fix.buttons[DockFixture.transfer_idx], cx.focus_manager.getFocused().?);
+    cx.handleKeyDown(.tab, .{});
+    try std.testing.expectEqual(fix.buttons[DockFixture.forward_idx], cx.focus_manager.getFocused().?);
     cx.handleKeyDown(.space, .{});
     settle(cx);
     const first = try fix.expectDisjoint(fix.view.root);
     try std.testing.expect(first.x + first.w < fix.mascot.rail.globalRect().x);
 
     // A real click on another rail tool is delivered with the panel shown.
-    const peer = center(fix.buttons[2].globalRect());
+    const peer = center(fix.buttons[DockFixture.broadcast_idx].globalRect());
     cx.handleClick(peer[0], peer[1]);
     try std.testing.expectEqual(@as(u32, 1), fix.peer_clicks);
     settle(cx);
@@ -474,10 +481,10 @@ test "socks card docks beside the entire mascot rail, keyboard works, and draggi
     cx.handleMouseMove(1, 1);
     cx.clearFocus();
     settle(cx);
-    try std.testing.expect(fix.buttons[1].isDisplayedInTree() and !fix.buttons[0].isDisplayedInTree());
+    try std.testing.expect(fix.buttons[DockFixture.forward_idx].isDisplayedInTree() and !fix.buttons[DockFixture.transfer_idx].isDisplayedInTree());
     // Even clicking a collapsed active shortcut reserves the *whole* landing
     // rail before it opens in the same frame.
-    const fwd = center(fix.buttons[1].globalRect());
+    const fwd = center(fix.buttons[DockFixture.forward_idx].globalRect());
     cx.handleClick(fwd[0], fwd[1]);
     settle(cx);
     _ = try fix.expectDisjoint(fix.view.root);
@@ -503,7 +510,7 @@ test "socks card hover crosses the visual gap without hiding, recapturing focus,
     const badge = center(fix.mascot.grab.globalRect());
     cx.handleMouseMove(badge[0], badge[1]);
     settle(cx);
-    const tool = fix.buttons[1].globalRect();
+    const tool = fix.buttons[DockFixture.forward_idx].globalRect();
     const at = center(tool);
     cx.handleMouseMove(at[0], at[1]);
     settle(cx);
@@ -521,7 +528,7 @@ test "socks card hover crosses the visual gap without hiding, recapturing focus,
     settle(cx);
     errdefer std.debug.print("leave preview={any} candidate={any} deadline={any} clock={d} mouse=({d},{d})\n", .{ fix.mascot.preview, fix.mascot.candidate, fix.mascot.preview_leave, cx.frame_time_ms, cx.mouse_x, cx.mouse_y });
     try std.testing.expect(!fix.view.open.peek());
-    try std.testing.expect(!fix.buttons[0].isDisplayedInTree() and fix.buttons[1].isDisplayedInTree());
+    try std.testing.expect(!fix.buttons[DockFixture.transfer_idx].isDisplayedInTree() and fix.buttons[DockFixture.forward_idx].isDisplayedInTree());
 }
 
 test "socks card follows the live trigger through resize without leaving the window" {
@@ -831,17 +838,17 @@ test "mascot click expands temporarily then retracts ordinary tools when the poi
     cx.handleMouseDown(at[0], at[1], .{});
     cx.handleMouseUp(at[0], at[1]);
     settle(cx);
-    try std.testing.expect(fix.mascot.pinned and fix.buttons[4].isDisplayedInTree());
+    try std.testing.expect(fix.mascot.pinned and fix.buttons[DockFixture.history_idx].isDisplayedInTree());
     cx.handleMouseMove(4, 4);
     settle(cx);
     try std.testing.expect(!fix.mascot.pinned and !fix.mascot.expanded);
-    try std.testing.expect(!fix.buttons[4].isDisplayedInTree());
-    try std.testing.expect(fix.buttons[1].isDisplayedInTree()); // active forwarding stays advertised
+    try std.testing.expect(!fix.buttons[DockFixture.history_idx].isDisplayedInTree());
+    try std.testing.expect(fix.buttons[DockFixture.forward_idx].isDisplayedInTree()); // active forwarding stays advertised
     cx.focus_manager.setFocusWithReason(fix.mascot.grab, .tab);
     cx.handleKeyDown(.@"return", .{});
     settle(cx);
-    try std.testing.expect(fix.buttons[4].isDisplayedInTree());
+    try std.testing.expect(fix.buttons[DockFixture.history_idx].isDisplayedInTree());
     cx.clearFocus();
     settle(cx);
-    try std.testing.expect(!fix.buttons[4].isDisplayedInTree());
+    try std.testing.expect(!fix.buttons[DockFixture.history_idx].isDisplayedInTree());
 }

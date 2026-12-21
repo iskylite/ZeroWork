@@ -211,6 +211,8 @@ pub const PanelLayout = struct {
     docked: bool = false,
     dock_maximized: bool = false,
     dock_width: f32 = @import("../config/workspace_layout.zig").default_ai_dock_width,
+    dock_edge: @import("../config/workspace_layout.zig").DockEdge = .right,
+    dock_height: f32 = @import("../config/workspace_layout.zig").default_ai_dock_height,
     geometry: @import("float_model.zig").Geometry = .{ .desired = null, .clamped = null, .restore = null },
     maximized: bool = false,
 

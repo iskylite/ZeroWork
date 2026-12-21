@@ -159,6 +159,10 @@ pub const RendererInstance = struct {
         /// status-bar connection/route entries.
         show_connection_details: ?*const fn (*anyopaque) void = null,
         connection_details_open: ?*const fn (*anyopaque) bool = null,
+        /// Optional unified hop-chain snapshot for the shared connection details popover.
+        connection_details_snapshot: ?*const fn (*anyopaque) ?@import("../proto/ssh/connection_details.zig").ConnectionDetailsSnapshot = null,
+        /// Optional inner-tab close handler invoked before closing the outer workspace tab.
+        close_inner_tab: ?*const fn (*anyopaque) bool = null,
         /// Borrowed diagnostics for an automatic forward, consumed on the UI thread.
         forwarding_status: ?*const fn (*anyopaque) ForwardingStatus = null,
         /// Optional UI-thread-safe scalar: the renderer's latest published frame
