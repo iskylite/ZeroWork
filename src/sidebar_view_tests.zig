@@ -1825,3 +1825,123 @@ test "host hop badge uses enlarged 10pt diameter and 7.5pt label without clippin
         try std.testing.expect(badge.x + badge.w < name_rect.x);
     }
 }
+
+test "sidebar default group displays default local terminal without persisting host" {
+    const W = @import("ui/workspace.zig");
+    const h = try H.init();
+    defer h.cx.deinit();
+
+    const BridgeSpy = struct {
+        local_created: usize = 0,
+        remote_menu: usize = 0,
+        fn createLocal(raw: ?*anyopaque, _: ?[]const u8) anyerror!void {
+            const self: *@This() = @ptrCast(@alignCast(raw.?));
+            self.local_created += 1;
+        }
+        fn fireMenu(raw: ?*anyopaque, _: W.MenuBridge.Trigger, _: usize, _: ?usize, _: bool, _: ui.ComputedRect) void {
+            const self: *@This() = @ptrCast(@alignCast(raw.?));
+            self.remote_menu += 1;
+        }
+    };
+
+    var spy: BridgeSpy = .{};
+    const list = try ui.box(h.cx, V.styles.list(), .{});
+    const config: @import("config/config.zig").Config = .{};
+    var workspace: W.Workspace = .{
+        .allocator = std.testing.allocator,
+        .cx = h.cx,
+        .scope = h.scope,
+        .io = std.testing.io,
+        .app_config = &config,
+        .palette = W.Palette.fromTheme(),
+        .registry = try @import("config/hosts.zig").Registry.parse(std.testing.allocator, ""),
+        .hosts_path = "",
+        .sidebar_list = list,
+        .tab_bar = h.root,
+        .model = .{ .allocator = std.testing.allocator, .window = @fromBackingInt(1), .workspace = @fromBackingInt(1) },
+        .terminal_area = h.root,
+        .empty_state = h.root,
+        .session_bridge = .{ .context = &spy, .create_local = BridgeSpy.createLocal },
+        .menu_bridge = .{ .context = &spy, .fire = BridgeSpy.fireMenu },
+    };
+    defer {
+        h.scope.dispose();
+        for (workspace.click_ctxs.items) |cell| std.testing.allocator.destroy(cell);
+        workspace.click_ctxs.deinit(std.testing.allocator);
+        workspace.host_rows.deinit(std.testing.allocator);
+        workspace.group_headers.deinit(std.testing.allocator);
+        workspace.group_rows.deinit(std.testing.allocator);
+        workspace.identities.deinit(std.testing.allocator);
+        workspace.model.deinit();
+        workspace.registry.deinit();
+    }
+
+    var capture: Capture = .{};
+    const chrome = try V.View.mount(h.cx, h.scope, list, .{ .context = &capture, .collapse = Capture.collapse, .search_changed = h.cx.on(Capture, &capture, Capture.search), .bridge = capture.bridge() });
+    workspace.sidebar_chrome = chrome;
+    chrome.empty.setDisplay(.none);
+    try h.root.appendChild(h.cx.allocator, chrome.root);
+    try workspace.setSidebarBridge(capture.bridge());
+    h.frames();
+
+    // 1. Empty registry still shows 默认分组 with 默认本地终端 only (not in registry/host_rows).
+    try std.testing.expectEqual(@as(usize, 0), workspace.registry.hosts.len);
+    try std.testing.expectEqual(@as(usize, 0), workspace.host_rows.items.len);
+    try std.testing.expect(workspace.default_group_row != null);
+    try std.testing.expectEqual(@as(usize, 1), workspace.default_group_row.?.count);
+    const local_row = workspace.local_host_row orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("sidebar.local", local_row.node.meta.ownership.meta.test_id.?);
+    try std.testing.expectEqualStrings("本地终端", local_row.name.getText().?.content);
+    try std.testing.expect(find(local_row.node, "sidebar.local.connect") != null);
+    try std.testing.expect(find(local_row.node, "sidebar.host") == null);
+
+    // 2. Left click selects local entry; right click does not open remote host context menu.
+    h.click(local_row.node);
+    try std.testing.expect(workspace.selected_local);
+    try std.testing.expect(workspace.selected_host == null);
+    const local_rect = local_row.node.globalRect();
+    h.cx.handleMouseDownEx(local_rect.x + local_rect.w / 2, local_rect.y + local_rect.h / 2, .right, .{});
+    h.frames();
+    try std.testing.expectEqual(@as(usize, 0), spy.remote_menu);
+    try std.testing.expect(workspace.selected_local);
+
+    // 3. Clicking the connect button invokes create_local.
+    h.cx.handleMouseMove(local_rect.x + local_rect.w - 16, local_rect.y + local_rect.h / 2);
+    h.frames();
+    const connect_btn = find(local_row.node, "sidebar.local.connect").?;
+    h.click(connect_btn);
+    try std.testing.expectEqual(@as(usize, 1), spy.local_created);
+
+    // 4. Selecting a saved host clears selected_local.
+    workspace.registry.deinit();
+    workspace.registry = try @import("config/hosts.zig").Registry.parse(std.testing.allocator,
+        \\[[hosts]]
+        \\name="DB-Master"; host="10.0.0.2"; user="ops"
+    );
+    try workspace.rebuildSidebar();
+    h.frames();
+    try std.testing.expectEqual(@as(usize, 2), workspace.default_group_row.?.count);
+    try std.testing.expectEqual(@as(usize, 1), workspace.host_rows.items.len);
+    h.click(workspace.host_rows.items[0].node);
+    try std.testing.expect(!workspace.selected_local);
+    try std.testing.expectEqual(@as(?usize, 0), workspace.selected_host);
+
+    // 5. Search filtering.
+    workspace.setSearch("本地");
+    h.frames();
+    try std.testing.expect(workspace.local_host_row != null);
+    try std.testing.expectEqual(@as(usize, 0), workspace.host_rows.items.len);
+    workspace.setSearch("local");
+    h.frames();
+    try std.testing.expect(workspace.local_host_row != null);
+    try std.testing.expectEqual(@as(usize, 0), workspace.host_rows.items.len);
+    workspace.setSearch("DB");
+    h.frames();
+    try std.testing.expect(workspace.local_host_row == null);
+    try std.testing.expectEqual(@as(usize, 1), workspace.host_rows.items.len);
+    workspace.setSearch("no-such-item-xyz");
+    h.frames();
+    try std.testing.expect(workspace.local_host_row == null);
+    try std.testing.expectEqual(@as(usize, 0), workspace.host_rows.items.len);
+    try std.testing.expectEqual(@as(usize, 0), workspace.group_headers.items.len);
+}

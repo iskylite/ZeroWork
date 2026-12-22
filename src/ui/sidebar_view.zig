@@ -592,7 +592,7 @@ pub const HostCallbacks = struct {
     chain: ?*const fn (*anyopaque) void = null,
 };
 pub const ForwardBadge = struct { port: ?u16, phase: @import("socks_background_model.zig").Phase };
-pub const HostData = struct { protocol: []const u8 = "SSH", supports_route: bool = true, icon: ?ui.SvgAsset = null, kind: @import("session_icon.zig").Kind = .terminal, name: []const u8, detail: []const u8, route: []const u8, hops: usize, online: bool, selected: bool = false, forward: ?ForwardBadge = null };
+pub const HostData = struct { local: bool = false, protocol: []const u8 = "SSH", supports_route: bool = true, icon: ?ui.SvgAsset = null, kind: @import("session_icon.zig").Kind = .terminal, name: []const u8, detail: []const u8, route: []const u8, hops: usize, online: bool, selected: bool = false, forward: ?ForwardBadge = null };
 pub const HostRow = struct {
     cx: *ui.Cx,
     node: *ui.Node,
@@ -627,7 +627,7 @@ pub const HostRow = struct {
         const connect_tint = try scope.createSignal(?ui.Color, T.current().accent_ink);
         const self = try scope.createState(HostRow, .{ .cx = cx, .node = undefined, .name = undefined, .trailing = undefined, .hops = data.hops, .icon_frame = undefined, .actions = undefined, .dot = undefined, .online_dot = undefined, .online = data.online, .forward = undefined, .forward_label = undefined, .selected = selected, .menu_open = menu_open, .base = base, .hover = hover, .callbacks = callbacks });
         const node = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = try scope.createText(data.name, .{}), .base_style = base, .hover_style = ui.BoxStyle{}, .on_click = cx.on(HostRow, self, HostRow.select), .on_event = onEvent, .event_context = @as(?*anyopaque, self) }).mount(scope, cx);
-        node.meta.ownership.meta.test_id = "sidebar.host";
+        node.meta.ownership.meta.test_id = if (data.local) "sidebar.local" else "sidebar.host";
         node.behavior.events.on_event_capture = captureStatusClick;
         node.behavior.events.capture_context = self;
         setFocusRing(node);
@@ -639,7 +639,7 @@ pub const HostRow = struct {
         self.icon_frame = icon_frame;
         self.dot = try ui.iconTint(cx, data.icon orelse @import("session_icon.zig").resolve(data.kind), ui.Color.WHITE, S.icon(S.host_icon_size));
         @import("session_icon.zig").refreshHostTint(self.dot);
-        self.dot.meta.ownership.meta.test_id = "sidebar.host.icon";
+        self.dot.meta.ownership.meta.test_id = if (data.local) "sidebar.local.icon" else "sidebar.host.icon";
         // The hop count is a red dot on the icon's top-right corner. The badge
         // is a sibling of the icon button so the button's rounded clip never
         // crops it, and its centre sits on the icon's diagonal.
@@ -683,13 +683,17 @@ pub const HostRow = struct {
         try icon_frame.appendChild(cx.allocator, hops_badge);
         const metadata = try ui.box(cx, .{ .width = .{ .grow = .{ .min = 0 } }, .flex_shrink = 1, .height = .{ .px = 20 }, .direction = .row, .align_items = .center, .gap = 6, .min_width = 0 }, .{});
         const name = try ui.text(cx, data.name, S.hostName(data.selected));
-        name.meta.ownership.meta.test_id = "sidebar.host.name";
+        name.meta.ownership.meta.test_id = if (data.local) "sidebar.local.name" else "sidebar.host.name";
         name.setStyleInline(cx.allocator, .{ .width = .{ .grow = .{ .min = 0 } }, .min_width = 0, .flex_shrink = 1, .overflow_hidden = true });
         self.name = name;
         try metadata.appendChild(cx.allocator, name);
-        const identity = try std.fmt.allocPrint(cx.allocator, "{s}\n{s}\n{s}", .{ data.name, data.detail, data.route });
+        const identity = if (data.route.len > 0)
+            try std.fmt.allocPrint(cx.allocator, "{s}\n{s}\n{s}", .{ data.name, data.detail, data.route })
+        else
+            try std.fmt.allocPrint(cx.allocator, "{s}\n{s}", .{ data.name, data.detail });
         defer cx.allocator.free(identity);
         const identity_hint = try mountHostHint(cx, scope, metadata, identity, node);
+        if (data.local) identity_hint.content.meta.ownership.meta.test_id = "sidebar.local.info";
         var metadata_viewport = S.titleViewport();
         metadata_viewport.height = .{ .px = 24 };
         identity_hint.wrapper.setStyleInline(cx.allocator, metadata_viewport);
@@ -697,18 +701,20 @@ pub const HostRow = struct {
         try content.appendChild(cx.allocator, identity_hint.wrapper);
         const trailing = try ui.box(cx, S.hostTrailing(), .{});
         self.trailing = trailing;
-        trailing.meta.ownership.meta.test_id = "sidebar.host.trailing";
+        trailing.meta.ownership.meta.test_id = if (data.local) "sidebar.local.trailing" else "sidebar.host.trailing";
         try content.appendChild(cx.allocator, trailing);
         self.forward = try ui.box(cx, .{ .width = .{ .px = S.forward_badge_width }, .height = .{ .px = 20 }, .direction = .row, .align_items = .center, .justify = .end, .flex_shrink = 0, .display = .none }, .{});
-        self.forward.meta.ownership.meta.test_id = "sidebar.host.background";
+        self.forward.meta.ownership.meta.test_id = if (data.local) "sidebar.local.background" else "sidebar.host.background";
         self.forward_label = try ui.text(cx, "", S.text(9, 500, true));
         self.forward_label.setStyleInline(cx.allocator, .{ .width = .fill(), .min_width = 0 });
         try self.forward.appendChild(cx.allocator, self.forward_label);
         try trailing.appendChild(cx.allocator, self.forward);
         const actions = try ui.box(cx, S.hostConnect(), .{});
         self.actions = actions;
-        const connect_button = try iconButtonWithSize(cx, scope, "play", "新标签连接", "sidebar.host.connect", S.action(S.host_connect_size), 13, connect_tint, hover, cx.on(HostRow, self, HostRow.connect), swallowDoubleClick);
-        const connect_hint = try mountHint(cx, scope, connect_button, "新标签连接", .right, null);
+        const connect_label = if (data.local) "打开本地终端" else "新标签连接";
+        const connect_id = if (data.local) "sidebar.local.connect" else "sidebar.host.connect";
+        const connect_button = try iconButtonWithSize(cx, scope, "play", connect_label, connect_id, S.action(S.host_connect_size), 13, connect_tint, hover, cx.on(HostRow, self, HostRow.connect), swallowDoubleClick);
+        const connect_hint = try mountHint(cx, scope, connect_button, connect_label, .right, null);
         try actions.appendChild(cx.allocator, connect_hint.wrapper);
         // A pending hover timer may fire after the context menu opens.
         // Keep all hints for this row closed until the menu releases it.
@@ -727,7 +733,7 @@ pub const HostRow = struct {
         }
         try trailing.appendChild(cx.allocator, actions);
         self.online_dot = try ui.box(cx, S.status(true), .{});
-        self.online_dot.meta.ownership.meta.test_id = "sidebar.host.online";
+        self.online_dot.meta.ownership.meta.test_id = if (data.local) "sidebar.local.online" else "sidebar.host.online";
         try trailing.appendChild(cx.allocator, self.online_dot);
         const hovered = try ui.hooks.useHover(scope, node);
         const name_hover = try ui.hooks.useHover(scope, identity_hint.trigger);

@@ -462,6 +462,8 @@ pub const Workspace = struct {
     sidebar_scope: ?*ui.Scope = null,
     sidebar_chrome: ?*sidebar_view.View = null,
     default_group_row: ?*sidebar_view.GroupRow = null,
+    local_host_row: ?*sidebar_view.HostRow = null,
+    selected_local: bool = false,
     default_group_collapsed: bool = false,
     default_group_forced_open: bool = false,
     host_rows: std.ArrayList(HostRow) = .empty,
@@ -680,6 +682,7 @@ pub const Workspace = struct {
         self.sidebar_scope = null; // child scopes already disposed by parent
         self.sidebar_chrome = null;
         self.default_group_row = null;
+        self.local_host_row = null;
         self.tab_scope = null; // child scopes already disposed by parent before this cleanup
         self.rename_editor = null;
         if (self.poll_hook) |hook| {
@@ -763,6 +766,7 @@ pub const Workspace = struct {
         const cell: *ClickCtx = @ptrCast(@alignCast(raw));
         const id = cell.host_id orelse return;
         const index = cell.workspace.identities.hostIndex(id) orelse return;
+        cell.workspace.selected_local = false;
         cell.workspace.selected_host = index;
         cell.workspace.refreshSelection();
     }
@@ -781,6 +785,7 @@ pub const Workspace = struct {
             .mouse_down => |mouse| {
                 if (mouse.button == .right) {
                     self.logHostSelection(index, "right-click menu");
+                    self.selected_local = false;
                     self.selected_host = index;
                     self.refreshSelection();
                     const node = cell.node orelse return .ignored;
@@ -792,6 +797,7 @@ pub const Workspace = struct {
             .click => |click| {
                 if (click.button != .left) return .handled;
                 self.logHostSelection(index, "click select");
+                self.selected_local = false;
                 self.selected_host = index;
                 self.refreshSelection();
                 return .handled;
@@ -799,6 +805,7 @@ pub const Workspace = struct {
             .double_click => |click| {
                 if (click.button != .left) return .ignored;
                 self.logHostSelection(index, "double-click connect");
+                self.selected_local = false;
                 self.selected_host = index;
                 self.refreshSelection();
                 self.openSession(index) catch |err| self.statusFailure(@errorName(err));
@@ -1255,6 +1262,7 @@ pub const Workspace = struct {
             self.default_group_collapsed = row.collapsed;
         };
         self.default_group_row = null;
+        self.local_host_row = null;
         // End focus/hover while handlers still own their scope. The rows below
         // are rebuilt only after the originating event has returned.
         for (self.sidebar_list.children.items) |child| self.cx.invalidateReferencesTo(child);
@@ -1292,8 +1300,10 @@ pub const Workspace = struct {
                 count += 1;
                 if (self.sidebarMatches(index, query)) try matches.append(self.allocator, index);
             };
+            const show_local = group == null and sidebarLocalMatches(query);
+            if (group == null) count += 1;
             if (group == null and count == 0 and (self.registry.hosts.len == 0 or query.len > 0)) continue;
-            if (query.len > 0 and matches.items.len == 0 and !matchesFold(if (group) |value| value.name else "默认分组", query)) continue;
+            if (query.len > 0 and matches.items.len == 0 and !show_local and !matchesFold(if (group) |value| value.name else "默认分组", query)) continue;
             const section = try sidebar_view.GroupRow.mount(self.cx, scope, .{
                 .reference = if (group) |value| .{ .id = value.group_id, .revision = value.revision } else null,
                 .name = if (group) |value| value.name else "默认分组",
@@ -1314,6 +1324,24 @@ pub const Workspace = struct {
                     break;
                 }
             };
+            if (show_local) {
+                const row = try sidebar_view.HostRow.mount(self.cx, scope, .{
+                    .local = true,
+                    .protocol = "local",
+                    .supports_route = false,
+                    .kind = .local,
+                    .name = "本地终端",
+                    .detail = "本机 · zsh",
+                    .route = "",
+                    .hops = 0,
+                    .online = self.localOnline(),
+                    .selected = self.selected_local,
+                }, .{ .context = self, .select = onSidebarLocalSelect, .connect = onSidebarLocalConnect, .menu = onSidebarLocalMenu });
+                const holder = try ui.box(self.cx, .{ .width = .fill(), .min_width = 0, .direction = .column, .flex_shrink = 0 }, .{});
+                try holder.appendChild(self.allocator, row.node);
+                try section.members.appendChild(self.allocator, holder);
+                self.local_host_row = row;
+            }
             for (matches.items) |index| {
                 const host = self.registry.hosts[index];
                 const context = try self.newClickCtx(index);
@@ -1441,6 +1469,9 @@ pub const Workspace = struct {
         const host = self.registry.hosts[index];
         return query.len == 0 or matchesFold(host.name, query) or matchesFold(host.host, query) or matchesFold(host.group orelse "", query);
     }
+    fn sidebarLocalMatches(query: []const u8) bool {
+        return query.len == 0 or matchesFold("本地终端", query) or matchesFold("local terminal", query) or matchesFold("zsh", query) or matchesFold("本机", query) or matchesFold("默认分组", query);
+    }
     const SidebarRoute = struct { text: []const u8, hops: usize = 0, supported: bool = false };
 
     fn sidebarRoute(self: *Workspace, host: hosts_mod.HostConfig) !SidebarRoute {
@@ -1488,15 +1519,36 @@ pub const Workspace = struct {
         const run = cell.workspace.menu_bridge.host_action orelse return;
         run(cell.workspace.menu_bridge.context, index, action);
     }
+    fn onSidebarLocalSelect(raw: *anyopaque) void {
+        const self: *Workspace = @ptrCast(@alignCast(raw));
+        self.selected_local = true;
+        self.selected_host = null;
+        self.refreshSelection();
+    }
+    fn onSidebarLocalConnect(raw: *anyopaque) void {
+        const self: *Workspace = @ptrCast(@alignCast(raw));
+        self.selected_local = true;
+        self.selected_host = null;
+        self.refreshSelection();
+        self.newLocalSession(null) catch |err| self.statusFailure(@errorName(err));
+    }
+    fn onSidebarLocalMenu(raw: *anyopaque, _: *ui.Node) void {
+        const self: *Workspace = @ptrCast(@alignCast(raw));
+        self.selected_local = true;
+        self.selected_host = null;
+        self.refreshSelection();
+    }
     fn onSidebarSelect(raw: *anyopaque) void {
         const cell: *ClickCtx = @ptrCast(@alignCast(raw));
         const index = sidebarIndex(cell) orelse return;
+        cell.workspace.selected_local = false;
         cell.workspace.selected_host = index;
         cell.workspace.refreshSelection();
     }
     fn onSidebarConnect(raw: *anyopaque) void {
         const cell: *ClickCtx = @ptrCast(@alignCast(raw));
         const index = sidebarIndex(cell) orelse return;
+        cell.workspace.selected_local = false;
         cell.workspace.selected_host = index;
         cell.workspace.refreshSelection();
         cell.workspace.newSession(index) catch |err| cell.workspace.statusFailure(@errorName(err));
@@ -1504,6 +1556,7 @@ pub const Workspace = struct {
     fn onSidebarMenu(raw: *anyopaque, node: *ui.Node) void {
         const cell: *ClickCtx = @ptrCast(@alignCast(raw));
         const index = sidebarIndex(cell) orelse return;
+        cell.workspace.selected_local = false;
         cell.workspace.selected_host = index;
         cell.workspace.refreshSelection();
         cell.workspace.menu_bridge.fireHost(.host_right_click, index, node.globalRect());
@@ -1557,6 +1610,13 @@ pub const Workspace = struct {
         return null;
     }
 
+    pub fn localOnline(self: *const Workspace) bool {
+        for (self.tabs.items) |tab| {
+            if (tab.local and !tab.archived and groupConnectionState(tab) == .online) return true;
+        }
+        return false;
+    }
+
     pub fn hostOnline(self: *Workspace, host_index: usize) bool {
         const host_id = self.identities.hostAt(host_index) orelse return false;
         for (self.tabs.items) |tab| {
@@ -1566,6 +1626,7 @@ pub const Workspace = struct {
     }
 
     fn refreshSelection(self: *Workspace) void {
+        if (self.local_host_row) |row| row.setSelected(self.selected_local);
         for (self.host_rows.items) |row| row.view.setSelected(self.selected_host == row.host_index);
         self.cx.requestRedraw();
     }
@@ -7256,6 +7317,7 @@ pub const Workspace = struct {
             const workspace = hook.workspace;
             if (workspace.shutting_down) return .done;
             workspace.pollHostKeyConfirm();
+            if (workspace.local_host_row) |row| row.setOnline(workspace.localOnline());
             for (workspace.host_rows.items) |row| row.view.setOnline(workspace.hostOnline(row.host_index));
             workspace.drainResults();
             workspace.pollSessionOs();

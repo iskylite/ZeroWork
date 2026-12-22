@@ -17208,11 +17208,10 @@ const AppNavHost = struct {
         self.syncRailToggle(!self.quick.sidebar.collapsed and self.host_sidebar_allowed or self.workspace_rail_visible);
 
         if (self.workspace) |workspace| {
-            const no_hosts = workspace.registry.hosts.len == 0 and workspace.registry.groups.len == 0;
-            if (workspace.sidebar_chrome) |sidebar| sidebar.setSearchAvailable(workspace.registry.hosts.len != 0);
+            if (workspace.sidebar_chrome) |sidebar| sidebar.setSearchAvailable(true);
             if (self.title_controls) |controls| controls.setDisplay(.flex);
-            if (self.sidebar_full) |full| full.setDisplay(if (no_hosts) .none else .flex);
-            if (self.sidebar_empty) |empty| empty.setDisplay(if (no_hosts) .flex else .none);
+            if (self.sidebar_full) |full| full.setDisplay(.flex);
+            if (self.sidebar_empty) |empty| empty.setDisplay(.none);
             const has_session = workspace.active_tab != null or workspace.active_group_view != null;
             if (self.chrome.transfer_badge) |badge| {
                 const count = if (self.transfer_host) |transfer| transfer.unreadTransferCount() else 0;
@@ -19575,10 +19574,9 @@ fn mountSidebar(cx: *ui.Cx, scope: *ui.Scope, p: Palette, workspace: *ws.Workspa
     nav_host.sidebar_full = view.full;
     nav_host.sidebar_empty = view.empty;
     nav_host.chrome.sidebar_search_input = view.search;
-    view.setSearchAvailable(workspace.registry.hosts.len != 0);
-    const empty = workspace.registry.hosts.len == 0 and workspace.registry.groups.len == 0;
-    view.full.setDisplay(if (empty) .none else .flex);
-    view.empty.setDisplay(if (empty) .flex else .none);
+    view.setSearchAvailable(true);
+    view.full.setDisplay(.flex);
+    view.empty.setDisplay(.none);
     return view.root;
 }
 
