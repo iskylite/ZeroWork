@@ -31,8 +31,8 @@ pub const View = struct {
     crossfade: motion.Reveal = .{ .enter_ms = 650, .exit_ms = 650, .easing = .sine_in_out },
     crossfading: bool = false,
     group_paints: std.ArrayList(*ui.Node) = .empty,
-    shell_sources: [5]?*ui.Node = @splat(null),
-    shell_paints: [5]?*ui.Node = @splat(null),
+    shell_sources: [6]?*ui.Node = @splat(null),
+    shell_paints: [6]?*ui.Node = @splat(null),
     terminal_p3_backing: ?ui.Color = null,
 
     pub fn mount(cx: *ui.Cx, scope: *ui.Scope) !*View {
@@ -73,6 +73,16 @@ pub const View = struct {
     pub fn bindLocalStatus(self: *View, source: *ui.Node) !void {
         try self.bindShellSource(4, source);
     }
+    /// Docked AI assistant card shares the content card's canvas tint and blur
+    /// while attached to the dock slot, without affecting its floating mode.
+    pub fn bindAiDock(self: *View, slot: *ui.Node) !void {
+        self.shell_sources[5] = slot;
+        slot.addBeforeRenderScoped(clearDockedCardFill, .self);
+        const fill = try ui.box(self.cx, .{ .position = .absolute, .hit_behavior = .pass_through }, .{});
+        fill.meta.ownership.meta.test_id = "appearance.canvas.card";
+        try self.veil.appendChild(self.cx.allocator, fill);
+        self.shell_paints[5] = fill;
+    }
     fn bindShellSource(self: *View, index: usize, source: *ui.Node) !void {
         self.shell_sources[index] = source;
         source.addBeforeRenderScoped(clearShellFill, .self);
@@ -105,6 +115,11 @@ pub const View = struct {
     fn clearShellFill(node: *ui.Node) void {
         // Retained theme and status hooks may repaint between layout and render.
         if (node.getBackground().a != 0) node.setBackground(ui.Color.TRANSPARENT);
+    }
+    fn clearDockedCardFill(slot: *ui.Node) void {
+        for (slot.children.items) |child| {
+            if (child.getBackground().a != 0) child.setBackground(ui.Color.TRANSPARENT);
+        }
     }
     fn syncShell(raw: *anyopaque, _: u8, _: bool) ui.AfterLayoutResult {
         const self: *View = @ptrCast(@alignCast(raw));
@@ -151,7 +166,7 @@ pub const View = struct {
             const rect = source.globalRect();
             const wide = if (index == 2) self.terminal_p3_backing else null;
             // Leave the gaps and rounded corners open to the window background.
-            var visible = rect.w > 0 and rect.h > 0 and index != 0 and !(index == 2 and group != null);
+            var visible = rect.w > 0 and rect.h > 0 and index != 0 and !(index == 2 and group != null) and !(index == 5 and source.children.items.len == 0);
             var ancestor: ?*ui.Node = source;
             while (ancestor) |node| : (ancestor = node.parent) {
                 if (node.style.display == .none) visible = false;
@@ -173,11 +188,12 @@ pub const View = struct {
             }
             // The terminal content area is the only fill that owns the card's
             // base color; its P3 backing replaces the palette terminal color.
-            const color = wide orelse (if (index == 2) theme.baseColors().terminal else theme.baseColors().surface_1).withAlpha(255);
+            const color = wide orelse (if (index == 2 or index == 5) theme.baseColors().terminal else theme.baseColors().surface_1).withAlpha(255);
             fill.setPaintDisplayP3(wide != null);
             if (!ui.Color.eql(fill.getBackground(), color)) fill.setBackground(color);
-            if (fill.style.effectiveRadius() != source.style.effectiveRadius()) fill.setStyle(self.cx.allocator, .corner_radius, .{ .all = source.style.effectiveRadius() });
-            if (source.getBackground().a != 0) source.setBackground(ui.Color.TRANSPARENT);
+            const radius = if (index == 5 and source.children.items.len != 0) source.children.items[0].style.effectiveRadius() else source.style.effectiveRadius();
+            if (fill.style.effectiveRadius() != radius) fill.setStyle(self.cx.allocator, .corner_radius, .{ .all = radius });
+            if (index == 5) clearDockedCardFill(source) else if (source.getBackground().a != 0) source.setBackground(ui.Color.TRANSPARENT);
         }
         if (self.crossfading) {
             const frame = self.crossfade.step(self.cx, true);
@@ -655,4 +671,44 @@ test "background rotation crossfades outgoing and incoming image layers cleanly"
     try std.testing.expect(!view.isCrossfading());
     try std.testing.expectEqual(@as(f32, 1), view.images.getOpacity());
     try std.testing.expectEqual(.none, view.outgoing_images.style.display);
+}
+
+test "docked AI card shares content canvas fill and releases it when detached to float" {
+    const cx = try ui.Cx.init(std.testing.allocator, std.testing.io);
+    defer cx.deinit();
+    const scope = try ui.Scope.init(std.testing.allocator, null, cx.owner);
+    defer scope.dispose();
+    cx.setViewport(1200, 800);
+    const root = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+    cx.root = root;
+    const view = try View.mount(cx, scope);
+    try root.appendChild(cx.allocator, view.root);
+    const dock_slot = try ui.box(cx, .{ .width = .{ .px = 420 }, .height = .{ .px = 700 } }, .{});
+    try root.appendChild(cx.allocator, dock_slot);
+    const ai_styles = @import("ai_assistant_styles.zig");
+    const ai_card = try ui.box(cx, ai_styles.panel(cx.tokens), .{});
+    try dock_slot.appendChild(cx.allocator, ai_card);
+    ai_styles.dockMaterial(cx, ai_card);
+    try view.bindAiDock(dock_slot);
+    try std.testing.expectEqual(theme.contentCardGlass(), ai_card.style.glass_params().?);
+
+    for (0..2) |_| {
+        cx.layout();
+        _ = View.syncShell(view, 0, false);
+    }
+    try std.testing.expectEqual(.flex, view.shell_paints[5].?.style.display);
+    try std.testing.expectEqual(theme.baseColors().terminal.withAlpha(255), view.shell_paints[5].?.getBackground());
+    try std.testing.expectEqual(theme.radius.card(), view.shell_paints[5].?.style.effectiveRadius());
+    try std.testing.expectEqual(@as(u8, 0), ai_card.getBackground().a);
+
+    // Detaching the card back to floating mode stops clearing its fill and hides the canvas paint.
+    dock_slot.removeChild(ai_card);
+    try root.appendChild(cx.allocator, ai_card);
+    ai_styles.panelMaterial(cx, ai_card, false);
+    for (0..2) |_| {
+        cx.layout();
+        _ = View.syncShell(view, 0, false);
+    }
+    try std.testing.expectEqual(.none, view.shell_paints[5].?.style.display);
+    try std.testing.expectEqual(theme.current().overlay, ai_card.getBackground());
 }

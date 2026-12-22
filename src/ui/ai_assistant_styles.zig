@@ -33,9 +33,10 @@ pub fn dockMaterial(cx: *ui.Cx, node: *ui.Node) void {
     }
     const c = theme.current();
     const shell = @import("shell_styles.zig");
+    const opacity: u8 = @intCast((@as(u16, c.surface_1.a) * 235 + 127) / 255);
     node.setStyleInline(cx.allocator, .{
-        .background = c.surface_1,
-        .glass = theme.sidebarGlass(),
+        .background = c.terminal.withAlpha(opacity),
+        .glass = theme.contentCardGlass(),
         .border = shell.workspaceBorder(),
         .inset_shadow = shell.cardHighlight(),
         .shadows = ui.ShadowList.of(&.{shell.workspaceShadow()}),

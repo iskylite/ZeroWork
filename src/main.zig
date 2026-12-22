@@ -20386,6 +20386,7 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
 
     const status_bar = try mountStatusBar(cx, scope, p, status_text);
     try background_view.bindShell(.{ title_bar, sidebar, terminal_area, status_bar.bar });
+    try background_view.bindAiDock(ai_dock.card_slot);
     // The workspace routes live grid dimensions into this label.
     workspace.grid_node = status_bar.grid;
     nav_host.session_details = status_bar.details;
