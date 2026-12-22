@@ -5,7 +5,7 @@ pub fn dialog() ui.BoxStyle {
     value.width = .{ .px = 480 };
     value.height = .{ .px = 184 };
     value.padding = .{};
-    value.border = .{ .radius = 14 };
+    value.border = .{ .radius = theme.radius.dialog };
     value.overflow_hidden = true;
     return value;
 }

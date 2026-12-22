@@ -6268,7 +6268,7 @@ const View = struct {
             .exit_transition = .scale_fade,
         }).mount(scope, cx);
         modal.dialog.meta.ownership.meta.test_id = "notes.read-only.import-choice";
-        modal.dialog.setStyleInline(cx.allocator, .{ .border = .{ .radius = 14 } });
+        modal.dialog.setStyleInline(cx.allocator, .{ .border = .{ .radius = S.theme.radius.dialog } });
         // The dialog keeps its mount-time fill, so publications repaint it here.
         try scope.createEffect(.{ .dialog = modal.dialog, .publication = try cx.themeSignal(scope) }, struct {
             fn paint(ctx: anytype) void {

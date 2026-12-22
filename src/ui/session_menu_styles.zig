@@ -3,7 +3,7 @@ pub const theme = @import("app_theme.zig");
 pub const width: f32 = 240;
 pub const row_height: f32 = 32;
 pub fn panel() ui.BoxStyle {
-    return .{ .width = .{ .px = width }, .height = .{ .fit = .{} }, .direction = .column, .gap = 0, .padding = .{ .left = 6, .right = 6, .top = 7, .bottom = 7 }, .background = theme.current().overlay, .glass = theme.popoverGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 11 }, .shadow = .{ .blur = 24, .offset_y = 8, .color = theme.current().shadow }, .overflow_hidden = true };
+    return .{ .width = .{ .px = width }, .height = .{ .fit = .{} }, .direction = .column, .gap = 0, .padding = .{ .left = 6, .right = 6, .top = 7, .bottom = 7 }, .background = theme.current().overlay, .glass = theme.popoverGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = theme.radius.popover }, .shadow = .{ .blur = 24, .offset_y = 8, .color = theme.current().shadow }, .overflow_hidden = true };
 }
 pub fn menuPanel(has_more: bool) ui.BoxStyle {
     var style = panel();

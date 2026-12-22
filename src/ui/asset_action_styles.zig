@@ -16,7 +16,7 @@ pub fn height(step: Step) f32 {
     };
 }
 pub fn panel(h: f32) ui.BoxStyle {
-    return .{ .width = .{ .px = width }, .height = .{ .px = h }, .direction = .column, .padding = .{}, .gap = 0, .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 13 }, .shadow = theme.floatingPaneShadow() };
+    return .{ .width = .{ .px = width }, .height = .{ .px = h }, .direction = .column, .padding = .{}, .gap = 0, .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = theme.radius.dialog }, .shadow = theme.floatingPaneShadow() };
 }
 pub fn header() ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .px = 46 }, .direction = .row, .align_items = .center, .gap = 8, .padding = .{ .left = 16, .right = 16 }, .flex_shrink = 0 };

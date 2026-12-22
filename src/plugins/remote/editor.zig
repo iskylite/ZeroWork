@@ -3260,7 +3260,7 @@ fn mountIdentity(w: *RemoteEditor) !*ui.Node {
     w.copy_body = copy_modal.body;
     copy_modal.overlay.meta.ownership.meta.test_id = "wizard.copy.overlay";
     copy_modal.dialog.meta.ownership.meta.test_id = "wizard.copy.dialog";
-    copy_modal.dialog.setStyleInline(w.alloc, .{ .width = .{ .px = 440 }, .height = .{ .fit = .{} }, .max_height = 320, .padding = .{}, .gap = 0, .direction = .column, .overflow_hidden = true, .border = .{ .radius = 14 } });
+    copy_modal.dialog.setStyleInline(w.alloc, .{ .width = .{ .px = 440 }, .height = .{ .fit = .{} }, .max_height = 320, .padding = .{}, .gap = 0, .direction = .column, .overflow_hidden = true, .border = .{ .radius = S.theme.radius.dialog } });
     copy_modal.body.setStyleInline(w.alloc, .{ .width = .fill(), .height = .{ .fit = .{} }, .padding = .{}, .gap = 0, .direction = .column });
     const copy_head = try ui.box(cx, S.copyHeader(), .{});
     try copy_head.appendChild(w.alloc, try ui.text(cx, "从已有主机复制", S.text(13, 700, false)));

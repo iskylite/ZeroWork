@@ -128,7 +128,7 @@ pub fn floatingCard(width: f32, height: f32, inset: ui.Inset) ui.BoxStyle {
         .z_index = 2,
         .background = theme.current().overlay,
         .glass = theme.popoverGlass(),
-        .border = .{ .radius = 12, .width = theme.glassRimWidth(), .color = theme.glassRim() },
+        .border = .{ .radius = theme.radius.popover, .width = theme.glassRimWidth(), .color = theme.glassRim() },
         .shadow = theme.floatingShadow(),
     };
 }
@@ -158,7 +158,7 @@ pub fn floatingSurface() ui.BoxStyle {
     return .{
         .background = theme.current().overlay,
         .glass = theme.floatingPaneGlass(),
-        .border = .{ .radius = 14, .width = theme.glassRimWidth(), .color = theme.glassRim() },
+        .border = .{ .radius = theme.radius.dialog, .width = theme.glassRimWidth(), .color = theme.glassRim() },
         .shadow = theme.floatingPaneShadow(),
     };
 }

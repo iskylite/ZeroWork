@@ -10,7 +10,7 @@ pub const fixed_height: f32 = 28 + 26 + 2 * 9 + @import("theme_browser.zig").fix
 
 pub fn panel() ui.BoxStyle {
     const c = theme.current();
-    return .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .padding = ui.Padding.all(14), .background = c.overlay, .glass = theme.popoverGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 12 }, .shadow = .{ .offset_y = 24, .blur = 32, .color = c.shadow }, .overflow_hidden = true };
+    return .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .padding = ui.Padding.all(14), .background = c.overlay, .glass = theme.popoverGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = theme.radius.popover }, .shadow = .{ .offset_y = 24, .blur = 32, .color = c.shadow }, .overflow_hidden = true };
 }
 pub fn content() ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .gap = 9, .min_height = 0 };
@@ -57,7 +57,7 @@ pub fn icon(size: f32) ui.Style {
 }
 pub fn fade() ui.BoxStyle {
     const c = theme.current();
-    return .{ .width = .fill(), .height = .{ .px = 72 }, .position = .absolute, .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 }, .right = .{ .px = 0 } }, .gradient = .{ .from = c.well_border.withAlpha(48), .to = ui.Color.lerp(c.surface_1, c.overlay, 0.6) }, .border = .{ .radius = 12 }, .hit_behavior = .pass_through, .z_index = -1 };
+    return .{ .width = .fill(), .height = .{ .px = 72 }, .position = .absolute, .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 }, .right = .{ .px = 0 } }, .gradient = .{ .from = c.well_border.withAlpha(48), .to = ui.Color.lerp(c.surface_1, c.overlay, 0.6) }, .border = .{ .radius = theme.radius.popover }, .hit_behavior = .pass_through, .z_index = -1 };
 }
 pub fn scrollHint(left: f32) ui.BoxStyle {
     return .{ .width = .{ .px = 12 }, .height = .{ .px = 12 }, .position = .absolute, .inset = .{ .left = .{ .px = left }, .bottom = .{ .px = 0 } }, .hit_behavior = .pass_through };

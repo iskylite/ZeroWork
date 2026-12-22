@@ -102,7 +102,7 @@ fn find(node: *ui.Node, id: u32) ?*ui.Node {
     return null;
 }
 fn panel() ui.BoxStyle {
-    return .{ .width = .{ .px = 344 }, .height = .{ .fit = .{} }, .direction = .column, .padding = ui.Padding.all(16), .background = theme.current().overlay, .glass = theme.popoverGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 12 }, .shadow = .{ .blur = 24, .offset_y = 8, .color = theme.current().shadow } };
+    return .{ .width = .{ .px = 344 }, .height = .{ .fit = .{} }, .direction = .column, .padding = ui.Padding.all(16), .background = theme.current().overlay, .glass = theme.popoverGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = theme.radius.popover }, .shadow = .{ .blur = 24, .offset_y = 8, .color = theme.current().shadow } };
 }
 
 fn titleStyle(_: *const ui.ThemeTokens) ui.TextStyle {

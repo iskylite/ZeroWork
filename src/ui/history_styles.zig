@@ -5,7 +5,7 @@ const theme = @import("app_theme.zig");
 pub const row_height: f32 = 66;
 pub const row_gap: f32 = 0;
 pub fn card() ui.BoxStyle {
-    return .{ .position = .absolute, .inset = .{ .right = .{ .px = 12 }, .top = .{ .px = 50 } }, .width = .{ .px = 480 }, .padding = .{ .left = 16, .right = 16, .top = 12, .bottom = 12 }, .direction = .column, .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .shadow = theme.floatingPaneShadow(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 12 }, .hit_behavior = .@"opaque", .overflow = .hidden, .flex_shrink = 0 };
+    return .{ .position = .absolute, .inset = .{ .right = .{ .px = 12 }, .top = .{ .px = 50 } }, .width = .{ .px = 480 }, .padding = .{ .left = 16, .right = 16, .top = 12, .bottom = 12 }, .direction = .column, .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .shadow = theme.floatingPaneShadow(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = theme.radius.dialog }, .hit_behavior = .@"opaque", .overflow = .hidden, .flex_shrink = 0 };
 }
 pub fn header() ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .px = 24 }, .direction = .row, .align_items = .center, .margin = .{ .bottom = 12 }, .gap = 8, .flex_shrink = 0 };

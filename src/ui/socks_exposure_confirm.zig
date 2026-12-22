@@ -259,7 +259,7 @@ pub const View = struct {
 /// Floating pane shell: shared pane glass, 14pt radius and pane shadow. Republished
 /// from the theme publication so a palette switch repaints this dialog in place.
 fn shellStyle() ui.BoxStyle {
-    return .{ .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 14 }, .shadow = theme.floatingPaneShadow() };
+    return .{ .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = theme.radius.dialog }, .shadow = theme.floatingPaneShadow() };
 }
 
 /// Action recipe; the danger fill keeps a readable ink on every imported palette.

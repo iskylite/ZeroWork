@@ -19,7 +19,7 @@ pub fn height(mode: Mode) f32 {
     };
 }
 pub fn panel(mode: Mode, size: ui.Size, natural: f32) ui.BoxStyle {
-    return .{ .width = .{ .px = @min(width(mode), @max(0, size.width - 16)) }, .height = .{ .px = @min((if (natural > 0) natural + chrome_height + 8 else height(mode)), @max(0, size.height - 16)) }, .direction = .column, .padding = .{}, .gap = 0, .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .shadow = theme.floatingPaneShadow(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 14 }, .overflow_hidden = true, .flex_shrink = 0 };
+    return .{ .width = .{ .px = @min(width(mode), @max(0, size.width - 16)) }, .height = .{ .px = @min((if (natural > 0) natural + chrome_height + 8 else height(mode)), @max(0, size.height - 16)) }, .direction = .column, .padding = .{}, .gap = 0, .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .shadow = theme.floatingPaneShadow(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = theme.radius.dialog }, .overflow_hidden = true, .flex_shrink = 0 };
 }
 pub fn form() ui.BoxStyle {
     return .{ .width = .fill(), .height = .fill(), .min_height = 0, .direction = .column, .padding = .{}, .gap = 0 };
@@ -27,7 +27,7 @@ pub fn form() ui.BoxStyle {
 // 321:851447/449: 72px theme-derived topfade and centered 32×3 grip at y7.
 pub fn fade() ui.BoxStyle {
     const c = theme.current();
-    return .{ .width = .fill(), .height = .{ .px = 72 }, .position = .absolute, .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 } }, .gradient = .{ .from = c.well_border.withAlpha(48), .to = c.well_border.withAlpha(0) }, .border = .{ .radius = 14 }, .hit_behavior = .pass_through };
+    return .{ .width = .fill(), .height = .{ .px = 72 }, .position = .absolute, .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 } }, .gradient = .{ .from = c.well_border.withAlpha(48), .to = c.well_border.withAlpha(0) }, .border = .{ .radius = theme.radius.dialog }, .hit_behavior = .pass_through };
 }
 pub fn gripRow() ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .px = 3 }, .position = .absolute, .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 7 } }, .align_items = .center, .justify = .center, .hit_behavior = .pass_through };

@@ -281,7 +281,7 @@ pub const ProviderView = struct {
         }
         self.render_scope = try self.scope.childScope();
         const count = self.controller.model.value.ai.provider_count;
-        self.root.setStyleInline(self.cx.allocator, .{ .background = S.theme.settingsCard(), .border = .{ .radius = 11 }, .gap = 0, .min_width = 0 });
+        self.root.setStyleInline(self.cx.allocator, .{ .background = S.theme.settingsCard(), .border = .{ .radius = S.theme.radius.inset_card }, .gap = 0, .min_width = 0 });
         const heading = try ui.box(self.cx, .{ .width = .fill(), .height = .{ .px = 64 }, .direction = .row, .padding = .{ .left = 16, .right = 16, .top = 16, .bottom = 10 }, .gap = 10, .align_items = .center, .flex_shrink = 0, .min_width = 0 }, .{});
         try heading.appendChild(self.cx.allocator, try ui.iconTint(self.cx, ui.icons.sparkles, S.theme.current().accent_ink, .{ .width = .{ .px = 16 }, .height = .{ .px = 16 }, .flex_shrink = 0 }));
         const description = try ui.box(self.cx, .{ .width = .fill(), .flex = 1, .direction = .column, .gap = 2, .min_width = 0 }, .{});

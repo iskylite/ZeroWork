@@ -13,7 +13,7 @@ pub fn card(t: *const ui.ThemeTokens) ui.BoxStyle {
     style.padding = .all(16);
     style.gap = 12;
     style.background = theme.settingsCard();
-    style.border = .{ .width = 0, .radius = 11 };
+    style.border = .{ .width = 0, .radius = theme.radius.inset_card };
     return style;
 }
 pub fn row(_: *const ui.ThemeTokens) ui.BoxStyle {

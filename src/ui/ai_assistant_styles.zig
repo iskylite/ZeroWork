@@ -4,7 +4,7 @@ const theme = @import("app_theme.zig");
 const float = @import("../ai/float_model.zig");
 pub const ButtonStyle = @FieldType(ui.widgets.ControlShellConfig, "style");
 pub fn panel(_: *const ui.ThemeTokens) ui.BoxStyle {
-    return .{ .hit_behavior = .@"opaque", .width = .{ .px = 600 }, .height = .{ .px = float.default_height }, .direction = .column, .padding = ui.Padding.all(1), .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 14 }, .shadow = theme.floatingPaneShadow(), .overflow = .hidden, .overflow_hidden = true };
+    return .{ .hit_behavior = .@"opaque", .width = .{ .px = 600 }, .height = .{ .px = float.default_height }, .direction = .column, .padding = ui.Padding.all(1), .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = theme.radius.dialog }, .shadow = theme.floatingPaneShadow(), .overflow = .hidden, .overflow_hidden = true };
 }
 /// The same retained panel moves between a floating overlay and an inline
 /// workspace page. Move its *material role* with it; otherwise the material
@@ -22,7 +22,7 @@ pub fn panelMaterial(cx: *ui.Cx, node: *ui.Node, embedded: bool) void {
         node.setStyleInline(cx.allocator, .{ .background = theme.current().surface_1, .border_width = 0, .shadows = ui.ShadowList.of(&.{}), .shadow = .{ .color = ui.Color.TRANSPARENT } });
     } else {
         layers.card(node, .overlay);
-        node.setStyleInline(cx.allocator, .{ .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 14 }, .shadows = ui.ShadowList.of(&.{theme.floatingPaneShadow()}) });
+        node.setStyleInline(cx.allocator, .{ .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = theme.radius.dialog }, .shadows = ui.ShadowList.of(&.{theme.floatingPaneShadow()}) });
     }
 }
 pub fn dockMaterial(cx: *ui.Cx, node: *ui.Node) void {
@@ -35,7 +35,7 @@ pub fn dockMaterial(cx: *ui.Cx, node: *ui.Node) void {
     node.setStyleInline(cx.allocator, .{
         .background = c.surface_1,
         .glass = theme.sidebarGlass(),
-        .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = if (theme.density() == .compact) 10 else 14 },
+        .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = theme.radius.card() },
         .shadows = ui.ShadowList.of(&.{.{ .blur = 8, .offset_y = 3, .color = c.shadow }}),
     });
 }
@@ -155,7 +155,7 @@ pub fn noticeText(_: *const ui.ThemeTokens) ui.TextStyle {
     return .{ .font_size = 11, .line_height = 18.0 / 11.0, .wrap = .word, .color = theme.current().fg_2 };
 }
 pub fn composer(_: *const ui.ThemeTokens) ui.BoxStyle {
-    return .{ .width = .fill(), .height = .{ .px = 90 }, .flex_shrink = 0, .direction = .column, .gap = 4, .padding = .{ .left = 14, .right = 14, .top = 6, .bottom = 6 }, .background = theme.popupInset(), .border = .{ .radius = 10 } };
+    return .{ .width = .fill(), .height = .{ .px = 90 }, .flex_shrink = 0, .direction = .column, .gap = 4, .padding = .{ .left = 14, .right = 14, .top = 6, .bottom = 6 }, .background = theme.popupInset(), .border = .{ .radius = theme.radius.inset_card } };
 }
 pub fn controls(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .px = 28 }, .flex_shrink = 0, .direction = .row, .align_items = .center, .gap = 6 };
@@ -220,7 +220,8 @@ pub const heading_vertical_margin: f32 = 8;
 
 /// Match the floating shell's lower corners without rounding the divider edge.
 pub fn finishComposer(cx: *ui.Cx, node: *ui.Node) void {
-    node.style.ensureExtPanic(cx.allocator).corner_radius = .{ .each = .{ 10, 10, 10, 10 } };
+    const r = theme.radius.inset_card;
+    node.style.ensureExtPanic(cx.allocator).corner_radius = .{ .each = .{ r, r, r, r } };
 }
 
 // The header stays outside the bounded, independently scrollable code area.
@@ -278,5 +279,5 @@ pub fn workspaceDetails(_: *const ui.ThemeTokens) ui.TextStyle {
     return .{ .font_size = 11, .line_height = 16.0 / 11.0, .color = theme.current().fg_2, .wrap = .char };
 }
 pub fn workspacePopup(_: *const ui.ThemeTokens) ui.BoxStyle {
-    return .{ .background = theme.current().overlay, .glass = theme.popoverGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 11 }, .shadow = .{ .offset_y = 12, .blur = 24, .color = theme.current().shadow } };
+    return .{ .background = theme.current().overlay, .glass = theme.popoverGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = theme.radius.popover }, .shadow = .{ .offset_y = 12, .blur = 24, .color = theme.current().shadow } };
 }

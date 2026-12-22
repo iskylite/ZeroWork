@@ -4,7 +4,7 @@ pub const theme = @import("app_theme.zig");
 pub fn dialog(width: f32, height: f32, target: f32) ui.BoxStyle {
     // Modal's YSS declares corner_radius and shadows. Override those exact
     // fields: border.radius / shadow alone lose to its retained ext values.
-    return .{ .width = .{ .px = @min(520, @max(1, width - 32)) }, .height = .{ .px = @min(target, @max(1, height - 32)) }, .padding = .ZERO, .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 14 }, .corner_radius = 14, .shadow = theme.floatingPaneShadow() };
+    return .{ .width = .{ .px = @min(520, @max(1, width - 32)) }, .height = .{ .px = @min(target, @max(1, height - 32)) }, .padding = .ZERO, .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = theme.radius.dialog }, .corner_radius = theme.radius.dialog, .shadow = theme.floatingPaneShadow() };
 }
 pub const Metrics = struct { padding: f32, body_top: f32, summary_gap: f32, summary_padding: f32, row_height: f32, footer_gap: f32 };
 pub fn metrics(height: f32) Metrics {

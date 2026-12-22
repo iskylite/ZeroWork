@@ -3681,7 +3681,7 @@ pub const TerminalViewNode = struct {
 
     fn ensureParameterPanel(self: *TerminalViewNode) bool {
         if (self.parameter_panel != null) return true;
-        const panel = ui.box(self.cx, .{ .position = .absolute, .width = .{ .px = 248 }, .direction = .column, .gap = 4, .padding = ui.Padding.all(6), .background = app_theme.current().overlay, .glass = app_theme.popoverGlass(), .border = .{ .width = app_theme.glassRimWidth(), .color = app_theme.glassRim(), .radius = 8 }, .z_index = 35, .hit_behavior = .@"opaque", .overflow = .hidden }, .{}) catch return false;
+        const panel = ui.box(self.cx, .{ .position = .absolute, .width = .{ .px = 248 }, .direction = .column, .gap = 4, .padding = ui.Padding.all(6), .background = app_theme.current().overlay, .glass = app_theme.popoverGlass(), .border = .{ .width = app_theme.glassRimWidth(), .color = app_theme.glassRim(), .radius = app_theme.radius.popover }, .z_index = 35, .hit_behavior = .@"opaque", .overflow = .hidden }, .{}) catch return false;
         panel.meta.ownership.meta.test_id = "terminal.parameters";
         @import("floating_input.zig").protect(self.cx, panel);
         panel.behavior.events.capture_context = @ptrCast(self);
@@ -3834,7 +3834,7 @@ pub const TerminalViewNode = struct {
         if (std.meta.eql(self.parameter_cache, next) and std.meta.eql(self.parameter_color, @as(?ui.Color, c.overlay))) return;
         self.parameter_cache = next;
         self.parameter_color = c.overlay;
-        panel.setStyleInline(self.cx.allocator, .{ .inset = .{ .left = .{ .px = left }, .top = .{ .px = next.y } }, .width = .{ .px = panel_w }, .height = .{ .px = panel_h }, .background = c.overlay, .glass = app_theme.popoverGlass(), .border = .{ .width = app_theme.glassRimWidth(), .color = app_theme.glassRim(), .radius = 8 } });
+        panel.setStyleInline(self.cx.allocator, .{ .inset = .{ .left = .{ .px = left }, .top = .{ .px = next.y } }, .width = .{ .px = panel_w }, .height = .{ .px = panel_h }, .background = c.overlay, .glass = app_theme.popoverGlass(), .border = .{ .width = app_theme.glassRimWidth(), .color = app_theme.glassRim(), .radius = app_theme.radius.popover } });
         panel.setDisplay(.flex);
     }
 
@@ -6719,7 +6719,7 @@ test "Figma command catalogue mounts exact card rows and viewport" {
     const card = view.palette_panel.globalRect();
     try std.testing.expectApproxEqAbs(@as(f32, 430), card.w, 0.01);
     try std.testing.expectApproxEqAbs(@as(f32, 276), card.h, 0.01);
-    try std.testing.expectEqual(@as(f32, 14), view.palette_panel.style.border.radius);
+    try std.testing.expectEqual(app_theme.radius.popover, view.palette_panel.style.border.radius);
     const header = view.palette_panel.children.items[0].globalRect();
     const header_icon = view.palette_panel.children.items[0].children.items[0];
     try std.testing.expectEqual(app_theme.current().accent, if (header_icon.getIcon()) |value| value.tint else header_icon.getImage().?.tint);

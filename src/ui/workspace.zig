@@ -275,7 +275,7 @@ const TabNode = struct {
 /// Both confirmation dialogs republish this from the theme publication, so a
 /// palette switch repaints them in place instead of leaving a stale card.
 fn dialogShell() ui.BoxStyle {
-    return .{ .background = app_theme.current().overlay, .glass = app_theme.floatingPaneGlass(), .border = .{ .width = app_theme.glassRimWidth(), .color = app_theme.glassRim(), .radius = 14 }, .shadow = app_theme.floatingPaneShadow() };
+    return .{ .background = app_theme.current().overlay, .glass = app_theme.floatingPaneGlass(), .border = .{ .width = app_theme.glassRimWidth(), .color = app_theme.glassRim(), .radius = app_theme.radius.dialog }, .shadow = app_theme.floatingPaneShadow() };
 }
 
 /// Cancel action of the close-confirmation card
@@ -3126,7 +3126,7 @@ pub const Workspace = struct {
         if (self.group_tab_menu == null) {
             const state = try self.scope.createState(GroupTabMenu, .{ .workspace = self, .open = try self.scope.createSignal(bool, false) });
             const popup = try ui.widgets.Popover(.{ .open = state.open, .trigger = .manual, .position = .bottom_start, .width = 208, .group = @import("floating_surface.zig").workspace_popup, .anchor = .{ .virtual = .{ .ctx = state, .getRect = GroupTabMenu.rect } } }).mount(self.scope, self.cx);
-            popup.content.setStyleInline(self.allocator, .{ .padding = .{ .left = 8, .right = 8, .top = 9, .bottom = 9 }, .gap = 0, .background = app_theme.current().overlay, .glass = app_theme.popoverGlass(), .border = .{ .radius = 12 } });
+            popup.content.setStyleInline(self.allocator, .{ .padding = .{ .left = 8, .right = 8, .top = 9, .bottom = 9 }, .gap = 0, .background = app_theme.current().overlay, .glass = app_theme.popoverGlass(), .border = .{ .radius = app_theme.radius.popover } });
             popup.content.meta.ownership.meta.test_id = "groups.tab.menu";
             inline for (.{ .{ "全部左右排列", "groups.tab.side", GroupTabMenu.side }, .{ "全部上下排列", "groups.tab.stack", GroupTabMenu.stack }, .{ "重命名会话组", "groups.tab.rename", GroupTabMenu.rename }, .{ "页签颜色", "groups.tab.color", GroupTabMenu.color }, .{ "断开并关闭会话组…", "groups.tab.close", GroupTabMenu.close } }, 0..) |item, index| {
                 if (index == 2 or index == 4) try popup.content.appendChild(self.allocator, try ui.boxStyled(self.cx, @import("context_menu_styles.zig").separator, .{}));

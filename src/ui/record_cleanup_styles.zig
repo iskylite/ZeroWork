@@ -1,7 +1,7 @@
 const ui = @import("ui");
 const theme = @import("app_theme.zig");
 pub fn dialog(has_receipt: bool) ui.BoxStyle {
-    return .{ .width = .{ .px = 520 }, .height = .{ .px = if (has_receipt) 174 else 148 }, .padding = .ZERO, .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 14 }, .shadow = theme.floatingPaneShadow() };
+    return .{ .width = .{ .px = 520 }, .height = .{ .px = if (has_receipt) 174 else 148 }, .padding = .ZERO, .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = theme.radius.dialog }, .shadow = theme.floatingPaneShadow() };
 }
 pub fn body() ui.BoxStyle {
     return .{ .width = .fill(), .height = .fill(), .direction = .column, .padding = .{ .left = 16, .right = 16, .top = 12, .bottom = 16 }, .gap = 13 };

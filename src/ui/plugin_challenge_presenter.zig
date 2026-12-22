@@ -256,7 +256,7 @@ pub const Presenter = struct {
             self.problem.setDisplay(.none);
             self.certificate.root.setDisplay(.none);
             self.certificate_mode = false;
-            self.modal.dialog.setStyleInline(self.cx.allocator, .{ .width = .{ .px = S.width(.password) }, .height = .{ .fit = .{ .max = @max(160, self.cx.viewport.height - 16) } }, .border = .{ .radius = 8 }, .overflow_hidden = false });
+            self.modal.dialog.setStyleInline(self.cx.allocator, .{ .width = .{ .px = S.width(.password) }, .height = .{ .fit = .{ .max = @max(160, self.cx.viewport.height - 16) } }, .border = .{ .radius = S.theme.radius.dialog }, .overflow_hidden = false });
             (try self.modal.dialog.style.ensureExtFallible(self.cx.allocator)).glass = null;
             self.modal.dialog.markRenderDirty();
             self.modal.dialog.behavior.interaction.a11y = .{ .role = .dialog };

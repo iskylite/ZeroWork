@@ -32,7 +32,7 @@ pub fn panel() ui.BoxStyle {
         // Filter the existing window backdrop locally so workspace text does
         // not compete with foreground content; the global image is drawn once.
         .glass = theme.popoverGlass(),
-        .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 11 },
+        .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = theme.radius.popover },
         .shadow = .{ .blur = 32, .offset_y = 24, .color = c.shadow },
     };
 }

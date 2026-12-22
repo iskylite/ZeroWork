@@ -11,8 +11,8 @@ pub const LayoutMetrics = struct {
     terminal_v: f32,
 };
 
-const comfortable: LayoutMetrics = .{ .outer = 8, .gap = 8, .title_gap = 5, .card_radius = 12, .terminal_h = 11, .terminal_v = 4 };
-const compact: LayoutMetrics = .{ .outer = 6, .gap = 6, .title_gap = 6, .card_radius = 10, .terminal_h = 8, .terminal_v = 3 };
+const comfortable: LayoutMetrics = .{ .outer = 8, .gap = 8, .title_gap = 5, .card_radius = theme.radius.card_comfortable, .terminal_h = 11, .terminal_v = 4 };
+const compact: LayoutMetrics = .{ .outer = 6, .gap = 6, .title_gap = 6, .card_radius = theme.radius.card_compact, .terminal_h = 8, .terminal_v = 3 };
 
 pub fn layoutMetrics() LayoutMetrics {
     return switch (theme.density()) {
@@ -211,7 +211,7 @@ pub fn pane(_: *const ui.ThemeTokens) ui.BoxStyle {
 }
 pub fn status(_: *const ui.ThemeTokens) ui.BoxStyle {
     const c = theme.current();
-    return .{ .shadow = cardShadow(), .inset_shadow = cardHighlight(), .width = .fill(), .height = .{ .px = status_height }, .flex_shrink = 0, .direction = .row, .align_items = .center, .gap = 8, .padding = .{ .left = 10, .right = 10 }, .background = c.surface_1, .border = .{ .width = 0, .color = c.border, .radius = card_radius } };
+    return .{ .shadow = cardShadow(), .inset_shadow = cardHighlight(), .width = .fill(), .height = .{ .px = status_height }, .flex_shrink = 0, .direction = .row, .align_items = .center, .gap = 8, .padding = .{ .left = 10, .right = 10 }, .background = c.surface_1, .border = .{ .width = 0, .color = c.border, .radius = layoutMetrics().card_radius } };
 }
 pub fn settingsBackdrop(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{
@@ -261,7 +261,7 @@ test "light settings surfaces stay light across transparency and retained theme 
 
 pub fn settingsPanel(_: *const ui.ThemeTokens) ui.BoxStyle {
     const c = theme.current();
-    return .{ .width = .{ .px = @import("v3_geometry.zig").settings_width }, .height = .{ .px = @import("v3_geometry.zig").settings_height }, .direction = .column, .background = c.overlay, .glass = theme.floatingPaneGlass(), .border = .{ .width = theme.glassRimWidth(), .radius = 16, .color = theme.glassRim() }, .shadow = .{ .blur = 32, .offset_y = 14, .color = c.shadow }, .overflow_hidden = true, .hit_behavior = .@"opaque", .hit_roles = .{ .pointer = true, .scroll = true } };
+    return .{ .width = .{ .px = @import("v3_geometry.zig").settings_width }, .height = .{ .px = @import("v3_geometry.zig").settings_height }, .direction = .column, .background = c.overlay, .glass = theme.floatingPaneGlass(), .border = .{ .width = theme.glassRimWidth(), .radius = theme.radius.dialog, .color = theme.glassRim() }, .shadow = .{ .blur = 32, .offset_y = 14, .color = c.shadow }, .overflow_hidden = true, .hit_behavior = .@"opaque", .hit_roles = .{ .pointer = true, .scroll = true } };
 }
 pub fn settingsBody(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{ .width = .fill(), .height = .fill(), .min_height = 0, .direction = .row };
@@ -293,7 +293,7 @@ pub fn emptyActions(_: *const ui.ThemeTokens) ui.BoxStyle {
 
 pub fn collapsedSidebar(_: *const ui.ThemeTokens) ui.BoxStyle {
     const c = theme.current();
-    return .{ .shadow = cardShadow(), .inset_shadow = cardHighlight(), .width = .{ .px = sidebar_collapsed }, .height = .fill(), .flex_shrink = 0, .direction = .column, .align_items = .center, .gap = 4, .padding = .{ .top = 8, .bottom = 8 }, .background = c.surface_1, .border = .{ .width = 0, .color = c.border, .radius = card_radius } };
+    return .{ .shadow = cardShadow(), .inset_shadow = cardHighlight(), .width = .{ .px = sidebar_collapsed }, .height = .fill(), .flex_shrink = 0, .direction = .column, .align_items = .center, .gap = 4, .padding = .{ .top = 8, .bottom = 8 }, .background = c.surface_1, .border = .{ .width = 0, .color = c.border, .radius = layoutMetrics().card_radius } };
 }
 
 pub fn collapsedAction() ui.BoxStyle {
@@ -487,4 +487,80 @@ pub fn cardHighlight() @typeInfo(@FieldType(ui.BoxStyle, "inset_shadow")).option
 }
 pub fn cardShadow() @typeInfo(@FieldType(ui.BoxStyle, "shadow")).optional.child {
     return .{ .blur = 4.4, .offset_y = 2, .color = theme.current().shadow };
+}
+
+test "unified corner radius scale stays consistent across tiers and densities" {
+    const saved_style = theme.surfaceStyle();
+    const saved_density = theme.density();
+    const saved_active = theme.windowActive();
+    defer theme.setSurfacePreferences(saved_style, saved_density, saved_active);
+
+    const cx = try ui.Cx.init(std.testing.allocator, std.testing.io);
+    defer cx.deinit();
+    const tokens = theme.widgetTheme(theme.currentName());
+    const dock_card = try ui.box(cx, .{}, .{});
+    cx.root = dock_card;
+
+    for ([_]struct { density: @TypeOf(saved_density), expected: f32 }{
+        .{ .density = .comfortable, .expected = theme.radius.card_comfortable },
+        .{ .density = .compact, .expected = theme.radius.card_compact },
+    }) |case| {
+        theme.setSurfacePreferences(.blend_theme, case.density, true);
+        const ai_styles = @import("ai_assistant_styles.zig");
+        ai_styles.dockMaterial(cx, dock_card);
+        try std.testing.expectEqual(case.expected, layoutMetrics().card_radius);
+        try std.testing.expectEqual(case.expected, pane(tokens).border.?.radius);
+        try std.testing.expectEqual(case.expected, sidebar(tokens).border.?.radius);
+        try std.testing.expectEqual(case.expected, status(tokens).border.?.radius);
+        try std.testing.expectEqual(case.expected, collapsedSidebar(tokens).border.?.radius);
+        try std.testing.expectEqual(case.expected, @import("local_session_styles.zig").pane().border.?.radius);
+        try std.testing.expectEqual(case.expected, @import("local_status_styles.zig").bar().border.?.radius);
+        try std.testing.expectEqual(case.expected, @import("file_workspace_styles.zig").card(tokens).border.?.radius);
+        try std.testing.expectEqual(case.expected, @import("../plugins/bmc_ikvm/styles.zig").videoCardRadius());
+        try std.testing.expectEqual(case.expected, dock_card.style.border.radius);
+    }
+
+    // Floating dialogs share `theme.radius.dialog` (14pt).
+    try std.testing.expectEqual(theme.radius.dialog, settingsPanel(tokens).border.?.radius);
+    try std.testing.expectEqual(theme.radius.dialog, @import("command_palette_styles.zig").panel(560, 400).border.?.radius);
+    try std.testing.expectEqual(theme.radius.dialog, @import("quick_connect_styles.zig").panel().border.?.radius);
+    try std.testing.expectEqual(theme.radius.dialog, @import("broadcast_styles.zig").panel().border.?.radius);
+    try std.testing.expectEqual(theme.radius.dialog, @import("asset_action_styles.zig").panel(200).border.?.radius);
+    try std.testing.expectEqual(theme.radius.dialog, @import("history_styles.zig").card().border.?.radius);
+    try std.testing.expectEqual(theme.radius.dialog, @import("ai_assistant_styles.zig").panel(tokens).border.?.radius);
+    try std.testing.expectEqual(theme.radius.dialog, @import("ai_attachments_styles.zig").previewPanel().border.?.radius);
+    try std.testing.expectEqual(theme.radius.dialog, @import("ai_children_styles.zig").settings(tokens).border.?.radius);
+    try std.testing.expectEqual(theme.radius.dialog, @import("ai_close_confirmation_styles.zig").chrome(tokens).border.?.radius);
+    try std.testing.expectEqual(theme.radius.dialog, @import("transfer_styles.zig").v3Panel(false).border.?.radius);
+    try std.testing.expectEqual(theme.radius.dialog, @import("v3_geometry.zig").overlay_radius);
+
+    // Popovers share `theme.radius.popover` (12pt).
+    try std.testing.expectEqual(theme.radius.popover, @import("session_menu_styles.zig").panel().border.?.radius);
+    try std.testing.expectEqual(theme.radius.popover, @import("status_detail_styles.zig").panel().border.?.radius);
+    try std.testing.expectEqual(theme.radius.popover, @import("socks_config_styles.zig").panel().border.?.radius);
+    try std.testing.expectEqual(theme.radius.popover, @import("terminal_overlay_styles.zig").cataloguePanel().border.?.radius);
+    try std.testing.expectEqual(theme.radius.popover, @import("ai_assistant_styles.zig").workspacePopup(tokens).border.?.radius);
+    try std.testing.expectEqual(theme.radius.popover, @import("ai_children_styles.zig").popup(tokens).border.?.radius);
+    try std.testing.expectEqual(theme.radius.popover, @import("command_history_styles.zig").panel().border.?.radius);
+    try std.testing.expectEqual(theme.radius.popover, @import("notification_history_styles.zig").panel().border.?.radius);
+    try std.testing.expectEqual(theme.radius.popover, @import("connection_details_styles.zig").panel(312, 1000).border.?.radius);
+    try std.testing.expectEqual(theme.radius.popover, @import("file_actions_styles.zig").panel(true).border.?.radius);
+    try std.testing.expectEqual(theme.radius.popover, @import("file_actions_styles.zig").panel(false).border.?.radius);
+    try std.testing.expectEqual(theme.radius.popover, @import("status_theme_styles.zig").panel().border.?.radius);
+    try std.testing.expectEqual(theme.radius.popover, @import("workspace_tab_styles.zig").panel().border.?.radius);
+    try std.testing.expectEqual(theme.radius.popover, @import("../plugins/bmc_ikvm/styles.zig").selectDropdown().border.?.radius);
+
+    // Toasts share `theme.radius.toast` (12pt).
+    try std.testing.expectEqual(theme.radius.toast, @import("notification_styles.zig").card(tokens).border.?.radius);
+    try std.testing.expectEqual(theme.radius.toast, @import("terminal_search_styles.zig").panel().border.?.radius);
+    try std.testing.expectEqual(theme.radius.toast, @import("terminal_styles.zig").copiedMessage(tokens).border.?.radius);
+    try std.testing.expectEqual(theme.radius.toast, @import("file_workspace_styles.zig").dragGhost().border.?.radius);
+
+    // Settings inner cards share `theme.radius.inset_card` (10pt).
+    const settings_styles = @import("../config/settings_styles.zig");
+    try std.testing.expectEqual(theme.radius.inset_card, settings_styles.geometry.card_radius);
+    try std.testing.expectEqual(theme.radius.inset_card, settings_styles.geometry.section_radius);
+    try std.testing.expectEqual(theme.radius.inset_card, @import("../config/settings_parts/appearance_styles.zig").g.card_radius);
+    try std.testing.expectEqual(theme.radius.inset_card, @import("../config/settings_mcp_styles.zig").service(tokens).border.?.radius);
+    try std.testing.expectEqual(theme.radius.inset_card, @import("../config/settings_parts/settings_updates_styles.zig").card(tokens).border.?.radius);
 }

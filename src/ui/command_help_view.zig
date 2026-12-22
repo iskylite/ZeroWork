@@ -12,7 +12,7 @@ fn cardStyle(_: *const ui.ThemeTokens) ui.BoxStyle {
         .direction = .column,
         .background = theme.current().overlay,
         .glass = theme.floatingPaneGlass(),
-        .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 14 },
+        .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = theme.radius.dialog },
         .shadow = theme.floatingPaneShadow(),
         .z_index = 20,
         .overflow = .hidden,

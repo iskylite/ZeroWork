@@ -16,7 +16,7 @@ pub const right_padding: f32 = 8;
 
 pub fn bar() ui.BoxStyle {
     const c = theme.current();
-    return .{ .width = .fill(), .height = .{ .px = height }, .direction = .row, .align_items = .center, .gap = gap, .padding = .{ .right = right_padding }, .background = c.surface_1, .inset_shadow = @import("shell_styles.zig").cardHighlight(), .border = .{ .radius = 11 }, .shadow = .{ .offset_y = 2, .blur = 4.4, .color = c.shadow }, .flex_shrink = 0 };
+    return .{ .width = .fill(), .height = .{ .px = height }, .direction = .row, .align_items = .center, .gap = gap, .padding = .{ .right = right_padding }, .background = c.surface_1, .inset_shadow = @import("shell_styles.zig").cardHighlight(), .border = .{ .radius = theme.radius.card() }, .shadow = .{ .offset_y = 2, .blur = 4.4, .color = c.shadow }, .flex_shrink = 0 };
 }
 pub fn barPaint() ui.BoxStyle {
     const c = theme.current();

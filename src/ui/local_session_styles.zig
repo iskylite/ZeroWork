@@ -3,7 +3,7 @@ const ui = @import("ui");
 const theme = @import("app_theme.zig");
 
 pub fn pane() ui.BoxStyle {
-    return .{ .width = .fill(), .height = .fill(), .direction = .column, .gap = 0, .background = theme.current().terminal, .border = .{ .radius = 11 } };
+    return .{ .width = .fill(), .height = .fill(), .direction = .column, .gap = 0, .background = theme.current().terminal, .border = .{ .radius = theme.radius.card() } };
 }
 pub fn pluginSlot(protocol_id: []const u8) ui.BoxStyle {
     if (std.mem.eql(u8, protocol_id, "bmc_ikvm")) {

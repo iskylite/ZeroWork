@@ -7,7 +7,8 @@ pub const ButtonStyle = @FieldType(ui.widgets.ControlShellConfig, "style");
 /// Floating confirmation shell: the shared pane optics, radius and shadow, so a
 /// theme switch repaints this popup exactly like every other floating surface.
 pub fn chrome(_: *const ui.ThemeTokens) ui.BoxStyle {
-    return .{ .background = theme.current().overlay.withAlpha(255), .glass = theme.floatingPaneGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 14 }, .corner_radius = 14, .clip_shape = .{ .rounded_rect = 14 }, .hit_shape = .{ .rounded_rect = 14 }, .padding = .{}, .shadows = ui.ShadowList.of(&.{theme.floatingPaneShadow()}) };
+    const r = theme.radius.dialog;
+    return .{ .background = theme.current().overlay.withAlpha(255), .glass = theme.floatingPaneGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = r }, .corner_radius = r, .clip_shape = .{ .rounded_rect = r }, .hit_shape = .{ .rounded_rect = r }, .padding = .{}, .shadows = ui.ShadowList.of(&.{theme.floatingPaneShadow()}) };
 }
 pub fn panel(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .fit = .{} }, .min_width = 0, .direction = .column, .padding = ui.Padding.all(12), .gap = 4, .flex_shrink = 0 };

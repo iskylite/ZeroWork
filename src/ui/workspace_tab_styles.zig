@@ -158,7 +158,7 @@ pub fn control(width: f32) ui.BoxStyle {
 }
 pub fn panel() ui.BoxStyle {
     const c = theme.current();
-    return .{ .direction = .column, .padding = .{ .left = picker_padding, .right = picker_padding, .top = picker_padding, .bottom = picker_padding }, .gap = 8, .background = c.overlay, .glass = theme.popoverGlass(), .border = .{ .width = 0, .color = c.border, .radius = 13 }, .shadow = .{ .blur = 32, .offset_y = 12, .color = c.shadow }, .overflow_hidden = true };
+    return .{ .direction = .column, .padding = .{ .left = picker_padding, .right = picker_padding, .top = picker_padding, .bottom = picker_padding }, .gap = 8, .background = c.overlay, .glass = theme.popoverGlass(), .border = .{ .width = 0, .color = c.border, .radius = theme.radius.popover }, .shadow = .{ .blur = 32, .offset_y = 12, .color = c.shadow }, .overflow_hidden = true };
 }
 pub fn pickerRow(selected: bool) ui.BoxStyle {
     const c = theme.current();
@@ -185,7 +185,7 @@ pub fn tuneInput(input: *ui.widgets.input.InputResult) void {
 }
 
 pub fn renameDialog(has_error: bool) ui.BoxStyle {
-    return .{ .width = .{ .px = rename_width }, .height = .{ .px = rename_height + @as(f32, if (has_error) 32 else 0) }, .padding = ui.Padding.all(0), .background = theme.current().overlay, .glass = theme.popoverGlass(), .border = .{ .radius = 13 }, .shadow = .{ .offset_y = 12, .blur = 24, .color = theme.current().shadow }, .overflow_hidden = true };
+    return .{ .width = .{ .px = rename_width }, .height = .{ .px = rename_height + @as(f32, if (has_error) 32 else 0) }, .padding = ui.Padding.all(0), .background = theme.current().overlay, .glass = theme.popoverGlass(), .border = .{ .radius = theme.radius.popover }, .shadow = .{ .offset_y = 12, .blur = 24, .color = theme.current().shadow }, .overflow_hidden = true };
 }
 pub fn renameBody() ui.BoxStyle {
     return .{ .padding = ui.Padding.all(0), .width = .fill(), .height = .fill(), .direction = .column, .gap = 0 };
@@ -250,5 +250,5 @@ pub fn groupMarker(color: ui.Color) ui.BoxStyle {
 
 // V3 #tooltip: independent floating content, max-width300, inset7/10, radius7.
 pub fn tooltip() ui.BoxStyle {
-    return .{ .width = .{ .fit = .{ .max = 300 } }, .max_width = 300, .padding = .{ .left = 10, .right = 10, .top = 7, .bottom = 7 }, .border = .{ .radius = 7 }, .background = theme.current().overlay, .glass = theme.popoverGlass(), .shadow = .{ .offset_y = 8, .blur = 24, .color = theme.current().shadow } };
+    return .{ .width = .{ .fit = .{ .max = 300 } }, .max_width = 300, .padding = .{ .left = 10, .right = 10, .top = 7, .bottom = 7 }, .border = .{ .radius = theme.radius.control }, .background = theme.current().overlay, .glass = theme.popoverGlass(), .shadow = .{ .offset_y = 8, .blur = 24, .color = theme.current().shadow } };
 }

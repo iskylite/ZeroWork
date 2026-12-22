@@ -26,7 +26,7 @@ test "Figma terminal search mounts a 360 by 44 single row with native icon actio
     const panel = view.root.globalRect();
     try std.testing.expectApproxEqAbs(@as(f32, 360), panel.w, 0.01);
     try std.testing.expectApproxEqAbs(@as(f32, 44), panel.h, 0.01);
-    try std.testing.expectEqual(@as(f32, 14), view.root.style.border.radius);
+    try std.testing.expectEqual(@import("ui/app_theme.zig").radius.toast, view.root.style.border.radius);
     const input = view.input_result.input_container.globalRect();
     try std.testing.expectApproxEqAbs(panel.x + 6, input.x, 0.01);
     try std.testing.expectApproxEqAbs(panel.y + 6, input.y, 0.01);

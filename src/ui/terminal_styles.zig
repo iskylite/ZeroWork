@@ -79,7 +79,7 @@ pub const message_close_size: f32 = 20;
 
 pub fn copiedMessage(_: *const ui.ThemeTokens) ui.BoxStyle {
     const c = theme.current();
-    return .{ .position = .absolute, .inset = .{ .right = .{ .px = message_inset }, .top = .{ .px = message_inset } }, .width = .{ .px = message_width }, .height = .{ .px = message_height }, .direction = .row, .align_items = .center, .gap = 4, .padding = ui.Padding.all(message_inset), .background = c.overlay, .glass = theme.toastGlass(), .border = .{ .width = theme.glassRimWidth(), .radius = 14, .color = theme.glassRim() }, .hit_behavior = .@"opaque", .z_index = 8, .flex_shrink = 0 };
+    return .{ .position = .absolute, .inset = .{ .right = .{ .px = message_inset }, .top = .{ .px = message_inset } }, .width = .{ .px = message_width }, .height = .{ .px = message_height }, .direction = .row, .align_items = .center, .gap = 4, .padding = ui.Padding.all(message_inset), .background = c.overlay, .glass = theme.toastGlass(), .border = .{ .width = theme.glassRimWidth(), .radius = theme.radius.toast, .color = theme.glassRim() }, .hit_behavior = .@"opaque", .z_index = 8, .flex_shrink = 0 };
 }
 pub fn errorMessage(x: f32, width: f32, y: f32, height: f32, background: ui.Color) ui.BoxStyle {
     return .{ .position = .absolute, .inset = .{ .left = .{ .px = x }, .top = .{ .px = y } }, .width = .{ .px = width }, .height = .{ .px = height }, .direction = .row, .align_items = .center, .gap = 0, .padding = .ZERO, .background = background.withAlpha(@min(background.a, 64)), .border = .{ .radius = 0 }, .hit_behavior = .pass_through, .z_index = 8, .flex_shrink = 0 };

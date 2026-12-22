@@ -20,7 +20,7 @@ pub fn panel() ui.BoxStyle {
     value.inset = .{ .top = .{ .px = pane_top }, .right = .{ .px = pane_right } };
     value.width = .{ .px = panel_width };
     value.height = .{ .px = panel_height };
-    value.border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 14 };
+    value.border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = theme.radius.toast };
     value.padding = ui.Padding.all(padding);
     value.z_index = 30;
     return value;

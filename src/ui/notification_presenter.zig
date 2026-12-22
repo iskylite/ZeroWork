@@ -393,7 +393,7 @@ pub fn acknowledgeAt(cx: *ui.Cx, anchor: ui.ComputedRect, message: []const u8) !
     if (anchor.w <= 0 or anchor.h <= 0 or message.len == 0) return error.InvalidAcknowledgmentAnchor;
     const slot = try cx.state(LocalReceiptSlot, std.hash.Wyhash.hash(0, "ZeroWork.localFeedback"), .{});
     if (slot.value == null) {
-        const root = try ui.box(cx, .{ .position = .absolute, .direction = .row, .width = .{ .fit = .{} }, .height = .{ .fit = .{} }, .max_width = 280, .padding = .{ .left = 10, .right = 10, .top = 7, .bottom = 7 }, .background = theme.current().overlay, .glass = theme.toastGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 9 }, .shadow = .{ .color = theme.current().shadow, .blur = 28, .offset_y = 10 }, .hit_behavior = .pass_through, .z_index = 150 }, .{});
+        const root = try ui.box(cx, .{ .position = .absolute, .direction = .row, .width = .{ .fit = .{} }, .height = .{ .fit = .{} }, .max_width = 280, .padding = .{ .left = 10, .right = 10, .top = 7, .bottom = 7 }, .background = theme.current().overlay, .glass = theme.toastGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = theme.radius.toast }, .shadow = .{ .color = theme.current().shadow, .blur = 28, .offset_y = 10 }, .hit_behavior = .pass_through, .z_index = 150 }, .{});
         root.meta.ownership.meta.test_id = "notifications.local";
         root.behavior.interaction.a11y = .{ .role = .status, .live = "polite" };
         const label = try ui.textStyled(cx, S.actionLabel, "");

@@ -4,7 +4,7 @@ pub const width: f32 = 344;
 pub const maximum_height: f32 = 360;
 pub const fixed_height: f32 = 120;
 pub fn panel() ui.BoxStyle {
-    return .{ .position = .absolute, .width = .{ .px = width }, .height = .{ .px = maximum_height }, .direction = .column, .padding = .{ .left = 16, .right = 16, .top = 12, .bottom = 22 }, .gap = 10, .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .shadow = theme.floatingPaneShadow(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 13 }, .hit_behavior = .@"opaque" };
+    return .{ .position = .absolute, .width = .{ .px = width }, .height = .{ .px = maximum_height }, .direction = .column, .padding = .{ .left = 16, .right = 16, .top = 12, .bottom = 22 }, .gap = 10, .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .shadow = theme.floatingPaneShadow(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = theme.radius.dialog }, .hit_behavior = .@"opaque" };
 }
 pub fn row() ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .px = 44 }, .padding = .{ .top = 18 }, .direction = .row, .align_items = .center, .gap = 8, .flex_shrink = 0 };

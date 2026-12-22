@@ -18,7 +18,7 @@ pub fn panel(w: f32, h: f32) ui.BoxStyle {
         .direction = .column,
         .background = search_glass.readableCoat(theme.current().overlay, 220),
         .glass = theme.floatingPaneGlass(),
-        .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 16 },
+        .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = theme.radius.dialog },
         .shadows = ui.ShadowList.of(&.{theme.floatingPaneShadow()}),
         .overflow = .hidden,
         .flex_shrink = 0,

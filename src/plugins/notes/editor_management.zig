@@ -169,7 +169,7 @@ pub const Manager = struct {
         modal.dialog.meta.ownership.meta.test_id = "notes.management";
         if (!modal.portaled) try root.appendChild(cx.allocator, modal.overlay);
         const a = cx.allocator;
-        modal.dialog.setStyleInline(a, .{ .border = .{ .radius = 14 } });
+        modal.dialog.setStyleInline(a, .{ .border = .{ .radius = S.theme.radius.dialog } });
         modal.body.setStyleInline(a, .{ .padding = ui.Padding.all(24) });
         _ = try scoped_modal.bind(cx, scope, modal, .{ .owner = .{ .node = root } });
         const content = try ui.box(cx, S.stack(12), .{});

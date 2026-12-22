@@ -5,7 +5,7 @@ pub fn skillsToolbar(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .px = 40 }, .min_width = 0, .direction = .row, .align_items = .center, .gap = 12, .flex_shrink = 0 };
 }
 pub fn service(_: *const ui.ThemeTokens) ui.BoxStyle {
-    return .{ .width = .fill(), .height = .{ .fit = .{} }, .min_width = 0, .min_height = 66, .direction = .column, .gap = 6, .padding = .{ .left = 10, .right = 10, .top = 12, .bottom = 12 }, .background = S.theme.current().well, .border = .{ .radius = 10 }, .flex_shrink = 0 };
+    return .{ .width = .fill(), .height = .{ .fit = .{} }, .min_width = 0, .min_height = 66, .direction = .column, .gap = 6, .padding = .{ .left = 10, .right = 10, .top = 12, .bottom = 12 }, .background = S.theme.current().well, .border = .{ .radius = S.theme.radius.inset_card }, .flex_shrink = 0 };
 }
 pub fn identity(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{ .width = .fill(), .flex = 1, .min_width = 0, .height = .{ .fit = .{} }, .direction = .column, .gap = 3 };

@@ -4,6 +4,39 @@ const std = @import("std");
 const ui = @import("ui");
 
 pub const Name = enum { dark, light, sauber };
+
+/// Unified corner-radius scale across the application.
+/// Workspace cards respond to `density()` (12pt comfortable / 10pt compact);
+/// floating layers and inner surfaces share fixed semantic tiers.
+pub const radius = struct {
+    /// Primary workspace panes, sidebars, docked panels, and status bars.
+    pub const card_comfortable: f32 = 12;
+    pub const card_compact: f32 = 10;
+    /// Large floating panes, modals, and dialog sheets (`floatingPaneGlass`).
+    pub const dialog: f32 = 14;
+    /// Popovers, dropdowns, context menus, and attached floating cards (`popoverGlass`).
+    pub const popover: f32 = 12;
+    /// Toasts, notification cards, and compact floating overlays (`toastGlass`).
+    pub const toast: f32 = 12;
+    /// Nested cards and grouped sections inside panels, settings, and dialogs.
+    pub const inset_card: f32 = 10;
+    /// Standard controls: buttons, text inputs, list rows, and wells.
+    pub const control: f32 = 8;
+    /// Compact controls, menu rows, and small chips.
+    pub const control_sm: f32 = 7;
+    /// Inline badges, tags, and code blocks.
+    pub const badge: f32 = 6;
+    /// Micro indicators and inline highlights.
+    pub const micro: f32 = 4;
+
+    pub fn card() f32 {
+        return switch (density()) {
+            .comfortable => card_comfortable,
+            .compact => card_compact,
+        };
+    }
+};
+
 /// Shared modal barrier paint. Keep input blocking separate from surface materials.
 pub const modal_barrier: ui.Color = ui.Color.TRANSPARENT;
 pub const Colors = struct {

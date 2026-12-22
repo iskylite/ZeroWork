@@ -23,7 +23,7 @@ pub fn availableModalHeight(window_height: f32, compact: bool) f32 {
 /// Theme-owned shell fields. The shell republishes exactly these when the global
 /// palette changes, so its geometry stays owned by the viewport projection.
 pub fn panelSurface() ui.BoxStyle {
-    return .{ .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .shadow = theme.floatingPaneShadow(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 14 } };
+    return .{ .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .shadow = theme.floatingPaneShadow(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = theme.radius.dialog } };
 }
 pub fn panel(_: *const ui.ThemeTokens) ui.BoxStyle {
     var style = panelSurface();

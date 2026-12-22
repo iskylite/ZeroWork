@@ -57,13 +57,13 @@ pub fn invisibleWrapper() ui.BoxStyle {
     return .{ .position = .absolute, .width = .{ .px = 0 }, .height = .{ .px = 0 } };
 }
 pub fn previewPanel() ui.BoxStyle {
-    return .{ .width = .{ .px = preview_width }, .height = .{ .px = preview_height }, .direction = .column, .gap = 4, .padding = .{}, .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .shadow = theme.floatingPaneShadow(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 11 }, .hit_behavior = .@"opaque" };
+    return .{ .width = .{ .px = preview_width }, .height = .{ .px = preview_height }, .direction = .column, .gap = 4, .padding = .{}, .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .shadow = theme.floatingPaneShadow(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = theme.radius.dialog }, .hit_behavior = .@"opaque" };
 }
 pub fn inlinePreview(_: *const ui.ThemeTokens) ui.BoxStyle {
     return inlinePanel();
 }
 pub fn inlinePanel() ui.BoxStyle {
-    return .{ .width = .fill(), .height = .{ .px = preview_height }, .flex_shrink = 0, .direction = .column, .gap = 4, .padding = .{}, .background = ui.Color.TRANSPARENT, .border = .{ .radius = 11, .width = 0 } };
+    return .{ .width = .fill(), .height = .{ .px = preview_height }, .flex_shrink = 0, .direction = .column, .gap = 4, .padding = .{}, .background = ui.Color.TRANSPARENT, .border = .{ .radius = theme.radius.dialog, .width = 0 } };
 }
 pub fn inlineHolder(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .fit = .{} }, .flex_shrink = 0, .direction = .column, .padding = .{ .left = 14, .right = 14 } };

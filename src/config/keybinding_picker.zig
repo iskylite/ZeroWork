@@ -19,7 +19,7 @@ pub fn mount(cx: *ui.Cx, scope: *ui.Scope, owner: *ui.Node, _: *ui.Node, map: *k
     modal.dialog.meta.ownership.meta.test_id = "settings.keybinding.dialog";
     try theme.bindMaterial(cx, scope, modal.dialog, "overlay");
     if (modal.dialog.behavior.interaction.a11y) |*a| a.label = "录制快捷键";
-    modal.dialog.setStyleInline(cx.allocator, .{ .padding = .{}, .gap = 0, .border = .{ .width = 0, .radius = 8 } });
+    modal.dialog.setStyleInline(cx.allocator, .{ .padding = .{}, .gap = 0, .border = .{ .width = 0, .radius = theme.radius.dialog } });
     modal.body.setStyleInline(cx.allocator, .{ .padding = .{}, .gap = 0, .width = .fill(), .min_height = 0, .direction = .column });
     modal.dialog.behavior.events.key_context = @ptrCast(self);
     modal.dialog.behavior.events.on_key_down = Recorder.keyDown;
