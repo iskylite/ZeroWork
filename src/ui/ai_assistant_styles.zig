@@ -32,11 +32,13 @@ pub fn dockMaterial(cx: *ui.Cx, node: *ui.Node) void {
         node.invalidateTreeStructure();
     }
     const c = theme.current();
+    const shell = @import("shell_styles.zig");
     node.setStyleInline(cx.allocator, .{
         .background = c.surface_1,
         .glass = theme.sidebarGlass(),
-        .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = theme.radius.card() },
-        .shadows = ui.ShadowList.of(&.{.{ .blur = 8, .offset_y = 3, .color = c.shadow }}),
+        .border = shell.workspaceBorder(),
+        .inset_shadow = shell.cardHighlight(),
+        .shadows = ui.ShadowList.of(&.{shell.workspaceShadow()}),
     });
 }
 pub fn dockPadding() ui.Padding {

@@ -192,7 +192,7 @@ pub fn sidebar(_: *const ui.ThemeTokens) ui.BoxStyle {
     const c = theme.current();
     return .{ .shadow = workspaceShadow(), .width = .{ .px = sidebar_width }, .height = .fill(), .flex_shrink = 0, .direction = .column, .background = c.surface_1, .glass = theme.sidebarGlass(), .border = workspaceBorder(), .inset_shadow = cardHighlight(), .overflow = .hidden };
 }
-fn workspaceShadow() ui.Shadow {
+pub fn workspaceShadow() ui.Shadow {
     var shadow = cardShadow();
     shadow.offset_y = 1;
     if (!ui.a11y.preferences.increaseContrast()) shadow.color.a /= 2;
@@ -518,6 +518,7 @@ test "unified corner radius scale stays consistent across tiers and densities" {
         try std.testing.expectEqual(case.expected, @import("file_workspace_styles.zig").card(tokens).border.?.radius);
         try std.testing.expectEqual(case.expected, @import("../plugins/bmc_ikvm/styles.zig").videoCardRadius());
         try std.testing.expectEqual(case.expected, dock_card.style.border.radius);
+        try std.testing.expectEqual(workspaceBorder(), dock_card.style.border);
     }
 
     // Floating dialogs share `theme.radius.dialog` (14pt).
