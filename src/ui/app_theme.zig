@@ -746,7 +746,7 @@ fn glass(layer: GlassLayer) ui.GlassParams {
         result.glass_tint = null;
         result.backdrop_saturation = 1;
     }
-    if (layer == .sidebar and surfaceStyle() != .use_theme) result.specular_opacity *= 0.55;
+    if ((layer == .sidebar or layer == .content_card) and surfaceStyle() != .use_theme) result.specular_opacity *= 0.55;
     if (!window_active) switch (layer) {
         .sidebar, .content_card, .chrome, .tab_selection => {
             result.specular_opacity *= 0.35;
@@ -861,7 +861,7 @@ test "workspace glass layers use bounded optics and active-window retreat" {
     const rim = if (contrast(c.app, ui.Color.BLACK) > contrast(c.app, ui.Color.WHITE)) native_rim_alpha.light else native_rim_alpha.dark;
     for ([_]ui.GlassParams{ sidebarGlass(), contentCardGlass(), chromeIslandGlass(), tabSelectionGlass(), floatingPaneGlass(), popoverGlass(), toastGlass() }, 0..) |layer, index| {
         try std.testing.expectEqual(@as(f32, 1.0), layer.glass_intensity);
-        try std.testing.expectEqual(if (index == 0) rim * 0.55 else rim, layer.specular_opacity);
+        try std.testing.expectEqual(if (index <= 1) rim * 0.55 else rim, layer.specular_opacity);
         try std.testing.expectEqual(@as(f32, 0.5), layer.bezel_width);
         try std.testing.expect(layer.lens_bezel_px >= 10 and layer.lens_height_px > 0 and layer.lens_base_px > 0);
         if (index == 2 or index == 3) {
@@ -922,7 +922,10 @@ test "workspace glass leaves tint and blur to the canvas and protects floating t
                         const tiled = contentCardGlass();
                         const raised = floatingTerminalGlass();
                         try std.testing.expectEqual(@max(24, blur), raised.backdrop_blur);
-                        try std.testing.expect(tiled.specular_opacity > sidebarGlass().specular_opacity);
+                        if (style == .modern)
+                            try std.testing.expectEqual(sidebarGlass().specular_opacity, tiled.specular_opacity)
+                        else
+                            try std.testing.expect(tiled.specular_opacity <= sidebarGlass().specular_opacity);
                         try std.testing.expectEqual(tiled.specular_opacity, raised.specular_opacity);
                         try std.testing.expectEqual(tiled.refraction_level, raised.refraction_level);
                         try std.testing.expect(raised.glass_tint == null);

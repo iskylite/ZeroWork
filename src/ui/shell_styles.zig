@@ -516,6 +516,7 @@ test "unified corner radius scale stays consistent across tiers and densities" {
         try std.testing.expectEqual(case.expected, @import("local_session_styles.zig").pane().border.?.radius);
         try std.testing.expectEqual(case.expected, @import("local_status_styles.zig").bar().border.?.radius);
         try std.testing.expectEqual(case.expected, @import("file_workspace_styles.zig").card(tokens).border.?.radius);
+        try std.testing.expectEqual(workspaceBorder(), @import("file_workspace_styles.zig").card(tokens).border.?);
         try std.testing.expectEqual(case.expected, @import("../plugins/bmc_ikvm/styles.zig").videoCardRadius());
         try std.testing.expectEqual(case.expected, dock_card.style.border.radius);
         try std.testing.expectEqual(workspaceBorder(), dock_card.style.border);
