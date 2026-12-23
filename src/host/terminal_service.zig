@@ -132,9 +132,14 @@ pub const WriteReceipt = struct {
 pub const NotificationSnapshot = struct {
     owner: identity.SessionHandle,
     output_sequence: u64,
+    activity_sequence: ?u64 = null,
     bell_count: u64,
     recording_error: ?[]const u8 = null,
     eof_seen: bool = false,
+
+    pub fn effectiveOutputSequence(self: NotificationSnapshot) u64 {
+        return self.activity_sequence orelse self.output_sequence;
+    }
 };
 pub const Status = struct {
     owner: identity.SessionHandle,
@@ -142,6 +147,7 @@ pub const Status = struct {
     eof_seen: bool,
     geometry: Geometry,
     output_sequence: u64,
+    activity_sequence: ?u64 = null,
     bell_count: u64 = 0,
     pending_input_bytes: usize,
     resize_error: ?[]const u8 = null,
@@ -154,7 +160,7 @@ pub const Status = struct {
     modes: Modes = .{},
 
     pub fn notification(self: Status) NotificationSnapshot {
-        return .{ .owner = self.owner, .output_sequence = self.output_sequence, .bell_count = self.bell_count, .recording_error = self.recording_error, .eof_seen = self.eof_seen };
+        return .{ .owner = self.owner, .output_sequence = self.output_sequence, .activity_sequence = self.activity_sequence, .bell_count = self.bell_count, .recording_error = self.recording_error, .eof_seen = self.eof_seen };
     }
 };
 
@@ -163,6 +169,7 @@ pub const TerminalSnapshot = struct {
     /// Output included in this successfully captured projection, not the
     /// worker's possibly newer receive counter.
     output_sequence: u64 = 0,
+    activity_sequence: ?u64 = null,
     geometry_revision: u64,
     input_revision: u64,
     read_only: bool,

@@ -27,7 +27,7 @@ pub const FeedBridge = struct {
     /// Minimum spacing between two successful publications (~1 UI frame at
     /// 120Hz; the UI frame hook runs at 8ms cadence on ProMotion panels).
     pub const min_publish_interval_ms: i64 = 8;
-    pub const Publication = struct { text_generation: u64, output_sequence: u64, vt_version: u64 };
+    pub const Publication = struct { text_generation: u64, output_sequence: u64, activity_sequence: ?u64 = null, vt_version: u64 };
 
     engine: VtEngine,
     dirty_slot: ?*DirtySlot = null,
@@ -126,7 +126,7 @@ pub const FeedBridge = struct {
         const generation = try slot.publish(wire);
         const snapshot = self.engine.snapshot();
         while (self.publication_lock.swap(true, .acquire)) std.atomic.spinLoopHint();
-        self.publication = .{ .text_generation = generation, .output_sequence = snapshot.output_sequence, .vt_version = projection.version };
+        self.publication = .{ .text_generation = generation, .output_sequence = snapshot.output_sequence, .activity_sequence = projection.activity_sequence orelse snapshot.activity_sequence, .vt_version = projection.version };
         self.publication_lock.store(false, .release);
         slot.timing.published(snapshot.output_sequence);
         self.last_publish_ms = now_ms;
@@ -145,7 +145,7 @@ pub const FeedBridge = struct {
             errdefer projection.deinit(std.heap.page_allocator);
             const generation = try slot.publishOwnedProjection(projection, 1);
             while (self.publication_lock.swap(true, .acquire)) std.atomic.spinLoopHint();
-            self.publication = .{ .text_generation = generation, .output_sequence = projection.output_sequence, .vt_version = projection.version };
+            self.publication = .{ .text_generation = generation, .output_sequence = projection.output_sequence, .activity_sequence = projection.activity_sequence, .vt_version = projection.version };
             self.publication_lock.store(false, .release);
             slot.timing.published(projection.output_sequence);
             slot.notifyPresentation();
@@ -171,7 +171,7 @@ pub const FeedBridge = struct {
             break :blk try slot.publishParts(&.{ &header, wire, styled.text });
         };
         while (self.publication_lock.swap(true, .acquire)) std.atomic.spinLoopHint();
-        self.publication = .{ .text_generation = generation, .output_sequence = snapshot.output_sequence, .vt_version = snapshot.version };
+        self.publication = .{ .text_generation = generation, .output_sequence = snapshot.output_sequence, .activity_sequence = snapshot.activity_sequence, .vt_version = snapshot.version };
         self.publication_lock.store(false, .release);
         slot.timing.published(snapshot.output_sequence);
         // TextSlot's wake can already have been handled before this receipt

@@ -11474,7 +11474,7 @@ const AiHost = struct {
         const app_focused = notifications.appFocused();
         const source_visible = app_focused and view.cx.window_active and backend.request_conversation != null and
             backend.request_conversation == view.display_conversation and view.controller.model.visible and
-            view.controller.model.expanded and NotificationWindowHook.painted(view.panel);
+            view.controller.model.expanded and NotificationWindowHook.aiCardPainted(view);
         if (backend.approval_notification) |old| {
             if (sequence != null and backend.request_operation_id == old.operation_id and sequence.? == old.attempt_id) {
                 if (old.attention.app_focused == app_focused and old.attention.source_visible == source_visible) return;

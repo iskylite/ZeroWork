@@ -4463,6 +4463,28 @@ pub const TerminalViewNode = struct {
         return published.output_sequence;
     }
 
+    /// Displayed visible-activity generation at the scrollback tail, matching
+    /// `NotificationSnapshot.effectiveOutputSequence()`.
+    pub fn notificationActivityReadSequence(self: *TerminalViewNode, expected: SessionHandle) ?u64 {
+        if (self.history.selected != null or !self.has_frame) return null;
+        if (self.terminal_surface) |surface| {
+            if (!surface.owner.eql(expected)) return null;
+            const snapshot = surface.snapshot orelse return null;
+            if (!snapshot.owner.eql(expected) or snapshot.output_sequence == 0) return null;
+            const bar = snapshot.projection.scrollback;
+            if (bar.viewport_offset +| bar.viewport_rows < bar.total_rows) return null;
+            const sequence = snapshot.activity_sequence orelse snapshot.output_sequence;
+            return if (sequence == 0) null else sequence;
+        }
+        const hook = self.frame_hook orelse return null;
+        if (self.worker == null or self.worker.? != hook.worker or hook.thread.hasJoined() or hook.thread.isStopping()) return null;
+        const published = (hook.worker.notificationPublication(expected) catch return null) orelse return null;
+        const displayed = self.status_publication orelse return null;
+        if (!published.at_tail or published.output_sequence == 0 or !displayed.owner.eql(expected) or displayed.revision != published.text_generation or hook.seen_generation.* != published.text_generation) return null;
+        const sequence = published.activity_sequence orelse published.output_sequence;
+        return if (sequence == 0) null else sequence;
+    }
+
     /// Read-only, owner-checked facts from the terminal's actual display
     /// publication. This neither allocates nor reads a socket/PTY/VT engine.
     pub fn statusSnapshot(self: *TerminalViewNode, expected: OperationKey) ?TerminalStatus.Snapshot {

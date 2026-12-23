@@ -45,8 +45,10 @@ pub const Adapter = struct {
     published_event_sequence: std.atomic.Value(u64) = .init(0),
     theme_revision: u64 = 0,
     cells_dirty: bool = true,
+    uncleaned_terminal_dirty: bool = false,
     style_version: u64 = 1,
     output_sequence: u64 = 0,
+    activity_sequence: u64 = 0,
     bell_count: u64 = 0,
     bell_seen: bool = false,
     page_versions: [1]u64 = .{1},
@@ -78,6 +80,8 @@ pub const Adapter = struct {
         var state: c.GhosttyRenderState = null;
         if (c.ghostty_render_state_new(null, &state) != c.GHOSTTY_SUCCESS) return error.GhosttyRenderStateInitFailed;
         errdefer c.ghostty_render_state_free(state);
+        if (c.ghostty_render_state_update(state, terminal) != c.GHOSTTY_SUCCESS or
+            c.ghostty_render_state_clean(state) != c.GHOSTTY_SUCCESS) return error.GhosttyRenderStateInitFailed;
         const cells = try allocator.alloc(Cell, @as(usize, rows) * cols);
         errdefer allocator.free(cells);
         const mutex = try @import("native_mutex.zig").Mutex.init(allocator);
@@ -321,6 +325,20 @@ pub const Adapter = struct {
         self.mutex.lock();
         defer self.mutex.unlock();
         self.configureCallbacks();
+        var before_ground = true;
+        var before_total_rows: usize = 0;
+        var before_screen: c.GhosttyTerminalScreen = c.GHOSTTY_TERMINAL_SCREEN_PRIMARY;
+        if (bytes.len > 0) {
+            _ = c.ghostty_terminal_get(self.terminal, c.GHOSTTY_TERMINAL_DATA_VT_GROUND, @ptrCast(&before_ground));
+            if (self.uncleaned_terminal_dirty and (bytes.len <= 4096 or !before_ground or std.mem.indexOfScalar(u8, bytes, 0x1b) != null)) {
+                if (c.ghostty_render_state_update(self.render_state, self.terminal) == c.GHOSTTY_SUCCESS) {
+                    _ = c.ghostty_render_state_clean(self.render_state);
+                    self.uncleaned_terminal_dirty = false;
+                }
+            }
+            _ = c.ghostty_terminal_get(self.terminal, c.GHOSTTY_TERMINAL_DATA_TOTAL_ROWS, @ptrCast(&before_total_rows));
+            _ = c.ghostty_terminal_get(self.terminal, c.GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, @ptrCast(&before_screen));
+        }
         const before = self.snapshotLocked().cursor;
         const metadata_before = if (bytes.len > 0) RowMetadata.begin(self.terminal) else RowMetadata.Before{};
         var observed = false;
@@ -337,12 +355,29 @@ pub const Adapter = struct {
         self.refreshVersions();
         if (self.reply_failed) return error.TerminalReplyOverflow;
         const after = self.snapshotLocked().cursor;
+        const cursor_moved = before.row != after.row or before.col != after.col or before.visible != after.visible;
+        if (bytes.len > 0) {
+            var after_total_rows: usize = 0;
+            var after_screen: c.GhosttyTerminalScreen = c.GHOSTTY_TERMINAL_SCREEN_PRIMARY;
+            _ = c.ghostty_terminal_get(self.terminal, c.GHOSTTY_TERMINAL_DATA_TOTAL_ROWS, @ptrCast(&after_total_rows));
+            _ = c.ghostty_terminal_get(self.terminal, c.GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, @ptrCast(&after_screen));
+            if (cursor_moved or after_total_rows != before_total_rows or after_screen != before_screen or self.bell_seen) {
+                self.activity_sequence +|= 1;
+                self.uncleaned_terminal_dirty = true;
+            } else if (c.ghostty_render_state_update(self.render_state, self.terminal) == c.GHOSTTY_SUCCESS) {
+                var dirty: c.GhosttyRenderStateDirty = c.GHOSTTY_RENDER_STATE_DIRTY_FALSE;
+                _ = c.ghostty_render_state_get(self.render_state, c.GHOSTTY_RENDER_STATE_DATA_DIRTY, @ptrCast(&dirty));
+                _ = c.ghostty_render_state_clean(self.render_state);
+                self.uncleaned_terminal_dirty = false;
+                if (dirty != c.GHOSTTY_RENDER_STATE_DIRTY_FALSE) self.activity_sequence +|= 1;
+            }
+        }
         return .{
             // The current engine contract exposes page numbers, while Ghostty
             // reports row-level dirty state. Page zero is the conservative
             // contract-compatible invalidation until pagelist wiring lands.
             .dirty_pages = if (bytes.len == 0) &[_]u32{} else &[_]u32{0},
-            .cursor_moved = before.row != after.row or before.col != after.col or before.visible != after.visible,
+            .cursor_moved = cursor_moved,
             .bell = self.bell_seen,
         };
     }
@@ -401,6 +436,7 @@ pub const Adapter = struct {
             .version = self.version,
             .style_version = self.style_version,
             .output_sequence = self.output_sequence,
+            .activity_sequence = self.activity_sequence,
             .bell_count = self.bell_count,
             .mode_revision = self.mode_revision,
             .modes = self.modes,
@@ -442,7 +478,10 @@ pub const Adapter = struct {
     fn copyProjectionLocked(self: *Adapter, allocator: std.mem.Allocator) !engine.Projection {
         if (c.ghostty_render_state_update(self.render_state, self.terminal) != c.GHOSTTY_SUCCESS) return error.GhosttyRenderStateFailed;
         var result = try projection.capture(self, allocator);
+        _ = c.ghostty_render_state_clean(self.render_state);
+        self.uncleaned_terminal_dirty = false;
         result.output_sequence = self.output_sequence;
+        result.activity_sequence = self.activity_sequence;
         result.bell_count = self.bell_count;
         result.theme_revision = self.theme_revision;
         return result;
@@ -818,6 +857,8 @@ pub const Adapter = struct {
                 self.cells[@as(usize, row) * self.cols + col] = mapped;
             }
         }
+        _ = c.ghostty_render_state_clean(self.render_state);
+        self.uncleaned_terminal_dirty = false;
     }
 };
 
@@ -1001,4 +1042,35 @@ test "terminal scrollback limits preserve unlimited zero and finite line configu
     try adapter.setScrollbackLimit(100);
     if (c.ghostty_terminal_get(adapter.terminal, c.GHOSTTY_TERMINAL_DATA_SCROLLBACK_MAX_LINES, &lines) != c.GHOSTTY_SUCCESS) return error.GhosttyGetFailed;
     try std.testing.expectEqual(@as(usize, 100), lines);
+}
+
+test "Ghostty activity_sequence ignores pure OSC and mode metadata while tracking visible changes and BEL" {
+    var adapter = try Adapter.init(std.testing.allocator, 3, 24);
+    defer adapter.destroy();
+    adapter.configureCwdTracking();
+    try std.testing.expectEqual(@as(?u64, 0), adapter.snapshot().activity_sequence);
+    // Pure title, split OSC 7 cwd, semantic prompt OSC 133, and mode toggles do not advance activity_sequence.
+    _ = try adapter.feed("\x1b]0;window-title\x07");
+    _ = try adapter.feed("\x1b]7;file://host/srv/");
+    _ = try adapter.feed("project\x07");
+    _ = try adapter.feed("\x1b]133;A\x07\x1b]133;B\x07");
+    _ = try adapter.feed("\x1b[?2004h");
+    try std.testing.expectEqual(@as(u64, 5), adapter.snapshot().output_sequence);
+    try std.testing.expectEqual(@as(?u64, 0), adapter.snapshot().activity_sequence);
+    // Visible text advances activity_sequence, and subsequent pure OSC metadata leaves it unchanged.
+    _ = try adapter.feed("prompt$ ");
+    try std.testing.expectEqual(@as(u64, 6), adapter.snapshot().output_sequence);
+    try std.testing.expectEqual(@as(?u64, 1), adapter.snapshot().activity_sequence);
+    _ = try adapter.feed("\x1b]7;file://host/srv/next\x07\x1b]0;next\x07");
+    try std.testing.expectEqual(@as(u64, 7), adapter.snapshot().output_sequence);
+    try std.testing.expectEqual(@as(?u64, 1), adapter.snapshot().activity_sequence);
+    // In-place cell overwrite returning cursor to the same position still counts as visible activity.
+    _ = try adapter.feed("\x1b[sX\x1b[u");
+    try std.testing.expectEqual(@as(?u64, 2), adapter.snapshot().activity_sequence);
+    // Actual BEL counts as activity even without printable text.
+    _ = try adapter.feed("\x07");
+    try std.testing.expectEqual(@as(?u64, 3), adapter.snapshot().activity_sequence);
+    var projected = try adapter.copyProjection(std.testing.allocator);
+    defer projected.deinit(std.testing.allocator);
+    try std.testing.expectEqual(@as(?u64, 3), projected.activity_sequence);
 }

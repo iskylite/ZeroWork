@@ -46,8 +46,9 @@ pub const Tracker = struct {
     }
     pub fn observeTerminal(self: *Tracker, facts: terminal.NotificationSnapshot) !void {
         const item = try self.entry(.{ .session = facts.owner });
+        const sequence = facts.effectiveOutputSequence();
         const changed = item.initialized and
-            (facts.output_sequence > item.output_sequence or (facts.eof_seen and !item.eof));
+            (sequence > item.output_sequence or (facts.eof_seen and !item.eof));
         if (changed) {
             // A newly observed output batch or session end is one real event.
             // The tab attention is independent of the App's foreground state:
@@ -60,7 +61,7 @@ pub const Tracker = struct {
             }
         }
         item.initialized = true;
-        item.output_sequence = facts.output_sequence;
+        item.output_sequence = sequence;
         item.eof = facts.eof_seen;
     }
     pub fn observeAi(self: *Tracker, owner: identity.ContentOwner, operation: u64, turn: u64) !void {
@@ -235,4 +236,27 @@ test "tab attention is independent of foreground and clears only on read" {
     try std.testing.expect(tracker.hasTabActivity(owner));
     tracker.remove(owner);
     try std.testing.expect(!tracker.hasTabActivity(owner));
+}
+
+test "terminal activity ignores pure metadata output batches when activity_sequence does not advance" {
+    var tracker: Tracker = .{ .allocator = std.testing.allocator };
+    defer tracker.deinit();
+    tracker.setForeground(false);
+    const handle: identity.SessionHandle = .{ .session_id = @fromBackingInt(14), .generation = 1 };
+    const owner: identity.ContentOwner = .{ .session = handle };
+    var facts: terminal.NotificationSnapshot = .{ .owner = handle, .output_sequence = 1, .activity_sequence = 1, .bell_count = 0 };
+    try tracker.observeTerminal(facts);
+    try std.testing.expect(!tracker.hasTabActivity(owner));
+    try std.testing.expectEqual(@as(u64, 0), tracker.count());
+    // Pure OSC/mode batches advance output_sequence but keep activity_sequence unchanged.
+    facts.output_sequence = 4;
+    try tracker.observeTerminal(facts);
+    try std.testing.expect(!tracker.hasTabActivity(owner));
+    try std.testing.expectEqual(@as(u64, 0), tracker.count());
+    // A visible terminal mutation advances activity_sequence and marks the tab unread.
+    facts.output_sequence = 5;
+    facts.activity_sequence = 2;
+    try tracker.observeTerminal(facts);
+    try std.testing.expect(tracker.hasTabActivity(owner));
+    try std.testing.expectEqual(@as(u64, 1), tracker.count());
 }

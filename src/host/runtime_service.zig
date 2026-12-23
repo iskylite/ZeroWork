@@ -7,7 +7,7 @@ const terminal = @import("terminal_service.zig");
 const OperationKey = @import("operation.zig").OperationKey;
 pub const ReleaseReceipt = @import("../proto/ssh/session.zig").ReleaseReceipt;
 pub const ArchiveRequest = struct { session_id: u64, retention_days: u16 };
-pub const NotificationPublication = struct { text_generation: u64, output_sequence: u64, at_tail: bool };
+pub const NotificationPublication = struct { text_generation: u64, output_sequence: u64, activity_sequence: ?u64 = null, at_tail: bool };
 pub const OsDetection = struct { kind: @import("../proto/ssh/remote_os.zig").Kind = .unknown, pending: bool = false };
 /// A provider-owned reference to an authenticated transport. Copies must retain.
 pub const SharedLease = struct {

@@ -219,7 +219,7 @@ fn discardBufferedInput(raw: *anyopaque) void {
 }
 fn notificationPublication(raw: *anyopaque, owner: identity.SessionHandle) anyerror!?NotificationPublication {
     const value = (try get(raw).workerPtr().notificationPublication(owner)) orelse return null;
-    return .{ .text_generation = value.text_generation, .output_sequence = value.output_sequence, .at_tail = value.at_tail };
+    return .{ .text_generation = value.text_generation, .output_sequence = value.output_sequence, .activity_sequence = value.activity_sequence, .at_tail = value.at_tail };
 }
 fn encodeKey(raw: *anyopaque, event: terminal.KeyEvent, allocator: std.mem.Allocator) ![]u8 {
     const native = get(raw);

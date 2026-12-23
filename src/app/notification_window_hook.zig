@@ -72,6 +72,42 @@ pub const NotificationWindowHook = struct {
         }
         return true;
     }
+    pub fn aiCardPainted(ai: *const Deps.AiHost) bool {
+        if (ai.docked and !ai.dock_maximized) {
+            return if (ai.card_box) |card| painted(card) else false;
+        }
+        return painted(ai.card_box orelse ai.panel);
+    }
+    fn rectCovers(cover: ui.ComputedRect, target: ui.ComputedRect) bool {
+        if (target.w <= 0 or target.h <= 0 or cover.w <= 0 or cover.h <= 0) return false;
+        const eps: f32 = 1.0;
+        return cover.x <= target.x + eps and
+            cover.y <= target.y + eps and
+            cover.x + cover.w >= target.x + target.w - eps and
+            cover.y + cover.h >= target.y + target.h - eps;
+    }
+    pub fn aiCoversNode(self: *const NotificationWindowHook, target: *ui.Node) bool {
+        const ai = self.nav.ai orelse return false;
+        if (!ai.controller.model.visible or !ai.controller.model.expanded) return false;
+        if (ai.docked and !ai.dock_maximized) return false;
+        const card = ai.card_box orelse ai.panel;
+        if (!painted(card)) return false;
+        return rectCovers(card.globalRect(), target.globalRect());
+    }
+    fn nodePaintedInTree(self: *const NotificationWindowHook, node: *ui.Node) bool {
+        if (!painted(node)) return false;
+        const root = self.cx.root orelse self.workspace.terminal_area;
+        return node == root or node.isDescendantOf(root);
+    }
+    fn tabVisible(self: *const NotificationWindowHook, tab: *const ws.SessionTab, index: usize) bool {
+        if (!self.cx.window_active or self.settings.open) return false;
+        const displayed = if (self.workspace.active_group_view != null)
+            self.nodePaintedInTree(tab.root)
+        else
+            self.workspace.active_tab == index and self.nodePaintedInTree(tab.root);
+        if (!displayed) return false;
+        return !self.aiCoversNode(tab.root);
+    }
     pub fn tabPresentation(raw: *anyopaque, owner: @import("../host/identity.zig").ContentOwner) ?@import("../host/tab_presentation.zig").Presentation {
         const self: *NotificationWindowHook = @ptrCast(@alignCast(raw));
         if (self.workspace.shutting_down) return null;
@@ -92,12 +128,12 @@ pub const NotificationWindowHook = struct {
             const ai = self.nav.ai orelse return false;
             const request_owner = ai.request_content_owner orelse return false;
             const follow = ai.tail_follow orelse return false;
-            return request_owner.eql(owner) and ai.controller.model.visible and ai.controller.model.expanded and painted(ai.panel) and
+            return request_owner.eql(owner) and ai.controller.model.visible and ai.controller.model.expanded and aiCardPainted(ai) and
                 follow.following and follow.scroll.state.scroll_y >= follow.scroll.state.maxScrollY() - 1 and
                 ai.requestDisplayed();
         }
         if (kind == .reconnect) for (self.workspace.tabs.items) |tab| {
-            if (tab.content_owner.eql(owner) and painted(tab.root)) return true;
+            if (tab.content_owner.eql(owner) and self.nodePaintedInTree(tab.root)) return true;
         };
         return false;
     }
@@ -283,7 +319,7 @@ pub const NotificationWindowHook = struct {
     }
     pub fn observe(self: *NotificationWindowHook) void {
         if (self.workspace.shutting_down) return;
-        self.host.activity.setForeground(@import("../platform/menu_bar.zig").active());
+        self.host.activity.setForeground(if (@hasDecl(Deps, "appActive")) Deps.appActive() else @import("../platform/menu_bar.zig").active());
         if (self.cx.window_active and !self.was_active) self.host.refreshAuthorization() catch |err| {
             if (err != error.NotificationUnavailable) applog.warn(.app, "notification authorization refresh: {s}", .{@errorName(err)});
         };
@@ -294,50 +330,79 @@ pub const NotificationWindowHook = struct {
             self.observeReconnect(tab);
             const terminal = if (tab.terminal) |*value| value else continue;
             const owner = tab.content_owner.session;
-            const facts: @import("../host/terminal_service.zig").NotificationSnapshot = if (terminal.terminal_surface) |surface| blk: {
-                const status = surface.service.status() catch continue;
-                if (!status.owner.eql(owner)) continue;
+            const visible = self.tabVisible(tab, index);
+            const maybe_facts: ?@import("../host/terminal_service.zig").NotificationSnapshot = if (terminal.terminal_surface) |surface| blk: {
+                const status = surface.service.status() catch |err| switch (err) {
+                    error.WorkerBusy => continue,
+                    else => break :blk null,
+                };
+                if (!status.owner.eql(owner)) break :blk null;
                 break :blk status.notification();
-            } else if (tab.runtime) |runtime| runtime.workerPtr().notificationSnapshot(owner) catch continue else continue;
+            } else if (tab.runtime) |runtime| blk: {
+                break :blk runtime.workerPtr().notificationSnapshot(owner) catch |err| switch (err) {
+                    error.WorkerBusy => continue,
+                    else => null,
+                };
+            } else null;
+            const facts = maybe_facts orelse {
+                if (visible) {
+                    _ = self.host.coordinator.markNotificationsRead(tab.content_owner);
+                    if (!self.host.coordinator.hasDot(tab.content_owner)) {
+                        _ = self.host.activity.markTabRead(tab.content_owner);
+                    }
+                }
+                continue;
+            };
+            const activity_sequence = facts.effectiveOutputSequence();
             self.host.activity.observeTerminal(facts) catch |err| applog.warn(.app, "menu bar activity: {s}", .{@errorName(err)});
             self.host.publishRecordingStatus(self.id, owner, facts.recording_error) catch |err| applog.warn(.app, "recording risk notification: {s}", .{@errorName(err)});
-            if (facts.output_sequence != 0) _ = self.host.coordinator.observeOutput(tab.content_owner, facts.output_sequence) catch false;
+            if (activity_sequence != 0) _ = self.host.coordinator.observeOutput(tab.content_owner, activity_sequence) catch false;
             if (facts.bell_count != 0) {
                 const bell = self.host.coordinator.observeBell(tab.content_owner, facts.bell_count, clock) catch continue;
                 if (!bell.duplicate and @import("../platform/runtime_mode.zig").automation) std.debug.print("NOTIFICATION_BELL {{\"owner_id\":{d},\"owner_generation\":{d},\"sequence\":{d},\"duplicate\":{},\"disposition\":\"{s}\",\"failure\":\"{s}\"}}\n", .{ @backingInt(owner.session_id), owner.generation, facts.bell_count, bell.duplicate, @tagName(bell.sound.disposition), if (bell.sound.failure) |failure| @errorName(failure) else "" });
             }
-            const bounds = tab.root.globalRect();
-            const grouped_visible = self.workspace.active_group_view != null and tab.root.isDisplayedInTree() and bounds.w > 0 and bounds.h > 0;
-            const standalone_visible = self.workspace.active_group_view == null and self.workspace.active_tab == index and self.cx.focus_manager.getFocused() == terminal.root;
-            const visible = self.cx.window_active and (grouped_visible or standalone_visible) and !self.settings.open and (if (self.nav.ai) |ai| !ai.controller.model.visible else true);
             if (visible) {
-                if (terminal.notificationReadSequence(owner)) |sequence| {
-                    if (sequence == facts.output_sequence) {
+                _ = self.host.coordinator.markNotificationsRead(tab.content_owner);
+                if (activity_sequence == 0) {
+                    _ = self.host.activity.markTabRead(tab.content_owner);
+                } else if (terminal.notificationActivityReadSequence(owner)) |sequence| {
+                    if (sequence == activity_sequence) {
                         // Visibility while reading older output isn't a read receipt.
                         // Clear tab attention even if the coordinator already acknowledged this sequence.
                         _ = self.host.activity.markTabRead(tab.content_owner);
                         const read = self.host.coordinator.markRead(tab.content_owner, sequence, true);
-                        if (read and @import("../platform/runtime_mode.zig").automation) std.debug.print("NOTIFICATION_READ {{\"owner_id\":{d},\"owner_generation\":{d},\"through_sequence\":{d}}}\n", .{ @backingInt(owner.session_id), owner.generation, sequence });
+                        const trace_sequence = terminal.notificationReadSequence(owner) orelse sequence;
+                        if (read and @import("../platform/runtime_mode.zig").automation) std.debug.print("NOTIFICATION_READ {{\"owner_id\":{d},\"owner_generation\":{d},\"through_sequence\":{d}}}\n", .{ @backingInt(owner.session_id), owner.generation, trace_sequence });
                     }
                 }
             }
         }
         // Non-terminal tabs (KVM, files) have no TerminalViewNode and no host
-        // SessionRuntime, so the terminal loop above cannot see them. Frame
-        // observation reads only the renderer's cached frame generation (never
-        // pixels); the tracker deduplicates and throttles a steady RFB stream.
-        // File tabs have no renderer, but their transfer-completion attention
-        // still needs the same visible read receipt to clear.
+        // SessionRuntime. Continuous KVM video frames must not re-arm background
+        // tab bounce on static screens; discrete events (disconnect/error/AI/
+        // transfer) set attention and clear once the tab is visibly presented.
         for (self.workspace.tabs.items, 0..) |tab, index| {
             if (tab.closing or tab.archived or tab.content_owner != .session or tab.terminal != null) continue;
-            if (tab.plugin_renderer) |renderer| if (renderer.vtable.frame_sequence) |read_frame| {
-                self.host.activity.observeTabFrame(tab.content_owner, read_frame(renderer.context), clock.monotonic_ms) catch |err| applog.warn(.app, "tab frame activity: {s}", .{@errorName(err)});
-            };
-            const bounds = tab.root.globalRect();
-            const grouped_visible = self.workspace.active_group_view != null and tab.root.isDisplayedInTree() and bounds.w > 0 and bounds.h > 0;
-            const standalone_visible = self.workspace.active_group_view == null and self.workspace.active_tab == index and painted(tab.root);
-            const visible = self.cx.window_active and (grouped_visible or standalone_visible) and !self.settings.open and (if (self.nav.ai) |ai| !ai.controller.model.visible else true);
-            if (visible) _ = self.host.activity.markTabRead(tab.content_owner);
+            if (self.tabVisible(tab, index)) {
+                _ = self.host.coordinator.markNotificationsRead(tab.content_owner);
+                _ = self.host.activity.markTabRead(tab.content_owner);
+            }
+        }
+        if (self.cx.window_active and !self.settings.open) {
+            if (self.workspace.active_group_view) |group_id| {
+                const group_visible = if (self.workspace.groupView(group_id)) |view|
+                    if (view.root) |root| self.nodePaintedInTree(root) and !self.aiCoversNode(root) else false
+                else
+                    false;
+                if (group_visible) {
+                    for (self.workspace.model.tabs.items) |entry| {
+                        if (entry.owner == .group and @backingInt(entry.owner.group.id) == group_id) {
+                            _ = self.host.coordinator.markNotificationsRead(entry.owner);
+                            _ = self.host.activity.markTabRead(entry.owner);
+                        }
+                    }
+                }
+            }
         }
         self.workspace.refreshNotificationAttention();
     }

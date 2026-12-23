@@ -101,6 +101,7 @@ pub const Command = struct {
 };
 pub const Projection = struct {
     output_sequence: u64 = 0,
+    activity_sequence: ?u64 = null,
     bell_count: u64 = 0,
     theme_revision: u64 = 0,
     version: u64,

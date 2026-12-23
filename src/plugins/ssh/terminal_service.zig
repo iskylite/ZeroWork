@@ -101,7 +101,7 @@ pub const Provider = struct {
             self.geometry = .{ .revision = pending.revision, .cols = state.cols, .rows = state.rows };
             self.pending_geometry = null;
         };
-        return .{ .owner = self.source.owner, .writable = self.acceptsInput(), .eof_seen = self.ended(), .geometry = self.geometry, .output_sequence = state.output_sequence, .bell_count = state.bell_count, .pending_input_bytes = self.native.worker.input.pending() + if (self.pending_paste) |p| p.bytes.len - p.offset else @as(usize, 0), .mode_revision = state.mode_revision, .modes = state.modes, .applied_theme_revision = if (self.applied_theme) |t| t.revision else 0 };
+        return .{ .owner = self.source.owner, .writable = self.acceptsInput(), .eof_seen = self.ended(), .geometry = self.geometry, .output_sequence = state.output_sequence, .activity_sequence = state.activity_sequence, .bell_count = state.bell_count, .pending_input_bytes = self.native.worker.input.pending() + if (self.pending_paste) |p| p.bytes.len - p.offset else @as(usize, 0), .mode_revision = state.mode_revision, .modes = state.modes, .applied_theme_revision = if (self.applied_theme) |t| t.revision else 0 };
     }
     fn snapshot(raw: *anyopaque, binding: Binding, allocator: std.mem.Allocator) !terminal.TerminalSnapshot {
         const self = try get(raw, binding);
@@ -113,13 +113,13 @@ pub const Provider = struct {
             // After acknowledgement, wait for cells matching that geometry.
             if (self.pending_geometry != null or frame.projection.cols != self.geometry.cols or frame.projection.rows != self.geometry.rows) return error.WorkerBusy;
             const projection = try frame.projection.clone(allocator);
-            return .{ .owner = self.source.owner, .output_sequence = projection.output_sequence, .geometry_revision = self.geometry.revision, .input_revision = self.input_sequence, .read_only = !self.acceptsInput(), .eof_seen = self.ended(), .projection = projection, .applied_theme_revision = projection.theme_revision };
+            return .{ .owner = self.source.owner, .output_sequence = projection.output_sequence, .activity_sequence = projection.activity_sequence, .geometry_revision = self.geometry.revision, .input_revision = self.input_sequence, .read_only = !self.acceptsInput(), .eof_seen = self.ended(), .projection = projection, .applied_theme_revision = projection.theme_revision };
         }
         var projection = try self.native.worker.vt.tryCopyProjection(allocator);
         errdefer projection.deinit(allocator);
         _ = try get(raw, binding);
         self.updateGeometry(projection.cols, projection.rows);
-        return .{ .owner = self.source.owner, .output_sequence = self.native.worker.vt.snapshot().output_sequence, .geometry_revision = self.geometry.revision, .input_revision = self.input_sequence, .read_only = !self.acceptsInput(), .eof_seen = self.ended(), .projection = projection, .applied_theme_revision = if (self.applied_theme) |t| t.revision else 0 };
+        return .{ .owner = self.source.owner, .output_sequence = self.native.worker.vt.snapshot().output_sequence, .activity_sequence = projection.activity_sequence, .geometry_revision = self.geometry.revision, .input_revision = self.input_sequence, .read_only = !self.acceptsInput(), .eof_seen = self.ended(), .projection = projection, .applied_theme_revision = if (self.applied_theme) |t| t.revision else 0 };
     }
     fn gate(self: *Provider, sequence: u64, mode_revision: u64) !void {
         if (!self.acceptsInput()) return error.SessionNotWritable;

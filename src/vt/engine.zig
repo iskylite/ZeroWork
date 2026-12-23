@@ -28,6 +28,11 @@ pub const Snapshot = struct {
     /// Parsed nonempty output batches and actual VT BEL events. Presentation
     /// refreshes must not advance either notification fact.
     output_sequence: u64 = 0,
+    /// Subset of parsed output batches that mutated visible terminal state
+    /// (cells, scrollback, cursor, active screen, palette) or emitted BEL.
+    /// Pure metadata/mode control sequences (e.g. OSC 0/2/7/133) leave this
+    /// counter unchanged so background tabs do not bounce without content change.
+    activity_sequence: ?u64 = null,
     bell_count: u64 = 0,
     mode_revision: u64 = 1,
     modes: Modes = .{},

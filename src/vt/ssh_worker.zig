@@ -1967,10 +1967,10 @@ pub const SshWorker = struct {
         const snapshot = self.vt.snapshot();
         const after = try self.replay.notificationKey();
         if (!before.eql(after)) return error.StaleOwner;
-        return .{ .owner = expected, .output_sequence = snapshot.output_sequence, .bell_count = snapshot.bell_count };
+        return .{ .owner = expected, .output_sequence = snapshot.output_sequence, .activity_sequence = snapshot.activity_sequence, .bell_count = snapshot.bell_count };
     }
 
-    pub const NotificationPublication = struct { text_generation: u64, output_sequence: u64, at_tail: bool };
+    pub const NotificationPublication = struct { text_generation: u64, output_sequence: u64, activity_sequence: ?u64 = null, at_tail: bool };
     /// Proves a successful projection for the exact current operation/VT
     /// version. The view must additionally prove it consumed this generation.
     pub fn notificationPublication(self: *SshWorker, expected: @import("../host/identity.zig").SessionHandle) !?NotificationPublication {
@@ -1982,7 +1982,7 @@ pub const SshWorker = struct {
         const after = self.vt.snapshot();
         if (!before.eql(try self.replay.notificationKey())) return error.StaleOwner;
         if (scalar.version != after.version or published.vt_version != scalar.version or published.output_sequence != scalar.output_sequence) return null;
-        return .{ .text_generation = published.text_generation, .output_sequence = published.output_sequence, .at_tail = tail };
+        return .{ .text_generation = published.text_generation, .output_sequence = published.output_sequence, .activity_sequence = published.activity_sequence, .at_tail = tail };
     }
 
     /// Sole IO owner after a fault, before releasing or awaiting a new grant.
