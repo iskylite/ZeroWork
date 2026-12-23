@@ -32,6 +32,34 @@ fn isRecoveryPath(absolute: []const u8) bool {
     return false;
 }
 
+const sensitive_home_prefixes = [_][]const u8{
+    ".ssh",
+    ".gnupg",
+    ".aws",
+    ".kube",
+    "Library/Keychains",
+    ".config/gh",
+    ".docker/config.json",
+    ".netrc",
+    ".npmrc",
+    ".pypirc",
+};
+
+fn isSensitivePath(absolute: []const u8, home_opt: ?[]const u8) bool {
+    const raw_home = home_opt orelse return false;
+    const home = std.mem.trimEnd(u8, raw_home, "/");
+    if (home.len == 0 or !std.fs.path.isAbsolute(home)) return false;
+    if (!std.mem.startsWith(u8, absolute, home)) return false;
+    const rest = absolute[home.len..];
+    if (rest.len < 2 or rest[0] != '/') return false;
+    const rel = rest[1..];
+    for (sensitive_home_prefixes) |prefix| {
+        if (std.mem.eql(u8, rel, prefix)) return true;
+        if (rel.len > prefix.len and std.mem.startsWith(u8, rel, prefix) and rel[prefix.len] == '/') return true;
+    }
+    return false;
+}
+
 /// Indices into the canonical absolute target. The anchor already exists;
 /// each subsequent prefix is one exact directory approved for creation.
 pub const ParentPlan = struct {
@@ -686,6 +714,7 @@ pub fn resolveWithNotesBoundary(allocator: std.mem.Allocator, io: std.Io, option
     errdefer allocator.free(absolute);
     try validPath(absolute);
     if (isRecoveryPath(absolute)) return error.ManagedRecoveryMaterial;
+    if (isSensitivePath(absolute, options.home)) return error.SensitivePathProtected;
     const basename: [:0]const u8 = if (std.mem.eql(u8, absolute, "/"))
         "."
     else
@@ -968,4 +997,32 @@ test "selected workspace pins its root and refuses to leave it" {
     try tmp.dir.rename("project", tmp.dir, "replaced", io);
     try tmp.dir.createDirPath(io, "project/subdir");
     try std.testing.expectError(error.WorkspaceUnavailable, chosen.revalidate(io));
+}
+
+test "unscoped local path resolution blocks sensitive credential directories under home" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "home/.ssh");
+    try tmp.dir.createDirPath(io, "home/.aws");
+    try tmp.dir.createDirPath(io, "home/work");
+    try tmp.dir.writeFile(io, .{ .sub_path = "home/.ssh/id_ed25519", .data = "secret" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "home/.aws/credentials", .data = "secret" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "home/work/notes.txt", .data = "ok" });
+
+    const home = try tmp.dir.realPathFileAlloc(io, "home", a);
+    defer a.free(home);
+    const ssh_key = try std.fmt.allocPrint(a, "{s}/.ssh/id_ed25519", .{home});
+    defer a.free(ssh_key);
+    const aws_creds = try std.fmt.allocPrint(a, "{s}/.aws/credentials", .{home});
+    defer a.free(aws_creds);
+    const normal = try std.fmt.allocPrint(a, "{s}/work/notes.txt", .{home});
+    defer a.free(normal);
+
+    try std.testing.expectError(error.SensitivePathProtected, resolve(a, io, .{ .path = ssh_key, .home = home }, .file));
+    try std.testing.expectError(error.SensitivePathProtected, resolve(a, io, .{ .path = aws_creds, .home = home }, .file));
+    const allowed = try resolve(a, io, .{ .path = normal, .home = home }, .file);
+    defer allowed.deinit(a, io);
+    try std.testing.expectEqualStrings(normal, allowed.absolute);
 }

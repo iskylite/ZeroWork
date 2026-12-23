@@ -875,6 +875,39 @@ test "notification transfer batch source states escalate only multiple sources a
     try std.testing.expectEqual(@as(usize, 0), fake.sends);
 }
 
+test "notification transfer startup failure with attempt 0 deduplicates and does not mask later attempts" {
+    var fake: Fake = .{};
+    const host = try notification_host.Host.createWithApi(a, .{ .quiet_hours = "00:00-00:00" }, fake.api());
+    defer host.destroy();
+    var window: WindowProbe = .{};
+    const id = try host.registerWindow(window.callbacks());
+
+    const failure: notification_host.TransferCompletion = .{
+        .result = .failed,
+        .resources_released = true,
+        .notify_complete = false,
+        .details = .{ .object = "pkg.run", .detail = "SSH 握手失败" },
+    };
+    try host.publishTransfer(window.owner, 42, 0, failure);
+    try host.publishTransfer(window.owner, 42, 0, failure);
+    try std.testing.expectEqual(@as(usize, 1), host.coordinator.records.items.len);
+    try std.testing.expectEqual(@as(usize, 1), host.coordinator.historyCount(false));
+
+    try host.publishTransfer(window.owner, 42, 1, .{
+        .result = .succeeded,
+        .resources_released = true,
+        .notify_complete = false,
+        .details = .{ .object = "pkg.run" },
+    });
+    try std.testing.expectEqual(@as(usize, 2), host.coordinator.records.items.len);
+
+    try host.publishTransferBatch(id, window.owner, 43, 0, 3, .blocked, .{ .detail = "SSH 握手失败" });
+    try host.publishTransferBatch(id, window.owner, 43, 0, 3, .blocked, .{ .detail = "SSH 握手失败" });
+    try std.testing.expectEqual(@as(usize, 1), host.coordinator.historyCount(true));
+    try host.publishTransferBatch(id, window.owner, 43, 0, 3, .active, .{});
+    try std.testing.expectEqual(@as(usize, 0), host.coordinator.historyCount(true));
+}
+
 test "notification a genuinely new recording failure still alerts after cleared resolved history" {
     var fake: Fake = .{};
     const host = try notification_host.Host.createWithApi(a, .{ .quiet_hours = "00:00-00:00" }, fake.api());
@@ -1086,7 +1119,7 @@ test "notification app update supports background system delivery, focus reveal,
         }
     };
     var fake: Fake = .{};
-    const host = try notification_host.Host.createWithApi(a, .{ .quiet_hours = "22:00-08:00" }, fake.api());
+    const host = try notification_host.Host.createWithApi(a, .{ .quiet_hours = "00:00-00:00" }, fake.api());
     defer host.destroy();
     try fake.reportAuthorization(&host.driver, authorized);
     host.coordinator.reportAuthorization(.authorized);

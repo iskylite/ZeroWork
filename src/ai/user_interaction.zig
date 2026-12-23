@@ -1,6 +1,7 @@
 //! Human questions use a value-only mailbox. Postponing is exclusively a UI
 //! state: it never resolves the worker or sends an empty tool response.
 const std = @import("std");
+const UnfairMutex = @import("../host/unfair_mutex.zig").UnfairMutex;
 const host = @import("host_tools.zig");
 const provider = @import("provider.zig");
 pub const max_options = 6;
@@ -50,12 +51,12 @@ pub const Snapshot = struct {
 };
 pub const Answer = struct { option_id: ?Text(64) = null, text: Text(4096) };
 pub const Broker = struct {
-    mutex: std.atomic.Mutex = .unlocked,
+    mutex: UnfairMutex = .unlocked,
     live_context: ?host.Context = null,
     next_sequence: u64 = 1,
     entry: ?struct { snapshot: Snapshot, answer: ?Answer = null } = null,
     fn lock(self: *Broker) void {
-        while (!self.mutex.tryLock()) std.atomic.spinLoopHint();
+        self.mutex.lock();
     }
     pub fn configure(self: *Broker, context: host.Context) void {
         self.lock();

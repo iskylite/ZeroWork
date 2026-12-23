@@ -88,6 +88,12 @@ pub const StartupFailure = struct {
         if (std.mem.indexOf(u8, value, "HostKey") != null) return "主机密钥校验失败";
         if (std.mem.indexOf(u8, value, "AuthenticationInteraction") != null) return "独立传输连接需要重新认证";
         if (std.mem.indexOf(u8, value, "Auth") != null or std.mem.indexOf(u8, value, "Credential") != null) return "SSH 认证失败";
+        if (std.mem.indexOf(u8, value, "SshHandshakeDisconnected") != null) return "SSH 握手期间对端断开连接（可能触发服务端并发限制）";
+        if (std.mem.indexOf(u8, value, "SshHandshakeTimedOut") != null) return "SSH 握手超时";
+        if (std.mem.indexOf(u8, value, "SshHandshakeBannerFailed") != null) return "未收到服务端 SSH 标识";
+        if (std.mem.indexOf(u8, value, "SshHandshakeReceiveFailed") != null) return "SSH 握手接收失败（连接可能被重置）";
+        if (std.mem.indexOf(u8, value, "SshHandshakeSendFailed") != null) return "SSH 握手发送失败";
+        if (std.mem.indexOf(u8, value, "SshHandshakeNegotiationFailed") != null) return "SSH 密钥交换或算法协商失败";
         if (std.mem.indexOf(u8, value, "Timeout") != null or std.mem.indexOf(u8, value, "TimedOut") != null) return if (std.mem.eql(u8, self.stage(), "sftp_init")) "SFTP 初始化超时" else "传输连接超时";
         if (std.mem.indexOf(u8, value, "Handshake") != null) return "SSH 握手失败";
         if (std.mem.eql(u8, self.stage(), "sftp_init") or std.mem.indexOf(u8, value, "Sftp") != null) return "SFTP 初始化失败";

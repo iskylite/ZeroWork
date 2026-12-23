@@ -1,5 +1,6 @@
 //! Owned worker events; the UI never reads the live tool loop.
 const std = @import("std");
+const UnfairMutex = @import("../host/unfair_mutex.zig").UnfairMutex;
 pub const Phase = enum { assembling, running, approval, approved, rejected, succeeded, failed, cancelled, skipped };
 pub const Event = struct {
     kind: enum { step, plan, text, thinking, input, round_start, reset } = .step,
@@ -20,13 +21,13 @@ pub const Event = struct {
 };
 pub const Mailbox = struct {
     allocator: std.mem.Allocator,
-    mutex: std.atomic.Mutex = .unlocked,
+    mutex: UnfairMutex = .unlocked,
     pending: std.ArrayList(Event) = .empty,
     pub fn init(a: std.mem.Allocator) Mailbox {
         return .{ .allocator = a };
     }
     fn lock(self: *Mailbox) void {
-        while (!self.mutex.tryLock()) std.atomic.spinLoopHint();
+        self.mutex.lock();
     }
     pub fn push(self: *Mailbox, event: Event) !void {
         self.lock();

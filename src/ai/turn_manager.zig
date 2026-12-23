@@ -1,4 +1,5 @@
 const std = @import("std");
+const UnfairMutex = @import("../host/unfair_mutex.zig").UnfairMutex;
 const provider = @import("provider.zig");
 const note_input = @import("note_reference_input.zig");
 const permission = @import("permission.zig");
@@ -19,13 +20,13 @@ fn RequestBudget(comptime Timing: type) type {
         timing: Timing,
         deadline_ns: i128,
         stop: ?*provider.CancelToken,
-        mutex: std.atomic.Mutex = .unlocked,
+        mutex: UnfairMutex = .unlocked,
         user_waits: usize = 0,
         wait_started_ns: i128 = 0,
         expired_before_wait: bool = false,
         fn lock(self: *const @This()) *@This() {
             const mutable = @constCast(self);
-            while (!mutable.mutex.tryLock()) std.atomic.spinLoopHint();
+            mutable.mutex.lock();
             return mutable;
         }
         fn userWait(raw: *const anyopaque, entering: bool) void {

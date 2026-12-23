@@ -66,14 +66,14 @@ const ProcessWindows = struct {
         }
     }
 
-    fn queue(self: *ProcessWindows, source: *application_host_mod.ApplicationHost, host_id: ws.HostId) !void {
+    pub fn queue(self: *ProcessWindows, source: *application_host_mod.ApplicationHost, host_id: ws.HostId) !void {
         try @import("update/admission.zig").require();
         var connection = try source.freezeWindowConnection(host_id);
         errdefer connection.deinit();
         try self.pending.append(std.heap.c_allocator, .{ .source = .{ .window_id = source.window_id, .workspace_id = source.workspace_id }, .connection = connection });
     }
 
-    fn queueTab(self: *ProcessWindows, source: *application_host_mod.ApplicationHost, id: ws.SessionId) !void {
+    pub fn queueTab(self: *ProcessWindows, source: *application_host_mod.ApplicationHost, id: ws.SessionId) !void {
         try @import("update/admission.zig").require();
         var connection = try source.freezeTabWindowConnection(id);
         errdefer connection.deinit();
@@ -112,7 +112,7 @@ const ProcessWindows = struct {
         try nav.loadEmptyLogo();
         if (nav.ai) |ai| ai.restoreDockPreference();
         if (nav.settings) |settings| settings.app_runtime = app;
-        const plugin_window = @import("ui/plugin_window_host.zig").Host.mount(app, nav.application_host orelse return error.MissingApplicationController, process_notifications, if (nav.ai) |ai| ai.notification_window else null) catch |err| {
+        const plugin_window = @import("ui/plugin_window_host.zig").Host.mount(app, nav.application_host orelse return error.MissingApplicationController, process_state.notifications, if (nav.ai) |ai| ai.notification_window else null) catch |err| {
             applog.err(.app, "plugin window services initialization: {s}", .{@errorName(err)});
             return err;
         };
@@ -379,7 +379,7 @@ const ProcessWindows = struct {
         return null;
     }
     pub fn updateNotify(self: *ProcessWindows, kind: @import("update/app_host.zig").NoticeKind, generation: u64, title: []const u8, detail: []const u8) ?struct { fact_id: u64, shown_in_app: bool } {
-        const notifications = process_notifications orelse return null;
+        const notifications = process_state.notifications orelse return null;
         const target = self.updateNotificationTarget() orelse return null;
         const attempt_id: u64 = switch (kind) {
             .available => 1,
@@ -419,7 +419,7 @@ const ProcessWindows = struct {
         return .{ .fact_id = result.fact_id, .shown_in_app = result.shown_in_app };
     }
     pub fn updateRevealNotice(self: *ProcessWindows, fact_id: u64) bool {
-        const notifications = process_notifications orelse return false;
+        const notifications = process_state.notifications orelse return false;
         const active = self.runtime.activeWindow() orelse return false;
         if (!active.cx.window_active) return false;
         const nav = navFor(active) orelse return false;
@@ -430,7 +430,7 @@ const ProcessWindows = struct {
         return revealed;
     }
     pub fn updateResolveNotices(self: *ProcessWindows) void {
-        const notifications = process_notifications orelse return;
+        const notifications = process_state.notifications orelse return;
         notifications.resolveAppUpdates(null);
         for (self.runtime.windows.items) |managed| managed.app.cx.requestRedraw();
     }
@@ -445,7 +445,7 @@ const ProcessWindows = struct {
     /// selection while dispatching that native event, before tick renders it.
     fn menuBarAction(raw: *anyopaque, action: u64) callconv(.c) void {
         const self: *ProcessWindows = @ptrCast(@alignCast(raw));
-        if (action >= 3) if (process_notifications) |notifications| {
+        if (action >= 3) if (process_state.notifications) |notifications| {
             _ = notifications.activateActivity(action);
         };
         for (self.runtime.windows.items) |*managed| {
@@ -534,7 +534,7 @@ const ProcessWindows = struct {
         if (self.font_system) |*fonts| fonts.deinit();
     }
 
-    fn convertCredentials(self: *ProcessWindows, target: credential_store.Storage) void {
+    pub fn convertCredentials(self: *ProcessWindows, target: credential_store.Storage) void {
         defer {
             credential_store.endConversion();
             self.credential_conversion_done.store(true, .release);
@@ -555,7 +555,7 @@ const ProcessWindows = struct {
         };
     }
 
-    fn credentialConversionMessage(self: *const ProcessWindows) []const u8 {
+    pub fn credentialConversionMessage(self: *const ProcessWindows) []const u8 {
         const to_local = self.credential_conversion_target == .local;
         if (self.credential_conversion_error) |err| {
             if (err == error.CredentialAlreadyExists)
@@ -574,15 +574,32 @@ const ProcessWindows = struct {
         return if (to_local) "已转为本地存储。" else "已切换到 macOS 钥匙串。";
     }
 };
-var process_windows: ?*ProcessWindows = null;
 const FontRegistry = @import("zenit_app").FontRegistry;
-var app_font_registry: ?*FontRegistry = null;
+var process_state: @import("app/process_state.zig").ProcessState(ProcessWindows, FontRegistry, NotificationHost) = .{};
+const root_file = @This();
+const AppDeps = struct {
+    pub const ProcessWindows = root_file.ProcessWindows;
+    pub const AiHost = root_file.AiHost;
+    pub const AppNavHost = root_file.AppNavHost;
+    pub const MenuHost = root_file.MenuHost;
+    pub const SettingsHost = root_file.SettingsHost;
+    pub const WizardHost = root_file.WizardHost;
+    pub const NotificationWindowHook = root_file.NotificationWindowHook;
+    pub const TransferHost = root_file.TransferHost;
+    pub const QuickConnectHost = root_file.QuickConnectHost;
+    pub const applyCommandInfoSettings = root_file.applyCommandInfoSettings;
+    pub const scopeWizardToTab = root_file.scopeWizardToTab;
+    pub const wallClockMsTransfer = root_file.wallClockMsTransfer;
+    pub fn processState() *@TypeOf(process_state) {
+        return &process_state;
+    }
+};
 fn terminalFamilyId(name: []const u8) u16 {
-    const registry = app_font_registry orelse return 0;
+    const registry = process_state.font_registry orelse return 0;
     return @backingInt(registry.intern(name) catch return 0);
 }
 fn applyResolvedTerminalTypography(terminal: *TerminalViewNode, setting: @import("config/config.zig").Ui) anyerror!void {
-    const registry = app_font_registry orelse return error.FontUnavailable;
+    const registry = process_state.font_registry orelse return error.FontUnavailable;
     var font = try @import("config/appearance_font.zig").resolve(terminal.cx.allocator, registry, .{ .family = setting.font_family, .size = @floatFromInt(setting.font_size), .weight = setting.font_weight });
     defer font.deinit(terminal.cx.allocator);
     try terminal.setTypographyFamily(setting.font_size, setting.line_height, @backingInt(font.actual_weight), font.actual_family, font.family_id);
@@ -643,7 +660,6 @@ const task_domain_mod = @import("host/application_task_domain.zig");
 const CollapsedSidebar = @import("ui/sidebar_collapsed_view.zig").View;
 const HistoryArchive = @import("vt/session_archive.zig").Archive;
 const NotificationHost = @import("host/notification_host.zig").Host;
-var process_notifications: ?*NotificationHost = null;
 
 fn cleanupRuntimeConfig(runtime: *RuntimeConfig) void {
     const allocator = runtime.allocator;
@@ -668,7 +684,7 @@ const AiHost = struct {
         detail_len: usize = 0,
     };
 
-    const TerminalIntent = struct {
+    pub const TerminalIntent = struct {
         tab: @import("host/identity.zig").TabId,
         source: @import("host/identity.zig").SessionHandle,
         assistant_owner: ai_attachments.Owner,
@@ -1395,7 +1411,7 @@ const AiHost = struct {
             if (shared_host.bridgeFor(request.agent)) |bridge| {
                 const backend: *AiHost = @ptrCast(@alignCast(bridge.context));
                 if (backend.backend_owner) |view| if (view.child_identity != null) {
-                    if (process_windows) |process| for (process.runtime.windows.items) |managed| {
+                    if (process_state.windows) |process| for (process.runtime.windows.items) |managed| {
                         const nav = ProcessWindows.navFor(managed.app) orelse continue;
                         if (nav.application_host == view.application_host) {
                             _ = process.runtime.activateWindow(managed.app.windowId());
@@ -1474,7 +1490,7 @@ const AiHost = struct {
         }
     }
 
-    fn execution(self: *const AiHost) *AiHost {
+    pub fn execution(self: *const AiHost) *AiHost {
         return self.execution_host orelse @constCast(self);
     }
     fn managerRef(self: *const AiHost) *AiManager {
@@ -1510,7 +1526,7 @@ const AiHost = struct {
         const app = self.application_host orelse return error.ContextUnavailable;
         const service = try app.domain.aiService();
         const already_failed = service.persistence_failure != null;
-        (if (process_windows != null) service.ensureIndexedPersistence(self.data_root) else service.ensurePersistence(self.data_root)) catch |err| {
+        (if (process_state.windows != null) service.ensureIndexedPersistence(self.data_root) else service.ensurePersistence(self.data_root)) catch |err| {
             if (!already_failed) self.setFeedback(@errorName(err));
             return err;
         };
@@ -1601,7 +1617,7 @@ const AiHost = struct {
         return @import("ai/session_lifecycle.zig").Store.childPreferences(record).targets;
     }
 
-    fn currentScope(self: *AiHost) ?@import("ai/tool_scope.zig").Scope {
+    pub fn currentScope(self: *AiHost) ?@import("ai/tool_scope.zig").Scope {
         if (self.child_identity != null) {
             const owner = self.currentBinding() orelse return null;
             var result: @import("ai/tool_scope.zig").Scope = .{ .owner = owner, .members = .{} };
@@ -1678,7 +1694,7 @@ const AiHost = struct {
         return !tab.archived and !tab.closing and !tab.owned_pending and tab.content_owner == .session and self.application_host != null;
     }
 
-    fn tabForSession(self: *AiHost, session_id: u64) ?*ws.SessionTab {
+    pub fn tabForSession(self: *AiHost, session_id: u64) ?*ws.SessionTab {
         const workspace = self.workspace orelse return null;
         for (workspace.tabs.items) |tab| if (tab.content_owner == .session and @backingInt(tab.content_owner.session.session_id) == session_id) return tab;
         return null;
@@ -2251,7 +2267,7 @@ const AiHost = struct {
 
     /// Explicit menu intent: the pane, assistant domain and selected anchors
     /// were frozen before opening the menu. Never submit or retarget tools.
-    fn openTerminalSelection(self: *AiHost, intent: TerminalIntent) !void {
+    pub fn openTerminalSelection(self: *AiHost, intent: TerminalIntent) !void {
         const workspace = self.workspace orelse return error.MissingAssistantOwner;
         const index = workspace.tabIndexById(intent.tab) orelse return error.StaleOwner;
         const tab = workspace.tabs.items[index];
@@ -2812,7 +2828,7 @@ const AiHost = struct {
 
     fn archiveCommandError(raw: ?*anyopaque, hint: @import("ai/command_error_hint.zig").Hint, preview: []const u8) !void {
         const self: *AiHost = @ptrCast(@alignCast(raw orelse return));
-        const notifications = process_notifications orelse return;
+        const notifications = process_state.notifications orelse return;
         const window = self.notification_window orelse return;
         var owner_name: []const u8 = "会话";
         if (self.workspace) |workspace| for (workspace.tabs.items) |tab| {
@@ -2906,7 +2922,7 @@ const AiHost = struct {
         return runner.state.load(.acquire) == .running or runner.controller_busy;
     }
 
-    fn effectiveAi(self: *const AiHost) @import("config/config.zig").Ai {
+    pub fn effectiveAi(self: *const AiHost) @import("config/config.zig").Ai {
         const runtime = self.runtime_config orelse return .{};
         return self.model_discovery.effective(runtime.value.ai, runtime.modelDiscoveryRevision());
     }
@@ -3435,7 +3451,7 @@ const AiHost = struct {
             if (self.feedback) |view| view.show(label, .warning);
             return;
         }
-        const notifications = process_notifications orelse return;
+        const notifications = process_state.notifications orelse return;
         const window = self.notification_window orelse return;
         const before = notifications.coordinator.history_revision;
         var buffer: [2048]u8 = undefined;
@@ -3459,7 +3475,7 @@ const AiHost = struct {
         };
     }
 
-    fn refresh(self: *AiHost, label: []const u8) void {
+    pub fn refresh(self: *AiHost, label: []const u8) void {
         _ = self.controller.snapshot(.{ .x = 0, .y = 0, .width = 800, .height = 600 }, .{ .x = 0, .y = 0, .width = 1200, .height = 800 });
         var buffer: [256]u8 = undefined;
         var writer = std.Io.Writer.fixed(&buffer);
@@ -5217,7 +5233,7 @@ const AiHost = struct {
     fn openFromStrip(self: *AiHost) void {
         self.toggle();
     }
-    fn requestDisplayed(self: *AiHost) bool {
+    pub fn requestDisplayed(self: *AiHost) bool {
         return self.execution().request_conversation != null and self.execution().request_conversation == self.display_conversation;
     }
     fn panelCapture(event: ui.events.Event, raw: ?*anyopaque) ui.events.EventResult {
@@ -5595,7 +5611,7 @@ const AiHost = struct {
         strip.update(pane, pane != null and !file_workspace, state, phase, self.controller.model.visible);
     }
 
-    fn toggle(self: *AiHost) void {
+    pub fn toggle(self: *AiHost) void {
         if (self.currentBinding() == null) return;
         self.syncOwner() catch |err| {
             self.setFeedback(@errorName(err));
@@ -5962,7 +5978,7 @@ const AiHost = struct {
     };
 
     fn archiveCatalog() ?*const ai_history.Catalog {
-        const process = process_windows orelse return null;
+        const process = process_state.windows orelse return null;
         if (process.ai_history_thread != null) return null;
         return if (process.ai_history_catalog) |*catalog| catalog else null;
     }
@@ -6071,7 +6087,7 @@ const AiHost = struct {
         const title = state.titleText(if (self.display_conversation == id) self.history.items else state.history.items, if (self.display_conversation == id) self.last_user_text else state.last_user_text, &title_scratch) orelse "AI 会话";
         if (self.sessions_view) |view| try view.showHistory(self.conversationEntry(id, title, ""), out.written());
     }
-    fn conversationAction(raw: *anyopaque, id: u64, action: @import("ui/ai_sessions_view.zig").Action) void {
+    pub fn conversationAction(raw: *anyopaque, id: u64, action: @import("ui/ai_sessions_view.zig").Action) void {
         const self: *AiHost = @ptrCast(@alignCast(raw));
         if (self.conversation_action != null or self.lifecycle_command != null) {
             self.setFeedback("请先完成或取消当前会话操作");
@@ -6129,7 +6145,7 @@ const AiHost = struct {
         view.controller.model.expanded = true;
         view.dock.pin();
         view.refresh("AI 助手");
-        if (process_windows) |process| for (process.runtime.windows.items) |managed| if (ProcessWindows.navFor(managed.app)) |nav| if (nav.ai == view) {
+        if (process_state.windows) |process| for (process.runtime.windows.items) |managed| if (ProcessWindows.navFor(managed.app)) |nav| if (nav.ai == view) {
             managed.app.win.activate();
             break;
         };
@@ -6399,7 +6415,7 @@ const AiHost = struct {
             self.setFeedback(@errorName(err));
             return;
         };
-        if (process_windows) |process| process.requestAiHistory() catch |err| self.setFeedback(@errorName(err));
+        if (process_state.windows) |process| process.requestAiHistory() catch |err| self.setFeedback(@errorName(err));
         self.list_requested = true;
         self.cx.requestRedraw();
     }
@@ -6711,7 +6727,7 @@ const AiHost = struct {
         emptySettings(raw);
     }
 
-    fn openRequestedSettings(self: *AiHost) void {
+    pub fn openRequestedSettings(self: *AiHost) void {
         const ollama = self.settings_request orelse return;
         self.settings_request = null;
         const settings = self.settings_host orelse return;
@@ -6981,7 +6997,7 @@ const AiHost = struct {
         const can_show_feedback = self.execution().thread_state.load(.acquire) != 1;
         const visible_model_problem = if (can_show_feedback and !settings_open and (draft.len != 0 or ready > 0)) model_problem else null;
         if (self.model_gate != visible_model_problem) if (self.model_gate) |previous| {
-            if (process_notifications) |notifications| if (self.notification_window) |window| {
+            if (process_state.notifications) |notifications| if (self.notification_window) |window| {
                 var buffer: [2048]u8 = undefined;
                 notifications.resolveWindowOperationError(window, "AI 助手", failureFeedbackText(@errorName(previous), &buffer));
             };
@@ -7324,7 +7340,7 @@ const AiHost = struct {
         self.retry_prefix_count = 0;
         self.request_stats = .{ .usage_reported = false };
         self.request_content_owner = if (context.owner == .group) .{ .group = .{ .id = @fromBackingInt(@intCast(context.owner.group)) } } else (tab orelse return error.StaleSession).content_owner;
-        self.request_operation_id = if (process_notifications) |notifications| if (self.notification_window) |window| try notifications.reserveAiConversation(window, context.fence.conversation) else null else null;
+        self.request_operation_id = if (process_state.notifications) |notifications| if (self.notification_window) |window| try notifications.reserveAiConversation(window, context.fence.conversation) else null else null;
         view.markPresentationChanged(state.id);
         if (selected) try view.retainCurrentTurn() else {
             if (state.last_user_text) |text| {
@@ -8293,7 +8309,7 @@ const AiHost = struct {
         self.cx.requestRedraw();
     }
 
-    fn stop(self: *AiHost) void {
+    pub fn stop(self: *AiHost) void {
         if (self.execution().thread_state.load(.acquire) != 1) return;
         if (!self.requestDisplayed()) return;
         if (self.shared_service) |shared_host| if (self.execution().attached_runner) |runner| if (runner.agent.current) |id| {
@@ -10077,7 +10093,7 @@ const AiHost = struct {
                 }
 
                 fn didWrite(_: *anyopaque) !void {
-                    const process = process_windows orelse return;
+                    const process = process_state.windows orelse return;
                     for (process.runtime.windows.items) |managed| {
                         const nav = ProcessWindows.navFor(managed.app) orelse continue;
                         if (nav.notes_float) |notes| notes.notifyCommitted();
@@ -10918,7 +10934,7 @@ const AiHost = struct {
         try self.execution().pending_ai_completions.append(self.execution().allocator, pending);
     }
     fn publishSettledAiCompletions(self: *AiHost) void {
-        const notifications = process_notifications orelse return;
+        const notifications = process_state.notifications orelse return;
         const finish = if (self.execution().task_finish) |*value| value else return;
         for (self.execution().pending_ai_completions.items) |*slot| if (slot.*) |*pending| {
             const receipt = finish.receiptFor(pending.context) orelse continue;
@@ -11268,7 +11284,7 @@ const AiHost = struct {
         if (self.execution().request_images) |*bundle| bundle.deinit();
         self.execution().request_images = null;
         self.execution().request_image_refs.clearRetainingCapacity();
-        if (process_notifications) |notifications| if (self.execution().request_operation_id) |operation| if (self.execution().request_content_owner) |owner| {
+        if (process_state.notifications) |notifications| if (self.execution().request_operation_id) |operation| if (self.execution().request_content_owner) |owner| {
             var final_answer = false;
             for (self.managerRef().cards.cards.items) |card| if (card == .text and card.text.len > 0) {
                 final_answer = true;
@@ -11424,7 +11440,7 @@ const AiHost = struct {
     }
 
     fn resolveApprovalNotification(self: *AiHost) void {
-        const notifications = process_notifications orelse return;
+        const notifications = process_state.notifications orelse return;
         const backend = self.execution();
         var resolved = backend.approval_notification orelse return;
         resolved.event_revision += 1;
@@ -11436,7 +11452,7 @@ const AiHost = struct {
     }
 
     fn observeApprovalNotification(self: *AiHost) void {
-        const notifications = process_notifications orelse return;
+        const notifications = process_state.notifications orelse return;
         const backend = self.execution();
         const approval = backend.tool_bridge.pendingApproval();
         const host_approval = self.approvalsRef().snapshot();
@@ -11650,7 +11666,7 @@ const AiHost = struct {
                         self.cx.scheduleRedrawAfterNs(16 * std.time.ns_per_ms);
                         // §12.2 level 2: desktop notification; the
                         // 催父/停全部 actions live on the panel banner.
-                        if (process_notifications) |notifications| {
+                        if (process_state.notifications) |notifications| {
                             if (self.notification_window) |window| {
                                 _ = notifications.publish(.{
                                     .definition_id = "host.ai_attention",
@@ -12308,7 +12324,7 @@ const ChildDialog = struct {
         self.prefix();
         return self;
     }
-    fn overlayOwner(raw: *anyopaque) ?*ui.Node {
+    pub fn overlayOwner(raw: *anyopaque) ?*ui.Node {
         const parent: *AiHost = @ptrCast(@alignCast(raw));
         if (!(parent.card_box orelse parent.panel).isDisplayedInTree()) return null;
         return parent.ownerPane();
@@ -12663,3424 +12679,17 @@ const RenameTabCtx = struct {
     }
 };
 
-const MenuHost = struct {
-    const ExportPicker = struct {
-        sheet: FileSheet,
-        capture: @import("ui/session_export.zig").SessionCapture,
-        format: @import("ui/session_export.zig").Format,
-        runtime: @FieldType(ws.SessionTab, "runtime"),
-        archive: @FieldType(ws.SessionTab, "archive_document"),
-        local_service: ?@import("host/terminal_service.zig").Service,
-    };
-
-    pending_sidebar_action: ?struct { owner: @import("host/identity.zig").AssetOwner, action: @import("ui/sidebar_view.zig").HostAction } = null,
-    export_picker: ?ExportPicker = null,
-
-    allocator: std.mem.Allocator,
-    cx: *ui.Cx,
-    state: MenuState = .{},
-    panel: *ui.Node,
-    chrome: ?*ui.Node = null,
-    popover_open: ?*ui.Signal(bool) = null,
-    scope: *ui.Scope,
-    /// Rows of the currently rendered menu, rebuilt per show(); row_index →
-    /// item index mapping is 1:1 (separators/headers own their row nodes).
-    rows: std.ArrayList(*ui.Node) = .empty,
-    row_scope: ?*ui.Scope = null,
-    item_rows: std.ArrayList(MenuRow) = .empty,
-    render_revision: u64 = 0,
-    menu_height: f32 = 0,
-    workspace: ?*ws.Workspace = null,
-    ai: ?*AiHost = null,
-    command_history: ?*@import("ui/command_history_view.zig").View = null,
-    wizard: ?*wizard_mod.Wizard = null,
-    wizard_host: ?*WizardHost = null,
-    edit_host_index: ?usize = null,
-    /// Host registry index when the menu targets a sidebar row.
-    context_host: ?usize = null,
-    /// Tab index when the menu targets the tab strip.
-    context_tab: ?usize = null,
-    connection_details_host: ?*@import("ui/connection_details_host.zig").Host = null,
-    anchor: ui.ComputedRect = .{ .x = 0, .y = 40, .w = 0, .h = 0 },
-    rename_input: ?*ui.Node = null,
-    rename_scope: ?*ui.Scope = null,
-    history_host: ?*HistoryHost = null,
-    captured_tab: ?@import("host/identity.zig").TabId = null,
-    captured_owner: ?@import("host/identity.zig").ContentOwner = null,
-    captured_terminal_intent: ?AiHost.TerminalIntent = null,
-    captured_host: ?ws.HostId = null,
-    captured_asset: ?@import("host/identity.zig").AssetOwner = null,
-    captured_group_target: ?@import("host/identity.zig").TabId = null,
-    asset_action_view: ?*@import("ui/asset_action_view.zig").View = null,
-    asset_action_colors: ?app_theme.Colors = null,
-    sidebar_search_value: ?*ui.Signal([]const u8) = null,
-    using_capture: bool = false,
-    settings: ?*SettingsHost = null,
-    transfer_host: ?*TransferHost = null,
-    global_theme_context: ?*anyopaque = null,
-    background_socks: ?*@import("ui/socks_background_host.zig").Host = null,
-    global_theme: ?*const fn (*anyopaque) void = null,
-
-    const MenuRow = struct { node: *ui.Node, item_index: usize, enabled: bool, style: *ui.Signal(ui.BoxStyle) };
-
-    fn show(self: *MenuHost, trigger: MenuTrigger) void {
-        self.showWith(trigger, null, null);
-    }
-
-    /// Full trigger entry: carries the sidebar host / tab strip context the
-    /// actions need (open a session for host N, close tab M, …).
-    fn showWith(self: *MenuHost, trigger: MenuTrigger, host_index: ?usize, tab_index: ?usize) void {
-        // Right-click in the terminal area is the smart action per the design
-        // mockups: selection present = copy, empty = paste. The full menu is
-        // middle-click.
-        if (trigger == .terminal_right_click) {
-            self.smartRightClick();
-            return;
-        }
-        if (self.workspace) |workspace| workspace.setTabMenuOpen(true);
-        const kind = @import("ui/context_menu_state.zig").kindFor(trigger);
-        self.context_host = if (kind == .host_asset) host_index else null;
-        self.captured_host = if (self.context_host) |index| if (self.workspace) |workspace| workspace.hostId(index) else null else null;
-        self.captured_asset = if (self.context_host) |index| if (self.workspace) |workspace| if (index < workspace.registry.hosts.len) workspace.registry.hosts[index].owner() else null else null else null;
-        self.context_tab = tab_index orelse if (kind != .host_asset) if (self.workspace) |workspace| workspace.active_tab else null else null;
-        self.captured_tab = null;
-        self.captured_owner = null;
-        self.captured_terminal_intent = null;
-        self.captured_group_target = if (self.workspace) |workspace| workspace.currentGroupTarget() else null;
-        if (self.workspace) |workspace| if (self.context_tab) |index| if (index < workspace.tabs.items.len) {
-            self.captured_tab = workspace.tabs.items[index].tab_id;
-            self.captured_owner = workspace.tabs.items[index].content_owner;
-            if (kind == .terminal) self.captured_terminal_intent = self.terminalIntent(index);
-        };
-        const session_ended = self.targetSessionEnded(self.context_tab);
-        const retained_terminal_available = if (self.context_tab) |index| if (self.workspace) |workspace|
-            index < workspace.tabs.items.len and workspace.tabs.items[index].terminal != null and !workspace.tabs.items[index].closing
-        else
-            false else false;
-        self.state.show(kind, .{
-            .capability_snapshot = self.capabilitiesForTab(self.context_tab),
-            .has_saved_connection = if (self.workspace) |workspace| if (self.context_tab) |index| workspace.savedConnectionForTab(index) != null else null else null,
-            .has_exportable_node_config = switch (kind) {
-                .host_asset => self.exportableHostAsset(),
-                .tab => self.exportableTab(self.context_tab),
-                else => false,
-            },
-            .has_unsaved_connection = if (self.context_tab) |index| self.unsavedConnectionForTab(index) != null else false,
-            .new_window_available = process_windows != null and (self.captured_asset != null or self.captured_tab != null),
-            .reuse_connection_available = if (self.context_tab) |index| if (self.workspace) |workspace| workspace.tabs.items[index].runtime != null else false else false,
-            .local_session = self.isLocalTarget(),
-            .read_only = self.targetReadOnly(self.context_tab),
-            .transfer_available = self.transferTargetAvailable(),
-            .has_selection = self.activeHasSelection(),
-            .ai_selection_available = (kind != .terminal or self.captured_terminal_intent != null),
-            .retained_terminal_available = retained_terminal_available,
-            .session_ended = session_ended,
-            .multi_tabs = if (self.workspace) |w| w.model.tabs.items.len > 1 else false,
-            .background_socks = self.backgroundAvailable(),
-            .background_active = if (self.background_socks) |background| if (self.captured_asset) |asset| background.hasAsset(asset) else false else false,
-            .group_target_available = self.captured_group_target != null,
-            .single_session = if (self.workspace) |workspace| workspace.active_group_view == null else false,
-        });
-        self.render() catch |err| {
-            if (self.workspace) |workspace| workspace.setTabMenuOpen(false);
-            applog.warn(.ui, "menu render failed: {s}", .{@errorName(err)});
-            return;
-        };
-        if (self.popover_open) |open| open.set(true);
-        self.positionPanel();
-        self.cx.requestRedraw();
-    }
-
-    /// MenuBridge callback: (ctx, trigger, host_index, tab_index, multi_tabs).
-    /// Sidebar route marker: Workspace resolved the host's session tab; the
-    /// chain card itself stays owned by the shared connection-details host.
-    fn sidebarChain(ctx: ?*anyopaque, tab_index: usize) void {
-        const self: *MenuHost = @ptrCast(@alignCast(ctx orelse return));
-        const details = self.connection_details_host orelse return;
-        details.showForTab(tab_index);
-    }
-    fn sidebarChainFeedback(ctx: ?*anyopaque, message: []const u8) void {
-        const self: *MenuHost = @ptrCast(@alignCast(ctx orelse return));
-        const details = self.connection_details_host orelse return;
-        details.showFeedback(message);
-    }
-    fn sidebarAction(ctx: ?*anyopaque, index: usize, action: @import("ui/sidebar_view.zig").HostAction) void {
-        const self: *MenuHost = @ptrCast(@alignCast(ctx orelse return));
-        const workspace = self.workspace orelse return;
-        if (index >= workspace.registry.hosts.len) return;
-        self.pending_sidebar_action = .{ .owner = workspace.registry.hosts[index].owner(), .action = action };
-        self.cx.requestRedraw();
-    }
-    fn drainSidebarAction(self: *MenuHost) void {
-        const pending = self.pending_sidebar_action orelse return;
-        self.pending_sidebar_action = null;
-        const workspace = self.workspace orelse return;
-        _ = workspace.registry.get(pending.owner) catch return;
-        const index = workspace.registry.indexOf(pending.owner.id) orelse return;
-        self.hide();
-        self.context_host = index;
-        self.captured_host = workspace.hostId(index);
-        self.captured_asset = pending.owner;
-        self.context_tab = null;
-        self.captured_tab = null;
-        self.captured_owner = null;
-        self.runCapturedAction(if (pending.action == .copy) .clone_host else .edit_host);
-    }
-    fn bridgeFire(ctx: ?*anyopaque, trigger: MenuTrigger, host_index: usize, tab_index: ?usize, multi_tabs: bool, anchor: ui.ComputedRect) void {
-        const self: *MenuHost = @ptrCast(@alignCast(ctx orelse return));
-        _ = multi_tabs; // recomputed inside showWith from the live tab count
-        self.anchor = anchor;
-        self.showWith(trigger, host_index, tab_index);
-    }
-
-    fn hide(self: *MenuHost) void {
-        if (self.workspace) |workspace| workspace.setTabMenuOpen(false);
-        if (self.popover_open) |open| open.set(false);
-        self.state.dismiss();
-        self.cx.requestRedraw();
-    }
-
-    fn popoverChanged(self: *MenuHost, open: bool) void {
-        if (!open) {
-            if (self.workspace) |workspace| workspace.setTabMenuOpen(false);
-            self.state.dismiss();
-        }
-    }
-
-    fn materialOwner(raw: *anyopaque) ?*ui.Node {
-        const self: *MenuHost = @ptrCast(@alignCast(raw));
-        if (self.state.open != .terminal) return null;
-        const owner = self.captured_owner orelse return null;
-        const workspace = self.workspace orelse return null;
-        return if (owner == .session) workspace.overlayOwner(owner.session) else null;
-    }
-
-    fn popoverAnchor(raw: *anyopaque) ui.widgets.popover.AnchorRect {
-        const self: *MenuHost = @ptrCast(@alignCast(raw));
-        const host = self.state.open == .host_asset;
-        // Zenit caps the popup at the free space on the chosen side. If
-        // neither side fits, shift the virtual anchor before it measures.
-        const h = if (host) 0 else self.anchor.h;
-        const clearance = 8 + 4; // viewport padding + popover offset
-        const x = self.anchor.x + (if (host) self.anchor.w else @as(f32, 0));
-        const last_bottom = self.cx.viewport.height - clearance - self.menu_height;
-        if (self.anchor.y + h > last_bottom and self.anchor.y < self.menu_height + clearance)
-            return .{ .x = x, .y = @max(0, last_bottom), .w = 0, .h = 0 };
-        return .{ .x = x, .y = self.anchor.y, .w = 0, .h = h };
-    }
-
-    fn positionPanel(self: *MenuHost) void {
-        const size = @import("ui/context_menus.zig").panelSize(self.state.open orelse return, self.state.context);
-        const width = size.width;
-        self.menu_height = size.height;
-        // Keep the row inset independent of the popover's default padding.
-        if (self.chrome) |chrome| chrome.setStyleInline(self.allocator, .{ .width = .{ .px = width }, .min_width = width, .max_width = width, .padding = ui.Padding.symmetric(9, 8), .gap = 0 });
-        // fit_content shares chrome and content; filling that same node
-        // would overwrite the menu width and stretch it across the portal.
-        if (self.chrome == null or self.panel != self.chrome.?) self.panel.setStyle(self.allocator, .width, .fill());
-        self.panel.markLayoutDirty();
-    }
-
-    fn isLocalTarget(self: *const MenuHost) bool {
-        const workspace = self.workspace orelse return false;
-        const index = self.context_tab orelse return false;
-        return index < workspace.tabs.items.len and workspace.isLocalSession(workspace.tabs.items[index].id);
-    }
-
-    fn transferTargetAvailable(self: *MenuHost) bool {
-        const transfer = self.transfer_host orelse return false;
-        const workspace = self.workspace orelse return false;
-        const index = self.context_tab orelse return false;
-        if (index >= workspace.tabs.items.len) return false;
-        const tab = workspace.tabs.items[index];
-        if (tab.closing or tab.archived or tab.failed or tab.runtime == null or tab.content_owner != .session) return false;
-        const snapshot = (transfer.application.sessions.capabilitySnapshot(tab.content_owner.session) catch return false) orelse return false;
-        return @import("host/actions.zig").project(.upload, snapshot).enabled;
-    }
-
-    fn capabilitiesForTab(self: *MenuHost, index: ?usize) ?@import("host/capability_snapshot.zig").Snapshot {
-        const workspace = self.workspace orelse return null;
-        const selected = index orelse return null;
-        if (selected >= workspace.tabs.items.len) return null;
-        const owner = workspace.tabs.items[selected].content_owner;
-        if (owner != .session) return null;
-        const application = if (self.transfer_host) |transfer| transfer.application else if (self.ai) |ai| ai.application_host orelse return null else return null;
-        return application.sessions.capabilitySnapshot(owner.session) catch null;
-    }
-
-    const UnsavedConnection = union(enum) {
-        remote: hosts_mod.HostConfig,
-        plugin: @import("config/connection_envelope.zig").Envelope,
-    };
-
-    fn unsavedConnectionForTab(self: *MenuHost, index: usize) ?UnsavedConnection {
-        const workspace = self.workspace orelse return null;
-        if (index >= workspace.tabs.items.len) return null;
-        const tab = workspace.tabs.items[index];
-        if (tab.local or tab.closing or tab.content_owner != .session) return null;
-        if (tab.temporaryHost()) |host| {
-            const manifest = workspace.plugins.find(host.protocolId()) orelse return null;
-            _ = manifest.connection orelse return null;
-            return .{ .remote = host };
-        }
-        if (tab.plugin_protocol_id.len == 0) return null;
-        const wizard = self.wizard_host orelse return null;
-        const value = wizard.application_host.sessions.connectionEnvelope(tab.content_owner.session) orelse return null;
-        if (@backingInt(value.id) != 0) return null;
-        const manifest = workspace.plugins.find(value.protocol_id) orelse return null;
-        _ = manifest.connection orelse return null;
-        return .{ .plugin = value };
-    }
-
-    fn exportableHostAsset(self: *MenuHost) bool {
-        const workspace = self.workspace orelse return false;
-        const owner = self.captured_asset orelse return false;
-        const host = workspace.registry.get(owner) catch return false;
-        return @import("config/node_export.zig").canExportHost(host);
-    }
-
-    fn exportableTab(self: *MenuHost, index: ?usize) bool {
-        const node_export = @import("config/node_export.zig");
-        const workspace = self.workspace orelse return false;
-        const selected = index orelse return false;
-        if (selected >= workspace.tabs.items.len) return false;
-        const tab = workspace.tabs.items[selected];
-        if (tab.local or tab.closing or tab.archived or tab.content_owner != .session) return false;
-        if (workspace.savedConnectionForTab(selected)) |owner| {
-            const host = workspace.registry.get(owner) catch return false;
-            return node_export.canExportHost(host);
-        }
-        if (tab.host_snapshot) |snapshot| return node_export.canExportHost(snapshot.value);
-        if (tab.plugin_protocol_id.len != 0) {
-            if (!node_export.canExportProtocol(tab.plugin_protocol_id)) return false;
-            const wizard = self.wizard_host orelse return false;
-            return wizard.application_host.sessions.connectionEnvelope(tab.content_owner.session) != null;
-        }
-        return false;
-    }
-
-    fn exportNodeConfigText(self: *MenuHost) ![]u8 {
-        const node_export = @import("config/node_export.zig");
-        const workspace = self.workspace orelse return error.MissingWorkspace;
-        if (self.context_host) |host_index| {
-            const host = if (self.captured_asset) |owner|
-                try workspace.registry.get(owner)
-            else if (host_index < workspace.registry.hosts.len)
-                workspace.registry.hosts[host_index]
-            else
-                return error.InvalidHost;
-            return node_export.formatHost(self.allocator, host, &workspace.registry);
-        }
-        if (self.context_tab) |tab_index| {
-            if (tab_index >= workspace.tabs.items.len) return error.InvalidTab;
-            const tab = workspace.tabs.items[tab_index];
-            if (tab.local or tab.closing or tab.archived or tab.content_owner != .session) return error.UnsupportedProtocol;
-            if (workspace.savedConnectionForTab(tab_index)) |owner| {
-                const host = try workspace.registry.get(owner);
-                return node_export.formatHost(self.allocator, host, &workspace.registry);
-            }
-            if (tab.host_snapshot) |snapshot| {
-                return node_export.formatHost(self.allocator, snapshot.value, &workspace.registry);
-            }
-            if (tab.plugin_protocol_id.len != 0) {
-                const wizard = self.wizard_host orelse return error.UnsupportedProtocol;
-                const envelope = wizard.application_host.sessions.connectionEnvelope(tab.content_owner.session) orelse return error.UnsupportedProtocol;
-                return node_export.formatEnvelope(self.allocator, envelope, &workspace.registry);
-            }
-            return error.UnsupportedProtocol;
-        }
-        return error.InvalidHost;
-    }
-
-    fn backgroundAvailable(self: *MenuHost) bool {
-        if (self.background_socks == null or self.state.open != .host_asset and self.context_host == null) return false;
-        const workspace = self.workspace orelse return false;
-        const owner = self.captured_asset orelse return false;
-        const host = workspace.registry.get(owner) catch return false;
-        const manifest = workspace.plugins.find(host.protocolId()) orelse return false;
-        return manifest.session_factory != null and manifest.supports(@import("host/plugin_registry.zig").legacyServiceDefinition(.forward)) and @backingInt(owner.id) != 0 and !workspace.shutting_down;
-    }
-
-    fn targetSessionEnded(self: *const MenuHost, index: ?usize) bool {
-        const workspace = self.workspace orelse return false;
-        const selected = index orelse return false;
-        if (selected >= workspace.tabs.items.len) return false;
-        const tab = workspace.tabs.items[selected];
-        if (tab.archived) return false;
-        if (tab.local) return tab.local_state == .exited or tab.local_state == .failed;
-        if (tab.failed) return true;
-        if (tab.terminal) |terminal| if (terminal.tombstone.state == .ended) return true;
-        if (tab.remote_notice) |notice| if (notice.snapshot) |snapshot| switch (snapshot.state) {
-            .cancelled, .failed, .exited, .disconnected, .retry_failed => return true,
-            else => {},
-        };
-        if (tab.content_owner == .session) {
-            const application = if (self.transfer_host) |transfer| transfer.application else if (self.ai) |ai| ai.application_host orelse return false else return false;
-            if (application.sessions.queryState(tab.content_owner.session)) |state| {
-                if (state.lifecycle == .failed or state.lifecycle == .ended) return true;
-            }
-        }
-        return false;
-    }
-
-    fn targetReadOnly(self: *MenuHost, index: ?usize) bool {
-        if (self.isLocalTarget()) return self.localTargetReadonly(index);
-        return self.targetSessionEnded(index);
-    }
-
-    fn localTargetReadonly(self: *MenuHost, index: ?usize) bool {
-        if (!self.isLocalTarget()) return false;
-        const workspace = self.workspace orelse return true;
-        const selected = index orelse return true;
-        if (selected >= workspace.tabs.items.len) return true;
-        const tab = workspace.tabs.items[selected];
-        if (self.using_capture or self.state.open != null) {
-            if (self.captured_owner) |owner| if (!tab.content_owner.eql(owner)) return true;
-        }
-        const terminal = if (tab.terminal) |*term| term else return true;
-        return switch (tab.content_owner) {
-            .session => |handle| if (terminal.terminalSnapshot(handle)) |snapshot| snapshot.read_only else true,
-            else => true,
-        };
-    }
-
-    /// Terminal-area right click pastes; dragging copies on release.
-    /// The full context menu remains on middle click.
-    fn smartRightClick(self: *MenuHost) void {
-        if (self.activeTerminal() != null) self.runAction(.paste);
-    }
-
-    fn activeTerminal(self: *MenuHost) ?*TerminalViewNode {
-        const workspace = self.workspace orelse return null;
-        const index = if (self.using_capture or self.state.open != null) blk: {
-            const id = self.captured_tab orelse return null;
-            const found = workspace.tabIndexById(id) orelse return null;
-            if (self.captured_owner) |owner| if (!workspace.tabs.items[found].content_owner.eql(owner)) return null;
-            break :blk found;
-        } else workspace.active_tab orelse return null;
-        if (index >= workspace.tabs.items.len) return null;
-        return if (workspace.tabs.items[index].terminal) |*terminal| terminal else null;
-    }
-
-    fn terminalIntent(self: *MenuHost, index: usize) ?AiHost.TerminalIntent {
-        const workspace = self.workspace orelse return null;
-        if (index >= workspace.tabs.items.len) return null;
-        const tab = workspace.tabs.items[index];
-        if (tab.closing or tab.content_owner != .session or tab.terminal == null) return null;
-        const terminal = &tab.terminal.?;
-        const surface = terminal.terminal_surface;
-        if (surface) |current| if (!current.owner.eql(tab.content_owner.session)) return null;
-        if (surface == null and (terminal.worker == null or terminal.history.selected != null)) return null;
-        var owner: ai_attachments.Owner = .{ .session = @backingInt(tab.content_owner.session.session_id) };
-        var intent: AiHost.TerminalIntent = .{ .tab = tab.tab_id, .source = tab.content_owner.session, .assistant_owner = owner, .selection = if (surface) |current| current.selection else null };
-        if (surface == null) {
-            const range = terminal.selection.normalized() orelse return null;
-            const worker = terminal.worker.?;
-            _ = worker.notificationSnapshot(tab.content_owner.session) catch return null;
-            intent.legacy_selection = .{ .range = range, .source_version = terminal.selectionSourceVersion() };
-        }
-        if (workspace.active_group_view != null) {
-            const ai = self.ai orelse return null;
-            const current = ai.currentScope() orelse return null;
-            _ = current.validate(&.{@backingInt(tab.content_owner.session.session_id)}) catch return null;
-            owner = current.owner;
-            for (current.members.slice()) |member_id| {
-                const member = ai.tabForSession(member_id) orelse return null;
-                if (member.closing or member.content_owner != .session) return null;
-                intent.members[intent.member_count] = member.content_owner.session;
-                intent.member_count += 1;
-            }
-        }
-        intent.assistant_owner = owner;
-        return intent;
-    }
-
-    fn activeHasSelection(self: *MenuHost) bool {
-        const terminal = self.activeTerminal() orelse return false;
-        return terminal.hasSelection();
-    }
-
-    /// Rebuilds the visible menu rows for the open kind from context_menus
-    /// data: label + shortcut hint + danger color + selected-row highlight.
-    /// Called on show; keyboard moves update the row style signals in place.
-    fn render(self: *MenuHost) !void {
-        const kind = self.state.open orelse return;
-        if (self.render_revision == std.math.maxInt(u64)) return error.RevisionExhausted;
-        if (self.row_scope) |old_scope| old_scope.dispose();
-        self.row_scope = null;
-        for (self.rows.items) |row| {
-            self.cx.detachChild(self.panel, row);
-            self.cx.destroyDetached(row);
-        }
-        self.rows.clearRetainingCapacity();
-        self.item_rows.clearRetainingCapacity();
-        self.render_revision += 1;
-        const scope = try self.scope.childScope();
-        self.row_scope = scope;
-        try scope.onCleanup(MenuHost, self, rowScopeEnded);
-        const c = app_theme.current();
-        if (self.chrome) |chrome| chrome.setBackground(c.overlay);
-        const context = self.state.context;
-        const host_asset_menu = kind == .host_asset;
-        const remote_terminal = kind == .terminal and !context.local_session;
-        if (remote_terminal) {
-            const header = try ui.box(self.cx, .{ .width = .fill(), .height = .{ .px = 30 }, .direction = .row, .align_items = .center, .gap = 8, .padding = .{ .left = 8, .right = 6 }, .margin = .{ .bottom = 5 }, .flex_shrink = 0 }, .{});
-            try header.appendChild(self.allocator, try ui.iconTint(self.cx, ui.icons.terminal, c.accent, .{ .width = .{ .px = 18 }, .height = .{ .px = 18 }, .flex_shrink = 0 }));
-            const title = try ui.text(self.cx, "终端操作", .{ .font_size = 13, .font_weight = 700, .line_height = 20.0 / 13.0, .color = c.fg_1, .selectable = false });
-            title.setStyleInline(self.allocator, .{ .width = .fill(), .flex = 1 });
-            try header.appendChild(self.allocator, title);
-            const close = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.x, .a11y_label = "关闭终端操作", .on_click = self.cx.on(MenuHost, self, MenuHost.hide) }).mount(scope, self.cx);
-            close.setStyleInline(self.allocator, .{ .width = .{ .px = 22 }, .height = .{ .px = 22 }, .border = .{ .radius = 7, .width = 0, .color = ui.Color.TRANSPARENT } });
-            try header.appendChild(self.allocator, close);
-            _ = try @import("ui/control_hint.zig").attach(self.cx, scope, close, "关闭终端操作", .{});
-            try self.panel.appendChild(self.allocator, header);
-            try self.rows.append(self.allocator, header);
-        }
-        if (host_asset_menu) {
-            const name = if (self.captured_asset) |owner| if (self.workspace) |workspace| blk: {
-                const host = workspace.registry.get(owner) catch break :blk "主机";
-                break :blk host.name;
-            } else "主机" else "主机";
-            const title = try std.fmt.allocPrint(self.allocator, "主机 · {s}", .{name});
-            defer self.allocator.free(title);
-            const header = try ui.text(self.cx, title, .{ .font_size = 11, .font_weight = 500, .line_height = 18.0 / 11.0, .color = c.fg_2, .text_overflow = .ellipsis, .selectable = false });
-            header.setStyleInline(self.allocator, .{ .width = .fill(), .height = .{ .px = 18 }, .margin = .{ .left = 10, .right = 10, .bottom = 7 }, .flex_shrink = 0 });
-            try self.panel.appendChild(self.allocator, header);
-            try self.rows.append(self.allocator, header);
-        }
-        const asset_pinned = if (self.captured_asset) |owner| if (self.workspace) |workspace| blk: {
-            const host = workspace.registry.get(owner) catch break :blk false;
-            break :blk host.pinned;
-        } else false else false;
-        var separator_pending = false;
-        for (@import("ui/context_menus.zig").items(kind, context), 0..) |item, item_index| {
-            separator_pending = separator_pending or item.separator_before;
-            if (!@import("ui/context_menus.zig").isVisible(item.action, context)) continue;
-            const item_label = if (item.action == .pin_host and asset_pinned) "取消置顶" else item.label;
-            if (separator_pending and self.item_rows.items.len != 0) {
-                const line = try ui.boxStyled(self.cx, @import("ui/context_menu_styles.zig").separator, .{});
-                try self.panel.appendChild(self.allocator, line);
-                try self.rows.append(self.allocator, line);
-            }
-            separator_pending = false;
-            const enabled = @import("ui/context_menus.zig").isEnabled(item.action, context);
-            const selected = enabled and self.state.selected_index == item_index;
-            const base = try scope.createSignal(ui.BoxStyle, menuRowStyle(selected));
-            const item_click = try self.allocator.create(ItemClick);
-            item_click.* = .{ .host = self, .item_index = item_index, .revision = self.render_revision };
-            try scope.onCleanup(ItemClick, item_click, ItemClick.cleanup);
-            const row = try ui.widgets.Button(.{
-                .variant = .ghost,
-                .a11y_label = item_label,
-                .disabled = !enabled,
-                .base_style = base,
-                .hover_style = ui.BoxStyle{ .background = c.hover },
-                .on_click = self.cx.on(ItemClick, item_click, ItemClick.activate),
-                .on_event = onItemEvent,
-                .event_context = @as(?*anyopaque, item_click),
-            }).mount(scope, self.cx);
-            row.setStyleInline(self.allocator, menuRowStyle(selected));
-            // Button owns focus, keyboard activation, disabled and pointer
-            // behavior. Native visual children express this menu's fixed slots.
-            const content = try ui.box(self.cx, .{ .position = .absolute, .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 } }, .width = .fill(), .height = .fill(), .direction = .row, .align_items = .center, .gap = 9, .padding = .{ .left = 7, .right = 10 } }, .{});
-            row.meta.ownership.meta.test_id = try std.fmt.bufPrint(&item_click.test_id, "context.menu.{s}", .{@tagName(item.action)});
-            if (row.behavior.interaction.a11y) |*a11y| a11y.role = .menuitem;
-            const host_icon: ?[]const u8 = if (host_asset_menu) switch (item.action) {
-                .new_tab => "terminal",
-                .edit_host => "sliders-horizontal",
-                .move_group => "folder-input",
-                else => null,
-            } else null;
-            const icon = ui.icons.get(host_icon orelse item.icon) orelse ui.icons.get(menuIconName(item.action)) orelse ui.icons.terminal;
-            const ink = if (!enabled) c.fg_3 else if (item.danger) c.danger_ink else c.fg_1;
-            try content.appendChild(self.allocator, try ui.iconTint(self.cx, icon, if (!enabled or item.danger) ink else c.fg_2, .{ .width = .{ .px = 16 }, .height = .{ .px = 16 }, .flex_shrink = 0 }));
-            const label = try ui.text(self.cx, item_label, .{ .font_size = 12, .line_height = 1.5, .color = ink, .text_overflow = .ellipsis, .selectable = false });
-            label.setStyleInline(self.allocator, .{ .flex_shrink = 1, .width = .{ .grow = .{ .min = 0 } } });
-            try content.appendChild(self.allocator, label);
-            if (item.shortcut) |hint| {
-                const key = try ui.text(self.cx, hint, .{ .font_size = 11, .color = if (enabled) c.fg_2 else c.fg_3, .selectable = false });
-                key.style.flex_shrink = 0;
-                try content.appendChild(self.allocator, key);
-            }
-            try row.appendChild(self.allocator, content);
-            const mounted_row = row;
-            try self.panel.appendChild(self.allocator, mounted_row);
-            try self.rows.append(self.allocator, mounted_row);
-            try self.item_rows.append(self.allocator, .{ .node = row, .item_index = item_index, .enabled = enabled, .style = base });
-        }
-        self.panel.markLayoutDirty();
-    }
-
-    fn menuRowStyle(selected: bool) ui.BoxStyle {
-        const c = app_theme.current();
-        return .{ .width = .fill(), .height = .{ .px = 28 }, .margin = ui.Padding.symmetric(1, 0), .direction = .row, .align_items = .center, .justify = .start, .gap = 8, .padding = .{}, .background = if (selected) app_theme.popupSelection() else ui.Color.TRANSPARENT, .border = .{ .width = 0, .color = c.border, .radius = 6 }, .flex_shrink = 0 };
-    }
-    fn menuIconName(action: @import("ui/context_menus.zig").Action) []const u8 {
-        return switch (action) {
-            .command_history => "list-restart",
-            .copy, .clone_host, .clone_session => "copy",
-            .paste => "clipboard",
-            .ask_ai => "sparkles",
-            .toggle_block_selection => "text-select",
-            .toggle_timestamp, .history => "history",
-            .search => "search",
-            .export_selection, .export_session, .download_file => "download",
-            .upload_file => "upload",
-            .new_tab => "plus",
-            .reuse_connection => "copy",
-            .new_window => "app-window",
-            .start_background_socks, .manage_background_socks => "plug-zap",
-            .edit_host => "settings",
-            .export_host_config => "clipboard-copy",
-            .save_host => "save",
-            .pin_host => "pin",
-            .move_group => "folder",
-            .delete_host => "trash-2",
-            .reconnect => "refresh-cw",
-            .close_session => "power",
-            .join_session_group, .open_in_current_group, .duplicate_into_group => "group",
-            .rename_tab => "pencil",
-            .tab_color => "palette",
-            .view_jump_chain => "network",
-            .open_theme => "palette",
-            .close_others => "x",
-        };
-    }
-    fn rowScopeEnded(self: *MenuHost) void {
-        self.row_scope = null;
-    }
-
-    /// Keyboard navigation only updates existing widget styles. It never
-    /// destroys the button whose event is currently being dispatched.
-    fn refreshSelectionVisual(self: *MenuHost) void {
-        for (self.item_rows.items) |row| {
-            const style = menuRowStyle(row.enabled and row.item_index == self.state.selected_index);
-            row.style.set(style);
-            row.node.setStyleInline(self.allocator, style);
-        }
-        self.cx.requestRedraw();
-    }
-
-    /// 克隆主机：arena 追加「name 副本」，写回 hosts.toml，重建侧栏。
-    fn cloneHostPersist(self: *MenuHost, host_index: usize) !void {
-        const workspace = self.workspace orelse return;
-        if (host_index >= workspace.registry.hosts.len) return error.InvalidHost;
-        const host = workspace.registry.hosts[host_index];
-        const name = try std.fmt.allocPrint(self.allocator, "{s}-副本", .{host.name});
-        defer self.allocator.free(name);
-        _ = try workspace.applyAssetAction(.{ .clone = .{ .owner = self.captured_asset orelse host.owner(), .name = name } });
-    }
-
-    fn pinHostPersist(self: *MenuHost, host_index: usize) !void {
-        const workspace = self.workspace orelse return;
-        if (host_index >= workspace.registry.hosts.len) return error.InvalidHost;
-        const host = workspace.registry.hosts[host_index];
-        _ = try workspace.applyAssetAction(.{ .pin = .{ .owner = self.captured_asset orelse host.owner(), .pinned = !host.pinned } });
-    }
-
-    fn showAssetAction(self: *MenuHost, mode: @import("ui/asset_action_view.zig").Mode, host_index: usize) !void {
-        const workspace = self.workspace orelse return error.MissingWorkspace;
-        const view = self.asset_action_view orelse return error.ViewUnavailable;
-        if (host_index >= workspace.registry.hosts.len) return error.InvalidHost;
-        const owner = self.captured_asset orelse workspace.registry.hosts[host_index].owner();
-        const host = try workspace.registry.get(owner);
-        const group_index = if (host.asset_group_id) |id| workspace.registry.groupIndex(id) else null;
-        const Group = @import("ui/asset_action_view.zig").Group;
-        const groups = try self.allocator.alloc(Group, workspace.registry.groups.len);
-        defer self.allocator.free(groups);
-        for (workspace.registry.groups, groups) |group, *destination| destination.* = .{ .reference = .{ .id = group.group_id, .revision = group.revision }, .name = group.name, .host_count = group.ordered_connection_ids.len };
-        const endpoint = try workspace.assetActionEndpoint(self.allocator, host);
-        defer self.allocator.free(endpoint);
-        const open_sessions = workspace.connectionTabs(owner.id).count;
-        try view.retheme();
-        self.asset_action_colors = app_theme.current();
-        try view.show(.{ .mode = mode, .owner = owner, .name = host.name, .endpoint = endpoint, .source_group = if (group_index) |index| .{ .id = workspace.registry.groups[index].group_id, .revision = workspace.registry.groups[index].revision } else null, .source_group_name = if (group_index) |index| workspace.registry.groups[index].name else "未分组", .groups = groups, .open_sessions = open_sessions });
-    }
-
-    fn assetActionAnchor(raw: *anyopaque, owner: @import("host/identity.zig").AssetOwner) ?ui.ComputedRect {
-        const self: *MenuHost = @ptrCast(@alignCast(raw));
-        const workspace = self.workspace orelse return null;
-        const index = workspace.registry.indexOf(owner.id) orelse return null;
-        for (workspace.host_rows.items) |row| if (row.host_index == index) return row.node.globalRect();
-        return null;
-    }
-    fn assetActionClosed(raw: *anyopaque) void {
-        const self: *MenuHost = @ptrCast(@alignCast(raw));
-        const workspace = self.workspace orelse return;
-        if (self.asset_action_view) |view| if (view.source) |source| {
-            if (workspace.registry.indexOf(source.value.owner.id)) |index| for (workspace.host_rows.items) |row| {
-                if (row.host_index == index) {
-                    self.cx.setFocus(row.view.menu_trigger);
-                    return;
-                }
-            };
-        };
-        if (workspace.sidebar_chrome) |sidebar| sidebar.focusSearchFallback();
-    }
-    fn assetActionCompleted(raw: *anyopaque, mode: @import("ui/asset_action_view.zig").Mode) void {
-        const self: *MenuHost = @ptrCast(@alignCast(raw));
-        if (self.workspace) |workspace| {
-            workspace.status(if (mode == .delete) "主机配置已删除" else "主机已移动");
-            if (workspace.sidebar_chrome) |sidebar| sidebar.focusSearchFallback();
-        }
-    }
-    fn submitAssetAction(raw: *anyopaque, request: @import("config/asset_actions.zig").Request) !@import("config/asset_actions.zig").Result {
-        const self: *MenuHost = @ptrCast(@alignCast(raw));
-        const workspace = self.workspace orelse return error.MissingWorkspace;
-        return workspace.applyAssetAction(request);
-    }
-
-    fn viewAssetGroup(raw: *anyopaque, group_id: ?@import("host/identity.zig").AssetGroupId) void {
-        const self: *MenuHost = @ptrCast(@alignCast(raw));
-        const workspace = self.workspace orelse return;
-        if (group_id) |id| if (workspace.registry.groupIndex(id) == null) {
-            workspace.status("目标分组已不存在");
-            return;
-        };
-        for (workspace.registry.hosts, 0..) |host, index| if (host.asset_group_id == group_id) {
-            workspace.selected_host = index;
-            if (self.sidebar_search_value) |value| value.set("");
-            workspace.setSearch("");
-            for (workspace.host_rows.items) |row| if (row.host_index == index) {
-                self.cx.setFocus(row.node);
-                break;
-            };
-            return;
-        };
-        workspace.status("目标分组当前没有主机");
-    }
-
-    fn viewAssetSessions(raw: *anyopaque, owner: @import("host/identity.zig").AssetOwner) void {
-        const self: *MenuHost = @ptrCast(@alignCast(raw));
-        const workspace = self.workspace orelse return;
-        if (workspace.connectionTabs(owner.id).first_index) |index| {
-            workspace.selectTab(index);
-            return;
-        }
-        workspace.status("该主机的会话已关闭");
-    }
-
-    /// Executes a menu action against the active session. Copy/paste are
-    /// fully wired; the rest surface their status on the status bar so the
-    /// interaction loop is complete even where the feature lands later.
-    fn runAction(self: *MenuHost, action: @import("ui/context_menus.zig").Action) void {
-        const workspace = self.workspace orelse return;
-        if (self.using_capture) {
-            if (self.captured_asset) |owner| {
-                _ = workspace.registry.get(owner) catch {
-                    workspace.status("主机配置已变化，请重新打开菜单");
-                    return;
-                };
-            }
-            if (self.captured_host) |id| self.context_host = workspace.hostIndex(id) orelse return;
-            if (self.captured_tab) |id| {
-                self.context_tab = workspace.tabIndexById(id) orelse return;
-                if (self.captured_owner) |owner| if (!workspace.tabs.items[self.context_tab.?].content_owner.eql(owner)) return;
-            }
-        } else {
-            self.context_host = null;
-            self.context_tab = workspace.active_tab;
-        }
-        if (action == .command_history) {
-            if (self.context_tab) |index| {
-                if (index < workspace.tabs.items.len) workspace.active_tab = index;
-            }
-            if (self.command_history) |history| history.toggle();
-            return;
-        }
-        const current_capabilities = self.capabilitiesForTab(self.context_tab);
-        if (self.using_capture) if (self.state.context.capability_snapshot) |captured| {
-            const current = current_capabilities orelse return;
-            if (!captured.owner.eql(current.owner) or captured.revision != current.revision) {
-                workspace.status("会话能力已变化，请重新打开菜单");
-                return;
-            }
-        };
-        const retained_terminal_available = if (self.context_tab) |index|
-            index < workspace.tabs.items.len and workspace.tabs.items[index].terminal != null and !workspace.tabs.items[index].closing
-        else
-            false;
-        var action_context: @import("ui/context_menus.zig").Context = if (self.using_capture) self.state.context else .{
-            .has_exportable_node_config = self.exportableTab(self.context_tab),
-            .local_session = self.isLocalTarget(),
-            .read_only = self.targetReadOnly(self.context_tab),
-            .has_selection = self.activeHasSelection(),
-            .retained_terminal_available = retained_terminal_available,
-            .session_ended = self.targetSessionEnded(self.context_tab),
-            .transfer_available = self.transferTargetAvailable(),
-            .multi_tabs = workspace.model.tabs.items.len > 1,
-            .single_session = workspace.active_group_view == null,
-        };
-        action_context.capability_snapshot = current_capabilities;
-        if (!@import("ui/context_menus.zig").isVisible(action, action_context) or !@import("ui/context_menus.zig").isEnabled(action, action_context)) return;
-        switch (action) {
-            .command_history => unreachable,
-            .copy => {
-                const terminal = self.activeTerminal() orelse return;
-                const text = terminal.copySelectionText(self.cx.allocator) catch |err| {
-                    workspace.statusFailure("复制失败：无法读取选区");
-                    applog.warn(.ui, "copySelection: {s}", .{@errorName(err)});
-                    return;
-                } orelse return;
-                defer self.cx.allocator.free(text);
-                if (text.len == 0) return;
-                if (terminal.terminal_surface) |surface| {
-                    surface.copySelectionToClipboard(text) catch |err| {
-                        surface.showError(err);
-                        return;
-                    };
-                } else if (!terminal.copySelectionToClipboard(self.cx, text)) {
-                    workspace.statusFailure("复制失败：剪贴板不可用");
-                    return;
-                }
-                if (self.using_capture) {
-                    var anchor = self.anchor;
-                    anchor.w = @max(1, anchor.w);
-                    anchor.h = @max(1, anchor.h);
-                    @import("ui/notification_presenter.zig").acknowledgeAt(self.cx, anchor, "已复制选中内容") catch {};
-                } else workspace.status("已复制选中内容");
-            },
-            .paste => {
-                const terminal = self.activeTerminal() orelse return;
-                const buffer = self.cx.allocator.alloc(u8, 1024 * 1024 + 1) catch {
-                    workspace.statusFailure("粘贴失败：内存不足");
-                    return;
-                };
-                defer self.cx.allocator.free(buffer);
-                const text = ui.platform_services.clipboardGetText(self.cx.system_sdk, buffer) orelse {
-                    workspace.status("剪贴板为空");
-                    return;
-                };
-                terminal.requestPaste(text) catch |err| {
-                    workspace.statusFailure(@errorName(err));
-                    return;
-                };
-            },
-            .upload_file, .download_file => {
-                if (!self.transferTargetAvailable()) return;
-                const index = self.context_tab orelse return;
-                const owner = workspace.tabs.items[index].content_owner.session;
-                const transfer = self.transfer_host orelse return;
-                transfer.showSessionTransfer(owner, if (action == .download_file) .download else .upload, null);
-            },
-            .search => if (self.activeTerminal()) |terminal| terminal.openSearch(),
-            .history => {
-                if (self.context_host) |host_index| {
-                    if (host_index >= workspace.registry.hosts.len) return;
-                    if (self.history_host) |history| {
-                        history.show(workspace.registry.hosts[host_index].name, .{ .saved_connection = @backingInt((self.captured_asset orelse return).id) }) catch |err| {
-                            workspace.statusFailure(@errorName(err));
-                        };
-                    }
-                } else {
-                    const terminal = self.activeTerminal() orelse return;
-                    if (!terminal.openHistory()) workspace.status("暂无可回溯的终端历史");
-                }
-            },
-            .toggle_timestamp => {
-                const terminal = self.activeTerminal() orelse return;
-                const enabled = terminal.toggleTimestampGutter();
-                workspace.status(if (enabled) "时间戳侧栏已开启" else "时间戳侧栏已关闭");
-            },
-            .toggle_block_selection => {
-                if (self.isLocalTarget()) {
-                    workspace.status("按住 ⌥ 并拖动以进行矩形选择");
-                    return;
-                }
-                const terminal = self.activeTerminal() orelse return;
-                const enabled = terminal.toggleBlockSelection();
-                workspace.status(if (enabled) "矩形块选模式已开启" else "矩形块选模式已关闭");
-            },
-            .export_selection => {
-                const terminal = self.activeTerminal() orelse return;
-                terminal.exportText(self.cx, .selection) catch |err| workspace.statusFailure(@errorName(err));
-            },
-            .ask_ai => if (self.ai) |ai| {
-                const intent = if (self.using_capture) self.captured_terminal_intent else if (self.context_tab) |index| self.terminalIntent(index) else null;
-                ai.openTerminalSelection(intent orelse {
-                    workspace.status("终端选区来源不可用，请重新选择后打开菜单");
-                    return;
-                }) catch |err| workspace.statusFailure(@errorName(err));
-            },
-            .reconnect => {
-                const tab_index = self.context_tab orelse workspace.active_tab orelse return;
-                workspace.reconnectTab(tab_index) catch |err| workspace.statusFailure(@errorName(err));
-            },
-            // ── Host asset actions (sidebar right-click) ──────────────
-            .start_background_socks => {
-                const background = self.background_socks orelse return;
-                background.requestStart(self.captured_host orelse return, self.captured_asset orelse return) catch |err| workspace.statusFailure(@errorName(err));
-            },
-            .manage_background_socks => {
-                const background = self.background_socks orelse return;
-                background.showAsset(self.captured_asset orelse return, self.anchor);
-            },
-            .new_tab => {
-                if (self.context_tab) |tab| {
-                    workspace.newSessionFromTab(tab) catch |err| workspace.statusFailure(@errorName(err));
-                } else if (self.context_host) |host| {
-                    workspace.newSession(host) catch |err| workspace.statusFailure(@errorName(err));
-                }
-            },
-            .open_in_current_group => {
-                const host = self.context_host orelse return;
-                const target = self.captured_group_target orelse return;
-                workspace.openHostInGroup(host, target) catch |err| workspace.statusFailure(@errorName(err));
-            },
-            .duplicate_into_group => {
-                const index = self.context_tab orelse return;
-                workspace.duplicateSessionIntoGroup(index) catch |err| workspace.statusFailure(@errorName(err));
-            },
-            .reuse_connection => {
-                if (self.context_tab) |tab| workspace.reuseSessionFromTab(tab) catch |err| workspace.statusFailure(@errorName(err));
-            },
-            .new_window => {
-                const process = process_windows orelse return;
-                const source = if (self.transfer_host) |transfer| transfer.application else return;
-                if (self.context_tab) |index| {
-                    process.queueTab(source, workspace.tabs.items[index].id) catch |err| workspace.statusFailure(@errorName(err));
-                    return;
-                }
-                const asset = self.captured_asset orelse return;
-                _ = workspace.registry.get(asset) catch {
-                    workspace.status("主机配置已更改，请重新打开菜单");
-                    return;
-                };
-                process.queue(source, self.captured_host orelse return) catch |err| workspace.statusFailure(@errorName(err));
-            },
-            .clone_host => {
-                const host_index = self.context_host orelse return;
-                self.cloneHostPersist(host_index) catch |err| {
-                    applog.warn(.ui, "clone host failed: {s}", .{@errorName(err)});
-                    workspace.statusFailure("克隆主机失败");
-                };
-            },
-            .edit_host => {
-                const host_index = self.context_host orelse if (self.context_tab) |tab| blk: {
-                    const asset = workspace.savedConnectionForTab(tab) orelse return;
-                    break :blk workspace.registry.indexOf(asset.id) orelse return;
-                } else return;
-                const host = self.wizard_host orelse return;
-                if (host_index >= workspace.registry.hosts.len) return;
-                WizardHost.openCapturedAsset(host, workspace.registry.hosts[host_index].owner()) catch |err| {
-                    applog.warn(.ui, "open host editor: {s}", .{@errorName(err)});
-                    workspace.statusFailure(@import("ui/feedback_message.zig").knownMessage(@errorName(err)) orelse "无法打开主机配置。请从侧栏重新打开后重试。");
-                    return;
-                };
-                if (self.context_tab) |index| scopeWizardToTab(workspace, host.wizard, index);
-                self.edit_host_index = host_index;
-            },
-            .export_host_config => {
-                const text = self.exportNodeConfigText() catch |err| {
-                    workspace.statusFailure(@import("ui/feedback_message.zig").knownMessage(@errorName(err)) orelse "导出节点配置失败");
-                    return;
-                };
-                defer {
-                    std.crypto.secureZero(u8, text);
-                    self.allocator.free(text);
-                }
-                if (!ui.platform_services.clipboardSetText(self.cx.system_sdk, text)) {
-                    workspace.statusFailure("复制失败：剪贴板不可用");
-                    return;
-                }
-                if (self.using_capture) {
-                    var anchor = self.anchor;
-                    anchor.w = @max(1, anchor.w);
-                    anchor.h = @max(1, anchor.h);
-                    @import("ui/notification_presenter.zig").acknowledgeAt(self.cx, anchor, "已复制节点配置") catch {};
-                } else workspace.status("已复制节点配置");
-            },
-            .save_host => {
-                const index = self.context_tab orelse return;
-                const source = self.unsavedConnectionForTab(index) orelse return;
-                const host = self.wizard_host orelse return;
-                var arena: std.heap.ArenaAllocator = .init(self.allocator);
-                defer arena.deinit();
-                const value = switch (source) {
-                    .remote => |remote| @import("config/connection_envelope.zig").fromTemporaryHost(arena.allocator(), remote) catch |err| {
-                        workspace.statusFailure(@errorName(err));
-                        return;
-                    },
-                    .plugin => |value| value,
-                };
-                WizardHost.openConnectionDraft(host, value) catch |err| {
-                    workspace.statusFailure(@errorName(err));
-                    return;
-                };
-                scopeWizardToTab(workspace, host.wizard, index);
-            },
-            .pin_host => {
-                const host_index = self.context_host orelse return;
-                self.pinHostPersist(host_index) catch |err| {
-                    applog.warn(.ui, "pin host failed: {s}", .{@errorName(err)});
-                    workspace.statusFailure("置顶失败");
-                };
-            },
-            .move_group => {
-                const host_index = self.context_host orelse return;
-                self.showAssetAction(.move, host_index) catch |err| workspace.statusFailure(@errorName(err));
-            },
-            .delete_host => {
-                const host_index = self.context_host orelse return;
-                self.showAssetAction(.delete, host_index) catch |err| workspace.statusFailure(@errorName(err));
-            },
-            // ── Tab actions (tab strip right-click) ───────────────────
-            .tab_color => {
-                const index = self.context_tab orelse return;
-                if (index >= workspace.tabs.items.len) return;
-                workspace.showTabColor(workspace.tabs.items[index].tab_id);
-            },
-            .join_session_group => {
-                workspace.showGroupPicker(self.context_tab orelse return) catch |err| workspace.statusFailure(@errorName(err));
-            },
-            .rename_tab => {
-                const tab_index = self.context_tab orelse return;
-                if (tab_index >= workspace.tabs.items.len) return;
-                workspace.beginRenameTab(workspace.tabs.items[tab_index].id) catch |err| workspace.statusFailure(@errorName(err));
-                self.hide();
-                self.state.dismiss();
-            },
-            .clone_session => {
-                const tab_index = self.context_tab orelse return;
-                if (tab_index >= workspace.tabs.items.len) return;
-                workspace.duplicateSessionFromTab(tab_index) catch |err| {
-                    workspace.statusFailure(@errorName(err));
-                };
-            },
-            .view_jump_chain => {
-                const tab_index = self.context_tab orelse return;
-                const details = self.connection_details_host orelse return;
-                details.showForTab(tab_index);
-            },
-            .open_theme => {
-                if (self.global_theme) |show_theme| {
-                    show_theme(self.global_theme_context orelse return);
-                } else if (self.settings) |settings| {
-                    if (!settings.open) settings.toggle();
-                    settings.selectPage(0);
-                }
-            },
-            .export_session => {
-                const Export = @import("ui/session_export.zig");
-                const tab_index = self.context_tab orelse workspace.active_tab orelse return;
-                if (tab_index >= workspace.tabs.items.len) return;
-                const source_tab = workspace.tabs.items[tab_index];
-                const runtime = source_tab.runtime;
-                const archived_document = source_tab.archive_document;
-                const local_service = if (source_tab.local) blk: {
-                    const terminal_view = source_tab.terminal orelse break :blk null;
-                    const surface = terminal_view.terminal_surface orelse break :blk null;
-                    break :blk @as(?@import("host/terminal_service.zig").Service, surface.service);
-                } else null;
-                if (runtime == null and local_service == null and archived_document == null) {
-                    workspace.status("会话尚未连接");
-                    return;
-                }
-                const capture: Export.SessionCapture = .{ .tab_id = source_tab.tab_id, .owner = source_tab.content_owner };
-                const format = Export.Format.parse(workspace.app_config.log.export_format) catch |err| {
-                    workspace.statusFailure(@errorName(err));
-                    return;
-                };
-                if (self.export_picker != null) return;
-                const filename = format.defaultFilename();
-                const sheet = FileSheet.begin(self.cx, .{ .kind = .save, .title = filename, .initial = filename }) catch |err| {
-                    workspace.statusFailure(@errorName(err));
-                    return;
-                };
-                self.export_picker = .{ .sheet = sheet, .capture = capture, .format = format, .runtime = runtime, .archive = archived_document, .local_service = local_service };
-                self.cx.requestRedraw();
-            },
-            .close_others => {
-                const tab_index = self.context_tab orelse return;
-                workspace.requestCloseOthers(tab_index);
-            },
-            .close_session => {
-                const tab_index = self.context_tab orelse workspace.active_tab orelse return;
-                if (tab_index < workspace.tabs.items.len) workspace.requestCloseTab(tab_index);
-            },
-        }
-    }
-
-    fn runCapturedAction(self: *MenuHost, action: @import("ui/context_menus.zig").Action) void {
-        self.using_capture = true;
-        defer self.using_capture = false;
-        self.runAction(action);
-    }
-
-    /// Each rendered set owns its callbacks. The revision prevents delayed
-    /// accessibility/pointer activation from targeting a newer menu capture.
-    const ItemClick = struct {
-        host: *MenuHost,
-        item_index: usize,
-        revision: u64,
-        test_id: [64]u8 = undefined,
-        fn activate(self: *ItemClick) void {
-            if (self.revision != self.host.render_revision or self.host.state.open == null) return;
-            self.host.state.selected_index = self.item_index;
-            if (self.host.state.handle(.enter)) |action| {
-                self.host.hide();
-                self.host.runCapturedAction(action);
-            }
-        }
-        fn cleanup(self: *ItemClick) void {
-            self.host.allocator.destroy(self);
-        }
-    };
-
-    fn onItemEvent(event: ui.events.Event, context: ?*anyopaque) ui.events.EventResult {
-        const item: *ItemClick = @ptrCast(@alignCast(context orelse return .ignored));
-        if (item.revision != item.host.render_revision or item.host.state.open == null) return .ignored;
-        if (event == .mouse_enter) {
-            item.host.state.selected_index = item.item_index;
-            item.host.refreshSelectionVisual();
-        }
-        return .ignored;
-    }
-
-    fn onEvent(event: ui.events.Event, context: ?*anyopaque) ui.events.EventResult {
-        const self: *MenuHost = @ptrCast(@alignCast(context orelse return .ignored));
-        switch (event) {
-            .mouse_down => |mouse| if (mouse.button == .right) {
-                self.show(.terminal_right_click);
-                return .handled;
-            } else if (mouse.button == .middle) {
-                self.show(.terminal_middle_click);
-                return .handled;
-            },
-            .key_down => |key| if (self.state.open != null) switch (key.key) {
-                .up => {
-                    _ = self.state.handle(.up);
-                    self.refreshSelectionVisual();
-                    return .handled;
-                },
-                .down => {
-                    _ = self.state.handle(.down);
-                    self.refreshSelectionVisual();
-                    return .handled;
-                },
-                .@"return" => {
-                    if (self.state.handle(.enter)) |action| {
-                        self.hide();
-                        self.runCapturedAction(action);
-                    }
-                    return .handled;
-                },
-                .escape => {
-                    _ = self.state.handle(.escape);
-                    self.hide();
-                    return .handled;
-                },
-                else => {},
-            },
-            else => {},
-        }
-        return .ignored;
-    }
-
-    fn pollExportPicker(self: *MenuHost) void {
-        const picker = self.export_picker orelse return;
-        const count = picker.sheet.count() orelse {
-            self.cx.scheduleRedrawAfterNs(50 * std.time.ns_per_ms);
-            return;
-        };
-        self.export_picker = null;
-        defer picker.sheet.deinit();
-        if (count == 0) return;
-        const workspace = self.workspace orelse return;
-        var buffer: [4096]u8 = undefined;
-        const destination = picker.sheet.path(0, &buffer) catch |err| {
-            workspace.statusFailure(@errorName(err));
-            return;
-        };
-        const current_index = workspace.tabIndexById(picker.capture.tab_id) orelse return;
-        const current_tab = workspace.tabs.items[current_index];
-        if (!picker.capture.matches(current_tab.tab_id, current_tab.content_owner) or current_tab.runtime != picker.runtime or current_tab.archive_document != picker.archive or current_tab.closing) {
-            workspace.status("StaleExportOwner");
-            return;
-        }
-        const Jobs = @import("ui/session_export_jobs.zig");
-        const manager = Jobs.Manager.forCx(self.cx) orelse return;
-        if (manager.job != null) {
-            workspace.status("日志正在导出中");
-            return;
-        }
-        const source: Jobs.Source = if (picker.archive) |document| blk: {
-            const history = self.history_host orelse return;
-            break :blk .{ .archive_record = Jobs.ArchiveRecord.capture(std.heap.c_allocator, history.archive, document.record.descriptor.archive_key, document.record.descriptor.manifest_revision) catch |err| {
-                workspace.statusFailure(@errorName(err));
-                return;
-            } };
-        } else if (picker.local_service) |service| blk: {
-            const surface = (current_tab.terminal orelse return).terminal_surface orelse return;
-            if (!surface.service.binding.eql(service.binding)) return;
-            break :blk .{ .live = service.recordingLease() catch |err| {
-                workspace.statusFailure(@errorName(err));
-                return;
-            } };
-        } else if (picker.runtime) |current| blk: {
-            if (current.torn_down) return;
-            break :blk .{ .frozen = current.captureExport(std.heap.c_allocator) catch |err| {
-                workspace.statusFailure(@errorName(err));
-                return;
-            } };
-        } else return;
-        manager.start(source, picker.format, destination) catch |err| workspace.statusFailure(@errorName(err));
-    }
-
-    fn cleanup(self: *MenuHost) void {
-        if (self.export_picker) |picker| picker.sheet.deinit();
-        if (self.rename_scope) |scope| scope.dispose();
-        // The parent already disposed Popover and row child scopes.
-        self.row_scope = null;
-        self.item_rows.deinit(self.allocator);
-        self.rows.deinit(self.allocator);
-        self.allocator.destroy(self);
-    }
-};
-
+const MenuHost = @import("app/menu_host.zig").MenuHost(AppDeps);
 const HistoryHost = @import("ui/history_host.zig").Host;
 const FloatingSurface = @import("ui/floating_surface.zig");
 const workspace_popup = FloatingSurface.workspace_popup;
 
-const SettingsHost = struct {
-    const SettingsFilePicker = struct {
-        sheet: FileSheet,
-        request: union(enum) {
-            diagnostics: @import("host/diagnostic_export.zig").Plan,
-            directory: struct { draft_id: u64, key: settings_content_view.Key },
-        },
-
-        fn deinit(self: *SettingsFilePicker) void {
-            self.sheet.deinit();
-            if (self.request == .diagnostics) self.request.diagnostics.deinit();
-        }
-    };
-
-    const RecordCleanup = @import("host/record_cleanup.zig");
-
-    const RecordCleanupView = @import("ui/record_cleanup_view.zig");
-    const DataCleanupView = @import("ui/application_data_cleanup_view.zig");
-    const CleanupOrigin = struct { draft_id: u64, page: usize, scroll: f32, focus: ?ui.hit.NodeHandle };
-    const ThemeRegistry = @import("config/theme_registry.zig").Registry;
-    const AppearanceWorker = @import("config/appearance_ui_worker.zig").Worker;
-    const AppearanceContext = @import("config/appearance_ui_context.zig").Context;
-    const AppearanceCommand = @import("config/appearance_ui_context.zig").Command;
-    const FontResolved = @import("config/appearance_font.zig").Resolved;
-    const AppearanceApply = @import("config/appearance_apply.zig");
-    const BackgroundTexture = @import("ui/background_texture.zig").Texture;
-    const DecisionKind = enum { close, reset, credential_local, credential_keychain };
-    file_picker: ?SettingsFilePicker = null,
-    notification_window: ?@import("host/notification_host.zig").WindowId = null,
-    application_host: ?*application_host_mod.ApplicationHost = null,
-    recorded_keys: @import("config/keybindings.zig").Map = .{},
-    recording: bool = false,
-    keybinding_recorder: ?*@import("config/keybinding_picker.zig").Recorder = null,
-    allocator: std.mem.Allocator,
-    cx: *ui.Cx,
-    scope: *ui.Scope,
-    controller: SettingsController,
-    extensions_view: ?*@import("config/ai_extensions_settings.zig").View = null,
-    runtime: *RuntimeConfig,
-    io: std.Io,
-    panel: *ui.Node,
-    status: *ui.Node,
-    /// Left navigation list (rebuilt on page switch for the highlight).
-    nav_list: *ui.Node = undefined,
-    navigation: ?*ui.Node = null,
-    header_title: ?*ui.Node = null,
-    header_icon: ?*ui.Node = null,
-    /// Right content column (rebuilt on page switch / save / discard).
-    content: *ui.Node = undefined,
-    open: bool = false,
-    reveal: @import("ui/layout_motion.zig").Reveal = .{ .enter_ms = 220, .exit_ms = 170, .easing = .cubic_out },
-    content_scope: ?*ui.Scope = null,
-    nav_scope: ?*ui.Scope = null,
-    picker_nodes: std.ArrayList(*ui.Node) = .empty,
-    card: ?*ui.Node = null,
-    search_input: ?ui.widgets.input.InputResult = null,
-    navigation_history: @import("config/settings_navigation.zig").History = .{},
-    back_disabled: ?*ui.Signal(bool) = null,
-    forward_disabled: ?*ui.Signal(bool) = null,
-    picker: ?*ui.Node = null,
-    providers: ?*@import("config/ai_provider_settings.zig").ProviderView = null,
-    pending_ai_problem: ?@import("config/settings_ai_draft.zig").Address = null,
-    pending_rebuild: bool = false,
-    workspace: ?*ws.Workspace = null,
-    ai_host: ?*AiHost = null,
-    mounted_page: ?settings_content_view.Mounted = null,
-    mounted_page_index: usize = 0,
-    mounted_filtered: bool = false,
-    mounted_theme_library_open: bool = false,
-    mounted_plugin_preview: ?@import("config/plugin_page.zig").PreviewKind = null,
-    search_scroll_offsets: [13]f32 = @splat(0),
-    plugin_preview_scroll_offsets: [2][7]f32 = @splat(@splat(0)),
-    focus_return: ?*ui.Node = null,
-    decision_open: ?*ui.Signal(bool) = null,
-    decision_title: ?*ui.Signal([]const u8) = null,
-    decision_message: ?*ui.Signal([]const u8) = null,
-    decision_dialog: ?*ui.Node = null,
-    decision_icon: ?*ui.Node = null,
-    decision_title_node: ?*ui.Node = null,
-    decision_message_node: ?*ui.Node = null,
-    decision_notice: ?*ui.Node = null,
-    native_close_waiter: ?*bool = null,
-    decision_kind: DecisionKind = .close,
-    restore_scroll: bool = false,
-    decision_cancel: ?*ui.Node = null,
-    decision_cancel_label: ?*ui.Signal([]const u8) = null,
-    decision_save: ?*ui.Node = null,
-    decision_discard: ?*ui.Node = null,
-    decision_reset: ?*ui.Node = null,
-    decision_reset_label: ?*ui.Signal([]const u8) = null,
-    record_cleanup: ?RecordCleanup.Controller = null,
-    record_cleanup_dir: ?std.Io.Dir = null,
-    record_cleanup_view: ?*RecordCleanupView.View = null,
-    record_cleanup_material: ?*@import("ui/background_layers.zig").View = null,
-    record_cleanup_origin: ?CleanupOrigin = null,
-    data_cleanup_view: ?*DataCleanupView.View = null,
-    data_cleanup_origin: ?CleanupOrigin = null,
-    registry: ThemeRegistry = undefined,
-    appearance_state: AppearanceApply.State = undefined,
-    appearance_context: AppearanceContext = undefined,
-    resource_worker: ?AppearanceWorker = null,
-    resource_dir: ?std.Io.Dir = null,
-    appearance_initialized: bool = false,
-    font_result: ?FontResolved = null,
-    font_problem: ?anyerror = null,
-    installation: ?@import("config/theme_registry.zig").Installation = null,
-    pending_save: ?bool = null,
-    pending_discard_close: bool = false,
-    loading_saved_background: bool = false,
-    background_rotation: @import("config/background_rotation.zig").Rotation = .{},
-    app_runtime: ?*App = null,
-    draft_texture: ?BackgroundTexture = null,
-    pending_texture: ?BackgroundTexture = null,
-    committed_texture: ?BackgroundTexture = null,
-    retiring_texture: ?BackgroundTexture = null,
-    preview_scope: ?*ui.Scope = null,
-    preview_root: ?*ui.Node = null,
-    preview_actions: ?settings_content_view.MaterialPreview = null,
-    preview_viewport: ?*ui.Node = null,
-    /// Renderer publication is installed by the application host. It shares
-    /// this State/Registry with the instantaneous status theme transaction.
-    on_appearance_publish: ?*const fn (*SettingsHost) void = null,
-    on_material_preview: ?*const fn (*SettingsHost, bool) void = null,
-
-    const settings_pages_mod = @import("config/settings_pages.zig");
-    const settings_values_mod = @import("config/settings_values.zig");
-
-    fn initAppearance(self: *SettingsHost) !void {
-        self.registry = try ThemeRegistry.init(self.allocator);
-        errdefer self.registry.deinit();
-        const directory = try std.Io.Dir.cwd().openDir(self.io, self.dataDirectory(), .{});
-        errdefer directory.close(self.io);
-        self.resource_worker = try AppearanceWorker.init(self.allocator, self.io, directory, "themes/favorites.json");
-        errdefer self.resource_worker.?.deinit();
-        self.resource_dir = directory;
-        self.appearance_state = .{ .allocator = self.allocator };
-        self.appearance_context = .{ .registry = &self.registry, .runtime = self.runtime, .context = self, .request = appearanceCommand, .busy = appearanceBusy, .font_status = fontStatus, .mount_image = mountAppearanceImage, .mount_material_preview = mountAppearanceMaterial };
-        self.resource_worker.?.background_preflight = .{ .context = self, .prepare = prepareDraftTexture, .complete = completeDraftTexture };
-        try self.resource_worker.?.loadLibrary(&self.registry);
-        self.appearance_initialized = true;
-        self.persistBackgroundProgress();
-    }
-
-    /// Includes the shared registry lease and deferred Save/Discard. Native
-    /// close waits on this same gate instead of invalidating a worker's owner.
-    fn busy(self: *const SettingsHost) bool {
-        return self.controller.state() == .saving or self.pending_save != null or self.pending_discard_close or if (self.resource_worker) |*worker| worker.busy() else false;
-    }
-    fn appearanceBusy(raw: *anyopaque) bool {
-        const self: *SettingsHost = @ptrCast(@alignCast(raw));
-        return self.busy();
-    }
-    fn fontStatus(raw: *anyopaque) @import("config/appearance_ui_context.zig").FontStatus {
-        const self: *SettingsHost = @ptrCast(@alignCast(raw));
-        return .{ .family_id = if (self.font_result) |font| font.family_id else 0, .actual_family = if (self.font_result) |font| font.actual_family else "", .cell_width = if (self.font_result) |font| font.cell_width else 0, .fallback = if (self.font_result) |font| font.fallback_reason != null else false, .problem = if (self.font_problem) |problem| @import("config/appearance_font.zig").problemMessage(problem) else null };
-    }
-    fn validateFont(self: *SettingsHost) void {
-        const registry = app_font_registry orelse {
-            self.font_problem = error.FontUnavailable;
-            return;
-        };
-        const setting = self.controller.model.value.ui;
-        if (self.font_problem == null) if (self.font_result) |font| {
-            if (std.mem.eql(u8, font.requested_family, setting.font_family) and font.requested_size == @as(f32, @floatFromInt(setting.font_size)) and font.requested_weight == @import("config/font_weight.zig").parse(setting.font_weight)) return;
-        };
-        const resolved = @import("config/appearance_font.zig").resolve(self.allocator, registry, .{ .family = setting.font_family, .size = @floatFromInt(setting.font_size), .weight = setting.font_weight }) catch |err| {
-            self.font_problem = err;
-            if (self.mounted_page) |page| page.refreshFooter();
-            return;
-        };
-        if (self.font_result) |*previous| previous.deinit(self.allocator);
-        self.font_result = resolved;
-        self.font_problem = null;
-        if (self.mounted_page) |page| page.refreshFooter();
-    }
-    fn appearanceCommand(raw: *anyopaque, command: AppearanceCommand) void {
-        const self: *SettingsHost = @ptrCast(@alignCast(raw));
-        const worker = if (self.resource_worker) |*value| value else return;
-        const dispatched = @import("config/appearance_ui_picker.zig").dispatch(self.cx, worker, &self.controller, &self.registry, self.runtime.value.ui.theme, command) catch |err| {
-            self.controller.theme_library.problem = err;
-            self.refresh(@errorName(err));
-            self.pending_rebuild = true;
-            return;
-        };
-        if (dispatched) {
-            // An explicit re-selection of the saved source refreshes its
-            // resources even when the configuration identity is unchanged.
-            self.appearance_context.selected_image_path = worker.selectedPath();
-            self.pending_rebuild = true;
-        } else switch (command) {
-            .validate_font => self.validateFont(),
-            .draft_values_changed => {
-                self.validateFont();
-                self.loadCurrentBackground();
-                if (self.controller.model.value.ui.materials.background.path.len == 0) {
-                    worker.clearSelectedPath();
-                    self.appearance_context.selected_image_path = "";
-                }
-                if (self.on_material_preview) |update| update(self, self.appearance_context.preview_active);
-                // TextInput and IME remain mounted during ordinary edits.
-                if (self.mounted_page) |page| page.refreshFooter();
-            },
-            .preview_material => |active| self.setMaterialPreview(active),
-            .restore_materials => {
-                if (self.busy()) return;
-                self.controller.restoreMaterials(self.runtime) catch |err| {
-                    self.refresh(@errorName(err));
-                    return;
-                };
-                if (self.draft_texture) |*texture| texture.deinit();
-                self.draft_texture = null;
-                worker.clearSelectedPath();
-                self.appearance_context.selected_image_path = "";
-                self.loadCurrentBackground();
-                self.pending_rebuild = true;
-                if (self.on_material_preview) |update| update(self, self.appearance_context.preview_active);
-            },
-            else => {},
-        }
-        self.cx.requestRedraw();
-    }
-    fn loadCurrentBackground(self: *SettingsHost) void {
-        const worker = if (self.resource_worker) |*value| value else return;
-        const selected = self.controller.model.value.ui.materials.background;
-        if (!selected.enabled or selected.path.len == 0 or worker.busy()) return;
-        if (self.controller.background.canSave(selected)) return;
-        // Opening/reverting settings must preserve the live directory cursor.
-        // The committed pixels and playlist are already validated and uploaded.
-        if (self.appearance_state.asset) |*current| if (current.matches(selected)) {
-            var copy = current.clone(self.allocator) catch |err| {
-                self.refresh(@errorName(err));
-                return;
-            };
-            const request = self.controller.background.select(selected.path) catch |err| {
-                copy.deinit(self.allocator);
-                self.refresh(@errorName(err));
-                return;
-            };
-            copy.draft_id = request.draft_id;
-            copy.asset_revision = request.asset_revision;
-            _ = self.controller.completeBackground(&copy) catch |err| {
-                self.refresh(@errorName(err));
-                return;
-            };
-            return;
-        };
-        var request = self.controller.requestBackground(selected.path) catch |err| {
-            self.refresh(@errorName(err));
-            return;
-        };
-        self.loading_saved_background = selected.source == self.runtime.value.ui.materials.background.source and std.mem.eql(u8, selected.path, self.runtime.value.ui.materials.background.path);
-        request.request.resume_progress = self.loading_saved_background;
-        worker.startBackground(&request) catch |err| {
-            self.loading_saved_background = false;
-            _ = self.controller.failBackground(request.request, err);
-            request.deinit();
-            self.refresh(@errorName(err));
-        };
-    }
-    /// Called by the application's safe hook even while the settings panel is
-    /// hidden. It never destroys a node from inside its own input callback.
-    fn poll(self: *SettingsHost) bool {
-        self.pollFilePicker() catch |err| self.refresh(@errorName(err));
-        self.pollBackgroundRotation();
-        self.pollRecordCleanup();
-        if (self.data_cleanup_view) |view| if (view.open.get() and view.mode == .confirm) view.setBlocked(self.dataCleanupBlocked()) catch {};
-        const worker = if (self.resource_worker) |*value| value else return false;
-        if (!worker.busy()) return false;
-        const result = worker.poll(&self.controller, &self.registry, self.runtime.value.ui.theme);
-        if (result.selected_background) self.loading_saved_background = std.mem.eql(u8, worker.selectedPath(), self.runtime.value.ui.materials.background.path);
-        self.appearance_context.selected_image_path = worker.selectedPath();
-        if (result.pending) {
-            if (worker.picker != null) self.cx.scheduleRedrawAfterNs(50 * std.time.ns_per_ms) else self.cx.requestRedraw();
-            return false;
-        }
-        if (result.problem) |problem| {
-            self.controller.theme_library.problem = if (result.kind == .background) self.controller.theme_library.problem else problem;
-            self.refresh(@errorName(problem));
-        }
-        if (result.kind == .load_library) {
-            self.validateFont();
-            if (self.registry.get(self.runtime.value.ui.theme)) |current| {
-                app_theme.selectTokens(current.ui_tokens);
-                self.cx.setTheme(app_theme.widgetTheme(app_theme.currentName()));
-            }
-            self.loadCurrentBackground();
-            if (self.on_appearance_publish) |publish| publish(self);
-        }
-        if (result.kind == .background and self.loading_saved_background) {
-            self.loading_saved_background = false;
-            if (result.problem == null and result.changed) if (self.controller.background.last_good) |good| {
-                if (good.matches(self.runtime.value.ui.materials.background)) {
-                    self.runtime.confirmLoadedBackground(&good) catch |err| {
-                        self.refresh(@errorName(err));
-                        return true;
-                    };
-                    const saved_asset = self.copyAsset(good) catch |err| {
-                        self.refresh(@errorName(err));
-                        self.pending_rebuild = true;
-                        return true;
-                    };
-                    if (self.appearance_state.asset) |*old| old.deinit(self.allocator);
-                    self.appearance_state.asset = saved_asset;
-                    self.updateBackgroundIdentity();
-                    self.replaceCommittedTexture(self.draft_texture);
-                    self.draft_texture = null;
-                    self.background_rotation.deadline_ms = null;
-                    if (self.on_appearance_publish) |publish| publish(self);
-                }
-            };
-        }
-        if (result.kind == .installation) self.installation = worker.takeInstallation();
-        if (result.kind == .abort_installation) {
-            if (worker.takeInstallation()) |receipt| {
-                self.installation = receipt;
-                self.pending_discard_close = false;
-            } else if (self.pending_discard_close) {
-                self.pending_discard_close = false;
-                self.discardAndClose();
-            }
-        }
-        if (self.pending_save) |close_after_save| {
-            self.pending_save = null;
-            if (result.problem == null) self.saveWithClose(close_after_save);
-        }
-        if (result.changed or result.problem != null) {
-            self.pending_rebuild = true;
-            if (self.on_material_preview) |update| update(self, self.appearance_context.preview_active);
-        }
-        if (self.mounted_page) |page| page.refreshFooter();
-        self.cx.requestRedraw();
-        return result.changed;
-    }
-    fn persistBackgroundProgress(self: *SettingsHost) void {
-        const directory = self.resource_dir orelse return;
-        const progress = @import("config/background_progress.zig");
-        const background = self.runtime.value.ui.materials.background;
-        if (background.source != .directory or background.path.len == 0) {
-            directory.deleteFile(self.io, progress.filename) catch |err| switch (err) {
-                error.FileNotFound => {},
-                else => std.log.warn("Cannot clear background progress: {s}", .{@errorName(err)}),
-            };
-            return;
-        }
-        const current = if (self.appearance_state.asset) |*value| value else return;
-        if (!current.matches(background)) return;
-        const list = if (current.playlist) |*value| value else return;
-        list.changeOrder(background.order == .random);
-        progress.save(self.io, directory, self.allocator, current.path, list) catch |err| {
-            std.log.warn("Cannot save background progress: {s}", .{@errorName(err)});
-        };
-    }
-    fn updateBackgroundIdentity(self: *SettingsHost) void {
-        // Only committed background changes reach here. Appearance rendering
-        // reads the published path without saving the playlist again.
-        self.persistBackgroundProgress();
-        self.appearance_context.runtime_image_path = if (self.appearance_state.asset) |*current| current.selectedPath() else "";
-    }
-    fn pollBackgroundRotation(self: *SettingsHost) void {
-        const background = self.runtime.value.ui.materials.background;
-        const now: u64 = @intCast(std.Io.Clock.real.now(self.io).toMilliseconds());
-        const key = @import("config/background_rotation.zig").Rotation.identity(background, self.runtime.value.config_revision);
-        const active = background.enabled and background.source == .directory and if (self.appearance_state.asset) |*current| current.matches(background) and if (current.playlist) |list| list.paths.items.len > 1 else false else false;
-        const rotation = &self.background_rotation;
-        rotation.sync(key, now, background.interval_minutes, active);
-        // Keep draft previews stable; a completed job can wait without touching
-        // either draft resources or the settings transaction's textures.
-        if (!self.busy() and !self.appearance_context.preview_active) {
-            if (rotation.take()) |job| {
-                defer job.destroy();
-                if (job.key == key and active) {
-                    if (job.result) |*prepared| {
-                        const texture = @import("ui/background_texture.zig").upload(self.app_runtime orelse return, prepared) catch |err| {
-                            rotation.reset(now, background.interval_minutes);
-                            self.refresh(@errorName(err));
-                            return;
-                        };
-                        if (self.appearance_state.asset) |*old| old.deinit(self.allocator);
-                        self.appearance_state.asset = prepared.*;
-                        job.result = null;
-                        self.replaceCommittedTexture(texture);
-                        self.appearance_state.material_revision +%= 1;
-                        self.updateBackgroundIdentity();
-                        if (self.open) self.pending_rebuild = true;
-                        if (self.on_appearance_publish) |publish| publish(self);
-                        self.cx.requestRedraw();
-                    } else if (job.problem) |problem| self.refresh(@errorName(problem));
-                    rotation.reset(now, background.interval_minutes);
-                }
-            }
-            if (active and rotation.due(now)) {
-                rotation.start(self.allocator, self.io, self.resource_dir.?, &self.appearance_state.asset.?, background.order == .random) catch |err| {
-                    rotation.reset(now, background.interval_minutes);
-                    self.refresh(@errorName(err));
-                };
-            }
-        }
-        if (rotation.job != null and !rotation.ready()) {
-            self.cx.scheduleRedrawAfterNs(33 * std.time.ns_per_ms);
-        } else if (active and !rotation.due(now)) {
-            const delay = rotation.deadline_ms.? -| now;
-            self.cx.scheduleRedrawAfterNs(@max(1, delay) * std.time.ns_per_ms);
-        }
-    }
-    fn prepareDraftTexture(raw: *anyopaque, prepared: *const @import("config/background_asset.zig").Prepared) !void {
-        const self: *SettingsHost = @ptrCast(@alignCast(raw));
-        const app = self.app_runtime orelse return error.RendererNotReady;
-        if (self.pending_texture) |*old| old.deinit();
-        self.pending_texture = null;
-        self.pending_texture = try @import("ui/background_texture.zig").upload(app, prepared);
-    }
-    fn completeDraftTexture(raw: *anyopaque, accepted: bool) void {
-        const self: *SettingsHost = @ptrCast(@alignCast(raw));
-        if (accepted) {
-            if (self.draft_texture) |*old| old.deinit();
-            self.draft_texture = self.pending_texture;
-        } else if (self.pending_texture) |*failed| failed.deinit();
-        self.pending_texture = null;
-    }
-    fn mountAppearanceImage(raw: *anyopaque, cx: *ui.Cx, _: *ui.Scope, width: f32, height: f32) !*ui.Node {
-        const self: *SettingsHost = @ptrCast(@alignCast(raw));
-        const draft = self.controller.background.last_good;
-        const saved = self.appearance_state.asset;
-        const use_saved = !self.appearance_context.preview_active and draft != null and saved != null and draft.?.asset_revision == saved.?.asset_revision and draft.?.matches(self.runtime.value.ui.materials.background);
-        const texture = (if (use_saved) self.committed_texture else self.draft_texture orelse self.committed_texture) orelse return ui.iconTint(cx, ui.icons.image, app_theme.current().fg_3, .{ .width = .{ .px = width }, .height = .{ .px = height } });
-        const frame = try ui.box(cx, .{ .width = .{ .px = width }, .height = .{ .px = height }, .overflow = .hidden, .overflow_hidden = true, .border = .{ .radius = 5 }, .flex_shrink = 0 }, .{});
-        const scale = @max(width / @as(f32, @floatFromInt(texture.width)), height / @as(f32, @floatFromInt(texture.height)));
-        const image_width = @as(f32, @floatFromInt(texture.width)) * scale;
-        const image_height = @as(f32, @floatFromInt(texture.height)) * scale;
-        const image = try ui.image(cx, texture.id, .{ .position = .absolute, .width = .{ .px = image_width }, .height = .{ .px = image_height } });
-        image.setStyleInline(cx.allocator, .{ .inset = .{ .left = .{ .px = (width - image_width) / 2 }, .top = .{ .px = (height - image_height) / 2 } } });
-        try frame.appendChild(cx.allocator, image);
-        return frame;
-    }
-    const MaterialPreviewHook = struct {
-        host: *SettingsHost,
-        cx: *ui.Cx,
-        frame: *ui.Node,
-        view: *@import("ui/background_layers.zig").View,
-        /// Last (texture, materials, size) the preview was rebuilt from. The hook
-        /// runs after every layout pass, so without this the preview rebuilt its
-        /// texture on each frame of a scroll.
-        cache_texture: ?u32 = null,
-        cache_materials: ?@import("config/background_asset.zig").Materials = null,
-        cache_width: f32 = 0,
-        cache_height: f32 = 0,
-        fn run(raw: *anyopaque, _: u8, _: bool) ui.AfterLayoutResult {
-            const self: *@This() = @ptrCast(@alignCast(raw));
-            const rect = self.frame.globalRect();
-            if (rect.w <= 0 or rect.h <= 0) return .done;
-            const texture = self.host.draft_texture orelse self.host.committed_texture;
-            const texture_id: ?u32 = if (texture) |value| value.id else null;
-            const materials = self.host.controller.model.value.ui.materials;
-            if (self.cache_texture == texture_id and self.cache_width == rect.w and self.cache_height == rect.h and
-                self.cache_materials != null and std.meta.eql(self.cache_materials.?, materials)) return .done;
-            self.cache_texture = texture_id;
-            self.cache_materials = materials;
-            self.cache_width = rect.w;
-            self.cache_height = rect.h;
-            const image: ?@import("ui/background_layers.zig").Image = if (texture) |value| .{ .id = value.id, .width = value.width, .height = value.height, .repeating = value.repeating } else null;
-            self.view.update(image, materials, rect.w, rect.h) catch {};
-            return .done;
-        }
-        fn cleanup(self: *@This()) void {
-            self.cx.removeAfterLayoutHook(self);
-            self.cx.allocator.destroy(self);
-        }
-    };
-    fn mountAppearanceMaterial(raw: *anyopaque, cx: *ui.Cx, scope: *ui.Scope, width: f32, height: f32) !*ui.Node {
-        const self: *SettingsHost = @ptrCast(@alignCast(raw));
-        const frame = try ui.box(cx, .{ .width = if (width > 0) .{ .px = width } else .fill(), .height = .{ .px = height }, .min_width = 0, .overflow = .hidden, .overflow_hidden = true, .composited_group = true, .background = app_theme.baseColors().app, .border = .{ .radius = 8 }, .flex_shrink = 0 }, .{});
-        frame.meta.ownership.meta.test_id = "settings.background.material.surface";
-        const view = try @import("ui/background_layers.zig").View.mount(cx, scope);
-        view.root.meta.ownership.meta.test_id = "settings.background.material.layer";
-        try frame.appendChild(cx.allocator, view.root);
-        const hook = try cx.allocator.create(MaterialPreviewHook);
-        hook.* = .{ .host = self, .cx = cx, .frame = frame, .view = view };
-        try scope.onCleanup(MaterialPreviewHook, hook, MaterialPreviewHook.cleanup);
-        try cx.addAfterLayoutHook(hook, MaterialPreviewHook.run);
-        return frame;
-    }
-    fn setMaterialPreview(self: *SettingsHost, active: bool) void {
-        if (active and self.busy()) return;
-        if (active) self.rememberScroll() else self.mounted_page = null;
-        self.appearance_context.preview_active = active;
-        self.reveal.snap(self.cx, self.open and !active);
-        self.panel.setDisplay(if (active) .none else .flex);
-        self.syncReveal();
-        self.pending_rebuild = true;
-        if (self.preview_root) |root| root.setDisplay(if (active) .flex else .none);
-        if (self.on_material_preview) |update| update(self, active);
-        self.cx.requestRedraw();
-    }
-    fn replaceCommittedTexture(self: *SettingsHost, next: ?BackgroundTexture) void {
-        if (self.committed_texture) |previous| {
-            if (self.retiring_texture) |*stale| stale.deinit();
-            self.retiring_texture = previous;
-        }
-        self.committed_texture = next;
-    }
-    fn releaseRetiringTexture(self: *SettingsHost) void {
-        if (self.retiring_texture) |*stale| stale.deinit();
-        self.retiring_texture = null;
-    }
-    fn syncReveal(self: *SettingsHost) void {
-        const layout_motion = @import("ui/layout_motion.zig");
-        if (self.appearance_context.preview_active) {
-            layout_motion.applyCompositeMotion(self.panel, self.allocator, 1, 0, 0, 1, false);
-            if (self.card) |card| layout_motion.applyCompositeMotion(card, self.allocator, 1, 0, 0, 1, false);
-            return;
-        }
-        const frame = self.reveal.step(self.cx, self.open);
-        const show = self.open or frame.linear > 0.001;
-        if (!show) {
-            layout_motion.applyCompositeMotion(self.panel, self.allocator, 1, 0, 0, 1, false);
-            if (self.card) |card| layout_motion.applyCompositeMotion(card, self.allocator, 1, 0, 0, 1, false);
-            self.panel.setHitTestVisible(false);
-            if (self.panel.style.display != .none) self.panel.setDisplay(.none);
-            return;
-        }
-        if (self.panel.style.display == .none) self.panel.setDisplay(.flex);
-        self.panel.setHitTestVisible(self.open);
-        layout_motion.applyCompositeMotion(self.panel, self.allocator, frame.eased, 0, 0, 1, frame.moving);
-        if (self.card) |card| {
-            const reduced = layout_motion.reduced(self.cx);
-            const offset_y: f32 = if (reduced) 0 else 10.0 * (1.0 - frame.eased);
-            const scale: f32 = if (reduced) 1 else 0.96 + 0.04 * frame.eased;
-            layout_motion.applyCompositeMotion(card, self.allocator, frame.eased, 0, offset_y, scale, frame.moving);
-        }
-    }
-
-    fn refresh(self: *SettingsHost, prefix: []const u8) void {
-        if (self.controller.validationProblem() != null or self.controller.state() == .save_failed) {
-            self.notifyProblem(prefix);
-            if (self.mounted_page) |page| page.refreshFooter();
-            self.cx.requestRedraw();
-            return;
-        }
-        var buffer: [256]u8 = undefined;
-        var writer = std.Io.Writer.fixed(&buffer);
-        writer.print("{s}{s}", .{ prefix, if (self.controller.model.dirty) " · 未保存" else "" }) catch return;
-        self.status.setTextContent(self.allocator, writer.buffered()) catch return;
-        self.status.setDisplay(.none);
-        if (self.mounted_page) |page| page.refreshFooter();
-        if (prefix.len > 0 and !std.mem.startsWith(u8, prefix, "已") and !std.mem.startsWith(u8, prefix, "正在")) self.notifyProblem(prefix);
-        self.status.markRenderDirty();
-        self.cx.requestRedraw();
-    }
-
-    fn notifyProblem(self: *SettingsHost, fallback: []const u8) void {
-        const notifications = process_notifications orelse return;
-        const window = self.notification_window orelse return;
-        var buffer: [2048]u8 = undefined;
-        const invalid = self.controller.validationProblem() != null;
-        const message = if (invalid) self.controller.validationMessage(&buffer) else @import("ui/feedback_message.zig").message(fallback, &buffer);
-        notifications.publishOperationError(window, null, "偏好设置", if (invalid) "无法保存设置" else "设置操作失败", message, if (invalid) .settings_problem else null) catch |err| applog.warn(.ui, "settings failure notification: {s}", .{@errorName(err)});
-        self.cx.requestRedraw();
-    }
-
-    fn toggle(self: *SettingsHost) void {
-        if (self.busy()) return;
-        if (self.open) if (self.extensions_view) |view| if (view.busy() or view.hasEditor()) {
-            self.refresh("请先完成扩展操作，并应用或取消 MCP 编辑。");
-            return;
-        };
-        if (self.open) if (self.providers) |providers| if (providers.hasModelEditor()) {
-            _ = providers.consumeEscape();
-            return;
-        };
-        if (self.open) {
-            switch (self.controller.requestClose()) {
-                .blocked_saving => return,
-                .confirmation_required => {
-                    self.showDecision(.close) catch |err| self.refresh(@errorName(err));
-                    return;
-                },
-                .allow => self.closeNow(),
-            }
-        } else {
-            self.controller.discardLatest(self.runtime) catch |err| {
-                self.refresh(@errorName(err));
-                return;
-            };
-            self.controller.folded_sections = 0;
-            self.controller.ai_fields.provider_open.clearRetainingCapacity();
-            self.controller.ai_fields.connection_open.clearRetainingCapacity();
-            self.controller.ai_fields.model_open.clearRetainingCapacity();
-            self.controller.ai_fields.existing_open = false;
-            self.controller.theme_library.open = false;
-            self.selectPage(self.controller.search_return_page orelse self.controller.model.page_index);
-            self.cx.overlay_stack.dismissGroup(workspace_popup, null);
-            self.cx.overlay_stack.dismissUnownedPopovers(self.panel);
-            self.open = true;
-            self.navigation_history.reset(self.allocator);
-            self.recordNavigation(false);
-            self.validateFont();
-            self.loadCurrentBackground();
-            self.cx.dispatcher.cancelScrollGesture();
-            if (self.panel.style.display == .none) self.reveal.snap(self.cx, false);
-            self.panel.setDisplay(.flex);
-            self.syncReveal();
-            self.status.setDisplay(.none);
-            self.pending_rebuild = true;
-        }
-        self.cx.requestRedraw();
-    }
-
-    fn closeNow(self: *SettingsHost) void {
-        if (self.installation != null) {
-            self.discardAndClose();
-            return;
-        }
-        self.rememberScroll();
-        if (self.appearance_initialized) {
-            self.registry.discard(self.controller.draft_id);
-            self.appearance_context.preview_active = false;
-            if (self.preview_root) |root| root.setDisplay(.none);
-            if (self.on_material_preview) |update| update(self, false);
-        }
-        const layout_motion = @import("ui/layout_motion.zig");
-        self.open = false;
-        const closing_window = if (self.native_close_waiter) |waiter| waiter.* else false;
-        if (closing_window or layout_motion.reduced(self.cx)) {
-            self.reveal.snap(self.cx, false);
-            layout_motion.applyCompositeMotion(self.panel, self.allocator, 1, 0, 0, 1, false);
-            if (self.card) |card| layout_motion.applyCompositeMotion(card, self.allocator, 1, 0, 0, 1, false);
-            self.panel.setDisplay(.none);
-        } else {
-            self.syncReveal();
-        }
-        if (self.record_cleanup_view) |view| view.hide();
-        self.record_cleanup_origin = null;
-        if (self.decision_open) |open| open.set(false);
-        if (self.workspace) |workspace| {
-            if (workspace.active_tab) |active| {
-                if (active < workspace.tabs.items.len) {
-                    self.cx.setFocus((if (workspace.tabs.items[active].terminal) |*terminal| terminal.root else workspace.tabs.items[active].root));
-                    self.cx.requestRedraw();
-                    return;
-                }
-            }
-        }
-        if (self.focus_return) |trigger| self.cx.setFocus(trigger);
-        self.cx.requestRedraw();
-    }
-
-    fn searchChanged(self: *SettingsHost, query: []const u8) void {
-        if (self.extensions_view) |view| if (view.busy() or view.hasEditor()) return;
-        self.controller.setSearch(query) catch |err| {
-            self.refresh(@errorName(err));
-            return;
-        };
-        self.recordNavigation(true);
-        self.pending_rebuild = true;
-        self.cx.requestRedraw();
-    }
-
-    fn updateNavigationButtons(self: *SettingsHost) void {
-        if (self.back_disabled) |signal| signal.set(self.navigation_history.target(false) == null);
-        if (self.forward_disabled) |signal| signal.set(self.navigation_history.target(true) == null);
-    }
-
-    fn recordNavigation(self: *SettingsHost, refine_search: bool) void {
-        if (!self.open) return;
-        self.navigation_history.record(self.allocator, .{ .page = self.controller.model.page_index, .query = self.controller.search_query }, refine_search) catch |err| {
-            self.refresh(@errorName(err));
-        };
-        self.updateNavigationButtons();
-    }
-
-    fn back(self: *SettingsHost) void {
-        self.navigateHistory(false);
-    }
-
-    fn forward(self: *SettingsHost) void {
-        self.navigateHistory(true);
-    }
-
-    fn navigateHistory(self: *SettingsHost, go_forward: bool) void {
-        if (self.busy()) return;
-        if (self.extensions_view) |view| if (view.busy() or view.hasEditor()) return;
-        if (self.mounted_page) |page| if (page.isComposing()) return;
-        const index = self.navigation_history.target(go_forward) orelse return;
-        const location = self.navigation_history.entries.items[index];
-        self.rememberScroll();
-        self.controller.setSearch("") catch return;
-        self.controller.model.selectPage(location.page);
-        self.controller.model.selectKey(0);
-        self.controller.setSearch(location.query) catch |err| {
-            self.refresh(@errorName(err));
-            return;
-        };
-        if (self.search_input) |input| {
-            if (input.value) |value| value.set(location.query) else _ = input.state.setText(location.query);
-        }
-        self.navigation_history.index = index;
-        self.updateNavigationButtons();
-        self.pending_rebuild = true;
-        self.cx.requestRedraw();
-    }
-
-    fn rememberScroll(self: *SettingsHost) void {
-        if (self.mounted_page) |page| self.mountedScrollOffset().* = page.scroll_state.scroll_y;
-    }
-
-    // Save against the mounted view, not the already changed search/page state.
-    // A short preview or empty search must not replace the list's reading position.
-    fn mountedScrollOffset(self: *SettingsHost) *f32 {
-        if (self.mounted_page_index == 0 and self.mounted_theme_library_open and !self.mounted_filtered) return &self.controller.theme_library.scroll;
-        if (self.mounted_plugin_preview) |preview| return &self.plugin_preview_scroll_offsets[@intFromBool(self.mounted_filtered)][@backingInt(preview)];
-        if (self.mounted_filtered) return &self.search_scroll_offsets[self.mounted_page_index];
-        return &self.controller.scroll_offsets[self.mounted_page_index];
-    }
-
-    fn selectPage(self: *SettingsHost, index: usize) void {
-        if (self.busy()) return;
-        if (self.extensions_view) |view| if (view.busy() or view.hasEditor()) {
-            self.refresh("请先完成扩展操作，并应用或取消 MCP 编辑。");
-            return;
-        };
-        self.rememberScroll();
-        self.controller.setSearch("") catch |err| {
-            self.refresh(@errorName(err));
-            return;
-        };
-        if (self.search_input) |input| {
-            if (input.value) |value| value.set("") else _ = input.state.setText("");
-        }
-        self.controller.model.selectPage(index);
-        self.controller.model.selectKey(0);
-        self.recordNavigation(false);
-        self.pending_rebuild = true;
-        self.status.setDisplay(.none);
-    }
-
-    fn save(self: *SettingsHost) void {
-        self.saveWithClose(false);
-    }
-
-    fn locateSettingsProblem(self: *SettingsHost) void {
-        const problem = self.controller.validationProblem() orelse return;
-        self.cancelDecision();
-        self.dismissPicker();
-        self.pending_ai_problem = problem.ai_address;
-        if (problem.page != @import("config/settings_pages.zig").ai_models_index) self.controller.folded_sections = 0;
-        self.selectPage(problem.page);
-        self.controller.scroll_offsets[problem.page] = 0;
-        self.cx.requestRedraw();
-    }
-
-    fn saveWithClose(self: *SettingsHost, close_after_save: bool) void {
-        if (self.busy()) return;
-        if (self.extensions_view) |view| if (view.busy() or view.hasEditor()) {
-            self.refresh("请先完成扩展操作，并应用或取消 MCP 编辑。");
-            return;
-        };
-        if (self.mounted_page) |page| if (page.isComposing()) return;
-        if (self.providers) |providers| if (providers.isComposing() or providers.hasModelEditor()) return;
-        if (!self.controller.model.dirty) {
-            if (close_after_save) self.closeNow();
-            return;
-        }
-        if (self.controller.validationProblem() != null) {
-            self.notifyProblem("");
-            self.locateSettingsProblem();
-            return;
-        }
-        self.validateFont();
-        if (self.font_problem) |problem| {
-            self.refresh(@import("config/appearance_font.zig").problemMessage(problem));
-            if (self.mounted_page) |page| page.refreshFooter();
-            return;
-        }
-        var staged_count: usize = 0;
-        for (self.registry.records.items) |record| if (record.staged_for == self.controller.draft_id) {
-            staged_count += 1;
-        };
-        if (self.installation) |*receipt| {
-            const valid = receipt.ready and receipt.draft_id == self.controller.draft_id and receipt.entries.len == staged_count;
-            if (!valid) {
-                self.resource_worker.?.abortInstallation(receipt) catch |err| {
-                    self.refresh(@errorName(err));
-                    return;
-                };
-                self.installation = null;
-                self.pending_save = close_after_save;
-                self.cx.requestRedraw();
-                return;
-            }
-        } else if (staged_count != 0) {
-            self.resource_worker.?.prepareInstallation(&self.registry, self.controller.draft_id) catch |err| {
-                self.refresh(@errorName(err));
-                return;
-            };
-            self.pending_save = close_after_save;
-            if (self.mounted_page) |page| page.refreshFooter();
-            self.cx.requestRedraw();
-            return;
-        }
-        var request = self.controller.beginSave(self.runtime, close_after_save) catch |err| {
-            self.refresh(@errorName(err));
-            return;
-        };
-        defer request.deinit();
-        // A new CPU image gets an owned copy before commit. The draft retains
-        // its last good pixels on any allocation, preflight or Config failure.
-        var asset: ?@import("config/background_asset.zig").Prepared = null;
-        defer if (asset) |*image| image.deinit(self.allocator);
-        const background = request.prepared.owned.?.value.ui.materials.background;
-        const previous_background = self.runtime.value.ui.materials.background;
-        if (background.enabled and (self.appearance_state.asset == null or !self.appearance_state.asset.?.matches(background) or if (self.controller.background.last_good) |draft_asset| draft_asset.asset_revision != self.appearance_state.asset.?.asset_revision else false)) {
-            const good = self.controller.background.last_good orelse {
-                _ = self.controller.failSave(&request, error.BackgroundNotPrepared);
-                self.refresh("BackgroundNotPrepared");
-                return;
-            };
-            asset = self.copyAsset(good) catch |err| {
-                _ = self.controller.failSave(&request, err);
-                self.refresh(@errorName(err));
-                return;
-            };
-        }
-        var prepared = AppearanceApply.prepare(self.allocator, &self.registry, &request.prepared, &self.appearance_state, AppearanceApply.Typography.fromResolved(self.font_result.?), if (asset) |*image| image else null, .{ .context = self, .check = prepareSaveTexture }) catch |err| {
-            if (self.pending_texture) |*texture| texture.deinit();
-            self.pending_texture = null;
-            _ = self.controller.failSave(&request, err);
-            self.refresh(@errorName(err));
-            self.pending_rebuild = true;
-            return;
-        };
-        asset = null; // AppearanceApply owns the copy from here.
-        defer prepared.deinit();
-        const background_progress_changed = prepared.asset != null or
-            background.source != previous_background.source or
-            background.order != previous_background.order or
-            !std.mem.eql(u8, background.path, previous_background.path);
-        defer {
-            if (self.pending_texture) |*texture| texture.deinit();
-            self.pending_texture = null;
-        }
-        const completed = self.appearance_state.completeSettings(self.io, std.Io.Dir.cwd(), &self.registry, &self.controller, self.runtime, &request, &prepared, if (self.installation) |*receipt| receipt else null) catch |err| {
-            if (self.pending_texture) |*texture| texture.deinit();
-            self.pending_texture = null;
-            self.refresh(@errorName(err));
-            self.pending_rebuild = true;
-            return;
-        };
-        if (!completed) return;
-        if (process_notifications) |notifications| if (self.notification_window) |window| notifications.resolveOperationErrors(window, "偏好设置");
-        if (background_progress_changed) self.updateBackgroundIdentity();
-        if (self.installation) |*receipt| receipt.deinit();
-        self.installation = null;
-        if (self.pending_texture) |texture| {
-            self.replaceCommittedTexture(texture);
-            self.pending_texture = null;
-        } else if (self.draft_texture) |texture| {
-            self.replaceCommittedTexture(texture);
-            self.draft_texture = null;
-        }
-        if (self.appearance_state.theme) |theme| {
-            app_theme.selectTokens(theme.ui_tokens);
-            self.cx.setTheme(app_theme.widgetTheme(app_theme.currentName()));
-        }
-        if (self.on_appearance_publish) |publish| publish(self);
-        self.applyRuntimeSettings();
-        self.pending_rebuild = true;
-        self.status.setDisplay(.none);
-        if (self.controller.close_ready) self.closeNow();
-        self.cx.requestRedraw();
-    }
-
-    fn copyAsset(self: *SettingsHost, image: @import("config/background_asset.zig").Prepared) !@import("config/background_asset.zig").Prepared {
-        return image.clone(self.allocator);
-    }
-    /// The status palette commits only this field against the latest Runtime;
-    /// an unrelated settings draft and its raw validation errors stay owned.
-    fn immediateTheme(self: *SettingsHost, id: []const u8) !void {
-        if (!self.appearance_initialized) return error.AppearanceUnavailable;
-        if (self.busy()) return error.AppearanceBusy;
-        const record = self.registry.get(id) orelse return error.UnknownTheme;
-        if (record.staged_for != null) return error.ThemeNotPrepared;
-        const registry = app_font_registry orelse return error.FontUnavailable;
-        const setting = self.runtime.value.ui;
-        var resolved = try @import("config/appearance_font.zig").resolve(self.allocator, registry, .{ .family = setting.font_family, .size = @floatFromInt(setting.font_size), .weight = setting.font_weight });
-        defer resolved.deinit(self.allocator);
-        var candidate = self.runtime.value;
-        candidate.ui.theme = record.id;
-        var config = try self.runtime.prepare(candidate);
-        defer config.deinit();
-        var resource = try AppearanceApply.prepare(self.allocator, &self.registry, &config, &self.appearance_state, AppearanceApply.Typography.fromResolved(resolved), null, .{ .context = self, .check = prepareSaveTexture });
-        defer resource.deinit();
-        defer {
-            if (self.pending_texture) |*texture| texture.deinit();
-            self.pending_texture = null;
-        }
-        try self.appearance_state.commit(self.io, std.Io.Dir.cwd(), &self.registry, self.runtime, &config, &resource, null);
-        if (self.pending_texture) |texture| {
-            self.replaceCommittedTexture(texture);
-            self.pending_texture = null;
-        }
-        app_theme.selectTokens(self.appearance_state.theme.?.ui_tokens);
-        self.cx.setTheme(app_theme.widgetTheme(app_theme.currentName()));
-        if (!self.controller.model.dirty) try self.controller.discardLatest(self.runtime);
-        self.applyRuntimeSettings();
-        if (self.on_appearance_publish) |publish| publish(self);
-        self.pending_rebuild = true;
-        self.cx.requestRedraw();
-    }
-    fn prepareSaveTexture(raw: *anyopaque, image: *const @import("config/background_asset.zig").Prepared) !void {
-        const self: *SettingsHost = @ptrCast(@alignCast(raw));
-        if (self.controller.background.last_good) |draft| {
-            if (self.draft_texture != null and draft.asset_revision == image.asset_revision and std.mem.eql(u8, draft.path, image.path)) return;
-        }
-        if (self.appearance_state.asset) |saved| {
-            if (self.committed_texture != null and std.mem.eql(u8, saved.path, image.path)) return;
-        }
-        try prepareDraftTexture(raw, image);
-    }
-
-    fn applyRuntimeSettings(self: *SettingsHost) void {
-        if (!@import("platform/app_icon.zig").apply(self.runtime.value.ui.icon_background)) self.refresh("无法更新 Dock 图标，请稍后重试");
-        if (process_notifications) |notifications| notifications.updatePolicy(self.runtime.value.notify) catch |err| self.refresh(@errorName(err));
-        if (self.workspace) |workspace| {
-            const setting = self.runtime.value.ui;
-            applyCommandInfoSettings(workspace, setting.command_info);
-            const font = self.appearance_state.layout.?.font;
-            for (workspace.tabs.items) |tab| {
-                if (tab.terminal == null) continue;
-                // Timestamp visibility follows current preferences in archives too.
-                tab.terminal.?.setTextRendering(setting);
-                tab.terminal.?.setTimestampGutter(setting.timestamp_gutter);
-                // Archive typography/layout belongs to the recording. Theme
-                // colors are published separately through refreshAppearance.
-                if (tab.archived) continue;
-                tab.terminal.?.setLetterSpacing(setting.letter_spacing);
-                tab.terminal.?.setTypographyFamily(setting.font_size, setting.line_height, font.weight, font.actual_family, font.family_id) catch {};
-                tab.terminal.?.setCursorStyle(if (std.mem.eql(u8, setting.cursor_style, "bar")) .bar else if (std.mem.eql(u8, setting.cursor_style, "underline")) .underline else .block);
-                tab.terminal.?.setInputLineHighlight(setting.input_line_highlight) catch {};
-                // Keep the live terminal behavior in sync with the saved
-                // completion toggle. New sessions receive the same value from
-                // Workspace.mount; existing tabs must update immediately after
-                // Settings → Save without rebuilding their terminal trees.
-                tab.terminal.?.completion_enabled = self.runtime.value.completion.enabled;
-                tab.terminal.?.refreshCompletionState();
-            }
-        }
-    }
-
-    fn discard(self: *SettingsHost) void {
-        self.showDecision(.reset) catch |err| self.refresh(@errorName(err));
-    }
-
-    fn showDecision(self: *SettingsHost, kind: DecisionKind) !void {
-        if (self.decision_open == null) {
-            const open = try self.scope.createSignal(bool, false);
-            const title = try self.scope.createText("", .{});
-            const message = try self.scope.createText("", .{});
-            const modal = try settings_content_view.mountDecisionModal(self.cx, self.scope, open);
-            _ = try scoped_modal.bind(self.cx, self.scope, modal, .{ .owner = .{ .node = self.card orelse self.panel } });
-            modal.dialog.meta.ownership.meta.test_id = "settings.confirmation";
-            if (self.record_cleanup_material) |material| try material.isolate(self.scope, modal.dialog);
-            modal.body.style.width = .fill();
-            modal.body.style.height = .fill();
-            modal.body.style.direction = .column;
-            modal.body.style.padding = .{ .left = 14, .right = 14, .top = 17, .bottom = 16 };
-            modal.body.style.gap = 9;
-            const header = try ui.box(self.cx, .{ .width = .fill(), .height = .{ .px = 30 }, .flex_shrink = 0, .direction = .row, .align_items = .center, .gap = 6 }, .{});
-            self.decision_dialog = modal.dialog;
-            self.decision_icon = try ui.iconTint(self.cx, ui.icons.circle_help, app_theme.current().accent, .{ .width = .{ .px = 18 }, .height = .{ .px = 18 } });
-            self.decision_title_node = try ui.textFmt(self.cx, self.scope, "{s}", .{title}, .{ .font_size = 13, .font_weight = 700, .color = app_theme.current().fg_1 });
-            try header.appendChild(self.allocator, self.decision_icon.?);
-            try header.appendChild(self.allocator, self.decision_title_node.?);
-            try header.appendChild(self.allocator, try ui.spacer(self.cx));
-            const close = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.x, .a11y_label = "返回设置", .on_click = self.cx.on(SettingsHost, self, cancelDecision) }).mount(self.scope, self.cx);
-            shell_styles.toolbarButton(self.allocator, close);
-            close.setStyleInline(self.allocator, .{ .width = .{ .px = 22 }, .height = .{ .px = 22 } });
-            try header.appendChild(self.allocator, close);
-            _ = try @import("ui/control_hint.zig").attach(self.cx, self.scope, close, "返回设置", .{});
-            try modal.body.appendChild(self.allocator, header);
-            self.decision_message_node = try ui.textFmt(self.cx, self.scope, "{s}", .{message}, .{ .font_size = 11.5, .color = app_theme.current().fg_2, .wrap = .word });
-            self.decision_notice = try ui.text(self.cx, "保存失败保留草稿；恢复默认值也需保存后生效。", .{ .font_size = 10.5, .color = app_theme.current().fg_2, .wrap = .word });
-            try modal.body.appendChild(self.allocator, self.decision_message_node.?);
-            try modal.body.appendChild(self.allocator, self.decision_notice.?);
-            try modal.body.appendChild(self.allocator, try ui.spacer(self.cx));
-            const actions = try ui.box(self.cx, .{ .width = .fill(), .height = .{ .px = 34 }, .flex_shrink = 0, .direction = .row, .gap = 6 }, .{});
-            const cancel_label = try self.scope.createText("继续编辑", .{});
-            const cancel = try ui.widgets.Button(.{ .label = cancel_label, .variant = .secondary, .on_click = self.cx.on(SettingsHost, self, cancelDecision) }).mount(self.scope, self.cx);
-            cancel.meta.ownership.meta.test_id = "settings.confirmation.cancel";
-            try actions.appendChild(self.allocator, cancel);
-            try actions.appendChild(self.allocator, try ui.spacer(self.cx));
-            const discard_button = try ui.widgets.Button(.{ .label = "放弃", .variant = .secondary, .on_click = self.cx.on(SettingsHost, self, discardAndClose) }).mount(self.scope, self.cx);
-            discard_button.setStyleInline(self.allocator, .{ .width = .{ .px = 80 }, .height = .{ .px = 34 } });
-            discard_button.meta.ownership.meta.test_id = "settings.confirmation.discard";
-            try actions.appendChild(self.allocator, discard_button);
-            const save_button = try ui.widgets.Button(.{ .label = "保存关闭", .variant = .primary, .on_click = self.cx.on(SettingsHost, self, saveAndClose) }).mount(self.scope, self.cx);
-            try app_theme.stylePrimary(self.cx, self.scope, save_button, null);
-            save_button.setStyleInline(self.allocator, .{ .width = .{ .px = 104 }, .height = .{ .px = 34 } });
-            save_button.meta.ownership.meta.test_id = "settings.confirmation.save";
-            try actions.appendChild(self.allocator, save_button);
-            const primary_label = try self.scope.createText("恢复", .{});
-            const reset = try ui.widgets.Button(.{ .label = primary_label, .variant = .primary, .on_click = self.cx.on(SettingsHost, self, confirmDecision) }).mount(self.scope, self.cx);
-            try app_theme.stylePrimary(self.cx, self.scope, reset, null);
-            reset.setStyleInline(self.allocator, .{ .width = .{ .px = 96 }, .height = .{ .px = 34 } });
-            reset.meta.ownership.meta.test_id = "settings.confirmation.reset";
-            try actions.appendChild(self.allocator, reset);
-            try modal.body.appendChild(self.allocator, actions);
-            self.decision_open = open;
-            self.decision_title = title;
-            self.decision_message = message;
-            self.decision_cancel = cancel;
-            self.decision_cancel_label = cancel_label;
-            self.decision_save = save_button;
-            self.decision_discard = discard_button;
-            self.decision_reset = reset;
-            self.decision_reset_label = primary_label;
-        }
-        // This retained modal outlives settings content rebuilds. Refresh its
-        // explicit paint slots before reopening, without replacing the draft,
-        // signal bindings or the controls that restore focus.
-        const colors = app_theme.current();
-        self.decision_dialog.?.setBackground(colors.overlay);
-        _ = self.decision_icon.?.setTint(colors.accent);
-        self.decision_title_node.?.setTextColor(colors.fg_1);
-        self.decision_message_node.?.setTextColor(colors.fg_2);
-        self.decision_notice.?.setTextColor(colors.fg_2);
-        self.decision_kind = kind;
-        self.decision_cancel_label.?.set(if (kind == .close) "继续编辑" else "取消");
-        settings_content_view.sizeDecisionCancel(self.allocator, self.decision_cancel.?, kind == .close);
-        self.decision_title.?.set(switch (kind) {
-            .close => "未保存的设置",
-            .reset => "恢复默认设置？",
-            .credential_local => "切换到本地存储？",
-            .credential_keychain => if (credential_store.hasPendingLocalImport()) "将本地凭据导入钥匙串？" else "切换到 macOS 钥匙串？",
-        });
-        var problem_buffer: [2048]u8 = undefined;
-        const invalid = kind == .close and self.controller.validationProblem() != null;
-        self.decision_message.?.set(if (invalid) self.controller.validationMessage(&problem_buffer) else switch (kind) {
-            .close => "设置更改尚未保存。",
-            .reset => "载入默认值草稿？默认主题 Sauber；保存前仍可放弃。",
-            .credential_local => "已保存的凭据将存入本地文件。文件不加密，仅当前用户可读写。",
-            .credential_keychain => "保留钥匙串中已有的凭据；如同一项内容不同则停止。验证写入成功后才移除对应的本地副本。",
-        });
-        self.decision_message_node.?.setTextColor(if (invalid) colors.danger_ink else colors.fg_2);
-        self.decision_notice.?.setTextContent(self.allocator, if (invalid) "请返回设置修正后保存，草稿已保留。" else switch (kind) {
-            .close, .reset => "保存失败保留草稿；恢复默认值也需保存后生效。",
-            .credential_local, .credential_keychain => "切换时，macOS 可能要求验证身份。",
-        }) catch {};
-        if (findSettingsText(self.decision_save.?, "保存关闭") orelse findSettingsText(self.decision_save.?, "返回修正")) |label| label.setTextContent(self.allocator, if (invalid) "返回修正" else "保存关闭") catch {};
-        if (self.decision_save.?.behavior.interaction.a11y) |*a11y| a11y.label = if (invalid) "返回修正" else "保存关闭";
-        self.decision_save.?.setDisplay(if (kind == .close) .flex else .none);
-        self.decision_discard.?.setDisplay(if (kind == .close) .flex else .none);
-        const conversion = kind == .credential_local or kind == .credential_keychain;
-        self.decision_reset_label.?.set(if (kind == .credential_keychain and credential_store.hasPendingLocalImport()) "导入" else if (conversion) "切换" else "恢复");
-        self.decision_reset.?.meta.ownership.meta.test_id = if (conversion) "settings.confirmation.credential_switch" else "settings.confirmation.reset";
-        self.decision_reset.?.setDisplay(if (kind == .close) .none else .flex);
-        const icon = if (conversion) ui.icons.lock else ui.icons.circle_help;
-        if (icon.icon_id) |id| if (icon.pickRep(18)) |rep| {
-            self.decision_icon.?.setIcon(.{ .icon_id = id, .rep = rep, .tint = colors.accent });
-        };
-        self.decision_open.?.set(true);
-        self.cx.requestRedraw();
-    }
-
-    fn cancelDecision(self: *SettingsHost) void {
-        if (self.native_close_waiter) |pending| pending.* = false;
-        if (self.decision_open) |open| open.set(false);
-    }
-    fn discardAndClose(self: *SettingsHost) void {
-        if (self.busy()) return;
-        if (self.installation) |*receipt| {
-            self.resource_worker.?.abortInstallation(receipt) catch |err| {
-                self.refresh(@errorName(err));
-                return;
-            };
-            self.installation = null;
-            self.pending_discard_close = true;
-            self.cx.requestRedraw();
-            return;
-        }
-        self.registry.discard(self.controller.draft_id);
-        self.controller.discardLatest(self.runtime) catch |err| {
-            self.refresh(@errorName(err));
-            return;
-        };
-        self.validateFont();
-        if (self.resource_worker) |*worker| worker.clearSelectedPath();
-        self.appearance_context.selected_image_path = "";
-        if (self.draft_texture) |*texture| texture.deinit();
-        self.draft_texture = null;
-        self.closeNow();
-    }
-    fn revertDraft(self: *SettingsHost) void {
-        if (self.busy() or self.installation != null) return;
-        self.controller.discardLatest(self.runtime) catch |err| {
-            self.refresh(@errorName(err));
-            return;
-        };
-        self.registry.discard(self.controller.draft_id);
-        self.validateFont();
-        if (self.resource_worker) |*worker| worker.clearSelectedPath();
-        self.appearance_context.selected_image_path = "";
-        if (self.draft_texture) |*texture| texture.deinit();
-        self.draft_texture = null;
-        self.pending_rebuild = true;
-        self.cx.requestRedraw();
-    }
-
-    fn saveAndClose(self: *SettingsHost) void {
-        self.saveWithClose(true);
-    }
-    fn confirmDecision(self: *SettingsHost) void {
-        if (self.busy()) return;
-        switch (self.decision_kind) {
-            .close => return,
-            .reset => self.controller.resetDefaults(),
-            .credential_local => self.startCredentialConversion(.local),
-            .credential_keychain => self.startCredentialConversion(.keychain),
-        }
-        self.cancelDecision();
-        self.pending_rebuild = true;
-        self.cx.requestRedraw();
-    }
-
-    fn startCredentialConversion(self: *SettingsHost, target: credential_store.Storage) void {
-        const process = process_windows orelse return;
-        if (process.credential_conversion != null or process.data_cleanup_owner != null) return;
-        if (!credential_store.beginConversion(target)) {
-            self.showCredentialStatus("凭据存储正在使用，请稍后重试。");
-            return;
-        }
-        process.credential_conversion_target = target;
-        process.credential_conversion_error = null;
-        process.credential_conversion_done.store(false, .monotonic);
-        process.credential_conversion = std.Thread.spawn(.{}, ProcessWindows.convertCredentials, .{ process, target }) catch {
-            credential_store.endConversion();
-            self.showCredentialStatus("无法启动凭据转换。请重试。");
-            return;
-        };
-        self.showCredentialStatus(if (target == .local) "正在将凭据转为本地存储…" else "正在将凭据移入钥匙串…");
-    }
-
-    fn showCredentialStatus(self: *SettingsHost, message: []const u8) void {
-        self.status.setTextContent(self.allocator, message) catch return;
-        self.status.setDisplay(.flex);
-        self.cx.requestRedraw();
-    }
-
-    /// Edits one key through the settings-value boundary (validation +
-    /// dirty marking). Editing does NOT rebuild the row — the control the
-    /// user is typing in must keep focus; the status line reports errors.
-    fn editKey(self: *SettingsHost, key: settings_pages_mod.ConfigKey, value: settings_values_mod.Value) void {
-        self.controller.editKey(key.section, key.key, value) catch |err| {
-            var buffer: [128]u8 = undefined;
-            var writer = std.Io.Writer.fixed(&buffer);
-            writer.print("{s}: {s}.{s}", .{ @errorName(err), key.section, key.key }) catch return;
-            self.status.setTextContent(self.allocator, writer.buffered()) catch return;
-            self.status.markRenderDirty();
-            return;
-        };
-        self.refresh("设置");
-    }
-
-    /// Full rebuild: navigation highlight + content rows.
-    fn rebuildAll(self: *SettingsHost) void {
-        if (self.appearance_context.preview_active) {
-            self.rebuildPreview() catch |err| self.refresh(@errorName(err));
-            return;
-        }
-        self.rebuildNav() catch |err| {
-            applog.warn(.ui, "settings nav rebuild failed: {s}", .{@errorName(err)});
-        };
-        self.rebuildContent() catch |err| {
-            applog.warn(.ui, "settings content rebuild failed: {s}", .{@errorName(err)});
-        };
-        self.rebuildPreview() catch |err| self.refresh(@errorName(err));
-    }
-
-    fn rebuildPreview(self: *SettingsHost) !void {
-        if (self.preview_scope) |old| old.dispose();
-        self.preview_scope = null;
-        self.preview_actions = null;
-        if (self.preview_root) |old| {
-            if (old.parent) |parent| self.cx.detachChild(parent, old);
-            self.cx.destroyDetached(old);
-        }
-        self.preview_root = null;
-        if (!self.appearance_context.preview_active) return;
-        const scope = try self.scope.childScope();
-        self.preview_scope = scope;
-        const mounted = try settings_content_view.mountMaterialPreviewActions(self.cx, scope, &self.controller, .{ .context = self, .changed = contentChanged, .request_edit = requestContentEdit, .action = contentAction, .appearance = &self.appearance_context });
-        const area = if (self.preview_viewport) |viewport| viewport.globalRect() else ui.ComputedRect{ .x = 0, .y = 0, .w = self.cx.viewport.width, .h = self.cx.viewport.height };
-        const width = @min(@as(f32, 660), @max(@as(f32, 1), area.w - 32));
-        mounted.root.setStyleInline(self.allocator, .{ .position = .absolute, .width = .{ .px = width }, .height = .{ .px = 48 }, .inset = .{ .left = .{ .px = area.x + (area.w - width) / 2 }, .bottom = .{ .px = 58 } }, .z_index = 11000 });
-        self.preview_root = mounted.root;
-        self.preview_actions = mounted;
-        try self.cx.root.?.appendChild(self.allocator, mounted.root);
-    }
-
-    /// Detaches all children of `node` (same pattern as QuickConnectHost and
-    /// MenuHost rebuilds — nodes stay owned by the scope for cleanup).
-    fn clearChildren(node: *ui.Node) void {
-        var count = node.children.items.len;
-        while (count > 0) : (count -= 1) {
-            node.removeChild(node.children.items[count - 1]);
-        }
-    }
-
-    fn rebuildNav(self: *SettingsHost) !void {
-        if (self.nav_scope) |old| old.dispose();
-        self.nav_scope = null;
-        while (self.nav_list.children.items.len > 0) {
-            const child = self.nav_list.children.items[self.nav_list.children.items.len - 1];
-            self.cx.detachChild(self.nav_list, child);
-            self.cx.destroyDetached(child);
-        }
-        const nav_scope = try self.scope.childScope();
-        self.nav_scope = nav_scope;
-        const current = self.controller.model.page_index;
-        const settings_styles = @import("config/settings_styles.zig");
-        const icons = [_]ui.SvgAsset{ ui.icons.palette, ui.icons.terminal, ui.icons.keyboard, ui.icons.network, ui.icons.arrow_down_up, ui.icons.sparkles, ui.icons.get("messages-square").?, ui.icons.get("users").?, ui.icons.get("layers").?, ui.icons.plug, ui.icons.bell, ui.icons.database, ui.icons.refresh_cw };
-        for (settings_pages_mod.pages, 0..) |page, index| {
-            const selected = index == current;
-            const click = try self.cx.allocator.create(SettingsNavClick);
-            click.* = .{ .host = self, .page_index = index };
-            try nav_scope.onCleanup(SettingsNavClick, click, SettingsNavClick.cleanup);
-            const recipe = settings_styles.navigationItem(selected);
-            const btn = try ui.widgets.Button(.{ .a11y_label = page.name, .variant = .ghost, .disabled = self.controller.state() == .saving, .on_click = self.cx.on(SettingsNavClick, click, SettingsNavClick.activate), .base_style = recipe, .hover_style = settings_styles.navigationHover(selected), .pressed_style = settings_styles.navigationHover(selected) }).mount(nav_scope, self.cx);
-            btn.setStyleInline(self.cx.allocator, recipe);
-            if (btn.behavior.interaction.a11y) |*attrs| attrs.selected = selected;
-            const ink = settings_styles.navigationInk(selected);
-            try btn.appendChild(self.cx.allocator, try ui.iconTint(self.cx, icons[index], ink, .{ .width = .{ .px = 15 }, .height = .{ .px = 15 }, .flex_shrink = 0 }));
-            try btn.appendChild(self.cx.allocator, try ui.text(self.cx, page.name, .{ .font_size = 12, .font_weight = if (selected) @as(u16, 600) else 450, .color = ink }));
-            const test_ids = [_][]const u8{ "settings.nav.appearance", "settings.nav.terminal", "settings.nav.keys", "settings.nav.ssh", "settings.nav.transfer", "settings.nav.ai.models", "settings.nav.ai", "settings.nav.ai.children", "settings.nav.ai.context", "settings.nav.plugins", "settings.nav.notifications", "settings.nav.data", "settings.nav.updates" };
-            btn.meta.ownership.meta.test_id = test_ids[index];
-            try self.nav_list.appendChild(self.cx.allocator, btn);
-        }
-    }
-
-    fn contentOwnsFocus(self: *SettingsHost, focused: *ui.Node) bool {
-        if (focused.isDescendantOf(self.content)) return true;
-        for (self.picker_nodes.items) |picker| if (focused.isDescendantOf(picker)) return true;
-        if (self.picker) |picker| if (focused.isDescendantOf(picker)) return true;
-        const content_scope = self.content_scope orelse return false;
-        // Portaled widget inputs may live outside the content node tree, but
-        // their bound Scope still belongs to the page being replaced.
-        var ancestor: ?*ui.Node = focused;
-        while (ancestor) |node| : (ancestor = node.parent) {
-            var owner = node.meta.ownership.scope.scope;
-            while (owner) |scope| : (owner = scope.parent) {
-                if (scope == content_scope) return true;
-            }
-        }
-        return false;
-    }
-
-    fn rebuildContent(self: *SettingsHost) !void {
-        var focus: ?settings_content_view.FocusSnapshot = null;
-        if (self.mounted_page) |page| {
-            if (self.mounted_page_index == self.controller.model.page_index) focus = try page.captureFocus(self.allocator);
-        }
-        defer if (focus) |*snapshot| snapshot.deinit(self.allocator);
-        self.rememberScroll();
-        // Deliver blur before page callbacks are released, while retaining
-        // focus in persistent controls such as the settings search field.
-        if (self.cx.focus_manager.current_focus) |focused| {
-            if (self.contentOwnsFocus(focused)) self.cx.setFocus(null);
-        }
-        self.mounted_page = null;
-        self.dismissPicker();
-        self.providers = null;
-        self.extensions_view = null;
-        if (self.content_scope) |old| old.dispose();
-        self.content_scope = null;
-        // Scope callbacks are released while their nodes remain valid. Detach
-        // and free the nodes immediately afterwards, including hidden pickers.
-        for (self.picker_nodes.items) |node| {
-            if (node.parent) |parent| self.cx.detachChild(parent, node);
-            self.cx.destroyDetached(node);
-        }
-        self.picker_nodes.clearRetainingCapacity();
-        while (self.content.children.items.len > 0) {
-            const child = self.content.children.items[self.content.children.items.len - 1];
-            self.cx.detachChild(self.content, child);
-            self.cx.destroyDetached(child);
-        }
-        const page_scope = try self.scope.childScope();
-        self.content_scope = page_scope;
-        self.content.style.padding = ui.Padding.ZERO;
-        if (self.card) |card| {
-            card.setStyleInline(self.allocator, .{
-                .height = .{ .px = settings_content_view.constrainedModalHeight(self.controller.model.page_index, self.cx.viewport.height) },
-                .width = .{ .px = @max(1, @min(@import("ui/v3_geometry.zig").settings_width, self.cx.viewport.width - 32)) },
-            });
-        }
-        const view = try settings_content_view.mountPage(self.cx, page_scope, &self.controller, .{
-            .context = @ptrCast(self),
-            .changed = contentChanged,
-            .request_edit = requestContentEdit,
-            .action = contentAction,
-            .action_state = contentActionState,
-            .overlay_owner = self.card orelse self.panel,
-            .mount_providers = mountProviders,
-            .mount_extensions = mountExtensions,
-            .mount_provider_action = mountProviderAction,
-            .discovered_ai = discoveredSettingsAi,
-            .read = readContentValue,
-            .edit = editContentValue,
-            .authorization_help = notificationAuthorizationHelp,
-            .authorization_feedback = notificationAuthorizationFeedback,
-            .keybindings = &self.controller.model.value.keys,
-            .appearance = if (self.appearance_initialized) &self.appearance_context else null,
-        });
-        self.mounted_page = view;
-        self.mounted_page_index = self.controller.model.page_index;
-        self.mounted_filtered = self.controller.search_query.len != 0;
-        self.mounted_theme_library_open = self.mounted_page_index == 0 and self.controller.theme_library.open;
-        self.mounted_plugin_preview = if (self.mounted_page_index == 9) self.controller.plugin_page.preview_kind else null;
-        self.restore_scroll = true;
-        try self.content.appendChild(self.allocator, view.root);
-        if (focus) |snapshot| _ = view.restoreFocus(snapshot);
-        self.cx.requestRedraw();
-    }
-
-    fn restoreScroll(self: *SettingsHost) bool {
-        if (self.appearance_context.preview_active) return false;
-        if (!self.restore_scroll) return false;
-        const page = self.mounted_page orelse return false;
-        self.restore_scroll = false;
-        // after_layout precedes ScrollArea's before_render size refresh.
-        // Use its public laid-out nodes so setScrollY does not clamp to zero.
-        page.scroll_state.viewport_height = @max(0, page.scroll_container.globalRect().h - page.scroll_container.style.padding.vertical());
-        page.scroll_state.content_height = page.scroll_content.globalRect().h;
-        ui.widgets.scroll_area.setScrollY(page.scroll_state, page.scroll_content, self.mountedScrollOffset().*);
-        return true;
-    }
-
-    fn findSettingsText(node: *ui.Node, label: []const u8) ?*ui.Node {
-        if (node.getText()) |text| if (std.mem.eql(u8, text.content, label)) return node;
-        for (node.children.items) |child| if (findSettingsText(child, label)) |found| return found;
-        return null;
-    }
-
-    fn readContentValue(raw: *anyopaque, key: settings_content_view.Key) ?settings_values_mod.Value {
-        const self: *SettingsHost = @ptrCast(@alignCast(raw));
-        if (std.mem.eql(u8, key.section, "updates")) if (process_windows) |process| if (process.updater) |updater| if (!updater.coordinator.intent and updater.coordinator.draining() != 0) {
-            if (std.mem.eql(u8, key.key, "state")) return .{ .text = "draining" };
-            if (std.mem.eql(u8, key.key, "version_badge")) return .{ .text = "正在收尾" };
-            if (std.mem.eql(u8, key.key, "available_title")) return .{ .text = "更新已取消，部分工作正在收尾" };
-            if (std.mem.eql(u8, key.key, "status")) {
-                const Message = struct {
-                    var bytes: [192]u8 = undefined;
-                };
-                return .{ .text = std.fmt.bufPrint(&Message.bytes, "仍有 {d} 项工作正在收尾，其余工作继续运行", .{updater.coordinator.draining()}) catch "正在等待已发出的关闭请求" };
-            }
-        };
-        if (std.mem.eql(u8, key.section, "updates")) {
-            const Snapshot = struct {
-                var value: @import("update/client.zig").Status = .{};
-            };
-            @import("update/client.zig").zw_update_status(&Snapshot.value);
-            const state = Snapshot.value.state;
-            if (std.mem.eql(u8, key.key, "release_channel")) return .{ .text = "正式版" };
-            if (std.mem.eql(u8, key.key, "state")) return .{ .text = switch (state) {
-                1 => "checking",
-                2 => "available",
-                3 => "downloading",
-                4 => "verifying",
-                5, 9, 11 => "ready",
-                6, 7 => "preparing",
-                8 => "installing",
-                10 => "failed",
-                else => "idle",
-            } };
-            if (std.mem.eql(u8, key.key, "available_version")) return .{ .text = if (state >= 2 and state <= 8 or state == 9 or state == 11) Snapshot.value.versionText() else "" };
-            if (std.mem.eql(u8, key.key, "version_badge")) return .{ .text = switch (state) {
-                1 => "正在检查",
-                2 => "有新版本",
-                3 => "下载中",
-                4 => "校验中",
-                5, 9, 11 => "已准备",
-                6, 7 => "准备安装",
-                8 => "安装中",
-                10 => Snapshot.value.failureBadge(),
-                12 => "暂无正式版",
-                else => if (Snapshot.value.versionText().len != 0) "无需更新" else "待检查",
-            } };
-            if (std.mem.eql(u8, key.key, "available_title") and (state == 2 or state == 5 or state == 9 or state == 11)) {
-                const Title = struct {
-                    var bytes: [192]u8 = undefined;
-                };
-                return .{ .text = if (state == 2) (std.fmt.bufPrint(&Title.bytes, "{s} 正式版可用", .{Snapshot.value.versionText()}) catch "更新信息") else (std.fmt.bufPrint(&Title.bytes, "{s} · 已准备好安装", .{Snapshot.value.versionText()}) catch "更新信息") };
-            }
-            if (std.mem.eql(u8, key.key, "available_title")) return .{ .text = switch (state) {
-                1 => "正在检查新版本…",
-                2 => "发现可用的新版本",
-                3 => "正在下载更新",
-                4 => "正在检查更新包",
-                5, 9, 11 => "更新已准备好安装",
-                6, 7 => "正在准备安装",
-                8 => "正在安装更新",
-                10 => Snapshot.value.failureTitle(),
-                12 => "暂无可用的正式版更新",
-                else => if (Snapshot.value.versionText().len != 0) "当前无需更新" else "检查应用更新",
-            } };
-        }
-        if (std.mem.eql(u8, key.section, "updates") and std.mem.eql(u8, key.key, "status")) {
-            const Native = struct {
-                extern fn zw_update_summary() [*:0]const u8;
-            };
-            return .{ .text = std.mem.span(Native.zw_update_summary()) };
-        }
-        if (std.mem.eql(u8, key.section, "updates") and std.mem.eql(u8, key.key, "last_check")) {
-            const Native = struct {
-                extern fn zw_update_last_check() [*:0]const u8;
-            };
-            return .{ .text = std.mem.span(Native.zw_update_last_check()) };
-        }
-        if (std.mem.eql(u8, key.section, "updates") and std.mem.eql(u8, key.key, "current_version")) {
-            const Native = struct {
-                extern fn zw_update_current_version() [*:0]const u8;
-            };
-            return .{ .text = std.mem.span(Native.zw_update_current_version()) };
-        }
-        if (std.mem.eql(u8, key.section, "updates")) {
-            const metadata = @import("application_options");
-            if (std.mem.eql(u8, key.key, "version_metadata")) return .{ .text = metadata.version_metadata };
-        }
-        if (std.mem.eql(u8, key.section, "data")) {
-            if (std.mem.eql(u8, key.key, "credential_storage")) return .{ .text = if (@import("config/credential_store.zig").usesLocal()) "本地文件" else "macOS 钥匙串" };
-            if (std.mem.eql(u8, key.key, "credential_import_pending")) return .{ .boolean = credential_store.hasPendingLocalImport() };
-            if (std.mem.eql(u8, key.key, "config_path")) return .{ .text = self.runtime.path };
-            if (std.mem.eql(u8, key.key, "hosts_path")) return .{ .text = (self.workspace orelse return null).hosts_path };
-        }
-        if (std.mem.eql(u8, key.section, "data") and std.mem.eql(u8, key.key, "config_dir")) {
-            return .{ .text = std.fs.path.dirname(self.runtime.path) orelse self.runtime.path };
-        }
-        if (std.mem.eql(u8, key.section, "data")) if (process_windows) |process| {
-            if (std.mem.eql(u8, key.key, "cache_dir")) return .{ .text = process.data_paths.cache_directory };
-            if (std.mem.eql(u8, key.key, "logs_dir")) return .{ .text = process.data_paths.diagnostic_directory };
-        };
-        return null;
-    }
-
-    fn notificationAuthorizationHelp(_: *anyopaque) []const u8 {
-        return if (process_notifications) |notifications| notifications.authorizationHelp() else "当前无法使用系统通知。";
-    }
-
-    fn notificationAuthorizationFeedback(_: *anyopaque) ?[]const u8 {
-        return if (process_notifications) |notifications| notifications.authorization_feedback else null;
-    }
-
-    fn editContentValue(raw: *anyopaque, key: settings_content_view.Key, value: settings_values_mod.Value) void {
-        const self: *SettingsHost = @ptrCast(@alignCast(raw));
-        const before = settings_values_mod.read(self.controller.model.value, key.section, key.key);
-        self.controller.editKey(key.section, key.key, value) catch |err| {
-            self.refresh(@errorName(err));
-            return;
-        };
-        const event_switch = std.mem.eql(u8, key.section, "notify") and
-            (std.mem.eql(u8, key.key, "transfer_done") or std.mem.eql(u8, key.key, "reconnect") or std.mem.eql(u8, key.key, "ai_ready"));
-        if (event_switch and before != null and before.? == .boolean and !before.?.boolean and value == .boolean and value.boolean) {
-            if (process_notifications) |notifications| if (self.notification_window) |window| {
-                notifications.requestAuthorization(window) catch |err| {
-                    self.refresh(if (err == error.AuthorizationRequestPending) "正在等待系统通知授权结果…" else @errorName(err));
-                    return;
-                };
-                self.refresh("正在等待系统通知授权结果…");
-            };
-        }
-    }
-
-    fn contentChanged(raw: *anyopaque) void {
-        const self: *SettingsHost = @ptrCast(@alignCast(raw));
-        if (self.controller.validationProblem() == null) if (process_notifications) |notifications| if (self.notification_window) |window| notifications.resolveOperationErrors(window, "偏好设置");
-        self.pending_rebuild = true;
-        self.cx.requestRedraw();
-    }
-
-    fn contentAction(raw: *anyopaque, action: settings_content_view.Action) void {
-        const self: *SettingsHost = @ptrCast(@alignCast(raw));
-        switch (action) {
-            .check_updates => {
-                if (process_windows) |process| if (process.updater) |updater| if (self.application_host) |host| {
-                    updater.openFromWindow(host.window_id);
-                    return;
-                };
-                @import("update/client.zig").zw_update_open();
-                return;
-            },
-            .open_update_release => {
-                @import("update/client.zig").zw_update_command(6);
-                return;
-            },
-            .save => {
-                self.save();
-                return;
-            },
-            .revert => {
-                self.revertDraft();
-                return;
-            },
-            .reset_defaults => {
-                self.discard();
-                return;
-            },
-            .open_config_dir => {
-                self.openConfigDirectory() catch |err| self.refresh(@errorName(err));
-                return;
-            },
-            .export_logs => {
-                self.exportLogs() catch |err| self.refresh(@errorName(err));
-                return;
-            },
-            .clear_all => {
-                self.showDataCleanup() catch |err| self.refresh(@errorName(err));
-                return;
-            },
-            .clear_logs => {
-                self.clearLogs() catch |err| self.refresh(if (err == error.LiveSessionActive) "请先结束活动会话" else @errorName(err));
-                return;
-            },
-            .import_theme => {
-                self.importTheme() catch |err| self.refresh(@errorName(err));
-                return;
-            },
-            .notification_permission => {
-                self.openNotificationPermission() catch |err| self.refresh(switch (err) {
-                    error.AuthorizationRequestPending => "正在等待系统通知授权结果…",
-                    error.NotificationUnavailable => "当前无法使用系统通知，请从 ZeroWork.app 启动。",
-                    error.OpenNotificationSettingsFailed => "无法打开系统设置，请前往「系统设置 → 通知 → ZeroWork」允许通知。",
-                    else => "系统通知授权请求失败，请重试。",
-                });
-                self.pending_rebuild = true;
-                self.cx.requestRedraw();
-                return;
-            },
-            .credential_local, .credential_keychain => {
-                self.showDecision(if (action == .credential_local) .credential_local else .credential_keychain) catch |err| self.refresh(@errorName(err));
-                return;
-            },
-        }
-        if (action == .save) self.applyRuntimeSettings();
-        self.pending_rebuild = true;
-        self.cx.requestRedraw();
-    }
-
-    fn openNotificationPermission(self: *SettingsHost) !void {
-        const notifications = process_notifications orelse return error.NotificationUnavailable;
-        if (!notifications.driver.capabilities.system_notifications) return error.NotificationUnavailable;
-        const settings = notifications.driver.settings orelse {
-            try notifications.refreshAuthorization();
-            self.refresh("正在查询系统通知授权…");
-            return;
-        };
-        if (settings.authorization == .not_determined) {
-            const window = self.notification_window orelse return error.NotificationWindowClosed;
-            try notifications.requestAuthorization(window);
-            self.refresh("正在等待系统通知授权结果…");
-            return;
-        }
-        if (settings.authorization == .unavailable) return error.NotificationUnavailable;
-        var result = try std.process.run(self.allocator, self.io, .{
-            .argv = &.{ "/usr/bin/open", "x-apple.systempreferences:com.apple.preference.notifications?id=com.zerowork.app" },
-            .stdout_limit = .limited(4096),
-            .stderr_limit = .limited(4096),
-        });
-        defer self.allocator.free(result.stdout);
-        defer self.allocator.free(result.stderr);
-        if (!result.term.success()) return error.OpenNotificationSettingsFailed;
-        self.refresh("已打开系统通知设置，请允许 ZeroWork 通知。");
-    }
-
-    fn dataDirectory(self: *SettingsHost) []const u8 {
-        return std.fs.path.dirname(self.runtime.path) orelse ".";
-    }
-
-    fn importTheme(self: *SettingsHost) !void {
-        if (self.busy()) return error.AppearanceBusy;
-        const request = try self.controller.requestThemeImport();
-        appearanceCommand(self, .{ .pick_theme = request });
-    }
-
-    /// Reveal the resolved user-data directory using the platform's normal
-    /// file manager.  The settings value is the actual runtime path, so this
-    /// action never opens a guessed or hard-coded HOME location.
-    fn openConfigDirectory(self: *SettingsHost) !void {
-        const directory = self.dataDirectory();
-        const argv = [_][]const u8{ "open", directory };
-        var result = try std.process.run(self.allocator, self.io, .{
-            .argv = &argv,
-            .stdout_limit = .limited(4096),
-            .stderr_limit = .limited(4096),
-        });
-        defer self.allocator.free(result.stdout);
-        defer self.allocator.free(result.stderr);
-        if (!result.term.success()) return error.OpenConfigDirectoryFailed;
-        self.refresh("已打开配置目录");
-    }
-
-    /// Capture the bounded original files before opening the destination
-    /// sheet so later output and rotation do not expand the export.
-    fn exportLogs(self: *SettingsHost) !void {
-        const Export = @import("host/diagnostic_export.zig");
-        const Sequence = struct {
-            var next: u64 = 1;
-        };
-        if (self.file_picker != null) return error.FileSheetUnavailable;
-        if (Sequence.next == 0) return error.DiagnosticOperationExhausted;
-        const operation_id = Sequence.next;
-        Sequence.next = if (Sequence.next == std.math.maxInt(u64)) 0 else Sequence.next + 1;
-        var capture_failure: Export.Failure = .{};
-        var plan = Export.Plan.capture(self.allocator, self.io, self.dataDirectory(), .{ .operation_id = operation_id, .failure = &capture_failure, .diagnostic_directory = if (process_windows) |process| process.data_paths.diagnostic_directory else null }) catch |err| {
-            if (err == error.NoDiagnosticLogs) {
-                self.refresh("暂无可导出的诊断日志");
-                return;
-            }
-            var message: [240]u8 = undefined;
-            self.refresh(std.fmt.bufPrint(&message, "读取诊断日志失败 · {s} · {s}", .{ capture_failure.sourceName(), @errorName(err) }) catch "读取诊断日志失败");
-            return;
-        };
-        errdefer plan.deinit();
-        const filename = "zerowork-diagnostics.tar.gz";
-        const sheet = try FileSheet.begin(self.cx, .{ .kind = .save, .title = filename, .initial = filename });
-        self.file_picker = .{ .sheet = sheet, .request = .{ .diagnostics = plan } };
-        self.cx.requestRedraw();
-    }
-
-    fn finishDiagnosticExport(self: *SettingsHost, plan: *@import("host/diagnostic_export.zig").Plan, target: []const u8) void {
-        plan.write(target, .{}) catch |err| {
-            var message: [240]u8 = undefined;
-            const phase = if (plan.failure.stage == .publish) "发布诊断日志失败" else "写入诊断日志失败";
-            self.refresh(std.fmt.bufPrint(&message, "{s} · {s} · {s}", .{ phase, plan.failure.sourceName(), @errorName(err) }) catch phase);
-            return;
-        };
-        self.refresh("应用诊断日志已导出");
-    }
-
-    /// Rechecked at dispatch across every process-owned window and resource domain.
-    fn dataCleanupBlocked(self: *SettingsHost) ?[]const u8 {
-        if (credential_store.isConverting() or credential_store.startupPending()) return "请等待凭据操作完成";
-        if (self.hasActiveCleanupSessions()) return "请先结束所有窗口的活动会话与后台连接";
-        const process = process_windows orelse return "应用尚未准备好，请稍后重试";
-        if (process.ai_history_thread != null) return "请等待 AI 会话历史索引完成";
-        if (process.data_cleanup_owner) |owner| if (owner != self) return "另一窗口正在清除应用数据";
-        if (process.pending.items.len != 0) return "请等待新窗口创建完成";
-        if (process.domain.tasks) |tasks| {
-            for (0..tasks.manager.count()) |index| if (tasks.manager.progressAt(index)) |job| {
-                switch (job.state) {
-                    .succeeded, .failed, .cancelled => if (job.job_cleanup != .released) return "请等待传输资源释放",
-                    else => return "请先结束全部传输任务",
-                }
-            };
-            for (tasks.auxiliary_connections.items) |connection| if (!connection.released) return "请先结束后台传输连接";
-            for (tasks.retained_connections.items) |connection| if (!connection.released) return "请先结束后台传输连接";
-            for (tasks.shared_connections.items) |connection| if (!connection.released) return "请先结束共享传输连接";
-        }
-        for (process.runtime.windows.items) |managed| {
-            const root = managed.app.cx.root orelse continue;
-            const nav: *AppNavHost = @ptrCast(@alignCast(root.behavior.events.capture_context orelse continue));
-            if (nav.native_close_pending) return "请等待窗口关闭完成";
-            if (nav.hosts_import_picker != null) return "请先完成主机配置导入";
-            if (nav.menu_host) |menu| if (menu.export_picker != null) return "请先完成会话日志导出";
-            if (@import("ui/session_export_jobs.zig").Manager.forCx(managed.app.cx)) |exports| {
-                if (exports.picker != null or exports.job != null) return "请先完成会话日志导出";
-            }
-            if (nav.settings) |settings| {
-                if (settings.busy() or settings.installation != null or settings.file_picker != null) return "请先完成设置资源操作";
-                if (settings.record_cleanup) |*operation| if (operation.running) return "正在清理会话记录";
-            }
-            if (nav.wizard_host) |wizard| if (wizard.probe_controller.jobs.items.len != 0) return "请先结束连接测试";
-            if (nav.ai) |ai| {
-                if (ai.execution().thread_state.load(.acquire) != 0 or ai.model_discovery.busy() or ai.attachment_picker != null or ai.attachment_readers.items.len != 0 or ai.image_readers.items.len != 0 or (if (ai.transcript_images) |store| store.busy() else false)) return "请先结束 AI 请求与文件读取";
-            }
-        }
-        return null;
-    }
-
-    fn showDataCleanup(self: *SettingsHost) !void {
-        if (process_windows) |process| if (process.data_cleanup_owner != null) return error.CleanupAlreadyRunning;
-        if (self.data_cleanup_view == null) self.data_cleanup_view = try DataCleanupView.View.mount(self.cx, self.scope, .{ .context = self, .action = dataCleanupAction, .overlay_owner = self.card orelse self.panel });
-        self.rememberScroll();
-        const focused = if (self.mounted_page) |page| findSettingsTestId(page.root, "settings.data.clear_all") else self.cx.focus_manager.getFocused();
-        self.data_cleanup_origin = .{ .draft_id = self.controller.draft_id, .page = self.mounted_page_index, .scroll = self.mountedScrollOffset().*, .focus = if (focused) |node| self.cx.node_registry.handleFor(node) else null };
-        const view = self.data_cleanup_view.?;
-        if (self.record_cleanup_material) |material| try material.isolate(self.scope, view.dialog);
-        try view.showConfirmation();
-        try view.setBlocked(self.dataCleanupBlocked());
-    }
-
-    fn dataCleanupAction(raw: *anyopaque, action: DataCleanupView.Action) void {
-        const self: *SettingsHost = @ptrCast(@alignCast(raw));
-        const process = process_windows orelse return;
-        switch (action) {
-            .dismiss => {
-                // After destructive work starts, returning to editable stale
-                // snapshots would recreate data. Failure dismissal only exits.
-                if (process.data_cleanup_owner != null) {
-                    process.data_cleanup_exit = true;
-                    return;
-                }
-                const origin = self.data_cleanup_origin orelse return;
-                self.data_cleanup_origin = null;
-                if (!self.open or origin.draft_id != self.controller.draft_id or origin.page != self.mounted_page_index) return;
-                self.mountedScrollOffset().* = origin.scroll;
-                if (self.mounted_page) |page| {
-                    ui.widgets.scroll_area.setScrollY(page.scroll_state, page.scroll_content, origin.scroll);
-                    if (self.cx.node_registry.resolve(origin.focus, null)) |node| self.cx.setFocus(node);
-                }
-                self.cx.requestRedraw();
-            },
-            .confirm, .retry => {
-                const origin = self.data_cleanup_origin orelse return;
-                if (!self.open or origin.draft_id != self.controller.draft_id) return;
-                if (self.dataCleanupBlocked()) |reason| {
-                    if (self.data_cleanup_view) |view| view.setBlocked(reason) catch {};
-                    return;
-                }
-                process.data_cleanup_owner = self;
-                process.data_cleanup_pending = true;
-                if (self.data_cleanup_view) |view| view.updateWorking() catch {};
-                self.cx.requestRedraw();
-            },
-        }
-    }
-
-    fn requireCleanupReceipt(receipt: anytype, awaiting: *bool) !void {
-        switch (receipt) {
-            .released => {},
-            .awaiting => awaiting.* = true,
-            .unknown => return error.CleanupResourcesUnknown,
-        }
-    }
-
-    /// Idle controllers can still own an asynchronous native file worker.
-    /// Drain its real shutdown receipt before removing any persistent data.
-    fn quiesceDataWriters(_: *SettingsHost, process: *ProcessWindows) !void {
-        const deadline = @import("platform/realtime.zig").monotonicNs() + 5 * std.time.ns_per_s;
-        while (true) {
-            var awaiting = false;
-            for (process.runtime.windows.items) |managed| {
-                const root = managed.app.cx.root orelse continue;
-                const nav: *AppNavHost = @ptrCast(@alignCast(root.behavior.events.capture_context orelse continue));
-                if (nav.ai) |ai| if (ai.remote_picker) |picker| if (!picker.shutdown()) {
-                    awaiting = true;
-                };
-                if (nav.file_application) |files| try requireCleanupReceipt(files.shutdownStep(), &awaiting);
-                if (nav.application_host) |host| _ = try host.safeTick();
-            }
-            try requireCleanupReceipt(process.domain.local_adapter.shutdownStep(), &awaiting);
-            if (process.domain.tasks) |tasks| try requireCleanupReceipt(tasks.shutdownStep(), &awaiting);
-            if (process.domain.backgrounds) |backgrounds| try requireCleanupReceipt(backgrounds.shutdownStep(), &awaiting);
-            if (!awaiting) return;
-            if (@import("platform/realtime.zig").monotonicNs() >= deadline) return error.CleanupResourcesNotReleased;
-            var unused: [1]std.c.pollfd = undefined;
-            _ = std.c.poll(&unused, 0, 2);
-        }
-    }
-
-    /// Runs between native ticks after the confirmation frame, with all writers idle.
-    fn performDataCleanup(self: *SettingsHost) void {
-        const process = process_windows orelse return;
-        if (self.dataCleanupBlocked()) |reason| {
-            process.data_cleanup_owner = null;
-            if (self.data_cleanup_view) |view| {
-                view.showConfirmation() catch {};
-                view.setBlocked(reason) catch {};
-            }
-            return;
-        }
-        // A slow log syscall retains its own writer. Poll the real close
-        // receipt before erasing directories; never join it on the UI thread.
-        if (applog.shutdownStep() != .released) {
-            process.data_cleanup_pending = true;
-            self.cx.scheduleRedrawAfterNs(16 * std.time.ns_per_ms);
-            return;
-        }
-        self.quiesceDataWriters(process) catch |err| {
-            self.dataCleanupFailure("后台资源", err);
-            return;
-        };
-        @import("config/data_lifecycle.zig").beginReset(self.io, process.data_paths) catch |err| {
-            self.dataCleanupFailure("清除标记", err);
-            return;
-        };
-        @import("config/credential_store.zig").eraseScope() catch |err| {
-            self.dataCleanupFailure("凭据存储", err);
-            return;
-        };
-        const report = @import("config/data_lifecycle.zig").eraseOwned(self.io, process.data_paths) catch |err| {
-            self.dataCleanupFailure("应用目录", err);
-            return;
-        };
-        for (report.items[0..report.count]) |item| if (item.failure) |err| {
-            self.dataCleanupFailure(switch (item.area) {
-                .data => "应用数据",
-                .cache => "缓存",
-                .diagnostic => "诊断日志",
-                .legacy => "旧数据",
-            }, err);
-            return;
-        };
-        process.data_cleanup_exit = true;
-    }
-
-    fn dataCleanupFailure(self: *SettingsHost, area: []const u8, err: anyerror) void {
-        var buffer: [256]u8 = undefined;
-        const message = std.fmt.bufPrint(&buffer, "{s}清除失败：{s}。部分内容可能已删除；可重试或退出，应用不会继续保存配置。", .{ area, @errorName(err) }) catch "清除未完成，请重试或退出应用。";
-        if (self.data_cleanup_view) |view| {
-            view.showFailure(message, true) catch {};
-            view.cancel_label.setTextContent(self.allocator, "退出应用") catch {};
-        }
-        self.cx.requestRedraw();
-    }
-
-    fn clearLogs(self: *SettingsHost) !void {
-        try RecordCleanup.requireIdle(self.hasActiveCleanupSessions());
-        if (self.record_cleanup) |*operation| if (operation.running) return error.CleanupAlreadyRunning;
-        if (self.record_cleanup_view == null) self.record_cleanup_view = try RecordCleanupView.View.mount(self.cx, self.scope, .{ .context = self, .action = recordCleanupAction, .overlay_owner = self.card orelse self.panel });
-        self.rememberScroll();
-        const focused = if (self.mounted_page) |page| findSettingsTestId(page.root, "settings.data.clear_logs") else self.cx.focus_manager.getFocused();
-        self.record_cleanup_origin = .{ .draft_id = self.controller.draft_id, .page = self.mounted_page_index, .scroll = self.mountedScrollOffset().*, .focus = if (focused) |node| self.cx.node_registry.handleFor(node) else null };
-        const view = self.record_cleanup_view.?;
-        if (self.record_cleanup_material) |material| try material.isolate(self.scope, view.dialog);
-        if (self.record_cleanup) |*operation| {
-            if (operation.progress().failed != 0) {
-                try self.updateRecordCleanup();
-                view.showResult();
-                return;
-            }
-        }
-        // No enumeration or file mutation occurs before explicit confirmation.
-        try view.showConfirmation();
-    }
-
-    fn hasActiveCleanupSessions(self: *SettingsHost) bool {
-        if (self.application_host) |host| {
-            for (host.sessions.sessions.items) |entry| switch (entry.state) {
-                .closed => {},
-                .ended, .failed => if (entry.create_cleanup != .released) return true,
-                .creating, .ready, .attached, .closing, .cleanup_unknown => return true,
-            };
-        } else if (self.workspace) |workspace| {
-            for (workspace.tabs.items) |tab| if (!tab.archived) return true;
-        }
-        return false;
-    }
-
-    fn recordCleanupAction(raw: *anyopaque, action: RecordCleanupView.Action) void {
-        const self: *SettingsHost = @ptrCast(@alignCast(raw));
-        switch (action) {
-            .dismiss => self.restoreCleanupOrigin(),
-            .confirm, .retry => self.startRecordCleanup(action == .retry) catch |err| {
-                if (self.record_cleanup_view) |view| view.showProblem(err);
-                self.refresh(if (err == error.LiveSessionActive) "请先结束活动会话" else @errorName(err));
-            },
-        }
-    }
-
-    fn startRecordCleanup(self: *SettingsHost, retry: bool) !void {
-        const origin = self.record_cleanup_origin orelse return error.CleanupConfirmationExpired;
-        if (origin.draft_id != self.controller.draft_id or !self.open) return error.CleanupConfirmationExpired;
-        try RecordCleanup.requireIdle(self.hasActiveCleanupSessions());
-        if (self.record_cleanup) |*operation| {
-            if (operation.running) return error.CleanupAlreadyRunning;
-            if (retry and operation.progress().failed != 0) {
-                try operation.retryFailed(false);
-                try self.updateRecordCleanup();
-                return;
-            }
-        }
-        self.releaseRecordCleanup();
-        const directory = try std.Io.Dir.cwd().openDir(self.io, self.dataDirectory(), .{ .follow_symlinks = false });
-        errdefer directory.close(self.io);
-        var operation = try RecordCleanup.Controller.freeze(self.allocator, self.io, directory, self.hasActiveCleanupSessions());
-        errdefer operation.deinit();
-        try operation.begin(self.hasActiveCleanupSessions());
-        self.record_cleanup_dir = directory;
-        self.record_cleanup = operation;
-        self.updateRecordCleanup() catch |err| self.refresh(@errorName(err));
-        self.cx.requestRedraw();
-    }
-
-    fn pollRecordCleanup(self: *SettingsHost) void {
-        const operation = if (self.record_cleanup) |*value| value else return;
-        if (!operation.running) return;
-        _ = operation.step(self.hasActiveCleanupSessions()) catch |err| {
-            if (self.record_cleanup_view) |view| view.showProblem(err);
-            operation.running = false;
-            return;
-        };
-        self.updateRecordCleanup() catch |err| self.refresh(@errorName(err));
-        self.cx.requestRedraw();
-    }
-
-    fn updateRecordCleanup(self: *SettingsHost) !void {
-        const operation = if (self.record_cleanup) |*value| value else return;
-        const progress = operation.progress();
-        var index_missing = false;
-        for (operation.records.items) |record| if (record.state == .failed and record.key != null and record.files.items.len != 0) {
-            var all_removed = true;
-            for (record.files.items) |file| all_removed = all_removed and file.removed;
-            index_missing = index_missing or all_removed;
-        };
-        if (self.record_cleanup_view) |view| try view.update(progress, operation.firstFailure(), index_missing);
-        var buffer: [128]u8 = undefined;
-        self.refresh(try std.fmt.bufPrint(&buffer, "已清理 {d} 项 · 失败 {d} 项{s}", .{ progress.deleted, progress.failed, if (progress.done()) "" else " · 处理中" }));
-    }
-
-    fn restoreCleanupOrigin(self: *SettingsHost) void {
-        const origin = self.record_cleanup_origin orelse return;
-        self.record_cleanup_origin = null;
-        if (!self.open or origin.draft_id != self.controller.draft_id or origin.page != self.mounted_page_index) return;
-        self.mountedScrollOffset().* = origin.scroll;
-        if (self.mounted_page) |page| {
-            ui.widgets.scroll_area.setScrollY(page.scroll_state, page.scroll_content, origin.scroll);
-            const target = self.cx.node_registry.resolve(origin.focus, null) orelse findSettingsTestId(page.root, "settings.data.clear_logs");
-            if (target) |node| self.cx.setFocus(node);
-        }
-        self.cx.requestRedraw();
-    }
-
-    fn findSettingsTestId(node: *ui.Node, id: []const u8) ?*ui.Node {
-        if (node.meta.ownership.meta.test_id) |actual| if (std.mem.eql(u8, actual, id)) return node;
-        for (node.children.items) |child| if (findSettingsTestId(child, id)) |found| return found;
-        return null;
-    }
-
-    fn releaseRecordCleanup(self: *SettingsHost) void {
-        if (self.record_cleanup) |*operation| operation.deinit();
-        self.record_cleanup = null;
-        if (self.record_cleanup_dir) |directory| directory.close(self.io);
-        self.record_cleanup_dir = null;
-    }
-
-    fn contentActionState(raw: *anyopaque, action: settings_content_view.Action) settings_content_view.ActionState {
-        if (action == .credential_local or action == .credential_keychain) {
-            if (credential_store.isConverting()) return .{ .enabled = false, .reason = "正在转换凭据" };
-            return .{};
-        }
-        if (action != .clear_logs and action != .clear_all) return .{};
-        if (action == .clear_all) {
-            const self: *SettingsHost = @ptrCast(@alignCast(raw));
-            if (self.dataCleanupBlocked()) |reason| return .{ .enabled = false, .reason = reason };
-            return .{};
-        }
-        const self: *SettingsHost = @ptrCast(@alignCast(raw));
-        if (self.record_cleanup) |*operation| if (operation.running) return .{ .enabled = false, .reason = "正在清理会话记录" };
-        if (self.hasActiveCleanupSessions()) return .{ .enabled = false, .reason = "请先结束活动会话" };
-        return .{};
-    }
-
-    fn mountExtensions(raw: *anyopaque, cx: *ui.Cx, scope: *ui.Scope) !*ui.Node {
-        const self: *SettingsHost = @ptrCast(@alignCast(raw));
-        const view = try @import("config/ai_extensions_settings.zig").View.mount(cx, scope, &self.controller, self.dataDirectory(), .{ .context = raw, .changed = providersChanged });
-        self.extensions_view = view;
-        return view.root;
-    }
-    fn mountProviders(raw: *anyopaque, cx: *ui.Cx, scope: *ui.Scope) !*ui.Node {
-        const self: *SettingsHost = @ptrCast(@alignCast(raw));
-        const providers = try @import("config/ai_provider_settings.zig").ProviderView.mountWithHooks(cx, scope, &self.controller, .{ .context = raw, .changed = providersChanged, .overlay_owner = self.card orelse self.panel });
-        self.providers = providers;
-        if (self.pending_ai_problem) |address| {
-            self.pending_ai_problem = null;
-            providers.revealProblem(address);
-        }
-        return providers.root;
-    }
-
-    fn providersChanged(raw: *anyopaque) void {
-        const self: *SettingsHost = @ptrCast(@alignCast(raw));
-        if (self.controller.validationProblem() == null) if (process_notifications) |notifications| if (self.notification_window) |window| notifications.resolveOperationErrors(window, "偏好设置");
-        if (self.mounted_page) |page| page.refreshFooter();
-        self.cx.requestRedraw();
-    }
-
-    fn discoveredSettingsAi(raw: *anyopaque) @import("config/config.zig").Ai {
-        const self: *SettingsHost = @ptrCast(@alignCast(raw));
-        return if (self.ai_host) |host| host.effectiveAi() else self.runtime.value.ai;
-    }
-
-    fn mountProviderAction(raw: *anyopaque, cx: *ui.Cx, scope: *ui.Scope) !*ui.Node {
-        const self: *SettingsHost = @ptrCast(@alignCast(raw));
-        const providers = self.providers orelse return error.ProviderViewUnavailable;
-        return providers.mountAddProviderAction(scope, cx);
-    }
-
-    fn requestContentEdit(raw: *anyopaque, key: settings_content_view.Key, anchor: *ui.Node) void {
-        const self: *SettingsHost = @ptrCast(@alignCast(raw));
-        self.dismissPicker();
-        const page_scope = self.content_scope orelse return;
-        if (std.mem.eql(u8, key.section, "keys")) {
-            self.recorded_keys = self.controller.model.value.keys;
-            const recorder = @import("config/keybinding_picker.zig").mount(self.cx, page_scope, self.card orelse self.panel, anchor, &self.recorded_keys, key.key, .{
-                .context = raw,
-                .changed = recordedKeysChanged,
-                .dismiss = dismissPickerCallback,
-            }) catch return;
-            self.picker = recorder.root;
-            self.keybinding_recorder = recorder;
-            self.recording = true;
-            if (!recorder.portaled and recorder.root.parent == null) {
-                self.picker_nodes.append(self.allocator, recorder.root) catch return;
-                (self.card orelse self.panel).appendChild(self.allocator, recorder.root) catch return;
-            }
-            recorder.focus();
-            return;
-        }
-        const picker = @import("config/settings_picker.zig").mount(self.cx, page_scope, self.card orelse self.panel, anchor, &self.controller, key, .{
-            .context = raw,
-            .committed = contentChanged,
-            .dismiss = dismissPickerCallback,
-            .choose_directory = chooseSettingsDirectory,
-        }) catch |err| {
-            if (err != error.NativeDirectoryPickerDelegated) self.refresh(@errorName(err));
-            return;
-        };
-        self.picker = picker.root;
-        self.picker_nodes.append(self.allocator, picker.root) catch return;
-        (self.card orelse self.panel).appendChild(self.allocator, picker.root) catch return;
-        self.cx.requestRedraw();
-    }
-
-    fn dismissPicker(self: *SettingsHost) void {
-        if (self.keybinding_recorder) |recorder| {
-            recorder.close();
-            self.keybinding_recorder = null;
-        } else if (self.picker) |picker| picker.setDisplay(.none);
-        self.picker = null;
-        self.recording = false;
-    }
-
-    fn recordedKeysChanged(raw: *anyopaque) void {
-        const self: *SettingsHost = @ptrCast(@alignCast(raw));
-        self.controller.editKeys(self.recorded_keys) catch return;
-        self.pending_rebuild = true;
-    }
-
-    fn dismissPickerCallback(raw: *anyopaque) void {
-        const self: *SettingsHost = @ptrCast(@alignCast(raw));
-        self.dismissPicker();
-    }
-
-    fn chooseSettingsDirectory(raw: *anyopaque, controller: *SettingsController, key: settings_content_view.Key) void {
-        const self: *SettingsHost = @ptrCast(@alignCast(raw));
-        if (self.file_picker != null) return;
-        const sheet = FileSheet.begin(self.cx, .{ .kind = .folder, .title = "选择默认下载目录" }) catch |err| {
-            self.refresh(@errorName(err));
-            return;
-        };
-        self.file_picker = .{ .sheet = sheet, .request = .{ .directory = .{ .draft_id = controller.draft_id, .key = key } } };
-        self.cx.requestRedraw();
-    }
-
-    fn pollFilePicker(self: *SettingsHost) !void {
-        var picker = self.file_picker orelse return;
-        const count = picker.sheet.count() orelse {
-            self.cx.scheduleRedrawAfterNs(50 * std.time.ns_per_ms);
-            return;
-        };
-        self.file_picker = null;
-        defer picker.deinit();
-        if (count == 0) return;
-        var buffer: [4096]u8 = undefined;
-        const path = try picker.sheet.path(0, &buffer);
-        switch (picker.request) {
-            .diagnostics => |*plan| self.finishDiagnosticExport(plan, path),
-            .directory => |request| {
-                if (!self.open or request.draft_id != self.controller.draft_id or self.controller.state() == .saving) return;
-                try self.controller.editKey(request.key.section, request.key.key, .{ .text = path });
-                self.pending_rebuild = true;
-                self.cx.requestRedraw();
-            },
-        }
-    }
-
-    fn rebuildLegacyContent(self: *SettingsHost) !void {
-        const p = ws.Palette.fromTheme();
-        const model = &self.controller.model;
-        const page = model.page();
-
-        // Header: page title + description.
-        try self.content.appendChild(self.cx.allocator, try ui.text(self.cx, page.name, .{ .font_size = 13, .font_weight = 700, .color = p.fg }));
-        try self.content.appendChild(self.cx.allocator, try ui.text(self.cx, page.description, .{ .font_size = 11, .color = p.fg_muted }));
-
-        // Rows: one per settings key of this page — mockup .row spec:
-        // min-h 38, 8px 纵向 padding；.rn 标签列（.t 12.5·500
-        // + .d 10 fg3），右侧控件列。
-        var key_buffer: [16]settings_pages_mod.ConfigKey = undefined;
-        const page_keys = model.pageKeys(&key_buffer);
-        for (page_keys) |key| {
-            const row = try ui.box(self.cx, .{
-                .width = .fill(),
-                .direction = .row,
-                .align_items = .center,
-                .gap = 12,
-                .padding = .{ .left = 0, .right = 0, .top = 8, .bottom = 8 },
-            }, .{});
-            // zenit flex 只是权重：主轴撑满必须显式 .width = .fill()。
-            const labels = try ui.box(self.cx, .{ .direction = .column, .gap = 1, .flex = 1, .width = .fill(), .min_width = 0 }, .{});
-            try labels.appendChild(self.cx.allocator, try ui.text(self.cx, key.key, .{ .font_size = 12.5, .font_weight = 500, .color = p.fg }));
-            try labels.appendChild(self.cx.allocator, try ui.text(self.cx, key.section, .{ .font_size = 10, .color = p.fg_muted }));
-            try row.appendChild(self.cx.allocator, labels);
-            try row.appendChild(self.cx.allocator, try self.valueControl(key));
-            try self.content.appendChild(self.cx.allocator, row);
-        }
-
-        self.cx.requestRedraw();
-    }
-
-    /// Builds the value control for one key: Inputs for text/number values,
-    /// a toggle button for booleans.
-    fn valueControl(self: *SettingsHost, key: settings_pages_mod.ConfigKey) !*ui.Node {
-        const p = ws.Palette.fromTheme();
-        const value = settings_values_mod.read(self.controller.model.value, key.section, key.key) orelse
-            return ui.text(self.cx, "—", .{ .font_size = 11, .color = p.fg_muted });
-        const click = try self.cx.allocator.create(SettingsEditCell);
-        click.* = .{ .host = self, .key = key };
-        switch (value) {
-            .text, .unsigned, .decimal => {
-                var initial_buffer: [128]u8 = undefined;
-                var writer = std.Io.Writer.fixed(&initial_buffer);
-                switch (value) {
-                    .text => |text| writer.print("{s}", .{text}) catch {},
-                    .unsigned => |number| writer.print("{d}", .{number}) catch {},
-                    .decimal => |number| writer.print("{d}", .{number}) catch {},
-                    else => {},
-                }
-                return design.input(self.cx, self.scope, .{
-                    .value = writer.buffered(),
-                    .placeholder = key.key,
-                    .on_change = self.cx.on(SettingsEditCell, click, SettingsEditCell.onChange),
-                }, .{});
-            },
-            .boolean => |enabled| {
-                const ControlVariant = @import("ui").widgets.ControlVariant;
-                const btn = try ui.widgets.Button(.{
-                    .label = if (enabled) "已开启" else "已关闭",
-                    .variant = if (enabled) ControlVariant.primary else ControlVariant.secondary,
-                }).mount(self.scope, self.cx);
-                btn.behavior.events.on_click = .{ .callback = onSettingsToggleClick, .context = @ptrCast(click) };
-                return btn;
-            },
-        }
-    }
-
-    fn cleanup(self: *SettingsHost) void {
-        if (self.file_picker) |*picker| picker.deinit();
-        self.releaseRecordCleanup();
-        if (self.appearance_initialized) {
-            self.background_rotation.deinit();
-            self.resource_worker.?.shutdown(&self.registry) catch |err| {
-                applog.warn(.ui, "appearance worker shutdown failed: {s}", .{@errorName(err)});
-                if (self.resource_worker.?.takeInstallation()) |value| {
-                    var failed = value;
-                    failed.deinit();
-                }
-            };
-            if (self.installation) |*receipt| {
-                self.resource_worker.?.abortInstallation(receipt) catch |err| {
-                    applog.warn(.ui, "appearance installation cleanup could not start: {s}", .{@errorName(err)});
-                    receipt.deinit();
-                };
-                self.installation = null;
-            }
-            self.resource_worker.?.shutdown(&self.registry) catch |err| {
-                applog.warn(.ui, "appearance installation cleanup failed: {s}", .{@errorName(err)});
-                if (self.resource_worker.?.takeInstallation()) |value| {
-                    var failed = value;
-                    failed.deinit();
-                }
-            };
-            self.resource_worker.?.deinit();
-            if (self.font_result) |*font| font.deinit(self.allocator);
-            if (self.pending_texture) |*texture| texture.deinit();
-            if (self.draft_texture) |*texture| texture.deinit();
-            if (self.committed_texture) |*texture| texture.deinit();
-            if (self.retiring_texture) |*texture| texture.deinit();
-            self.appearance_state.deinit();
-            self.registry.deinit();
-            if (self.resource_dir) |directory| directory.close(self.io);
-        }
-        self.picker_nodes.deinit(self.allocator);
-        self.navigation_history.reset(self.allocator);
-        self.controller.deinit();
-        self.allocator.destroy(self);
-    }
-};
-
-const SettingsNavClick = struct {
-    host: *SettingsHost,
-    page_index: usize,
-
-    fn activate(self: *SettingsNavClick) void {
-        self.host.selectPage(self.page_index);
-    }
-
-    fn cleanup(self: *SettingsNavClick) void {
-        self.host.allocator.destroy(self);
-    }
-};
-
-fn onSettingsNavClick(raw: *anyopaque) void {
-    const click: *SettingsNavClick = @ptrCast(@alignCast(raw));
-    click.host.selectPage(click.page_index);
-}
-
-const SettingsEditCell = struct {
-    host: *SettingsHost,
-    key: @import("config/settings_pages.zig").ConfigKey,
-
-    fn onChange(self: *SettingsEditCell, text: []const u8) void {
-        const values = @import("config/settings_values.zig");
-        const current = values.read(self.host.controller.model.value, self.key.section, self.key.key) orelse return;
-        switch (current) {
-            .text => self.host.editKey(self.key, .{ .text = text }),
-            .unsigned => {
-                const parsed = std.fmt.parseInt(u32, std.mem.trim(u8, text, " "), 10) catch return;
-                self.host.editKey(self.key, .{ .unsigned = parsed });
-            },
-            .decimal => {
-                const parsed = std.fmt.parseFloat(f32, std.mem.trim(u8, text, " ")) catch return;
-                self.host.editKey(self.key, .{ .decimal = parsed });
-            },
-            else => {},
-        }
-    }
-};
-
-fn onSettingsToggleClick(raw: *anyopaque) void {
-    const cell: *SettingsEditCell = @ptrCast(@alignCast(raw));
-    const values = @import("config/settings_values.zig");
-    const current = values.read(cell.host.controller.model.value, cell.key.section, cell.key.key) orelse return;
-    if (current == .boolean) {
-        cell.host.editKey(cell.key, .{ .boolean = !current.boolean });
-        // Rebuild so the toggle button label/state refreshes.
-        cell.host.rebuildAll();
-    }
-}
-
+const SettingsModule = @import("app/settings_host.zig").SettingsModule(AppDeps);
+const SettingsHost = SettingsModule.SettingsHost;
+const SettingsNavClick = SettingsModule.SettingsNavClick;
+const SettingsEditCell = SettingsModule.SettingsEditCell;
+const onSettingsNavClick = SettingsModule.onSettingsNavClick;
+const onSettingsToggleClick = SettingsModule.onSettingsToggleClick;
 /// Root-level keyboard shortcuts and workspace navigation.
 const MistChrome = @import("ui/workspace_chrome.zig");
 const WorkspaceCommands = @import("ui/workspace_command_palette.zig");
@@ -16223,10 +12832,10 @@ const AppNavHost = struct {
             return;
         }
         if (@import("update/admission.zig").blocked()) {
-            if (process_windows) |process| if (process.updater) |updater| updater.notifyCloseBlocked();
+            if (process_state.windows) |process| if (process.updater) |updater| updater.notifyCloseBlocked();
             return;
         }
-        if (process_windows) |process| if (process.data_cleanup_owner != null) {
+        if (process_state.windows) |process| if (process.data_cleanup_owner != null) {
             process.data_cleanup_exit = true;
             return;
         };
@@ -16352,7 +12961,7 @@ const AppNavHost = struct {
         self.toggleQuickConnect();
     }
 
-    fn newLocalSession(raw: *anyopaque) void {
+    pub fn newLocalSession(raw: *anyopaque) void {
         const self: *AppNavHost = @ptrCast(@alignCast(raw));
         const workspace = self.workspace orelse return;
         const group = self.builtin_new_group;
@@ -16392,8 +13001,8 @@ const AppNavHost = struct {
         notes.toggle(host) catch |err| host.workspace.statusFailure(@errorName(err));
     }
 
-    fn focusContentOwner(_: *anyopaque, owner: @import("host/identity.zig").SessionHandle) bool {
-        const process = process_windows orelse return false;
+    pub fn focusContentOwner(_: *anyopaque, owner: @import("host/identity.zig").SessionHandle) bool {
+        const process = process_state.windows orelse return false;
         for (process.runtime.windows.items) |managed| {
             const nav = ProcessWindows.navFor(managed.app) orelse continue;
             const notes = nav.notes_float orelse continue;
@@ -16982,7 +13591,7 @@ const AppNavHost = struct {
             }
             if (remote_editor.editor(host.wizard)) |editor| editor.setScrollbackDefault(workspace.app_config.ui.scrollback_limit);
         };
-        if (process_windows) |process| if (process.data_cleanup_owner != null) return .done;
+        if (process_state.windows) |process| if (process.data_cleanup_owner != null) return .done;
         if (self.menu_host) |menu| menu.pollExportPicker();
         self.pollHostsImport();
         if (self.quick_host) |host| if (host.view.isOpen()) host.refreshAssets() catch |err| {
@@ -17124,7 +13733,7 @@ const AppNavHost = struct {
         if (self.settings) |settings| if (settings.open) {
             if (self.session_menu) |menu| if (menu.isOpen()) menu.hide();
         };
-        if (process_windows) |process| if (process.credential_conversion) |thread| {
+        if (process_state.windows) |process| if (process.credential_conversion) |thread| {
             if (process.credential_conversion_done.load(.acquire)) {
                 thread.join();
                 process.credential_conversion = null;
@@ -17378,7 +13987,7 @@ const AppNavHost = struct {
 
     fn onEvent(event: ui.events.Event, context: ?*anyopaque) ui.events.EventResult {
         const self: *AppNavHost = @ptrCast(@alignCast(context orelse return .ignored));
-        if (process_windows) |process| if (process.data_cleanup_owner) |owner| {
+        if (process_state.windows) |process| if (process.data_cleanup_owner) |owner| {
             return if (self.settings == owner) .ignored else .handled;
         };
         if (self.asset_group_host) |host| if (host.isVisible()) switch (event) {
@@ -19233,122 +15842,11 @@ fn onNavClick(raw: *anyopaque) void {
 /// keyboard/click connect, mirroring docs/SPEC/mockups/mockup-quickconnect.
 /// The panel content is rebuilt from workspace.registry data on every query
 /// change — no static mock rows.
-const QuickConnectHost = struct {
-    const QuickView = @import("ui/quick_connect_view.zig");
-    allocator: std.mem.Allocator,
-    cx: *ui.Cx,
-    workspace: *ws.Workspace,
-    view: *QuickView.View = undefined,
-    nav: ?*AppNavHost = null,
-    painted_revision: ?u64 = null,
-
-    fn refreshAssets(self: *QuickConnectHost) !void {
-        const revision = self.workspace.registry.revision;
-        if (self.painted_revision == revision) return;
-        var assets: std.ArrayList(QuickView.SavedAsset) = .empty;
-        defer assets.deinit(self.allocator);
-        var metadata_arena: std.heap.ArenaAllocator = .init(self.allocator);
-        defer metadata_arena.deinit();
-        const web = @import("plugins/web/config.zig");
-        const icons = @import("ui/session_icon.zig");
-        for (self.workspace.registry.hosts) |host| {
-            if (@backingInt(host.connection_id) == 0) continue;
-            const os = @import("ui/session_os_cache.zig").load(self.allocator, self.workspace.io, self.workspace.hosts_path, host);
-            var asset: QuickView.SavedAsset = .{ .owner = host.owner(), .name = host.name, .host = host.host, .user = host.user, .port = host.port, .group = host.group, .hops = host.jump_chain.len, .protocol = host.protocol, .os = os, .icon = icons.forHost(self.workspace.plugins, host.protocolId(), os) };
-            if (std.mem.eql(u8, host.protocolId(), web.protocol_id)) {
-                asset.endpoint = "网页配置不可用";
-                if (web.decode(self.allocator, host.payload_version, host.plugin_payload orelse "")) |value| {
-                    var decoded = value;
-                    defer decoded.deinit();
-                    const payload = switch (decoded.content) {
-                        .ready => |ready| ready,
-                        .repair => |repair| repair.base,
-                    };
-                    asset.hops = payload.route.hop_asset_ids.len;
-                    asset.endpoint = if (payload.start_url) |url| (try @import("plugins/web/urls.zig").normalize(metadata_arena.allocator(), url)).origin() else "手动输入网址";
-                } else |err| if (err == error.OutOfMemory) return err;
-            }
-            try assets.append(self.allocator, asset);
-        }
-        // Recency only reorders real saved identities; never fabricate fallback recent rows.
-        var ordered: std.ArrayList(QuickView.SavedAsset) = .empty;
-        defer ordered.deinit(self.allocator);
-        for (0..self.workspace.recent_connections.len) |rank| {
-            const owner = self.workspace.recent_connections.resolve(rank, &self.workspace.registry) orelse continue;
-            for (assets.items) |entry| if (entry.owner.id == owner.id) {
-                try ordered.append(self.allocator, entry);
-                break;
-            };
-        }
-        for (assets.items) |entry| {
-            var present = false;
-            for (ordered.items) |previous| if (previous.owner.id == entry.owner.id) {
-                present = true;
-                break;
-            };
-            if (!present) try ordered.append(self.allocator, entry);
-        }
-        try self.view.update(revision, ordered.items);
-        self.painted_revision = revision;
-    }
-    fn show(self: *QuickConnectHost) !void {
-        self.painted_revision = null;
-        try self.refreshAssets();
-        try self.view.show();
-        if (self.nav) |nav| nav.quick.quick_connect_open = true;
-    }
-    fn close(self: *QuickConnectHost) void {
-        self.view.hide();
-    }
-    fn closed(raw: *anyopaque) void {
-        const self: *QuickConnectHost = @ptrCast(@alignCast(raw));
-        if (self.nav) |nav| nav.quick.quick_connect_open = false;
-    }
-    fn saved(raw: *anyopaque, owner: @import("host/identity.zig").AssetOwner) !void {
-        const self: *QuickConnectHost = @ptrCast(@alignCast(raw));
-        _ = try self.workspace.registry.get(owner);
-        const index = self.workspace.registry.indexOf(owner.id) orelse return error.AssetNotFound;
-        try self.workspace.newSession(index);
-    }
-    fn local(raw: *anyopaque) !void {
-        const self: *QuickConnectHost = @ptrCast(@alignCast(raw));
-        try self.workspace.newLocalSession(null);
-    }
-    fn temporary(raw: *anyopaque, target: quick_connect_mod.ParsedTarget) !void {
-        const self: *QuickConnectHost = @ptrCast(@alignCast(raw));
-        const name = try std.fmt.allocPrint(self.allocator, "{s}:{d}", .{ target.host, target.port });
-        defer self.allocator.free(name);
-        try self.workspace.newTemporarySession(.{ .name = name, .host = target.host, .port = target.port, .user = target.user orelse return error.MissingUser });
-    }
-    fn newProfile(raw: *anyopaque, target: ?quick_connect_mod.ParsedTarget, query: []const u8) !void {
-        const self: *QuickConnectHost = @ptrCast(@alignCast(raw));
-        const nav = self.nav orelse return error.ApplicationUnavailable;
-        const host = nav.wizard_host orelse return error.WizardUnavailable;
-        if (host.wizard.root) |root| if (root.style.display != .none) return error.WizardBusy;
-        host.selected_group = null;
-        try host.refreshAssets();
-        try remote_editor.loadDraft(host.wizard, if (target) |value| .{ .name = value.host, .host = value.host, .user = value.user orelse "", .port = value.port } else .{ .name = query });
-        host.wizard.show();
-    }
-    fn cleanup(self: *QuickConnectHost) void {
-        self.allocator.destroy(self);
-    }
-};
+const QuickConnectHost = @import("app/quick_connect_host.zig").QuickConnectHost(AppNavHost);
 
 /// Sidebar search box host: routes Input on_change into Workspace.setSearch,
 /// which live-filters the host list (previously a static placeholder).
-const SearchHost = struct {
-    allocator: std.mem.Allocator,
-    workspace: *ws.Workspace,
-
-    fn onChange(self: *SearchHost, text: []const u8) void {
-        self.workspace.setSearch(text);
-    }
-
-    fn cleanup(self: *SearchHost) void {
-        self.allocator.destroy(self);
-    }
-};
+const SearchHost = @import("app/search_host.zig").SearchHost;
 
 fn caseInsensitiveContains(haystack: []const u8, needle: []const u8) bool {
     if (needle.len == 0) return true;
@@ -19383,46 +15881,7 @@ fn openGlobalHistory(history: *HistoryHost) void {
     };
 }
 
-const WindowPin = struct {
-    cx: *ui.Cx,
-    button: *ui.Node = undefined,
-    icon: *ui.Node,
-    pinned: bool = false,
-    hint: *ui.Signal([]const u8),
-
-    const unpinned_angle: f32 = std.math.pi / 4.0;
-
-    extern fn zw_window_set_pinned(window_number: u32, pinned: bool) bool;
-
-    fn mount(cx: *ui.Cx, scope: *ui.Scope) !*WindowPin {
-        const icon = try ui.iconTintStyled(cx, ui.icons.pin, app_theme.current().fg_2, .{ .width = .{ .px = 16 }, .height = .{ .px = 16 }, .rotate = unpinned_angle });
-        const self = try scope.createState(WindowPin, .{ .cx = cx, .icon = icon, .hint = try scope.createSignal([]const u8, "窗口置顶") });
-        self.button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .a11y_label = "窗口置顶", .on_click = cx.on(WindowPin, self, toggle) }).mount(scope, cx);
-        try self.button.appendChild(cx.allocator, icon);
-        MistChrome.iconOnly(cx, self.button, icon, null);
-        self.button.meta.ownership.meta.test_id = "toolbar.window_pin";
-        return self;
-    }
-
-    fn toggle(self: *WindowPin) void {
-        const pinned = !self.pinned;
-        if (!zw_window_set_pinned(self.cx.native_window_id, pinned)) return;
-        self.pinned = pinned;
-        self.hint.set(if (pinned) "取消窗口置顶" else "窗口置顶");
-        if (self.button.behavior.interaction.a11y) |*attrs| {
-            attrs.pressed = pinned;
-            attrs.label = if (pinned) "取消窗口置顶" else "窗口置顶";
-        }
-        self.icon.setStyle(self.cx.allocator, .rotate, if (pinned) @as(f32, 0) else unpinned_angle);
-        self.retheme();
-        self.cx.requestRedraw();
-    }
-
-    fn retheme(self: *WindowPin) void {
-        const palette = app_theme.current();
-        _ = self.icon.setTint(if (self.pinned) palette.accent else palette.fg_2);
-    }
-};
+const WindowPin = @import("app/window_pin.zig").WindowPin;
 
 fn mountTitleBar(cx: *ui.Cx, scope: *ui.Scope, p: Palette, settings_host: *SettingsHost, workspace: *ws.Workspace, nav_host: *AppNavHost, history_host: *HistoryHost) !*ui.Node {
     const bar = try ui.boxStyled(cx, shell_styles.title, .{});
@@ -19772,7 +16231,7 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     try scope.onCleanup(DataPaths, data_paths, cleanupDataPaths);
     const config_path = data_paths.config;
     const hosts_path = data_paths.hosts;
-    const app_config = if (process_windows) |process| blk: {
+    const app_config = if (process_state.windows) |process| blk: {
         if (process.runtime_config) |existing| break :blk existing;
         const runtime = try std.heap.c_allocator.create(RuntimeConfig);
         errdefer std.heap.c_allocator.destroy(runtime);
@@ -19787,7 +16246,7 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     };
     if (!@import("platform/app_icon.zig").apply(app_config.value.ui.icon_background)) std.log.warn("Dock icon could not be applied", .{});
     @import("platform/app_menu.zig").apply();
-    if (process_notifications) |notifications| try notifications.updatePolicy(app_config.value.notify);
+    if (process_state.notifications) |notifications| try notifications.updatePolicy(app_config.value.notify);
     app_theme.selectTokens(@import("config/theme_registry.zig").builtinTokens(app_config.value.ui.theme));
     cx.setTheme(app_theme.widgetTheme(app_theme.currentName()));
     const p = Palette.fromTheme();
@@ -20291,7 +16750,7 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     try background_view.isolate(scope, nav_host.local_close_view.?.dialog);
     workspace.close_bridge = .{ .context = @ptrCast(nav_host), .risk = AppNavHost.closeRisk, .impact = AppNavHost.closeImpact, .cleanup = AppNavHost.cleanupSession, .confirm = AppNavHost.showLocalClose };
     const file_application = try file_application_mod.Host.create(cx.allocator, workspace);
-    const application_host = (if (process_windows) |process|
+    const application_host = (if (process_state.windows) |process|
         application_host_mod.ApplicationHost.initInDomain(process.domain, workspace, file_application.plugin())
     else
         application_host_mod.ApplicationHost.initWithFilePlugin(cx.allocator, workspace, file_application.plugin())) catch |err| {
@@ -20456,7 +16915,7 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     try panel_parent.appendChild(cx.allocator, download_list.root);
     try cx.addAfterLayoutHook(transfer_host, TransferHost.hookRun);
 
-    if (process_notifications) |notifications| {
+    if (process_state.notifications) |notifications| {
         const notification_hook = try NotificationWindowHook.mount(cx, scope, notifications, workspace, settings_host, nav_host, transfer_host);
         settings_host.notification_window = notification_hook.id;
         ai_host.notification_window = notification_hook.id;
@@ -20572,7 +17031,7 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
                 info.hide();
             }
         }.dismiss };
-        const mascot = try @import("ui/mascot_island.zig").View.mount(cx, scope, terminal_area, .{ .context = nav_host, .save_anchor = AppNavHost.saveMascotAnchor, .open_preview = AppNavHost.showMascotPreview, .close_preview = AppNavHost.hideMascotPreview, .panel = AppNavHost.mascotPanel, .pin_preview = AppNavHost.pinMascotPreview }, app_config.value.ui.mascot_anchor_x, app_config.value.ui.mascot_anchor_y);
+        const mascot = try @import("ui/mascot_island.zig").View.mount(cx, scope, content_stack, .{ .context = nav_host, .save_anchor = AppNavHost.saveMascotAnchor, .open_preview = AppNavHost.showMascotPreview, .close_preview = AppNavHost.hideMascotPreview, .panel = AppNavHost.mascotPanel, .pin_preview = AppNavHost.pinMascotPreview }, app_config.value.ui.mascot_anchor_x, app_config.value.ui.mascot_anchor_y);
         nav_host.mascot = mascot;
         socks_info.bindMascot(mascot);
         command_history.mascot = mascot;
@@ -20685,675 +17144,15 @@ fn hostFromDraft(draft: wizard_mod.Draft) !hosts_mod.HostConfig {
     return draft.toHostConfig();
 }
 
-fn freeDraft(allocator: std.mem.Allocator, draft: wizard_mod.Draft) void {
-    var owned = draft;
-    owned.deinit(allocator);
-}
-
-fn onWizardResultTrampoline(ctx: *anyopaque, result: wizard_mod.Result) anyerror!?wizard_mod.SaveReceipt {
-    const self: *WizardHost = @ptrCast(@alignCast(ctx));
-    return self.onWizardResult(result);
-}
-
-const WizardHost = struct {
-    allocator: std.mem.Allocator,
-    workspace: *ws.Workspace,
-    wizard: *wizard_mod.Wizard,
-    application_host: *application_host_mod.ApplicationHost,
-    cx_ptr: *ui.Cx,
-    assets: []wizard_mod.Draft = &.{},
-    edit_host_index: ?usize = null,
-    selected_group: ?@import("config/asset_actions.zig").GroupRef = null,
-    failed_draft: ?struct {
-        draft: wizard_mod.Draft,
-        group: ?@import("config/asset_actions.zig").GroupRef,
-        group_edited: bool,
-    } = null,
-
-    probe_library: ?ssh_session.Library = null,
-    probe_controller: @import("ui/wizard_probe.zig").Controller,
-    probe_presentation: ?*@import("ui/probe_connection_host.zig").Host = null,
-
-    fn configureEditor(raw: *anyopaque, instance: @import("host/plugin_ui_contract.zig").EditorInstance) !void {
-        const self: *WizardHost = @ptrCast(@alignCast(raw));
-        const state = remote_editor.fromInstance(instance) orelse return;
-        state.on_result = onWizardResultTrampoline;
-        state.result_context = self;
-        state.editor.on_test = startProbe;
-        state.editor.test_ctx = self;
-        state.editor.suspend_draft = .{ .context = self, .save = suspendFailedDraft };
-        state.editor.setSshDefaults(self.workspace.app_config.ssh.connect_timeout_sec, self.workspace.app_config.ssh.keepalive_sec);
-        state.editor.setScrollbackDefault(self.workspace.app_config.ui.scrollback_limit);
-        try state.editor.setAssets(self.assets);
-        try self.installEditorGroups(&state.editor);
-    }
-
-    fn submitEnvelope(raw: *anyopaque, value: @import("config/connection_envelope.zig").Envelope, intent: @import("host/plugin_ui_contract.zig").SubmitIntent) !void {
-        const self: *WizardHost = @ptrCast(@alignCast(raw));
-        const manifest = self.application_host.registry().find(value.protocol_id) orelse return error.UnknownPlugin;
-        const contribution = manifest.connection orelse return error.ConnectionEditorUnavailable;
-        try value.validate();
-        if (value.payload_version != contribution.payload_version) return error.UnsupportedPayloadVersion;
-        try contribution.validate_payload(value.payload);
-        if (intent == .probe) return error.ProbeUnsupported;
-        if (intent == .temporary) {
-            if (contribution.create_kind != .saved_or_temporary) return error.SaveRequired;
-            _ = try self.application_host.openEnvelope(value, try self.application_host.dispatcher.issue());
-            return;
-        }
-        const owner = try saveEnvelope(self, value);
-        if (intent == .save_and_open) {
-            var saved = value;
-            saved.id = owner.id;
-            saved.revision = owner.revision;
-            _ = self.application_host.openEnvelope(saved, try self.application_host.dispatcher.issue()) catch |err| {
-                // The asset transaction has committed. A failed connection must
-                // leave one saved asset, rather than invite another save.
-                self.workspace.statusFailure(@errorName(err));
-                applog.warn(.ui, "saved plugin connection open: {s}", .{@errorName(err)});
-                return;
-            };
-        }
-    }
-
-    fn submitEnvelopeWithSecret(raw: *anyopaque, value: @import("config/connection_envelope.zig").Envelope, intent: @import("host/plugin_ui_contract.zig").SubmitIntent, handoff: @import("host/editor_credentials.zig").Handoff) !void {
-        const self: *WizardHost = @ptrCast(@alignCast(raw));
-        if (self.application_host.pending_editor_handoff != null) return error.CredentialHandoffBusy;
-        self.application_host.pending_editor_handoff = handoff;
-        defer self.application_host.pending_editor_handoff = null;
-        try submitEnvelope(raw, value, intent);
-    }
-
-    fn saveEnvelope(raw: *anyopaque, value: @import("config/connection_envelope.zig").Envelope) !@import("host/identity.zig").AssetOwner {
-        const self: *WizardHost = @ptrCast(@alignCast(raw));
-        const manifest = self.application_host.registry().find(value.protocol_id) orelse return error.UnknownPlugin;
-        const contribution = manifest.connection orelse return error.ConnectionEditorUnavailable;
-        try value.validate();
-        if (value.payload_version != contribution.payload_version) return error.UnsupportedPayloadVersion;
-        try contribution.validate_payload(value.payload);
-        var arena: std.heap.ArenaAllocator = .init(self.allocator);
-        defer arena.deinit();
-        const record = try @import("config/connection_envelope.zig").toHostConfig(arena.allocator(), value);
-        const expected: ?@import("host/identity.zig").AssetOwner = if (@backingInt(value.id) == 0) null else .{ .id = value.id, .revision = value.revision };
-        const owner = try self.commitHost(expected, record);
-        self.edit_host_index = null;
-        self.workspace.rebuildSidebar() catch |err| applog.warn(.ui, "saved plugin asset sidebar refresh: {s}", .{@errorName(err)});
-        return owner;
-    }
-
-    fn openInAssetGroup(raw: *anyopaque, reference: ?@import("config/asset_actions.zig").GroupRef) !void {
-        const self: *WizardHost = @ptrCast(@alignCast(raw));
-        if (self.wizard.isVisible()) return error.WizardAlreadyOpen;
-        var group_name: ?[]const u8 = null;
-        if (reference) |group| {
-            const index = self.workspace.registry.groupIndex(group.id) orelse return error.StaleGroup;
-            const current = self.workspace.registry.groups[index];
-            if (current.revision != group.revision) return error.StaleGroup;
-            group_name = current.name;
-        }
-        try self.refreshAssets();
-        if (try self.resumeFailedDraft(if (reference != null) .ssh else null, reference)) return;
-        self.edit_host_index = null;
-        self.selected_group = reference;
-        try remote_editor.loadDraft(self.wizard, .{ .group = group_name });
-        self.wizard.show();
-    }
-
-    fn suspendFailedDraft(raw: *anyopaque, draft: wizard_mod.Draft, group_edited: bool) !void {
-        const self: *WizardHost = @ptrCast(@alignCast(raw));
-        const owned = try draft.dupe(self.allocator);
-        self.clearFailedDraft();
-        self.failed_draft = .{ .draft = owned, .group = self.selected_group, .group_edited = group_edited };
-    }
-
-    fn resumeFailedDraft(self: *WizardHost, protocol: ?wizard_mod.Protocol, group: ?@import("config/asset_actions.zig").GroupRef) !bool {
-        const saved = self.failed_draft orelse return false;
-        if (protocol) |value| if (value != saved.draft.protocol) return false;
-        if (group) |value| if (saved.group == null or value.id != saved.group.?.id) return false;
-        try remote_editor.loadDraft(self.wizard, saved.draft);
-        const editor = remote_editor.editor(self.wizard) orelse return error.RemoteEditorUnavailable;
-        editor.group_edited = saved.group_edited;
-        editor.resume_on_close = true;
-        self.edit_host_index = null;
-        self.selected_group = saved.group;
-        self.clearFailedDraft();
-        self.wizard.show();
-        return true;
-    }
-
-    fn clearFailedDraft(self: *WizardHost) void {
-        if (self.failed_draft) |*saved| saved.draft.deinit(self.allocator);
-        self.failed_draft = null;
-    }
-
-    fn openCapturedAsset(raw: *anyopaque, owner: @import("host/identity.zig").AssetOwner) !void {
-        const self: *WizardHost = @ptrCast(@alignCast(raw));
-        // An existing draft must be dismissed explicitly before replacing it.
-        if (self.wizard.isVisible()) return error.WizardAlreadyOpen;
-        _ = try self.workspace.registry.get(owner);
-        const index = self.workspace.registry.indexOf(owner.id) orelse return error.StaleAsset;
-        try self.refreshAssets();
-        self.edit_host_index = index;
-        self.selected_group = null;
-        const record = self.workspace.registry.hosts[index];
-        const manifest = self.application_host.registry().find(record.protocolId()) orelse return error.UnknownPlugin;
-        _ = manifest.connection orelse return error.ConnectionEditorUnavailable;
-        var arena: std.heap.ArenaAllocator = .init(self.allocator);
-        defer arena.deinit();
-        try self.wizard.loadEnvelope(try @import("config/connection_envelope.zig").fromLegacy(arena.allocator(), record));
-        self.wizard.show();
-    }
-
-    fn openConnectionDraft(self: *WizardHost, value: @import("config/connection_envelope.zig").Envelope) !void {
-        if (self.wizard.isVisible()) return error.WizardAlreadyOpen;
-        if (@backingInt(value.id) != 0) return error.ConnectionAlreadySaved;
-        try self.refreshAssets();
-        self.edit_host_index = null;
-        self.selected_group = null;
-        try self.wizard.loadEnvelope(value);
-        if (remote_editor.editor(self.wizard)) |editor| editor.sig_save_password.?.set(false);
-        self.wizard.show();
-    }
-
-    fn startProbe(raw: *anyopaque, draft: *const wizard_mod.Draft) void {
-        const self: *WizardHost = @ptrCast(@alignCast(raw));
-        self.probe_controller.cancelAll();
-        const editor = remote_editor.editor(self.wizard) orelse return;
-        if (self.probe_library == null) self.probe_library = ssh_session.Library.init() catch {
-            editor.setTestResult(.{ .fail = "SSH 库初始化失败" });
-            return;
-        };
-        _ = self.probe_controller.start(draft.*, self.workspace.registry.hosts, self.workspace.app_config.*, editor.test_generation, &self.probe_library.?) catch |err| {
-            applog.warn(.ui, "start connection test: {s}", .{@errorName(err)});
-            editor.setTestResult(.{ .fail = @import("ui/connection_progress_view.zig").failureText(err) });
-            return;
-        };
-        self.cx_ptr.requestRedraw();
-    }
-
-    fn releaseAssets(self: *WizardHost, assets: []wizard_mod.Draft) void {
-        for (assets) |*asset| asset.deinit(self.allocator);
-        if (assets.len > 0) self.allocator.free(assets);
-    }
-
-    fn installEditorGroups(self: *WizardHost, editor: *@import("plugins/remote/editor.zig").RemoteEditor) !void {
-        const names = try self.allocator.alloc([]const u8, self.workspace.registry.groups.len);
-        defer self.allocator.free(names);
-        for (self.workspace.registry.groups, 0..) |group, index| names[index] = group.name;
-        try editor.setGroups(names);
-    }
-
-    fn refreshAssets(self: *WizardHost) !void {
-        if (remote_editor.editor(self.wizard)) |editor| {
-            editor.setSshDefaults(self.workspace.app_config.ssh.connect_timeout_sec, self.workspace.app_config.ssh.keepalive_sec);
-            editor.setScrollbackDefault(self.workspace.app_config.ui.scrollback_limit);
-        }
-        const next = try remote_editor.projectAssets(self.allocator, self.workspace.registry.hosts);
-        errdefer self.releaseAssets(next);
-        // Install the replacement before freeing slices borrowed by the wizard.
-        if (remote_editor.editor(self.wizard)) |editor| {
-            try editor.setAssets(next);
-            try self.installEditorGroups(editor);
-        }
-        self.releaseAssets(self.assets);
-        self.assets = next;
-    }
-
-    fn assetsCurrent(self: *WizardHost) bool {
-        return remote_editor.assetsCurrent(self.assets, self.workspace.registry.hosts);
-    }
-
-    fn hookRun(raw: *anyopaque, _: u8, _: bool) ui.AfterLayoutResult {
-        const self: *WizardHost = @ptrCast(@alignCast(raw));
-        if (self.probe_presentation) |presentation| presentation.presentProgress() catch |err| {
-            applog.warn(.ui, "connection test progress unavailable: {s}", .{@errorName(err)});
-        };
-        var index: usize = 0;
-        while (index < self.probe_controller.jobs.items.len) {
-            const job = self.probe_controller.jobs.items[index];
-            const state = self.probe_controller.poll(job) catch |err| {
-                applog.warn(.ui, "connection test result pending: {s}", .{@errorName(err)});
-                index += 1;
-                continue;
-            };
-            switch (state) {
-                .pending => {
-                    if (remote_editor.editor(self.wizard)) |editor| {
-                        if (job.generation != editor.test_generation) job.cancel();
-                    } else job.cancel();
-                    index += 1;
-                },
-                .finished => |outcome| {
-                    if (self.probe_presentation) |presentation| presentation.presentJob(job) catch |err| {
-                        applog.warn(.ui, "connection final test presentation: {s}", .{@errorName(err)});
-                    };
-                    var buffer: [160]u8 = undefined;
-                    const message = if (outcome.failure) |failure| @import("ui/connection_progress_view.zig").failureText(failure) else std.fmt.bufPrint(&buffer, "连接成功 · {d} ms", .{outcome.elapsed_ms}) catch "连接成功";
-                    if (remote_editor.editor(self.wizard)) |editor| _ = editor.setTestResultForDraft(outcome.generation, outcome.draft_id, outcome.draft_revision, if (outcome.failure != null) .{ .fail = message } else .{ .ok = message });
-                    self.probe_controller.retire(job) catch |err| {
-                        applog.warn(.ui, "connection test cleanup pending: {s}", .{@errorName(err)});
-                        index += 1;
-                    };
-                },
-            }
-        }
-        if (self.probe_controller.jobs.items.len != 0) self.cx_ptr.scheduleRedrawAfterNs(33 * std.time.ns_per_ms);
-        if (self.assetsCurrent()) return .done;
-        self.refreshAssets() catch |err| {
-            applog.warn(.ui, "wizard assets refresh failed: {s}", .{@errorName(err)});
-            return .done;
-        };
-        return .needs_layout;
-    }
-
-    fn cleanup(self: *WizardHost) void {
-        self.cx_ptr.removeAfterLayoutHook(self);
-        self.probe_controller.deinit();
-        if (self.probe_library) |*library| library.deinit();
-        if (remote_editor.editor(self.wizard)) |editor| editor.assets = &.{};
-        self.clearFailedDraft();
-        self.releaseAssets(self.assets);
-        self.allocator.destroy(self);
-    }
-
-    fn onWizardResult(self: *WizardHost, result: wizard_mod.Result) !?wizard_mod.SaveReceipt {
-        switch (result) {
-            .cancelled => {
-                self.probe_controller.cancelAll();
-                self.edit_host_index = null;
-                self.selected_group = null;
-                return null;
-            },
-            .save_only => |draft| {
-                const owned = try draft.dupe(self.allocator);
-                defer freeDraft(self.allocator, owned);
-                const host = try owned.toPersistentHostConfig();
-                const owner = try self.commitHost(owned.source_owner, host);
-                self.edit_host_index = null;
-                self.workspace.rebuildSidebar() catch |err| applog.warn(.ui, "saved host sidebar refresh failed: {s}", .{@errorName(err)});
-                return .{ .owner = owner };
-            },
-            .saved => |draft| {
-                const owned = try draft.dupe(self.allocator);
-                defer freeDraft(self.allocator, owned);
-                return try self.connectDraft(owned);
-            },
-        }
-    }
-
-    fn connectDraft(self: *WizardHost, draft: wizard_mod.Draft) !wizard_mod.SaveReceipt {
-        const host = try draft.toHostConfig();
-        const owner = try self.commitHost(draft.source_owner, try draft.toPersistentHostConfig());
-        // Persistence already succeeded. A subsequent retry targets this
-        // receipt's asset rather than appending another copy of the draft.
-        self.edit_host_index = null;
-        self.workspace.rebuildSidebar() catch |err| applog.warn(.ui, "saved host sidebar refresh failed: {s}", .{@errorName(err)});
-        self.workspace.newSessionWithCredentials(owner, host.password, host.key_passphrase) catch |err| {
-            applog.warn(.ui, "saved connection open failed: {s}", .{@errorName(err)});
-            return .{ .owner = owner, .open_failure = err };
-        };
-        return .{ .owner = owner };
-    }
-
-    fn commitHost(self: *WizardHost, expected: ?@import("host/identity.zig").AssetOwner, host: hosts_mod.HostConfig) !@import("host/identity.zig").AssetOwner {
-        try self.workspace.identities.appendHosts(self.allocator, self.workspace.registry.hosts.len);
-        if (expected == null) try self.workspace.identities.hosts.ensureTotalCapacity(self.allocator, self.workspace.registry.hosts.len + 1);
-        var transaction = try @import("config/store.zig").HostsTransaction.init(self.allocator, &self.workspace.registry);
-        defer transaction.deinit();
-        const candidate = &transaction.candidate.?;
-        var persistent = host;
-        if (self.selected_group) |reference| {
-            if (remote_editor.editor(self.wizard)) |editor| {
-                persistent.asset_group_id = try @import("config/asset_group_actions.zig").hostDraftGroup(candidate, reference, persistent.group, editor.group_edited);
-            } else {
-                const index = candidate.groupIndex(reference.id) orelse return error.StaleGroup;
-                const group = candidate.groups[index];
-                if (group.revision != reference.revision) return error.StaleGroup;
-                if (std.mem.eql(u8, persistent.group orelse "", group.name)) persistent.asset_group_id = group.group_id;
-            }
-        }
-        // The editor selects persistent credentials. The host transaction
-        // writes their credential references to the configuration.
-        persistent.totp_secret = null;
-        const owner = if (expected) |baseline| blk: {
-            const previous = try candidate.get(baseline);
-            var value = persistent;
-            value.pinned = previous.pinned;
-            value.ts_default = previous.ts_default;
-            value.unknown_fields = previous.unknown_fields;
-            value.unknown_options = previous.unknown_options;
-            value.unknown_auth = previous.unknown_auth;
-            value.asset_group_id = if (std.mem.eql(u8, value.group orelse "", previous.group orelse "")) previous.asset_group_id else null;
-            break :blk try candidate.update(baseline, value);
-        } else try candidate.add(persistent);
-        try transaction.commit(self.workspace.io, std.Io.Dir.cwd(), self.workspace.hosts_path, &self.workspace.registry);
-        self.selected_group = null;
-        self.workspace.identities.appendHosts(self.allocator, self.workspace.registry.hosts.len) catch unreachable;
-        return owner;
-    }
-};
+const WizardModule = @import("app/wizard_host.zig").WizardModule(AppDeps);
+const WizardHost = WizardModule.WizardHost;
 
 /// Window presentation borrows task services; providers own native transfers.
 /// （执行）。独立模式使用无 shell 的专用 Runtime；共享模式把 SFTP
 /// 请求交回原 SSH Worker 的邮箱，原 Worker 是唯一 native IO owner。
-const NotificationWindowHook = struct {
-    host: *NotificationHost,
-    cx: *ui.Cx,
-    workspace: *ws.Workspace,
-    settings: *SettingsHost,
-    nav: *AppNavHost,
-    transfer: *TransferHost,
-    id: @import("host/notification_host.zig").WindowId,
-    was_active: bool = false,
-    history_revision: u64 = 0,
-
-    fn mount(cx: *ui.Cx, scope: *ui.Scope, host: *NotificationHost, workspace: *ws.Workspace, settings: *SettingsHost, nav: *AppNavHost, transfer: *TransferHost) !*NotificationWindowHook {
-        const self = try cx.allocator.create(NotificationWindowHook);
-        self.* = .{ .host = host, .cx = cx, .workspace = workspace, .settings = settings, .nav = nav, .transfer = transfer, .id = undefined };
-        self.id = host.registerWindow(.{ .context = self, .owns = owns, .activate = activate, .activate_ai = activateAi, .prepare_activity = prepareActivity, .tab_presentation = tabPresentation, .feedback = feedback, .operation_action = operationAction, .open_content = openNotesContent, .owner_name = ownerName, .result_presented = resultPresented, .transfer_presented = transferPresented, .maintenance = maintain }) catch |err| {
-            cx.allocator.destroy(self);
-            return err;
-        };
-        scope.onCleanup(NotificationWindowHook, self, cleanup) catch |err| {
-            host.removeWindow(self.id);
-            cx.allocator.destroy(self);
-            return err;
-        };
-        if (nav.notification_anchor) |trigger| {
-            const notifications_view = try @import("ui/notification_history.zig").View.mount(cx, scope, host, trigger);
-            if (nav.mist) |chrome| chrome.own(notifications_view.open);
-        }
-        workspace.status_feedback = .{ .context = self, .publish = publishStatus, .notes_save = notesSaveFeedback };
-        if (nav.application_host) |application| application.file_failure = .{ .context = self, .publish = publishFileFailure };
-        try cx.addAfterLayoutHook(self, run);
-        return self;
-    }
-    fn painted(node: *ui.Node) bool {
-        if (node.globalRect().w <= 0 or node.globalRect().h <= 0) return false;
-        var ancestor: ?*ui.Node = node;
-        while (ancestor) |value| : (ancestor = value.parent) {
-            if (value.style.display == .none or value.isPaintSkipped()) return false;
-        }
-        return true;
-    }
-    fn tabPresentation(raw: *anyopaque, owner: @import("host/identity.zig").ContentOwner) ?@import("host/tab_presentation.zig").Presentation {
-        const self: *NotificationWindowHook = @ptrCast(@alignCast(raw));
-        if (self.workspace.shutting_down) return null;
-        return self.workspace.tabPresentation(owner);
-    }
-    fn ownerName(raw: *anyopaque, owner: @import("host/identity.zig").ContentOwner) []const u8 {
-        const self: *NotificationWindowHook = @ptrCast(@alignCast(raw));
-        for (self.workspace.tabs.items) |tab| if (tab.content_owner.eql(owner)) return tab.titleSlice();
-        if (owner == .group) if (self.nav.ai) |ai| if (ai.roster) |roster| {
-            for (roster.groups.items) |group| if (group.id == @backingInt(owner.group.id)) return group.name;
-        };
-        return "原会话已关闭";
-    }
-    fn resultPresented(raw: *anyopaque, kind: @import("host/notification_coordinator.zig").Kind, owner: @import("host/identity.zig").ContentOwner) bool {
-        const self: *NotificationWindowHook = @ptrCast(@alignCast(raw));
-        if (!self.cx.window_active) return false;
-        if (kind == .ai_ready) {
-            const ai = self.nav.ai orelse return false;
-            const request_owner = ai.request_content_owner orelse return false;
-            const follow = ai.tail_follow orelse return false;
-            return request_owner.eql(owner) and ai.controller.model.visible and ai.controller.model.expanded and painted(ai.panel) and
-                follow.following and follow.scroll.state.scroll_y >= follow.scroll.state.maxScrollY() - 1 and
-                ai.requestDisplayed();
-        }
-        if (kind == .reconnect) for (self.workspace.tabs.items) |tab| {
-            if (tab.content_owner.eql(owner) and painted(tab.root)) return true;
-        };
-        return false;
-    }
-    fn transferPresented(raw: *anyopaque, job: u64) bool {
-        const self: *NotificationWindowHook = @ptrCast(@alignCast(raw));
-        if (!self.cx.window_active) return false;
-        if (self.transfer.manager_panel) |panel| if (painted(panel.root) and panel.presents(job)) return true;
-        for (self.workspace.tabs.items) |tab| for (tab.transfer_trays) |tray| {
-            if (tray) |panel| if (painted(panel.root) and panel.presents(job)) return true;
-        };
-        return false;
-    }
-    fn publishFileFailure(raw: *anyopaque, owner: @import("host/identity.zig").SessionHandle, message: []const u8) void {
-        const self: *NotificationWindowHook = @ptrCast(@alignCast(raw));
-        self.workspace.status(message);
-        self.host.publishOperationError(self.id, .{ .session = owner }, "文件", "文件操作失败", message, null) catch |err| applog.warn(.ui, "file creation failure notification: {s}", .{@errorName(err)});
-        self.cx.requestRedraw();
-    }
-    fn publishStatus(raw: *anyopaque, owner: ?@import("host/identity.zig").ContentOwner, message: []const u8, kind: ws.Workspace.StatusKind) void {
-        if (kind != .failure) return;
-        const self: *NotificationWindowHook = @ptrCast(@alignCast(raw));
-        var buffer: [2048]u8 = undefined;
-        self.host.publishOperationError(self.id, owner, "工作区", "操作未完成", @import("ui/feedback_message.zig").message(message, &buffer), null) catch |err| applog.warn(.ui, "failure feedback: {s}", .{@errorName(err)});
-        self.cx.requestRedraw();
-    }
-    fn notesSaveFeedback(raw: *anyopaque, owner: @import("host/identity.zig").SessionHandle, message: ?[]const u8) void {
-        const self: *NotificationWindowHook = @ptrCast(@alignCast(raw));
-        const target: @import("host/identity.zig").ContentOwner = .{ .session = owner };
-        if (message) |detail| {
-            self.host.publishOperationError(self.id, target, "我的笔记", "笔记保存失败", detail, .open_content) catch |err| applog.warn(.ui, "notes save feedback: {s}", .{@errorName(err)});
-        } else {
-            self.host.resolveOwnerOperationErrors(self.id, target, "我的笔记");
-        }
-        self.cx.requestRedraw();
-    }
-
-    fn openNotesContent(raw: *anyopaque, owner: @import("host/identity.zig").ContentOwner) bool {
-        const self: *NotificationWindowHook = @ptrCast(@alignCast(raw));
-        if (owner != .session) return false;
-        return AppNavHost.focusContentOwner(self.nav, owner.session);
-    }
-    fn operationAction(raw: *anyopaque, action: u64) void {
-        const self: *NotificationWindowHook = @ptrCast(@alignCast(raw));
-        switch (action) {
-            1 => self.settings.locateSettingsProblem(),
-            2 => if (self.nav.ai) |ai| {
-                ai.settings_request = false;
-                ai.openRequestedSettings();
-            },
-            4 => if (process_windows) |process| if (process.updater) |updater| if (self.nav.application_host) |host| {
-                updater.openFromWindow(host.window_id);
-            },
-            5 => if (process_windows) |process| if (process.updater) |updater| if (self.nav.application_host) |host| {
-                updater.installFromWindow(host.window_id);
-            },
-            else => {},
-        }
-        self.cx.requestRedraw();
-    }
-    fn cleanup(self: *NotificationWindowHook) void {
-        self.cx.removeAfterLayoutHook(self);
-        self.workspace.setNotificationAttentionBridge(.{});
-        self.workspace.status_feedback = null;
-        if (self.nav.application_host) |application| application.file_failure = null;
-        self.host.removeWindow(self.id);
-        self.cx.allocator.destroy(self);
-    }
-    fn prepareActivity(raw: *anyopaque) bool {
-        const self: *NotificationWindowHook = @ptrCast(@alignCast(raw));
-        if (self.workspace.shutting_down) return false;
-        if (self.nav.app_runtime) |app| app.win.activate();
-        // Keep the existing save/discard decision when settings contain edits.
-        if (self.settings.open) self.settings.toggle();
-        if (self.settings.open) return false;
-        if (self.nav.quick_host) |quick| quick.close();
-        return true;
-    }
-    fn hasDot(raw: ?*anyopaque, owner: @import("host/identity.zig").ContentOwner) bool {
-        const self: *NotificationWindowHook = @ptrCast(@alignCast(raw orelse return false));
-        if (!self.host.coordinator.policy.tab_dot) return false;
-        // Terminal output/system notifications and the session-level activity
-        // model (output, EOF, AI turn, transfer, plugin frames) share one tab
-        // attention state, but stay independent of system notification policy.
-        return self.host.coordinator.hasDot(owner) or self.host.activity.hasTabActivity(owner);
-    }
-    fn owns(raw: *anyopaque, target: @import("host/notification_coordinator.zig").Target) bool {
-        const self: *NotificationWindowHook = @ptrCast(@alignCast(raw));
-        if (target.kind == .transfer_done) for (self.transfer.tasks.job_owners.items) |job| {
-            if (job.job == target.operation_id and target.owner.eql(.{ .session = job.owner })) return true;
-        };
-        for (self.workspace.tabs.items) |tab| if (tab.content_owner.eql(target.owner)) return true;
-        return false;
-    }
-    fn activate(raw: *anyopaque, target: @import("host/notification_coordinator.zig").Target) bool {
-        const self: *NotificationWindowHook = @ptrCast(@alignCast(raw));
-        if (self.workspace.shutting_down) return false;
-        if (target.kind == .transfer_done) for (self.transfer.tasks.job_owners.items) |job| {
-            if (job.job != target.operation_id or !target.owner.eql(.{ .session = job.owner })) continue;
-            if (self.transfer.manager_panel) |panel| {
-                panel.refresh(wallClockMsTransfer(), .{ .window_chunks = self.workspace.app_config.transfer.window_chunks, .chunk_kb = self.workspace.app_config.transfer.chunk_kb }) catch return false;
-                panel.show();
-                self.transfer.acknowledgeTransfers();
-                self.transfer.manager_visible = true;
-                if (self.nav.app_runtime) |app| app.win.activate();
-                self.cx.requestRedraw();
-                return true;
-            }
-        };
-        for (self.workspace.tabs.items, 0..) |tab, index| {
-            if (!tab.content_owner.eql(target.owner) or tab.closing) continue;
-            self.workspace.selectTab(index);
-            if (self.nav.app_runtime) |app| app.win.activate();
-            if (target.kind == .ai_ready) if (self.nav.ai) |ai| if (!ai.controller.model.visible) ai.toggle();
-            self.cx.requestRedraw();
-            return true;
-        }
-        return false;
-    }
-    fn activateAi(raw: *anyopaque, conversation: @import("host/identity.zig").ConversationId) bool {
-        const self: *NotificationWindowHook = @ptrCast(@alignCast(raw));
-        if (self.workspace.shutting_down) return false;
-        const ai = self.nav.ai orelse return false;
-        const store = if (ai.assistant_states) |value| value else return false;
-        const state = store.findConversation(conversation) orelse return false;
-        if (state.closed) return false;
-        switch (state.owner) {
-            .session => |id| {
-                const tab = ai.tabForSession(id) orelse return false;
-                if (tab.closing) return false;
-            },
-            .group => |id| {
-                const roster = ai.roster orelse return false;
-                _ = roster.findById(std.math.cast(u32, id) orelse return false) orelse return false;
-            },
-        }
-        AiHost.conversationAction(ai, state.id, .locate);
-        if (self.nav.app_runtime) |app| app.win.activate();
-        self.cx.requestRedraw();
-        return true;
-    }
-    fn feedback(raw: *anyopaque, message: []const u8) void {
-        const self: *NotificationWindowHook = @ptrCast(@alignCast(raw));
-        if (self.workspace.shutting_down) return;
-        if (self.settings.open and self.settings.controller.model.page_index == 10) self.settings.refresh(message) else self.workspace.status(message);
-        self.cx.requestRedraw();
-    }
-    fn observeReconnect(self: *NotificationWindowHook, tab: *ws.SessionTab) void {
-        const runtime = tab.runtime orelse return;
-        const state = runtime.reconnectSnapshot() orelse return;
-        const key = state.key orelse return;
-        if (key.owner != .session or !tab.content_owner.eql(.{ .session = key.owner.session }) or key.attempt_id == null) return;
-        if (tab.closing) return;
-        if (state.failure) |failure| if (failure == error.ExplicitDisconnect) return;
-        if (state.phase == .active and key.attempt_id.? > 1) {
-            self.host.publishReconnectDetails(tab.content_owner, key.operation_id, key.attempt_id.?, .recovered, .{ .object = tab.titleSlice() }) catch |err| applog.warn(.app, "reconnect notification: {s}", .{@errorName(err)});
-        } else if (state.phase == .waiting and state.cleanup == .released and (state.was_attached or tab.remote_retrying) and tab.remote_retry_deadline == null and state.failure != null) {
-            self.host.publishReconnectDetails(tab.content_owner, key.operation_id, key.attempt_id.?, .failed, .{
-                .object = tab.titleSlice(),
-                .detail = @import("ui/connection_progress_view.zig").failureText(state.failure),
-                .incident_id = state.notification_incident,
-                .hostname = if (tab.host_snapshot) |snapshot| snapshot.value.host else "",
-            }) catch |err| applog.warn(.app, "disconnect notification: {s}", .{@errorName(err)});
-        }
-    }
-    fn run(raw: *anyopaque, _: u8, _: bool) ui.AfterLayoutResult {
-        const self: *NotificationWindowHook = @ptrCast(@alignCast(raw));
-        self.observe();
-        self.history_revision = self.host.coordinator.history_revision;
-        return .done;
-    }
-    fn maintain(raw: *anyopaque, settings_changed: bool) void {
-        const self: *NotificationWindowHook = @ptrCast(@alignCast(raw));
-        if (self.workspace.shutting_down) return;
-        if (settings_changed and self.settings.open and self.settings.controller.model.page_index == 10) {
-            self.settings.pending_rebuild = true;
-            self.cx.requestRedraw();
-        }
-        self.observe();
-        // A receipt can change the history badge without producing terminal
-        // output. Wake for that change, never merely for the polling interval.
-        if (self.history_revision != self.host.coordinator.history_revision) self.cx.requestRedraw();
-        self.history_revision = self.host.coordinator.history_revision;
-    }
-    fn observe(self: *NotificationWindowHook) void {
-        if (self.workspace.shutting_down) return;
-        self.host.activity.setForeground(@import("platform/menu_bar.zig").active());
-        if (self.cx.window_active and !self.was_active) self.host.refreshAuthorization() catch |err| {
-            if (err != error.NotificationUnavailable) applog.warn(.app, "notification authorization refresh: {s}", .{@errorName(err)});
-        };
-        self.was_active = self.cx.window_active;
-        const clock = @import("host/notification_host.zig").localClock() catch return;
-        for (self.workspace.tabs.items, 0..) |tab, index| {
-            if (tab.closing or tab.archived or tab.content_owner != .session or tab.terminal == null) continue;
-            self.observeReconnect(tab);
-            const terminal = if (tab.terminal) |*value| value else continue;
-            const owner = tab.content_owner.session;
-            const facts: @import("host/terminal_service.zig").NotificationSnapshot = if (terminal.terminal_surface) |surface| blk: {
-                const status = surface.service.status() catch continue;
-                if (!status.owner.eql(owner)) continue;
-                break :blk status.notification();
-            } else if (tab.runtime) |runtime| runtime.workerPtr().notificationSnapshot(owner) catch continue else continue;
-            self.host.activity.observeTerminal(facts) catch |err| applog.warn(.app, "menu bar activity: {s}", .{@errorName(err)});
-            self.host.publishRecordingStatus(self.id, owner, facts.recording_error) catch |err| applog.warn(.app, "recording risk notification: {s}", .{@errorName(err)});
-            if (facts.output_sequence != 0) _ = self.host.coordinator.observeOutput(tab.content_owner, facts.output_sequence) catch false;
-            if (facts.bell_count != 0) {
-                const bell = self.host.coordinator.observeBell(tab.content_owner, facts.bell_count, clock) catch continue;
-                if (!bell.duplicate and @import("platform/runtime_mode.zig").automation) std.debug.print("NOTIFICATION_BELL {{\"owner_id\":{d},\"owner_generation\":{d},\"sequence\":{d},\"duplicate\":{},\"disposition\":\"{s}\",\"failure\":\"{s}\"}}\n", .{ @backingInt(owner.session_id), owner.generation, facts.bell_count, bell.duplicate, @tagName(bell.sound.disposition), if (bell.sound.failure) |failure| @errorName(failure) else "" });
-            }
-            const bounds = tab.root.globalRect();
-            const grouped_visible = self.workspace.active_group_view != null and tab.root.isDisplayedInTree() and bounds.w > 0 and bounds.h > 0;
-            const standalone_visible = self.workspace.active_group_view == null and self.workspace.active_tab == index and self.cx.focus_manager.getFocused() == terminal.root;
-            const visible = self.cx.window_active and (grouped_visible or standalone_visible) and !self.settings.open and (if (self.nav.ai) |ai| !ai.controller.model.visible else true);
-            if (visible) {
-                if (terminal.notificationReadSequence(owner)) |sequence| {
-                    if (sequence == facts.output_sequence) {
-                        // Visibility while reading older output isn't a read receipt.
-                        // Clear tab attention even if the coordinator already acknowledged this sequence.
-                        _ = self.host.activity.markTabRead(tab.content_owner);
-                        const read = self.host.coordinator.markRead(tab.content_owner, sequence, true);
-                        if (read and @import("platform/runtime_mode.zig").automation) std.debug.print("NOTIFICATION_READ {{\"owner_id\":{d},\"owner_generation\":{d},\"through_sequence\":{d}}}\n", .{ @backingInt(owner.session_id), owner.generation, sequence });
-                    }
-                }
-            }
-        }
-        // Non-terminal tabs (KVM, files) have no TerminalViewNode and no host
-        // SessionRuntime, so the terminal loop above cannot see them. Frame
-        // observation reads only the renderer's cached frame generation (never
-        // pixels); the tracker deduplicates and throttles a steady RFB stream.
-        // File tabs have no renderer, but their transfer-completion attention
-        // still needs the same visible read receipt to clear.
-        for (self.workspace.tabs.items, 0..) |tab, index| {
-            if (tab.closing or tab.archived or tab.content_owner != .session or tab.terminal != null) continue;
-            if (tab.plugin_renderer) |renderer| if (renderer.vtable.frame_sequence) |read_frame| {
-                self.host.activity.observeTabFrame(tab.content_owner, read_frame(renderer.context), clock.monotonic_ms) catch |err| applog.warn(.app, "tab frame activity: {s}", .{@errorName(err)});
-            };
-            const bounds = tab.root.globalRect();
-            const grouped_visible = self.workspace.active_group_view != null and tab.root.isDisplayedInTree() and bounds.w > 0 and bounds.h > 0;
-            const standalone_visible = self.workspace.active_group_view == null and self.workspace.active_tab == index and painted(tab.root);
-            const visible = self.cx.window_active and (grouped_visible or standalone_visible) and !self.settings.open and (if (self.nav.ai) |ai| !ai.controller.model.visible else true);
-            if (visible) _ = self.host.activity.markTabRead(tab.content_owner);
-        }
-        self.workspace.refreshNotificationAttention();
-    }
-};
-
-fn scopeWizardToTab(workspace: *ws.Workspace, wizard: *wizard_mod.Wizard, index: usize) void {
-    const tab = workspace.tabs.items[index];
-    if (tab.content_owner != .session) return;
-    wizard.overlay_session = tab.content_owner.session;
-    if (workspace.overlayOwner(tab.content_owner.session) == null) workspace.activateTabId(tab.tab_id);
-}
-
+const NotificationWindowModule = @import("app/notification_window_hook.zig").NotificationWindowModule(AppDeps);
+const NotificationWindowHook = NotificationWindowModule.NotificationWindowHook;
+const scopeWizardToTab = NotificationWindowModule.scopeWizardToTab;
 const TransferHost = struct {
     files: *file_application_mod.Host,
     tasks: *task_domain_mod.Domain,
@@ -22579,7 +18378,7 @@ const TransferHost = struct {
         self.seen_transfers.put(self.allocator, job, {}) catch {};
     }
 
-    fn acknowledgeTransfers(self: *TransferHost) void {
+    pub fn acknowledgeTransfers(self: *TransferHost) void {
         for (self.manager.jobs.items) |job| self.acknowledgeTransfer(job.id);
     }
 
@@ -22934,7 +18733,7 @@ const TransferHost = struct {
         return std.fmt.allocPrint(allocator, "经 {s}", .{path});
     }
 
-    fn showConfirmation(self: *TransferHost, data: transfer_panel_mod.Data) void {
+    pub fn showConfirmation(self: *TransferHost, data: transfer_panel_mod.Data) void {
         const defaults = @import("config/transfer_defaults.zig");
         var captured = defaults.confirmation(self.workspace.app_config.transfer, data);
         var arena = std.heap.ArenaAllocator.init(self.allocator);
@@ -22959,7 +18758,7 @@ const TransferHost = struct {
         self.panel.show(captured);
     }
 
-    fn showSessionTransfer(self: *TransferHost, owner: @import("host/identity.zig").SessionHandle, mode: transfer_panel_mod.Data.Mode, source: ?[]const u8) void {
+    pub fn showSessionTransfer(self: *TransferHost, owner: @import("host/identity.zig").SessionHandle, mode: transfer_panel_mod.Data.Mode, source: ?[]const u8) void {
         const capabilities = (self.application.sessions.capabilitySnapshot(owner) catch {
             self.workspace.statusFailure("传输失败：无法读取原会话状态");
             return;
@@ -23400,7 +19199,7 @@ const TransferHost = struct {
             _ = self.tasks.tick(wallClockMsTransfer(), self.workspace.app_config.transfer.max_tasks) catch |err| applog.warn(.transfer, "application task tick: {s}", .{@errorName(err)});
             self.refreshCompletedTransfers();
             self.refreshCommandTransfers();
-            if (process_notifications) |notifications| for (self.tasks.job_owners.items) |captured| {
+            if (process_state.notifications) |notifications| for (self.tasks.job_owners.items) |captured| {
                 const progress = self.manager.progress(captured.job) orelse continue;
                 const completed_job = for (self.manager.jobs.items) |job| {
                     if (job.id == captured.job) break job;
@@ -23742,8 +19541,8 @@ fn runApplication(startup: *@import("platform/startup_alert.zig").StartupAlert) 
     };
     const notifications = try NotificationHost.create(std.heap.c_allocator, .{});
     defer notifications.destroy();
-    process_notifications = notifications;
-    defer process_notifications = null;
+    process_state.notifications = notifications;
+    defer process_state.notifications = null;
     var contributions = try @import("plugins/application_plugins.zig").Bundle(@import("application_options").plugin_fixture).init(std.heap.c_allocator, io_threaded.io(), data_paths.directory);
     defer contributions.deinit() catch |err| applog.warn(.app, "plugin resources retained: {s}", .{@errorName(err)});
     const domain = try application_host_mod.Domain.initWithContributions(std.heap.c_allocator, true, contributions.manifests(), contributions.renderers());
@@ -23760,8 +19559,8 @@ fn runApplication(startup: *@import("platform/startup_alert.zig").StartupAlert) 
     }
     process.font_system = try @FieldType(App, "font_manager").init(std.heap.c_allocator, io_threaded.io());
     process.font_system.?.setDefaultFamily("Inter Variable");
-    process_windows = &process;
-    defer process_windows = null;
+    process_state.windows = &process;
+    defer process_state.windows = null;
     var registry = FontRegistry.init(std.heap.c_allocator);
     defer registry.deinit();
     defer {
@@ -23779,8 +19578,8 @@ fn runApplication(startup: *@import("platform/startup_alert.zig").StartupAlert) 
     registry.setFontSystem(&process.font_system.?);
     app.setFontRegistry(&registry);
     if (application_test_mode) try verifyUiFontPaths(app);
-    app_font_registry = &registry;
-    defer app_font_registry = null;
+    process_state.font_registry = &registry;
+    defer process_state.font_registry = null;
     const unlock_credentials = credentials.reserveStartupUnlock();
     var credential_unlock_started: ?u64 = null;
     defer if (unlock_credentials and credential_unlock_started == null) credentials.completeStartupUnlock(error.Cancelled);
@@ -23792,7 +19591,7 @@ fn runApplication(startup: *@import("platform/startup_alert.zig").StartupAlert) 
     try nav.loadEmptyLogo();
     if (nav.ai) |ai| ai.restoreDockPreference();
     if (nav.settings) |settings| settings.app_runtime = app;
-    const plugin_window = @import("ui/plugin_window_host.zig").Host.mount(app, nav.application_host orelse return error.MissingApplicationController, process_notifications, if (nav.ai) |ai| ai.notification_window else null) catch |err| {
+    const plugin_window = @import("ui/plugin_window_host.zig").Host.mount(app, nav.application_host orelse return error.MissingApplicationController, process_state.notifications, if (nav.ai) |ai| ai.notification_window else null) catch |err| {
         applog.err(.app, "plugin window services initialization: {s}", .{@errorName(err)});
         return err;
     };
@@ -23813,7 +19612,7 @@ fn runApplication(startup: *@import("platform/startup_alert.zig").StartupAlert) 
     process.updater = &updater;
     if (application_test_mode) @import("ui/multiwindow_test_routes.zig").update_route = struct {
         fn route(body: []const u8, buffer: []u8) ?[]const u8 {
-            const active_process = process_windows orelse return null;
+            const active_process = process_state.windows orelse return null;
             return (active_process.updater orelse return null).testRoute(body, buffer);
         }
     }.route;

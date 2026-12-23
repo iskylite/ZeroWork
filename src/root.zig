@@ -28,6 +28,10 @@ comptime {
     _ = @import("ui/ai_recording_query_access.zig");
 }
 test {
+    _ = @import("host/unfair_mutex.zig");
+    _ = @import("ai/local_sandbox_policy.zig");
+    _ = @import("sandbox/runner_probe.zig");
+    _ = @import("host/local_working_copy.zig");
     _ = @import("host/workspace_text_reference.zig");
     _ = ai_session_runtime;
     _ = @import("file_workspace_icons_tests.zig");

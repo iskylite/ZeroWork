@@ -6,6 +6,7 @@ const execution = @import("host_execution.zig");
 const host = @import("host_tools.zig");
 const terminal = @import("../host/terminal_service.zig");
 const identity = @import("../host/identity.zig");
+const UnfairMutex = @import("../host/unfair_mutex.zig").UnfairMutex;
 const lifecycle = @import("lifecycle_runtime.zig");
 const provider = @import("provider.zig");
 const queries = @import("host_terminal_queries.zig");
@@ -98,7 +99,7 @@ pub const Driver = struct {
     scheduler: lifecycle.Scheduler,
     backend: execution.Backend,
     controller: execution.Controller,
-    mutex: std.atomic.Mutex = .unlocked,
+    mutex: UnfairMutex = .unlocked,
     queue: [capacity]?*Request = @splat(null),
     read_index: usize = 0,
     write_index: usize = 0,
@@ -113,7 +114,7 @@ pub const Driver = struct {
     callers: std.atomic.Value(usize) = .init(0),
     scheduler_cancel: provider.CancelToken = .{},
     active_request: ?*Request = null,
-    evidence_mutex: std.atomic.Mutex = .unlocked,
+    evidence_mutex: UnfairMutex = .unlocked,
     evidence: []?TaskEvidence = &.{},
     target_evidence: []?TargetEvidence = &.{},
     execution_input_evidence: []?ExecutionInputRecord = &.{},
@@ -316,7 +317,7 @@ pub const Driver = struct {
         self.allocator.destroy(self);
     }
     fn lock(self: *Driver) void {
-        while (!self.mutex.tryLock()) std.atomic.spinLoopHint();
+        self.mutex.lock();
     }
     fn enqueue(self: *Driver, request: *Request) !void {
         self.lock();
@@ -523,7 +524,7 @@ pub const Driver = struct {
             self.complete(request, error.ExecutionDriverStopped);
             slot.* = null;
         };
-        while (!self.evidence_mutex.tryLock()) std.atomic.spinLoopHint();
+        self.evidence_mutex.lock();
         @memset(self.command_records, null);
         self.evidence_mutex.unlock();
         self.controller.deinit();
@@ -614,7 +615,7 @@ pub const Driver = struct {
             fact.cleanup_pending = !fact.input_grants_released or !fact.recordings_settled;
         };
         var changed = false;
-        while (!self.evidence_mutex.tryLock()) std.atomic.spinLoopHint();
+        self.evidence_mutex.lock();
         for (next) |*value| if (value.*) |*fact| {
             for (self.evidence) |old| if (old) |prior| if (prior.task_id.eql(fact.task_id)) {
                 fact.revision = prior.revision;

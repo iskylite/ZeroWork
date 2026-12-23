@@ -11,6 +11,56 @@ const progress = @import("../proto/ssh/connection_progress.zig");
 const Snapshot = @import("../ui/session_lifecycle.zig").Snapshot;
 const allocator = std.heap.c_allocator;
 const Forward = @import("../proto/ssh/forward_service.zig").Service;
+const applog = @import("../platform/applog.zig");
+const clock = @import("../platform/realtime.zig");
+
+const direct_connect_retry_delays_ms = [_]u64{ 500, 1000 };
+
+fn isRetryableDirectConnectError(err: anyerror) bool {
+    return switch (err) {
+        error.ConnectFailed,
+        error.ConnectionRefused,
+        error.HostResolutionFailed,
+        error.ConnectionTimedOut,
+        error.SshHandshakeReceiveFailed,
+        error.SshHandshakeSendFailed,
+        error.SshHandshakeDisconnected,
+        error.SshHandshakeTimedOut,
+        => true,
+        else => false,
+    };
+}
+
+fn waitRetryDelay(delay_ms: u64, cancelled: *const std.atomic.Value(bool)) bool {
+    if (delay_ms == 0) return !cancelled.load(.acquire);
+    const deadline = clock.monotonicNs() + delay_ms * std.time.ns_per_ms;
+    while (true) {
+        if (cancelled.load(.acquire)) return false;
+        const now = clock.monotonicNs();
+        if (now >= deadline) return !cancelled.load(.acquire);
+        const remaining_ms = @divTrunc(deadline - now + std.time.ns_per_ms - 1, std.time.ns_per_ms);
+        const slice_ms: c_int = @intCast(@min(remaining_ms, 20));
+        var unused: [1]std.c.pollfd = undefined;
+        _ = std.c.poll(&unused, 0, slice_ms);
+    }
+}
+
+fn connectDirectWithRetry(comptime T: type, ctx: anytype, connect_fn: anytype, ledger: *ssh.ResourceLedger, cancelled: *const std.atomic.Value(bool), delays_ms: []const u64) anyerror!T {
+    var attempt: usize = 0;
+    while (true) {
+        if (cancelled.load(.acquire)) return error.Cancelled;
+        return connect_fn(ctx) catch |err| {
+            if (cancelled.load(.acquire)) return error.Cancelled;
+            if (attempt >= delays_ms.len or !isRetryableDirectConnectError(err)) return err;
+            if (ledger.drainRetained() != .released or !ledger.snapshot().released()) return err;
+            applog.info(.transfer, "connect retry scheduled attempt={d}/{d} delay_ms={d} cause={s}", .{ attempt + 2, delays_ms.len + 1, delays_ms[attempt], @errorName(err) });
+            if (!waitRetryDelay(delays_ms[attempt], cancelled)) return error.Cancelled;
+            ledger.beginNextTransport() catch return err;
+            attempt += 1;
+            continue;
+        };
+    }
+}
 
 pub const EntryKind = enum { sftp_workspace, ssh_file_tool };
 /// Application-level factory for a shared FileBindingHost. Entry policy comes
@@ -233,6 +283,87 @@ test "route file factory unknown cleanup never destroys a retained route owner" 
     try std.testing.expectEqual(ssh.ReleaseReceipt.released, connector.close_fn(connector.ctx, null));
 }
 
+test "route file factory direct connect retries transient errors and advances ledger revision" {
+    const key: @import("operation.zig").OperationKey = .{ .owner = .{ .session = .{ .session_id = @fromBackingInt(1), .generation = 1 } }, .operation_id = 10, .attempt_id = 1 };
+    var ledger = try ssh.ResourceLedger.init(key, 1);
+    var cancelled: std.atomic.Value(bool) = .init(false);
+    const Mock = struct {
+        calls: usize = 0,
+        fn run(self: *@This()) anyerror!u32 {
+            self.calls += 1;
+            return switch (self.calls) {
+                1 => error.SshHandshakeDisconnected,
+                2 => error.ConnectionTimedOut,
+                else => 42,
+            };
+        }
+    };
+    var mock: Mock = .{};
+    const result = try connectDirectWithRetry(u32, &mock, Mock.run, &ledger, &cancelled, &.{ 0, 0 });
+    try std.testing.expectEqual(@as(u32, 42), result);
+    try std.testing.expectEqual(@as(usize, 3), mock.calls);
+    try std.testing.expectEqual(@as(u64, 3), ledger.revision);
+}
+
+test "route file factory direct connect stops on non-retryable errors, unreleased ledger, and cancel" {
+    const key: @import("operation.zig").OperationKey = .{ .owner = .{ .session = .{ .session_id = @fromBackingInt(1), .generation = 1 } }, .operation_id = 11, .attempt_id = 1 };
+    const non_retryable = [_]anyerror{
+        error.AuthFailed,
+        error.HostKeyChanged,
+        error.SshHandshakeNegotiationFailed,
+    };
+    for (non_retryable) |expected_err| {
+        var ledger = try ssh.ResourceLedger.init(key, 1);
+        var cancelled: std.atomic.Value(bool) = .init(false);
+        const Mock = struct {
+            calls: usize = 0,
+            err: anyerror,
+            fn run(self: *@This()) anyerror!u32 {
+                self.calls += 1;
+                return self.err;
+            }
+        };
+        var mock: Mock = .{ .err = expected_err };
+        try std.testing.expectError(expected_err, connectDirectWithRetry(u32, &mock, Mock.run, &ledger, &cancelled, &.{ 0, 0 }));
+        try std.testing.expectEqual(@as(usize, 1), mock.calls);
+    }
+
+    // Unreleased ledger resource blocks retry.
+    {
+        var ledger = try ssh.ResourceLedger.init(key, 1);
+        try std.testing.expect(ledger.record(key, 0, .transport, .owned));
+        var cancelled: std.atomic.Value(bool) = .init(false);
+        const Mock = struct {
+            calls: usize = 0,
+            fn run(self: *@This()) anyerror!u32 {
+                self.calls += 1;
+                return error.SshHandshakeDisconnected;
+            }
+        };
+        var mock: Mock = .{};
+        try std.testing.expectError(error.SshHandshakeDisconnected, connectDirectWithRetry(u32, &mock, Mock.run, &ledger, &cancelled, &.{ 0, 0 }));
+        try std.testing.expectEqual(@as(usize, 1), mock.calls);
+    }
+
+    // Cancellation stops retry before backoff completes.
+    {
+        var ledger = try ssh.ResourceLedger.init(key, 1);
+        var cancelled: std.atomic.Value(bool) = .init(false);
+        const Mock = struct {
+            calls: usize = 0,
+            flag: *std.atomic.Value(bool),
+            fn run(self: *@This()) anyerror!u32 {
+                self.calls += 1;
+                self.flag.store(true, .release);
+                return error.SshHandshakeDisconnected;
+            }
+        };
+        var mock: Mock = .{ .flag = &cancelled };
+        try std.testing.expectError(error.Cancelled, connectDirectWithRetry(u32, &mock, Mock.run, &ledger, &cancelled, &.{ 0, 0 }));
+        try std.testing.expectEqual(@as(usize, 1), mock.calls);
+    }
+}
+
 fn routeOf(spec: sessions.SessionCreateSpec) []const sessions.RouteHop {
     return switch (spec) {
         .saved => |saved| saved.route_snapshot,
@@ -274,7 +405,23 @@ const Native = struct {
         self.io = .init(allocator, .{});
         self.store = try known.HostKeyStore.load(self.io.?.io(), std.Io.Dir.cwd(), allocator, self.path);
         const plan = try self.options(cancelled);
-        if (plan.len == 1) return ssh.Session.connect(self.policy.library, plan[0]);
+        if (plan.len == 1) {
+            const DirectConnect = struct {
+                library: *const ssh.Library,
+                options: ssh.Options,
+                fn run(ctx: @This()) !ssh.Session {
+                    return ssh.Session.connect(ctx.library, ctx.options);
+                }
+            };
+            return connectDirectWithRetry(
+                ssh.Session,
+                DirectConnect{ .library = self.policy.library, .options = plan[0] },
+                DirectConnect.run,
+                &self.ledger,
+                cancelled,
+                &direct_connect_retry_delays_ms,
+            );
+        }
         // This is the exact multi-hop transport consumed by SshWorker.init.
         // All options disable shell; parent Route hops only open direct-tcpip.
         const route = try Route.connect(allocator, self.policy.library, plan);

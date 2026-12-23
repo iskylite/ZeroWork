@@ -3,6 +3,8 @@
 //! controllers; no lock crosses approval, plugin callbacks, or network waits.
 const std = @import("std");
 const identity = @import("identity.zig");
+const UnfairMutex = @import("unfair_mutex.zig").UnfairMutex;
+pub const max_retained_records: usize = 1024;
 pub const Stage = enum { prepared, pending_approval, approved, sent, verifying, succeeded, failed, cancelled_unsent, outcome_unknown, rejected };
 pub const QueryTarget = struct { owner: identity.SessionHandle, operation_id: u64 };
 pub const Record = struct {
@@ -55,9 +57,9 @@ pub const Store = struct {
     allocator: std.mem.Allocator,
     // Internal storage; callers must use count/lookup/snapshot across threads.
     records: std.ArrayList(Record) = .empty,
-    mutex: std.atomic.Mutex = .unlocked,
+    mutex: UnfairMutex = .unlocked,
     fn lock(self: *Store) void {
-        while (!self.mutex.tryLock()) std.atomic.spinLoopHint();
+        self.mutex.lock();
     }
     pub fn init(allocator: std.mem.Allocator) Store {
         return .{ .allocator = allocator };
@@ -97,6 +99,9 @@ pub const Store = struct {
         if (self.find(owner, operation_id)) |record| {
             if (!std.mem.eql(u8, record.tool_id, tool_id) or !std.mem.eql(u8, &record.arguments_hash, &arguments_hash) or record.authorization_revision != authorization_revision) return error.OperationIdentityConflict;
             return record;
+        }
+        if (self.records.items.len >= max_retained_records) {
+            self.pruneCompletedLocked(max_retained_records - 1);
         }
         const owned = try self.allocator.dupe(u8, tool_id);
         errdefer self.allocator.free(owned);
@@ -221,6 +226,17 @@ pub const Store = struct {
         const revision = try identity.advance(record.event_revision);
         record.resources_released = true;
         record.event_revision = revision;
+    }
+    fn pruneCompletedLocked(self: *Store, target_len: usize) void {
+        var i: usize = 0;
+        while (self.records.items.len > target_len and i < self.records.items.len) {
+            const record = self.records.items[i];
+            if (record.terminal() and record.resources_released and record.stage != .outcome_unknown and !record.owner_closed) {
+                self.release(self.records.orderedRemove(i));
+            } else {
+                i += 1;
+            }
+        }
     }
     pub fn clearCompleted(self: *Store, include_unknown: bool) usize {
         self.lock();
@@ -347,4 +363,33 @@ test "operation closing empty owners cannot exhaust history or block resource re
     try std.testing.expect(store.lookup(owner, 1).?.owner_closed);
     try std.testing.expectEqual(Stage.outcome_unknown, store.lookup(owner, 1).?.stage);
     try std.testing.expectError(error.OwnerClosed, store.beginNew(owner, 2, "fixture.read", @splat(0), 1));
+}
+
+test "operation store prunes released terminal records while retaining unknown and closed facts" {
+    var store = Store.init(std.testing.allocator);
+    defer store.deinit();
+    const unknown_owner: identity.SessionHandle = .{ .session_id = @fromBackingInt(1) };
+    _ = try store.beginNew(unknown_owner, 1, "fixture.write", @splat(0), 1);
+    try store.markSent(unknown_owner, 1);
+    try store.cancel(unknown_owner, 1);
+    try store.resourcesReleased(unknown_owner, 1);
+
+    const closed_owner: identity.SessionHandle = .{ .session_id = @fromBackingInt(2) };
+    _ = try store.beginNew(closed_owner, 1, "fixture.read", @splat(0), 1);
+    try store.markSent(closed_owner, 1);
+    try store.finish(closed_owner, 1, true, "ok");
+    try store.resourcesReleased(closed_owner, 1);
+    try store.ownerClosed(closed_owner);
+
+    const owner: identity.SessionHandle = .{ .session_id = @fromBackingInt(3) };
+    for (0..max_retained_records + 32) |i| {
+        const id: u64 = i + 1;
+        _ = try store.beginNew(owner, id, "fixture.read", @splat(0), 1);
+        try store.markSent(owner, id);
+        try store.finish(owner, id, true, "ok");
+        try store.resourcesReleased(owner, id);
+    }
+    try std.testing.expectEqual(max_retained_records, store.count());
+    try std.testing.expectEqual(Stage.outcome_unknown, store.lookup(unknown_owner, 1).?.stage);
+    try std.testing.expect(store.lookup(closed_owner, 1).?.owner_closed);
 }

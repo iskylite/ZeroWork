@@ -142,16 +142,17 @@ try {
     let geometry: Record<string, any> = {};
     try {
       return await h.waitFor(async () => {
-        const ids = ['workspace.content.row', 'workspace.pane', 'workspace.ai_dock.slot', 'ai.panel', 'ai.composer.surface', 'ai.prompt', action, 'ai.header', 'ai.strip', 'ai.sessions', 'ai.session.new', 'ai.float', 'ai.close', 'ai.maximize'];
+        const ids = ['workspace.content.row', 'workspace.pane', 'workspace.ai_dock.slot', 'workspace.mascot.body', 'ai.panel', 'ai.composer.surface', 'ai.prompt', action, 'ai.header', 'ai.strip', 'ai.sessions', 'ai.session.new', 'ai.float', 'ai.close', 'ai.maximize'];
         const found = await Promise.all(ids.map(nodes));
         geometry = Object.fromEntries(ids.map((id, i) => [id, found[i][0]?.rect]));
         if (found.some(row => row.length !== 1)) return null;
-        const [row, pane, slot, panel, composer, input, button, header, strip, ...headerButtons] = found.map(entry => entry[0].rect);
+        const [row, pane, slot, mascotBody, panel, composer, input, button, header, strip, ...headerButtons] = found.map(entry => entry[0].rect);
         const encloses = (outer: any, inner: any) => inner.x >= outer.x - 0.75 && inner.y >= outer.y - 0.75 && inner.x + inner.w <= outer.x + outer.w + 0.75 && inner.y + inner.h <= outer.y + outer.h + 0.75;
+        const mascotAtRight = Math.abs((row.x + row.w) - (mascotBody.x + mascotBody.w) - 6) < 0.75;
         const [ownerPill] = await nodes('ai.owner');
         const [ownerText] = await nodes('ai.owner.label');
         if (ownerText && (!ownerPill || !encloses(ownerPill.rect, ownerText.rect))) return null;
-        return pane.w >= Math.min(260, row.w * 0.4) - 1 && strip.y + strip.h <= panel.y && encloses(row, pane) && encloses(row, slot) && encloses(slot, panel) && encloses(panel, header) && headerButtons.every(control => encloses(header, control)) && encloses(panel, composer) && encloses(composer, input) && encloses(composer, button) ? slot.w : null;
+        return mascotAtRight && pane.w >= Math.min(260, row.w * 0.4) - 1 && strip.y + strip.h <= panel.y && encloses(row, pane) && encloses(row, slot) && encloses(slot, panel) && encloses(panel, header) && headerButtons.every(control => encloses(header, control)) && encloses(panel, composer) && encloses(composer, input) && encloses(composer, button) ? slot.w : null;
       }, 5000);
     } catch (e) {
       throw new Error('Docked composer outside slot: ' + JSON.stringify(geometry), { cause: e });

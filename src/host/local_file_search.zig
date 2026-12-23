@@ -464,7 +464,7 @@ const Walker = struct {
         defer temporary.deinit();
         const a = temporary.allocator();
         const target = paths.resolveWithNotesBoundary(a, self.io, .{ .path = child }, .directory, self.notes_boundary) catch |err| switch (err) {
-            error.NotDir, error.ManagedRecoveryMaterial, error.NotesStoreProtected => return,
+            error.NotDir, error.ManagedRecoveryMaterial, error.NotesStoreProtected, error.SensitivePathProtected => return,
             error.OutOfMemory, error.Cancelled => return err,
             error.Canceled => return error.Cancelled,
             else => {

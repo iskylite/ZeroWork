@@ -1,6 +1,7 @@
 //! Shared, durable task-tree counters. Stable roots outlive every joined Worker.
 const std = @import("std");
 const id = @import("../host/identity.zig");
+const UnfairMutex = @import("../host/unfair_mutex.zig").UnfairMutex;
 const provider = @import("provider.zig");
 const Clock = @import("retry.zig").Clock;
 pub const Status = enum { running, human_wait, waiting_model, waiting_children, settling, succeeded, failed, cancelled, interrupted, outcome_unknown, queued_dependency };
@@ -194,7 +195,7 @@ pub const BoardPersist = struct {
 pub const Root = struct {
     allocator: std.mem.Allocator,
     arena: std.heap.ArenaAllocator,
-    mutex: std.atomic.Mutex = .unlocked,
+    mutex: UnfairMutex = .unlocked,
     facts: []Fact = &.{},
     count: usize = 0,
     // Controller-owned cache. Fact strings and targets are immutable in the
@@ -400,7 +401,7 @@ pub const Root = struct {
         return self.display_facts.items;
     }
     pub fn lock(self: *Root) void {
-        while (!self.mutex.tryLock()) std.atomic.spinLoopHint();
+        self.mutex.lock();
     }
     fn ensureFactCapacity(self: *Root) !void {
         if (self.count == self.facts.len) self.facts = try self.arena.allocator().realloc(self.facts, @max(16, self.facts.len * 2));
@@ -792,7 +793,7 @@ pub const Decision = struct { at_ms: i64, reason: []const u8 };
 /// V0.7 §2.3: capacities are process-frozen from configuration (model_slots,
 /// child_request_concurrency); queue depth keeps the V0.4 fixed bound.
 pub const Slots = struct {
-    mutex: std.atomic.Mutex = .unlocked,
+    mutex: UnfairMutex = .unlocked,
     next: u64 = 1,
     last_root: id.TaskId = .{},
     queue: [64]?Ticket = @splat(null),
@@ -810,7 +811,7 @@ pub const Slots = struct {
         for (self.active[self.active_slots..]) |*entry| entry.* = null;
     }
     fn lock(self: *Slots) void {
-        while (!self.mutex.tryLock()) std.atomic.spinLoopHint();
+        self.mutex.lock();
     }
     pub fn enqueue(self: *Slots, root: id.TaskId) !Ticket {
         self.lock();

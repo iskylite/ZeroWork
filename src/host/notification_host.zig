@@ -320,7 +320,7 @@ pub const Host = struct {
             .kind = .transfer_done,
             .owner = owner,
             .operation_id = job,
-            .attempt_or_turn_id = attempt,
+            .attempt_or_turn_id = if (attempt == 0) null else attempt,
             .result = switch (completion.result) {
                 .succeeded => .succeeded,
                 .failed => .failed,
@@ -364,7 +364,7 @@ pub const Host = struct {
             .definition_id = "host.transfer_blocked",
             .owner = .{ .window_id = @backingInt(window), .content = owner },
             .operation_id = job,
-            .attempt_id = attempt,
+            .attempt_id = if (attempt == 0) null else attempt,
             .event_revision = 1,
             .phase = .failed,
             .severity = .warning,

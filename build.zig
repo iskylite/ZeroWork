@@ -16,6 +16,8 @@ pub fn build(b: *std.Build) void {
         } },
     });
     const optimize = b.standardOptimizeOption(.{});
+    const macos_sdk = resolveMacOsSdk(b);
+    const embed_build_metadata = b.option(bool, "embed-build-metadata", "Refresh Git commit and timestamp metadata on every build (disables build graph cache)") orelse (optimize != .debug);
     const verify_ssh = b.addSystemCommand(&.{ "python3", "scripts/verify_ssh_deps.py" });
     verify_ssh.setCwd(b.path("."));
     verify_ssh.has_side_effects = true;
@@ -66,8 +68,8 @@ pub fn build(b: *std.Build) void {
     addBmcNative(b, core);
     core.addCSourceFile(.{ .file = b.path("src/local/trusted_edit_native.c"), .flags = &.{"-std=c11"} });
     core.addCSourceFile(.{ .file = b.path("src/local/secret_native.c"), .flags = &.{"-std=c11"} });
-    core.addSystemIncludePath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include" });
-    core.addLibraryPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib" });
+    core.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/include" }) });
+    core.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/lib" }) });
     const ssh_channel_translate = b.addTranslateC(.{ .root_source_file = b.path("src/proto/ssh/libssh2_channel_shim.h"), .target = target, .optimize = optimize });
     ssh_channel_translate.addIncludePath(b.path("vendor/libssh2/include"));
     core.addImport("generated_ssh_channel", ssh_channel_translate.createModule());
@@ -123,16 +125,16 @@ pub fn build(b: *std.Build) void {
     const application_options = b.addOptions();
     application_options.addOption(bool, "plugin_fixture", plugin_fixture);
     application_options.addOption(bool, "test_mode", test_mode);
-    const git_commit = buildCommand(b, &.{ "git", "rev-parse", "--short=12", "HEAD" }) orelse "未知";
-    const git_branch = buildCommand(b, &.{ "git", "rev-parse", "--abbrev-ref", "HEAD" }) orelse "未知";
-    const git_status = buildCommand(b, &.{ "git", "status", "--porcelain", "--untracked-files=normal" });
-    const build_time = buildCommand(b, &.{ "date", "+%Y-%m-%d %H:%M:%S %z" }) orelse "未知";
-    application_options.addOption([]const u8, "version_metadata", b.fmt("{s}@{s}{s} · {s}", .{
+    const git_commit = if (embed_build_metadata) buildCommand(b, &.{ "git", "rev-parse", "--short=12", "HEAD" }) orelse "未知" else "dev";
+    const git_branch = if (embed_build_metadata) buildCommand(b, &.{ "git", "rev-parse", "--abbrev-ref", "HEAD" }) orelse "未知" else "dev";
+    const git_status = if (embed_build_metadata) buildCommand(b, &.{ "git", "status", "--porcelain", "--untracked-files=normal" }) else null;
+    const build_time = if (embed_build_metadata) buildCommand(b, &.{ "date", "+%Y-%m-%d %H:%M:%S %z" }) orelse "未知" else "dev";
+    application_options.addOption([]const u8, "version_metadata", if (embed_build_metadata) b.fmt("{s}@{s}{s} · {s}", .{
         if (std.mem.eql(u8, git_branch, "HEAD")) "HEAD" else git_branch,
         git_commit,
         if (git_status) |status| (if (status.len != 0) "*" else "") else "?",
         build_time,
-    }));
+    }) else "dev");
     exe.root_module.addOptions("application_options", application_options);
 
     // Zenit owns the native macOS window/input/Metal boundary. ZeroWork adds no separate UI bridge.
@@ -163,9 +165,9 @@ pub fn build(b: *std.Build) void {
     exe.root_module.linkFramework("Carbon", .{});
     exe.root_module.addImport("icon_ir", zenit_dep.module("icon_ir"));
     zenit.installHarnessClient(b, zenit_dep);
-    exe.root_module.addSystemFrameworkPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks" });
-    exe.root_module.addSystemIncludePath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include" });
-    exe.root_module.addLibraryPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib" });
+    exe.root_module.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "System/Library/Frameworks" }) });
+    exe.root_module.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/include" }) });
+    exe.root_module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/lib" }) });
 
     const release_version_flag = b.fmt("-DZW_RELEASE_VERSION=\"{s}\"", .{package.version});
     exe.root_module.addCSourceFiles(.{ .files = &.{ "src/update/native_shared.m", "src/update/native_runtime.m" }, .flags = if (test_mode) &.{ "-fobjc-arc", "-Wno-deprecated-declarations", release_version_flag, "-DZW_UPDATE_TESTING=1" } else &.{ "-fobjc-arc", "-Wno-deprecated-declarations", release_version_flag } });
@@ -179,9 +181,14 @@ pub fn build(b: *std.Build) void {
     updater.root_module.linkFramework("Foundation", .{});
     updater.root_module.linkFramework("Security", .{});
     updater.root_module.linkSystemLibrary("archive", .{});
-    updater.root_module.addSystemFrameworkPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks" });
-    updater.root_module.addSystemIncludePath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include" });
-    updater.root_module.addLibraryPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib" });
+    updater.root_module.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "System/Library/Frameworks" }) });
+    updater.root_module.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/include" }) });
+    updater.root_module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/lib" }) });
+    const sandbox_runner = b.addExecutable(.{ .name = "ZeroWorkSandboxRunner", .root_module = b.createModule(.{ .root_source_file = b.path("src/sandbox/helper_main.zig"), .target = target, .optimize = optimize }) });
+    sandbox_runner.root_module.link_libc = true;
+    sandbox_runner.root_module.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/include" }) });
+    sandbox_runner.root_module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/lib" }) });
+    b.installArtifact(sandbox_runner);
     const update_tests = b.addTest(.{ .filters = &.{ "update ", "settings page map" }, .root_module = b.createModule(.{ .root_source_file = b.path("src/update_tests.zig"), .target = target, .optimize = optimize }) });
     update_tests.root_module.addImport("ui", zenit_dep.module("ui"));
     update_tests.root_module.addImport("icon_ir", zenit_dep.module("icon_ir"));
@@ -199,9 +206,9 @@ pub fn build(b: *std.Build) void {
         fixture.root_module.linkFramework("Foundation", .{});
         fixture.root_module.linkFramework("Security", .{});
         fixture.root_module.linkSystemLibrary("archive", .{});
-        fixture.root_module.addSystemFrameworkPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks" });
-        fixture.root_module.addSystemIncludePath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include" });
-        fixture.root_module.addLibraryPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib" });
+        fixture.root_module.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "System/Library/Frameworks" }) });
+        fixture.root_module.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/include" }) });
+        fixture.root_module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/lib" }) });
         update_tools.dependOn(&b.addInstallArtifact(fixture, .{}).step);
         b.installArtifact(fixture);
     }
@@ -279,9 +286,9 @@ pub fn build(b: *std.Build) void {
         mockup_exe.root_module.addImport("mockup_view", view_module);
         // Mockup 预览不链接 ghostty/libssh2（纯 UI 复刻，构建更快、依赖更少）。
         zenit.attach(zenit_dep, mockup_exe);
-        mockup_exe.root_module.addSystemFrameworkPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks" });
-        mockup_exe.root_module.addSystemIncludePath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include" });
-        mockup_exe.root_module.addLibraryPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib" });
+        mockup_exe.root_module.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "System/Library/Frameworks" }) });
+        mockup_exe.root_module.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/include" }) });
+        mockup_exe.root_module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/lib" }) });
         // 专用 install step：`zig build mockup -Dmockup=<name>` 只构建预览程序，
         // 不触发主程序构建（否则并行开发时互相拖慢）。
         const mockup_step = b.step("mockup", "Build one design-mockup preview executable (-Dmockup=<name>)");
@@ -299,17 +306,17 @@ pub fn build(b: *std.Build) void {
         }),
     });
     zenit.attach(zenit_dep, settings_preview);
-    settings_preview.root_module.addSystemFrameworkPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks" });
-    settings_preview.root_module.addSystemIncludePath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include" });
-    settings_preview.root_module.addLibraryPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib" });
+    settings_preview.root_module.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "System/Library/Frameworks" }) });
+    settings_preview.root_module.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/include" }) });
+    settings_preview.root_module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/lib" }) });
     b.step("settings-preview", "Build the read-only planning component acceptance runner").dependOn(&b.addInstallArtifact(settings_preview, .{}).step);
 
     if (test_mode) {
         const files_preview = b.addExecutable(.{ .name = "file-workspace-preview", .root_module = b.createModule(.{ .root_source_file = b.path("src/file_workspace_native_fixture.zig"), .target = target, .optimize = optimize }) });
         zenit.attach(zenit_dep, files_preview);
-        files_preview.root_module.addSystemFrameworkPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks" });
-        files_preview.root_module.addSystemIncludePath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include" });
-        files_preview.root_module.addLibraryPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib" });
+        files_preview.root_module.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "System/Library/Frameworks" }) });
+        files_preview.root_module.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/include" }) });
+        files_preview.root_module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/lib" }) });
         files_preview.root_module.addImport("icon_ir", zenit_dep.module("icon_ir"));
         b.step("file-workspace-preview", "Build the production file component for isolated theme acceptance").dependOn(&b.addInstallArtifact(files_preview, .{}).step);
     }
@@ -317,18 +324,18 @@ pub fn build(b: *std.Build) void {
     // Retained legacy authentication component acceptance; never installed by default.
     const auth_preview = b.addExecutable(.{ .name = "auth-challenge-preview", .root_module = b.createModule(.{ .root_source_file = b.path("src/auth_challenge_native_fixture.zig"), .target = target, .optimize = optimize }) });
     zenit.attach(zenit_dep, auth_preview);
-    auth_preview.root_module.addSystemFrameworkPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks" });
-    auth_preview.root_module.addSystemIncludePath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include" });
-    auth_preview.root_module.addLibraryPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib" });
+    auth_preview.root_module.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "System/Library/Frameworks" }) });
+    auth_preview.root_module.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/include" }) });
+    auth_preview.root_module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/lib" }) });
     auth_preview.root_module.addImport("icon_ir", zenit_dep.module("icon_ir"));
     b.step("auth-challenge-preview", "Build isolated retained authentication component acceptance window").dependOn(&b.addInstallArtifact(auth_preview, .{}).step);
 
     // Shared host-challenge presenter acceptance; never installed by default.
     const challenge_preview = b.addExecutable(.{ .name = "challenge-presenter-preview", .root_module = b.createModule(.{ .root_source_file = b.path("src/challenge_presenter_native_fixture.zig"), .target = target, .optimize = optimize }) });
     zenit.attach(zenit_dep, challenge_preview);
-    challenge_preview.root_module.addSystemFrameworkPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks" });
-    challenge_preview.root_module.addSystemIncludePath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include" });
-    challenge_preview.root_module.addLibraryPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib" });
+    challenge_preview.root_module.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "System/Library/Frameworks" }) });
+    challenge_preview.root_module.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/include" }) });
+    challenge_preview.root_module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/lib" }) });
     challenge_preview.root_module.addImport("icon_ir", zenit_dep.module("icon_ir"));
     b.step("challenge-presenter-preview", "Build isolated shared host-challenge presenter acceptance window").dependOn(&b.addInstallArtifact(challenge_preview, .{}).step);
 
@@ -336,24 +343,24 @@ pub fn build(b: *std.Build) void {
     zenit.attach(zenit_dep, connection_progress_preview);
     connection_progress_preview.root_module.addImport("generated_ssh_session", ssh_session_translate.createModule());
     connection_progress_preview.root_module.addImport("generated_ssh_channel", ssh_channel_translate.createModule());
-    connection_progress_preview.root_module.addSystemFrameworkPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks" });
-    connection_progress_preview.root_module.addSystemIncludePath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include" });
-    connection_progress_preview.root_module.addLibraryPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib" });
+    connection_progress_preview.root_module.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "System/Library/Frameworks" }) });
+    connection_progress_preview.root_module.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/include" }) });
+    connection_progress_preview.root_module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/lib" }) });
     b.step("connection-progress-preview", "Build isolated production connection progress view").dependOn(&b.addInstallArtifact(connection_progress_preview, .{}).step);
 
     const events_preview = b.addExecutable(.{ .name = "transfer-events-preview", .root_module = b.createModule(.{ .root_source_file = b.path("src/transfer_events_native_fixture.zig"), .target = target, .optimize = optimize }) });
     zenit.attach(zenit_dep, events_preview);
-    events_preview.root_module.addSystemFrameworkPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks" });
-    events_preview.root_module.addSystemIncludePath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include" });
-    events_preview.root_module.addLibraryPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib" });
+    events_preview.root_module.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "System/Library/Frameworks" }) });
+    events_preview.root_module.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/include" }) });
+    events_preview.root_module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/lib" }) });
     events_preview.root_module.addImport("icon_ir", zenit_dep.module("icon_ir"));
     b.step("transfer-events-preview", "Build isolated native transfer event acceptance fixture").dependOn(&b.addInstallArtifact(events_preview, .{}).step);
 
     const conflict_preview = b.addExecutable(.{ .name = "transfer-conflict-preview", .root_module = b.createModule(.{ .root_source_file = b.path("src/transfer_conflict_native_fixture.zig"), .target = target, .optimize = optimize }) });
     zenit.attach(zenit_dep, conflict_preview);
-    conflict_preview.root_module.addSystemFrameworkPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks" });
-    conflict_preview.root_module.addSystemIncludePath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include" });
-    conflict_preview.root_module.addLibraryPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib" });
+    conflict_preview.root_module.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "System/Library/Frameworks" }) });
+    conflict_preview.root_module.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/include" }) });
+    conflict_preview.root_module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/lib" }) });
     conflict_preview.root_module.addImport("icon_ir", zenit_dep.module("icon_ir"));
     b.step("transfer-conflict-preview", "Build isolated native transfer conflict acceptance fixture").dependOn(&b.addInstallArtifact(conflict_preview, .{}).step);
 
@@ -362,9 +369,9 @@ pub fn build(b: *std.Build) void {
     transfer_controls_options.addOption([]const u8, "presentation", b.option([]const u8, "transfer-preview-presentation", "global_popover, session_popover or session_tray") orelse "global_popover");
     transfer_controls_preview.root_module.addOptions("preview_options", transfer_controls_options);
     zenit.attach(zenit_dep, transfer_controls_preview);
-    transfer_controls_preview.root_module.addSystemFrameworkPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks" });
-    transfer_controls_preview.root_module.addSystemIncludePath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include" });
-    transfer_controls_preview.root_module.addLibraryPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib" });
+    transfer_controls_preview.root_module.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "System/Library/Frameworks" }) });
+    transfer_controls_preview.root_module.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/include" }) });
+    transfer_controls_preview.root_module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/lib" }) });
     transfer_controls_preview.root_module.addImport("icon_ir", zenit_dep.module("icon_ir"));
     b.step("transfer-controls-preview", "Build shared Figma transfer cards and close-control acceptance fixture").dependOn(&b.addInstallArtifact(transfer_controls_preview, .{}).step);
 
@@ -388,10 +395,10 @@ pub fn build(b: *std.Build) void {
     notes_pdf_tests.root_module.addCSourceFile(.{ .file = b.path("src/platform/macos_notes_math.m"), .flags = &.{"-fobjc-arc"} });
     notes_pdf_tests.root_module.addCSourceFile(.{ .file = b.path("e2e/notes_pdf_native_fixture.m"), .flags = &.{"-fobjc-arc"} });
     for ([_][]const u8{ "Foundation", "PDFKit", "ImageIO" }) |fw| notes_pdf_tests.root_module.linkFramework(fw, .{});
-    const sdk = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk";
-    notes_pdf_tests.root_module.addSystemFrameworkPath(.{ .cwd_relative = sdk ++ "/System/Library/Frameworks" });
-    notes_pdf_tests.root_module.addSystemIncludePath(.{ .cwd_relative = sdk ++ "/usr/include" });
-    notes_pdf_tests.root_module.addLibraryPath(.{ .cwd_relative = sdk ++ "/usr/lib" });
+    const sdk = macos_sdk;
+    notes_pdf_tests.root_module.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "System/Library/Frameworks" }) });
+    notes_pdf_tests.root_module.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr/include" }) });
+    notes_pdf_tests.root_module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr/lib" }) });
     b.step("test-notes-pdf", "Check native Note PDF layout and text selection in memory").dependOn(&b.addRunArtifact(notes_pdf_tests).step);
 
     const root_test_filter = b.option([]const u8, "test-filter", "Run only matching unit and contract tests");
@@ -426,7 +433,7 @@ pub fn build(b: *std.Build) void {
     tests.root_module.linkSystemLibrary("z", .{});
     addUrlFetchFrameworks(tests.root_module);
 
-    addCoreTextBridgeForTest(zenit_dep, tests);
+    addCoreTextBridgeForTest(b, zenit_dep, tests, macos_sdk);
     addNativeFilePanels(b, tests.root_module);
     addBmcNative(b, tests.root_module);
     addWebNative(b, tests.root_module, true, false);
@@ -458,7 +465,7 @@ pub fn build(b: *std.Build) void {
     bmc_tests.root_module.linkSystemLibrary("ghostty-vt", .{});
     bmc_tests.root_module.linkSystemLibrary("curl", .{});
     bmc_tests.root_module.linkFramework("JavaScriptCore", .{});
-    addCoreTextBridgeForTest(zenit_dep, bmc_tests);
+    addCoreTextBridgeForTest(b, zenit_dep, bmc_tests, macos_sdk);
     addNativeFilePanels(b, bmc_tests.root_module);
     addBmcNative(b, bmc_tests.root_module);
     addWebNative(b, bmc_tests.root_module, true, false);
@@ -472,7 +479,7 @@ pub fn build(b: *std.Build) void {
     }) });
     web_tests.root_module.link_libc = true;
     web_tests.root_module.linkSystemLibrary("icucore", .{});
-    web_tests.root_module.addLibraryPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib" });
+    web_tests.root_module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/lib" }) });
     const web_test_run = b.addRunArtifact(web_tests);
     b.step("test-web", "Run isolated web connection contracts").dependOn(&web_test_run.step);
 
@@ -573,8 +580,8 @@ pub fn build(b: *std.Build) void {
         local_tests.root_module.addCSourceFile(.{ .file = b.path("src/local/darwin_process.c"), .flags = &.{"-std=c11"} });
         local_tests.root_module.addCSourceFile(.{ .file = b.path("src/local/trusted_edit_native.c"), .flags = &.{"-std=c11"} });
         local_tests.root_module.addCSourceFile(.{ .file = b.path("src/local/secret_native.c"), .flags = &.{"-std=c11"} });
-        local_tests.root_module.addSystemIncludePath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include" });
-        local_tests.root_module.addLibraryPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib" });
+        local_tests.root_module.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/include" }) });
+        local_tests.root_module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/lib" }) });
         local_tests.root_module.link_libc = true;
         if (std.mem.eql(u8, source, "src/terminal_controller_tests.zig") or std.mem.eql(u8, source, "src/local_adapter_tests.zig") or std.mem.eql(u8, source, "src/local_trusted_edit_tests.zig") or std.mem.eql(u8, source, "src/terminal_execution_tests.zig")) {
             // SessionHost's registry now contains public UI/service contracts.
@@ -594,7 +601,7 @@ pub fn build(b: *std.Build) void {
             local_tests.step.dependOn(&verify_ssh.step);
             local_tests.root_module.linkSystemLibrary("mbedcrypto", .{});
             local_tests.root_module.linkSystemLibrary("z", .{});
-            addCoreTextBridgeForTest(zenit_dep, local_tests);
+            addCoreTextBridgeForTest(b, zenit_dep, local_tests, macos_sdk);
             addNativeFilePanels(b, local_tests.root_module);
             addBmcNative(b, local_tests.root_module);
             addWebNative(b, local_tests.root_module, true, false);
@@ -635,9 +642,9 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     }) });
     zenit.attach(zenit_dep, notification_preview);
-    notification_preview.root_module.addSystemFrameworkPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks" });
-    notification_preview.root_module.addSystemIncludePath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include" });
-    notification_preview.root_module.addLibraryPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib" });
+    notification_preview.root_module.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "System/Library/Frameworks" }) });
+    notification_preview.root_module.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/include" }) });
+    notification_preview.root_module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/lib" }) });
     b.step("test-notification-preview", "Build isolated native notification acceptance fixture").dependOn(&b.addInstallArtifact(notification_preview, .{}).step);
     const web_surface_preview = b.addExecutable(.{ .name = "web-surface-preview", .root_module = b.createModule(.{
         .root_source_file = b.path("src/web_surface_preview_runner.zig"),
@@ -646,9 +653,9 @@ pub fn build(b: *std.Build) void {
     }) });
     zenit.attach(zenit_dep, web_surface_preview);
     addWebNative(b, web_surface_preview.root_module, false, false);
-    web_surface_preview.root_module.addSystemFrameworkPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks" });
-    web_surface_preview.root_module.addSystemIncludePath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include" });
-    web_surface_preview.root_module.addLibraryPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib" });
+    web_surface_preview.root_module.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "System/Library/Frameworks" }) });
+    web_surface_preview.root_module.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/include" }) });
+    web_surface_preview.root_module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/lib" }) });
     b.step("web-surface-preview", "Build the isolated Zenit and WKWebView surface fixture").dependOn(&b.addInstallArtifact(web_surface_preview, .{}).step);
 
     const bmc_preview = b.addExecutable(.{ .name = "bmc-kvm-preview", .root_module = b.createModule(.{ .root_source_file = b.path("src/bmc_kvm_preview_runner.zig"), .target = target, .optimize = optimize }) });
@@ -660,9 +667,9 @@ pub fn build(b: *std.Build) void {
     bmc_preview.root_module.addImport("generated_ssh_channel", ssh_channel_translate.createModule());
     bmc_preview.root_module.addImport("generated_ghostty_vt", ghostty_translate.createModule());
     addBmcNative(b, bmc_preview.root_module);
-    bmc_preview.root_module.addSystemFrameworkPath(.{ .cwd_relative = "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/System/Library/Frameworks" });
-    bmc_preview.root_module.addSystemIncludePath(.{ .cwd_relative = "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include" });
-    bmc_preview.root_module.addLibraryPath(.{ .cwd_relative = "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/lib" });
+    bmc_preview.root_module.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "System/Library/Frameworks" }) });
+    bmc_preview.root_module.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/include" }) });
+    bmc_preview.root_module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/lib" }) });
     b.step("bmc-kvm-preview", "Build the native KVM renderer acceptance fixture").dependOn(&b.addInstallArtifact(bmc_preview, .{}).step);
     const bmc_live = b.addExecutable(.{ .name = "bmc-live-readonly", .root_module = b.createModule(.{ .root_source_file = b.path("src/bmc_live_readonly_runner.zig"), .target = target, .optimize = optimize }) });
     zenit.attach(zenit_dep, bmc_live);
@@ -679,9 +686,9 @@ pub fn build(b: *std.Build) void {
     bmc_live.root_module.linkSystemLibrary("ssh2", .{});
     bmc_live.root_module.linkSystemLibrary("ghostty-vt", .{});
     addBmcNative(b, bmc_live.root_module);
-    bmc_live.root_module.addSystemFrameworkPath(.{ .cwd_relative = "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/System/Library/Frameworks" });
-    bmc_live.root_module.addSystemIncludePath(.{ .cwd_relative = "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/include" });
-    bmc_live.root_module.addLibraryPath(.{ .cwd_relative = "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/lib" });
+    bmc_live.root_module.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "System/Library/Frameworks" }) });
+    bmc_live.root_module.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/include" }) });
+    bmc_live.root_module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/lib" }) });
     b.step("bmc-live-readonly", "Build the stdin-only read-only native BMC acceptance runner").dependOn(&b.addInstallArtifact(bmc_live, .{}).step);
     for ([_][]const u8{ "host-approval", "task-finish", "execution-result", "inventory-grant", "close-confirmation", "ai-empty-recent", "ai-recovery", "composer-interaction", "button-policy" }, [_][]const u8{ "src/host_approval_preview_runner.zig", "src/task_finish_preview_runner.zig", "src/execution_result_preview_runner.zig", "src/inventory_grant_preview_runner.zig", "src/ai_close_confirmation_preview_runner.zig", "src/ai_empty_recent_preview_runner.zig", "src/ai_recovery_preview_runner.zig", "src/composer_interaction_preview_runner.zig", "src/button_policy_preview_runner.zig" }) |name, source| {
         const preview = b.addExecutable(.{ .name = b.fmt("{s}-preview", .{name}), .root_module = b.createModule(.{ .root_source_file = b.path(source), .target = target, .optimize = optimize }) });
@@ -693,9 +700,9 @@ pub fn build(b: *std.Build) void {
             preview.root_module.addCSourceFile(.{ .file = b.path("src/platform/ui_fonts.m"), .flags = &.{} });
         }
         if (std.mem.eql(u8, name, "ai-empty-recent")) preview.root_module.addAnonymousImport("app_icon_assets", .{ .root_source_file = b.path("assets/macos/icons.zig") });
-        preview.root_module.addSystemFrameworkPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks" });
-        preview.root_module.addSystemIncludePath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include" });
-        preview.root_module.addLibraryPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib" });
+        preview.root_module.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "System/Library/Frameworks" }) });
+        preview.root_module.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/include" }) });
+        preview.root_module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/lib" }) });
         b.step(b.fmt("{s}-preview", .{name}), b.fmt("Build isolated production {s} UI acceptance window", .{name})).dependOn(&b.addInstallArtifact(preview, .{}).step);
     }
 
@@ -705,7 +712,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     }) });
     font_tests.root_module.addImport("zenit_app", zenit_dep.module("zenit_app"));
-    addCoreTextBridgeForTest(zenit_dep, font_tests);
+    addCoreTextBridgeForTest(b, zenit_dep, font_tests, macos_sdk);
     font_tests.root_module.addAnonymousImport("ui_font_assets", .{ .root_source_file = b.path("assets/fonts/native.zig") });
     font_tests.root_module.addCSourceFile(.{ .file = b.path("src/platform/ui_fonts.m"), .flags = &.{} });
     b.step("test-font", "Resolve appearance fonts and verify actual native metrics without windows").dependOn(&b.addRunArtifact(font_tests).step);
@@ -738,7 +745,7 @@ pub fn build(b: *std.Build) void {
     appearance_tests.root_module.linkSystemLibrary("mbedcrypto", .{});
     appearance_tests.root_module.linkSystemLibrary("z", .{});
 
-    addCoreTextBridgeForTest(zenit_dep, appearance_tests);
+    addCoreTextBridgeForTest(b, zenit_dep, appearance_tests, macos_sdk);
     addNativeFilePanels(b, appearance_tests.root_module);
     addBmcNative(b, appearance_tests.root_module);
     addWebNative(b, appearance_tests.root_module, true, false);
@@ -749,9 +756,9 @@ pub fn build(b: *std.Build) void {
     for ([_][]const u8{ "CoreFoundation", "ImageIO", "CoreGraphics" }) |framework| {
         appearance_tests.root_module.linkFramework(framework, .{});
     }
-    appearance_tests.root_module.addSystemFrameworkPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks" });
-    appearance_tests.root_module.addSystemIncludePath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include" });
-    appearance_tests.root_module.addLibraryPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib" });
+    appearance_tests.root_module.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "System/Library/Frameworks" }) });
+    appearance_tests.root_module.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/include" }) });
+    appearance_tests.root_module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/lib" }) });
     // Appearance imports collect headless terminal integration tests too. Keep
     // their private shell modules beside the runner, as for root/UI tests.
     const appearance_test_files = b.addWriteFiles();
@@ -795,7 +802,7 @@ pub fn build(b: *std.Build) void {
     ui_tests.root_module.linkSystemLibrary("mbedcrypto", .{});
     ui_tests.root_module.linkSystemLibrary("z", .{});
 
-    addCoreTextBridgeForTest(zenit_dep, ui_tests);
+    addCoreTextBridgeForTest(b, zenit_dep, ui_tests, macos_sdk);
     addNativeFilePanels(b, ui_tests.root_module);
     addBmcNative(b, ui_tests.root_module);
     addWebNative(b, ui_tests.root_module, true, false);
@@ -841,7 +848,7 @@ pub fn build(b: *std.Build) void {
     plugin_tests.step.dependOn(&verify_ssh.step);
     plugin_tests.root_module.linkSystemLibrary("mbedcrypto", .{});
     plugin_tests.root_module.linkSystemLibrary("z", .{});
-    addCoreTextBridgeForTest(zenit_dep, plugin_tests);
+    addCoreTextBridgeForTest(b, zenit_dep, plugin_tests, macos_sdk);
     addNativeFilePanels(b, plugin_tests.root_module);
     addBmcNative(b, plugin_tests.root_module);
     plugin_tests.root_module.addCSourceFile(.{ .file = zenit_dep.path("native/macos/metal_bridge.m"), .flags = &.{"-fobjc-arc"} });
@@ -862,8 +869,8 @@ pub fn build(b: *std.Build) void {
     transport_runner.root_module.addCSourceFiles(.{ .files = &.{ "src/proto/ssh/libssh2_channel_shim.c", "src/proto/ssh/libssh2_session_shim.c" }, .flags = &.{"-std=c11"} });
     transport_runner.root_module.addLibraryPath(b.path("vendor/libssh2/src/.libs"));
     transport_runner.root_module.addLibraryPath(b.path("vendor/mbedtls/library"));
-    transport_runner.root_module.addSystemIncludePath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include" });
-    transport_runner.root_module.addLibraryPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib" });
+    transport_runner.root_module.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/include" }) });
+    transport_runner.root_module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/lib" }) });
     transport_runner.root_module.linkSystemLibrary("ssh2", .{});
     transport_runner.step.dependOn(&verify_ssh.step);
     transport_runner.root_module.linkSystemLibrary("mbedcrypto", .{});
@@ -894,8 +901,8 @@ pub fn build(b: *std.Build) void {
         runner.root_module.linkSystemLibrary("ssh2", .{});
         runner.root_module.linkSystemLibrary("mbedcrypto", .{});
         runner.root_module.linkSystemLibrary("z", .{});
-        runner.root_module.addSystemIncludePath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include" });
-        runner.root_module.addLibraryPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib" });
+        runner.root_module.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/include" }) });
+        runner.root_module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/lib" }) });
         runner.root_module.link_libc = true;
         hardening.dependOn(&b.addInstallArtifact(runner, .{}).step);
         if (std.mem.eql(u8, spec.name, "ssh-exec-service-runner")) b.step("ssh-exec-acceptance", "Build isolated SSH exec stdin and lifecycle acceptance runner").dependOn(&b.addInstallArtifact(runner, .{}).step);
@@ -936,13 +943,13 @@ pub fn build(b: *std.Build) void {
         fixed_forward_runner.root_module.addCSourceFiles(.{ .files = &.{ "src/proto/ssh/libssh2_channel_shim.c", "src/proto/ssh/libssh2_session_shim.c" }, .flags = &.{"-std=c11"} });
         fixed_forward_runner.root_module.addLibraryPath(b.path("vendor/libssh2/src/.libs"));
         fixed_forward_runner.root_module.addLibraryPath(b.path("vendor/mbedtls/library"));
-        fixed_forward_runner.root_module.addSystemIncludePath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include" });
-        fixed_forward_runner.root_module.addLibraryPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib" });
+        fixed_forward_runner.root_module.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/include" }) });
+        fixed_forward_runner.root_module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/lib" }) });
         fixed_forward_runner.root_module.linkSystemLibrary("ssh2", .{});
         fixed_forward_runner.step.dependOn(&verify_ssh.step);
         fixed_forward_runner.root_module.linkSystemLibrary("mbedcrypto", .{});
         fixed_forward_runner.root_module.linkSystemLibrary("z", .{});
-        addCoreTextBridgeForTest(zenit_dep, fixed_forward_runner);
+        addCoreTextBridgeForTest(b, zenit_dep, fixed_forward_runner, macos_sdk);
         addBmcNative(b, fixed_forward_runner.root_module);
         if (std.mem.eql(u8, runner.name, "ssh-disconnect-runner") or std.mem.eql(u8, runner.name, "ssh-bootstrap-runner") or std.mem.eql(u8, runner.name, "ssh-shell-execution-runner") or std.mem.eql(u8, runner.name, "ssh-reconnect-loopback-runner") or std.mem.eql(u8, runner.name, "ssh-shared-connection-runner") or std.mem.eql(u8, runner.name, "socks-worker-host-runner") or std.mem.eql(u8, runner.name, "forward-load-runner")) {
             fixed_forward_runner.root_module.linkSystemLibrary("curl", .{});
@@ -986,7 +993,7 @@ pub fn build(b: *std.Build) void {
     forward_preview.step.dependOn(&verify_ssh.step);
     forward_preview.root_module.linkSystemLibrary("mbedcrypto", .{});
     forward_preview.root_module.linkSystemLibrary("z", .{});
-    forward_preview.root_module.addLibraryPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib" });
+    forward_preview.root_module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/lib" }) });
     b.step("forward-config-preview", "Build isolated actual native forwarding config for click acceptance").dependOn(&b.addInstallArtifact(forward_preview, .{}).step);
 
     const gateway_tests = b.addTest(.{ .filters = &.{"API2 LIVE"}, .root_module = b.createModule(.{
@@ -996,9 +1003,9 @@ pub fn build(b: *std.Build) void {
     }) });
     gateway_tests.root_module.link_libc = true;
     for ([_][]const u8{ "CoreFoundation", "ImageIO", "CoreGraphics" }) |framework| gateway_tests.root_module.linkFramework(framework, .{});
-    gateway_tests.root_module.addSystemFrameworkPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks" });
-    gateway_tests.root_module.addSystemIncludePath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include" });
-    gateway_tests.root_module.addLibraryPath(.{ .cwd_relative = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib" });
+    gateway_tests.root_module.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "System/Library/Frameworks" }) });
+    gateway_tests.root_module.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/include" }) });
+    gateway_tests.root_module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ macos_sdk, "usr/lib" }) });
     const run_gateway_tests = b.addRunArtifact(gateway_tests);
     // Endpoint/model/opt-in are supplied at execution time; a cached success
     // from another environment is never evidence of a live gateway run.
@@ -1036,7 +1043,28 @@ fn addNativeNotesPdf(b: *std.Build, module: *std.Build.Module) void {
     for ([_][]const u8{ "CoreFoundation", "CoreText", "CoreGraphics" }) |fw| module.linkFramework(fw, .{});
 }
 
-fn addCoreTextBridgeForTest(zenit_dep: *std.Build.Dependency, exe: *std.Build.Step.Compile) void {
+fn resolveMacOsSdk(b: *std.Build) []const u8 {
+    // Do not poison the build cache for SDK discovery; xcrun tracks the active
+    // developer directory deterministically without wall-clock or git volatility.
+    const detected = switch (b.runFallible(&.{ "xcrun", "--sdk", "macosx", "--show-sdk-path" }, .{ .stderr_behavior = .ignore })) {
+        .success => |stdout| std.mem.trim(u8, stdout, " \t\r\n"),
+        else => "",
+    };
+    if (detected.len != 0) return detected;
+    const xcode_sdk = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk";
+    if (std.Io.Dir.accessAbsolute(b.graph.io, xcode_sdk, .{})) |_| return xcode_sdk else |_| {}
+    return "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk";
+}
+
+fn addMacOsSdkPaths(b: *std.Build, module: *std.Build.Module, sdk: []const u8, include_frameworks: bool) void {
+    if (include_frameworks) {
+        module.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "System/Library/Frameworks" }) });
+    }
+    module.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr/include" }) });
+    module.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr/lib" }) });
+}
+
+fn addCoreTextBridgeForTest(b: *std.Build, zenit_dep: *std.Build.Dependency, exe: *std.Build.Step.Compile, sdk: []const u8) void {
     exe.root_module.addCSourceFile(.{
         .file = zenit_dep.path("native/macos/coretext_bridge.m"),
         .flags = &.{"-fobjc-arc"},
@@ -1044,11 +1072,7 @@ fn addCoreTextBridgeForTest(zenit_dep: *std.Build.Dependency, exe: *std.Build.St
     for ([_][]const u8{ "CoreText", "CoreGraphics", "CoreFoundation", "CFNetwork", "Foundation", "ImageIO" }) |fw| {
         exe.root_module.linkFramework(fw, .{});
     }
-    const sdk = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk";
-    exe.root_module.addSystemFrameworkPath(.{ .cwd_relative = sdk ++ "/System/Library/Frameworks" });
-    exe.root_module.addSystemIncludePath(.{ .cwd_relative = sdk ++ "/usr/include" });
-    // libobjc.A.tbd 的解析需要 SDK 的 usr/lib 在搜索路径（与 exe/mockup 同款）。
-    exe.root_module.addLibraryPath(.{ .cwd_relative = sdk ++ "/usr/lib" });
+    addMacOsSdkPaths(b, exe.root_module, sdk, true);
     exe.root_module.link_libc = true;
 }
 

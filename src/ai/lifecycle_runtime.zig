@@ -4,6 +4,7 @@ const std = @import("std");
 const host = @import("host_tools.zig");
 const tools = @import("host_lifecycle.zig");
 const identity = @import("../host/identity.zig");
+const UnfairMutex = @import("../host/unfair_mutex.zig").UnfairMutex;
 const journal = @import("lifecycle_journal.zig");
 const provider = @import("provider.zig");
 const approvals = @import("host_approval.zig");
@@ -14,13 +15,13 @@ pub const bootstrap_product = @import("ssh_bootstrap_product.zig");
 /// Configuration is acquired without disk IO. Every window with the same
 /// absolute data-root/path receives this same owner, journal and IO mutex.
 pub const JournalConfig = struct { data_root: []const u8, path: []const u8 = "ai/lifecycle.json", dir: ?std.Io.Dir = null, io: ?std.Io = null };
-var registry_mutex: std.atomic.Mutex = .unlocked;
+var registry_mutex: UnfairMutex = .unlocked;
 var owners: [8]?*ProcessJournal = @splat(null);
-fn lock(mutex: *std.atomic.Mutex) void {
-    while (!mutex.tryLock()) std.atomic.spinLoopHint();
+fn lock(mutex: *UnfairMutex) void {
+    mutex.lock();
 }
 pub const ProcessJournal = struct {
-    mutex: std.atomic.Mutex = .unlocked,
+    mutex: UnfairMutex = .unlocked,
     scope_key: []u8,
     data_root: []u8,
     path: []u8,

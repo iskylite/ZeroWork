@@ -1,5 +1,6 @@
 const std = @import("std");
 const record_identity = @import("../host/identity.zig");
+const UnfairMutex = @import("../host/unfair_mutex.zig").UnfairMutex;
 pub const manifest = @import("recording_manifest.zig");
 
 // Archive readers and retention/explicit cleanup use the same path gate. The
@@ -7,16 +8,16 @@ pub const manifest = @import("recording_manifest.zig");
 // two isolated application instances never share a lease.
 const Reference = struct { key: []u8, token: u64, readers: usize, removing: bool };
 var references: std.ArrayList(Reference) = .empty;
-var reference_mutex: std.atomic.Mutex = .unlocked;
+var reference_mutex: UnfairMutex = .unlocked;
 var next_reference_token: u64 = 1;
-var index_mutex: std.atomic.Mutex = .unlocked;
+var index_mutex: UnfairMutex = .unlocked;
 
 fn lockIndex() void {
-    while (!index_mutex.tryLock()) std.atomic.spinLoopHint();
+    index_mutex.lock();
 }
 
 fn lockReferences() void {
-    while (!reference_mutex.tryLock()) std.atomic.spinLoopHint();
+    reference_mutex.lock();
 }
 fn referenceKey(allocator: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, path: []const u8) ![]u8 {
     try validatePath(path);
@@ -1118,10 +1119,10 @@ test "archive legacy keys are stable and never expose exact execution ranges" {
 // The data-scope lock already excludes other application writers for this root.
 var active_records: [4096][32]u8 = undefined;
 var active_record_count: usize = 0;
-var active_record_mutex: std.atomic.Mutex = .unlocked;
+var active_record_mutex: UnfairMutex = .unlocked;
 pub fn setActiveRecord(key: []const u8, active: bool) !void {
     if (key.len != 32) return error.InvalidArchiveKey;
-    while (!active_record_mutex.tryLock()) std.atomic.spinLoopHint();
+    active_record_mutex.lock();
     defer active_record_mutex.unlock();
     for (active_records[0..active_record_count], 0..) |existing, index| if (std.mem.eql(u8, &existing, key)) {
         if (!active) {
@@ -1136,7 +1137,7 @@ pub fn setActiveRecord(key: []const u8, active: bool) !void {
     active_record_count += 1;
 }
 fn isActiveRecord(key: []const u8) bool {
-    while (!active_record_mutex.tryLock()) std.atomic.spinLoopHint();
+    active_record_mutex.lock();
     defer active_record_mutex.unlock();
     for (active_records[0..active_record_count]) |existing| if (std.mem.eql(u8, &existing, key)) return true;
     return false;

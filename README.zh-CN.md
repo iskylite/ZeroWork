@@ -10,11 +10,11 @@ ZeroWork 是面向 Apple Silicon Mac 的 SSH 终端，架构定义见 [总体架
 
 ## 当前基线
 
-最新正式版为 **[0.8.4](https://github.com/iskylite/ZeroWork/releases/tag/v0.8.4)（插件宿主 API 2）**。实现与交互契约见[设计路线](docs/DESIGN/README.md)、[AI 会话执行设计](docs/DESIGN/V0.2.6_AI_SESSION_EXECUTION.md)及[界面设计说明](docs/UI_V4/README.md)；构建与验证命令见[开发手册](docs/GUIDES/DEVELOPMENT.md)。
+最新正式版为 **[0.8.5](https://github.com/iskylite/ZeroWork/releases/tag/v0.8.5)（插件宿主 API 2）**。实现与交互契约见[设计路线](docs/DESIGN/README.md)、[AI 会话执行设计](docs/DESIGN/V0.2.6_AI_SESSION_EXECUTION.md)及[界面设计说明](docs/UI_V4/README.md)；构建与验证命令见[开发手册](docs/GUIDES/DEVELOPMENT.md)。
 
 AI 助手等待用户确认、选择运行方式或授权范围时持续等待，直到用户决定或取消；等待期间暂停自动执行时间预算。原生敏感输入不设用户填写期限。网络、命令执行及提交后的传输超时保持独立。
 
-当前动态插件工具的操作历史在每个应用进程内最多保留 128 条记录，按目标会话计数。达到上限后，新操作会在审批和派发前被拒绝；需正常退出并重新启动应用后继续。历史不会自动驱逐，以保留未知结果及尚未释放资源的操作事实。
+当前动态插件工具的操作历史在每个应用进程内维护 `OperationStore` 保留窗口（默认 `1024` 条）：达到上限时会优先自动清理已完成且已释放资源的历史记录，同时永久保留 `outcome_unknown`、未释放资源以及已关闭会话的操作事实，不再因达到旧的 128 条上限而拒绝新操作或要求重启应用。
 
 - 项目使用 Zig 0.17.0（本地通过 zvm 管理），目标固定为 arm64、macOS 13 或更新版本。
 - P0 配置模型及严格子集 TOML 加载器。

@@ -54,6 +54,7 @@ pub const Client = struct {
     catalog_arena: std.heap.ArenaAllocator,
     server: config.Server,
     process: ?*anyopaque = null,
+    program_fingerprint: ?@import("local_sandbox_policy.zig").ProgramFingerprint = null,
     session_id: [512]u8 = @splat(0),
     sequence: u64 = 1,
     negotiated_version: []const u8 = version,
@@ -143,9 +144,17 @@ pub const Client = struct {
         if (self.closed) return error.McpSessionClosed;
         if (self.process != null or self.server.transport == .http) return;
         const a = self.arena.allocator();
-        const args = try a.allocSentinel(?[*:0]const u8, self.server.args.len + 1, null);
-        args[0] = (try a.dupeSentinel(u8, self.server.program, 0)).ptr;
-        for (self.server.args, 1..) |arg, i| args[i] = (try a.dupeSentinel(u8, arg, 0)).ptr;
+        const helper_path: ?[]u8 = if (self.server.sandbox_required)
+            @import("../sandbox/runner_probe.zig").resolveVerifiedHelper(a) orelse return error.SandboxUnavailable
+        else
+            null;
+        const sandbox = @import("local_sandbox_policy.zig");
+        const fingerprint = try sandbox.ProgramFingerprint.capturePosix(self.server.program);
+        if (self.program_fingerprint) |prior| {
+            if (!prior.eql(fingerprint)) return error.McpProgramChanged;
+        } else {
+            self.program_fingerprint = fingerprint;
+        }
         const environment = try a.allocSentinel(?[*:0]const u8, self.server.environment.len + 2, null);
         var used: usize = 0;
         inline for (.{ "PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LANG=en_US.UTF-8" }) |fallback| {
@@ -163,6 +172,20 @@ pub const Client = struct {
             used += 1;
         }
         environment[used] = null;
+        if (helper_path) |helper| {
+            const args = try a.allocSentinel(?[*:0]const u8, self.server.args.len + 4, null);
+            const helper_z = try a.dupeSentinel(u8, helper, 0);
+            args[0] = helper_z.ptr;
+            args[1] = "--exec";
+            args[2] = (try a.dupeSentinel(u8, self.server.program, 0)).ptr;
+            args[3] = "--";
+            for (self.server.args, 4..) |arg, i| args[i] = (try a.dupeSentinel(u8, arg, 0)).ptr;
+            self.process = zw_mcp_start(helper_z, args, environment, try a.dupeSentinel(u8, self.server.cwd, 0)) orelse return error.McpProcessStartFailed;
+            return;
+        }
+        const args = try a.allocSentinel(?[*:0]const u8, self.server.args.len + 1, null);
+        args[0] = (try a.dupeSentinel(u8, self.server.program, 0)).ptr;
+        for (self.server.args, 1..) |arg, i| args[i] = (try a.dupeSentinel(u8, arg, 0)).ptr;
         self.process = zw_mcp_start((try a.dupeSentinel(u8, self.server.program, 0)), args, environment, try a.dupeSentinel(u8, self.server.cwd, 0)) orelse return error.McpProcessStartFailed;
     }
     fn notify(self: *Client, value: anytype, cancel: ?*Provider.CancelToken) !void {
@@ -178,6 +201,7 @@ pub const Client = struct {
         }
     }
     fn code(result: c_int) !void {
+        if (result == -4) return error.McpEndpointDenied;
         if (result == -3) return error.Cancelled;
         if (result == -2) return error.McpTimeout;
         if (result < 0) return error.McpTransportFailure;
@@ -239,6 +263,18 @@ pub const Client = struct {
         }
     };
     fn http(self: *Client, method: [:0]const u8, body: []const u8, request_id: ?u64, cancel: ?*Provider.CancelToken, timeout: u32) ![]u8 {
+        const sandbox = @import("local_sandbox_policy.zig");
+        const effective_class: sandbox.AddressClass = switch (self.server.address_class) {
+            .public => blk: {
+                const uri = std.Uri.parse(self.server.endpoint) catch return error.McpEndpointDenied;
+                const host_name = if (uri.host) |h| h.percent_encoded else return error.McpEndpointDenied;
+                if (std.ascii.eqlIgnoreCase(uri.scheme, "http") and sandbox.isLoopbackHost(host_name)) break :blk .explicit_loopback;
+                break :blk .public;
+            },
+            .approved_private => .approved_private,
+            .explicit_loopback => .explicit_loopback,
+        };
+        try sandbox.validateEndpointUrl(self.server.endpoint, effective_class);
         var arena = std.heap.ArenaAllocator.init(self.allocator);
         defer arena.deinit();
         const a = arena.allocator();
@@ -1065,4 +1101,25 @@ test "v0.4 extensions modern subscriptions enforce acknowledgement correlation a
     try std.testing.expectError(error.InvalidMcpSubscription, client.message("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/resources/updated\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/subscriptionId\":7},\"uri\":\"test://unselected\"}}", 0, null));
     try std.testing.expectError(error.InvalidMcpServerRequest, client.message("{\"jsonrpc\":\"2.0\",\"id\":99,\"method\":\"roots/list\"}", 0, null));
     try std.testing.expectError(error.InvalidMcpSubscription, client.message(ack, 0, null));
+}
+
+test "v0.8.1 sandbox gate blocks unisolated stdio MCP and detects binary replacement" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "fake-mcp", .data = "#!/bin/sh\n" });
+    const path = try tmp.dir.realPathFileAlloc(io, "fake-mcp", a);
+    defer a.free(path);
+
+    var gated = try Client.init(a, .{ .id = "gated-mcp", .name = "Gated", .program = path, .sandbox_required = true });
+    defer gated.deinit();
+    try std.testing.expectError(error.SandboxUnavailable, gated.start());
+
+    var client = try Client.init(a, .{ .id = "fp-mcp", .name = "Fingerprinted", .program = path });
+    defer client.deinit();
+    const sandbox = @import("local_sandbox_policy.zig");
+    client.program_fingerprint = try sandbox.ProgramFingerprint.capturePosix(path);
+    try tmp.dir.writeFile(io, .{ .sub_path = "fake-mcp", .data = "#!/bin/sh\necho changed\n" });
+    try std.testing.expectError(error.McpProgramChanged, client.start());
 }

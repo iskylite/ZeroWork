@@ -18,6 +18,7 @@ const CheckpointController = @import("checkpoint_controller.zig").Controller;
 const SshExecBridge = @import("../proto/ssh/exec_bridge.zig").SshExecBridge;
 const SharedTransfer = @import("../proto/ssh/shared_transfer_service.zig").Service;
 const identity = @import("../host/identity.zig");
+const UnfairMutex = @import("../host/unfair_mutex.zig").UnfairMutex;
 const manifest = @import("recording_manifest.zig");
 const Bootstrap = @import("../proto/ssh/bootstrap.zig");
 const ExecutionProtocol = @import("../local/execution.zig");
@@ -122,7 +123,7 @@ fn encodeStartupInput(allocator: std.mem.Allocator, commands: []const []const u8
 /// Owns the concrete single-hop SSH → VT → UI worker resources.
 pub const SshWorker = struct {
     allocator: std.mem.Allocator,
-    execution_mutex: std.atomic.Mutex = .unlocked,
+    execution_mutex: UnfairMutex = .unlocked,
     execution: ?ExecutionProtocol.Bridge = null,
     shell_execution: ?ShellExecution.Bridge = null,
     shell_attach_active: bool = false,
@@ -215,7 +216,7 @@ pub const SshWorker = struct {
     shell_close_for_transfers: std.atomic.Value(bool) = .init(false),
     shell_exit_code: ?i32 = null,
 
-    native_mutex: std.atomic.Mutex = .unlocked,
+    native_mutex: UnfairMutex = .unlocked,
     rebuilding: std.atomic.Value(bool) = .init(false),
     shared_connection: ?*@import("shared_ssh_connection.zig").Connection = null,
     shared_close_registered: bool = false,
@@ -280,7 +281,7 @@ pub const SshWorker = struct {
         return group.lease();
     }
     fn lockNative(self: *SshWorker) void {
-        while (!self.native_mutex.tryLock()) std.atomic.spinLoopHint();
+        self.native_mutex.lock();
         if (self.shared_connection) |group| group.lock();
     }
     fn unlockNative(self: *SshWorker) void {
@@ -623,7 +624,7 @@ pub const SshWorker = struct {
         if (self.io.closed) {
             self.lockNative();
             defer self.unlockNative();
-            while (!self.execution_mutex.tryLock()) std.atomic.spinLoopHint();
+            self.execution_mutex.lock();
             defer self.execution_mutex.unlock();
             self.stepExecution();
             if (self.shared_connection) |group| {
@@ -645,7 +646,7 @@ pub const SshWorker = struct {
             if (group.broken) return error.SharedTransportLost;
             group.stepShellCleanup();
         }
-        while (!self.execution_mutex.tryLock()) std.atomic.spinLoopHint();
+        self.execution_mutex.lock();
         defer self.execution_mutex.unlock();
         self.loop.dispatchReady() catch |err| {
             // A readable event can consume protocol EOF before a writable
@@ -759,7 +760,7 @@ pub const SshWorker = struct {
             .released => {
                 self.execution_control = null;
                 self.session.recordResource(.execution_control, .released);
-                while (!self.execution_mutex.tryLock()) std.atomic.spinLoopHint();
+                self.execution_mutex.lock();
                 defer self.execution_mutex.unlock();
                 if (self.execution) |*bridge| self.settleReleasedPrivateExecution(bridge);
             },
@@ -774,7 +775,7 @@ pub const SshWorker = struct {
     fn finishPendingShellWrite(self: *SshWorker, channel: *@import("../proto/ssh/channel.zig").Channel) !bool {
         const native = @import("generated_ssh_session");
         if (native.zw_libssh2_channel_write_pending(@ptrCast(channel.handle)) == 0) return true;
-        while (!self.execution_mutex.tryLock()) std.atomic.spinLoopHint();
+        self.execution_mutex.lock();
         defer self.execution_mutex.unlock();
         if (self.io.repliesPending()) {
             const count = try self.io.writer.write(self.io.reply_buffer[self.io.reply_offset..self.io.reply_len]);
@@ -806,14 +807,14 @@ pub const SshWorker = struct {
         const channel = if (self.execution_control) |*value| value else return true;
         const native = @import("generated_ssh_session");
         if (native.zw_libssh2_channel_write_pending(@ptrCast(channel.handle)) == 0) return true;
-        while (!self.execution_mutex.tryLock()) std.atomic.spinLoopHint();
+        self.execution_mutex.lock();
         defer self.execution_mutex.unlock();
         if (self.execution) |*bridge| bridge.writePending();
         return native.zw_libssh2_channel_write_pending(@ptrCast(channel.handle)) == 0;
     }
 
     fn settleReleasedShell(self: *SshWorker) void {
-        while (!self.execution_mutex.tryLock()) std.atomic.spinLoopHint();
+        self.execution_mutex.lock();
         defer self.execution_mutex.unlock();
         if (self.shell_execution) |*bridge| {
             bridge.flushInitializationEcho(.{ .context = self, .output = shellExecutionOutput, .boundary = shellExecutionBoundary, .semantic_context = shellSemanticContext }, executionNow());
@@ -850,7 +851,7 @@ pub const SshWorker = struct {
                 const snapshot = bridge.snapshot;
                 self.execution_mutex.unlock();
                 const result = rec.abandon(id, snapshot, self.io.stream_offset);
-                while (!self.execution_mutex.tryLock()) std.atomic.spinLoopHint();
+                self.execution_mutex.lock();
                 if (result) |revision| bridge.failureSettled(revision, false) else |_| bridge.failureSettled(rec.revision, true);
                 bridge.snapshot.input_ready = false;
             } else bridge.failureSettled(bridge.snapshot.manifest_revision, true);
@@ -1040,7 +1041,7 @@ pub const SshWorker = struct {
         // group itself is locked only for bounded native work by openShell.
         self.rebuilding.store(true, .release);
         defer self.rebuilding.store(false, .release);
-        while (!self.native_mutex.tryLock()) std.atomic.spinLoopHint();
+        self.native_mutex.lock();
         defer self.native_mutex.unlock();
         const reuse = if (self.shared_connection) |group| self.prefer_shared_reconnect and group.isReusable() else false;
         if (!reuse) {
@@ -1174,7 +1175,7 @@ pub const SshWorker = struct {
             }
         };
         if (self.shell_execution != null) {
-            while (!self.execution_mutex.tryLock()) std.atomic.spinLoopHint();
+            self.execution_mutex.lock();
             self.shell_execution.?.flushInitializationEcho(.{ .context = self, .output = shellExecutionOutput, .boundary = shellExecutionBoundary, .semantic_context = shellSemanticContext }, executionNow());
             self.io.stream_offset = self.shell_execution.?.raw_received;
             self.shell_execution.?.fail("SessionClosed");
@@ -1186,7 +1187,7 @@ pub const SshWorker = struct {
             self.execution_mutex.unlock();
         }
         if (self.execution != null) {
-            while (!self.execution_mutex.tryLock()) std.atomic.spinLoopHint();
+            self.execution_mutex.lock();
             defer self.execution_mutex.unlock();
             const bridge = &self.execution.?;
             bridge.fail("SessionClosed", false);
@@ -1195,7 +1196,7 @@ pub const SshWorker = struct {
                     const snapshot = bridge.snapshot;
                     self.execution_mutex.unlock();
                     const result = rec.abandon(id, snapshot, self.io.stream_offset);
-                    while (!self.execution_mutex.tryLock()) std.atomic.spinLoopHint();
+                    self.execution_mutex.lock();
                     if (result) |revision| bridge.failureSettled(revision, false) else |_| bridge.failureSettled(rec.revision, true);
                 } else bridge.failureSettled(bridge.snapshot.manifest_revision, true);
             };
@@ -1565,7 +1566,7 @@ pub const SshWorker = struct {
                 const snapshot = bridge.snapshot;
                 self.execution_mutex.unlock();
                 const result = rec.abandon(id, snapshot, self.io.stream_offset);
-                while (!self.execution_mutex.tryLock()) std.atomic.spinLoopHint();
+                self.execution_mutex.lock();
                 if (result) |revision| bridge.failureSettled(revision, false) else |_| bridge.failureSettled(rec.revision, true);
             } else bridge.failureSettled(bridge.snapshot.manifest_revision, true);
         };
@@ -1586,7 +1587,7 @@ pub const SshWorker = struct {
         if (bridge.snapshot.state == .preparing) {
             self.execution_mutex.unlock();
             const result = rec.startBarrier(observer.execution_id, self.io.stream_offset);
-            while (!self.execution_mutex.tryLock()) std.atomic.spinLoopHint();
+            self.execution_mutex.lock();
             if (bridge.lease.holder == null or !bridge.observes(observer)) return;
             const barrier = result catch |err| {
                 bridge.fail(@errorName(err), true);
@@ -1601,7 +1602,7 @@ pub const SshWorker = struct {
             const boundary = bridge.start_seen.?;
             self.execution_mutex.unlock();
             const result = rec.noteBoundary(observer.execution_id, true, boundary, self.io.stream_offset);
-            while (!self.execution_mutex.tryLock()) std.atomic.spinLoopHint();
+            self.execution_mutex.lock();
             if (bridge.lease.holder == null or !bridge.observes(observer)) return;
             const receipt = result catch |err| {
                 bridge.fail(@errorName(err), true);
@@ -1617,7 +1618,7 @@ pub const SshWorker = struct {
             const boundary = bridge.end_seen.?;
             self.execution_mutex.unlock();
             const result = rec.noteBoundary(observer.execution_id, false, boundary, self.io.stream_offset);
-            while (!self.execution_mutex.tryLock()) std.atomic.spinLoopHint();
+            self.execution_mutex.lock();
             if (!bridge.observes(observer)) return;
             const receipt = result catch |err| {
                 bridge.fail(@errorName(err), true);
@@ -1628,7 +1629,7 @@ pub const SshWorker = struct {
             const snapshot = bridge.snapshot;
             self.execution_mutex.unlock();
             const saved = rec.saveInterval(observer.execution_id, snapshot, self.io.stream_offset);
-            while (!self.execution_mutex.tryLock()) std.atomic.spinLoopHint();
+            self.execution_mutex.lock();
             if (!bridge.observes(observer)) return;
             bridge.intervalRecorded(saved catch |err| {
                 bridge.fail(@errorName(err), true);
@@ -1679,7 +1680,7 @@ pub const SshWorker = struct {
             const shell_id = bridge.snapshot.shell.id;
             self.execution_mutex.unlock();
             const result = rec.startShellBarrier(id, self.io.stream_offset, shell_id, parent_ids[0..parent_count]);
-            while (!self.execution_mutex.tryLock()) std.atomic.spinLoopHint();
+            self.execution_mutex.lock();
             const barrier = result catch |err| {
                 bridge.fail(@errorName(err));
                 return;
@@ -1694,7 +1695,7 @@ pub const SshWorker = struct {
             const boundary = bridge.snapshot.start.?;
             self.execution_mutex.unlock();
             const result = rec.noteBoundary(id, true, boundary, self.io.stream_offset);
-            while (!self.execution_mutex.tryLock()) std.atomic.spinLoopHint();
+            self.execution_mutex.lock();
             const receipt = result catch |err| {
                 bridge.fail(@errorName(err));
                 return;
@@ -1707,7 +1708,7 @@ pub const SshWorker = struct {
             const boundary = bridge.snapshot.end.?;
             self.execution_mutex.unlock();
             const result = rec.noteBoundary(id, false, boundary, self.io.stream_offset);
-            while (!self.execution_mutex.tryLock()) std.atomic.spinLoopHint();
+            self.execution_mutex.lock();
             const receipt = result catch |err| {
                 bridge.fail(@errorName(err));
                 return;
@@ -1719,7 +1720,7 @@ pub const SshWorker = struct {
             const snapshot = bridge.snapshot;
             self.execution_mutex.unlock();
             const result_saved = rec.saveInterval(id, snapshot, self.io.stream_offset);
-            while (!self.execution_mutex.tryLock()) std.atomic.spinLoopHint();
+            self.execution_mutex.lock();
             const revision = result_saved catch |err| {
                 bridge.fail(@errorName(err));
                 bridge.settled(rec.revision, true);
@@ -1736,7 +1737,7 @@ pub const SshWorker = struct {
             const snapshot = bridge.snapshot;
             self.execution_mutex.unlock();
             const result = rec.abandon(id, snapshot, self.io.stream_offset);
-            while (!self.execution_mutex.tryLock()) std.atomic.spinLoopHint();
+            self.execution_mutex.lock();
             if (result) |revision| bridge.settled(revision, bridge.snapshot.recording_failed) else |_| bridge.settled(rec.revision, true);
         } else bridge.settled(bridge.snapshot.manifest_revision, true);
     }
@@ -2266,7 +2267,7 @@ pub const SshWorker = struct {
 
     fn resetShellInitialization(self: *SshWorker, enabled: bool) !void {
         if (self.execution != null) return error.BootstrapReconnectRequiresFreshAuthorization;
-        while (!self.execution_mutex.tryLock()) std.atomic.spinLoopHint();
+        self.execution_mutex.lock();
         defer self.execution_mutex.unlock();
         const nonce = std.fmt.bytesToHex(identity.ExecutionId.generate().bytes, .lower);
         const chunks: []const []u8 = if (enabled) try ShellIntegration.initializerChunks(self.allocator, &nonce) else &.{};

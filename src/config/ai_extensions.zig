@@ -24,6 +24,8 @@ pub const Server = struct {
     roots: []const []const u8 = &.{},
     oauth_client_id: []const u8 = "",
     oauth_scope: []const u8 = "",
+    sandbox_required: bool = false,
+    address_class: enum { public, approved_private, explicit_loopback } = .public,
 };
 pub const Extensions = struct {
     skills: []const Skill = &.{},

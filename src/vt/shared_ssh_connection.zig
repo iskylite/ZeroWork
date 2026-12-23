@@ -6,7 +6,8 @@ pub const Lifetime = struct { context: *anyopaque, retain: *const fn (*anyopaque
 const c = @import("generated_ssh_session");
 const Bootstrap = @import("../proto/ssh/bootstrap.zig");
 const Lease = @import("../host/runtime_service.zig").SharedLease;
-var pending_mutex: std.atomic.Mutex = .unlocked;
+const UnfairMutex = @import("../host/unfair_mutex.zig").UnfairMutex;
+var pending_mutex: UnfairMutex = .unlocked;
 var pending_head: ?*Connection = null;
 var next_notification_id: std.atomic.Value(u64) = .init(1);
 pub fn reserveNotificationId() u64 {
@@ -36,7 +37,7 @@ pub const Connection = struct {
     bootstrap_cleanup_running: std.atomic.Value(bool) = .init(false),
     allocator: std.mem.Allocator,
     notification_id: u64 = 0,
-    mutex: std.atomic.Mutex = .unlocked,
+    mutex: UnfairMutex = .unlocked,
     library: ssh.Library,
     route: ?*@import("../proto/ssh/jump_transport.zig").Route = null,
     upstream: [9]?*Forward = @splat(null),
@@ -63,7 +64,7 @@ pub const Connection = struct {
     pub fn release(raw: *anyopaque) void {
         const self: *Connection = @ptrCast(@alignCast(raw));
         if (self.refs.fetchSub(1, .acq_rel) != 1) return;
-        while (!pending_mutex.tryLock()) std.atomic.spinLoopHint();
+        pending_mutex.lock();
         self.pending_next = pending_head;
         pending_head = self;
         // A retry may start and finish cleanup immediately. Keep the registry
@@ -82,7 +83,7 @@ pub const Connection = struct {
     /// A process-owned registry retains incomplete graphs even if native free
     /// or thread creation fails. New session activity can retry those receipts.
     pub fn retryPending() void {
-        while (!pending_mutex.tryLock()) std.atomic.spinLoopHint();
+        pending_mutex.lock();
         defer pending_mutex.unlock();
         var current = pending_head;
         while (current) |group| {
@@ -137,7 +138,7 @@ pub const Connection = struct {
         self.library.deinit();
         if (self.source_ledger) |ledger| ledger.forgetTransferred(&self.ledger.?);
         if (self.pending_term) |term| self.allocator.free(term);
-        while (!pending_mutex.tryLock()) std.atomic.spinLoopHint();
+        pending_mutex.lock();
         var link = &pending_head;
         while (link.*) |group| {
             if (group == self) {
@@ -415,7 +416,7 @@ pub const Connection = struct {
         }
     }
     pub fn lock(self: *Connection) void {
-        while (!self.mutex.tryLock()) std.atomic.spinLoopHint();
+        self.mutex.lock();
     }
     pub fn unlock(self: *Connection) void {
         self.mutex.unlock();

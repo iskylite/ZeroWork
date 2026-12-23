@@ -1,5 +1,6 @@
 const std = @import("std");
 const raw_stream_tap = @import("raw_stream_tap.zig");
+const UnfairMutex = @import("../host/unfair_mutex.zig").UnfairMutex;
 
 /// Bounded, allocator-owned stream timeline used by @log/export surfaces.
 pub const Timeline = struct {
@@ -25,7 +26,7 @@ pub const Timeline = struct {
     next_event_sequence: u64 = 1,
     /// Retained bytes alone cannot reconstruct the VT state at their start.
     evicted_events: u64 = 0,
-    mutex: std.atomic.Mutex = .unlocked,
+    mutex: UnfairMutex = .unlocked,
 
     pub const Event = struct {
         timestamp_ms: i64,
@@ -416,7 +417,7 @@ pub const Timeline = struct {
     }
 
     fn lock(self: *Timeline) void {
-        while (!self.mutex.tryLock()) std.atomic.spinLoopHint();
+        self.mutex.lock();
     }
 
     fn evictOldest(self: *Timeline) void {
