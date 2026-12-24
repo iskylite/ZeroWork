@@ -1,5 +1,7 @@
 # ZeroWork 首版实施设计
 
+> **V0.9.0 笔记离线双模态 WebKit 富文本编辑内核（已落地）**：保留 100% Zenit 原生外壳（主标签页与 `⌥⌘N` 右侧 2/3 浮窗无缝重挂载、圆角挖空裁剪 `ZWWebClipView` 与浮层点击穿透），以纯离线 `nonPersistentDataStore` + `zw-note://` / `zw-note-asset://` 驱动双模态编辑器（Rich 所见即所得 + Source 源码模式），完整对接 `Store` / `DocumentSessions` / `assets.readVerifiedAsset` / 页内搜索 / 目录大纲 / AI 工具链路。
+
 > **V0.8.1 Agent 本地沙箱（源码已落地，待实机签名包验收）**：[工作区、本机 MCP 与 HTTP MCP](V0.8.1_AGENT_LOCAL_SANDBOX.md)。已落地 `local_sandbox_policy.zig`、`ZeroWorkSandboxRunner`（App Sandbox entitlement + `--probe`/`--exec`）、`runner_probe.zig`、`local_working_copy.zig`（工作副本隔离与冲突检测原子提交）、HTTP MCP 禁代理与链路本地/元数据阻断、非受限本机敏感目录拦截。
 
 > **V0.8 工作区浮岛、独立 AI 连接与浏览器原生子窗口（2026-11-21，部分已落地）**：[完整规划与实施设计](V0.8_WORKSPACE_AI_WEB.md)。① 顶栏单岛与右下角吉祥物工具条（`src/ui/mascot_island.zig`）、② 附着 AI 右侧停靠双卡（`src/ui/ai_dock_slot.zig`）、③ 浏览器原生子窗口 `ZWWebPopupWindow` 已在 `v0.8.4` 落地；独立 `ai` 连接插件接入 `application_plugins.zig` 仍待完成。
