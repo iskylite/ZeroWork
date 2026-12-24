@@ -22,6 +22,7 @@ const trust = @import("../proto/ssh/host_key_store.zig");
 const operation = @import("../host/operation.zig");
 const contract = @import("../host/plugin_ui_contract.zig");
 const web_surface = @import("../host/web_surface.zig");
+const notes_web_surface = @import("../plugins/notes/web_surface.zig");
 const overlay_bounds = @import("overlay_bounds.zig");
 const web_config = @import("../plugins/web/config.zig");
 const bookmark_store = @import("../plugins/web/bookmark_store.zig");
@@ -506,6 +507,10 @@ pub const Host = struct {
         for (windows) |maybe| if (maybe) |self| if (self.application == app_host and !self.closed) return self;
         return null;
     }
+    pub fn forCx(cx: *const ui.Cx) ?*Host {
+        for (windows) |maybe| if (maybe) |self| if (self.cx == cx and !self.closed) return self;
+        return null;
+    }
     pub fn acceptanceCleanupCounts(self: *const Host) CleanupCounts {
         const retainer = self.retainer orelse return .{};
         retainer.lock();
@@ -604,11 +609,14 @@ pub const Host = struct {
         const show = visible and !settings_visible and slot.isDisplayedInTree() and rect.w > 0 and rect.h > 0;
         if (!show and binding.* == null) return;
         if (binding.* == null) binding.* = try surface.bind(owner, app.windowId());
+        const notes_floating_open = if (workspace.notes_float_surface) |n| n.isDisplayedInTree() else false;
         var covers: [self.cx.overlay_stack.layers.len * 2 + 4]web_surface.Occlusion = undefined;
         const cover_count = if (show) collectWebOcclusions(self.cx, workspace.notes_float_surface, workspace.mascot_occlusion, rect, &covers) else 0;
         // Entering native focus clears Zenit focus. A subsequent explicit
-        // focus change to Zenit must also move the AppKit first responder.
-        if (self.cx.focus_manager.getFocused() != null) try surface.releaseFocus(binding.*.?);
+        // focus change to Zenit or opening the floating notes drawer yields
+        // Zenit's single embedded input view slot and AppKit first responder.
+        if (self.cx.focus_manager.getFocused() != null or notes_floating_open) try surface.releaseFocus(binding.*.?);
+        try surface.setInputYielded(binding.*.?, notes_floating_open);
         try surface.sync(binding.*.?, app, .{
             .slot = rect,
             .clip = workspace.terminal_area.globalRect(),
@@ -616,6 +624,84 @@ pub const Host = struct {
             .visible = show,
             .host_key = webHostKey,
             .input = .{ .focus_entered = webFocusEntered, .left_press = webLeftPress, .context = self },
+        });
+    }
+
+    pub const NotesWebSync = struct {
+        owner: identity.SessionHandle,
+        surface: *notes_web_surface.Surface,
+        slot: *ui.Node,
+        floating_root: ?*ui.Node = null,
+        extra_occlusions: []const ?*const ui.Node = &.{},
+        motion: notes_web_surface.Motion = .{},
+        visible: bool,
+        focus_entered: ?notes_web_surface.InputCallback = null,
+        focus_exited: ?notes_web_surface.InputCallback = null,
+        left_press: ?notes_web_surface.InputCallback = null,
+        input_context: ?*anyopaque = null,
+    };
+
+    pub fn syncNotesWebSurface(self: *Host, req: NotesWebSync) bool {
+        if (self.closed or self.shutdown_prepared or !self.native_web_surface or !self.application.sessions.allowsContent(req.owner)) {
+            req.surface.detach();
+            return false;
+        }
+        const workspace = self.application.workspace;
+        const floating_open = if (workspace.notes_float_surface) |n| n.isDisplayedInTree() else false;
+        const admitted = if (req.floating_root) |froot|
+            floating_open and froot.isDisplayedInTree() and req.slot.isDescendantOf(froot)
+        else blk: {
+            const tab = if (workspace.active_tab) |index| if (index < workspace.tabs.items.len) workspace.tabs.items[index] else null else null;
+            break :blk if (tab) |active| !active.closing and active.content_owner.eql(.{ .session = req.owner }) and req.slot.isDescendantOf(active.root) else false;
+        };
+        if (!admitted) {
+            req.surface.detach();
+            return false;
+        }
+        const app: *NativeApp = @ptrCast(@alignCast(self.native_context));
+        const rect = req.slot.globalRect();
+        const settings_visible = if (workspace.settings_backdrop) |backdrop| backdrop.isDisplayedInTree() else false;
+        const show = req.visible and !settings_visible and req.slot.isDisplayedInTree() and rect.w > 0 and rect.h > 0;
+        const clip_rect = if (req.floating_root) |froot| froot.globalRect() else workspace.terminal_area.globalRect();
+        var motion = req.motion;
+        if (req.floating_root) |froot| {
+            const fr = froot.globalRect();
+            motion.anchor_center_x = fr.x + fr.w * 0.5;
+            motion.anchor_center_y = fr.y + fr.h * 0.5;
+            if (motion.corner_radius <= 0) motion.corner_radius = occlusionRadius(froot);
+        }
+        var covers: [self.cx.overlay_stack.layers.len * 2 + 20]web_surface.Occlusion = undefined;
+        const cover_count = if (show) collectNotesWebOcclusions(
+            self.cx,
+            req.floating_root,
+            workspace.notes_float_surface,
+            workspace.mascot_occlusion,
+            req.extra_occlusions,
+            rect,
+            &covers,
+        ) else 0;
+        if (self.cx.focus_manager.getFocused()) |focused| {
+            if (focused == req.slot and show) {
+                self.cx.clearFocus();
+            } else {
+                req.surface.releaseFocus();
+            }
+        }
+        const input_enabled = show and (req.floating_root != null or !floating_open);
+        return req.surface.sync(.{
+            .zenit_window_ptr = app.win.window_ptr,
+            .slot = rect,
+            .clip = clip_rect,
+            .occlusions = covers[0..cover_count],
+            .motion = motion,
+            .visible = show,
+            .input_enabled = input_enabled,
+            .host_key = notesHostKey,
+            .host_key_context = self,
+            .focus_entered = req.focus_entered,
+            .focus_exited = req.focus_exited,
+            .left_press = req.left_press,
+            .input_context = req.input_context,
         });
     }
 
@@ -650,6 +736,40 @@ pub const Host = struct {
             code,
             mods,
         ));
+    }
+
+    fn notesHostKey(context: ?*anyopaque, key: u16, modifiers: u32) callconv(.c) c_int {
+        const self: *Host = @ptrCast(@alignCast(context orelse return 0));
+        if (self.closed or self.shutdown_prepared) return 0;
+        const workspace = self.application.workspace;
+        const code = ui.events.KeyCode.fromRawKeycode(key);
+        if (workspace.notes_float_key == code) return 1;
+        const mods = ui.events.Modifiers{
+            .shift = modifiers & (1 << 17) != 0,
+            .ctrl = modifiers & (1 << 18) != 0,
+            .alt = modifiers & (1 << 19) != 0,
+            .super = modifiers & (1 << 20) != 0,
+        };
+        const map = workspace.app_config.keys;
+        const configured = map.match(code, mods);
+        if (configured == .notes_float or configured == .notes_directory) return 1;
+        if (mods.super and !mods.ctrl and !mods.alt) {
+            switch (code) {
+                .a, .b, .c, .e, .f, .i, .k, .s, .v, .x, .z => return 0,
+                .left, .right, .up, .down, .home, .end, .page_up, .page_down, .delete, .forward_delete => return 0,
+                else => if (mods.shift) switch (code) {
+                    .@"7", .@"8", .@"9", .c, .d, .e, .k, .m, .s, .x => return 0,
+                    else => {},
+                },
+            }
+        }
+        if (mods.super and mods.alt and !mods.ctrl and !mods.shift) {
+            switch (code) {
+                .@"0", .@"1", .@"2", .@"3", .@"4", .@"5", .@"6", .c, .m => return 0,
+                else => {},
+            }
+        }
+        return @intFromBool(@import("../config/web_host_keys.zig").isHostKey(map, code, mods));
     }
 
     fn webBookmarkAsset(self: *Host, owner: identity.SessionHandle) !identity.ConnectionId {
@@ -822,6 +942,67 @@ fn collectWebOcclusions(cx: *const ui.Cx, notes: ?*ui.Node, mascot: ?@import("wo
         }
     };
     if (!covered_notes) if (notes) |node| appendWebOcclusion(node, slot, covers, &count);
+    if (mascot) |provider| {
+        var mascot_covers: [4]web_surface.Occlusion = undefined;
+        const n = provider.collect(provider.context, &mascot_covers);
+        for (mascot_covers[0..n]) |item| {
+            const rect = ui.ComputedRect{ .x = item.x, .y = item.y, .w = item.w, .h = item.h };
+            if (overlay_bounds.intersects(slot, rect) and count < covers.len) {
+                covers[count] = item;
+                count += 1;
+            }
+        }
+    }
+    return count;
+}
+
+fn collectNotesWebOcclusions(
+    cx: *const ui.Cx,
+    floating_root: ?*ui.Node,
+    notes_float_surface: ?*ui.Node,
+    mascot: ?@import("workspace.zig").MascotOcclusion,
+    extra: []const ?*const ui.Node,
+    slot: ui.ComputedRect,
+    covers: []web_surface.Occlusion,
+) usize {
+    var count: usize = 0;
+    if (floating_root) |froot| {
+        var after_float = false;
+        var found_float = false;
+        for (&cx.overlay_stack.layers) |*maybe| if (maybe.*) |*layer| {
+            if (layer.suspended) continue;
+            const node = layer.retained_coverage orelse layer.content_node;
+            if (node == froot or layer.content_node == froot) {
+                found_float = true;
+                after_float = true;
+                continue;
+            }
+            if (!after_float) continue;
+            if (layer.barrier_node) |barrier| if (layer.config.barrier != .none and (!layer.config.scoped_dialog or layer.config.scoped_mask)) {
+                appendWebOcclusion(barrier, slot, covers, &count);
+            };
+            if (node) |n| appendWebOcclusion(n, slot, covers, &count);
+        };
+        if (!found_float) {
+            for (&cx.overlay_stack.layers) |*maybe| if (maybe.*) |*layer| {
+                if (layer.suspended) continue;
+                const node = layer.retained_coverage orelse layer.content_node;
+                if (node == froot or layer.content_node == froot) continue;
+                if (node) |n| {
+                    if (n == notes_float_surface) continue;
+                    appendWebOcclusion(n, slot, covers, &count);
+                }
+            };
+        }
+    } else {
+        count = collectWebOcclusions(cx, notes_float_surface, null, slot, covers);
+    }
+    for (extra) |maybe_node| {
+        if (maybe_node) |node| {
+            if (!node.isDisplayedInTree()) continue;
+            appendWebOcclusion(node, slot, covers, &count);
+        }
+    }
     if (mascot) |provider| {
         var mascot_covers: [4]web_surface.Occlusion = undefined;
         const n = provider.collect(provider.context, &mascot_covers);

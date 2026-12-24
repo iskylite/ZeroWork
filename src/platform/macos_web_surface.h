@@ -71,6 +71,7 @@ void zw_web_surface_set_change_callback(ZWWebSurface *surface, ZWWebSurfaceChang
 int zw_web_surface_sync(ZWWebSurface *surface, void *zenit_window, ZWWebRect slot,
     ZWWebRect clip, const ZWWebOcclusion *occlusions, size_t occlusion_count, int visible, ZWWebHostKey host_key,
     ZWWebInputCallback focus_entered, ZWWebInputCallback left_press, void *input_context);
+void zw_web_surface_set_input_yielded(ZWWebSurface *surface, int yielded);
 void zw_web_surface_detach(ZWWebSurface *surface);
 void zw_web_surface_release_focus(ZWWebSurface *surface);
 int zw_web_surface_navigate(ZWWebSurface *surface, const uint8_t *url, size_t len);

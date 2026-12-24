@@ -427,6 +427,7 @@ static const NSUInteger zw_max_tabs_per_session = 16;
 @property (nonatomic) BOOL activeGet;
 @property (nonatomic) BOOL pendingGet;
 @property (nonatomic) BOOL closing;
+@property (nonatomic) BOOL inputYielded;
 @property (nonatomic) BOOL popupsRetired;
 @property (nonatomic) BOOL invalidatingRequests;
 @property (nonatomic) BOOL tlsReview;
@@ -2140,9 +2141,23 @@ int zw_web_surface_sync(ZWWebSurface *surface, void *zenit_window, ZWWebRect slo
             [coverData appendBytes:&item length:sizeof(item)];
         }
         BOOL exposed = [container applyOcclusionData:coverData];
-        if (!macos_set_embedded_input_view((__bridge void *)container, exposed, host_key, focus_entered, left_press, input_context)) return 0;
+        int acceptInput = (exposed && !owner.inputYielded) ? 1 : 0;
+        if (!macos_set_embedded_input_view((__bridge void *)container, acceptInput, host_key, focus_entered, left_press, input_context)) return 0;
         container.hidden = !exposed;
         return 1;
+    }
+}
+
+void zw_web_surface_set_input_yielded(ZWWebSurface *surface, int yielded) {
+    if (!NSThread.isMainThread || !surface) return;
+    @autoreleasepool {
+        ZWWebSurfaceOwner *owner = (__bridge ZWWebSurfaceOwner *)surface;
+        BOOL next = yielded != 0;
+        if (owner.inputYielded == next) return;
+        owner.inputYielded = next;
+        if (next && owner.clipView.superview) {
+            macos_set_embedded_input_view((__bridge void *)owner.clipView, 0, NULL, NULL, NULL, NULL);
+        }
     }
 }
 

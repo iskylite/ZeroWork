@@ -229,6 +229,35 @@ pub fn importBytes(a: Allocator, store: *Store, library_id: model.LibraryId, byt
     return result;
 }
 
+pub const VerifiedAsset = struct {
+    bytes: []u8,
+    mime: images.Mime,
+};
+
+/// Verified direct asset reader for the embedded local `zw-note-asset://`
+/// scheme handler. Enforces the exact content-addressed filename grammar,
+/// active library membership, regular private file link count, byte limit,
+/// SHA-256 digest match, and magic-byte MIME verification.
+pub fn readVerifiedAsset(
+    a: Allocator,
+    store: *Store,
+    library_id: model.LibraryId,
+    relative_path: []const u8,
+    requested: Limits,
+) !VerifiedAsset {
+    const cancel: CancelToken = .{};
+    const path = parsePath(relative_path) orelse return error.InvalidAssetReference;
+    var record = try store.loadLibrary(a, library_id, .active);
+    record.deinit();
+    const library = try store.openLibrary(library_id);
+    defer library.close(store.io);
+    const assets_dir = try library.openDir(store.io, directory_name, .{ .follow_symlinks = false });
+    defer assets_dir.close(store.io);
+    const limits = requested.effective();
+    const bytes = try readAsset(a, store.io, assets_dir, path, &cancel, limits);
+    return .{ .bytes = bytes, .mime = path.mime };
+}
+
 /// The caller supplies the authorized note revision (or an active local
 /// draft). AI callers must revalidate their query fence before publishing.
 pub fn readReferenced(a: Allocator, store: *Store, library_id: model.LibraryId, markdown: []const u8, relative_path: []const u8, cancel: *const CancelToken, requested: Limits) !images.ContentRef {

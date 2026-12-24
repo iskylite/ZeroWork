@@ -144,7 +144,7 @@ pub fn build(b: *std.Build) void {
 
     zenit.attach(zenit_dep, exe);
     addWebNative(b, exe.root_module, false, test_mode);
-    addNativeFilePanels(b, exe.root_module);
+    addNativeFilePanelsWithMode(b, exe.root_module, false);
     if (test_mode) {
         exe.root_module.addCSourceFile(.{ .file = b.path("e2e/notes_clipboard_fixture.m"), .flags = &.{"-fobjc-arc"} });
         exe.root_module.addCSourceFile(.{ .file = b.path("e2e/notes_appkit_fixture.m"), .flags = &.{"-fobjc-arc"} });
@@ -1027,6 +1027,10 @@ pub fn build(b: *std.Build) void {
 }
 
 fn addNativeFilePanels(b: *std.Build, module: *std.Build.Module) void {
+    addNativeFilePanelsWithMode(b, module, true);
+}
+
+fn addNativeFilePanelsWithMode(b: *std.Build, module: *std.Build.Module, headless: bool) void {
     if (module.import_table.get("ui")) |ui_module| {
         if (ui_module.import_table.get("text_core")) |text_core|
             module.addImport("note_inline_geometry", text_core);
@@ -1034,8 +1038,12 @@ fn addNativeFilePanels(b: *std.Build, module: *std.Build.Module) void {
     module.addCSourceFile(.{ .file = b.path("src/platform/macos_file_sheet.m"), .flags = &.{"-fobjc-arc"} });
     module.addCSourceFile(.{ .file = b.path("src/platform/macos_notes_clipboard.m"), .flags = &.{"-fobjc-arc"} });
     module.addCSourceFile(.{ .file = b.path("src/platform/macos_notes_math.m"), .flags = &.{"-fobjc-arc"} });
+    module.addCSourceFile(.{
+        .file = b.path("src/platform/macos_notes_web.m"),
+        .flags = if (headless) &.{ "-fobjc-arc", "-DZW_WEB_SURFACE_HEADLESS=1" } else &.{"-fobjc-arc"},
+    });
     addNativeNotesPdf(b, module);
-    for ([_][]const u8{ "AppKit", "CoreText", "CoreGraphics", "Foundation" }) |fw| module.linkFramework(fw, .{});
+    for ([_][]const u8{ "AppKit", "WebKit", "QuartzCore", "CoreText", "CoreGraphics", "Foundation" }) |fw| module.linkFramework(fw, .{});
 }
 
 fn addNativeNotesPdf(b: *std.Build, module: *std.Build.Module) void {

@@ -9,6 +9,10 @@ const contract = @import("host/plugin_ui_contract.zig");
 const floating = @import("plugins/notes/floating.zig");
 const notes_view = @import("plugins/notes/view.zig");
 
+test {
+    _ = @import("plugins/notes/web_surface.zig");
+}
+
 test "notes floating quick creation reuses the same renderer in the tab and gates failed close" {
     const a = std.testing.allocator;
     const io = std.testing.io;

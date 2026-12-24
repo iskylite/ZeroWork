@@ -160,7 +160,7 @@ pub const View = struct {
             .window_tools = window_tools,
             .more = more,
             .content = content,
-            .header_slots = .{ .breadcrumb = breadcrumb, .separator = separator, .editing = editing, .document = document_tools, .directory = directory_tools },
+            .header_slots = .{ .breadcrumb = breadcrumb, .separator = separator, .editing = editing, .document = document_tools, .directory = directory_tools, .panel_root = root, .compact_actions = actions },
             .theme_version = cx.theme_version,
         });
         const expand = try ui.widgets.Button(.{ .a11y_label = "展开笔记工具", .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.ellipsis, .icon_size = @as(f32, 16), .base_style = S.tool(), .on_click = cx.on(View, self, expandTools) }).mount(scope, cx);
@@ -355,6 +355,7 @@ pub const View = struct {
         if (self.want_tab) {
             if (self.detached) |mounted| {
                 try host.promoteDetachedQuickContent(mounted);
+                notes_view.setFloatingMotion(mounted.instance, .{});
                 notes_view.setFloatingHeader(mounted.instance, null);
                 self.detached = null;
                 self.detached_visible = false;
@@ -575,12 +576,29 @@ pub const View = struct {
         };
     }
 
+    fn forwardMotion(self: *View, m: notes_view.FloatingMotion) void {
+        if (self.floated_tab) |id| {
+            if (self.workspace.sessionTab(id)) |candidate| {
+                if (candidate.plugin_renderer) |instance| notes_view.setFloatingMotion(instance, m);
+            }
+        } else if (self.detached) |mounted| {
+            notes_view.setFloatingMotion(mounted.instance, m);
+        }
+    }
+
     fn applyMotion(self: *View, frame: motion.Reveal.Frame) void {
         const reduced = motion.reduced(self.cx);
         const width = self.root.style.width.px;
         const slide_px: f32 = if (reduced) 0 else @min(44.0, @max(16.0, width * 0.08));
         const scale: f32 = if (reduced) 1 else 0.985 + 0.015 * frame.eased;
-        motion.applyCompositeMotion(self.root, self.cx.allocator, frame.eased, (1 - frame.eased) * slide_px, 0, scale, frame.moving);
+        const tx = (1 - frame.eased) * slide_px;
+        motion.applyCompositeMotion(self.root, self.cx.allocator, frame.eased, tx, 0, scale, frame.moving);
+        self.forwardMotion(.{
+            .opacity = frame.eased,
+            .translate_x = tx,
+            .scale = scale,
+            .active = @intFromBool(frame.moving),
+        });
     }
 
     pub fn hide(self: *View) void {
@@ -591,6 +609,7 @@ pub const View = struct {
         self.closing_animation = false;
         self.reveal.snap(self.cx, false);
         motion.applyCompositeMotion(self.root, self.cx.allocator, 1, 0, 0, 1, false);
+        self.forwardMotion(.{});
         self.setDisplay(false);
         if (self.floated_tab) |id| {
             if (self.workspace.sessionTab(id)) |candidate| {

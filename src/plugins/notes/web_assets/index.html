@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Notes Editor</title>
+  <link rel="stylesheet" href="/editor.css">
+  <script src="/editor.js" defer></script>
+</head>
+<body>
+  <div id="zw-app" class="zw-app" data-mode="rich" data-readonly="false" data-numbering="true">
+    <div id="zw-tier-banner" class="zw-tier-banner" hidden>
+      <span id="zw-tier-text">大文档已自动切换至源码极速模式，保持流畅滚动与编辑</span>
+      <div class="zw-tier-actions">
+        <button id="zw-tier-force-rich" type="button" class="zw-pill-btn">仍以富文本打开</button>
+        <button id="zw-tier-dismiss" type="button" class="zw-pill-btn zw-pill-ghost" aria-label="关闭提示">×</button>
+      </div>
+    </div>
+
+    <div id="zw-scroll" class="zw-scroll">
+      <div id="zw-rich-root" class="zw-rich-root" role="textbox" aria-multiline="true" spellcheck="false"></div>
+      <div id="zw-source-wrap" class="zw-source-wrap" hidden>
+        <textarea id="zw-source-area" class="zw-source-area" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="在此输入 Markdown 内容…"></textarea>
+      </div>
+    </div>
+
+    <div id="zw-bubble-bar" class="zw-floating-bar zw-bubble-bar" hidden>
+      <button type="button" data-cmd="bold" title="加粗 (⌘B)"><strong>B</strong></button>
+      <button type="button" data-cmd="italic" title="斜体 (⌘I)"><em>I</em></button>
+      <button type="button" data-cmd="strike" title="删除线"><s>S</s></button>
+      <button type="button" data-cmd="inline_code" title="行内代码 (⌘E)"><code>&lt;/&gt;</code></button>
+      <span class="zw-sep"></span>
+      <button type="button" data-cmd="link" title="链接 (⌘K)">链接</button>
+      <button type="button" data-cmd="inline_math" title="行内公式">∑ 公式</button>
+      <span class="zw-sep"></span>
+      <button type="button" data-cmd="h1" title="一级标题">H1</button>
+      <button type="button" data-cmd="h2" title="二级标题">H2</button>
+      <button type="button" data-cmd="quote" title="引用">引用</button>
+    </div>
+
+    <div id="zw-table-bar" class="zw-floating-bar zw-table-bar" hidden>
+      <button type="button" data-tcmd="row_above" title="在上方插入行">+上行</button>
+      <button type="button" data-tcmd="row_below" title="在下方插入行">+下行</button>
+      <button type="button" data-tcmd="row_del" title="删除当前行">-删行</button>
+      <span class="zw-sep"></span>
+      <button type="button" data-tcmd="col_left" title="在左侧插入列">+左列</button>
+      <button type="button" data-tcmd="col_right" title="在右侧插入列">+右列</button>
+      <button type="button" data-tcmd="col_del" title="删除当前列">-删列</button>
+      <span class="zw-sep"></span>
+      <button type="button" data-tcmd="align_left" title="列左对齐">左对齐</button>
+      <button type="button" data-tcmd="align_center" title="列居中">居中</button>
+      <button type="button" data-tcmd="align_right" title="列右对齐">右对齐</button>
+    </div>
+
+    <div id="zw-slash-menu" class="zw-slash-menu" hidden></div>
+
+    <div id="zw-popover" class="zw-popover" hidden>
+      <div class="zw-popover-header">
+        <span id="zw-popover-title">编辑</span>
+        <button id="zw-popover-close" type="button" class="zw-icon-close">×</button>
+      </div>
+      <div id="zw-popover-body" class="zw-popover-body"></div>
+      <div class="zw-popover-footer">
+        <button id="zw-popover-cancel" type="button" class="zw-btn">取消</button>
+        <button id="zw-popover-apply" type="button" class="zw-btn zw-btn-primary">应用</button>
+      </div>
+    </div>
+
+    <div id="zw-lightbox" class="zw-lightbox" hidden>
+      <div class="zw-lightbox-backdrop"></div>
+      <div class="zw-lightbox-stage">
+        <img id="zw-lightbox-img" alt="">
+        <div id="zw-lightbox-caption" class="zw-lightbox-caption"></div>
+        <button id="zw-lightbox-close" type="button" class="zw-lightbox-close" aria-label="关闭预览">×</button>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

@@ -30,6 +30,8 @@ const queries = @import("queries.zig");
 const S = @import("styles.zig");
 const terminal_search = @import("../../ui/terminal_search.zig");
 const sidebar_header = @import("../../ui/sidebar_header.zig");
+const web_editor_mod = @import("web_surface.zig");
+const PluginWindowHost = @import("../../ui/plugin_window_host.zig").Host;
 
 const Directory = search_view.Directory;
 const Create = union(enum) { library, folder: Directory, note: Directory };
@@ -239,6 +241,7 @@ const Action = union(enum) {
     toggle_outline,
     dismiss_card,
     jump_to_heading: struct { key: model.NoteKey, revision: u64, offset: usize },
+    jump_to_web_heading: struct { key: model.NoteKey, block_index: usize, byte_offset: usize },
     find_document,
     undo: bool,
     search,
@@ -508,6 +511,23 @@ const View = struct {
     save_queued: bool = false,
     pending: ?Action = null,
     restore_pending: bool = true,
+    web_editor: ?*web_editor_mod.Surface = null,
+    web_slot: ?*ui.Node = null,
+    web_doc_session_id: u64 = 0,
+    web_loaded_key: ?model.NoteKey = null,
+    web_loaded_generation: ?u64 = null,
+    web_loaded_read_only: ?bool = null,
+    web_loaded_source: ?bool = null,
+    web_ime_composing: bool = false,
+    web_active_code: bool = false,
+    web_code_wrap: bool = true,
+    web_code_folded: bool = false,
+    web_theme_version: u32 = 0,
+    web_theme_compact: ?bool = null,
+    web_theme_pad_x: f32 = -1,
+    web_focus_requested: bool = false,
+    web_outline: std.ArrayList(web_editor_mod.OwnedOutlineHeading) = .empty,
+    floating_motion: web_editor_mod.Motion = .{},
 
     fn selectNote(self: *View, key: model.NoteKey) !void {
         if (std.meta.eql(self.key, @as(?model.NoteKey, key)) and self.occupied == null) return;
@@ -615,12 +635,17 @@ const View = struct {
                 if (self.key == null) self.body_dirty = true;
             },
             .append_block => {
+                if (self.web_editor != null) {
+                    self.focusDocument();
+                    return;
+                }
                 const lease = self.lease orelse return;
                 try self.beginEditing((try self.documents.snapshot(lease)).body_md.len);
             },
             .end_block => {
                 try self.finishInput();
                 self.editing = false;
+                if (self.web_editor) |web| web.releaseFocus();
                 self.cx.setFocus(self.root);
                 self.syncDocumentTools();
             },
@@ -628,6 +653,24 @@ const View = struct {
                 if (self.key == null) return;
                 try self.finishInput();
                 self.showCard(.none);
+                if (self.web_editor) |web| {
+                    self.source_mode = !self.source_mode;
+                    if (self.source_mode) self.reading_mode = false;
+                    if (self.body_mode) |*mode| mode.source = self.source_mode;
+                    if (self.body_mode) |mode| self.applyDocumentPermission(mode);
+                    const effective_ro = (if (self.body_mode) |m| m.read_only else false) or self.reading_mode;
+                    web.setMode(.{
+                        .mode = if (self.source_mode) "source" else "rich",
+                        .read_only = effective_ro,
+                        .compact = self.compact == true,
+                    }) catch {};
+                    self.web_loaded_source = self.source_mode;
+                    self.web_loaded_read_only = effective_ro;
+                    self.syncDocumentTools();
+                    self.focusDocument();
+                    self.redraw();
+                    return;
+                }
                 if (self.editing_row != null) {
                     const input = self.input.?;
                     self.source_mode = !self.source_mode;
@@ -663,6 +706,16 @@ const View = struct {
                     if (self.body_mode) |*mode| mode.source = false;
                 }
                 if (self.body_mode) |mode| self.applyDocumentPermission(mode);
+                if (self.web_editor) |web| {
+                    const effective_ro = (if (self.body_mode) |m| m.read_only else false) or self.reading_mode;
+                    web.setMode(.{
+                        .mode = if (self.source_mode) "source" else "rich",
+                        .read_only = effective_ro,
+                        .compact = self.compact == true,
+                    }) catch {};
+                    self.web_loaded_read_only = effective_ro;
+                    self.web_loaded_source = self.source_mode;
+                }
                 if (self.input) |input| {
                     input.state.invalidateProjection();
                     self.cx.setFocus(input.input);
@@ -755,11 +808,25 @@ const View = struct {
                 _ = self.revealEditorRange(.{ .start = target.offset, .end = target.offset }, true);
                 self.focusDocument();
             },
+            .jump_to_web_heading => |target| {
+                if (self.card != .outline or !std.meta.eql(self.key orelse return, target.key)) return;
+                try self.finishInput();
+                const web = self.web_editor orelse return;
+                if (self.compact == true) self.showCard(.none);
+                web.jumpToHeading(target.block_index, target.byte_offset) catch {};
+                self.focusDocument();
+            },
             .find_document => try self.openDocumentFind(),
             .undo => |redo| {
                 const lease = self.lease orelse return;
                 const saved = try self.documents.state(lease);
                 if (saved.read_only) return;
+                if (self.web_editor) |web| {
+                    if (self.reading_mode or self.web_ime_composing) return;
+                    web.execCommand(if (redo) "redo" else "undo", null) catch {};
+                    self.focusDocument();
+                    return;
+                }
                 if (self.input) |input| {
                     // A hidden image can commit while a retained widget still
                     // paints the previous revision. Undo the canonical note,
@@ -824,6 +891,20 @@ const View = struct {
                 self.showSearch(false);
             },
             .format_inline => |mark| {
+                if (self.web_editor) |web| {
+                    if (self.reading_mode or self.web_ime_composing) return;
+                    const lease = self.lease orelse return;
+                    if ((try self.documents.state(lease)).read_only) return;
+                    const cmd = switch (mark) {
+                        .bold => "bold",
+                        .italic => "italic",
+                        .strikethrough => "strike",
+                        .code => "inline_code",
+                    };
+                    web.execCommand(cmd, null) catch {};
+                    self.focusDocument();
+                    return;
+                }
                 const input = self.input orelse return;
                 if (self.source_mode or input.state.imeIsComposing()) return;
                 const lease = self.lease orelse return;
@@ -846,6 +927,14 @@ const View = struct {
                 });
             },
             .insert_link => {
+                if (self.web_editor) |web| {
+                    if (self.reading_mode or self.web_ime_composing) return;
+                    const lease = self.lease orelse return;
+                    if ((try self.documents.state(lease)).read_only) return;
+                    web.execCommand("link", null) catch {};
+                    self.focusDocument();
+                    return;
+                }
                 const input = self.input orelse return;
                 if (self.source_mode or input.state.imeIsComposing()) return;
                 const lease = self.lease orelse return;
@@ -897,6 +986,26 @@ const View = struct {
             },
             .insert_block => |kind| {
                 self.insert_menu.open.set(false);
+                if (self.web_editor) |web| {
+                    if (self.reading_mode or self.web_ime_composing) return;
+                    const lease = self.lease orelse return;
+                    if ((try self.documents.state(lease)).read_only) return;
+                    const cmd = switch (kind) {
+                        .heading1 => "h1",
+                        .heading2 => "h2",
+                        .heading3 => "h3",
+                        .bullet => "bullet_list",
+                        .ordered => "ordered_list",
+                        .task => "task_list",
+                        .quote => "quote",
+                        .code => "code_block",
+                        .table => "table",
+                        .divider => "hr",
+                    };
+                    web.execCommand(cmd, null) catch {};
+                    self.focusDocument();
+                    return;
+                }
                 const input = self.input orelse return;
                 if (self.source_mode) return;
                 const lease = self.lease orelse return;
@@ -917,6 +1026,10 @@ const View = struct {
                 self.cx.setFocus(input.input);
             },
             .copy_code_block => {
+                if (self.web_editor) |web| {
+                    web.execCommand("copy_code", null) catch {};
+                    return;
+                }
                 const code = self.activeCode() orelse return;
                 const allocator = self.cx.allocator;
                 const text = try rich_projection.copyCodeBlock(allocator, code.tree, code.source, code.index);
@@ -924,6 +1037,10 @@ const View = struct {
                 if (!ui.platform_services.clipboardSetText(self.cx.system_sdk, text)) return error.ClipboardUnavailable;
             },
             .toggle_code_wrap => {
+                if (self.web_editor) |web| {
+                    web.execCommand("toggle_code_wrap", null) catch {};
+                    return;
+                }
                 _ = self.activeCode() orelse return;
                 self.wrap_code = !self.wrap_code;
                 const input = self.input.?;
@@ -1037,6 +1154,18 @@ const View = struct {
     fn rebuildOutline(self: *View) !void {
         const a = self.cx.allocator;
         const scope = try self.replaceContent(self.outline_rows, &self.outline_scope);
+        if (self.web_editor != null) {
+            try self.appendWebOutlineRows(scope);
+            if (self.outline_rows.children.items.len == 0) {
+                const empty = try ui.text(self.cx, "此文档没有标题", S.text(12, 400, S.theme.current().fg_2));
+                S.theme.bindInk(empty, "fg_2");
+                empty.setStyleInline(a, .{ .height = .{ .px = S.outline_row_height }, .padding = .{ .left = 8, .top = 5 } });
+                try self.outline_rows.appendChild(a, empty);
+            }
+            self.outline_dirty = false;
+            self.layout_dirty = true;
+            return;
+        }
         const tree = if (self.input) |input| self.syntax_cache.get(input.state.doc.revision) else null;
         if (tree) |parsed| try self.appendOutlineRows(scope, parsed);
         if (self.outline_rows.children.items.len == 0) {
@@ -1049,6 +1178,52 @@ const View = struct {
         }
         self.outline_dirty = false;
         self.layout_dirty = true;
+    }
+
+    fn appendWebOutlineRows(self: *View, scope: *ui.Scope) !void {
+        const a = self.cx.allocator;
+        const key = self.key orelse return;
+        var display_buf: std.ArrayList(u8) = .empty;
+        defer display_buf.deinit(a);
+        for (self.web_outline.items) |h| {
+            if (h.text.len == 0) continue;
+            display_buf.clearRetainingCapacity();
+            if (h.number.len != 0) {
+                try display_buf.appendSlice(a, h.number);
+                try display_buf.appendSlice(a, "  ");
+            }
+            try display_buf.appendSlice(a, h.text);
+            const click = try scope.createState(Click, .{ .view = self, .action = .{ .jump_to_web_heading = .{
+                .key = key,
+                .block_index = h.block_index,
+                .byte_offset = h.byte_offset,
+            } } });
+            const lvl = @max(@as(u8, 1), @min(@as(u8, 6), h.level));
+            const row = try ui.widgets.Button(.{
+                .variant = .ghost,
+                .a11y_label = try scope.createText(display_buf.items, .{}),
+                .base_style = ui.BoxStyle{
+                    .width = .fill(),
+                    .height = .{ .px = S.outline_row_height },
+                    .justify = .start,
+                    .padding = .{ .left = 8 + 10 * @as(f32, @floatFromInt(lvl - 1)), .right = 8 },
+                    .border = .{ .radius = 6 },
+                    .flex_shrink = 0,
+                    .overflow_hidden = true,
+                },
+                .on_click = self.cx.on(Click, click, Click.invoke),
+            }).mount(scope, self.cx);
+            row.meta.ownership.meta.test_id = "notes.outline.heading";
+            var style = S.text(12.5, if (lvl <= 2) 550 else 400, S.theme.current().fg_1);
+            style.text_overflow = .ellipsis;
+            style.selectable = false;
+            const label = try ui.text(self.cx, "", style);
+            try label.setTextContent(a, display_buf.items);
+            S.theme.bindInk(label, "fg_1");
+            label.setStyleInline(a, .{ .width = .fill(), .min_width = 0 });
+            try row.appendChild(a, label);
+            try self.outline_rows.appendChild(a, row);
+        }
     }
 
     fn appendOutlineRows(self: *View, scope: *ui.Scope, tree: *const markdown_document.Parsed) !void {
@@ -1130,6 +1305,9 @@ const View = struct {
         self.find_view.refresh();
         self.find_theme = self.cx.theme_version;
         self.find_reveal = true;
+        if (self.web_editor) |web| {
+            web.find(self.find_model.query.items, true, "update") catch {};
+        }
         self.redraw();
     }
 
@@ -1141,17 +1319,32 @@ const View = struct {
     fn findNext(raw: ?*anyopaque) void {
         const self: *View = @ptrCast(@alignCast(raw.?));
         self.find_model.next();
-        self.findChanged();
+        self.find_view.refresh();
+        self.find_theme = self.cx.theme_version;
+        self.find_reveal = true;
+        if (self.web_editor) |web| {
+            web.find(self.find_model.query.items, true, "next") catch {};
+        }
+        self.redraw();
     }
 
     fn findPrevious(raw: ?*anyopaque) void {
         const self: *View = @ptrCast(@alignCast(raw.?));
         self.find_model.previous();
-        self.findChanged();
+        self.find_view.refresh();
+        self.find_theme = self.cx.theme_version;
+        self.find_reveal = true;
+        if (self.web_editor) |web| {
+            web.find(self.find_model.query.items, true, "prev") catch {};
+        }
+        self.redraw();
     }
 
     fn findClose(raw: ?*anyopaque) void {
         const self: *View = @ptrCast(@alignCast(raw.?));
+        if (self.web_editor) |web| {
+            web.find("", false, "clear") catch {};
+        }
         self.enqueue(.dismiss_card);
     }
 
@@ -1220,7 +1413,7 @@ const View = struct {
         const draft_dirty = if (self.lease) |lease| (try self.documents.snapshot(lease)).dirty else false;
         if (resolved.state == .current and !draft_dirty) {
             self.source_range = .{ .revision = source.revision, .range = resolved.range.? };
-            if (self.input == null) self.body_dirty = true;
+            if (self.input == null and self.web_editor == null) self.body_dirty = true;
         } else {
             self.source_range = null;
             if (!draft_dirty) self.scroll_restore = 0;
@@ -1247,6 +1440,7 @@ const View = struct {
     }
 
     fn refreshCommitted(self: *View) !void {
+        if (self.web_ime_composing) return;
         if (self.input) |input| if (input.state.imeIsComposing()) return;
         if (self.title) |title| if (title.state.imeIsComposing()) return;
         if (self.title_invalid or self.title_rejected) return;
@@ -1331,7 +1525,11 @@ const View = struct {
         }
         if (self.refresh_find_source) {
             self.refresh_find_source = false;
-            if (self.input) |input| self.find_model.setSource(input.state.getText()) catch {};
+            if (self.web_editor != null) {
+                if (self.currentBody()) |body| self.find_model.setSource(body) catch {} else |_| {}
+            } else if (self.input) |input| {
+                self.find_model.setSource(input.state.getText()) catch {};
+            }
             self.find_view.refresh();
         }
         if (self.reconcile_pending_import) {
@@ -1452,11 +1650,11 @@ const View = struct {
                 }
             }
         }
-        if (self.import_waiting_for_editor and self.input != null) {
+        if (self.import_waiting_for_editor and (self.input != null or self.web_editor != null)) {
             self.import_waiting_for_editor = false;
             self.startImport() catch |err| self.importFailed(err);
         }
-        if (!self.search_open and !self.source_mode) {
+        if (self.web_editor == null and !self.search_open and !self.source_mode) {
             const visible_images = self.updateEditorImageBlocks() catch |err| blk: {
                 self.showError(err);
                 break :blk false;
@@ -1468,6 +1666,7 @@ const View = struct {
                 break :blk false;
             }) changed = true;
         }
+        self.syncWebEditor(compact);
         return if (changed) .needs_layout else .done;
     }
 
@@ -1581,7 +1780,8 @@ const View = struct {
         self.directory_shield.setDisplay(if (covered or tree_popup or (compact and self.card == .outline)) .flex else .none);
         const edge = self.documentInset();
         const side = self.documentHorizontalInset(edge);
-        self.body.setStyle(a, .padding, .{ .left = side, .right = side, .top = 4, .bottom = edge });
+        const bottom_pad: f32 = if (self.web_editor != null and self.key != null) 8 else edge;
+        self.body.setStyle(a, .padding, .{ .left = side, .right = side, .top = 4, .bottom = bottom_pad });
         if (self.editing_row) |row| row.node.setStyle(a, .margin, .{ .top = self.documentBodyMargin() });
     }
 
@@ -1724,7 +1924,12 @@ const View = struct {
         self.search_button.setDisplay(if (!floating and self.search_origin == null) .flex else .none);
         self.search_back_button.setDisplay(if (!floating and self.search_origin != null) .flex else .none);
         self.image_button.setDisplay(if (!floating and self.key != null) .flex else .none);
-        const editing = if (self.input) |input| !self.source_mode and !self.reading_mode and !input.state.read_only else false;
+        const editing = if (self.web_editor != null)
+            self.key != null and !self.source_mode and !self.reading_mode and !(if (self.body_mode) |m| m.read_only else true)
+        else if (self.input) |input|
+            !self.source_mode and !self.reading_mode and !input.state.read_only
+        else
+            false;
         if (self.floating_header) |slots| slots.editing.setDisplay(if (editing and !self.search_open) .flex else .none);
         for (self.format_buttons) |btn| btn.setDisplay(if (editing) .flex else .none);
         self.insert_menu.wrapper.setDisplay(if (editing) .flex else .none);
@@ -1747,7 +1952,10 @@ const View = struct {
     }
 
     fn syncCodeTools(self: *View) bool {
-        const show = self.activeCode() != null;
+        const show = if (self.web_editor != null)
+            (!self.source_mode and !self.search_open and self.web_active_code)
+        else
+            (self.activeCode() != null);
         var changed = false;
         for (self.code_buttons) |button| {
             const display: @TypeOf(button.style.display) = if (show) .flex else .none;
@@ -2428,7 +2636,18 @@ const View = struct {
         self.images.clearRetainingCapacity();
         self.resetImageCache();
         self.body_mode = null;
-        self.body_scroll.container.setStyle(self.cx.allocator, .cursor, .inherit);
+        self.body_scroll.container.setStyleInline(self.cx.allocator, .{
+            .cursor = .inherit,
+            .height = .fill(),
+            .flex = 1,
+        });
+        if (self.web_slot) |slot| slot.setDisplay(.none);
+        self.web_loaded_key = null;
+        self.web_loaded_generation = null;
+        self.web_loaded_read_only = null;
+        self.web_loaded_source = null;
+        self.web_active_code = false;
+        self.clearWebOutline();
         self.title = null;
         self.title_value = null;
         self.title_label = null;
@@ -2540,6 +2759,21 @@ const View = struct {
         if (self.title_value) |value| if (!std.mem.eql(u8, value.peek(), title)) value.set(title);
         try self.mountDocumentEditor(text, mode.read_only);
         self.applyDocumentPermission(mode);
+        if (self.web_editor != null) {
+            self.body_scroll.container.setStyleInline(self.cx.allocator, .{
+                .height = .{ .fit = .{} },
+                .flex = 0,
+                .flex_shrink = 0,
+                .cursor = .inherit,
+            });
+            if (self.web_slot) |slot| slot.setDisplay(.flex);
+            try self.syncWebDocumentContent(mode, text);
+            if (self.focus_pending) {
+                self.focus_pending = false;
+                self.focusDocument();
+            }
+            return;
+        }
         if (self.input) |input| {
             if (!std.mem.eql(u8, input.state.getText(), text)) {
                 try input.state.setTextChecked(text);
@@ -2775,6 +3009,11 @@ const View = struct {
             self.source_range = null;
             self.setBanner("内容已更新", false);
             return false;
+        }
+        if (self.web_editor) |web| {
+            web.revealRange(source.range.start_byte, source.range.end_byte, "") catch {};
+            self.source_range = null;
+            return true;
         }
         const revealed = self.revealEditorRange(.{ .start = source.range.start_byte, .end = source.range.end_byte }, false);
         if (revealed) self.source_range = null;
@@ -4452,6 +4691,12 @@ const View = struct {
     }
 
     fn mountDocumentEditor(self: *View, text: []const u8, read_only: bool) !void {
+        if (self.web_editor != null) {
+            if (self.lease != null and self.import_notice == null) {
+                try self.mountImportNotice(self.body_scope.?, self.body_content);
+            }
+            return;
+        }
         if (self.editing_row != null) return;
         const a = self.cx.allocator;
         const scope = try self.body_scope.?.childScope();
@@ -4955,6 +5200,7 @@ const View = struct {
     fn finishInput(self: *View) !void {
         if (self.title_invalid) return error.InvalidName;
         if (self.import_ticket != null or self.import_waiting_for_editor) return error.ImportInProgress;
+        if (self.web_ime_composing) return error.InputComposition;
         if (self.input) |input| if (input.state.imeIsComposing()) return error.InputComposition;
         if (self.title) |title| if (title.state.imeIsComposing()) return error.InputComposition;
     }
@@ -5556,7 +5802,7 @@ const View = struct {
     fn queueImportStart(self: *View) !void {
         const pending = self.import_input orelse return;
         if (!std.meta.eql(self.lease, @as(?sessions.Lease, pending.lease))) return error.Unavailable;
-        if (self.input == null) {
+        if (self.input == null and self.web_editor == null) {
             // Open the append editor at the same safe boundary as a click.
             try self.perform(.append_block);
             self.import_waiting_for_editor = true;
@@ -5569,6 +5815,22 @@ const View = struct {
     fn startImport(self: *View) !void {
         if (self.import_job != null) return error.ImportInProgress;
         const pending = self.import_input orelse return;
+        if (self.web_editor) |web| {
+            if (!std.meta.eql(self.lease, @as(?sessions.Lease, pending.lease))) return error.Unavailable;
+            web.execCommand("flush_now", null) catch {};
+            try self.settleSave();
+            const saved = try self.documents.snapshot(pending.lease);
+            const range: sessions.Range = .{ .start = saved.body_md.len, .end = saved.body_md.len };
+            try editor_images.validateInsertion(saved.body_md, saved.pending_import orelse range);
+            const ticket = self.import_ticket orelse try self.documents.beginImport(saved.stamp, range);
+            self.import_ticket = ticket;
+            const worker = try editor_images.Import.start(self.cx.allocator, self.store, ticket, pending.input);
+            self.import_job = worker;
+            self.import_feedback = .running;
+            self.syncImportFeedback();
+            self.scheduleImportPoll();
+            return;
+        }
         const input = self.input orelse return error.Unavailable;
         if (!std.meta.eql(self.lease, @as(?sessions.Lease, pending.lease))) return error.Unavailable;
         // The ticket must name the revision after any already-dispatched save.
@@ -5598,6 +5860,7 @@ const View = struct {
         const job = self.import_job orelse return;
         if (!job.done.load(.acquire)) return self.scheduleImportPoll();
         if (!job.cancel.isCancelled() and self.active) {
+            if (self.web_ime_composing) return self.scheduleImportPoll();
             if (self.input) |input| if (input.state.imeIsComposing()) return self.scheduleImportPoll();
         }
         self.import_job = null;
@@ -5631,7 +5894,21 @@ const View = struct {
         const range = saved.pending_import orelse return error.StaleImport;
         const markdown = try editor_images.insertion(self.cx.allocator, saved.body_md, range, imported.relativePath());
         defer self.cx.allocator.free(markdown);
-        if (self.active and !self.lock_after_import and self.input != null) {
+        if (self.web_editor) |web| {
+            try self.documents.completeImport(job.ticket, markdown);
+            if (self.active and !self.lock_after_import and std.meta.eql(self.lease, @as(?sessions.Lease, lease))) {
+                const st = try self.documents.state(lease);
+                self.web_loaded_generation = st.body_generation;
+                self.body_generation_seen = st.body_generation;
+                web.insertImageAsset(self.web_doc_session_id, "", imported.relativePath()) catch {
+                    self.web_loaded_generation = null;
+                    self.body_dirty = true;
+                };
+            } else {
+                self.web_loaded_generation = null;
+                self.body_dirty = true;
+            }
+        } else if (self.active and !self.lock_after_import and self.input != null) {
             const input = self.input.?;
             const caret = input.state.cursor.offset;
             const anchor = input.state.cursor.anchor orelse caret;
@@ -6297,6 +6574,8 @@ const View = struct {
         if (self.title_invalid) return error.InvalidName;
         if (self.import_waiting_for_editor) return error.ImportInProgress;
         if (self.settings.open.peek()) try self.settings.commit();
+        if (self.web_editor) |web| web.execCommand("flush_now", null) catch {};
+        self.web_ime_composing = false;
         if (self.input) |input| if (input.state.imeIsComposing()) input.state.cancelImeComposition();
         if (self.title) |title| if (title.state.imeIsComposing()) title.state.cancelImeComposition();
         try self.finishInput();
@@ -6436,6 +6715,18 @@ const View = struct {
 
     fn focusDocument(self: *View) void {
         if (self.search_open) return self.search.focus();
+        if (self.web_editor) |web| {
+            if (self.key != null) {
+                self.cx.clearFocus();
+                if (!web.focus()) {
+                    self.web_focus_requested = true;
+                    self.redraw();
+                } else {
+                    self.web_focus_requested = false;
+                }
+                return;
+            }
+        }
         self.cx.setFocus(if (self.input) |input| input.input else self.root);
     }
 
@@ -6478,8 +6769,293 @@ const View = struct {
         self.collapsed_branches.deinit(self.cx.allocator);
         self.images.deinit(self.cx.allocator);
         self.line_images.deinit(self.cx.allocator);
+        if (self.web_editor) |web| {
+            web.destroy();
+            self.web_editor = null;
+        }
+        self.clearWebOutline();
+        self.web_outline.deinit(self.cx.allocator);
         self.cx.removeAfterLayoutHook(self);
         self.documents.releaseOwner(self.owner) catch |err| std.log.warn("notes release: {s}", .{@errorName(err)});
+    }
+
+    fn clearWebOutline(self: *View) void {
+        for (self.web_outline.items) |item| item.deinit(self.cx.allocator);
+        self.web_outline.clearRetainingCapacity();
+    }
+
+    fn syncWebDocumentContent(self: *View, mode: BodyMode, text: []const u8) !void {
+        const web = self.web_editor orelse return;
+        const effective_ro = mode.read_only or self.reading_mode;
+        const generation: u64 = if (self.lease) |lease|
+            (if (self.documents.state(lease)) |st| st.body_generation else |_| 0)
+        else
+            (self.read_revision_seen orelse 0);
+
+        if (!std.meta.eql(self.web_loaded_key, @as(?model.NoteKey, mode.key)) or
+            self.web_loaded_generation != generation)
+        {
+            self.web_doc_session_id +%= 1;
+            if (self.web_doc_session_id == 0) self.web_doc_session_id = 1;
+            const lib_hex = std.fmt.bytesToHex(mode.key.library_id.bytes, .lower);
+            const note_hex = std.fmt.bytesToHex(mode.key.note_id.bytes, .lower);
+            var key_buf: [65]u8 = undefined;
+            const key_str = std.fmt.bufPrint(&key_buf, "{s}:{s}", .{ &lib_hex, &note_hex }) catch &note_hex;
+            try web.loadDocument(.{
+                .doc_session_id = self.web_doc_session_id,
+                .note_key = key_str,
+                .library_id = &lib_hex,
+                .revision_token = generation,
+                .markdown = text,
+                .read_only = effective_ro,
+                .mode = if (mode.source) "source" else "rich",
+                .heading_numbering = true,
+                .compact = self.compact == true,
+            });
+            self.web_loaded_key = mode.key;
+            self.web_loaded_generation = generation;
+            self.web_loaded_read_only = effective_ro;
+            self.web_loaded_source = mode.source;
+            self.web_active_code = false;
+        } else if (self.web_loaded_read_only != effective_ro or self.web_loaded_source != mode.source) {
+            try web.setMode(.{
+                .mode = if (mode.source) "source" else "rich",
+                .read_only = effective_ro,
+                .compact = self.compact == true,
+            });
+            self.web_loaded_read_only = effective_ro;
+            self.web_loaded_source = mode.source;
+        }
+    }
+
+    fn syncWebEditor(self: *View, compact: bool) void {
+        const web = self.web_editor orelse return;
+        const slot = self.web_slot orelse return;
+        const win_host = PluginWindowHost.forCx(self.cx) orelse {
+            web.detach();
+            return;
+        };
+        const edge = self.documentInset();
+        const side = self.documentHorizontalInset(edge);
+        if (self.web_theme_version != self.cx.theme_version or
+            self.web_theme_compact != compact or
+            @abs(self.web_theme_pad_x - side) >= 0.5)
+        {
+            const colors = S.theme.current();
+            const luma = @as(u32, colors.app.r) * 299 + @as(u32, colors.app.g) * 587 + @as(u32, colors.app.b) * 114;
+            web.setTheme(.{
+                .dark = luma < 128000,
+                .compact = compact,
+                .pad_x_px = side,
+                .fg = colors.fg_1,
+                .fg_muted = colors.fg_2,
+                .fg_subtle = colors.fg_3,
+                .accent = colors.accent_ink,
+                .border = colors.border,
+                .surface = colors.surface_1,
+                .overlay = colors.overlay,
+            }) catch {};
+            self.web_theme_version = self.cx.theme_version;
+            self.web_theme_compact = compact;
+            self.web_theme_pad_x = side;
+        }
+        const floating_root: ?*ui.Node = if (self.floating_header) |fh| fh.panel_root else null;
+        const compact_actions: ?*const ui.Node = if (self.floating_header) |fh| fh.compact_actions else null;
+        const extra_occlusions = [_]?*const ui.Node{
+            self.outline_card,
+            self.find_view.root,
+            self.directory_shield,
+            self.tree,
+            self.settings.popup.wrapper,
+            compact_actions,
+        };
+        const visible = self.active and self.key != null and !self.search_open;
+        const mounted = win_host.syncNotesWebSurface(.{
+            .owner = self.owner,
+            .surface = web,
+            .slot = slot,
+            .floating_root = floating_root,
+            .extra_occlusions = &extra_occlusions,
+            .motion = if (floating_root != null) self.floating_motion else .{},
+            .visible = visible,
+            .focus_entered = onWebFocusEntered,
+            .focus_exited = onWebFocusExited,
+            .left_press = onWebLeftPress,
+            .input_context = self,
+        });
+        if (mounted and visible and self.web_focus_requested) {
+            if (web.focus()) self.web_focus_requested = false;
+        }
+    }
+
+    fn onWebFocusEntered(raw: ?*anyopaque) callconv(.c) void {
+        const self: *View = @ptrCast(@alignCast(raw orelse return));
+        if (self.disposed) return;
+        self.cx.clearFocus();
+        self.redraw();
+    }
+
+    fn onWebFocusExited(raw: ?*anyopaque) callconv(.c) void {
+        const self: *View = @ptrCast(@alignCast(raw orelse return));
+        if (self.disposed) return;
+        if (self.web_editor) |web| {
+            web.execCommand("flush_now", null) catch {};
+        }
+        self.scheduleFastSave();
+    }
+
+    fn onWebLeftPress(raw: ?*anyopaque) callconv(.c) void {
+        const self: *View = @ptrCast(@alignCast(raw orelse return));
+        if (self.disposed) return;
+        if (self.insert_menu.open.peek()) self.insert_menu.open.set(false);
+    }
+
+    fn scheduleFastSave(self: *View) void {
+        const lease = self.lease orelse return;
+        const snap = self.documents.snapshot(lease) catch return;
+        if (!snap.dirty) return;
+        self.cancelSaveTimer();
+        const delay = 80 * std.time.ns_per_ms;
+        self.save_timer = self.cx.setTimer(delay, saveDue, self) catch {
+            self.startSave();
+            return;
+        };
+        self.save_deadline_ns = std.Io.Clock.awake.now(self.store.io).toNanoseconds() + delay;
+    }
+
+    fn pasteImageFromWeb(self: *View) void {
+        if (!self.acceptsNewEdits()) return;
+        const lease = self.lease orelse return;
+        const document = self.documents.snapshot(lease) catch return;
+        if (document.read_only or self.reading_mode or self.lock_mode != null) return;
+        if (self.web_ime_composing) return;
+        var pasted = (editor_clipboard.read(self.cx) catch |err| {
+            self.importFailed(err);
+            return;
+        }) orelse return;
+        defer pasted.deinit();
+        self.queueImport(pasted.input) catch |err| self.importFailed(err);
+    }
+
+    fn previewWebAssetImage(self: *View, relative_path: []const u8, alt: []const u8) void {
+        const backend = self.texture_backend orelse return;
+        const key = self.key orelse return;
+        const body_scope = self.body_scope orelse return;
+        var raw_buf: [512]u8 = undefined;
+        const raw_line = std.fmt.bufPrint(&raw_buf, "![{s}]({s})", .{ alt, relative_path }) catch return;
+        const source = assets.parseImageLine(raw_line) orelse return;
+        self.clearEditorImage();
+        const scope = body_scope.childScope() catch return;
+        const image = editor_images.Image.mount(
+            self.cx,
+            scope,
+            self.store,
+            key.library_id,
+            backend,
+            raw_line,
+            source,
+            self.body_content,
+            .{ .context = self, .show = showImage },
+        ) catch {
+            scope.dispose();
+            return;
+        };
+        image.node.setDisplay(.none);
+        self.editor_image = .{ .scope = scope, .image = image };
+        self.redraw();
+    }
+
+    fn onWebEditorEvent(raw: *anyopaque, event: web_editor_mod.InboundEvent) void {
+        const self: *View = @ptrCast(@alignCast(raw));
+        if (self.disposed) return;
+        switch (event) {
+            .ready => {
+                self.web_theme_version = 0;
+                self.redraw();
+            },
+            .ime_state => |composing| {
+                self.web_ime_composing = composing;
+            },
+            .doc_mutated => |mut| {
+                if (mut.doc_session_id != self.web_doc_session_id) return;
+                const lease = self.lease orelse return;
+                const current = self.documents.state(lease) catch return;
+                if (current.read_only or self.reading_mode) return;
+                const snap = self.documents.snapshot(lease) catch return;
+                if (std.mem.eql(u8, snap.body_md, mut.markdown)) return;
+                const landed = self.documents.replaceBody(
+                    current.stamp,
+                    .{ .range = .{ .start = 0, .end = current.body_len }, .text = mut.markdown },
+                    .{ .anchor = 0, .head = 0 },
+                    .{ .anchor = 0, .head = 0 },
+                ) catch |err| {
+                    if (self.active) self.showError(err);
+                    return;
+                };
+                self.web_loaded_generation = landed.after.revision;
+                self.afterDocumentChange(landed.after.revision);
+            },
+            .outline_changed => |out| {
+                if (out.doc_session_id != self.web_doc_session_id) return;
+                const a = self.cx.allocator;
+                self.clearWebOutline();
+                for (out.headings) |h| {
+                    const text_copy = a.dupe(u8, h.text) catch break;
+                    const num_copy = a.dupe(u8, h.number) catch {
+                        a.free(text_copy);
+                        break;
+                    };
+                    self.web_outline.append(a, .{
+                        .level = h.level,
+                        .text = text_copy,
+                        .number = num_copy,
+                        .block_index = h.block_index,
+                        .byte_offset = h.byte_offset,
+                    }) catch {
+                        a.free(text_copy);
+                        a.free(num_copy);
+                        break;
+                    };
+                }
+                if (self.card == .outline) {
+                    self.outline_dirty = true;
+                    self.redraw();
+                }
+            },
+            .find_status => {},
+            .paste_image => |sid| {
+                if (sid != 0 and sid != self.web_doc_session_id) return;
+                self.pasteImageFromWeb();
+            },
+            .request_insert_image => |sid| {
+                if (sid != 0 and sid != self.web_doc_session_id) return;
+                self.chooseImage();
+            },
+            .open_external_url => |url| {
+                _ = web_editor_mod.openExternalUrl(url);
+            },
+            .preview_image => |img| {
+                self.previewWebAssetImage(img.relative_path, img.alt);
+            },
+            .active_code_changed => |st| {
+                if (self.web_active_code != st.active or self.web_code_wrap != st.wrap or self.web_code_folded != st.folded) {
+                    self.web_active_code = st.active;
+                    self.web_code_wrap = st.wrap;
+                    self.web_code_folded = st.folded;
+                    self.redraw();
+                }
+            },
+            .request_dismiss => {
+                if (self.card != .none) self.enqueue(.dismiss_card);
+            },
+            .open_find => {
+                self.enqueue(.find_document);
+            },
+            .save_now => {
+                self.scheduleFastSave();
+                self.retrySave();
+            },
+        }
     }
 };
 
@@ -6599,11 +7175,22 @@ pub const FloatingHeader = struct {
     editing: *ui.Node,
     document: *ui.Node,
     directory: *ui.Node,
+    panel_root: ?*ui.Node = null,
+    compact_actions: ?*ui.Node = null,
 };
+
+pub const FloatingMotion = web_editor_mod.Motion;
 
 pub fn setFloatingHeader(instance: contract.RendererInstance, header: ?FloatingHeader) void {
     const view = from(instance) orelse return;
     view.setFloatingHeader(header);
+}
+
+pub fn setFloatingMotion(instance: contract.RendererInstance, motion_state: FloatingMotion) void {
+    const view = from(instance) orelse return;
+    if (view.disposed) return;
+    view.floating_motion = motion_state;
+    view.redraw();
 }
 
 pub fn toggleDirectory(instance: contract.RendererInstance) bool {
@@ -6896,6 +7483,26 @@ pub fn mount(request: contract.ContentMount, store: *Store, documents: *sessions
     try body_scroll.content.appendChild(cx.allocator, self.body);
     self.body_content = self.body;
     try self.main.appendChild(cx.allocator, body_scroll.container);
+    if (PluginWindowHost.forCx(cx)) |win_host| {
+        if (win_host.native_web_surface) {
+            if (web_editor_mod.Surface.create(cx.allocator, store, View.onWebEditorEvent, self)) |web| {
+                self.web_editor = web;
+                const slot = try ui.box(cx, .{
+                    .width = .fill(),
+                    .height = .fill(),
+                    .flex = 1,
+                    .min_height = 0,
+                    .display = .none,
+                }, .{});
+                slot.meta.ownership.meta.test_id = "notes.editor.web";
+                slot.behavior.interaction.focusable = true;
+                slot.behavior.interaction.tab_index = 0;
+                slot.behavior.events.on_drop = ui.Cx.dropHandlerFrom(View, self, View.onDropFiles);
+                try self.main.appendChild(cx.allocator, slot);
+                self.web_slot = slot;
+            } else |_| {}
+        }
+    }
     self.search = try search_view.Search.mount(cx, scope, store, .{ .context = self, .back = View.searchBack, .open = View.searchOpen });
     try self.root.appendChild(cx.allocator, self.search.root);
 

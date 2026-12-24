@@ -60,6 +60,7 @@ extern fn zw_web_surface_create_proxied(u16, [*]const u8, usize, [*]const u8, us
 extern fn zw_web_surface_destroy(*NativeSurface) void;
 extern fn zw_web_surface_set_change_callback(*NativeSurface, ?ChangeCallback) void;
 extern fn zw_web_surface_sync(*NativeSurface, *anyopaque, Rect, Rect, [*]const Occlusion, usize, c_int, ?HostKey, ?InputCallback, ?InputCallback, ?*anyopaque) c_int;
+extern fn zw_web_surface_set_input_yielded(*NativeSurface, c_int) void;
 extern fn zw_web_surface_detach(*NativeSurface) void;
 extern fn zw_web_surface_release_focus(*NativeSurface) void;
 extern fn zw_web_surface_navigate(*NativeSurface, [*]const u8, usize) c_int;
@@ -247,6 +248,10 @@ pub const Surface = struct {
     pub fn unbind(self: *Surface, mount: Mount) !void {
         zw_web_surface_detach(try self.nativeForMount(mount));
         self.mount = null;
+    }
+
+    pub fn setInputYielded(self: *Surface, mount: Mount, yielded: bool) !void {
+        zw_web_surface_set_input_yielded(try self.nativeForMount(mount), @intFromBool(yielded));
     }
 
     pub fn releaseFocus(self: *Surface, mount: Mount) !void {
