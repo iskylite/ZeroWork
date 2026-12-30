@@ -327,9 +327,15 @@ pub fn destroy(self: *Node, allocator: Allocator) void {
         @panic("Node.destroy: 节点已被释放（double free）或内存已损坏");
     }
     if (self.freeing) return;
+    const lifetime = @import("cx_node_lifetime.zig");
     self.freeing = true;
+    lifetime.active_freeing_depth += 1;
+    defer lifetime.active_freeing_depth -= 1;
     self.deferred_disposal.cancel();
-    self.pending_free_cx = null;
+    if (self.pending_free_cx != null) {
+        self.pending_free_cx = null;
+        lifetime.active_deferred_frees -= 1;
+    }
     for (self.children.items) |child| {
         destroy(child, allocator);
     }

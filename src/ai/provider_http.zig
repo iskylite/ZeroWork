@@ -306,15 +306,64 @@ pub fn requestBodySize(kind: registry.Kind, request: provider.ChatRequest, conte
 }
 
 pub fn requestBody(allocator: std.mem.Allocator, kind: registry.Kind, request: provider.ChatRequest, context_window: u32) ![]u8 {
-    const size = try requestBodySize(kind, request, context_window);
-    const body = try allocator.alloc(u8, size);
-    errdefer allocator.free(body);
-    var writer = std.Io.Writer.fixed(body);
-    try writeRequestBody(&writer, kind, request, context_window);
-    std.debug.assert(writer.end == size);
+    if (request.thinking != null and (request.reasoning_wire == .none or (kind != .openai_compat and kind != .ollama and request.reasoning_wire != .anthropic_adaptive))) return error.UnsupportedThinking;
+    if (kind != .openai_compat and !request.native_effort and request.effort != null) return error.UnsupportedEffort;
+    _ = try @import("image_budget.zig").validate(request);
+    const image_fields = hasImages(request);
+    if (image_fields and kind != .openai_compat and !request.tool_images) return error.UnsupportedImageProtocol;
+    const tool_fields = hasToolFields(request);
+    if (tool_fields) try validateToolMessages(request);
+    const limit: usize = if (image_fields) max_request_bytes else max_text_request_bytes;
+    var buffer: [4096]u8 = undefined;
+    var sink: BoundedListWriter = .{
+        .allocator = allocator,
+        .limit = limit,
+        .writer = .{ .buffer = &buffer, .vtable = &.{ .drain = BoundedListWriter.drain } },
+    };
+    errdefer sink.list.deinit(allocator);
+    writeRequestBody(&sink.writer, kind, request, context_window) catch |err| {
+        if (err == error.WriteFailed) {
+            if (sink.oom) return error.OutOfMemory;
+            return if (tool_fields) error.ToolRequestTooLarge else error.RequestTooLarge;
+        }
+        return err;
+    };
+    if (sink.writer.end > limit - sink.list.items.len) return if (tool_fields) error.ToolRequestTooLarge else error.RequestTooLarge;
+    try sink.list.appendSlice(allocator, sink.writer.buffered());
+    const body = try sink.list.toOwnedSlice(allocator);
     @import("tool_trace.zig").wire(body);
     return body;
 }
+
+const BoundedListWriter = struct {
+    allocator: std.mem.Allocator,
+    list: std.ArrayList(u8) = .empty,
+    limit: usize,
+    oom: bool = false,
+    writer: std.Io.Writer,
+
+    fn drain(writer: *std.Io.Writer, data: []const []const u8, splat: usize) std.Io.Writer.Error!usize {
+        const self: *BoundedListWriter = @alignCast(@fieldParentPtr("writer", writer));
+        var incoming = std.math.mul(usize, data[data.len - 1].len, splat) catch return error.WriteFailed;
+        for (data[0 .. data.len - 1]) |part| incoming = std.math.add(usize, incoming, part.len) catch return error.WriteFailed;
+        const total_add = std.math.add(usize, writer.end, incoming) catch return error.WriteFailed;
+        if (total_add > self.limit - self.list.items.len) return error.WriteFailed;
+        self.list.ensureUnusedCapacity(self.allocator, total_add) catch {
+            self.oom = true;
+            return error.WriteFailed;
+        };
+        if (writer.end > 0) {
+            self.list.appendSliceAssumeCapacity(writer.buffer[0..writer.end]);
+            writer.end = 0;
+        }
+        for (data[0 .. data.len - 1]) |part| self.list.appendSliceAssumeCapacity(part);
+        const last = data[data.len - 1];
+        if (last.len > 0) {
+            for (0..splat) |_| self.list.appendSliceAssumeCapacity(last);
+        }
+        return incoming;
+    }
+};
 
 const BodyCounter = struct {
     writer: std.Io.Writer,
@@ -336,6 +385,14 @@ fn outputLimit(request: provider.ChatRequest, window: u32) !u32 {
     const input = try @import("local_text_request.zig").inputTokens(request);
     const available: u32 = @intCast(@max(@as(usize, window) -| input, 1));
     return if (request.max_output == 0) available else @min(request.max_output, available);
+}
+
+fn usesMaxCompletionTokens(model: []const u8) bool {
+    const bare = if (std.mem.lastIndexOfScalar(u8, model, '/')) |slash| model[slash + 1 ..] else model;
+    return std.ascii.startsWithIgnoreCase(bare, "o1") or
+        std.ascii.startsWithIgnoreCase(bare, "o3") or
+        std.ascii.startsWithIgnoreCase(bare, "o4") or
+        std.ascii.startsWithIgnoreCase(bare, "gpt-5");
 }
 
 fn writeRequestBody(fw: *std.Io.Writer, kind: registry.Kind, request: provider.ChatRequest, context_window: u32) !void {
@@ -372,6 +429,11 @@ fn writeRequestBody(fw: *std.Io.Writer, kind: registry.Kind, request: provider.C
             }
             try fw.writeByte(']');
         }
+        if (message.role == .assistant and message.thinking.len != 0 and message.tool_calls.len != 0) {
+            try fw.writeAll(",\"reasoning_content\":\"");
+            try writeJsonString(fw, message.thinking);
+            try fw.writeByte('"');
+        }
         if (message.tool_call_id) |id| {
             try fw.writeAll(",\"tool_call_id\":\"");
             try writeJsonString(fw, id);
@@ -384,7 +446,7 @@ fn writeRequestBody(fw: *std.Io.Writer, kind: registry.Kind, request: provider.C
                 try fw.writeAll("{\"id\":\"");
                 try writeJsonString(fw, call.id);
                 try fw.writeAll("\",\"type\":\"function\",\"function\":{\"name\":\"");
-                try writeJsonString(fw, call.name);
+                try writeWireToolName(fw, call.name);
                 try fw.writeAll("\",\"arguments\":\"");
                 try writeJsonString(fw, call.arguments);
                 try fw.writeAll("\"}}");
@@ -415,8 +477,14 @@ fn writeRequestBody(fw: *std.Io.Writer, kind: registry.Kind, request: provider.C
         }
     }
     try fw.writeByte(']');
-    if (max_tokens != 0) try fw.print(",\"max_tokens\":{d}", .{max_tokens});
-    try fw.writeAll(",\"stream\":true");
+    if (max_tokens != 0) {
+        if (usesMaxCompletionTokens(request.model)) {
+            try fw.print(",\"max_completion_tokens\":{d}", .{max_tokens});
+        } else {
+            try fw.print(",\"max_tokens\":{d}", .{max_tokens});
+        }
+    }
+    try fw.writeAll(",\"stream\":true,\"stream_options\":{\"include_usage\":true}");
     if (systemAllowed(kind)) {
         try fw.writeAll(",\"system\":\"");
         try writeJsonString(fw, request.system);
@@ -462,9 +530,13 @@ fn writeNativeRequestBody(writer: *std.Io.Writer, kind: registry.Kind, request: 
     if (kind == .ollama and request.effort == null) if (request.thinking) |enabled| try writer.print("\"think\":{s},", .{if (enabled) "true" else "false"});
     const limit = if (request.max_output != 0 or kind == .anthropic) try outputLimit(request, context_window) else 0;
     if (kind == .anthropic) {
-        try writer.print("\"max_tokens\":{d},\"system\":\"", .{limit});
-        try writeJsonString(writer, request.system);
-        try writer.writeAll("\",");
+        if (request.system.len != 0) {
+            try writer.print("\"max_tokens\":{d},\"system\":[{{\"type\":\"text\",\"text\":\"", .{limit});
+            try writeJsonString(writer, request.system);
+            try writer.writeAll("\",\"cache_control\":{\"type\":\"ephemeral\"}}],");
+        } else {
+            try writer.print("\"max_tokens\":{d},\"system\":\"\",", .{limit});
+        }
     } else {
         try writer.print("\"options\":{{\"num_ctx\":{d}", .{context_window});
         if (limit != 0) try writer.print(",\"num_predict\":{d}", .{limit});
@@ -478,38 +550,98 @@ fn writeNativeRequestBody(writer: *std.Io.Writer, kind: registry.Kind, request: 
         try writer.writeAll("\"}");
         comma = true;
     }
+    const anthropic_cache_breakpoint: ?usize = if (kind == .anthropic and request.messages.len >= 3) blk: {
+        var idx: usize = request.messages.len - 1;
+        while (idx > 0) {
+            idx -= 1;
+            const role = request.messages[idx].role;
+            if (role == .user or role == .tool) break :blk idx;
+        }
+        break :blk null;
+    } else null;
     var i: usize = 0;
     while (i < request.messages.len) : (i += 1) {
         if (comma) try writer.writeByte(',');
         comma = true;
         const message = request.messages[i];
         if (kind == .anthropic) {
-            try writer.print("{{\"role\":\"{s}\",\"content\":[", .{if (message.role == .tool) "user" else @tagName(message.role)});
-            if (message.role == .tool) {
-                var result_index: usize = 0;
-                while (i < request.messages.len and request.messages[i].role == .tool) : (i += 1) {
-                    const result = request.messages[i];
-                    if (result_index != 0) try writer.writeByte(',');
-                    try writer.writeAll("{\"type\":\"tool_result\",\"tool_use_id\":\"");
-                    try writeJsonString(writer, result.tool_call_id.?);
-                    try writer.writeAll("\",\"content\":[{\"type\":\"text\",\"text\":\"");
-                    try writeJsonString(writer, result.content);
-                    try writer.writeAll("\"}");
-                    for (result.images) |reference| {
-                        try writer.writeByte(',');
-                        try writeAnthropicImage(writer, reference);
-                    }
-                    try writer.print("],\"is_error\":{s}}}", .{if (toolResultIsError(result.content)) "true" else "false"});
-                    result_index += 1;
+            const is_user_wire = message.role == .tool or message.role == .user;
+            try writer.print("{{\"role\":\"{s}\",\"content\":[", .{if (is_user_wire) "user" else @tagName(message.role)});
+            if (is_user_wire) {
+                var block_comma = false;
+                var group_end = i;
+                while (group_end + 1 < request.messages.len and (request.messages[group_end + 1].role == .tool or request.messages[group_end + 1].role == .user)) {
+                    group_end += 1;
                 }
-                i -= 1;
+                const mark_cache = if (anthropic_cache_breakpoint) |bp| bp >= i and bp <= group_end else false;
+                var j = i;
+                while (j <= group_end) : (j += 1) {
+                    const part = request.messages[j];
+                    const is_last_part = j == group_end;
+                    if (part.role == .tool) {
+                        if (block_comma) try writer.writeByte(',');
+                        block_comma = true;
+                        try writer.writeAll("{\"type\":\"tool_result\",\"tool_use_id\":\"");
+                        try writeJsonString(writer, part.tool_call_id.?);
+                        try writer.writeAll("\",\"content\":[{\"type\":\"text\",\"text\":\"");
+                        try writeJsonString(writer, part.content);
+                        try writer.writeAll("\"}");
+                        for (part.images) |reference| {
+                            try writer.writeByte(',');
+                            try writeAnthropicImage(writer, reference);
+                        }
+                        try writer.print("],\"is_error\":{s}", .{if (toolResultIsError(part.content)) "true" else "false"});
+                        if (mark_cache and is_last_part) try writer.writeAll(",\"cache_control\":{\"type\":\"ephemeral\"}");
+                        try writer.writeByte('}');
+                    } else {
+                        const emit_text = part.content.len != 0 or part.images.len == 0;
+                        if (emit_text) {
+                            if (block_comma) try writer.writeByte(',');
+                            block_comma = true;
+                            try writer.writeAll("{\"type\":\"text\",\"text\":\"");
+                            try writeJsonString(writer, part.content);
+                            try writer.writeByte('"');
+                            if (mark_cache and is_last_part and part.images.len == 0 and part.content.len != 0) try writer.writeAll(",\"cache_control\":{\"type\":\"ephemeral\"}");
+                            try writer.writeByte('}');
+                        }
+                        for (part.images, 0..) |reference, img_idx| {
+                            if (block_comma) try writer.writeByte(',');
+                            block_comma = true;
+                            if (mark_cache and is_last_part and img_idx + 1 == part.images.len) {
+                                const image = reference.content() orelse return error.EmptyAttachmentResult;
+                                try writer.print("{{\"type\":\"image\",\"source\":{{\"type\":\"base64\",\"media_type\":\"{s}\",\"data\":\"", .{image.mime.name()});
+                                try writeBase64(writer, image.bytes);
+                                try writer.writeAll("\"},\"cache_control\":{\"type\":\"ephemeral\"}}");
+                            } else {
+                                try writeAnthropicImage(writer, reference);
+                            }
+                        }
+                    }
+                }
+                i = group_end;
             } else {
                 var block_comma = false;
-                if (message.content.len != 0 or message.tool_calls.len == 0) {
+                if (message.thinking.len != 0 and message.thinking_signature.len != 0) {
+                    try writer.writeAll("{\"type\":\"thinking\",\"thinking\":\"");
+                    try writeJsonString(writer, message.thinking);
+                    try writer.writeAll("\",\"signature\":\"");
+                    try writeJsonString(writer, message.thinking_signature);
+                    try writer.writeAll("\"}");
+                    block_comma = true;
+                }
+                if (message.redacted_thinking.len != 0) {
+                    if (block_comma) try writer.writeByte(',');
+                    block_comma = true;
+                    try writer.writeAll("{\"type\":\"redacted_thinking\",\"data\":\"");
+                    try writeJsonString(writer, message.redacted_thinking);
+                    try writer.writeAll("\"}");
+                }
+                if (message.content.len != 0 or (message.tool_calls.len == 0 and !block_comma)) {
+                    if (block_comma) try writer.writeByte(',');
+                    block_comma = true;
                     try writer.writeAll("{\"type\":\"text\",\"text\":\"");
                     try writeJsonString(writer, message.content);
                     try writer.writeAll("\"}");
-                    block_comma = true;
                 }
                 for (message.images) |reference| {
                     if (block_comma) try writer.writeByte(',');
@@ -522,7 +654,7 @@ fn writeNativeRequestBody(writer: *std.Io.Writer, kind: registry.Kind, request: 
                     try writer.writeAll("{\"type\":\"tool_use\",\"id\":\"");
                     try writeJsonString(writer, call.id);
                     try writer.writeAll("\",\"name\":\"");
-                    try writeJsonString(writer, call.name);
+                    try writeWireToolName(writer, call.name);
                     try writer.writeAll("\",\"input\":");
                     try writeArgumentObject(writer, call.arguments);
                     try writer.writeByte('}');
@@ -546,7 +678,7 @@ fn writeNativeRequestBody(writer: *std.Io.Writer, kind: registry.Kind, request: 
             if (message.role == .tool) {
                 const call = correlatedCall(request.messages[0..i], message.tool_call_id.?) orelse return error.InvalidToolMessage;
                 try writer.writeAll(",\"tool_name\":\"");
-                try writeJsonString(writer, call.name);
+                try writeWireToolName(writer, call.name);
                 try writer.writeAll("\",\"tool_call_id\":\"");
                 try writeJsonString(writer, call.id);
                 try writer.writeByte('"');
@@ -559,7 +691,7 @@ fn writeNativeRequestBody(writer: *std.Io.Writer, kind: registry.Kind, request: 
                     try writeJsonString(writer, call.id);
                     try writer.writeAll("\",\"type\":\"function\",\"function\":{");
                     try writer.print("\"index\":{d},\"name\":\"", .{index});
-                    try writeJsonString(writer, call.name);
+                    try writeWireToolName(writer, call.name);
                     try writer.writeAll("\",\"arguments\":");
                     try writeArgumentObject(writer, call.arguments);
                     try writer.writeAll("}}");
@@ -574,7 +706,7 @@ fn writeNativeRequestBody(writer: *std.Io.Writer, kind: registry.Kind, request: 
         try writer.writeAll(",\"tools\":[");
         for (request.tools, 0..) |definition, index| {
             if (index != 0) try writer.writeByte(',');
-            try writeToolDefinition(writer, definition, kind);
+            try writeToolDefinitionCached(writer, definition, kind, kind == .anthropic and index + 1 == request.tools.len);
         }
         try writer.writeByte(']');
     }
@@ -590,35 +722,72 @@ fn correlatedCall(messages: []const provider.Message, id: []const u8) ?provider.
     return null;
 }
 
-fn writeArgumentObject(writer: *std.Io.Writer, arguments: []const u8) !void {
-    const trimmed = std.mem.trim(u8, arguments, " \t\r\n");
-    var storage: [4096]u8 = undefined;
-    var fixed = std.heap.FixedBufferAllocator.init(&storage);
-    if (trimmed.len == 0 or trimmed[0] != '{' or !(std.json.validate(fixed.allocator(), trimmed) catch false)) return error.InvalidToolArguments;
-    try writer.writeAll(trimmed);
+fn isValidJsonObject(trimmed: []const u8) bool {
+    if (trimmed.len < 2 or trimmed[0] != '{' or trimmed[trimmed.len - 1] != '}') return false;
+    var scanner = std.json.Scanner.initCompleteInput(std.heap.c_allocator, trimmed);
+    defer scanner.deinit();
+    var first = true;
+    while (true) {
+        const token = scanner.next() catch return false;
+        if (first) {
+            if (token != .object_begin) return false;
+            first = false;
+        }
+        if (token == .end_of_document) return true;
+    }
 }
 
-/// Read structural status tokens; output text containing the word "failed"
-/// must not turn a successful command into a protocol error.
-fn toolResultIsError(content: []const u8) bool {
+fn writeArgumentObject(writer: *std.Io.Writer, arguments: []const u8) !void {
+    const trimmed = std.mem.trim(u8, arguments, " \t\r\n");
+    if (isValidJsonObject(trimmed)) {
+        try writer.writeAll(trimmed);
+        return;
+    }
+    // Never brick Anthropic/Ollama conversations when a prior round emitted malformed
+    // tool JSON (which already returned InvalidToolArguments to let the model recover).
+    try writer.writeAll("{\"_invalid_arguments\":\"");
+    try writeJsonString(writer, arguments);
+    try writer.writeAll("\"}");
+}
+
+/// Read top-level structural status/error tokens (and direct `targets[]`
+/// entry status/error tokens); other nested records or plain output text
+/// containing "failed" must not misclassify a success.
+pub fn toolResultIsError(content: []const u8) bool {
     var storage: [4096]u8 = undefined;
     var fixed = std.heap.FixedBufferAllocator.init(&storage);
     var scanner = std.json.Scanner.initCompleteInput(fixed.allocator(), content);
     defer scanner.deinit();
-    const Object = struct { is_object: bool, key: bool = true, status: bool = false, err: bool = false };
+    const Object = struct {
+        is_object: bool,
+        is_targets_array: bool = false,
+        key: bool = true,
+        status: bool = false,
+        err: bool = false,
+        targets: bool = false,
+    };
     var stack: [128]Object = undefined;
     var depth: usize = 0;
+    var val_non_empty = false;
     while (true) {
         const token = scanner.next() catch return false;
+        const in_checked_object = depth == 1 or (depth == 3 and stack[1].is_targets_array);
         switch (token) {
             .end_of_document => return false,
             .object_begin, .array_begin => {
-                if (depth != 0 and stack[depth - 1].is_object) {
-                    if (stack[depth - 1].err) return true;
+                const target_array = token == .array_begin and depth == 1 and stack[0].is_object and !stack[0].key and stack[0].targets;
+                if (in_checked_object and stack[depth - 1].is_object) {
+                    if (!stack[depth - 1].key and stack[depth - 1].err) return true;
+                    stack[depth - 1].key = true;
+                    stack[depth - 1].status = false;
+                    stack[depth - 1].err = false;
+                    stack[depth - 1].targets = false;
+                    val_non_empty = false;
+                } else if (depth != 0 and stack[depth - 1].is_object) {
                     stack[depth - 1].key = true;
                 }
                 if (depth == stack.len) return false;
-                stack[depth] = .{ .is_object = token == .object_begin };
+                stack[depth] = .{ .is_object = token == .object_begin, .is_targets_array = target_array };
                 depth += 1;
             },
             .object_end, .array_end => if (depth != 0) {
@@ -628,18 +797,39 @@ fn toolResultIsError(content: []const u8) bool {
                 if (depth == 0 or !stack[depth - 1].is_object) continue;
                 const object = &stack[depth - 1];
                 if (object.key) {
-                    object.status = std.mem.eql(u8, value, "status");
-                    object.err = std.mem.eql(u8, value, "error");
+                    object.status = in_checked_object and std.mem.eql(u8, value, "status");
+                    object.err = in_checked_object and std.mem.eql(u8, value, "error");
+                    object.targets = (depth == 1) and std.mem.eql(u8, value, "targets");
                     object.key = false;
+                    val_non_empty = false;
                 } else {
-                    if (object.err and value.len != 0) return true;
-                    if (object.status and (std.mem.eql(u8, value, "failed") or std.mem.eql(u8, value, "rejected") or std.mem.eql(u8, value, "cancelled") or std.mem.eql(u8, value, "timed_out") or std.mem.eql(u8, value, "unknown") or std.mem.eql(u8, value, "skipped"))) return true;
+                    if (in_checked_object) {
+                        if (object.err and (value.len != 0 or val_non_empty)) return true;
+                        if (object.status and (std.mem.eql(u8, value, "failed") or std.mem.eql(u8, value, "rejected") or std.mem.eql(u8, value, "cancelled") or std.mem.eql(u8, value, "cancelled_unsent") or std.mem.eql(u8, value, "timed_out") or std.mem.eql(u8, value, "unknown") or std.mem.eql(u8, value, "outcome_unknown") or std.mem.eql(u8, value, "skipped"))) return true;
+                    }
                     object.key = true;
+                    object.status = false;
+                    object.err = false;
+                    object.targets = false;
+                    val_non_empty = false;
                 }
             },
-            .partial_string, .partial_string_escaped_1, .partial_string_escaped_2, .partial_string_escaped_3, .partial_string_escaped_4 => {},
+            .partial_string => |part| {
+                if (in_checked_object and stack[depth - 1].is_object and !stack[depth - 1].key and part.len != 0) {
+                    val_non_empty = true;
+                }
+            },
+            .partial_string_escaped_1, .partial_string_escaped_2, .partial_string_escaped_3, .partial_string_escaped_4 => {
+                if (in_checked_object and stack[depth - 1].is_object and !stack[depth - 1].key) {
+                    val_non_empty = true;
+                }
+            },
             else => if (depth != 0 and stack[depth - 1].is_object) {
                 stack[depth - 1].key = true;
+                stack[depth - 1].status = false;
+                stack[depth - 1].err = false;
+                stack[depth - 1].targets = false;
+                val_non_empty = false;
             },
         }
     }
@@ -698,7 +888,7 @@ pub fn validateToolMessages(request: provider.ChatRequest) !void {
         results_start = message_index + 1;
         for (pending, 0..) |call, index| {
             if (!validCallId(call.id) or call.name.len == 0 or call.name.len > provider.max_tool_name_bytes or call.arguments.len > provider.max_tool_arguments_bytes) return error.InvalidToolCall;
-            for (call.name) |byte| if (!std.ascii.isAlphanumeric(byte) and byte != '_' and byte != '-') return error.InvalidToolCall;
+            for (call.name) |byte| if (!std.ascii.isAlphanumeric(byte) and byte != '_' and byte != '-' and byte != '.') return error.InvalidToolCall;
             for (pending[0..index]) |earlier| if (std.mem.eql(u8, earlier.id, call.id)) return error.InvalidToolCall;
         }
     }
@@ -722,28 +912,42 @@ pub fn toolCatalogBytes(definitions: []const provider.ToolDefinition) !usize {
 }
 
 fn writeToolDefinition(writer: *std.Io.Writer, definition: provider.ToolDefinition, kind: registry.Kind) !void {
-    if (definition.dynamic) |dynamic| return writeDynamicToolDefinition(writer, dynamic, kind);
+    return writeToolDefinitionCached(writer, definition, kind, false);
+}
+
+fn writeToolDefinitionCached(writer: *std.Io.Writer, definition: provider.ToolDefinition, kind: registry.Kind, cache_control: bool) !void {
+    if (definition.dynamic) |dynamic| return writeDynamicToolDefinition(writer, dynamic, kind, cache_control);
     const canonical = @import("legacy_adapter.zig").builtinDefinition(definition.tool);
     // Only the four bounded builtin schemas reach this compatibility branch.
     // Keep requestBodySize allocation-free, including target narrowing.
     var storage: [32 * 1024]u8 = undefined;
     var fixed = std.heap.FixedBufferAllocator.init(&storage);
     const schema = try @import("plugin_tools.zig").narrowSessionSchema(fixed.allocator(), canonical.schema, definition.session_ids);
-    try writeDynamicToolDefinition(writer, .{ .id = canonical.id, .name = canonical.id, .description = canonical.description, .schema = schema }, kind);
+    try writeDynamicToolDefinition(writer, .{ .id = canonical.id, .name = canonical.id, .description = canonical.description, .schema = schema }, kind, cache_control);
 }
 
-fn writeDynamicToolDefinition(writer: *std.Io.Writer, dynamic: provider.ToolDefinition.DynamicDefinition, kind: registry.Kind) !void {
+fn writeDynamicToolDefinition(writer: *std.Io.Writer, dynamic: provider.ToolDefinition.DynamicDefinition, kind: registry.Kind, cache_control: bool) !void {
     try writer.writeAll(if (kind == .anthropic) "{\"name\":\"" else "{\"type\":\"function\",\"function\":{\"name\":\"");
     try writeJsonString(writer, dynamic.name);
     try writer.writeAll("\",\"description\":\"");
     try writeJsonString(writer, dynamic.description);
     try writer.writeAll(if (kind == .anthropic) "\",\"input_schema\":" else "\",\"parameters\":");
     try writer.writeAll(dynamic.schema);
+    if (kind == .anthropic and cache_control) try writer.writeAll(",\"cache_control\":{\"type\":\"ephemeral\"}");
     try writer.writeAll(if (kind == .anthropic) "}" else "}}");
 }
 
 fn systemAllowed(kind: registry.Kind) bool {
     return kind == .ollama;
+}
+/// Providers such as Anthropic and OpenAI enforce ^[a-zA-Z0-9_-]{1,64}$ on
+/// historical tool_use/tool_calls names. Sanitize dotted hallucinations (already
+/// rejected with ToolNotInRequest) so subsequent recovery rounds never HTTP 400.
+fn writeWireToolName(writer: *std.Io.Writer, value: []const u8) !void {
+    if (!std.unicode.utf8ValidateSlice(value)) return error.InvalidUtf8;
+    for (value) |byte| {
+        if (byte == '.') try writer.writeByte('_') else try writer.writeByte(byte);
+    }
 }
 fn writeJsonString(writer: *std.Io.Writer, value: []const u8) !void {
     if (!std.unicode.utf8ValidateSlice(value)) return error.InvalidUtf8;
@@ -973,8 +1177,11 @@ test "native tool protocols encode their actual request shapes" {
         const encoded = root.get("messages").?.array.items;
         const definition = root.get("tools").?.array.items[0].object;
         if (kind == .anthropic) {
-            try std.testing.expectEqualStrings("scope", root.get("system").?.string);
+            const sys_blocks = root.get("system").?.array.items;
+            try std.testing.expectEqualStrings("scope", sys_blocks[0].object.get("text").?.string);
+            try std.testing.expectEqualStrings("ephemeral", sys_blocks[0].object.get("cache_control").?.object.get("type").?.string);
             try std.testing.expect(definition.get("input_schema") != null and definition.get("function") == null);
+            try std.testing.expectEqualStrings("ephemeral", definition.get("cache_control").?.object.get("type").?.string);
             const call = encoded[0].object.get("content").?.array.items[1].object;
             try std.testing.expectEqualStrings("tool_use", call.get("type").?.string);
             try std.testing.expectEqualStrings("original", call.get("id").?.string);
@@ -1160,13 +1367,19 @@ test "loopback HTTP gateway retains its configured protocol and rejects authorit
     }
 }
 
-test "native transcript refuses invalid JSON objects and reports structural failure status only" {
+test "native transcript safely wraps invalid JSON objects and reports structural failure status only" {
     const messages = [_]provider.Message{
         .{ .role = .assistant, .content = "", .tool_calls = &.{.{ .id = "bad", .name = "unknown_tool", .arguments = "{partial" }} },
         .{ .role = .tool, .content = "rejected", .tool_call_id = "bad" },
     };
-    for ([_]registry.Kind{ .anthropic, .ollama }) |kind| try std.testing.expectError(error.InvalidToolArguments, requestBodySize(kind, .{ .model = "m", .system = "", .messages = &messages }, 8192));
+    for ([_]registry.Kind{ .anthropic, .ollama }) |kind| {
+        const body = try requestBody(std.testing.allocator, kind, .{ .model = "m", .system = "", .messages = &messages }, 8192);
+        defer std.testing.allocator.free(body);
+        try std.testing.expect(std.mem.indexOf(u8, body, "\"_invalid_arguments\":\"{partial\"") != null);
+    }
     try std.testing.expect(toolResultIsError("{\"status\":\"rejected\",\"error_code\":\"Denied\"}"));
+    try std.testing.expect(toolResultIsError("{\"status\":\"outcome_unknown\"}"));
+    try std.testing.expect(toolResultIsError("{\"status\":\"cancelled_unsent\"}"));
     try std.testing.expect(toolResultIsError("{\"targets\":[{\"stdout\":\"x\",\"status\":\"failed\"}]}"));
     try std.testing.expect(!toolResultIsError("{\"targets\":[{\"stdout\":\"status\",\"stderr\":\"error\",\"status\":\"succeeded\"}]}"));
     try std.testing.expect(!toolResultIsError("{\"targets\":[{\"status\":\"succeeded\",\"stdout\":\"failed\"}]}"));
@@ -1235,4 +1448,69 @@ test "HTTP diagnostic preserves original codes details and text without replacin
     try std.testing.expectEqualStrings("request rejected for [已隐藏]", diagnostic.message[0..diagnostic.len]);
     diagnostic.capture(502, "<!DOCTYPE html><html>gateway error</html>", null);
     try std.testing.expectEqual(@as(usize, 0), diagnostic.len);
+}
+
+test "anthropic thinking signatures, cache_control, adjacent user/tool merge, and openai o3/reasoning serialization" {
+    const a = std.testing.allocator;
+    const calls = [_]provider.ToolCall{.{ .id = "call_1", .name = "run_command", .arguments = "{\"command\":\"ls\"}" }};
+    const tools = [_]provider.ToolDefinition{.{ .tool = .run_command, .session_ids = &.{1} }};
+    const msgs = [_]provider.Message{
+        .{ .role = .user, .content = "first" },
+        .{
+            .role = .assistant,
+            .content = "checking",
+            .thinking = "step 1",
+            .thinking_signature = "sig_abc123",
+            .redacted_thinking = "opaque_blob",
+            .tool_calls = &calls,
+        },
+        .{ .role = .tool, .tool_call_id = "call_1", .content = "{\"status\":\"outcome_unknown\"}" },
+        .{ .role = .user, .content = "steer follow-up" },
+    };
+    const ant = try requestBody(a, .anthropic, .{ .model = "claude-sonnet-4-5", .system = "stable system prompt", .messages = &msgs, .tools = &tools }, 32768);
+    defer a.free(ant);
+    try std.testing.expect(std.mem.indexOf(u8, ant, "\"cache_control\":{\"type\":\"ephemeral\"}") != null);
+    try std.testing.expect(std.mem.indexOf(u8, ant, "\"type\":\"thinking\",\"thinking\":\"step 1\",\"signature\":\"sig_abc123\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, ant, "\"type\":\"redacted_thinking\",\"data\":\"opaque_blob\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, ant, "\"is_error\":true") != null);
+    // Adjacent tool + user messages merged into a single role:"user" turn!
+    const parsed_ant = try std.json.parseFromSlice(std.json.Value, a, ant, .{});
+    defer parsed_ant.deinit();
+    try std.testing.expectEqual(@as(usize, 3), parsed_ant.value.object.get("messages").?.array.items.len);
+
+    const oai = try requestBody(a, .openai_compat, .{ .model = "o3-mini", .system = "sys", .messages = &msgs, .tools = &tools, .max_output = 2048 }, 32768);
+    defer a.free(oai);
+    try std.testing.expect(std.mem.indexOf(u8, oai, "\"stream_options\":{\"include_usage\":true}") != null);
+    try std.testing.expect(std.mem.indexOf(u8, oai, "\"max_completion_tokens\":2048") != null);
+    try std.testing.expect(std.mem.indexOf(u8, oai, "\"reasoning_content\":\"step 1\"") != null);
+}
+
+test "tool call reliability provider_http allows dotted historical call name and sanitizes wire name" {
+    const a = std.testing.allocator;
+    const calls = [_]provider.ToolCall{.{ .id = "call_dot", .name = "host.run_in_terminal", .arguments = "{}" }};
+    const msgs = [_]provider.Message{
+        .{ .role = .user, .content = "run ls" },
+        .{ .role = .assistant, .content = "", .tool_calls = &calls },
+        .{ .role = .tool, .tool_call_id = "call_dot", .content = "{\"error_code\":\"ToolNotInRequest\",\"suggested_tool\":\"host__run_uin_uterminal\"}" },
+    };
+    const req: provider.ChatRequest = .{ .model = "m", .system = "", .messages = &msgs };
+    try validateToolMessages(req);
+    for ([_]registry.Kind{ .openai_compat, .anthropic, .ollama }) |kind| {
+        const body = try requestBody(a, kind, req, 32768);
+        defer a.free(body);
+        try std.testing.expect(std.mem.indexOf(u8, body, "\"name\":\"host_run_in_terminal\"") != null);
+        try std.testing.expect(std.mem.indexOf(u8, body, "\"name\":\"host.run_in_terminal\"") == null);
+    }
+}
+
+test "toolResultIsError checks top-level fields only and handles escaped strings" {
+    try std.testing.expect(!toolResultIsError("{\"status\":\"succeeded\",\"items\":[{\"status\":\"failed\"}]}"));
+    try std.testing.expect(!toolResultIsError("{\"ok\":true,\"nested\":{\"error\":\"not top-level\"}}"));
+    try std.testing.expect(toolResultIsError("{\"status\":\"failed\"}"));
+    try std.testing.expect(toolResultIsError("{\"error\":\"bad\\n\"}"));
+    try std.testing.expect(toolResultIsError("{\"error\":{\"code\":500}}"));
+    try std.testing.expect(!toolResultIsError("{\"error\":\"\"}"));
+    try std.testing.expect(toolResultIsError("{\"targets\":[{\"error\":\"boom\"}]}"));
+    try std.testing.expect(!toolResultIsError("{\"targets\":[{\"status\":\"succeeded\",\"items\":[{\"status\":\"failed\"}]}]}"));
+    try std.testing.expect(!toolResultIsError("{\"targets\":{\"nested\":{\"status\":\"failed\"}}}"));
 }

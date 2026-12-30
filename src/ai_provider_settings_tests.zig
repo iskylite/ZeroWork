@@ -177,7 +177,7 @@ test "native provider cards use V3 header field grid and a single model row" {
     const second = byId(f.mounted.root, "settings.ai.provider.1.card").?.globalRect();
     const header = byId(f.mounted.root, "settings.ai.provider.0.header").?.globalRect();
     const model = byId(f.mounted.root, "settings.ai.provider.0.model.0.card").?.globalRect();
-    try std.testing.expectApproxEqAbs(@as(f32, 568), first.w, 0.1);
+    try std.testing.expectApproxEqAbs(@as(f32, 600), first.w, 0.1);
     try std.testing.expectApproxEqAbs(@as(f32, 55), header.h, 0.1);
     try std.testing.expectApproxEqAbs(@as(f32, 55), second.h, 0.1);
     try std.testing.expectApproxEqAbs(@as(f32, 60), model.h, 0.1);
@@ -187,7 +187,7 @@ test "native provider cards use V3 header field grid and a single model row" {
     try std.testing.expectApproxEqAbs(name.y, kind.y, 0.1);
     try std.testing.expectApproxEqAbs(name.w, kind.w, 0.1);
     try std.testing.expectApproxEqAbs(@as(f32, 14), kind.x - name.x - name.w, 0.1);
-    try std.testing.expectApproxEqAbs(@as(f32, 540), endpoint.w, 0.1);
+    try std.testing.expectApproxEqAbs(@as(f32, 572), endpoint.w, 0.1);
     try std.testing.expect(hasText(f.mounted.root, "已启用"));
     try std.testing.expectEqualStrings("API Key 存储于 macOS 钥匙串", byId(f.mounted.root, "settings.ai.provider.0.keychain").?.behavior.interaction.a11y.?.label.?);
     try std.testing.expect(!f.controller.model.dirty);
@@ -220,7 +220,7 @@ test "native provider invalid endpoint retains raw typed value footer gate and f
     try std.testing.expectEqual(@import("config/settings_controller.zig").State.clean, f.controller.state());
     f.frame();
     try std.testing.expect(!restored.has_error);
-    try std.testing.expectEqual(if (restored.focused) colors.states().focus else colors.popupInset(), byId(f.mounted.root, "settings.ai.provider.0.endpoint").?.getBackground());
+    try std.testing.expectEqual(@import("config/settings_styles.zig").inputFill(), byId(f.mounted.root, "settings.ai.provider.0.endpoint").?.getBackground());
     try std.testing.expect(!f.mounted.consumeEscape());
 }
 

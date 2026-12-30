@@ -1,21 +1,24 @@
 const ui = @import("ui");
 const theme = @import("app_theme.zig");
 
-pub const height: f32 = 30;
-pub const gap: f32 = 4;
-pub const title_font: f32 = 13;
+pub const height: f32 = 24;
+pub const gap: f32 = 3;
+pub const title_font: f32 = 12;
 pub const title_weight: u16 = 500;
-/// Compact insets keep the title's left edge at 30pt: the 14pt icon slot sits
-/// at 12pt, so every compressed tab still leads with its type icon.
-pub const icon_left: f32 = 12;
-pub const group_icon_left: f32 = 10;
-pub const title_left: f32 = 30;
-pub const group_title_left: f32 = 42;
-/// The close control keeps a fixed 32pt reserve, so the title slot never
-/// reflows when that control hides on a compressed tab.
-pub const title_reserve: f32 = 32;
-pub const title_top: f32 = (height - 18) / 2;
-pub const separator_height: f32 = 14;
+pub const title_height: f32 = 16;
+/// Compact insets keep the title's left edge at 28pt: the 14pt icon slot sits
+/// at 10pt, so every compressed tab still leads with its type icon.
+pub const icon_left: f32 = 10;
+pub const group_icon_left: f32 = 8;
+pub const title_left: f32 = 28;
+pub const group_title_left: f32 = 38;
+/// The close control keeps a fixed 26pt reserve, so the title slot never
+/// reflows when that control appears on hover or stays softly visible on the
+/// active tab.
+pub const title_reserve: f32 = 26;
+pub const active_close_idle_opacity: f32 = 0.6;
+pub const title_top: f32 = (height - title_height) / 2;
+pub const separator_height: f32 = 12;
 pub const attention_border_width: f32 = 0;
 /// One bounce burst is 480ms; an unread background tab repeats the burst every
 /// 1600ms until its content is actually read. Repeating the *presentation* of
@@ -43,9 +46,9 @@ pub fn strip() ui.BoxStyle {
 /// The recessed track is translucent. Only the selected tab has a rim
 /// and an optical highlight, without a second backdrop sample.
 pub fn tab(width: f32, active: bool, _: bool) ui.BoxStyle {
-    const c = theme.current();
     const background = tabBackground(active, false);
     const lens = active and darkLens();
+    const dark = theme.currentName() == .dark;
     return .{
         .cursor = .default,
         .width = .{ .px = width },
@@ -55,9 +58,14 @@ pub fn tab(width: f32, active: bool, _: bool) ui.BoxStyle {
         .background = background,
         .gradient = if (lens) .{ .from = if (theme.windowActive()) lens_top else ui.Color.lerp(background, lens_top, 0.5), .to = background, .direction = .vertical } else null,
         .glass = null,
-        .border = .{ .width = if (active) 0.65 else 0, .radius = height / 2, .color = if (lens) ui.Color.hex(0x737880) else c.fg_1.withAlpha(if (ui.a11y.preferences.increaseContrast()) 132 else 52) },
-        .inset_shadow = if (active) .{ .blur = 2, .offset_y = 1, .color = ui.Color.WHITE.withAlpha(36) } else null,
-        .shadow = if (active and theme.windowActive()) .{ .blur = 3.0, .offset_y = 1.0, .color = c.shadow } else null,
+        .border = if (active)
+            .{ .width = 0.5, .radius = height / 2, .color = if (dark) ui.Color.WHITE.withAlpha(32) else ui.Color.BLACK.withAlpha(22) }
+        else
+            .{ .width = 0, .radius = height / 2, .color = ui.Color.TRANSPARENT },
+        .outline = .{ .width = 0, .color = ui.Color.TRANSPARENT },
+        .inset_shadows = null,
+        .inset_shadow = if (active) .{ .blur = 0.75, .offset_y = 0.5, .color = ui.Color.WHITE.withAlpha(if (dark) 20 else 80) } else null,
+        .shadow = if (active and theme.windowActive()) .{ .blur = 4.0, .offset_y = 1.0, .color = ui.Color.BLACK.withAlpha(if (dark) 72 else 18) } else null,
         .flex_shrink = 0,
     };
 }
@@ -74,13 +82,13 @@ fn capsuleSurface() ui.Color {
 pub fn tabBackground(active: bool, hot: bool) ui.Color {
     const c = theme.current();
     if (active) {
-        const fill = if (theme.currentName() == .dark)
-            c.tab_on.withAlpha(if (theme.windowActive()) 248 else 211)
-        else if (theme.windowActive())
-            c.tab_on
+        if (theme.currentName() == .dark) {
+            return theme.patchPaint(c.tab_on.withAlpha(if (theme.windowActive()) 248 else 211), capsuleSurface());
+        }
+        return if (theme.windowActive())
+            ui.Color.lerp(theme.baseColors().terminal.withAlpha(255), ui.Color.WHITE, 0.78).withAlpha(250)
         else
-            c.surface_2.withAlpha(c.tab_on.a);
-        return theme.patchPaint(fill, capsuleSurface());
+            ui.Color.lerp(theme.baseColors().terminal.withAlpha(255), ui.Color.WHITE, 0.45).withAlpha(224);
     }
     return if (hot) theme.states().hover else ui.Color.TRANSPARENT;
 }
@@ -99,11 +107,18 @@ test "workspace shell selected tab follows light material and retains dark fill"
         for ([_]bool{ true, false }) |focused| {
             theme.setSurfacePreferences(.blend_theme, density, focused);
             const c = theme.current();
-            const light = if (focused) c.tab_on else c.surface_2.withAlpha(c.tab_on.a);
-            const expected = if (name == .dark) c.tab_on.withAlpha(if (focused) 248 else 211) else light;
+            const expected = if (name == .dark)
+                theme.patchPaint(c.tab_on.withAlpha(if (focused) 248 else 211), capsuleSurface())
+            else if (focused)
+                ui.Color.lerp(theme.baseColors().terminal.withAlpha(255), ui.Color.WHITE, 0.78).withAlpha(250)
+            else
+                ui.Color.lerp(theme.baseColors().terminal.withAlpha(255), ui.Color.WHITE, 0.45).withAlpha(224);
             const selected = tab(120, true, false);
-            try testing.expectEqual(theme.patchPaint(expected, capsuleSurface()), selected.background.?);
-            try testing.expect(selected.inset_shadow.?.color.a <= 36);
+            try testing.expectEqual(expected, selected.background.?);
+            try testing.expectEqual(@as(f32, 0.5), selected.border.?.width);
+            try testing.expectEqual(@as(f32, 0), selected.outline.?.width);
+            try testing.expect(selected.inset_shadows == null);
+            try testing.expectEqual(@as(u8, if (name == .dark) 20 else 80), selected.inset_shadow.?.color.a);
         }
     }
 }
@@ -134,27 +149,32 @@ pub fn titleInk(custom: ?u32, active: bool) ui.Color {
     return theme.patchInk(ui.Color.hex(@intCast(color)), &.{ surface, selected, hovered });
 }
 
-pub fn pathInk(active: bool) ui.Color {
+pub fn closeInk(active: bool) ui.Color {
     if (!darkLens()) return theme.current().fg_3;
     if (active) return theme.patchInk(ui.Color.hex(0xc0c6cf), &.{lens_top});
     const track = capsuleSurface();
     return theme.patchInk(ui.Color.hex(0xa6adb7), &.{ track, theme.patchPaint(tabBackground(false, true), track) });
 }
 
+pub fn closeOpacity(active: bool, hot: bool) f32 {
+    if (hot) return 1;
+    return if (active) active_close_idle_opacity else 0;
+}
+
 pub fn title() ui.TextStyle {
-    return .{ .font_size = title_font, .font_weight = title_weight, .color = theme.current().fg_1, .line_height = 18.0 / title_font, .text_overflow = .ellipsis, .selectable = false };
+    return .{ .font_size = title_font, .font_weight = title_weight, .color = theme.current().fg_1, .line_height = title_height / title_font, .text_overflow = .ellipsis, .selectable = false };
 }
 pub fn iconSlot() ui.BoxStyle {
     return .{ .width = .{ .px = 14 }, .height = .{ .px = 14 }, .position = .absolute, .inset = .{ .left = .{ .px = icon_left }, .top = .{ .px = (height - 14) / 2 } }, .align_items = .center, .justify = .center, .flex_shrink = 0 };
 }
 pub fn groupIconSlot() ui.BoxStyle {
-    return .{ .width = .{ .px = 28 }, .height = .{ .px = 18 }, .position = .absolute, .inset = .{ .left = .{ .px = group_icon_left }, .top = .{ .px = (height - 18) / 2 } }, .align_items = .center, .justify = .center, .flex_shrink = 0 };
+    return .{ .width = .{ .px = 26 }, .height = .{ .px = 16 }, .position = .absolute, .inset = .{ .left = .{ .px = group_icon_left }, .top = .{ .px = (height - 16) / 2 } }, .align_items = .center, .justify = .center, .flex_shrink = 0 };
 }
 pub fn close(width: f32) ui.BoxStyle {
-    return .{ .width = .{ .px = 20 }, .height = .{ .px = 20 }, .position = .absolute, .inset = .{ .left = .{ .px = width - 26 }, .top = .{ .px = (height - 20) / 2 } }, .corner_radius = 10, .padding = ui.Padding.ZERO, .align_items = .center, .justify = .center, .gap = 0, .border = .{ .radius = 10 }, .flex_shrink = 0 };
+    return .{ .width = .{ .px = 18 }, .height = .{ .px = 18 }, .position = .absolute, .inset = .{ .left = .{ .px = width - 22 }, .top = .{ .px = (height - 18) / 2 } }, .corner_radius = 9, .padding = ui.Padding.ZERO, .align_items = .center, .justify = .center, .gap = 0, .border = .{ .radius = 9 }, .flex_shrink = 0 };
 }
 pub fn control(width: f32) ui.BoxStyle {
-    return .{ .width = .{ .px = width }, .height = .{ .px = 28 }, .padding = .{}, .border = .{ .radius = 6 }, .flex_shrink = 0 };
+    return .{ .width = .{ .px = width }, .height = .{ .px = 24 }, .padding = .{}, .border = .{ .radius = 6 }, .flex_shrink = 0 };
 }
 pub fn panel() ui.BoxStyle {
     const c = theme.current();

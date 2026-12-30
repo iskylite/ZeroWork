@@ -70,6 +70,7 @@ pub const MacOSWindow = struct {
     extern fn macos_set_traffic_lights_inset(window_ptr: *anyopaque, inset_x: f32, inset_y: f32) void;
     extern fn macos_set_traffic_lights_layout(window_ptr: *anyopaque, center_x: f32, center_y: f32, diameter: f32) void;
     extern fn macos_set_titlebar_drag_height(window_ptr: *anyopaque, height: f32) void;
+    extern fn macos_set_window_vibrancy(window_ptr: *anyopaque, enabled: c_int, dark: c_int) void;
     extern fn macos_set_window_title(window_ptr: *anyopaque, title: [*:0]const u8) void;
     extern fn macos_set_titlebar_hit_callback(window_ptr: *anyopaque, cb: ?*const fn (?*anyopaque, f32, f32) callconv(.c) c_int, ctx: ?*anyopaque) void;
     extern fn macos_set_titlebar_client_rects(window_ptr: *anyopaque, rects: [*]const TitlebarClientRect, count: usize) void;
@@ -930,6 +931,10 @@ pub const MacOSWindow = struct {
 
     pub fn setTitlebarDragHeight(self: *MacOSWindow, height: f32) void {
         macos_set_titlebar_drag_height(self.window_ptr, height);
+    }
+
+    pub fn setWindowVibrancy(self: *MacOSWindow, enabled: bool, dark: bool) void {
+        macos_set_window_vibrancy(self.window_ptr, @intFromBool(enabled), @intFromBool(dark));
     }
 
     /// Set titlebar right exclusion width (logical pixels). Lets titlebar right action buttons

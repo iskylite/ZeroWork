@@ -107,7 +107,7 @@ try {
     await h.screenshot(join(out, page + '-reopened.png'));
     report.pages.push({page, sections: cards.map(([id]) => id), defaultExpanded, toggles: true, remountPreserved: true, reopenedAtDefault: true});
   }
-  await click('settings.nav.updates');
+  await click('settings.nav.general');
   assert((await bodyHeight('settings.updates.preferences')) > 1, 'About update preferences are a static card');
   await h.screenshot(join(out, 'updates-static.png'));
   report.checks.push('About/update information and its static preferences remain visible');

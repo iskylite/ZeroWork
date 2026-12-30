@@ -1,13 +1,20 @@
-//! The group adds a header and soft top/bottom edges, never an enclosing card.
+//! The group uses a frameless optical-bleed header and soft top/bottom edges,
+//! never an enclosing card.
 const ui = @import("ui");
 const theme = @import("app_theme.zig");
 pub const steps = @import("ai_tool_results_styles.zig");
+pub const header_bleed: f32 = 8;
 pub fn root(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .flex_shrink = 0 };
 }
+pub fn headerButton() steps.ButtonStyle {
+    return .{ .width = .fill(), .height = .{ .px = 32 }, .padding = .{ .left = header_bleed, .right = header_bleed }, .gap = 6, .background = ui.Color.TRANSPARENT, .corner_radius = 9, .flex_shrink = 0 };
+}
 pub fn header(tokens: *const ui.ThemeTokens) ui.BoxStyle {
     var style = steps.header(tokens);
-    style.background = theme.popupAction();
+    style.margin = .{ .left = -header_bleed, .right = -header_bleed };
+    style.padding = .{ .left = header_bleed, .right = header_bleed };
+    style.gap = 6;
     return style;
 }
 pub fn content(_: *const ui.ThemeTokens) ui.BoxStyle {

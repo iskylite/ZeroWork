@@ -343,7 +343,8 @@ test "Button: mount (retained mode)" {
     ctx.root = root;
 
     const scope_val = try Scope.init(allocator, null, ctx.owner);
-    defer scope_val.dispose();
+    var scope_disposed = false;
+    defer if (!scope_disposed) scope_val.dispose();
 
     var clicked = false;
     const btn = try Button(.{ .label = "Retained Button", .variant = .primary, .size = .md, .on_click = core.Cx.simpleHandler(struct {
@@ -373,6 +374,7 @@ test "Button: mount (retained mode)" {
 
     // Scope dispose cleans all Signal/Effect
     scope_val.dispose();
+    scope_disposed = true;
 }
 
 test "Button: mount 在任意分配点失败时不泄漏（sweep）" {

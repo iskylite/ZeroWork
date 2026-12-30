@@ -186,10 +186,17 @@ pub fn drainOverlayFocusRestore(self: *Cx) void {
     self.focus_manager.setFocus(node);
 }
 
+/// Fast-path counters for `tick.isRetiring`: nonzero only while at least one
+/// node is deferred-retiring or actively freeing. In steady-state frames both
+/// are zero, avoiding O(depth) ancestor walks per ticked node.
+pub var active_deferred_frees: usize = 0;
+pub var active_freeing_depth: usize = 0;
+
 fn finishDeferredNodeFree(ptr: *anyopaque) void {
     const node: *Node = @ptrCast(@alignCast(ptr));
     const cx: *Cx = @ptrCast(@alignCast(node.pending_free_cx.?));
     node.pending_free_cx = null;
+    active_deferred_frees -= 1;
     // Decide before the call: when freeNode frees immediately, `node` is gone.
     const deferred_again = cx.owner.reactive_callback_depth > 0 or cx.tick_depth > 0;
     cx.freeNode(node);
@@ -230,6 +237,7 @@ pub fn freeNode(self: *Cx, node: *Node) void {
         // can request destruction again. Retained unlink keeps callback
         // contexts alive until the traversal/reactive stack unwinds.
         node.pending_free_cx = @ptrCast(self);
+        active_deferred_frees += 1;
         if (node.parent) |parent| parent.removeChildRetained(node);
         self.invalidateReferencesTo(node);
         if (self.owner.reactive_callback_depth > 0) {
@@ -301,8 +309,13 @@ fn freeNodeNow(self: *Cx, node: *Node) void {
     }
     if (node.freeing) return;
     node.freeing = true;
+    active_freeing_depth += 1;
+    defer active_freeing_depth -= 1;
     node.deferred_disposal.cancel();
-    node.pending_free_cx = null;
+    if (node.pending_free_cx != null) {
+        node.pending_free_cx = null;
+        active_deferred_frees -= 1;
+    }
     // focus registry holds bare *Node: must remove before free, else any
     // unregisterFocusableSubtree isDescendantOf parent chain walks freed
     // memory -> segfault (2026-07-30 real: Modal body Button, story switch,

@@ -40,6 +40,9 @@
 #ifdef LIBSSH2_CRYPTO_C /* Compile this via crypto.c */
 
 #include <stdlib.h>
+#if !defined(_WIN32)
+#include <pthread.h>
+#endif
 
 #if MBEDTLS_VERSION_NUMBER < 0x03000000
 #define mbedtls_cipher_info_get_key_bitlen(c) (c->key_bitlen)
@@ -56,6 +59,25 @@
 
 static mbedtls_entropy_context  _libssh2_mbedtls_entropy;
 static mbedtls_ctr_drbg_context _libssh2_mbedtls_ctr_drbg;
+#if !defined(_WIN32)
+static pthread_mutex_t _libssh2_mbedtls_rng_mutex = PTHREAD_MUTEX_INITIALIZER;
+#define LIBSSH2_MBEDTLS_RNG_LOCK()   pthread_mutex_lock(&_libssh2_mbedtls_rng_mutex)
+#define LIBSSH2_MBEDTLS_RNG_UNLOCK() pthread_mutex_unlock(&_libssh2_mbedtls_rng_mutex)
+#else
+#define LIBSSH2_MBEDTLS_RNG_LOCK()   ((void)0)
+#define LIBSSH2_MBEDTLS_RNG_UNLOCK() ((void)0)
+#endif
+
+static int
+_libssh2_mbedtls_rng_callback(void *p_rng, unsigned char *output,
+                              size_t output_len)
+{
+    int ret;
+    LIBSSH2_MBEDTLS_RNG_LOCK();
+    ret = mbedtls_ctr_drbg_random(p_rng, output, output_len);
+    LIBSSH2_MBEDTLS_RNG_UNLOCK();
+    return ret;
+}
 
 /*******************************************************************/
 /*
@@ -67,6 +89,7 @@ _libssh2_mbedtls_init(void)
 {
     int ret;
 
+    LIBSSH2_MBEDTLS_RNG_LOCK();
     mbedtls_entropy_init(&_libssh2_mbedtls_entropy);
     mbedtls_ctr_drbg_init(&_libssh2_mbedtls_ctr_drbg);
 
@@ -75,20 +98,23 @@ _libssh2_mbedtls_init(void)
                                 &_libssh2_mbedtls_entropy, NULL, 0);
     if(ret)
         mbedtls_ctr_drbg_free(&_libssh2_mbedtls_ctr_drbg);
+    LIBSSH2_MBEDTLS_RNG_UNLOCK();
 }
 
 void
 _libssh2_mbedtls_free(void)
 {
+    LIBSSH2_MBEDTLS_RNG_LOCK();
     mbedtls_ctr_drbg_free(&_libssh2_mbedtls_ctr_drbg);
     mbedtls_entropy_free(&_libssh2_mbedtls_entropy);
+    LIBSSH2_MBEDTLS_RNG_UNLOCK();
 }
 
 int
 _libssh2_mbedtls_random(unsigned char *buf, size_t len)
 {
     int ret;
-    ret = mbedtls_ctr_drbg_random(&_libssh2_mbedtls_ctr_drbg, buf, len);
+    ret = _libssh2_mbedtls_rng_callback(&_libssh2_mbedtls_ctr_drbg, buf, len);
     return ret == 0 ? 0 : -1;
 }
 
@@ -343,7 +369,7 @@ _libssh2_mbedtls_bignum_random(_libssh2_bn *bn, int bits, int top, int bottom)
         return -1;
 
     len = (bits + 7) >> 3;
-    err = mbedtls_mpi_fill_random(bn, len, mbedtls_ctr_drbg_random,
+    err = mbedtls_mpi_fill_random(bn, len, _libssh2_mbedtls_rng_callback,
                                   &_libssh2_mbedtls_ctr_drbg);
     if(err)
         return -1;
@@ -484,7 +510,7 @@ _libssh2_mbedtls_rsa_new_private(libssh2_rsa_ctx **rsa,
 
 #if MBEDTLS_VERSION_NUMBER >= 0x03000000
     ret = mbedtls_pk_parse_keyfile(&pkey, filename, (char *)passphrase,
-                                   mbedtls_ctr_drbg_random,
+                                   _libssh2_mbedtls_rng_callback,
                                    &_libssh2_mbedtls_ctr_drbg);
 #else
     ret = mbedtls_pk_parse_keyfile(&pkey, filename, (char *)passphrase);
@@ -538,7 +564,7 @@ _libssh2_mbedtls_rsa_new_private_frommemory(libssh2_rsa_ctx **rsa,
     ret = mbedtls_pk_parse_key(&pkey, (unsigned char *)filedata_nullterm,
                                filedata_len + 1,
                                passphrase, pwd_len,
-                               mbedtls_ctr_drbg_random,
+                               _libssh2_mbedtls_rng_callback,
                                &_libssh2_mbedtls_ctr_drbg);
 #else
     ret = mbedtls_pk_parse_key(&pkey, (unsigned char *)filedata_nullterm,
@@ -662,7 +688,7 @@ _libssh2_mbedtls_rsa_sha2_sign(LIBSSH2_SESSION *session,
     if(ret == 0) {
 #if MBEDTLS_VERSION_NUMBER >= 0x03000000
         ret = mbedtls_rsa_pkcs1_sign(rsa,
-                                     mbedtls_ctr_drbg_random,
+                                     _libssh2_mbedtls_rng_callback,
                                      &_libssh2_mbedtls_ctr_drbg,
                                      md_type, (unsigned int)hash_len,
                                      hash, sig);
@@ -816,7 +842,7 @@ _libssh2_mbedtls_pub_priv_keyfile(LIBSSH2_SESSION *session,
     mbedtls_pk_init(&pkey);
 #if MBEDTLS_VERSION_NUMBER >= 0x03000000
     ret = mbedtls_pk_parse_keyfile(&pkey, privatekey, passphrase,
-                                   mbedtls_ctr_drbg_random,
+                                   _libssh2_mbedtls_rng_callback,
                                    &_libssh2_mbedtls_ctr_drbg);
 #else
     ret = mbedtls_pk_parse_keyfile(&pkey, privatekey, passphrase);
@@ -869,7 +895,7 @@ _libssh2_mbedtls_pub_priv_keyfilememory(LIBSSH2_SESSION *session,
                                (unsigned char *)privatekeydata_nullterm,
                                privatekeydata_len + 1,
                                (const unsigned char *)passphrase, pwd_len,
-                               mbedtls_ctr_drbg_random,
+                               _libssh2_mbedtls_rng_callback,
                                &_libssh2_mbedtls_ctr_drbg);
 #else
     ret = mbedtls_pk_parse_key(&pkey,
@@ -1001,7 +1027,7 @@ _libssh2_mbedtls_ecdsa_create_key(LIBSSH2_SESSION *session,
     mbedtls_ecdsa_init(*privkey);
 
     if(mbedtls_ecdsa_genkey(*privkey, (mbedtls_ecp_group_id)curve,
-                            mbedtls_ctr_drbg_random,
+                            _libssh2_mbedtls_rng_callback,
                             &_libssh2_mbedtls_ctr_drbg))
         goto failed;
 
@@ -1096,7 +1122,7 @@ _libssh2_mbedtls_ecdh_gen_k(_libssh2_bn **k,
     if(mbedtls_ecdh_compute_shared(&privkey->MBEDTLS_PRIVATE(grp), *k,
                                    &pubkey,
                                    &privkey->MBEDTLS_PRIVATE(d),
-                                   mbedtls_ctr_drbg_random,
+                                   _libssh2_mbedtls_rng_callback,
                                    &_libssh2_mbedtls_ctr_drbg)) {
         rc = -1;
         goto cleanup;
@@ -1183,7 +1209,7 @@ _libssh2_mbedtls_parse_eckey(libssh2_ecdsa_ctx **ctx,
 
 #if MBEDTLS_VERSION_NUMBER >= 0x03000000
     if(mbedtls_pk_parse_key(pkey, data, data_len, pwd, pwd_len,
-                            mbedtls_ctr_drbg_random,
+                            _libssh2_mbedtls_rng_callback,
                             &_libssh2_mbedtls_ctr_drbg))
 
         goto failed;
@@ -1266,7 +1292,7 @@ _libssh2_mbedtls_parse_openssh_key(libssh2_ecdsa_ctx **ctx,
                        &(*ctx)->MBEDTLS_PRIVATE(Q),
                        &(*ctx)->MBEDTLS_PRIVATE(d),
                        &(*ctx)->MBEDTLS_PRIVATE(grp).G,
-                       mbedtls_ctr_drbg_random,
+                       _libssh2_mbedtls_rng_callback,
                        &_libssh2_mbedtls_ctr_drbg))
         goto failed;
 
@@ -1425,7 +1451,7 @@ _libssh2_mbedtls_ecdsa_sign(LIBSSH2_SESSION *session,
     if(mbedtls_ecdsa_sign(&ctx->MBEDTLS_PRIVATE(grp), &pr, &ps,
                           &ctx->MBEDTLS_PRIVATE(d),
                           hash, hash_len,
-                          mbedtls_ctr_drbg_random,
+                          _libssh2_mbedtls_rng_callback,
                           &_libssh2_mbedtls_ctr_drbg))
         goto cleanup;
 

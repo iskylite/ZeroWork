@@ -187,6 +187,14 @@ pub const Loop = struct {
     wire_notice_revision: u64 = 0,
     /// Keep undelivered notices in the transcript through further compaction.
     pending_notice_start: ?usize = null,
+    /// Actual prompt token count reported by the provider on the most recent round.
+    last_reported_input_tokens: ?u32 = null,
+
+    pub const AssistantReasoning = struct {
+        thinking: []const u8 = "",
+        thinking_signature: []const u8 = "",
+        redacted_thinking: []const u8 = "",
+    };
 
     pub fn init(allocator: std.mem.Allocator, scope: scope_mod.Scope, turn_id: u64, limits: Limits) Loop {
         return .{ .allocator = allocator, .arena = .init(allocator), .scope = scope, .turn_id = turn_id, .limits = limits, .request = undefined };
@@ -253,6 +261,9 @@ pub const Loop = struct {
                 if (std.mem.eql(u8, call.name, "host__notes_uread") and std.mem.eql(u8, call.id, message.tool_call_id.?)) break true;
             } else false else false;
             owned.content = try a.dupe(u8, if (past_note) "[Prior note reference: submit the link again to read the current authorized revision.]" else message.content);
+            owned.thinking = if (message.thinking.len != 0) try a.dupe(u8, message.thinking) else "";
+            owned.thinking_signature = if (message.thinking_signature.len != 0) try a.dupe(u8, message.thinking_signature) else "";
+            owned.redacted_thinking = if (message.redacted_thinking.len != 0) try a.dupe(u8, message.redacted_thinking) else "";
             owned.file_reference_spans = try a.dupe(file_references.Span, message.file_reference_spans);
             if (message.tool_call_id) |id| owned.tool_call_id = try a.dupe(u8, id);
             owned.tool_calls = try self.copyCalls(message.tool_calls);
@@ -613,6 +624,10 @@ pub const Loop = struct {
     }
     /// Retains results even when Stop wins or the next request exceeds budget.
     pub fn complete(self: *Loop, text: []const u8, calls: []const provider.ToolCall, host: Host, policy: permission.Engine, policy_revision: u64, cancel: ?*provider.CancelToken) !void {
+        return self.completeWithReasoning(text, .{}, calls, host, policy, policy_revision, cancel);
+    }
+
+    pub fn completeWithReasoning(self: *Loop, text: []const u8, reasoning: AssistantReasoning, calls: []const provider.ToolCall, host: Host, policy: permission.Engine, policy_revision: u64, cancel: ?*provider.CancelToken) !void {
         if (calls.len == 0) return error.InvalidToolCall;
         const a = self.arena.allocator();
         const owned_calls = try self.copyCalls(calls);
@@ -620,7 +635,14 @@ pub const Loop = struct {
             try validateIdentity(call);
             for (owned_calls[0..index]) |previous| if (std.mem.eql(u8, previous.id, call.id)) return error.DuplicateToolCall;
         }
-        try self.messages.append(a, .{ .role = .assistant, .content = try a.dupe(u8, text), .tool_calls = owned_calls });
+        try self.messages.append(a, .{
+            .role = .assistant,
+            .content = try a.dupe(u8, text),
+            .thinking = if (reasoning.thinking.len != 0) try a.dupe(u8, reasoning.thinking) else "",
+            .thinking_signature = if (reasoning.thinking_signature.len != 0) try a.dupe(u8, reasoning.thinking_signature) else "",
+            .redacted_thinking = if (reasoning.redacted_thinking.len != 0) try a.dupe(u8, reasoning.redacted_thinking) else "",
+            .tool_calls = owned_calls,
+        });
         for (owned_calls, 0..) |call, index| {
             const body = try self.resolve(call, @intCast(index), host, policy, policy_revision, cancel);
             var refs: std.ArrayList(@import("image_attachments.zig").ContentRef) = .empty;
@@ -687,8 +709,32 @@ pub const Loop = struct {
         if (self.tool_table) |*table| {
             if (table.lookup(call.name) != null) return self.resolveDynamic(record, table, call, host, cancel);
             // A request table is the whole authority; no fallback to a global
-            // legacy parser can invoke a tool omitted from this request.
-            record.result_body = try self.errorBody("ToolNotInRequest", null);
+            // legacy parser can invoke a tool omitted from this request. Give
+            // the model an exact catalog suggestion or active tool list so it
+            // can self-correct encoding/prefix mistakes on the next round.
+            const suggested = table.suggestToolName(call.name);
+            var available: ?[]const []const u8 = null;
+            if (suggested == null) {
+                const count = @min(table.entries.len, 64);
+                const names = try a.alloc([]const u8, count);
+                for (table.entries[0..count], names) |entry, *slot| slot.* = entry.provider_name;
+                available = names;
+            }
+            const next_step = if (suggested) |name|
+                try std.fmt.allocPrint(a, "Tool name not found in the active catalog. Copy the exact function name '{s}' from the catalog and retry.", .{name})
+            else
+                "Tool name not found in the active catalog. Copy an exact function name from available_tools.";
+            record.result_body = try std.json.Stringify.valueAlloc(a, .{
+                .status = Status.rejected,
+                .error_code = "ToolNotInRequest",
+                .session_ids = @as([]const u64, &.{}),
+                .suggested_tool = suggested,
+                .available_tools = available,
+                .next_step = next_step,
+                .side_effect_started = false,
+                .local_released = true,
+                .remote_effect_unknown = false,
+            }, .{ .emit_null_optional_fields = false });
             return record.result_body.?;
         }
         var parsed = parseStrict(self.allocator, self.scope, call.name, call.arguments) catch |err| {
@@ -790,10 +836,23 @@ pub const Loop = struct {
         };
         record.dispatched = true;
         var result = execute(host.context, .{ .dispatch_fence = dispatch_gate, .mutation_fence = if (std.mem.eql(u8, parsed.entry.definition.id, "host.reconnect_session")) self.dispatch_gate else null, .workspace_revision = self.request.workspace_revision, .resuming_parent_shell = resuming_parent_shell, .context = context, .authority = parsed.entry.authority, .operation_id = operation_id, .turn_id = self.turn_id, .call_id = call.id, .tool_id = parsed.entry.definition.id, .arguments = parsed.json.value, .arguments_json = call.arguments, .arguments_hash = parsed.arguments_hash, .canonical_arguments_hash = parsed.canonical_arguments_hash orelse return error.InvalidHostAuthority }, self.allocator, cancel) catch |err| {
-            const preflight = err == error.InvalidHostAuthority or err == error.ToolApprovalRequired or err == error.ToolApprovalRejected or err == error.ToolApprovalExpired or err == error.ToolApprovalChanged or err == error.StaleToolAuthority or err == error.ScopeChanged or err == error.WorkspaceChanged or err == error.PermissionDenied or err == error.ToolExecutionDenied or err == error.CancelledBeforeDispatch or err == error.ExecutionDeadlineBeforeDispatch or err == error.ToolNotAvailable or err == error.TargetOutsideScope;
+            const preflight = isHostPreflightError(err);
             record.dispatched = !preflight;
             if (!preflight and affecting) self.stopForUnknownDispatch();
-            record.result_body = try std.json.Stringify.valueAlloc(self.arena.allocator(), .{ .status = if (preflight) dynamic.Status.rejected else if (!affecting) dynamic.Status.failed else dynamic.Status.outcome_unknown, .error_code = @errorName(err), .message = if (preflight) @as(?[]const u8, @import("step_failure.zig").explanation(@errorName(err))) else null, .conversation_id = context.conversation_id, .task_id = context.task_id, .operation_id = operation_id, .side_effect_started = !preflight and affecting, .request_sent = if (parsed.entry.authority == .local_network_read and preflight) @as(?bool, false) else null, .local_released = preflight or !affecting, .remote_effect_unknown = !preflight and affecting }, .{});
+            const step_failure = @import("step_failure.zig");
+            record.result_body = try std.json.Stringify.valueAlloc(self.arena.allocator(), .{
+                .status = if (preflight) dynamic.Status.rejected else if (!affecting) dynamic.Status.failed else dynamic.Status.outcome_unknown,
+                .error_code = @errorName(err),
+                .message = if (preflight) @as(?[]const u8, step_failure.explanation(@errorName(err))) else null,
+                .next_step = if (preflight) step_failure.nextStepHint(parsed.entry.definition.id, @errorName(err)) else null,
+                .conversation_id = context.conversation_id,
+                .task_id = context.task_id,
+                .operation_id = operation_id,
+                .side_effect_started = !preflight and affecting,
+                .request_sent = if (parsed.entry.authority == .local_network_read and preflight) @as(?bool, false) else null,
+                .local_released = preflight or !affecting,
+                .remote_effect_unknown = !preflight and affecting,
+            }, .{ .emit_null_optional_fields = false });
             return record.result_body.?;
         };
         result.validate(context, operation_id) catch {
@@ -835,7 +894,7 @@ pub const Loop = struct {
     }
     fn resolveDynamic(self: *Loop, record: *Record, table: *const dynamic.RequestTable, call: provider.ToolCall, host: Host, cancel: ?*provider.CancelToken) ![]const u8 {
         @import("tool_trace.zig").emit(.{ .event = "dynamic_invocation", .call_id = call.id, .tool_id = call.name, .owner = self.scope.owner, .arguments_hash = std.fmt.bytesToHex(record.arguments_hash, .lower) });
-        var parsed = table.parse(self.allocator, call.name, call.arguments) catch |err| {
+        var parsed = table.parseWithCallId(self.allocator, call.name, call.arguments, call.id) catch |err| {
             const a = self.arena.allocator();
             var scratch = std.heap.ArenaAllocator.init(self.allocator);
             defer scratch.deinit();
@@ -847,16 +906,25 @@ pub const Loop = struct {
                 return body;
             }
             if (issue) |diagnostic| {
+                const next_step: ?[]const u8 = if (std.mem.eql(u8, call.name, "host__notes_ulist") or std.mem.eql(u8, call.name, "host.notes_list"))
+                    "Omit folder_id to list the library root. Send only the previously returned library_id, or {} to list authorized libraries. For a subfolder use the exact folder_id returned by notes_list."
+                else if (diagnostic.hint) |hint|
+                    hint
+                else if (std.mem.eql(u8, diagnostic.rule, "additionalProperties"))
+                    "Remove the unsupported field and use only keys listed in argument_issue.allowed_fields."
+                else if (std.mem.eql(u8, diagnostic.rule, "charset") and diagnostic.field != null and std.mem.eql(u8, diagnostic.field.?, "request_key"))
+                    "Use 1-128 ASCII letters, digits, or - _ . : for request_key, or omit request_key to let the host derive one."
+                else if (std.mem.eql(u8, diagnostic.rule, "jsonSyntax"))
+                    "Resend valid JSON object arguments."
+                else
+                    null;
                 record.result_body = try std.json.Stringify.valueAlloc(a, .{
                     .status = Status.rejected,
                     .error_code = @errorName(err),
                     .stage = "arguments",
                     .session_ids = @as([]const u64, &.{}),
                     .argument_issue = diagnostic,
-                    .next_step = if (std.mem.eql(u8, call.name, "host__notes_ulist") or std.mem.eql(u8, call.name, "host.notes_list"))
-                        @as(?[]const u8, "Omit folder_id to list the library root. Send only the previously returned library_id, or {} to list authorized libraries. For a subfolder use the exact folder_id returned by notes_list.")
-                    else
-                        null,
+                    .next_step = next_step,
                     .side_effect_started = false,
                     .local_released = true,
                     .remote_effect_unknown = false,
@@ -966,6 +1034,50 @@ pub const Loop = struct {
         return body;
     }
     var next_dynamic_operation: std.atomic.Value(u64) = .init(1);
+    /// Zero-cost pruning of oversized historical tool outputs (>4 KiB) before
+    /// invoking heavy LLM summarization. Never touches the latest 4 messages.
+    pub fn microPruneOldToolOutputs(self: *Loop) !bool {
+        if (self.messages.items.len <= 4) return false;
+        const limit = self.messages.items.len - 4;
+        const a = self.arena.allocator();
+        var pruned = false;
+        for (self.messages.items[0..limit]) |*message| {
+            if (message.role != .tool or message.content.len <= 4096 or message.images.len != 0) continue;
+            const trimmed = std.mem.trimStart(u8, message.content, " \t\r\n");
+            if (std.mem.startsWith(u8, trimmed, "{\"pruned\":true,")) continue;
+            const preserved_status: []const u8 = blk: {
+                var parsed = std.json.parseFromSlice(std.json.Value, a, message.content, .{}) catch break :blk if (@import("provider_http.zig").toolResultIsError(message.content)) "failed" else "succeeded";
+                defer parsed.deinit();
+                if (parsed.value == .object) {
+                    if (parsed.value.object.get("status")) |sv| {
+                        if (sv == .string) {
+                            const allowed = [_][]const u8{ "outcome_unknown", "rejected", "cancelled", "cancelled_unsent", "timed_out", "skipped", "failed", "succeeded" };
+                            for (allowed) |cand| {
+                                if (std.mem.eql(u8, sv.string, cand)) break :blk cand;
+                            }
+                        }
+                    }
+                }
+                break :blk if (@import("provider_http.zig").toolResultIsError(message.content)) "failed" else "succeeded";
+            };
+            var head_end: usize = 640;
+            while (head_end > 0 and (message.content[head_end] & 0xc0) == 0x80) head_end -= 1;
+            var tail_start: usize = message.content.len - 320;
+            while (tail_start < message.content.len and (message.content[tail_start] & 0xc0) == 0x80) tail_start += 1;
+            if (tail_start <= head_end) continue;
+            const omitted = tail_start - head_end;
+            message.content = try std.fmt.allocPrint(a, "{{\"pruned\":true,\"status\":\"{s}\",\"omitted_bytes\":{d},\"head\":{f},\"tail\":{f}}}", .{
+                preserved_status,
+                omitted,
+                std.json.fmt(message.content[0..head_end], .{}),
+                std.json.fmt(message.content[tail_start..], .{}),
+            });
+            message.file_reference_spans = &.{};
+            pruned = true;
+        }
+        return pruned;
+    }
+
     fn checkBudget(self: *Loop) !void {
         _ = self.discardRevokedResults();
         self.request.messages = self.messages.items;
@@ -977,14 +1089,30 @@ pub const Loop = struct {
         }
         // Share the admission calculation with offload and submission; a
         // different output clamp/overhead must not reject a repaired request.
-        const estimated = try budget.inputTokens(self.request);
+        var estimated = try budget.inputTokens(self.request);
+        const reported: usize = self.last_reported_input_tokens orelse 0;
+        var effective = @max(estimated, reported);
         const output = budget.outputTokens(self.request.max_output, self.limits.context_window);
         if (self.compaction_failure != null) return error.ContextCompactionFailed;
-        if (self.compaction_config != null and (self.pending_notice_start == null or estimated + output > self.limits.context_window)) {
-            const compaction = @import("context_compaction.zig");
-            if (compaction.reachesThreshold(estimated, output, self.limits.context_window) and compaction.cutoff(self.compactableMessages()) != null) {
-                try self.compact(try budget.fixedTokens(self.request));
-                return;
+        const compaction = @import("context_compaction.zig");
+        if (compaction.reachesThreshold(effective, output, self.limits.context_window)) {
+            const before_est = estimated;
+            if (try self.microPruneOldToolOutputs()) {
+                estimated = try budget.inputTokens(self.request);
+                const saved = before_est -| estimated;
+                const adjusted_reported = reported -| saved;
+                if (self.last_reported_input_tokens != null) {
+                    self.last_reported_input_tokens = @intCast(@min(adjusted_reported, std.math.maxInt(u32)));
+                }
+                effective = @max(estimated, adjusted_reported);
+                if (!compaction.reachesThreshold(effective, output, self.limits.context_window) and effective + output <= self.limits.context_window) return;
+            }
+            if (self.compaction_config != null and (self.pending_notice_start == null or effective + output > self.limits.context_window)) {
+                if (compaction.cutoff(self.compactableMessages()) != null) {
+                    try self.compact(try budget.fixedTokens(self.request));
+                    self.last_reported_input_tokens = null;
+                    return;
+                }
             }
         }
         if (estimated + output > self.limits.context_window) return error.ToolContextBudget;
@@ -1116,10 +1244,93 @@ pub const Loop = struct {
     }
 };
 
+fn isHostPreflightError(err: anyerror) bool {
+    return switch (err) {
+        error.InvalidHostAuthority,
+        error.ToolApprovalRequired,
+        error.ToolApprovalRejected,
+        error.ToolApprovalExpired,
+        error.ToolApprovalChanged,
+        error.StaleToolAuthority,
+        error.ScopeChanged,
+        error.WorkspaceChanged,
+        error.PermissionDenied,
+        error.ToolExecutionDenied,
+        error.CancelledBeforeDispatch,
+        error.ExecutionDeadlineBeforeDispatch,
+        error.ToolNotAvailable,
+        error.TargetOutsideScope,
+        error.TargetNotAuthorized,
+        error.InvalidArguments,
+        error.InvalidToolArguments,
+        error.InvalidJournalRequest,
+        error.InvalidRange,
+        error.SourceConflict,
+        error.UnsupportedTimeBasis,
+        error.UnsupportedRegex,
+        error.InvalidCursor,
+        error.InvalidName,
+        error.UnsupportedSource,
+        error.AbsolutePathRequired,
+        error.SensitivePathProtected,
+        error.InvalidFileTarget,
+        error.InvalidWriteMode,
+        error.InvalidExpectedVersion,
+        error.ExpectedVersionRequired,
+        error.InvalidEdits,
+        error.InvalidMoveTarget,
+        error.InvalidUserQuestion,
+        error.UserQuestionBusy,
+        error.InvalidSearchPattern,
+        error.InvalidVerification,
+        error.StaleReference,
+        error.ExecutionNotFound,
+        error.InputNotExpected,
+        error.HostSecretUnavailable,
+        error.UnsupportedInteraction,
+        error.SecretMustUseHost,
+        error.InputLimit,
+        error.ChildTaskNotFound,
+        error.ChildNotFound,
+        error.LabelAmbiguous,
+        error.ChildAwaitingUser,
+        error.BoostChildrenPending,
+        error.BoostAlreadyVerified,
+        error.BoostRoundLimit,
+        error.ChallengeReportPending,
+        error.ChildCannotDelegate,
+        error.ChildCannotPost,
+        error.BoardCallConflict,
+        error.DependencyCycle,
+        error.ObservationOnlyTask,
+        error.NotSupported,
+        error.CommandIndexUnavailable,
+        error.OutputExpired,
+        error.Unavailable,
+        error.ReadOnly,
+        error.RevisionChanged,
+        error.RecordTooLarge,
+        error.InvalidBody,
+        error.McpNotSelected,
+        error.SkillNotSelected,
+        error.McpMethodNotAllowed,
+        error.McpCapabilityUnavailable,
+        error.McpCatalogChanged,
+        error.McpResultNotSelected,
+        error.McpResourceNotSelected,
+        error.IdempotencyConflict,
+        error.ReconnectAlreadyRequested,
+        => true,
+        else => false,
+    };
+}
+
 fn validateIdentity(call: provider.ToolCall) !void {
     if (call.id.len == 0 or call.id.len > provider.max_tool_call_id_bytes or std.mem.indexOfScalar(u8, call.id, 0) != null or !std.unicode.utf8ValidateSlice(call.id)) return error.InvalidToolCall;
     if (call.name.len == 0 or call.name.len > provider.max_tool_name_bytes or call.arguments.len > provider.max_tool_arguments_bytes or !std.unicode.utf8ValidateSlice(call.arguments)) return error.InvalidToolCall;
-    for (call.name) |byte| if (!std.ascii.isAlphanumeric(byte) and byte != '_' and byte != '-') return error.InvalidToolCall;
+    // Allow '.' so unencoded internal names (e.g. "host.read_terminal") reach
+    // ToolNotInRequest with an exact catalog suggestion instead of aborting the turn.
+    for (call.name) |byte| if (!std.ascii.isAlphanumeric(byte) and byte != '_' and byte != '-' and byte != '.') return error.InvalidToolCall;
 }
 fn parseStrict(allocator: std.mem.Allocator, scope: scope_mod.Scope, name: []const u8, arguments: []const u8) !scope_mod.ParsedCall {
     const tool = std.meta.stringToEnum(scope_mod.Tool, name) orelse return error.UnsupportedTool;

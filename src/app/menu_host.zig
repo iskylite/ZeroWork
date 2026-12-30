@@ -73,7 +73,6 @@ pub fn MenuHost(comptime Deps: type) type {
     connection_details_host: ?*@import("../ui/connection_details_host.zig").Host = null,
     anchor: ui.ComputedRect = .{ .x = 0, .y = 40, .w = 0, .h = 0 },
     rename_input: ?*ui.Node = null,
-    rename_scope: ?*ui.Scope = null,
     history_host: ?*HistoryHost = null,
     captured_tab: ?@import("../host/identity.zig").TabId = null,
     captured_owner: ?@import("../host/identity.zig").ContentOwner = null,
@@ -137,6 +136,15 @@ pub fn MenuHost(comptime Deps: type) type {
             },
             .has_unsaved_connection = if (self.context_tab) |index| self.unsavedConnectionForTab(index) != null else false,
             .new_window_available = Deps.processState().windows != null and (self.captured_asset != null or self.captured_tab != null),
+            .can_transfer_tab = if (self.context_tab) |index| if (self.workspace) |workspace|
+                Deps.processState().windows != null and workspace.canTransferTab(index)
+            else
+                false else false,
+            .can_move_to_new_window = if (self.context_tab) |index| if (self.workspace) |workspace|
+                Deps.processState().windows != null and workspace.model.visibleCount() > 1 and workspace.canTransferTab(index)
+            else
+                false else false,
+            .has_other_window = if (Deps.processState().windows) |process| process.runtime.windows.items.len > 1 else false,
             .reuse_connection_available = if (self.context_tab) |index| if (self.workspace) |workspace| workspace.tabs.items[index].runtime != null else false else false,
             .local_session = self.isLocalTarget(),
             .read_only = self.targetReadOnly(self.context_tab),
@@ -599,6 +607,8 @@ pub fn MenuHost(comptime Deps: type) type {
             .new_tab => "plus",
             .reuse_connection => "copy",
             .new_window => "app-window",
+            .move_to_new_window => "app-window",
+            .move_to_other_window => "arrow-up-right",
             .start_background_socks, .manage_background_socks => "plug-zap",
             .edit_host => "settings",
             .export_host_config => "clipboard-copy",
@@ -918,6 +928,20 @@ pub fn MenuHost(comptime Deps: type) type {
                 };
                 process.queue(source, self.captured_host orelse return) catch |err| workspace.statusFailure(@errorName(err));
             },
+            .move_to_new_window => {
+                const process = Deps.processState().windows orelse return;
+                const source = if (self.transfer_host) |transfer| transfer.application else return;
+                const index = self.context_tab orelse return;
+                if (index >= workspace.tabs.items.len) return;
+                process.queueMoveTabToNewWindow(source, workspace.tabs.items[index].tab_id) catch |err| workspace.statusFailure(@errorName(err));
+            },
+            .move_to_other_window => {
+                const process = Deps.processState().windows orelse return;
+                const source = if (self.transfer_host) |transfer| transfer.application else return;
+                const index = self.context_tab orelse return;
+                if (index >= workspace.tabs.items.len) return;
+                process.queueMoveTabToNextWindow(source, workspace.tabs.items[index].tab_id) catch |err| workspace.statusFailure(@errorName(err));
+            },
             .clone_host => {
                 const host_index = self.context_host orelse return;
                 self.cloneHostPersist(host_index) catch |err| {
@@ -1027,7 +1051,7 @@ pub fn MenuHost(comptime Deps: type) type {
                     show_theme(self.global_theme_context orelse return);
                 } else if (self.settings) |settings| {
                     if (!settings.open) settings.toggle();
-                    settings.selectPage(0);
+                    settings.selectPage(@import("../config/settings_pages.zig").themes_index);
                 }
             },
             .export_session => {
@@ -1199,7 +1223,6 @@ pub fn MenuHost(comptime Deps: type) type {
 
     pub fn cleanup(self: *Self) void {
         if (self.export_picker) |picker| picker.sheet.deinit();
-        if (self.rename_scope) |scope| scope.dispose();
         // The parent already disposed Popover and row child scopes.
         self.row_scope = null;
         self.item_rows.deinit(self.allocator);

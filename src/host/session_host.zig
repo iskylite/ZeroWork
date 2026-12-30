@@ -1121,6 +1121,24 @@ pub const SessionHost = struct {
         for (entry.typed_bindings.items) |*binding| binding.revision += 1;
     }
 
+    /// Relocate a built-in (Local / SSH) attached session between windows
+    /// without disconnecting its transport or changing its logical handle.
+    pub fn retargetBuiltinAttached(self: *SessionHost, handle: SessionHandle, expected: Attachment, destination: Attachment) !void {
+        const entry = self.find(handle) orelse return error.StaleSession;
+        if (entry.state != .attached or entry.close_operation != null or entry.shutdown_receipt != null) return error.LifecycleDoesNotAllowTransfer;
+        if (entry.attachment == null or !std.meta.eql(entry.attachment.?, expected) or !std.meta.eql(entry.target, expected.target)) return error.StaleAttachment;
+        if (@backingInt(destination.target.window_id) == 0 or @backingInt(destination.target.workspace_id) == 0 or @backingInt(destination.tab_id) == 0) return error.InvalidIdentity;
+        const manifest_value = self.manifest(entry);
+        const descriptor = manifest_value.legacy_descriptor orelse return error.WindowTransferUnsupported;
+        if (descriptor.plugin_id != .local and descriptor.plugin_id != .ssh) return error.WindowTransferUnsupported;
+        const revision = try identity.advance(entry.capability_revision);
+        for (entry.typed_bindings.items) |binding| _ = try identity.advance(binding.revision);
+        entry.target = destination.target;
+        entry.attachment = destination;
+        entry.capability_revision = revision;
+        for (entry.typed_bindings.items) |*binding| binding.revision += 1;
+    }
+
     pub fn failed(self: *SessionHost, handle: SessionHandle, key: OperationKey, failure: operations.Failure) !bool {
         const entry = self.find(handle) orelse return false;
         if (!entry.create_operation.eql(key) or (entry.state != .creating and entry.state != .ready)) return false;
@@ -2035,6 +2053,24 @@ test "retarget preserves owner and controller rejects stale attachments and revo
     try std.testing.expectError(error.StaleAttachment, host.retargetAttached(accepted.handle, original, destination, context));
     _ = try host.shutdownOwner(accepted.handle);
     try std.testing.expectError(error.LifecycleDoesNotAllowTransfer, host.retargetAttached(accepted.handle, destination, original, context));
+}
+
+test "retargetBuiltinAttached moves local sessions across windows and rejects closed" {
+    var controlled: ControlledAdapter = .{};
+    var adapter = controlled.adapter();
+    adapter.registration = .{ .plugin_id = .local, .workspace_kind = .terminal, .services = plugins.requiredServices(.local) };
+    var host = try SessionHost.init(std.testing.allocator, &.{adapter});
+    defer host.deinit();
+    const accepted = try host.create(.{ .local = .{ .initial_cwd = "/tmp" } }, test_target);
+    _ = try host.ready(accepted.handle, accepted.operation, plugins.requiredServices(.local));
+    const original: Attachment = .{ .target = test_target, .tab_id = @fromBackingInt(1) };
+    _ = try host.attached(accepted.handle, original);
+    const destination: Attachment = .{ .target = .{ .window_id = @fromBackingInt(2), .workspace_id = @fromBackingInt(2) }, .tab_id = @fromBackingInt(9) };
+    try host.retargetBuiltinAttached(accepted.handle, original, destination);
+    try std.testing.expectEqual(destination, host.queryState(accepted.handle).?.attachment.?);
+    try std.testing.expectError(error.StaleAttachment, host.retargetBuiltinAttached(accepted.handle, original, destination));
+    _ = try host.shutdownOwner(accepted.handle);
+    try std.testing.expectError(error.LifecycleDoesNotAllowTransfer, host.retargetBuiltinAttached(accepted.handle, destination, original));
 }
 
 test "quick creation is registry controlled immutable deduplicated and never a saved connection" {

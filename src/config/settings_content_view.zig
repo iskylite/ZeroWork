@@ -8,7 +8,30 @@ const schema = @import("settings_schema.zig");
 const pages = @import("settings_pages.zig");
 const design = @import("../ui/design_tokens.zig");
 pub const styles = @import("settings_styles.zig");
-pub const Action = enum { reset_defaults, revert, save, import_theme, export_logs, clear_logs, clear_all, open_config_dir, credential_local, credential_keychain, check_updates, open_update_release, notification_permission };
+pub const Action = enum { reset_defaults, revert, save, import_theme, export_logs, clear_logs, clear_all, open_config_dir, credential_local, credential_keychain, check_updates, check_updates_inline, download_update, cancel_update_download, install_update, open_update_release, notification_permission, set_default_markdown, open_services_settings, refresh_system_services, install_cli_tool, uninstall_cli_tool };
+pub const SystemIntegrationSnapshot = struct {
+    bundled_app: bool = false,
+    markdown_is_default: bool = false,
+    markdown_handler_name: []const u8 = "",
+    cli_installed: bool = false,
+    cli_path: []const u8 = "",
+    feedback: ?[]const u8 = null,
+};
+pub const UpdateSnapshot = struct {
+    state: c_int = 0,
+    received: u64 = 0,
+    expected: u64 = 0,
+    failure_stage: c_int = 0,
+    can_install: bool = true,
+    manual_reason: []const u8 = "",
+    version: []const u8 = "",
+    message: []const u8 = "",
+    notes: []const u8 = "",
+    last_check: []const u8 = "",
+    current_version: []const u8 = "",
+    version_metadata: []const u8 = "",
+    draining: usize = 0,
+};
 pub const ActionState = struct { enabled: bool = true, reason: ?[]const u8 = null };
 pub const Key = struct { section: []const u8, key: []const u8 };
 pub const Hooks = struct {
@@ -29,9 +52,13 @@ pub const Hooks = struct {
     appearance: ?*@import("appearance_ui_context.zig").Context = null,
     authorization_help: ?*const fn (*anyopaque) []const u8 = null,
     authorization_feedback: ?*const fn (*anyopaque) ?[]const u8 = null,
+    app_icon_textures: [3]?u32 = .{ null, null, null },
+    header_accessory: ?*ui.Node = null,
+    update_snapshot: ?*const fn (*anyopaque) UpdateSnapshot = null,
+    system_integration_snapshot: ?*const fn (*anyopaque) SystemIntegrationSnapshot = null,
 };
 const Row = struct { label: []const u8, section: []const u8, key: []const u8 };
-pub const modal_heights: [13]f32 = @splat(styles.geometry.panel_height);
+pub const modal_heights: [pages.pages.len]f32 = @splat(styles.geometry.panel_height);
 
 /// Keep a settings card inside the usable viewport.  The 32px inset is the
 /// same boundary used by the host when constraining the modal during resize.
@@ -211,7 +238,7 @@ pub fn mountPage(cx: *ui.Cx, scope: *ui.Scope, controller: *Controller, hooks: H
     const heading = try ui.box(cx, .{ .width = .fill(), .min_width = 0, .flex = 1, .direction = .column, .gap = 3 }, .{});
     const searching = std.mem.trim(u8, controller.search_query, " \t\r\n").len != 0;
     try heading.appendChild(cx.allocator, try ui.textStyled(cx, styles.title, if (searching) "搜索结果" else controller.model.page().name));
-    try heading.appendChild(cx.allocator, try ui.textStyled(cx, styles.note, if (searching) "在全部设置分类中查找，输入内容不会改变折叠偏好。" else if (controller.model.page_index == 0) "保存后全局生效" else controller.model.page().description));
+    try heading.appendChild(cx.allocator, try ui.textStyled(cx, styles.note, if (searching) "在全部设置分类中查找，输入内容不会改变折叠偏好。" else controller.model.page().description));
     try header.appendChild(cx.allocator, heading);
     const help_text = controller.model.page().description;
     const help = try ui.widgets.Tooltip(.{ .text = help_text, .open_delay_ms = 450 }).mount(scope, cx);
@@ -220,6 +247,10 @@ pub fn mountPage(cx: *ui.Cx, scope: *ui.Scope, controller: *Controller, hooks: H
     help_button.meta.ownership.meta.test_id = "settings.help";
     try help.trigger.appendChild(cx.allocator, help_button);
     try header.appendChild(cx.allocator, help.wrapper);
+    // Inside the Rex two-column shell the outer header owns the page title.
+    if (hooks.header_accessory != null) {
+        header.setDisplay(.none);
+    }
     try root.appendChild(cx.allocator, header);
     // Settings read as a page, so wheel steps ease in instead of snapping. The
     // flag stays off elsewhere: transcripts and logs must track the wheel.
@@ -298,19 +329,21 @@ fn mountCategory(cx: *ui.Cx, binding: *Binding, index: usize) !*ui.Node {
         binding.controller.folded_sections = folds;
     }
     return switch (index) {
-        0 => @import("settings_parts/settings.zig").mountContent(cx, binding),
-        1 => @import("settings_parts/settings.zig").mountTerminalContent(cx, binding),
-        2 => @import("settings_parts/settings_keys.zig").mountContent(cx, binding),
-        3 => @import("settings_parts/settings_ssh.zig").mountContent(cx, binding),
-        4 => @import("settings_parts/settings_transfer.zig").mountContent(cx, binding),
-        5 => @import("settings_parts/settings_ai.zig").mountModelServices(cx, binding),
-        6 => @import("settings_parts/settings_ai.zig").mountContent(cx, binding),
-        7 => @import("settings_parts/settings_ai.zig").mountChildren(cx, binding),
-        8 => @import("settings_parts/settings_ai.zig").mountContext(cx, binding),
-        9 => @import("settings_parts/settings_plugins.zig").mountContent(cx, binding),
-        10 => @import("settings_parts/settings_notify.zig").mountContent(cx, binding),
-        11 => @import("settings_parts/settings_data.zig").mountContent(cx, binding),
-        else => @import("settings_parts/settings_updates.zig").mountContent(cx, binding),
+        pages.general_index => @import("settings_parts/settings_updates.zig").mountContent(cx, binding),
+        pages.interface_index => @import("settings_parts/settings.zig").mountInterfaceContent(cx, binding),
+        pages.themes_index => @import("settings_parts/settings.zig").mountThemesContent(cx, binding),
+        pages.terminal_index => @import("settings_parts/settings.zig").mountTerminalContent(cx, binding),
+        pages.notes_index => @import("settings_parts/settings_notes.zig").mountContent(cx, binding),
+        pages.keys_index => @import("settings_parts/settings_keys.zig").mountContent(cx, binding),
+        pages.ssh_index => @import("settings_parts/settings_ssh.zig").mountContent(cx, binding),
+        pages.transfer_index => @import("settings_parts/settings_transfer.zig").mountContent(cx, binding),
+        pages.ai_models_index => @import("settings_parts/settings_ai.zig").mountModelServices(cx, binding),
+        pages.ai_behavior_index => @import("settings_parts/settings_ai.zig").mountContent(cx, binding),
+        pages.ai_orchestration_index => @import("settings_parts/settings_ai.zig").mountChildren(cx, binding),
+        pages.ai_extensions_index => @import("settings_parts/settings_ai.zig").mountExtensionsPage(cx, binding),
+        pages.plugins_index => @import("settings_parts/settings_plugins.zig").mountContent(cx, binding),
+        pages.notifications_index => @import("settings_parts/settings_notify.zig").mountContent(cx, binding),
+        else => @import("settings_parts/settings_data.zig").mountContent(cx, binding),
     };
 }
 
@@ -377,6 +410,7 @@ pub const Binding = struct {
     status_label: ?*ui.Node = null,
     font_status_label: ?*ui.Node = null,
     refresh_font_preview: ?ui.Handler(void) = null,
+    refresh_notes_preview: ?ui.Handler(void) = null,
     ime_clients: std.ArrayList(*ui.widgets.input.TextInputState) = .empty,
     popovers: std.ArrayList(struct { open: ui.Source(bool), close: ui.Handler(void) }) = .empty,
     tooltips: std.ArrayList(*ui.Signal(bool)) = .empty,
@@ -474,13 +508,14 @@ pub const Binding = struct {
         var message = footerStateText(self.controller);
         // Native permission callbacks outlive a field refresh and can rebuild
         // this page. Keep their feedback separate from save/validation state.
-        if (self.controller.model.page_index == 10 and (self.controller.state() == .clean or self.controller.state() == .dirty_valid)) {
+        if (self.controller.model.page_index == pages.notifications_index and (self.controller.state() == .clean or self.controller.state() == .dirty_valid)) {
             if (self.hooks.authorization_feedback) |read_feedback| {
                 if (read_feedback(self.hooks.context)) |feedback| message = feedback;
             }
         }
         if (self.status_label) |label| label.setTextContent(self.cx.allocator, message) catch {};
         if (self.refresh_font_preview) |refresh| refresh.invoke();
+        if (self.refresh_notes_preview) |refresh| refresh.invoke();
     }
 
     pub fn valuesChanged(self: *Binding) void {

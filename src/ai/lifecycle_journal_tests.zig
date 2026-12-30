@@ -237,3 +237,37 @@ test "readonly verification anchor survives journal restart without granting a r
     try std.testing.expect(record.remote_effect_unknown and !record.local_released);
     try std.testing.expectEqual(journal.Stage.outcome_unknown, record.stage);
 }
+
+test "local file operation journal prunes settled terminal records instead of hitting permanent cap" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var store = try journal.Journal.open(a, io, tmp.dir, "prune.json");
+    defer store.deinit();
+    var base = request();
+    base.tool_id = journal.local_file_tool_id;
+    try store.records.ensureTotalCapacity(a, journal.max_file_records + 1);
+    var count: usize = 0;
+    while (count < journal.max_file_records) : (count += 1) {
+        var key_buf: [64]u8 = undefined;
+        const rk = try std.fmt.bufPrint(&key_buf, "file-key-{d}", .{count});
+        store.records.appendAssumeCapacity(.{
+            .operation_ref = identity.HostOperationId.generate(),
+            .context = base.context,
+            .tool_id = try a.dupe(u8, base.tool_id),
+            .request_key = try a.dupe(u8, rk),
+            .canonical_hash = base.canonical_hash,
+            .original_turn = 1,
+            .original_call = try a.dupe(u8, rk),
+            .stage = .succeeded,
+            .revision = 2,
+            .local_released = true,
+            .local_file_order = count + 1,
+        });
+    }
+    store.local_file_last_order = journal.max_file_records;
+    base.request_key = "file-key-overflow";
+    base.call_id = "file-call-overflow";
+    const handle = try store.begin(base);
+    try std.testing.expect(!handle.reused);
+    try std.testing.expect(store.records.items.len <= journal.max_file_records / 2 + 2);
+}

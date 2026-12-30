@@ -15,6 +15,8 @@ const approvals = @import("../ai/host_approval.zig");
 const routing = approvals.routing;
 const host_tools = @import("../ai/host_tools.zig");
 const terminal_files = @import("../ai/terminal_file_tools.zig");
+const UnfairMutex = @import("../host/unfair_mutex.zig").UnfairMutex;
+const SignalEvent = @import("../host/signal_event.zig").SignalEvent;
 pub const cleanup_wait_id = "host.wait_tool_cleanup";
 const cleanup_wait = host_tools.Contribution{ .authority = .conversation_context, .definition = .{
     .id = cleanup_wait_id,
@@ -56,12 +58,13 @@ const Child = struct {
     automation_interrupted: bool = false,
     managed_file_revoked: bool = false,
 };
-const ApprovalExchange = struct { invocation: tools.DynamicInvocation, ticket: *tools.ApprovalTicket, sequence: u64, decision: enum { pending, approved, rejected } = .pending };
+const ApprovalExchange = struct { invocation: tools.DynamicInvocation, ticket: *tools.ApprovalTicket, sequence: u64, decision: enum { pending, approved, rejected } = .pending, event: SignalEvent = .{} };
 const ControllerExchange = struct {
     target: tools.TargetBinding,
     invocation: tools.Invocation,
     allocator: std.mem.Allocator,
     ready: std.atomic.Value(bool) = .init(false),
+    event: SignalEvent = .{},
     result: ?tools.ToolResult = null,
     failure: ?anyerror = null,
     cancel: ?*provider.CancelToken,
@@ -76,6 +79,7 @@ const HostExchange = struct {
     cancel: ?*provider.CancelToken,
     processing: bool = false,
     ready: bool = false,
+    event: SignalEvent = .{},
     result: ?host_tools.Result = null,
     failure: ?anyerror = null,
 };
@@ -84,6 +88,7 @@ const ControllerTask = struct {
     invoke: *const fn (*anyopaque) anyerror!void,
     processing: bool = false,
     ready: bool = false,
+    event: SignalEvent = .{},
     failure: ?anyerror = null,
 };
 const CommandTarget = struct {
@@ -115,7 +120,7 @@ pub const Bridge = struct {
     policy_revision: u64 = 1,
     roster: ?*@import("group_model.zig").Roster = null,
     roster_revision: u64 = 0,
-    mutex: std.atomic.Mutex = .unlocked,
+    mutex: UnfairMutex = .unlocked,
     pending: ?*ApprovalExchange = null,
     controller: ?*ControllerExchange = null,
     host_binding: ?HostBinding = null,
@@ -189,7 +194,7 @@ pub const Bridge = struct {
         return self.operationHistory().snapshot(allocator, owner, operation_id);
     }
     fn lock(self: *Bridge) void {
-        while (!self.mutex.tryLock()) std.atomic.spinLoopHint();
+        self.mutex.lock();
     }
     pub fn configurePolicy(self: *Bridge, engine: @import("../ai/permission.zig").Engine, revision: u64) void {
         if (revision != self.policy_revision) for (self.children.items) |child| releaseAutomation(child, true);
@@ -843,6 +848,7 @@ pub const Bridge = struct {
     /// only validate/prepare/commit/enqueue; they must never join that worker.
     pub fn callController(self: *Bridge, context: *anyopaque, invoke_fn: *const fn (*anyopaque) anyerror!void, cancel: ?*provider.CancelToken) !void {
         var task: ControllerTask = .{ .context = context, .invoke = invoke_fn };
+        defer task.event.deinit();
         self.lock();
         if (self.controller_task != null or self.stopped.load(.acquire)) {
             self.mutex.unlock();
@@ -850,6 +856,7 @@ pub const Bridge = struct {
         }
         self.controller_task = &task;
         self.mutex.unlock();
+        @import("../platform/presentation_wakeup.zig").notify();
         defer {
             self.lock();
             self.controller_task = null;
@@ -866,7 +873,7 @@ pub const Bridge = struct {
                 return error.CancelledBeforeDispatch;
             }
             self.mutex.unlock();
-            pause();
+            _ = task.event.timedWaitMs(20);
         }
         if (task.failure) |err| return err;
     }
@@ -910,6 +917,7 @@ pub const Bridge = struct {
         self.lock();
         if (result) |_| {} else |err| task.failure = err;
         task.ready = true;
+        task.event.set();
         self.mutex.unlock();
     }
     pub fn bindingChanged(self: *Bridge, owner: scope.Owner) void {
@@ -941,6 +949,7 @@ pub const Bridge = struct {
     }
     fn exchangeHost(self: *Bridge, invocation: host_tools.Invocation, allocator: std.mem.Allocator, cancel: ?*provider.CancelToken) !host_tools.Result {
         var exchange: HostExchange = .{ .invocation = invocation, .allocator = allocator, .cancel = cancel };
+        defer exchange.event.deinit();
         self.lock();
         const binding = self.host_binding orelse {
             self.mutex.unlock();
@@ -952,6 +961,7 @@ pub const Bridge = struct {
         }
         self.host_exchange = &exchange;
         self.mutex.unlock();
+        @import("../platform/presentation_wakeup.zig").notify();
         defer {
             self.lock();
             self.host_exchange = null;
@@ -968,7 +978,7 @@ pub const Bridge = struct {
                 return error.CancelledBeforeDispatch;
             }
             self.mutex.unlock();
-            pause();
+            _ = exchange.event.timedWaitMs(20);
         }
         if (exchange.failure) |err| return err;
         return exchange.result orelse error.ToolOutcomeUnknown;
@@ -986,12 +996,14 @@ pub const Bridge = struct {
         const binding = self.host_binding orelse {
             current.failure = error.ScopeChanged;
             current.ready = true;
+            current.event.set();
             self.mutex.unlock();
             return;
         };
         if (self.stopped.load(.acquire) or (if (current.cancel) |token| token.isCancelled() else false) or !binding.context.eql(current.invocation.context)) {
             current.failure = error.CancelledBeforeDispatch;
             current.ready = true;
+            current.event.set();
             self.mutex.unlock();
             return;
         }
@@ -1003,6 +1015,7 @@ pub const Bridge = struct {
         self.lock();
         if (result) |value| current.result = value else |err| current.failure = err;
         current.ready = true;
+        current.event.set();
         self.mutex.unlock();
     }
     fn unsupportedLegacy(_: *anyopaque, _: loop.Invocation, _: std.mem.Allocator, _: ?*provider.CancelToken) !loop.Outcome {
@@ -1171,6 +1184,10 @@ pub const Bridge = struct {
         }
         if (std.mem.eql(u8, host_id, "host.local_write_text") and !arguments.object.contains("mode")) {
             try arguments.object.put(a, "mode", .{ .string = "create" });
+        }
+        if ((std.mem.eql(u8, host_id, "host.local_write_text") or std.mem.eql(u8, host_id, "host.local_edit_text")) and !arguments.object.contains("request_key") and invocation.call_id.len != 0) {
+            const derived = tools.deriveRequestKey(invocation.call_id);
+            try arguments.object.put(a, "request_key", .{ .string = try a.dupe(u8, &derived) });
         }
         const contribution = terminal_files.managedContribution(binding.contributions, invocation.parsed.entry.definition.id) orelse return rejectedTerminal(allocator, invocation, owner, error.ToolNotAvailable);
         const encoded = try std.json.Stringify.valueAlloc(a, arguments, .{});
@@ -1342,10 +1359,12 @@ pub const Bridge = struct {
         }
         self.sequence = try identity.advance(self.sequence +| @intFromBool(self.sequence == 0));
         var exchange: ApprovalExchange = .{ .invocation = invocation, .ticket = ticket, .sequence = self.sequence };
+        defer exchange.event.deinit();
         self.pending = &exchange;
         self.emitStep(invocation, .approval, "等待用户确认");
         @import("../ai/tool_trace.zig").emit(.{ .event = "dynamic_approval_pending", .call_id = invocation.call_id, .tool_id = invocation.parsed.entry.definition.id, .owner = invocation.table.captured_scope.owner, .sequence = exchange.sequence, .arguments_hash = std.fmt.bytesToHex(ticket.arguments_hash, .lower), .expires_at_ms = ticket.expires_at_ms });
         self.mutex.unlock();
+        @import("../platform/presentation_wakeup.zig").notify();
         defer {
             self.lock();
             self.pending = null;
@@ -1374,7 +1393,7 @@ pub const Bridge = struct {
             switch (decision) {
                 .approved => return true,
                 .rejected => return false,
-                .pending => pause(),
+                .pending => _ = exchange.event.timedWaitMs(20),
             }
         }
     }
@@ -1409,6 +1428,7 @@ pub const Bridge = struct {
         const current = self.pending orelse return error.StaleApproval;
         if (current.sequence != sequence or current.decision != .pending or !std.mem.eql(u8, &hash, &current.ticket.arguments_hash) or self.stopped.load(.acquire)) return error.StaleApproval;
         current.decision = if (approved) .approved else .rejected;
+        current.event.set();
         self.emitStep(current.invocation, if (approved) .approved else .rejected, if (approved) "用户已批准" else "用户已拒绝");
         @import("../ai/tool_trace.zig").emit(.{ .event = "dynamic_approval_decision", .call_id = current.invocation.call_id, .tool_id = current.invocation.parsed.entry.definition.id, .sequence = sequence, .approved = approved, .arguments_hash = std.fmt.bytesToHex(hash, .lower) });
     }
@@ -1510,6 +1530,7 @@ pub const Bridge = struct {
             return target.binding.handler(target.context, request, allocator);
         }
         var exchange: ControllerExchange = .{ .target = target, .invocation = request, .allocator = allocator, .cancel = cancel };
+        defer exchange.event.deinit();
         if (request.effect == .observe_image) exchange.preparation_deadline_ms = timeNow(self) + 5000;
         if (request.effect == .observe_image and request.arguments == .object) if (request.arguments.object.get("wait_ms")) |value| {
             if (value == .integer and value.integer > 0 and value.integer <= 30000) exchange.observation_deadline_ms = timeNow(self) + value.integer;
@@ -1521,12 +1542,13 @@ pub const Bridge = struct {
         }
         self.controller = &exchange;
         self.mutex.unlock();
+        @import("../platform/presentation_wakeup.zig").notify();
         defer {
             self.lock();
             self.controller = null;
             self.mutex.unlock();
         }
-        while (!exchange.ready.load(.acquire)) pause();
+        while (!exchange.ready.load(.acquire)) _ = exchange.event.timedWaitMs(20);
         if (exchange.failure) |err| return err;
         return exchange.result orelse error.ToolOutcomeUnknown;
     }
@@ -1562,6 +1584,7 @@ pub const Bridge = struct {
                 const live_members = self.allocator.alloc(tools.Member, self.children.items.len) catch {
                     current.failure = error.OutOfMemory;
                     current.ready.store(true, .release);
+                    current.event.set();
                     self.mutex.unlock();
                     return;
                 };
@@ -1570,6 +1593,7 @@ pub const Bridge = struct {
                 const running = self.running orelse {
                     current.failure = error.ToolOperationAlreadyRecorded;
                     current.ready.store(true, .release);
+                    current.event.set();
                     self.mutex.unlock();
                     return;
                 };
@@ -1581,6 +1605,7 @@ pub const Bridge = struct {
                 tools.preflight(running.table, parsed, live_scope, live_members) catch |err| {
                     current.failure = err;
                     current.ready.store(true, .release);
+                    current.event.set();
                     self.mutex.unlock();
                     return;
                 };
@@ -1590,6 +1615,7 @@ pub const Bridge = struct {
                 if (current.invocation.effect != effect or !std.mem.eql(u8, current.invocation.tool_id, running.parsed.entry.definition.id)) {
                     current.failure = error.ToolEffectMismatch;
                     current.ready.store(true, .release);
+                    current.event.set();
                     self.mutex.unlock();
                     return;
                 }
@@ -1602,6 +1628,7 @@ pub const Bridge = struct {
                     if (authorization) |err| {
                         current.failure = err;
                         current.ready.store(true, .release);
+                        current.event.set();
                         self.mutex.unlock();
                         return;
                     }
@@ -1612,12 +1639,14 @@ pub const Bridge = struct {
                     } else {
                         current.failure = error.StaleBinding;
                         current.ready.store(true, .release);
+                        current.event.set();
                         self.mutex.unlock();
                         return;
                     };
                     self.authorizeAutomation(app, child, current.cancel) catch |err| {
                         current.failure = err;
                         current.ready.store(true, .release);
+                        current.event.set();
                         self.mutex.unlock();
                         return;
                     };
@@ -1626,12 +1655,19 @@ pub const Bridge = struct {
                 if (!current.sent) tools.markSent(self.operationHistory(), current.invocation.owner, current.invocation.operation_id, current.invocation.call_id, current.invocation.tool_id, current.invocation.arguments_hash) catch |err| {
                     current.failure = err;
                     current.ready.store(true, .release);
+                    current.event.set();
                     self.mutex.unlock();
                     return;
                 };
                 if (!current.sent) self.emitStep(running, .running, "");
                 current.sent = true;
-                current.result = current.target.binding.handler(current.target.context, current.invocation, current.allocator) catch |err| blk: {
+                const target_binding = current.target;
+                const target_invocation = current.invocation;
+                const target_allocator = current.allocator;
+                self.mutex.unlock();
+                const handler_result = target_binding.binding.handler(target_binding.context, target_invocation, target_allocator);
+                self.lock();
+                current.result = handler_result catch |err| blk: {
                     current.failure = err;
                     break :blk null;
                 };
@@ -1653,6 +1689,7 @@ pub const Bridge = struct {
                     };
                 }
                 current.ready.store(true, .release);
+                current.event.set();
             }
         };
         self.mutex.unlock();

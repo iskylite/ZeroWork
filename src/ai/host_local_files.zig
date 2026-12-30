@@ -28,7 +28,7 @@ pub const contributions = [_]host.Contribution{
     } },
     .{ .authority = .local_files, .definition = .{
         .id = "host.local_search_text",
-        .description = "Search for literal UTF-8 text under a local directory. Send a JSON object with pattern (the text to find), and optionally path (the directory to search). The literal pattern must be one line and at most 256 UTF-8 bytes; use local_list_files to list a directory. Results include file versions and are a bounded live scan, not a stable snapshot. An incomplete scan does not prove there are no more matches.",
+        .description = "Search for literal UTF-8 text under a local directory. Send a JSON object with pattern (the text to find), and optionally path (the directory to search). The literal pattern must be one line and at most 256 UTF-8 bytes; use host.local_list_files to list a directory. Results include file versions and are a bounded live scan, not a stable snapshot. An incomplete scan does not prove there are no more matches.",
         .schema = "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{" ++ scan_fields ++ ",\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":16},\"pattern\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":256,\"description\":\"Literal text to find; path selects the directory. Use one line and at most 256 UTF-8 bytes.\"},\"context_lines\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":2},\"follow_directory_symlinks\":{\"type\":\"boolean\"}},\"required\":[\"pattern\"]}",
     } },
 };
@@ -157,7 +157,7 @@ pub fn execute(allocator: std.mem.Allocator, io: std.Io, state: State, invocatio
         .base_directory = args.base_directory,
         .workspace = state.workspace,
         .local_cwd = state.cwd,
-        .home = if (state.scoped_workspace) null else state.home,
+        .home = state.home,
         .scoped_workspace = state.scoped_workspace,
         .app_data_root = state.app_data_root,
         .conversation = invocation.context.conversation_id,

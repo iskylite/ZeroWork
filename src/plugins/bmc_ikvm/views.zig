@@ -593,7 +593,13 @@ pub const View = struct {
                 self.switch_theme_version = self.mount_request.cx.theme_version;
             }
         }
-        self.mount_request.cx.scheduleRedrawAfterNs(if (self.window_focused and self.mount_request.cx.window_active) 33 * std.time.ns_per_ms else 250 * std.time.ns_per_ms);
+        const needs_timer = if (self.snapshot) |snap|
+            !(snap.value.cleanup == .released and (snap.value.route == .closed or snap.value.route == .failed))
+        else
+            true;
+        if (needs_timer) {
+            self.mount_request.cx.scheduleRedrawAfterNs(if (self.window_focused and self.mount_request.cx.window_active) 33 * std.time.ns_per_ms else 250 * std.time.ns_per_ms);
+        }
     }
     fn refresh(self: *View, now: f64) !void {
         const service = try self.borrowConsole();
@@ -1157,34 +1163,36 @@ pub const View = struct {
         if (g) |geometry_value| {
             const dw = geometry_value.image.width;
             const dh = geometry_value.image.height;
-            if (self.last_geo_rect_w != rect.w or self.last_geo_rect_h != rect.h or self.last_geo_dw != dw or self.last_geo_dh != dh or self.last_geo_mode != self.mode) {
+            const geo_changed = self.last_geo_rect_w != rect.w or self.last_geo_rect_h != rect.h or self.last_geo_dw != dw or self.last_geo_dh != dh or self.last_geo_mode != self.mode;
+            if (geo_changed) {
                 self.last_geo_rect_w = rect.w;
                 self.last_geo_rect_h = rect.h;
                 self.last_geo_dw = dw;
                 self.last_geo_dh = dh;
                 self.last_geo_mode = self.mode;
                 self.bounds_layout_pending = true;
-            }
-            area.content.setStyleInline(alloc, .{ .width = .{ .px = @max(rect.w, dw) }, .height = .{ .px = @max(rect.h, dh) }, .flex_shrink = 0 });
-            if (self.image_node) |node| node.setStyleInline(alloc, .{ .width = .{ .px = dw }, .height = .{ .px = dh }, .position = .absolute, .inset = .{ .left = .{ .px = @max(0, (rect.w - dw) / 2) }, .top = .{ .px = @max(0, (rect.h - dh) / 2) } } });
-            if (self.mode == .fit) {
-                area.state.scroll_x = 0;
-                area.state.bonus_x = 0;
-                area.state.bonus_velocity_x = 0;
-                area.state.bounce_active_x = false;
-                ui.widgets.scroll_area.setScrollY(area.state, area.content, 0);
-                area.content.setStyleInline(alloc, .{ .translate_x = 0, .translate_y = 0 });
+                area.content.setStyleInline(alloc, .{ .width = .{ .px = @max(rect.w, dw) }, .height = .{ .px = @max(rect.h, dh) }, .flex_shrink = 0 });
+                if (self.image_node) |node| node.setStyleInline(alloc, .{ .width = .{ .px = dw }, .height = .{ .px = dh }, .position = .absolute, .inset = .{ .left = .{ .px = @max(0, (rect.w - dw) / 2) }, .top = .{ .px = @max(0, (rect.h - dh) / 2) } } });
+                if (self.mode == .fit) {
+                    area.state.scroll_x = 0;
+                    area.state.bonus_x = 0;
+                    area.state.bonus_velocity_x = 0;
+                    area.state.bounce_active_x = false;
+                    ui.widgets.scroll_area.setScrollY(area.state, area.content, 0);
+                    area.content.setStyleInline(alloc, .{ .translate_x = 0, .translate_y = 0 });
+                }
             }
         } else {
-            if (self.last_geo_rect_w != rect.w or self.last_geo_rect_h != rect.h or self.last_geo_dw != 0 or self.last_geo_dh != 0 or self.last_geo_mode != null) {
+            const geo_changed = self.last_geo_rect_w != rect.w or self.last_geo_rect_h != rect.h or self.last_geo_dw != 0 or self.last_geo_dh != 0 or self.last_geo_mode != null;
+            if (geo_changed) {
                 self.last_geo_rect_w = rect.w;
                 self.last_geo_rect_h = rect.h;
                 self.last_geo_dw = 0;
                 self.last_geo_dh = 0;
                 self.last_geo_mode = null;
                 self.bounds_layout_pending = true;
+                area.content.setStyleInline(alloc, .{ .width = .{ .px = @max(1, rect.w) }, .height = .{ .px = @max(1, rect.h) } });
             }
-            area.content.setStyleInline(alloc, .{ .width = .{ .px = @max(1, rect.w) }, .height = .{ .px = @max(1, rect.h) } });
         }
         if (self.waiting) |node| {
             const width = @min(@max(rect.w - 32, 0), S.progress_width);

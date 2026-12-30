@@ -35,6 +35,7 @@ const OperationKey = @import("../host/operation.zig").OperationKey;
 const transfer_window = @import("../proto/ssh/transfer_window.zig");
 const window_policy = @import("window_policy.zig");
 const PacingBudget = @import("../proto/ssh/transfer_pacer.zig").Budget;
+const UnfairMutex = @import("../host/unfair_mutex.zig").UnfairMutex;
 const monotonicNs = @import("../platform/realtime.zig").monotonicNs;
 
 pub const JobSpec = manager.JobSpec;
@@ -140,18 +141,15 @@ pub const RemoteFiles = struct {
     }
 };
 
-/// Zig 0.17 移除了 std.Thread.Mutex，std.atomic.Mutex 只有 tryLock 语义；
-/// 控制面临界区极短（列表操作、原子发布），worker 热路径不进锁，
-/// 这里用自旋锁实现阻塞语义。
 const SpinMutex = struct {
-    state: std.atomic.Value(bool) = .init(false), // false=unlocked, true=locked
+    inner: UnfairMutex = .unlocked,
 
     pub fn lock(self: *SpinMutex) void {
-        while (self.state.swap(true, .acquire)) std.atomic.spinLoopHint();
+        self.inner.lock();
     }
 
     pub fn unlock(self: *SpinMutex) void {
-        self.state.store(false, .release);
+        self.inner.unlock();
     }
 };
 
@@ -443,7 +441,6 @@ const Runtime = struct {
     scan_offset: u64 = 0,
     scan_stamp: ?FileStamp = null,
     prefix_length: u64 = 0,
-    compare_buffer: [chunk_bytes]u8 = undefined,
 
     const File = struct {
         local_path: ?[]u8 = null,
@@ -482,7 +479,20 @@ const Runtime = struct {
         upload_opened: bool = false,
         restoring: bool = false,
         final_published: bool = false,
-        buffer: [chunk_bytes]u8 = undefined,
+        buffer: ?[]u8 = null,
+
+        fn ioBuffer(self: *File) ![]u8 {
+            if (self.buffer) |b| return b;
+            const b = try std.heap.c_allocator.alloc(u8, chunk_bytes);
+            self.buffer = b;
+            return b;
+        }
+        fn releaseBuffer(self: *File) void {
+            if (self.buffer) |b| {
+                std.heap.c_allocator.free(b);
+                self.buffer = null;
+            }
+        }
     };
 };
 
@@ -900,6 +910,7 @@ pub const SftpEngine = struct {
     next_id: EngineJobId = 1,
     jobs: std.ArrayList(*Job) = .empty,
     poll_cursor: usize = 0,
+    compare_buffer: ?[]u8 = null,
 
     pub fn init(allocator: std.mem.Allocator) !*SftpEngine {
         const self = try allocator.create(SftpEngine);
@@ -907,16 +918,25 @@ pub const SftpEngine = struct {
         return self;
     }
 
+    fn compareBuffer(self: *SftpEngine) ![]u8 {
+        if (self.compare_buffer) |b| return b;
+        const b = try std.heap.c_allocator.alloc(u8, chunk_bytes);
+        self.compare_buffer = b;
+        return b;
+    }
+
     /// Cancel accepted work and join the unique IO owner before freeing inputs.
     pub fn deinit(self: *SftpEngine) void {
         self.detachSession();
         for (self.jobs.items) |job| {
+            job.runtime.file.releaseBuffer();
             discardCheckpoint(job);
             job.conflicts.deinit();
             clearTempRecord(job);
             job.spec.deinit(self.allocator);
             self.allocator.destroy(job);
         }
+        if (self.compare_buffer) |b| std.heap.c_allocator.free(b);
         self.jobs.deinit(self.allocator);
         self.allocator.destroy(self);
     }
@@ -2156,11 +2176,18 @@ pub const SftpEngine = struct {
             },
             .skip_remote => {
                 const file = &rt.file;
-                const want: usize = @intCast(@min(chunk_bytes, file.resume_offset - file.skipped));
-                const n = try self.readRemote(job, file.buffer[0..want]);
-                if (n == 0 or n > want) return error.SftpReadFailed;
-                file.skipped += n;
-                if (file.skipped == file.resume_offset) rt.phase = .transfer;
+                if (job.remote_files.stage_download and (job.remote_files.open_read == RemoteFiles.openRead or job.remote_files.seek != RemoteFiles.nativeSeek)) {
+                    try job.remote_files.seek(job.remote_files.context, &file.remote.?, file.resume_offset);
+                    file.skipped = file.resume_offset;
+                    rt.phase = .transfer;
+                } else {
+                    const buf = try file.ioBuffer();
+                    const want: usize = @intCast(@min(chunk_bytes, file.resume_offset - file.skipped));
+                    const n = try self.readRemote(job, buf[0..want]);
+                    if (n == 0 or n > want) return error.SftpReadFailed;
+                    file.skipped += n;
+                    if (file.skipped == file.resume_offset) rt.phase = .transfer;
+                }
             },
             .transfer => try self.transferSlice(io, job),
             .close_remote => {
@@ -2342,18 +2369,19 @@ pub const SftpEngine = struct {
         const boundary = if (rt.scan_offset < file.upload_hashed) file.upload_hashed else file.size;
         const want: usize = @intCast(@min(chunk_bytes, boundary - rt.scan_offset));
         if (want > 0) {
+            const buf = try file.ioBuffer();
             const count = if (job.spec.direction == .upload)
-                try file.local.?.readPositional(io, &.{file.buffer[0..want]}, rt.scan_offset)
+                try file.local.?.readPositional(io, &.{buf[0..want]}, rt.scan_offset)
             else
-                try self.readRemote(job, file.buffer[0..want]);
+                try self.readRemote(job, buf[0..want]);
             try stopCheckpoint(job);
             if (count == 0 or count > want) return error.SourceChanged;
-            if (file.source_cache) |cache| cache.writePositionalAll(io, file.buffer[0..count], rt.scan_offset) catch {
+            if (file.source_cache) |cache| cache.writePositionalAll(io, buf[0..count], rt.scan_offset) catch {
                 // Low local disk space falls back to the existing remote pass.
                 cache.close(io);
                 file.source_cache = null;
             };
-            rt.scan_hash.update(file.buffer[0..count]);
+            rt.scan_hash.update(buf[0..count]);
             rt.scan_offset += count;
             if (file.upload_hashed != 0 and rt.scan_offset == file.upload_hashed and
                 !std.mem.eql(u8, &rt.scan_hash.peek(), &file.upload_hash.peek()))
@@ -2417,11 +2445,13 @@ pub const SftpEngine = struct {
         const file = &rt.file;
         const want: usize = @intCast(@min(chunk_bytes, rt.prefix_length - rt.scan_offset));
         if (want > 0) {
-            const count = try self.readRemote(job, file.buffer[0..want]);
+            const buf = try file.ioBuffer();
+            const cmp = try self.compareBuffer();
+            const count = try self.readRemote(job, buf[0..want]);
             try stopCheckpoint(job);
             if (count == 0 or count > want) return error.PrefixChanged;
-            const actual = try file.local.?.readPositionalAll(io, rt.compare_buffer[0..count], rt.scan_offset);
-            if (actual != count or !std.mem.eql(u8, file.buffer[0..count], rt.compare_buffer[0..count])) return error.PrefixChanged;
+            const actual = try file.local.?.readPositionalAll(io, cmp[0..count], rt.scan_offset);
+            if (actual != count or !std.mem.eql(u8, buf[0..count], cmp[0..count])) return error.PrefixChanged;
             rt.scan_offset += count;
             return;
         }
@@ -2454,44 +2484,45 @@ pub const SftpEngine = struct {
             file.chunk_done = 0;
             file.buffer_len = 0;
         }
+        const buf = try file.ioBuffer();
         const chunk = file.chunk.?;
         const start = file.chunk_done;
-        const want = @min(chunk.len - start, file.buffer.len);
+        const want = @min(chunk.len - start, buf.len);
         const n: usize = switch (job.spec.direction) {
             .upload => blk: {
                 // Keep the pipe full: libssh2 skips the already-sent prefix of
                 // this buffer itself (offset_sent - offset). Remove only the
                 // newly acknowledged prefix and append more source bytes.
-                const free = file.buffer.len - file.buffer_len;
+                const free = buf.len - file.buffer_len;
                 const unread = chunk.len - file.chunk_done - file.buffer_len;
                 if (free > 0 and unread > 0) {
                     const append = @min(free, unread);
-                    const got = try file.local.?.readPositionalAll(io, file.buffer[file.buffer_len..][0..append], chunk.offset + file.chunk_done + file.buffer_len);
+                    const got = try file.local.?.readPositionalAll(io, buf[file.buffer_len..][0..append], chunk.offset + file.chunk_done + file.buffer_len);
                     if (got != append) return error.SourceChanged;
                     file.buffer_len += append;
                 }
                 if (file.buffer_len == 0) return error.SftpWriteFailed;
                 try stopCheckpoint(job);
-                const written = try self.writeRemote(job, file.buffer[0..file.buffer_len]);
+                const written = try self.writeRemote(job, buf[0..file.buffer_len]);
                 if (written == 0 or written > file.buffer_len) return error.SftpWriteFailed;
                 if (file.fingerprint == null) {
                     if (file.upload_hashed != file.offset) return error.InvalidAck;
-                    file.upload_hash.update(file.buffer[0..written]);
+                    file.upload_hash.update(buf[0..written]);
                     file.upload_hashed += written;
                 }
                 const left = file.buffer_len - written;
-                if (left > 0) std.mem.copyForwards(u8, file.buffer[0..left], file.buffer[written..file.buffer_len]);
+                if (left > 0) std.mem.copyForwards(u8, buf[0..left], buf[written..file.buffer_len]);
                 file.buffer_len = left;
                 break :blk written;
             },
             .download => blk: {
                 const got = if (file.source_cache) |cache|
-                    try cache.readPositional(io, &.{file.buffer[0..want]}, chunk.offset + start)
+                    try cache.readPositional(io, &.{buf[0..want]}, chunk.offset + start)
                 else
-                    try self.readRemote(job, file.buffer[0..want]);
+                    try self.readRemote(job, buf[0..want]);
                 if (got > want) return error.SftpReadFailed;
                 try stopCheckpoint(job);
-                if (got > 0) try file.local.?.writePositionalAll(io, file.buffer[0..got], chunk.offset + start);
+                if (got > 0) try file.local.?.writePositionalAll(io, buf[0..got], chunk.offset + start);
                 break :blk got;
             },
         };
@@ -2596,11 +2627,12 @@ pub const SftpEngine = struct {
         const file = &rt.file;
         const want: usize = @intCast(@min(chunk_bytes, file.size - rt.checksum_offset));
         if (want > 0) {
-            const n = try file.local.?.readPositional(io, &.{file.buffer[0..want]}, rt.checksum_offset);
+            const buf = try file.ioBuffer();
+            const n = try file.local.?.readPositional(io, &.{buf[0..want]}, rt.checksum_offset);
             try stopCheckpoint(job);
             if (n == 0 or n > want) return error.SourceChanged;
-            rt.checksum.update(file.buffer[0..n]);
-            rt.checksum_sha.update(file.buffer[0..n]);
+            rt.checksum.update(buf[0..n]);
+            rt.checksum_sha.update(buf[0..n]);
             rt.checksum_offset += n;
             return;
         }
@@ -2627,11 +2659,12 @@ pub const SftpEngine = struct {
         const file = &rt.file;
         const want: usize = @intCast(@min(chunk_bytes, file.size - rt.checksum_offset));
         if (want > 0) {
-            const n = try self.readRemote(job, file.buffer[0..want]);
+            const buf = try file.ioBuffer();
+            const n = try self.readRemote(job, buf[0..want]);
             try stopCheckpoint(job);
             if (n == 0 or n > want) return error.SourceChanged;
-            rt.checksum.update(file.buffer[0..n]);
-            rt.checksum_sha.update(file.buffer[0..n]);
+            rt.checksum.update(buf[0..n]);
+            rt.checksum_sha.update(buf[0..n]);
             rt.checksum_offset += n;
             return;
         }
@@ -2780,6 +2813,7 @@ pub const SftpEngine = struct {
         const resume_failure = rt.resume_failure;
         if (outcome == .paused) {
             std.debug.assert(job.checkpoint == null);
+            rt.file.releaseBuffer();
             job.checkpoint = rt.*;
             rt.* = .{};
             rt.phase = .done;
@@ -2838,6 +2872,7 @@ pub const SftpEngine = struct {
     fn clearFile(job: *Job) void {
         const file = &job.runtime.file;
         std.debug.assert(file.local == null and file.remote == null and file.source_cache == null);
+        file.releaseBuffer();
         if (file.local_path) |path| std.heap.c_allocator.free(path);
         if (file.part_path) |path| std.heap.c_allocator.free(path);
         if (file.remote_path) |path| std.heap.c_allocator.free(path);
@@ -2907,6 +2942,7 @@ fn verifyOwnedTemp(io: std.Io, job: *Job) !void {
 fn discardCheckpoint(job: *Job) void {
     if (job.checkpoint) |*saved| {
         std.debug.assert(saved.file.local == null and saved.file.remote == null);
+        saved.file.releaseBuffer();
         if (saved.file.local_path) |path| std.heap.c_allocator.free(path);
         if (saved.file.part_path) |path| std.heap.c_allocator.free(path);
         if (saved.file.remote_path) |path| std.heap.c_allocator.free(path);

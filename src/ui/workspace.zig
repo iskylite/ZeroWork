@@ -263,7 +263,6 @@ const TabNode = struct {
     connection_dot: ?*ui.Node = null,
     icon_asset: ui.SvgAsset,
     label: *ui.Node,
-    path: ?*ui.Node = null,
     close: *ui.Node,
     tab_id: identity.TabId,
     tab_index: usize,
@@ -275,7 +274,7 @@ const TabNode = struct {
 /// Both confirmation dialogs republish this from the theme publication, so a
 /// palette switch repaints them in place instead of leaving a stale card.
 fn dialogShell() ui.BoxStyle {
-    return .{ .background = app_theme.current().overlay, .glass = app_theme.floatingPaneGlass(), .border = .{ .width = app_theme.glassRimWidth(), .color = app_theme.glassRim(), .radius = app_theme.radius.dialog }, .shadow = app_theme.floatingPaneShadow() };
+    return .{ .background = app_theme.current().overlay, .glass = app_theme.floatingPaneGlass(), .shape = @import("shell_styles.zig").workspaceCardShape(), .border = .{ .width = app_theme.glassRimWidth(), .color = app_theme.glassRim(), .radius = app_theme.radius.dialog }, .shadow = app_theme.floatingPaneShadow() };
 }
 
 /// Cancel action of the close-confirmation card
@@ -376,6 +375,7 @@ pub const CloseResult = enum { released, awaiting, unknown, rejected };
 pub const NotificationAttentionBridge = struct {
     context: ?*anyopaque = null,
     has_dot: ?*const fn (?*anyopaque, identity.ContentOwner) bool = null,
+    observe: ?*const fn (?*anyopaque) void = null,
 };
 
 pub const BackgroundForwardBridge = struct {
@@ -429,6 +429,84 @@ fn cursorStyle(name: []const u8) TerminalViewNode.CursorStyle {
 
 pub const GroupAction = enum { pin, leave, close_member, toggle_broadcast, broadcast, split_side, split_stack, stop_broadcast, stop_group_ai };
 
+pub const DissolveEvent = struct {
+    group_id: u32,
+    group_name: []const u8,
+    target_session: ?identity.SessionHandle = null,
+    target_legacy_id: ?u64 = null,
+    target_title: []const u8 = "",
+    manual: bool = false,
+};
+
+pub const DissolveBridge = struct {
+    context: ?*anyopaque = null,
+    can_dissolve: ?*const fn (?*anyopaque, u32) bool = null,
+    on_dissolve: ?*const fn (?*anyopaque, DissolveEvent) void = null,
+};
+
+pub const GroupTransferBridge = struct {
+    context: ?*anyopaque = null,
+    has_other_window: ?*const fn (?*anyopaque) bool = null,
+    move_to_new_window: ?*const fn (?*anyopaque, u32) void = null,
+    move_to_other_window: ?*const fn (?*anyopaque, u32, *ui.Node) void = null,
+};
+
+pub const CrossWindowDragBridge = struct {
+    context: ?*anyopaque = null,
+    start: ?*const fn (?*anyopaque, identity.TabId, ?u32, []const u8) bool = null,
+};
+
+pub const TransferredRuntimeOwner = struct {
+    runtime: ?*SessionRuntime = null,
+    pub fn cleanup(self: *TransferredRuntimeOwner) void {
+        if (self.runtime) |runtime| {
+            if (!runtime.cleanupReleased()) return;
+            self.runtime = null;
+        }
+    }
+};
+
+pub const TransferredTerminalMeta = struct {
+    title: [64]u8 = @splat(0),
+    title_len: usize = 0,
+    tab_color: ?u32 = null,
+    host_id: HostId = 0,
+    host_index: usize = removed_host_index,
+    host_snapshot: ?HostSnapshot = null,
+    detected_os: session_icon.Os = .unknown,
+    pane_directory: [1024]u8 = @splat(0),
+    pane_directory_len: usize = 0,
+    group_broadcast_enabled: bool = false,
+    local: bool = false,
+    local_state: LocalState = .running,
+    content_ready: bool = true,
+};
+
+pub const TransferredSessionPair = struct { old: u64, new: u64 };
+
+pub const GroupTransferSnapshot = struct {
+    entry: group_model.GroupEntry,
+    layout: group_view.Layout,
+    saved_layout: ?group_view.sizing.Snapshot,
+    floating: []group_view.View.Float,
+    zoomed_old_session: ?u64,
+    active_old_session: ?u64,
+    old_pinned_session: ?u64,
+    broadcast_sessions: []u64,
+    tab_color: ?u32 = null,
+    title: [64]u8 = @splat(0),
+    title_len: usize = 0,
+
+    pub fn deinit(self: *GroupTransferSnapshot, allocator: std.mem.Allocator) void {
+        allocator.free(self.entry.name);
+        self.entry.members.deinit(allocator);
+        if (self.saved_layout) |snapshot| allocator.free(snapshot.nodes);
+        allocator.free(self.floating);
+        allocator.free(self.broadcast_sessions);
+        self.* = undefined;
+    }
+};
+
 pub const Workspace = struct {
     recent_connections: @import("quick_connect.zig").RecentList = .{},
     plugins: plugin_registry.Registry = .{},
@@ -436,7 +514,9 @@ pub const Workspace = struct {
     content_focus: ?plugin_ui.ContentFocus = null,
     notes_window_visible: bool = true,
     notes_float_surface: ?*ui.Node = null,
+    notes_float_sidebar: ?*ui.Node = null,
     dismiss_notes_float: ?ui.HandlerRef = null,
+    open_notes: ?ui.HandlerRef = null,
     settings_backdrop: ?*ui.Node = null,
     notes_float_key: ?ui.events.KeyCode = null,
     /// V0.8: mascot island owns a live rect that must occlude native WebViews.
@@ -464,6 +544,8 @@ pub const Workspace = struct {
     default_group_row: ?*sidebar_view.GroupRow = null,
     local_host_row: ?*sidebar_view.HostRow = null,
     selected_local: bool = false,
+    notes_host_row: ?*sidebar_view.HostRow = null,
+    selected_notes: bool = false,
     default_group_collapsed: bool = false,
     default_group_forced_open: bool = false,
     host_rows: std.ArrayList(HostRow) = .empty,
@@ -488,7 +570,7 @@ pub const Workspace = struct {
     strip_content: ?*ui.Node = null,
     strip_viewport: ?*ui.Node = null,
     strip_widths: std.ArrayList(f32) = .empty,
-    strip_advances: std.ArrayList(f32) = .empty,
+    strip_advances: std.ArrayList(tab_layout.TabMetric) = .empty,
     strip_offset: f32 = 0,
     strip_geometry: tab_layout.Result = .{ .mode = .normal, .viewport = 0, .content = 0, .offset = 0, .can_scroll_left = false, .can_scroll_right = false },
     header_width: f32 = 0,
@@ -546,6 +628,10 @@ pub const Workspace = struct {
 
     group_roster: ?*group_model.Roster = null,
     ai_grouping_bridge: ai_tab_grouping.Bridge = .{},
+    dissolve_bridge: DissolveBridge = .{},
+    group_transfer_bridge: GroupTransferBridge = .{},
+    cross_window_drag_bridge: CrossWindowDragBridge = .{},
+    transferred_runtimes: std.ArrayList(*TransferredRuntimeOwner) = .empty,
     group_views: std.ArrayList(*group_view.View) = .empty,
     group_action_context: ?*anyopaque = null,
     group_action: ?*const fn (?*anyopaque, u32, u64, GroupAction) void = null,
@@ -554,6 +640,7 @@ pub const Workspace = struct {
     pending_split: ?struct { group: u32, session: SessionId, revision: u64 } = null,
 
     terminal_area: *ui.Node,
+    content_stack: ?*ui.Node = null,
     solo_theme_hook: ?*const fn (*ui.Node, *const ui.ThemeTokens, std.mem.Allocator) void = null,
     history_card_host: ?*ui.Node = null,
     empty_state: *ui.Node,
@@ -683,6 +770,7 @@ pub const Workspace = struct {
         self.sidebar_chrome = null;
         self.default_group_row = null;
         self.local_host_row = null;
+        self.notes_host_row = null;
         self.tab_scope = null; // child scopes already disposed by parent before this cleanup
         self.rename_editor = null;
         if (self.poll_hook) |hook| {
@@ -738,6 +826,7 @@ pub const Workspace = struct {
         self.host_rows.deinit(self.allocator);
         self.group_headers.deinit(self.allocator);
         self.group_rows.deinit(self.allocator);
+        self.transferred_runtimes.deinit(self.allocator);
         self.click_ctxs.deinit(self.allocator);
         self.confirm_risk_rows.deinit(self.allocator);
         self.identities.deinit(self.allocator);
@@ -767,6 +856,7 @@ pub const Workspace = struct {
         const id = cell.host_id orelse return;
         const index = cell.workspace.identities.hostIndex(id) orelse return;
         cell.workspace.selected_local = false;
+        cell.workspace.selected_notes = false;
         cell.workspace.selected_host = index;
         cell.workspace.refreshSelection();
     }
@@ -786,6 +876,7 @@ pub const Workspace = struct {
                 if (mouse.button == .right) {
                     self.logHostSelection(index, "right-click menu");
                     self.selected_local = false;
+                    self.selected_notes = false;
                     self.selected_host = index;
                     self.refreshSelection();
                     const node = cell.node orelse return .ignored;
@@ -798,6 +889,7 @@ pub const Workspace = struct {
                 if (click.button != .left) return .handled;
                 self.logHostSelection(index, "click select");
                 self.selected_local = false;
+                self.selected_notes = false;
                 self.selected_host = index;
                 self.refreshSelection();
                 return .handled;
@@ -806,6 +898,7 @@ pub const Workspace = struct {
                 if (click.button != .left) return .ignored;
                 self.logHostSelection(index, "double-click connect");
                 self.selected_local = false;
+                self.selected_notes = false;
                 self.selected_host = index;
                 self.refreshSelection();
                 self.openSession(index) catch |err| self.statusFailure(@errorName(err));
@@ -1017,6 +1110,7 @@ pub const Workspace = struct {
         if (!background) self.model.active = parent;
         group.members.appendAssumeCapacity(.{ .pane_id = id, .membership_revision = revision });
         group.membership_revision = revision;
+        if (group.members.items.len >= 2) group.had_multiple_members = true;
         if (!background) self.active_group_view = group_id;
         if (self.active_group_view == group_id) self.group_present_pending = true;
         if (self.groupView(group_id)) |view| view.dirty = true;
@@ -1263,6 +1357,7 @@ pub const Workspace = struct {
         };
         self.default_group_row = null;
         self.local_host_row = null;
+        self.notes_host_row = null;
         // End focus/hover while handlers still own their scope. The rows below
         // are rebuilt only after the originating event has returned.
         for (self.sidebar_list.children.items) |child| self.cx.invalidateReferencesTo(child);
@@ -1301,9 +1396,10 @@ pub const Workspace = struct {
                 if (self.sidebarMatches(index, query)) try matches.append(self.allocator, index);
             };
             const show_local = group == null and sidebarLocalMatches(query);
-            if (group == null) count += 1;
+            const show_notes = group == null and sidebarNotesMatches(query);
+            if (group == null) count += 2;
             if (group == null and count == 0 and (self.registry.hosts.len == 0 or query.len > 0)) continue;
-            if (query.len > 0 and matches.items.len == 0 and !show_local and !matchesFold(if (group) |value| value.name else "默认分组", query)) continue;
+            if (query.len > 0 and matches.items.len == 0 and !show_local and !show_notes and !matchesFold(if (group) |value| value.name else "默认分组", query)) continue;
             const section = try sidebar_view.GroupRow.mount(self.cx, scope, .{
                 .reference = if (group) |value| .{ .id = value.group_id, .revision = value.revision } else null,
                 .name = if (group) |value| value.name else "默认分组",
@@ -1341,6 +1437,24 @@ pub const Workspace = struct {
                 try holder.appendChild(self.allocator, row.node);
                 try section.members.appendChild(self.allocator, holder);
                 self.local_host_row = row;
+            }
+            if (show_notes) {
+                const row = try sidebar_view.HostRow.mount(self.cx, scope, .{
+                    .notes = true,
+                    .protocol = "notes",
+                    .supports_route = false,
+                    .icon = session_icon.notes(),
+                    .name = "我的笔记",
+                    .detail = "本地离线笔记 · Markdown",
+                    .route = "",
+                    .hops = 0,
+                    .online = self.notesOnline(),
+                    .selected = self.selected_notes,
+                }, .{ .context = self, .select = onSidebarNotesSelect, .connect = onSidebarNotesConnect, .menu = onSidebarNotesMenu });
+                const holder = try ui.box(self.cx, .{ .width = .fill(), .min_width = 0, .direction = .column, .flex_shrink = 0 }, .{});
+                try holder.appendChild(self.allocator, row.node);
+                try section.members.appendChild(self.allocator, holder);
+                self.notes_host_row = row;
             }
             for (matches.items) |index| {
                 const host = self.registry.hosts[index];
@@ -1472,6 +1586,9 @@ pub const Workspace = struct {
     fn sidebarLocalMatches(query: []const u8) bool {
         return query.len == 0 or matchesFold("本地终端", query) or matchesFold("local terminal", query) or matchesFold("zsh", query) or matchesFold("本机", query) or matchesFold("默认分组", query);
     }
+    fn sidebarNotesMatches(query: []const u8) bool {
+        return query.len == 0 or matchesFold("我的笔记", query) or matchesFold("notes", query) or matchesFold("markdown", query) or matchesFold("笔记", query) or matchesFold("默认分组", query);
+    }
     const SidebarRoute = struct { text: []const u8, hops: usize = 0, supported: bool = false };
 
     fn sidebarRoute(self: *Workspace, host: hosts_mod.HostConfig) !SidebarRoute {
@@ -1522,12 +1639,14 @@ pub const Workspace = struct {
     fn onSidebarLocalSelect(raw: *anyopaque) void {
         const self: *Workspace = @ptrCast(@alignCast(raw));
         self.selected_local = true;
+        self.selected_notes = false;
         self.selected_host = null;
         self.refreshSelection();
     }
     fn onSidebarLocalConnect(raw: *anyopaque) void {
         const self: *Workspace = @ptrCast(@alignCast(raw));
         self.selected_local = true;
+        self.selected_notes = false;
         self.selected_host = null;
         self.refreshSelection();
         self.newLocalSession(null) catch |err| self.statusFailure(@errorName(err));
@@ -1535,6 +1654,29 @@ pub const Workspace = struct {
     fn onSidebarLocalMenu(raw: *anyopaque, _: *ui.Node) void {
         const self: *Workspace = @ptrCast(@alignCast(raw));
         self.selected_local = true;
+        self.selected_notes = false;
+        self.selected_host = null;
+        self.refreshSelection();
+    }
+    fn onSidebarNotesSelect(raw: *anyopaque) void {
+        const self: *Workspace = @ptrCast(@alignCast(raw));
+        self.selected_local = false;
+        self.selected_notes = true;
+        self.selected_host = null;
+        self.refreshSelection();
+    }
+    fn onSidebarNotesConnect(raw: *anyopaque) void {
+        const self: *Workspace = @ptrCast(@alignCast(raw));
+        self.selected_local = false;
+        self.selected_notes = true;
+        self.selected_host = null;
+        self.refreshSelection();
+        if (self.open_notes) |open| open.invoke();
+    }
+    fn onSidebarNotesMenu(raw: *anyopaque, _: *ui.Node) void {
+        const self: *Workspace = @ptrCast(@alignCast(raw));
+        self.selected_local = false;
+        self.selected_notes = true;
         self.selected_host = null;
         self.refreshSelection();
     }
@@ -1542,6 +1684,7 @@ pub const Workspace = struct {
         const cell: *ClickCtx = @ptrCast(@alignCast(raw));
         const index = sidebarIndex(cell) orelse return;
         cell.workspace.selected_local = false;
+        cell.workspace.selected_notes = false;
         cell.workspace.selected_host = index;
         cell.workspace.refreshSelection();
     }
@@ -1549,6 +1692,7 @@ pub const Workspace = struct {
         const cell: *ClickCtx = @ptrCast(@alignCast(raw));
         const index = sidebarIndex(cell) orelse return;
         cell.workspace.selected_local = false;
+        cell.workspace.selected_notes = false;
         cell.workspace.selected_host = index;
         cell.workspace.refreshSelection();
         cell.workspace.newSession(index) catch |err| cell.workspace.statusFailure(@errorName(err));
@@ -1557,6 +1701,7 @@ pub const Workspace = struct {
         const cell: *ClickCtx = @ptrCast(@alignCast(raw));
         const index = sidebarIndex(cell) orelse return;
         cell.workspace.selected_local = false;
+        cell.workspace.selected_notes = false;
         cell.workspace.selected_host = index;
         cell.workspace.refreshSelection();
         cell.workspace.menu_bridge.fireHost(.host_right_click, index, node.globalRect());
@@ -1617,6 +1762,11 @@ pub const Workspace = struct {
         return false;
     }
 
+    pub fn notesOnline(self: *const Workspace) bool {
+        _ = self;
+        return false;
+    }
+
     pub fn hostOnline(self: *Workspace, host_index: usize) bool {
         const host_id = self.identities.hostAt(host_index) orelse return false;
         for (self.tabs.items) |tab| {
@@ -1625,8 +1775,33 @@ pub const Workspace = struct {
         return false;
     }
 
+    fn syncSidebarSelectionToActiveTab(self: *Workspace) void {
+        const index = self.active_tab orelse {
+            self.selected_local = false;
+            self.selected_notes = false;
+            self.selected_host = null;
+            self.refreshSelection();
+            return;
+        };
+        if (index >= self.tabs.items.len) return;
+        const tab = self.tabs.items[index];
+        const notes_id = @import("../plugins/notes/plugin.zig").id;
+        self.selected_local = false;
+        self.selected_notes = false;
+        self.selected_host = null;
+        if (tab.local) {
+            self.selected_local = true;
+        } else if (std.mem.eql(u8, tab.plugin_protocol_id, notes_id)) {
+            self.selected_notes = true;
+        } else if (tab.host_id != 0) {
+            self.selected_host = self.hostIndex(tab.host_id);
+        }
+        self.refreshSelection();
+    }
+
     fn refreshSelection(self: *Workspace) void {
         if (self.local_host_row) |row| row.setSelected(self.selected_local);
+        if (self.notes_host_row) |row| row.setSelected(self.selected_notes);
         for (self.host_rows.items) |row| row.view.setSelected(self.selected_host == row.host_index);
         self.cx.requestRedraw();
     }
@@ -1668,15 +1843,19 @@ pub const Workspace = struct {
 
     fn commitTabColor(raw: *anyopaque, owner: u64, color: u32) bool {
         const self: *Workspace = @ptrCast(@alignCast(raw));
-        const id: identity.TabId = @fromBackingInt(owner);
+        return self.setTabColor(@fromBackingInt(owner), color);
+    }
+
+    /// Sets or clears (when color is null) the accent colour of a tab or group.
+    pub fn setTabColor(self: *Workspace, id: identity.TabId, color: ?u32) bool {
         if (self.groupIdByTab(id)) |group_id| {
             const group = (self.group_roster orelse return false).findById(group_id) orelse return false;
-            group.color = 0xff000000 | color;
+            group.color = if (color) |rgb| 0xff000000 | (rgb & 0xffffff) else 0xff1351f6;
         } else {
             const index = self.tabIndexById(id) orelse return false;
             const tab = self.tabs.items[index];
             if (tab.closing) return false;
-            tab.tab_color = color;
+            tab.tab_color = if (color) |rgb| rgb & 0xffffff else null;
         }
         self.rebuildTabBar() catch return false;
         return true;
@@ -1685,6 +1864,17 @@ pub const Workspace = struct {
     pub fn setNotificationAttentionBridge(self: *Workspace, bridge: NotificationAttentionBridge) void {
         self.notification_attention_bridge = bridge;
         self.refreshNotificationAttention();
+    }
+    pub fn observeNotificationAttention(self: *Workspace) void {
+        if (self.notification_attention_bridge.observe) |observe_fn| {
+            observe_fn(self.notification_attention_bridge.context);
+            return;
+        }
+        self.refreshNotificationAttention();
+    }
+    fn onTerminalFramePresented(raw: ?*anyopaque) void {
+        const self: *Workspace = @ptrCast(@alignCast(raw orelse return));
+        if (!self.shutting_down) self.observeNotificationAttention();
     }
 
     /// Animate only the icon of unread background tabs. The existing host
@@ -1777,21 +1967,22 @@ pub const Workspace = struct {
         try self.strip_advances.resize(self.allocator, count);
         try self.strip_widths.resize(self.allocator, count);
         const family = if (self.font_family_resolver) |resolve| resolve("Inter Variable") else 0;
-        for (self.strip_advances.items, 0..) |*advance, ordinal| {
+        for (self.strip_advances.items, 0..) |*metric, ordinal| {
             const tab = &self.model.tabs.items[self.model.visibleAt(ordinal).?];
+            const extra_chrome: f32 = if (self.groupIdByTab(tab.id) != null) tab_layout.group_extra_chrome else 0;
             // Match the visual line used by native Text's ellipsis check.
             // Round outward so adding/removing the tab chrome cannot round
             // a fractional title width down and spuriously truncate it.
-            const line = self.cx.text.visualLine(.{ .text = tab.name(), .font_family = if (family != 0) "Inter Variable" else "system", .font_family_id = family, .font_size = tab_styles.title_font, .font_weight = tab_styles.title_weight }) catch {
-                advance.* = @ceil(self.cx.text.measureTextWidth(tab.name(), tab_styles.title_font, tab_styles.title_weight, false));
-                continue;
-            };
-            advance.* = @ceil(line.width);
+            const advance = if (self.cx.text.visualLine(.{ .text = tab.name(), .font_family = if (family != 0) "Inter Variable" else "system", .font_family_id = family, .font_size = tab_styles.title_font, .font_weight = tab_styles.title_weight })) |line|
+                @ceil(line.width)
+            else |_|
+                @ceil(self.cx.text.measureTextWidth(tab.name(), tab_styles.title_font, tab_styles.title_weight, false));
+            metric.* = .{ .advance = advance, .extra_chrome = extra_chrome };
         }
         self.header_width = @max(0, self.cx.viewport.width - 2 * @import("shell_styles.zig").layoutMetrics().outer);
         // Keep the active hostname readable while inactive tabs compress.
         const active_index = if (self.model.active) |id| self.model.visibleIndexOf(id) else null;
-        self.strip_geometry = try tab_layout.calculateBudget(self.tab_budget orelse tab_layout.initialBudget(self.header_width), self.strip_advances.items, self.strip_widths.items, self.strip_offset, active_index);
+        self.strip_geometry = try tab_layout.calculateBudgetMetrics(self.tab_budget orelse tab_layout.initialBudget(self.header_width), self.strip_advances.items, self.strip_widths.items, self.strip_offset, active_index);
         if (self.reveal_active) {
             if (self.model.active) |id| {
                 if (self.model.visibleIndexOf(id)) |index| self.strip_geometry.offset = try tab_layout.reveal(self.strip_geometry, self.strip_widths.items, index);
@@ -1883,7 +2074,7 @@ pub const Workspace = struct {
             holder.setStyle(self.allocator, .hit_behavior, .@"opaque");
             if (group_id != null) holder.meta.ownership.meta.test_id = "groups.tab";
             const select_ctx = try self.newTabClickCtx(index);
-            const full_name = try std.fmt.allocPrint(self.allocator, "{s}\n{s}\n{s}", .{ self.model.tabs.items[index].name(), self.model.tabs.items[index].details, self.tabStatus(model_tab.id) });
+            const full_name = try formatTabTooltip(self.allocator, self.model.tabs.items[index].name(), "", self.model.tabs.items[index].details, self.tabStatus(model_tab.id));
             defer self.allocator.free(full_name);
             const tab_hint = try scope.createText(full_name, .{});
             const tooltip = try ui.widgets.Tooltip(.{ .text = tab_hint, .position = .bottom_start, .open_delay_ms = 450, .background = app_theme.current().overlay, .text_color = app_theme.current().fg_1, .font_size = 11 }).mount(scope, self.cx);
@@ -1937,9 +2128,9 @@ pub const Workspace = struct {
                 const group_color = self.groupTabColor(id) orelse app_theme.current().accent;
                 const back_icon = try ui.iconTintStyled(self.cx, tab_icon_asset, group_color, .{
                     .position = .absolute,
-                    .inset = .{ .left = .{ .px = 9 }, .top = .{ .px = 1 } },
-                    .width = .{ .px = 16 },
-                    .height = .{ .px = 16 },
+                    .inset = .{ .left = .{ .px = 8 }, .top = .{ .px = 1 } },
+                    .width = .{ .px = 14 },
+                    .height = .{ .px = 14 },
                     .hit_behavior = .pass_through,
                 });
                 back_icon.meta.ownership.meta.test_id = "tabs.group_stack_back";
@@ -1947,8 +2138,8 @@ pub const Workspace = struct {
                 type_icon = try ui.iconTintStyled(self.cx, tab_icon_asset, icon_color, .{
                     .position = .absolute,
                     .inset = .{ .left = .{ .px = 2 }, .top = .{ .px = 1 } },
-                    .width = .{ .px = 16 },
-                    .height = .{ .px = 16 },
+                    .width = .{ .px = 14 },
+                    .height = .{ .px = 14 },
                     .hit_behavior = .pass_through,
                 });
                 type_icon.meta.ownership.meta.test_id = "tabs.type_icon";
@@ -1956,7 +2147,7 @@ pub const Workspace = struct {
                 number.style.translate_x = -4;
                 try icon_slot.appendChild(self.cx.allocator, number);
                 // Aggregate health badge on the stack's upper-right corner, aligned with single-tab badges.
-                const group_dot = try ui.box(self.cx, .{ .position = .absolute, .inset = .{ .left = .{ .px = 20 }, .top = .{ .px = -2 } }, .width = .{ .px = 7 }, .height = .{ .px = 7 }, .background = self.tabConnectionColor(model_tab.id), .border = .{ .width = 1, .color = app_theme.baseColors().overlay, .radius = 3.5 }, .hit_behavior = .pass_through }, .{});
+                const group_dot = try ui.box(self.cx, .{ .position = .absolute, .inset = .{ .left = .{ .px = 18 }, .top = .{ .px = -1 } }, .width = .{ .px = 6 }, .height = .{ .px = 6 }, .background = self.tabConnectionColor(model_tab.id), .border = .{ .width = 1, .color = app_theme.baseColors().overlay, .radius = 3 }, .hit_behavior = .pass_through }, .{});
                 group_dot.meta.ownership.meta.test_id = "tabs.group.connection.state";
                 try icon_slot.appendChild(self.cx.allocator, group_dot);
                 connection_dot = group_dot;
@@ -1964,7 +2155,7 @@ pub const Workspace = struct {
                 type_icon = try ui.iconTint(self.cx, tab_icon_asset, icon_color, .{ .width = .{ .px = 14 }, .height = .{ .px = 14 } });
                 type_icon.meta.ownership.meta.test_id = "tabs.type_icon";
                 try icon_slot.appendChild(self.cx.allocator, type_icon);
-                const state_dot = try ui.box(self.cx, .{ .position = .absolute, .inset = .{ .left = .{ .px = 10 }, .top = .{ .px = -2 } }, .width = .{ .px = 6 }, .height = .{ .px = 6 }, .background = self.tabConnectionColor(model_tab.id), .border = .{ .width = 1, .color = app_theme.baseColors().overlay, .radius = 3 }, .hit_behavior = .pass_through }, .{});
+                const state_dot = try ui.box(self.cx, .{ .position = .absolute, .inset = .{ .left = .{ .px = 10 }, .top = .{ .px = -1 } }, .width = .{ .px = 6 }, .height = .{ .px = 6 }, .background = self.tabConnectionColor(model_tab.id), .border = .{ .width = 1, .color = app_theme.baseColors().overlay, .radius = 3 }, .hit_behavior = .pass_through }, .{});
                 state_dot.meta.ownership.meta.test_id = "tabs.connection.state";
                 try icon_slot.appendChild(self.cx.allocator, state_dot);
                 connection_dot = state_dot;
@@ -1977,34 +2168,22 @@ pub const Workspace = struct {
             const title = try ui.text(self.cx, self.model.tabs.items[index].name(), label_style);
             title.meta.ownership.meta.test_id = "tabs.title";
             const title_left = tab_styles.titleLeft(group_id != null);
-            // Keep both slots stable as the close control appears. A long
-            // hostname takes priority and can reclaim the entire path slot.
+            // Keep the title slot fixed ahead of the reserved close area so
+            // showing or hovering the close button never shifts the title.
             const available = if (group_id != null) tab_styles.groupTitleWidth(width) else tab_styles.titleWidth(width);
-            const title_width = @min(available, self.strip_advances.items[ordinal] + 2);
-            title.setStyleInline(self.allocator, .{ .position = .absolute, .inset = .{ .left = .{ .px = title_left }, .top = .{ .px = tab_styles.title_top } }, .width = .{ .px = title_width }, .height = .{ .px = 18 }, .overflow_hidden = true });
+            title.setStyleInline(self.allocator, .{ .position = .absolute, .inset = .{ .left = .{ .px = title_left }, .top = .{ .px = tab_styles.title_top } }, .width = .{ .px = available }, .height = .{ .px = tab_styles.title_height }, .overflow_hidden = true });
             try tab_box.appendChild(self.cx.allocator, title);
-            const path_width = available - title_width - 4;
-            const path = if (path_width >= 16) blk: {
-                var style = label_style;
-                style.font_weight = 400;
-                style.color = tab_styles.pathInk(active);
-                const cwd = try ui.text(self.cx, "", style);
-                cwd.meta.ownership.meta.test_id = "tabs.path";
-                cwd.setStyleInline(self.allocator, .{ .position = .absolute, .inset = .{ .left = .{ .px = title_left + title_width + 4 }, .top = .{ .px = tab_styles.title_top } }, .width = .{ .px = path_width }, .height = .{ .px = 18 }, .overflow_hidden = true, .hit_behavior = .pass_through });
-                try tab_box.appendChild(self.allocator, cwd);
-                break :blk cwd;
-            } else null;
             const close_ctx = try self.newTabClickCtx(index);
-            const close = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.x, .icon_size = @as(f32, 12), .icon_tint = self.palette.fg_muted, .a11y_label = if (group_id != null) "关闭组内全部会话" else "关闭页签", .base_style = tab_styles.close(width), .on_click = ui.Cx.simpleHandler(onCloseTabTrampoline, close_ctx) }).mount(scope, self.cx);
+            const close = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.x, .icon_size = @as(f32, 11), .icon_tint = tab_styles.closeInk(active), .a11y_label = if (group_id != null) "关闭组内全部会话" else "关闭页签", .base_style = tab_styles.close(width), .on_click = ui.Cx.simpleHandler(onCloseTabTrampoline, close_ctx) }).mount(scope, self.cx);
             // Button's recipe resolves chrome but does not forward positioning.
             close.setStyleInline(self.allocator, tab_styles.close(width));
             close.meta.ownership.meta.test_id = if (group_id != null) "groups.close" else try std.fmt.bufPrint(&close_ctx.test_id, "tabs.close.{d}", .{@backingInt(model_tab.id)});
             close.behavior.events.capture_context = close_ctx;
             close.behavior.events.on_event_capture = onCloseControlEvent;
             try @import("icon_button_feedback.zig").Binding.attach(self.cx, scope, close);
-            close.setOpacity(0);
-            close.setHitTestVisible(false);
-            close.setFocusable(false);
+            close.setOpacity(tab_styles.closeOpacity(active, false));
+            close.setHitTestVisible(active);
+            close.setFocusable(active);
             try tab_box.appendChild(self.cx.allocator, close);
             // The close button shares the tab's tooltip. Only the active tab
             // is the target of the keyboard close command.
@@ -2022,7 +2201,7 @@ pub const Workspace = struct {
                     }
                     const item = &w.model.tabs.items[w.model.visibleAt(position) orelse return];
                     const shortcut = if (position < 9) keybindings.chordText(keys.get(@fromBackingInt(@intCast(@backingInt(keybindings.Action.tab_1) + position))), &buffer) catch "" else "";
-                    const text = std.fmt.allocPrint(w.allocator, "{s}{s}{s}\n{s}\n{s}", .{ item.name(), if (shortcut.len > 0) " " else "", shortcut, item.details, w.tabStatus(ctx.id) }) catch return;
+                    const text = formatTabTooltip(w.allocator, item.name(), shortcut, item.details, w.tabStatus(ctx.id)) catch return;
                     defer w.allocator.free(text);
                     ctx.text.set(text);
                 }
@@ -2032,7 +2211,7 @@ pub const Workspace = struct {
             try content.appendChild(self.cx.allocator, holder);
             const drag = try ui.interaction.drag.Binding.attach(scope, self.cx, holder, .{ .axis = .both, .activation_distance = 5 }, onTabDrag, select_ctx);
             select_ctx.drag_binding = drag;
-            try self.tab_nodes.append(self.allocator, .{ .node = tab_box, .holder = holder, .icon = number, .type_icon = type_icon, .connection_dot = connection_dot, .icon_asset = tab_icon_asset, .label = title, .path = path, .close = close, .tab_id = model_tab.id, .tab_index = index, .select_ctx = select_ctx, .close_ctx = close_ctx });
+            try self.tab_nodes.append(self.allocator, .{ .node = tab_box, .holder = holder, .icon = number, .type_icon = type_icon, .connection_dot = connection_dot, .icon_asset = tab_icon_asset, .label = title, .close = close, .tab_id = model_tab.id, .tab_index = index, .select_ctx = select_ctx, .close_ctx = close_ctx });
         }
         if (overflow) {
             _ = try self.stripControl(scope, row, ui.icons.chevron_right, "向右滚动页签", "tabs.scroll_right", 24, !self.strip_geometry.can_scroll_right, scrollRight);
@@ -2047,13 +2226,12 @@ pub const Workspace = struct {
             self.picker_view = picker_view;
         }
         self.refreshCommandIcons();
-        self.refreshTabPaths();
         self.refreshNotificationAttention();
         self.cx.requestRedraw();
     }
 
     fn tabShowsHistory(tab: *const SessionTab) bool {
-        return tab.archived or (if (tab.terminal) |terminal| terminal.history.selected != null else false);
+        return tab.archived or (if (tab.terminal) |terminal| terminal.isHistoryOpen() else false);
     }
 
     fn tabIcon(self: *Workspace, tab: *SessionTab) ui.SvgAsset {
@@ -2175,20 +2353,6 @@ pub const Workspace = struct {
             .normal => if (tab.file_ready or tab.runtime != null) c.ok else c.fg_3,
         };
     }
-    /// Read the same snapshot as the pane header. Never poll a remote
-    /// runtime here or rebuild the tab tree on a directory change.
-    fn refreshTabPaths(self: *Workspace) void {
-        for (self.tab_nodes.items) |node| {
-            const path = node.path orelse continue;
-            const session = if (self.groupIdByTab(node.tab_id)) |id| blk: {
-                const view = self.groupView(id) orelse break :blk null;
-                break :blk self.sessionTab(view.focused orelse break :blk null);
-            } else if (self.tabIndexById(node.tab_id)) |index| self.tabs.items[index] else null;
-            const dir = if (session) |tab| tab.paneDirectory() else "";
-            if (!std.mem.eql(u8, path.getText().?.content, dir)) path.setTextContent(self.allocator, dir) catch continue;
-        }
-    }
-
     fn refreshTabIconTints(self: *Workspace) void {
         for (self.tab_nodes.items) |node| {
             if (node.connection_dot) |indicator| {
@@ -2225,9 +2389,19 @@ pub const Workspace = struct {
     }
     fn scrollTabs(self: *Workspace, delta: f32) void {
         if (self.strip_geometry.mode != .overflow) return;
-        self.strip_offset = std.math.clamp(self.strip_offset + delta, 0, @max(0, self.strip_geometry.content - self.strip_geometry.viewport));
+        const was_left = self.strip_geometry.can_scroll_left;
+        const was_right = self.strip_geometry.can_scroll_right;
+        const max_offset = @max(@as(f32, 0), self.strip_geometry.content - self.strip_geometry.viewport);
+        self.strip_offset = std.math.clamp(self.strip_offset + delta, 0, max_offset);
+        self.strip_geometry.offset = self.strip_offset;
+        self.strip_geometry.can_scroll_left = self.strip_offset > 0;
+        self.strip_geometry.can_scroll_right = self.strip_offset < max_offset;
         if (self.strip_content) |content| content.setStyle(self.allocator, .translate_x, -self.strip_offset);
-        self.rebuildTabBar() catch {};
+        if (was_left != self.strip_geometry.can_scroll_left or was_right != self.strip_geometry.can_scroll_right) {
+            self.rebuildTabBar() catch {};
+        } else {
+            self.cx.requestRedraw();
+        }
     }
     fn onStripEvent(event: ui.events.Event, context: ?*anyopaque) ui.events.EventResult {
         const self: *Workspace = @ptrCast(@alignCast(context orelse return .ignored));
@@ -2271,6 +2445,19 @@ pub const Workspace = struct {
         if (tab.plugin_renderer) |renderer| if (renderer.vtable.connection_status) |project| return project(renderer.context).state;
         return if (tab.content_ready) .online else .connecting;
     }
+    fn formatTabTooltip(allocator: std.mem.Allocator, name: []const u8, shortcut: []const u8, details: []const u8, status_text: []const u8) ![]u8 {
+        const show_details = details.len > 0 and !std.mem.eql(u8, details, name);
+        return std.fmt.allocPrint(allocator, "{s}{s}{s}{s}{s}{s}{s}", .{
+            name,
+            if (shortcut.len > 0) " " else "",
+            shortcut,
+            if (show_details) "\n" else "",
+            if (show_details) details else "",
+            if (status_text.len > 0) "\n" else "",
+            status_text,
+        });
+    }
+
     fn tabStatus(self: *Workspace, id: identity.TabId) []const u8 {
         if (self.groupIdByTab(id)) |group| {
             return if (self.groupClosing(group)) "关闭中" else "会话组";
@@ -2387,9 +2574,10 @@ pub const Workspace = struct {
     fn closeVisible(self: *Workspace, cell: *ClickCtx, show: bool) void {
         for (self.tab_nodes.items) |*node| if (node.tab_id == cell.tab_id) {
             const active = self.model.active == node.tab_id;
-            node.close.setOpacity(if (show) 1 else 0);
-            node.close.setHitTestVisible(show);
-            node.close.setFocusable(show);
+            const visible = active or show;
+            node.close.setOpacity(tab_styles.closeOpacity(active, show));
+            node.close.setHitTestVisible(visible);
+            node.close.setFocusable(visible);
             node.node.setBackground(tab_styles.tabBackground(active, cell.hovered));
             return;
         };
@@ -2403,7 +2591,9 @@ pub const Workspace = struct {
             entry.node.setBackground(tab_styles.tabBackground(active, entry.select_ctx.hovered));
             @import("shell_styles.zig").applyGlass(self.allocator, entry.node, style.glass);
             const shadows: ui.ShadowList = if (style.shadow) |shadow| ui.ShadowList.of(&.{shadow}) else .{};
-            entry.node.setStyleInline(self.allocator, .{ .border = style.border, .shadows = shadows, .gradient = style.gradient });
+            const inset_shadows: ui.InsetShadowList = if (style.inset_shadow) |inset| ui.InsetShadowList.of(&.{inset}) else .{};
+            entry.node.setStyleInline(self.allocator, .{ .border = style.border, .outline = style.outline, .shadows = shadows, .inset_shadows = inset_shadows });
+            entry.node.setStyle(self.allocator, .gradient, style.gradient);
         }
     }
 
@@ -2584,9 +2774,8 @@ pub const Workspace = struct {
                     icon.setImage(tab.type_icon.getImage());
                     icon.markRenderDirty();
                     label.children.items[1].setTextContent(self.allocator, tab.label.getText().?.content) catch return;
-                    const path = if (tab.path) |node| node.getText().?.content else "";
-                    label.children.items[2].setTextContent(self.allocator, path) catch return;
-                    label.children.items[2].setDisplay(if (path.len == 0) .none else .flex);
+                    label.children.items[2].setTextContent(self.allocator, "") catch return;
+                    label.children.items[2].setDisplay(.none);
                     tab.holder.setOpacity(0);
                 }
             },
@@ -2644,6 +2833,44 @@ pub const Workspace = struct {
             }
         }
         if (!containsDrop(self.tab_bar.globalRect(), event.position_window)) {
+            if (self.cross_window_drag_bridge.start) |start_external| {
+                if (self.cx.root) |root| {
+                    const win_rect = root.globalRect();
+                    const margin: f32 = 24;
+                    const p = event.position_window;
+                    const outside = p.x < win_rect.x - margin or p.x > win_rect.x + win_rect.w + margin or
+                        p.y < win_rect.y - margin or p.y > win_rect.y + win_rect.h + margin;
+                    if (outside) {
+                        const group_id = self.groupIdByTab(id);
+                        const eligible = if (group_id) |gid|
+                            self.canTransferGroup(gid)
+                        else if (self.tabIndexById(id)) |idx|
+                            self.canTransferTab(idx)
+                        else
+                            false;
+                        if (eligible) {
+                            const title: []const u8 = if (self.model.indexOf(id)) |at|
+                                self.model.tabs.items[at].name()
+                            else
+                                "";
+                            if (start_external(self.cross_window_drag_bridge.context, id, group_id, title)) {
+                                self.tab_drop_target = null;
+                                self.clearTabPlacement();
+                                if (self.drag_label) |label| label.setDisplay(.none);
+                                for (self.tab_nodes.items) |tab| if (tab.tab_id == id) {
+                                    tab.holder.setOpacity(1);
+                                };
+                                self.model.endDrag(true) catch {};
+                                self.drag_tab = null;
+                                self.drag_binding = null;
+                                self.cx.cancelPointerInteractions(.pointer_cancel);
+                                self.cx.requestRedraw();
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
             self.clearTabPlacement();
             self.cx.requestRedraw();
             return;
@@ -2665,6 +2892,7 @@ pub const Workspace = struct {
             const plan = try self.prepareTabGrouping(.{ .source = source.content_owner.session, .group = id });
             group.members.appendAssumeCapacity(.{ .pane_id = source.id, .membership_revision = revision });
             group.membership_revision = revision;
+            if (group.members.items.len >= 2) group.had_multiple_members = true;
             self.commitTabGrouping(plan);
             break :existing id;
         } else fresh: {
@@ -2676,6 +2904,7 @@ pub const Workspace = struct {
             const entry = &prepared.entry.?;
             try entry.members.append(self.allocator, .{ .pane_id = source.id, .membership_revision = 3 });
             entry.membership_revision = 3;
+            entry.had_multiple_members = true;
             var view = try self.prepareGroupView(prepared.id, name, target.id);
             defer view.deinit();
             try view.validate();
@@ -2844,7 +3073,11 @@ pub const Workspace = struct {
     }
     fn renameAnchor(raw: *anyopaque, id: u64) ?ui.ComputedRect {
         const self: *Workspace = @ptrCast(@alignCast(raw));
-        for (self.tab_nodes.items) |tab| if (@backingInt(tab.tab_id) == id) return tab.node.globalRect();
+        for (self.tab_nodes.items) |tab| if (@backingInt(tab.tab_id) == id) {
+            if (!tab.node.isDisplayedInTree()) return null;
+            const rect = tab.node.globalRect();
+            return if (rect.w > 0 and rect.h > 0) rect else null;
+        };
         return null;
     }
     fn commitRename(raw: *anyopaque, id: u64, name: []const u8) bool {
@@ -3096,6 +3329,9 @@ pub const Workspace = struct {
         group: u32 = 0,
         open: *ui.Signal(bool),
         anchor: ui.widgets.popover.AnchorRect = .{ .x = 0, .y = 0, .w = 0, .h = 0 },
+        anchor_node: ?*ui.Node = null,
+        move_new_button: ?*ui.Node = null,
+        move_other_button: ?*ui.Node = null,
         fn rect(raw: *anyopaque) ui.widgets.popover.AnchorRect {
             const self: *@This() = @ptrCast(@alignCast(raw));
             return self.anchor;
@@ -3116,6 +3352,21 @@ pub const Workspace = struct {
             self.open.set(false);
             self.workspace.setGroupLayout(self.group, .stacked);
         }
+        fn moveNewWindow(self: *@This()) void {
+            self.open.set(false);
+            const bridge = self.workspace.group_transfer_bridge;
+            if (bridge.move_to_new_window) |cb| cb(bridge.context, self.group);
+        }
+        fn moveOtherWindow(self: *@This()) void {
+            self.open.set(false);
+            const bridge = self.workspace.group_transfer_bridge;
+            const node = self.anchor_node orelse return;
+            if (bridge.move_to_other_window) |cb| cb(bridge.context, self.group, node);
+        }
+        fn dissolve(self: *@This()) void {
+            self.open.set(false);
+            _ = self.workspace.dissolveGroup(self.group, true);
+        }
         fn close(self: *@This()) void {
             self.open.set(false);
             self.workspace.requestCloseGroup(self.group);
@@ -3128,11 +3379,22 @@ pub const Workspace = struct {
             const popup = try ui.widgets.Popover(.{ .open = state.open, .trigger = .manual, .position = .bottom_start, .width = 208, .group = @import("floating_surface.zig").workspace_popup, .anchor = .{ .virtual = .{ .ctx = state, .getRect = GroupTabMenu.rect } } }).mount(self.scope, self.cx);
             popup.content.setStyleInline(self.allocator, .{ .padding = .{ .left = 8, .right = 8, .top = 9, .bottom = 9 }, .gap = 0, .background = app_theme.current().overlay, .glass = app_theme.popoverGlass(), .border = .{ .radius = app_theme.radius.popover } });
             popup.content.meta.ownership.meta.test_id = "groups.tab.menu";
-            inline for (.{ .{ "全部左右排列", "groups.tab.side", GroupTabMenu.side }, .{ "全部上下排列", "groups.tab.stack", GroupTabMenu.stack }, .{ "重命名会话组", "groups.tab.rename", GroupTabMenu.rename }, .{ "页签颜色", "groups.tab.color", GroupTabMenu.color }, .{ "断开并关闭会话组…", "groups.tab.close", GroupTabMenu.close } }, 0..) |item, index| {
-                if (index == 2 or index == 4) try popup.content.appendChild(self.allocator, try ui.boxStyled(self.cx, @import("context_menu_styles.zig").separator, .{}));
-                const button = try ui.widgets.Button(.{ .label = item[0], .variant = .ghost, .base_style = @as(ui.BoxStyle, .{ .width = .fill(), .height = .{ .px = 28 }, .margin = .{ .top = 1, .bottom = 1 }, .padding = .{ .left = 10, .right = 10 }, .justify = .start, .font_size = 12, .text_color = if (index == 4) app_theme.current().danger_ink else null }), .on_click = self.cx.on(GroupTabMenu, state, item[2]) }).mount(popup.scope, self.cx);
+            inline for (.{
+                .{ "全部左右排列", "groups.tab.side", GroupTabMenu.side },
+                .{ "全部上下排列", "groups.tab.stack", GroupTabMenu.stack },
+                .{ "移至新窗口", "groups.tab.move_new_window", GroupTabMenu.moveNewWindow },
+                .{ "移至其他窗口", "groups.tab.move_other_window", GroupTabMenu.moveOtherWindow },
+                .{ "重命名会话组", "groups.tab.rename", GroupTabMenu.rename },
+                .{ "页签颜色", "groups.tab.color", GroupTabMenu.color },
+                .{ "解散会话组", "groups.tab.dissolve", GroupTabMenu.dissolve },
+                .{ "断开并关闭会话组…", "groups.tab.close", GroupTabMenu.close },
+            }, 0..) |item, index| {
+                if (index == 2 or index == 4 or index == 6) try popup.content.appendChild(self.allocator, try ui.boxStyled(self.cx, @import("context_menu_styles.zig").separator, .{}));
+                const button = try ui.widgets.Button(.{ .label = item[0], .variant = .ghost, .base_style = @as(ui.BoxStyle, .{ .width = .fill(), .height = .{ .px = 28 }, .margin = .{ .top = 1, .bottom = 1 }, .padding = .{ .left = 10, .right = 10 }, .justify = .start, .font_size = 12, .text_color = if (index == 7) app_theme.current().danger_ink else null }), .on_click = self.cx.on(GroupTabMenu, state, item[2]) }).mount(popup.scope, self.cx);
                 button.setStyleInline(self.allocator, .{ .justify = .start, .margin = ui.Padding.symmetric(1, 0) });
                 button.meta.ownership.meta.test_id = item[1];
+                if (index == 2) state.move_new_button = button;
+                if (index == 3) state.move_other_button = button;
                 try popup.content.appendChild(self.allocator, button);
             }
             try self.cx.root.?.appendChild(self.allocator, popup.wrapper);
@@ -3141,7 +3403,14 @@ pub const Workspace = struct {
         const menu = self.group_tab_menu.?;
         const r = anchor.globalRect();
         menu.group = group;
+        menu.anchor_node = anchor;
         menu.anchor = .{ .x = r.x, .y = r.y, .w = r.w, .h = r.h };
+        const transferable = self.canTransferGroup(group);
+        if (menu.move_new_button) |btn| btn.setDisplay(if (transferable and self.model.visibleCount() > 1 and self.group_transfer_bridge.move_to_new_window != null) .flex else .none);
+        if (menu.move_other_button) |btn| {
+            const has_other = if (self.group_transfer_bridge.has_other_window) |cb| cb(self.group_transfer_bridge.context) else false;
+            btn.setDisplay(if (transferable and has_other and self.group_transfer_bridge.move_to_other_window != null) .flex else .none);
+        }
         self.setTabMenuOpen(false);
         for (self.click_ctxs.items) |cell| if (cell.tooltip_open) |hint| hint.set(false);
         menu.open.set(true);
@@ -3167,16 +3436,8 @@ pub const Workspace = struct {
     pub fn groupAssistantBounds(self: *Workspace, id: u32) ?ui.ComputedRect {
         const view = self.groupView(id) orelse return null;
         const root = view.root orelse return null;
-        var bounds = root.globalRect();
-        const bottom = bounds.y + bounds.h;
-        var top = bottom;
-        for (view.panes.items) |pane| {
-            const header = (paneHeader(pane.node) orelse continue).globalRect();
-            if (header.w > 0 and header.h > 0) top = @min(top, header.y + header.h);
-        }
-        if (top >= bottom) return null;
-        bounds.y = @max(bounds.y, top);
-        bounds.h = @max(0, bottom - bounds.y);
+        const bounds = root.globalRect();
+        if (bounds.w <= 0 or bounds.h <= 0) return null;
         return bounds;
     }
 
@@ -3388,7 +3649,9 @@ pub const Workspace = struct {
         if (self.active_group_view) |id| if (self.groupClosing(id)) return error.GroupClosing;
         const active = self.active_tab orelse return error.NoActiveTab;
         const source = self.tabs.items[active];
-        if (source.content_owner != .session or source.archived or source.closing or std.mem.eql(u8, source.plugin_protocol_id, @import("../plugins/notes/plugin.zig").id)) return error.UnsupportedService;
+        if (source.content_owner != .session or source.archived or source.closing or
+            std.mem.eql(u8, source.plugin_protocol_id, @import("../plugins/notes/plugin.zig").id) or
+            std.mem.eql(u8, source.plugin_protocol_id, @import("../plugins/markdown_file/config.zig").protocol_id)) return error.UnsupportedService;
         const axis: group_view.Layout = if (stacked) .stacked else .side_by_side;
         const id = self.active_group_view orelse {
             // Use the same identity checks and AI ownership handoff as a native tab
@@ -3544,12 +3807,33 @@ pub const Workspace = struct {
             self.model.isCurrentTarget(target);
     }
 
-    fn restoreGroupRoots(self: *Workspace) void {
-        if (self.solo_theme_hook) |hook| {
-            self.terminal_area.meta.per_frame.hooks.on_theme = hook;
-            hook(self.terminal_area, self.cx.tokens, self.allocator);
+    pub fn syncTerminalAreaChrome(self: *Workspace) void {
+        const active_split = self.active_group_view != null or blk: {
+            const index = self.active_tab orelse break :blk false;
+            if (index >= self.tabs.items.len) break :blk false;
+            const tab = self.tabs.items[index];
+            if (tab.closing or tab.plugin_floating_root != null) break :blk false;
+            const renderer = tab.plugin_renderer orelse break :blk false;
+            const uses_split = renderer.vtable.uses_split_cards orelse break :blk false;
+            break :blk uses_split(renderer.context);
+        };
+        const host = self.terminal_area;
+        if (active_split) {
+            if (self.solo_theme_hook == null) {
+                self.solo_theme_hook = host.meta.per_frame.hooks.on_theme;
+                host.meta.per_frame.hooks.on_theme = null;
+            }
+            host.setStyleInline(self.allocator, .{ .background = ui.Color.TRANSPARENT, .border = .{}, .outline = .{ .width = 0, .color = ui.Color.TRANSPARENT }, .shape = .rounded_rect, .shadows = .{}, .inset_shadows = .{}, .overflow = .visible, .overflow_hidden = false });
+            @import("shell_styles.zig").applyGlass(self.allocator, host, null);
+        } else if (self.solo_theme_hook) |hook| {
+            host.meta.per_frame.hooks.on_theme = hook;
+            hook(host, self.cx.tokens, self.allocator);
             self.solo_theme_hook = null;
         }
+    }
+
+    fn restoreGroupRoots(self: *Workspace) void {
+        self.syncTerminalAreaChrome();
         for (self.group_views.items) |view| if (view.resizing or view.drag_source != null) self.cx.cancelPointerInteractions(.explicit);
         for (self.tabs.items) |tab| {
             if (tab.terminal) |*terminal| {
@@ -3888,7 +4172,7 @@ pub const Workspace = struct {
         path: *ui.Node,
         controls: *ui.Node,
         last_cwd: f64 = -1000,
-        control_width: f32 = 24,
+        control_width: f32 = 22,
         caption_layout: @import("pane_caption.zig").Caption = .{},
 
         fn controlInk(selected: bool) ?ui.Color {
@@ -3919,7 +4203,12 @@ pub const Workspace = struct {
                 if (dark) {
                     const pane = self.header.parent.?;
                     const rim = group_styles.focusRim(active);
-                    if (!ui.Color.eql(pane.style.border.color, rim)) pane.setBorderColor(rim);
+                    if (app_theme.glassRimWidth() > 0) {
+                        if (!ui.Color.eql(pane.style.border.color, rim)) pane.setBorderColor(rim);
+                    } else {
+                        const outline: ui.Outline = if (active) .{ .width = 1.0, .offset = 0, .color = rim } else @import("shell_styles.zig").workspaceOutline();
+                        if (!std.meta.eql(pane.style.outline(), outline)) pane.setStyle(w.allocator, .outline, outline);
+                    }
                     if (tab.terminal != null and !tabShowsHistory(tab)) {
                         const icon = paneLogo(self.header);
                         const tint = if (active) group_styles.dark_focus else app_theme.current().fg_2;
@@ -3936,8 +4225,8 @@ pub const Workspace = struct {
                 changed = true;
             }
             // Preserve the title and all five targets in narrow splits. At
-            // ordinary widths the fixed 24pt hit areas never move on hover.
-            const width = std.math.clamp(@floor((bounds.w - 144) / 5), 16, 24);
+            // ordinary widths the fixed 22pt hit areas never move on hover.
+            const width = std.math.clamp(@floor((bounds.w - 144) / 5), 16, 22);
             if (visible and self.control_width != width) {
                 self.control_width = width;
                 self.controls.setStyleInline(w.allocator, .{ .width = .{ .px = width * 5 } });
@@ -4031,14 +4320,14 @@ pub const Workspace = struct {
         const caption_icon = if (terminal_caption) ui.icons.terminal else self.tabIcon(tab);
         for ([_]ui.SvgAsset{ caption_icon, ui.icons.move }, 0..) |asset, i| {
             const tint = if (terminal_caption or i == 1) c.fg_1 else session_icon.tabTint(.normal, asset);
-            const icon = try ui.iconTint(self.cx, asset, tint, .{ .width = .{ .px = 15 }, .height = .{ .px = 15 } });
+            const icon = try ui.iconTint(self.cx, asset, tint, .{ .width = .{ .px = 14 }, .height = .{ .px = 14 } });
             icon.setStyleInline(a, .{ .hit_behavior = .pass_through });
             if (terminal_caption or i == 1) app_theme.bindInk(icon, "fg_1");
             if (i == 1) icon.setDisplay(.none);
             try grip.appendChild(a, icon);
         }
         var title_style = group_styles.label();
-        title_style.font_size = 13;
+        title_style.font_size = 12;
         title_style.font_weight = 500;
         title_style.color = c.fg_1;
         var title_buffer: [96]u8 = undefined;
@@ -4054,7 +4343,7 @@ pub const Workspace = struct {
         path.setStyleInline(a, .{ .min_width = 0, .flex_shrink = 1, .overflow_hidden = true, .margin = .{ .left = 8 }, .hit_behavior = .pass_through });
         path.setOpacityRaw(0.62);
         try pill.appendChild(a, path);
-        const controls = try ui.box(self.cx, .{ .direction = .row, .gap = 0, .height = .{ .px = 24 }, .width = .{ .px = 120 }, .flex_shrink = 0, .align_items = .center }, .{});
+        const controls = try ui.box(self.cx, .{ .direction = .row, .gap = 0, .height = .{ .px = 22 }, .width = .{ .px = 110 }, .flex_shrink = 0, .align_items = .center }, .{});
         try header.appendChild(a, controls);
         const floating = if (view) |v| v.floatingIndex(tab.id) != null else false;
         const zoomed = if (view) |v| v.zoomed == tab.id else false;
@@ -4273,11 +4562,7 @@ pub const Workspace = struct {
         try root.appendChild(self.allocator, marker);
         try self.terminal_area.appendChild(self.allocator, root);
         // Only member cards paint glass while the split tree is mounted.
-        const host = self.terminal_area;
-        self.solo_theme_hook = host.meta.per_frame.hooks.on_theme;
-        host.meta.per_frame.hooks.on_theme = null;
-        host.setStyleInline(self.allocator, .{ .background = ui.Color.TRANSPARENT, .border = .{}, .shadows = .{}, .inset_shadows = .{}, .overflow = .visible, .overflow_hidden = false });
-        @import("shell_styles.zig").applyGlass(self.allocator, host, null);
+        self.syncTerminalAreaChrome();
         self.empty_state.setDisplay(.none);
         self.syncPluginPresentation();
         for (self.tabs.items) |tab| if (tab.plugin_renderer) |renderer| renderer.vtable.focus_changed(renderer.context, view.focused == tab.id);
@@ -4295,8 +4580,10 @@ pub const Workspace = struct {
                 self.cx.setFocus(target);
             }
         };
-        if (view.persist_pending and view.saved_layout == null) {
+        if (view.persist_pending and view.saved_layout == null and ids.len >= 2) {
             self.saveGroupLayout(view);
+            view.persist_pending = false;
+        } else if (ids.len < 2) {
             view.persist_pending = false;
         }
         view.dirty = false;
@@ -4379,6 +4666,20 @@ pub const Workspace = struct {
             } else self.pending_split = null;
         }
         self.pollGroupClose();
+        var auto_dissolved = false;
+        var view_index: usize = 0;
+        while (view_index < self.group_views.items.len) {
+            const view = self.group_views.items[view_index];
+            const roster = self.group_roster orelse break;
+            if (roster.findById(view.id)) |group| {
+                if (self.canAutoDissolveGroup(view, group) and self.dissolveGroup(view.id, false)) {
+                    auto_dissolved = true;
+                    continue;
+                }
+            }
+            view_index += 1;
+        }
+        if (auto_dissolved and !self.group_present_pending) return true;
         if (self.active_group_view) |group_id| if (self.groupView(group_id)) |view| if (self.group_roster) |roster| if (roster.findById(group_id)) |group| {
             var hash = std.hash.Wyhash.init(0);
             std.hash.autoHash(&hash, group.membership_revision);
@@ -4473,6 +4774,173 @@ pub const Workspace = struct {
         self.showGroupCloseDialog(view, false) catch |err| self.statusFailure(@errorName(err));
     }
 
+    fn restoreSingleTabFromGroup(self: *Workspace, tab: *SessionTab) void {
+        tab.root.setDisplay(.none);
+        if (tab.terminal) |*terminal| {
+            terminal.setHistoryHost(null) catch {};
+            terminal.setPaneActivity(true, false);
+            terminal.setGrouped(if (tab.archive_document) |document| document.record.descriptor.display.grouped else false);
+        }
+        if (tab.solo_header) |h| h.setDisplay(.flex);
+        if (tab.root.parent != self.terminal_area) {
+            if (tab.root.parent) |parent| self.cx.detachChild(parent, tab.root);
+            self.terminal_area.appendChild(self.allocator, tab.root) catch {};
+            tab.root.setStyleInline(self.allocator, .{ .width = .fill(), .height = .fill(), .flex_shrink = 1, .padding = .{} });
+        }
+    }
+
+    fn restoreTabsFromGroup(self: *Workspace, view_root: ?*ui.Node, member_ids: []const u64) void {
+        for (member_ids) |id| {
+            const tab = self.sessionTab(id) orelse continue;
+            self.restoreSingleTabFromGroup(tab);
+        }
+        // Detach any member that already left the roster before presentGroup
+        // rebuilt the tree so destroying `view_root` never frees a live tab.
+        if (view_root) |root| {
+            for (self.tabs.items) |tab| {
+                if (tab.root.isDescendantOf(root)) self.restoreSingleTabFromGroup(tab);
+            }
+        }
+    }
+
+    fn isLiveGroupMemberTab(tab: *const SessionTab) bool {
+        return tab.content_owner == .session and !tab.archived and !tab.closing and !tab.hidden_for_transfer and !tab.owned_pending;
+    }
+
+    fn groupHasPendingTransition(self: *const Workspace, group_id: u32) bool {
+        if (self.creation_group == group_id) return true;
+        if (self.pending_split) |pending| if (pending.group == group_id) return true;
+        if (self.pending_tab_drop) |drop| if (self.groupIdByTab(drop.target) == group_id) return true;
+        if (self.pending_host_group_drop) |drop| if (self.groupIdByTab(drop.target) == group_id) return true;
+        return false;
+    }
+
+    fn canAutoDissolveGroup(self: *const Workspace, view: *const group_view.View, group: *const group_model.GroupEntry) bool {
+        if (!group.had_multiple_members or group.members.items.len != 1) return false;
+        const member_tab = self.sessionTab(group.members.items[0].pane_id) orelse return false;
+        if (!isLiveGroupMemberTab(member_tab)) return false;
+        if (view.close != null) return false;
+        if (self.shutting_down or self.model.window_close != null or self.window_close_request != null or self.close_others_keep != null) return false;
+        if (self.groupHasPendingTransition(view.id)) return false;
+        if (self.dissolve_bridge.can_dissolve) |check| if (!check(self.dissolve_bridge.context, view.id)) return false;
+        return true;
+    }
+
+    pub fn dissolveGroup(self: *Workspace, group_id: u32, manual: bool) bool {
+        const roster = self.group_roster orelse return false;
+        const group = roster.findById(group_id) orelse return false;
+        const view = self.groupView(group_id) orelse return false;
+        if (self.groupClosing(group_id) or view.close != null) {
+            if (manual) self.status("组正在关闭，暂不能解散");
+            return false;
+        }
+        if (self.groupHasPendingTransition(group_id)) {
+            if (manual) self.status("当前正在创建或加入分栏，请稍后再解散");
+            return false;
+        }
+        if (self.dissolve_bridge.can_dissolve) |check| if (!check(self.dissolve_bridge.context, group_id)) {
+            if (manual) self.status("当前会话组有运行中的 AI 任务或子任务，请先停止后再解散");
+            return false;
+        };
+        var member_session_ids: std.ArrayList(u64) = .empty;
+        defer member_session_ids.deinit(self.allocator);
+        var member_tab_ids: std.ArrayList(identity.TabId) = .empty;
+        defer member_tab_ids.deinit(self.allocator);
+        for (view.panes.items) |pane| {
+            const tab = self.sessionTab(pane.session) orelse continue;
+            if (!isLiveGroupMemberTab(tab) or !group.contains(pane.session)) continue;
+            if (std.mem.indexOfScalar(u64, member_session_ids.items, tab.id) != null) continue;
+            member_session_ids.append(self.allocator, tab.id) catch return false;
+            member_tab_ids.append(self.allocator, tab.tab_id) catch return false;
+        }
+        for (group.members.items) |member| {
+            const tab = self.sessionTab(member.pane_id) orelse continue;
+            if (!isLiveGroupMemberTab(tab)) continue;
+            if (std.mem.indexOfScalar(u64, member_session_ids.items, tab.id) != null) continue;
+            member_session_ids.append(self.allocator, tab.id) catch return false;
+            member_tab_ids.append(self.allocator, tab.tab_id) catch return false;
+        }
+        if (member_session_ids.items.len == 0 and !manual) return false;
+        const primary_session_id: ?u64 = if (manual and view.focused != null and std.mem.indexOfScalar(u64, member_session_ids.items, view.focused.?) != null)
+            view.focused
+        else if (member_session_ids.items.len > 0)
+            member_session_ids.items[0]
+        else
+            null;
+        const primary_tab = if (primary_session_id) |sid| self.sessionTab(sid) else null;
+        var group_name_buf: [256]u8 = undefined;
+        const g_len = @min(group.name.len, group_name_buf.len);
+        @memcpy(group_name_buf[0..g_len], group.name[0..g_len]);
+        var title_buf: [256]u8 = undefined;
+        const t_slice = if (primary_tab) |tab| tab.titleSlice() else "";
+        const t_len = @min(t_slice.len, title_buf.len);
+        @memcpy(title_buf[0..t_len], t_slice[0..t_len]);
+        view.persist_pending = false;
+        if (view.resizing or view.drag_source != null) self.cx.cancelPointerInteractions(.explicit);
+        view.zoomed = null;
+        view.before_zoom = null;
+        view.floating.clearRetainingCapacity();
+
+        if (self.dissolve_bridge.on_dissolve) |notify| notify(self.dissolve_bridge.context, .{
+            .group_id = group_id,
+            .group_name = group_name_buf[0..g_len],
+            .target_session = if (primary_tab) |tab| tab.content_owner.session else null,
+            .target_legacy_id = primary_session_id,
+            .target_title = title_buf[0..t_len],
+            .manual = manual,
+        });
+
+        const was_active = self.active_group_view == group_id;
+        if (self.groupTabId(group_id)) |group_tab_id| {
+            if (self.model.indexOf(group_tab_id)) |at| {
+                self.model.replaceGroupWithMembers(group_tab_id, self.model.tabs.items[at].owner, member_tab_ids.items, if (primary_tab) |tab| tab.tab_id else null) catch {};
+            }
+        }
+        self.restoreTabsFromGroup(view.root, member_session_ids.items);
+        roster.dissolve(group_id);
+        if (view.dialog_open) |open| open.set(false);
+        if (view.dialog) |dialog| {
+            if (dialog.parent) |parent| self.cx.detachChild(parent, dialog);
+            self.cx.destroyDetached(dialog);
+        }
+        if (view.dialog_scope) |scope| scope.dispose();
+        view.dialog = null;
+        view.dialog_scope = null;
+        view.dialog_open = null;
+        if (view.root) |root| {
+            self.cx.detachChild(self.terminal_area, root);
+            self.cx.destroyDetached(root);
+        }
+        if (view.scope) |scope| scope.dispose();
+        for (self.group_views.items, 0..) |candidate, index| if (candidate == view) {
+            _ = self.group_views.orderedRemove(index);
+            break;
+        };
+        view.deinit(self.allocator);
+        self.allocator.destroy(view);
+        if (was_active) {
+            self.active_group_view = null;
+            self.group_present_pending = false;
+            self.syncTerminalAreaChrome();
+            if (self.model.active) |active_id| {
+                self.presentTabId(active_id);
+            } else {
+                self.active_tab = null;
+                self.syncSidebarSelectionToActiveTab();
+                self.empty_state.setDisplay(.flex);
+                if (self.grid_node) |grid| grid.setTextContent(self.allocator, "—") catch {};
+            }
+        }
+        if (self.picker_view) |picker| if (picker.open.peek()) {
+            self.picker.update(self.allocator, &self.model, self.picker.query.items) catch {};
+            picker.dirty = true;
+        };
+        self.rebuildTabBar() catch {};
+        self.status(if (manual) "会话组已解散，成员已转为独立页签" else "会话组已解散，剩余会话已转为独立页签");
+        self.cx.requestRedraw();
+        return true;
+    }
+
     fn cancelGroupClose(self: *Workspace, id: u32) void {
         const view = self.groupView(id) orelse return;
         if (view.dialog_open) |open| open.set(false);
@@ -4484,6 +4952,18 @@ pub const Workspace = struct {
                 if (plan.retry) {
                     plan.stop();
                 } else {
+                    plan.deinit(self.allocator);
+                    view.close = null;
+                }
+            } else if (plan.phase == .partial) {
+                var pending = false;
+                for (plan.members.items) |member| {
+                    if (member.state == .closing or member.state == .await_confirm or member.state == .cleanup_unknown) {
+                        pending = true;
+                        break;
+                    }
+                }
+                if (!pending) {
                     plan.deinit(self.allocator);
                     view.close = null;
                 }
@@ -4604,6 +5084,7 @@ pub const Workspace = struct {
                 const roster = self.group_roster orelse continue;
                 const group = roster.findById(view.id) orelse continue;
                 if (group.membership_revision > 1 and group.members.items.len == 0) {
+                    if (self.dissolve_bridge.can_dissolve) |check| if (!check(self.dissolve_bridge.context, view.id)) continue;
                     retired = view;
                     break;
                 }
@@ -4655,8 +5136,8 @@ pub const Workspace = struct {
                         self.showGroupCloseDialog(view, true) catch {};
                     } else if (view.dialog_open) |open| open.set(false);
                     if (self.active_group_view == view.id) {
-                        self.restoreGroupRoots();
                         self.active_group_view = null;
+                        self.restoreGroupRoots();
                     }
                     retired = view;
                     break;
@@ -4694,13 +5175,19 @@ pub const Workspace = struct {
             self.cx.scheduleRedrawAfterNs(33 * std.time.ns_per_ms);
         }
         if (retired) |view| {
-            if (self.active_group_view == view.id) self.active_group_view = null;
+            const was_active = self.active_group_view == view.id;
+            if (self.dissolve_bridge.on_dissolve) |notify| {
+                const group_name = if (self.group_roster) |roster| if (roster.findById(view.id)) |group| group.name else "" else "";
+                notify(self.dissolve_bridge.context, .{ .group_id = view.id, .group_name = group_name });
+            }
+            if (self.group_roster) |roster| roster.dissolve(view.id);
+            if (was_active) self.active_group_view = null;
             self.cx.requestRedraw();
             if (self.groupTabId(view.id)) |id| {
                 const at = self.model.indexOf(id).?;
                 self.model.completeClose(id, self.model.tabs.items[at].owner) catch {};
             }
-            self.restoreGroupRoots();
+            if (was_active) self.restoreGroupRoots() else self.restoreTabsFromGroup(view.root, &.{});
             if (view.root) |root| {
                 self.cx.detachChild(self.terminal_area, root);
                 self.cx.destroyDetached(root);
@@ -4712,7 +5199,7 @@ pub const Workspace = struct {
             };
             view.deinit(self.allocator);
             self.allocator.destroy(view);
-            if (self.model.active) |id| self.presentTabId(id);
+            if (was_active) if (self.model.active) |id| self.presentTabId(id);
             self.rebuildTabBar() catch {};
         }
     }
@@ -4737,8 +5224,9 @@ pub const Workspace = struct {
         self.reveal_active = true;
         applog.debug(.ui, "selectTab index={d}", .{index});
         self.active_tab = index;
-        self.restoreGroupRoots();
         self.active_group_view = null;
+        self.syncSidebarSelectionToActiveTab();
+        self.restoreGroupRoots();
         for (self.tabs.items, 0..) |tab, i| tab.root.setDisplay(if (i == index) .flex else .none);
         self.syncPluginPresentation();
         for (self.tabs.items, 0..) |tab, i| if (tab.plugin_renderer) |renderer| renderer.vtable.focus_changed(renderer.context, i == index);
@@ -4774,9 +5262,12 @@ pub const Workspace = struct {
             const presentation_root = tab.plugin_floating_root orelse tab.root;
             const parent = if (tab.plugin_floating_root != null) self.cx.root orelse self.terminal_area else self.terminal_area;
             const visible = presentation_root.isDescendantOf(parent) and presentation_root.isDisplayedInTree();
-            const occluded = !self.notes_window_visible and std.mem.eql(u8, tab.plugin_protocol_id, @import("../plugins/notes/plugin.zig").id);
+            const occluded = !self.notes_window_visible and
+                (std.mem.eql(u8, tab.plugin_protocol_id, @import("../plugins/notes/plugin.zig").id) or
+                    std.mem.eql(u8, tab.plugin_protocol_id, @import("../plugins/markdown_file/config.zig").protocol_id));
             tab.setPluginPresentation(if (!visible) .hidden else if (occluded) .occluded else .active);
         }
+        self.syncTerminalAreaChrome();
     }
 
     /// Entry point for every tab-close request. A live session (runtime
@@ -4938,12 +5429,17 @@ pub const Workspace = struct {
     pub fn forceCloseTab(self: *Workspace, index: usize) void {
         if (index >= self.tabs.items.len) return;
         const tab = self.tabs.items[index];
-        if (!tab.closing) self.preparePluginClose(tab.id) catch {
-            self.abortCloseBatch();
-            return;
-        };
-        if (self.close_bridge.request_close) |request| {
+        if (!tab.closing) {
+            // Mark closing BEFORE preparePluginClose because synchronous WebKit
+            // flush pumps NSDefaultRunLoopMode and can re-enter forceCloseTab.
             tab.closing = true;
+            self.preparePluginClose(tab.id) catch {
+                if (self.sessionTab(tab.id)) |live| live.closing = false;
+                self.abortCloseBatch();
+                return;
+            };
+        }
+        if (self.close_bridge.request_close) |request| {
             switch (request(self.close_bridge.context, tab.tab_id, tab.content_owner)) {
                 .released => self.receiveCloseReceipt(tab.tab_id, tab.content_owner, true),
                 .awaiting => self.status("正在关闭会话，等待已启动的操作收尾。"),
@@ -4974,6 +5470,7 @@ pub const Workspace = struct {
         if (!tab.closing or tab.terminal == null or !tab.content_owner.eql(owner)) return error.StaleTab;
         if (tab.hidden_for_transfer) return;
         try self.model.completeClose(id, owner);
+        if (self.group_roster) |roster| _ = roster.leavePane(tab.id);
         tab.hidden_for_transfer = true;
         const was_active = self.active_tab == index;
         if (was_active) self.active_tab = null;
@@ -4994,6 +5491,7 @@ pub const Workspace = struct {
         if (self.model.active) |active| {
             if (was_active and self.active_group_view == null) self.presentTabId(active);
         } else {
+            self.syncTerminalAreaChrome();
             self.empty_state.setDisplay(.flex);
             if (self.grid_node) |grid| grid.setTextContent(self.allocator, "—") catch {};
         }
@@ -5088,6 +5586,8 @@ pub const Workspace = struct {
         _ = self.tabs.orderedRemove(index);
         if (self.model.active == null) {
             self.active_tab = null;
+            self.syncSidebarSelectionToActiveTab();
+            self.syncTerminalAreaChrome();
             self.status("未连接");
             self.empty_state.setDisplay(.flex);
             // No live session: reset the grid-size label to a placeholder.
@@ -5924,6 +6424,15 @@ pub const Workspace = struct {
         try self.newSession(index);
         try self.groupCreatedSession(before, target);
     }
+    pub fn openLocalInGroup(self: *Workspace, target: identity.TabId) !void {
+        try self.validateGroupCreation(target);
+        const before = self.tabs.items.len;
+        const ambient = self.creation_group;
+        self.creation_group = null;
+        defer self.creation_group = ambient;
+        try self.newLocalSession(null);
+        try self.groupCreatedSession(before, target);
+    }
     pub fn duplicateSessionIntoGroup(self: *Workspace, index: usize) !void {
         if (index >= self.tabs.items.len) return error.InvalidTab;
         const target = self.tabs.items[index].tab_id;
@@ -6047,6 +6556,7 @@ pub const Workspace = struct {
         errdefer self.allocator.destroy(tab);
         var terminal = try TerminalViewNode.mount(self.cx);
         terminal.setTerminalTakeoverHandler(self.terminal_takeover_handler);
+        terminal.notification_observer = .{ .context = self, .on_frame = onTerminalFramePresented };
         var owned_pane: ?*ui.Node = null;
         var local_scope: ?*ui.Scope = null;
         var terminal_attached = false;
@@ -6098,6 +6608,438 @@ pub const Workspace = struct {
         if (tab.content_owner != .session or !tab.content_owner.session.eql(owner) or tab.closing or tab.plugin_renderer == null or tab.terminal != null or tab.runtime != null) return error.ContentTransferUnavailable;
         if (self.model.order_revision == std.math.maxInt(u64)) return error.RevisionExhausted;
     }
+
+    pub fn canTransferTab(self: *const Workspace, index: usize) bool {
+        if (self.shutting_down or index >= self.tabs.items.len) return false;
+        const tab = self.tabs.items[index];
+        if (tab.closing or tab.owned_pending or tab.failed or tab.archived) return false;
+        if (tab.content_owner != .session) return false;
+        if (tab.plugin_renderer != null) {
+            const protocol_id = if (tab.plugin_protocol_id.len != 0) tab.plugin_protocol_id else return false;
+            const manifest = self.plugins.find(protocol_id) orelse return false;
+            const renderer = self.plugins.renderer(manifest.content_renderer) orelse return false;
+            return renderer.supports_window_transfer;
+        }
+        if (tab.local) return tab.terminal != null;
+        return tab.runtime != null and tab.terminal != null;
+    }
+
+    pub fn canTransferGroup(self: *Workspace, group_id: u32) bool {
+        if (self.shutting_down or self.groupClosing(group_id)) return false;
+        const roster = self.group_roster orelse return false;
+        const group = roster.findById(group_id) orelse return false;
+        if (group.members.items.len == 0) return false;
+        if (self.dissolve_bridge.can_dissolve) |can| {
+            if (!can(self.dissolve_bridge.context, group_id)) return false;
+        }
+        for (group.members.items) |member| {
+            const tab = self.sessionTab(member.pane_id) orelse return false;
+            const idx = self.tabIndex(tab.id) orelse return false;
+            if (!self.canTransferTab(idx)) return false;
+        }
+        return true;
+    }
+
+    pub fn captureTerminalMeta(_: *const Workspace, tab: *const SessionTab) TransferredTerminalMeta {
+        var meta: TransferredTerminalMeta = .{
+            .tab_color = tab.tab_color,
+            .host_id = tab.host_id,
+            .host_index = tab.host_index,
+            .detected_os = tab.detected_os,
+            .pane_directory_len = tab.pane_directory_len,
+            .group_broadcast_enabled = tab.group_broadcast_enabled,
+            .local = tab.local,
+            .local_state = tab.local_state,
+            .content_ready = tab.content_ready,
+            .title_len = @min(tab.title_len, 64),
+        };
+        @memcpy(meta.title[0..meta.title_len], tab.title[0..meta.title_len]);
+        @memcpy(meta.pane_directory[0..tab.pane_directory_len], tab.pane_directory[0..tab.pane_directory_len]);
+        return meta;
+    }
+
+    pub fn adoptTransferredLocalTab(
+        self: *Workspace,
+        handle: identity.SessionHandle,
+        meta: TransferredTerminalMeta,
+        service: terminal_service.Service,
+        insert_index: ?usize,
+    ) !SessionId {
+        if (self.shutting_down) return error.WorkspaceClosed;
+        const new_id = try self.createLocalSessionDirect(handle);
+        errdefer self.discardTransferredTerminal(handle, new_id);
+        const tab = self.sessionTab(new_id).?;
+        tab.setTitle(meta.title[0..meta.title_len]);
+        tab.tab_color = meta.tab_color;
+        tab.detected_os = meta.detected_os;
+        tab.pane_directory = meta.pane_directory;
+        tab.pane_directory_len = meta.pane_directory_len;
+        tab.group_broadcast_enabled = meta.group_broadcast_enabled;
+        tab.local_state = meta.local_state;
+        try self.model.setTabName(tab.tab_id, meta.title[0..meta.title_len]);
+        try self.bindLocalTerminal(new_id, handle, service);
+        if (meta.local_state == .running) {
+            self.updateLocalState(new_id, .running, "运行中");
+        } else if (meta.local_state == .exited) {
+            self.updateLocalState(new_id, .exited, "会话已结束");
+        }
+        if (insert_index) |idx| self.model.moveTabToVisibleIndex(tab.tab_id, idx) catch {};
+        self.rebuildTabBar() catch {};
+        self.rebuildSidebar() catch {};
+        self.selectTab(self.tabIndex(new_id).?);
+        return new_id;
+    }
+
+    pub fn adoptTransferredSshTab(
+        self: *Workspace,
+        handle: identity.SessionHandle,
+        runtime: *SessionRuntime,
+        meta: TransferredTerminalMeta,
+        host_snapshot: ?HostSnapshot,
+        insert_index: ?usize,
+    ) !SessionId {
+        if (self.shutting_down) return error.WorkspaceClosed;
+        try self.tabs.ensureUnusedCapacity(self.allocator, 1);
+        try self.startPollLoop();
+        const tab = try self.allocator.create(SessionTab);
+        errdefer self.allocator.destroy(tab);
+        var terminal = try TerminalViewNode.mount(self.cx);
+        terminal.setTerminalTakeoverHandler(self.terminal_takeover_handler);
+        terminal.notification_observer = .{ .context = self, .on_frame = onTerminalFramePresented };
+        var owned_pane: ?*ui.Node = null;
+        var local_scope: ?*ui.Scope = null;
+        var terminal_attached = false;
+        errdefer {
+            if (local_scope) |scope| scope.dispose();
+            terminal.releaseBuffers(self.cx);
+            if (owned_pane) |pane| self.cx.destroyDetached(pane);
+            if (!terminal_attached) self.cx.destroyDetached(terminal.root);
+        }
+        local_scope = try self.scope.childScope();
+        terminal.completion_enabled = self.app_config.completion.enabled;
+        terminal.keymap = &self.app_config.keys;
+        terminal.palette_observer = self.command_bridge;
+        terminal.input_observer = self.input_bridge;
+        terminal.setThemeColors(self.palette.fg, self.palette.border, self.palette.accent);
+        try self.applyTerminalTypography(&terminal);
+        terminal.setCursorStyle(cursorStyle(self.app_config.ui.cursor_style));
+        terminal.setTimestampGutter(self.app_config.ui.timestamp_gutter);
+        try terminal.setInputLineHighlight(self.app_config.ui.input_line_highlight);
+        const pane = try ui.box(self.cx, local_styles.pane(), .{});
+        owned_pane = pane;
+        terminal.root.setStyleInline(self.allocator, .{ .width = .fill(), .height = .fill(), .flex = 1, .min_height = 0 });
+        const owner_cell = try local_scope.?.createState(TransferredRuntimeOwner, .{ .runtime = null });
+        try local_scope.?.onCleanup(TransferredRuntimeOwner, owner_cell, TransferredRuntimeOwner.cleanup);
+        try self.transferred_runtimes.ensureUnusedCapacity(self.allocator, 1);
+        const ticket = self.identities.newTicket();
+        tab.* = .{
+            .id = ticket.session_id,
+            .tab_id = try tab_ids.allocate(),
+            .content_owner = .{ .session = handle },
+            .generation = handle.generation,
+            .host_id = meta.host_id,
+            .host_index = if (host_snapshot) |snap| self.registry.indexOf(snap.value.connection_id) orelse meta.host_index else meta.host_index,
+            .host_snapshot = host_snapshot,
+            .root = pane,
+            .terminal = terminal,
+            .local = false,
+            .local_scope = local_scope,
+            .runtime = runtime,
+            .tab_color = meta.tab_color,
+            .detected_os = meta.detected_os,
+            .pane_directory = meta.pane_directory,
+            .pane_directory_len = meta.pane_directory_len,
+            .group_broadcast_enabled = meta.group_broadcast_enabled,
+            .content_ready = meta.content_ready,
+        };
+        tab.setTitle(meta.title[0..meta.title_len]);
+        tab.terminal.?.setWorkerMenuHandler(handle, .{ .context = self, .request = onTerminalServiceMenu });
+        tab.solo_header = try self.mountPaneHeader(local_scope.?, tab, null);
+        try pane.appendChild(self.allocator, tab.solo_header.?);
+        try pane.appendChild(self.allocator, terminal.root);
+        terminal_attached = true;
+        try tab.terminal.?.attachSearch(local_scope.?);
+        try self.installTabModel(tab);
+        errdefer self.model.completeClose(tab.tab_id, tab.content_owner) catch {};
+        try self.terminal_area.appendChild(self.allocator, pane);
+        errdefer self.cx.detachChild(self.terminal_area, pane);
+        try runtime.mountTerminal(&tab.terminal.?, self.status_node orelse tab.terminal.?.root);
+        owner_cell.runtime = runtime;
+        self.transferred_runtimes.appendAssumeCapacity(owner_cell);
+        self.tabs.appendAssumeCapacity(tab);
+        if (insert_index) |idx| self.model.moveTabToVisibleIndex(tab.tab_id, idx) catch {};
+        self.rebuildTabBar() catch {};
+        self.rebuildSidebar() catch {};
+        self.selectTab(self.tabs.items.len - 1);
+        return tab.id;
+    }
+
+    pub fn detachRuntimeOwnership(self: *Workspace, runtime: *SessionRuntime) void {
+        for (self.connect_jobs.items) |job| {
+            if (job.runtime == runtime) {
+                job.runtime = null;
+                job.runtime_scope_owned = false;
+            }
+        }
+        var i: usize = 0;
+        while (i < self.transferred_runtimes.items.len) {
+            if (self.transferred_runtimes.items[i].runtime == runtime) {
+                self.transferred_runtimes.items[i].runtime = null;
+                _ = self.transferred_runtimes.orderedRemove(i);
+            } else i += 1;
+        }
+    }
+
+    /// UI-only removal for a transferred Local or SSH tab. Never closes or
+    /// releases the live PTY / SSH worker.
+    pub fn discardTransferredTerminal(self: *Workspace, owner: identity.SessionHandle, id: SessionId) void {
+        const tab = self.sessionTab(id) orelse return;
+        if (!tab.content_owner.eql(.{ .session = owner })) return;
+        const index = self.tabIndexById(tab.tab_id) orelse return;
+        self.model.completeClose(tab.tab_id, tab.content_owner) catch {};
+        if (self.rename_session == tab.id) _ = self.cancelRenameTab();
+        if (tab.terminal) |*terminal| {
+            terminal.removeFrameHook(self.cx);
+            terminal.unbindTerminalService(owner);
+            terminal.worker = null;
+            terminal.clearPendingPaste();
+            terminal.releaseBuffers(self.cx);
+        }
+        if (tab.runtime) |runtime| {
+            self.detachRuntimeOwnership(runtime);
+            tab.runtime = null;
+        }
+        if (tab.root.parent) |parent| self.cx.detachChild(parent, tab.root);
+        if (tab.local_scope) |scope| scope.dispose();
+        tab.local_scope = null;
+        if (tab.remote_notice_scope) |scope| scope.dispose();
+        tab.remote_notice_scope = null;
+        tab.remote_notice = null;
+        tab.transfer_trays = .{ null, null };
+        if (tab.file_scope) |scope| scope.dispose();
+        tab.file_scope = null;
+        self.cx.destroyDetached(tab.root);
+        if (tab.plugin_protocol_id.len != 0) self.allocator.free(tab.plugin_protocol_id);
+        if (tab.host_snapshot) |*snapshot| snapshot.deinit();
+        if (tab.archive_document) |document| document.destroy();
+        self.allocator.destroy(tab);
+        _ = self.tabs.orderedRemove(index);
+        self.active_tab = if (self.model.active) |active| self.tabIndexById(active) else null;
+        if (self.model.active == null) {
+            self.syncTerminalAreaChrome();
+            self.status("未连接");
+            self.empty_state.setDisplay(.flex);
+        }
+        self.rebuildTabBar() catch {};
+        self.rebuildSidebar() catch {};
+        if (self.model.active) |active| self.presentTabId(active);
+        self.cx.requestRedraw();
+    }
+
+    pub fn captureAndDetachGroupForTransfer(self: *Workspace, group_id: u32) !GroupTransferSnapshot {
+        const roster = self.group_roster orelse return error.UnknownGroup;
+        const entry = roster.removeForTransfer(group_id) orelse return error.UnknownGroup;
+        errdefer {
+            var copy = entry;
+            roster.adoptTransferred(copy) catch {
+                self.allocator.free(copy.name);
+                copy.members.deinit(self.allocator);
+            };
+        }
+        var layout: group_view.Layout = .side_by_side;
+        var saved_layout: ?group_view.sizing.Snapshot = null;
+        var floating: []group_view.View.Float = &.{};
+        var zoomed_old_session: ?u64 = null;
+        var active_old_session: ?u64 = null;
+        if (self.groupView(group_id)) |view| {
+            layout = view.layout;
+            if (view.tree.root) |root_node| {
+                const nodes_copy = try self.allocator.dupe(group_view.sizing.Node, view.tree.nodes.items);
+                saved_layout = .{ .layout = view.layout, .root = root_node, .nodes = nodes_copy };
+            }
+            if (view.floating.items.len > 0) floating = try self.allocator.dupe(group_view.View.Float, view.floating.items);
+            zoomed_old_session = view.zoomed;
+            active_old_session = view.focused;
+        }
+        var broadcast_list: std.ArrayList(u64) = .empty;
+        errdefer broadcast_list.deinit(self.allocator);
+        for (entry.members.items) |member| {
+            if (self.sessionTab(member.pane_id)) |tab| {
+                if (tab.group_broadcast_enabled) try broadcast_list.append(self.allocator, member.pane_id);
+            }
+        }
+        var tab_color: ?u32 = null;
+        var title: [64]u8 = @splat(0);
+        var title_len: usize = @min(entry.name.len, 64);
+        @memcpy(title[0..title_len], entry.name[0..title_len]);
+        if (self.groupTabId(group_id)) |gtab_id| {
+            if (self.model.indexOf(gtab_id)) |at| {
+                const name = self.model.tabs.items[at].name();
+                title_len = @min(name.len, 64);
+                @memcpy(title[0..title_len], name[0..title_len]);
+            }
+            for (self.model.tabs.items) |*item| if (item.container == gtab_id) {
+                item.container = null;
+            };
+            self.model.completeClose(gtab_id, .{ .group = .{ .id = @fromBackingInt(group_id), .revision = 1 } }) catch {};
+        }
+        tab_color = @as(u32, @truncate(entry.color)) & 0xffffff;
+        for (self.group_views.items, 0..) |view, idx| if (view.id == group_id) {
+            if (view.root) |root| {
+                if (root.parent) |parent| self.cx.detachChild(parent, root);
+                self.cx.destroyDetached(root);
+            }
+            if (view.scope) |scope| scope.dispose();
+            view.deinit(self.allocator);
+            self.allocator.destroy(view);
+            _ = self.group_views.orderedRemove(idx);
+            break;
+        };
+        if (self.active_group_view == group_id) self.active_group_view = null;
+        self.rebuildTabBar() catch {};
+        self.cx.requestRedraw();
+        return .{
+            .entry = entry,
+            .layout = layout,
+            .saved_layout = saved_layout,
+            .floating = floating,
+            .zoomed_old_session = zoomed_old_session,
+            .active_old_session = active_old_session,
+            .old_pinned_session = entry.pinned_pane,
+            .broadcast_sessions = try broadcast_list.toOwnedSlice(self.allocator),
+            .tab_color = tab_color,
+            .title = title,
+            .title_len = title_len,
+        };
+    }
+
+    pub fn adoptTransferredGroup(
+        self: *Workspace,
+        roster: *group_model.Roster,
+        snapshot: *GroupTransferSnapshot,
+        old_to_new: []const TransferredSessionPair,
+        insert_index: ?usize,
+    ) !identity.TabId {
+        const remap = struct {
+            fn find(map: []const TransferredSessionPair, old: u64) ?u64 {
+                for (map) |pair| if (pair.old == old) return pair.new;
+                return null;
+            }
+        }.find;
+        var entry = snapshot.entry;
+        entry.pinned_pane = if (snapshot.old_pinned_session) |old_pin| remap(old_to_new, old_pin) else null;
+        for (entry.members.items) |*member| {
+            member.pane_id = remap(old_to_new, member.pane_id) orelse return error.MissingTransferredMember;
+        }
+        try roster.adoptTransferred(entry);
+        // Ownership of entry moved into roster.
+        snapshot.entry.name = &.{};
+        snapshot.entry.members = .empty;
+        const group_id = entry.id;
+        try self.openGroup(roster, group_id);
+        const parent = self.groupTabId(group_id) orelse return error.GroupTabMissing;
+        if (snapshot.title_len > 0) self.model.setTabName(parent, snapshot.title[0..snapshot.title_len]) catch {};
+        if (self.groupView(group_id)) |view| {
+            view.layout = snapshot.layout;
+            if (snapshot.saved_layout) |saved| {
+                if (view.saved_layout) |old_saved| self.allocator.free(old_saved.nodes);
+                const nodes_copy = try self.allocator.alloc(group_view.sizing.Node, saved.nodes.len);
+                @memcpy(nodes_copy, saved.nodes);
+                for (nodes_copy) |*node| switch (node.*) {
+                    .leaf => |old_s| if (remap(old_to_new, old_s)) |new_s| {
+                        node.* = .{ .leaf = new_s };
+                    },
+                    .empty, .split => {},
+                };
+                view.saved_layout = .{ .layout = saved.layout, .root = saved.root, .nodes = nodes_copy };
+                view.layout_loaded = false;
+                self.loadGroupLayout(view);
+            }
+            view.floating.clearRetainingCapacity();
+            for (snapshot.floating) |fl| {
+                if (remap(old_to_new, fl.session)) |new_s| {
+                    try view.floating.append(self.allocator, .{ .session = new_s, .rect = fl.rect });
+                }
+            }
+            view.zoomed = if (snapshot.zoomed_old_session) |old_z| remap(old_to_new, old_z) else null;
+            view.focused = if (snapshot.active_old_session) |old_f| remap(old_to_new, old_f) else null;
+            view.dirty = true;
+            view.persist_pending = true;
+        }
+        for (roster.findById(group_id).?.members.items) |member| {
+            if (self.sessionTab(member.pane_id)) |tab| {
+                try self.model.setContainer(tab.tab_id, parent);
+            }
+        }
+        for (snapshot.broadcast_sessions) |old_s| {
+            if (remap(old_to_new, old_s)) |new_s| {
+                if (self.sessionTab(new_s)) |tab| tab.group_broadcast_enabled = true;
+            }
+        }
+        if (insert_index) |idx| self.model.moveTabToVisibleIndex(parent, idx) catch {};
+        self.refreshGroup(group_id);
+        self.activateTabId(parent);
+        return parent;
+    }
+
+    pub fn tabBarInsertIndexAt(self: *const Workspace, point: ui.interaction.drag.Point) ?usize {
+        if (!containsDrop(self.tab_bar.globalRect(), point)) return null;
+        const viewport = self.strip_viewport orelse return self.model.visibleCount();
+        const rect = viewport.globalRect();
+        const content_x = point.x - rect.x + self.strip_offset;
+        var left: f32 = 0;
+        var slot: usize = 0;
+        for (self.strip_widths.items, 0..) |width, index| {
+            if (content_x < left + width / 2) break;
+            slot = index + 1;
+            left += width + tab_styles.gap;
+        }
+        return slot;
+    }
+
+    pub fn showExternalTabDropPreview(self: *Workspace, point: ui.interaction.drag.Point, is_group: bool) void {
+        self.clearTabDropFeedback();
+        if (self.tabBarInsertIndexAt(point)) |slot| {
+            if (self.drag_gap) |gap| {
+                var left: f32 = 0;
+                for (self.strip_widths.items[0..@min(slot, self.strip_widths.items.len)]) |w| {
+                    left += w + tab_styles.gap;
+                }
+                gap.setStyleInline(self.allocator, .{ .width = .{ .px = 4 }, .translate_x = left - self.strip_offset, .display = .flex });
+            }
+            self.cx.requestRedraw();
+            return;
+        }
+        if (self.drag_gap) |gap| gap.setDisplay(.none);
+        if (!is_group and containsDrop(self.terminal_area.globalRect(), point)) {
+            if (self.active_tab) |at| if (at < self.tabs.items.len) {
+                const target_id = self.tabs.items[at].tab_id;
+                if (self.tabRegionAt(target_id, point)) |region| {
+                    self.showTabRegion(region.rect);
+                    self.cx.requestRedraw();
+                    return;
+                }
+            };
+        }
+        self.cx.requestRedraw();
+    }
+
+    pub fn clearExternalTabDropPreview(self: *Workspace) void {
+        self.clearTabDropFeedback();
+        if (self.drag_gap) |gap| gap.setDisplay(.none);
+        self.cx.requestRedraw();
+    }
+
+    pub const ExternalDock = struct { target: identity.TabId, dock: ?TabDock };
+    pub fn externalDockTargetAt(self: *Workspace, point: ui.interaction.drag.Point, is_group: bool) ?ExternalDock {
+        if (is_group) return null;
+        if (!containsDrop(self.terminal_area.globalRect(), point)) return null;
+        const target_id = self.model.active orelse return null;
+        if (self.tabRegionAt(target_id, point)) |region| {
+            return .{ .target = target_id, .dock = region.dock };
+        }
+        return .{ .target = target_id, .dock = null };
+    }
     pub fn discardTransferredPlugin(self: *Workspace, owner: identity.SessionHandle, id: SessionId) void {
         self.validatePluginTransfer(owner, id) catch unreachable;
         const tab = self.sessionTab(id).?;
@@ -6114,7 +7056,8 @@ pub const Workspace = struct {
         self.allocator.destroy(tab);
         _ = self.tabs.orderedRemove(index);
         self.active_tab = if (self.model.active) |active| self.tabIndexById(active) else null;
-        if (self.tabs.items.len == 0) {
+        if (self.model.active == null) {
+            self.syncTerminalAreaChrome();
             self.status("未连接");
             self.empty_state.setDisplay(.flex);
         }
@@ -6595,7 +7538,7 @@ pub const Workspace = struct {
     pub fn openArchiveDocument(self: *Workspace, document: *@import("history_archive.zig").Document) !void {
         const descriptor = document.record.descriptor;
         if (self.focusArchive(descriptor.archive_key)) return error.ArchiveAlreadyOpen;
-        try self.openArchivedContent(descriptor.entry.host, descriptor.entry.user, &document.timeline, &document.reading);
+        try self.openArchivedContent(descriptor.entry.host, descriptor.entry.user, &document.timeline, &document.reading, document.player);
         const tab = self.tabs.items[self.tabs.items.len - 1];
         tab.archive_document = document;
         if (descriptor.display.title.len > 0 and !std.mem.eql(u8, tab.titleSlice(), descriptor.display.title)) {
@@ -6640,17 +7583,18 @@ pub const Workspace = struct {
             else => if (fallback) "部分原字体或布局参数不可用，已使用可用样式" else "",
         };
         if (notice.len > 0) terminal.setArchiveNotice(notice);
+        _ = terminal.refreshHistorySurface();
     }
 
     /// Opens a durable recording without a worker or transport credentials.
     /// Timeline ownership moves only after all fallible UI setup succeeds.
     pub fn openArchivedSession(self: *Workspace, host: []const u8, user: []const u8, history: *@import("history_replay.zig").Timeline) !void {
-        return self.openArchivedContent(host, user, history, null);
+        return self.openArchivedContent(host, user, history, null, null);
     }
 
-    fn openArchivedContent(self: *Workspace, host: []const u8, user: []const u8, history: *@import("history_replay.zig").Timeline, reading: ?*?@import("history_reading.zig").Model) !void {
+    fn openArchivedContent(self: *Workspace, host: []const u8, user: []const u8, history: *@import("history_replay.zig").Timeline, reading: ?*?@import("history_reading.zig").Model, player: ?*@import("history_player.zig").Player) !void {
         if (self.shutting_down) return error.WorkspaceClosed;
-        if (history.frames.items.len == 0) return error.EmptyRecording;
+        if (history.frames.items.len == 0 and player == null) return error.EmptyRecording;
         try self.tabs.ensureUnusedCapacity(self.allocator, 1);
         const tab = try self.allocator.create(SessionTab);
         errdefer self.allocator.destroy(tab);
@@ -6667,6 +7611,7 @@ pub const Workspace = struct {
         terminal.root.setBackground(self.palette.terminal_bg);
         terminal.setThemeColors(self.palette.fg, self.palette.border, self.palette.accent);
         self.applyTerminalTypography(&terminal) catch {};
+        terminal.setTextRendering(self.app_config.ui);
         terminal.setCursorStyle(cursorStyle(self.app_config.ui.cursor_style));
         terminal.setTimestampGutter(self.app_config.ui.timestamp_gutter);
         terminal.setInputLineHighlight(self.app_config.ui.input_line_highlight) catch {};
@@ -6682,7 +7627,9 @@ pub const Workspace = struct {
         tab.terminal.?.history.history_id = tab.content_owner.history;
         history.* = @import("history_replay.zig").Timeline.init(history.allocator, history.limit);
         tab.terminal.?.bindArchived();
-        if (reading) |prepared| {
+        if (player) |prepared_player| {
+            tab.terminal.?.bindHistoryPlayer(prepared_player, false);
+        } else if (reading) |prepared| {
             tab.terminal.?.history_reading = prepared.*;
             prepared.* = null;
         }
@@ -6701,6 +7648,45 @@ pub const Workspace = struct {
         tab.setTitle(self.model.tabs.items[self.model.indexOf(tab.tab_id).?].name());
         self.reveal_active = true;
         try self.rebuildTabBar();
+    }
+
+    fn utf8Prefix(raw: []const u8, max_bytes: usize) []const u8 {
+        if (raw.len <= max_bytes) return raw;
+        var end = max_bytes;
+        while (end > 0 and (raw[end] & 0xc0) == 0x80) end -= 1;
+        return raw[0..end];
+    }
+
+    pub fn setPluginTabPresentation(self: *Workspace, tab_id: identity.TabId, raw_title: []const u8, details: []const u8) void {
+        const m_idx = self.model.indexOf(tab_id) orelse return;
+        const clean_raw = std.mem.trim(u8, raw_title, " \t\r\n");
+        const safe_title = if (clean_raw.len == 0) self.model.tabs.items[m_idx].name() else utf8Prefix(clean_raw, self.model.tabs.items[m_idx].title.len);
+        const prev_name = self.model.tabs.items[m_idx].name();
+        const prev_details = self.model.tabs.items[m_idx].details;
+        const title_changed = !std.mem.eql(u8, prev_name, safe_title);
+        const details_changed = !std.mem.eql(u8, prev_details, details);
+        if (!title_changed and !details_changed) return;
+        if (title_changed) {
+            self.model.setTabName(tab_id, safe_title) catch {};
+            if (self.tabIndexById(tab_id)) |at| {
+                self.tabs.items[at].setTitle(safe_title);
+            }
+        }
+        if (details_changed) {
+            self.model.setDetails(tab_id, details) catch {};
+        }
+        self.rebuildTabBar() catch {};
+        self.cx.requestRedraw();
+    }
+
+    pub fn setOwnerTabPresentation(self: *Workspace, owner: identity.SessionHandle, raw_title: []const u8, details: []const u8) void {
+        for (self.tabs.items) |tab| {
+            if (tab.closing or tab.content_owner != .session) continue;
+            if (tab.content_owner.session.eql(owner)) {
+                self.setPluginTabPresentation(tab.tab_id, raw_title, details);
+                return;
+            }
+        }
     }
 
     /// Uses the target tab's owned config rather than its mutable asset index.
@@ -6973,6 +7959,7 @@ pub const Workspace = struct {
         errdefer snapshot.deinit();
         var terminal = try TerminalViewNode.mount(self.cx);
         terminal.setTerminalTakeoverHandler(self.terminal_takeover_handler);
+        terminal.notification_observer = .{ .context = self, .on_frame = onTerminalFramePresented };
         var notice_scope: ?*ui.Scope = null;
         var owned_pane: ?*ui.Node = null;
         var terminal_attached = false;
@@ -6989,6 +7976,7 @@ pub const Workspace = struct {
         terminal.root.setBackground(self.palette.terminal_bg);
         terminal.setThemeColors(self.palette.fg, self.palette.border, self.palette.accent);
         self.applyTerminalTypography(&terminal) catch {};
+        terminal.setTextRendering(self.app_config.ui);
         terminal.setCursorStyle(cursorStyle(self.app_config.ui.cursor_style));
         terminal.setTimestampGutter(self.app_config.ui.timestamp_gutter);
         terminal.setInputLineHighlight(self.app_config.ui.input_line_highlight) catch {};
@@ -7318,27 +8306,29 @@ pub const Workspace = struct {
             if (workspace.shutting_down) return .done;
             workspace.pollHostKeyConfirm();
             if (workspace.local_host_row) |row| row.setOnline(workspace.localOnline());
+            if (workspace.notes_host_row) |row| row.setOnline(workspace.notesOnline());
             for (workspace.host_rows.items) |row| row.view.setOnline(workspace.hostOnline(row.host_index));
             workspace.drainResults();
             workspace.pollSessionOs();
             // Hidden Local panes must keep consuming their own TextSlot so a
             // bounded producer can progress. Only the active pane gets a live
             // input clock; TerminalView additionally checks actual focus.
+            var local_surface_changed = false;
             for (workspace.tabs.items, 0..) |tab, index| {
                 if (tab.terminal != null and tab.content_owner == .session) tab.terminal.?.configureErrorHint(tab.content_owner.session, workspace.app_config.ai.error_hint, workspace.active_tab == index, tab.closing or tab.archived, workspace.error_hint_handler) catch {};
                 if (!tab.local or !tab.local_bound or tab.content_owner != .session) continue;
-                _ = tab.terminal.?.refreshTerminalService(tab.content_owner.session, workspace.active_tab == index) catch |err| switch (err) {
+                const refreshed = tab.terminal.?.refreshTerminalService(tab.content_owner.session, workspace.active_tab == index) catch |err| switch (err) {
                     error.WorkerBusy, error.SnapshotUnavailable => false,
                     else => blk: {
                         applog.warn(.workspace, "Local view refresh: {s}", .{@errorName(err)});
                         break :blk false;
                     },
                 };
+                if (refreshed) local_surface_changed = true;
             }
             workspace.refreshHistoryTabIcons();
             workspace.refreshTabIconTints();
-            workspace.refreshTabPaths();
-            workspace.refreshNotificationAttention();
+            if (local_surface_changed) workspace.observeNotificationAttention() else workspace.refreshNotificationAttention();
             workspace.drainCloseReceipts();
             if (workspace.shortcut_close) |target| {
                 if (!workspace.shortcutTargetCurrent(target)) workspace.hideCloseConfirm();
@@ -7673,8 +8663,9 @@ test "first tab resizes an already laid out empty title strip" {
     var cx = try ui.Cx.init(allocator, std.testing.io);
     defer cx.deinit();
     const FractionalMeasure = struct {
-        fn width(_: [*]const u8, _: usize, _: f32, _: u16, _: bool) f32 {
-            return 52.676; // The saved Local title's fractional-width boundary.
+        fn width(_: [*]const u8, len: usize, _: f32, _: u16, _: bool) f32 {
+            if (len <= 4) return 14.0;
+            return 52.676 + @as(f32, @floatFromInt(len -| 4)) * 6.0;
         }
     };
     cx.text.measure_fn = FractionalMeasure.width;
@@ -7718,13 +8709,20 @@ test "first tab resizes an already laid out empty title strip" {
     cx.layout();
     try std.testing.expectEqual(@as(f32, 0), strip.globalRect().w);
 
-    const tab_id: identity.TabId = @fromBackingInt(1);
-    const owner: identity.ContentOwner = .{ .session = .{ .session_id = @fromBackingInt(91) } };
-    var tab: SessionTab = .{ .id = 91, .tab_id = tab_id, .content_owner = owner, .host_id = 1, .host_index = 0, .host_snapshot = undefined, .root = root, .terminal = undefined };
-    tab.setTitle("Local Terminal");
-    tab.setPaneDirectory("/root");
-    try workspace.model.append(tab_id, owner, tab.titleSlice());
-    try workspace.tabs.append(allocator, &tab);
+    const short_id: identity.TabId = @fromBackingInt(1);
+    const short_owner: identity.ContentOwner = .{ .session = .{ .session_id = @fromBackingInt(91) } };
+    var short_tab: SessionTab = .{ .id = 91, .tab_id = short_id, .content_owner = short_owner, .host_id = 1, .host_index = 0, .host_snapshot = null, .root = root, .terminal = null };
+    short_tab.setTitle("db");
+    short_tab.setPaneDirectory("/root");
+    try workspace.model.append(short_id, short_owner, short_tab.titleSlice());
+    try workspace.tabs.append(allocator, &short_tab);
+
+    const long_id: identity.TabId = @fromBackingInt(2);
+    const long_owner: identity.ContentOwner = .{ .session = .{ .session_id = @fromBackingInt(92) } };
+    var long_tab: SessionTab = .{ .id = 92, .tab_id = long_id, .content_owner = long_owner, .host_id = 2, .host_index = 0, .host_snapshot = null, .root = root, .terminal = null };
+    long_tab.setTitle("prod-gpu-cluster-node-01");
+    try workspace.model.append(long_id, long_owner, long_tab.titleSlice());
+    try workspace.tabs.append(allocator, &long_tab);
     try workspace.renderTabBar();
     cx.layout();
     const width = workspace.strip_geometry.content;
@@ -7733,30 +8731,43 @@ test "first tab resizes an already laid out empty title strip" {
     try std.testing.expectApproxEqAbs(width, workspace.strip_root.?.globalRect().w, 0.01);
     try std.testing.expectApproxEqAbs(width, workspace.strip_viewport.?.globalRect().w, 0.01);
     try std.testing.expectApproxEqAbs(tab_styles.height, workspace.tab_nodes.items[0].node.globalRect().h, 0.01);
-    const tab_rect = workspace.tab_nodes.items[0].node.globalRect();
-    const title_rect = workspace.tab_nodes.items[0].label.globalRect();
+    const short_entry = workspace.tab_nodes.items[0];
+    const active_entry = workspace.tab_nodes.items[1];
+    const short_rect = short_entry.node.globalRect();
+    const tab_rect = active_entry.node.globalRect();
+    try std.testing.expectEqual(tab_layout.minimum, short_rect.w);
+    try std.testing.expect(tab_rect.w > short_rect.w + 40);
+    try std.testing.expect(tab_rect.w <= tab_layout.maximum);
+    // Tabs omit inline directory text and dedicate their width to the title.
+    for (active_entry.node.children.items) |child| {
+        if (child.meta.ownership.meta.test_id) |id| try std.testing.expect(!std.mem.eql(u8, id, "tabs.path"));
+    }
+    const title_rect = active_entry.label.globalRect();
     try std.testing.expect(title_rect.w >= @as(f32, 52.676));
-    try std.testing.expectEqual(tab_styles.title_font, workspace.tab_nodes.items[0].label.getText().?.font_size);
-    try std.testing.expectEqual(tab_styles.title_weight, workspace.tab_nodes.items[0].label.getText().?.font_weight);
-    const entry = workspace.tab_nodes.items[0];
-    const path = entry.path.?;
-    try std.testing.expectEqualStrings("/root", path.getText().?.content);
-    tab.setPaneDirectory("/very/long/path/that/cannot/move/the/hostname/across/the/close/button");
-    workspace.refreshTabPaths();
-    try std.testing.expectEqualStrings(tab.paneDirectory(), path.getText().?.content);
-    try std.testing.expectEqual(@as(f32, 0), entry.close.getOpacity());
-    cx.handleMouseMove(tab_rect.x + 20, tab_rect.y + 15);
+    try std.testing.expectEqual(tab_styles.title_font, active_entry.label.getText().?.font_size);
+    try std.testing.expectEqual(tab_styles.title_weight, active_entry.label.getText().?.font_weight);
+    // Inactive tab hides its close control until hovered; active tab keeps a
+    // subtle resting close affordance that brightens to 1.0 on hover without
+    // shifting the title.
+    try std.testing.expectEqual(@as(f32, 0), short_entry.close.getOpacity());
+    try std.testing.expectApproxEqAbs(tab_styles.active_close_idle_opacity, active_entry.close.getOpacity(), 0.001);
+    cx.handleMouseMove(short_rect.x + 20, short_rect.y + 12);
     cx.layout();
-    try std.testing.expectEqual(@as(f32, 1), entry.close.getOpacity());
-    try std.testing.expectEqualDeep(title_rect, entry.label.globalRect());
-    const close_rect = entry.close.globalRect();
-    try std.testing.expect(path.globalRect().x >= title_rect.x + title_rect.w);
-    try std.testing.expect(path.globalRect().x + path.globalRect().w <= close_rect.x - 6);
-    try std.testing.expect(title_rect.x + title_rect.w <= close_rect.x - 6);
-    try std.testing.expectApproxEqAbs(tab_rect.x + tab_rect.w - 26, close_rect.x, 0.01);
-    try std.testing.expectApproxEqAbs(tab_rect.y + (tab_styles.height - 20) / 2, close_rect.y, 0.01);
-    try std.testing.expectApproxEqAbs(@as(f32, 20), close_rect.w, 0.01);
-    try std.testing.expectApproxEqAbs(@as(f32, 20), close_rect.h, 0.01);
+    try std.testing.expectEqual(@as(f32, 1), short_entry.close.getOpacity());
+    cx.handleMouseMove(tab_rect.x + 20, tab_rect.y + 12);
+    cx.layout();
+    try std.testing.expectEqual(@as(f32, 0), short_entry.close.getOpacity());
+    try std.testing.expectEqual(@as(f32, 1), active_entry.close.getOpacity());
+    try std.testing.expectEqualDeep(title_rect, active_entry.label.globalRect());
+    const close_rect = active_entry.close.globalRect();
+    try std.testing.expect(title_rect.x + title_rect.w <= close_rect.x - 4);
+    try std.testing.expectApproxEqAbs(tab_rect.x + tab_rect.w - 22, close_rect.x, 0.01);
+    try std.testing.expectApproxEqAbs(tab_rect.y + (tab_styles.height - 18) / 2, close_rect.y, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 18), close_rect.w, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 18), close_rect.h, 0.01);
+    cx.handleMouseMove(0, 0);
+    cx.layout();
+    try std.testing.expectApproxEqAbs(tab_styles.active_close_idle_opacity, active_entry.close.getOpacity(), 0.001);
     const Sink = struct {
         calls: usize = 0,
         tab: ?identity.TabId = null,
@@ -7772,8 +8783,8 @@ test "first tab resizes an already laid out empty title strip" {
     cx.handleMouseDown(close_rect.x + 10, close_rect.y + 10, .{});
     cx.handleMouseUp(close_rect.x + 10, close_rect.y + 10);
     try std.testing.expectEqual(@as(usize, 1), sink.calls);
-    try std.testing.expectEqual(tab_id, sink.tab.?);
-    try std.testing.expect(tab.closing);
+    try std.testing.expectEqual(long_id, sink.tab.?);
+    try std.testing.expect(long_tab.closing);
     try std.testing.expect(workspace.drag_binding == null);
     try std.testing.expect(workspace.rename_request == null);
     try std.testing.expectEqual(@as(?usize, null), workspace.active_tab);
@@ -7870,7 +8881,7 @@ test "Local presentation has independent owners and keeps ended output beneath i
     try std.testing.expectApproxEqAbs(@as(f32, 64), starting.h, 0.1);
     const header = tab.solo_header.?.globalRect();
     try std.testing.expectApproxEqAbs(pane.y, header.y, 0.1);
-    try std.testing.expectApproxEqAbs(@as(f32, 38), header.h, 0.1);
+    try std.testing.expectApproxEqAbs(@as(f32, 32), header.h, 0.1);
     try std.testing.expectApproxEqAbs(header.y + header.h, tab.terminal.?.root.globalRect().y, 0.1);
     workspace.updateLocalState(second, .failed, "无法启动 /bin/zsh · EACCES");
     cx.layout();
@@ -9428,7 +10439,7 @@ test "mixed tab group identity unifies drag cursor rollback ordinals picker and 
     try std.testing.expectEqual(group_tab, workspace.tab_nodes.items[1].tab_id);
     try std.testing.expectEqual(group_id, workspace.groupIdByTab(group_tab).?);
     try std.testing.expect(workspace.tab_nodes.items[1].select_ctx.session_id == null);
-    try std.testing.expectApproxEqAbs(@as(f32, 20), workspace.tab_nodes.items[1].close.globalRect().w, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 18), workspace.tab_nodes.items[1].close.globalRect().w, 0.01);
     workspace.setCommandHeld(true);
     try std.testing.expectEqualStrings("2", workspace.tab_nodes.items[1].icon.getText().?.content);
     try workspace.model.beginDrag();
@@ -9541,8 +10552,8 @@ test "mixed tab group identity unifies drag cursor rollback ordinals picker and 
     try std.testing.expectEqual(ui.Color.hex(0x67b88b), marker.getIcon().?.tint);
     for ([_]*ui.Node{ marker, front }) |icon| {
         try std.testing.expectEqual(ui.Color.TRANSPARENT, icon.getBackground());
-        try std.testing.expectApproxEqAbs(@as(f32, 16), icon.globalRect().w, 0.01);
-        try std.testing.expectApproxEqAbs(@as(f32, 16), icon.globalRect().h, 0.01);
+        try std.testing.expectApproxEqAbs(@as(f32, 14), icon.globalRect().w, 0.01);
+        try std.testing.expectApproxEqAbs(@as(f32, 14), icon.globalRect().h, 0.01);
     }
     try std.testing.expect(front.globalRect().x < marker.globalRect().x);
     try std.testing.expect(marker.globalRect().x - front.globalRect().x < front.globalRect().w / 2);
@@ -9808,11 +10819,9 @@ test "group session creation new and duplicate preserve group without duplicate 
     const entry = roster.findById(quick_group).?;
     while (entry.members.items.len > 1) try roster.leave(entry.name, entry.members.items[0].pane_id);
     _ = workspace.pollGroupWorkspace();
-    try std.testing.expectEqual(parent, workspace.groupTabId(quick_group).?);
-    try roster.leave(entry.name, entry.members.items[0].pane_id);
-    _ = workspace.pollGroupWorkspace();
     try std.testing.expect(workspace.groupTabId(quick_group) == null);
     try std.testing.expect(workspace.active_group_view == null);
+    try std.testing.expect(roster.findById(quick_group) == null);
     try std.testing.expectEqual(session_count, workspace.tabs.items.len);
 
     // Native standalone controls: two split actions, no float/zoom/close.
@@ -9835,7 +10844,7 @@ test "group session creation new and duplicate preserve group without duplicate 
     const full_title = solo_tab.paneTitle(&title_buf);
     try std.testing.expectEqualStrings(full_title, solo_title.getText().?.content);
     const before_hover = solo_title.globalRect();
-    try std.testing.expect(before_hover.w >= @ceil(cx.text.measureTextWidth(full_title, 13, 500, false)));
+    try std.testing.expect(before_hover.w >= @ceil(cx.text.measureTextWidth(full_title, 12, 500, false)));
     try std.testing.expect(solo_path.globalRect().x >= before_hover.x + before_hover.w + 7);
     const solo_bounds = solo_header.globalRect();
     cx.handleMouseMove(solo_bounds.x + 22, solo_bounds.y + 19);
@@ -10333,13 +11342,26 @@ test "mixed session group mounts terminal file KVM and future content and retain
     cx.layout();
     const projected = floating.globalRect();
     const workspace_bounds = view.root.?.globalRect();
+    {
+        const float_model = @import("../ai/float_model.zig");
+        const assistant_bounds = workspace.groupAssistantBounds(group.id).?;
+        const pane_header = Workspace.paneHeader(view.panes.items[0].node).?.globalRect();
+        try std.testing.expectEqual(@as(f32, 32), pane_header.h);
+        try std.testing.expectEqualDeep(workspace_bounds, assistant_bounds);
+        const owner_rect: float_model.Rect = .{ .x = assistant_bounds.x, .y = assistant_bounds.y, .width = assistant_bounds.w, .height = assistant_bounds.h };
+        const window_rect: float_model.Rect = .{ .x = 0, .y = 0, .width = cx.viewport.width, .height = cx.viewport.height };
+        const safe = float_model.safeBounds(owner_rect, window_rect);
+        try std.testing.expectApproxEqAbs(workspace_bounds.y + 8, safe.y, 0.1);
+        const dragged_up = float_model.clampRect(.{ .x = safe.x, .y = workspace_bounds.y - 100, .width = @min(600, safe.width), .height = @min(480, safe.height) }, owner_rect, window_rect);
+        try std.testing.expectApproxEqAbs(workspace_bounds.y + 8, dragged_up.y, 0.1);
+    }
     try std.testing.expectEqual(@round(workspace_bounds.w * 0.52), projected.w);
     try std.testing.expectEqual(@round(workspace_bounds.h * 0.5), projected.h);
     try std.testing.expect(projected.x >= workspace_bounds.x + 16 and projected.x + projected.w <= workspace_bounds.x + workspace_bounds.w - 16);
     try std.testing.expect(projected.y >= workspace_bounds.y + 16 and projected.y + projected.h <= workspace_bounds.y + workspace_bounds.h - 16);
     const initial = view.floating.items[0].rect;
     const handle = float_header.children.items[0].children.items[0].globalRect();
-    try std.testing.expectApproxEqAbs(projected.y + 8, handle.y, 0.1);
+    try std.testing.expectApproxEqAbs(projected.y + 5, handle.y, 0.1);
     try std.testing.expectApproxEqAbs(projected.x + 10, handle.x, 0.1);
     const hx = handle.x + handle.w / 2;
     const hy = handle.y + handle.h / 2;
@@ -10687,7 +11709,10 @@ test "group pane forwards escape to focused content and preserves member subfocu
             const header = pane.node.children.items[0];
             try std.testing.expectEqual(active, header.behavior.interaction.a11y.?.selected);
             try std.testing.expectEqual(active, header.children.items[1].style.display == .flex);
-            try std.testing.expectEqual(group_styles.focusRim(active), pane.node.style.border.color);
+            if (app_theme.glassRimWidth() > 0)
+                try std.testing.expectEqual(group_styles.focusRim(active), pane.node.style.border.color)
+            else
+                try std.testing.expectEqual(if (active) group_styles.focusRim(active) else @import("shell_styles.zig").workspaceOutline().color, pane.node.style.outline().?.color);
         }
     }
     cx.setFocus(first_sub);
@@ -10709,4 +11734,125 @@ test "group pane forwards escape to focused content and preserves member subfocu
     try std.testing.expect(view.dialog_open.?.peek());
     cx.handleKeyDown(.escape, .{});
     try std.testing.expect(!view.dialog_open.?.peek());
+}
+
+test "group dissolve covers 0->1 exemption, guards, background preservation, partial settle, and manual menu" {
+    const allocator = std.testing.allocator;
+    const cx = try ui.Cx.init(allocator, std.testing.io);
+    defer cx.deinit();
+    var config: config_mod.Config = .{};
+    var roster = group_model.Roster.init(allocator);
+    defer roster.deinit();
+    const scope = try ui.Scope.init(allocator, null, cx.owner);
+    defer scope.dispose();
+    const root = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .direction = .column }, .{});
+    cx.root = root;
+    const strip = try ui.box(cx, .{ .height = .{ .px = 32 }, .direction = .row }, .{});
+    try root.appendChild(allocator, strip);
+    const area = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+    try root.appendChild(allocator, area);
+    const workspace = try allocator.create(Workspace);
+    workspace.* = .{
+        .allocator = allocator,
+        .cx = cx,
+        .scope = scope,
+        .io = std.testing.io,
+        .app_config = &config,
+        .palette = Palette.fromTheme(),
+        .registry = .{ .arena = std.heap.ArenaAllocator.init(allocator), .hosts = &.{} },
+        .hosts_path = "",
+        .sidebar_list = area,
+        .tab_bar = strip,
+        .terminal_area = area,
+        .empty_state = area,
+        .model = .{ .allocator = allocator, .window = @fromBackingInt(1), .workspace = @fromBackingInt(1) },
+        .group_roster = &roster,
+    };
+    try scope.onCleanup(Workspace, workspace, Workspace.cleanup);
+
+    const Probe = struct {
+        blocked_group: ?u32 = null,
+        dissolved: usize = 0,
+        last_group: u32 = 0,
+        last_manual: bool = false,
+        last_target: ?u64 = null,
+        fn canDissolve(raw: ?*anyopaque, gid: u32) bool {
+            const self: *@This() = @ptrCast(@alignCast(raw.?));
+            return self.blocked_group != gid;
+        }
+        fn onDissolve(raw: ?*anyopaque, event: DissolveEvent) void {
+            const self: *@This() = @ptrCast(@alignCast(raw.?));
+            self.dissolved += 1;
+            self.last_group = event.group_id;
+            self.last_manual = event.manual;
+            self.last_target = event.target_legacy_id;
+        }
+    };
+    var probe: Probe = .{};
+    workspace.dissolve_bridge = .{ .context = &probe, .can_dissolve = Probe.canDissolve, .on_dissolve = Probe.onDissolve };
+
+    // 0 -> 1 explicit group stays a group and can be dissolved manually via menu.
+    const solo_id = try workspace.createLocalSessionDirect(.{ .session_id = @fromBackingInt(11) });
+    const g_solo = (try roster.join("ExplicitSolo", solo_id, 0xff818cf8)).id;
+    try workspace.openGroup(&roster, g_solo);
+    try workspace.model.setContainer(workspace.sessionTab(solo_id).?.tab_id, workspace.groupTabId(g_solo).?);
+    _ = workspace.pollGroupWorkspace();
+    try std.testing.expect(workspace.groupTabId(g_solo) != null);
+    try std.testing.expectEqual(@as(usize, 0), probe.dissolved);
+    try workspace.showGroupTabMenu(g_solo, strip);
+    try std.testing.expect(workspace.group_tab_menu != null);
+    workspace.group_tab_menu.?.dissolve();
+    try std.testing.expect(workspace.groupTabId(g_solo) == null);
+    try std.testing.expect(roster.findById(g_solo) == null);
+    try std.testing.expectEqual(@as(usize, 1), probe.dissolved);
+    try std.testing.expect(probe.last_manual);
+    try std.testing.expectEqual(@as(?u64, solo_id), probe.last_target);
+
+    // >= 2 -> 1 background group auto-dissolves without stealing focus from foreground group.
+    const fg1 = try workspace.createLocalSessionDirect(.{ .session_id = @fromBackingInt(21) });
+    const fg2 = try workspace.createLocalSessionDirect(.{ .session_id = @fromBackingInt(22) });
+    const g_fg = (try roster.join("Foreground", fg1, 0xff818cf8)).id;
+    _ = try roster.join("Foreground", fg2, 0xff818cf8);
+    try workspace.openGroup(&roster, g_fg);
+    try workspace.model.setContainer(workspace.sessionTab(fg1).?.tab_id, workspace.groupTabId(g_fg).?);
+    try workspace.model.setContainer(workspace.sessionTab(fg2).?.tab_id, workspace.groupTabId(g_fg).?);
+
+    const bg1 = try workspace.createLocalSessionDirect(.{ .session_id = @fromBackingInt(31) });
+    const bg2 = try workspace.createLocalSessionDirect(.{ .session_id = @fromBackingInt(32) });
+    const g_bg = (try roster.join("Background", bg1, 0xff818cf8)).id;
+    _ = try roster.join("Background", bg2, 0xff818cf8);
+    try workspace.mountGroup(&roster, g_bg, false);
+    try workspace.model.setContainer(workspace.sessionTab(bg1).?.tab_id, workspace.groupTabId(g_bg).?);
+    try workspace.model.setContainer(workspace.sessionTab(bg2).?.tab_id, workspace.groupTabId(g_bg).?);
+    workspace.activateTabId(workspace.groupTabId(g_fg).?);
+    _ = workspace.pollGroupWorkspace();
+
+    // Guard blocks auto-dissolve while active AI/child reports busy.
+    probe.blocked_group = g_bg;
+    try roster.leave("Background", bg1);
+    _ = workspace.pollGroupWorkspace();
+    try std.testing.expect(workspace.groupTabId(g_bg) != null);
+
+    // Releasing guard auto-dissolves background group while keeping foreground group active.
+    probe.blocked_group = null;
+    _ = workspace.pollGroupWorkspace();
+    try std.testing.expect(workspace.groupTabId(g_bg) == null);
+    try std.testing.expect(roster.findById(g_bg) == null);
+    try std.testing.expectEqual(@as(?u32, g_fg), workspace.active_group_view);
+    try std.testing.expect(workspace.sessionTab(bg2).?.solo_header.?.style.display == .flex);
+    try std.testing.expect(workspace.sessionTab(bg2).?.root.style.display == .none);
+
+    // Partial close dialog keeps remaining single member as group until dismissed with no pending items.
+    const g_fg_view = workspace.groupView(g_fg).?;
+    g_fg_view.close = .{ .revision = roster.findById(g_fg).?.membership_revision, .phase = .partial };
+    try g_fg_view.close.?.append(allocator, .{ .id = fg1, .generation = 1, .state = .closed });
+    try g_fg_view.close.?.append(allocator, .{ .id = fg2, .generation = 1, .state = .cancelled });
+    try roster.leave("Foreground", fg1);
+    _ = workspace.pollGroupWorkspace();
+    try std.testing.expect(workspace.groupTabId(g_fg) != null);
+    workspace.cancelGroupClose(g_fg);
+    _ = workspace.pollGroupWorkspace();
+    try std.testing.expect(workspace.groupTabId(g_fg) == null);
+    try std.testing.expect(workspace.active_group_view == null);
+    try std.testing.expectEqual(workspace.sessionTab(fg2).?.tab_id, workspace.model.active.?);
 }

@@ -16,7 +16,7 @@ pub const WindowPin = struct {
     extern fn zw_window_set_pinned(window_number: u32, pinned: bool) bool;
 
     pub fn mount(cx: *ui.Cx, scope: *ui.Scope) !*WindowPin {
-        const icon = try ui.iconTintStyled(cx, ui.icons.pin, app_theme.current().fg_2, .{ .width = .{ .px = 16 }, .height = .{ .px = 16 }, .rotate = unpinned_angle });
+        const icon = try ui.iconTintStyled(cx, ui.icons.pin, app_theme.current().fg_2, .{ .width = .{ .px = 15 }, .height = .{ .px = 15 }, .rotate = unpinned_angle });
         const self = try scope.createState(WindowPin, .{ .cx = cx, .icon = icon, .hint = try scope.createSignal([]const u8, "窗口置顶") });
         self.button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .a11y_label = "窗口置顶", .on_click = cx.on(WindowPin, self, toggle) }).mount(scope, cx);
         try self.button.appendChild(cx.allocator, icon);

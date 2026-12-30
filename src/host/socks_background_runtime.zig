@@ -176,6 +176,17 @@ pub const Host = struct {
         return result.toOwnedSlice(allocator);
     }
 
+    pub fn nextReconnectDelayNs(self: *const Host) ?u64 {
+        const now = realtime.monotonicNs();
+        var earliest: ?u64 = null;
+        for (self.entries.items) |entry| {
+            const deadline = entry.reconnect_deadline_ns orelse continue;
+            const remaining: u64 = @intCast(@max(@as(i128, 1), deadline - now));
+            earliest = if (earliest) |cur| @min(cur, remaining) else remaining;
+        }
+        return earliest;
+    }
+
     pub fn safeTick(self: *Host) !bool {
         var pending = false;
         for (self.entries.items) |*entry| {
@@ -402,6 +413,7 @@ const Runtime = struct {
             self.parent_cleanup.store(@backingInt(ssh.ReleaseReceipt.released), .release);
             self.phase.store(.failed, .release);
             self.done.store(true, .release);
+            @import("../platform/presentation_wakeup.zig").notify();
             return;
         };
     }
@@ -422,6 +434,7 @@ const Runtime = struct {
             self.thread = std.Thread.spawn(.{}, run, .{self}) catch {
                 self.parent_cleanup.store(@backingInt(ssh.ReleaseReceipt.unknown), .release);
                 self.done.store(true, .release);
+                @import("../platform/presentation_wakeup.zig").notify();
                 return;
             };
         }
@@ -448,6 +461,7 @@ const Runtime = struct {
             if (!self.closing.load(.acquire)) {
                 self.failure_reason = if (self.authentication_cancelled.load(.acquire)) error.Cancelled else err;
                 self.failed.store(true, .release);
+                @import("../platform/presentation_wakeup.zig").notify();
             }
         };
         self.host_bridge.cancel();
@@ -462,6 +476,7 @@ const Runtime = struct {
                 self.parent_cleanup.store(@backingInt(receipt), .release);
                 retry = receipt == .awaiting;
                 self.phase.store(if (receipt == .unknown) .cleanup_unknown else .closing, .release);
+                @import("../platform/presentation_wakeup.zig").notify();
                 if (receipt == .released) {
                     self.forwards[self.forwards.len - 1].?.sessionReleased() catch {
                         self.parent_cleanup.store(@backingInt(ssh.ReleaseReceipt.unknown), .release);
@@ -472,23 +487,27 @@ const Runtime = struct {
             if (self.nativeParentReceipt() != .released) pause();
         }
         self.phase.store(if (self.closing.load(.acquire)) .closing else .paused, .release);
+        @import("../platform/presentation_wakeup.zig").notify();
         while (!self.handoff.load(.acquire)) {
             var all_released = true;
             for (self.forwards) |value| {
                 const service = value.?;
                 service.stepPaused() catch {
                     self.phase.store(.cleanup_unknown, .release);
+                    @import("../platform/presentation_wakeup.zig").notify();
                     all_released = false;
                 };
                 all_released = all_released and service.snapshot().cleanup == .released;
             }
             if (self.closing.load(.acquire) and all_released) {
                 self.phase.store(.closed, .release);
+                @import("../platform/presentation_wakeup.zig").notify();
                 break;
             }
             pause();
         }
         self.done.store(true, .release);
+        @import("../platform/presentation_wakeup.zig").notify();
     }
     fn connectAndServe(self: *Runtime) !void {
         const connector = self.connector.?;
@@ -501,6 +520,7 @@ const Runtime = struct {
         try target.step(&self.session.?);
         self.phase.store(.ready, .release);
         self.ready.store(true, .release);
+        @import("../platform/presentation_wakeup.zig").notify();
         var next_keepalive = realtime.monotonicNs() + std.time.ns_per_s;
         while (!self.closing.load(.acquire)) {
             for (self.forwards) |service| if (service.?.parentCloseRequested()) {

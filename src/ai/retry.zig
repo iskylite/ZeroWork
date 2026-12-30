@@ -6,6 +6,18 @@ pub const Policy = struct {
         if (attempt >= self.max_attempts) return error.Exhausted;
         return self.delays_ms[@min(attempt, self.delays_ms.len - 1)];
     }
+    /// Add bounded 0..25% jitter to reduce synchronized retry storms across concurrent tasks.
+    pub fn delayWithJitter(self: Policy, attempt: u8, entropy: u64) !u32 {
+        const base = try self.delay(attempt);
+        if (base < 100) return base;
+        const span = base / 4;
+        if (span == 0) return base;
+        var x = entropy ^ (@as(u64, attempt) *% 0x9E3779B97F4A7C15);
+        x ^= x >> 30;
+        x *%= 0xBF58476D1CE4E5B9;
+        x ^= x >> 27;
+        return base +| @as(u32, @intCast(x % (span + 1)));
+    }
 };
 
 /// Configuration/authentication failures and cancellation cannot be repaired

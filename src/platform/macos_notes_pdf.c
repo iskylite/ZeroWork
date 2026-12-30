@@ -387,14 +387,29 @@ static void zw_draw_spans(ZwPdf *w, CTLineRef line, double height) {
         if (!CFDictionaryContainsKey(attributes, CFSTR("ZwNoteStrike"))) continue;
         const CFIndex count = CTRunGetGlyphCount(run);
         if (!count) continue;
+        const CGPoint *pos_ptr = CTRunGetPositionsPtr(run);
+        const CGSize *adv_ptr = CTRunGetAdvancesPtr(run);
         double left = DBL_MAX, right = -DBL_MAX;
-        for (CFIndex j = 0; j < count; j++) {
-            CGPoint point;
-            CGSize advances;
-            CTRunGetPositions(run, CFRangeMake(j, 1), &point);
-            CTRunGetAdvances(run, CFRangeMake(j, 1), &advances);
-            left = fmin(left, fmin(point.x, point.x + advances.width));
-            right = fmax(right, fmax(point.x, point.x + advances.width));
+        if (pos_ptr && adv_ptr) {
+            for (CFIndex j = 0; j < count; j++) {
+                left = fmin(left, fmin(pos_ptr[j].x, pos_ptr[j].x + adv_ptr[j].width));
+                right = fmax(right, fmax(pos_ptr[j].x, pos_ptr[j].x + adv_ptr[j].width));
+            }
+        } else {
+            CGPoint stack_pos[64];
+            CGSize stack_adv[64];
+            for (CFIndex base = 0; base < count; base += 64) {
+                CFIndex batch = (count - base < 64) ? (count - base) : 64;
+                CFRange r = CFRangeMake(base, batch);
+                if (!pos_ptr) CTRunGetPositions(run, r, stack_pos);
+                if (!adv_ptr) CTRunGetAdvances(run, r, stack_adv);
+                for (CFIndex j = 0; j < batch; j++) {
+                    CGPoint pt = pos_ptr ? pos_ptr[base + j] : stack_pos[j];
+                    CGSize adv = adv_ptr ? adv_ptr[base + j] : stack_adv[j];
+                    left = fmin(left, fmin(pt.x, pt.x + adv.width));
+                    right = fmax(right, fmax(pt.x, pt.x + adv.width));
+                }
+            }
         }
         if (right - left > 0 && right - left < 2000) {
             CGContextSetFillColorWithColor(w->cg, w->colors[0]);

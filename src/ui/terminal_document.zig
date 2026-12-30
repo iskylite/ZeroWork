@@ -56,13 +56,15 @@ pub const Document = struct {
     height: u16 = 1,
     row_height: f32 = 22,
     viewport_height: f32 = 0,
+    viewport_follows_pane: bool = false,
     native_prefix: ?struct { top: u32, version: u64 } = null,
     cell_width: f32 = 8.4,
     follow: bool = true,
     alternate: bool = false,
     enabled: bool = false,
-    command_inset_cells: u16 = 8,
-    result_inset_cells: u16 = 3,
+    padding_inset_cells: u16 = 2,
+    command_inset_cells: u16 = 11,
+    result_inset_cells: u16 = 4,
     colors: [3]u24 = .{ 0x818cf8, 0x67b88b, 0xdf8598 },
     pub fn init(allocator: std.mem.Allocator, raw: terminal.Service, owner: identity.SessionHandle) Document {
         return .{ .allocator = allocator, .raw = raw, .owner = owner };
@@ -88,8 +90,52 @@ pub const Document = struct {
         self.indexed_rows.deinit(self.cache_allocator);
         if (self.cached) |*d| d.deinit(self.cache_allocator);
     }
+    fn virtualViewport(self: *const Document) bool {
+        return self.pixel_scrolling or (self.viewport_follows_pane and !self.alternate and self.viewport_height > 0);
+    }
     pub fn composed(self: *const Document) bool {
-        return self.enabled or self.pixel_scrolling;
+        return self.enabled or self.virtualViewport();
+    }
+    pub fn resetForReplay(self: *Document) void {
+        for (self.records.items) |r| {
+            self.raw.releaseAnchor(r.anchor) catch {};
+            self.allocator.free(r.command);
+            self.allocator.free(r.output);
+        }
+        self.records.clearRetainingCapacity();
+        self.bytes = 0;
+        self.refs.clearRetainingCapacity();
+        self.restored.clearRetainingCapacity();
+        if (self.search_task) |task| {
+            task.cancelled.store(true, .release);
+            task.release();
+            self.search_task = null;
+        }
+        if (self.source_cache) |*d| d.deinit(self.cache_allocator);
+        self.source_cache = null;
+        self.source_shape = null;
+        self.source_complete = false;
+        self.source_retry_at_ns = null;
+        self.search_failure = null;
+        self.source_map.clearRetainingCapacity();
+        self.map_base = 0;
+        self.metadata.clearRetainingCapacity();
+        self.stamps.clearRetainingCapacity();
+        self.row_positions.clearRetainingCapacity();
+        self.indexed_rows.clearRetainingCapacity();
+        self.pending_patch_start = null;
+        self.tail_cache = null;
+        if (self.cached) |*d| d.deinit(self.cache_allocator);
+        self.cached = null;
+        self.native_prefix = null;
+        self.enabled = false;
+        self.pixel_scrolling = false;
+        self.pixel_offset = 0;
+        self.top = 0;
+        self.follow = true;
+        self.alternate = false;
+        self.source_version = 0;
+        self.revision +|= 1;
     }
     fn rowOrigin(doc: *const search.Document, index: usize) f32 {
         if (index >= doc.rows.len) return 0;
@@ -105,12 +151,14 @@ pub const Document = struct {
     }
     fn viewportHeight(self: *const Document) f32 {
         const grid = @as(f32, @floatFromInt(self.height)) * self.row_height;
+        if (self.viewport_follows_pane and !self.alternate and self.viewport_height > 0) return self.viewport_height;
         // A pending transport resize must not stretch an old grid over a new pane.
         return if (self.viewport_height >= grid and self.viewport_height < grid + self.row_height) self.viewport_height else grid;
     }
     pub fn setViewportHeight(self: *Document, height: f32) bool {
         if (!std.math.isFinite(height) or height <= 0 or height == self.viewport_height) return false;
         self.viewport_height = height;
+        if (self.viewport_follows_pane) self.invalidate();
         return true;
     }
     /// Translate an actual retained VT row into this display document. A
@@ -218,14 +266,32 @@ pub const Document = struct {
     }
     pub fn setCellWidth(self: *Document, width: f32) bool {
         if (width <= 0) return false;
-        const command: u16 = @intFromFloat(@min(100, @ceil(record_geometry.command_inset / width)));
-        const result: u16 = @intFromFloat(@min(100, @ceil(record_geometry.result_inset / width)));
-        if (command == self.command_inset_cells and result == self.result_inset_cells and self.cell_width == width) return false;
+        const padding = record_geometry.cellsForInset(record_geometry.padding_inline, width);
+        const command = record_geometry.cellsForInset(record_geometry.command_inset, width);
+        const result = record_geometry.cellsForInset(record_geometry.result_inset, width);
+        if (padding == self.padding_inset_cells and command == self.command_inset_cells and result == self.result_inset_cells and self.cell_width == width) return false;
         self.cell_width = width;
+        self.padding_inset_cells = padding;
         self.command_inset_cells = command;
         self.result_inset_cells = result;
         self.invalidate();
         return self.composed();
+    }
+    pub fn showCommandMarker(self: *const Document, cols: u16) bool {
+        return cols > self.command_inset_cells + self.padding_inset_cells + 5;
+    }
+    fn appRowInset(self: *const Document, is_command: bool, first_line: bool, cols: u16) struct { cells: u16, pixels: f32 } {
+        if (is_command) {
+            if (first_line and self.showCommandMarker(cols)) {
+                return .{ .cells = self.command_inset_cells, .pixels = record_geometry.command_inset };
+            }
+            const cells = @min(self.padding_inset_cells, cols -| 1);
+            const pixels = if (cells == self.padding_inset_cells) record_geometry.padding_inline else @min(record_geometry.padding_inline, @as(f32, @floatFromInt(cells)) * self.cell_width);
+            return .{ .cells = cells, .pixels = pixels };
+        }
+        const cells = @min(self.result_inset_cells, cols -| 1);
+        const pixels = if (cells == self.result_inset_cells) record_geometry.result_inset else @min(record_geometry.result_inset, @as(f32, @floatFromInt(cells)) * self.cell_width);
+        return .{ .cells = cells, .pixels = pixels };
     }
     pub fn setColors(self: *Document, colors: [3]u24) bool {
         if (std.meta.eql(self.colors, colors)) return false;
@@ -623,7 +689,7 @@ pub const Document = struct {
         const native_cursor = (native.projection.scrollback.total_rows -| native.projection.rows + native.projection.active_cursor.row) -| base;
         // Plain VT scrolling must retain blank screen rows below the cursor;
         // otherwise entering pixel mode would shift a partially filled screen.
-        var last: usize = if (!self.enabled) doc.rows.len else @min(doc.rows.len, @as(usize, @intCast(native_cursor)) + 1);
+        var last: usize = if (!self.enabled and !self.viewport_follows_pane) doc.rows.len else @min(doc.rows.len, @as(usize, @intCast(native_cursor)) + 1);
         for (doc.rows[start..], start..) |r, i| if (r.end > r.start) {
             last = @max(last, i + 1);
         };
@@ -670,7 +736,7 @@ pub const Document = struct {
             if (m.kind != .command and i > 0 and meta.items[i - 1].kind == .command) occupied_height += record_geometry.result_gap;
             if (i + 1 == meta.items.len or meta.items[i + 1].id != m.id) occupied_height += record_geometry.padding_bottom + record_geometry.margin;
         }
-        const viewport_height = @as(f32, @floatFromInt(native.projection.rows)) * self.row_height;
+        const viewport_height = self.viewportHeight();
         var padding = last;
         while (occupied_height + self.row_height <= viewport_height and padding < doc.rows.len) : (padding += 1) {
             occupied_height += self.row_height;
@@ -697,9 +763,8 @@ pub const Document = struct {
                 const last_row = i + 1 == owned_rows.len or meta.items[i + 1].id != m.id;
                 r.presentation.before = if (first) record_geometry.margin + record_geometry.padding_top else if (m.kind != .command and meta.items[i - 1].kind == .command) record_geometry.result_gap else 0;
                 r.presentation.after = if (last_row) record_geometry.padding_bottom + record_geometry.margin else 0;
-                const inset_cells: f32 = @floatFromInt(if (m.kind == .command) (if (r.id[1] == 0 and native.projection.cols > self.command_inset_cells + 5) self.command_inset_cells else 0) else self.result_inset_cells);
-                const desired: f32 = if (m.kind == .command) (if (inset_cells > 0) record_geometry.command_inset else 0) else record_geometry.result_inset;
-                r.presentation.shift_x = desired - inset_cells * self.cell_width;
+                const inset = self.appRowInset(m.kind == .command, r.id[1] == 0, native.projection.cols);
+                r.presentation.shift_x = inset.pixels - @as(f32, @floatFromInt(inset.cells)) * self.cell_width;
             }
             pixel_y += r.presentation.before;
             r.presentation.y = pixel_y;
@@ -857,7 +922,7 @@ pub const Document = struct {
     }
     fn appendDonationQr(self: *Document, text: *std.ArrayList(u8), rows: *std.ArrayList(search.Row), meta: *std.ArrayList(Meta), record: Record, cols: u16) !void {
         const qr = @import("donation_qr.zig");
-        const scale = qr.scaleForWidth(@as(f32, @floatFromInt(cols)) * self.cell_width - record_geometry.result_inset);
+        const scale = qr.scaleForWidth(@as(f32, @floatFromInt(cols)) * self.cell_width - record_geometry.result_inset - record_geometry.padding_inline);
         const count: usize = @intFromFloat(@ceil(qr.extent * scale / self.row_height));
         for (0..count) |line| {
             try text.append(self.cache_allocator, '\n');
@@ -891,14 +956,18 @@ pub const Document = struct {
             if (rows.items.len > 0 and hard_break) try text.append(self.cache_allocator, '\n');
             const start: u32 = @intCast(text.items.len);
             const index: u32 = @intCast(rows.items.len);
-            var col: u16 = if (section != 0) @min(self.result_inset_cells, cols -| 1) else if (line == 0 and cols > self.command_inset_cells + 5) self.command_inset_cells else 0;
-            const line_cols = cols;
+            const inset = self.appRowInset(section == 0, line == 0, cols);
+            const start_col: u16 = inset.cells;
+            var col: u16 = start_col;
+            const available_px = @as(f32, @floatFromInt(cols)) * self.cell_width - inset.pixels - record_geometry.padding_inline;
+            const fit_cells: u16 = if (available_px > 0 and self.cell_width > 0) @intFromFloat(@floor(available_px / self.cell_width)) else 1;
+            const line_cols: u16 = @min(cols, start_col +| @max(@as(u16, 1), fit_cells));
             while (offset < value.len and value[offset] != '\n') {
                 var measured: u8 = 0;
                 const consumed = unicode.ghostty_unicode_grapheme_width(codepoints.items[cp_index..].ptr, codepoints.items.len - cp_index, &measured);
                 const size = byte_offsets.items[cp_index + consumed] - offset;
                 const width: u16 = @max(1, measured);
-                if (col + width > line_cols and col > 0) break;
+                if (col + width > line_cols and col > start_col) break;
                 const at: u32 = @intCast(text.items.len);
                 try text.appendSlice(self.cache_allocator, value[offset..][0..size]);
                 try search.appendSpan(self.cache_allocator, spans, text.items, .{ .start = at, .end = @intCast(text.items.len), .row = index, .col = col, .width = width, .color = (@as(u32, switch (kind) {
@@ -925,7 +994,7 @@ pub const Document = struct {
         }
     }
     fn maxTop(self: *const Document, doc: *const search.Document) usize {
-        const viewport_height = @as(f32, @floatFromInt(self.height)) * self.row_height;
+        const viewport_height = self.viewportHeight();
         var top = doc.rows.len;
         var used_height: f32 = 0;
         while (top > 0) {
@@ -949,15 +1018,18 @@ pub const Document = struct {
             self.follow = true;
             return native;
         }
-        if (!self.enabled and self.pixel_scrolling and self.follow) {
+        if (!self.enabled and !self.viewport_follows_pane and self.pixel_scrolling and self.follow) {
             self.pixel_scrolling = false;
             self.pixel_offset = 0;
         }
         if (!self.composed()) {
-            try self.fillNativeViewport(&native.projection, allocator);
+            try self.fillNativeViewport(&native, allocator);
             return native;
         }
         try self.rebuild(&native);
+        try native.detachBackingFrame(allocator);
+        const target_alloc = if (native.projection.arena) |arena| arena.allocator() else allocator;
+        const owns_separate_slices = native.projection.arena == null;
         const doc = &self.cached.?;
         const pixel_height = self.viewportHeight();
         const max_top = self.maxTop(doc);
@@ -972,19 +1044,19 @@ pub const Document = struct {
         }
         var next_y: f32 = 0;
         var cells: std.ArrayList(vt.Cell) = .empty;
-        defer cells.deinit(allocator);
+        defer if (owns_separate_slices) cells.deinit(allocator);
         var graphemes: std.ArrayList(u8) = .empty;
-        defer graphemes.deinit(allocator);
+        defer if (owns_separate_slices) graphemes.deinit(allocator);
         const count = @min(std.math.maxInt(u16), @as(usize, @intFromFloat(@ceil((pixel_height + self.pixel_offset) / self.row_height))));
-        const visible = try allocator.alloc(vt.Row, count);
-        errdefer allocator.free(visible);
+        const visible = try target_alloc.alloc(vt.Row, count);
+        errdefer if (owns_separate_slices) allocator.free(visible);
         var cursor = native.projection.cursor;
         cursor.visible = false;
         const native_cursor_id = if (native.projection.cursor.row < native.projection.visible_rows.len) native.projection.visible_rows[native.projection.cursor.row].id else vt.RowId{ 0, 0 };
         for (visible, 0..) |*row, y| {
             const index = self.top + y;
             const start: u32 = @intCast(cells.items.len);
-            try cells.appendNTimes(allocator, .{}, native.projection.cols);
+            try cells.appendNTimes(target_alloc, .{}, native.projection.cols);
             row.* = .{ .id = .{ 0, y }, .viewport_y = @intCast(y), .cell_start = start, .cell_count = native.projection.cols, .wraps = false, .continuation = false, .logical_start_id = null, .dirty = true, .semantic_prompt = 0 };
             row.presentation.y = @max(pixel_height, next_y);
             if (index >= doc.rows.len) continue;
@@ -1021,7 +1093,7 @@ pub const Document = struct {
                     for (native.projection.cells[nr.cell_start..][0..nr.cell_count], 0..) |cell, col| {
                         var copy = cell;
                         copy.grapheme_start = @intCast(graphemes.items.len);
-                        if (cell.grapheme_len > 0) try graphemes.appendSlice(allocator, native.projection.graphemes[cell.grapheme_start..][0..cell.grapheme_len]);
+                        if (cell.grapheme_len > 0) try graphemes.appendSlice(target_alloc, native.projection.graphemes[cell.grapheme_start..][0..cell.grapheme_len]);
                         cells.items[start + col] = copy;
                     }
                     continue;
@@ -1036,7 +1108,7 @@ pub const Document = struct {
                     byte = cell.end;
                     if (cell.col >= native.projection.cols) break;
                     const at: u32 = @intCast(graphemes.items.len);
-                    try graphemes.appendSlice(allocator, doc.text[cell.start..cell.end]);
+                    try graphemes.appendSlice(target_alloc, doc.text[cell.start..cell.end]);
                     const color: vt.Color = if (metadata.kind == .shell) (if (cell.color == 0) .default else .{ .rgb = @intCast(cell.color >> 8) }) else .{ .rgb = switch (metadata.kind) {
                         .command => self.colors[0],
                         .success => self.colors[1],
@@ -1055,16 +1127,26 @@ pub const Document = struct {
                 }
             }
         }
-        const owned_cells = try cells.toOwnedSlice(allocator);
-        errdefer allocator.free(owned_cells);
-        const owned_graphemes = try graphemes.toOwnedSlice(allocator);
+        const owned_cells = if (owns_separate_slices) try cells.toOwnedSlice(allocator) else cells.items;
+        errdefer if (owns_separate_slices) allocator.free(owned_cells);
+        const owned_graphemes = if (owns_separate_slices) try graphemes.toOwnedSlice(allocator) else graphemes.items;
+        var has_blinking = false;
+        for (owned_cells) |c| {
+            if (c.attributes & (1 << 3) != 0) {
+                has_blinking = true;
+                break;
+            }
+        }
         const projection = &native.projection;
-        allocator.free(projection.visible_rows);
-        allocator.free(projection.cells);
-        allocator.free(projection.graphemes);
+        if (owns_separate_slices) {
+            allocator.free(projection.visible_rows);
+            allocator.free(projection.cells);
+            allocator.free(projection.graphemes);
+        }
         projection.visible_rows = visible;
         projection.cells = owned_cells;
         projection.graphemes = owned_graphemes;
+        projection.has_blinking_cells = has_blinking;
         projection.cursor = cursor;
         projection.version = self.revision;
         projection.scrollback = .{ .total_rows = @max(doc.rows.len, self.height), .viewport_offset = self.top, .viewport_rows = visible.len };
@@ -1075,9 +1157,9 @@ pub const Document = struct {
     /// never moves the screen; only a viewport scrolled back into retained
     /// history borrows its preceding row to fill the strip above the grid.
     /// This bounded capture never scans full history.
-    fn fillNativeViewport(self: *Document, p: *vt.Projection, allocator: std.mem.Allocator) !void {
+    fn fillNativeViewport(self: *Document, native: *terminal.TerminalSnapshot, allocator: std.mem.Allocator) !void {
         self.source_retry_at_ns = null;
-        const visible = @constCast(p.visible_rows);
+        const p = &native.projection;
         const extra = self.viewportHeight() - @as(f32, @floatFromInt(p.rows)) * self.row_height;
         // Only a native viewport scrolled back into retained history borrows the
         // preceding row. The live tail is top-aligned so newline growth never
@@ -1085,7 +1167,8 @@ pub const Document = struct {
         // drop the prefix row whenever it reports WorkerBusy, which oscillates
         // visible_rows.len and flashes the pane top on every newline.
         const history_view = p.scrollback.viewport_offset + p.scrollback.viewport_rows < p.scrollback.total_rows;
-        if (!history_view or extra <= 0 or visible.len == std.math.maxInt(u16)) {
+        if (!history_view or extra <= 0 or p.visible_rows.len == std.math.maxInt(u16)) {
+            const visible = try native.ensureMutableVisibleRows(allocator);
             for (visible, 0..) |*row, i| row.presentation.y = @as(f32, @floatFromInt(i)) * self.row_height;
             return;
         }
@@ -1094,6 +1177,7 @@ pub const Document = struct {
         // then moved it back on the next frame, which is the newline jitter this
         // path has to avoid.
         const top = std.math.cast(u32, p.scrollback.viewport_offset - 1) orelse {
+            const visible = try native.ensureMutableVisibleRows(allocator);
             for (visible, 0..) |*row, i| row.presentation.y = @as(f32, @floatFromInt(i)) * self.row_height;
             return;
         };
@@ -1101,6 +1185,7 @@ pub const Document = struct {
             error.WorkerBusy, error.StaleProjection => {
                 // Historical overscan must never hold back fresh live output.
                 self.source_retry_at_ns = profileNow() + 8 * std.time.ns_per_ms;
+                const visible = try native.ensureMutableVisibleRows(allocator);
                 for (visible, 0..) |*row, i| row.presentation.y = @as(f32, @floatFromInt(i)) * self.row_height;
                 return;
             },
@@ -1109,6 +1194,7 @@ pub const Document = struct {
             // unpainted instead of resizing the grid around a row that is not
             // available.
             error.FullSearchRequired, error.SearchUnavailable, error.SearchTooLarge => {
+                const visible = try native.ensureMutableVisibleRows(allocator);
                 for (visible, 0..) |*row, i| row.presentation.y = @as(f32, @floatFromInt(i)) * self.row_height;
                 return;
             },
@@ -1117,18 +1203,23 @@ pub const Document = struct {
         defer capture.deinit(allocator);
         const doc = &capture.document;
         if (!capture.owner.eql(self.owner) or doc.source_version != p.version or doc.rows.len < 2 or doc.rows[0].screen_row != top or !std.meta.eql(doc.rows[1].id, p.visible_rows[0].id)) return error.StaleProjection;
-        // The preceding row is in hand, so the whole grid moves down to make room
-        // for it and the strip above carries real history.
+        // The preceding row is in hand, so detach any shared backing frame and
+        // move the whole grid down to make room for it.
+        try native.detachBackingFrame(allocator);
+        const target_alloc = if (p.arena) |arena| arena.allocator() else allocator;
+        const owns_separate_slices = p.arena == null;
+        const visible = @constCast(p.visible_rows);
         for (visible, 0..) |*row, i| row.presentation.y = extra + @as(f32, @floatFromInt(i)) * self.row_height;
-        const rows = try allocator.alloc(vt.Row, p.visible_rows.len + 1);
-        errdefer allocator.free(rows);
-        const cells = try allocator.alloc(vt.Cell, p.cells.len + p.cols);
-        errdefer allocator.free(cells);
+        const rows = try target_alloc.alloc(vt.Row, p.visible_rows.len + 1);
+        errdefer if (owns_separate_slices) allocator.free(rows);
+        const cells = try target_alloc.alloc(vt.Cell, p.cells.len + p.cols);
+        errdefer if (owns_separate_slices) allocator.free(cells);
         var graphemes: std.ArrayList(u8) = .empty;
-        defer graphemes.deinit(allocator);
-        try graphemes.appendSlice(allocator, p.graphemes);
+        defer if (owns_separate_slices) graphemes.deinit(allocator);
+        try graphemes.appendSlice(target_alloc, p.graphemes);
         @memcpy(cells[p.cols..], p.cells);
         @memset(cells[0..p.cols], .{});
+        var prefix_blinking = false;
         for (doc.spans) |span| {
             if (span.row != 0) break;
             var byte = span.start;
@@ -1140,7 +1231,8 @@ pub const Document = struct {
                 cell.grapheme_start = @intCast(graphemes.items.len);
                 cell.grapheme_len = source.end - source.start;
                 cell.width = if (source.width == 2) .wide_lead else .single;
-                try graphemes.appendSlice(allocator, doc.text[source.start..source.end]);
+                try graphemes.appendSlice(target_alloc, doc.text[source.start..source.end]);
+                if (cell.attributes & (1 << 3) != 0) prefix_blinking = true;
                 cells[source.col] = cell;
                 if (source.width == 2 and source.col + 1 < p.cols) cells[source.col + 1].width = .wide_tail;
             }
@@ -1152,13 +1244,16 @@ pub const Document = struct {
             row.viewport_y += 1;
             row.cell_start += p.cols;
         }
-        const owned_graphemes = try graphemes.toOwnedSlice(allocator);
-        allocator.free(p.visible_rows);
-        allocator.free(p.cells);
-        allocator.free(p.graphemes);
+        const owned_graphemes = if (owns_separate_slices) try graphemes.toOwnedSlice(allocator) else graphemes.items;
+        if (owns_separate_slices) {
+            allocator.free(p.visible_rows);
+            allocator.free(p.cells);
+            allocator.free(p.graphemes);
+        }
         p.visible_rows = rows;
         p.cells = cells;
         p.graphemes = owned_graphemes;
+        p.has_blinking_cells = p.has_blinking_cells or prefix_blinking;
         p.cursor.row += 1;
         p.scrollback.viewport_offset = top;
         p.scrollback.viewport_rows += 1;
@@ -1185,7 +1280,7 @@ pub const Document = struct {
                 if (point.source_version) |version| if (version != prefix.version) return error.StaleProjection;
                 native_point.row += if (point.space == .viewport) prefix.top else 0;
                 native_point.space = .screen;
-            } else if (self.pixel_scrolling and !self.alternate) {
+            } else if (self.virtualViewport() and !self.alternate) {
                 if (point.source_version) |version| if (version != self.revision) return error.StaleProjection;
                 native_point.row += if (point.space == .viewport) @as(u32, @intCast(self.top)) else 0;
                 native_point.space = .screen;
@@ -1207,7 +1302,7 @@ pub const Document = struct {
         const self = try checked(raw, binding);
         if (!self.enabled or self.alternate) {
             var position = (try self.raw.resolveAnchor(anchor)) orelse return null;
-            if (self.pixel_scrolling and !self.alternate) position.source_version = if (position.source_version == self.source_version) self.revision else self.revision +| 1;
+            if (self.virtualViewport() and !self.alternate) position.source_version = if (position.source_version == self.source_version) self.revision else self.revision +| 1;
             return position;
         }
         const p = try self.find(anchor) orelse return null;
@@ -2146,4 +2241,75 @@ test "builtin_records transfer progress replaces its pending receipt until real 
     try std.testing.expectEqual(State.success, document.records.items[0].state);
     try std.testing.expectEqual(@as(usize, 1), document.records.items.len);
     try std.testing.expectError(error.CommandAlreadyCompleted, document.finish(source.owner, id, .pending, "旧进度"));
+}
+
+test "builtin_records horizontal inline padding protects wrapped commands and long results from card borders" {
+    const a = std.testing.allocator;
+    const Adapter = @import("../vt/ghostty_adapter.zig").Adapter;
+    var adapter = try Adapter.init(a, 12, 40);
+    defer adapter.destroy();
+    _ = try adapter.feed("prompt% ");
+    var source: @import("terminal_document_source.zig").Source = .{ .adapter = &adapter, .owner = .{ .session_id = @fromBackingInt(9) } };
+    var document = Document.init(a, source.service(), source.owner);
+    defer document.deinit();
+    const id = try document.begin("@up cluskit-0.1.1-acceptance-81.20261229+workspace722e33ed28aa.x86_64.run", 1798526200000);
+    try document.finish(source.owner, id, .success, "已完成 · 上传 · 378.0 MiB / 378.0 MiB · 100% · 非常长的一段结果用于验证右侧内边距\n远程目录：/home/yanta/very/long/path/to/verify/wrapping");
+    var snap = try document.service().snapshot(a);
+    defer snap.deinit(a);
+    const grid_width = @as(f32, @floatFromInt(snap.projection.cols)) * document.cell_width;
+    var command_lines: usize = 0;
+    var result_lines: usize = 0;
+    for (snap.projection.visible_rows) |row| {
+        if (row.application_record_id == 0) continue;
+        const cells = snap.projection.cells[row.cell_start..][0..row.cell_count];
+        var first_col: ?usize = null;
+        var last_end_col: usize = 0;
+        for (cells, 0..) |cell, col| {
+            if (cell.grapheme_len == 0) continue;
+            if (first_col == null) first_col = col;
+            const span: usize = if (cell.width == .wide_lead) 2 else 1;
+            last_end_col = @max(last_end_col, col + span);
+        }
+        const start_col = first_col orelse continue;
+        const start_x = row.presentation.shift_x + @as(f32, @floatFromInt(start_col)) * document.cell_width;
+        const end_x = row.presentation.shift_x + @as(f32, @floatFromInt(last_end_col)) * document.cell_width;
+        if (row.application_kind == 1) {
+            const expected_left = if (row.id[1] == 0) record_geometry.command_inset else record_geometry.padding_inline;
+            try std.testing.expectApproxEqAbs(expected_left, start_x, 0.01);
+            command_lines += 1;
+        } else {
+            try std.testing.expectApproxEqAbs(record_geometry.result_inset, start_x, 0.01);
+            result_lines += 1;
+        }
+        try std.testing.expect(end_x <= grid_width - record_geometry.padding_inline + 0.01);
+    }
+    try std.testing.expect(command_lines >= 2);
+    try std.testing.expect(result_lines >= 2);
+
+    // Narrow pane hides the marker but still keeps inline padding on both sides.
+    try adapter.resize(14, 40);
+    try document.service().scroll(.top);
+    var narrow = try document.service().snapshot(a);
+    defer narrow.deinit(a);
+    const narrow_width = @as(f32, @floatFromInt(narrow.projection.cols)) * document.cell_width;
+    try std.testing.expect(!document.showCommandMarker(narrow.projection.cols));
+    var saw_narrow_header = false;
+    for (narrow.projection.visible_rows) |row| {
+        if (row.application_kind == 1 and row.id[1] == 0) {
+            const cells = narrow.projection.cells[row.cell_start..][0..row.cell_count];
+            var first_col: ?usize = null;
+            var last_end_col: usize = 0;
+            for (cells, 0..) |cell, col| {
+                if (cell.grapheme_len == 0) continue;
+                if (first_col == null) first_col = col;
+                last_end_col = @max(last_end_col, col + (if (cell.width == .wide_lead) @as(usize, 2) else 1));
+            }
+            const start_x = row.presentation.shift_x + @as(f32, @floatFromInt(first_col.?)) * document.cell_width;
+            const end_x = row.presentation.shift_x + @as(f32, @floatFromInt(last_end_col)) * document.cell_width;
+            try std.testing.expectApproxEqAbs(record_geometry.padding_inline, start_x, 0.01);
+            try std.testing.expect(end_x <= narrow_width - record_geometry.padding_inline + 0.01);
+            saw_narrow_header = true;
+        }
+    }
+    try std.testing.expect(saw_narrow_header);
 }

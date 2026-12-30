@@ -15,6 +15,7 @@ pub const Props = struct {
     detail_content: ?*ui.Node = null,
     copy_detail: bool = true,
     phase: events.Phase,
+    tone: ?@import("ai_step_disclosure.zig").Tone = null,
     elapsed_ms: u64,
     show_elapsed: bool = true,
     expanded: *bool,
@@ -68,13 +69,12 @@ const State = struct {
         const text = try projectHeader(self.cx.allocator, props);
         defer self.cx.allocator.free(text);
         try setText(self.cx, self.projection, text);
-        const palette = theme.current();
-        self.projection.setTextColor(if (props.phase == .failed or props.phase == .rejected) palette.warn else palette.fg_2);
-        _ = self.indicator.activity.setTint(switch (props.phase) {
-            .succeeded => palette.ok,
-            .failed, .rejected => palette.warn,
-            else => palette.fg_2,
-        });
+        const disclosure = @import("ai_step_disclosure.zig");
+        const tone = props.tone orelse disclosure.phaseTone(props.phase);
+        self.projection.setTextColor(disclosure.statusColor(tone));
+        disclosure.bindStatusColor(self.projection, tone);
+        _ = self.indicator.activity.setTint(disclosure.iconColor(tone));
+        disclosure.bindIconColor(self.indicator.activity, tone);
         if (props.expanded.* or props.copy_detail) try setText(self.cx, self.detail_text, self.props.detail);
         self.clock.setDisplay(if (props.show_elapsed) .flex else .none);
         var buffer: [32]u8 = undefined;
@@ -154,11 +154,10 @@ pub fn mountRetained(cx: *ui.Cx, scope: *ui.Scope, props: Props) !Result {
     header.meta.ownership.meta.test_id = "ai.step.header";
     for (header.children.items) |child| child.setDisplay(.none);
     const palette = theme.current();
-    const indicator = try @import("ai_step_disclosure.zig").Indicator.mount(cx, scope, header, props.tool_name, switch (props.phase) {
-        .succeeded => palette.ok,
-        .failed, .rejected => palette.warn,
-        else => palette.fg_2,
-    }, props.expanded.*, "ai.step.status", "ai.step.disclosure");
+    const disclosure_ui = @import("ai_step_disclosure.zig");
+    const tone = props.tone orelse disclosure_ui.phaseTone(props.phase);
+    const indicator = try disclosure_ui.Indicator.mount(cx, scope, header, props.tool_name, disclosure_ui.iconColor(tone), props.expanded.*, "ai.step.status", "ai.step.disclosure");
+    disclosure_ui.bindIconColor(indicator.activity, tone);
     const action_title = if (props.tool_name) |name| try @import("ai_tool_titles.zig").action(cx.allocator, name, props.tool_arguments orelse props.projection) else try cx.allocator.dupe(u8, props.title);
     defer cx.allocator.free(action_title);
     const title_value = try scope.createText(action_title, .{});
@@ -173,7 +172,8 @@ pub fn mountRetained(cx: *ui.Cx, scope: *ui.Scope, props: Props) !Result {
     const projected = try projectHeader(cx.allocator, props);
     defer cx.allocator.free(projected);
     // The actual zenit text builder copies this temporary into node ownership.
-    const projection = try ui.text(cx, projected, .{ .font_size = 10.5, .line_height = 16.0 / 10.5, .color = if (props.phase == .failed or props.phase == .rejected) palette.warn else palette.fg_2, .text_overflow = .ellipsis });
+    const projection = try ui.text(cx, projected, .{ .font_size = 10.5, .line_height = 16.0 / 10.5, .color = disclosure_ui.statusColor(tone), .text_overflow = .ellipsis });
+    disclosure_ui.bindStatusColor(projection, tone);
     projection.setStyleInline(cx.allocator, S.headerSummary(cx.tokens));
     projection.meta.ownership.meta.test_id = "ai.step.projection";
     try header.appendChild(cx.allocator, projection);

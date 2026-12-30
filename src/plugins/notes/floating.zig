@@ -11,11 +11,31 @@ const input = @import("../../ui/floating_input.zig");
 const theme = @import("../../ui/app_theme.zig");
 const motion = @import("../../ui/layout_motion.zig");
 const plugin = @import("plugin.zig");
+const model = @import("model.zig");
 const notes_view = @import("view.zig");
 const S = @import("styles.zig");
 
 pub fn panelWidth(window_width: f32, available_width: f32) f32 {
     return @max(0, @min(window_width * (2.0 / 3.0), available_width));
+}
+
+/// Independent left-extending sidebar card geometry. The document floating
+/// card stays completely fixed at `doc_left`; when there is room to its left,
+/// the sidebar extends outward across `gap`, and on ultra-narrow windows it
+/// clamps to `outer_left` without moving or resizing the document card.
+pub fn sidebarRect(
+    doc_left: f32,
+    doc_top: f32,
+    doc_h: f32,
+    viewport_w: f32,
+    outer_left: f32,
+    gap: f32,
+    desired_w: f32,
+) ui.ComputedRect {
+    const max_w = @max(200.0, viewport_w - 2.0 * outer_left);
+    const w = std.math.clamp(desired_w, 200.0, @min(320.0, max_w));
+    const x = @max(outer_left, doc_left - gap - w);
+    return .{ .x = x, .y = doc_top, .w = w, .h = @max(0, doc_h) };
 }
 
 pub const View = struct {
@@ -24,6 +44,8 @@ pub const View = struct {
     parent: *ui.Node,
     clip: *ui.Node,
     root: *ui.Node,
+    sidebar_root: *ui.Node,
+    sidebar_slot: *ui.Node,
     title: *ui.Node,
     title_icon: *ui.Node,
     header: *ui.Node,
@@ -36,6 +58,7 @@ pub const View = struct {
     content: *ui.Node,
     header_slots: notes_view.FloatingHeader,
     surface: *Surface = undefined,
+    sidebar_surface: *Surface = undefined,
     detached: ?Workspace.MountedPlugin = null,
     detached_visible: bool = false,
     floated_tab: ?@FieldType(SessionTab, "id") = null,
@@ -43,10 +66,19 @@ pub const View = struct {
     want_tab: bool = false,
     focus_on_reveal: ?SessionHandle = null,
     pending_source: ?@import("queries.zig").SourceRef = null,
+    pending_note: ?model.NoteKey = null,
     frame: struct { x: f32 = 0, y: f32 = 0, w: f32 = 0, h: f32 = 0 } = .{},
+    sidebar_frame: struct { x: f32 = 0, y: f32 = 0, w: f32 = 0, h: f32 = 0 } = .{},
+    sidebar_width: f32 = S.directory_width,
+    sidebar_drag_start_width: f32 = S.directory_width,
     theme_version: u32,
     reveal: motion.Reveal = .{ .enter_ms = 230, .exit_ms = 170 },
+    motion_active: bool = false,
     closing_animation: bool = false,
+    sidebar_reveal: motion.Reveal = .{ .enter_ms = 180, .exit_ms = 140 },
+    sidebar_motion_active: bool = false,
+    sidebar_closing: bool = false,
+    web_header_merged: bool = false,
 
     pub fn mount(workspace: *Workspace, scope: *ui.Scope, parent: *ui.Node) !*View {
         const cx = workspace.cx;
@@ -99,7 +131,9 @@ pub const View = struct {
         breadcrumb.meta.ownership.meta.test_id = "notes.floating.breadcrumb";
         try breadcrumb.children.ensureUnusedCapacity(cx.allocator, 4);
         try header_row.appendChild(cx.allocator, breadcrumb);
-        const title_icon = try ui.iconTint(cx, ui.icons.notebook, colors.accent, .{ .width = .{ .px = S.floating_header_icon_size }, .height = .{ .px = S.floating_header_icon_size }, .flex_shrink = 0 });
+        const session_icon = @import("../../ui/session_icon.zig");
+        const title_icon = try ui.iconTint(cx, session_icon.notes(), ui.Color.WHITE, .{ .width = .{ .px = S.floating_header_icon_size }, .height = .{ .px = S.floating_header_icon_size }, .flex_shrink = 0 });
+        session_icon.refreshHostTint(title_icon);
         try breadcrumb.appendChild(cx.allocator, title_icon);
         const title = try ui.text(cx, "我的笔记", .{ .font_size = 13, .font_weight = 500, .color = colors.fg_2, .selectable = false });
         title.meta.ownership.meta.test_id = "notes.floating.title";
@@ -146,12 +180,41 @@ pub const View = struct {
         input.protect(cx, actions);
         const content = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .min_height = 0 }, .{});
         try root.appendChild(cx.allocator, content);
+        const sidebar_root = try ui.box(cx, .{
+            .position = .absolute,
+            .display = .none,
+            .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 } },
+            .width = .{ .px = 0 },
+            .height = .{ .px = 0 },
+            .direction = .column,
+            .hit_behavior = .@"opaque",
+            .overflow = .hidden,
+        }, .{});
+        sidebar_root.setStyleInline(cx.allocator, S.floatingSurface());
+        @import("../../ui/layer_materials.zig").card(sidebar_root, .overlay);
+        sidebar_root.meta.ownership.meta.test_id = "notes.floating.sidebar";
+        const sidebar_slot = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .min_height = 0 }, .{});
+        sidebar_slot.meta.ownership.meta.test_id = "notes.floating.sidebar.web";
+        try sidebar_root.appendChild(cx.allocator, sidebar_slot);
+        const sidebar_grip = try ui.box(cx, .{
+            .position = .absolute,
+            .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 }, .bottom = .{ .px = 0 } },
+            .width = .{ .px = 5 },
+            .height = .fill(),
+            .cursor = .ew_resize,
+            .hit_behavior = .@"opaque",
+            .z_index = 4,
+        }, .{});
+        sidebar_grip.meta.ownership.meta.test_id = "notes.floating.sidebar.resize";
+        try sidebar_root.appendChild(cx.allocator, sidebar_grip);
         const self = try scope.createState(View, .{
             .cx = cx,
             .workspace = workspace,
             .parent = parent,
             .clip = clip,
             .root = root,
+            .sidebar_root = sidebar_root,
+            .sidebar_slot = sidebar_slot,
             .title = title,
             .title_icon = title_icon,
             .header = header,
@@ -160,9 +223,22 @@ pub const View = struct {
             .window_tools = window_tools,
             .more = more,
             .content = content,
-            .header_slots = .{ .breadcrumb = breadcrumb, .separator = separator, .editing = editing, .document = document_tools, .directory = directory_tools, .panel_root = root, .compact_actions = actions },
+            .header_slots = .{
+                .breadcrumb = breadcrumb,
+                .separator = separator,
+                .editing = editing,
+                .document = document_tools,
+                .directory = directory_tools,
+                .panel_root = root,
+                .sidebar_root = sidebar_root,
+                .sidebar_slot = sidebar_slot,
+                .sidebar_grip = sidebar_grip,
+                .compact_actions = actions,
+            },
             .theme_version = cx.theme_version,
         });
+        _ = try ui.interaction.drag.Binding.attach(scope, cx, sidebar_grip, .{ .axis = .horizontal, .activation_distance = 1, .active_cursor = .ew_resize }, View.resizeSidebar, self);
+        self.header_slots.open_in_tab = cx.on(View, self, requestTab);
         const expand = try ui.widgets.Button(.{ .a11y_label = "展开笔记工具", .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.ellipsis, .icon_size = @as(f32, 16), .base_style = S.tool(), .on_click = cx.on(View, self, expandTools) }).mount(scope, cx);
         expand.meta.ownership.meta.test_id = "notes.floating.expand";
         expand.setPointerDownFocus(.preserve);
@@ -182,13 +258,35 @@ pub const View = struct {
         try close_hint.trigger.appendChild(cx.allocator, close);
         try window_tools.appendChild(cx.allocator, close_hint.wrapper);
         input.protect(cx, root);
+        input.protect(cx, sidebar_root);
         try clip.appendChild(cx.allocator, root);
         self.surface = try Surface.mount(cx, scope, clip, .{ .coverage = root });
+        self.sidebar_surface = try Surface.mount(cx, scope, sidebar_root, .{ .coverage = sidebar_root });
         try parent.appendChild(cx.allocator, clip);
+        try parent.appendChild(cx.allocator, sidebar_root);
         self.reveal.snap(cx, false);
+        self.sidebar_reveal.snap(cx, false);
         workspace.notes_float_surface = root;
+        workspace.notes_float_sidebar = sidebar_root;
         workspace.dismiss_notes_float = cx.on(View, self, dismissOnContentPress);
         return self;
+    }
+
+    fn resizeSidebar(event: ui.interaction.drag.Event, raw: *anyopaque) void {
+        const self: *View = @ptrCast(@alignCast(raw));
+        switch (event.phase) {
+            .start => {
+                self.sidebar_drag_start_width = self.sidebar_width;
+            },
+            .move, .end => {
+                self.sidebar_width = std.math.clamp(self.sidebar_drag_start_width - event.delta.x, 200.0, 320.0);
+                self.cx.requestRedraw();
+            },
+            .cancel => {
+                self.sidebar_width = self.sidebar_drag_start_width;
+                self.cx.requestRedraw();
+            },
+        }
     }
 
     pub fn tab(self: *View) ?*SessionTab {
@@ -234,6 +332,25 @@ pub const View = struct {
             const active_notes = if (self.tab()) |candidate| self.isActive(candidate) else false;
             if (!active_notes) self.want_visible = true;
         } else try self.openTab(host);
+        self.cx.requestRedraw();
+    }
+
+    pub fn openNoteInTab(self: *View, host: *ApplicationHost, key: model.NoteKey) !void {
+        self.pending_note = key;
+        if (self.detached != null) {
+            self.requestTab();
+        } else if (self.tab()) |existing| {
+            if (existing.plugin_floating_root != null) {
+                self.hide();
+            }
+            self.workspace.activateTabId(existing.tab_id);
+            if (existing.plugin_renderer) |renderer| {
+                if (notes_view.openNote(renderer, key)) self.pending_note = null;
+                _ = notes_view.focus(renderer);
+            }
+        } else {
+            try self.openTab(host);
+        }
         self.cx.requestRedraw();
     }
 
@@ -294,27 +411,48 @@ pub const View = struct {
     }
 
     pub fn dismissOnOutsidePress(self: *View, target: *ui.Node) void {
-        if (self.clip.style.display == .none or input.containsPress(self.cx, self.root, target)) return;
+        if (self.clip.style.display == .none or
+            input.containsPress(self.cx, self.root, target) or
+            input.containsPress(self.cx, self.sidebar_root, target)) return;
         const in_history = if (self.workspace.history_card_host) |host| target.isDescendantOf(host) else false;
-        if (target.isDescendantOf(self.workspace.terminal_area) or in_history) self.dismissOnContentPress();
+        const in_sidebar = if (self.workspace.sidebar_chrome) |sidebar|
+            !target.isDescendantOf(sidebar.window_controls) and input.containsPress(self.cx, sidebar.root, target)
+        else
+            target.isDescendantOf(self.workspace.sidebar_list);
+        if (target.isDescendantOf(self.workspace.terminal_area) or in_history or in_sidebar) self.dismissOnContentPress();
     }
 
     fn dismissOnContentPress(self: *View) void {
         if (self.workspace.notes_window_visible and self.clip.style.display != .none) self.requestHide();
     }
 
-    pub fn focused(self: *View) ?contract.RendererInstance {
-        if (!self.workspace.notes_window_visible or self.clip.style.display == .none) return null;
-        const node = self.cx.focus_manager.getFocused() orelse return null;
-        if (!input.containsPress(self.cx, self.root, node)) return null;
+    fn activeInstance(self: *View) ?contract.RendererInstance {
         if (self.detached) |mounted| return mounted.instance;
         const id = self.floated_tab orelse return null;
         const candidate = self.workspace.sessionTab(id) orelse return null;
         return candidate.plugin_renderer;
     }
 
+    pub fn isVisible(self: *const View) bool {
+        return self.workspace.notes_window_visible and self.clip.style.display != .none and !self.closing_animation;
+    }
+
+    pub fn focused(self: *View) ?contract.RendererInstance {
+        if (!self.workspace.notes_window_visible or self.clip.style.display == .none) return null;
+        const instance = self.activeInstance() orelse return null;
+        if (notes_view.hasNativeFocus(instance)) return instance;
+        const node = self.cx.focus_manager.getFocused() orelse return null;
+        if (!input.containsPress(self.cx, self.root, node) and !input.containsPress(self.cx, self.sidebar_root, node)) return null;
+        return instance;
+    }
+
     pub fn escape(self: *View) bool {
-        if (self.focused() == null) return false;
+        const instance = self.focused() orelse return false;
+        if (notes_view.isFloatingSidebarOpen(instance)) {
+            notes_view.setFloatingSidebarOpen(instance, false);
+            _ = notes_view.focus(instance);
+            return true;
+        }
         self.requestHide();
         return true;
     }
@@ -438,18 +576,112 @@ pub const View = struct {
             }
             if (self.want_tab) self.cx.requestRedraw();
         }
+        if (changed) _ = self.syncFrame();
         if (self.clip.style.display != .none and self.want_visible) {
             const frame = self.reveal.step(self.cx, true);
-            self.applyMotion(frame);
+            if (frame.moving or self.motion_active) {
+                self.applyMotion(frame);
+                self.motion_active = frame.moving;
+            }
+            if (self.syncSidebar()) changed = true;
         }
         return changed;
     }
 
+    fn setWebHeaderMerged(self: *View, merged: bool) bool {
+        if (self.web_header_merged == merged) return false;
+        self.web_header_merged = merged;
+        self.header.setDisplay(if (merged) .none else .flex);
+        return true;
+    }
+
+    fn syncSidebar(self: *View) bool {
+        var changed = false;
+        const instance = self.activeInstance();
+        const want_sidebar = self.want_visible and !self.closing_animation and self.clip.style.display != .none and
+            if (instance) |inst| notes_view.isFloatingSidebarOpen(inst) else false;
+        if (want_sidebar) {
+            if (self.sidebar_closing) {
+                self.sidebar_closing = false;
+                self.sidebar_root.setHitTestVisible(true);
+            }
+            if (self.sidebar_root.style.display == .none) {
+                self.sidebar_root.setDisplay(.flex);
+                self.sidebar_root.setHitTestVisible(true);
+                self.sidebar_surface.activate();
+                changed = true;
+            } else if (self.surface.handle != null) {
+                if (self.sidebar_surface.handle == null or self.sidebar_root.style.z_index() <= self.clip.style.z_index()) {
+                    self.sidebar_surface.activate();
+                }
+            }
+            const frame = self.sidebar_reveal.step(self.cx, true);
+            if (frame.moving or self.sidebar_motion_active) {
+                self.applySidebarMotion(frame);
+                self.sidebar_motion_active = frame.moving;
+                if (frame.moving) changed = true;
+            }
+        } else if (self.sidebar_root.style.display != .none) {
+            if (!self.sidebar_closing) {
+                self.sidebar_closing = true;
+                self.sidebar_motion_active = true;
+                self.sidebar_surface.deactivate();
+                self.sidebar_root.setHitTestVisible(false);
+            }
+            const frame = self.sidebar_reveal.step(self.cx, false);
+            if (frame.moving) {
+                self.applySidebarMotion(frame);
+                changed = true;
+            } else {
+                self.hideSidebarImmediate();
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    fn forwardSidebarMotion(self: *View, m: notes_view.FloatingMotion) void {
+        if (self.floated_tab) |id| {
+            if (self.workspace.sessionTab(id)) |candidate| {
+                if (candidate.plugin_renderer) |instance| notes_view.setFloatingSidebarMotion(instance, m);
+            }
+        } else if (self.detached) |mounted| {
+            notes_view.setFloatingSidebarMotion(mounted.instance, m);
+        }
+    }
+
+    fn applySidebarMotion(self: *View, frame: motion.Reveal.Frame) void {
+        const reduced = motion.reduced(self.cx);
+        const slide_px: f32 = if (reduced) 0 else 12.0;
+        const scale: f32 = if (reduced) 1 else 0.985 + 0.015 * frame.eased;
+        const tx = (1 - frame.eased) * slide_px;
+        motion.applyCompositeMotion(self.sidebar_root, self.cx.allocator, frame.eased, tx, 0, scale, frame.moving);
+        self.forwardSidebarMotion(.{
+            .opacity = frame.eased,
+            .translate_x = tx,
+            .scale = scale,
+            .active = @intFromBool(frame.moving),
+        });
+    }
+
+    fn hideSidebarImmediate(self: *View) void {
+        self.sidebar_closing = false;
+        self.sidebar_motion_active = false;
+        self.sidebar_reveal.snap(self.cx, false);
+        self.sidebar_surface.deactivate();
+        motion.applyCompositeMotion(self.sidebar_root, self.cx.allocator, 1, 0, 0, 1, false);
+        self.forwardSidebarMotion(.{});
+        self.sidebar_root.setDisplay(.none);
+    }
+
     fn syncFrame(self: *View) bool {
         var changed = false;
-        const slot = self.workspace.terminal_area.globalRect();
+        const slot = (self.workspace.content_stack orelse self.workspace.terminal_area).globalRect();
         const parent = self.parent.globalRect();
-        const width = panelWidth(self.cx.viewport.width, slot.w);
+        const instance = self.activeInstance();
+        const uses_web = if (instance) |inst| notes_view.usesWebEditor(inst) else false;
+        if (self.setWebHeaderMerged(uses_web)) changed = true;
+        const doc_width = panelWidth(self.cx.viewport.width, slot.w);
         const frame: @TypeOf(self.frame) = .{ .x = slot.x - parent.x, .y = slot.y - parent.y, .w = slot.w, .h = slot.h };
         if (!std.meta.eql(frame, self.frame)) {
             self.frame = frame;
@@ -460,10 +692,25 @@ pub const View = struct {
             });
             changed = true;
         }
-        if (!std.meta.eql(self.root.style.width, ui.Sizing{ .px = width })) {
-            self.root.setStyle(self.cx.allocator, .width, .{ .px = width });
+        if (!std.meta.eql(self.root.style.width, ui.Sizing{ .px = doc_width })) {
+            self.root.setStyle(self.cx.allocator, .width, .{ .px = doc_width });
             changed = true;
         }
+        const doc_right = frame.x + frame.w;
+        const doc_left = doc_right - doc_width;
+        const metrics = S.shell_styles.layoutMetrics();
+        const srect = sidebarRect(doc_left, frame.y, frame.h, self.cx.viewport.width, metrics.outer, metrics.gap, self.sidebar_width);
+        const sframe: @TypeOf(self.sidebar_frame) = .{ .x = srect.x, .y = srect.y, .w = srect.w, .h = srect.h };
+        if (!std.meta.eql(sframe, self.sidebar_frame)) {
+            self.sidebar_frame = sframe;
+            self.sidebar_root.setStyleInline(self.cx.allocator, .{
+                .inset = .{ .left = .{ .px = sframe.x }, .top = .{ .px = sframe.y } },
+                .width = .{ .px = sframe.w },
+                .height = .{ .px = sframe.h },
+            });
+            changed = true;
+        }
+        const width = doc_width;
         const compact = width < S.floating_header_compact_width;
         const compact_changed = self.compact_tools != compact;
         const more_width = S.floating_island_height;
@@ -533,9 +780,10 @@ pub const View = struct {
             self.theme_version = self.cx.theme_version;
             const colors = theme.current();
             self.root.setStyleInline(self.cx.allocator, S.floatingSurface());
+            self.sidebar_root.setStyleInline(self.cx.allocator, S.floatingSurface());
             self.header.setStyleInline(self.cx.allocator, S.floatingHeader());
             self.title.setTextColor(colors.fg_2);
-            _ = self.title_icon.setTint(colors.accent);
+            @import("../../ui/session_icon.zig").refreshHostTint(self.title_icon);
             // Flat header controls: the shell owns the only glass plate.
             for ([_]struct { node: *ui.Node, style: ui.BoxStyle }{
                 .{ .node = breadcrumb, .style = S.floatingIsland() },
@@ -550,6 +798,13 @@ pub const View = struct {
     }
 
     fn deliverSource(self: *View) void {
+        if (self.pending_note) |key| {
+            if (self.tab()) |candidate| {
+                if (candidate.plugin_renderer) |renderer| {
+                    if (notes_view.openNote(renderer, key)) self.pending_note = null;
+                }
+            }
+        }
         const source = self.pending_source orelse return;
         const instance: ?contract.RendererInstance = if (self.detached_visible)
             self.detached.?.instance
@@ -566,7 +821,10 @@ pub const View = struct {
 
     fn beginClosing(self: *View) void {
         const restore = self.focused() != null;
+        if (self.activeInstance()) |inst| notes_view.setFloatingSidebarOpen(inst, false);
+        self.hideSidebarImmediate();
         self.closing_animation = true;
+        self.motion_active = true;
         self.surface.deactivate();
         self.root.setHitTestVisible(false);
         self.setDetachedVisibility(false);
@@ -603,11 +861,15 @@ pub const View = struct {
 
     pub fn hide(self: *View) void {
         const restore = self.focused() != null;
+        if (self.activeInstance()) |inst| notes_view.setFloatingSidebarOpen(inst, false);
+        self.hideSidebarImmediate();
         self.want_visible = false;
         self.tools_expanded = false;
         self.focus_on_reveal = null;
         self.closing_animation = false;
+        self.motion_active = false;
         self.reveal.snap(self.cx, false);
+        _ = self.setWebHeaderMerged(false);
         motion.applyCompositeMotion(self.root, self.cx.allocator, 1, 0, 0, 1, false);
         self.forwardMotion(.{});
         self.setDisplay(false);
@@ -647,7 +909,7 @@ pub const View = struct {
             self.focus_on_reveal = null;
             _ = self.focusOwner(host, owner);
         }
-        if (self.want_visible or self.want_tab or self.pending_source != null) self.cx.requestRedraw();
+        if (self.want_visible or self.want_tab or self.pending_source != null or self.pending_note != null) self.cx.requestRedraw();
     }
 
     pub fn advanceBackgroundWork(self: *View) void {
@@ -677,4 +939,22 @@ test "notes floating width follows the entire window and clamps to the connectio
     try std.testing.expectApproxEqAbs(@as(f32, 960), panelWidth(1440, 1154), 0.001);
     try std.testing.expectApproxEqAbs(@as(f32, 573.333), panelWidth(860, 592), 0.001);
     try std.testing.expectApproxEqAbs(@as(f32, 500), panelWidth(860, 500), 0.001);
+}
+
+test "notes floating sidebar extends leftward without moving the document card and clamps on narrow viewports" {
+    const wide = sidebarRect(474, 40, 854, 1440, 6, 8, 240);
+    try std.testing.expectApproxEqAbs(@as(f32, 226), wide.x, 0.001);
+    try std.testing.expectApproxEqAbs(@as(f32, 240), wide.w, 0.001);
+    try std.testing.expectApproxEqAbs(@as(f32, 474 - 8), wide.x + wide.w, 0.001);
+    try std.testing.expectApproxEqAbs(@as(f32, 40), wide.y, 0.001);
+    try std.testing.expectApproxEqAbs(@as(f32, 854), wide.h, 0.001);
+
+    const medium = sidebarRect(335, 40, 720, 1024, 6, 8, 238);
+    try std.testing.expectApproxEqAbs(@as(f32, 89), medium.x, 0.001);
+    try std.testing.expectApproxEqAbs(@as(f32, 238), medium.w, 0.001);
+    try std.testing.expectApproxEqAbs(@as(f32, 335 - 8), medium.x + medium.w, 0.001);
+
+    const narrow = sidebarRect(227, 40, 500, 700, 6, 8, 240);
+    try std.testing.expectApproxEqAbs(@as(f32, 6), narrow.x, 0.001);
+    try std.testing.expectApproxEqAbs(@as(f32, 240), narrow.w, 0.001);
 }

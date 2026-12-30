@@ -51,14 +51,15 @@ try{
  await h.waitForServerReady();await h.resizeWindow(1100,800);const initial=await route();assert.equal(initial.pid,app.pid);assert.equal(initial.app_version,'0.3.0-rc1');run('codesign',['--verify','--deep','--strict',target]);report.checks.push('Starting the real signed app and applying its Dock icon leaves the installed bundle signature valid');
  await click('workspace.empty.local');await visible('terminal.surface');await click('ai.strip');await click('ai.prompt');await h.type_('DRAFT_BEFORE_FULL_UPDATE');
  await route('fixture_feed',{envelope,archive});await route('open');
- await h.waitFor(async()=> (await route()).update_state===2||null,15000);assert((await text('update.primary')).includes('下载更新'));await click('update.primary');
+ await h.waitFor(async()=> (await route()).update_state===2||null,15000);await visible('settings.updates.inline_state');assert((await text('settings.updates.open')).includes('下载更新'));await click('settings.updates.open');
  const download=await h.waitFor(async()=>{const s=await route();assert.notEqual(s.update_state,10,JSON.stringify(s));return s.received>0?s:null;},15000);report.download=download;await cap('01-downloaded-bytes');
  await h.waitFor(async()=>{const s=await route();assert.notEqual(s.update_state,10,JSON.stringify(s));return s.update_state===5?s:null;},30000);await cap('02-verified');
  report.checks.push('UI fetched the signed manifest and streamed the actual ZIP through NSURLSession; size, SHA256, Ed25519 signature, archive and signed app validation passed');
- await click('update.primary');await h.waitFor(async()=> (await route()).can_force||null);
+ await click('settings.updates.open');await visible('update.modal');await h.waitFor(async()=> (await route()).can_force||null);
  if(force){await click('update.primary');await h.waitFor(async()=> (await route()).phase==='confirm'||null);assert.equal((await route()).allow_unsaved,true);await cap('03-force-install-confirm');await click('update.primary');}
  else{
  await click('update.cancel');
+ if((await h.query('settings.close')).some(shown))await click('settings.close');
  await click('ai.session.new');await click('ai.session.close.accept');await h.mouseMove(1,1);await click('ai.sessions');
  const menu=await visible('ai.sessions.menu'),ids=[...new Set(flat([menu]).filter(shown).map(n=>n.test_id??'').filter(id=>/^ai.session.delete.\d+$/.test(id)))];assert(ids.length>0);
  for(const [i,id] of ids.entries()){await click(id);await click('ai.session.close.accept');await h.waitFor(async()=>!(await h.query(id)).some(shown)||null);if(i<ids.length-1){if(!(await h.query('ai.panel')).some(shown))await click('ai.strip');await click('ai.sessions');}}
@@ -80,7 +81,7 @@ try{
  const startup=await readJSON(join(txn!,'startup.request')),healthy=await readJSON(join(txn!,'healthy.request'));assert.equal(startup.pid,restarted.pid);assert.equal(healthy.pid,restarted.pid);assert.equal(healthy.version,'0.3.1');
  assert.equal(await readFile(join(data,'keep-user-data.txt'),'utf8'),'ISOLATED_USER_DATA_MUST_SURVIVE');
  const snapshot=await readJSON(join(txn!,'workspace.json'));assert.equal(snapshot.phase,'before-close');assert.equal(snapshot.windows[0].tabs.length,1);assert.equal(report.record.decision,'committed');
- await visible('toolbar.settings');await click('toolbar.settings');await click('settings.nav.updates');assert((await text('settings.updates.version')).includes('0.3.1'));await cap('04-restarted-real-app');
+ await visible('toolbar.settings');await click('toolbar.settings');await click('settings.nav.general');assert((await text('settings.updates.version')).includes('0.3.1'));await cap('04-restarted-real-app');
  const windows=await h.request('POST','/zerowork/windows',{action:'snapshot'});assert(windows.windows.length>0);assert(windows.windows[0].frame_count>0);
  report.checks.push(force?'Real unsent AI input triggered the explicit force confirmation; final force action proceeded through the real install coordinator':'Real AI draft was rejected once, then every listed AI conversation was deleted; normal install proceeded without force or stale blockers','Final UI confirmation saved a real one-tab workspace and closed its actual Local session','Independent signed helper committed installation, observed old process exit 0, backed up the old app and replaced the target with the signed 0.3.1 package','Helper automatically launched the full new ZeroWork main app; PID changed and startup/data-access/healthy handshake completed','New app answers file RPC, renders a native window and About page reports 0.3.1; test user data and pre-close snapshot remain intact');
  report.new_process=restarted;report.owner=owner;report.startup=startup;report.healthy=healthy;report.windows=windows;report.status='passed';finished=true;

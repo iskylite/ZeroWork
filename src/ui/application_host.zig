@@ -1218,6 +1218,33 @@ pub const ApplicationHost = struct {
         return snapshot;
     }
 
+    pub fn groupHasActiveLifecycle(self: *const ApplicationHost, group_id: u32) bool {
+        const owner: @import("../ai/tool_scope.zig").Owner = .{ .group = group_id };
+        for (self.lifecycle_supervisor.entries.items) |entry| {
+            if (@backingInt(entry.request.group.id) != group_id) continue;
+            switch (entry.snapshot.state) {
+                .queued, .prepared, .opening, .closing, .cleanup_pending, .failed_cleanup_pending => return true,
+                .ready => if (!entry.task_finished or entry.snapshot.retention_decision_pending or entry.close_requested) return true,
+                .closed, .failed, .cancelled => {},
+            }
+        }
+        for (self.deferred_closes.items) |close| {
+            if (!close.context.binding.eql(owner)) continue;
+            switch (close.snapshot.state) {
+                .accepted, .closing, .cleanup_pending => return true,
+                .closed, .cancelled_unsent => {},
+            }
+        }
+        for (self.reconnects.items) |receipt| {
+            if (!receipt.context.binding.eql(owner)) continue;
+            switch (receipt.state) {
+                .accepted, .connecting => return true,
+                .ready, .failed => {},
+            }
+        }
+        return false;
+    }
+
     pub fn querySessionClose(self: *ApplicationHost, operation: identity.HostOperationId, context: @import("../ai/host_tools.zig").Context) !DeferredCloseSnapshot {
         for (self.deferred_closes.items) |close| if (close.snapshot.operation_ref.eql(operation)) {
             if (!close.context.conversation_id.eql(context.conversation_id) or !close.context.task_id.eql(context.task_id)) return error.PermissionDenied;
@@ -1979,6 +2006,26 @@ pub const ApplicationHost = struct {
         return accepted;
     }
 
+    pub fn openExternalMarkdown(self: *ApplicationHost, abs_path: []const u8) !void {
+        if (self.workspace.shutting_down or self.windowClosePending()) return error.WorkspaceClosed;
+        const md_config = @import("../plugins/markdown_file/config.zig");
+        try md_config.validatePath(abs_path);
+        for (self.workspace.tabs.items) |tab| {
+            if (!std.mem.eql(u8, tab.plugin_protocol_id, md_config.protocol_id)) continue;
+            if (tab.closing) continue;
+            const env = self.sessions.connectionEnvelope(tab.content_owner.session) orelse continue;
+            const existing = md_config.decode(self.allocator, env.payload) catch continue;
+            defer self.allocator.free(existing);
+            if (std.mem.eql(u8, existing, abs_path)) {
+                self.workspace.activateTabId(tab.tab_id);
+                return;
+            }
+        }
+        const payload = try md_config.encode(self.allocator, abs_path);
+        defer self.allocator.free(payload);
+        _ = try self.openQuickContent(md_config.protocol_id, payload);
+    }
+
     pub fn openSingletonQuickContent(self: *ApplicationHost, protocol_id: []const u8, payload: []const u8) !void {
         if (self.workspace.shutting_down or self.windowClosePending()) return error.WorkspaceClosed;
         for (self.workspace.tabs.items) |tab| {
@@ -2325,6 +2372,10 @@ pub const ApplicationHost = struct {
     /// Stage a renderer in the destination Cx, atomically rebind its controller,
     /// then discard the source view. No create/reconnect or close is dispatched.
     pub fn transferPluginTo(self: *ApplicationHost, destination: *ApplicationHost, owner: identity.SessionHandle, new_context: @import("../host/host_context.zig").HostContext) !void {
+        _ = try self.transferPluginToAt(destination, owner, new_context, null);
+    }
+
+    pub fn transferPluginToAt(self: *ApplicationHost, destination: *ApplicationHost, owner: identity.SessionHandle, new_context: @import("../host/host_context.zig").HostContext, insert_index: ?usize) !identity.TabId {
         if (self == destination or self.domain != destination.domain) return error.InvalidTransferDestination;
         if (self.windowClosePending() or destination.windowClosePending() or destination.workspace.shutting_down) return error.WindowClosing;
         const original = (self.findHandle(owner) orelse return error.ContentNotAttached).*;
@@ -2339,10 +2390,13 @@ pub const ApplicationHost = struct {
         try destination.mappings.ensureUnusedCapacity(destination.allocator, 1);
         try destination.plugin_attempts.ensureUnusedCapacity(destination.allocator, 1);
         const connection = self.sessions.connectionEnvelope(owner) orelse return error.ConnectionUnavailable;
+        const src_tab = self.workspace.sessionTab(original.legacy_id).?;
         const new_id = try destination.workspace.createPluginSession(owner, connection, renderer.*);
         errdefer destination.workspace.discardTransferredPlugin(owner, new_id);
         const new_tab = destination.workspace.sessionTab(new_id).?;
-        new_tab.setTitle(self.workspace.sessionTab(original.legacy_id).?.titleSlice());
+        new_tab.setTitle(src_tab.titleSlice());
+        new_tab.tab_color = src_tab.tab_color;
+        destination.workspace.model.setTabName(new_tab.tab_id, src_tab.titleSlice()) catch {};
         try self.sessions.retargetAttached(owner, expected, .{ .target = destination.target(), .tab_id = new_tab.tab_id }, new_context);
         var moved = original;
         moved.legacy_id = new_id;
@@ -2359,6 +2413,85 @@ pub const ApplicationHost = struct {
             break;
         };
         self.workspace.discardTransferredPlugin(owner, original.legacy_id);
+        if (insert_index) |idx| destination.workspace.model.moveTabToVisibleIndex(new_tab.tab_id, idx) catch {};
+        destination.workspace.rebuildTabBar() catch {};
+        destination.workspace.rebuildSidebar() catch {};
+        return new_tab.tab_id;
+    }
+
+    pub fn transferLocalTo(self: *ApplicationHost, destination: *ApplicationHost, owner: identity.SessionHandle, insert_index: ?usize) !identity.TabId {
+        if (self == destination or self.domain != destination.domain) return error.InvalidTransferDestination;
+        if (self.windowClosePending() or destination.windowClosePending() or destination.workspace.shutting_down) return error.WindowClosing;
+        if (self.domain.operation_history.hasPending(owner)) return error.OwnerOperationPending;
+        const original = (self.findHandle(owner) orelse return error.ContentNotAttached).*;
+        if (original.process == null or original.waiting != null) return error.ContentTransferUnavailable;
+        const state = self.sessions.queryState(owner) orelse return error.UnknownSession;
+        if (state.lifecycle != .attached or state.target.window_id != self.window_id) return error.ContentNotAttached;
+        const expected = state.attachment orelse return error.ContentNotAttached;
+        if (destination.findHandle(owner) != null) return error.ContentAlreadyAttached;
+        const src_tab = self.workspace.sessionTab(original.legacy_id) orelse return error.UnknownSession;
+        if (!src_tab.local or src_tab.closing or src_tab.owned_pending) return error.ContentTransferUnavailable;
+        const binding = switch (self.sessions.queryService(owner, .terminal)) {
+            .available => |value| value,
+            else => return error.ServiceUnavailable,
+        };
+        if (!self.sessions.bindingIsLive(binding)) return error.StaleBinding;
+        const service = try original.process.?.terminalService(binding);
+        try destination.mappings.ensureUnusedCapacity(destination.allocator, 1);
+        const meta = self.workspace.captureTerminalMeta(src_tab);
+        const new_id = try destination.workspace.adoptTransferredLocalTab(owner, meta, service, insert_index);
+        errdefer destination.workspace.discardTransferredTerminal(owner, new_id);
+        const new_tab = destination.workspace.sessionTab(new_id).?;
+        try self.sessions.retargetBuiltinAttached(owner, expected, .{ .target = destination.target(), .tab_id = new_tab.tab_id });
+        var moved = original;
+        moved.legacy_id = new_id;
+        moved.legacy_generation = new_tab.generation;
+        moved.tab_id = new_tab.tab_id;
+        destination.mappings.appendAssumeCapacity(moved);
+        for (self.mappings.items, 0..) |entry, index| if (entry.handle.eql(owner)) {
+            _ = self.mappings.orderedRemove(index);
+            break;
+        };
+        self.workspace.discardTransferredTerminal(owner, original.legacy_id);
+        return new_tab.tab_id;
+    }
+
+    pub fn transferSshTo(self: *ApplicationHost, destination: *ApplicationHost, owner: identity.SessionHandle, insert_index: ?usize) !identity.TabId {
+        if (self == destination or self.domain != destination.domain) return error.InvalidTransferDestination;
+        if (self.windowClosePending() or destination.windowClosePending() or destination.workspace.shutting_down) return error.WindowClosing;
+        if (self.domain.operation_history.hasPending(owner)) return error.OwnerOperationPending;
+        const original = (self.findHandle(owner) orelse return error.ContentNotAttached).*;
+        if (original.waiting != null) return error.ContentTransferUnavailable;
+        const state = self.sessions.queryState(owner) orelse return error.UnknownSession;
+        if (state.lifecycle != .attached or state.target.window_id != self.window_id) return error.ContentNotAttached;
+        const expected = state.attachment orelse return error.ContentNotAttached;
+        if (destination.findHandle(owner) != null) return error.ContentAlreadyAttached;
+        const src_tab = self.workspace.sessionTab(original.legacy_id) orelse return error.UnknownSession;
+        if (src_tab.local or src_tab.plugin_renderer != null or src_tab.closing or src_tab.owned_pending) return error.ContentTransferUnavailable;
+        const runtime = src_tab.runtime orelse return error.ContentTransferUnavailable;
+        try destination.mappings.ensureUnusedCapacity(destination.allocator, 1);
+        const meta = self.workspace.captureTerminalMeta(src_tab);
+        var host_snapshot_copy: ?@import("session_lifecycle.zig").Snapshot(hosts.HostConfig) = null;
+        if (src_tab.host_snapshot) |snap| {
+            host_snapshot_copy = try @import("session_lifecycle.zig").Snapshot(hosts.HostConfig).init(destination.allocator, snap.value);
+        }
+        errdefer if (host_snapshot_copy) |*snap| snap.deinit();
+        const new_id = try destination.workspace.adoptTransferredSshTab(owner, runtime, meta, host_snapshot_copy, insert_index);
+        host_snapshot_copy = null;
+        errdefer destination.workspace.discardTransferredTerminal(owner, new_id);
+        const new_tab = destination.workspace.sessionTab(new_id).?;
+        try self.sessions.retargetBuiltinAttached(owner, expected, .{ .target = destination.target(), .tab_id = new_tab.tab_id });
+        var moved = original;
+        moved.legacy_id = new_id;
+        moved.legacy_generation = new_tab.generation;
+        moved.tab_id = new_tab.tab_id;
+        destination.mappings.appendAssumeCapacity(moved);
+        for (self.mappings.items, 0..) |entry, index| if (entry.handle.eql(owner)) {
+            _ = self.mappings.orderedRemove(index);
+            break;
+        };
+        self.workspace.discardTransferredTerminal(owner, original.legacy_id);
+        return new_tab.tab_id;
     }
 
     pub fn safeTick(self: *ApplicationHost) !bool {
@@ -2464,6 +2597,12 @@ pub const ApplicationHost = struct {
             try self.mappings.ensureUnusedCapacity(self.allocator, 1);
             const id = try self.workspace.createPluginSession(attempt.handle, connection, renderer.*);
             const tab = self.workspace.sessionTab(id).?;
+            if (std.mem.eql(u8, manifest.id, @import("../plugins/markdown_file/config.zig").protocol_id)) {
+                if (@import("../plugins/markdown_file/config.zig").decode(self.allocator, connection.payload)) |md_path| {
+                    defer self.allocator.free(md_path);
+                    self.workspace.setPluginTabPresentation(tab.tab_id, std.fs.path.basename(md_path), md_path);
+                } else |_| {}
+            }
             self.mappings.appendAssumeCapacity(.{ .handle = attempt.handle, .create_operation = attempt.operation, .legacy_id = id, .legacy_generation = tab.generation, .tab_id = tab.tab_id, .owner = tab.content_owner, .source = null, .ready_published = true, .attached_published = true });
             _ = try self.sessions.attached(attempt.handle, .{ .target = self.target(), .tab_id = tab.tab_id });
         }
@@ -5202,4 +5341,115 @@ test "unmounted plugin create failure and retry create failure report once only 
     try std.testing.expect(std.mem.indexOf(u8, spy_b.text(), "没有操作权限") != null);
     try std.testing.expect(app_b.mappings.items[0].failed_received);
     try std.testing.expect(retry.handle.session_id == mounted.handle.session_id and retry.handle.generation > mounted.handle.generation);
+}
+
+test "ApplicationHost groupHasActiveLifecycle distinguishes active operations from settled kept sessions" {
+    const a = std.testing.allocator;
+    var app: ApplicationHost = undefined;
+    app.lifecycle_supervisor = lifecycle.Supervisor.init(a);
+    defer app.lifecycle_supervisor.deinit();
+    app.deferred_closes = .empty;
+    defer app.deferred_closes.deinit(a);
+    app.reconnects = .empty;
+    defer app.reconnects.deinit(a);
+
+    const group_id: u32 = 7;
+    const other_group_id: u32 = 9;
+    const task = identity.TaskId.generate();
+    const ctx: @import("../ai/host_tools.zig").Context = .{
+        .conversation_id = identity.ConversationId.generate(),
+        .task_id = task,
+        .binding = .{ .group = group_id },
+        .binding_revision = 1,
+        .grant_revision = 1,
+    };
+    const handle: identity.SessionHandle = .{ .session_id = @fromBackingInt(11), .generation = 1 };
+
+    try std.testing.expect(!app.groupHasActiveLifecycle(group_id));
+
+    const open_op = identity.HostOperationId.generate();
+    _ = try app.lifecycle_supervisor.enqueue(.{
+        .operation_ref = open_op,
+        .context = ctx,
+        .group = .{ .id = @fromBackingInt(group_id) },
+        .source = .{ .session_id = @fromBackingInt(5), .generation = 1 },
+        .connection_policy = .new_only,
+        .retention = .keep,
+    });
+    const entry = app.lifecycle_supervisor.find(open_op).?;
+    entry.snapshot.session = handle;
+
+    // .queued, .opening, .closing -> active
+    try std.testing.expect(app.groupHasActiveLifecycle(group_id));
+    try std.testing.expect(!app.groupHasActiveLifecycle(other_group_id));
+    lifecycle.Supervisor.transition(entry, .opening, null);
+    try std.testing.expect(app.groupHasActiveLifecycle(group_id));
+    lifecycle.Supervisor.transition(entry, .closing, null);
+    try std.testing.expect(app.groupHasActiveLifecycle(group_id));
+
+    // .ready before finishTask -> active
+    lifecycle.Supervisor.transition(entry, .ready, null);
+    try std.testing.expect(app.groupHasActiveLifecycle(group_id));
+
+    // .ready after finishTask with .keep -> settled (not blocking)
+    _ = try app.lifecycle_supervisor.finishTask(task, .{
+        .provider_finished = true,
+        .pending_tool_slots = false,
+        .pending_approval = false,
+        .pending_dispatch = false,
+        .executions_settled = true,
+        .input_grants_released = true,
+        .cleanup_transferred = true,
+        .model_done = true,
+    });
+    try std.testing.expect(!app.groupHasActiveLifecycle(group_id));
+
+    // .ready with retention_decision_pending -> active
+    entry.snapshot.retention_decision_pending = true;
+    try std.testing.expect(app.groupHasActiveLifecycle(group_id));
+    entry.snapshot.retention_decision_pending = false;
+    try std.testing.expect(!app.groupHasActiveLifecycle(group_id));
+
+    // .ready with close_requested -> active
+    entry.close_requested = true;
+    try std.testing.expect(app.groupHasActiveLifecycle(group_id));
+    try app.lifecycle_supervisor.handedToUser(handle);
+    try std.testing.expect(!app.groupHasActiveLifecycle(group_id));
+
+    // .closed -> inactive
+    lifecycle.Supervisor.transition(entry, .closed, null);
+    try std.testing.expect(!app.groupHasActiveLifecycle(group_id));
+
+    // deferred_closes: .accepted / .closing -> active, .closed -> inactive
+    try app.deferred_closes.append(a, .{
+        .context = ctx,
+        .handle = handle,
+        .snapshot = .{ .operation_ref = identity.HostOperationId.generate(), .state = .accepted },
+        .impact = .{},
+        .retained_metadata = lifecycle.SessionMetadata.init("s", "local"),
+    });
+    try std.testing.expect(app.groupHasActiveLifecycle(group_id));
+    app.deferred_closes.items[0].snapshot.state = .closing;
+    try std.testing.expect(app.groupHasActiveLifecycle(group_id));
+    app.deferred_closes.items[0].snapshot.state = .closed;
+    try std.testing.expect(!app.groupHasActiveLifecycle(group_id));
+
+    // reconnects: .accepted / .connecting -> active, .ready / .failed -> inactive
+    try app.reconnects.append(a, .{
+        .operation = identity.HostOperationId.generate(),
+        .context = ctx,
+        .original = handle,
+        .original_attempt = .{ .owner = .{ .session = handle }, .operation_id = 1 },
+        .legacy_id = 11,
+        .deadline_ns = 0,
+        .state = .accepted,
+    });
+    try std.testing.expect(app.groupHasActiveLifecycle(group_id));
+    app.reconnects.items[0].state = .connecting;
+    try std.testing.expect(app.groupHasActiveLifecycle(group_id));
+    app.reconnects.items[0].state = .ready;
+    try std.testing.expect(!app.groupHasActiveLifecycle(group_id));
+    app.reconnects.items[0].state = .failed;
+    try std.testing.expect(!app.groupHasActiveLifecycle(group_id));
+    try std.testing.expect(!app.groupHasActiveLifecycle(other_group_id));
 }

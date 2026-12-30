@@ -41,6 +41,9 @@ pub fn rowContent() ui.BoxStyle {
 pub fn label() ui.TextStyle {
     return .{ .font_size = 12, .font_weight = 500, .line_height = 16.0 / 12.0, .text_overflow = .ellipsis, .color = theme.current().fg_1, .selectable = false };
 }
+pub fn shortcut() ui.TextStyle {
+    return .{ .font_size = 11, .font_weight = 500, .line_height = 16.0 / 11.0, .color = theme.current().fg_2, .selectable = false };
+}
 pub fn separator(has_more: bool) ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .px = 1 }, .margin = .{ .left = 10, .right = 10, .top = if (has_more) 7 else 5, .bottom = 4 }, .background = theme.current().border, .flex_shrink = 0 };
 }

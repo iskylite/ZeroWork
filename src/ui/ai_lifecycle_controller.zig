@@ -1045,6 +1045,19 @@ test "lifecycle controller real Local group open and close preserve conversation
     store.findConversation(context.conversation_id).?.draft = try a.dupe(u8, "保留草稿");
     var controller = try Controller.init(.{ .allocator = a, .app = fixture.app, .roster = &roster, .store = &store, .bridge = &bridge, .authority = context, .execution_policy = .{ .execution_mode = .auto, .session_retention = .auto_idle } });
     defer controller.deinitAfterWorker();
+    const DissolveGuard = struct {
+        controller: *const Controller,
+        app: *const Application.ApplicationHost,
+        fn canDissolve(raw: ?*anyopaque, group_id: u32) bool {
+            const self: *@This() = @ptrCast(@alignCast(raw orelse return true));
+            if (self.controller.authority.binding.eql(.{ .group = group_id })) return false;
+            if (self.app.groupHasActiveLifecycle(group_id)) return false;
+            return true;
+        }
+    };
+    var dissolve_guard: DissolveGuard = .{ .controller = &controller, .app = fixture.app };
+    fixture.workspace.dissolve_bridge = .{ .context = &dissolve_guard, .can_dissolve = DissolveGuard.canDissolve };
+    defer fixture.workspace.dissolve_bridge = .{};
     const owner = try runtime.ProcessJournal.acquire(.{ .data_root = fixture.directory, .path = "controller-lifecycle.json" });
     defer owner.release();
     var broker: @import("../ai/host_approval.zig").Broker = .{};

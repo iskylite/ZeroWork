@@ -3647,3 +3647,123 @@ test "terminal ordinary input on unready, read-only, keyboard-disabled, or contr
     try std.testing.expect(surface.error_message == null);
     try std.testing.expectEqual(@as(usize, 0), feedback.count);
 }
+
+test "builtin record card keeps marker, status icon, timestamp and glyphs clear of card borders" {
+    const geom = @import("terminal_record_geometry.zig");
+    for ([_]bool{ false, true }) |timestamps| {
+        var transport: FakeTransport = undefined;
+        try transport.init(10, 90);
+        defer transport.deinit();
+        const cx = try ui.Cx.init(a, std.testing.io);
+        defer cx.deinit();
+        cx.setViewport(920, 420);
+        var view = try View.mount(cx);
+        cx.root = view.root;
+        defer view.releaseBuffers(cx);
+        view.setTimestampGutter(timestamps);
+        try view.bindTerminalService(transport.service());
+        try transport.controller.feedOutput(owner, 1, "prompt% ", 1000);
+        _ = cx.render();
+        _ = try view.refreshTerminalService(owner, false);
+        const surface = view.terminal_surface.?;
+        const id = try surface.composite.begin("@up cluskit-0.1.1-acceptance-81.20261229+workspace722e33ed28aa.x86_64.run", 1798526200000);
+        try surface.composite.finish(owner, id, .success, "已完成 · 上传 · 378.0 MiB / 378.0 MiB · 100%\n远程目录：/home/yanta");
+        surface.force_snapshot = true;
+        _ = try view.refreshTerminalService(owner, false);
+        _ = cx.render();
+
+        const snap = surface.snapshot.?.projection;
+        var saw_header = false;
+        var saw_first_result = false;
+        var saw_second_result = false;
+        var article_x: f32 = 0;
+        var article_right: f32 = 0;
+        for (surface.rows.items, snap.visible_rows) |row, item| {
+            if (item.application_record_id == 0) continue;
+            if (item.application_kind == 1 and item.id[1] == 0) {
+                saw_header = true;
+                const art = row.article.?;
+                try std.testing.expectEqual(.flex, art.style.display);
+                const art_rect = art.globalRect();
+                const row_rect = row.root.globalRect();
+                article_x = art_rect.x;
+                article_right = art_rect.x + art_rect.w;
+                try std.testing.expectApproxEqAbs(row_rect.x + surface.bodyX(), art_rect.x, 0.1);
+                try std.testing.expectApproxEqAbs(row_rect.w - surface.bodyX(), art_rect.w, 0.1);
+                const bar_rect = art.children.items[0].globalRect();
+                if (timestamps) {
+                    const gutter_rect = row.time.?.globalRect();
+                    try std.testing.expect(gutter_rect.x + gutter_rect.w <= art_rect.x + 0.1);
+                }
+
+                const marker = row.marker.?;
+                try std.testing.expectEqual(.flex, marker.style.display);
+                const marker_rect = marker.globalRect();
+                try std.testing.expectApproxEqAbs(art_rect.x + geom.padding_inline, marker_rect.x, 0.1);
+                try std.testing.expect(marker_rect.x >= bar_rect.x + bar_rect.w + 8);
+                try std.testing.expectApproxEqAbs(geom.marker_width, marker_rect.w, 0.1);
+
+                const record_time = row.record_time.?;
+                try std.testing.expectEqual(.flex, record_time.style.display);
+                const time_rect = record_time.globalRect();
+                try std.testing.expectApproxEqAbs(article_right - geom.padding_inline, time_rect.x + time_rect.w, 0.1);
+                try std.testing.expect(time_rect.x >= marker_rect.x + marker_rect.w + geom.marker_gap);
+
+                // First command glyph clears marker by marker_gap and stops before record_time.
+                var first_glyph_x: ?f32 = null;
+                for (row.glyphs.items) |glyph| {
+                    if (glyph.node.style.display == .none) continue;
+                    const gr = glyph.node.globalRect();
+                    if (first_glyph_x == null) first_glyph_x = gr.x;
+                    try std.testing.expect(gr.x + gr.w <= time_rect.x - geom.time_gap + 0.1);
+                }
+                try std.testing.expectApproxEqAbs(art_rect.x + geom.command_inset, first_glyph_x.?, 0.1);
+            } else if (item.application_kind == 2 and item.id[1] == (1 << 32)) {
+                saw_first_result = true;
+                const icon = row.status_icon.?;
+                try std.testing.expectEqual(.flex, icon.style.display);
+                const icon_rect = icon.globalRect();
+                try std.testing.expectApproxEqAbs(article_x + geom.padding_inline, icon_rect.x, 0.1);
+                var first_glyph_x: ?f32 = null;
+                for (row.glyphs.items) |glyph| {
+                    if (glyph.node.style.display == .none) continue;
+                    const gr = glyph.node.globalRect();
+                    if (first_glyph_x == null) first_glyph_x = gr.x;
+                    try std.testing.expect(gr.x + gr.w <= article_right - geom.padding_inline + 0.1);
+                }
+                try std.testing.expect(first_glyph_x.? >= icon_rect.x + icon_rect.w + geom.result_icon_gap - 0.1);
+                try std.testing.expectApproxEqAbs(article_x + geom.result_inset, first_glyph_x.?, 0.1);
+            } else if (item.application_kind == 2 and item.id[1] == ((1 << 32) | 1)) {
+                saw_second_result = true;
+                try std.testing.expect(row.status_icon == null or row.status_icon.?.style.display == .none);
+            }
+        }
+        try std.testing.expect(saw_header and saw_first_result and saw_second_result);
+    }
+
+    // Ultra-narrow pane hides record_time rather than letting it collide with the marker.
+    var narrow_transport: FakeTransport = undefined;
+    try narrow_transport.init(8, 22);
+    defer narrow_transport.deinit();
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(230, 320);
+    var view = try View.mount(cx);
+    cx.root = view.root;
+    defer view.releaseBuffers(cx);
+    try view.bindTerminalService(narrow_transport.service());
+    try narrow_transport.controller.feedOutput(owner, 1, "p% ", 1000);
+    _ = cx.render();
+    _ = try view.refreshTerminalService(owner, false);
+    const surface = view.terminal_surface.?;
+    const id = try surface.composite.begin("@up file.bin", 1798526200000);
+    try surface.composite.finish(owner, id, .success, "已完成");
+    surface.force_snapshot = true;
+    _ = try view.refreshTerminalService(owner, false);
+    _ = cx.render();
+    for (surface.rows.items, surface.snapshot.?.projection.visible_rows) |row, item| {
+        if (item.application_kind == 1 and item.id[1] == 0) {
+            try std.testing.expect(row.record_time == null or row.record_time.?.style.display == .none);
+        }
+    }
+}

@@ -375,7 +375,7 @@ pub const Painter = struct {
                     if (icon_layer) try items.append(self.allocator, clipItem(14, item.geom, 0));
                 },
                 .rect => {
-                    if (item.shape_kind > 1 or (item.noise_intensity > 0 and item.noise_mode > 2)) {
+                    if (item.shape_kind > 2 or (item.noise_intensity > 0 and item.noise_mode > 2)) {
                         unsupported += 1;
                         continue;
                     }
@@ -491,7 +491,7 @@ pub const Painter = struct {
                     });
                 },
                 .gradient => {
-                    if (item.gradient_direction > 4 or item.gradient_extend_mode > 2 or item.shape_kind > 1) {
+                    if (item.gradient_direction > 4 or item.gradient_extend_mode > 2 or item.shape_kind > 2) {
                         unsupported += 1;
                         continue;
                     }

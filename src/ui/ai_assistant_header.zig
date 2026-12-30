@@ -52,8 +52,9 @@ pub fn mount(cx: *ui.Cx, panel: *ui.Node, owner: []const u8) !View {
     try panel.appendChild(cx.allocator, grip);
     const bar = try ui.boxStyled(cx, S.header, .{});
     bar.meta.ownership.meta.test_id = "ai.header";
-    const brand_pill = try ui.box(cx, .{ .direction = .row, .align_items = .center, .gap = 6, .height = .{ .px = 26 }, .padding = .{ .left = 4, .right = 6 }, .margin = .{ .left = -4 }, .border = .{ .radius = 7 }, .flex_shrink = 0, .hit_behavior = .@"opaque" }, .{});
+    const brand_pill = try ui.box(cx, .{ .direction = .row, .align_items = .center, .gap = 6, .height = .{ .px = 26 }, .padding = .{ .left = 4, .right = 6 }, .margin = .{ .left = -4 }, .border = .{ .radius = 7 }, .flex_shrink = 0, .cursor = .grab, .hit_behavior = .@"opaque" }, .{});
     brand_pill.meta.ownership.meta.test_id = "ai.brand";
+    brand_pill.behavior.interaction.a11y = .{ .role = .button, .label = "拖动到窗口四边停靠" };
     const brand_slot = try ui.box(cx, .{ .width = .{ .px = 16 }, .height = .{ .px = 16 }, .align_items = .center, .justify = .center, .flex_shrink = 0, .hit_behavior = .pass_through }, .{});
     const brand_logo = try ui.iconTint(cx, ui.icons.sparkles, theme.current().accent, S.regionIcon());
     brand_logo.meta.ownership.meta.test_id = "ai.brand.logo";

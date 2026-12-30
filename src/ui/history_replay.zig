@@ -120,7 +120,9 @@ pub const Timeline = struct {
     /// The frame is captured at the native C/D callback, so its row remains
     /// meaningful even when later resize/scrollback changes the final grid.
     pub fn commandFrame(self: *const Timeline, id: u64) ?usize {
-        for (self.commands.items, self.command_frames.items) |command, index| if (command.id == id) return @min(index, self.frames.items.len -| 1);
+        for (self.commands.items, self.command_frames.items) |command, index| if (command.id == id) {
+            return if (self.frames.items.len == 0) index else @min(index, self.frames.items.len -| 1);
+        };
         return null;
     }
     pub fn recordCommand(self: *Timeline, value: @import("../vt/snapshot.zig").Command, frame_index: usize) !void {
@@ -293,7 +295,8 @@ pub const Timeline = struct {
         self.selected = @intFromFloat(@round(std.math.clamp(fraction, 0, 1) * @as(f32, @floatFromInt(self.frames.items.len - 1))));
     }
     pub fn current(self: *const Timeline) ?Entry {
-        return self.frames.items[self.selected orelse return null];
+        const index = self.selected orelse return null;
+        return if (index < self.frames.items.len) self.frames.items[index] else null;
     }
     pub fn latest(self: *const Timeline) ?Entry {
         return if (self.frames.items.len == 0) null else self.frames.items[self.frames.items.len - 1];

@@ -12,6 +12,7 @@ const terminal_search = @import("terminal_search.zig");
 const design = @import("design.zig");
 const app_theme = @import("app_theme.zig");
 const overlay_styles = @import("terminal_overlay_styles.zig");
+const command_icons = @import("command_icons.zig");
 const history_replay = @import("history_replay.zig");
 const completion_mod = @import("completion.zig");
 const completion_controller = @import("completion_controller.zig");
@@ -31,9 +32,8 @@ const selection_overlay_count = 300;
 
 const blink_interval_ms: i64 = 500;
 
-/// ── @ 命令面板几何（mockup-commands.png）──────────────────────────
-/// PNG/HTML dimensions apply to the production palette as well.
-const palette_width: f32 = 430;
+/// ── @ 命令面板几何（docs/UI_V4/builtin-commands.svg）──────────────
+const palette_width: f32 = overlay_styles.catalogue_width;
 const palette_header_height: f32 = 36;
 const palette_row_height: f32 = 38;
 const palette_hint_height: f32 = 46;
@@ -139,6 +139,8 @@ pub const TerminalViewNode = struct {
     /// the cursor/selection overlays AND the PTY resize math.
     cell_width: f32 = fallback_cell_width,
     measured_cell_width: f32 = fallback_cell_width,
+    measured_ascent: f32 = 0,
+    measured_descent: f32 = 0,
     letter_spacing: f32 = 0,
     grid_scale: f32 = 1,
     text_rendering: terminal_surface.TextRendering = .{},
@@ -224,6 +226,10 @@ pub const TerminalViewNode = struct {
     history_owner: ?SessionHandle = null,
     observed_input_revision: u64 = 0,
     user_input_revision: u64 = 0,
+    notification_observer: ?struct {
+        context: ?*anyopaque = null,
+        on_frame: ?*const fn (?*anyopaque) void = null,
+    } = null,
     observed_input_anchor: ?completion_input.Anchor = null,
     observed_tab_version: ?u64 = null,
     observed_tab_prefix_len: usize = 0,
@@ -249,6 +255,9 @@ pub const TerminalViewNode = struct {
     parameter_panel: ?*ui.Node = null,
     parameter_scroll: ?ui.widgets.ScrollAreaResult = null,
     parameter_rows_box: ?*ui.Node = null,
+    parameter_header_icon: ?*ui.Node = null,
+    parameter_header_title: ?*ui.Node = null,
+    parameter_header_badge: ?*ui.Node = null,
     parameter_hint: ?*ui.Node = null,
     parameter_scope: ?*ui.Scope = null,
     parameter_cache: OverlayCache = .{},
@@ -259,6 +268,9 @@ pub const TerminalViewNode = struct {
     parameter_browsing: bool = false,
     parameter_filter: std.ArrayList(u8) = .empty,
     parameter_render_hash: u64 = 0,
+    parameter_previewed_theme: ?[]u8 = null,
+    notify_threshold_ms: ?u64 = null,
+    notify_baseline_command_id: u64 = 0,
     active_command_record: ?u64 = null,
     command_record_retry: bool = false,
     command_message: ?*ui.Node = null,
@@ -277,8 +289,14 @@ pub const TerminalViewNode = struct {
     palette_scope: *ui.Scope,
     palette_scroll: ui.widgets.ScrollAreaResult,
     palette_rows_box: *ui.Node,
+    palette_header_title: *ui.Node,
     palette_count_text: *ui.Node,
+    palette_example_text: *ui.Node,
     palette_rows: std.ArrayList(*ui.Node) = .empty,
+    palette_row_tops: [builtin_commands.catalog.len]f32 = @splat(0),
+    palette_content_height: f32 = 0,
+    palette_hovered: ?usize = null,
+    palette_last_width: f32 = overlay_styles.catalogue_width,
     /// 面板几何脏检查（复用光标/选区 overlay 的跳写机制）。
     palette_cache: OverlayCache = .{},
     /// 上次渲染的行窗口（first/count/selected_offset）：窗口没变时 ↑↓ 只用
@@ -305,6 +323,12 @@ pub const TerminalViewNode = struct {
     remote_input_context: RemoteInputContext = .{},
     history: history_replay.Timeline,
     history_live: ?history_replay.Timeline = null,
+    history_player: ?*@import("history_player.zig").Player = null,
+    history_player_owned: bool = false,
+    history_surface: ?*TerminalSurface = null,
+    history_surface_width: f32 = 0,
+    history_surface_height: f32 = 0,
+    history_hook_registered: bool = false,
     history_reading: ?@import("history_reading.zig").Model = null,
     history_reading_height: f32 = 0,
     history_reading_width: f32 = 0,
@@ -331,6 +355,8 @@ pub const TerminalViewNode = struct {
     history_fill: ?*ui.Node = null,
     history_dragging: bool = false,
     history_search_top: ?u32 = null,
+    history_search_last_capture_ms: i64 = 0,
+    history_search_dirty: bool = false,
     history_legacy_start: usize = 0,
     history_search_wire: std.ArrayList(u8) = .empty,
     search: terminal_search.Model,
@@ -369,6 +395,12 @@ pub const TerminalViewNode = struct {
         on_command: *const fn (context: ?*anyopaque, command: []const u8, executed: bool) void,
         on_command_from: ?*const fn (?*anyopaque, *TerminalViewNode, []const u8, bool) void = null,
         parameter_candidates: ?*const fn (?*anyopaque, []const u8, std.mem.Allocator) anyerror![]const []const u8 = null,
+        command_status: ?*const fn (?*anyopaque, *const TerminalViewNode, []const u8, []u8) ?[]const u8 = null,
+        theme_card: ?*const fn (?*anyopaque, *ui.Cx, []const u8) anyerror!*ui.Node = null,
+        preview_theme: ?*const fn (?*anyopaque, ?[]const u8) void = null,
+        current_theme: ?*const fn (?*anyopaque) ?[]const u8 = null,
+        host_detail: ?*const fn (?*anyopaque, []const u8, []u8) ?[]const u8 = null,
+        on_command_notify: ?*const fn (?*anyopaque, *TerminalViewNode, []const u8, u64, i32) void = null,
     };
 
     pub const CmdCMode = enum { smart, copy_only, signal_only };
@@ -383,6 +415,59 @@ pub const TerminalViewNode = struct {
         bracketed_paste: bool = false,
     };
 
+    pub fn isHistoryOpen(self: *const TerminalViewNode) bool {
+        return self.history_surface != null or self.history.selected != null;
+    }
+
+    fn activeSurface(self: *const TerminalViewNode) ?*TerminalSurface {
+        return self.history_surface orelse self.terminal_surface;
+    }
+
+    pub fn bindHistoryPlayer(self: *TerminalViewNode, player: *@import("history_player.zig").Player, owned: bool) void {
+        if (self.history_surface) |surface| {
+            self.clearServiceSearch();
+            self.history_surface = null;
+            surface.destroy();
+            self.history_surface_width = 0;
+            self.history_surface_height = 0;
+        }
+        if (self.history_player_owned) if (self.history_player) |old| old.destroy();
+        self.history_player = player;
+        self.history_player_owned = owned;
+    }
+
+    fn canCaptureLiveHistory(self: *const TerminalViewNode) bool {
+        if (self.terminal_surface) |surface| {
+            if (surface.service.vtable.recording_lease != null) return true;
+        }
+        return self.worker != null;
+    }
+
+    fn captureLiveHistoryPlayer(self: *TerminalViewNode) ?*@import("history_player.zig").Player {
+        const Player = @import("history_player.zig").Player;
+        if (self.terminal_surface) |surface| {
+            _ = surface.composite.flushRecording();
+            if (surface.service.recordingLease()) |lease| {
+                defer lease.release(lease.context);
+                var timeline = lease.capture(lease.context, self.cx.allocator) catch return null;
+                defer timeline.deinit();
+                if (timeline.evicted_events == 0 and timeline.eventCount() > 0) {
+                    return Player.initFromTimeline(self.cx.allocator, &timeline, lease.cols, lease.rows) catch return null;
+                }
+            } else |_| {}
+        }
+        if (self.worker) |worker| {
+            if (worker.captureExport(self.cx.allocator)) |captured| {
+                var snap = captured;
+                defer snap.timeline.deinit();
+                if (snap.timeline.evicted_events == 0 and snap.timeline.eventCount() > 0) {
+                    return Player.initFromTimeline(self.cx.allocator, &snap.timeline, snap.cols, snap.rows) catch return null;
+                }
+            } else |_| {}
+        }
+        return null;
+    }
+
     /// The workspace owns this slot outside its rounded content card.
     /// Return the bar to this view before tab switches or teardown.
     pub fn setHistoryHost(self: *TerminalViewNode, host: ?*ui.Node) !void {
@@ -391,11 +476,12 @@ pub const TerminalViewNode = struct {
             const parent = host orelse self.root;
             if (bar.parent != parent) {
                 if (bar.parent) |old| self.cx.detachChild(old, bar);
-                if (host != null) try parent.appendChild(self.cx.allocator, bar) else try parent.insertChildBefore(self.cx.allocator, bar, self.rows_box);
+                const anchor = self.history_notice orelse (if (self.history_surface) |s| s.root else self.rows_box);
+                if (host != null) try parent.appendChild(self.cx.allocator, bar) else try parent.insertChildBefore(self.cx.allocator, bar, anchor);
             }
         }
         self.history_host = host;
-        if (host) |slot| slot.setDisplay(if (self.history.selected != null) .flex else .none);
+        if (host) |slot| slot.setDisplay(if (self.isHistoryOpen()) .flex else .none);
     }
 
     fn mountHistoryBar(self: *TerminalViewNode) !void {
@@ -472,7 +558,8 @@ pub const TerminalViewNode = struct {
         self.history_title_icon = title_icon;
         // Reserve a separate card above the terminal viewport. The card must
         // participate in layout rather than cover replay rows as an overlay.
-        try self.root.insertChildBefore(cx.allocator, bar, self.rows_box);
+        const bar_anchor = self.history_notice orelse (if (self.history_surface) |s| s.root else self.rows_box);
+        try self.root.insertChildBefore(cx.allocator, bar, bar_anchor);
         bar.setDisplay(.none);
         self.history_bar = bar;
         self.history_track = track;
@@ -483,7 +570,73 @@ pub const TerminalViewNode = struct {
     }
 
     pub fn openHistory(self: *TerminalViewNode) bool {
-        if (self.history.selected != null) return true;
+        if (self.isHistoryOpen()) return true;
+        if (self.history_player == null and !self.archive_read_only) {
+            if (self.captureLiveHistoryPlayer()) |player| {
+                self.history_player = player;
+                self.history_player_owned = true;
+            }
+        }
+        if (self.history_player) |player| {
+            const surface = TerminalSurface.create(self.cx, self.root, player.service(), self.surfaceOptions()) catch {
+                if (self.history_player_owned) {
+                    player.destroy();
+                    self.history_player = null;
+                    self.history_player_owned = false;
+                }
+                return false;
+            };
+            if (surface.root.parent) |parent| self.cx.detachChild(parent, surface.root);
+            self.root.insertChildBefore(self.cx.allocator, surface.root, self.rows_box) catch {
+                surface.destroy();
+                if (self.history_player_owned) {
+                    player.destroy();
+                    self.history_player = null;
+                    self.history_player_owned = false;
+                }
+                return false;
+            };
+            surface.root.setStyleInline(self.cx.allocator, .{ .flex = 1, .flex_shrink = 1, .min_height = 0 });
+            surface.composite.viewport_follows_pane = true;
+            surface.setCommandInfoVisible(self.command_info_visible);
+            surface.menu_handler = self.terminal_menu_handler;
+            surface.menu_owner = self.worker_menu_owner;
+            surface.enhancement = .{ .context = self, .key = historySurfaceKey, .text = historySurfaceText, .event = null };
+            if (self.terminal_theme) |theme| surface.setThemeWithPalette(theme, self.terminal_p3) catch {};
+            if (player.has_application_events) player.syncApplicationRecords(&surface.composite) catch {};
+            if (!self.history_hook_registered) {
+                self.cx.addAfterLayoutHook(self, HistoryFrame.run) catch {};
+                self.history_hook_registered = true;
+            }
+            self.refreshOverlayTheme();
+            self.closeSearch();
+            self.clearServiceSearch();
+            self.cancelLocalCommand();
+            self.clearPreedit();
+            self.clearPendingPaste();
+            self.paste_confirmation_pending = false;
+            self.selection.clear();
+            if (self.terminal_surface) |live| live.root.setDisplay(.none);
+            self.rows_box.setDisplay(.none);
+            self.cursor_overlay.setDisplay(.none);
+            for (self.selection_overlays[0..self.selection_overlay_len]) |node| node.setDisplay(.none);
+            if (self.input_highlight_node) |node| node.setDisplay(.none);
+            if (self.input_highlight_bar) |node| node.setDisplay(.none);
+            self.history_surface = surface;
+            self.history_surface_width = 0;
+            self.history_surface_height = 0;
+            surface.install();
+            self.history.selected = player.current_event;
+            if (self.history_bar) |bar| bar.setDisplay(.flex);
+            if (self.history_host) |host| host.setDisplay(.flex);
+            self.setHistoryThumbEmphasis(1);
+            self.root.setStyle(self.cx.allocator, .padding, ui.Padding{});
+            _ = self.refreshHistorySurface();
+            self.updateHistoryPosition();
+            self.focus();
+            self.cx.requestRedraw();
+            return true;
+        }
         if (self.history.frames.items.len == 0) return false;
         if (!self.archive_read_only and self.history_live == null) self.history_live = self.history.clone() catch return false;
         if (self.history_reading == null) self.history_reading = @import("history_reading.zig").Model.init(self.cx.allocator, &self.history) catch {
@@ -520,6 +673,60 @@ pub const TerminalViewNode = struct {
 
     pub fn closeHistory(self: *TerminalViewNode) void {
         if (self.archive_read_only) return;
+        if (self.history_surface) |surface| {
+            if (self.history_dragging) self.cx.releasePointerCapture();
+            self.closeSearch();
+            self.clearServiceSearch();
+            self.history_dragging = false;
+            self.history_thumb_hovered = false;
+            if (self.history_thumb) |thumb| {
+                thumb.snapTransition(self.cx.allocator, .scale_x, 1);
+                thumb.snapTransition(self.cx.allocator, .scale_y, 1);
+            }
+            self.history_surface = null;
+            surface.destroy();
+            self.history_surface_width = 0;
+            self.history_surface_height = 0;
+            if (self.history_player_owned) {
+                if (self.history_player) |player| player.destroy();
+                self.history_player = null;
+                self.history_player_owned = false;
+            }
+            self.history.selected = null;
+            self.selection.clear();
+            if (self.history_bar) |bar| bar.setDisplay(.none);
+            if (self.history_host) |host| host.setDisplay(.none);
+            if (self.terminal_surface) |live| {
+                live.root.setDisplay(.flex);
+                live.install();
+                live.force_snapshot = true;
+            } else {
+                self.rows_box.setDisplay(.flex);
+                if (self.worker != null) {
+                    self.root.behavior.events.key_context = @ptrCast(self);
+                    self.root.behavior.events.event_context = @ptrCast(self);
+                    self.root.behavior.events.on_key_down = onWorkerKeyDown;
+                    self.root.behavior.events.on_event = onWorkerEvent;
+                    self.root.behavior.events.on_scroll = onWorkerScroll;
+                    self.root.behavior.interaction.text_input_client = .{
+                        .context = @ptrCast(self),
+                        .text_len = textInputLen,
+                        .copy_text = textInputCopy,
+                        .selection = textInputSelection,
+                    };
+                }
+            }
+            if (self.history_command_record) |id| {
+                if (self.history_command_owner) |owner| {
+                    _ = self.finishCommandRecord(owner, id, .success, "已退出会话历史");
+                }
+                self.history_command_record = null;
+                self.history_command_owner = null;
+            }
+            self.focus();
+            self.cx.requestRedraw();
+            return;
+        }
         if (self.history_dragging) self.cx.releasePointerCapture();
         self.history.close();
         if (self.history_reading) |*reading| reading.deinit();
@@ -778,11 +985,16 @@ pub const TerminalViewNode = struct {
         // The rail is the thumb's containing block, so its width is the travel
         // span the offset is resolved against.
         const rail = self.history_rail orelse return;
-        const reading = if (self.history_reading) |*value| value else return;
+        const fraction: f32 = if (self.history_surface != null)
+            if (self.history_player) |player| player.fraction() else return
+        else if (self.history_reading) |*value|
+            value.fraction()
+        else
+            return;
         const rail_width = rail.rectFromWorldOrFallback().w;
         if (rail_width <= 0) return;
         const travel = @max(@as(f32, 0), rail_width - @import("terminal_styles.zig").history_thumb_size);
-        const x = travel * std.math.clamp(reading.fraction(), 0, 1);
+        const x = travel * std.math.clamp(fraction, 0, 1);
         if (@abs(x - self.history_thumb_x) <= 0.1) return;
         self.history_thumb_x = x;
         thumb.setTranslateX(x);
@@ -800,16 +1012,21 @@ pub const TerminalViewNode = struct {
         return if (self.history_dragging or self.history_thumb_hovered) @import("terminal_styles.zig").history_thumb_hover_scale else 1;
     }
     fn updateHistoryPosition(self: *TerminalViewNode) void {
-        const reading = if (self.history_reading) |*value| value else return;
-        if (self.history_fill) |fill| fill.snapTransition(self.cx.allocator, .scale_x, reading.fraction());
-        if (self.history_track) |track| track.behavior.interaction.focusable = reading.maximum > 0;
+        const fraction: f32, const focusable: bool, const time: ?i64, const frame_time: bool = if (self.history_surface != null) blk: {
+            const player = self.history_player orelse return;
+            break :blk .{ player.fraction(), player.events.len > 1, player.currentTimeMs(), player.frame_time_mode };
+        } else if (self.history_reading) |*reading|
+            .{ reading.fraction(), reading.maximum > 0, reading.position.time_ms, reading.position.frame_time }
+        else
+            return;
+        if (self.history_fill) |fill| fill.snapTransition(self.cx.allocator, .scale_x, fraction);
+        if (self.history_track) |track| track.behavior.interaction.focusable = focusable;
         self.positionHistoryThumb();
         if (self.history_help) |help| {
             var buffer: [96]u8 = undefined;
-            const time = reading.position.time_ms;
-            const percent: u32 = @intFromFloat(@round(reading.fraction() * 100));
+            const percent: u32 = @intFromFloat(@round(fraction * 100));
             const label = if (time) |ms| blk: {
-                if (reading.position.frame_time and ms < 1_000_000_000_000) {
+                if (frame_time and ms < 1_000_000_000_000) {
                     const positive: u64 = @intCast(@max(0, ms));
                     break :blk std.fmt.bufPrint(&buffer, "帧 {d}:{d:0>2} · {d}%", .{ positive / 60000, (positive / 1000) % 60, percent }) catch "时间未知";
                 }
@@ -822,10 +1039,28 @@ pub const TerminalViewNode = struct {
             help.setTextContent(self.cx.allocator, label) catch {};
         }
     }
+    fn seekHistoryEvent(self: *TerminalViewNode, target: usize) void {
+        const player = self.history_player orelse return;
+        const surface = self.history_surface orelse return;
+        player.seekTo(target, &surface.composite) catch return;
+        self.history.selected = player.current_event;
+        surface.clearSelection();
+        surface.force_snapshot = true;
+        if (self.search_open) self.clearServiceSearch();
+        _ = self.refreshHistorySurface();
+        self.updateHistoryPosition();
+        self.cx.requestRedraw();
+    }
     fn seekHistory(self: *TerminalViewNode, x: f32) void {
         const track = self.history_track orelse return;
         const rect = track.globalRect();
         if (rect.w <= 0) return;
+        if (self.history_surface != null) {
+            const player = self.history_player orelse return;
+            if (player.events.len <= 1) return;
+            self.seekHistoryEvent(player.eventIndexForFraction(std.math.clamp((x - rect.x) / rect.w, 0, 1)));
+            return;
+        }
         const reading = if (self.history_reading) |*value| value else return;
         if (reading.maximum <= 0) return;
         reading.seek(std.math.clamp((x - rect.x) / rect.w, 0, 1));
@@ -837,22 +1072,107 @@ pub const TerminalViewNode = struct {
         reading.scroll(delta);
         self.renderHistoryReading() catch {};
     }
+    pub fn refreshHistorySurface(self: *TerminalViewNode) bool {
+        const surface = self.history_surface orelse return false;
+        if (self.grid_scale != self.cx.window_scale) self.refreshGridScale();
+        surface.configure(self.surfaceOptions());
+        const rect = surface.root.rectFromWorldOrFallback();
+        const bounds_changed = @abs(rect.w - self.history_surface_width) > 0.1 or @abs(rect.h - self.history_surface_height) > 0.1;
+        if (bounds_changed) {
+            self.history_surface_width = rect.w;
+            self.history_surface_height = rect.h;
+            surface.paint_pending = true;
+        }
+        const changed = surface.refresh(surface.owner, self.pane_active) catch |err| blk: {
+            applog.warn(.ui, "history surface refresh failed: {s}", .{@errorName(err)});
+            break :blk false;
+        };
+        const canvas = surface.root.globalRect();
+        self.metrics.origin_x = canvas.x + surface.contentPadding().left + surface.bodyX();
+        self.metrics.origin_y = canvas.y + surface.contentPadding().top;
+        self.metrics.cell_width = surface.options.cell_width;
+        self.metrics.cell_height = surface.options.row_height;
+        if (surface.snapshot) |snap| {
+            self.frame_cols = snap.projection.cols;
+            self.frame_rows = snap.projection.rows;
+            self.frame_cursor = .{ .row = snap.projection.cursor.row, .col = snap.projection.cursor.col, .visible = false };
+            self.has_frame = true;
+            self.metrics.cols = self.frame_cols;
+        }
+        self.updateGridStatus();
+        if (self.search_open) {
+            self.refreshServiceSearch() catch {};
+            if (self.search_view) |*view| view.fitPane(self.root.rectFromWorldOrFallback().w);
+            self.refreshSearchMarks() catch {};
+        }
+        return changed or bounds_changed;
+    }
+    fn historySurfaceKey(raw: *anyopaque, key: ui.events.KeyCode, modifiers: ui.events.Modifiers) bool {
+        const self: *TerminalViewNode = @ptrCast(@alignCast(raw));
+        if (key == .escape) {
+            if (self.search_open) {
+                self.closeSearch();
+            } else if (!self.archive_read_only) {
+                self.closeHistory();
+            }
+            return true;
+        }
+        if (key == .f and ui.events.primaryModifier(modifiers)) {
+            self.openSearch();
+            return true;
+        }
+        if (!modifiers.super and !modifiers.ctrl and !modifiers.alt) {
+            const surface = self.history_surface orelse return false;
+            switch (key) {
+                .home => {
+                    surface.service.scroll(.top) catch {};
+                    surface.force_snapshot = true;
+                    _ = self.refreshHistorySurface();
+                    return true;
+                },
+                .end => {
+                    surface.service.scroll(.bottom) catch {};
+                    surface.force_snapshot = true;
+                    _ = self.refreshHistorySurface();
+                    return true;
+                },
+                .page_up, .page_down => {
+                    const step: i32 = if (surface.snapshot) |snap| @max(1, @as(i32, @intCast(snap.projection.scrollback.viewport_rows))) else 10;
+                    surface.pending_scroll_rows +|= if (key == .page_up) -step else step;
+                    surface.force_snapshot = true;
+                    _ = self.refreshHistorySurface();
+                    return true;
+                },
+                else => {},
+            }
+        }
+        return false;
+    }
+    fn historySurfaceText(_: *anyopaque, _: []const u8) bool {
+        return true;
+    }
     pub fn setArchiveNotice(self: *TerminalViewNode, message: []const u8) void {
         if (self.history_notice == null) {
             const node = ui.text(self.cx, message, .{ .font_size = 11, .line_height = 1.4, .color = app_theme.current().fg_2, .wrap = .word }) catch return;
             node.meta.ownership.meta.test_id = "terminal.history.notice";
             node.setStyleInline(self.cx.allocator, .{ .width = .fill(), .padding = .{ .left = 14, .right = 14, .top = 6, .bottom = 6 }, .flex_shrink = 0 });
-            self.root.insertChildBefore(self.cx.allocator, node, self.rows_box) catch return;
+            const anchor = if (self.history_surface) |s| s.root else self.rows_box;
+            self.root.insertChildBefore(self.cx.allocator, node, anchor) catch return;
             self.history_notice = node;
         } else self.history_notice.?.setTextContent(self.cx.allocator, message) catch {};
     }
     const HistoryFrame = struct {
         fn run(raw: *anyopaque, _: u8, _: bool) ui.AfterLayoutResult {
             const self: *TerminalViewNode = @ptrCast(@alignCast(raw));
-            if (self.history.selected == null or self.history_reading == null) return .done;
-            self.updateHistoricalCommandHover();
             var ancestor: ?*ui.Node = self.root;
             while (ancestor) |node| : (ancestor = node.parent) if (node.style.display == .none) return .done;
+            if (self.history_surface != null) {
+                const changed = self.refreshHistorySurface();
+                self.positionHistoryThumb();
+                return if (changed) .needs_layout else .done;
+            }
+            if (self.history.selected == null or self.history_reading == null) return .done;
+            self.updateHistoricalCommandHover();
             const height = self.historyViewportHeight();
             const width = self.rows_box.globalRect().w;
             if (@abs(height - self.history_reading_height) > 0.1 or @abs(width - self.history_reading_width) > 0.1 or self.history_reading.?.row_height != self.cell_height) {
@@ -919,6 +1239,19 @@ pub const TerminalViewNode = struct {
                     self.openSearch();
                     return .stop;
                 }
+                if (self.history_surface != null) {
+                    const player = self.history_player orelse return .ignored;
+                    if (player.events.len <= 1) return .ignored;
+                    const target = switch (key.key) {
+                        .left, .up => player.current_event -| 1,
+                        .right, .down => @min(player.events.len - 1, player.current_event + 1),
+                        .home => 0,
+                        .end => player.events.len - 1,
+                        else => return .ignored,
+                    };
+                    self.seekHistoryEvent(target);
+                    return .stop;
+                }
                 const reading = if (self.history_reading) |*value| value else return .ignored;
                 if (reading.maximum <= 0) return .ignored;
                 switch (key.key) {
@@ -938,7 +1271,9 @@ pub const TerminalViewNode = struct {
     pub fn openSearch(self: *TerminalViewNode) void {
         self.search_open = true;
         self.search.open = true;
-        if (self.history_reading) |reading| {
+        if (self.history_surface != null) {
+            self.refreshServiceSearch() catch {};
+        } else if (self.history_reading) |reading| {
             self.search.setSource(reading.text.items) catch {};
         } else if (self.history.current()) |entry| {
             self.history_legacy_start = self.history.legacyOffset(self.history.selected.?);
@@ -979,6 +1314,7 @@ pub const TerminalViewNode = struct {
         const child = try scope.childScope();
         self.search_scope = child;
         try self.cx.addAfterLayoutHook(self, HistoryFrame.run);
+        self.history_hook_registered = true;
         self.palette_panel.behavior.events.capture_context = @ptrCast(self);
         self.palette_panel.behavior.events.on_event_capture = palettePointer;
         try self.mountHistoryBar();
@@ -1025,7 +1361,11 @@ pub const TerminalViewNode = struct {
     fn locateSearch(self: *TerminalViewNode) void {
         if (self.search_view) |*view| view.refresh();
         if (self.search.currentIndex()) |index| if (self.search.match(index)) |hit| {
-            if (self.history_reading) |*reading| {
+            if (self.history_surface) |surface| {
+                self.search_locate_pending = true;
+                self.locateServiceSearch(surface, hit) catch {};
+                _ = self.refreshHistorySurface();
+            } else if (self.history_reading) |*reading| {
                 reading.locate(hit.start);
                 self.renderHistoryReading() catch {};
             } else if (self.history.current()) |entry| {
@@ -1056,7 +1396,7 @@ pub const TerminalViewNode = struct {
     }
 
     fn releaseSearchAnchor(self: *TerminalViewNode) void {
-        if (self.search_anchor) |anchor| if (self.terminal_surface) |surface| {
+        if (self.search_anchor) |anchor| if (self.activeSurface()) |surface| {
             if (surface.owner.eql(anchor.owner)) surface.releaseAnchorLater(anchor);
         };
         self.search_anchor = null;
@@ -1155,7 +1495,7 @@ pub const TerminalViewNode = struct {
         return error.WorkerBusy;
     }
     fn refreshServiceSearch(self: *TerminalViewNode) !void {
-        const surface = self.terminal_surface orelse return;
+        const surface = self.activeSurface() orelse return;
         const displayed = surface.snapshot orelse return;
         if (!displayed.owner.eql(surface.owner)) return error.StaleOwner;
         if (self.service_search) |*previous| {
@@ -1235,6 +1575,7 @@ pub const TerminalViewNode = struct {
             self.cx.setNodeExternalClipRect(mark.id, null);
         }
         if (!self.search_open or self.search.query.items.len == 0) return;
+        if (self.history_surface) |surface| return self.refreshServiceSearchMarks(surface);
         if (self.history_reading_top != null) return self.refreshReadingSearchMarks();
         if (self.history.current()) |entry| {
             if (entry.search) |document| return self.refreshHistorySearchMarks(&document);
@@ -1466,16 +1807,73 @@ pub const TerminalViewNode = struct {
         const origin_x = canvas.x - root.x + surface.contentPadding().left + surface.bodyX();
         const origin_y = canvas.y - root.y + surface.contentPadding().top;
         const clip: [4]f32 = .{ canvas.x, canvas.y + surface.contentPadding().top, canvas.w, @max(0, canvas.h - surface.contentPadding().top - surface.contentPadding().bottom) };
+        if (displayed.projection.visible_rows.len == 0 or self.search.matches.items.len == 0 or document.rows.len == 0) return;
+
+        // Precompute visible row -> viewport_y map and visible byte bounds so
+        // large scrollback match lists (10k+ hits) binary-search directly into
+        // the viewport instead of scanning every match against every row.
+        var vis_map = std.AutoHashMapUnmanaged(@import("../vt/snapshot.zig").RowId, usize).empty;
+        defer vis_map.deinit(self.cx.allocator);
+        try vis_map.ensureTotalCapacity(self.cx.allocator, @intCast(displayed.projection.visible_rows.len));
+        for (displayed.projection.visible_rows) |line| {
+            vis_map.putAssumeCapacity(line.id, line.viewport_y);
+        }
+        var min_byte: usize = std.math.maxInt(usize);
+        var max_byte: usize = 0;
+        var vis_doc_row_min: usize = std.math.maxInt(usize);
+        var vis_doc_row_max: usize = 0;
+        // Scan document rows near viewport_offset first (common case), fall back if needed.
+        const approx_start = @min(document.rows.len, displayed.projection.scrollback.viewport_offset);
+        const approx_end = @min(document.rows.len, approx_start + displayed.projection.visible_rows.len + 4);
+        var matched_vis: usize = 0;
+        for (document.rows[approx_start..approx_end], approx_start..) |row, doc_idx| {
+            if (vis_map.contains(row.id)) {
+                min_byte = @min(min_byte, row.start);
+                max_byte = @max(max_byte, row.end);
+                vis_doc_row_min = @min(vis_doc_row_min, doc_idx);
+                vis_doc_row_max = @max(vis_doc_row_max, doc_idx);
+                matched_vis += 1;
+            }
+        }
+        if (matched_vis < displayed.projection.visible_rows.len) {
+            for (document.rows, 0..) |row, doc_idx| {
+                if (doc_idx >= approx_start and doc_idx < approx_end) continue;
+                if (vis_map.contains(row.id)) {
+                    min_byte = @min(min_byte, row.start);
+                    max_byte = @max(max_byte, row.end);
+                    vis_doc_row_min = @min(vis_doc_row_min, doc_idx);
+                    vis_doc_row_max = @max(vis_doc_row_max, doc_idx);
+                    matched_vis += 1;
+                    if (matched_vis == displayed.projection.visible_rows.len) break;
+                }
+            }
+        }
+        if (min_byte >= max_byte) return;
+
+        // Binary search for first match with hit.end > min_byte.
+        const matches = self.search.matches.items;
+        var lo: usize = 0;
+        var hi: usize = matches.len;
+        while (lo < hi) {
+            const mid = lo + (hi - lo) / 2;
+            if (matches[mid].end <= min_byte) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+
         var used: usize = 0;
-        for (self.search.matches.items, 0..) |hit, index| {
+        var index: usize = lo;
+        while (index < matches.len) : (index += 1) {
+            const hit = matches[index];
+            if (hit.start >= max_byte) break;
             const first = document.spanAt(hit.start) orelse continue;
             const last = document.spanAt(hit.end - 1) orelse continue;
             var row_index = first.row;
             while (row_index <= last.row) : (row_index += 1) {
                 const row = document.rows[row_index];
-                const visible = for (displayed.projection.visible_rows) |line| {
-                    if (std.meta.eql(line.id, row.id)) break line.viewport_y;
-                } else continue;
+                const visible = vis_map.get(row.id) orelse continue;
                 const start = document.spanAt(@max(hit.start, row.start)) orelse continue;
                 const end = document.spanAt(@min(hit.end, row.end) -| 1) orelse continue;
                 if (start.row != row_index or end.row != row_index) continue;
@@ -1495,7 +1893,10 @@ pub const TerminalViewNode = struct {
                 mark.style.height = .{ .px = surface.options.row_height };
                 mark.setBackground(if (index == self.search.current) app_theme.states().search_current else app_theme.states().search_match);
                 const text = mark.children.items[0];
-                try text.setTextContent(self.cx.allocator, document.text[start.start..end.end]);
+                const slice = document.text[start.start..end.end];
+                if (text.getText()) |old| {
+                    if (!std.mem.eql(u8, old.content, slice)) try text.setTextContent(self.cx.allocator, slice);
+                } else try text.setTextContent(self.cx.allocator, slice);
                 if (text.getText()) |old| {
                     var props = old;
                     props.color = if (index == self.search.current) app_theme.states().search_current_ink else app_theme.states().search_match_ink;
@@ -1643,7 +2044,9 @@ pub const TerminalViewNode = struct {
             .palette_scope = palette_nodes.scope,
             .palette_scroll = palette_nodes.scroll,
             .palette_rows_box = palette_nodes.rows_box,
+            .palette_header_title = palette_nodes.header_title,
             .palette_count_text = palette_nodes.count_text,
+            .palette_example_text = palette_nodes.example_text,
             .local_input_node = local_input_node,
             .search = terminal_search.Model.init(cx.allocator),
             .history = history_replay.Timeline.init(cx.allocator, 16 * 1024 * 1024),
@@ -1679,8 +2082,11 @@ pub const TerminalViewNode = struct {
         const header = panel.children.items[0];
         const footer = panel.children.items[2];
         if (panel == self.palette_panel) {
+            header.setStyleInline(self.cx.allocator, .{ .border_bottom_color = c.border.withAlpha(110) });
+            footer.setStyleInline(self.cx.allocator, .{ .border_top_color = c.border.withAlpha(110) });
             _ = header.children.items[0].setTint(c.accent);
             header.children.items[1].setTextColor(c.fg_1);
+            if (header.children.items.len > 2) header.children.items[header.children.items.len - 1].setTextColor(c.fg_3);
             for (footer.children.items) |node| node.setTextColor(c.fg_2);
             return;
         }
@@ -1699,11 +2105,36 @@ pub const TerminalViewNode = struct {
         self.overlay_blur = blur;
         self.paintPaletteShell(self.palette_panel);
         self.paintPaletteShell(self.completion_panel);
+        for (self.palette_rows_box.children.items) |child| {
+            // Re-theme category group headers created by catalogueGroupRow().
+            if (child.children.items.len == 1 and child.children.items[0].getText() != null) {
+                child.children.items[0].setTextColor(c.fg_3);
+            }
+        }
         for (self.palette_rows.items, 0..) |row, i| {
-            row.setBackground(overlay_styles.rowBackground(self.palette_rendered.selected_offset == i));
-            _ = row.children.items[0].setTint(c.fg_2);
+            const sel = self.palette_rendered.selected_offset == i;
+            const hov = self.palette_hovered != null and self.palette_hovered.? == i;
+            row.setBackground(overlay_styles.rowStateBackground(sel, hov));
+            _ = row.children.items[0].setTint(if (sel) c.accent_ink else c.fg_2);
             row.children.items[1].setTextColor(c.accent_ink);
-            row.children.items[2].setTextColor(c.fg_1);
+            if (row.children.items.len >= 4) {
+                row.children.items[2].setTextColor(c.fg_3);
+                row.children.items[3].setTextColor(c.fg_1);
+            } else if (row.children.items.len >= 3) {
+                row.children.items[2].setTextColor(c.fg_1);
+            }
+            if (row.children.items.len >= 5) {
+                const badge = row.children.items[4];
+                const active = badge.children.items.len >= 2;
+                const pill = overlay_styles.statePill(active);
+                badge.setBackground(pill.background.?);
+                if (active) {
+                    badge.children.items[0].setBackground(c.accent);
+                    badge.children.items[1].setTextColor(c.accent_ink);
+                } else if (badge.children.items.len == 1) {
+                    badge.children.items[0].setTextColor(c.fg_2);
+                }
+            }
         }
         for (self.completion_rows.items, 0..) |row, i| {
             row.setBackground(overlay_styles.rowBackground(self.completion_selected == i));
@@ -1799,6 +2230,21 @@ pub const TerminalViewNode = struct {
     fn applyLocalCommand(self: *TerminalViewNode, command: builtin_commands.Command) bool {
         switch (command) {
             .dots => return true,
+            .mark => return true,
+            .notify => |action| {
+                switch (action) {
+                    .disable => {
+                        self.notify_threshold_ms = null;
+                        self.notify_baseline_command_id = 0;
+                    },
+                    .enable => |seconds| {
+                        self.notify_threshold_ms = @as(u64, seconds orelse 0) * 1000;
+                        const cmds = self.recordingHistory().commands.items;
+                        self.notify_baseline_command_id = if (cmds.len > 0) cmds[cmds.len - 1].id else 0;
+                    },
+                }
+                return true;
+            },
             .shell => |action| {
                 const worker = self.worker orelse {
                     self.shellMessage(.failure, "当前会话不支持远程 Shell 接入；请在 SSH 终端中使用 @shell attach。");
@@ -1829,7 +2275,7 @@ pub const TerminalViewNode = struct {
                 return true;
             },
             .log => {
-                if (self.history.latest() == null) {
+                if (self.history.latest() == null and !self.canCaptureLiveHistory()) {
                     self.command_record_retry = false;
                     return false;
                 }
@@ -1956,7 +2402,7 @@ pub const TerminalViewNode = struct {
         }
         const visible = self.highlightEnabled() and self.has_frame and self.frame_cursor.visible and
             self.frame_cursor.row < self.frame_rows and self.remote_input_context.prompt_editing and
-            !self.remote_input_context.alternate_screen and self.history.selected == null;
+            !self.remote_input_context.alternate_screen and !self.isHistoryOpen();
         row.setDisplay(if (visible) .flex else .none);
         bar.setDisplay(.none);
         if (!visible) return;
@@ -1976,7 +2422,10 @@ pub const TerminalViewNode = struct {
         if (self.terminal_grouped == grouped) return;
         self.terminal_grouped = grouped;
         if (self.terminal_surface) |surface| surface.configure(self.surfaceOptions());
-        if (self.terminal_surface == null or self.history.selected != null) {
+        if (self.history_surface) |surface| {
+            surface.configure(self.surfaceOptions());
+            _ = self.refreshHistorySurface();
+        } else if (self.terminal_surface == null or self.history.selected != null) {
             self.rows_box.style.padding.top = self.historyContentPadding().top;
             self.rows_box.style.padding.bottom = self.historyContentPadding().bottom;
             self.rows_box.style.padding.left = self.legacyGutterWidth() + self.historyContentPadding().left;
@@ -1987,7 +2436,10 @@ pub const TerminalViewNode = struct {
 
     pub fn setTimestampGutter(self: *TerminalViewNode, enabled: bool) void {
         if (self.local_state.applyTimestamp(enabled) == .unchanged) return;
-        if (self.history.selected != null) {
+        if (self.history_surface) |surface| {
+            surface.configure(self.surfaceOptions());
+            _ = self.refreshHistorySurface();
+        } else if (self.history.selected != null) {
             // Replay uses retained row nodes rather than the live surface.
             // Repaint at the same reading position to update both gutter and body.
             self.renderHistoryReading() catch {};
@@ -2009,6 +2461,10 @@ pub const TerminalViewNode = struct {
             }
         }
         if (self.terminal_surface) |surface| surface.configure(self.surfaceOptions());
+        if (self.history_surface) |surface| {
+            surface.configure(self.surfaceOptions());
+            _ = self.refreshHistorySurface();
+        }
         self.cx.requestRedraw();
     }
 
@@ -2025,12 +2481,30 @@ pub const TerminalViewNode = struct {
         self.applyGridTypography();
     }
 
+    pub fn setFontVerticalMetrics(self: *TerminalViewNode, ascent: f32, descent: f32) void {
+        if (self.measured_ascent == ascent and self.measured_descent == descent) return;
+        self.measured_ascent = ascent;
+        self.measured_descent = descent;
+        self.applyGridTypography();
+        if (self.terminal_surface) |surface| surface.configure(self.surfaceOptions());
+        if (self.history_surface) |surface| {
+            surface.configure(self.surfaceOptions());
+            _ = self.refreshHistorySurface();
+        }
+    }
+
     pub fn setTypography(self: *TerminalViewNode, size: f32, line_height: f32, weight: u16) void {
         self.terminal_font_size = size;
         self.terminal_font_weight = weight;
         self.terminal_line_height = line_height;
+        self.measured_ascent = 0;
+        self.measured_descent = 0;
         if (self.cx.text.shapeText(.{ .text = "M", .font_family = self.terminal_font_family orelse "system", .font_family_id = self.terminal_font_family_id, .font_size = size, .font_weight = weight, .use_monospace = self.terminal_font_family_id == 0 })) |run| {
             if (run.total_advance > 0) self.measured_cell_width = run.total_advance;
+            if (run.metrics.ascent > 0) {
+                self.measured_ascent = run.metrics.ascent;
+                self.measured_descent = run.metrics.descent;
+            }
         } else |_| {}
         self.refreshGridScale();
     }
@@ -2039,6 +2513,7 @@ pub const TerminalViewNode = struct {
         const size = self.terminal_font_size;
         const weight = self.terminal_font_weight;
         const line_height = self.cell_height / size;
+        const baseline_ratio = terminal_surface.computeBaselineRatio(self.cell_height, self.measured_ascent, self.measured_descent, self.grid_scale);
         for (self.row_nodes) |maybe| if (maybe) |node| {
             var props = node.getText() orelse continue;
             props.font_size = size;
@@ -2057,6 +2532,7 @@ pub const TerminalViewNode = struct {
             }
             props.font_weight = weight;
             props.line_height = line_height;
+            props.baseline_ratio = baseline_ratio;
             props.monospace_char_width = self.cell_width;
             node.setText(props);
             node.style.height = .{ .px = self.cell_height };
@@ -2070,10 +2546,15 @@ pub const TerminalViewNode = struct {
                 props.font_size = size;
                 props.font_weight = weight;
                 props.line_height = line_height;
+                props.baseline_ratio = baseline_ratio;
                 props.monospace_char_width = self.cell_width;
                 node.setText(props);
                 node.markLayoutDirty();
             }
+        }
+        if (self.history_surface) |surface| {
+            surface.configure(self.surfaceOptions());
+            _ = self.refreshHistorySurface();
         }
         self.root.markLayoutDirty();
         self.cx.requestRedraw();
@@ -2090,6 +2571,7 @@ pub const TerminalViewNode = struct {
             .font_family = self.terminal_font_family_id,
             .use_monospace_font = self.terminal_font_family_id == 0,
             .line_height = self.cell_height / self.terminal_font_size,
+            .baseline_ratio = terminal_surface.computeBaselineRatio(self.cell_height, self.measured_ascent, self.measured_descent, self.grid_scale),
             .font_smoothing = self.text_rendering.font_smoothing,
             .linear_correction = self.text_rendering.linear_correction,
             .font_ligatures = self.text_rendering.font_ligatures,
@@ -2126,7 +2608,9 @@ pub const TerminalViewNode = struct {
         rows_box: *ui.Node,
         scope: *ui.Scope,
         scroll: ui.widgets.ScrollAreaResult,
+        header_title: *ui.Node,
         count_text: *ui.Node,
+        example_text: *ui.Node,
     };
 
     fn makeCatalogueNodes(cx: *ui.Cx) !CommandPaletteNodes {
@@ -2136,10 +2620,13 @@ pub const TerminalViewNode = struct {
         panel.meta.ownership.meta.test_id = "terminal.commands";
         panel.setDisplay(.none);
         const header = try ui.box(cx, overlay_styles.catalogueHeader(), .{});
-        try header.appendChild(cx.allocator, try ui.iconTint(cx, ui.icons.command, c.accent, .{ .width = .{ .px = 16 }, .height = .{ .px = 16 }, .flex_shrink = 0 }));
-        const title = try ui.text(cx, "本地指令", overlay_styles.catalogueTitle());
+        try header.appendChild(cx.allocator, try ui.iconTint(cx, ui.icons.command, c.accent, .{ .width = .{ .px = 15 }, .height = .{ .px = 15 }, .flex_shrink = 0 }));
+        const title = try ui.text(cx, "内置指令", overlay_styles.catalogueTitle());
         title.setStyleInline(cx.allocator, .{ .width = .{ .grow = .{ .min = 0 } }, .height = .{ .px = 18 }, .min_width = 0 });
         try header.appendChild(cx.allocator, title);
+        const subtitle = try ui.text(cx, "本地执行 · 不发送远端", overlay_styles.catalogueSubtitle());
+        subtitle.setStyleInline(cx.allocator, .{ .flex_shrink = 0 });
+        try header.appendChild(cx.allocator, subtitle);
         try panel.appendChild(cx.allocator, header);
         const scope = try ui.Scope.init(cx.allocator, null, cx.owner);
         errdefer scope.dispose();
@@ -2154,12 +2641,14 @@ pub const TerminalViewNode = struct {
         const count = try ui.text(cx, "", overlay_styles.catalogueCount());
         count.setStyleInline(cx.allocator, .{ .flex_shrink = 0, .overflow = .visible });
         try footer.appendChild(cx.allocator, count);
-        try footer.appendChild(cx.allocator, try ui.spacer(cx));
-        const keys = try ui.text(cx, "↑↓ 选择 · → 采纳 · ↵ 执行 · Esc 关闭", overlay_styles.catalogueHint());
-        keys.setStyleInline(cx.allocator, .{ .min_width = 0, .flex_shrink = 1 });
+        const example = try ui.text(cx, "", overlay_styles.catalogueSignature());
+        example.setStyleInline(cx.allocator, .{ .width = .{ .grow = .{ .min = 0 } }, .min_width = 0, .flex_shrink = 1 });
+        try footer.appendChild(cx.allocator, example);
+        const keys = try ui.text(cx, "↑↓ · → · ↵ · Esc", overlay_styles.catalogueHint());
+        keys.setStyleInline(cx.allocator, .{ .flex_shrink = 0 });
         try footer.appendChild(cx.allocator, keys);
         try panel.appendChild(cx.allocator, footer);
-        return .{ .panel = panel, .rows_box = scroll.content, .count_text = count, .scope = scope, .scroll = scroll };
+        return .{ .panel = panel, .rows_box = scroll.content, .header_title = title, .count_text = count, .example_text = example, .scope = scope, .scroll = scroll };
     }
 
     /// @ 命令面板卡片：标题行 + 行容器 + 底部提示行。mount 时一次性创建；
@@ -2228,37 +2717,57 @@ pub const TerminalViewNode = struct {
         }));
         try panel.appendChild(cx.allocator, hint);
 
-        return .{ .panel = panel, .rows_box = rows_box, .count_text = count_text, .scope = scope, .scroll = scroll };
+        return .{ .panel = panel, .rows_box = rows_box, .header_title = header.children.items[0], .count_text = count_text, .example_text = count_text, .scope = scope, .scroll = scroll };
     }
 
-    /// 面板单行：蓝色命令名（等宽、定宽对齐）+ 黑色说明 + spacer +
-    /// 右灰示例。选中态整行浅蓝背景。
-    fn makePaletteRow(cx: *ui.Cx, entry: builtin_commands.Entry, selected: bool) !*ui.Node {
+    /// 面板单行：矢量图标 + 等宽命令名 + 参数签名 + 说明（带命中高亮）+ 可选右侧实时状态胶囊。
+    fn makePaletteRow(cx: *ui.Cx, entry: builtin_commands.Entry, query: []const u8, status_label: ?[]const u8, compact: bool, selected: bool, hovered: bool) !*ui.Node {
         const c = app_theme.current();
-        const row = try ui.box(cx, overlay_styles.catalogueRow(selected), .{});
+        const row = try ui.box(cx, overlay_styles.catalogueRow(selected, hovered), .{});
         row.meta.ownership.meta.test_id = entry.name;
-        try row.appendChild(cx.allocator, try ui.iconTint(cx, catalogueIcon(entry.name), c.fg_2, overlay_styles.catalogueIcon()));
+        try row.appendChild(cx.allocator, try ui.iconTint(cx, catalogueIcon(entry.name), if (selected) c.accent_ink else c.fg_2, overlay_styles.catalogueIcon()));
         const name = try ui.text(cx, entry.name, overlay_styles.catalogueName());
-        name.setStyleInline(cx.allocator, .{ .width = .{ .px = 58 }, .height = .{ .px = 18 }, .flex_shrink = 0 });
+        name.setStyleInline(cx.allocator, .{ .width = .{ .px = 64 }, .height = .{ .px = 18 }, .flex_shrink = 0 });
         try row.appendChild(cx.allocator, name);
-        const description = try ui.text(cx, entry.paletteDescription(), overlay_styles.catalogueDescription());
+        if (!compact) {
+            const sig = try ui.text(cx, entry.signature, overlay_styles.catalogueSignature());
+            sig.setStyleInline(cx.allocator, .{ .width = .{ .px = 92 }, .height = .{ .px = 18 }, .flex_shrink = 0 });
+            try row.appendChild(cx.allocator, sig);
+        }
+        const desc_text = entry.paletteDescription();
+        const description = try ui.text(cx, desc_text, overlay_styles.catalogueDescription());
+        if (command_palette.findHighlightRange(desc_text, query)) |hit| {
+            if (description.getText()) |old| {
+                var props = old;
+                const spans = try cx.allocator.alloc(ui.types.TextSpan, 1);
+                spans[0] = .{ .start = @intCast(hit.start), .end = @intCast(hit.end), .color = c.accent_ink, .font_weight = 650 };
+                props.spans = spans;
+                props.spans_owned = true;
+                description.setText(props);
+            }
+        }
         description.setStyleInline(cx.allocator, .{ .width = .{ .grow = .{ .min = 0 } }, .height = .{ .px = 18 }, .min_width = 0 });
         try row.appendChild(cx.allocator, description);
+        if (!compact) if (status_label) |label| if (label.len > 0) {
+            const active = std.mem.startsWith(u8, label, "● ");
+            const text = if (active) label[4..] else label;
+            const badge = try ui.box(cx, overlay_styles.statePill(active), .{});
+            if (active) try badge.appendChild(cx.allocator, try ui.box(cx, overlay_styles.statePillDot(), .{}));
+            try badge.appendChild(cx.allocator, try ui.text(cx, text, overlay_styles.statePillText(active)));
+            try row.appendChild(cx.allocator, badge);
+        };
         return row;
     }
 
     fn catalogueIcon(name: []const u8) ui.SvgAsset {
-        const names = [_][]const u8{ "@up", "@dl", "@ai", "@new", "@dup", "@grp", "@pin", "@sync", "@ts", "@log", "@socks", "@theme", "@help", "@@" };
-        const icons = [_]ui.SvgAsset{ ui.icons.upload, ui.icons.download, ui.icons.sparkles, ui.icons.plus, ui.icons.copy, ui.icons.panels_top_left, ui.icons.pin, ui.icons.radio, ui.icons.clock_3, ui.icons.rotate_ccw_clock, ui.icons.plug_zap, ui.icons.palette, ui.icons.book_open, ui.icons.at_sign };
-        for (names, icons) |candidate, icon| if (std.mem.eql(u8, name, candidate)) return icon;
-        return ui.icons.command;
+        return command_icons.forCommand(name);
     }
 
     /// Refreshes the status-bar grid label from the latest frame geometry.
     /// Dirty-checked: unchanged frames skip the setText + render-dirty path.
     pub fn updateGridStatus(self: *TerminalViewNode) void {
         const node = self.grid_status_node orelse return;
-        const grid_rows = if (self.history.selected == null and self.legacy_document != null and self.legacy_document.?.composed()) self.legacy_document.?.height else self.frame_rows;
+        const grid_rows = if (!self.isHistoryOpen() and self.legacy_document != null and self.legacy_document.?.composed()) self.legacy_document.?.height else self.frame_rows;
         if (self.grid_label_shown and
             self.grid_label_cols == self.frame_cols and
             self.grid_label_rows == grid_rows) return;
@@ -2341,7 +2850,7 @@ pub const TerminalViewNode = struct {
 
     fn inputAssistContextAllowed(self: *TerminalViewNode) bool {
         const surface = self.terminal_surface orelse return false;
-        return self.history.selected == null and self.cx.focus_manager.getFocused() == self.root and surface.preedit.len == 0 and surface.selection == null and
+        return !self.isHistoryOpen() and self.cx.focus_manager.getFocused() == self.root and surface.preedit.len == 0 and surface.selection == null and
             surface.pending.items.len == 0 and surface.trusted_pending == null and self.trusted_action == null and
             surface.snapshot != null and !surface.snapshot.?.read_only and !surface.snapshot.?.projection.modes.alternate_screen and
             !self.local_editor.active and !self.palette.isOpen() and surface.pending_paste == null and surface.paste_requested == null;
@@ -2491,6 +3000,7 @@ pub const TerminalViewNode = struct {
 
     fn serviceHistoryEvent(raw: *anyopaque, event: ui.events.Event) ?ui.events.EventResult {
         const self: *TerminalViewNode = @ptrCast(@alignCast(raw));
+        if (self.history_surface != null) return null;
         if (self.history.selected == null) return null;
         const xy: ui.Point = switch (event) {
             .mouse_down => |v| .{ .x = v.x, .y = v.y },
@@ -2593,7 +3103,8 @@ pub const TerminalViewNode = struct {
             if (key == .escape) self.cancelLocalCommand();
             return true;
         }
-        if (self.history.selected != null) {
+        if (self.isHistoryOpen()) {
+            if (self.history_surface != null) return false;
             if (key == .escape) self.closeHistory() else if (key == .c and modifiers.super) self.copyWorkerSelection() catch |err| self.clipboardError(err);
             return true;
         }
@@ -2635,7 +3146,7 @@ pub const TerminalViewNode = struct {
     fn serviceEditText(raw: *anyopaque, text: []const u8) bool {
         const self: *TerminalViewNode = @ptrCast(@alignCast(raw));
         const surface = self.terminal_surface orelse return false;
-        if (self.history.selected != null or self.command_record_retry) return true;
+        if (self.isHistoryOpen() or self.command_record_retry) return true;
         if (self.trusted_action == .begin or self.trusted_execute) {
             if (text.len <= terminal_service.trusted_edit.max_buffer - self.trusted_draft.items.len) self.trusted_draft.appendSlice(self.cx.allocator, text) catch {} else surface.showError(error.InputQueueFull);
             return true;
@@ -2979,7 +3490,7 @@ pub const TerminalViewNode = struct {
         // This is an explicit local action, not evidence of a Shell prompt.
         // It remains available after nested SSH loses prompt/line hooks, but
         // never interrupts IME, paste confirmation, replay or an input lease.
-        if (self.archive_read_only or self.history.selected != null or self.preedit != null or
+        if (self.archive_read_only or self.isHistoryOpen() or self.preedit != null or
             self.paste_confirmation_pending or self.pending_paste != null) return false;
         const local_ssh = self.worker == null and !self.clientCommandsOffline();
         if (local_ssh and (self.trusted_action != null or self.trusted_lease != 0 or !self.hasLocalSshForeground())) return false;
@@ -3011,36 +3522,99 @@ pub const TerminalViewNode = struct {
         self.renderCommandPalette();
     }
 
+    fn clearPaletteRowChildren(self: *TerminalViewNode) void {
+        while (self.palette_rows_box.children.items.len > 0) {
+            const child = self.palette_rows_box.children.items[0];
+            self.palette_rows_box.removeChild(child);
+            self.cx.freeNode(child);
+        }
+        self.palette_rows.clearRetainingCapacity();
+    }
+
+    fn commandStatusLabel(self: *const TerminalViewNode, name: []const u8, buffer: []u8) ?[]const u8 {
+        if (std.mem.eql(u8, name, "@ts") and self.local_state.timestamp_gutter) return "● 已开启";
+        if (std.mem.eql(u8, name, "@notify") and self.notify_threshold_ms != null) return "● 已启用";
+        if (self.palette_observer) |observer| {
+            if (observer.command_status) |callback| {
+                if (callback(observer.context, self, name, buffer)) |label| return label;
+            }
+        }
+        return null;
+    }
+
+    fn updatePaletteExample(self: *TerminalViewNode) void {
+        var buf: [160]u8 = undefined;
+        const text = if (self.palette.selectedEntry()) |entry|
+            std.fmt.bufPrint(&buf, "例：{s}", .{entry.example}) catch ""
+        else
+            "";
+        self.palette_example_text.setTextContent(self.cx.allocator, text) catch {};
+        self.palette_example_text.markRenderDirty();
+    }
+
     fn closeCommandPalette(self: *TerminalViewNode) void {
         self.palette.close();
+        self.palette_hovered = null;
         hideOverlay(self.palette_panel, &self.palette_cache);
         self.renderLocalInput();
         self.cx.requestRedraw();
     }
 
-    /// 打开 / 过滤变化时重建匹配行；滚动由真实 ScrollArea 处理。removeChild 不释放
-    /// 节点内存，须显式 freeNode；行文本是 catalog 静态串，重建成本为常数。
+    /// 打开 / 过滤变化时重建匹配行；空查询时按语义分组，有滤词时扁平展示。
     fn refreshCommandPaletteRows(self: *TerminalViewNode) void {
         const cx = self.cx;
-        for (self.palette_rows.items) |row| {
-            self.palette_rows_box.removeChild(row);
-            cx.freeNode(row);
-        }
-        self.palette_rows.clearRetainingCapacity();
+        self.clearPaletteRowChildren();
+        self.palette_hovered = null;
+
+        const content = if (self.terminal_surface) |surface| surface.root.globalRect() else self.rows_box.globalRect();
+        const avail_w = if (content.w > 16) @min(palette_width, content.w - 16) else palette_width;
+        self.palette_last_width = avail_w;
+        const compact = avail_w < 420;
+        const query = self.palette.query.items;
+        const grouped = query.len == 0;
+
+        var title_buf: [96]u8 = undefined;
+        const header_text = if (query.len == 0)
+            "内置指令"
+        else
+            std.fmt.bufPrint(&title_buf, "匹配“{s}”", .{query}) catch "内置指令";
+        self.palette_header_title.setTextContent(cx.allocator, header_text) catch {};
+        self.palette_header_title.markRenderDirty();
 
         const window: command_palette.Palette.VisibleWindow = .{ .first = 0, .count = self.palette.matchCount(), .selected_offset = if (self.palette.matchCount() > 0) self.palette.selected else null };
+        var cursor_y: f32 = 0;
+        var last_category: ?builtin_commands.Category = null;
         var index: usize = 0;
         while (index < window.count) : (index += 1) {
             const entry = self.palette.matchAt(window.first + index);
+            if (grouped and (last_category == null or last_category.? != entry.category)) {
+                last_category = entry.category;
+                if (ui.box(cx, overlay_styles.catalogueGroupRow(), .{})) |group_row| {
+                    if (ui.text(cx, entry.category.label(), overlay_styles.catalogueGroupText())) |label| {
+                        group_row.appendChild(cx.allocator, label) catch {
+                            cx.freeNode(label);
+                        };
+                    } else |_| {}
+                    self.palette_rows_box.appendChild(cx.allocator, group_row) catch {
+                        cx.freeNode(group_row);
+                    };
+                    cursor_y += overlay_styles.catalogue_group_height + overlay_styles.catalogue_row_gap;
+                } else |_| {}
+            }
             const selected = (window.selected_offset orelse std.math.maxInt(usize)) == index;
-            const row = makePaletteRow(cx, entry, selected) catch continue;
+            var status_buf: [64]u8 = undefined;
+            const status = self.commandStatusLabel(entry.name, &status_buf);
+            const row = makePaletteRow(cx, entry, query, status, compact, selected, false) catch continue;
             self.palette_rows_box.appendChild(cx.allocator, row) catch {
                 cx.freeNode(row);
                 continue;
             };
+            self.palette_row_tops[index] = cursor_y;
+            cursor_y += overlay_styles.catalogue_row_pitch;
             self.palette_rows.append(cx.allocator, row) catch break;
         }
-        self.palette_scroll.state.content_height = @max(0, @as(f32, @floatFromInt(window.count)) * overlay_styles.catalogue_row_pitch - overlay_styles.catalogue_row_gap);
+        self.palette_content_height = @max(0, cursor_y - overlay_styles.catalogue_row_gap);
+        self.palette_scroll.state.content_height = self.palette_content_height;
         ui.widgets.scroll_area.setScrollY(self.palette_scroll.state, self.palette_scroll.content, 0);
         self.palette_rendered = .{
             .first = window.first,
@@ -3055,40 +3629,43 @@ pub const TerminalViewNode = struct {
             "无匹配";
         self.palette_count_text.setTextContent(cx.allocator, label) catch {};
         self.palette_count_text.markRenderDirty();
+        self.updatePaletteExample();
         if (self.palette_count_text.parent) |footer| {
             const keys = footer.children.items[footer.children.items.len - 1];
-            keys.setTextContent(cx.allocator, if (window.count == 0) "Esc 关闭" else "↑↓ 选择 · → 采纳 · ↵ 执行 · Esc 关闭") catch {};
+            keys.setTextContent(cx.allocator, if (window.count == 0) "Esc 关闭" else if (compact) "↑↓ · → · ↵" else "↑↓ · → · ↵ · Esc") catch {};
         }
         self.renderLocalInput();
         cx.requestRedraw();
     }
 
-    /// ↑↓ 选中移动后的轻量刷新：窗口未变时仅 setBackground 重刷旧/新两行。
+    fn repaintPaletteRowState(self: *TerminalViewNode, index: usize) void {
+        if (index >= self.palette_rows.items.len) return;
+        const c = app_theme.current();
+        const sel = self.palette_rendered.selected_offset != null and self.palette_rendered.selected_offset.? == index;
+        const hov = self.palette_hovered != null and self.palette_hovered.? == index;
+        const row = self.palette_rows.items[index];
+        row.setBackground(overlay_styles.rowStateBackground(sel, hov));
+        if (row.children.items.len > 0) _ = row.children.items[0].setTint(if (sel) c.accent_ink else c.fg_2);
+        row.markRenderDirty();
+    }
+
+    /// ↑↓ 选中移动后的轻量刷新：窗口未变时仅重刷旧/新两行与底部示例。
     fn refreshCommandPaletteSelection(self: *TerminalViewNode) void {
         const window: command_palette.Palette.VisibleWindow = .{ .first = 0, .count = self.palette.matchCount(), .selected_offset = if (self.palette.matchCount() > 0) self.palette.selected else null };
         if (self.palette_rendered.first == window.first and
             self.palette_rendered.count == window.count)
         {
             if (self.palette_rendered.selected_offset != window.selected_offset) {
-                if (self.palette_rendered.selected_offset) |previous| {
-                    if (previous < self.palette_rows.items.len) {
-                        self.palette_rows.items[previous].setBackground(overlay_styles.rowBackground(false));
-                        self.palette_rows.items[previous].markRenderDirty();
-                    }
-                }
-                if (window.selected_offset) |current| {
-                    if (current < self.palette_rows.items.len) {
-                        self.palette_rows.items[current].setBackground(overlay_styles.rowBackground(true));
-                        self.palette_rows.items[current].markRenderDirty();
-                    }
-                }
+                const previous = self.palette_rendered.selected_offset;
                 self.palette_rendered.selected_offset = window.selected_offset;
+                if (previous) |prev| self.repaintPaletteRowState(prev);
+                if (window.selected_offset) |curr| self.repaintPaletteRowState(curr);
+                self.updatePaletteExample();
                 self.revealPaletteSelection();
                 self.cx.requestRedraw();
             }
             return;
         }
-        // 窗口滚动（选中行移出可视区）→ 整表重建。
         self.refreshCommandPaletteRows();
     }
 
@@ -3103,18 +3680,15 @@ pub const TerminalViewNode = struct {
         }
         const root_rect = self.root.globalRect();
         const content = if (self.terminal_surface) |surface| surface.root.globalRect() else self.rows_box.globalRect();
-        // The design uses a 430px card on normal panes, but a split/narrow
-        // pane can be smaller than that. Keep the floating card inside its
-        // content viewport instead of letting the fixed width spill past the
-        // pane edge (which also made the right side unclickable).
         if (content.w <= 16 or content.h <= 16) {
             hideOverlay(self.palette_panel, &self.palette_cache);
             return;
         }
         const panel_width = @min(palette_width, content.w - 16);
-        const matching_height = @max(0, @as(f32, @floatFromInt(self.palette.matchCount())) * overlay_styles.catalogue_row_pitch - overlay_styles.catalogue_row_gap);
-        // Presentation rows include application command records, unlike raw VT
-        // row * pitch. Both the input and its popup must use this same mapping.
+        if ((panel_width < 420) != (self.palette_last_width < 420)) {
+            self.refreshCommandPaletteRows();
+        }
+        const matching_height = self.palette_content_height;
         const cursor_y = self.metrics.origin_y - root_rect.y + self.presentationRowY(self.frame_cursor.row);
         if (cursor_y < content.y - root_rect.y or cursor_y + self.metrics.cell_height > content.y + content.h - root_rect.y) {
             self.closeCommandPalette();
@@ -3143,7 +3717,20 @@ pub const TerminalViewNode = struct {
     }
 
     fn revealPaletteSelection(self: *TerminalViewNode) void {
-        ui.widgets.scrollRectIntoView(self.palette_scroll.state, self.palette_scroll.content, @as(f32, @floatFromInt(self.palette.selected)) * overlay_styles.catalogue_row_pitch, overlay_styles.catalogue_row_height, .nearest);
+        if (self.palette.selected >= self.palette_rows.items.len) return;
+        ui.widgets.scrollRectIntoView(self.palette_scroll.state, self.palette_scroll.content, self.palette_row_tops[self.palette.selected], overlay_styles.catalogue_row_height, .nearest);
+    }
+
+    fn paletteRowAt(self: *const TerminalViewNode, x: f32, y: f32) ?usize {
+        const rect = self.palette_scroll.container.globalRect();
+        if (y < rect.y or y >= rect.y + rect.h or x < rect.x or x >= rect.x + rect.w - 12) return null;
+        const position = y - rect.y + self.palette_scroll.state.scroll_y;
+        const count = @min(self.palette.matchCount(), self.palette_rows.items.len);
+        for (0..count) |idx| {
+            const top = self.palette_row_tops[idx];
+            if (position >= top and position < top + overlay_styles.catalogue_row_height) return idx;
+        }
+        return null;
     }
 
     fn palettePointer(event: ui.events.Event, raw: ?*anyopaque) ui.events.EventResult {
@@ -3160,14 +3747,28 @@ pub const TerminalViewNode = struct {
             }
             return .ignored;
         }
+        if (event == .mouse_move) {
+            const next = self.paletteRowAt(event.mouse_move.x, event.mouse_move.y);
+            if (next != self.palette_hovered) {
+                const prev = self.palette_hovered;
+                self.palette_hovered = next;
+                if (prev) |p| self.repaintPaletteRowState(p);
+                if (next) |n| self.repaintPaletteRowState(n);
+                self.cx.requestRedraw();
+            }
+            return .ignored;
+        }
+        if (event == .mouse_leave) {
+            if (self.palette_hovered) |prev| {
+                self.palette_hovered = null;
+                self.repaintPaletteRowState(prev);
+                self.cx.requestRedraw();
+            }
+            return .ignored;
+        }
         if (event != .mouse_down or event.mouse_down.button != .left) return .ignored;
         const mouse = event.mouse_down;
-        const rect = self.palette_scroll.container.globalRect();
-        if (mouse.y < rect.y or mouse.y >= rect.y + rect.h or mouse.x < rect.x or mouse.x >= rect.x + rect.w - 12) return .ignored;
-        const position = mouse.y - rect.y + self.palette_scroll.state.scroll_y;
-        const index: usize = @intFromFloat(@max(0, @floor(position / overlay_styles.catalogue_row_pitch)));
-        if (position - @as(f32, @floatFromInt(index)) * overlay_styles.catalogue_row_pitch >= overlay_styles.catalogue_row_height) return .stop;
-        if (index >= self.palette.matchCount()) return .stop;
+        const index = self.paletteRowAt(mouse.x, mouse.y) orelse return .stop;
         self.palette.selected = index;
         _ = self.palette.handleKey(self.cx.allocator, .adopt);
         self.commitPaletteCommand(false);
@@ -3206,24 +3807,17 @@ pub const TerminalViewNode = struct {
 
     fn executeLocalCommand(self: *TerminalViewNode) void {
         self.closeCommandPalette();
+        self.setParameterThemePreview(null);
         self.active_command_record = null;
         const parsed = builtin_commands.parse(self.local_editor.text.items);
         switch (parsed) {
-            .upload, .download, .socks => if (self.terminal_surface != null and self.worker == null and (parsed == .socks or !self.local_ssh_palette)) {
-                self.showCommandMessage("此指令仅支持 SSH 会话，本地终端不支持上传、下载或 SOCKS 转发。");
+            .upload, .download, .socks, .forward, .sftp => if (self.terminal_surface != null and self.worker == null and (parsed == .socks or parsed == .forward or parsed == .sftp or !self.local_ssh_palette)) {
+                self.showCommandMessage("此指令仅支持 SSH 会话，本地终端不支持文件传输、SFTP 或端口转发。");
                 return;
             },
             .invalid => |invalid| {
                 var buffer: [512]u8 = undefined;
-                const entry = builtin_commands.find(invalid.name);
-                const reason = switch (invalid.reason) {
-                    .missing_parameter => "缺少必要参数",
-                    .unexpected_parameter => "参数数量不正确",
-                    .invalid_switch => "开关只接受 on/off",
-                    .invalid_port => "端口须为 1–65535，off 不接受端口",
-                    .invalid_path => "路径或引号不完整",
-                };
-                self.showCommandMessage(std.fmt.bufPrint(&buffer, "{s}：{s}。用法：{s}；示例：{s}", .{ invalid.name, reason, if (entry) |e| e.usage else invalid.name, if (entry) |e| e.example else invalid.name }) catch reason);
+                self.showCommandMessage(builtin_commands.invalidMessage(invalid.name, invalid.reason, &buffer));
                 return;
             },
             .not_command => {
@@ -3270,19 +3864,32 @@ pub const TerminalViewNode = struct {
         // reach the workspace observer for frozen group approval. Other commands use the
         // existing workspace observer (which owns cross-session actions).
         if (switch (parsed) {
-            .timestamp, .log, .shell, .dots => true,
+            .timestamp, .log, .shell, .dots, .mark, .notify => true,
             else => false,
         }) {
             const applied = self.applyLocalCommand(parsed);
             if (!applied and parsed == .log and self.command_record_retry) return;
             if (applied and parsed != .shell and parsed != .log) {
                 if (self.active_command_record) |id| if (self.commandRecordOwner()) |owner| {
-                    _ = self.finishCommandRecord(owner, id, .success, switch (parsed) {
+                    var msg_buf: [192]u8 = undefined;
+                    const message: []const u8 = switch (parsed) {
                         .timestamp => if (self.local_state.timestamp_gutter) "已开启时间戳" else "已关闭时间戳",
                         .log => "已打开会话历史",
                         .dots => @import("donation_qr.zig").hint,
+                        .mark => |label| blk: {
+                            const tag = if (label.len > 0) label else "时间线书签";
+                            break :blk std.fmt.bufPrint(&msg_buf, "已记录本地时间线书签「{s}」（仅客户端可见，已同步至 @log 历史）", .{tag}) catch "已记录本地时间线书签";
+                        },
+                        .notify => |action| switch (action) {
+                            .disable => "已关闭下一条命令的完成提醒",
+                            .enable => |sec| if (sec) |s|
+                                std.fmt.bufPrint(&msg_buf, "已为下一条命令启用耗时提醒（执行超过 {d} 秒完成时通知）", .{s}) catch "已启用耗时提醒"
+                            else
+                                "已为下一条命令启用完成提醒（执行结束后通知）",
+                        },
                         else => "已执行",
-                    });
+                    };
+                    _ = self.finishCommandRecord(owner, id, .success, message);
                 };
             } else if (!applied) self.showCommandMessage(switch (parsed) {
                 .log => "@log：当前没有可回放的历史记录。",
@@ -3303,7 +3910,7 @@ pub const TerminalViewNode = struct {
     pub const CommandRecordState = @import("terminal_document.zig").State;
     pub fn transferService(self: *TerminalViewNode, owner: SessionHandle) !terminal_service.Service {
         const surface = self.terminal_surface orelse return error.TransferOwnerExpired;
-        if (!surface.owner.eql(owner) or self.archive_read_only or self.history.selected != null) return error.TransferOwnerExpired;
+        if (!surface.owner.eql(owner) or self.archive_read_only or self.isHistoryOpen()) return error.TransferOwnerExpired;
         return surface.service;
     }
 
@@ -3398,10 +4005,105 @@ pub const TerminalViewNode = struct {
 
     pub fn cancelLocalCommand(self: *TerminalViewNode) void {
         self.command_record_retry = false;
+        self.setParameterThemePreview(null);
         self.hideCommandMessage();
         self.local_editor.cancel();
         self.closeCommandPalette();
         self.renderLocalInput();
+    }
+
+    /// Programmatic entry used by interactive @help rows and Cmd+K commands.
+    pub fn adoptCommandText(self: *TerminalViewNode, text: []const u8, execute_immediately: bool) void {
+        self.closeCommandPalette();
+        self.hideCommandMessage();
+        self.local_editor.adopt(self.cx.allocator, text) catch return;
+        const parsed = builtin_commands.parse(text);
+        if (!execute_immediately and parsed == .invalid and parsed.invalid.reason == .missing_parameter) {
+            _ = self.local_editor.insert(self.cx.allocator, " ") catch false;
+        } else if (execute_immediately) {
+            self.executeLocalCommand();
+            return;
+        }
+        self.focus();
+        self.renderLocalInput();
+    }
+
+    pub const ExtractedCommand = struct {
+        text: []u8,
+        lines: usize,
+        command: []u8,
+        exit_code: ?i32,
+        pub fn deinit(self: *ExtractedCommand, allocator: std.mem.Allocator) void {
+            allocator.free(self.text);
+            allocator.free(self.command);
+        }
+    };
+
+    /// Extracts the most recent recorded command and/or visible output from the live VT projection.
+    pub fn extractLastCommandText(self: *TerminalViewNode, mode: builtin_commands.CopyMode, allocator: std.mem.Allocator) !?ExtractedCommand {
+        const surface = self.terminal_surface orelse return null;
+        const snapshot = surface.snapshot orelse return null;
+        const hint_mod = @import("../ai/command_error_hint.zig");
+        const cmds = self.recordingHistory().commands.items;
+        const last_cmd_text: []const u8 = if (cmds.len > 0) (cmds[cmds.len - 1].command orelse "") else "";
+        const last_exit: ?i32 = if (cmds.len > 0) cmds[cmds.len - 1].exit_code else null;
+
+        const out_slice: []u8 = blk: {
+            if (mode == .cmd) break :blk try allocator.dupe(u8, last_cmd_text);
+            const preview = try hint_mod.outputPreview(allocator, &snapshot.projection);
+            if (preview.len > 0) {
+                if (mode == .out) break :blk preview;
+                defer allocator.free(preview);
+                if (last_cmd_text.len > 0) break :blk try std.fmt.allocPrint(allocator, "$ {s}\n{s}", .{ last_cmd_text, preview });
+                break :blk try allocator.dupe(u8, preview);
+            }
+            allocator.free(preview);
+            const full = try hint_mod.projectionText(allocator, &snapshot.projection, 32 * 1024);
+            const trimmed = std.mem.trim(u8, full, " \t\r\n");
+            if (trimmed.len == 0) {
+                allocator.free(full);
+                return null;
+            }
+            if (trimmed.len != full.len) {
+                const owned = try allocator.dupe(u8, trimmed);
+                allocator.free(full);
+                break :blk owned;
+            }
+            break :blk full;
+        };
+        errdefer allocator.free(out_slice);
+        if (out_slice.len == 0) {
+            allocator.free(out_slice);
+            return null;
+        }
+        var lines: usize = 1;
+        for (out_slice) |b| if (b == '\n') {
+            lines += 1;
+        };
+        const cmd_copy = try allocator.dupe(u8, last_cmd_text);
+        return .{ .text = out_slice, .lines = lines, .command = cmd_copy, .exit_code = last_exit };
+    }
+
+    pub fn exportSessionText(self: *TerminalViewNode, format: builtin_commands.ExportFormat, title: []const u8, allocator: std.mem.Allocator) ![]u8 {
+        const surface = self.terminal_surface orelse return error.SnapshotUnavailable;
+        const snapshot = surface.snapshot orelse return error.SnapshotUnavailable;
+        const text = try @import("../ai/command_error_hint.zig").projectionText(allocator, &snapshot.projection, 256 * 1024);
+        if (format == .txt) return text;
+        defer allocator.free(text);
+        if (format == .cast) {
+            const cols: u16 = if (self.frame_cols > 0) self.frame_cols else 120;
+            const rows: u16 = if (self.frame_rows > 0) self.frame_rows else 36;
+            const header_title = if (title.len > 0) title else "ZeroWork";
+            const json_title = try std.json.Stringify.valueAlloc(allocator, header_title, .{});
+            defer allocator.free(json_title);
+            const json_text = try std.json.Stringify.valueAlloc(allocator, text, .{});
+            defer allocator.free(json_text);
+            return std.fmt.allocPrint(allocator, "{{\"version\":2,\"width\":{d},\"height\":{d},\"title\":{s}}}\n[0.0,\"o\",{s}]\n", .{ cols, rows, json_title, json_text });
+        }
+        return std.fmt.allocPrint(allocator, "# {s} — 终端会话导出\n\n```text\n{s}\n```\n", .{
+            if (title.len > 0) title else "ZeroWork 会话",
+            std.mem.trimEnd(u8, text, "\r\n"),
+        });
     }
 
     fn requireBuiltinFileTarget(self: *TerminalViewNode) !void {
@@ -3412,7 +4114,11 @@ pub const TerminalViewNode = struct {
 
     fn completeBuiltinParameter(self: *TerminalViewNode, reverse: bool) bool {
         if (std.mem.indexOfAny(u8, self.local_editor.text.items, " \t") == null) {
-            const supported = for ([_][]const u8{ "@up", "@dl", "@theme", "@new", "@grp", "@shell", "@history", "@sync", "@ts", "@socks" }) |name| {
+            const supported = for ([_][]const u8{
+                "@up",    "@dl",    "@sftp", "@note",  "@copy",  "@new",   "@split",
+                "@grp",   "@color", "@sync", "@ts",    "@history", "@notify", "@export",
+                "@socks", "@fwd",   "@web",  "@theme", "@shell", "@help",
+            }) |name| {
                 if (std.mem.eql(u8, name, self.local_editor.text.items)) break true;
             } else false;
             if (!supported) return false;
@@ -3566,8 +4272,25 @@ pub const TerminalViewNode = struct {
     }
 
     fn isPaletteSpaceCommand(query: []const u8) bool {
-        for ([_][]const u8{ "up", "dl", "theme", "new", "grp", "shell", "history", "sync", "ts", "socks" }) |command| if (std.mem.eql(u8, query, command)) return true;
+        for ([_][]const u8{
+            "up",    "dl",     "sftp",   "note",  "copy", "new",  "split",
+            "grp",   "color",  "sync",   "ts",    "history", "mark", "notify",
+            "export", "socks", "fwd",    "web",   "theme",   "shell", "help",
+        }) |command| if (std.mem.eql(u8, query, command)) return true;
         return false;
+    }
+
+    fn setParameterThemePreview(self: *TerminalViewNode, id: ?[]const u8) void {
+        if (id == null and self.parameter_previewed_theme == null) return;
+        if (id != null and self.parameter_previewed_theme != null and std.mem.eql(u8, id.?, self.parameter_previewed_theme.?)) return;
+        if (self.parameter_previewed_theme) |old| {
+            self.cx.allocator.free(old);
+            self.parameter_previewed_theme = null;
+        }
+        if (id) |name| self.parameter_previewed_theme = self.cx.allocator.dupe(u8, name) catch null;
+        if (self.palette_observer) |observer| {
+            if (observer.preview_theme) |callback| callback(observer.context, self.parameter_previewed_theme);
+        }
     }
 
     fn parameterCommand(self: *TerminalViewNode) ?[]const u8 {
@@ -3576,8 +4299,33 @@ pub const TerminalViewNode = struct {
         const end = std.mem.indexOfAny(u8, text, " \t") orelse text.len;
         const name = text[0..end];
         if (isToggleParameterCommand(name)) return name;
-        for ([_][]const u8{ "@new", "@theme", "@grp", "@shell" }) |command| if (std.mem.eql(u8, name, command)) return name;
+        for ([_][]const u8{
+            "@new",    "@split", "@theme", "@grp", "@shell", "@copy",
+            "@note",   "@color", "@notify", "@export", "@fwd", "@web",
+            "@help",
+        }) |command| if (std.mem.eql(u8, name, command)) return name;
+        if ((std.mem.eql(u8, name, "@up") or std.mem.eql(u8, name, "@dl")) and self.builtin_completion.candidates != null) return name;
         return null;
+    }
+
+    fn parameterHeaderTitle(name: []const u8) []const u8 {
+        if (std.mem.eql(u8, name, "@theme")) return "全局主题";
+        if (std.mem.eql(u8, name, "@dl")) return "远端路径补全";
+        if (std.mem.eql(u8, name, "@up")) return "本地路径补全";
+        if (std.mem.eql(u8, name, "@split")) return "分栏目标";
+        if (std.mem.eql(u8, name, "@new")) return "新建会话目标";
+        if (std.mem.eql(u8, name, "@socks")) return "SOCKS5 动态转发";
+        if (std.mem.eql(u8, name, "@fwd")) return "端口转发";
+        if (std.mem.eql(u8, name, "@color")) return "页签色标";
+        if (std.mem.eql(u8, name, "@grp")) return "终端组";
+        if (std.mem.eql(u8, name, "@copy")) return "复制范围";
+        if (std.mem.eql(u8, name, "@note")) return "离线笔记";
+        if (std.mem.eql(u8, name, "@notify")) return "耗时提醒阈值";
+        if (std.mem.eql(u8, name, "@export")) return "导出格式";
+        if (std.mem.eql(u8, name, "@web")) return "内置 Web";
+        if (std.mem.eql(u8, name, "@shell")) return "Shell 层级";
+        if (std.mem.eql(u8, name, "@help")) return "指令用法";
+        return name;
     }
 
     const ParameterClick = struct {
@@ -3605,7 +4353,10 @@ pub const TerminalViewNode = struct {
     }
 
     fn formatParameterDraft(a: std.mem.Allocator, cmd: []const u8, value: []const u8) ![]u8 {
-        const needs_quotes = std.mem.indexOfAny(u8, value, " \t") != null;
+        const already_compound = (std.mem.eql(u8, cmd, "@socks") and std.mem.startsWith(u8, value, "on ")) or
+            (std.mem.eql(u8, cmd, "@fwd") and std.mem.startsWith(u8, value, "-")) or
+            (std.mem.eql(u8, cmd, "@split") and (std.mem.startsWith(u8, value, "v ") or std.mem.startsWith(u8, value, "h ")));
+        const needs_quotes = !already_compound and std.mem.indexOfAny(u8, value, " \t") != null;
         if (!needs_quotes) return std.fmt.allocPrint(a, "{s} {s}", .{ cmd, value });
         const delimiter: u8 = if (std.mem.indexOfScalar(u8, value, '"') == null) '"' else '\'';
         if (std.mem.indexOfScalar(u8, value, delimiter) != null) return error.UnsupportedPathQuotes;
@@ -3624,7 +4375,7 @@ pub const TerminalViewNode = struct {
     fn candidateMatchesFilter(cmd: []const u8, candidate: []const u8, filter: []const u8) bool {
         if (filter.len == 0) return true;
         if (containsIgnoreCase(candidate, filter)) return true;
-        if (std.mem.eql(u8, cmd, "@new") and std.mem.eql(u8, candidate, "本地终端") and filter.len <= "local".len and std.ascii.eqlIgnoreCase("local"[0..filter.len], filter)) return true;
+        if ((std.mem.eql(u8, cmd, "@new") or std.mem.eql(u8, cmd, "@split")) and std.mem.eql(u8, candidate, "本地终端") and filter.len <= "local".len and std.ascii.eqlIgnoreCase("local"[0..filter.len], filter)) return true;
         return false;
     }
 
@@ -3638,10 +4389,20 @@ pub const TerminalViewNode = struct {
         self.parameter_selected = index;
         self.local_editor.adopt(self.cx.allocator, next) catch return;
         self.hideCommandMessage();
-        if (from_click and !isToggleParameterCommand(name)) {
+        if (std.mem.eql(u8, name, "@theme") and !from_click) {
+            self.setParameterThemePreview(value);
+        }
+        const keep_editing = isToggleParameterCommand(name) or
+            std.mem.eql(u8, name, "@up") or std.mem.eql(u8, name, "@dl") or
+            (std.mem.eql(u8, name, "@note") and std.mem.eql(u8, value, "save")) or
+            (std.mem.eql(u8, name, "@fwd") and std.mem.endsWith(u8, value, " "));
+        if (from_click and !keep_editing) {
             self.parameter_browsing = false;
             self.executeLocalCommand();
         } else {
+            if (from_click and std.mem.eql(u8, name, "@note") and std.mem.eql(u8, value, "save")) {
+                _ = self.local_editor.insert(self.cx.allocator, " ") catch false;
+            }
             self.renderLocalInput();
         }
         self.focus();
@@ -3658,7 +4419,7 @@ pub const TerminalViewNode = struct {
             (self.parameter_selected + 1) % count;
         self.acceptParameter(next_index, false);
         if (self.parameter_scroll) |scroll| {
-            ui.widgets.scrollRectIntoView(scroll.state, scroll.content, @as(f32, @floatFromInt(next_index)) * 27, 25, .nearest);
+            ui.widgets.scrollRectIntoView(scroll.state, scroll.content, @as(f32, @floatFromInt(next_index)) * overlay_styles.param_row_pitch, overlay_styles.param_row_height, .nearest);
         }
         return true;
     }
@@ -3681,22 +4442,41 @@ pub const TerminalViewNode = struct {
 
     fn ensureParameterPanel(self: *TerminalViewNode) bool {
         if (self.parameter_panel != null) return true;
-        const panel = ui.box(self.cx, .{ .position = .absolute, .width = .{ .px = 248 }, .direction = .column, .gap = 4, .padding = ui.Padding.all(6), .background = app_theme.current().overlay, .glass = app_theme.popoverGlass(), .border = .{ .width = app_theme.glassRimWidth(), .color = app_theme.glassRim(), .radius = app_theme.radius.popover }, .z_index = 35, .hit_behavior = .@"opaque", .overflow = .hidden }, .{}) catch return false;
+        const c = app_theme.current();
+        const panel = ui.box(self.cx, overlay_styles.parameterPanel(), .{}) catch return false;
         panel.meta.ownership.meta.test_id = "terminal.parameters";
         @import("floating_input.zig").protect(self.cx, panel);
         panel.behavior.events.capture_context = @ptrCast(self);
         panel.behavior.events.on_event_capture = parameterPointer;
-        const scroll = ui.widgets.ScrollArea(.{ .height = 156, .direction = .vertical }).mount(self.palette_scope, self.cx) catch return false;
+
+        const header = ui.box(self.cx, overlay_styles.parameterHeader(), .{}) catch return false;
+        const h_icon = ui.iconTint(self.cx, ui.icons.command, c.accent, .{ .width = .{ .px = 14 }, .height = .{ .px = 14 }, .flex_shrink = 0 }) catch return false;
+        const h_title = ui.text(self.cx, "", overlay_styles.catalogueTitle()) catch return false;
+        h_title.setStyleInline(self.cx.allocator, .{ .width = .{ .grow = .{ .min = 0 } }, .min_width = 0 });
+        const h_badge = ui.text(self.cx, "", overlay_styles.catalogueSubtitle()) catch return false;
+        h_badge.setStyleInline(self.cx.allocator, .{ .flex_shrink = 0 });
+        header.appendChild(self.cx.allocator, h_icon) catch return false;
+        header.appendChild(self.cx.allocator, h_title) catch return false;
+        header.appendChild(self.cx.allocator, h_badge) catch return false;
+        panel.appendChild(self.cx.allocator, header) catch return false;
+
+        const scroll = ui.widgets.ScrollArea(.{ .height = 200, .direction = .vertical }).mount(self.palette_scope, self.cx) catch return false;
         @import("ai_card_scroll.zig").containVertical(scroll);
         scroll.container.setStyleInline(self.cx.allocator, .{ .width = .fill(), .flex_shrink = 0, .min_width = 0, .min_height = 0, .overflow_hidden = true, .composited_group = true });
         scroll.container.meta.ownership.meta.test_id = "terminal.parameters.rows";
-        scroll.content.setStyleInline(self.cx.allocator, .{ .width = .fill(), .direction = .column, .gap = 2, .padding = .{ .right = 4 }, .flex_shrink = 0, .will_change_transform = false });
+        scroll.content.setStyleInline(self.cx.allocator, .{ .width = .fill(), .direction = .column, .gap = overlay_styles.param_row_gap, .padding = .{ .right = 4 }, .flex_shrink = 0, .will_change_transform = false });
         panel.appendChild(self.cx.allocator, scroll.container) catch return false;
-        const hint = ui.text(self.cx, "↑↓ 选择 · ↵ 执行", .{ .font_size = 10, .color = app_theme.current().fg_2, .selectable = false }) catch return false;
-        hint.setStyleInline(self.cx.allocator, .{ .padding = .{ .left = 4, .right = 4 }, .flex_shrink = 0 });
-        panel.appendChild(self.cx.allocator, hint) catch return false;
+
+        const footer = ui.box(self.cx, overlay_styles.parameterFooter(), .{}) catch return false;
+        const hint = ui.text(self.cx, "↑↓ 选择 · ↵ 执行", .{ .font_size = 10, .color = c.fg_2, .selectable = false }) catch return false;
+        footer.appendChild(self.cx.allocator, hint) catch return false;
+        panel.appendChild(self.cx.allocator, footer) catch return false;
+
         self.root.appendChild(self.cx.allocator, panel) catch return false;
         self.parameter_panel = panel;
+        self.parameter_header_icon = h_icon;
+        self.parameter_header_title = h_title;
+        self.parameter_header_badge = h_badge;
         self.parameter_scroll = scroll;
         self.parameter_rows_box = scroll.content;
         self.parameter_hint = hint;
@@ -3707,6 +4487,7 @@ pub const TerminalViewNode = struct {
         const name = self.parameterCommand() orelse {
             self.parameter_browsing = false;
             self.parameter_render_hash = 0;
+            self.setParameterThemePreview(null);
             if (self.parameter_panel) |panel| hideOverlay(panel, &self.parameter_cache);
             return;
         };
@@ -3724,27 +4505,79 @@ pub const TerminalViewNode = struct {
 
         var arena = std.heap.ArenaAllocator.init(self.cx.allocator);
         defer arena.deinit();
-        const raw_choices: []const []const u8 = if (isToggleParameterCommand(name))
+        const aa = arena.allocator();
+        const is_path_cmd = std.mem.eql(u8, name, "@up") or std.mem.eql(u8, name, "@dl");
+        const raw_choices: []const []const u8 = if (is_path_cmd) blk: {
+            var paths: std.ArrayList([]const u8) = .empty;
+            if (self.builtin_completion.candidates) |bytes| {
+                var tok = std.mem.tokenizeScalar(u8, bytes, 0);
+                while (tok.next()) |entry| {
+                    if (paths.items.len >= 48) break;
+                    paths.append(aa, entry) catch break;
+                }
+            }
+            break :blk paths.items;
+        } else if (std.mem.eql(u8, name, "@socks"))
+            &.{ "off", "on 1080", "on 7890", "on" }
+        else if (isToggleParameterCommand(name))
             &.{ "on", "off" }
         else if (std.mem.eql(u8, name, "@shell"))
             &.{ "status", "attach" }
-        else blk: {
+        else if (std.mem.eql(u8, name, "@copy"))
+            &.{ "out", "cmd", "all" }
+        else if (std.mem.eql(u8, name, "@note"))
+            &.{ "save" }
+        else if (std.mem.eql(u8, name, "@notify"))
+            &.{ "15", "30", "60", "off" }
+        else if (std.mem.eql(u8, name, "@export"))
+            &.{ "md", "txt", "cast" }
+        else if (std.mem.eql(u8, name, "@fwd"))
+            &.{ "ls", "stop", "-D 1080", "-L " }
+        else if (std.mem.eql(u8, name, "@color"))
+            &.{ "淡紫", "靛蓝", "天蓝", "青色", "绿色", "草绿", "金色", "橙色", "红色", "粉色", "紫色", "灰蓝", "clear" }
+        else if (std.mem.eql(u8, name, "@help")) blk: {
+            var names: std.ArrayList([]const u8) = .empty;
+            for (builtin_commands.catalog) |entry| {
+                if (entry.name.len > 1 and !std.mem.eql(u8, entry.name, "@@")) names.append(aa, entry.name[1..]) catch break;
+            }
+            break :blk names.items;
+        } else blk: {
             if (self.palette_observer) |observer| {
                 if (observer.parameter_candidates) |callback| {
-                    break :blk callback(observer.context, name, arena.allocator()) catch &.{};
+                    break :blk callback(observer.context, name, aa) catch &.{};
                 }
             }
-            break :blk if (std.mem.eql(u8, name, "@new")) &.{ "本地终端", "--pick" } else &.{};
+            break :blk if (std.mem.eql(u8, name, "@new") or std.mem.eql(u8, name, "@split")) &.{ "本地终端", "--pick" } else &.{};
         };
 
         var filtered: std.ArrayList([]const u8) = .empty;
         for (raw_choices) |item| {
-            if (candidateMatchesFilter(name, item, filter)) filtered.append(arena.allocator(), item) catch {};
+            if (candidateMatchesFilter(name, item, filter)) filtered.append(aa, item) catch {};
         }
 
         const c = app_theme.current();
+        const active_theme = if (std.mem.eql(u8, name, "@theme")) blk: {
+            if (self.palette_observer) |observer| {
+                if (observer.current_theme) |callback| break :blk callback(observer.context);
+            }
+            break :blk null;
+        } else null;
+        var status_buf: [64]u8 = undefined;
+        const header_badge_text: []const u8 = if (std.mem.eql(u8, name, "@theme"))
+            "实时预览"
+        else if (std.mem.eql(u8, name, "@dl"))
+            "远端路径"
+        else if (std.mem.eql(u8, name, "@up"))
+            "本地路径"
+        else if (self.commandStatusLabel(name, &status_buf)) |s|
+            s
+        else
+            "";
+
         var hash = std.hash.Wyhash.init(0);
         hash.update(name);
+        hash.update(header_badge_text);
+        if (active_theme) |t| hash.update(t);
         std.hash.autoHash(&hash, c);
         std.hash.autoHash(&hash, self.parameter_browsing);
         for (filtered.items) |item| {
@@ -3771,12 +4604,31 @@ pub const TerminalViewNode = struct {
             self.parameter_scope = self.palette_scope.childScope() catch null;
             const rows_box = self.parameter_rows_box.?;
             const row_scope = self.parameter_scope orelse self.palette_scope;
+
+            if (self.parameter_header_icon) |h_icon| {
+                const asset = command_icons.forCommand(name);
+                if (asset.icon_id) |icon_id| if (asset.pickRep(14)) |rep| {
+                    h_icon.setIcon(.{ .icon_id = icon_id, .rep = rep, .tint = c.accent });
+                };
+            }
+            if (self.parameter_header_title) |h_title| {
+                h_title.setTextContent(self.cx.allocator, parameterHeaderTitle(name)) catch {};
+                h_title.setTextColor(c.fg_1);
+            }
+            if (self.parameter_header_badge) |h_badge| {
+                h_badge.setTextContent(self.cx.allocator, header_badge_text) catch {};
+                h_badge.setTextColor(if (std.mem.startsWith(u8, header_badge_text, "● ")) c.accent_ink else c.fg_3);
+            }
+
             if (filtered.items.len == 0) {
                 const empty = ui.text(self.cx, "无匹配候选项", .{ .font_size = 11, .color = c.fg_2, .selectable = false }) catch return;
-                empty.setStyleInline(self.cx.allocator, .{ .padding = .{ .left = 6, .top = 4, .bottom = 4 } });
+                empty.setStyleInline(self.cx.allocator, .{ .padding = .{ .left = 6, .top = 6, .bottom = 6 } });
                 rows_box.appendChild(self.cx.allocator, empty) catch {};
                 self.parameter_rows.append(self.cx.allocator, empty) catch {};
             } else {
+                const is_theme = std.mem.eql(u8, name, "@theme");
+                const is_host = std.mem.eql(u8, name, "@new") or std.mem.eql(u8, name, "@split");
+                const is_color = std.mem.eql(u8, name, "@color");
                 for (filtered.items) |item| {
                     const owned = self.cx.allocator.dupe(u8, item) catch continue;
                     self.parameter_items.append(self.cx.allocator, owned) catch {
@@ -3784,30 +4636,131 @@ pub const TerminalViewNode = struct {
                         continue;
                     };
                     const row_index = self.parameter_items.items.len - 1;
-                    const caption = if (isToggleParameterCommand(name))
+                    const caption: []const u8 = if (std.mem.eql(u8, name, "@socks"))
+                        (if (std.mem.eql(u8, item, "off")) "off · 停止当前转发" else if (std.mem.eql(u8, item, "on 1080")) "on 1080 · 常用本地端口" else if (std.mem.eql(u8, item, "on 7890")) "on 7890 · 代理端口" else "on · 自动分配空闲端口")
+                    else if (isToggleParameterCommand(name))
                         (if (std.mem.eql(u8, item, "on")) "on · 开启" else "off · 关闭")
-                    else if (std.mem.eql(u8, name, "@new") and std.mem.eql(u8, item, "--pick"))
+                    else if (std.mem.eql(u8, name, "@copy"))
+                        (if (std.mem.eql(u8, item, "out")) "out · 复制最近输出" else if (std.mem.eql(u8, item, "cmd")) "cmd · 复制最近命令" else "all · 复制命令与输出")
+                    else if (std.mem.eql(u8, name, "@note") and std.mem.eql(u8, item, "save"))
+                        "save · 摘录最近输出至笔记"
+                    else if (std.mem.eql(u8, name, "@export"))
+                        (if (std.mem.eql(u8, item, "md")) "md · Markdown 报告" else if (std.mem.eql(u8, item, "txt")) "txt · 纯文本输出" else "cast · Asciinema 录制")
+                    else if (std.mem.eql(u8, name, "@notify"))
+                        (if (std.mem.eql(u8, item, "off")) "off · 关闭耗时提醒" else if (std.mem.eql(u8, item, "15")) "15 · 超过 15 秒完成提醒" else if (std.mem.eql(u8, item, "30")) "30 · 超过 30 秒完成提醒" else "60 · 超过 60 秒完成提醒")
+                    else if (std.mem.eql(u8, name, "@fwd"))
+                        (if (std.mem.eql(u8, item, "ls")) "ls · 打开端口转发详情" else if (std.mem.eql(u8, item, "stop")) "stop · 停止当前会话转发" else if (std.mem.eql(u8, item, "-D 1080")) "-D 1080 · 动态 SOCKS5 转发" else "-L · 本地端口映射")
+                    else if (std.mem.eql(u8, name, "@color") and std.mem.eql(u8, item, "clear"))
+                        "clear · 清除页签色标"
+                    else if (is_host and std.mem.eql(u8, item, "--pick"))
                         "--pick · 打开选择器"
                     else
                         item;
+
                     const click = row_scope.createState(ParameterClick, .{ .view = self, .index = row_index }) catch continue;
                     const selected = if (selected_index) |s| s == row_index else false;
-                    const button = ui.widgets.Button(.{ .label = caption, .variant = .ghost, .base_style = @as(ui.BoxStyle, .{ .width = .fill(), .height = .{ .px = 25 }, .justify = .start, .font_size = 11, .padding = .{ .left = 8, .right = 8 }, .border = .{ .radius = 5 }, .flex_shrink = 0, .background = if (selected) overlay_styles.rowBackground(true) else ui.Color.TRANSPARENT }), .on_click = self.cx.on(ParameterClick, click, ParameterClick.click) }).mount(row_scope, self.cx) catch continue;
+                    const button = ui.widgets.Button(.{
+                        .variant = .ghost,
+                        .a11y_label = caption,
+                        .base_style = @as(ui.BoxStyle, .{
+                            .width = .fill(),
+                            .height = .{ .px = overlay_styles.param_row_height },
+                            .direction = .row,
+                            .align_items = .center,
+                            .justify = .start,
+                            .gap = 8,
+                            .padding = .{ .left = 8, .right = 8 },
+                            .border = .{ .radius = 7 },
+                            .flex_shrink = 0,
+                            .background = if (selected) overlay_styles.rowBackground(true) else ui.Color.TRANSPARENT,
+                        }),
+                        .hover_style = .{ .background = app_theme.states().hover },
+                        .on_click = self.cx.on(ParameterClick, click, ParameterClick.click),
+                    }).mount(row_scope, self.cx) catch continue;
+                    for (button.children.items) |child| child.setDisplay(.none);
+
+                    if (is_theme) {
+                        if (self.palette_observer) |observer| {
+                            if (observer.theme_card) |builder| {
+                                if (builder(observer.context, self.cx, item)) |card| {
+                                    button.appendChild(self.cx.allocator, card) catch {};
+                                } else |_| {}
+                            }
+                        }
+                    } else if (is_color) {
+                        if (colorPresetHex(item)) |hex| {
+                            const dot = ui.box(self.cx, .{
+                                .width = .{ .px = 10 },
+                                .height = .{ .px = 10 },
+                                .background = ui.Color.hex(@truncate(hex)),
+                                .border = .{ .radius = 5 },
+                                .flex_shrink = 0,
+                            }, .{}) catch null;
+                            if (dot) |d| button.appendChild(self.cx.allocator, d) catch {};
+                        }
+                    } else if (is_path_cmd) {
+                        const is_dir = std.mem.endsWith(u8, item, "/");
+                        const ic = ui.iconTint(self.cx, if (is_dir) ui.icons.folder else ui.icons.file_text, if (is_dir or selected) c.accent_ink else c.fg_2, .{ .width = .{ .px = 14 }, .height = .{ .px = 14 }, .flex_shrink = 0 }) catch null;
+                        if (ic) |node| button.appendChild(self.cx.allocator, node) catch {};
+                    } else if (is_host) {
+                        const asset = if (std.mem.eql(u8, item, "本地终端")) ui.icons.terminal else if (std.mem.eql(u8, item, "--pick")) ui.icons.search else ui.icons.server;
+                        const ic = ui.iconTint(self.cx, asset, if (selected) c.accent_ink else c.fg_2, .{ .width = .{ .px = 14 }, .height = .{ .px = 14 }, .flex_shrink = 0 }) catch null;
+                        if (ic) |node| button.appendChild(self.cx.allocator, node) catch {};
+                    }
+
+                    const label_node = ui.text(self.cx, caption, .{
+                        .font_size = 11.5,
+                        .font_weight = if (selected) 600 else 450,
+                        .color = c.fg_1,
+                        .use_monospace_font = is_path_cmd,
+                        .selectable = false,
+                        .text_overflow = .ellipsis,
+                    }) catch continue;
+                    label_node.setStyleInline(self.cx.allocator, .{ .width = .{ .grow = .{ .min = 0 } }, .min_width = 0 });
+                    button.appendChild(self.cx.allocator, label_node) catch {};
+
+                    if (is_theme and active_theme != null and std.ascii.eqlIgnoreCase(active_theme.?, item)) {
+                        const cur = ui.box(self.cx, overlay_styles.statePill(true), .{}) catch null;
+                        if (cur) |pill_node| {
+                            if (ui.text(self.cx, "当前", overlay_styles.statePillText(true))) |t| {
+                                pill_node.appendChild(self.cx.allocator, t) catch {};
+                            } else |_| {}
+                            button.appendChild(self.cx.allocator, pill_node) catch {};
+                        }
+                    } else if (is_host) {
+                        var detail_buf: [96]u8 = undefined;
+                        if (self.palette_observer) |observer| if (observer.host_detail) |callback| {
+                            if (callback(observer.context, item, &detail_buf)) |sub| {
+                                if (ui.text(self.cx, sub, .{ .font_size = 10, .color = c.fg_3, .use_monospace_font = true, .selectable = false, .text_overflow = .ellipsis })) |sub_node| {
+                                    sub_node.setStyleInline(self.cx.allocator, .{ .flex_shrink = 0 });
+                                    button.appendChild(self.cx.allocator, sub_node) catch {};
+                                } else |_| {}
+                            }
+                        };
+                    }
+
                     self.parameter_rows.append(self.cx.allocator, button) catch continue;
                     rows_box.appendChild(self.cx.allocator, button) catch continue;
                 }
             }
             if (self.parameter_hint) |hint| {
-                const hint_text = if (isToggleParameterCommand(name)) "Tab / ↑↓ 切换 · Enter 执行" else "↑↓ / Tab 选择 · 点击或 Enter 执行";
+                const hint_text = if (std.mem.eql(u8, name, "@theme"))
+                    "↑↓ 实时预览 · ↵ 应用主题 · Esc 还原"
+                else if (is_path_cmd)
+                    "Tab 补全公共前缀 · ↑↓ 选择 · ↵ 确认"
+                else if (isToggleParameterCommand(name))
+                    "Tab / ↑↓ 切换 · ↵ 执行"
+                else
+                    "↑↓ / Tab 选择 · 点击或 ↵ 执行";
                 hint.setTextContent(self.cx.allocator, hint_text) catch {};
                 hint.setTextColor(c.fg_2);
             }
             if (self.parameter_scroll) |scroll| {
                 const count = self.parameter_items.items.len;
-                scroll.state.content_height = if (count == 0) 24 else @as(f32, @floatFromInt(count)) * 27 - 2;
+                scroll.state.content_height = if (count == 0) 28 else @as(f32, @floatFromInt(count)) * overlay_styles.param_row_pitch - overlay_styles.param_row_gap;
                 if (selected_index) |s| {
                     self.parameter_selected = s;
-                    ui.widgets.scrollRectIntoView(scroll.state, scroll.content, @as(f32, @floatFromInt(s)) * 27, 25, .nearest);
+                    ui.widgets.scrollRectIntoView(scroll.state, scroll.content, @as(f32, @floatFromInt(s)) * overlay_styles.param_row_pitch, overlay_styles.param_row_height, .nearest);
                 } else {
                     self.parameter_selected = 0;
                     ui.widgets.scroll_area.setScrollY(scroll.state, scroll.content, 0);
@@ -3817,10 +4770,11 @@ pub const TerminalViewNode = struct {
 
         const panel = self.parameter_panel.?;
         const bounds = self.root.globalRect();
-        const panel_w = @min(@as(f32, 248), @max(@as(f32, 160), bounds.w - 8));
+        const panel_w = @min(overlay_styles.param_width, @max(@as(f32, 180), bounds.w - 16));
         const visible_rows: f32 = @floatFromInt(@min(self.parameter_items.items.len, 6));
-        const rows_h: f32 = if (self.parameter_items.items.len == 0) 24 else visible_rows * 27 - 2;
-        const panel_h = rows_h + 34;
+        const rows_h: f32 = if (self.parameter_items.items.len == 0) 28 else visible_rows * overlay_styles.param_row_pitch - overlay_styles.param_row_gap;
+        const chrome_h: f32 = 20 + 10 + overlay_styles.param_header_height + overlay_styles.param_footer_height;
+        const panel_h = rows_h + chrome_h;
         if (self.parameter_scroll) |scroll| {
             if (scroll.state.viewport_height != rows_h) {
                 scroll.container.style.height = .{ .px = rows_h };
@@ -3828,14 +4782,35 @@ pub const TerminalViewNode = struct {
                 scroll.state.viewport_height = rows_h;
             }
         }
-        const left = std.math.clamp(self.local_input_cache.x, 4, @max(4, bounds.w - panel_w - 4));
-        const top = if (self.local_input_cache.y >= panel_h + 4) self.local_input_cache.y - panel_h - 4 else @min(@max(0, bounds.h - panel_h), self.local_input_cache.y + self.cell_height + 4);
+        const left = std.math.clamp(self.local_input_cache.x, 8, @max(8, bounds.w - panel_w - 8));
+        const top = if (self.local_input_cache.y >= panel_h + 6) self.local_input_cache.y - panel_h - 6 else @min(@max(0, bounds.h - panel_h - 4), self.local_input_cache.y + self.cell_height + 6);
         const next: OverlayCache = .{ .placed = true, .x = left, .y = @max(0, top), .w = panel_w, .h = panel_h };
         if (std.meta.eql(self.parameter_cache, next) and std.meta.eql(self.parameter_color, @as(?ui.Color, c.overlay))) return;
         self.parameter_cache = next;
         self.parameter_color = c.overlay;
-        panel.setStyleInline(self.cx.allocator, .{ .inset = .{ .left = .{ .px = left }, .top = .{ .px = next.y } }, .width = .{ .px = panel_w }, .height = .{ .px = panel_h }, .background = c.overlay, .glass = app_theme.popoverGlass(), .border = .{ .width = app_theme.glassRimWidth(), .color = app_theme.glassRim(), .radius = app_theme.radius.popover } });
+        panel.setStyleInline(self.cx.allocator, .{
+            .inset = .{ .left = .{ .px = left }, .top = .{ .px = next.y } },
+            .width = .{ .px = panel_w },
+            .height = .{ .px = panel_h },
+            .background = @import("search_glass.zig").readableCoat(c.overlay, 220),
+            .glass = app_theme.popoverGlass(),
+            .border = .{ .width = app_theme.glassRimWidth(), .color = app_theme.glassRim(), .radius = app_theme.radius.popover },
+            .shadow = app_theme.floatingPaneShadow(),
+        });
         panel.setDisplay(.flex);
+    }
+
+    pub fn colorPresetHex(name: []const u8) ?u32 {
+        const cp = @import("color_palette.zig");
+        const zh = [_][]const u8{ "淡紫", "靛蓝", "天蓝", "青色", "绿色", "草绿", "金色", "橙色", "红色", "粉色", "紫色", "灰蓝" };
+        const en = [_][]const u8{ "lavender", "indigo", "sky", "teal", "green", "lime", "gold", "orange", "red", "pink", "purple", "gray" };
+        for (zh, en, cp.colors) |z, e, col| {
+            if (std.mem.eql(u8, name, z) or std.ascii.eqlIgnoreCase(name, e)) return col;
+        }
+        if (name.len == 7 and name[0] == '#') {
+            return std.fmt.parseInt(u32, name[1..], 16) catch null;
+        }
+        return null;
     }
 
     fn localInputAdvance(self: *TerminalViewNode, bytes: []const u8) f32 {
@@ -3865,19 +4840,19 @@ pub const TerminalViewNode = struct {
         if (self.terminal_surface) |surface| surface.setCommandCaret(self.localInputCaretAdvance());
         if (!self.local_editor.active and !self.palette.isOpen()) {
             self.local_ssh_palette = false;
+            self.setParameterThemePreview(null);
             // Inline hints belong to the draft; never leave them over output.
             if (self.terminal_surface != null or self.legacy_document != null) self.hideCommandMessage();
             const visible = self.local_input_node.style.display != .none;
             hideOverlay(self.local_input_node, &self.local_input_cache);
             if (visible) {
                 self.local_input_node.setDisplay(.none);
+                if (!self.completion.state.menu_open) hideOverlay(self.ghost_node, &self.ghost_cache);
                 self.cx.requestRedraw();
             }
             return;
         }
         const composition = self.preedit orelse "";
-        // The palette owns this draft until adoption, just as the local
-        // editor owns an adopted command. Echo both at the terminal cursor.
         const display = if (self.local_editor.active)
             std.mem.concat(self.cx.allocator, u8, &.{ self.local_editor.text.items[0..self.local_editor.caret], composition, self.local_editor.text.items[self.local_editor.caret..] }) catch return
         else
@@ -3885,11 +4860,47 @@ pub const TerminalViewNode = struct {
         defer self.cx.allocator.free(display);
         const content_changed = if (self.local_input_node.getText()) |props| !std.mem.eql(u8, props.content, display) else true;
         if (content_changed) self.local_input_node.setTextContent(self.cx.allocator, display) catch return;
+
+        // Multi-span inline syntax coloring & ghost parameter template when editing local commands.
+        const c = app_theme.current();
+        const analysis = builtin_commands.analyzeInline(display);
+        if (self.local_input_node.getText()) |old| {
+            var props = old;
+            const tokens = analysis.slice();
+            if (tokens.len > 0 and composition.len == 0) {
+                if (self.cx.allocator.alloc(ui.types.TextSpan, tokens.len)) |spans| {
+                    for (tokens, 0..) |tok, i| {
+                        spans[i] = switch (tok.kind) {
+                            .command => .{ .start = @intCast(tok.start), .end = @intCast(tok.end), .color = c.accent_ink, .font_weight = 700 },
+                            .keyword => .{ .start = @intCast(tok.start), .end = @intCast(tok.end), .color = c.accent, .font_weight = 600 },
+                            .argument => .{ .start = @intCast(tok.start), .end = @intCast(tok.end), .color = c.fg_1, .font_weight = 400 },
+                            .invalid => .{ .start = @intCast(tok.start), .end = @intCast(tok.end), .color = c.danger_ink, .font_weight = 600, .underline = true },
+                        };
+                    }
+                    props.spans = spans;
+                    props.spans_owned = true;
+                    self.local_input_node.setText(props);
+                } else |_| {}
+            } else if (props.spans.len > 0) {
+                props.spans = &.{};
+                props.spans_owned = false;
+                self.local_input_node.setText(props);
+            }
+        }
+
         const previous = self.local_input_cache;
         const root = self.root.globalRect();
         const x = self.metrics.origin_x - root.x + @as(f32, @floatFromInt(self.frame_cursor.col)) * self.metrics.cell_width;
         const y = self.metrics.origin_y - root.y + self.presentationRowY(self.frame_cursor.row);
-        placeOverlay(self.local_input_node, &self.local_input_cache, x, y, self.localInputAdvance(display), self.metrics.cell_height);
+        const advance = self.localInputAdvance(display);
+        placeOverlay(self.local_input_node, &self.local_input_cache, x, y, advance, self.metrics.cell_height);
+        if (self.local_editor.active and composition.len == 0 and analysis.ghost.len > 0) {
+            self.ghost_node.setTextContent(self.cx.allocator, analysis.ghost) catch {};
+            self.ghost_node.setTextColor(c.fg_3);
+            placeOverlay(self.ghost_node, &self.ghost_cache, x + advance, y, self.localInputAdvance(analysis.ghost), self.metrics.cell_height);
+        } else if (!self.completion.state.menu_open) {
+            hideOverlay(self.ghost_node, &self.ghost_cache);
+        }
         if (content_changed or !std.meta.eql(previous, self.local_input_cache)) {
             self.local_input_node.markLayoutDirty();
             self.cx.requestRedraw();
@@ -3923,6 +4934,10 @@ pub const TerminalViewNode = struct {
         if (self.command_info_visible == visible) return;
         self.command_info_visible = visible;
         if (self.terminal_surface) |surface| surface.setCommandInfoVisible(visible);
+        if (self.history_surface) |surface| {
+            surface.setCommandInfoVisible(visible);
+            _ = self.refreshHistorySurface();
+        }
         self.updateHistoricalCommandHover();
         self.cx.requestRedraw();
     }
@@ -3982,16 +4997,18 @@ pub const TerminalViewNode = struct {
         }
     }
     pub fn commandHistory(self: *TerminalViewNode) []const @import("../vt/snapshot.zig").Command {
+        if (self.history_player) |player| return player.commands.items;
         return self.recordingHistory().commands.items;
     }
     pub fn commandElapsed(self: *TerminalViewNode, command: @import("../vt/snapshot.zig").Command) ?u64 {
-        if (self.terminal_surface) |surface| if (self.history.selected == null) return surface.commandElapsed(command);
+        if (self.terminal_surface) |surface| if (!self.isHistoryOpen()) return surface.commandElapsed(command);
         return command.elapsed_ms;
     }
     pub fn commandLocationAvailable(self: *TerminalViewNode, id: u64) bool {
-        if (self.terminal_surface) |surface| if (self.history.selected == null) if (surface.snapshot) |snapshot| {
+        if (self.terminal_surface) |surface| if (!self.isHistoryOpen()) if (surface.snapshot) |snapshot| {
             if (!snapshot.projection.modes.alternate_screen) for (snapshot.projection.commands) |command| if (command.id == id and command.screen_row != null) return true;
         };
+        if (self.history_player) |player| return player.commandLocationAvailable(id);
         const timeline = self.recordingHistory();
         const index = timeline.commandFrame(id) orelse return false;
         if (index >= timeline.frames.items.len) return false;
@@ -4005,8 +5022,8 @@ pub const TerminalViewNode = struct {
     pub fn locateCommand(self: *TerminalViewNode, id: u64) bool {
         // A pinned reading snapshot may predate a newly recorded execution.
         // Restore its retained live timeline before resolving that real row.
-        if (self.history_live != null) self.closeHistory();
-        if (self.terminal_surface) |surface| if (self.history.selected == null) if (surface.snapshot) |snapshot| {
+        if (self.history_live != null or (self.history_player_owned and self.history_surface != null)) self.closeHistory();
+        if (self.terminal_surface) |surface| if (!self.isHistoryOpen()) if (surface.snapshot) |snapshot| {
             if (!snapshot.projection.modes.alternate_screen) for (snapshot.projection.commands) |command| {
                 if (command.id != id) continue;
                 const row = command.screen_row orelse break;
@@ -4017,6 +5034,40 @@ pub const TerminalViewNode = struct {
                 self.cx.requestRedraw();
                 return true;
             };
+        };
+        if (self.history_player) |player| if (self.history_surface) |surface| {
+            var found_row: ?u32 = null;
+            var found_col: u16 = 0;
+            var version: u64 = 0;
+            if (surface.snapshot) |snapshot| if (!snapshot.projection.modes.alternate_screen) {
+                for (snapshot.projection.commands) |command| if (command.id == id and command.screen_row != null) {
+                    found_row = command.screen_row;
+                    found_col = command.col orelse 0;
+                    version = snapshot.projection.version;
+                    break;
+                };
+            };
+            if (found_row == null) {
+                const target_event = player.commandEvent(id) orelse return false;
+                self.seekHistoryEvent(target_event);
+                if (surface.snapshot) |snapshot| if (!snapshot.projection.modes.alternate_screen) {
+                    for (snapshot.projection.commands) |command| if (command.id == id and command.screen_row != null) {
+                        found_row = command.screen_row;
+                        found_col = command.col orelse 0;
+                        version = snapshot.projection.version;
+                        break;
+                    };
+                };
+            }
+            const row = found_row orelse return false;
+            const anchor = surface.service.createAnchor(.{ .space = .screen, .row = row, .col = found_col, .source_version = version }) catch return false;
+            defer surface.service.releaseAnchor(anchor) catch {};
+            surface.service.scroll(.{ .anchor = anchor }) catch return false;
+            surface.force_snapshot = true;
+            _ = self.refreshHistorySurface();
+            self.updateHistoryPosition();
+            self.cx.requestRedraw();
+            return true;
         };
         const timeline = self.recordingHistory();
         const index = timeline.commandFrame(id) orelse return false;
@@ -4325,12 +5376,17 @@ pub const TerminalViewNode = struct {
     pub fn setTerminalMenuHandler(self: *TerminalViewNode, handler: ?TerminalSurface.MenuHandler) void {
         self.terminal_menu_handler = handler;
         if (self.terminal_surface) |surface| surface.menu_handler = handler;
+        if (self.history_surface) |surface| surface.menu_handler = handler;
     }
     /// The SSH host supplies this immutable UI owner; never borrow mutable
     /// worker/transport state or infer the owner from the active tab.
     pub fn setWorkerMenuHandler(self: *TerminalViewNode, owner: SessionHandle, handler: ?TerminalSurface.MenuHandler) void {
         self.worker_menu_owner = if (handler != null) owner else null;
         self.terminal_menu_handler = handler;
+        if (self.history_surface) |surface| {
+            surface.menu_handler = handler;
+            surface.menu_owner = self.worker_menu_owner;
+        }
         if (self.terminal_surface) |surface| {
             surface.menu_handler = handler;
             surface.menu_owner = self.worker_menu_owner;
@@ -4366,10 +5422,37 @@ pub const TerminalViewNode = struct {
         const timeline = self.recordingHistory();
         const changed = try timeline.appendProjectionChanged(wallClockMs(), projection);
         self.command_history_partial = self.command_history_partial or projection.commands_truncated;
-        for (projection.commands) |command| try timeline.recordCommand(surface.commandEvidence(command), timeline.frames.items.len -| 1);
-        if (!changed) return;
+        for (projection.commands) |command| {
+            try timeline.recordCommand(surface.commandEvidence(command), timeline.frames.items.len -| 1);
+            if (self.notify_threshold_ms) |threshold| {
+                if (command.id > self.notify_baseline_command_id and (command.state == .succeeded or command.state == .failed)) {
+                    const elapsed = command.elapsed_ms orelse 0;
+                    self.notify_threshold_ms = null;
+                    self.notify_baseline_command_id = command.id;
+                    if (elapsed >= threshold) {
+                        if (self.palette_observer) |observer| {
+                            if (observer.on_command_notify) |callback| {
+                                callback(observer.context, self, command.command orelse "", @divTrunc(elapsed, 1000), command.exit_code orelse 0);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (changed) self.history_search_dirty = true;
+        if (!self.history_search_dirty) return;
         if (!surface.composite.composed()) return;
         if (surface.composite.cached) |document| if (!self.recordingHistory().canAttachSearch(document)) return;
+        // Throttle full-history search snapshot attachment to <=4 Hz during
+        // high-rate streaming, while scheduling a trailing flush so burst tails
+        // are never permanently omitted from @log search.
+        const now_ms = wallClockMs();
+        if (self.history_search_last_capture_ms != 0 and now_ms - self.history_search_last_capture_ms < 250) {
+            const remaining_ms = 250 - (now_ms - self.history_search_last_capture_ms);
+            self.cx.scheduleRedrawAfterNs(@intCast(@max(remaining_ms, 1) * std.time.ns_per_ms));
+            return;
+        }
+        self.history_search_last_capture_ms = now_ms;
         // Immutable full-history copies can be large. Page ownership avoids
         // leaving evicted copies in malloc's high-water caches.
         const allocator = std.heap.page_allocator;
@@ -4378,6 +5461,7 @@ pub const TerminalViewNode = struct {
             captured.deinit(allocator);
             return;
         }
+        self.history_search_dirty = false;
         self.recordingHistory().attachSearchWithAllocator(captured.document, allocator);
     }
     pub fn refreshTerminalService(self: *TerminalViewNode, expected_owner: SessionHandle, active: bool) !bool {
@@ -4392,13 +5476,19 @@ pub const TerminalViewNode = struct {
         self.profile_refresh_calls += 1;
         defer self.profile_refresh_us += (@import("terminal_document.zig").Document.profileNow() -| started) / 1000;
         const surface = self.terminal_surface orelse return false;
+        if (self.parameter_previewed_theme != null) {
+            const focused = self.cx.focus_manager.getFocused();
+            if (focused == null or (focused.? != self.root and !focused.?.isDescendantOf(self.root))) {
+                self.setParameterThemePreview(null);
+            }
+        }
         if (self.grid_scale != self.cx.window_scale) self.refreshGridScale();
         surface.configure(self.surfaceOptions());
         const changed = try surface.refresh(expected_owner, active and self.pane_active);
         if (surface.composite.sourceRetryDelayNs()) |delay| self.cx.scheduleRedrawAfterNs(@max(8 * std.time.ns_per_ms, delay));
         self.profile_surface_us += (@import("terminal_document.zig").Document.profileNow() -| started) / 1000;
         if (surface.snapshot) |snapshot| {
-            if (self.history.selected == null) {
+            if (!self.isHistoryOpen()) {
                 self.frame_cols = snapshot.projection.cols;
                 self.frame_rows = snapshot.projection.rows;
                 self.frame_cursor = .{ .row = snapshot.projection.cursor.row, .col = snapshot.projection.cursor.col, .visible = snapshot.projection.cursor.visible and !snapshot.read_only };
@@ -4408,7 +5498,7 @@ pub const TerminalViewNode = struct {
                 try self.captureHistoryProjection(surface, &snapshot.projection);
                 self.history_projection_version = snapshot.projection.version;
             }
-            if (self.history.selected == null) {
+            if (!self.isHistoryOpen()) {
                 const canvas = surface.root.globalRect();
                 self.metrics.origin_x = canvas.x + surface.contentPadding().left + surface.bodyX();
                 self.metrics.origin_y = canvas.y + surface.contentPadding().top;
@@ -4428,8 +5518,10 @@ pub const TerminalViewNode = struct {
                 else => self.executeLocalCommandChecked(),
             }
         }
-        if (self.search_open) {
-            if (self.history.selected == null) self.refreshServiceSearch() catch |err| {
+        if (self.history_surface != null) {
+            _ = self.refreshHistorySurface();
+        } else if (self.search_open) {
+            if (!self.isHistoryOpen()) self.refreshServiceSearch() catch |err| {
                 if (err != error.WorkerBusy and err != error.StaleProjection) applog.warn(.ui, "terminal search: {s}", .{@errorName(err)});
             };
             if (self.search_view) |*view| view.fitPane(self.root.rectFromWorldOrFallback().w);
@@ -4446,7 +5538,7 @@ pub const TerminalViewNode = struct {
     /// A receipt from this owner-bound displayed projection. Merely reading
     /// a worker counter, selecting a tab, or rebuilding nodes cannot clear it.
     pub fn notificationReadSequence(self: *TerminalViewNode, expected: SessionHandle) ?u64 {
-        if (self.history.selected != null or !self.has_frame) return null;
+        if (self.isHistoryOpen() or !self.has_frame) return null;
         if (self.terminal_surface) |surface| {
             if (!surface.owner.eql(expected)) return null;
             const snapshot = surface.snapshot orelse return null;
@@ -4466,7 +5558,7 @@ pub const TerminalViewNode = struct {
     /// Displayed visible-activity generation at the scrollback tail, matching
     /// `NotificationSnapshot.effectiveOutputSequence()`.
     pub fn notificationActivityReadSequence(self: *TerminalViewNode, expected: SessionHandle) ?u64 {
-        if (self.history.selected != null or !self.has_frame) return null;
+        if (self.isHistoryOpen() or !self.has_frame) return null;
         if (self.terminal_surface) |surface| {
             if (!surface.owner.eql(expected)) return null;
             const snapshot = surface.snapshot orelse return null;
@@ -4488,7 +5580,7 @@ pub const TerminalViewNode = struct {
     /// Read-only, owner-checked facts from the terminal's actual display
     /// publication. This neither allocates nor reads a socket/PTY/VT engine.
     pub fn statusSnapshot(self: *TerminalViewNode, expected: OperationKey) ?TerminalStatus.Snapshot {
-        if (expected.owner != .session or self.history.selected != null) return null;
+        if (expected.owner != .session or self.isHistoryOpen()) return null;
         if (self.terminal_surface) |surface| {
             if (!surface.owner.eql(expected.owner.session)) return null;
             const value = surface.snapshot orelse return null;
@@ -4523,9 +5615,12 @@ pub const TerminalViewNode = struct {
             }
         }
         if (self.terminal_surface) |surface| try surface.setThemeWithPalette(theme, p3);
+        if (self.history_surface) |surface| try surface.setThemeWithPalette(theme, p3);
         self.terminal_theme = theme;
         self.terminal_p3 = p3;
-        if (self.history.selected != null) {
+        if (self.history_surface != null) {
+            _ = self.refreshHistorySurface();
+        } else if (self.history.selected != null) {
             self.setThemeColors(packedToColor(theme.foreground), self.idle_border_color, self.focus_border_color);
             const selection = self.selection;
             self.renderHistoryReading() catch |err| {
@@ -4548,6 +5643,9 @@ pub const TerminalViewNode = struct {
     pub fn hasSelection(self: *const TerminalViewNode) bool {
         // An in-flight worker must not turn Cmd-C into a terminal signal or
         // right click into paste. Copy can report the transient busy result.
+        if (self.history_surface) |surface| return surface.hasSelection() catch |err| {
+            return err == error.WorkerBusy;
+        };
         if (self.history.selected != null) return self.selection.normalized() != null;
         if (self.terminal_surface) |surface| return surface.hasSelection() catch |err| {
             return err == error.WorkerBusy;
@@ -4555,6 +5653,7 @@ pub const TerminalViewNode = struct {
         return self.selection.normalized() != null;
     }
     pub fn copySelectionText(self: *TerminalViewNode, allocator: std.mem.Allocator) !?[]u8 {
+        if (self.history_surface) |surface| return surface.copySelectionText(allocator);
         if (self.history.selected != null) return try self.copyHistorySelection(self.selection.normalized() orelse return null, allocator);
         if (self.terminal_surface) |surface| {
             return surface.copySelectionText(allocator);
@@ -4592,7 +5691,7 @@ pub const TerminalViewNode = struct {
         return if (self.worker) |worker| worker.sourceVersion() else 0;
     }
     pub fn captureOwnedSelection(self: *TerminalViewNode, allocator: std.mem.Allocator, owner: SessionHandle, range: @import("../vt/engine.zig").Selection, version: u64) !@import("../host/ai_terminal_selection.zig").Captured {
-        if (self.history.selected != null) return error.StaleSelection;
+        if (self.isHistoryOpen()) return error.StaleSelection;
         if (self.legacy_document) |doc| if (doc.composed() and !doc.alternate) {
             if (!doc.owner.eql(owner) or version != doc.revision) return error.StaleSelection;
             const service = doc.service();
@@ -4616,7 +5715,7 @@ pub const TerminalViewNode = struct {
             };
             return;
         }
-        if (self.history.selected != null or !self.tombstone.allowsRemoteInput()) return error.ReadOnlyTerminal;
+        if (self.isHistoryOpen() or !self.tombstone.allowsRemoteInput()) return error.ReadOnlyTerminal;
         if (self.worker == null) return error.NoTerminal;
         if (self.paste_confirmation_pending or self.pending_paste != null) return error.PendingPaste;
         if (bytes.len == 0) return;
@@ -4639,7 +5738,7 @@ pub const TerminalViewNode = struct {
     /// A terminal gesture reads the SDK clipboard and retains this exact view.
     /// It never copies an existing selection or looks up a different active tab.
     pub fn pasteClipboard(self: *TerminalViewNode) !void {
-        if (self.history.selected != null or !self.tombstone.allowsRemoteInput()) return error.ReadOnlyTerminal;
+        if (self.isHistoryOpen() or !self.tombstone.allowsRemoteInput()) return error.ReadOnlyTerminal;
         if (self.worker == null and self.terminal_surface == null) return error.NoTerminal;
         const bytes = (try ui.platform_services.clipboardGetTextAllocChecked(self.cx.system_sdk, self.cx.allocator)) orelse return;
         defer self.cx.allocator.free(bytes);
@@ -4689,7 +5788,7 @@ pub const TerminalViewNode = struct {
     }
 
     fn surfaceOptions(self: *TerminalViewNode) terminal_surface.Options {
-        return .{ .grouped = self.terminal_grouped, .font_size = self.terminal_font_size, .row_height = self.cell_height, .cell_width = self.cell_width, .family_id = self.terminal_font_family_id, .family_name = self.terminal_font_family orelse "system", .weight = self.terminal_font_weight, .foreground = self.base_fg, .background = self.textBackground(), .text_rendering = self.text_rendering, .cursor = self.focus_border_color, .timestamps = self.local_state.timestamp_gutter, .highlight = self.highlightEnabled(), .cursor_style = switch (self.cursor_style) {
+        return .{ .grouped = self.terminal_grouped, .font_size = self.terminal_font_size, .row_height = self.cell_height, .cell_width = self.cell_width, .ascent = self.measured_ascent, .descent = self.measured_descent, .family_id = self.terminal_font_family_id, .family_name = self.terminal_font_family orelse "system", .weight = self.terminal_font_weight, .foreground = self.base_fg, .background = self.textBackground(), .text_rendering = self.text_rendering, .cursor = self.focus_border_color, .timestamps = self.local_state.timestamp_gutter, .highlight = self.highlightEnabled(), .cursor_style = switch (self.cursor_style) {
             .block => .block,
             .bar => .bar,
             .underline => .underline,
@@ -4833,7 +5932,7 @@ pub const TerminalViewNode = struct {
                 return .ignored;
             },
             .ime_preedit => |preedit| {
-                if (view.history.selected != null or view.archive_read_only) return .handled;
+                if (view.isHistoryOpen() or view.archive_read_only) return .handled;
                 view.setPreedit(preedit.text);
                 return .handled;
             },
@@ -5000,7 +6099,7 @@ pub const TerminalViewNode = struct {
     }
     fn pushBytesToWorkerChecked(self: *TerminalViewNode, bytes: []const u8, source: @import("../vt/reconnect_replay.zig").Source) !void {
         const worker = self.worker orelse return error.NoTerminal;
-        if (self.history.selected != null) {
+        if (self.isHistoryOpen()) {
             worker.discardBufferedInput();
             return error.ReadOnlyTerminal;
         }
@@ -5018,7 +6117,7 @@ pub const TerminalViewNode = struct {
         // track @ placement only; never populate command history from raw keys.
         self.line.record(self.cx.allocator, bytes);
         self.refreshCompletion();
-        if (self.local_state.allowsBroadcast(true, worker.reconnectState() == .connected, self.history.selected != null or !self.tombstone.allowsRemoteInput(), self.suppress_broadcast)) {
+        if (self.local_state.allowsBroadcast(true, worker.reconnectState() == .connected, self.isHistoryOpen() or !self.tombstone.allowsRemoteInput(), self.suppress_broadcast)) {
             if (self.input_observer) |observer| observer.on_input(observer.context, self, bytes);
         }
     }
@@ -5026,7 +6125,7 @@ pub const TerminalViewNode = struct {
     /// Recipient writes bypass local command parsing and observers. They may
     /// never buffer into a disconnected session or mutate a read-only replay.
     pub fn receiveBroadcast(self: *TerminalViewNode, bytes: []const u8) !void {
-        if (self.history.selected != null or !self.tombstone.allowsRemoteInput()) return error.ReadOnlyTerminal;
+        if (self.isHistoryOpen() or !self.tombstone.allowsRemoteInput()) return error.ReadOnlyTerminal;
         if (self.paste_confirmation_pending or self.pending_paste != null) return error.PendingPaste;
         const worker = self.worker orelse return error.NoTerminal;
         if (worker.reconnectState() != .connected) return error.DisconnectedTerminal;
@@ -5038,7 +6137,7 @@ pub const TerminalViewNode = struct {
     /// Drains a confirmed paste in input-queue-sized chunks. Called every frame
     /// so a 1 MiB paste flows as capacity frees instead of failing once.
     fn pumpPendingPaste(self: *TerminalViewNode) void {
-        if (self.history.selected != null or self.paste_confirmation_pending) return;
+        if (self.isHistoryOpen() or self.paste_confirmation_pending) return;
         const pending = self.pending_paste orelse return;
         const worker = self.worker orelse return;
         if (!self.tombstone.allowsRemoteInput()) return;
@@ -5113,7 +6212,7 @@ pub const TerminalViewNode = struct {
         }
         const previous_generation = seen_generation.*;
         const changed = try self.consumeText(cx, worker.textSlot(), seen_generation, scratch);
-        if (changed and self.history.selected == null) {
+        if (changed and !self.isHistoryOpen()) {
             if (worker.copyProjection(cx.allocator)) |captured| {
                 var projection = captured;
                 defer projection.deinit(cx.allocator);
@@ -5127,7 +6226,7 @@ pub const TerminalViewNode = struct {
             } else |_| {}
             self.refreshLegacyTimestamps();
         }
-        if (changed and seen_generation.* != previous_generation and seen_generation.* > self.status_publication_cutoff and self.history.selected == null) {
+        if (changed and seen_generation.* != previous_generation and seen_generation.* > self.status_publication_cutoff and !self.isHistoryOpen()) {
             if (hook) |value| if (value.worker == worker and self.worker == worker) {
                 const after = value.thread.reconnectSnapshot() orelse return changed;
                 if (before) |state| if (state.key != null and state.key.?.owner == .session and std.meta.eql(state.key, after.key) and (state.phase == .active or state.phase == .ready) and (after.phase == .active or after.phase == .ready) and after.failure == null) {
@@ -5136,7 +6235,7 @@ pub const TerminalViewNode = struct {
                 };
             };
         }
-        if (self.history.selected == null) if (self.error_hint) |hint| if (hint.model.enabled and (hint.model.baseline_pending or worker.semanticSequence() > hint.model.seen_sequence)) {
+        if (!self.isHistoryOpen()) if (self.error_hint) |hint| if (hint.model.enabled and (hint.model.baseline_pending or worker.semanticSequence() > hint.model.seen_sequence)) {
             const expected = hint.model.owner orelse return changed;
             if (before) |state| if (self.worker != null and self.worker.? == worker and hook.?.worker == worker and !hook.?.thread.isStopping() and state.key != null and state.key.?.owner == .session and state.key.?.owner.session.eql(expected)) {
                 var projection = try worker.copyProjection(cx.allocator);
@@ -5249,6 +6348,9 @@ pub const TerminalViewNode = struct {
             //    stall the display for one frame; they must never be confused
             //    with connection failures.
             const consumed = self.consume();
+            if (consumed) {
+                if (view.notification_observer) |observer| if (observer.on_frame) |callback| callback(observer.context);
+            }
             view.refreshShellAttachment();
 
             // 2. Session state transitions (unchanged policy).
@@ -5302,7 +6404,7 @@ pub const TerminalViewNode = struct {
 
             // A read-only history view cannot carry unsent keys into a later
             // connection. Paste approvals were already revoked on loss.
-            if (view.history.selected != null) self.worker.discardBufferedInput();
+            if (view.isHistoryOpen()) self.worker.discardBufferedInput();
             if (view.legacy_document) |doc| {
                 view.flushWorkerScroll();
                 if (!doc.flushRecording()) view.cx.scheduleRedrawAfterNs(8 * std.time.ns_per_ms);
@@ -5648,7 +6750,16 @@ pub const TerminalViewNode = struct {
     /// rect-division approximation — so overlay geometry matches glyph
     /// positions exactly.
     fn updateMetrics(self: *TerminalViewNode) void {
-        if (self.history.selected == null) if (self.terminal_surface) |surface| {
+        if (self.isHistoryOpen()) if (self.history_surface) |surface| {
+            const canvas = surface.root.globalRect();
+            self.metrics.origin_x = canvas.x + surface.contentPadding().left + surface.bodyX();
+            self.metrics.origin_y = canvas.y + surface.contentPadding().top;
+            self.metrics.cell_width = surface.options.cell_width;
+            self.metrics.cell_height = surface.options.row_height;
+            self.metrics.cols = self.frame_cols;
+            return;
+        };
+        if (!self.isHistoryOpen()) if (self.terminal_surface) |surface| {
             const canvas = surface.root.globalRect();
             self.metrics.origin_x = canvas.x + surface.contentPadding().left + surface.bodyX();
             self.metrics.origin_y = canvas.y + surface.contentPadding().top;
@@ -5678,7 +6789,7 @@ pub const TerminalViewNode = struct {
     /// content area. Called every frame; only acts when the cell-fit dims
     /// actually changed. The first frame immediately grows the 80×24 default.
     fn syncGridSize(self: *TerminalViewNode) void {
-        if (self.history.selected != null or self.archive_read_only) return;
+        if (self.isHistoryOpen() or self.archive_read_only) return;
         if (self.terminal_surface != null) return;
         const worker = self.worker orelse return;
         if (!self.has_frame) return;
@@ -5860,6 +6971,19 @@ pub const TerminalViewNode = struct {
         self.history_live = null;
         if (self.history_reading) |*reading| reading.deinit();
         self.history_reading = null;
+        if (self.history_surface) |surface| {
+            self.clearServiceSearch();
+            self.history_surface = null;
+            surface.destroy();
+            self.history_surface_width = 0;
+            self.history_surface_height = 0;
+        }
+        if (self.history_player_owned) {
+            if (self.history_player) |player| player.destroy();
+        }
+        self.history_player = null;
+        self.history_player_owned = false;
+        self.history_hook_registered = false;
         cx.setNodeExternalClipRect(self.rows_box.id, null);
         cx.setNodeExternalClipRect(self.cursor_overlay.id, null);
         for (self.selection_overlays[0..self.selection_overlay_len]) |node| cx.setNodeExternalClipRect(node.id, null);
@@ -5912,14 +7036,12 @@ pub const TerminalViewNode = struct {
         self.history.deinit();
         self.history_search_wire.deinit(cx.allocator);
         self.search_marks.deinit(cx.allocator);
+        self.setParameterThemePreview(null);
         self.clearParameterRows();
         self.parameter_rows.deinit(cx.allocator);
         self.parameter_items.deinit(cx.allocator);
         self.parameter_filter.deinit(cx.allocator);
-        for (self.palette_rows.items) |row| {
-            self.palette_rows_box.removeChild(row);
-            cx.freeNode(row);
-        }
+        self.clearPaletteRowChildren();
         self.palette_rows.deinit(cx.allocator);
         self.palette_scope.dispose();
     }
@@ -5961,7 +7083,7 @@ pub const TerminalViewNode = struct {
         if (self.live_scrollbar == null) self.live_scrollbar = try @import("terminal_scrollbar.zig").mount(self.cx, self.root);
         const range = snapshot.projection.scrollback;
         @import("terminal_scrollbar.zig").update(self.cx, self.live_scrollbar.?, range.total_rows, range.viewport_offset, range.viewport_rows, !snapshot.projection.modes.alternate_screen);
-        const reuse_source = if (self.recordingHistory().latest()) |last| self.history.selected == null and last.search != null and last.search.?.source_version == snapshot.projection.version else false;
+        const reuse_source = if (self.recordingHistory().latest()) |last| !self.isHistoryOpen() and last.search != null and last.search.?.source_version == snapshot.projection.version else false;
         if (reuse_source) {
             try self.recordingHistory().replaceLatestProjection(&snapshot.projection);
         } else {
@@ -5973,7 +7095,7 @@ pub const TerminalViewNode = struct {
                 } else |_| {}
             }
         }
-        if (self.history.selected != null) return false;
+        if (self.isHistoryOpen()) return false;
         const foreground = ui.Color.hex(snapshot.projection.colors.foreground);
         if (!ui.Color.eql(self.base_fg, foreground)) self.setThemeColors(foreground, self.idle_border_color, self.focus_border_color);
         var live_frame = text_frame.decode(self.recordingHistory().latest().?.wire).?;
@@ -6091,6 +7213,8 @@ pub const TerminalViewNode = struct {
         self.rows_box.style.padding.left = self.legacyGutterWidth() + self.historyContentPadding().left;
         self.rows_box.style.padding.right = self.historyContentPadding().right;
         const styles = @import("builtin_records_styles.zig");
+        const record_geometry = @import("terminal_record_geometry.zig");
+        const baseline_ratio = terminal_surface.computeBaselineRatio(self.cell_height, self.measured_ascent, self.measured_descent, self.grid_scale);
         for (&self.record_qrs) |*qr| qr.hide();
         for (self.record_markers) |maybe| if (maybe) |node| node.setDisplay(.none);
         for (self.record_times) |maybe| if (maybe) |node| node.setDisplay(.none);
@@ -6100,6 +7224,7 @@ pub const TerminalViewNode = struct {
             node.meta.ownership.meta.test_id = "terminal.row";
         };
         const x = self.rows_box.style.padding.left;
+        const right = self.root.rectFromWorldOrFallback().w - self.rows_box.style.padding.right;
         for (self.record_backgrounds) |maybe| if (maybe) |node| node.setDisplay(.none);
         self.row_layouts = @splat(.{});
         var origin: f32 = 0;
@@ -6118,10 +7243,26 @@ pub const TerminalViewNode = struct {
                 layout.y = value - origin;
                 layout.article_y -= origin;
             }
+            const header = row.kind == 1 and row.id[1] == 0;
+            var show_marker = false;
+            if (row.kind != 0 and layout.donation_qr == null and self.cell_width > 0) {
+                var inset_cells: usize = 0;
+                while (inset_cells < self.row_texts[at].len and self.row_texts[at][inset_cells] == ' ') : (inset_cells += 1) {}
+                if (inset_cells > 0) {
+                    const padding_cells = record_geometry.cellsForInset(record_geometry.padding_inline, self.cell_width);
+                    show_marker = header and inset_cells > padding_cells + 1;
+                    const desired: f32 = if (row.kind == 1)
+                        (if (show_marker) record_geometry.command_inset else record_geometry.padding_inline)
+                    else
+                        record_geometry.result_inset;
+                    layout.shift_x = desired - @as(f32, @floatFromInt(inset_cells)) * self.cell_width;
+                }
+            }
             self.row_layouts[at] = layout;
             const y = self.rows_box.style.padding.top + self.presentationRowY(at);
-            styles.place(self.cx, node, x + layout.shift_x, y, @max(1, self.root.rectFromWorldOrFallback().w - x - self.rows_box.style.padding.right - layout.shift_x), self.cell_height);
-            if (layout.donation_qr) |slice| try self.record_qrs[at].update(self.cx, self.rows_box, slice, x + @import("terminal_record_geometry.zig").result_inset, y, self.cell_height);
+            const node_right = if (row.kind != 0 and layout.article_height > 0) record_geometry.contentClipRight(x, right) else right;
+            styles.place(self.cx, node, x + layout.shift_x, y, @max(1, node_right - (x + layout.shift_x)), self.cell_height);
+            if (layout.donation_qr) |slice| try self.record_qrs[at].update(self.cx, self.rows_box, slice, x + record_geometry.result_inset, y, self.cell_height);
             if (row.kind == 0) continue;
             node.meta.ownership.meta.test_id = if (row.kind == 1) "terminal.command.record" else "terminal.command.output";
             const first_visible = at == 0 or self.row_layouts[at - 1].article_y != layout.article_y or self.row_layouts[at - 1].article_height == 0;
@@ -6133,11 +7274,14 @@ pub const TerminalViewNode = struct {
                     self.record_backgrounds[at] = background;
                 }
                 const background = self.record_backgrounds[at].?;
-                background.setBackground(styles.tint(if (row.state == 2) 3 else row.kind));
-                styles.place(self.cx, background, self.historyContentPadding().left, self.rows_box.style.padding.top + layout.article_y, @max(1, self.root.rectFromWorldOrFallback().w - self.historyContentPadding().left - self.historyContentPadding().right), layout.article_height);
+                const art_kind: u8 = if (row.state == 2) 3 else row.kind;
+                const art = record_geometry.articleSpan(x, right);
+                const art_w = @max(1, art.w);
+                try styles.styleArticle(self.cx, background, art_kind, art_w, layout.article_height);
+                styles.place(self.cx, background, art.x, self.rows_box.style.padding.top + layout.article_y, art_w, layout.article_height);
                 background.setDisplay(.flex);
             }
-            if (row.kind == 1 and row.id[1] == 0 and row.timestamp != null) {
+            if (header and row.timestamp != null and record_geometry.showRecordTime(x, right, show_marker, self.cell_width)) {
                 if (self.record_times[at] == null) {
                     const clock = try ui.textStyled(self.cx, styles.recordTime, "");
                     clock.meta.ownership.meta.test_id = "terminal.command.time";
@@ -6150,29 +7294,31 @@ pub const TerminalViewNode = struct {
                 try clock.setTextContent(self.cx.allocator, text);
                 var props = clock.getText().?;
                 props.line_height = self.cell_height / props.font_size;
+                props.baseline_ratio = baseline_ratio;
                 props.color = app_theme.current().fg_3;
                 self.text_rendering.apply(&props, self.textBackground());
                 clock.setText(props);
-                const right = self.root.rectFromWorldOrFallback().w - self.rows_box.style.padding.right;
-                styles.place(self.cx, clock, @max(x, right - 160), y, 160, self.cell_height);
+                const time_slot = record_geometry.timeSpan(x, right);
+                styles.place(self.cx, clock, time_slot.x, y, time_slot.w, self.cell_height);
                 clock.setDisplay(.flex);
-                styles.place(self.cx, node, x + layout.shift_x, y, @max(1, right - x - layout.shift_x - 164), self.cell_height);
+                const clip_right = record_geometry.headerClipRight(x, right);
+                styles.place(self.cx, node, x + layout.shift_x, y, @max(1, clip_right - (x + layout.shift_x)), self.cell_height);
             }
-            if (row.kind == 1 and row.id[1] == 0 and self.frame_cols > 14) {
+            if (show_marker) {
                 if (self.record_markers[at] == null) {
                     const label = try ui.textStyled(self.cx, styles.markerText, "ZeroWork");
-                    label.setStyleInline(self.cx.allocator, styles.markerBox(self.cx.tokens));
                     label.meta.ownership.meta.test_id = "terminal.command.source";
                     try self.rows_box.appendChild(self.cx.allocator, label);
                     self.record_markers[at] = label;
                 }
                 const label = self.record_markers[at].?;
-                var inset_cells: usize = 0;
-                while (inset_cells < self.row_texts[at].len and self.row_texts[at][inset_cells] == ' ') : (inset_cells += 1) {}
-                const width = @min(styles.marker_width, @max(0, @as(f32, @floatFromInt(inset_cells)) * self.cell_width - styles.marker_gap));
-                styles.place(self.cx, label, x, y + 2, width, styles.marker_height);
+                label.setStyleInline(self.cx.allocator, styles.markerBox(self.cx.tokens));
+                var props = label.getText().?;
+                props.color = app_theme.current().accent_ink;
+                label.setText(props);
+                styles.place(self.cx, label, x + record_geometry.padding_inline, y + styles.markerTop(self.cell_height), styles.marker_width, styles.marker_height);
                 label.setDisplay(.flex);
-            } else if (row.kind == 2 or row.kind == 3) {
+            } else if ((row.kind == 2 or row.kind == 3) and row.id[1] == (1 << 32)) {
                 // Settled records get a glanceable result glyph. A pending record
                 // already states its phase in text, so a leading "…" would only
                 // read as a stray ellipsis in front of that line.
@@ -6186,8 +7332,10 @@ pub const TerminalViewNode = struct {
                 try label.setTextContent(self.cx.allocator, if (row.kind == 2) "✓" else "!");
                 var props = label.getText().?;
                 props.color = styles.resultColor(row.kind);
+                props.line_height = self.cell_height / props.font_size;
+                props.baseline_ratio = baseline_ratio;
                 label.setText(props);
-                styles.place(self.cx, label, x, y, styles.result_icon_width, self.cell_height);
+                styles.place(self.cx, label, x + record_geometry.padding_inline, y, styles.result_icon_width, self.cell_height);
                 label.setDisplay(.flex);
             }
         }
@@ -6739,30 +7887,28 @@ test "Figma command catalogue mounts exact card rows and viewport" {
         _ = cx.render();
     }
     const card = view.palette_panel.globalRect();
-    try std.testing.expectApproxEqAbs(@as(f32, 430), card.w, 0.01);
-    try std.testing.expectApproxEqAbs(@as(f32, 276), card.h, 0.01);
+    try std.testing.expectApproxEqAbs(overlay_styles.catalogue_width, card.w, 0.01);
+    const expected_h = overlay_styles.catalogue_chrome_height + overlay_styles.catalogue_viewport_height;
+    try std.testing.expectApproxEqAbs(expected_h, card.h, 0.01);
     try std.testing.expectEqual(app_theme.radius.popover, view.palette_panel.style.border.radius);
     const header = view.palette_panel.children.items[0].globalRect();
     const header_icon = view.palette_panel.children.items[0].children.items[0];
     try std.testing.expectEqual(app_theme.current().accent, if (header_icon.getIcon()) |value| value.tint else header_icon.getImage().?.tint);
     try std.testing.expectApproxEqAbs(card.x + 12, header.x, 0.01);
     try std.testing.expectApproxEqAbs(card.y + 12, header.y, 0.01);
-    try std.testing.expectApproxEqAbs(@as(f32, 24), header.h, 0.01);
+    try std.testing.expectApproxEqAbs(overlay_styles.catalogue_header_height, header.h, 0.01);
     const viewport = view.palette_scroll.container.globalRect();
     try std.testing.expectApproxEqAbs(card.x + 12, viewport.x, 0.01);
-    try std.testing.expectApproxEqAbs(card.y + 42, viewport.y, 0.01);
-    try std.testing.expectApproxEqAbs(@as(f32, 406), viewport.w, 0.01);
-    try std.testing.expectApproxEqAbs(@as(f32, 200), viewport.h, 0.01);
+    try std.testing.expectApproxEqAbs(overlay_styles.catalogue_width - 24, viewport.w, 0.01);
+    try std.testing.expectApproxEqAbs(overlay_styles.catalogue_viewport_height, viewport.h, 0.01);
     const entries = @import("command_catalog.zig").entries;
     try std.testing.expectEqual(entries.len, view.palette_rows.items.len);
     const first = view.palette_rows.items[0].globalRect();
     const second = view.palette_rows.items[1].globalRect();
-    try std.testing.expectApproxEqAbs(@as(f32, 400), first.w, 0.01);
-    try std.testing.expectApproxEqAbs(@as(f32, 30), first.h, 0.01);
-    try std.testing.expectApproxEqAbs(@as(f32, 34), second.y - first.y, 0.01);
+    try std.testing.expectApproxEqAbs(overlay_styles.catalogue_row_height, first.h, 0.01);
+    try std.testing.expectApproxEqAbs(overlay_styles.catalogue_row_pitch, second.y - first.y, 0.01);
     const footer = view.palette_panel.children.items[2].globalRect();
-    try std.testing.expectApproxEqAbs(card.y + 248, footer.y, 0.01);
-    try std.testing.expectApproxEqAbs(@as(f32, 16), footer.h, 0.01);
+    try std.testing.expectApproxEqAbs(overlay_styles.catalogue_footer_height, footer.h, 0.01);
     const count = view.palette_count_text;
     const count_props = count.getText().?;
     var count_buffer: [64]u8 = undefined;
@@ -6793,18 +7939,18 @@ test "Figma command catalogue mounts exact card rows and viewport" {
     const row = view.palette_rows.items[0];
     const icon = row.children.items[0].globalRect();
     const name = row.children.items[1].globalRect();
-    const description = row.children.items[2].globalRect();
+    const signature = row.children.items[2].globalRect();
+    const description = row.children.items[3].globalRect();
     try std.testing.expectApproxEqAbs(first.x + 8, icon.x, 0.01);
     try std.testing.expectApproxEqAbs(@as(f32, 14), icon.w, 0.01);
     try std.testing.expectApproxEqAbs(first.x + 28, name.x, 0.01);
-    try std.testing.expectApproxEqAbs(@as(f32, 58), name.w, 0.01);
-    try std.testing.expectApproxEqAbs(first.x + 92, description.x, 0.01);
-    try std.testing.expectEqual(@as(f32, 10.5), row.children.items[1].getText().?.font_size);
-    try std.testing.expectEqual(@as(f32, 10.5), row.children.items[2].getText().?.font_size);
-    // Four-pixel row gaps do not select a neighboring command. A real click
-    // on the following row still adopts its captured catalog entry locally.
-    cx.handleMouseDown(first.x + 10, first.y + 31, .{});
-    cx.handleMouseUp(first.x + 10, first.y + 31);
+    try std.testing.expectApproxEqAbs(@as(f32, 64), name.w, 0.01);
+    try std.testing.expect(signature.x >= name.x + name.w);
+    try std.testing.expect(description.x >= signature.x + signature.w);
+    // Row gap clicks do not select a neighboring command. Clicking row 1 (@dl)
+    // adopts it locally with trailing space for argument editing.
+    cx.handleMouseDown(first.x + 10, first.y + overlay_styles.catalogue_row_height + 0.5, .{});
+    cx.handleMouseUp(first.x + 10, first.y + overlay_styles.catalogue_row_height + 0.5);
     try std.testing.expect(view.palette.isOpen());
     cx.handleMouseDown(second.x + 10, second.y + 15, .{});
     cx.handleMouseUp(second.x + 10, second.y + 15);
@@ -6969,7 +8115,12 @@ test "terminal overlay global command paint follows hidden and visible publicati
     view.setThemeColors(theme.current().fg_1, theme.current().border, theme.current().accent);
     const header_icon = view.palette_panel.children.items[0].children.items[0];
     try std.testing.expectEqual(theme.current().accent, if (header_icon.getIcon()) |value| value.tint else header_icon.getImage().?.tint);
-    try std.testing.expectEqual(theme.current().fg_1, row.children.items[2].getText().?.color);
+    if (row.children.items.len >= 4) {
+        try std.testing.expectEqual(theme.current().fg_3, row.children.items[2].getText().?.color);
+        try std.testing.expectEqual(theme.current().fg_1, row.children.items[3].getText().?.color);
+    } else {
+        try std.testing.expectEqual(theme.current().fg_1, row.children.items[2].getText().?.color);
+    }
     try std.testing.expectEqual(theme.current().accent_ink, row.children.items[1].getText().?.color);
     try std.testing.expectEqual(theme.current().fg_2, view.palette_count_text.getText().?.color);
     try std.testing.expectEqual(overlay_styles.panelPaint().background.?, view.palette_panel.getBackground());
@@ -9788,6 +10939,75 @@ test "terminal command history keeps executions distinct and virtualizes complet
     try std.testing.expect(popup.mode == .pinned);
 }
 
+test "command history popover does not poll while idle or running and refreshes on new command or reopen" {
+    const a = std.testing.allocator;
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(920, 640);
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    const root = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+    cx.root = root;
+    var config: @import("../config/config.zig").Config = .{};
+    const workspace_mod = @import("workspace.zig");
+    var workspace: workspace_mod.Workspace = undefined;
+    workspace.app_config = &config;
+    workspace.tabs = .empty;
+    defer workspace.tabs.deinit(a);
+    workspace.active_tab = 0;
+    var tab: workspace_mod.SessionTab = undefined;
+    tab.id = 1;
+    tab.archived = false;
+    tab.terminal = try TerminalViewNode.mount(cx);
+    defer tab.terminal.?.releaseBuffers(cx);
+    tab.root = tab.terminal.?.root;
+    tab.setTitle("test zsh");
+    try root.appendChild(a, tab.root);
+    try workspace.tabs.append(a, &tab);
+    try tab.terminal.?.history.recordCommand(.{ .id = 1, .command = "sleep 10", .start_ms = 1000, .state = .running }, 0);
+    const ssh_bar = try ui.box(cx, .{}, .{});
+    const local_bar = try ui.box(cx, .{}, .{});
+    try root.appendChild(a, ssh_bar);
+    try root.appendChild(a, local_bar);
+    const popup = try @import("command_history_view.zig").View.mount(cx, scope, &workspace, root, ssh_bar, local_bar);
+
+    popup.show(true);
+    for (0..3) |_| {
+        cx.next_redraw_delay_ns = null;
+        cx.next_redraw_scheduled_at = null;
+        cx.advanceFrameClock();
+        cx.layout();
+        _ = cx.render();
+    }
+    try std.testing.expectEqual(@as(usize, 1), popup.visible_count);
+    try std.testing.expectEqual(@as(u64, 1), popup.records.items[0].id);
+    try std.testing.expectEqual(@as(?u64, null), cx.next_redraw_delay_ns);
+
+    try tab.terminal.?.history.recordCommand(.{ .id = 2, .command = "echo ok", .start_ms = 2000, .elapsed_ms = 5, .exit_code = 0, .state = .succeeded }, 0);
+    cx.next_redraw_delay_ns = null;
+    cx.next_redraw_scheduled_at = null;
+    cx.requestRedraw();
+    cx.advanceFrameClock();
+    cx.layout();
+    _ = cx.render();
+    try std.testing.expectEqual(@as(usize, 2), popup.visible_count);
+    try std.testing.expectEqual(@as(u64, 2), popup.records.items[0].id);
+    try std.testing.expectEqual(@as(?u64, null), cx.next_redraw_delay_ns);
+
+    popup.show(false);
+    try std.testing.expect(popup.mode == .closed);
+    popup.show(true);
+    try std.testing.expect(popup.force_refresh);
+    cx.next_redraw_delay_ns = null;
+    cx.next_redraw_scheduled_at = null;
+    cx.advanceFrameClock();
+    cx.layout();
+    _ = cx.render();
+    try std.testing.expect(!popup.force_refresh);
+    try std.testing.expectEqual(@as(usize, 2), popup.visible_count);
+    try std.testing.expectEqual(@as(?u64, null), cx.next_redraw_delay_ns);
+}
+
 test "terminal command archive restores first row annotations and locates its real recorded output" {
     const a = std.testing.allocator;
     const cx = try ui.Cx.init(a, std.testing.io);
@@ -9996,4 +11216,639 @@ test "@new shows secondary host and local terminal candidates, filters, and exec
     cx.handleMouseUpEx(rect.x + rect.w * 0.5, rect.y + rect.h * 0.5, .left, .{});
     try std.testing.expect(cap.executed);
     try std.testing.expectEqualStrings("@new 本地终端", cap.last());
+}
+
+test "history replay builtin record card aligns inline padding and paints status icon only on first result row" {
+    const a = std.testing.allocator;
+    const geom = @import("terminal_record_geometry.zig");
+    for ([_]bool{ false, true }) |timestamps| {
+        const cx = try ui.Cx.init(a, std.testing.io);
+        defer cx.deinit();
+        cx.setViewport(920, 480);
+        var view = try TerminalViewNode.mount(cx);
+        defer view.releaseBuffers(cx);
+        cx.root = view.root;
+        view.setTimestampGutter(timestamps);
+        var adapter = try @import("../vt/ghostty_adapter.zig").Adapter.init(a, 12, 80);
+        defer adapter.destroy();
+        var source: @import("terminal_document_source.zig").Source = .{ .adapter = &adapter, .owner = .{ .session_id = @fromBackingInt(11) } };
+        var document = @import("terminal_document.zig").Document.init(a, source.service(), source.owner);
+        defer document.deinit();
+        const id = try document.begin("@up archive.tar.gz", 1798526200000);
+        try document.finish(source.owner, id, .success, "已完成 · 上传 · 100%\n远程目录：/home/yanta");
+        var snap = try document.service().snapshot(a);
+        defer snap.deinit(a);
+        try view.history.appendProjection(1798526200000, &snap.projection);
+        const captured = try document.service().searchSnapshot(a);
+        view.history.attachSearch(captured.document);
+        cx.layout();
+        try std.testing.expect(view.openHistory());
+        cx.layout();
+
+        var header_row: ?usize = null;
+        var first_result_row: ?usize = null;
+        var second_result_row: ?usize = null;
+        for (view.history.current().?.presentation) |p| {
+            if (p.y < view.history_display_skip) continue;
+            const at = p.y - view.history_display_skip;
+            if (p.kind == 1 and p.id[1] == 0) header_row = at;
+            if (p.kind == 2 and p.id[1] == (1 << 32)) first_result_row = at;
+            if (p.kind == 2 and p.id[1] == ((1 << 32) | 1)) second_result_row = at;
+        }
+        const h = header_row.?;
+        const r1 = first_result_row.?;
+        const r2 = second_result_row.?;
+
+        const art = view.record_backgrounds[h].?.globalRect();
+        const expected_left = view.root.globalRect().x + view.rows_box.style.padding.left;
+        const expected_right = view.root.globalRect().x + view.root.globalRect().w - view.rows_box.style.padding.right;
+        try std.testing.expectApproxEqAbs(expected_left, art.x, 0.1);
+        try std.testing.expectApproxEqAbs(expected_right, art.x + art.w, 0.1);
+        const marker = view.record_markers[h].?.globalRect();
+        try std.testing.expectEqual(.flex, view.record_markers[h].?.style.display);
+        try std.testing.expectApproxEqAbs(art.x + geom.padding_inline, marker.x, 0.1);
+        const clock = view.record_times[h].?.globalRect();
+        try std.testing.expectEqual(.flex, view.record_times[h].?.style.display);
+        try std.testing.expectApproxEqAbs(art.x + art.w - geom.padding_inline, clock.x + clock.w, 0.1);
+        const state1 = view.record_states[r1].?.globalRect();
+        try std.testing.expectEqual(.flex, view.record_states[r1].?.style.display);
+        try std.testing.expectApproxEqAbs(art.x + geom.padding_inline, state1.x, 0.1);
+        try std.testing.expect(view.record_states[r2] == null or view.record_states[r2].?.style.display == .none);
+    }
+}
+
+test "history surface deduplicates backspace editing and renders one colored EXIT 0 badge" {
+    const a = std.testing.allocator;
+    const Manifest = @import("../vt/recording_manifest.zig");
+    const cast =
+        "{\"version\":2,\"width\":80,\"height\":12}\n" ++
+        "[0.0,\"o\",\"\\u001b]133;A\\u0007[root@N4 ~]# \\u001b]133;B\\u0007clusbench --hpl -d dcu -I 2 --plugin default -\"]\n" ++
+        "[0.2,\"o\",\" S\"]\n" ++
+        "[0.4,\"o\",\"\\b \\b\\b \\b\\b \\b\\u001b[K\"]\n" ++
+        "[0.6,\"o\",\"-S\\r\\n\\u001b]133;C\\u000720261230T113657958 - TASK_ID: 20261230T113657958\\r\\n\\u001b]133;D;0\\u0007\"]\n";
+    const metadata: Manifest.Manifest = .{
+        .archive_key = "11111111111111111111111111111111",
+        .recording_id = "22222222222222222222222222222222",
+        .source_kind = .ssh,
+        .started_ms = 1000,
+        .recording = .{ .generations = &.{.{ .recording_generation = 1, .session_id = 1, .session_generation = 1, .initial_cols = 80, .initial_rows = 12, .receive_time_origin = 0, .event_sequence_start = 1 }} },
+        .events = &.{
+            .{ .sequence = 1, .raw_offset = 0, .raw_length = 1, .cast_line = 1, .kind = .output },
+            .{ .sequence = 2, .raw_offset = 1, .raw_length = 1, .cast_line = 2, .kind = .output },
+            .{ .sequence = 3, .raw_offset = 2, .raw_length = 1, .cast_line = 3, .kind = .output },
+            .{ .sequence = 4, .raw_offset = 3, .raw_length = 1, .cast_line = 4, .kind = .output },
+        },
+        .command_history = &.{.{ .recording_generation = 1, .value = .{ .id = 1, .command = "clusbench --hpl -d dcu -I 2 --plugin default -S", .start_ms = 1000, .end_ms = 75000, .elapsed_ms = 74000, .exit_code = 0, .state = .succeeded } }},
+    };
+    const player = try @import("history_player.zig").Player.initFromCast(a, cast, null, metadata);
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(920, 420);
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    var view = try TerminalViewNode.mount(cx);
+    defer view.releaseBuffers(cx);
+    cx.root = view.root;
+    try view.attachSearch(scope);
+    view.bindHistoryPlayer(player, true);
+    view.bindArchived();
+    cx.layout();
+    try std.testing.expect(view.openHistory());
+    cx.layout();
+    _ = view.refreshHistorySurface();
+    cx.layout();
+    const surface = view.history_surface orelse return error.MissingHistorySurface;
+    const doc = try surface.service.searchSnapshot(a);
+    var search_doc = doc;
+    defer search_doc.deinit(a);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, search_doc.document.text, "clusbench --hpl"));
+    try std.testing.expect(std.mem.indexOf(u8, search_doc.document.text, "clusbench --hpl -d dcu -I 2 --plugin default -S") != null);
+    var badges: usize = 0;
+    var badge_row: ?*ui.Node = null;
+    for (surface.rows.items) |row| {
+        if (row.command_info) |info| if (info.style.display == .flex) {
+            badges += 1;
+            badge_row = row.root;
+            try std.testing.expectEqualStrings("EXIT 0", row.command_code.?.getText().?.content);
+            try std.testing.expectEqual(app_theme.current().ok_ink, row.command_code.?.getText().?.color);
+        };
+    }
+    try std.testing.expectEqual(@as(usize, 1), badges);
+    const r = badge_row.?.globalRect();
+    cx.mouse_x = r.x + 8;
+    cx.mouse_y = r.y + 4;
+    _ = view.refreshHistorySurface();
+    var visible_on_hover: usize = 0;
+    for (surface.rows.items) |row| if (row.command_info) |info| if (info.style.display == .flex) {
+        visible_on_hover += 1;
+    };
+    try std.testing.expectEqual(@as(usize, 0), visible_on_hover);
+    try std.testing.expect(view.worker == null and view.terminal_surface == null);
+}
+
+test "history surface replays progress bar overwrites cleanly and draws box glyphs via cell graphics" {
+    const a = std.testing.allocator;
+    const cast =
+        "{\"version\":2,\"width\":80,\"height\":12}\n" ++
+        "[0.0,\"o\",\"Node  Benchmark  Device\\r\\n\"]\n" ++
+        "[1.0,\"o\",\"Running Base Benchmark \\u2501\\u2501\\u2501 0%\\r\\n\"]\n" ++
+        "[2.0,\"o\",\"\\u001b[A\\u001b[2KN4    dcu_hpl_ca DCU0\\r\\nRunning Base Benchmark \\u2501\\u2501\\u2501 50%\\r\\n\"]\n" ++
+        "[3.0,\"o\",\"\\u001b[A\\u001b[2KN4    dcu_hpl_ca DCU1\\r\\n\"]\n";
+    const player = try @import("history_player.zig").Player.initFromCast(a, cast, null, null);
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(920, 420);
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    var view = try TerminalViewNode.mount(cx);
+    defer view.releaseBuffers(cx);
+    cx.root = view.root;
+    try view.attachSearch(scope);
+    view.bindHistoryPlayer(player, true);
+    view.bindArchived();
+    cx.layout();
+    try std.testing.expect(view.openHistory());
+    cx.layout();
+    _ = view.refreshHistorySurface();
+    const surface = view.history_surface.?;
+    var final_doc = try surface.service.searchSnapshot(a);
+    defer final_doc.deinit(a);
+    try std.testing.expect(std.mem.indexOf(u8, final_doc.document.text, "Running Base Benchmark") == null);
+    try std.testing.expect(std.mem.indexOf(u8, final_doc.document.text, "DCU0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, final_doc.document.text, "DCU1") != null);
+
+    view.seekHistoryEvent(2);
+    cx.layout();
+    _ = view.refreshHistorySurface();
+    const label = view.history_help.?.getText().?.content;
+    try std.testing.expect(std.mem.startsWith(u8, label, "帧 0:02"));
+    var mid_doc = try surface.service.searchSnapshot(a);
+    defer mid_doc.deinit(a);
+    try std.testing.expect(std.mem.indexOf(u8, mid_doc.document.text, "Running Base Benchmark") != null);
+    var saw_bar_graphic = false;
+    for (surface.rows.items) |row| {
+        for (row.glyphs.items) |glyph| {
+            if (glyph.node.style.display == .flex) if (glyph.drawing) |drawing| {
+                if (drawing.cp == 0x2501) saw_bar_graphic = true;
+            };
+        }
+    }
+    try std.testing.expect(saw_bar_graphic);
+}
+
+test "history surface replays alternate screen TUI and hides command annotations" {
+    const a = std.testing.allocator;
+    const cast =
+        "{\"version\":2,\"width\":40,\"height\":8}\n" ++
+        "[0.0,\"o\",\"\\u001b]133;A\\u0007$ \\u001b]133;B\\u0007vim\\r\\n\\u001b]133;C\\u0007\"]\n" ++
+        "[1.0,\"o\",\"\\u001b[?1049h\\u001b[2J\\u001b[HTUI-HEADER\"]\n" ++
+        "[2.0,\"o\",\"\\u001b[?1049l\\u001b]133;D;0\\u0007after-vim\\r\\n\"]\n";
+    const player = try @import("history_player.zig").Player.initFromCast(a, cast, null, null);
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(720, 320);
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    var view = try TerminalViewNode.mount(cx);
+    defer view.releaseBuffers(cx);
+    cx.root = view.root;
+    try view.attachSearch(scope);
+    view.bindHistoryPlayer(player, true);
+    view.bindArchived();
+    cx.layout();
+    try std.testing.expect(view.openHistory());
+    cx.layout();
+    const surface = view.history_surface.?;
+    try std.testing.expect(!surface.snapshot.?.projection.modes.alternate_screen);
+    view.seekHistoryEvent(1);
+    cx.layout();
+    try std.testing.expect(surface.snapshot.?.projection.modes.alternate_screen);
+    for (surface.rows.items) |row| if (row.command_info) |info| try std.testing.expectEqual(.none, info.style.display);
+    view.seekHistoryEvent(2);
+    cx.layout();
+    try std.testing.expect(!surface.snapshot.?.projection.modes.alternate_screen);
+}
+
+test "history surface restores builtin application cards and QR slices across backward and forward seeks" {
+    const a = std.testing.allocator;
+    const owner: SessionHandle = .{ .session_id = @fromBackingInt(5), .generation = 1 };
+    var recording = try @import("../vt/timeline.zig").Timeline.init(a, 16, 65536);
+    defer recording.deinit();
+    try recording.append(0, 0, "before\r\nprompt% ");
+    try recording.appendApplication(.{ .id = 1, .owner = owner, .timestamp_ms = 1, .command = "@ts", .output = "已开启时间戳", .state = .success }, 16);
+    try recording.appendApplication(.{ .id = 2, .owner = owner, .timestamp_ms = 2, .command = "@dots", .output = @import("donation_qr.zig").hint, .state = .success }, 16);
+    try recording.append(3, 16, "after\r\n");
+    var buf: [65536]u8 = undefined;
+    var writer = std.Io.Writer.fixed(&buf);
+    try recording.exportCast(&writer, 80, 24);
+    const player = try @import("history_player.zig").Player.initFromCast(a, writer.buffered(), null, null);
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(920, 560);
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    var view = try TerminalViewNode.mount(cx);
+    defer view.releaseBuffers(cx);
+    cx.root = view.root;
+    try view.attachSearch(scope);
+    view.bindHistoryPlayer(player, true);
+    view.bindArchived();
+    cx.layout();
+    try std.testing.expect(view.openHistory());
+    cx.layout();
+    _ = view.refreshHistorySurface();
+    const surface = view.history_surface.?;
+    try std.testing.expect(surface.composite.records.items.len == 2);
+    var articles: usize = 0;
+    var qr_slices: usize = 0;
+    for (surface.rows.items) |row| {
+        if (row.article) |art| if (art.style.display == .flex) {
+            articles += 1;
+        };
+        if (row.donation_qr.root != null) qr_slices += 1;
+    }
+    try std.testing.expect(articles >= 2);
+    try std.testing.expect(qr_slices > 0);
+    view.seekHistoryEvent(0);
+    cx.layout();
+    _ = view.refreshHistorySurface();
+    try std.testing.expectEqual(@as(usize, 0), surface.composite.records.items.len);
+    for (surface.rows.items) |row| if (row.article) |art| try std.testing.expectEqual(.none, art.style.display);
+    view.seekHistoryEvent(player.events.len - 1);
+    cx.layout();
+    _ = view.refreshHistorySurface();
+    try std.testing.expectEqual(@as(usize, 2), surface.composite.records.items.len);
+}
+
+test "history surface adapts viewport height for taller and shorter recordings" {
+    const a = std.testing.allocator;
+    // Taller recording (40 rows) inside a short ~10-row pane.
+    var tall_cast: std.ArrayList(u8) = .empty;
+    defer tall_cast.deinit(a);
+    try tall_cast.appendSlice(a, "{\"version\":2,\"width\":80,\"height\":40}\n[0.0,\"o\",\"");
+    for (0..40) |i| try tall_cast.print(a, "row-{d}\\r\\n", .{i});
+    try tall_cast.appendSlice(a, "\"]\n");
+    {
+        const player = try @import("history_player.zig").Player.initFromCast(a, tall_cast.items, null, null);
+        const cx = try ui.Cx.init(a, std.testing.io);
+        defer cx.deinit();
+        cx.setViewport(860, 260);
+        const scope = try ui.Scope.init(a, null, cx.owner);
+        defer scope.dispose();
+        var view = try TerminalViewNode.mount(cx);
+        defer view.releaseBuffers(cx);
+        cx.root = view.root;
+        try view.attachSearch(scope);
+        view.bindHistoryPlayer(player, true);
+        view.bindArchived();
+        cx.layout();
+        try std.testing.expect(view.openHistory());
+        cx.layout();
+        _ = view.refreshHistorySurface();
+        const surface = view.history_surface.?;
+        const bottom = surface.snapshot.?.projection;
+        var saw_last = false;
+        for (bottom.visible_rows) |row| {
+            var line_buf: [128]u8 = undefined;
+            var len: usize = 0;
+            for (bottom.cells[row.cell_start..][0..row.cell_count]) |cell| {
+                const g = bottom.grapheme(cell);
+                if (len + g.len <= line_buf.len) {
+                    @memcpy(line_buf[len..][0..g.len], g);
+                    len += g.len;
+                }
+            }
+            if (std.mem.indexOf(u8, line_buf[0..len], "row-39") != null) saw_last = true;
+        }
+        try std.testing.expect(saw_last);
+        surface.service.scroll(.top) catch {};
+        surface.force_snapshot = true;
+        _ = view.refreshHistorySurface();
+        const top = surface.snapshot.?.projection;
+        var saw_first = false;
+        for (top.visible_rows) |row| {
+            var line_buf: [128]u8 = undefined;
+            var len: usize = 0;
+            for (top.cells[row.cell_start..][0..row.cell_count]) |cell| {
+                const g = top.grapheme(cell);
+                if (len + g.len <= line_buf.len) {
+                    @memcpy(line_buf[len..][0..g.len], g);
+                    len += g.len;
+                }
+            }
+            if (std.mem.indexOf(u8, line_buf[0..len], "row-0") != null) saw_first = true;
+        }
+        try std.testing.expect(saw_first);
+    }
+    // Short 1-line recording in an 80x24 header inside a short pane keeps line 0 at top.
+    {
+        const short_cast = "{\"version\":2,\"width\":80,\"height\":24}\n[0.0,\"o\",\"short-only-line\"]\n";
+        const player = try @import("history_player.zig").Player.initFromCast(a, short_cast, null, null);
+        const cx = try ui.Cx.init(a, std.testing.io);
+        defer cx.deinit();
+        cx.setViewport(860, 180);
+        const scope = try ui.Scope.init(a, null, cx.owner);
+        defer scope.dispose();
+        var view = try TerminalViewNode.mount(cx);
+        defer view.releaseBuffers(cx);
+        cx.root = view.root;
+        try view.attachSearch(scope);
+        view.bindHistoryPlayer(player, true);
+        view.bindArchived();
+        cx.layout();
+        try std.testing.expect(view.openHistory());
+        cx.layout();
+        _ = view.refreshHistorySurface();
+        const surface = view.history_surface.?;
+        const proj = surface.snapshot.?.projection;
+        try std.testing.expect(proj.visible_rows.len > 0);
+        const r0 = proj.visible_rows[0];
+        var buf: [128]u8 = undefined;
+        var len: usize = 0;
+        for (proj.cells[r0.cell_start..][0..r0.cell_count]) |cell| {
+            const g = proj.grapheme(cell);
+            if (len + g.len <= buf.len) {
+                @memcpy(buf[len..][0..g.len], g);
+                len += g.len;
+            }
+        }
+        try std.testing.expect(std.mem.indexOf(u8, buf[0..len], "short-only-line") != null);
+    }
+}
+
+test "history surface supports search copy theme P3 timestamp gutter and typography without losing position" {
+    const a = std.testing.allocator;
+    const old_theme = app_theme.currentName();
+    defer app_theme.select(old_theme);
+    const cast =
+        "{\"version\":2,\"width\":10,\"height\":3}\n" ++
+        "[0.0,\"o\",\"\\u001b[1;31mabcdef界é\\u001b[0m\\r\\n\"]\n" ++
+        "[1.0,\"o\",\"two\\r\\nthree\\r\\nfour\\r\\nfive\\r\\nsix\\r\\n\"]\n";
+    const player = try @import("history_player.zig").Player.initFromCast(a, cast, null, null);
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(860, 220);
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    var view = try TerminalViewNode.mount(cx);
+    defer view.releaseBuffers(cx);
+    cx.root = view.root;
+    try view.attachSearch(scope);
+    view.bindHistoryPlayer(player, true);
+    view.bindArchived();
+    cx.layout();
+    try std.testing.expect(view.openHistory());
+    cx.layout();
+    const surface = view.history_surface.?;
+    view.openSearch();
+    _ = cx.render();
+    cx.handleTextInput("界é");
+    _ = cx.render();
+    try std.testing.expectEqual(@as(usize, 1), view.search.count());
+    try std.testing.expect(view.search_marks.items.len > 0);
+    try std.testing.expect(view.search_marks.items[0].style.display == .flex);
+    // Escape closes search without leaving the archived replay.
+    cx.handleKeyDown(.escape, .{});
+    try std.testing.expect(!view.search_open);
+    try std.testing.expect(view.worker == null and view.terminal_surface == null and view.history_surface != null);
+
+    // Anchor selection + copySelectionText returns exact text.
+    const snap = surface.snapshot.?;
+    const s = try surface.service.createAnchor(.{ .space = .viewport, .row = 0, .col = 0, .source_version = snap.projection.version });
+    const e = try surface.service.createAnchor(.{ .space = .viewport, .row = 0, .col = 6, .source_version = snap.projection.version });
+    surface.selection = .{ .start = s, .end = e, .rectangle = false };
+    const copied = (try view.copySelectionText(a)).?;
+    defer a.free(copied);
+    try std.testing.expectEqualStrings("abcdef", copied);
+    surface.clearSelection();
+
+    // Theme + P3 + timestamp gutter + command info + typography keep seek position.
+    view.seekHistoryEvent(1);
+    const saved_event = player.current_event;
+    const p3: terminal_surface.DisplayP3Palette = .{
+        .bg = .{ 0.06, 0.07, 0.09 },
+        .fg = .{ 0.9, 0.9, 0.9 },
+        .cursor = .{ 0.4, 0.7, 1.0 },
+        .cursor_text = .{ 0, 0, 0 },
+        .selection = .{ 0.3, 0.4, 0.8 },
+        .selection_fg = .{ 1, 1, 1 },
+        .ansi = @splat(.{ 0.5, 0.5, 0.5 }),
+    };
+    app_theme.select(.light);
+    try view.setTerminalThemeWithPalette(.{
+        .revision = 1,
+        .foreground = 0x111111ff,
+        .background = 0xfafafaff,
+        .cursor = 0x2255ccff,
+        .selection = 0x3366dd55,
+        .ansi = @splat(0x444444ff),
+    }, p3);
+    try std.testing.expectEqual(@as(u64, 1), surface.snapshot.?.applied_theme_revision);
+    view.setTimestampGutter(true);
+    try std.testing.expect(surface.options.timestamps);
+    view.setTimestampGutter(false);
+    try std.testing.expect(!surface.options.timestamps);
+    view.setCommandInfoVisible(false);
+    try std.testing.expect(!surface.command_info_visible);
+    view.setCommandInfoVisible(true);
+    try view.setTypographyFamily(16, 1.5, 500, "system", 0);
+    try std.testing.expectEqual(@as(f32, 16), surface.options.font_size);
+    try std.testing.expectEqual(saved_event, player.current_event);
+}
+
+test "history surface locates commands across >512 commands and reconnect generations" {
+    const a = std.testing.allocator;
+    const Manifest = @import("../vt/recording_manifest.zig");
+    var cast: std.ArrayList(u8) = .empty;
+    defer cast.deinit(a);
+    try cast.appendSlice(a, "{\"version\":2,\"width\":40,\"height\":4}\n");
+    var events: std.ArrayList(Manifest.Event) = .empty;
+    defer events.deinit(a);
+    var history: std.ArrayList(Manifest.CommandExecution) = .empty;
+    defer history.deinit(a);
+    for (0..520) |i| {
+        const line = i + 1;
+        const gen: u64 = if (i < 10) 1 else 2;
+        try cast.print(a, "[{d}.0,\"o\",\"\\u001b]133;A\\u0007$ \\u001b]133;B\\u0007cmd-{d}\\r\\n\\u001b]133;C\\u0007\\u001b]133;D;{d}\\u0007\"]\n", .{ i, i, i % 2 });
+        try events.append(a, .{ .sequence = line, .raw_offset = i, .raw_length = 1, .cast_line = line, .kind = .output });
+        try history.append(a, .{ .recording_generation = gen, .value = .{ .id = line, .command = "cmd", .start_ms = @intCast(1000 + i), .end_ms = @intCast(1010 + i), .elapsed_ms = 10, .exit_code = @intCast(i % 2), .state = if (i % 2 == 0) .succeeded else .failed } });
+    }
+    const metadata: Manifest.Manifest = .{
+        .archive_key = "11111111111111111111111111111111",
+        .recording_id = "22222222222222222222222222222222",
+        .source_kind = .ssh,
+        .started_ms = 1000,
+        .recording = .{ .generations = &.{
+            .{ .recording_generation = 1, .session_id = 1, .session_generation = 1, .initial_cols = 40, .initial_rows = 4, .receive_time_origin = 0, .event_sequence_start = 1 },
+            .{ .recording_generation = 2, .session_id = 1, .session_generation = 2, .initial_cols = 40, .initial_rows = 4, .receive_time_origin = 10, .event_sequence_start = 11 },
+        } },
+        .events = events.items,
+        .command_history = history.items,
+    };
+    const player = try @import("history_player.zig").Player.initFromCast(a, cast.items, null, metadata);
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(720, 320);
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    var view = try TerminalViewNode.mount(cx);
+    defer view.releaseBuffers(cx);
+    cx.root = view.root;
+    try view.attachSearch(scope);
+    view.bindHistoryPlayer(player, true);
+    view.bindArchived();
+    cx.layout();
+    try std.testing.expect(view.openHistory());
+    cx.layout();
+    try std.testing.expectEqual(@as(usize, 520), view.commandHistory().len);
+    try std.testing.expect(view.commandLocationAvailable(1));
+    try std.testing.expect(view.commandLocationAvailable(520));
+    try std.testing.expect(view.locateCommand(1));
+    try std.testing.expectEqual(@as(usize, 0), player.current_event);
+    try std.testing.expect(view.locateCommand(520));
+    try std.testing.expectEqual(@as(usize, 519), player.current_event);
+}
+
+test "live @log opens history surface with wallclock time, freezes output, and restores live input on Escape" {
+    const a = std.testing.allocator;
+    const VtTimeline = @import("../vt/timeline.zig").Timeline;
+    const fixture = @import("terminal_surface_tests.zig");
+    var transport: fixture.FakeTransport = undefined;
+    try transport.init(8, 60);
+    defer transport.deinit();
+    var live_timeline = try VtTimeline.init(a, 64, 65536);
+    defer live_timeline.deinit();
+    try live_timeline.append(1798526200000, 0, "before-log\r\n");
+    try transport.controller.feedOutput(fixture.owner, 1, "before-log\r\n", 100);
+
+    const LeaseCtx = struct {
+        fn capture(raw: *anyopaque, alloc: std.mem.Allocator) !VtTimeline {
+            const self: *VtTimeline = @ptrCast(@alignCast(raw));
+            return self.snapshotWithAllocator(alloc);
+        }
+        fn release(_: *anyopaque) void {}
+    };
+    const Wrapper = struct {
+        base: terminal_service.Service,
+        timeline: *VtTimeline,
+        fn lease(raw: *anyopaque, _: @import("../host/session_host.zig").ServiceHandle) !VtTimeline.ExportLease {
+            const self: *@This() = @ptrCast(@alignCast(raw));
+            return .{ .context = self.timeline, .capture = LeaseCtx.capture, .release = LeaseCtx.release, .cols = 60, .rows = 8 };
+        }
+        fn write(raw: *anyopaque, b: @import("../host/session_host.zig").ServiceHandle, r: terminal_service.WriteRequest) !terminal_service.Submission {
+            return @as(*@This(), @ptrCast(@alignCast(raw))).base.vtable.write(@as(*@This(), @ptrCast(@alignCast(raw))).base.context, b, r);
+        }
+        fn resize(raw: *anyopaque, b: @import("../host/session_host.zig").ServiceHandle, g: terminal_service.Geometry) !void {
+            return @as(*@This(), @ptrCast(@alignCast(raw))).base.vtable.resize(@as(*@This(), @ptrCast(@alignCast(raw))).base.context, b, g);
+        }
+        fn read(raw: *anyopaque, b: @import("../host/session_host.zig").ServiceHandle, buf: []u8) !terminal_service.Read {
+            return @as(*@This(), @ptrCast(@alignCast(raw))).base.vtable.read(@as(*@This(), @ptrCast(@alignCast(raw))).base.context, b, buf);
+        }
+        fn receipt(raw: *anyopaque, b: @import("../host/session_host.zig").ServiceHandle) !?terminal_service.WriteReceipt {
+            return @as(*@This(), @ptrCast(@alignCast(raw))).base.vtable.receipt(@as(*@This(), @ptrCast(@alignCast(raw))).base.context, b);
+        }
+        fn status(raw: *anyopaque, b: @import("../host/session_host.zig").ServiceHandle) !terminal_service.Status {
+            return @as(*@This(), @ptrCast(@alignCast(raw))).base.vtable.status(@as(*@This(), @ptrCast(@alignCast(raw))).base.context, b);
+        }
+        fn textSlot(raw: *anyopaque, b: @import("../host/session_host.zig").ServiceHandle) !*TextSlot {
+            return @as(*@This(), @ptrCast(@alignCast(raw))).base.vtable.text_slot(@as(*@This(), @ptrCast(@alignCast(raw))).base.context, b);
+        }
+        fn snapshot(raw: *anyopaque, b: @import("../host/session_host.zig").ServiceHandle, alloc: std.mem.Allocator) !terminal_service.TerminalSnapshot {
+            return @as(*@This(), @ptrCast(@alignCast(raw))).base.vtable.snapshot(@as(*@This(), @ptrCast(@alignCast(raw))).base.context, b, alloc);
+        }
+        fn preparePaste(raw: *anyopaque, b: @import("../host/session_host.zig").ServiceHandle, alloc: std.mem.Allocator, text: []const u8) !terminal_service.Paste {
+            return @as(*@This(), @ptrCast(@alignCast(raw))).base.vtable.prepare_paste(@as(*@This(), @ptrCast(@alignCast(raw))).base.context, b, alloc, text);
+        }
+        fn commitPaste(raw: *anyopaque, b: @import("../host/session_host.zig").ServiceHandle, p: terminal_service.Paste, seq: u64, conf: bool) !terminal_service.Submission {
+            return @as(*@This(), @ptrCast(@alignCast(raw))).base.vtable.commit_paste(@as(*@This(), @ptrCast(@alignCast(raw))).base.context, b, p, seq, conf);
+        }
+        fn key(raw: *anyopaque, b: @import("../host/session_host.zig").ServiceHandle, r: terminal_service.KeyRequest) !terminal_service.Submission {
+            return @as(*@This(), @ptrCast(@alignCast(raw))).base.vtable.key(@as(*@This(), @ptrCast(@alignCast(raw))).base.context, b, r);
+        }
+        fn mouse(raw: *anyopaque, b: @import("../host/session_host.zig").ServiceHandle, r: terminal_service.MouseRequest) !terminal_service.Submission {
+            return @as(*@This(), @ptrCast(@alignCast(raw))).base.vtable.mouse(@as(*@This(), @ptrCast(@alignCast(raw))).base.context, b, r);
+        }
+        fn createAnchor(raw: *anyopaque, b: @import("../host/session_host.zig").ServiceHandle, p: terminal_service.Point) !terminal_service.Anchor {
+            return @as(*@This(), @ptrCast(@alignCast(raw))).base.vtable.create_anchor(@as(*@This(), @ptrCast(@alignCast(raw))).base.context, b, p);
+        }
+        fn resolveAnchor(raw: *anyopaque, b: @import("../host/session_host.zig").ServiceHandle, an: terminal_service.Anchor) !?terminal_service.AnchorPosition {
+            return @as(*@This(), @ptrCast(@alignCast(raw))).base.vtable.resolve_anchor(@as(*@This(), @ptrCast(@alignCast(raw))).base.context, b, an);
+        }
+        fn releaseAnchor(raw: *anyopaque, b: @import("../host/session_host.zig").ServiceHandle, an: terminal_service.Anchor) !void {
+            return @as(*@This(), @ptrCast(@alignCast(raw))).base.vtable.release_anchor(@as(*@This(), @ptrCast(@alignCast(raw))).base.context, b, an);
+        }
+        fn selectionText(raw: *anyopaque, b: @import("../host/session_host.zig").ServiceHandle, sel: terminal_service.Selection, alloc: std.mem.Allocator, lim: usize) ![]u8 {
+            return @as(*@This(), @ptrCast(@alignCast(raw))).base.vtable.selection_text(@as(*@This(), @ptrCast(@alignCast(raw))).base.context, b, sel, alloc, lim);
+        }
+        fn scroll(raw: *anyopaque, b: @import("../host/session_host.zig").ServiceHandle, s: terminal_service.Scroll) !void {
+            return @as(*@This(), @ptrCast(@alignCast(raw))).base.vtable.scroll(@as(*@This(), @ptrCast(@alignCast(raw))).base.context, b, s);
+        }
+        fn lines(raw: *anyopaque, b: @import("../host/session_host.zig").ServiceHandle, l: terminal_service.LineLimits, alloc: std.mem.Allocator) !terminal_service.Lines {
+            return @as(*@This(), @ptrCast(@alignCast(raw))).base.vtable.read_lines(@as(*@This(), @ptrCast(@alignCast(raw))).base.context, b, l, alloc);
+        }
+        fn theme(raw: *anyopaque, b: @import("../host/session_host.zig").ServiceHandle, t: terminal_service.Theme) !void {
+            return @as(*@This(), @ptrCast(@alignCast(raw))).base.vtable.theme(@as(*@This(), @ptrCast(@alignCast(raw))).base.context, b, t);
+        }
+        const vtable: terminal_service.Service.VTable = .{
+            .write = write,
+            .resize = resize,
+            .read = read,
+            .receipt = receipt,
+            .status = status,
+            .text_slot = textSlot,
+            .snapshot = snapshot,
+            .prepare_paste = preparePaste,
+            .commit_paste = commitPaste,
+            .key = key,
+            .mouse = mouse,
+            .create_anchor = createAnchor,
+            .resolve_anchor = resolveAnchor,
+            .release_anchor = releaseAnchor,
+            .selection_text = selectionText,
+            .scroll = scroll,
+            .read_lines = lines,
+            .theme = theme,
+            .recording_lease = lease,
+        };
+    };
+    var wrapper: Wrapper = .{ .base = transport.service(), .timeline = &live_timeline };
+    const service: terminal_service.Service = .{ .binding = wrapper.base.binding, .context = &wrapper, .vtable = &Wrapper.vtable };
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(860, 320);
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    var view = try TerminalViewNode.mount(cx);
+    defer view.releaseBuffers(cx);
+    cx.root = view.root;
+    try view.attachSearch(scope);
+    try view.bindTerminalService(service);
+    cx.layout();
+    _ = try view.refreshTerminalService(fixture.owner, true);
+    try std.testing.expect(view.openHistory());
+    cx.layout();
+    try std.testing.expect(view.history_surface != null);
+    try std.testing.expect(view.terminal_surface.?.root.style.display == .none);
+    const label = view.history_help.?.getText().?.content;
+    try std.testing.expect(!std.mem.startsWith(u8, label, "帧 "));
+    try std.testing.expect(std.mem.indexOf(u8, label, ":") != null);
+
+    // Live output keeps arriving in background without mutating the frozen replay.
+    try live_timeline.append(1798526205000, 12, "after-log\r\n");
+    var frozen_doc = try view.history_surface.?.service.searchSnapshot(a);
+    defer frozen_doc.deinit(a);
+    try std.testing.expect(std.mem.indexOf(u8, frozen_doc.document.text, "after-log") == null);
+
+    // Typing is swallowed while history is open.
+    cx.handleTextInput("x");
+    try std.testing.expectEqual(@as(usize, 0), transport.written.items.len);
+
+    // Escape exits history and restores live input handlers.
+    cx.handleKeyDown(.escape, .{});
+    try std.testing.expect(!view.isHistoryOpen());
+    try std.testing.expect(view.history_surface == null);
+    try std.testing.expect(view.terminal_surface.?.root.style.display == .flex);
+    cx.handleTextInput("y");
+    _ = try view.refreshTerminalService(fixture.owner, true);
+    try std.testing.expectEqualStrings("y", transport.written.items);
 }

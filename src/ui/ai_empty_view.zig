@@ -2,16 +2,19 @@ const ui = @import("ui");
 const S = @import("ai_empty_styles.zig");
 const RowView = @import("ai_session_row.zig");
 pub const Recent = RowView.Entry;
+pub const SessionKind = enum { terminal, notes, web, kvm, group };
 pub const Actions = struct {
     logo_texture: ?u32 = null,
     recent: []const Recent = &.{},
     composer_ready: bool = true,
+    session_kind: SessionKind = .terminal,
     session_hooks: ?RowView.Hooks = null,
     context: *anyopaque,
     summarize: *const fn (*anyopaque) void,
     logs: *const fn (*anyopaque) void,
     settings: *const fn (*anyopaque) void,
     ollama: *const fn (*anyopaque) void,
+    retry: ?*const fn (*anyopaque) void = null,
     history: ?*const fn (*anyopaque) void = null,
 };
 const Click = struct {
@@ -40,9 +43,28 @@ pub fn mount(cx: *ui.Cx, scope: *ui.Scope, state: State, actions: Actions) !*ui.
     try root.appendChild(cx.allocator, status);
     const row = try ui.boxStyled(cx, S.row, .{});
     try root.appendChild(cx.allocator, row);
-    const labels = if (configured) [_][]const u8{ "概括终端报错", "分析应用日志" } else [_][]const u8{ "打开 AI 设置", "配置本地模型" };
+    const labels = if (configured) switch (actions.session_kind) {
+        .terminal => [_][]const u8{ "概括终端报错", "分析应用日志" },
+        .group => [_][]const u8{ "汇总多机状态", "分析应用日志" },
+        .notes => [_][]const u8{ "整理当前笔记", "关联参考文件" },
+        .web => [_][]const u8{ "概括当前网页", "附加参考文件" },
+        .kvm => [_][]const u8{ "识别当前画面", "分析日志或截图" },
+    } else [_][]const u8{ "打开 AI 设置", "配置本地模型" };
     const handlers = if (configured) [_]*const fn (*anyopaque) void{ actions.summarize, actions.logs } else [_]*const fn (*anyopaque) void{ actions.settings, actions.ollama };
     const ids = if (configured) [_][]const u8{ "ai.empty.summarize", "ai.empty.logs" } else [_][]const u8{ "ai.empty.settings", "ai.empty.ollama" };
+    const first_icon = switch (actions.session_kind) {
+        .terminal, .group => "terminal",
+        .notes => "file-text",
+        .web => "globe",
+        .kvm => "monitor",
+    };
+    const first_hint = switch (actions.session_kind) {
+        .terminal => "填入问题，发送后分析所选文字或最近输出。",
+        .group => "填入问题，汇总当前会话组各主机的终端输出。",
+        .notes => "填入问题，梳理、润色或总结当前打开的笔记。",
+        .web => "填入问题，结合当前页面上下文进行总结或排查。",
+        .kvm => "填入问题，结合当前 KVM 画面进行分析或操作。",
+    };
     for (labels, handlers, ids, 0..) |label, run, id, i| {
         const click = try scope.createState(Click, .{ .context = actions.context, .run = run });
         const button = try ui.widgets.Button(.{ .label = label, .block = configured, .disabled = !actions.composer_ready, .variant = @as(ui.widgets.button.ButtonVariant, if (!configured and i == 0) .primary else .secondary), .base_style = S.action(configured, !configured and i == 0), .on_click = cx.on(Click, click, Click.click) }).mount(scope, cx);
@@ -52,7 +74,7 @@ pub fn mount(cx: *ui.Cx, scope: *ui.Scope, state: State, actions: Actions) !*ui.
             // Shared V3 starter: icon, left-aligned label and the source help icon.
             for (button.children.items) |child| child.setDisplay(.none);
             button.setStyleInline(cx.allocator, .{ .width = .fill(), .no_cross_stretch = false, .justify = .start, .gap = 6 });
-            try button.appendChild(cx.allocator, try ui.iconTint(cx, ui.icons.get(if (i == 0) "terminal" else "file-text").?, S.ink(), .{ .width = .{ .px = 14 }, .height = .{ .px = 14 }, .flex_shrink = 0 }));
+            try button.appendChild(cx.allocator, try ui.iconTint(cx, ui.icons.get(if (i == 0) first_icon else "file-text") orelse ui.icons.terminal, S.ink(), .{ .width = .{ .px = 14 }, .height = .{ .px = 14 }, .flex_shrink = 0 }));
             var starter_text = S.label();
             starter_text.font_size = 11.5;
             starter_text.font_weight = 500;
@@ -61,7 +83,7 @@ pub fn mount(cx: *ui.Cx, scope: *ui.Scope, state: State, actions: Actions) !*ui.
             label_node.setStyleInline(cx.allocator, .{ .width = .fill(), .min_width = 0, .margin = .{ .right = 12 } });
             try button.appendChild(cx.allocator, label_node);
             try button.appendChild(cx.allocator, try ui.iconTint(cx, ui.icons.get("arrow-up-right").?, S.muted(), .{ .width = .{ .px = 12 }, .height = .{ .px = 12 }, .flex_shrink = 0 }));
-            const hint = try ui.widgets.Tooltip(.{ .text = if (i == 0) "填入问题，发送后分析所选文字或最近输出。" else "选择日志文件，附加到问题。" }).mount(scope, cx);
+            const hint = try ui.widgets.Tooltip(.{ .text = if (i == 0) first_hint else "选择日志文件，附加到问题。" }).mount(scope, cx);
             hint.wrapper.setStyleInline(cx.allocator, .{ .width = .fill(), .flex = 1, .min_width = 0 });
             hint.trigger.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .px = 30 }, .min_width = 0 });
             try hint.trigger.appendChild(cx.allocator, button);
@@ -168,6 +190,21 @@ fn mountSetup(cx: *ui.Cx, scope: *ui.Scope, state: State, actions: Actions) !*ui
         try @import("app_theme.zig").stylePrimary(cx, scope, button, null);
         button.meta.ownership.meta.test_id = "ai.empty.settings";
         try root.appendChild(cx.allocator, button);
+    } else if (state == .unavailable) {
+        try root.appendChild(cx.allocator, try ui.text(cx, "模型列表获取失败，请检查网络、地址或 API Key 后重试。", S.setupDescription()));
+        const actions_row = try ui.box(cx, .{ .direction = .row, .align_items = .center, .justify = .center, .gap = 8, .flex_shrink = 0 }, .{});
+        if (actions.retry) |retry_fn| {
+            const retry_click = try scope.createState(Click, .{ .context = actions.context, .run = retry_fn });
+            const retry_btn = try ui.widgets.Button(.{ .label = "重新检测", .variant = .primary, .base_style = S.setupAction(true), .on_click = cx.on(Click, retry_click, Click.click) }).mount(scope, cx);
+            try @import("app_theme.zig").stylePrimary(cx, scope, retry_btn, null);
+            retry_btn.meta.ownership.meta.test_id = "ai.empty.retry";
+            try actions_row.appendChild(cx.allocator, retry_btn);
+        }
+        const settings_click = try scope.createState(Click, .{ .context = actions.context, .run = actions.settings });
+        const settings_btn = try ui.widgets.Button(.{ .label = "配置 AI 服务", .variant = .secondary, .base_style = S.setupAction(false), .on_click = cx.on(Click, settings_click, Click.click) }).mount(scope, cx);
+        settings_btn.meta.ownership.meta.test_id = "ai.empty.settings";
+        try actions_row.appendChild(cx.allocator, settings_btn);
+        try root.appendChild(cx.allocator, actions_row);
     }
     const layout = try scope.createState(SetupLayout, .{ .cx = cx, .root = root, .logo = logo });
     try cx.addAfterLayoutHook(layout, SetupLayout.frame);

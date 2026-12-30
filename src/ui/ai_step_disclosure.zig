@@ -3,6 +3,48 @@ const std = @import("std");
 const ui = @import("ui");
 const theme = @import("app_theme.zig");
 
+pub const Tone = @import("../ai/execution_result_projection.zig").Tone;
+
+pub fn phaseTone(phase: @import("../ai/step_events.zig").Phase) Tone {
+    return @import("../ai/step_groups.zig").phaseTone(phase);
+}
+
+pub fn iconColor(tone: Tone) ui.Color {
+    const palette = theme.current();
+    return switch (tone) {
+        .danger => palette.danger_ink,
+        .warning => palette.warn_ink,
+        .ok => palette.ok_ink,
+        .neutral => palette.fg_2,
+    };
+}
+
+pub fn statusColor(tone: Tone) ui.Color {
+    const palette = theme.current();
+    return switch (tone) {
+        .danger => palette.danger_ink,
+        .warning => palette.warn_ink,
+        .ok, .neutral => palette.fg_2,
+    };
+}
+
+pub fn bindIconColor(node: *ui.Node, tone: Tone) void {
+    switch (tone) {
+        .danger => theme.bindInk(node, "danger_ink"),
+        .warning => theme.bindInk(node, "warn_ink"),
+        .ok => theme.bindInk(node, "ok_ink"),
+        .neutral => theme.bindInk(node, "fg_2"),
+    }
+}
+
+pub fn bindStatusColor(node: *ui.Node, tone: Tone) void {
+    switch (tone) {
+        .danger => theme.bindInk(node, "danger_ink"),
+        .warning => theme.bindInk(node, "warn_ink"),
+        .ok, .neutral => theme.bindInk(node, "fg_2"),
+    }
+}
+
 pub fn activityIcon(tool_name: ?[]const u8) ui.SvgAsset {
     const name = tool_name orelse return ui.icons.get("brain").?;
     var decoded: [128]u8 = undefined;
@@ -31,8 +73,8 @@ pub const Indicator = struct {
     disclosed: ?bool = null,
 
     pub fn mount(cx: *ui.Cx, scope: *ui.Scope, header: *ui.Node, tool_name: ?[]const u8, color: ui.Color, expanded: bool, activity_id: []const u8, chevron_id: []const u8) !*Indicator {
-        const slot = try ui.box(cx, .{ .width = .{ .px = 22 }, .height = .{ .px = 22 }, .flex_shrink = 0 }, .{});
-        const style: ui.BoxStyle = .{ .position = .absolute, .inset = .{ .left = .{ .px = 4 }, .top = .{ .px = 4 } }, .width = .{ .px = 14 }, .height = .{ .px = 14 }, .flex_shrink = 0 };
+        const slot = try ui.box(cx, .{ .width = .{ .px = 14 }, .height = .{ .px = 14 }, .flex_shrink = 0 }, .{});
+        const style: ui.BoxStyle = .{ .position = .absolute, .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 } }, .width = .{ .px = 14 }, .height = .{ .px = 14 }, .flex_shrink = 0 };
         const activity = try ui.iconTint(cx, activityIcon(tool_name), color, .{ .width = .{ .px = 14 }, .height = .{ .px = 14 } });
         activity.setStyleInline(cx.allocator, style);
         activity.meta.ownership.meta.test_id = activity_id;

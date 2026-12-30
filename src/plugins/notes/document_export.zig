@@ -7,6 +7,8 @@ const pdf = @import("pdf_export.zig");
 const output = @import("export_file.zig");
 pub const Format = output.Format;
 const model = @import("model.zig");
+const local_files = @import("local_files.zig");
+const md_file_io = @import("../markdown_file/file_io.zig");
 const Store = @import("store.zig").Store;
 const Allocator = std.mem.Allocator;
 const Dir = std.Io.Dir;
@@ -186,6 +188,24 @@ pub const Job = struct {
     }
 
     fn readImage(self: *Job, a: Allocator, path: []const u8, limits: asset.Limits) !?ImageReference {
+        if (local_files.isLocalLibrary(self.snapshot.key.library_id)) {
+            const file_path = self.store.resolveLocalFilePath(a, self.snapshot.key.note_id) catch |err| switch (err) {
+                error.OutOfMemory => return err,
+                else => return null,
+            };
+            defer a.free(file_path);
+            const dir = std.fs.path.dirname(file_path) orelse "/";
+            const loaded = md_file_io.readRelativeImage(self.store.io, a, dir, path) catch |err| switch (err) {
+                error.OutOfMemory => return err,
+                else => return null,
+            };
+            defer a.free(loaded.bytes);
+            if (self.cancel.isCancelled()) return error.ExportCancelled;
+            return ImageReference.create(a, path, loaded.bytes, 0, limits) catch |err| switch (err) {
+                error.OutOfMemory => return err,
+                else => return null,
+            };
+        }
         return asset.readReferenced(a, self.store, self.snapshot.key.library_id, self.snapshot.body, path, &self.cancel, limits) catch |err| switch (err) {
             error.OutOfMemory => return err,
             else => if (self.cancel.isCancelled()) return error.ExportCancelled else return null,

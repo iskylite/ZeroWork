@@ -438,3 +438,273 @@ test "NotificationWindowHook clears visible unfocused tabs, checks real AI occlu
     hook.observe();
     try std.testing.expect(!Hook.hasDot(&hook, .{ .session = kvm_owner }));
 }
+
+test "NotificationWindowHook clears same-frame read receipt via observe bridge and honors quiet intervals" {
+    const ws = @import("ui/workspace.zig");
+    const config_mod = @import("config/config.zig");
+    const host_mod = @import("host/notification_host.zig");
+    const terminal_service = @import("host/terminal_service.zig");
+
+    const TestDeps = struct {
+        pub const SettingsHost = struct {
+            open: bool = false,
+        };
+        pub const AiHost = struct {
+            controller: struct {
+                model: struct {
+                    visible: bool = false,
+                    expanded: bool = false,
+                    maximized: bool = false,
+                } = .{},
+            } = .{},
+            docked: bool = false,
+            dock_maximized: bool = false,
+            panel: *ui.Node,
+            card_box: ?*ui.Node = null,
+            request_content_owner: ?identity.ContentOwner = null,
+            tail_follow: ?struct {
+                following: bool = true,
+                scroll: struct {
+                    state: struct {
+                        scroll_y: f32 = 0,
+                        pub fn maxScrollY(_: @This()) f32 {
+                            return 0;
+                        }
+                    } = .{},
+                } = .{},
+            } = null,
+            pub fn requestDisplayed(_: *const @This()) bool {
+                return true;
+            }
+        };
+        pub const AppNavHost = struct {
+            ai: ?*AiHost = null,
+        };
+        pub const TransferHost = struct {
+            unused: u8 = 0,
+        };
+        pub fn appActive() bool {
+            return true;
+        }
+    };
+    const Hook = @import("app/notification_window_hook.zig").NotificationWindowModule(TestDeps).NotificationWindowHook;
+
+    const ServiceStub = struct {
+        status_value: terminal_service.Status,
+        fn status(raw: *anyopaque, _: @import("host/session_host.zig").ServiceHandle) !terminal_service.Status {
+            return (@as(*@This(), @ptrCast(@alignCast(raw)))).status_value;
+        }
+    };
+
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(1200, 800);
+    cx.window_active = true;
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+
+    const root = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .direction = .column }, .{});
+    cx.root = root;
+    const strip = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 46 }, .flex_shrink = 0 }, .{});
+    try root.appendChild(a, strip);
+    const area = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .flex = 1, .direction = .column }, .{});
+    try root.appendChild(a, area);
+    const empty = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .position = .absolute }, .{});
+    try area.appendChild(a, empty);
+    const sidebar = try ui.box(cx, .{ .display = .none }, .{});
+    try root.appendChild(a, sidebar);
+    const ai_panel = try ui.box(cx, .{ .display = .none }, .{});
+    try root.appendChild(a, ai_panel);
+
+    const config: config_mod.Config = .{};
+    const workspace = try ws.Workspace.init(a, cx, scope, std.testing.io, &config, "", sidebar, strip, area, empty);
+
+    var notice: host_mod.Host = .{
+        .allocator = a,
+        .activity = .{ .allocator = a },
+        .driver = undefined,
+        .coordinator = try host_mod.notifications.Coordinator.init(a, .{ .quiet_hours = "00:00-00:00" }, .{}),
+    };
+    defer {
+        notice.coordinator.deinit();
+        notice.activity.deinit();
+    }
+
+    var settings: TestDeps.SettingsHost = .{};
+    var ai: TestDeps.AiHost = .{ .panel = ai_panel };
+    var nav: TestDeps.AppNavHost = .{ .ai = &ai };
+    var transfer: TestDeps.TransferHost = .{};
+    var hook: Hook = .{
+        .host = &notice,
+        .cx = cx,
+        .workspace = workspace,
+        .settings = &settings,
+        .nav = &nav,
+        .transfer = &transfer,
+        .id = @fromBackingInt(1),
+        .was_active = true,
+    };
+    workspace.setNotificationAttentionBridge(.{ .context = &hook, .has_dot = Hook.hasDot, .observe = Hook.observeFromBridge });
+
+    var vtable: terminal_service.Service.VTable = undefined;
+    vtable.status = ServiceStub.status;
+
+    const owner_live: identity.SessionHandle = .{ .session_id = @fromBackingInt(71), .generation = 1 };
+    const owner_bg: identity.SessionHandle = .{ .session_id = @fromBackingInt(72), .generation = 1 };
+    const owner_reconnect: identity.SessionHandle = .{ .session_id = @fromBackingInt(73), .generation = 2 };
+    const owner_caught_up: identity.SessionHandle = .{ .session_id = @fromBackingInt(74), .generation = 1 };
+    const owner_unread: identity.SessionHandle = .{ .session_id = @fromBackingInt(75), .generation = 1 };
+    const owner_unpolled: identity.SessionHandle = .{ .session_id = @fromBackingInt(76), .generation = 1 };
+
+    const id_live = try workspace.createLocalSessionDirect(owner_live);
+    const id_bg = try workspace.createLocalSessionDirect(owner_bg);
+    const id_reconnect = try workspace.createLocalSessionDirect(owner_reconnect);
+    const id_caught_up = try workspace.createLocalSessionDirect(owner_caught_up);
+    const id_unread = try workspace.createLocalSessionDirect(owner_unread);
+    const id_unpolled = try workspace.createLocalSessionDirect(owner_unpolled);
+
+    var adapter = try Adapter.init(a, 3, 32);
+    defer adapter.destroy();
+    _ = try adapter.feed("ready");
+
+    const makeSurface = struct {
+        fn init(owner: identity.SessionHandle, stub: *ServiceStub, vt: *terminal_service.Service.VTable, ad: *Adapter, binding_id: u64) !Surface {
+            var surface: Surface = undefined;
+            surface.owner = owner;
+            surface.service = .{
+                .binding = .{ .resource_owner = .{ .session = owner }, .kind = .terminal, .binding_id = binding_id, .binding_generation = owner.generation },
+                .context = stub,
+                .vtable = vt,
+            };
+            surface.snapshot = .{
+                .owner = owner,
+                .output_sequence = 1,
+                .activity_sequence = 1,
+                .geometry_revision = 1,
+                .input_revision = 0,
+                .read_only = false,
+                .eof_seen = false,
+                .projection = try ad.copyProjection(a),
+            };
+            return surface;
+        }
+    }.init;
+
+    var stub_live: ServiceStub = .{ .status_value = .{ .owner = owner_live, .writable = true, .eof_seen = false, .geometry = .{ .revision = 1, .cols = 32, .rows = 3 }, .output_sequence = 2, .activity_sequence = 2, .pending_input_bytes = 0 } };
+    var surface_live = try makeSurface(owner_live, &stub_live, &vtable, &adapter, 1);
+    defer surface_live.snapshot.?.deinit(a);
+    workspace.sessionTab(id_live).?.terminal.?.terminal_surface = &surface_live;
+    defer workspace.sessionTab(id_live).?.terminal.?.terminal_surface = null;
+    workspace.sessionTab(id_live).?.terminal.?.has_frame = true;
+
+    var stub_bg: ServiceStub = .{ .status_value = .{ .owner = owner_bg, .writable = true, .eof_seen = false, .geometry = .{ .revision = 1, .cols = 32, .rows = 3 }, .output_sequence = 2, .activity_sequence = 2, .quiet_activity_from = 0, .quiet_activity_to = 2, .pending_input_bytes = 0 } };
+    var surface_bg = try makeSurface(owner_bg, &stub_bg, &vtable, &adapter, 2);
+    defer surface_bg.snapshot.?.deinit(a);
+    workspace.sessionTab(id_bg).?.terminal.?.terminal_surface = &surface_bg;
+    defer workspace.sessionTab(id_bg).?.terminal.?.terminal_surface = null;
+    workspace.sessionTab(id_bg).?.terminal.?.has_frame = true;
+
+    var stub_reconnect: ServiceStub = .{ .status_value = .{ .owner = owner_reconnect, .writable = true, .eof_seen = false, .geometry = .{ .revision = 1, .cols = 32, .rows = 3 }, .output_sequence = 42, .activity_sequence = 42, .quiet_activity_from = 0, .quiet_activity_to = 42, .pending_input_bytes = 0 } };
+    var surface_reconnect = try makeSurface(owner_reconnect, &stub_reconnect, &vtable, &adapter, 3);
+    defer surface_reconnect.snapshot.?.deinit(a);
+    workspace.sessionTab(id_reconnect).?.terminal.?.terminal_surface = &surface_reconnect;
+    defer workspace.sessionTab(id_reconnect).?.terminal.?.terminal_surface = null;
+    workspace.sessionTab(id_reconnect).?.terminal.?.has_frame = true;
+
+    var stub_caught_up: ServiceStub = .{ .status_value = .{ .owner = owner_caught_up, .writable = true, .eof_seen = false, .geometry = .{ .revision = 1, .cols = 32, .rows = 3 }, .output_sequence = 5, .activity_sequence = 5, .pending_input_bytes = 0 } };
+    var surface_caught_up = try makeSurface(owner_caught_up, &stub_caught_up, &vtable, &adapter, 4);
+    defer surface_caught_up.snapshot.?.deinit(a);
+    surface_caught_up.snapshot.?.output_sequence = 5;
+    surface_caught_up.snapshot.?.activity_sequence = 5;
+    workspace.sessionTab(id_caught_up).?.terminal.?.terminal_surface = &surface_caught_up;
+    defer workspace.sessionTab(id_caught_up).?.terminal.?.terminal_surface = null;
+    workspace.sessionTab(id_caught_up).?.terminal.?.has_frame = true;
+
+    var stub_unread: ServiceStub = .{ .status_value = .{ .owner = owner_unread, .writable = true, .eof_seen = false, .geometry = .{ .revision = 1, .cols = 32, .rows = 3 }, .output_sequence = 5, .activity_sequence = 5, .pending_input_bytes = 0 } };
+    var surface_unread = try makeSurface(owner_unread, &stub_unread, &vtable, &adapter, 5);
+    defer surface_unread.snapshot.?.deinit(a);
+    workspace.sessionTab(id_unread).?.terminal.?.terminal_surface = &surface_unread;
+    defer workspace.sessionTab(id_unread).?.terminal.?.terminal_surface = null;
+    workspace.sessionTab(id_unread).?.terminal.?.has_frame = true;
+
+    var stub_unpolled: ServiceStub = .{ .status_value = .{ .owner = owner_unpolled, .writable = true, .eof_seen = false, .geometry = .{ .revision = 1, .cols = 32, .rows = 3 }, .output_sequence = 5, .activity_sequence = 5, .pending_input_bytes = 0 } };
+    var surface_unpolled = try makeSurface(owner_unpolled, &stub_unpolled, &vtable, &adapter, 6);
+    defer surface_unpolled.snapshot.?.deinit(a);
+    surface_unpolled.snapshot.?.output_sequence = 5;
+    surface_unpolled.snapshot.?.activity_sequence = 5;
+    workspace.sessionTab(id_unpolled).?.terminal.?.terminal_surface = &surface_unpolled;
+    defer workspace.sessionTab(id_unpolled).?.terminal.?.terminal_surface = null;
+    workspace.sessionTab(id_unpolled).?.terminal.?.has_frame = true;
+
+    // Seed baseline state: live tab is active with stale snapshot (1 < 2).
+    workspace.selectTab(0);
+    cx.layout();
+    hook.observe();
+    // Stale snapshot leaves live tab unread initially.
+    try std.testing.expect(Hook.hasDot(&hook, .{ .session = owner_live }));
+    // Same-frame surface refresh advances snapshot to 2 and observeNotificationAttention clears immediately.
+    surface_live.snapshot.?.output_sequence = 2;
+    surface_live.snapshot.?.activity_sequence = 2;
+    workspace.observeNotificationAttention();
+    try std.testing.expect(!Hook.hasDot(&hook, .{ .session = owner_live }));
+    cx.window_active = false;
+    workspace.refreshNotificationAttention();
+    try std.testing.expect(!Hook.hasDot(&hook, .{ .session = owner_live }));
+
+    // 1) Startup prompt [0, 2] in background stays clean; real output 3 sets dot.
+    try std.testing.expect(!Hook.hasDot(&hook, .{ .session = owner_bg }));
+    stub_bg.status_value.output_sequence = 3;
+    stub_bg.status_value.activity_sequence = 3;
+    hook.observe();
+    try std.testing.expect(Hook.hasDot(&hook, .{ .session = owner_bg }));
+
+    // 2) Reconnected generation inheriting activity_sequence 42 with [0, 42] stays clean; 43 sets dot.
+    try std.testing.expect(!Hook.hasDot(&hook, .{ .session = owner_reconnect }));
+    stub_reconnect.status_value.output_sequence = 43;
+    stub_reconnect.status_value.activity_sequence = 43;
+    hook.observe();
+    try std.testing.expect(Hook.hasDot(&hook, .{ .session = owner_reconnect }));
+
+    // 3) Caught-up tab (read = 5) receiving quiet redraw [5, 6] stays clean; real output 7 sets dot.
+    cx.window_active = true;
+    workspace.selectTab(3);
+    cx.layout();
+    hook.observe();
+    try std.testing.expect(!Hook.hasDot(&hook, .{ .session = owner_caught_up }));
+    workspace.selectTab(0);
+    cx.layout();
+    stub_caught_up.status_value.output_sequence = 6;
+    stub_caught_up.status_value.activity_sequence = 6;
+    stub_caught_up.status_value.quiet_activity_from = 5;
+    stub_caught_up.status_value.quiet_activity_to = 6;
+    hook.observe();
+    try std.testing.expect(!Hook.hasDot(&hook, .{ .session = owner_caught_up }));
+    stub_caught_up.status_value.output_sequence = 7;
+    stub_caught_up.status_value.activity_sequence = 7;
+    hook.observe();
+    try std.testing.expect(Hook.hasDot(&hook, .{ .session = owner_caught_up }));
+
+    // 4) Unread real output (read = 3, output = 5) followed by quiet redraw [5, 6] stays unread.
+    _ = notice.coordinator.markRead(.{ .session = owner_unread }, 3, true);
+    try std.testing.expect(Hook.hasDot(&hook, .{ .session = owner_unread }));
+    stub_unread.status_value.output_sequence = 6;
+    stub_unread.status_value.activity_sequence = 6;
+    stub_unread.status_value.quiet_activity_from = 5;
+    stub_unread.status_value.quiet_activity_to = 6;
+    hook.observe();
+    try std.testing.expect(Hook.hasDot(&hook, .{ .session = owner_unread }));
+
+    // 5) Caught-up at 5 receiving unpolled real output 6 then quiet redraw [6, 7] stays unread.
+    workspace.selectTab(5);
+    cx.layout();
+    hook.observe();
+    try std.testing.expect(!Hook.hasDot(&hook, .{ .session = owner_unpolled }));
+    workspace.selectTab(0);
+    cx.layout();
+    stub_unpolled.status_value.output_sequence = 7;
+    stub_unpolled.status_value.activity_sequence = 7;
+    stub_unpolled.status_value.quiet_activity_from = 6;
+    stub_unpolled.status_value.quiet_activity_to = 7;
+    hook.observe();
+    try std.testing.expect(Hook.hasDot(&hook, .{ .session = owner_unpolled }));
+}

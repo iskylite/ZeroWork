@@ -203,8 +203,9 @@ pub const View = struct {
     pub fn retheme(self: *View) void {
         const c = theme.current();
         const width = if (self.root.parent) |parent| parent.rectFromWorldOrFallback().w else T.message_width;
+        const panel_width = S.panelWidth(width);
+        if (self.colors != null and std.meta.eql(self.colors.?, c) and self.root.style.width == .px and self.root.style.width.px == panel_width) return;
         const style = S.panel(width);
-        if (self.colors != null and std.meta.eql(self.colors.?, c) and self.root.style.width == .px and self.root.style.width.px == style.width.?.px) return;
         self.root.setStyleInline(self.cx.allocator, style);
         self.title.setTextColor(c.fg_1);
         const exit_code = if (self.model.pending) |hint| hint.exit_code else 1;

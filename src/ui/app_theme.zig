@@ -210,10 +210,16 @@ pub fn settingsCard() ui.Color {
     const rendered_alpha = layerAlpha(2);
     const floor: f64 = if (currentName() == .dark) 1.22 else 1.06;
     const text_floor = @import("theme_states.zig").text_min;
-    // On light glass, lift the card above the backdrop. Near-white themes
-    // still need the darker tint below to keep the card edge visible.
-    if (currentName() != .dark and material_transparency > 0) {
-        const lift = ui.Color.lerp(parent, ui.Color.WHITE, 0.6);
+    // On light glass or warm light themes, lift the card cleanly above the
+    // backdrop (matching Rex's bright #F5F8F2–#F8FBF5 cards on #E9EDE7).
+    // Near-white themes still need the subtle darker tint below for contrast.
+    if (currentName() != .dark) {
+        const inset_fill = ui.Color.lerp(parent, c.surface_2.withAlpha(255), 0.55);
+        const soft = ui.Color.lerp(inset_fill, ink, 0.045);
+        if (soft.r > 210 and soft.g > 210 and soft.b > 210 and contrast(soft, c.fg_2) >= text_floor and contrast(soft, parent) >= 1.01) {
+            return soft.withAlpha(alpha);
+        }
+        const lift = ui.Color.lerp(parent, ui.Color.WHITE, 0.65);
         const painted = patchPaint(lift.withAlpha(rendered_alpha), parent);
         if (contrast(painted, parent) >= 1.01 and contrast(painted, c.fg_2) >= text_floor)
             return lift.withAlpha(alpha);
@@ -409,6 +415,57 @@ pub fn overlayPaint() ui.BoxStyle {
 pub fn styleInput(input: ui.widgets.input.InputResult) void {
     input.input_container.addBeforeRender(paintInputChrome);
 }
+pub fn styleSettingsInput(input: ui.widgets.input.InputResult) void {
+    input.input_container.addBeforeRender(paintSettingsInputChrome);
+}
+pub fn paintSettingsInputValidation(input: ui.widgets.input.InputResult, invalid: bool) void {
+    if (input.state.has_error != invalid) {
+        input.state.has_error = invalid;
+        input.state.dirty = true;
+        input.input_container.markRenderDirty();
+    }
+    if (input.input_container.behavior.interaction.a11y) |*attrs| attrs.invalid = invalid;
+    paintSettingsInputChrome(input.input_container);
+}
+fn paintSettingsInputChrome(node: *ui.Node) void {
+    const state: *ui.widgets.input.TextInputState = @ptrCast(@alignCast(node.behavior.events.event_context orelse return));
+    if (state.cx_ref) |cx| if (state.tokens != cx.tokens) {
+        state.tokens = cx.tokens;
+        state.dirty = true;
+    };
+    const c = current();
+    const dark = currentName() == .dark;
+    const selection_bg = inputSelectionBackground(c);
+    const selection_fg = actionForeground(selection_bg);
+    if (state.selection_bg_override == null or !ui.Color.eql(state.selection_bg_override.?, selection_bg) or
+        state.selection_fg_override == null or !ui.Color.eql(state.selection_fg_override.?, selection_fg))
+    {
+        state.selection_bg_override = selection_bg;
+        state.selection_fg_override = selection_fg;
+        state.dirty = true;
+    }
+    const base_fill = if (dark)
+        ui.Color.lerp(baseColors().surface_1.withAlpha(255), ui.Color.WHITE, 0.07).withAlpha(238)
+    else
+        ui.Color.lerp(baseColors().overlay.withAlpha(255), ui.Color.WHITE, 0.72).withAlpha(248);
+    const background = if (state.embedded_chrome) ui.Color.TRANSPARENT else if (state.disabled) states().disabled else if (state.has_error) (if (state.focused) states().error_focus else states().tag_danger) else base_fill;
+    if (!ui.Color.eql(node.getBackground(), background)) node.setBackground(background);
+    if (!state.embedded_chrome) {
+        const bw: f32 = if (state.has_error or state.focused) 1.25 else 0.9;
+        const bc = if (state.has_error)
+            c.danger
+        else if (state.focused)
+            c.accent
+        else if (dark)
+            ui.Color.WHITE.withAlpha(46)
+        else
+            baseColors().border.withAlpha(220);
+        if (@abs(node.style.border.width - bw) > 0.001 or !node.style.border.isUniformWidth()) node.setBorderWidth(bw);
+        node.setBorderColor(bc);
+    }
+    const outline = node.style.outline();
+    if (outline != null and outline.?.width != 0) node.setStyleInline(state.allocator, .{ .outline = .{ .width = 0, .color = ui.Color.TRANSPARENT } });
+}
 pub fn stylePanelInput(input: ui.widgets.input.InputResult) void {
     input.input_container.addBeforeRender(paintPanelInputChrome);
 }
@@ -514,10 +571,84 @@ test "input text selection stays visible and follows retained theme changes" {
     try std.testing.expect(contrast(fallback_span.bg_color.?, fallback_span.color.?) >= 4.5);
 }
 pub const SurfaceStyle = @import("../config/background_asset.zig").SurfaceStyle;
-const Density = @import("../config/config.zig").Density;
+const config_types = @import("../config/config.zig");
+const Density = config_types.Density;
 var selected_surface_style: SurfaceStyle = .modern;
 var selected_density: Density = .comfortable;
 var window_active: bool = true;
+
+pub const NotesPreferences = struct {
+    font_family_buf: [64]u8 = initBuf("system"),
+    font_family_len: usize = "system".len,
+    code_font_family_buf: [64]u8 = initBuf("Monaco"),
+    code_font_family_len: usize = "Monaco".len,
+    font_size: u8 = 15,
+    line_height: f32 = 1.75,
+    code_font_size: u8 = 13,
+    page_width: config_types.NotesPageWidth = .wide,
+    page_width_px: u16 = 1120,
+    heading_numbering: bool = true,
+    toc_mode: config_types.NotesTocMode = .rail,
+    code_wrap: bool = false,
+    default_mode: config_types.NotesDefaultMode = .rich,
+
+    fn initBuf(comptime s: []const u8) [64]u8 {
+        var b: [64]u8 = @splat(0);
+        @memcpy(b[0..s.len], s);
+        return b;
+    }
+
+    pub fn fontFamily(self: *const NotesPreferences) []const u8 {
+        return self.font_family_buf[0..self.font_family_len];
+    }
+
+    pub fn codeFontFamily(self: *const NotesPreferences) []const u8 {
+        return self.code_font_family_buf[0..self.code_font_family_len];
+    }
+};
+
+var selected_notes_prefs: NotesPreferences = .{};
+var selected_notes_prefs_version: u64 = 1;
+
+pub fn setNotesPreferences(notes: config_types.Notes, terminal_font_family: []const u8) bool {
+    var next: NotesPreferences = .{
+        .font_size = notes.font_size,
+        .line_height = notes.line_height,
+        .code_font_size = notes.code_font_size,
+        .page_width = notes.page_width,
+        .page_width_px = notes.page_width_px,
+        .heading_numbering = notes.heading_numbering,
+        .toc_mode = notes.toc_mode,
+        .code_wrap = notes.code_wrap,
+        .default_mode = notes.default_mode,
+    };
+    const body = if (notes.font_family.len > 0) notes.font_family else "system";
+    const body_len = @min(body.len, next.font_family_buf.len);
+    next.font_family_buf = @splat(0);
+    @memcpy(next.font_family_buf[0..body_len], body[0..body_len]);
+    next.font_family_len = body_len;
+
+    const raw_code = if (notes.code_font_sync_terminal) terminal_font_family else notes.code_font_family;
+    const code = if (raw_code.len > 0) raw_code else "JetBrains Mono";
+    const code_len = @min(code.len, next.code_font_family_buf.len);
+    next.code_font_family_buf = @splat(0);
+    @memcpy(next.code_font_family_buf[0..code_len], code[0..code_len]);
+    next.code_font_family_len = code_len;
+
+    if (std.meta.eql(selected_notes_prefs, next)) return false;
+    selected_notes_prefs = next;
+    selected_notes_prefs_version +%= 1;
+    if (selected_notes_prefs_version == 0) selected_notes_prefs_version = 1;
+    return true;
+}
+
+pub fn notesPreferences() NotesPreferences {
+    return selected_notes_prefs;
+}
+
+pub fn notesPreferencesVersion() u64 {
+    return selected_notes_prefs_version;
+}
 
 pub fn setSurfacePreferences(style: SurfaceStyle, layout_density: Density, active: bool) void {
     selected_surface_style = style;
@@ -570,7 +701,7 @@ const native_rim_alpha = struct {
 /// short-axis scale of their measured size.
 const modern_lens = struct {
     pub const sidebar: [3]f32 = .{ 16.0, 22.0, 30.0 };
-    pub const content_card: [3]f32 = .{ 12.0, 16.0, 24.0 };
+    pub const content_card: [3]f32 = .{ 9.0, 14.0, 22.0 };
     pub const capsule: [3]f32 = .{ 11.0, 15.0, 21.0 };
     pub const floating_pane: [3]f32 = .{ 18.0, 25.0, 34.0 };
     pub const popover: [3]f32 = .{ 12.0, 16.0, 22.0 };
@@ -689,7 +820,7 @@ fn glass(layer: GlassLayer) ui.GlassParams {
     result.blur_level = 0.9;
     result.lens_edge_blur = 0.85;
     if (light) {
-        result.native_rim_offset = 198.0 / 255.0;
+        result.native_rim_offset = 224.0 / 255.0;
         result.native_rim_luma = 0.25;
         result.native_rim_chroma = 1.40;
         result.native_rim_ratio = 0.60;
@@ -719,7 +850,10 @@ fn glass(layer: GlassLayer) ui.GlassParams {
             result.lens_bezel_px = lens[0];
             result.lens_height_px = lens[1];
             result.lens_base_px = lens[2];
-            if (layer != .content_card) result.refraction_level *= 1.15;
+            if (layer == .content_card)
+                result.refraction_level = 0.26
+            else
+                result.refraction_level *= 1.15;
             // The veil scales the transmitted chroma by (1 - alpha); restore it
             // so a modern surface keeps the colour of what it covers.
             const tint_alpha = @as(f32, @floatFromInt(result.glass_tint.?.a)) / 255;
@@ -746,10 +880,29 @@ fn glass(layer: GlassLayer) ui.GlassParams {
         result.glass_tint = null;
         result.backdrop_saturation = 1;
     }
-    if ((layer == .sidebar or layer == .content_card) and surfaceStyle() != .use_theme) result.specular_opacity *= 0.55;
+    if (layer == .sidebar or layer == .content_card) switch (surfaceStyle()) {
+        .modern => result.specular_opacity = 0.45 * (if (light) native_rim_alpha.light else native_rim_alpha.dark),
+        .blend_theme => result.specular_opacity *= 0.78,
+        .use_theme => {},
+    };
+    if (surfaceStyle() != .use_theme) {
+        const modern = surfaceStyle() == .modern;
+        result.continuous_corners = true;
+        switch (layer) {
+            .sidebar, .content_card => {
+                result.panel_rim_width = if (modern) 1.05 else 1.0;
+                result.panel_rim_directional_floor = if (modern) 0.16 else 0.12;
+                result.panel_bevel_width_px = if (modern) 1.75 else 1.25;
+                result.panel_bevel_top = if (modern) 0.18 else 0.12;
+                result.panel_bevel_bottom = if (modern) 0.10 else 0.06;
+                result.panel_bevel_side = if (modern) 0.04 else 0.03;
+            },
+            else => {},
+        }
+    }
     if (!window_active) switch (layer) {
         .sidebar, .content_card, .chrome, .tab_selection => {
-            result.specular_opacity *= 0.35;
+            result.specular_opacity *= 0.60;
             if (layer == .tab_selection) result.glass_tint = ui.Color.lerp(result.glass_tint.?, c.surface_1.withAlpha(result.glass_tint.?.a), 0.65);
         },
         else => {},
@@ -848,7 +1001,7 @@ test "workspace glass layers use bounded optics and active-window retreat" {
 
     setSurfacePreferences(.blend_theme, .compact, false);
     const inactive = [_]ui.GlassParams{ sidebarGlass(), contentCardGlass(), chromeIslandGlass(), tabSelectionGlass() };
-    for (inactive, active[0..4]) |layer, prior| try std.testing.expectApproxEqAbs(prior.specular_opacity * 0.35, layer.specular_opacity, 0.0001);
+    for (inactive, active[0..4]) |layer, prior| try std.testing.expectApproxEqAbs(prior.specular_opacity * 0.60, layer.specular_opacity, 0.0001);
     try std.testing.expect(!std.meta.eql(active[3].glass_tint, inactive[3].glass_tint));
     try std.testing.expectEqual(active[4], floatingPaneGlass());
 
@@ -856,14 +1009,21 @@ test "workspace glass layers use bounded optics and active-window retreat" {
     // alpha, a real bevel and the chroma a lighter veil would wash out.
     setSurfacePreferences(.modern, .comfortable, true);
     try std.testing.expect(chromeIslandGlass().refraction_level > active[2].refraction_level);
-    try std.testing.expectEqual(@as(f32, 0.15), contentCardGlass().refraction_level);
+    try std.testing.expectEqual(@as(f32, 0.26), contentCardGlass().refraction_level);
     const c = baseColors();
     const rim = if (contrast(c.app, ui.Color.BLACK) > contrast(c.app, ui.Color.WHITE)) native_rim_alpha.light else native_rim_alpha.dark;
     for ([_]ui.GlassParams{ sidebarGlass(), contentCardGlass(), chromeIslandGlass(), tabSelectionGlass(), floatingPaneGlass(), popoverGlass(), toastGlass() }, 0..) |layer, index| {
         try std.testing.expectEqual(@as(f32, 1.0), layer.glass_intensity);
-        try std.testing.expectEqual(if (index <= 1) rim * 0.55 else rim, layer.specular_opacity);
+        try std.testing.expectEqual(if (index <= 1) rim * 0.45 else rim, layer.specular_opacity);
         try std.testing.expectEqual(@as(f32, 0.5), layer.bezel_width);
-        try std.testing.expect(layer.lens_bezel_px >= 10 and layer.lens_height_px > 0 and layer.lens_base_px > 0);
+        try std.testing.expect(layer.continuous_corners);
+        if (index <= 1) {
+            try std.testing.expect(layer.panel_rim_width > 1.0);
+            try std.testing.expect(layer.panel_bevel_width_px > 0 and layer.panel_bevel_top > 0 and layer.panel_bevel_bottom > 0);
+        } else {
+            try std.testing.expectEqual(@as(f32, 0), layer.panel_bevel_width_px);
+        }
+        try std.testing.expect(layer.lens_bezel_px >= 9 and layer.lens_height_px > 0 and layer.lens_base_px > 0);
         if (index == 2 or index == 3) {
             try std.testing.expect(layer.backdrop_saturation > 1.0 and layer.backdrop_saturation <= max_backdrop_saturation);
         } else try std.testing.expectEqual(@as(f32, 1), layer.backdrop_saturation);
@@ -884,6 +1044,8 @@ test "workspace glass layers use bounded optics and active-window retreat" {
     try std.testing.expectEqual(SurfaceStyle.use_theme, surfaceStyle());
     try std.testing.expectEqual(@as(f32, 0), sidebarGlass().backdrop_blur);
     try std.testing.expectEqual(@as(f32, 0), contentCardGlass().backdrop_blur);
+    try std.testing.expect(!sidebarGlass().continuous_corners and !contentCardGlass().continuous_corners);
+    try std.testing.expectEqual(@as(f32, 0), contentCardGlass().panel_bevel_width_px);
     try std.testing.expectEqual(@as(f32, 0), chromeIslandGlass().refraction_level);
     try std.testing.expectEqual(@as(f32, 0), chromeIslandGlass().warp_gain);
     // The matte style has no optical rim, so it keeps its drawn border.
@@ -1091,7 +1253,7 @@ fn luminance(c: ui.Color) f64 {
     }
     return result;
 }
-fn contrast(a: ui.Color, b: ui.Color) f64 {
+pub fn contrast(a: ui.Color, b: ui.Color) f64 {
     const x = luminance(a);
     const y = luminance(b);
     return (@max(x, y) + 0.05) / (@min(x, y) + 0.05);

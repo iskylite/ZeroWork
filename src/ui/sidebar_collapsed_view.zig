@@ -19,15 +19,15 @@ pub const View = struct {
     pub fn mount(cx: *ui.Cx, scope: *ui.Scope, _: *Workspace, actions: Actions) !*View {
         const tint = try scope.createSignal(?ui.Color, theme.current().fg_2);
         const hover = try scope.createSignal(?ui.BoxStyle, .{ .background = theme.states().hover });
-        const button = try Sidebar.iconButton(cx, scope, "panel-left", "显示连接列表 ⌘B", "sidebar.restore", Sidebar.styles.railAction(28), tint, hover, ui.Cx.simpleHandler(actions.expand, actions.context), null);
+        const button = try Sidebar.iconButton(cx, scope, "panel-left", "显示连接列表 ⌘B", "sidebar.restore", Sidebar.styles.railAction(26), tint, hover, ui.Cx.simpleHandler(actions.expand, actions.context), null);
         const root = try Sidebar.hint(cx, scope, button, "显示连接列表 ⌘B", .bottom);
         root.meta.ownership.meta.test_id = "workspace.sidebar.restore";
         const capsule = try ui.boxStyled(cx, S.titleFloating, .{});
-        capsule.setStyleInline(cx.allocator, .{ .width = .{ .px = 36 }, .justify = .center });
+        capsule.setStyleInline(cx.allocator, .{ .width = .{ .px = 28 }, .justify = .center });
         try capsule.appendChild(cx.allocator, root);
         capsule.meta.ownership.meta.test_id = "workspace.sidebar.restore.capsule";
         capsule.setStyleInline(cx.allocator, .{ .margin = .{ .right = 16 } });
-        root.setStyleInline(cx.allocator, .{ .width = .{ .px = 28 }, .height = .{ .px = 28 }, .flex_shrink = 0 });
+        root.setStyleInline(cx.allocator, .{ .width = .{ .px = 26 }, .height = .{ .px = 26 }, .flex_shrink = 0 });
         capsule.setDisplay(.none);
         return scope.createState(View, .{ .cx = cx, .root = capsule });
     }

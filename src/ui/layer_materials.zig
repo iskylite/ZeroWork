@@ -469,6 +469,17 @@ pub const Policy = struct {
     }
     fn compensate(self: *Policy, entry: Entry, sample: Snapshot, floor: u8) !void {
         const node = entry.node;
+        const is_settings_panel = if (node.meta.ownership.meta.test_id) |tid| std.mem.eql(u8, tid, "settings.panel") else false;
+        const is_settings_card = if (node.meta.ownership.meta.component_name) |name| std.mem.eql(u8, name, "MaterialSurface.settings_card") else false;
+        if (is_settings_panel or is_settings_card) {
+            const dark = theme.currentName() == .dark;
+            const min_alpha: u8 = if (is_settings_panel) (if (dark) 228 else 236) else (if (dark) 220 else 226);
+            const base_color = if (is_settings_panel) theme.baseColors().overlay else theme.settingsCard();
+            const target_alpha: u8 = if (theme.materialParameters().transparency == 0) 252 else @max(min_alpha, theme.layerAlpha(entry.level));
+            background(node, base_color.withAlpha(target_alpha));
+            self.discard(node);
+            return;
+        }
         const nominal = (if (entry.portal_kind != null) theme.baseColors().overlay else cardColor(node)).withAlpha(theme.layerAlpha(entry.level));
         if (floor != 0) {
             background(node, nominal.withAlpha(@max(nominal.a, self.readableAlpha())));
@@ -480,7 +491,7 @@ pub const Policy = struct {
             self.discard(node);
             return;
         }
-        const blur = node.style.backdrop_blur();
+        const blur: f32 = if (node.style.glass_params()) |g| (if (g.blur_level > 0) g.backdrop_blur else 0) else 0;
         const reach = Rect.init(sample.visible.x - 3 * blur, sample.visible.y - 3 * blur, sample.visible.w + 6 * blur, sample.visible.h + 6 * blur);
         var needed = entry.level > 1;
         if (needed and fixedLevel(node) == null) if (entry.owner) |parent| {

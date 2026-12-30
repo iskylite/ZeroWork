@@ -31,6 +31,7 @@ pub const View = struct {
     buttons: [2]*ui.Node,
     rows: std.ArrayList(Row) = .empty,
     mode: Mode = .closed,
+    force_refresh: bool = false,
     suppressed: bool = false,
     leave_ns: ?i128 = null,
     signature: u64 = 0,
@@ -122,6 +123,9 @@ pub const View = struct {
             const terminal_node = self.terminal() orelse return;
             if (self.mode == .closed) self.cx.dispatcher.cancelScrollGesture();
             terminal_node.refreshCommandHistory(true);
+            self.force_refresh = true;
+        } else {
+            self.force_refresh = false;
         }
         self.mode = if (enabled) .pinned else .closed;
         self.root.setDisplay(if (enabled) .flex else .none);
@@ -157,15 +161,30 @@ pub const View = struct {
         const inside = !self.workspace_chrome and (self.contains(self.buttons[0]) or self.contains(self.buttons[1]));
         const popup_open = self.mode == .closed and self.cx.overlay_stack.hasGroup(floating_surface.workspace_popup);
         if (!inside or popup_open) self.suppressed = inside;
-        if (active != null and inside and self.mode == .closed and !self.suppressed) self.mode = .preview;
+        if (active != null and inside and self.mode == .closed and !self.suppressed) {
+            self.mode = .preview;
+            self.force_refresh = true;
+            active.?.refreshCommandHistory(true);
+        }
         if (self.mode == .preview) {
-            if (inside or self.contains(self.root)) self.leave_ns = null else {
+            if (inside or self.contains(self.root)) {
+                self.leave_ns = null;
+            } else {
                 const now = clock.monotonicNs();
+                const grace_ns: i128 = 150 * std.time.ns_per_ms;
                 if (self.leave_ns) |start| {
-                    if (now - start >= 150 * std.time.ns_per_ms) self.mode = .closed;
-                } else self.leave_ns = now;
+                    const elapsed = now - start;
+                    if (elapsed >= grace_ns) {
+                        self.mode = .closed;
+                        self.leave_ns = null;
+                    } else {
+                        self.cx.scheduleRedrawAfterNs(@intCast(grace_ns - elapsed));
+                    }
+                } else {
+                    self.leave_ns = now;
+                    self.cx.scheduleRedrawAfterNs(@intCast(grace_ns));
+                }
             }
-            self.cx.scheduleRedrawAfterNs(50 * std.time.ns_per_ms);
         }
         if (self.mode != .closed and self.root.style.display == .none) self.cx.dispatcher.cancelScrollGesture();
         self.root.setDisplay(if (self.mode == .closed) .none else .flex);
@@ -174,20 +193,27 @@ pub const View = struct {
         const tab = self.workspace.tabs.items[self.workspace.active_tab.?];
         const pane = tab.root.globalRect();
         const id = @as(u64, @intCast(tab.id));
+        if (self.active_id != id) {
+            terminal_node.refreshCommandHistory(true);
+            self.force_refresh = true;
+        }
+        if (terminal_node.command_history_pending) {
+            terminal_node.refreshCommandHistory(false);
+            if (terminal_node.command_history_pending) self.cx.scheduleRedrawAfterNs(250 * std.time.ns_per_ms);
+        }
         var hasher = std.hash.Wyhash.init(id);
-        terminal_node.refreshCommandHistory(false);
         const commands = terminal_node.commandHistory();
         for (commands) |command| {
             std.hash.autoHash(&hasher, .{ command.id, command.state, command.exit_code, command.ai_execution_id, command.start_ms });
             if (command.command) |text| hasher.update(text);
-            const elapsed = if (terminal_node.commandElapsed(command)) |ms| ms / 250 else 0;
-            hasher.update(std.mem.asBytes(&elapsed));
-            if (command.state == .running) self.cx.scheduleRedrawAfterNs(250 * std.time.ns_per_ms);
+            if (command.state != .running) {
+                std.hash.autoHash(&hasher, command.elapsed_ms);
+            }
         }
         hasher.update(std.mem.asBytes(&terminal_node.command_history_partial));
         hasher.update(std.mem.asBytes(&terminal_node.command_history_pending));
-        self.cx.scheduleRedrawAfterNs(500 * std.time.ns_per_ms);
-        if (self.signature != hasher.final() or self.active_id != id or !std.meta.eql(self.colors, S.theme.current())) {
+        if (self.force_refresh or self.signature != hasher.final() or self.active_id != id or !std.meta.eql(self.colors, S.theme.current())) {
+            self.force_refresh = false;
             self.colors = S.theme.current();
             self.root.setStyleInline(self.cx.allocator, .{ .background = self.colors.overlay, .glass = S.theme.popoverGlass() });
             self.signature = hasher.final();
@@ -213,7 +239,18 @@ pub const View = struct {
             placement.panelRect(parent, trigger, w, h)
         else
             .{ .x = pane.x + pane.w - w - 12, .y = pane.y + pane.h - h - 12, .w = w, .h = h };
-        self.root.setStyleInline(self.cx.allocator, .{ .inset = .{ .left = .{ .px = card.x - parent.x }, .top = .{ .px = card.y - parent.y } }, .width = .{ .px = card.w }, .height = .{ .px = card.h } });
+        const left = card.x - parent.x;
+        const top = card.y - parent.y;
+        const cur_inset = self.root.style.inset();
+        const cur_w = self.root.style.width;
+        const cur_h = self.root.style.height;
+        if (cur_inset.left != .px or @abs(cur_inset.left.px - left) > 0.5 or
+            cur_inset.top != .px or @abs(cur_inset.top.px - top) > 0.5 or
+            cur_w != .px or @abs(cur_w.px - card.w) > 0.5 or
+            cur_h != .px or @abs(cur_h.px - card.h) > 0.5)
+        {
+            self.root.setStyleInline(self.cx.allocator, .{ .inset = .{ .left = .{ .px = left }, .top = .{ .px = top } }, .width = .{ .px = card.w }, .height = .{ .px = card.h } });
+        }
     }
     fn clearRecords(self: *View) void {
         for (self.records.items) |command| if (command.command) |text| self.cx.allocator.free(text);

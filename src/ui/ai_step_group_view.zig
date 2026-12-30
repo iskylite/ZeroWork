@@ -13,6 +13,7 @@ pub const Props = struct {
     tool_name: ?[]const u8 = null,
     step_count: ?usize = null,
     phase: events.Phase,
+    tone: ?@import("ai_step_disclosure.zig").Tone = null,
     status: ?[]const u8 = null,
     elapsed_ms: u64,
     live: bool = false,
@@ -49,15 +50,18 @@ const State = struct {
         self.mounted_ms = monotonicMs();
         self.title_text.set(props.title);
         try self.title.setTextContent(self.cx.allocator, props.title);
-        const palette = theme.current();
-        const color = if (props.phase == .failed or props.phase == .rejected) palette.warn else if (props.phase == .succeeded) palette.ok else palette.fg_2;
-        const asset = @import("ai_step_disclosure.zig").activityIcon(props.tool_name);
+        const disclosure = @import("ai_step_disclosure.zig");
+        const tone = props.tone orelse disclosure.phaseTone(props.phase);
+        const color = disclosure.iconColor(tone);
+        const asset = disclosure.activityIcon(props.tool_name);
         if (asset.icon_id) |id| if (asset.pickRep(14)) |rep| self.indicator.activity.setIcon(.{ .icon_id = id, .rep = rep, .tint = color });
+        disclosure.bindIconColor(self.indicator.activity, tone);
         const status = statusLabel(props);
         const text = try @import("ai_tool_header_projection.zig").withStatus(self.cx.allocator, props.projection, status);
         defer self.cx.allocator.free(text);
         try self.projection.setTextContent(self.cx.allocator, text);
-        self.projection.setTextColor(if (props.phase == .failed or props.phase == .rejected) palette.warn else palette.fg_2);
+        self.projection.setTextColor(disclosure.statusColor(tone));
+        disclosure.bindStatusColor(self.projection, tone);
         self.count.setDisplay(if (props.step_count != null) .flex else .none);
         self.count_separator.setDisplay(if (props.step_count != null) .flex else .none);
         var buffer: [64]u8 = undefined;
@@ -84,6 +88,7 @@ const State = struct {
         const edge_moved = previous != .px or @abs(previous.px - top) > 0.05;
         if (edge_moved) self.bottom_edge.setStyle(self.cx.allocator, .inset, .{ .left = .{ .px = 0 }, .top = .{ .px = top } });
         const result: ui.AfterLayoutResult = if (edge_moved) .needs_layout else .done;
+        if (@import("material_geometry.zig").snapshot(self.cx, self.disclosure.root) == null) return result;
         if (!self.props.live) return result;
         const now = monotonicMs();
         self.cx.scheduleRedrawAfterNs(100 * std.time.ns_per_ms);
@@ -102,18 +107,29 @@ fn elapsed(buffer: []u8, ms: u64) ![]const u8 {
     return if (ms < 1000) std.fmt.bufPrint(buffer, "{d}ms", .{ms}) else std.fmt.bufPrint(buffer, "{d:.1}s", .{@as(f64, @floatFromInt(ms)) / 1000});
 }
 fn statusLabel(props: Props) []const u8 {
-    return props.status orelse if (props.phase == .failed) "有步骤失败" else if (props.phase == .rejected) "有步骤被拒绝" else if (props.phase == .cancelled) "有步骤取消" else @import("ai_tool_header_projection.zig").phaseLabel(props.phase);
+    if (props.status) |explicit| return explicit;
+    if (props.phase == .failed or props.tone == .danger) return "有步骤失败";
+    if (props.phase == .rejected) return "有步骤被拒绝";
+    if (props.tone == .warning) return "有步骤待核实";
+    if (props.phase == .cancelled) return "有步骤取消";
+    return @import("ai_tool_header_projection.zig").phaseLabel(props.phase);
 }
 pub fn mount(cx: *ui.Cx, scope: *ui.Scope, props: Props) !Result {
     const root = try ui.boxStyled(cx, S.root, .{});
     root.meta.ownership.meta.test_id = "ai.step_group";
     const title_text = try scope.createText(props.title, .{});
-    const header = try ui.widgets.Button(.{ .variant = .ghost, .label = "", .a11y_label = title_text, .base_style = S.steps.ButtonStyle{ .width = .fill(), .height = .{ .px = 32 }, .padding = .{ .left = 10, .right = 12 }, .gap = 6, .background = theme.popupAction(), .corner_radius = 9, .flex_shrink = 0 } }).mount(scope, cx);
+    const header = try ui.widgets.Button(.{ .variant = .ghost, .label = "", .a11y_label = title_text, .base_style = S.headerButton() }).mount(scope, cx);
     header.setStyleInline(cx.allocator, S.header(cx.tokens));
     header.meta.ownership.meta.test_id = "ai.step_group.header";
     for (header.children.items) |child| child.setDisplay(.none);
     const palette = theme.current();
-    const indicator = try @import("ai_step_disclosure.zig").Indicator.mount(cx, scope, header, props.tool_name, if (props.phase == .failed or props.phase == .rejected) palette.warn else if (props.phase == .succeeded) palette.ok else palette.fg_2, props.group.expanded, "ai.step_group.status", "ai.step_group.disclosure");
+    const disclosure_ui = @import("ai_step_disclosure.zig");
+    const tone = props.tone orelse disclosure_ui.phaseTone(props.phase);
+    const indicator = try disclosure_ui.Indicator.mount(cx, scope, header, props.tool_name, disclosure_ui.iconColor(tone), props.group.expanded, "ai.step_group.status", "ai.step_group.disclosure");
+    disclosure_ui.bindIconColor(indicator.activity, tone);
+    // Align group title at +22px with turn status bar label (14px icon + 8px gap)
+    // while keeping the 6px separator rhythm across the rest of the header.
+    indicator.slot.setStyleInline(cx.allocator, .{ .margin = .{ .right = 2 } });
     const title = try ui.textStyled(cx, S.steps.title, props.title);
     title.setStyleInline(cx.allocator, S.steps.headerTitle(cx.tokens));
     title.meta.ownership.meta.test_id = "ai.step_group.title";
@@ -131,7 +147,8 @@ pub fn mount(cx: *ui.Cx, scope: *ui.Scope, props: Props) !Result {
     try summary.appendChild(cx.allocator, count_label);
     const count_separator = try ui.boxStyled(cx, S.steps.headerSeparator, .{});
     try summary.appendChild(cx.allocator, count_separator);
-    const projection = try ui.text(cx, projected, .{ .font_size = 10.5, .line_height = 16.0 / 10.5, .color = if (props.phase == .failed or props.phase == .rejected) palette.warn else palette.fg_2, .text_overflow = .ellipsis });
+    const projection = try ui.text(cx, projected, .{ .font_size = 10.5, .line_height = 16.0 / 10.5, .color = disclosure_ui.statusColor(tone), .text_overflow = .ellipsis });
+    disclosure_ui.bindStatusColor(projection, tone);
     projection.setStyleInline(cx.allocator, S.steps.headerSummary(cx.tokens));
     projection.meta.ownership.meta.test_id = "ai.step_group.projection";
     try summary.appendChild(cx.allocator, projection);

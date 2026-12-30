@@ -35,6 +35,8 @@ pub fn modelContent(a: std.mem.Allocator, name: []const u8, text: []const u8) ![
     return std.json.Stringify.valueAlloc(a, root, .{});
 }
 
+pub const Tone = enum { neutral, ok, warning, danger };
+
 pub const ActionTarget = struct {
     conversation_id: identity.ConversationId,
     task_id: identity.TaskId,
@@ -186,7 +188,59 @@ pub const Projection = struct {
         if (process.exit_code) |code| return try std.fmt.bufPrint(buffer, "退出码 {d}", .{code});
         return "命令已结束 · 未提供退出码";
     }
+    pub fn tone(self: Projection) Tone {
+        if (self.input_result) {
+            if (self.call_status == .rejected) return .warning;
+            if (self.call_status == .cancelled_unsent) return .neutral;
+            if (self.remote_effect_unknown or self.call_status == .outcome_unknown) return .warning;
+            if (self.call_status == .failed) return .danger;
+            const receipt = self.input_receipt orelse return .warning;
+            return switch (receipt.stage) {
+                .written, .consumed => .ok,
+                .awaiting_host_secret, .queued, .cancelled_unsent => .neutral,
+                .outcome_unknown => .warning,
+            };
+        }
+        if (self.call_status == .rejected) return .warning;
+        if (self.call_status == .cancelled_unsent or self.state == .cancelled_unsent) return .neutral;
+        if (self.remote_effect_unknown or self.state == .outcome_unknown or self.call_status == .outcome_unknown) return .warning;
+        if (self.not_dispatched) return .danger;
+        if (self.process) |process| {
+            if (process.foreground_finished) {
+                const failed_exit = process.signal != null or (process.exit_code != null and process.exit_code.? != 0);
+                if (failed_exit) {
+                    if (self.stop_requested and (process.signal != null or (process.exit_code != null and (process.exit_code.? == 2 or process.exit_code.? == 130)))) return .warning;
+                    return .danger;
+                }
+                if (process.exit_code == null) return .warning;
+                if (self.recording_failed or self.outputWarning() != null or self.effect_state == .partial_possible or self.effect_state == .unknown) return .warning;
+                return .ok;
+            }
+        }
+        if (self.state) |state| switch (state) {
+            .unavailable => return .danger,
+            .process_finished, .sealed, .interval_recorded, .recording_degraded, .outcome_unknown => return .warning,
+            .cancelled_unsent => return .neutral,
+            .idle, .preparing, .awaiting_start_boundary, .awaiting_accept, .awaiting_submit, .running, .output_draining, .recording_sealing, .handed_off => {
+                if (self.recording_failed or self.outputWarning() != null) return .warning;
+                return .neutral;
+            },
+        };
+        return if (self.call_status == .failed) .danger else .warning;
+    }
     pub fn phase(self: Projection) @import("step_events.zig").Phase {
+        if (self.input_result) {
+            if (self.call_status == .rejected) return .rejected;
+            if (self.call_status == .cancelled_unsent) return .cancelled;
+            if (self.remote_effect_unknown or self.call_status == .outcome_unknown or self.call_status == .failed) return .failed;
+            const receipt = self.input_receipt orelse return .failed;
+            return switch (receipt.stage) {
+                .written, .consumed => .succeeded,
+                .awaiting_host_secret, .queued => .running,
+                .cancelled_unsent => .cancelled,
+                .outcome_unknown => .failed,
+            };
+        }
         if (self.call_status == .rejected) return .rejected;
         if (self.state == .cancelled_unsent or self.call_status == .cancelled_unsent) return .cancelled;
         if (self.active() or self.state == .handed_off) return .running;

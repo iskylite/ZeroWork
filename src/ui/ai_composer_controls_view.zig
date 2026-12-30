@@ -771,8 +771,8 @@ pub const View = struct {
         const description = try scope.createText(full_name, .{});
         // Tooltip has no fixed-width contract in this zenit revision. Its
         // underlying native Popover gives the shared model-info surface its
-        // declared 284px width while retaining hover, flip and viewport clamp.
-        const hint = try ui.widgets.Popover(.{ .trigger = .hover, .position = .right, .offset = .{ .static = 8 }, .width = 284, .max_height = 180, .constrain_width_to_viewport = true, .shift_main_axis = true, .tier = .tooltip, .close_on_outside_click = false, .close_on_escape = false }).mount(scope, cx);
+        // declared 284px width while retaining flip and viewport clamp.
+        const hint = try ui.widgets.Popover(.{ .trigger = .manual, .position = .right, .offset = .{ .static = 8 }, .width = 284, .max_height = 180, .constrain_width_to_viewport = true, .shift_main_axis = true, .tier = .tooltip, .close_on_outside_click = false, .close_on_escape = false }).mount(scope, cx);
         hint.chrome.meta.ownership.meta.test_id = "ai.model.details";
         hint.chrome.behavior.interaction.a11y = .{ .role = .tooltip };
         hint.chrome.setHitTestVisible(false);
@@ -782,8 +782,10 @@ pub const View = struct {
         const detail_label = try ui.text(cx, description.peek(), detail_style);
         detail_label.setStyleInline(cx.allocator, .{ .width = .fill() });
         try hint.content.appendChild(cx.allocator, detail_label);
-        const button = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = description, .disabled = !model.enabled or !source.editable, .base_style = S.modelOption(selected), .hover_style = self.hover_style, .on_click = cx.on(Choice, choice, Choice.choose) }).mount(scope, cx);
+        const row_base = try scope.createSignal(ui.BoxStyle, S.modelOption(selected));
+        const button = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = description, .disabled = !model.enabled or !source.editable, .base_style = row_base, .hover_style = self.hover_style, .on_click = cx.on(Choice, choice, Choice.choose) }).mount(scope, cx);
         prepareCustomButton(button, .start, cx.allocator);
+        suppressPointerFocusSurface(button);
         button.meta.ownership.meta.test_id = "ai.model.option";
         if (button.behavior.interaction.a11y) |*attrs| {
             attrs.selected = selected;
@@ -841,11 +843,18 @@ pub const View = struct {
         hint.wrapper.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .px = 30 }, .min_width = 0 });
         hint.trigger.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .px = 30 }, .min_width = 0 });
         try hint.trigger.appendChild(cx.allocator, button);
-        // Native Tooltip supplies hover; focus state drives the same information
-        // surface for keyboard users without introducing another control.
+        // Hover and keyboard-visible focus drive the same model detail surface;
+        // pointer clicks and automatic menu focus must not open it without hover.
         const focused = try ui.hooks.useFocusState(scope, cx, button);
         const hovered = try ui.hooks.useHover(scope, hint.wrapper);
-        if (hint.open) |open| try scope.createEffect(.{ .focused = focused.focused, .hovered = hovered, .open = open, .parent = self.popups[@backingInt(S.Kind.model)].widget.open.? }, struct {
+        try scope.createEffect(.{ .focused = focused.visible, .row_base = row_base, .selected = selected }, struct {
+            fn run(ctx: anytype) void {
+                var style = S.modelOption(ctx.selected);
+                if (ctx.focused.get()) style.background = if (ctx.selected) S.theme.states().selected_hover else S.theme.states().focus;
+                ctx.row_base.set(style);
+            }
+        }.run);
+        if (hint.open) |open| try scope.createEffect(.{ .focused = focused.visible, .hovered = hovered, .open = open, .parent = self.popups[@backingInt(S.Kind.model)].widget.open.? }, struct {
             fn run(ctx: anytype) void {
                 ctx.open.set(ctx.parent.get() and (ctx.focused.get() or ctx.hovered.get()));
             }
@@ -1654,7 +1663,7 @@ pub const View = struct {
         if (self.focus_pending) |kind| {
             self.focus_pending = null;
             const node = switch (kind) {
-                .model => self.model_close,
+                .model => firstFocusableModelOption(self.model_list) orelse if (self.model_settings.style.display != .none) self.model_settings else self.model_list,
                 .permission => if (self.source != null and !self.source.?.value.editable and self.source.?.value.inventory_authorized and self.source.?.value.inventory_conversation_id != null) self.inventory_revoke else self.permission_rows[if (self.source) |source| @backingInt(source.value.permission) else 0],
                 .effort => self.slider.wrapper,
                 .attachment => if (firstEnabled(self.attachment_disabled)) |index| self.attachment_rows[index] else self.workspace_row,
@@ -1731,6 +1740,16 @@ fn firstEnabled(disabled: [attachment_kinds.len]*ui.Signal(bool)) ?usize {
     for (disabled, 0..) |signal, index| if (!signal.peek()) return index;
     return null;
 }
+fn firstFocusableModelOption(node: *ui.Node) ?*ui.Node {
+    if (node.style.display == .none) return null;
+    if (node.meta.ownership.meta.test_id) |id| {
+        if (std.mem.eql(u8, id, "ai.model.option") and node.behavior.interaction.focusable) return node;
+    }
+    for (node.children.items) |child| {
+        if (firstFocusableModelOption(child)) |found| return found;
+    }
+    return null;
+}
 fn setAsset(node: *ui.Node, name: []const u8, size: f32, tint: ui.Color) void {
     const asset = ui.icons.get(name) orelse return;
     if (asset.icon_id) |id| if (asset.pickRep(size)) |rep| node.setIcon(.{ .icon_id = id, .rep = rep, .tint = tint });
@@ -1768,6 +1787,14 @@ fn prepareCustomButton(button: *ui.Node, justify: ui.JustifyContent, allocator: 
     // explanations readable instead of fading them a second time as a subtree.
     // Disabled Button events and accessibility state remain owned by the widget.
     button.setStyleInline(allocator, .{ .justify = justify, .opacity = 1 });
+}
+fn suppressPointerFocusSurface(node: *ui.Node) void {
+    if (node.meta.per_frame.hooks.slots.focus_ring_anim) |raw| {
+        const state: *ui.hooks.FocusRingAnimState = @ptrCast(@alignCast(raw));
+        state.surface_cx = null;
+        state.focus_width = 0;
+        state.focus_color = ui.Color.TRANSPARENT;
+    }
 }
 fn repaint(node: *ui.Node, old: S.theme.Colors) void {
     node.setBackground(remap(node.getBackground(), old));

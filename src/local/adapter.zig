@@ -22,9 +22,9 @@ const manifest = archive_mod.manifest;
 const execution_mod = @import("execution.zig");
 pub const ContextSnapshot = @import("context_snapshot.zig").Snapshot;
 const Mutex = struct {
-    state: std.atomic.Mutex = .unlocked,
+    state: @import("../host/unfair_mutex.zig").UnfairMutex = .unlocked,
     fn lock(self: *Mutex) void {
-        while (!self.state.tryLock()) std.atomic.spinLoopHint();
+        self.state.lock();
     }
     fn tryLock(self: *Mutex) bool {
         return self.state.tryLock();
@@ -125,6 +125,10 @@ const Entry = struct {
     terminal_error: ?[]const u8 = null,
     snapshot_error: ?[]const u8 = null,
     projection: ?terminal.Projection = null,
+    projection_published: bool = false,
+    projection_version: u64 = 0,
+    projection_at_prompt: bool = false,
+    first_prompt_seen: bool = false,
     projection_output_sequence: u64 = 0,
     projection_geometry_revision: u64 = 1,
     requested_theme: ?terminal.Theme = null,
@@ -185,7 +189,7 @@ const Entry = struct {
         errdefer text.deinit(allocator);
         self.* = .{ .metadata_identity = archive_mod.MetadataIdentity.generate(), .metadata_started_ms = @import("../platform/realtime.zig").milliseconds(undefined), .metadata_display_arena = std.heap.ArenaAllocator.init(allocator), .wakeup = wakeup, .allocator = allocator, .handle = request.handle, .key = request.key, .options = frozen_options, .recording_retention_days = .init(if (options.recording) |recording| recording.log.retention_days else 14), .cwd = cwd, .term = term, .output = output, .text = text, .geometry = .{ .revision = 1, .cols = options.cols, .rows = options.rows } };
         self.text.producer_wakeup = &self.wakeup;
-        self.text.structured_supported = false;
+        self.text.structured_supported = true;
         errdefer self.writes.deinit(allocator);
         try self.writes.ensureTotalCapacity(allocator, 64);
         try self.receipts.ensureTotalCapacity(allocator, 64);
@@ -199,9 +203,9 @@ const Entry = struct {
     fn validateTransferTarget(self: *const Entry, input_revision: u64, output_sequence: u64) !void {
         if (!self.foregroundSsh() or input_revision != self.last_input_sequence or
             output_sequence != self.output_sequence or output_sequence != self.projection_output_sequence) return error.TransferTargetChanged;
-        const projection = self.projection orelse return error.SnapshotUnavailable;
+        const at_prompt = if (self.projection) |projection| projection.at_prompt else if (self.projection_published) self.projection_at_prompt else return error.SnapshotUnavailable;
         if (self.modes.alternate_screen or self.modes.keyboard_disabled or self.modes.mouse_tracking != .none or
-            (!self.modes.bracketed_paste and !projection.at_prompt)) return error.UnsupportedInteraction;
+            (!self.modes.bracketed_paste and !at_prompt)) return error.UnsupportedInteraction;
     }
 
     fn destroy(self: *Entry) void {
@@ -224,7 +228,7 @@ const Entry = struct {
         if (self.options.metadata) |metadata| self.allocator.free(metadata.directory);
         self.metadata_display_arena.deinit();
         if (self.vt) |*vt| vt.destroy();
-        if (self.projection) |*value| value.deinit(std.heap.page_allocator);
+        if (self.projection) |*value| value.deinit(@import("../vt/projection_slot.zig").frame_allocator);
         self.text.deinit(self.allocator);
         self.output.deinit(self.allocator);
         self.wakeup.deinit();
@@ -977,6 +981,13 @@ pub const LocalAdapter = struct {
         entry.wakeup.notify();
         if (bytes.len != 0) if (entry.trusted) |*bridge| bridge.markInput();
         entry.last_input_sequence = request.input_sequence;
+        if (request.protocol) {
+            if (std.mem.eql(u8, request.bytes, "\x1b[O")) {
+                if (entry.vt) |*vt| vt.armQuietWindow(500);
+            }
+        } else if (request.bytes.len > 0) {
+            if (entry.vt) |*vt| vt.clearQuietActivity();
+        }
         return .{ .input_sequence = request.input_sequence, .queued_bytes = bytes.len };
     }
     fn serviceResize(raw: *anyopaque, binding: host.ServiceHandle, geometry: terminal.Geometry) !void {
@@ -990,6 +1001,7 @@ pub const LocalAdapter = struct {
         entry.requested_geometry = geometry;
         entry.wakeup.notify();
         entry.last_geometry_revision = geometry.revision;
+        if (entry.vt) |*vt| vt.armQuietWindow(500);
     }
     fn serviceRead(raw: *anyopaque, binding: host.ServiceHandle, buffer: []u8) !terminal.Read {
         const self: *LocalAdapter = @ptrCast(@alignCast(raw));
@@ -1028,7 +1040,8 @@ pub const LocalAdapter = struct {
         const session_host = self.session_host.?;
         if (!entry.mutex.tryLock()) return error.WorkerBusy;
         defer entry.mutex.unlock();
-        return .{ .owner = entry.handle, .writable = session_host.bindingIsLive(binding) and !entry.pty_transfer.active() and !entry.close_requested.load(.acquire) and entry.process_state == .running and !entry.eof and entry.terminal_error == null, .eof_seen = entry.eof, .geometry = entry.geometry, .output_sequence = entry.output_sequence, .activity_sequence = if (entry.vt) |*vt| vt.snapshot().activity_sequence else null, .bell_count = if (entry.controller) |*controller| controller.status().bell_count else 0, .pending_input_bytes = entry.pending_bytes, .resize_error = entry.resize_error, .terminal_error = entry.terminal_error, .snapshot_error = entry.snapshot_error, .recording_error = if (entry.recording) |recording| recording.snapshot().failure else entry.recording_error, .theme_error = entry.theme_error, .applied_theme_revision = entry.applied_theme_revision, .mode_revision = entry.mode_revision, .modes = entry.modes };
+        const vt_snap = if (entry.vt) |*vt| vt.snapshot() else null;
+        return .{ .owner = entry.handle, .writable = session_host.bindingIsLive(binding) and !entry.pty_transfer.active() and !entry.close_requested.load(.acquire) and entry.process_state == .running and !entry.eof and entry.terminal_error == null, .eof_seen = entry.eof, .geometry = entry.geometry, .output_sequence = entry.output_sequence, .activity_sequence = if (vt_snap) |s| s.activity_sequence else null, .quiet_activity_from = if (vt_snap) |s| s.quiet_activity_from else 0, .quiet_activity_to = if (vt_snap) |s| s.quiet_activity_to else 0, .bell_count = if (entry.controller) |*controller| controller.status().bell_count else 0, .pending_input_bytes = entry.pending_bytes, .resize_error = entry.resize_error, .terminal_error = entry.terminal_error, .snapshot_error = entry.snapshot_error, .recording_error = if (entry.recording) |recording| recording.snapshot().failure else entry.recording_error, .theme_error = entry.theme_error, .applied_theme_revision = entry.applied_theme_revision, .mode_revision = entry.mode_revision, .modes = entry.modes };
     }
     fn serviceText(raw: *anyopaque, binding: host.ServiceHandle) !*TextSlot {
         const self: *LocalAdapter = @ptrCast(@alignCast(raw));
@@ -1039,8 +1052,20 @@ pub const LocalAdapter = struct {
         const entry = try self.resolve(binding, .terminal, false);
         if (!entry.mutex.tryLock()) return error.WorkerBusy;
         defer entry.mutex.unlock();
+        const read_only = !self.session_host.?.bindingIsLive(binding) or entry.pty_transfer.active() or entry.close_requested.load(.acquire) or entry.process_state != .running or entry.eof or entry.terminal_error != null;
+        if (entry.text.structured.load(.acquire)) {
+            if (entry.text.projections.acquire()) |frame| {
+                errdefer frame.release();
+                var projection = frame.projection;
+                const owned_commands = if (projection.commands.len != 0) try allocator.dupe(@import("../vt/snapshot.zig").Command, projection.commands) else null;
+                if (owned_commands) |commands| projection.commands = commands;
+                return .{ .owner = entry.handle, .output_sequence = projection.output_sequence, .activity_sequence = projection.activity_sequence, .geometry_revision = frame.geometry_revision, .input_revision = entry.last_input_sequence, .read_only = read_only, .eof_seen = entry.eof, .projection = projection, .applied_theme_revision = projection.theme_revision, .backing_frame = frame, .owned_commands = owned_commands };
+            } else |_| {
+                if (entry.projection == null) return error.SnapshotUnavailable;
+            }
+        }
         const value = entry.projection orelse return error.SnapshotUnavailable;
-        return .{ .owner = entry.handle, .output_sequence = entry.projection_output_sequence, .activity_sequence = value.activity_sequence, .geometry_revision = entry.projection_geometry_revision, .input_revision = entry.last_input_sequence, .read_only = !self.session_host.?.bindingIsLive(binding) or entry.pty_transfer.active() or entry.close_requested.load(.acquire) or entry.process_state != .running or entry.eof or entry.terminal_error != null, .eof_seen = entry.eof, .projection = try value.clone(allocator), .applied_theme_revision = entry.projection_theme_revision };
+        return .{ .owner = entry.handle, .output_sequence = entry.projection_output_sequence, .activity_sequence = value.activity_sequence, .geometry_revision = entry.projection_geometry_revision, .input_revision = entry.last_input_sequence, .read_only = read_only, .eof_seen = entry.eof, .projection = try value.clone(allocator), .applied_theme_revision = entry.projection_theme_revision };
     }
     fn preparePaste(raw: *anyopaque, binding: host.ServiceHandle, allocator: std.mem.Allocator, text: []const u8) !terminal.Paste {
         const self: *LocalAdapter = @ptrCast(@alignCast(raw));
@@ -1084,6 +1109,7 @@ pub const LocalAdapter = struct {
         entry.pending_bytes += count;
         entry.wakeup.notify();
         entry.last_input_sequence = sequence;
+        if (entry.vt) |*vt| vt.clearQuietActivity();
         return .{ .input_sequence = sequence, .queued_bytes = count };
     }
     fn serviceKey(raw: *anyopaque, binding: host.ServiceHandle, request: terminal.KeyRequest) !terminal.Submission {
@@ -1141,6 +1167,7 @@ pub const LocalAdapter = struct {
             entry.text.timing.accepted(sequence, 0);
             entry.wakeup.notify();
             if (entry.trusted) |*bridge| bridge.markInput();
+            if (entry.vt) |*vt| vt.clearQuietActivity();
         }
         entry.last_input_sequence = sequence;
         return .{ .input_sequence = sequence, .queued_bytes = bytes.len };
@@ -1237,22 +1264,29 @@ fn searchWorker(entry: *Entry) void {
     const task = entry.search_task.?;
     var result: ?work.Result = null;
     var failure: ?anyerror = null;
-    capture: {
-        if (task.cancelled.load(.acquire) or entry.close_requested.load(.acquire)) {
-            failure = error.Cancelled;
-            break :capture;
-        }
-        var projection = entry.controller.?.copyProjection(entry.handle, work.allocator) catch |err| {
+    var prepared: ?Vt.PreparedSearch = null;
+    if (task.cancelled.load(.acquire) or entry.close_requested.load(.acquire)) {
+        failure = error.Cancelled;
+    } else if (entry.vt) |*vt| {
+        prepared = vt.prepareSearchCancelable(&task.cancelled) catch |err| blk: {
             failure = err;
-            break :capture;
+            break :blk null;
         };
-        defer projection.deinit(work.allocator);
-        const snapshot = entry.controller.?.searchSnapshot(entry.handle, work.allocator) catch |err| {
-            failure = err;
-            break :capture;
-        };
-        result = .{ .owner = entry.handle, .document = snapshot, .shape = work.Shape.from(&projection) };
+    } else {
+        failure = error.SearchUnavailable;
     }
+    entry.mutex.unlock();
+    if (prepared) |*p| {
+        defer p.deinit();
+        if (task.cancelled.load(.acquire)) {
+            failure = error.Cancelled;
+        } else if (p.finish(work.allocator, &task.cancelled)) |snapshot| {
+            result = .{ .owner = entry.handle, .document = snapshot, .shape = p.shape };
+        } else |err| {
+            failure = err;
+        }
+    }
+    entry.mutex.lock();
     if (task.cancelled.load(.acquire)) {
         if (result) |*value| value.document.deinit(work.allocator);
         result = null;
@@ -1308,6 +1342,7 @@ fn run(entry: *Entry) void {
         startFailure(entry, .{ .domain = .plugin, .code = "LocalTerminalInitFailed", .stage = "terminal", .cleanup = .released, .safe_message = "无法初始化本地终端" });
         return;
     };
+    entry.vt.?.setQuietHold(true, 5_000);
     entry.vt.?.configureTerminalType(entry.options.term);
     entry.vt.?.setCommandObserver(.{ .context = entry, .changed = nativeCommandObserved });
     entry.vt.?.setScrollbackLimit(entry.options.scrollback_limit) catch {
@@ -1476,11 +1511,15 @@ fn run(entry: *Entry) void {
             if (!closing and !entry.pty_transfer.active() and entry.writes.items.len == 0 and entry.reply_offset == entry.reply_len) {
                 if (entry.trusted) |*bridge| bridge.synchronizeInput();
             }
-            var buffer: [4096]u8 = undefined;
+            var batch: [64 * 1024]u8 = undefined;
+            var batch_len: usize = 0;
+            var hit_eof = false;
+            var retained_free = if (entry.options.retain_raw_output) entry.output.freeCapacity() else batch.len;
             for (0..16) |_| {
-                const free = if (entry.options.retain_raw_output) entry.output.freeCapacity() else buffer.len;
-                if (free == 0 or entry.eof) break;
-                const read = transport.read(buffer[0..@min(buffer.len, free)]) catch |err| {
+                const space = @min(batch.len - batch_len, retained_free);
+                if (space == 0 or entry.eof) break;
+                const chunk_cap = if (entry.pty_transfer.active()) @min(space, @as(usize, 4096)) else space;
+                const read = transport.read(batch[batch_len..][0..chunk_cap]) catch |err| {
                     entry.terminal_error = @errorName(err);
                     if (entry.pty_transfer.active()) {
                         entry.discard_transfer_tail = true;
@@ -1491,28 +1530,53 @@ fn run(entry: *Entry) void {
                 switch (read) {
                     .bytes => |count| {
                         if (entry.discard_transfer_tail) continue;
-                        // Strip file traffic before execution capture, raw output,
-                        // recording, parser replies and text publication.
-                        const bytes = if (entry.pty_transfer.active()) entry.pty_transfer.consume(buffer[0..count]) else buffer[0..count];
-                        if (bytes.len == 0) continue;
-                        if (entry.execution) |*execution| {
-                            execution.output(bytes, .{ .context = entry, .output = executionOutput, .boundary = executionBoundary });
-                            if (entry.recording) |recording| recording.observeRawPosition(entry.handle, execution.raw_received);
-                            advanceExecution(entry);
-                        } else executionOutput(entry, bytes, 0);
+                        if (entry.pty_transfer.active()) {
+                            const read_start = batch_len;
+                            if (batch_len > 0) {
+                                const prior = batch[0..batch_len];
+                                if (entry.execution) |*execution| {
+                                    execution.output(prior, .{ .context = entry, .output = executionOutput, .boundary = executionBoundary });
+                                    if (entry.recording) |recording| recording.observeRawPosition(entry.handle, execution.raw_received);
+                                    advanceExecution(entry);
+                                } else executionOutput(entry, prior, 0);
+                                batch_len = 0;
+                            }
+                            const bytes = entry.pty_transfer.consume(batch[read_start..][0..count]);
+                            if (bytes.len == 0) continue;
+                            if (entry.execution) |*execution| {
+                                execution.output(bytes, .{ .context = entry, .output = executionOutput, .boundary = executionBoundary });
+                                if (entry.recording) |recording| recording.observeRawPosition(entry.handle, execution.raw_received);
+                                advanceExecution(entry);
+                            } else executionOutput(entry, bytes, 0);
+                            retained_free = if (entry.options.retain_raw_output) entry.output.freeCapacity() else batch.len;
+                        } else {
+                            batch_len += count;
+                            if (entry.options.retain_raw_output) retained_free -|= count;
+                        }
                     },
                     .would_block => break,
                     .eof => {
-                        entry.eof = true;
-                        if (entry.pty_transfer.active()) entry.pty_transfer.abort();
-                        if (entry.execution) |*execution| {
-                            execution.flushOutput(.{ .context = entry, .output = executionOutput, .boundary = executionBoundary });
-                            if (execution.observationGrant() != null) execution.fail("SessionEOF", false);
-                        }
-                        entry.controller.?.eof(entry.handle) catch {};
+                        hit_eof = true;
                         break;
                     },
                 }
+            }
+            if (batch_len > 0) {
+                const bytes = batch[0..batch_len];
+                if (entry.execution) |*execution| {
+                    execution.output(bytes, .{ .context = entry, .output = executionOutput, .boundary = executionBoundary });
+                    if (entry.recording) |recording| recording.observeRawPosition(entry.handle, execution.raw_received);
+                    advanceExecution(entry);
+                } else executionOutput(entry, bytes, 0);
+            }
+            if (hit_eof) {
+                entry.eof = true;
+                if (entry.pty_transfer.active()) entry.pty_transfer.abort();
+                if (entry.execution) |*execution| {
+                    execution.flushOutput(.{ .context = entry, .output = executionOutput, .boundary = executionBoundary });
+                    if (execution.observationGrant() != null) execution.fail("SessionEOF", false);
+                }
+                entry.controller.?.eof(entry.handle) catch {};
             }
             entry.exit = process.pollExit() catch entry.exit;
             if (entry.exit != null and !entry.close_requested.load(.acquire)) entry.process_state = .exited;
@@ -1605,7 +1669,8 @@ fn run(entry: *Entry) void {
         const edit_pending = if (entry.trusted) |bridge| bridge.pending != null else false;
         // Readability and the input pipe wake immediately. An idle session
         // only needs its next metadata deadline, not twenty timer polls/sec.
-        const timeout: c_int = if (entry.pty_transfer.active()) 2 else if (closing or !jobs_done or edit_pending or entry.controller.?.feed.republish_pending) 8 else @intCast(@min(250, metadata_at -| native.zw_local_monotonic_ms()));
+        const base_timeout: c_int = if (entry.pty_transfer.active()) 2 else if (closing or !jobs_done or edit_pending) 8 else @intCast(@min(250, metadata_at -| native.zw_local_monotonic_ms()));
+        const timeout: c_int = @intCast(entry.controller.?.feed.publicationTimeout(@intCast(@max(base_timeout, 0)), nowMs()));
         entry.mutex.unlock();
         entry.wakeup.waitExtra(fd, writable, edit_fd, edit_writable, timeout);
     }
@@ -1641,25 +1706,93 @@ fn applyGeometry(entry: *Entry, transport: terminal.Transport, geometry: termina
     entry.requested_geometry = null;
 }
 fn refreshProjection(entry: *Entry) void {
+    const FeedBridge = @import("../vt/feed_bridge.zig").FeedBridge;
+    const frame_alloc = @import("../vt/projection_slot.zig").frame_allocator;
     const scalar = entry.vt.?.snapshot();
     entry.mode_revision = scalar.mode_revision;
     entry.modes = scalar.modes;
-    if (entry.projection) |value| if (value.version == scalar.version and entry.projection_geometry_revision == entry.geometry.revision and entry.projection_theme_revision == entry.applied_theme_revision and !entry.controller.?.feed.republish_pending) return;
-    const now = nowMs();
+    const structured = entry.text.structured.load(.acquire);
+    const requested = entry.text.projection_requested.swap(false, .acq_rel);
+    const up_to_date = if (structured)
+        (entry.projection_published and entry.projection_version == scalar.version and entry.projection_geometry_revision == entry.geometry.revision and entry.projection_theme_revision == entry.applied_theme_revision)
+    else if (entry.projection) |value|
+        (value.version == scalar.version and entry.projection_geometry_revision == entry.geometry.revision and entry.projection_theme_revision == entry.applied_theme_revision)
+    else
+        false;
     const feed = &entry.controller.?.feed;
-    if (!entry.text.canPublish() or (feed.last_publish_ms != 0 and now -% feed.last_publish_ms < @import("../vt/feed_bridge.zig").FeedBridge.min_publish_interval_ms)) {
+    if (up_to_date and !requested and !feed.republish_pending) return;
+    const now = nowMs();
+    var flush_sync = false;
+    var sync_timeout_flush = false;
+    if (scalar.modes.synchronized_output) {
+        const since = feed.sync_output_since_ms orelse blk: {
+            feed.sync_output_since_ms = now;
+            break :blk now;
+        };
+        if (!requested and now -% since < FeedBridge.max_sync_output_delay_ms) {
+            feed.republish_pending = true;
+            return;
+        }
+        sync_timeout_flush = true;
+    } else if (feed.sync_output_since_ms != null) {
+        feed.sync_output_since_ms = null;
+        flush_sync = true;
+    }
+    if (!entry.text.canPublish() or (!requested and !flush_sync and feed.last_publish_ms != 0 and now -% feed.last_publish_ms < FeedBridge.min_publish_interval_ms)) {
         feed.republish_pending = true;
         return;
     }
-    const value = entry.controller.?.copyProjection(entry.handle, std.heap.page_allocator) catch |err| {
+    var value = entry.controller.?.copyProjection(entry.handle, frame_alloc) catch |err| {
         entry.snapshot_error = @errorName(err);
         return;
     };
-    if (entry.projection) |*old| old.deinit(std.heap.page_allocator);
+    const out_seq = entry.controller.?.status().output_sequence;
+    value.output_sequence = out_seq;
+    value.theme_revision = entry.applied_theme_revision;
+    if (structured) {
+        const generation = entry.text.publishOwnedProjection(value, entry.geometry.revision) catch |err| {
+            value.deinit(frame_alloc);
+            feed.republish_pending = true;
+            entry.snapshot_error = @errorName(err);
+            return;
+        };
+        entry.projection_output_sequence = out_seq;
+        entry.projection_geometry_revision = entry.geometry.revision;
+        entry.projection_theme_revision = entry.applied_theme_revision;
+        entry.projection_version = value.version;
+        entry.projection_at_prompt = value.at_prompt;
+        if (value.at_prompt and !entry.first_prompt_seen) {
+            entry.first_prompt_seen = true;
+            if (entry.vt) |*vt| vt.setQuietHold(false, 500);
+        }
+        if (entry.projection) |*old| {
+            old.deinit(frame_alloc);
+            entry.projection = null;
+        }
+        entry.projection_published = true;
+        while (feed.publication_lock.swap(true, .acquire)) std.atomic.spinLoopHint();
+        feed.publication = .{ .text_generation = generation, .output_sequence = out_seq, .activity_sequence = value.activity_sequence orelse scalar.activity_sequence, .vt_version = value.version };
+        feed.publication_lock.store(false, .release);
+        entry.text.timing.published(out_seq);
+        feed.last_publish_ms = now;
+        if (sync_timeout_flush) feed.sync_output_since_ms = now;
+        feed.republish_pending = false;
+        entry.snapshot_error = null;
+        return;
+    }
+    if (entry.projection) |*old| old.deinit(frame_alloc);
     entry.projection = value;
-    entry.projection_output_sequence = entry.controller.?.status().output_sequence;
+    entry.projection_output_sequence = out_seq;
     entry.projection_geometry_revision = entry.geometry.revision;
     entry.projection_theme_revision = entry.applied_theme_revision;
+    entry.projection_version = value.version;
+    entry.projection_at_prompt = value.at_prompt;
+    if (value.at_prompt and !entry.first_prompt_seen) {
+        entry.first_prompt_seen = true;
+        if (entry.vt) |*vt| vt.setQuietHold(false, 500);
+    }
+    entry.projection_published = true;
+    if (sync_timeout_flush) feed.sync_output_since_ms = now;
     feed.publishProjection(&entry.projection.?, now) catch |err| {
         feed.republish_pending = true;
         entry.snapshot_error = @errorName(err);
@@ -1896,6 +2029,7 @@ fn registerNativeAiSubmission(entry: *Entry) void {
     // An unsuccessful registration remains unknown. Retrying after the real
     // C event could attribute a later manual command with identical text.
     entry.ai_registered_execution = id;
+    vt.clearQuietActivity();
     vt.registerAiSubmission(id, command) catch return;
 }
 

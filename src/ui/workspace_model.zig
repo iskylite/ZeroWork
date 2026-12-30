@@ -216,6 +216,10 @@ pub const Model = struct {
         if (tab.details.len > 0) self.allocator.free(tab.details);
         tab.details = owned;
     }
+    pub fn setTabName(self: *Model, id: TabId, raw: []const u8) !void {
+        const tab = &self.tabs.items[self.indexOf(id) orelse return error.TabClosed];
+        try tab.setName(raw);
+    }
     pub fn activate(self: *Model, id: TabId) !void {
         const index = self.indexOf(id) orelse return error.TabClosed;
         if (self.tabs.items[index].container) |parent| return self.activate(parent);
@@ -346,6 +350,64 @@ pub const Model = struct {
             if (self.active) |active| self.touchRecent(active);
         }
     }
+    /// Replaces a group tab in-place with its detached member tabs.
+    /// Background dissolutions preserve `self.active`.
+    pub fn replaceGroupWithMembers(self: *Model, group_tab: TabId, group_owner: Owner, members: []const TabId, activate_member: ?TabId) !void {
+        const group_index = self.indexOf(group_tab) orelse return error.TabClosed;
+        if (!std.meta.eql(self.tabs.items[group_index].owner, group_owner)) return error.StaleOwner;
+        if (self.order_revision == std.math.maxInt(u64)) return error.RevisionExhausted;
+        const was_active = self.active == group_tab;
+        const group_recent_index = std.mem.indexOfScalar(TabId, self.recent.items, group_tab);
+        for (self.tabs.items) |*tab| if (tab.container == group_tab) {
+            tab.container = null;
+        };
+        var insert_at = group_index;
+        for (members) |member_id| {
+            if (member_id == group_tab) continue;
+            const at = self.indexOf(member_id) orelse continue;
+            if (self.tabs.items[at].container != null) continue;
+            if (at == insert_at) {
+                insert_at += 1;
+                continue;
+            }
+            const moved = self.tabs.orderedRemove(at);
+            if (at < insert_at) insert_at -= 1;
+            self.tabs.insertAssumeCapacity(insert_at, moved);
+            insert_at += 1;
+        }
+        const remove_index = self.indexOf(group_tab) orelse return error.TabClosed;
+        const removed = self.tabs.orderedRemove(remove_index);
+        if (group_recent_index) |recent_index| _ = self.recent.orderedRemove(recent_index);
+        if (removed.details.len > 0) self.allocator.free(removed.details);
+        self.order_revision += 1;
+        self.recent_cursor = null;
+        self.recent_cycle.clearRetainingCapacity();
+        if (was_active) {
+            self.active = null;
+            if (activate_member) |target| {
+                if (self.visibleIndexOf(target) != null) self.active = target;
+            }
+            if (self.active == null and self.tabs.items.len > 0) {
+                const start = @min(remove_index, self.tabs.items.len - 1);
+                for (0..self.tabs.items.len) |offset| {
+                    const at = (start + offset) % self.tabs.items.len;
+                    if (self.tabs.items[at].container == null) {
+                        self.active = self.tabs.items[at].id;
+                        break;
+                    }
+                }
+            }
+            if (self.active) |active| self.touchRecent(active);
+        } else if (activate_member) |target| {
+            if (self.visibleIndexOf(target) != null) {
+                if (std.mem.indexOfScalar(TabId, self.recent.items, target)) |old_recent| {
+                    _ = self.recent.orderedRemove(old_recent);
+                    const slot = @min(group_recent_index orelse self.recent.items.len, self.recent.items.len);
+                    self.recent.insertAssumeCapacity(slot, target);
+                }
+            }
+        }
+    }
     pub fn beginDrag(self: *Model) !void {
         if (self.dragging) return error.DragInProgress;
         try self.drag_order.ensureTotalCapacity(self.allocator, self.tabs.items.len);
@@ -361,6 +423,15 @@ pub const Model = struct {
         const tab = self.tabs.orderedRemove(from);
         self.tabs.insertAssumeCapacity(to, tab);
         self.order_revision += 1;
+    }
+    pub fn moveTabToVisibleIndex(self: *Model, id: TabId, visible_index: usize) !void {
+        const from = self.indexOf(id) orelse return error.TabClosed;
+        if (self.tabs.items[from].container != null) return;
+        const count = self.visibleCount();
+        if (count == 0) return;
+        const clamped = @min(visible_index, count - 1);
+        const target_index = self.visibleAt(clamped) orelse return;
+        try self.moveTab(id, target_index);
     }
     pub fn endDrag(self: *Model, cancel: bool) !void {
         if (!self.dragging) return;
@@ -612,4 +683,68 @@ test "group created sessions have one visible entry and recover their own tab wh
     try model.completeClose(group, .{ .group = .{ .id = @fromBackingInt(7) } });
     try std.testing.expectEqual(@as(?TabId, null), model.tabs.items[model.indexOf(created).?].container);
     try std.testing.expect(model.isCurrentTarget(.{ .tab = created, .owner = session(3) }));
+}
+
+test "replaceGroupWithMembers replaces group in place and preserves background active tab" {
+    var model = testModel();
+    defer model.deinit();
+    const first: TabId = @fromBackingInt(1);
+    const group: TabId = @fromBackingInt(2);
+    const last: TabId = @fromBackingInt(3);
+    const m1: TabId = @fromBackingInt(4);
+    const m2: TabId = @fromBackingInt(5);
+    const group_owner: Owner = .{ .group = .{ .id = @fromBackingInt(7) } };
+    try model.append(first, session(1), "first");
+    try model.append(group, group_owner, "group");
+    try model.append(last, session(3), "last");
+    try model.appendBackground(m1, session(4), "m1");
+    try model.appendBackground(m2, session(5), "m2");
+    try model.setContainer(m1, group);
+    try model.setContainer(m2, group);
+    try model.activate(group);
+    try model.replaceGroupWithMembers(group, group_owner, &.{ m1, m2 }, m2);
+    try std.testing.expectEqualSlices(TabId, &.{ first, m1, m2, last }, &.{
+        model.tabs.items[0].id,
+        model.tabs.items[1].id,
+        model.tabs.items[2].id,
+        model.tabs.items[3].id,
+    });
+    try std.testing.expectEqual(@as(?TabId, m2), model.active);
+    try std.testing.expectEqual(@as(?TabId, null), model.tabs.items[1].container);
+    try std.testing.expectEqual(@as(?TabId, null), model.tabs.items[2].container);
+
+    const bg_group: TabId = @fromBackingInt(6);
+    const bg_owner: Owner = .{ .group = .{ .id = @fromBackingInt(8) } };
+    const solo: TabId = @fromBackingInt(7);
+    try model.appendBackground(bg_group, bg_owner, "bg");
+    try model.appendBackground(solo, session(7), "solo");
+    try model.setContainer(solo, bg_group);
+    try model.moveTab(bg_group, 0);
+    try model.activate(first);
+    try model.replaceGroupWithMembers(bg_group, bg_owner, &.{solo}, solo);
+    try std.testing.expectEqual(solo, model.tabs.items[0].id);
+    try std.testing.expectEqual(@as(?TabId, first), model.active);
+    try std.testing.expectEqual(@as(?TabId, null), model.tabs.items[0].container);
+}
+
+test "moveTabToVisibleIndex ignores hidden container members and reorders visible tabs" {
+    var model = testModel();
+    defer model.deinit();
+    const a: TabId = @fromBackingInt(1);
+    const b: TabId = @fromBackingInt(2);
+    const g: TabId = @fromBackingInt(3);
+    const c: TabId = @fromBackingInt(4);
+    try model.append(a, session(1), "a");
+    try model.append(b, session(2), "b");
+    try model.append(g, .{ .group = .{ .id = @fromBackingInt(9) } }, "g");
+    try model.append(c, session(4), "c");
+    try model.setContainer(b, g);
+    // Visible tabs: [a, g, c]
+    try model.moveTabToVisibleIndex(c, 0);
+    try std.testing.expectEqual(@as(usize, 0), model.visibleIndexOf(c).?);
+    try std.testing.expectEqual(@as(usize, 1), model.visibleIndexOf(a).?);
+    try std.testing.expectEqual(@as(usize, 2), model.visibleIndexOf(g).?);
+    // Hidden member stays unaffected.
+    try model.moveTabToVisibleIndex(b, 0);
+    try std.testing.expectEqual(@as(?TabId, g), model.tabs.items[model.indexOf(b).?].container);
 }

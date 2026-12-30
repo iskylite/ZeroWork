@@ -57,7 +57,7 @@ pub fn loadWithManifest(allocator: std.mem.Allocator, cast: []const u8, cancel: 
         if (cancel) |token| if (token.load(.acquire)) return error.Cancelled;
         if (std.mem.trim(u8, line, " \r\t").len == 0) continue;
         cast_line += 1;
-        command_replay.atLine(cast_line);
+        if (command_replay.atLine(cast_line)) adapter.resetForReconnect();
         const event = try std.json.parseFromSlice(std.json.Value, allocator, line, .{});
         defer event.deinit();
         if (event.value != .array or event.value.array.items.len != 3) return error.InvalidCast;
@@ -135,8 +135,9 @@ const CommandReplay = struct {
     generation: u64 = 1,
     generation_index: usize = 0,
     failure: ?anyerror = null,
-    fn atLine(self: *CommandReplay, line: u64) void {
-        const metadata = self.metadata orelse return;
+    fn atLine(self: *CommandReplay, line: u64) bool {
+        const previous = self.generation;
+        const metadata = self.metadata orelse return false;
         var sequence: u64 = 0;
         for (metadata.events) |event| if (event.cast_line == line) {
             sequence = event.sequence;
@@ -147,6 +148,7 @@ const CommandReplay = struct {
             self.generation_index += 1;
             self.generation = generations[self.generation_index].recording_generation;
         }
+        return self.generation != previous;
     }
     fn refreshLocations(self: *CommandReplay, adapter: *Adapter, allocator: std.mem.Allocator) !void {
         if (self.timeline.commands.items.len == 0) return;
@@ -354,4 +356,34 @@ test "command history replay separates reconnect generations and leaves old prov
         try std.testing.expectEqual(@import("../vt/snapshot.zig").CommandState.unknown, command.state);
         try std.testing.expect(command.start_ms == 0 and command.end_ms == null and command.elapsed_ms == null and command.exit_code == null and command.ai_execution_id == null);
     }
+}
+
+test "command history replay resets retained VT modes at reconnect generation boundary" {
+    const a = std.testing.allocator;
+    const Manifest = @import("../vt/recording_manifest.zig");
+    const cast = "{\"version\":2,\"width\":32,\"height\":4}\n[0,\"o\",\"first-line\\u001b[?1049h\\u001b[?25l\\u001b[?5h\\u001b[38;2;255\"]\n[1,\"o\",\"reconnected-ok\"]\n";
+    const metadata: Manifest.Manifest = .{
+        .archive_key = "11111111111111111111111111111111",
+        .recording_id = "22222222222222222222222222222222",
+        .source_kind = .ssh,
+        .started_ms = 100,
+        .recording = .{ .generations = &.{
+            .{ .recording_generation = 1, .session_id = 1, .session_generation = 1, .initial_cols = 32, .initial_rows = 4, .receive_time_origin = 0, .event_sequence_start = 1 },
+            .{ .recording_generation = 2, .session_id = 1, .session_generation = 2, .initial_cols = 32, .initial_rows = 4, .receive_time_origin = 1, .event_sequence_start = 2 },
+        } },
+        .events = &.{
+            .{ .sequence = 1, .raw_offset = 0, .raw_length = 1, .cast_line = 1, .kind = .output },
+            .{ .sequence = 2, .raw_offset = 1, .raw_length = 1, .cast_line = 2, .kind = .output },
+        },
+    };
+    var replay = try loadWithManifest(a, cast, null, .{}, metadata);
+    defer replay.deinit();
+    const latest = replay.latest().?;
+    try std.testing.expect(!latest.reverse_colors);
+    try std.testing.expect(latest.search != null);
+    try std.testing.expect(std.mem.indexOf(u8, latest.search.?.text, "first-line") != null);
+    try std.testing.expect(std.mem.indexOf(u8, latest.search.?.text, "reconnected-ok") != null);
+    const decoded_frame = frame.decode(latest.wire).?;
+    try std.testing.expect(std.mem.indexOf(u8, decoded_frame.text, "first-line") != null);
+    try std.testing.expect(std.mem.indexOf(u8, decoded_frame.text, "reconnected-ok") != null);
 }

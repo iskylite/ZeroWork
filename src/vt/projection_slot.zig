@@ -2,7 +2,8 @@
 //! allocation, projection, cloning and destruction never hold the handoff lock.
 const std = @import("std");
 const Projection = @import("snapshot.zig").Projection;
-const allocator = std.heap.page_allocator;
+pub const frame_allocator = std.heap.c_allocator;
+const allocator = frame_allocator;
 pub const Frame = struct {
     projection: Projection,
     geometry_revision: u64 = 1,

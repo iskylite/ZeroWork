@@ -35,10 +35,10 @@ pub fn chainScroll() ui.BoxStyle {
 pub fn chain(count: usize, available: f32) ui.BoxStyle {
     _ = count;
     _ = available;
-    return .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .gap = 0, .padding = ui.Padding.all(4), .background = theme.popupInset(), .border = .{ .radius = 9 }, .flex_shrink = 0 };
+    return .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .gap = 0, .padding = ui.Padding.all(4), .background = theme.popupInset(), .border = .{ .radius = theme.radius.inset_card, .width = 0, .color = ui.Color.TRANSPARENT }, .flex_shrink = 0 };
 }
 pub fn card(selected: bool) ui.BoxStyle {
-    return .{ .width = .fill(), .height = .{ .px = 36 }, .direction = .row, .align_items = .center, .padding = .{ .left = 10, .right = 10 }, .gap = 10, .background = if (selected) theme.popupSelection() else ui.Color.TRANSPARENT, .corner_radius = 6, .border = .{ .radius = 6, .width = 0 }, .flex_shrink = 0 };
+    return .{ .width = .fill(), .height = .{ .px = 36 }, .direction = .row, .align_items = .center, .padding = .{ .left = 10, .right = 10 }, .gap = 10, .background = if (selected) theme.popupSelection() else ui.Color.TRANSPARENT, .corner_radius = theme.radius.badge, .border = .{ .radius = theme.radius.badge, .width = 0, .color = ui.Color.TRANSPARENT }, .flex_shrink = 0 };
 }
 pub fn footer(compact: bool) ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .px = 54 }, .direction = .row, .align_items = .center, .gap = 8, .padding = .{ .left = if (compact) 18 else 20, .right = if (compact) 18 else 20, .top = 10, .bottom = 10 }, .background = ui.Color.TRANSPARENT, .outline = null, .flex_shrink = 0 };
@@ -67,22 +67,24 @@ pub fn icon(size: f32) ui.Style {
     return .{ .width = .{ .px = size }, .height = .{ .px = size }, .flex_shrink = 0 };
 }
 pub fn chip() ui.BoxStyle {
-    return .{ .width = .{ .fit = .{} }, .min_width = 68, .height = .{ .px = 20 }, .direction = .row, .padding = .{ .left = 0, .right = 0 }, .background = ui.Color.TRANSPARENT, .border = .{ .radius = 6 }, .align_items = .center, .justify = .center, .flex_shrink = 0 };
+    return .{ .width = .{ .fit = .{} }, .min_width = 68, .height = .{ .px = 20 }, .direction = .row, .padding = .{ .left = 0, .right = 0 }, .background = ui.Color.TRANSPARENT, .border = .{ .radius = theme.radius.badge, .width = 0, .color = ui.Color.TRANSPARENT }, .align_items = .center, .justify = .end, .flex_shrink = 0 };
 }
 pub fn attemptLabel() ui.BoxStyle {
     return .{ .width = .{ .fit = .{} }, .min_width = 64, .height = .{ .px = 16 }, .flex_shrink = 0 };
 }
 pub fn attemptText() ui.TextStyle {
-    var result = text(10.5, 500, false);
-    result.color = theme.current().fg_2;
+    var result = text(10.5, 400, false);
+    result.color = theme.current().fg_3;
+    result.text_align = .end;
     result.text_overflow = .clip;
     return result;
 }
 pub fn notice(failed: bool) ui.BoxStyle {
-    return .{ .width = .fill(), .height = .{ .fit = .{} }, .min_height = 66, .padding = .{ .left = 14, .right = 14, .top = 12, .bottom = 12 }, .gap = 4, .direction = .column, .background = if (failed) theme.states().feedback_danger else theme.states().feedback_info, .border = .{ .radius = 9 }, .flex_shrink = 0 };
+    const c = theme.current();
+    return .{ .width = .fill(), .height = .{ .fit = .{} }, .min_height = 66, .padding = .{ .left = 14, .right = 14, .top = 12, .bottom = 12 }, .gap = 4, .direction = .column, .background = if (failed) c.danger.withAlpha(24) else theme.popupInset(), .border = .{ .radius = theme.radius.inset_card, .width = 0, .color = ui.Color.TRANSPARENT }, .flex_shrink = 0 };
 }
 pub fn logs() ui.BoxStyle {
-    return .{ .width = .fill(), .height = .{ .px = 124 }, .background = theme.popupInset(), .border = .{ .radius = 9 }, .flex_shrink = 0, .overflow_hidden = true };
+    return .{ .width = .fill(), .height = .{ .px = 124 }, .background = theme.popupInset(), .border = .{ .radius = theme.radius.inset_card, .width = 0, .color = ui.Color.TRANSPARENT }, .flex_shrink = 0, .overflow_hidden = true };
 }
 pub fn logContent() ui.BoxStyle {
     var result = stack();
@@ -91,7 +93,8 @@ pub fn logContent() ui.BoxStyle {
     return result;
 }
 pub fn button(w: f32, h: f32, primary: bool) ui.BoxStyle {
-    return .{ .width = .{ .px = w }, .height = .{ .px = h }, .padding = .{}, .background = if (primary) theme.current().action_accent else theme.popupAction(), .corner_radius = 8, .border = .{ .radius = 8, .width = 0, .color = ui.Color.TRANSPARENT }, .align_items = .center, .justify = .center, .flex_shrink = 0 };
+    const c = theme.current();
+    return .{ .width = .{ .px = w }, .height = .{ .px = h }, .padding = .{}, .background = if (primary) c.action_accent else theme.popupAction(), .corner_radius = theme.radius.control, .border = .{ .radius = theme.radius.control, .width = 0, .color = ui.Color.TRANSPARENT }, .align_items = .center, .justify = .center, .flex_shrink = 0 };
 }
 pub fn focusRing() ui.FocusRingConfig {
     return .{ .color = ui.Color.TRANSPARENT, .width = 0, .offset = 0 };
@@ -106,9 +109,13 @@ pub fn actionHover(primary: bool, pressed: bool) ui.BoxStyle {
 pub fn iconButton(size: f32) ui.BoxStyle {
     var result = button(size, size, false);
     result.background = ui.Color.TRANSPARENT;
-    result.border = .{ .radius = 6, .width = 0, .color = ui.Color.TRANSPARENT };
-    result.corner_radius = 6;
+    result.border = .{ .radius = 8, .width = 0, .color = ui.Color.TRANSPARENT };
+    result.corner_radius = 8;
     return result;
+}
+pub fn headerIndicator(failed: bool) ui.BoxStyle {
+    const tone = if (failed) theme.current().danger else theme.current().accent;
+    return .{ .width = .{ .px = 28 }, .height = .{ .px = 28 }, .align_items = .center, .justify = .center, .background = tone.withAlpha(24), .border = .{ .radius = 14, .width = 0, .color = ui.Color.TRANSPARENT }, .flex_shrink = 0 };
 }
 pub fn actionText(primary: bool) ui.TextStyle {
     var result = text(12, 500, false);
@@ -123,21 +130,26 @@ pub fn authentication() ui.BoxStyle {
 
 // Target identity and state stay separate from the current phase.
 pub fn identity() ui.BoxStyle {
-    return .{ .width = .fill(), .height = .{ .fit = .{} }, .min_width = 0, .flex = 1, .direction = .row, .align_items = .end, .gap = 8 };
+    return .{ .width = .fill(), .height = .{ .fit = .{} }, .min_width = 0, .flex = 1, .direction = .row, .align_items = .center, .gap = 8 };
 }
 pub fn targetTitle() ui.TextStyle {
-    var result = text(18, 600, false);
-    result.line_height = 26.0 / 18.0;
+    var result = text(17, 600, false);
+    result.line_height = 24.0 / 17.0;
     return result;
 }
 pub fn stateBadge(failed: bool) ui.BoxStyle {
-    return .{ .width = .{ .fit = .{} }, .height = .{ .px = 24 }, .padding = .{ .left = 8, .right = 8 }, .align_items = .center, .justify = .center, .background = (if (failed) theme.current().danger else theme.current().accent).withAlpha(23), .border = .{ .radius = 6 }, .flex_shrink = 0 };
+    const tone = if (failed) theme.current().danger else theme.current().accent;
+    return .{ .width = .{ .fit = .{} }, .height = .{ .px = 22 }, .direction = .row, .gap = 5, .padding = .{ .left = 9, .right = 9 }, .align_items = .center, .justify = .center, .background = tone.withAlpha(26), .border = .{ .radius = 11, .width = 0, .color = ui.Color.TRANSPARENT }, .flex_shrink = 0 };
+}
+pub fn stateDot(failed: bool) ui.BoxStyle {
+    const tone = if (failed) theme.current().danger else theme.current().accent;
+    return .{ .width = .{ .px = 6 }, .height = .{ .px = 6 }, .background = tone, .border = .{ .radius = 3 }, .flex_shrink = 0 };
 }
 pub fn disclosure() ui.BoxStyle {
-    return .{ .width = .{ .px = 112 }, .height = .{ .px = 28 }, .direction = .row, .align_items = .center, .justify = .start, .padding = .{ .left = 4, .right = 4 }, .gap = 6, .background = ui.Color.TRANSPARENT, .border = .{ .radius = 6 }, .flex_shrink = 0 };
+    return .{ .width = .{ .px = 112 }, .height = .{ .px = 28 }, .direction = .row, .align_items = .center, .justify = .start, .padding = .{ .left = 6, .right = 6 }, .gap = 6, .background = ui.Color.TRANSPARENT, .border = .{ .radius = 7 }, .flex_shrink = 0 };
 }
 pub fn copyButton() ui.BoxStyle {
-    return .{ .width = .{ .px = 96 }, .height = .{ .px = 28 }, .direction = .row, .align_items = .center, .justify = .center, .gap = 6, .padding = .ZERO, .background = ui.Color.TRANSPARENT, .border = .{ .radius = 6 }, .flex_shrink = 0 };
+    return .{ .width = .{ .px = 96 }, .height = .{ .px = 28 }, .direction = .row, .align_items = .center, .justify = .center, .gap = 6, .padding = .ZERO, .background = ui.Color.TRANSPARENT, .border = .{ .radius = 7 }, .flex_shrink = 0 };
 }
 
 pub fn logRow() ui.BoxStyle {

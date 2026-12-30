@@ -1385,7 +1385,9 @@ pub const Node = struct {
                 return;
             }
         }
-        self.style.border.setUniformWidth(width);
+        const clamped = @max(@as(f32, 0), width);
+        if (self.style.border.isUniformWidth() and @abs(self.style.border.width - clamped) <= 0.0001) return;
+        self.style.border.setUniformWidth(clamped);
         self.markLayoutDirty();
     }
 
@@ -1577,6 +1579,7 @@ pub const Node = struct {
                 return;
             }
         }
+        if (types.Color.eql(cur.color, color)) return;
         var tp = cur;
         tp.color = color;
         self.setText(tp);

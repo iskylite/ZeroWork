@@ -32,6 +32,16 @@ pub fn summary(tokens: *const ui.ThemeTokens) ui.TextStyle {
     style.text_overflow = .ellipsis;
     return style;
 }
+pub fn summaryWarning(tokens: *const ui.ThemeTokens) ui.TextStyle {
+    var style = summary(tokens);
+    style.color = theme.patchInk(theme.current().warn_ink, &.{theme.popupAction()});
+    return style;
+}
+pub fn summaryDanger(tokens: *const ui.ThemeTokens) ui.TextStyle {
+    var style = summary(tokens);
+    style.color = theme.patchInk(theme.current().danger_ink, &.{theme.popupAction()});
+    return style;
+}
 pub fn warning(tokens: *const ui.ThemeTokens) ui.TextStyle {
     var style = text(tokens);
     style.color = theme.patchInk(theme.current().warn_ink, &.{theme.popupAction()});

@@ -1,0 +1,2551 @@
+<?xml version='1.0' encoding='utf-8'?>
+<svg xmlns="http://www.w3.org/2000/svg" width="3436" height="3874" viewBox="0 0 3436 3874" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif"><defs><style>
+.p0_tag_text { font-family:-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; fill:#2D5E1E }
+
+.p0_title { font-size:15px; font-weight:600 }
+
+.p0_section { font-size:14px; font-weight:600 }
+
+.p0_label { font-size:12px; fill:#546050 }
+
+.p0_control { font-size:13px; font-weight:550 }
+
+.p0_mono { font-family:"SF Mono", Menlo, Consolas, monospace }
+
+.p0_strong-ink { fill:#FAFDF7 }
+
+.p0_accent-ink { fill:#3E7B27 }
+
+.p0_muted-ink { fill:#1F291E }
+
+.p0_card { fill:#F8FBF5 }
+
+.p0_input { fill:#DCE9D5 }
+
+.p1_tag_text { font-family:-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; fill:#2D5E1E }
+
+.p1_title { font-size:15px; font-weight:600 }
+
+.p1_section { font-size:14px; font-weight:600 }
+
+.p1_label { font-size:12px; fill:#546050 }
+
+.p1_control { font-size:13px; font-weight:550 }
+
+.p1_mono { font-family:"SF Mono", Menlo, Consolas, monospace }
+
+.p1_strong-ink { fill:#FAFDF7 }
+
+.p1_accent-ink { fill:#3E7B27 }
+
+.p1_muted-ink { fill:#1F291E }
+
+.p1_card { fill:#F8FBF5 }
+
+.p1_input { fill:#DCE9D5 }
+
+.p2_tag_text { font-family:-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Helvetica Neue', sans-serif; fill:#2D5E1E }
+
+.p2_title { font-size:15px; font-weight:650 }
+
+.p2_label { font-size:13px; font-weight:600 }
+
+.p2_secondary { font-size:12px; fill:#1F291E }
+
+.p2_role { font-size:10px; font-weight:500; fill:#546050 }
+
+.p2_host-name { font-size:13px; font-weight:600 }
+
+.p2_accent { fill:#3E7B27 }
+
+.p2_address { font-family:'JetBrains Mono', 'SF Mono', Menlo, monospace; font-size:10.5px; fill:#546050 }
+
+.p2_step-label { font-size:12px; fill:#546050 }
+
+.p2_step-current { font-size:13px; font-weight:550; fill:#3E7B27 }
+
+.p2_icon { fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round }
+
+.p2_route-arrow { fill:none; stroke:#546050; stroke-width:1.35; stroke-linecap:round; stroke-linejoin:round }
+
+.p3_tag_text { font-family:-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Helvetica Neue', sans-serif; fill:#2D5E1E }
+
+.p3_title { font-size:15px; font-weight:650 }
+
+.p3_label { font-size:13px; font-weight:600 }
+
+.p3_secondary { font-size:12px; fill:#1F291E }
+
+.p3_role { font-size:10px; font-weight:500; fill:#546050 }
+
+.p3_host-name { font-size:13px; font-weight:600 }
+
+.p3_accent { fill:#3E7B27 }
+
+.p3_address { font-family:'JetBrains Mono', 'SF Mono', Menlo, monospace; font-size:10.5px; fill:#546050 }
+
+.p3_step-label { font-size:12px; fill:#546050 }
+
+.p3_step-current { font-size:13px; font-weight:550; fill:#3E7B27 }
+
+.p3_icon { fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round }
+
+.p3_route-arrow { fill:none; stroke:#546050; stroke-width:1.35; stroke-linecap:round; stroke-linejoin:round }
+
+.p4_tag_text { font-family:-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Helvetica Neue', sans-serif; fill:#2D5E1E }
+
+.p4_title { font-size:15px; font-weight:650 }
+
+.p4_label { font-size:13px; font-weight:600 }
+
+.p4_secondary { font-size:12px; fill:#1F291E }
+
+.p4_role { font-size:10px; font-weight:500; fill:#546050 }
+
+.p4_host-name { font-size:13px; font-weight:600 }
+
+.p4_accent { fill:#3E7B27 }
+
+.p4_address { font-family:'JetBrains Mono', 'SF Mono', Menlo, monospace; font-size:10.5px; fill:#546050 }
+
+.p4_step-label { font-size:12px; fill:#546050 }
+
+.p4_step-current { font-size:13px; font-weight:550; fill:#3E7B27 }
+
+.p4_icon { fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round }
+
+.p4_route-arrow { fill:none; stroke:#546050; stroke-width:1.35; stroke-linecap:round; stroke-linejoin:round }
+
+.p5_tag_text { font-family:-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; fill:#2D5E1E }
+
+.p5_title { font-size:15px; font-weight:600 }
+
+.p5_host { font-size:22px; font-weight:650; letter-spacing:-.35px }
+
+.p5_section { font-size:14px; font-weight:600 }
+
+.p5_value { font-size:13px; font-weight:550 }
+
+.p5_label { font-size:12px; fill:#546050 }
+
+.p5_action { font-size:12px; font-weight:550; fill:#3E7B27 }
+
+.p5_control { font-size:13px; font-weight:550 }
+
+.p5_mono { font-family:"SF Mono", Menlo, Consolas, monospace }
+
+.p5_strong-ink { fill:#FAFDF7 }
+
+.p5_accent-ink { fill:#3E7B27 }
+
+.p5_muted-ink { fill:#1F291E }
+
+.p6_tag_text { font-family:-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; fill:#2D5E1E }
+
+.p6_title { font-size:15px; font-weight:600 }
+
+.p6_host { font-size:22px; font-weight:650; letter-spacing:-.35px }
+
+.p6_section { font-size:14px; font-weight:600 }
+
+.p6_value { font-size:13px; font-weight:550 }
+
+.p6_label { font-size:12px; fill:#546050 }
+
+.p6_action { font-size:12px; font-weight:550; fill:#3E7B27 }
+
+.p6_control { font-size:13px; font-weight:550 }
+
+.p6_mono { font-family:"SF Mono", Menlo, Consolas, monospace }
+
+.p6_strong-ink { fill:#FAFDF7 }
+
+.p6_accent-ink { fill:#3E7B27 }
+
+.p6_muted-ink { fill:#1F291E }
+
+.p7_tag_text { font-family:-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; fill:#2D5E1E }
+
+.p7_title { font-size:15px; font-weight:600 }
+
+.p7_host { font-size:22px; font-weight:650; letter-spacing:-.35px }
+
+.p7_section { font-size:14px; font-weight:600 }
+
+.p7_value { font-size:13px; font-weight:550 }
+
+.p7_label { font-size:12px; fill:#546050 }
+
+.p7_action { font-size:12px; font-weight:550; fill:#3E7B27 }
+
+.p7_control { font-size:13px; font-weight:550 }
+
+.p7_mono { font-family:"SF Mono", Menlo, Consolas, monospace }
+
+.p7_strong-ink { fill:#FAFDF7 }
+
+.p7_accent-ink { fill:#3E7B27 }
+
+.p7_muted-ink { fill:#1F291E }
+
+.p7_success { font-size:13px; font-weight:550; fill:#3E7B27 }
+
+.p7_error { font-size:13px; font-weight:600; fill:#E0443E }
+
+.p7_error-action { font-size:12px; font-weight:600; fill:#E0443E }
+
+.p8_tag_text { font-family:-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; fill:#2D5E1E }
+
+.p8_title { font-size:15px; font-weight:600 }
+
+.p8_host { font-size:22px; font-weight:650; letter-spacing:-.35px }
+
+.p8_section { font-size:14px; font-weight:600 }
+
+.p8_value { font-size:13px; font-weight:550 }
+
+.p8_label { font-size:12px; fill:#546050 }
+
+.p8_action { font-size:12px; font-weight:550; fill:#3E7B27 }
+
+.p8_control { font-size:13px; font-weight:550 }
+
+.p8_mono { font-family:"SF Mono", Menlo, Consolas, monospace }
+
+.p8_strong-ink { fill:#FAFDF7 }
+
+.p8_accent-ink { fill:#3E7B27 }
+
+.p8_muted-ink { fill:#1F291E }
+
+.p8_error { font-size:13px; font-weight:600; fill:#E0443E }
+
+.p8_error-action { font-size:12px; font-weight:600; fill:#E0443E }
+
+.p9_tag_text { font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif }
+
+.p9_mono { font-family:"SF Mono",Menlo,monospace }
+
+.p10_tag_text { font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif }
+
+.p10_mono { font-family:"SF Mono",Menlo,monospace }
+
+.p11_tag_text { font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif }
+
+.p11_mono { font-family:"SF Mono",Menlo,monospace }
+
+.p12_tag_text { font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif }
+
+.p12_mono { font-family:"SF Mono",Menlo,monospace }
+
+.p13_tag_text { font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif }
+
+.p13_mono { font-family:"SF Mono",Menlo,monospace }
+
+.p14_tag_text { font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif }
+
+.p14_mono { font-family:"SF Mono",Menlo,monospace }
+
+</style></defs><rect x="0" y="0" width="3436" height="3874" fill="#ECEFE9" /><g id="panel_docs_UI_V4_connection-wizard_ssh-identity"><svg id="p0_root" width="824" height="508" viewBox="0 0 824 508" overflow="hidden" fill="none" x="48" y="48">
+  <title id="p0_title">编辑 SSH 连接 · 连接与认证</title>
+  <defs>
+    <filter id="p0_dialog-shadow" x="-12%" y="-12%" width="124%" height="134%">
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#1A2218" flood-opacity="0.10" />
+    </filter>
+    <clipPath id="p0_dialog-corners">
+      <rect x="32" y="24" width="760" height="460" rx="14" />
+    </clipPath>
+    
+    <symbol id="p0_plug" viewBox="0 0 24 24">
+      <path d="M12 22v-5M15 8V2M17 8a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1zM9 8V2" />
+    </symbol>
+    <symbol id="p0_terminal" viewBox="0 0 24 24">
+      <path d="M12 19h8M4 17l6-6-6-6" />
+    </symbol>
+    <symbol id="p0_close" viewBox="0 0 24 24">
+      <path d="M18 6 6 18M6 6l12 12" />
+    </symbol>
+    <symbol id="p0_chevron-down" viewBox="0 0 24 24">
+      <path d="m6 9 6 6 6-6" />
+    </symbol>
+    <symbol id="p0_chevron-right" viewBox="0 0 24 24">
+      <path d="m9 18 6-6-6-6" />
+    </symbol>
+    <symbol id="p0_eye" viewBox="0 0 24 24">
+      <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" />
+      <circle cx="12" cy="12" r="3" />
+    </symbol>
+    <symbol id="p0_check" viewBox="0 0 24 24">
+      <path d="M20 6 9 17l-5-5" />
+    </symbol>
+    <symbol id="p0_arrow-right" viewBox="0 0 24 24">
+      <path d="M5 12h14m-7-7 7 7-7 7" />
+    </symbol>
+  </defs>
+
+  <rect id="p0_backdrop" width="824" height="508" fill="#F0F4EB" />
+  <rect x="32" y="24" width="760" height="460" rx="14" fill="#FAFDF7" filter="url(#p0_dialog-shadow)" />
+  <g id="p0_connection-dialog" clip-path="url(#p0_dialog-corners)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <g id="p0_dialog-header">
+      <use href="#p0_plug" x="55" y="42" width="16" height="16" stroke="#3E7B27" />
+      <text class="p0_tag_text p0_title" x="80" y="55">编辑连接</text>
+      <g id="p0_protocol-selector">
+        <rect x="157" y="35" width="90" height="30" rx="7" fill="#F8FBF5" />
+        <use href="#p0_terminal" x="168" y="43" width="14" height="14" stroke="#546050" />
+        <text class="p0_tag_text p0_control" x="188" y="55">SSH</text>
+        <use href="#p0_chevron-down" x="224" y="44" width="12" height="12" stroke="#546050" />
+      </g>
+      <use id="p0_close-dialog" href="#p0_close" x="752" y="42" width="16" height="16" stroke="#1F291E" />
+    </g>
+
+    <g id="p0_wizard-steps">
+      <rect x="56" y="84" width="712" height="36" rx="9" fill="#FAFDF7" />
+      <g id="p0_current-step">
+        <rect x="59" y="87" width="233" height="30" rx="7" fill="#DCE9D5" />
+        <circle cx="136" cy="102" r="9" fill="#3E7B27" />
+        <text class="p0_tag_text p0_control p0_strong-ink" x="136" y="106.5" text-anchor="middle">1</text>
+        <text class="p0_tag_text p0_control p0_accent-ink" x="153" y="106.5">连接与认证</text>
+      </g>
+      <g id="p0_route-step">
+        <circle cx="384" cy="102" r="9" fill="#DCE9D5" />
+        <text class="p0_tag_text p0_label" x="384" y="106.5" text-anchor="middle">2</text>
+        <text class="p0_tag_text p0_label" x="401" y="106.5">连接路径</text>
+      </g>
+      <g id="p0_review-step">
+        <circle cx="613" cy="102" r="9" fill="#DCE9D5" />
+        <text class="p0_tag_text p0_label" x="613" y="106.5" text-anchor="middle">3</text>
+        <text class="p0_tag_text p0_label" x="630" y="106.5">核对与测试</text>
+      </g>
+    </g>
+
+    <g id="p0_connection-info">
+      <rect class="p0_card" x="56" y="132" width="348" height="238" rx="10" />
+      <text class="p0_tag_text p0_section" x="72" y="162">连接信息</text>
+      <g id="p0_copy-from-host">
+        <rect x="272" y="144" width="116" height="26" rx="7" fill="#DCE9D5" />
+        <text class="p0_tag_text p0_label p0_accent-ink" x="330" y="161.5" text-anchor="middle">从已有主机复制</text>
+      </g>
+      <g id="p0_connection-name">
+        <text class="p0_tag_text p0_label" x="72" y="192">连接名称</text>
+        <rect class="p0_input" x="72" y="199" width="316" height="34" rx="8" />
+        <text class="p0_tag_text p0_control" x="84" y="221">Demo-ScaleOS</text>
+      </g>
+      <g id="p0_host-address">
+        <text class="p0_tag_text p0_label" x="72" y="252">主机地址</text>
+        <rect class="p0_input" x="72" y="259" width="228" height="34" rx="8" />
+        <text class="p0_tag_text p0_control p0_mono" x="84" y="281">192.0.2.33</text>
+      </g>
+      <g id="p0_host-port">
+        <text class="p0_tag_text p0_label" x="312" y="252">端口</text>
+        <rect class="p0_input" x="312" y="259" width="76" height="34" rx="8" />
+        <text class="p0_tag_text p0_control p0_mono" x="324" y="281">22</text>
+      </g>
+      <g id="p0_asset-group">
+        <text class="p0_tag_text p0_label" x="72" y="312">资产分组</text>
+        <rect class="p0_input" x="72" y="319" width="316" height="34" rx="8" />
+        <text class="p0_tag_text p0_label" x="84" y="341">未分组，可输入新分组</text>
+        <use href="#p0_chevron-down" x="362" y="329" width="14" height="14" stroke="#546050" />
+      </g>
+    </g>
+
+    <g id="p0_authentication">
+      <rect class="p0_card" x="420" y="132" width="348" height="238" rx="10" />
+      <text class="p0_tag_text p0_section" x="436" y="162">认证</text>
+      <g id="p0_username">
+        <text class="p0_tag_text p0_label" x="436" y="192">用户名</text>
+        <rect class="p0_input" x="436" y="199" width="316" height="34" rx="8" />
+        <text class="p0_tag_text p0_control p0_mono" x="448" y="221">root</text>
+      </g>
+      <g id="p0_auth-method">
+        <text class="p0_tag_text p0_label" x="436" y="252">认证方式</text>
+        <g id="p0_password-method">
+          <rect x="436" y="259" width="76" height="34" rx="8" fill="#DCE9D5" />
+          <circle cx="453" cy="276" r="6" fill="#3E7B27" />
+          <circle cx="453" cy="276" r="2.5" fill="#DCE9D5" />
+          <text class="p0_tag_text p0_control p0_accent-ink" x="466" y="281">密码</text>
+        </g>
+        <g id="p0_key-method">
+          <circle cx="538" cy="276" r="5.5" stroke="#546050" stroke-width="1.25" />
+          <text class="p0_tag_text p0_control p0_muted-ink" x="551" y="281">私钥文件</text>
+        </g>
+        <g id="p0_agent-method">
+          <circle cx="637" cy="276" r="5.5" stroke="#546050" stroke-width="1.25" />
+          <text class="p0_tag_text p0_control p0_muted-ink" x="650" y="281">SSH Agent</text>
+        </g>
+      </g>
+      <g id="p0_password">
+        <text class="p0_tag_text p0_label" x="436" y="312">密码</text>
+        <rect class="p0_input" x="436" y="319" width="224" height="34" rx="8" />
+        <text class="p0_tag_text p0_control p0_mono" x="448" y="341">••••••••</text>
+        <use id="p0_reveal-password" href="#p0_eye" x="632" y="328" width="16" height="16" stroke="#546050" aria-label="查看密码" />
+      </g>
+      <g id="p0_remember-password">
+        <rect x="676" y="329" width="14" height="14" rx="4" fill="#3E7B27" />
+        <use href="#p0_check" x="677" y="330" width="12" height="12" stroke="#D7DDD0" stroke-width="2.5" />
+        <text class="p0_tag_text p0_label p0_muted-ink" x="698" y="341">保存密码</text>
+      </g>
+    </g>
+
+    <g id="p0_advanced-options">
+      <use href="#p0_chevron-right" x="56" y="390" width="14" height="14" stroke="#546050" />
+      <text class="p0_tag_text p0_control p0_muted-ink" x="78" y="402">高级选项</text>
+    </g>
+
+    <g id="p0_dialog-footer">
+      <rect x="32" y="424" width="760" height="60" fill="#DCE9D5" />
+      <text id="p0_cancel" class="p0_tag_text p0_control p0_muted-ink" x="69" y="459">取消</text>
+      <g id="p0_next-step">
+        <rect x="674" y="437" width="94" height="34" rx="8" fill="#3E7B27" />
+        <text class="p0_tag_text p0_control p0_strong-ink" x="690" y="459" style="fill:#FFFFFF" fill="#FFFFFF">下一步</text>
+        <use href="#p0_arrow-right" x="738" y="447" width="14" height="14" stroke="#D7DDD0" />
+      </g>
+    </g>
+  </g>
+</svg><rect x="48" y="48" width="824" height="508" fill="none" stroke="#000000" stroke-opacity="0.08" stroke-width="1" /></g><g id="panel_docs_UI_V4_connection-wizard_ssh-identity-advanced"><svg id="p1_root" width="824" height="644" viewBox="0 0 824 644" overflow="hidden" fill="none" x="908" y="48">
+  <title id="p1_title">编辑 SSH 连接 · 连接与认证</title>
+  <defs>
+    <filter id="p1_dialog-shadow" x="-12%" y="-12%" width="124%" height="134%">
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#1A2218" flood-opacity="0.10" />
+    </filter>
+    <clipPath id="p1_dialog-corners">
+      <rect x="32" y="24" width="760" height="596" rx="14" />
+    </clipPath>
+    <clipPath id="p1_form-viewport">
+      <rect x="56" y="132" width="712" height="428" />
+    </clipPath>
+    
+    <symbol id="p1_plug" viewBox="0 0 24 24">
+      <path d="M12 22v-5M15 8V2M17 8a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1zM9 8V2" />
+    </symbol>
+    <symbol id="p1_terminal" viewBox="0 0 24 24">
+      <path d="M12 19h8M4 17l6-6-6-6" />
+    </symbol>
+    <symbol id="p1_close" viewBox="0 0 24 24">
+      <path d="M18 6 6 18M6 6l12 12" />
+    </symbol>
+    <symbol id="p1_chevron-down" viewBox="0 0 24 24">
+      <path d="m6 9 6 6 6-6" />
+    </symbol>
+    <symbol id="p1_info" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="10" />
+      <path d="M12 16v-4M12 8h.01" />
+    </symbol>
+    <symbol id="p1_eye" viewBox="0 0 24 24">
+      <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" />
+      <circle cx="12" cy="12" r="3" />
+    </symbol>
+    <symbol id="p1_check" viewBox="0 0 24 24">
+      <path d="M20 6 9 17l-5-5" />
+    </symbol>
+    <symbol id="p1_arrow-right" viewBox="0 0 24 24">
+      <path d="M5 12h14m-7-7 7 7-7 7" />
+    </symbol>
+  </defs>
+
+  <rect id="p1_backdrop" width="824" height="644" fill="#F0F4EB" />
+  <rect x="32" y="24" width="760" height="596" rx="14" fill="#FAFDF7" filter="url(#p1_dialog-shadow)" />
+  <g id="p1_connection-dialog" clip-path="url(#p1_dialog-corners)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <g id="p1_dialog-header">
+      <use href="#p1_plug" x="55" y="42" width="16" height="16" stroke="#3E7B27" />
+      <text class="p1_tag_text p1_title" x="80" y="55">编辑连接</text>
+      <g id="p1_protocol-selector">
+        <rect x="157" y="35" width="90" height="30" rx="7" fill="#F8FBF5" />
+        <use href="#p1_terminal" x="168" y="43" width="14" height="14" stroke="#546050" />
+        <text class="p1_tag_text p1_control" x="188" y="55">SSH</text>
+        <use href="#p1_chevron-down" x="224" y="44" width="12" height="12" stroke="#546050" />
+      </g>
+      <use id="p1_close-dialog" href="#p1_close" x="752" y="42" width="16" height="16" stroke="#1F291E" />
+    </g>
+
+    <g id="p1_wizard-steps">
+      <rect x="56" y="84" width="712" height="36" rx="9" fill="#FAFDF7" />
+      <g id="p1_current-step">
+        <rect x="59" y="87" width="233" height="30" rx="7" fill="#DCE9D5" />
+        <circle cx="136" cy="102" r="9" fill="#3E7B27" />
+        <text class="p1_tag_text p1_control p1_strong-ink" x="136" y="106.5" text-anchor="middle">1</text>
+        <text class="p1_tag_text p1_control p1_accent-ink" x="153" y="106.5">连接与认证</text>
+      </g>
+      <g id="p1_route-step">
+        <circle cx="384" cy="102" r="9" fill="#DCE9D5" />
+        <text class="p1_tag_text p1_label" x="384" y="106.5" text-anchor="middle">2</text>
+        <text class="p1_tag_text p1_label" x="401" y="106.5">连接路径</text>
+      </g>
+      <g id="p1_review-step">
+        <circle cx="613" cy="102" r="9" fill="#DCE9D5" />
+        <text class="p1_tag_text p1_label" x="613" y="106.5" text-anchor="middle">3</text>
+        <text class="p1_tag_text p1_label" x="630" y="106.5">核对与测试</text>
+      </g>
+    </g>
+
+    <g id="p1_form-scroll" clip-path="url(#p1_form-viewport)">
+      <g id="p1_form-content" transform="translate(0 -240)">
+        <g id="p1_connection-info">
+          <rect class="p1_card" x="56" y="132" width="348" height="238" rx="10" />
+          <text class="p1_tag_text p1_section" x="72" y="162">连接信息</text>
+          <g id="p1_copy-from-host">
+            <rect x="272" y="144" width="116" height="26" rx="7" fill="#DCE9D5" />
+            <text class="p1_tag_text p1_label p1_accent-ink" x="330" y="161.5" text-anchor="middle">从已有主机复制</text>
+          </g>
+          <g id="p1_connection-name">
+            <text class="p1_tag_text p1_label" x="72" y="192">连接名称</text>
+            <rect class="p1_input" x="72" y="199" width="316" height="34" rx="8" />
+            <text class="p1_tag_text p1_control" x="84" y="221">Demo-ScaleOS</text>
+          </g>
+          <g id="p1_host-address">
+            <text class="p1_tag_text p1_label" x="72" y="252">主机地址</text>
+            <rect class="p1_input" x="72" y="259" width="228" height="34" rx="8" />
+            <text class="p1_tag_text p1_control p1_mono" x="84" y="281">192.0.2.33</text>
+          </g>
+          <g id="p1_host-port">
+            <text class="p1_tag_text p1_label" x="312" y="252">端口</text>
+            <rect class="p1_input" x="312" y="259" width="76" height="34" rx="8" />
+            <text class="p1_tag_text p1_control p1_mono" x="324" y="281">22</text>
+          </g>
+          <g id="p1_asset-group">
+            <text class="p1_tag_text p1_label" x="72" y="312">资产分组</text>
+            <rect class="p1_input" x="72" y="319" width="316" height="34" rx="8" />
+            <text class="p1_tag_text p1_label" x="84" y="341">未分组，可输入新分组</text>
+            <use href="#p1_chevron-down" x="362" y="329" width="14" height="14" stroke="#546050" />
+          </g>
+        </g>
+
+        <g id="p1_authentication">
+          <rect class="p1_card" x="420" y="132" width="348" height="238" rx="10" />
+          <text class="p1_tag_text p1_section" x="436" y="162">认证</text>
+          <g id="p1_username">
+            <text class="p1_tag_text p1_label" x="436" y="192">用户名</text>
+            <rect class="p1_input" x="436" y="199" width="316" height="34" rx="8" />
+            <text class="p1_tag_text p1_control p1_mono" x="448" y="221">root</text>
+          </g>
+          <g id="p1_auth-method">
+            <text class="p1_tag_text p1_label" x="436" y="252">认证方式</text>
+            <g id="p1_password-method">
+              <rect x="436" y="259" width="76" height="34" rx="8" fill="#DCE9D5" />
+              <circle cx="453" cy="276" r="6" fill="#3E7B27" />
+              <circle cx="453" cy="276" r="2.5" fill="#DCE9D5" />
+              <text class="p1_tag_text p1_control p1_accent-ink" x="466" y="281">密码</text>
+            </g>
+            <g id="p1_key-method">
+              <circle cx="538" cy="276" r="5.5" stroke="#546050" stroke-width="1.25" />
+              <text class="p1_tag_text p1_control p1_muted-ink" x="551" y="281">私钥文件</text>
+            </g>
+            <g id="p1_agent-method">
+              <circle cx="637" cy="276" r="5.5" stroke="#546050" stroke-width="1.25" />
+              <text class="p1_tag_text p1_control p1_muted-ink" x="650" y="281">SSH Agent</text>
+            </g>
+          </g>
+          <g id="p1_password">
+            <text class="p1_tag_text p1_label" x="436" y="312">密码</text>
+            <rect class="p1_input" x="436" y="319" width="224" height="34" rx="8" />
+            <text class="p1_tag_text p1_control p1_mono" x="448" y="341">••••••••</text>
+            <use id="p1_reveal-password" href="#p1_eye" x="632" y="328" width="16" height="16" stroke="#546050" aria-label="查看密码" />
+          </g>
+          <g id="p1_remember-password">
+            <rect x="676" y="329" width="14" height="14" rx="4" fill="#3E7B27" />
+            <use href="#p1_check" x="677" y="330" width="12" height="12" stroke="#D7DDD0" stroke-width="2.5" />
+            <text class="p1_tag_text p1_label p1_muted-ink" x="698" y="341">保存密码</text>
+          </g>
+        </g>
+
+        <g id="p1_advanced-options">
+          <g id="p1_advanced-toggle">
+            <use href="#p1_chevron-down" x="56" y="390" width="14" height="14" stroke="#3E7B27" />
+            <text class="p1_tag_text p1_control p1_accent-ink" x="78" y="402">高级选项</text>
+          </g>
+          <rect class="p1_card" x="56" y="416" width="712" height="368" rx="10" />
+          <g id="p1_ssh-settings">
+            <g id="p1_host-key-policy">
+              <text class="p1_tag_text p1_label" x="72" y="449">主机密钥策略</text>
+              <rect class="p1_input" x="72" y="456" width="324" height="34" rx="8" />
+              <text class="p1_tag_text p1_control" x="84" y="478">严格验证主机密钥（推荐）</text>
+              <use href="#p1_chevron-down" x="370" y="466" width="14" height="14" stroke="#546050" />
+            </g>
+            <g id="p1_transport-compression">
+              <text class="p1_tag_text p1_label" x="72" y="512">SSH 传输压缩</text>
+              <g id="p1_compression-off">
+                <rect x="72" y="519" width="76" height="34" rx="8" fill="#DCE9D5" />
+                <circle cx="89" cy="536" r="6" fill="#3E7B27" />
+                <circle cx="89" cy="536" r="2.5" fill="#DCE9D5" />
+                <text class="p1_tag_text p1_control p1_accent-ink" x="102" y="541">关闭</text>
+              </g>
+              <g id="p1_compression-on">
+                <circle cx="174" cy="536" r="5.5" stroke="#546050" stroke-width="1.25" />
+                <text class="p1_tag_text p1_control p1_muted-ink" x="187" y="541">开启</text>
+              </g>
+            </g>
+            <g id="p1_connect-timeout">
+              <text class="p1_tag_text p1_label" x="72" y="575">连接超时（全局默认）</text>
+              <text class="p1_tag_text p1_control p1_muted-ink" x="72" y="604">15 秒</text>
+            </g>
+            <g id="p1_keepalive-interval">
+              <text class="p1_tag_text p1_label" x="240" y="575">保活间隔（全局默认）</text>
+              <text class="p1_tag_text p1_control p1_muted-ink" x="240" y="604">30 秒</text>
+            </g>
+          </g>
+
+          <g id="p1_terminal-settings">
+            <g id="p1_command-info">
+              <text class="p1_tag_text p1_label" x="428" y="449">命令信息</text>
+              <use href="#p1_info" x="482" y="438" width="12" height="12" stroke="#546050" />
+              <rect class="p1_input" x="428" y="456" width="324" height="34" rx="8" />
+              <text class="p1_tag_text p1_control" x="440" y="478">继承全局设置</text>
+              <use href="#p1_chevron-down" x="726" y="466" width="14" height="14" stroke="#546050" />
+            </g>
+            <g id="p1_shell-integration">
+              <text class="p1_tag_text p1_label" x="428" y="512">自动会话初始化</text>
+              <use href="#p1_info" x="518" y="501" width="12" height="12" stroke="#546050" />
+              <rect class="p1_input" x="428" y="519" width="324" height="34" rx="8" />
+              <text class="p1_tag_text p1_control" x="440" y="541">继承全局设置</text>
+              <use href="#p1_chevron-down" x="726" y="529" width="14" height="14" stroke="#546050" />
+            </g>
+            <g id="p1_encoding">
+              <text class="p1_tag_text p1_label" x="428" y="575">字符编码</text>
+              <text class="p1_tag_text p1_control p1_mono p1_muted-ink" x="428" y="604">UTF-8</text>
+            </g>
+            <g id="p1_scrollback">
+              <text class="p1_tag_text p1_label" x="558" y="575">终端最大显示行数</text>
+              <text class="p1_tag_text p1_label" x="664" y="575" font-size="11">0 不限制</text>
+              <rect class="p1_input" x="558" y="582" width="194" height="34" rx="8" />
+              <text class="p1_tag_text p1_label" x="570" y="604">继承全局：25000 行</text>
+            </g>
+          </g>
+
+          <g id="p1_startup-commands">
+            <text class="p1_tag_text p1_label" x="72" y="649">启动命令 · 每行一条，连接后依次执行</text>
+            <rect class="p1_input" x="72" y="656" width="680" height="112" rx="8" />
+            <text class="p1_tag_text p1_label p1_mono" x="84" y="678">cd /var/www/app</text>
+          </g>
+        </g>
+      </g>
+    </g>
+    <rect id="p1_form-scroll-thumb" x="779" y="287" width="5" height="269" rx="2.5" fill="#7B8577" />
+
+    <g id="p1_dialog-footer">
+      <rect x="32" y="560" width="760" height="60" fill="#DCE9D5" />
+      <text id="p1_cancel" class="p1_tag_text p1_control p1_muted-ink" x="69" y="595">取消</text>
+      <g id="p1_next-step">
+        <rect x="674" y="573" width="94" height="34" rx="8" fill="#3E7B27" />
+        <text class="p1_tag_text p1_control p1_strong-ink" x="690" y="595" style="fill:#FFFFFF" fill="#FFFFFF">下一步</text>
+        <use href="#p1_arrow-right" x="738" y="583" width="14" height="14" stroke="#D7DDD0" />
+      </g>
+    </g>
+  </g>
+</svg><rect x="908" y="48" width="824" height="644" fill="none" stroke="#000000" stroke-opacity="0.08" stroke-width="1" /></g><g id="panel_docs_UI_V4_connection-wizard_ssh-route"><svg id="p2_root" width="760" height="352" viewBox="0 0 760 352" overflow="hidden" fill="none" x="1768" y="48">
+  <title id="p2_title">编辑连接 · SSH · 连接路径</title>
+  <defs>
+    <symbol id="p2_plug" viewBox="0 0 24 24"><path class="p2_icon" d="M12 22v-5M15 8V2M17 8a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1zM9 8V2" /></symbol>
+    <symbol id="p2_terminal" viewBox="0 0 24 24"><path class="p2_icon" d="M12 19h8M4 17l6-6-6-6" /></symbol>
+    <symbol id="p2_close" viewBox="0 0 24 24"><path class="p2_icon" d="M18 6 6 18M6 6l12 12" /></symbol>
+    <symbol id="p2_check" viewBox="0 0 24 24"><path class="p2_icon" d="M20 6 9 17l-5-5" /></symbol>
+    <symbol id="p2_down" viewBox="0 0 24 24"><path class="p2_icon" d="m6 9 6 6 6-6" /></symbol>
+    <symbol id="p2_plus" viewBox="0 0 24 24"><path class="p2_icon" d="M5 12h14M12 5v14" /></symbol>
+    <symbol id="p2_ellipsis" viewBox="0 0 24 24"><g class="p2_icon"><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></g></symbol>
+    <symbol id="p2_laptop" viewBox="0 0 24 24"><path class="p2_icon" d="M18 5a2 2 0 0 1 2 2v8.526a2 2 0 0 0 .212.897l1.068 2.127a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L3.788 16.423A2 2 0 0 0 4 15.526V7a2 2 0 0 1 2-2zM20.054 15.987H3.946" /></symbol>
+    <symbol id="p2_server" viewBox="0 0 24 24"><g class="p2_icon"><rect x="2" y="2" width="20" height="8" rx="2" /><rect x="2" y="14" width="20" height="8" rx="2" /><path d="M6 6h.01M6 18h.01" /></g></symbol>
+  </defs>
+
+  <g id="p2_dialog">
+    <rect width="760" height="352" rx="14" fill="#E6EBE0" />
+  </g>
+
+  <g id="p2_header">
+    <use href="#p2_plug" x="24" y="18" width="16" height="16" color="#2D5E1E" />
+    <text x="48" y="31" class="p2_tag_text p2_title">编辑连接</text>
+    <g id="p2_protocol">
+      <rect x="128" y="11" width="104" height="30" rx="8" fill="#FAFDF7" />
+      <use href="#p2_terminal" x="138" y="19" width="14" height="14" color="#1F291E" />
+      <text x="158" y="31" class="p2_tag_text p2_label">SSH</text>
+      <use href="#p2_down" x="209" y="19" width="14" height="14" color="#1F291E" />
+    </g>
+    <use href="#p2_close" x="712" y="18" width="16" height="16" color="#1F291E" />
+  </g>
+
+  <g id="p2_wizard-steps">
+    <rect x="24" y="60" width="712" height="36" rx="9" fill="#FAFDF7" />
+    <g id="p2_completed-step">
+      <circle cx="104" cy="78" r="9" fill="#DCE9D5" />
+      <use href="#p2_check" x="98" y="72" width="12" height="12" color="#2D5E1E" />
+      <text x="121" y="82.5" class="p2_tag_text p2_step-label">连接与认证</text>
+    </g>
+    <g id="p2_current-step">
+      <rect x="263" y="63" width="233" height="30" rx="7" fill="#DCE9D5" />
+      <circle cx="352" cy="78" r="9" fill="#3E7B27" />
+      <text x="352" y="82.5" class="p2_tag_text p2_step-current" text-anchor="middle" style="fill:#FFFFFF">2</text>
+      <text x="369" y="82.5" class="p2_tag_text p2_step-current">连接路径</text>
+    </g>
+    <g id="p2_upcoming-step">
+      <circle cx="581" cy="78" r="9" fill="#E6EBE0" />
+      <text x="581" y="82.5" class="p2_tag_text p2_step-label" text-anchor="middle">3</text>
+      <text x="598" y="82.5" class="p2_tag_text p2_step-label">核对与测试</text>
+    </g>
+  </g>
+
+  <g id="p2_connection-method">
+    <g id="p2_direct">
+      <circle cx="47" cy="132" r="6.5" stroke="#546050" />
+      <text x="64" y="137" class="p2_tag_text p2_label">从本机直接连接</text>
+    </g>
+
+    <g id="p2_ssh-jump">
+      <rect x="24" y="160" width="712" height="127" rx="12" fill="#DCE9D5" />
+      <circle cx="47" cy="182" r="6.5" stroke="#3E7B27" />
+      <circle cx="47" cy="182" r="3.5" fill="#3E7B27" />
+      <text x="64" y="187" class="p2_tag_text p2_label p2_accent">经 SSH 跳板连接</text>
+
+      <g id="p2_route-chain">
+        <rect x="40" y="203" width="680" height="68" rx="8" fill="#FAFDF7" />
+        <g id="p2_local-node">
+          <rect x="48" y="209" width="108" height="56" rx="7" fill="#546050" fill-opacity=".055" />
+          <use href="#p2_laptop" x="54" y="225" width="24" height="24" color="#1F291E" />
+          <text x="87" y="234" class="p2_tag_text p2_host-name">本机</text>
+          <text x="87" y="251" class="p2_tag_text p2_address">127.0.0.1</text>
+        </g>
+        <g id="p2_link-to-jump">
+          <path class="p2_route-arrow" d="M160 237h64m-5-5 5 5-5 5" />
+          <g id="p2_insert-before-jump" aria-label="在本机和 TJ-SIMS-V3-JUMP 之间添加跳板">
+            <circle cx="192" cy="223" r="8" fill="#DCE9D5" />
+            <use href="#p2_plus" x="186" y="217" width="12" height="12" color="#2D5E1E" />
+          </g>
+        </g>
+        <g id="p2_jump-node">
+          <rect x="230" y="209" width="216" height="56" rx="7" fill="#DCE9D5" />
+          <use href="#p2_server" x="241" y="225" width="24" height="24" color="#2D5E1E" />
+          <text x="274" y="225" class="p2_tag_text p2_role">跳板 1</text>
+          <text x="274" y="241" class="p2_tag_text p2_host-name">TJ-SIMS-V3-JUMP</text>
+          <text x="274" y="256" class="p2_tag_text p2_address">simsadmin@198.51.100.21</text>
+          <g id="p2_jump-actions" aria-label="跳板操作">
+            <use href="#p2_ellipsis" x="420" y="229" width="16" height="16" color="#2D5E1E" />
+          </g>
+        </g>
+        <g id="p2_link-to-target">
+          <path class="p2_route-arrow" d="M452 237h44m-5-5 5 5-5 5" />
+          <g id="p2_insert-after-jump" aria-label="在 TJ-SIMS-V3-JUMP 和 Demo-ScaleOS 之间添加跳板">
+            <circle cx="474" cy="223" r="8" fill="#DCE9D5" />
+            <use href="#p2_plus" x="468" y="217" width="12" height="12" color="#2D5E1E" />
+          </g>
+        </g>
+        <g id="p2_target-node">
+          <rect x="500" y="209" width="212" height="56" rx="7" fill="#546050" fill-opacity=".055" />
+          <use href="#p2_server" x="506" y="225" width="24" height="24" color="#1F291E" />
+          <text x="539" y="225" class="p2_tag_text p2_role">目标主机</text>
+          <text x="539" y="241" class="p2_tag_text p2_host-name">Demo-ScaleOS</text>
+          <text x="539" y="256" class="p2_tag_text p2_address">root@192.0.2.33:22</text>
+        </g>
+      </g>
+    </g>
+  </g>
+
+  <g id="p2_footer">
+    <rect x="24" y="308" width="68" height="32" rx="7" fill="#DCE9D5" />
+    <text x="58" y="329" class="p2_tag_text p2_label" text-anchor="middle">上一步</text>
+    <text x="123" y="329" class="p2_tag_text p2_label" text-anchor="middle" style="fill:#1F291E">取消</text>
+    <rect x="660" y="308" width="76" height="32" rx="7" fill="#DCE9D5" />
+    <text x="698" y="329" class="p2_tag_text p2_label" text-anchor="middle" style="fill:#2D5E1E">下一步</text>
+  </g>
+</svg><rect x="1768" y="48" width="760" height="352" fill="none" stroke="#000000" stroke-opacity="0.08" stroke-width="1" /></g><g id="panel_docs_UI_V4_connection-wizard_ssh-route-insert-picker"><svg id="p3_root" width="760" height="386" viewBox="0 0 760 386" overflow="hidden" fill="none" x="2564" y="48">
+  <title id="p3_title">编辑连接 · SSH · 连接路径</title>
+  <defs>
+    <filter id="p3_picker-shadow" x="-20%" y="-35%" width="140%" height="185%">
+      <feDropShadow dx="0" dy="5" stdDeviation="7" flood-color="#1A2218" flood-opacity="0.10" />
+    </filter>
+    <symbol id="p3_search" viewBox="0 0 24 24"><g class="p3_icon"><circle cx="11" cy="11" r="8" /><path d="m21 21-4.35-4.35" /></g></symbol>
+    <symbol id="p3_plug" viewBox="0 0 24 24"><path class="p3_icon" d="M12 22v-5M15 8V2M17 8a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1zM9 8V2" /></symbol>
+    <symbol id="p3_terminal" viewBox="0 0 24 24"><path class="p3_icon" d="M12 19h8M4 17l6-6-6-6" /></symbol>
+    <symbol id="p3_close" viewBox="0 0 24 24"><path class="p3_icon" d="M18 6 6 18M6 6l12 12" /></symbol>
+    <symbol id="p3_check" viewBox="0 0 24 24"><path class="p3_icon" d="M20 6 9 17l-5-5" /></symbol>
+    <symbol id="p3_down" viewBox="0 0 24 24"><path class="p3_icon" d="m6 9 6 6 6-6" /></symbol>
+    <symbol id="p3_plus" viewBox="0 0 24 24"><path class="p3_icon" d="M5 12h14M12 5v14" /></symbol>
+    <symbol id="p3_ellipsis" viewBox="0 0 24 24"><g class="p3_icon"><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></g></symbol>
+    <symbol id="p3_laptop" viewBox="0 0 24 24"><path class="p3_icon" d="M18 5a2 2 0 0 1 2 2v8.526a2 2 0 0 0 .212.897l1.068 2.127a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L3.788 16.423A2 2 0 0 0 4 15.526V7a2 2 0 0 1 2-2zM20.054 15.987H3.946" /></symbol>
+    <symbol id="p3_server" viewBox="0 0 24 24"><g class="p3_icon"><rect x="2" y="2" width="20" height="8" rx="2" /><rect x="2" y="14" width="20" height="8" rx="2" /><path d="M6 6h.01M6 18h.01" /></g></symbol>
+  </defs>
+
+  <g id="p3_dialog">
+    <rect width="760" height="352" rx="14" fill="#E6EBE0" />
+  </g>
+
+  <g id="p3_header">
+    <use href="#p3_plug" x="24" y="18" width="16" height="16" color="#2D5E1E" />
+    <text x="48" y="31" class="p3_tag_text p3_title">编辑连接</text>
+    <g id="p3_protocol">
+      <rect x="128" y="11" width="104" height="30" rx="8" fill="#FAFDF7" />
+      <use href="#p3_terminal" x="138" y="19" width="14" height="14" color="#1F291E" />
+      <text x="158" y="31" class="p3_tag_text p3_label">SSH</text>
+      <use href="#p3_down" x="209" y="19" width="14" height="14" color="#1F291E" />
+    </g>
+    <use href="#p3_close" x="712" y="18" width="16" height="16" color="#1F291E" />
+  </g>
+
+  <g id="p3_wizard-steps">
+    <rect x="24" y="60" width="712" height="36" rx="9" fill="#FAFDF7" />
+    <g id="p3_completed-step">
+      <circle cx="104" cy="78" r="9" fill="#DCE9D5" />
+      <use href="#p3_check" x="98" y="72" width="12" height="12" color="#2D5E1E" />
+      <text x="121" y="82.5" class="p3_tag_text p3_step-label">连接与认证</text>
+    </g>
+    <g id="p3_current-step">
+      <rect x="263" y="63" width="233" height="30" rx="7" fill="#DCE9D5" />
+      <circle cx="352" cy="78" r="9" fill="#3E7B27" />
+      <text x="352" y="82.5" class="p3_tag_text p3_step-current" text-anchor="middle" style="fill:#FFFFFF">2</text>
+      <text x="369" y="82.5" class="p3_tag_text p3_step-current">连接路径</text>
+    </g>
+    <g id="p3_upcoming-step">
+      <circle cx="581" cy="78" r="9" fill="#E6EBE0" />
+      <text x="581" y="82.5" class="p3_tag_text p3_step-label" text-anchor="middle">3</text>
+      <text x="598" y="82.5" class="p3_tag_text p3_step-label">核对与测试</text>
+    </g>
+  </g>
+
+  <g id="p3_connection-method">
+    <g id="p3_direct">
+      <circle cx="47" cy="132" r="6.5" stroke="#546050" />
+      <text x="64" y="137" class="p3_tag_text p3_label">从本机直接连接</text>
+    </g>
+
+    <g id="p3_ssh-jump">
+      <rect x="24" y="160" width="712" height="127" rx="12" fill="#DCE9D5" />
+      <circle cx="47" cy="182" r="6.5" stroke="#3E7B27" />
+      <circle cx="47" cy="182" r="3.5" fill="#3E7B27" />
+      <text x="64" y="187" class="p3_tag_text p3_label p3_accent">经 SSH 跳板连接</text>
+
+      <g id="p3_route-chain">
+        <rect x="40" y="203" width="680" height="68" rx="8" fill="#FAFDF7" />
+        <g id="p3_local-node">
+          <rect x="48" y="209" width="108" height="56" rx="7" fill="#546050" fill-opacity=".055" />
+          <use href="#p3_laptop" x="54" y="225" width="24" height="24" color="#1F291E" />
+          <text x="87" y="234" class="p3_tag_text p3_host-name">本机</text>
+          <text x="87" y="251" class="p3_tag_text p3_address">127.0.0.1</text>
+        </g>
+        <g id="p3_link-to-jump">
+          <path class="p3_route-arrow" d="M160 237h64m-5-5 5 5-5 5" />
+          <g id="p3_insert-before-jump" aria-label="在本机和 TJ-SIMS-V3-JUMP 之间添加跳板">
+            <circle cx="192" cy="223" r="8" fill="#DCE9D5" />
+            <use href="#p3_plus" x="186" y="217" width="12" height="12" color="#2D5E1E" />
+          </g>
+        </g>
+        <g id="p3_jump-node">
+          <rect x="230" y="209" width="216" height="56" rx="7" fill="#DCE9D5" />
+          <use href="#p3_server" x="241" y="225" width="24" height="24" color="#2D5E1E" />
+          <text x="274" y="225" class="p3_tag_text p3_role">跳板 1</text>
+          <text x="274" y="241" class="p3_tag_text p3_host-name">TJ-SIMS-V3-JUMP</text>
+          <text x="274" y="256" class="p3_tag_text p3_address">simsadmin@198.51.100.21</text>
+          <g id="p3_jump-actions" aria-label="跳板操作">
+            <use href="#p3_ellipsis" x="420" y="229" width="16" height="16" color="#2D5E1E" />
+          </g>
+        </g>
+        <g id="p3_link-to-target">
+          <path class="p3_route-arrow" d="M452 237h44m-5-5 5 5-5 5" />
+          <g id="p3_insert-after-jump" aria-label="在 TJ-SIMS-V3-JUMP 和 Demo-ScaleOS 之间添加跳板">
+            <circle cx="474" cy="223" r="8" fill="#3E7B27" />
+            <use href="#p3_plus" x="468" y="217" width="12" height="12" color="#FFFFFF" />
+          </g>
+        </g>
+        <g id="p3_target-node">
+          <rect x="500" y="209" width="212" height="56" rx="7" fill="#546050" fill-opacity=".055" />
+          <use href="#p3_server" x="506" y="225" width="24" height="24" color="#1F291E" />
+          <text x="539" y="225" class="p3_tag_text p3_role">目标主机</text>
+          <text x="539" y="241" class="p3_tag_text p3_host-name">Demo-ScaleOS</text>
+          <text x="539" y="256" class="p3_tag_text p3_address">root@192.0.2.33:22</text>
+        </g>
+      </g>
+    </g>
+  </g>
+
+  <g id="p3_footer">
+    <rect x="24" y="308" width="68" height="32" rx="7" fill="#DCE9D5" />
+    <text x="58" y="329" class="p3_tag_text p3_label" text-anchor="middle">上一步</text>
+    <text x="123" y="329" class="p3_tag_text p3_label" text-anchor="middle" style="fill:#1F291E">取消</text>
+    <rect x="660" y="308" width="76" height="32" rx="7" fill="#DCE9D5" />
+    <text x="698" y="329" class="p3_tag_text p3_label" text-anchor="middle" style="fill:#2D5E1E">下一步</text>
+  </g>
+  <g id="p3_ssh-host-picker" aria-label="选择 SSH 主机" transform="translate(-5 0)">
+    <rect x="371" y="258" width="216" height="112" rx="10" fill="#DCE9D5" filter="url(#p3_picker-shadow)" />
+    <rect x="379" y="266" width="200" height="28" rx="6" fill="#FAFDF7" />
+    <use href="#p3_search" x="389" y="273" width="14" height="14" color="#1F291E" />
+    <text x="411" y="284" class="p3_tag_text p3_secondary">搜索 SSH 主机</text>
+    <rect x="379" y="300" width="200" height="28" rx="6" fill="#DCE9D5" />
+    <use href="#p3_server" x="389" y="307" width="14" height="14" color="#2D5E1E" />
+    <text x="411" y="319" class="p3_tag_text p3_label">TJ-SIMS-JUMP</text>
+    <use href="#p3_server" x="389" y="339" width="14" height="14" color="#1F291E" />
+    <text x="411" y="351" class="p3_tag_text p3_label">Demo-Compute01</text>
+  </g>
+</svg><rect x="2564" y="48" width="760" height="386" fill="none" stroke="#000000" stroke-opacity="0.08" stroke-width="1" /></g><g id="panel_docs_UI_V4_connection-wizard_ssh-route-vertical"><svg id="p4_root" width="760" height="596" viewBox="0 0 760 596" overflow="hidden" fill="none" x="48" y="736">
+  <title id="p4_title">编辑连接 · SSH · 连接路径</title>
+  <defs>
+    <clipPath id="p4_route-viewport-bounds">
+      <rect x="40" y="203" width="680" height="312" rx="8" />
+    </clipPath>
+    
+    <symbol id="p4_plug" viewBox="0 0 24 24"><path class="p4_icon" d="M12 22v-5M15 8V2M17 8a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1zM9 8V2" /></symbol>
+    <symbol id="p4_terminal" viewBox="0 0 24 24"><path class="p4_icon" d="M12 19h8M4 17l6-6-6-6" /></symbol>
+    <symbol id="p4_close" viewBox="0 0 24 24"><path class="p4_icon" d="M18 6 6 18M6 6l12 12" /></symbol>
+    <symbol id="p4_check" viewBox="0 0 24 24"><path class="p4_icon" d="M20 6 9 17l-5-5" /></symbol>
+    <symbol id="p4_down" viewBox="0 0 24 24"><path class="p4_icon" d="m6 9 6 6 6-6" /></symbol>
+    <symbol id="p4_plus" viewBox="0 0 24 24"><path class="p4_icon" d="M5 12h14M12 5v14" /></symbol>
+    <symbol id="p4_ellipsis" viewBox="0 0 24 24"><g class="p4_icon"><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></g></symbol>
+    <symbol id="p4_laptop" viewBox="0 0 24 24"><path class="p4_icon" d="M18 5a2 2 0 0 1 2 2v8.526a2 2 0 0 0 .212.897l1.068 2.127a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L3.788 16.423A2 2 0 0 0 4 15.526V7a2 2 0 0 1 2-2zM20.054 15.987H3.946" /></symbol>
+    <symbol id="p4_server" viewBox="0 0 24 24"><g class="p4_icon"><rect x="2" y="2" width="20" height="8" rx="2" /><rect x="2" y="14" width="20" height="8" rx="2" /><path d="M6 6h.01M6 18h.01" /></g></symbol>
+  </defs>
+
+  <g id="p4_dialog">
+    <rect width="760" height="596" rx="14" fill="#E6EBE0" />
+  </g>
+
+  <g id="p4_header">
+    <use href="#p4_plug" x="24" y="18" width="16" height="16" color="#2D5E1E" />
+    <text x="48" y="31" class="p4_tag_text p4_title">编辑连接</text>
+    <g id="p4_protocol">
+      <rect x="128" y="11" width="104" height="30" rx="8" fill="#FAFDF7" />
+      <use href="#p4_terminal" x="138" y="19" width="14" height="14" color="#1F291E" />
+      <text x="158" y="31" class="p4_tag_text p4_label">SSH</text>
+      <use href="#p4_down" x="209" y="19" width="14" height="14" color="#1F291E" />
+    </g>
+    <use href="#p4_close" x="712" y="18" width="16" height="16" color="#1F291E" />
+  </g>
+
+  <g id="p4_wizard-steps">
+    <rect x="24" y="60" width="712" height="36" rx="9" fill="#FAFDF7" />
+    <g id="p4_completed-step">
+      <circle cx="104" cy="78" r="9" fill="#DCE9D5" />
+      <use href="#p4_check" x="98" y="72" width="12" height="12" color="#2D5E1E" />
+      <text x="121" y="82.5" class="p4_tag_text p4_step-label">连接与认证</text>
+    </g>
+    <g id="p4_current-step">
+      <rect x="263" y="63" width="233" height="30" rx="7" fill="#DCE9D5" />
+      <circle cx="352" cy="78" r="9" fill="#3E7B27" />
+      <text x="352" y="82.5" class="p4_tag_text p4_step-current" text-anchor="middle" style="fill:#FFFFFF">2</text>
+      <text x="369" y="82.5" class="p4_tag_text p4_step-current">连接路径</text>
+    </g>
+    <g id="p4_upcoming-step">
+      <circle cx="581" cy="78" r="9" fill="#E6EBE0" />
+      <text x="581" y="82.5" class="p4_tag_text p4_step-label" text-anchor="middle">3</text>
+      <text x="598" y="82.5" class="p4_tag_text p4_step-label">核对与测试</text>
+    </g>
+  </g>
+
+  <g id="p4_connection-method">
+    <g id="p4_direct">
+      <circle cx="47" cy="132" r="6.5" stroke="#546050" />
+      <text x="64" y="137" class="p4_tag_text p4_label">从本机直接连接</text>
+    </g>
+
+    <g id="p4_ssh-jump">
+      <rect x="24" y="160" width="712" height="371" rx="12" fill="#DCE9D5" />
+      <circle cx="47" cy="182" r="6.5" stroke="#3E7B27" />
+      <circle cx="47" cy="182" r="3.5" fill="#3E7B27" />
+      <text x="64" y="187" class="p4_tag_text p4_label p4_accent">经 SSH 跳板连接</text>
+
+      <g id="p4_route-chain">
+        <rect x="40" y="203" width="680" height="312" rx="8" fill="#FAFDF7" />
+        <g id="p4_route-viewport" clip-path="url(#p4_route-viewport-bounds)">
+          <g id="p4_route-content">
+            <g id="p4_local-node">
+              <rect x="52" y="209" width="650" height="46" rx="7" fill="#546050" fill-opacity=".055" />
+              <use href="#p4_laptop" x="62" y="220" width="24" height="24" color="#1F291E" />
+              <text x="95" y="230" class="p4_tag_text p4_host-name">本机</text>
+              <text x="95" y="245" class="p4_tag_text p4_address">127.0.0.1</text>
+            </g>
+
+            <g id="p4_link-to-first-jump">
+              <path class="p4_route-arrow" d="M74 258v30m-4-4 4 4 4-4" />
+              <g id="p4_insert-before-first-jump" aria-label="在本机和 TJ-SIMS-V3-JUMP 之间添加跳板">
+                <circle cx="88" cy="273" r="8" fill="#DCE9D5" />
+                <use href="#p4_plus" x="82" y="267" width="12" height="12" color="#2D5E1E" />
+              </g>
+            </g>
+
+            <g id="p4_first-jump-node" transform="translate(0 10)">
+              <rect x="52" y="283" width="650" height="52" rx="7" fill="#DCE9D5" />
+              <use href="#p4_server" x="62" y="297" width="24" height="24" color="#2D5E1E" />
+              <text x="95" y="298" class="p4_tag_text p4_role">跳板 1</text>
+              <text x="95" y="313" class="p4_tag_text p4_host-name">TJ-SIMS-V3-JUMP</text>
+              <text x="95" y="327" class="p4_tag_text p4_address">simsadmin@198.51.100.21</text>
+              <g id="p4_first-jump-actions" aria-label="跳板 1 操作">
+                <use href="#p4_ellipsis" x="673" y="301" width="16" height="16" color="#2D5E1E" />
+              </g>
+            </g>
+
+            <g id="p4_link-to-second-jump" transform="translate(0 10)">
+              <path class="p4_route-arrow" d="M74 338v30m-4-4 4 4 4-4" />
+              <g id="p4_insert-between-jumps" aria-label="在 TJ-SIMS-V3-JUMP 和 TJ-SIMS-JUMP 之间添加跳板">
+                <circle cx="88" cy="353" r="8" fill="#DCE9D5" />
+                <use href="#p4_plus" x="82" y="347" width="12" height="12" color="#2D5E1E" />
+              </g>
+            </g>
+
+            <g id="p4_second-jump-node" transform="translate(0 10)">
+              <rect x="52" y="373" width="650" height="52" rx="7" fill="#DCE9D5" />
+              <use href="#p4_server" x="62" y="387" width="24" height="24" color="#2D5E1E" />
+              <text x="95" y="388" class="p4_tag_text p4_role">跳板 2</text>
+              <text x="95" y="403" class="p4_tag_text p4_host-name">TJ-SIMS-JUMP</text>
+              <text x="95" y="417" class="p4_tag_text p4_address">ops@192.0.2.24:22</text>
+              <g id="p4_second-jump-actions" aria-label="跳板 2 操作">
+                <use href="#p4_ellipsis" x="673" y="391" width="16" height="16" color="#2D5E1E" />
+              </g>
+            </g>
+
+            <g id="p4_link-to-third-jump" transform="translate(0 10)">
+              <path class="p4_route-arrow" d="M74 428v30m-4-4 4 4 4-4" />
+              <g id="p4_insert-after-second-jump" aria-label="在 TJ-SIMS-JUMP 和 Demo-Compute01 之间添加跳板">
+                <circle cx="88" cy="443" r="8" fill="#DCE9D5" />
+                <use href="#p4_plus" x="82" y="437" width="12" height="12" color="#2D5E1E" />
+              </g>
+            </g>
+
+            <g id="p4_third-jump-node" transform="translate(0 10)">
+              <rect x="52" y="463" width="650" height="52" rx="7" fill="#DCE9D5" />
+              <use href="#p4_server" x="62" y="477" width="24" height="24" color="#2D5E1E" />
+              <text x="95" y="478" class="p4_tag_text p4_role">跳板 3</text>
+              <text x="95" y="493" class="p4_tag_text p4_host-name">Demo-Compute01</text>
+              <text x="95" y="507" class="p4_tag_text p4_address">ops@192.0.2.31:22</text>
+              <g id="p4_third-jump-actions" aria-label="跳板 3 操作">
+                <use href="#p4_ellipsis" x="673" y="481" width="16" height="16" color="#2D5E1E" />
+              </g>
+            </g>
+
+            <g id="p4_link-to-target" transform="translate(0 10)">
+              <path class="p4_route-arrow" d="M74 518v30m-4-4 4 4 4-4" />
+              <g id="p4_insert-after-third-jump" aria-label="在 Demo-Compute01 和 Demo-ScaleOS 之间添加跳板">
+                <circle cx="88" cy="533" r="8" fill="#DCE9D5" />
+                <use href="#p4_plus" x="82" y="527" width="12" height="12" color="#2D5E1E" />
+              </g>
+            </g>
+
+            <g id="p4_target-node" transform="translate(0 10)">
+              <rect x="52" y="553" width="650" height="46" rx="7" fill="#546050" fill-opacity=".055" />
+              <use href="#p4_server" x="62" y="563" width="24" height="24" color="#1F291E" />
+              <text x="95" y="564" class="p4_tag_text p4_role">目标主机</text>
+              <text x="95" y="579" class="p4_tag_text p4_host-name">Demo-ScaleOS</text>
+              <text x="95" y="593" class="p4_tag_text p4_address">root@192.0.2.33:22</text>
+            </g>
+          </g>
+        </g>
+        <g id="p4_route-scrollbar">
+          <rect x="710" y="211" width="4" height="296" rx="2" fill="#DCE9D5" />
+          <rect id="p4_route-scroll-thumb" x="710" y="211" width="4" height="224" rx="2" fill="#7B8577" />
+        </g>
+      </g>
+    </g>
+  </g>
+
+  <g id="p4_footer">
+    <rect x="24" y="552" width="68" height="32" rx="7" fill="#DCE9D5" />
+    <text x="58" y="573" class="p4_tag_text p4_label" text-anchor="middle">上一步</text>
+    <text x="123" y="573" class="p4_tag_text p4_label" text-anchor="middle" style="fill:#1F291E">取消</text>
+    <rect x="660" y="552" width="76" height="32" rx="7" fill="#DCE9D5" />
+    <text x="698" y="573" class="p4_tag_text p4_label" text-anchor="middle" style="fill:#2D5E1E">下一步</text>
+  </g>
+</svg><rect x="48" y="736" width="760" height="596" fill="none" stroke="#000000" stroke-opacity="0.08" stroke-width="1" /></g><g id="panel_docs_UI_V4_connection-wizard_ssh-review"><svg id="p5_root" width="824" height="540" viewBox="0 0 824 540" overflow="hidden" fill="none" x="844" y="736">
+  <title>编辑 SSH 连接 · 核对与测试</title>
+  <defs>
+    <filter id="p5_dialog-shadow" x="-12%" y="-12%" width="124%" height="134%">
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#1A2218" flood-opacity="0.10" />
+    </filter>
+    <clipPath id="p5_dialog-corners">
+      <rect x="32" y="24" width="760" height="492" rx="14" />
+    </clipPath>
+    
+    <symbol id="p5_plug" viewBox="0 0 24 24">
+      <path d="M12 22v-5M15 8V2M17 8a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1zM9 8V2" />
+    </symbol>
+    <symbol id="p5_terminal" viewBox="0 0 24 24">
+      <path d="M12 19h8M4 17l6-6-6-6" />
+    </symbol>
+    <symbol id="p5_pencil" viewBox="0 0 24 24">
+      <path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497zM15 5l4 4" />
+    </symbol>
+    <symbol id="p5_check" viewBox="0 0 24 24">
+      <path d="M20 6 9 17l-5-5" />
+    </symbol>
+    <symbol id="p5_chevron-down" viewBox="0 0 24 24">
+      <path d="m6 9 6 6 6-6" />
+    </symbol>
+    <symbol id="p5_close" viewBox="0 0 24 24">
+      <path d="M18 6 6 18M6 6l12 12" />
+    </symbol>
+    <symbol id="p5_monitor" viewBox="0 0 24 24">
+      <rect x="2" y="3" width="20" height="14" rx="2" />
+      <path d="M8 21h8M12 17v4" />
+    </symbol>
+    <symbol id="p5_route" viewBox="0 0 24 24">
+      <circle cx="6" cy="19" r="3" />
+      <path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15" />
+      <circle cx="18" cy="5" r="3" />
+    </symbol>
+    <symbol id="p5_server" viewBox="0 0 24 24">
+      <rect x="2" y="2" width="20" height="8" rx="2" />
+      <rect x="2" y="14" width="20" height="8" rx="2" />
+      <path d="M6 6h.01M6 18h.01" />
+    </symbol>
+    <symbol id="p5_info" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="10" />
+      <path d="M12 16v-4M12 8h.01" />
+    </symbol>
+    <symbol id="p5_arrow-left" viewBox="0 0 24 24">
+      <path d="m12 19-7-7 7-7M19 12H5" />
+    </symbol>
+    <symbol id="p5_activity" viewBox="0 0 24 24">
+      <path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0L6.41 10.54A2 2 0 0 1 4.49 12H2" />
+    </symbol>
+  </defs>
+
+  <rect id="p5_backdrop" width="824" height="540" fill="#F0F4EB" />
+  <rect x="32" y="24" width="760" height="492" rx="14" fill="#FAFDF7" filter="url(#p5_dialog-shadow)" />
+  <g id="p5_connection-dialog" clip-path="url(#p5_dialog-corners)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <g id="p5_dialog-header">
+      <use href="#p5_plug" x="55" y="42" width="16" height="16" stroke="#3E7B27" />
+      <text class="p5_tag_text p5_title" x="80" y="55">编辑连接</text>
+      <g id="p5_protocol-selector">
+        <rect x="157" y="35" width="90" height="30" rx="7" fill="#F8FBF5" />
+        <use href="#p5_terminal" x="168" y="43" width="14" height="14" stroke="#546050" />
+        <text class="p5_tag_text p5_control" x="188" y="55">SSH</text>
+        <use href="#p5_chevron-down" x="224" y="44" width="12" height="12" stroke="#546050" />
+      </g>
+      <use id="p5_close-dialog" href="#p5_close" x="752" y="42" width="16" height="16" stroke="#1F291E" />
+    </g>
+
+    <g id="p5_wizard-steps">
+      <rect x="56" y="84" width="712" height="36" rx="9" fill="#FAFDF7" />
+      <circle cx="136" cy="102" r="9" fill="#DCE9D5" />
+      <use href="#p5_check" x="130" y="96" width="12" height="12" stroke="#3E7B27" stroke-width="2" />
+      <text class="p5_tag_text p5_label" x="153" y="106.5">连接与认证</text>
+      <circle cx="384" cy="102" r="9" fill="#DCE9D5" />
+      <use href="#p5_check" x="378" y="96" width="12" height="12" stroke="#3E7B27" stroke-width="2" />
+      <text class="p5_tag_text p5_label" x="401" y="106.5">连接路径</text>
+      <g id="p5_current-step">
+        <rect x="532" y="87" width="233" height="30" rx="7" fill="#DCE9D5" />
+        <circle cx="613" cy="102" r="9" fill="#3E7B27" />
+        <text class="p5_tag_text p5_control p5_strong-ink" x="613" y="106.5" text-anchor="middle">3</text>
+        <text class="p5_tag_text p5_control p5_accent-ink" x="630" y="106.5">核对与测试</text>
+      </g>
+    </g>
+
+    <g id="p5_connection-target">
+      <rect x="56" y="132" width="712" height="78" rx="10" fill="#DCE9D5" />
+      <rect x="72" y="148" width="44" height="44" rx="9" fill="#DCE9D5" />
+      <use href="#p5_terminal" x="82" y="158" width="24" height="24" stroke="#3E7B27" />
+      <text class="p5_tag_text p5_host" x="130" y="168">Demo-ScaleOS</text>
+      <text class="p5_tag_text p5_label" x="131" y="188">独立连接会话 · 未分组</text>
+      <text class="p5_tag_text p5_label" x="752" y="160" text-anchor="end">目标地址</text>
+      <text class="p5_tag_text p5_mono" x="752" y="183" font-size="18" font-weight="600" text-anchor="end">192.0.2.33:22</text>
+    </g>
+
+    <g id="p5_authentication">
+      <rect x="56" y="226" width="348" height="178" rx="10" fill="#F8FBF5" />
+      <text class="p5_tag_text p5_section" x="72" y="254">认证与验证</text>
+      <g id="p5_edit-identity">
+        <use href="#p5_pencil" x="298" y="242" width="13" height="13" stroke="#3E7B27" />
+        <text class="p5_tag_text p5_action" x="388" y="253" text-anchor="end">编辑连接信息</text>
+      </g>
+      <text class="p5_tag_text p5_label" x="72" y="291.5">认证账户</text>
+      <text class="p5_tag_text p5_value p5_mono" x="160" y="291.5">root</text>
+      <text class="p5_tag_text p5_label" x="72" y="331.5">认证方式</text>
+      <text class="p5_tag_text p5_value" x="160" y="331.5">密码 · 保存后自动使用</text>
+      <text class="p5_tag_text p5_label" x="72" y="371.5">目标验证</text>
+      <text class="p5_tag_text p5_value" x="160" y="371.5">严格验证主机密钥</text>
+    </g>
+
+    <g id="p5_connection-route">
+      <rect x="420" y="226" width="348" height="178" rx="10" fill="#F8FBF5" />
+      <text class="p5_tag_text p5_section" x="436" y="254">连接路径</text>
+      <g id="p5_edit-route">
+        <use href="#p5_pencil" x="686" y="242" width="13" height="13" stroke="#3E7B27" />
+        <text class="p5_tag_text p5_action" x="752" y="253" text-anchor="end">编辑路径</text>
+      </g>
+      <g id="p5_route-list">
+        <g id="p5_route-client">
+          <rect x="436" y="274" width="26" height="26" rx="6" fill="#DCE9D5" />
+          <use href="#p5_monitor" x="441" y="279" width="16" height="16" stroke="#1F291E" />
+          <text class="p5_tag_text p5_value" x="473" y="291.5">本机</text>
+          <text class="p5_tag_text p5_label" x="740" y="291.5" text-anchor="end">客户端</text>
+        </g>
+        <g id="p5_route-hop-1" transform="translate(0 40)">
+          <rect x="436" y="274" width="26" height="26" rx="6" fill="#DCE9D5" />
+          <use href="#p5_route" x="441" y="279" width="16" height="16" stroke="#1F291E" />
+          <text class="p5_tag_text p5_value" x="473" y="291.5">TJ-SIMS-V3-JUMP</text>
+          <text class="p5_tag_text p5_label" x="740" y="291.5" text-anchor="end">SSH · 第 1 跳</text>
+        </g>
+        <g id="p5_route-target" transform="translate(0 80)">
+          <rect x="436" y="274" width="26" height="26" rx="6" fill="#DCE9D5" />
+          <use href="#p5_server" x="441" y="279" width="16" height="16" stroke="#3E7B27" />
+          <text class="p5_tag_text p5_value p5_mono p5_accent-ink" x="473" y="291.5">192.0.2.33</text>
+          <text class="p5_tag_text p5_label" x="740" y="291.5" text-anchor="end">SSH · 目标</text>
+        </g>
+      </g>
+    </g>
+
+    <g id="p5_save-and-connect-note">
+      <use href="#p5_info" x="56" y="421" width="14" height="14" stroke="#546050" />
+      <text class="p5_tag_text p5_label" x="78" y="432.5">仅保存配置不会建立会话。连接时逐跳验证主机身份并完成认证，失败即停止。</text>
+    </g>
+
+    <g id="p5_dialog-footer">
+      <rect x="32" y="456" width="760" height="60" fill="#DCE9D5" />
+      <g id="p5_previous-step">
+        <rect x="56" y="469" width="84" height="34" rx="8" fill="#DCE9D5" />
+        <use href="#p5_arrow-left" x="67" y="479" width="14" height="14" stroke="#1F291E" />
+        <text class="p5_tag_text p5_control" x="88" y="491">上一步</text>
+      </g>
+      <text id="p5_cancel" class="p5_tag_text p5_control p5_muted-ink" x="175" y="491" text-anchor="middle">取消</text>
+      <g id="p5_test-connection">
+        <rect x="453" y="469" width="96" height="34" rx="8" fill="#DCE9D5" />
+        <use href="#p5_activity" x="465" y="479" width="14" height="14" stroke="#1F291E" />
+        <text class="p5_tag_text p5_control" x="485" y="491">测试连接</text>
+      </g>
+      <g id="p5_save-changes">
+        <rect x="557" y="469" width="88" height="34" rx="8" fill="#DCE9D5" />
+        <text class="p5_tag_text p5_control" x="601" y="491" text-anchor="middle">保存更改</text>
+      </g>
+      <g id="p5_save-and-connect">
+        <rect x="653" y="469" width="115" height="34" rx="8" fill="#3E7B27" />
+        <text class="p5_tag_text p5_control p5_strong-ink" x="710.5" y="491" text-anchor="middle" style="fill:#FFFFFF" fill="#FFFFFF">保存并连接</text>
+      </g>
+    </g>
+  </g>
+</svg><rect x="844" y="736" width="824" height="540" fill="none" stroke="#000000" stroke-opacity="0.08" stroke-width="1" /></g><g id="panel_docs_UI_V4_connection-wizard_ssh-review-multi-hop"><svg id="p6_root" width="824" height="540" viewBox="0 0 824 540" overflow="hidden" fill="none" x="1704" y="736">
+  <title>编辑 SSH 连接 · 核对与测试</title>
+  <defs>
+    <filter id="p6_dialog-shadow" x="-12%" y="-12%" width="124%" height="134%">
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#1A2218" flood-opacity="0.10" />
+    </filter>
+    <clipPath id="p6_dialog-corners">
+      <rect x="32" y="24" width="760" height="492" rx="14" />
+    </clipPath>
+    <clipPath id="p6_route-viewport">
+      <rect x="436" y="268" width="316" height="120" />
+    </clipPath>
+    
+    <symbol id="p6_plug" viewBox="0 0 24 24">
+      <path d="M12 22v-5M15 8V2M17 8a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1zM9 8V2" />
+    </symbol>
+    <symbol id="p6_terminal" viewBox="0 0 24 24">
+      <path d="M12 19h8M4 17l6-6-6-6" />
+    </symbol>
+    <symbol id="p6_pencil" viewBox="0 0 24 24">
+      <path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497zM15 5l4 4" />
+    </symbol>
+    <symbol id="p6_check" viewBox="0 0 24 24">
+      <path d="M20 6 9 17l-5-5" />
+    </symbol>
+    <symbol id="p6_chevron-down" viewBox="0 0 24 24">
+      <path d="m6 9 6 6 6-6" />
+    </symbol>
+    <symbol id="p6_close" viewBox="0 0 24 24">
+      <path d="M18 6 6 18M6 6l12 12" />
+    </symbol>
+    <symbol id="p6_monitor" viewBox="0 0 24 24">
+      <rect x="2" y="3" width="20" height="14" rx="2" />
+      <path d="M8 21h8M12 17v4" />
+    </symbol>
+    <symbol id="p6_route" viewBox="0 0 24 24">
+      <circle cx="6" cy="19" r="3" />
+      <path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15" />
+      <circle cx="18" cy="5" r="3" />
+    </symbol>
+    <symbol id="p6_server" viewBox="0 0 24 24">
+      <rect x="2" y="2" width="20" height="8" rx="2" />
+      <rect x="2" y="14" width="20" height="8" rx="2" />
+      <path d="M6 6h.01M6 18h.01" />
+    </symbol>
+    <symbol id="p6_info" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="10" />
+      <path d="M12 16v-4M12 8h.01" />
+    </symbol>
+    <symbol id="p6_arrow-left" viewBox="0 0 24 24">
+      <path d="m12 19-7-7 7-7M19 12H5" />
+    </symbol>
+    <symbol id="p6_activity" viewBox="0 0 24 24">
+      <path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0L6.41 10.54A2 2 0 0 1 4.49 12H2" />
+    </symbol>
+  </defs>
+
+  <rect id="p6_backdrop" width="824" height="540" fill="#F0F4EB" />
+  <rect x="32" y="24" width="760" height="492" rx="14" fill="#FAFDF7" filter="url(#p6_dialog-shadow)" />
+  <g id="p6_connection-dialog" clip-path="url(#p6_dialog-corners)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <g id="p6_dialog-header">
+      <use href="#p6_plug" x="55" y="42" width="16" height="16" stroke="#3E7B27" />
+      <text class="p6_tag_text p6_title" x="80" y="55">编辑连接</text>
+      <g id="p6_protocol-selector">
+        <rect x="157" y="35" width="90" height="30" rx="7" fill="#F8FBF5" />
+        <use href="#p6_terminal" x="168" y="43" width="14" height="14" stroke="#546050" />
+        <text class="p6_tag_text p6_control" x="188" y="55">SSH</text>
+        <use href="#p6_chevron-down" x="224" y="44" width="12" height="12" stroke="#546050" />
+      </g>
+      <use id="p6_close-dialog" href="#p6_close" x="752" y="42" width="16" height="16" stroke="#1F291E" />
+    </g>
+
+    <g id="p6_wizard-steps">
+      <rect x="56" y="84" width="712" height="36" rx="9" fill="#FAFDF7" />
+      <circle cx="136" cy="102" r="9" fill="#DCE9D5" />
+      <use href="#p6_check" x="130" y="96" width="12" height="12" stroke="#3E7B27" stroke-width="2" />
+      <text class="p6_tag_text p6_label" x="153" y="106.5">连接与认证</text>
+      <circle cx="384" cy="102" r="9" fill="#DCE9D5" />
+      <use href="#p6_check" x="378" y="96" width="12" height="12" stroke="#3E7B27" stroke-width="2" />
+      <text class="p6_tag_text p6_label" x="401" y="106.5">连接路径</text>
+      <g id="p6_current-step">
+        <rect x="532" y="87" width="233" height="30" rx="7" fill="#DCE9D5" />
+        <circle cx="613" cy="102" r="9" fill="#3E7B27" />
+        <text class="p6_tag_text p6_control p6_strong-ink" x="613" y="106.5" text-anchor="middle">3</text>
+        <text class="p6_tag_text p6_control p6_accent-ink" x="630" y="106.5">核对与测试</text>
+      </g>
+    </g>
+
+    <g id="p6_connection-target">
+      <rect x="56" y="132" width="712" height="78" rx="10" fill="#DCE9D5" />
+      <rect x="72" y="148" width="44" height="44" rx="9" fill="#DCE9D5" />
+      <use href="#p6_terminal" x="82" y="158" width="24" height="24" stroke="#3E7B27" />
+      <text class="p6_tag_text p6_host" x="130" y="168">Demo-ScaleOS</text>
+      <text class="p6_tag_text p6_label" x="131" y="188">独立连接会话 · 未分组</text>
+      <text class="p6_tag_text p6_label" x="752" y="160" text-anchor="end">目标地址</text>
+      <text class="p6_tag_text p6_mono" x="752" y="183" font-size="18" font-weight="600" text-anchor="end">192.0.2.33:22</text>
+    </g>
+
+    <g id="p6_authentication">
+      <rect x="56" y="226" width="348" height="178" rx="10" fill="#F8FBF5" />
+      <text class="p6_tag_text p6_section" x="72" y="254">认证与验证</text>
+      <g id="p6_edit-identity">
+        <use href="#p6_pencil" x="298" y="242" width="13" height="13" stroke="#3E7B27" />
+        <text class="p6_tag_text p6_action" x="388" y="253" text-anchor="end">编辑连接信息</text>
+      </g>
+      <text class="p6_tag_text p6_label" x="72" y="291.5">认证账户</text>
+      <text class="p6_tag_text p6_value p6_mono" x="160" y="291.5">root</text>
+      <text class="p6_tag_text p6_label" x="72" y="331.5">认证方式</text>
+      <text class="p6_tag_text p6_value" x="160" y="331.5">密码 · 保存后自动使用</text>
+      <text class="p6_tag_text p6_label" x="72" y="371.5">目标验证</text>
+      <text class="p6_tag_text p6_value" x="160" y="371.5">严格验证主机密钥</text>
+    </g>
+
+    <g id="p6_connection-route">
+      <rect x="420" y="226" width="348" height="178" rx="10" fill="#F8FBF5" />
+      <text class="p6_tag_text p6_section" x="436" y="254">连接路径</text>
+      <g id="p6_edit-route">
+        <use href="#p6_pencil" x="686" y="242" width="13" height="13" stroke="#3E7B27" />
+        <text class="p6_tag_text p6_action" x="752" y="253" text-anchor="end">编辑路径</text>
+      </g>
+      <g clip-path="url(#p6_route-viewport)">
+        <g id="p6_route-list">
+          <g id="p6_route-client">
+            <rect x="436" y="274" width="26" height="26" rx="6" fill="#DCE9D5" />
+            <use href="#p6_monitor" x="441" y="279" width="16" height="16" stroke="#1F291E" />
+            <text class="p6_tag_text p6_value" x="473" y="291.5">本机</text>
+            <text class="p6_tag_text p6_label" x="734" y="291.5" text-anchor="end">客户端</text>
+          </g>
+          <g id="p6_route-hop-1" transform="translate(0 40)">
+            <rect x="436" y="274" width="26" height="26" rx="6" fill="#DCE9D5" />
+            <use href="#p6_route" x="441" y="279" width="16" height="16" stroke="#1F291E" />
+            <text class="p6_tag_text p6_value" x="473" y="291.5">TJ-SIMS-V3-JUMP</text>
+            <text class="p6_tag_text p6_label" x="734" y="291.5" text-anchor="end">SSH · 第 1 跳</text>
+          </g>
+          <g id="p6_route-hop-2" transform="translate(0 80)">
+            <rect x="436" y="274" width="26" height="26" rx="6" fill="#DCE9D5" />
+            <use href="#p6_route" x="441" y="279" width="16" height="16" stroke="#1F291E" />
+            <text class="p6_tag_text p6_value" x="473" y="291.5">TJ-SIMS-JUMP</text>
+            <text class="p6_tag_text p6_label" x="734" y="291.5" text-anchor="end">SSH · 第 2 跳</text>
+          </g>
+          <g id="p6_route-hop-3" transform="translate(0 120)">
+            <rect x="436" y="274" width="26" height="26" rx="6" fill="#DCE9D5" />
+            <use href="#p6_route" x="441" y="279" width="16" height="16" stroke="#1F291E" />
+            <text class="p6_tag_text p6_value" x="473" y="291.5">JUMP-03</text>
+            <text class="p6_tag_text p6_label" x="734" y="291.5" text-anchor="end">SSH · 第 3 跳</text>
+          </g>
+          <g id="p6_route-hop-4" transform="translate(0 160)">
+            <rect x="436" y="274" width="26" height="26" rx="6" fill="#DCE9D5" />
+            <use href="#p6_route" x="441" y="279" width="16" height="16" stroke="#1F291E" />
+            <text class="p6_tag_text p6_value" x="473" y="291.5">JUMP-04</text>
+            <text class="p6_tag_text p6_label" x="734" y="291.5" text-anchor="end">SSH · 第 4 跳</text>
+          </g>
+          <g id="p6_route-hop-5" transform="translate(0 200)">
+            <rect x="436" y="274" width="26" height="26" rx="6" fill="#DCE9D5" />
+            <use href="#p6_route" x="441" y="279" width="16" height="16" stroke="#1F291E" />
+            <text class="p6_tag_text p6_value" x="473" y="291.5">JUMP-05</text>
+            <text class="p6_tag_text p6_label" x="734" y="291.5" text-anchor="end">SSH · 第 5 跳</text>
+          </g>
+          <g id="p6_route-hop-6" transform="translate(0 240)">
+            <rect x="436" y="274" width="26" height="26" rx="6" fill="#DCE9D5" />
+            <use href="#p6_route" x="441" y="279" width="16" height="16" stroke="#1F291E" />
+            <text class="p6_tag_text p6_value" x="473" y="291.5">JUMP-06</text>
+            <text class="p6_tag_text p6_label" x="734" y="291.5" text-anchor="end">SSH · 第 6 跳</text>
+          </g>
+          <g id="p6_route-hop-7" transform="translate(0 280)">
+            <rect x="436" y="274" width="26" height="26" rx="6" fill="#DCE9D5" />
+            <use href="#p6_route" x="441" y="279" width="16" height="16" stroke="#1F291E" />
+            <text class="p6_tag_text p6_value" x="473" y="291.5">JUMP-07</text>
+            <text class="p6_tag_text p6_label" x="734" y="291.5" text-anchor="end">SSH · 第 7 跳</text>
+          </g>
+          <g id="p6_route-hop-8" transform="translate(0 320)">
+            <rect x="436" y="274" width="26" height="26" rx="6" fill="#DCE9D5" />
+            <use href="#p6_route" x="441" y="279" width="16" height="16" stroke="#1F291E" />
+            <text class="p6_tag_text p6_value" x="473" y="291.5">JUMP-08</text>
+            <text class="p6_tag_text p6_label" x="734" y="291.5" text-anchor="end">SSH · 第 8 跳</text>
+          </g>
+          <g id="p6_route-target" transform="translate(0 360)">
+            <rect x="436" y="274" width="26" height="26" rx="6" fill="#DCE9D5" />
+            <use href="#p6_server" x="441" y="279" width="16" height="16" stroke="#3E7B27" />
+            <text class="p6_tag_text p6_value p6_mono p6_accent-ink" x="473" y="291.5">192.0.2.33</text>
+            <text class="p6_tag_text p6_label" x="734" y="291.5" text-anchor="end">SSH · 目标</text>
+          </g>
+        </g>
+      </g>
+      <rect id="p6_route-scroll-thumb" x="746" y="268" width="6" height="36" rx="3" fill="#7B8577" />
+    </g>
+
+    <g id="p6_save-and-connect-note">
+      <use href="#p6_info" x="56" y="421" width="14" height="14" stroke="#546050" />
+      <text class="p6_tag_text p6_label" x="78" y="432.5">仅保存配置不会建立会话。连接时逐跳验证主机身份并完成认证，失败即停止。</text>
+    </g>
+
+    <g id="p6_dialog-footer">
+      <rect x="32" y="456" width="760" height="60" fill="#DCE9D5" />
+      <g id="p6_previous-step">
+        <rect x="56" y="469" width="84" height="34" rx="8" fill="#DCE9D5" />
+        <use href="#p6_arrow-left" x="67" y="479" width="14" height="14" stroke="#1F291E" />
+        <text class="p6_tag_text p6_control" x="88" y="491">上一步</text>
+      </g>
+      <text id="p6_cancel" class="p6_tag_text p6_control p6_muted-ink" x="175" y="491" text-anchor="middle">取消</text>
+      <g id="p6_test-connection">
+        <rect x="453" y="469" width="96" height="34" rx="8" fill="#DCE9D5" />
+        <use href="#p6_activity" x="465" y="479" width="14" height="14" stroke="#1F291E" />
+        <text class="p6_tag_text p6_control" x="485" y="491">测试连接</text>
+      </g>
+      <g id="p6_save-changes">
+        <rect x="557" y="469" width="88" height="34" rx="8" fill="#DCE9D5" />
+        <text class="p6_tag_text p6_control" x="601" y="491" text-anchor="middle">保存更改</text>
+      </g>
+      <g id="p6_save-and-connect">
+        <rect x="653" y="469" width="115" height="34" rx="8" fill="#3E7B27" />
+        <text class="p6_tag_text p6_control p6_strong-ink" x="710.5" y="491" text-anchor="middle" style="fill:#FFFFFF" fill="#FFFFFF">保存并连接</text>
+      </g>
+    </g>
+  </g>
+</svg><rect x="1704" y="736" width="824" height="540" fill="none" stroke="#000000" stroke-opacity="0.08" stroke-width="1" /></g><g id="panel_docs_UI_V4_connection-wizard_ssh-review-save-error-duplicate"><svg id="p7_root" width="824" height="612" viewBox="0 0 824 612" overflow="hidden" fill="none" x="2564" y="736">
+  <title>新建 SSH 连接</title>
+  <defs>
+    <filter id="p7_dialog-shadow" x="-12%" y="-12%" width="124%" height="134%">
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#1A2218" flood-opacity="0.10" />
+    </filter>
+    <clipPath id="p7_dialog-corners">
+      <rect x="32" y="24" width="760" height="564" rx="14" />
+    </clipPath>
+    
+    <symbol id="p7_plug" viewBox="0 0 24 24">
+      <path d="M12 22v-5M15 8V2M17 8a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1zM9 8V2" />
+    </symbol>
+    <symbol id="p7_terminal" viewBox="0 0 24 24">
+      <path d="M12 19h8M4 17l6-6-6-6" />
+    </symbol>
+    <symbol id="p7_pencil" viewBox="0 0 24 24">
+      <path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497zM15 5l4 4" />
+    </symbol>
+    <symbol id="p7_check" viewBox="0 0 24 24">
+      <path d="M20 6 9 17l-5-5" />
+    </symbol>
+    <symbol id="p7_chevron-down" viewBox="0 0 24 24">
+      <path d="m6 9 6 6 6-6" />
+    </symbol>
+    <symbol id="p7_close" viewBox="0 0 24 24">
+      <path d="M18 6 6 18M6 6l12 12" />
+    </symbol>
+    <symbol id="p7_monitor" viewBox="0 0 24 24">
+      <rect x="2" y="3" width="20" height="14" rx="2" />
+      <path d="M8 21h8M12 17v4" />
+    </symbol>
+    <symbol id="p7_route" viewBox="0 0 24 24">
+      <circle cx="6" cy="19" r="3" />
+      <path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15" />
+      <circle cx="18" cy="5" r="3" />
+    </symbol>
+    <symbol id="p7_server" viewBox="0 0 24 24">
+      <rect x="2" y="2" width="20" height="8" rx="2" />
+      <rect x="2" y="14" width="20" height="8" rx="2" />
+      <path d="M6 6h.01M6 18h.01" />
+    </symbol>
+    <symbol id="p7_circle-alert" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="10" />
+      <path d="M12 8v4m0 4h.01" />
+    </symbol>
+    <symbol id="p7_circle-check" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="10" />
+      <path d="m9 12 2 2 4-4" />
+    </symbol>
+    <symbol id="p7_chevron-right" viewBox="0 0 24 24">
+      <path d="m9 6 6 6-6 6" />
+    </symbol>
+    <symbol id="p7_arrow-left" viewBox="0 0 24 24">
+      <path d="m12 19-7-7 7-7M19 12H5" />
+    </symbol>
+  </defs>
+
+  <rect id="p7_backdrop" width="824" height="612" fill="#F0F4EB" />
+  <g transform="translate(0 0)">
+    <rect x="32" y="24" width="760" height="564" rx="14" fill="#FAFDF7" filter="url(#p7_dialog-shadow)" />
+    <g id="p7_connection-dialog" clip-path="url(#p7_dialog-corners)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <g id="p7_dialog-header">
+        <use href="#p7_plug" x="55" y="42" width="16" height="16" stroke="#3E7B27" />
+        <text class="p7_tag_text p7_title" x="80" y="55">新建连接</text>
+        <g id="p7_protocol-selector">
+          <rect x="157" y="35" width="90" height="30" rx="7" fill="#F8FBF5" />
+          <use href="#p7_terminal" x="168" y="43" width="14" height="14" stroke="#546050" />
+          <text class="p7_tag_text p7_control" x="188" y="55">SSH</text>
+          <use href="#p7_chevron-down" x="224" y="44" width="12" height="12" stroke="#546050" />
+        </g>
+        <use id="p7_close-dialog" href="#p7_close" x="752" y="42" width="16" height="16" stroke="#1F291E" />
+      </g>
+
+      <g id="p7_wizard-steps">
+        <rect x="56" y="84" width="712" height="36" rx="9" fill="#FAFDF7" />
+        <circle cx="136" cy="102" r="9" fill="#DCE9D5" />
+        <use href="#p7_check" x="130" y="96" width="12" height="12" stroke="#3E7B27" stroke-width="2" />
+        <text class="p7_tag_text p7_label" x="153" y="106.5">连接与认证</text>
+        <circle cx="384" cy="102" r="9" fill="#DCE9D5" />
+        <use href="#p7_check" x="378" y="96" width="12" height="12" stroke="#3E7B27" stroke-width="2" />
+        <text class="p7_tag_text p7_label" x="401" y="106.5">连接路径</text>
+        <g id="p7_current-step">
+          <rect x="532" y="87" width="233" height="30" rx="7" fill="#DCE9D5" />
+          <circle cx="613" cy="102" r="9" fill="#3E7B27" />
+          <text class="p7_tag_text p7_control p7_strong-ink" x="613" y="106.5" text-anchor="middle">3</text>
+          <text class="p7_tag_text p7_control p7_accent-ink" x="630" y="106.5">核对与测试</text>
+        </g>
+      </g>
+
+      <g id="p7_connection-target">
+        <rect x="56" y="132" width="712" height="78" rx="10" fill="#DCE9D5" />
+        <rect x="72" y="148" width="44" height="44" rx="9" fill="#DCE9D5" />
+        <use href="#p7_terminal" x="82" y="158" width="24" height="24" stroke="#3E7B27" />
+        <text class="p7_tag_text p7_host" x="130" y="168">Demo-ScaleOS</text>
+        <text class="p7_tag_text p7_label" x="131" y="188">独立连接会话 · 未分组</text>
+        <text class="p7_tag_text p7_label" x="752" y="160" text-anchor="end">目标地址</text>
+        <text class="p7_tag_text p7_mono" x="752" y="183" font-size="18" font-weight="600" text-anchor="end">192.0.2.33:22</text>
+      </g>
+
+      <g id="p7_authentication">
+        <rect x="56" y="226" width="348" height="178" rx="10" fill="#F8FBF5" />
+        <text class="p7_tag_text p7_section" x="72" y="254">认证与验证</text>
+        <g id="p7_edit-identity">
+          <use href="#p7_pencil" x="298" y="242" width="13" height="13" stroke="#3E7B27" />
+          <text class="p7_tag_text p7_action" x="388" y="253" text-anchor="end">编辑连接信息</text>
+        </g>
+        <text class="p7_tag_text p7_label" x="72" y="291.5">认证账户</text>
+        <text class="p7_tag_text p7_value p7_mono" x="160" y="291.5">root</text>
+        <text class="p7_tag_text p7_label" x="72" y="331.5">认证方式</text>
+        <text class="p7_tag_text p7_value" x="160" y="331.5">密码 · 保存后自动使用</text>
+        <text class="p7_tag_text p7_label" x="72" y="371.5">目标验证</text>
+        <text class="p7_tag_text p7_value" x="160" y="371.5">严格验证主机密钥</text>
+      </g>
+
+      <g id="p7_connection-route">
+        <rect x="420" y="226" width="348" height="178" rx="10" fill="#F8FBF5" />
+        <text class="p7_tag_text p7_section" x="436" y="254">连接路径</text>
+        <g id="p7_edit-route">
+          <use href="#p7_pencil" x="686" y="242" width="13" height="13" stroke="#3E7B27" />
+          <text class="p7_tag_text p7_action" x="752" y="253" text-anchor="end">编辑路径</text>
+        </g>
+        <g id="p7_route-list">
+          <g id="p7_route-client">
+            <rect x="436" y="274" width="26" height="26" rx="6" fill="#DCE9D5" />
+            <use href="#p7_monitor" x="441" y="279" width="16" height="16" stroke="#1F291E" />
+            <text class="p7_tag_text p7_value" x="473" y="291.5">本机</text>
+            <text class="p7_tag_text p7_label" x="740" y="291.5" text-anchor="end">客户端</text>
+          </g>
+          <g id="p7_route-hop-1" transform="translate(0 40)">
+            <rect x="436" y="274" width="26" height="26" rx="6" fill="#DCE9D5" />
+            <use href="#p7_route" x="441" y="279" width="16" height="16" stroke="#1F291E" />
+            <text class="p7_tag_text p7_value" x="473" y="291.5">TJ-SIMS-V3-JUMP</text>
+            <text class="p7_tag_text p7_label" x="740" y="291.5" text-anchor="end">SSH · 第 1 跳</text>
+          </g>
+          <g id="p7_route-target" transform="translate(0 80)">
+            <rect x="436" y="274" width="26" height="26" rx="6" fill="#DCE9D5" />
+            <use href="#p7_server" x="441" y="279" width="16" height="16" stroke="#3E7B27" />
+            <text class="p7_tag_text p7_value p7_mono p7_accent-ink" x="473" y="291.5">192.0.2.33</text>
+            <text class="p7_tag_text p7_label" x="740" y="291.5" text-anchor="end">SSH · 目标</text>
+          </g>
+        </g>
+      </g>
+
+      <g id="p7_preflight-result">
+        <rect x="56" y="416" width="712" height="36" rx="8" fill="#F8FBF5" />
+        <use href="#p7_circle-check" x="72" y="426" width="16" height="16" stroke="#3E7B27" />
+        <text class="p7_tag_text p7_success" x="96" y="439">SSH 预检通过</text>
+        <g id="p7_preflight-details">
+          <text class="p7_tag_text p7_label" x="731" y="438.5" text-anchor="end">查看预检详情</text>
+          <use href="#p7_chevron-right" x="739" y="427" width="14" height="14" stroke="#546050" />
+        </g>
+      </g>
+
+      <g id="p7_save-feedback">
+        <g id="p7_save-error">
+          <rect x="56" y="464" width="712" height="52" rx="8" fill="#E6EBE0" />
+          <use href="#p7_circle-alert" x="72" y="481" width="18" height="18" stroke="#E0443E" />
+          <text class="p7_tag_text p7_error" x="100" y="485">已有同名连接，请修改连接名称。</text>
+          <text class="p7_tag_text p7_label" x="100" y="503">关闭向导后可从「新建连接」继续，密码或私钥口令需重新输入。</text>
+          <g id="p7_rename-connection">
+            <rect x="668" y="475" width="84" height="30" rx="7" fill="#E1E7D9" />
+            <text class="p7_tag_text p7_error-action" x="710" y="494.5" text-anchor="middle">修改名称</text>
+          </g>
+        </g>
+        <g id="p7_dialog-footer">
+          <rect x="32" y="528" width="760" height="60" fill="#DCE9D5" />
+          <g id="p7_previous-step">
+            <rect x="56" y="541" width="84" height="34" rx="8" fill="#DCE9D5" />
+            <use href="#p7_arrow-left" x="67" y="551" width="14" height="14" stroke="#1F291E" />
+            <text class="p7_tag_text p7_control" x="88" y="563">上一步</text>
+          </g>
+          <text id="p7_discard-draft" class="p7_tag_text p7_control p7_muted-ink" x="184" y="563" text-anchor="middle">放弃草稿</text>
+          <g id="p7_save-only">
+            <rect x="565" y="541" width="80" height="34" rx="8" fill="#DCE9D5" />
+            <text class="p7_tag_text p7_control" x="605" y="563" text-anchor="middle">仅保存</text>
+          </g>
+          <g id="p7_save-and-connect">
+            <rect x="653" y="541" width="115" height="34" rx="8" fill="#3E7B27" />
+            <text class="p7_tag_text p7_control p7_strong-ink" x="710.5" y="563" text-anchor="middle" style="fill:#FFFFFF" fill="#FFFFFF">保存并连接</text>
+          </g>
+        </g>
+      </g>
+    </g>
+  </g>
+</svg><rect x="2564" y="736" width="824" height="612" fill="none" stroke="#000000" stroke-opacity="0.08" stroke-width="1" /></g><g id="panel_docs_UI_V4_connection-wizard_ssh-review-save-error-write-compact"><svg id="p8_root" width="860" height="480" viewBox="0 0 860 480" overflow="hidden" fill="none" x="48" y="1392">
+  <title>新建 SSH 连接</title>
+  <defs>
+    <filter id="p8_dialog-shadow" x="-12%" y="-12%" width="124%" height="134%">
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#1A2218" flood-opacity="0.10" />
+    </filter>
+    <clipPath id="p8_dialog-corners">
+      <rect x="32" y="24" width="760" height="432" rx="14" />
+    </clipPath>
+    <clipPath id="p8_route-viewport">
+      <rect x="436" y="222" width="316" height="96" />
+    </clipPath>
+    
+    <symbol id="p8_plug" viewBox="0 0 24 24">
+      <path d="M12 22v-5M15 8V2M17 8a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1zM9 8V2" />
+    </symbol>
+    <symbol id="p8_terminal" viewBox="0 0 24 24">
+      <path d="M12 19h8M4 17l6-6-6-6" />
+    </symbol>
+    <symbol id="p8_pencil" viewBox="0 0 24 24">
+      <path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497zM15 5l4 4" />
+    </symbol>
+    <symbol id="p8_check" viewBox="0 0 24 24">
+      <path d="M20 6 9 17l-5-5" />
+    </symbol>
+    <symbol id="p8_chevron-down" viewBox="0 0 24 24">
+      <path d="m6 9 6 6 6-6" />
+    </symbol>
+    <symbol id="p8_close" viewBox="0 0 24 24">
+      <path d="M18 6 6 18M6 6l12 12" />
+    </symbol>
+    <symbol id="p8_monitor" viewBox="0 0 24 24">
+      <rect x="2" y="3" width="20" height="14" rx="2" />
+      <path d="M8 21h8M12 17v4" />
+    </symbol>
+    <symbol id="p8_route" viewBox="0 0 24 24">
+      <circle cx="6" cy="19" r="3" />
+      <path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15" />
+      <circle cx="18" cy="5" r="3" />
+    </symbol>
+    <symbol id="p8_server" viewBox="0 0 24 24">
+      <rect x="2" y="2" width="20" height="8" rx="2" />
+      <rect x="2" y="14" width="20" height="8" rx="2" />
+      <path d="M6 6h.01M6 18h.01" />
+    </symbol>
+    <symbol id="p8_circle-alert" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="10" />
+      <path d="M12 8v4m0 4h.01" />
+    </symbol>
+    <symbol id="p8_arrow-left" viewBox="0 0 24 24">
+      <path d="m12 19-7-7 7-7M19 12H5" />
+    </symbol>
+  </defs>
+
+  <rect id="p8_backdrop" width="860" height="480" fill="#F0F4EB" />
+  <g transform="translate(18 0)">
+    <rect x="32" y="24" width="760" height="432" rx="14" fill="#FAFDF7" filter="url(#p8_dialog-shadow)" />
+    <g id="p8_connection-dialog" clip-path="url(#p8_dialog-corners)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <g id="p8_dialog-header">
+        <use href="#p8_plug" x="55" y="42" width="16" height="16" stroke="#3E7B27" />
+        <text class="p8_tag_text p8_title" x="80" y="55">新建连接</text>
+        <g id="p8_protocol-selector">
+          <rect x="157" y="35" width="90" height="30" rx="7" fill="#F8FBF5" />
+          <use href="#p8_terminal" x="168" y="43" width="14" height="14" stroke="#546050" />
+          <text class="p8_tag_text p8_control" x="188" y="55">SSH</text>
+          <use href="#p8_chevron-down" x="224" y="44" width="12" height="12" stroke="#546050" />
+        </g>
+        <use id="p8_close-dialog" href="#p8_close" x="752" y="42" width="16" height="16" stroke="#1F291E" />
+      </g>
+
+      <g id="p8_wizard-steps" transform="translate(0 -8)">
+        <rect x="56" y="84" width="712" height="36" rx="9" fill="#FAFDF7" />
+        <circle cx="136" cy="102" r="9" fill="#DCE9D5" />
+        <use href="#p8_check" x="130" y="96" width="12" height="12" stroke="#3E7B27" stroke-width="2" />
+        <text class="p8_tag_text p8_label" x="153" y="106.5">连接与认证</text>
+        <circle cx="384" cy="102" r="9" fill="#DCE9D5" />
+        <use href="#p8_check" x="378" y="96" width="12" height="12" stroke="#3E7B27" stroke-width="2" />
+        <text class="p8_tag_text p8_label" x="401" y="106.5">连接路径</text>
+        <g id="p8_current-step">
+          <rect x="532" y="87" width="233" height="30" rx="7" fill="#DCE9D5" />
+          <circle cx="613" cy="102" r="9" fill="#3E7B27" />
+          <text class="p8_tag_text p8_control p8_strong-ink" x="613" y="106.5" text-anchor="middle">3</text>
+          <text class="p8_tag_text p8_control p8_accent-ink" x="630" y="106.5">核对与测试</text>
+        </g>
+      </g>
+
+      <g id="p8_connection-target">
+        <rect x="56" y="122" width="712" height="58" rx="10" fill="#DCE9D5" />
+        <rect x="72" y="129" width="44" height="44" rx="9" fill="#DCE9D5" />
+        <use href="#p8_terminal" x="82" y="139" width="24" height="24" stroke="#3E7B27" />
+        <text class="p8_tag_text p8_host" x="130" y="148">Demo-ScaleOS 备用</text>
+        <text class="p8_tag_text p8_label" x="131" y="167">独立连接会话 · 未分组</text>
+        <text class="p8_tag_text p8_label" x="752" y="143" text-anchor="end">目标地址</text>
+        <text class="p8_tag_text p8_mono" x="752" y="164" font-size="18" font-weight="600" text-anchor="end">192.0.2.33:22</text>
+      </g>
+
+      <g id="p8_authentication">
+        <rect x="56" y="192" width="348" height="134" rx="10" fill="#F8FBF5" />
+        <text class="p8_tag_text p8_section" x="72" y="214">认证与验证</text>
+        <g id="p8_edit-identity">
+          <use href="#p8_pencil" x="298" y="202" width="13" height="13" stroke="#3E7B27" />
+          <text class="p8_tag_text p8_action" x="388" y="213" text-anchor="end">编辑连接信息</text>
+        </g>
+        <text class="p8_tag_text p8_label" x="72" y="241.5">认证账户</text>
+        <text class="p8_tag_text p8_value p8_mono" x="160" y="241.5">root</text>
+        <text class="p8_tag_text p8_label" x="72" y="273.5">认证方式</text>
+        <text class="p8_tag_text p8_value" x="160" y="273.5">密码 · 连接时输入</text>
+        <text class="p8_tag_text p8_label" x="72" y="305.5">目标验证</text>
+        <text class="p8_tag_text p8_value" x="160" y="305.5">严格验证主机密钥</text>
+      </g>
+
+      <g id="p8_connection-route">
+        <rect x="420" y="192" width="348" height="134" rx="10" fill="#F8FBF5" />
+        <text class="p8_tag_text p8_section" x="436" y="214">连接路径</text>
+        <g id="p8_edit-route">
+          <use href="#p8_pencil" x="686" y="202" width="13" height="13" stroke="#3E7B27" />
+          <text class="p8_tag_text p8_action" x="752" y="213" text-anchor="end">编辑路径</text>
+        </g>
+        <g clip-path="url(#p8_route-viewport)">
+          <g id="p8_route-list">
+            <g id="p8_route-client">
+              <rect x="436" y="224" width="26" height="26" rx="6" fill="#DCE9D5" />
+              <use href="#p8_monitor" x="441" y="229" width="16" height="16" stroke="#1F291E" />
+              <text class="p8_tag_text p8_value" x="473" y="241.5">本机</text>
+              <text class="p8_tag_text p8_label" x="734" y="241.5" text-anchor="end">客户端</text>
+            </g>
+            <g id="p8_route-hop-1" transform="translate(0 32)">
+              <rect x="436" y="224" width="26" height="26" rx="6" fill="#DCE9D5" />
+              <use href="#p8_route" x="441" y="229" width="16" height="16" stroke="#1F291E" />
+              <text class="p8_tag_text p8_value" x="473" y="241.5">TJ-SIMS-V3-JUMP</text>
+              <text class="p8_tag_text p8_label" x="734" y="241.5" text-anchor="end">SSH · 第 1 跳</text>
+            </g>
+            <g id="p8_route-hop-2" transform="translate(0 64)">
+              <rect x="436" y="224" width="26" height="26" rx="6" fill="#DCE9D5" />
+              <use href="#p8_route" x="441" y="229" width="16" height="16" stroke="#1F291E" />
+              <text class="p8_tag_text p8_value" x="473" y="241.5">TJ-SIMS-JUMP</text>
+              <text class="p8_tag_text p8_label" x="734" y="241.5" text-anchor="end">SSH · 第 2 跳</text>
+            </g>
+            <g id="p8_route-hop-3" transform="translate(0 96)">
+              <rect x="436" y="224" width="26" height="26" rx="6" fill="#DCE9D5" />
+              <use href="#p8_route" x="441" y="229" width="16" height="16" stroke="#1F291E" />
+              <text class="p8_tag_text p8_value" x="473" y="241.5">JUMP-03</text>
+              <text class="p8_tag_text p8_label" x="734" y="241.5" text-anchor="end">SSH · 第 3 跳</text>
+            </g>
+            <g id="p8_route-hop-4" transform="translate(0 128)">
+              <rect x="436" y="224" width="26" height="26" rx="6" fill="#DCE9D5" />
+              <use href="#p8_route" x="441" y="229" width="16" height="16" stroke="#1F291E" />
+              <text class="p8_tag_text p8_value" x="473" y="241.5">JUMP-04</text>
+              <text class="p8_tag_text p8_label" x="734" y="241.5" text-anchor="end">SSH · 第 4 跳</text>
+            </g>
+            <g id="p8_route-hop-5" transform="translate(0 160)">
+              <rect x="436" y="224" width="26" height="26" rx="6" fill="#DCE9D5" />
+              <use href="#p8_route" x="441" y="229" width="16" height="16" stroke="#1F291E" />
+              <text class="p8_tag_text p8_value" x="473" y="241.5">JUMP-05</text>
+              <text class="p8_tag_text p8_label" x="734" y="241.5" text-anchor="end">SSH · 第 5 跳</text>
+            </g>
+            <g id="p8_route-hop-6" transform="translate(0 192)">
+              <rect x="436" y="224" width="26" height="26" rx="6" fill="#DCE9D5" />
+              <use href="#p8_route" x="441" y="229" width="16" height="16" stroke="#1F291E" />
+              <text class="p8_tag_text p8_value" x="473" y="241.5">JUMP-06</text>
+              <text class="p8_tag_text p8_label" x="734" y="241.5" text-anchor="end">SSH · 第 6 跳</text>
+            </g>
+            <g id="p8_route-hop-7" transform="translate(0 224)">
+              <rect x="436" y="224" width="26" height="26" rx="6" fill="#DCE9D5" />
+              <use href="#p8_route" x="441" y="229" width="16" height="16" stroke="#1F291E" />
+              <text class="p8_tag_text p8_value" x="473" y="241.5">JUMP-07</text>
+              <text class="p8_tag_text p8_label" x="734" y="241.5" text-anchor="end">SSH · 第 7 跳</text>
+            </g>
+            <g id="p8_route-hop-8" transform="translate(0 256)">
+              <rect x="436" y="224" width="26" height="26" rx="6" fill="#DCE9D5" />
+              <use href="#p8_route" x="441" y="229" width="16" height="16" stroke="#1F291E" />
+              <text class="p8_tag_text p8_value" x="473" y="241.5">JUMP-08</text>
+              <text class="p8_tag_text p8_label" x="734" y="241.5" text-anchor="end">SSH · 第 8 跳</text>
+            </g>
+            <g id="p8_route-target" transform="translate(0 288)">
+              <rect x="436" y="224" width="26" height="26" rx="6" fill="#DCE9D5" />
+              <use href="#p8_server" x="441" y="229" width="16" height="16" stroke="#3E7B27" />
+              <text class="p8_tag_text p8_value p8_mono p8_accent-ink" x="473" y="241.5">192.0.2.33</text>
+              <text class="p8_tag_text p8_label" x="734" y="241.5" text-anchor="end">SSH · 目标</text>
+            </g>
+          </g>
+        </g>
+        <rect id="p8_route-scroll-thumb" x="746" y="222" width="6" height="29" rx="3" fill="#7B8577" />
+      </g>
+
+      <g id="p8_save-feedback">
+        <g id="p8_save-error">
+          <rect x="56" y="336" width="712" height="52" rx="8" fill="#E6EBE0" />
+          <use href="#p8_circle-alert" x="72" y="353" width="18" height="18" stroke="#E0443E" />
+          <text class="p8_tag_text p8_error" x="100" y="357">无法写入连接配置文件，请检查应用数据目录。</text>
+          <text class="p8_tag_text p8_label" x="100" y="375">关闭向导后可从「新建连接」继续。</text>
+          <g id="p8_copy-save-error">
+            <rect x="642" y="347" width="110" height="30" rx="7" fill="#E1E7D9" />
+            <text class="p8_tag_text p8_error-action" x="697" y="366.5" text-anchor="middle">复制错误详情</text>
+          </g>
+        </g>
+        <g id="p8_dialog-footer">
+          <rect x="32" y="396" width="760" height="60" fill="#DCE9D5" />
+          <g id="p8_previous-step">
+            <rect x="56" y="409" width="84" height="34" rx="8" fill="#DCE9D5" />
+            <use href="#p8_arrow-left" x="67" y="419" width="14" height="14" stroke="#1F291E" />
+            <text class="p8_tag_text p8_control" x="88" y="431">上一步</text>
+          </g>
+          <text id="p8_discard-draft" class="p8_tag_text p8_control p8_muted-ink" x="184" y="431" text-anchor="middle">放弃草稿</text>
+          <g id="p8_save-only">
+            <rect x="565" y="409" width="80" height="34" rx="8" fill="#DCE9D5" />
+            <text class="p8_tag_text p8_control" x="605" y="431" text-anchor="middle">仅保存</text>
+          </g>
+          <g id="p8_save-and-connect">
+            <rect x="653" y="409" width="115" height="34" rx="8" fill="#3E7B27" />
+            <text class="p8_tag_text p8_control p8_strong-ink" x="710.5" y="431" text-anchor="middle" style="fill:#FFFFFF" fill="#FFFFFF">保存并连接</text>
+          </g>
+        </g>
+      </g>
+    </g>
+  </g>
+</svg><rect x="48" y="1392" width="860" height="480" fill="none" stroke="#000000" stroke-opacity="0.08" stroke-width="1" /></g><g id="panel_design_connection-proxy_off"><svg id="p9_root" width="840" height="782" viewBox="0 0 840 782" overflow="hidden" fill="none" x="944" y="1392">
+<title>ZeroWork · 编辑连接 · 连接与认证</title>
+<defs>
+<filter id="p9_shadow" x="-10%" y="-10%" width="120%" height="125%"><feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#1A2218" flood-opacity=".14" /></filter>
+<clipPath id="p9_viewport"><rect x="60" y="153" width="720" height="520" /></clipPath>
+<clipPath id="p9_viewport_dup1"><rect x="60" y="153" width="720" height="520" /></clipPath>
+<clipPath id="p9_viewport_dup2"><rect x="60" y="153" width="720" height="520" /></clipPath>
+</defs>
+<rect x="0" y="0" width="840" height="782" rx="0" fill="#DCE9D5" stroke="none" />
+<g filter="url(#p9_shadow)">
+<rect x="40" y="36" width="760" height="710" rx="14" fill="#FFFFFF" stroke="#D7DDD0" />
+</g>
+<g id="p9_header">
+<text x="66" y="71" font-size="17" fill="#1F291E" font-weight="650" text-anchor="start" class="p9_tag_text">编辑连接</text>
+<path d="M759 59l11 11m0-11-11 11" stroke="#7B8577" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M40 90H800" stroke="#D7DDD0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+
+
+
+<g id="p9_steps">
+<rect x="93" y="113" width="22" height="22" rx="11" fill="#3E7B27" stroke="none" />
+<text x="104" y="128" font-size="12" fill="#FFFFFF" font-weight="600" text-anchor="middle" class="p9_tag_text">1</text>
+<text x="124" y="129" font-size="13" fill="#3E7B27" font-weight="600" text-anchor="start" class="p9_tag_text">连接与认证</text>
+<rect x="348" y="113" width="22" height="22" rx="11" fill="#F8FBF5" stroke="none" />
+<text x="359" y="128" font-size="12" fill="#546050" font-weight="600" text-anchor="middle" class="p9_tag_text">2</text>
+<text x="379" y="129" font-size="13" fill="#546050" font-weight="500" text-anchor="start" class="p9_tag_text">连接路径</text>
+<rect x="589" y="113" width="22" height="22" rx="11" fill="#F8FBF5" stroke="none" />
+<text x="600" y="128" font-size="12" fill="#546050" font-weight="600" text-anchor="middle" class="p9_tag_text">3</text>
+<text x="620" y="129" font-size="13" fill="#546050" font-weight="500" text-anchor="start" class="p9_tag_text">核对与测试</text>
+<path d="M218 124H327 M461 124H568" stroke="#D7DDD0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<g clip-path="url(#p9_viewport)">
+<g id="p9_connection">
+<rect x="64" y="155" width="348" height="248" rx="9" fill="#F6F7FA" stroke="none" />
+<text x="78" y="181" font-size="14" fill="#1F291E" font-weight="600" text-anchor="start" class="p9_tag_text">连接信息</text>
+<text x="78" y="209" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p9_tag_text">连接名称</text>
+<rect x="78" y="217" width="320" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="89" y="239" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p9_tag_text">app-prod-01</text>
+<text x="78" y="276" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p9_tag_text">主机地址</text>
+<rect x="78" y="284" width="232" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="89" y="306" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p9_tag_text p9_mono">10.0.8.16</text>
+<text x="322" y="276" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p9_tag_text">端口</text>
+<rect x="322" y="284" width="76" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="333" y="306" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p9_tag_text p9_mono">22</text>
+<text x="78" y="343" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p9_tag_text">资产分组</text>
+<rect x="78" y="351" width="320" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="89" y="373" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p9_tag_text">生产环境</text>
+<path d="M375 366l4 4 4-4" stroke="#546050" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<g id="p9_authentication">
+<rect x="428" y="155" width="348" height="248" rx="9" fill="#F6F7FA" stroke="none" />
+<text x="442" y="181" font-size="14" fill="#1F291E" font-weight="600" text-anchor="start" class="p9_tag_text">认证</text>
+<text x="442" y="209" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p9_tag_text">用户名</text>
+<rect x="442" y="217" width="320" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="453" y="239" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p9_tag_text">deploy</text>
+<text x="442" y="276" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p9_tag_text">认证方式</text>
+<rect x="442" y="294" width="14" height="14" rx="7" fill="#3E7B27" stroke="#3E7B27" />
+<rect x="446" y="298" width="6" height="6" rx="3" fill="#FFFFFF" stroke="none" />
+<text x="464" y="305" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p9_tag_text">密码</text>
+<rect x="526" y="294" width="14" height="14" rx="7" fill="#FFFFFF" stroke="#CCD3C5" />
+<text x="548" y="305" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p9_tag_text">私钥文件</text>
+<rect x="638" y="294" width="14" height="14" rx="7" fill="#FFFFFF" stroke="#CCD3C5" />
+<text x="660" y="305" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p9_tag_text">SSH Agent</text>
+<text x="442" y="343" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p9_tag_text">密码</text>
+<rect x="442" y="351" width="220" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="453" y="373" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p9_tag_text">••••••••••</text>
+<path d="M632 368q8-12 16 0-8 12-16 0Z" stroke="#546050" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="638" y="366" width="4" height="4" rx="2" fill="#546050" stroke="none" />
+<rect x="680" y="361" width="14" height="14" rx="3" fill="#3E7B27" stroke="#3E7B27" />
+<path d="M683 368l3 3 5-6" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+<text x="701" y="372" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p9_tag_text">保存密码</text>
+</g>
+<g id="p9_advanced">
+<path d="M69 428l5 5 5-5" stroke="#546050" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+<text x="88" y="435" font-size="14" fill="#1F291E" font-weight="600" text-anchor="start" class="p9_tag_text">高级选项</text>
+<rect x="64" y="450" width="712" height="562" rx="9" fill="#F6F7FA" stroke="none" />
+<g id="p9_network-proxy">
+<text x="80" y="481" font-size="13" fill="#1F291E" font-weight="600" text-anchor="start" class="p9_tag_text">网络代理</text>
+<rect x="188" y="470" width="14" height="14" rx="7" fill="#FFFFFF" stroke="#CCD3C5" />
+<text x="210" y="481" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p9_tag_text">跟随全局</text>
+<rect x="300" y="470" width="14" height="14" rx="7" fill="#3E7B27" stroke="#3E7B27" />
+<rect x="304" y="474" width="6" height="6" rx="3" fill="#FFFFFF" stroke="none" />
+<text x="322" y="481" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p9_tag_text">不使用代理</text>
+<rect x="424" y="470" width="14" height="14" rx="7" fill="#FFFFFF" stroke="#CCD3C5" />
+<text x="446" y="481" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p9_tag_text">指定代理</text>
+</g>
+<path d="M80 504H760" stroke="#D7DDD0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+<g id="p9_ssh-settings">
+<text x="80" y="534" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p9_tag_text">主机密钥策略</text>
+<rect x="80" y="542" width="324" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="91" y="564" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p9_tag_text">严格验证主机密钥（推荐）</text>
+<path d="M381 557l4 4 4-4" stroke="#546050" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+<text x="436" y="534" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p9_tag_text">连接超时（全局默认）</text>
+<text x="436" y="564" font-size="13" fill="#1F291E" font-weight="450" text-anchor="start" class="p9_tag_text">15 秒</text>
+<text x="80" y="619" font-size="12" fill="#546050" font-weight="450" text-anchor="start" class="p9_tag_text">SSH 传输压缩</text>
+<text x="436" y="619" font-size="12" fill="#546050" font-weight="450" text-anchor="start" class="p9_tag_text">保活间隔（全局默认）</text>
+<rect x="80" y="639" width="14" height="14" rx="7" fill="#3E7B27" stroke="#3E7B27" />
+<rect x="84" y="643" width="6" height="6" rx="3" fill="#FFFFFF" stroke="none" />
+<text x="102" y="650" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p9_tag_text">关闭</text>
+<rect x="165" y="639" width="14" height="14" rx="7" fill="#FFFFFF" stroke="#CCD3C5" />
+<text x="187" y="650" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p9_tag_text">开启</text>
+<text x="436" y="650" font-size="13" fill="#1F291E" font-weight="450" text-anchor="start" class="p9_tag_text">30 秒</text>
+</g>
+</g>
+</g>
+<rect x="788" y="155" width="4" height="269" rx="2" fill="#E6EBE0" stroke="none" />
+<g id="p9_footer">
+<path d="M40 673H800" stroke="#D7DDD0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="64" y="692" width="60" height="34" rx="8" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="94" y="714" font-size="13" fill="#1F291E" font-weight="500" text-anchor="middle" class="p9_tag_text">取消</text>
+<rect x="682" y="692" width="94" height="34" rx="8" fill="#3E7B27" stroke="none" />
+<text x="729" y="714" font-size="13" fill="#FFFFFF" font-weight="550" text-anchor="middle" class="p9_tag_text">下一步</text>
+</g>
+</svg><rect x="944" y="1392" width="840" height="782" fill="none" stroke="#000000" stroke-opacity="0.08" stroke-width="1" /></g><g id="panel_design_connection-proxy_global"><svg id="p10_root" width="840" height="782" viewBox="0 0 840 782" overflow="hidden" fill="none" x="1820" y="1392">
+<title>ZeroWork · 编辑连接 · 连接与认证</title>
+<defs>
+<filter id="p10_shadow" x="-10%" y="-10%" width="120%" height="125%"><feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#1A2218" flood-opacity=".14" /></filter>
+<clipPath id="p10_viewport"><rect x="60" y="153" width="720" height="520" /></clipPath>
+<clipPath id="p10_viewport_dup1"><rect x="60" y="153" width="720" height="520" /></clipPath>
+<clipPath id="p10_viewport_dup2"><rect x="60" y="153" width="720" height="520" /></clipPath>
+</defs>
+<rect x="0" y="0" width="840" height="782" rx="0" fill="#DCE9D5" stroke="none" />
+<g filter="url(#p10_shadow)">
+<rect x="40" y="36" width="760" height="710" rx="14" fill="#FFFFFF" stroke="#D7DDD0" />
+</g>
+<g id="p10_header">
+<text x="66" y="71" font-size="17" fill="#1F291E" font-weight="650" text-anchor="start" class="p10_tag_text">编辑连接</text>
+<path d="M759 59l11 11m0-11-11 11" stroke="#7B8577" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M40 90H800" stroke="#D7DDD0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+
+
+
+<g id="p10_steps">
+<rect x="93" y="113" width="22" height="22" rx="11" fill="#3E7B27" stroke="none" />
+<text x="104" y="128" font-size="12" fill="#FFFFFF" font-weight="600" text-anchor="middle" class="p10_tag_text">1</text>
+<text x="124" y="129" font-size="13" fill="#3E7B27" font-weight="600" text-anchor="start" class="p10_tag_text">连接与认证</text>
+<rect x="348" y="113" width="22" height="22" rx="11" fill="#F8FBF5" stroke="none" />
+<text x="359" y="128" font-size="12" fill="#546050" font-weight="600" text-anchor="middle" class="p10_tag_text">2</text>
+<text x="379" y="129" font-size="13" fill="#546050" font-weight="500" text-anchor="start" class="p10_tag_text">连接路径</text>
+<rect x="589" y="113" width="22" height="22" rx="11" fill="#F8FBF5" stroke="none" />
+<text x="600" y="128" font-size="12" fill="#546050" font-weight="600" text-anchor="middle" class="p10_tag_text">3</text>
+<text x="620" y="129" font-size="13" fill="#546050" font-weight="500" text-anchor="start" class="p10_tag_text">核对与测试</text>
+<path d="M218 124H327 M461 124H568" stroke="#D7DDD0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<g clip-path="url(#p10_viewport)">
+<g id="p10_connection">
+<rect x="64" y="155" width="348" height="248" rx="9" fill="#F6F7FA" stroke="none" />
+<text x="78" y="181" font-size="14" fill="#1F291E" font-weight="600" text-anchor="start" class="p10_tag_text">连接信息</text>
+<text x="78" y="209" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p10_tag_text">连接名称</text>
+<rect x="78" y="217" width="320" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="89" y="239" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p10_tag_text">app-prod-01</text>
+<text x="78" y="276" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p10_tag_text">主机地址</text>
+<rect x="78" y="284" width="232" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="89" y="306" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p10_tag_text p10_mono">10.0.8.16</text>
+<text x="322" y="276" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p10_tag_text">端口</text>
+<rect x="322" y="284" width="76" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="333" y="306" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p10_tag_text p10_mono">22</text>
+<text x="78" y="343" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p10_tag_text">资产分组</text>
+<rect x="78" y="351" width="320" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="89" y="373" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p10_tag_text">生产环境</text>
+<path d="M375 366l4 4 4-4" stroke="#546050" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<g id="p10_authentication">
+<rect x="428" y="155" width="348" height="248" rx="9" fill="#F6F7FA" stroke="none" />
+<text x="442" y="181" font-size="14" fill="#1F291E" font-weight="600" text-anchor="start" class="p10_tag_text">认证</text>
+<text x="442" y="209" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p10_tag_text">用户名</text>
+<rect x="442" y="217" width="320" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="453" y="239" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p10_tag_text">deploy</text>
+<text x="442" y="276" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p10_tag_text">认证方式</text>
+<rect x="442" y="294" width="14" height="14" rx="7" fill="#3E7B27" stroke="#3E7B27" />
+<rect x="446" y="298" width="6" height="6" rx="3" fill="#FFFFFF" stroke="none" />
+<text x="464" y="305" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p10_tag_text">密码</text>
+<rect x="526" y="294" width="14" height="14" rx="7" fill="#FFFFFF" stroke="#CCD3C5" />
+<text x="548" y="305" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p10_tag_text">私钥文件</text>
+<rect x="638" y="294" width="14" height="14" rx="7" fill="#FFFFFF" stroke="#CCD3C5" />
+<text x="660" y="305" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p10_tag_text">SSH Agent</text>
+<text x="442" y="343" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p10_tag_text">密码</text>
+<rect x="442" y="351" width="220" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="453" y="373" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p10_tag_text">••••••••••</text>
+<path d="M632 368q8-12 16 0-8 12-16 0Z" stroke="#546050" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="638" y="366" width="4" height="4" rx="2" fill="#546050" stroke="none" />
+<rect x="680" y="361" width="14" height="14" rx="3" fill="#3E7B27" stroke="#3E7B27" />
+<path d="M683 368l3 3 5-6" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+<text x="701" y="372" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p10_tag_text">保存密码</text>
+</g>
+<g id="p10_advanced">
+<path d="M69 428l5 5 5-5" stroke="#546050" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+<text x="88" y="435" font-size="14" fill="#1F291E" font-weight="600" text-anchor="start" class="p10_tag_text">高级选项</text>
+<rect x="64" y="450" width="712" height="562" rx="9" fill="#F6F7FA" stroke="none" />
+<g id="p10_network-proxy">
+<text x="80" y="481" font-size="13" fill="#1F291E" font-weight="600" text-anchor="start" class="p10_tag_text">网络代理</text>
+<rect x="188" y="470" width="14" height="14" rx="7" fill="#3E7B27" stroke="#3E7B27" />
+<rect x="192" y="474" width="6" height="6" rx="3" fill="#FFFFFF" stroke="none" />
+<text x="210" y="481" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p10_tag_text">跟随全局</text>
+<rect x="300" y="470" width="14" height="14" rx="7" fill="#FFFFFF" stroke="#CCD3C5" />
+<text x="322" y="481" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p10_tag_text">不使用代理</text>
+<rect x="424" y="470" width="14" height="14" rx="7" fill="#FFFFFF" stroke="#CCD3C5" />
+<text x="446" y="481" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p10_tag_text">指定代理</text>
+<text x="760" y="481" font-size="12" fill="#546050" font-weight="450" text-anchor="end" class="p10_tag_text">SOCKS5 · 127.0.0.1:7890</text>
+</g>
+<path d="M80 504H760" stroke="#D7DDD0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+<g id="p10_ssh-settings">
+<text x="80" y="534" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p10_tag_text">主机密钥策略</text>
+<rect x="80" y="542" width="324" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="91" y="564" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p10_tag_text">严格验证主机密钥（推荐）</text>
+<path d="M381 557l4 4 4-4" stroke="#546050" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+<text x="436" y="534" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p10_tag_text">连接超时（全局默认）</text>
+<text x="436" y="564" font-size="13" fill="#1F291E" font-weight="450" text-anchor="start" class="p10_tag_text">15 秒</text>
+<text x="80" y="619" font-size="12" fill="#546050" font-weight="450" text-anchor="start" class="p10_tag_text">SSH 传输压缩</text>
+<text x="436" y="619" font-size="12" fill="#546050" font-weight="450" text-anchor="start" class="p10_tag_text">保活间隔（全局默认）</text>
+<rect x="80" y="639" width="14" height="14" rx="7" fill="#3E7B27" stroke="#3E7B27" />
+<rect x="84" y="643" width="6" height="6" rx="3" fill="#FFFFFF" stroke="none" />
+<text x="102" y="650" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p10_tag_text">关闭</text>
+<rect x="165" y="639" width="14" height="14" rx="7" fill="#FFFFFF" stroke="#CCD3C5" />
+<text x="187" y="650" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p10_tag_text">开启</text>
+<text x="436" y="650" font-size="13" fill="#1F291E" font-weight="450" text-anchor="start" class="p10_tag_text">30 秒</text>
+</g>
+</g>
+</g>
+<rect x="788" y="155" width="4" height="269" rx="2" fill="#E6EBE0" stroke="none" />
+<g id="p10_footer">
+<path d="M40 673H800" stroke="#D7DDD0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="64" y="692" width="60" height="34" rx="8" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="94" y="714" font-size="13" fill="#1F291E" font-weight="500" text-anchor="middle" class="p10_tag_text">取消</text>
+<rect x="682" y="692" width="94" height="34" rx="8" fill="#3E7B27" stroke="none" />
+<text x="729" y="714" font-size="13" fill="#FFFFFF" font-weight="550" text-anchor="middle" class="p10_tag_text">下一步</text>
+</g>
+</svg><rect x="1820" y="1392" width="840" height="782" fill="none" stroke="#000000" stroke-opacity="0.08" stroke-width="1" /></g><g id="panel_design_connection-proxy_global-disabled"><svg id="p11_root" width="840" height="782" viewBox="0 0 840 782" overflow="hidden" fill="none" x="48" y="2218">
+<title>ZeroWork · 编辑连接 · 连接与认证</title>
+<defs>
+<filter id="p11_shadow" x="-10%" y="-10%" width="120%" height="125%"><feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#1A2218" flood-opacity=".14" /></filter>
+<clipPath id="p11_viewport"><rect x="60" y="153" width="720" height="520" /></clipPath>
+<clipPath id="p11_viewport_dup1"><rect x="60" y="153" width="720" height="520" /></clipPath>
+<clipPath id="p11_viewport_dup2"><rect x="60" y="153" width="720" height="520" /></clipPath>
+</defs>
+<rect x="0" y="0" width="840" height="782" rx="0" fill="#DCE9D5" stroke="none" />
+<g filter="url(#p11_shadow)">
+<rect x="40" y="36" width="760" height="710" rx="14" fill="#FFFFFF" stroke="#D7DDD0" />
+</g>
+<g id="p11_header">
+<text x="66" y="71" font-size="17" fill="#1F291E" font-weight="650" text-anchor="start" class="p11_tag_text">编辑连接</text>
+<path d="M759 59l11 11m0-11-11 11" stroke="#7B8577" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M40 90H800" stroke="#D7DDD0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+
+
+
+<g id="p11_steps">
+<rect x="93" y="113" width="22" height="22" rx="11" fill="#3E7B27" stroke="none" />
+<text x="104" y="128" font-size="12" fill="#FFFFFF" font-weight="600" text-anchor="middle" class="p11_tag_text">1</text>
+<text x="124" y="129" font-size="13" fill="#3E7B27" font-weight="600" text-anchor="start" class="p11_tag_text">连接与认证</text>
+<rect x="348" y="113" width="22" height="22" rx="11" fill="#F8FBF5" stroke="none" />
+<text x="359" y="128" font-size="12" fill="#546050" font-weight="600" text-anchor="middle" class="p11_tag_text">2</text>
+<text x="379" y="129" font-size="13" fill="#546050" font-weight="500" text-anchor="start" class="p11_tag_text">连接路径</text>
+<rect x="589" y="113" width="22" height="22" rx="11" fill="#F8FBF5" stroke="none" />
+<text x="600" y="128" font-size="12" fill="#546050" font-weight="600" text-anchor="middle" class="p11_tag_text">3</text>
+<text x="620" y="129" font-size="13" fill="#546050" font-weight="500" text-anchor="start" class="p11_tag_text">核对与测试</text>
+<path d="M218 124H327 M461 124H568" stroke="#D7DDD0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<g clip-path="url(#p11_viewport)">
+<g id="p11_connection">
+<rect x="64" y="155" width="348" height="248" rx="9" fill="#F6F7FA" stroke="none" />
+<text x="78" y="181" font-size="14" fill="#1F291E" font-weight="600" text-anchor="start" class="p11_tag_text">连接信息</text>
+<text x="78" y="209" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p11_tag_text">连接名称</text>
+<rect x="78" y="217" width="320" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="89" y="239" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p11_tag_text">app-prod-01</text>
+<text x="78" y="276" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p11_tag_text">主机地址</text>
+<rect x="78" y="284" width="232" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="89" y="306" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p11_tag_text p11_mono">10.0.8.16</text>
+<text x="322" y="276" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p11_tag_text">端口</text>
+<rect x="322" y="284" width="76" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="333" y="306" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p11_tag_text p11_mono">22</text>
+<text x="78" y="343" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p11_tag_text">资产分组</text>
+<rect x="78" y="351" width="320" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="89" y="373" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p11_tag_text">生产环境</text>
+<path d="M375 366l4 4 4-4" stroke="#546050" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<g id="p11_authentication">
+<rect x="428" y="155" width="348" height="248" rx="9" fill="#F6F7FA" stroke="none" />
+<text x="442" y="181" font-size="14" fill="#1F291E" font-weight="600" text-anchor="start" class="p11_tag_text">认证</text>
+<text x="442" y="209" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p11_tag_text">用户名</text>
+<rect x="442" y="217" width="320" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="453" y="239" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p11_tag_text">deploy</text>
+<text x="442" y="276" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p11_tag_text">认证方式</text>
+<rect x="442" y="294" width="14" height="14" rx="7" fill="#3E7B27" stroke="#3E7B27" />
+<rect x="446" y="298" width="6" height="6" rx="3" fill="#FFFFFF" stroke="none" />
+<text x="464" y="305" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p11_tag_text">密码</text>
+<rect x="526" y="294" width="14" height="14" rx="7" fill="#FFFFFF" stroke="#CCD3C5" />
+<text x="548" y="305" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p11_tag_text">私钥文件</text>
+<rect x="638" y="294" width="14" height="14" rx="7" fill="#FFFFFF" stroke="#CCD3C5" />
+<text x="660" y="305" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p11_tag_text">SSH Agent</text>
+<text x="442" y="343" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p11_tag_text">密码</text>
+<rect x="442" y="351" width="220" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="453" y="373" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p11_tag_text">••••••••••</text>
+<path d="M632 368q8-12 16 0-8 12-16 0Z" stroke="#546050" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="638" y="366" width="4" height="4" rx="2" fill="#546050" stroke="none" />
+<rect x="680" y="361" width="14" height="14" rx="3" fill="#3E7B27" stroke="#3E7B27" />
+<path d="M683 368l3 3 5-6" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+<text x="701" y="372" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p11_tag_text">保存密码</text>
+</g>
+<g id="p11_advanced">
+<path d="M69 428l5 5 5-5" stroke="#546050" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+<text x="88" y="435" font-size="14" fill="#1F291E" font-weight="600" text-anchor="start" class="p11_tag_text">高级选项</text>
+<rect x="64" y="450" width="712" height="562" rx="9" fill="#F6F7FA" stroke="none" />
+<g id="p11_network-proxy">
+<text x="80" y="481" font-size="13" fill="#1F291E" font-weight="600" text-anchor="start" class="p11_tag_text">网络代理</text>
+<rect x="188" y="470" width="14" height="14" rx="7" fill="#3E7B27" stroke="#3E7B27" />
+<rect x="192" y="474" width="6" height="6" rx="3" fill="#FFFFFF" stroke="none" />
+<text x="210" y="481" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p11_tag_text">跟随全局</text>
+<rect x="300" y="470" width="14" height="14" rx="7" fill="#FFFFFF" stroke="#CCD3C5" />
+<text x="322" y="481" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p11_tag_text">不使用代理</text>
+<rect x="424" y="470" width="14" height="14" rx="7" fill="#FFFFFF" stroke="#CCD3C5" />
+<text x="446" y="481" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p11_tag_text">指定代理</text>
+<text x="760" y="481" font-size="12" fill="#546050" font-weight="450" text-anchor="end" class="p11_tag_text">全局代理已关闭</text>
+</g>
+<path d="M80 504H760" stroke="#D7DDD0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+<g id="p11_ssh-settings">
+<text x="80" y="534" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p11_tag_text">主机密钥策略</text>
+<rect x="80" y="542" width="324" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="91" y="564" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p11_tag_text">严格验证主机密钥（推荐）</text>
+<path d="M381 557l4 4 4-4" stroke="#546050" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+<text x="436" y="534" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p11_tag_text">连接超时（全局默认）</text>
+<text x="436" y="564" font-size="13" fill="#1F291E" font-weight="450" text-anchor="start" class="p11_tag_text">15 秒</text>
+<text x="80" y="619" font-size="12" fill="#546050" font-weight="450" text-anchor="start" class="p11_tag_text">SSH 传输压缩</text>
+<text x="436" y="619" font-size="12" fill="#546050" font-weight="450" text-anchor="start" class="p11_tag_text">保活间隔（全局默认）</text>
+<rect x="80" y="639" width="14" height="14" rx="7" fill="#3E7B27" stroke="#3E7B27" />
+<rect x="84" y="643" width="6" height="6" rx="3" fill="#FFFFFF" stroke="none" />
+<text x="102" y="650" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p11_tag_text">关闭</text>
+<rect x="165" y="639" width="14" height="14" rx="7" fill="#FFFFFF" stroke="#CCD3C5" />
+<text x="187" y="650" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p11_tag_text">开启</text>
+<text x="436" y="650" font-size="13" fill="#1F291E" font-weight="450" text-anchor="start" class="p11_tag_text">30 秒</text>
+</g>
+</g>
+</g>
+<rect x="788" y="155" width="4" height="269" rx="2" fill="#E6EBE0" stroke="none" />
+<g id="p11_footer">
+<path d="M40 673H800" stroke="#D7DDD0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="64" y="692" width="60" height="34" rx="8" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="94" y="714" font-size="13" fill="#1F291E" font-weight="500" text-anchor="middle" class="p11_tag_text">取消</text>
+<rect x="682" y="692" width="94" height="34" rx="8" fill="#3E7B27" stroke="none" />
+<text x="729" y="714" font-size="13" fill="#FFFFFF" font-weight="550" text-anchor="middle" class="p11_tag_text">下一步</text>
+</g>
+</svg><rect x="48" y="2218" width="840" height="782" fill="none" stroke="#000000" stroke-opacity="0.08" stroke-width="1" /></g><g id="panel_design_connection-proxy_custom"><svg id="p12_root" width="840" height="782" viewBox="0 0 840 782" overflow="hidden" fill="none" x="924" y="2218">
+<title>ZeroWork · 编辑连接 · 连接与认证</title>
+<defs>
+<filter id="p12_shadow" x="-10%" y="-10%" width="120%" height="125%"><feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#1A2218" flood-opacity=".14" /></filter>
+<clipPath id="p12_viewport"><rect x="60" y="153" width="720" height="520" /></clipPath>
+<clipPath id="p12_viewport_dup1"><rect x="60" y="153" width="720" height="520" /></clipPath>
+<clipPath id="p12_viewport_dup2"><rect x="60" y="153" width="720" height="520" /></clipPath>
+</defs>
+<rect x="0" y="0" width="840" height="782" rx="0" fill="#DCE9D5" stroke="none" />
+<g filter="url(#p12_shadow)">
+<rect x="40" y="36" width="760" height="710" rx="14" fill="#FFFFFF" stroke="#D7DDD0" />
+</g>
+<g id="p12_header">
+<text x="66" y="71" font-size="17" fill="#1F291E" font-weight="650" text-anchor="start" class="p12_tag_text">编辑连接</text>
+<path d="M759 59l11 11m0-11-11 11" stroke="#7B8577" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M40 90H800" stroke="#D7DDD0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+
+
+
+<g id="p12_steps">
+<rect x="93" y="113" width="22" height="22" rx="11" fill="#3E7B27" stroke="none" />
+<text x="104" y="128" font-size="12" fill="#FFFFFF" font-weight="600" text-anchor="middle" class="p12_tag_text">1</text>
+<text x="124" y="129" font-size="13" fill="#3E7B27" font-weight="600" text-anchor="start" class="p12_tag_text">连接与认证</text>
+<rect x="348" y="113" width="22" height="22" rx="11" fill="#F8FBF5" stroke="none" />
+<text x="359" y="128" font-size="12" fill="#546050" font-weight="600" text-anchor="middle" class="p12_tag_text">2</text>
+<text x="379" y="129" font-size="13" fill="#546050" font-weight="500" text-anchor="start" class="p12_tag_text">连接路径</text>
+<rect x="589" y="113" width="22" height="22" rx="11" fill="#F8FBF5" stroke="none" />
+<text x="600" y="128" font-size="12" fill="#546050" font-weight="600" text-anchor="middle" class="p12_tag_text">3</text>
+<text x="620" y="129" font-size="13" fill="#546050" font-weight="500" text-anchor="start" class="p12_tag_text">核对与测试</text>
+<path d="M218 124H327 M461 124H568" stroke="#D7DDD0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<g clip-path="url(#p12_viewport)">
+<g id="p12_connection">
+<rect x="64" y="155" width="348" height="248" rx="9" fill="#F6F7FA" stroke="none" />
+<text x="78" y="181" font-size="14" fill="#1F291E" font-weight="600" text-anchor="start" class="p12_tag_text">连接信息</text>
+<text x="78" y="209" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p12_tag_text">连接名称</text>
+<rect x="78" y="217" width="320" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="89" y="239" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p12_tag_text">app-prod-01</text>
+<text x="78" y="276" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p12_tag_text">主机地址</text>
+<rect x="78" y="284" width="232" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="89" y="306" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p12_tag_text p12_mono">10.0.8.16</text>
+<text x="322" y="276" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p12_tag_text">端口</text>
+<rect x="322" y="284" width="76" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="333" y="306" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p12_tag_text p12_mono">22</text>
+<text x="78" y="343" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p12_tag_text">资产分组</text>
+<rect x="78" y="351" width="320" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="89" y="373" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p12_tag_text">生产环境</text>
+<path d="M375 366l4 4 4-4" stroke="#546050" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<g id="p12_authentication">
+<rect x="428" y="155" width="348" height="248" rx="9" fill="#F6F7FA" stroke="none" />
+<text x="442" y="181" font-size="14" fill="#1F291E" font-weight="600" text-anchor="start" class="p12_tag_text">认证</text>
+<text x="442" y="209" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p12_tag_text">用户名</text>
+<rect x="442" y="217" width="320" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="453" y="239" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p12_tag_text">deploy</text>
+<text x="442" y="276" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p12_tag_text">认证方式</text>
+<rect x="442" y="294" width="14" height="14" rx="7" fill="#3E7B27" stroke="#3E7B27" />
+<rect x="446" y="298" width="6" height="6" rx="3" fill="#FFFFFF" stroke="none" />
+<text x="464" y="305" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p12_tag_text">密码</text>
+<rect x="526" y="294" width="14" height="14" rx="7" fill="#FFFFFF" stroke="#CCD3C5" />
+<text x="548" y="305" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p12_tag_text">私钥文件</text>
+<rect x="638" y="294" width="14" height="14" rx="7" fill="#FFFFFF" stroke="#CCD3C5" />
+<text x="660" y="305" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p12_tag_text">SSH Agent</text>
+<text x="442" y="343" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p12_tag_text">密码</text>
+<rect x="442" y="351" width="220" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="453" y="373" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p12_tag_text">••••••••••</text>
+<path d="M632 368q8-12 16 0-8 12-16 0Z" stroke="#546050" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="638" y="366" width="4" height="4" rx="2" fill="#546050" stroke="none" />
+<rect x="680" y="361" width="14" height="14" rx="3" fill="#3E7B27" stroke="#3E7B27" />
+<path d="M683 368l3 3 5-6" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+<text x="701" y="372" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p12_tag_text">保存密码</text>
+</g>
+<g id="p12_advanced">
+<path d="M69 428l5 5 5-5" stroke="#546050" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+<text x="88" y="435" font-size="14" fill="#1F291E" font-weight="600" text-anchor="start" class="p12_tag_text">高级选项</text>
+<rect x="64" y="450" width="712" height="562" rx="9" fill="#F6F7FA" stroke="none" />
+<g id="p12_network-proxy">
+<text x="80" y="481" font-size="13" fill="#1F291E" font-weight="600" text-anchor="start" class="p12_tag_text">网络代理</text>
+<rect x="188" y="470" width="14" height="14" rx="7" fill="#FFFFFF" stroke="#CCD3C5" />
+<text x="210" y="481" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p12_tag_text">跟随全局</text>
+<rect x="300" y="470" width="14" height="14" rx="7" fill="#FFFFFF" stroke="#CCD3C5" />
+<text x="322" y="481" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p12_tag_text">不使用代理</text>
+<rect x="424" y="470" width="14" height="14" rx="7" fill="#3E7B27" stroke="#3E7B27" />
+<rect x="428" y="474" width="6" height="6" rx="3" fill="#FFFFFF" stroke="none" />
+<text x="446" y="481" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p12_tag_text">指定代理</text>
+<rect x="630" y="470" width="14" height="14" rx="3" fill="#FFFFFF" stroke="#CCD3C5" />
+<text x="651" y="481" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p12_tag_text">代理需要身份验证</text>
+<text x="80" y="512" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p12_tag_text">代理协议</text>
+<rect x="80" y="520" width="144" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="91" y="542" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p12_tag_text">SOCKS5</text>
+<path d="M201 535l4 4 4-4" stroke="#546050" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+<text x="236" y="512" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p12_tag_text">代理地址</text>
+<rect x="236" y="520" width="388" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="247" y="542" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p12_tag_text p12_mono">127.0.0.1</text>
+<text x="636" y="512" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p12_tag_text">端口</text>
+<rect x="636" y="520" width="124" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="647" y="542" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p12_tag_text p12_mono">1080</text>
+</g>
+<path d="M80 574H760" stroke="#D7DDD0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+<g id="p12_ssh-settings">
+<text x="80" y="604" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p12_tag_text">主机密钥策略</text>
+<rect x="80" y="612" width="324" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="91" y="634" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p12_tag_text">严格验证主机密钥（推荐）</text>
+<path d="M381 627l4 4 4-4" stroke="#546050" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+<text x="436" y="604" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p12_tag_text">连接超时（全局默认）</text>
+<text x="436" y="634" font-size="13" fill="#1F291E" font-weight="450" text-anchor="start" class="p12_tag_text">15 秒</text>
+<text x="80" y="689" font-size="12" fill="#546050" font-weight="450" text-anchor="start" class="p12_tag_text">SSH 传输压缩</text>
+<text x="436" y="689" font-size="12" fill="#546050" font-weight="450" text-anchor="start" class="p12_tag_text">保活间隔（全局默认）</text>
+<rect x="80" y="709" width="14" height="14" rx="7" fill="#3E7B27" stroke="#3E7B27" />
+<rect x="84" y="713" width="6" height="6" rx="3" fill="#FFFFFF" stroke="none" />
+<text x="102" y="720" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p12_tag_text">关闭</text>
+<rect x="165" y="709" width="14" height="14" rx="7" fill="#FFFFFF" stroke="#CCD3C5" />
+<text x="187" y="720" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p12_tag_text">开启</text>
+<text x="436" y="720" font-size="13" fill="#1F291E" font-weight="450" text-anchor="start" class="p12_tag_text">30 秒</text>
+</g>
+</g>
+</g>
+<rect x="788" y="155" width="4" height="243" rx="2" fill="#E6EBE0" stroke="none" />
+<g id="p12_footer">
+<path d="M40 673H800" stroke="#D7DDD0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="64" y="692" width="60" height="34" rx="8" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="94" y="714" font-size="13" fill="#1F291E" font-weight="500" text-anchor="middle" class="p12_tag_text">取消</text>
+<rect x="682" y="692" width="94" height="34" rx="8" fill="#3E7B27" stroke="none" />
+<text x="729" y="714" font-size="13" fill="#FFFFFF" font-weight="550" text-anchor="middle" class="p12_tag_text">下一步</text>
+</g>
+</svg><rect x="924" y="2218" width="840" height="782" fill="none" stroke="#000000" stroke-opacity="0.08" stroke-width="1" /></g><g id="panel_design_connection-proxy_authenticated"><svg id="p13_root" width="840" height="782" viewBox="0 0 840 782" overflow="hidden" fill="none" x="1800" y="2218">
+<title>ZeroWork · 编辑连接 · 连接与认证</title>
+<defs>
+<filter id="p13_shadow" x="-10%" y="-10%" width="120%" height="125%"><feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#1A2218" flood-opacity=".14" /></filter>
+<clipPath id="p13_viewport"><rect x="60" y="153" width="720" height="520" /></clipPath>
+<clipPath id="p13_viewport_dup1"><rect x="60" y="153" width="720" height="520" /></clipPath>
+<clipPath id="p13_viewport_dup2"><rect x="60" y="153" width="720" height="520" /></clipPath>
+</defs>
+<rect x="0" y="0" width="840" height="782" rx="0" fill="#DCE9D5" stroke="none" />
+<g filter="url(#p13_shadow)">
+<rect x="40" y="36" width="760" height="710" rx="14" fill="#FFFFFF" stroke="#D7DDD0" />
+</g>
+<g id="p13_header">
+<text x="66" y="71" font-size="17" fill="#1F291E" font-weight="650" text-anchor="start" class="p13_tag_text">编辑连接</text>
+<path d="M759 59l11 11m0-11-11 11" stroke="#7B8577" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M40 90H800" stroke="#D7DDD0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+
+
+
+<g id="p13_steps">
+<rect x="93" y="113" width="22" height="22" rx="11" fill="#3E7B27" stroke="none" />
+<text x="104" y="128" font-size="12" fill="#FFFFFF" font-weight="600" text-anchor="middle" class="p13_tag_text">1</text>
+<text x="124" y="129" font-size="13" fill="#3E7B27" font-weight="600" text-anchor="start" class="p13_tag_text">连接与认证</text>
+<rect x="348" y="113" width="22" height="22" rx="11" fill="#F8FBF5" stroke="none" />
+<text x="359" y="128" font-size="12" fill="#546050" font-weight="600" text-anchor="middle" class="p13_tag_text">2</text>
+<text x="379" y="129" font-size="13" fill="#546050" font-weight="500" text-anchor="start" class="p13_tag_text">连接路径</text>
+<rect x="589" y="113" width="22" height="22" rx="11" fill="#F8FBF5" stroke="none" />
+<text x="600" y="128" font-size="12" fill="#546050" font-weight="600" text-anchor="middle" class="p13_tag_text">3</text>
+<text x="620" y="129" font-size="13" fill="#546050" font-weight="500" text-anchor="start" class="p13_tag_text">核对与测试</text>
+<path d="M218 124H327 M461 124H568" stroke="#D7DDD0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<g clip-path="url(#p13_viewport)">
+<g id="p13_connection">
+<rect x="64" y="155" width="348" height="248" rx="9" fill="#F6F7FA" stroke="none" />
+<text x="78" y="181" font-size="14" fill="#1F291E" font-weight="600" text-anchor="start" class="p13_tag_text">连接信息</text>
+<text x="78" y="209" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p13_tag_text">连接名称</text>
+<rect x="78" y="217" width="320" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="89" y="239" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p13_tag_text">app-prod-01</text>
+<text x="78" y="276" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p13_tag_text">主机地址</text>
+<rect x="78" y="284" width="232" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="89" y="306" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p13_tag_text p13_mono">10.0.8.16</text>
+<text x="322" y="276" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p13_tag_text">端口</text>
+<rect x="322" y="284" width="76" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="333" y="306" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p13_tag_text p13_mono">22</text>
+<text x="78" y="343" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p13_tag_text">资产分组</text>
+<rect x="78" y="351" width="320" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="89" y="373" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p13_tag_text">生产环境</text>
+<path d="M375 366l4 4 4-4" stroke="#546050" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<g id="p13_authentication">
+<rect x="428" y="155" width="348" height="248" rx="9" fill="#F6F7FA" stroke="none" />
+<text x="442" y="181" font-size="14" fill="#1F291E" font-weight="600" text-anchor="start" class="p13_tag_text">认证</text>
+<text x="442" y="209" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p13_tag_text">用户名</text>
+<rect x="442" y="217" width="320" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="453" y="239" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p13_tag_text">deploy</text>
+<text x="442" y="276" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p13_tag_text">认证方式</text>
+<rect x="442" y="294" width="14" height="14" rx="7" fill="#3E7B27" stroke="#3E7B27" />
+<rect x="446" y="298" width="6" height="6" rx="3" fill="#FFFFFF" stroke="none" />
+<text x="464" y="305" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p13_tag_text">密码</text>
+<rect x="526" y="294" width="14" height="14" rx="7" fill="#FFFFFF" stroke="#CCD3C5" />
+<text x="548" y="305" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p13_tag_text">私钥文件</text>
+<rect x="638" y="294" width="14" height="14" rx="7" fill="#FFFFFF" stroke="#CCD3C5" />
+<text x="660" y="305" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p13_tag_text">SSH Agent</text>
+<text x="442" y="343" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p13_tag_text">密码</text>
+<rect x="442" y="351" width="220" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="453" y="373" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p13_tag_text">••••••••••</text>
+<path d="M632 368q8-12 16 0-8 12-16 0Z" stroke="#546050" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="638" y="366" width="4" height="4" rx="2" fill="#546050" stroke="none" />
+<rect x="680" y="361" width="14" height="14" rx="3" fill="#3E7B27" stroke="#3E7B27" />
+<path d="M683 368l3 3 5-6" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+<text x="701" y="372" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p13_tag_text">保存密码</text>
+</g>
+<g id="p13_advanced">
+<path d="M69 428l5 5 5-5" stroke="#546050" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+<text x="88" y="435" font-size="14" fill="#1F291E" font-weight="600" text-anchor="start" class="p13_tag_text">高级选项</text>
+<rect x="64" y="450" width="712" height="562" rx="9" fill="#F6F7FA" stroke="none" />
+<g id="p13_network-proxy">
+<text x="80" y="481" font-size="13" fill="#1F291E" font-weight="600" text-anchor="start" class="p13_tag_text">网络代理</text>
+<rect x="188" y="470" width="14" height="14" rx="7" fill="#FFFFFF" stroke="#CCD3C5" />
+<text x="210" y="481" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p13_tag_text">跟随全局</text>
+<rect x="300" y="470" width="14" height="14" rx="7" fill="#FFFFFF" stroke="#CCD3C5" />
+<text x="322" y="481" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p13_tag_text">不使用代理</text>
+<rect x="424" y="470" width="14" height="14" rx="7" fill="#3E7B27" stroke="#3E7B27" />
+<rect x="428" y="474" width="6" height="6" rx="3" fill="#FFFFFF" stroke="none" />
+<text x="446" y="481" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p13_tag_text">指定代理</text>
+<rect x="630" y="470" width="14" height="14" rx="3" fill="#3E7B27" stroke="#3E7B27" />
+<path d="M633 477l3 3 5-6" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+<text x="651" y="481" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p13_tag_text">代理需要身份验证</text>
+<text x="80" y="512" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p13_tag_text">代理协议</text>
+<rect x="80" y="520" width="144" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="91" y="542" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p13_tag_text">SOCKS5</text>
+<path d="M201 535l4 4 4-4" stroke="#546050" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+<text x="236" y="512" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p13_tag_text">代理地址</text>
+<rect x="236" y="520" width="388" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="247" y="542" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p13_tag_text p13_mono">127.0.0.1</text>
+<text x="636" y="512" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p13_tag_text">端口</text>
+<rect x="636" y="520" width="124" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="647" y="542" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p13_tag_text p13_mono">1080</text>
+<text x="80" y="581" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p13_tag_text">代理用户名</text>
+<rect x="80" y="589" width="324" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="91" y="611" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p13_tag_text">proxy-user</text>
+<text x="436" y="581" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p13_tag_text">代理密码</text>
+<rect x="436" y="589" width="324" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="447" y="611" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p13_tag_text">••••••••</text>
+</g>
+<path d="M80 657H760" stroke="#D7DDD0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+<g id="p13_ssh-settings">
+<text x="80" y="687" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p13_tag_text">主机密钥策略</text>
+<rect x="80" y="695" width="324" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="91" y="717" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p13_tag_text">严格验证主机密钥（推荐）</text>
+<path d="M381 710l4 4 4-4" stroke="#546050" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+<text x="436" y="687" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p13_tag_text">连接超时（全局默认）</text>
+<text x="436" y="717" font-size="13" fill="#1F291E" font-weight="450" text-anchor="start" class="p13_tag_text">15 秒</text>
+<text x="80" y="772" font-size="12" fill="#546050" font-weight="450" text-anchor="start" class="p13_tag_text">SSH 传输压缩</text>
+<text x="436" y="772" font-size="12" fill="#546050" font-weight="450" text-anchor="start" class="p13_tag_text">保活间隔（全局默认）</text>
+<rect x="80" y="792" width="14" height="14" rx="7" fill="#3E7B27" stroke="#3E7B27" />
+<rect x="84" y="796" width="6" height="6" rx="3" fill="#FFFFFF" stroke="none" />
+<text x="102" y="803" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p13_tag_text">关闭</text>
+<rect x="165" y="792" width="14" height="14" rx="7" fill="#FFFFFF" stroke="#CCD3C5" />
+<text x="187" y="803" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p13_tag_text">开启</text>
+<text x="436" y="803" font-size="13" fill="#1F291E" font-weight="450" text-anchor="start" class="p13_tag_text">30 秒</text>
+</g>
+</g>
+</g>
+<rect x="788" y="155" width="4" height="243" rx="2" fill="#E6EBE0" stroke="none" />
+<g id="p13_footer">
+<path d="M40 673H800" stroke="#D7DDD0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="64" y="692" width="60" height="34" rx="8" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="94" y="714" font-size="13" fill="#1F291E" font-weight="500" text-anchor="middle" class="p13_tag_text">取消</text>
+<rect x="682" y="692" width="94" height="34" rx="8" fill="#3E7B27" stroke="none" />
+<text x="729" y="714" font-size="13" fill="#FFFFFF" font-weight="550" text-anchor="middle" class="p13_tag_text">下一步</text>
+</g>
+</svg><rect x="1800" y="2218" width="840" height="782" fill="none" stroke="#000000" stroke-opacity="0.08" stroke-width="1" /></g><g id="panel_design_connection-proxy_invalid"><svg id="p14_root" width="840" height="782" viewBox="0 0 840 782" overflow="hidden" fill="none" x="48" y="3044">
+<title>ZeroWork · 编辑连接 · 连接与认证</title>
+<defs>
+<filter id="p14_shadow" x="-10%" y="-10%" width="120%" height="125%"><feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#1A2218" flood-opacity=".14" /></filter>
+<clipPath id="p14_viewport"><rect x="60" y="153" width="720" height="520" /></clipPath>
+<clipPath id="p14_viewport_dup1"><rect x="60" y="153" width="720" height="520" /></clipPath>
+<clipPath id="p14_viewport_dup2"><rect x="60" y="153" width="720" height="520" /></clipPath>
+</defs>
+<rect x="0" y="0" width="840" height="782" rx="0" fill="#DCE9D5" stroke="none" />
+<g filter="url(#p14_shadow)">
+<rect x="40" y="36" width="760" height="710" rx="14" fill="#FFFFFF" stroke="#D7DDD0" />
+</g>
+<g id="p14_header">
+<text x="66" y="71" font-size="17" fill="#1F291E" font-weight="650" text-anchor="start" class="p14_tag_text">编辑连接</text>
+<path d="M759 59l11 11m0-11-11 11" stroke="#7B8577" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M40 90H800" stroke="#D7DDD0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+
+
+
+<g id="p14_steps">
+<rect x="93" y="113" width="22" height="22" rx="11" fill="#3E7B27" stroke="none" />
+<text x="104" y="128" font-size="12" fill="#FFFFFF" font-weight="600" text-anchor="middle" class="p14_tag_text">1</text>
+<text x="124" y="129" font-size="13" fill="#3E7B27" font-weight="600" text-anchor="start" class="p14_tag_text">连接与认证</text>
+<rect x="348" y="113" width="22" height="22" rx="11" fill="#F8FBF5" stroke="none" />
+<text x="359" y="128" font-size="12" fill="#546050" font-weight="600" text-anchor="middle" class="p14_tag_text">2</text>
+<text x="379" y="129" font-size="13" fill="#546050" font-weight="500" text-anchor="start" class="p14_tag_text">连接路径</text>
+<rect x="589" y="113" width="22" height="22" rx="11" fill="#F8FBF5" stroke="none" />
+<text x="600" y="128" font-size="12" fill="#546050" font-weight="600" text-anchor="middle" class="p14_tag_text">3</text>
+<text x="620" y="129" font-size="13" fill="#546050" font-weight="500" text-anchor="start" class="p14_tag_text">核对与测试</text>
+<path d="M218 124H327 M461 124H568" stroke="#D7DDD0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<g clip-path="url(#p14_viewport)">
+<g id="p14_connection">
+<rect x="64" y="155" width="348" height="248" rx="9" fill="#F6F7FA" stroke="none" />
+<text x="78" y="181" font-size="14" fill="#1F291E" font-weight="600" text-anchor="start" class="p14_tag_text">连接信息</text>
+<text x="78" y="209" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p14_tag_text">连接名称</text>
+<rect x="78" y="217" width="320" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="89" y="239" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p14_tag_text">app-prod-01</text>
+<text x="78" y="276" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p14_tag_text">主机地址</text>
+<rect x="78" y="284" width="232" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="89" y="306" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p14_tag_text p14_mono">10.0.8.16</text>
+<text x="322" y="276" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p14_tag_text">端口</text>
+<rect x="322" y="284" width="76" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="333" y="306" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p14_tag_text p14_mono">22</text>
+<text x="78" y="343" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p14_tag_text">资产分组</text>
+<rect x="78" y="351" width="320" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="89" y="373" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p14_tag_text">生产环境</text>
+<path d="M375 366l4 4 4-4" stroke="#546050" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<g id="p14_authentication">
+<rect x="428" y="155" width="348" height="248" rx="9" fill="#F6F7FA" stroke="none" />
+<text x="442" y="181" font-size="14" fill="#1F291E" font-weight="600" text-anchor="start" class="p14_tag_text">认证</text>
+<text x="442" y="209" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p14_tag_text">用户名</text>
+<rect x="442" y="217" width="320" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="453" y="239" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p14_tag_text">deploy</text>
+<text x="442" y="276" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p14_tag_text">认证方式</text>
+<rect x="442" y="294" width="14" height="14" rx="7" fill="#3E7B27" stroke="#3E7B27" />
+<rect x="446" y="298" width="6" height="6" rx="3" fill="#FFFFFF" stroke="none" />
+<text x="464" y="305" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p14_tag_text">密码</text>
+<rect x="526" y="294" width="14" height="14" rx="7" fill="#FFFFFF" stroke="#CCD3C5" />
+<text x="548" y="305" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p14_tag_text">私钥文件</text>
+<rect x="638" y="294" width="14" height="14" rx="7" fill="#FFFFFF" stroke="#CCD3C5" />
+<text x="660" y="305" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p14_tag_text">SSH Agent</text>
+<text x="442" y="343" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p14_tag_text">密码</text>
+<rect x="442" y="351" width="220" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="453" y="373" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p14_tag_text">••••••••••</text>
+<path d="M632 368q8-12 16 0-8 12-16 0Z" stroke="#546050" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="638" y="366" width="4" height="4" rx="2" fill="#546050" stroke="none" />
+<rect x="680" y="361" width="14" height="14" rx="3" fill="#3E7B27" stroke="#3E7B27" />
+<path d="M683 368l3 3 5-6" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+<text x="701" y="372" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p14_tag_text">保存密码</text>
+</g>
+<g id="p14_advanced">
+<path d="M69 428l5 5 5-5" stroke="#546050" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+<text x="88" y="435" font-size="14" fill="#1F291E" font-weight="600" text-anchor="start" class="p14_tag_text">高级选项</text>
+<rect x="64" y="450" width="712" height="562" rx="9" fill="#F6F7FA" stroke="none" />
+<g id="p14_network-proxy">
+<text x="80" y="481" font-size="13" fill="#1F291E" font-weight="600" text-anchor="start" class="p14_tag_text">网络代理</text>
+<rect x="188" y="470" width="14" height="14" rx="7" fill="#FFFFFF" stroke="#CCD3C5" />
+<text x="210" y="481" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p14_tag_text">跟随全局</text>
+<rect x="300" y="470" width="14" height="14" rx="7" fill="#FFFFFF" stroke="#CCD3C5" />
+<text x="322" y="481" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p14_tag_text">不使用代理</text>
+<rect x="424" y="470" width="14" height="14" rx="7" fill="#3E7B27" stroke="#3E7B27" />
+<rect x="428" y="474" width="6" height="6" rx="3" fill="#FFFFFF" stroke="none" />
+<text x="446" y="481" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p14_tag_text">指定代理</text>
+<rect x="630" y="470" width="14" height="14" rx="3" fill="#FFFFFF" stroke="#CCD3C5" />
+<text x="651" y="481" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p14_tag_text">代理需要身份验证</text>
+<text x="80" y="512" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p14_tag_text">代理协议</text>
+<rect x="80" y="520" width="144" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="91" y="542" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p14_tag_text">SOCKS5</text>
+<path d="M201 535l4 4 4-4" stroke="#546050" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+<text x="236" y="512" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p14_tag_text">代理地址</text>
+<rect x="236" y="520" width="388" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="247" y="542" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p14_tag_text p14_mono">127.0.0.1</text>
+<text x="636" y="512" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p14_tag_text">端口</text>
+<rect x="636" y="520" width="124" height="34" rx="7" fill="#FFFFFF" stroke="#C43C34" />
+<text x="647" y="542" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p14_tag_text p14_mono">70000</text>
+<text x="760" y="575" font-size="12" fill="#C43C34" font-weight="450" text-anchor="end" class="p14_tag_text">端口应在 1 到 65535 之间</text>
+</g>
+<path d="M80 592H760" stroke="#D7DDD0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+<g id="p14_ssh-settings">
+<text x="80" y="622" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p14_tag_text">主机密钥策略</text>
+<rect x="80" y="630" width="324" height="34" rx="7" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="91" y="652" font-size="12" fill="#1F291E" font-weight="450" text-anchor="start" class="p14_tag_text">严格验证主机密钥（推荐）</text>
+<path d="M381 645l4 4 4-4" stroke="#546050" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+<text x="436" y="622" font-size="12" fill="#546050" font-weight="500" text-anchor="start" class="p14_tag_text">连接超时（全局默认）</text>
+<text x="436" y="652" font-size="13" fill="#1F291E" font-weight="450" text-anchor="start" class="p14_tag_text">15 秒</text>
+<text x="80" y="707" font-size="12" fill="#546050" font-weight="450" text-anchor="start" class="p14_tag_text">SSH 传输压缩</text>
+<text x="436" y="707" font-size="12" fill="#546050" font-weight="450" text-anchor="start" class="p14_tag_text">保活间隔（全局默认）</text>
+<rect x="80" y="727" width="14" height="14" rx="7" fill="#3E7B27" stroke="#3E7B27" />
+<rect x="84" y="731" width="6" height="6" rx="3" fill="#FFFFFF" stroke="none" />
+<text x="102" y="738" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p14_tag_text">关闭</text>
+<rect x="165" y="727" width="14" height="14" rx="7" fill="#FFFFFF" stroke="#CCD3C5" />
+<text x="187" y="738" font-size="12" fill="#1F291E" font-weight="500" text-anchor="start" class="p14_tag_text">开启</text>
+<text x="436" y="738" font-size="13" fill="#1F291E" font-weight="450" text-anchor="start" class="p14_tag_text">30 秒</text>
+</g>
+</g>
+</g>
+<rect x="788" y="155" width="4" height="243" rx="2" fill="#E6EBE0" stroke="none" />
+<g id="p14_footer">
+<path d="M40 673H800" stroke="#D7DDD0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="64" y="692" width="60" height="34" rx="8" fill="#FFFFFF" stroke="#D7DDD0" />
+<text x="94" y="714" font-size="13" fill="#1F291E" font-weight="500" text-anchor="middle" class="p14_tag_text">取消</text>
+<rect x="682" y="692" width="94" height="34" rx="8" fill="#DCE9D5" stroke="none" />
+<text x="729" y="714" font-size="13" fill="#FFFFFF" font-weight="550" text-anchor="middle" class="p14_tag_text">下一步</text>
+</g>
+</svg><rect x="48" y="3044" width="840" height="782" fill="none" stroke="#000000" stroke-opacity="0.08" stroke-width="1" /></g></svg>

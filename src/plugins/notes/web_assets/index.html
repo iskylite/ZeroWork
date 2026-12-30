@@ -3,56 +3,175 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Notes Editor</title>
+  <title>Notes Workbench</title>
+  <style>html,body{background:transparent}</style>
   <link rel="stylesheet" href="/editor.css">
   <script src="/editor.js" defer></script>
 </head>
 <body>
-  <div id="zw-app" class="zw-app" data-mode="rich" data-readonly="false" data-numbering="true">
-    <div id="zw-tier-banner" class="zw-tier-banner" hidden>
-      <span id="zw-tier-text">大文档已自动切换至源码极速模式，保持流畅滚动与编辑</span>
-      <div class="zw-tier-actions">
-        <button id="zw-tier-force-rich" type="button" class="zw-pill-btn">仍以富文本打开</button>
-        <button id="zw-tier-dismiss" type="button" class="zw-pill-btn zw-pill-ghost" aria-label="关闭提示">×</button>
-      </div>
-    </div>
+  <div id="zw-app" class="zw-app" data-mode="rich" data-doc-kind="note" data-readonly="false" data-numbering="true" data-sidebar="open" data-wide="true" data-sidebar-overlay="false" data-floating="false" data-toc-mode="rail">
+    <div id="zw-sidebar-backdrop" class="zw-sidebar-backdrop" hidden></div>
 
-    <div id="zw-scroll" class="zw-scroll">
-      <div id="zw-rich-root" class="zw-rich-root" role="textbox" aria-multiline="true" spellcheck="false"></div>
-      <div id="zw-source-wrap" class="zw-source-wrap" hidden>
-        <textarea id="zw-source-area" class="zw-source-area" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="在此输入 Markdown 内容…"></textarea>
+    <aside id="zw-sidebar" class="zw-sidebar">
+      <div class="zw-sidebar-header">
+        <div class="zw-sidebar-brand">
+          <span id="zw-sidebar-title-icon" class="zw-sidebar-title-icon" aria-hidden="true"></span>
+          <span class="zw-sidebar-title">笔记库</span>
+        </div>
+        <div class="zw-sidebar-tools">
+          <button id="zw-sidebar-search-btn" type="button" class="zw-icon-btn" title="搜索全部笔记" aria-label="搜索全部笔记"></button>
+          <button id="zw-add-lib-btn" type="button" class="zw-icon-btn" title="新建笔记库" aria-label="新建笔记库"></button>
+        </div>
+      </div>
+      <div id="zw-sidebar-search-wrap" class="zw-sidebar-search-wrap" hidden>
+        <input id="zw-sidebar-search-input" type="search" class="zw-sidebar-search-input" placeholder="搜索笔记标题与正文…" autocomplete="off" spellcheck="false">
+      </div>
+      <div id="zw-search-results" class="zw-search-results" hidden></div>
+      <div id="zw-tree" class="zw-tree"></div>
+      <div class="zw-sidebar-footer">
+        <button id="zw-sidebar-new-note" type="button" class="zw-sidebar-footer-btn">
+          <span id="zw-sidebar-new-note-icon" class="zw-sidebar-footer-icon" aria-hidden="true"></span>
+          <span>新建笔记</span>
+        </button>
+      </div>
+      <div id="zw-sidebar-resizer" class="zw-sidebar-resizer" title="拖动调整侧栏宽度" aria-hidden="true"></div>
+    </aside>
+
+    <div id="zw-main" class="zw-main">
+      <header id="zw-topbar" class="zw-topbar">
+        <div class="zw-topbar-left">
+          <button id="zw-btn-sidebar" type="button" class="zw-icon-btn" title="显示/隐藏目录栏" aria-label="显示/隐藏目录栏"></button>
+          <nav id="zw-breadcrumb" class="zw-breadcrumb" aria-label="笔记路径"></nav>
+          <span id="zw-save-status" class="zw-save-status" hidden>已保存</span>
+        </div>
+
+        <div class="zw-topbar-right">
+          <div id="zw-mode-switch" class="zw-mode-switch" role="tablist" aria-label="编辑模式">
+            <button id="zw-btn-mode-rich" type="button" class="zw-mode-seg" data-mode="rich" data-active="true" role="tab" aria-selected="true" title="富文本模式">富文本</button>
+            <button id="zw-btn-mode-source" type="button" class="zw-mode-seg" data-mode="source" data-active="false" role="tab" aria-selected="false" title="源码模式">源码</button>
+          </div>
+          <span class="zw-topbar-divider" aria-hidden="true"></span>
+          <button id="zw-btn-find" type="button" class="zw-icon-btn" title="页内查找 (⌘F)" aria-label="页内查找"></button>
+          <button id="zw-btn-lock" type="button" class="zw-icon-btn" title="切换只读锁" aria-label="切换只读锁"></button>
+          <button id="zw-btn-toc" type="button" class="zw-icon-btn" title="切换文档目录（悬浮 / 固定）" aria-label="切换文档目录"></button>
+          <button id="zw-btn-import-lib" type="button" class="zw-pill-btn zw-external-only" title="收录到受管笔记库" hidden>收录到笔记库</button>
+          <button id="zw-btn-more" type="button" class="zw-icon-btn" title="更多操作" aria-label="更多操作"></button>
+          <span class="zw-topbar-divider zw-floating-only" aria-hidden="true"></span>
+          <button id="zw-btn-open-tab" type="button" class="zw-icon-btn zw-floating-only" title="在页签中打开" aria-label="在页签中打开"></button>
+          <button id="zw-btn-close-float" type="button" class="zw-icon-btn zw-floating-only" title="收起笔记" aria-label="收起笔记"></button>
+        </div>
+      </header>
+
+      <div id="zw-tier-banner" class="zw-tier-banner" hidden>
+        <span id="zw-tier-text">大文档已自动切换至源码极速模式，保持流畅滚动与编辑</span>
+        <div class="zw-tier-actions">
+          <button id="zw-tier-force-rich" type="button" class="zw-pill-btn">仍以富文本打开</button>
+          <button id="zw-tier-dismiss" type="button" class="zw-pill-btn zw-pill-ghost" aria-label="关闭提示">×</button>
+        </div>
+      </div>
+
+      <div id="zw-conflict-banner" class="zw-tier-banner zw-conflict-banner" hidden>
+        <span id="zw-conflict-text">磁盘上的文件已被外部修改</span>
+        <div class="zw-tier-actions">
+          <button id="zw-conflict-reload" type="button" class="zw-pill-btn">重新加载磁盘版本</button>
+          <button id="zw-conflict-overwrite" type="button" class="zw-pill-btn zw-pill-danger">覆盖保存</button>
+        </div>
+      </div>
+
+      <div id="zw-find-bar" class="zw-find-bar" hidden>
+        <input id="zw-find-input" type="text" class="zw-find-input" placeholder="在当前文档中查找…" autocomplete="off" spellcheck="false">
+        <button id="zw-find-case" type="button" class="zw-find-btn" title="区分大小写" data-active="false">Aa</button>
+        <span id="zw-find-count" class="zw-find-count">0/0</span>
+        <button id="zw-find-prev" type="button" class="zw-find-btn" title="上一个 (⇧Enter)">↑</button>
+        <button id="zw-find-next" type="button" class="zw-find-btn" title="下一个 (Enter)">↓</button>
+        <button id="zw-find-close" type="button" class="zw-find-btn" title="关闭 (Esc)">×</button>
+      </div>
+
+      <div id="zw-workspace-body" class="zw-workspace-body">
+        <div id="zw-editor-pane" class="zw-editor-pane">
+          <div id="zw-empty-state" class="zw-empty-state" hidden>
+            <div class="zw-empty-title">选择或创建一篇笔记</div>
+            <div class="zw-empty-actions">
+              <button id="zw-empty-new-note" type="button" class="zw-btn zw-btn-primary">新建笔记</button>
+              <button id="zw-empty-new-lib" type="button" class="zw-btn">新建笔记库</button>
+            </div>
+          </div>
+
+          <div id="zw-scroll" class="zw-scroll">
+            <div id="zw-doc-stage" class="zw-doc-stage">
+              <div id="zw-doc-header" class="zw-doc-header">
+                <textarea id="zw-doc-title" class="zw-doc-title" rows="1" placeholder="无标题笔记" autocomplete="off" spellcheck="false"></textarea>
+                <div id="zw-doc-meta" class="zw-doc-meta"></div>
+              </div>
+              <div id="zw-rich-root" class="zw-rich-root"></div>
+            </div>
+          </div>
+
+          <div id="zw-source-wrap" class="zw-source-wrap" hidden>
+            <div id="zw-source-host" class="zw-source-host"></div>
+          </div>
+
+          <nav id="zw-toc-rail" class="zw-toc-rail" aria-label="文档目录导航" hidden></nav>
+
+          <div id="zw-doc-footer-pill" class="zw-doc-footer-pill" hidden>
+            <span id="zw-doc-footer-words">0 字</span>
+            <span id="zw-doc-footer-progress" class="zw-doc-footer-progress" hidden>0%</span>
+            <button id="zw-btn-top" type="button" class="zw-top-btn" title="回到顶部" aria-label="回到顶部" hidden></button>
+            <button id="zw-btn-bottom" type="button" class="zw-top-btn" title="跳到底部" aria-label="跳到底部" hidden></button>
+          </div>
+          <div id="zw-scratchpad-footer" class="zw-scratchpad-footer" hidden>
+            <div class="zw-mode-switch zw-mode-switch-compact" role="tablist" aria-label="速记模式">
+              <button id="zw-sp-mode-rich" type="button" class="zw-mode-seg" data-active="true" role="tab" title="富文本模式">富文本</button>
+              <button id="zw-sp-mode-source" type="button" class="zw-mode-seg" data-active="false" role="tab" title="源码模式">源码</button>
+            </div>
+            <span id="zw-sp-status" class="zw-sp-status">已保存</span>
+          </div>
+        </div>
+
+        <aside id="zw-toc" class="zw-toc" data-toc-mode="rail" data-hover-open="false" hidden>
+          <div class="zw-toc-header">
+            <span>目录</span>
+            <div class="zw-toc-header-tools">
+              <button id="zw-toc-pin" type="button" class="zw-icon-btn zw-toc-tool-btn" title="固定/取消固定目录" aria-label="固定目录"></button>
+              <button id="zw-toc-close" type="button" class="zw-icon-btn zw-toc-tool-btn" title="收起目录" aria-label="收起目录"></button>
+            </div>
+          </div>
+          <div id="zw-toc-list" class="zw-toc-list"></div>
+        </aside>
       </div>
     </div>
 
     <div id="zw-bubble-bar" class="zw-floating-bar zw-bubble-bar" hidden>
-      <button type="button" data-cmd="bold" title="加粗 (⌘B)"><strong>B</strong></button>
-      <button type="button" data-cmd="italic" title="斜体 (⌘I)"><em>I</em></button>
-      <button type="button" data-cmd="strike" title="删除线"><s>S</s></button>
-      <button type="button" data-cmd="inline_code" title="行内代码 (⌘E)"><code>&lt;/&gt;</code></button>
+      <button id="zw-bubble-turn" type="button" class="zw-bubble-turn" title="切换块类型">正文 ▾</button>
       <span class="zw-sep"></span>
-      <button type="button" data-cmd="link" title="链接 (⌘K)">链接</button>
-      <button type="button" data-cmd="inline_math" title="行内公式">∑ 公式</button>
+      <button type="button" data-cmd="bold" title="加粗 (⌘B)" aria-label="加粗"></button>
+      <button type="button" data-cmd="italic" title="斜体 (⌘I)" aria-label="斜体"></button>
+      <button type="button" data-cmd="strike" title="删除线 (⇧⌘S)" aria-label="删除线"></button>
+      <button type="button" data-cmd="inline_code" title="行内代码 (⌘E)" aria-label="行内代码"></button>
+      <button type="button" data-cmd="highlight" title="荧光高亮 (⇧⌘H)" aria-label="荧光高亮"></button>
       <span class="zw-sep"></span>
-      <button type="button" data-cmd="h1" title="一级标题">H1</button>
-      <button type="button" data-cmd="h2" title="二级标题">H2</button>
-      <button type="button" data-cmd="quote" title="引用">引用</button>
+      <button type="button" data-cmd="link" title="链接 (⌘K)" aria-label="链接"></button>
+      <button type="button" data-cmd="inline_math" title="行内公式" aria-label="行内公式"></button>
     </div>
 
     <div id="zw-table-bar" class="zw-floating-bar zw-table-bar" hidden>
-      <button type="button" data-tcmd="row_above" title="在上方插入行">+上行</button>
-      <button type="button" data-tcmd="row_below" title="在下方插入行">+下行</button>
-      <button type="button" data-tcmd="row_del" title="删除当前行">-删行</button>
+      <button type="button" data-tcmd="row_del" title="删除当前行">删行</button>
+      <button type="button" data-tcmd="col_del" title="删除当前列">删列</button>
       <span class="zw-sep"></span>
-      <button type="button" data-tcmd="col_left" title="在左侧插入列">+左列</button>
-      <button type="button" data-tcmd="col_right" title="在右侧插入列">+右列</button>
-      <button type="button" data-tcmd="col_del" title="删除当前列">-删列</button>
-      <span class="zw-sep"></span>
-      <button type="button" data-tcmd="align_left" title="列左对齐">左对齐</button>
-      <button type="button" data-tcmd="align_center" title="列居中">居中</button>
-      <button type="button" data-tcmd="align_right" title="列右对齐">右对齐</button>
+      <button type="button" data-tcmd="align_left" title="列左对齐" aria-label="列左对齐"></button>
+      <button type="button" data-tcmd="align_center" title="列居中" aria-label="列居中"></button>
+      <button type="button" data-tcmd="align_right" title="列右对齐" aria-label="列右对齐"></button>
     </div>
 
     <div id="zw-slash-menu" class="zw-slash-menu" hidden></div>
+    <div id="zw-dropdown-menu" class="zw-block-menu" hidden></div>
+
+    <div id="zw-block-gutter" class="zw-block-gutter" hidden>
+      <button id="zw-block-add" type="button" class="zw-gutter-btn" title="点击在下方插入块（按住 Option 在上方插入）" aria-label="插入块"></button>
+      <button id="zw-block-handle" type="button" class="zw-gutter-btn zw-block-handle" title="点击打开块菜单，拖动排序" aria-label="块操作与拖动排序"></button>
+    </div>
+    <div id="zw-drop-indicator" class="zw-drop-indicator" hidden></div>
+    <div id="zw-block-menu" class="zw-block-menu" hidden></div>
 
     <div id="zw-popover" class="zw-popover" hidden>
       <div class="zw-popover-header">
@@ -74,6 +193,9 @@
         <button id="zw-lightbox-close" type="button" class="zw-lightbox-close" aria-label="关闭预览">×</button>
       </div>
     </div>
+
+    <div id="zw-path-tooltip" class="zw-path-tooltip" role="tooltip" hidden></div>
+    <div id="zw-toast" class="zw-toast" hidden></div>
   </div>
 </body>
 </html>

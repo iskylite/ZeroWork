@@ -122,10 +122,10 @@ pub const Thread = struct {
             // A shared upstream service belongs to the transport, whose
             // siblings retain it. Releasing this shell never closes it.
             if (worker.shared_connection) |group| if (index < group.upstream.len and group.upstream[index] == value) continue;
-            if (value.mutex.swap(true, .acquire)) return error.WorkerBusy;
+            if (!value.mutex.tryLock()) return error.WorkerBusy;
             const snapshot = value.published;
             const pending = value.pending != null;
-            value.mutex.store(false, .release);
+            value.mutex.unlock();
             if (pending or snapshot.cleanup != .released or (snapshot.phase != .off and snapshot.phase != .failed)) return error.ActiveReference;
             std.hash.autoHash(&hash, .{ snapshot.key, snapshot.phase, snapshot.cleanup });
         };

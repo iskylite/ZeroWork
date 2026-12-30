@@ -6,11 +6,11 @@ const transfer = @import("../transfer/manager.zig");
 const approval = @import("host_approval.zig");
 pub const Kind = enum { upload_file, download_file, list_transfers, get_transfer, wait_transfer, cancel_transfer };
 const session = "\"session_ref\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":128}";
-const key = "\"request_key\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":128,\"description\":\"Use 1 to 128 ASCII letters, digits, or these characters: - _ . :\"}";
+const key = "\"request_key\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":128,\"description\":\"Optional. Use 1 to 128 ASCII letters, digits, or these characters: - _ . : . Omit to derive a per-call key automatically; reuse the same key only to inspect or retry an identical request.\"}";
 const ref = "\"transfer_ref\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":128}";
 const task_ref = "\"task_id\":{\"type\":\"integer\",\"minimum\":1,\"description\":\"Transfer task number shown in the transfer manager as #N. Use it for a user-initiated or AI-created task in the current authorized session or group.\"}";
 const page = "\"offset\":{\"type\":\"integer\",\"minimum\":0},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":50}";
-const wait = "\"wait_ms\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":10000}";
+const wait = "\"wait_ms\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":120000}";
 fn path(comptime name: []const u8) []const u8 {
     return "\"" ++ name ++ "\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":4096}";
 }
@@ -18,11 +18,11 @@ fn tool(comptime name: []const u8, description: []const u8, mutation: bool, comp
     return .{ .authority = if (mutation) .lifecycle else .conversation_context, .definition = .{ .id = "host." ++ name, .effect = if (mutation) .resource_write else .read_state, .description = description, .schema = "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{" ++ fields ++ "},\"required\":[" ++ required ++ "]}" } };
 }
 pub const contributions = [_]host.Contribution{
-    tool("upload_file", "Queue a binary file or directory upload from an absolute path on the user's Mac to an absolute remote_directory in an authorized SSH/SFTP session_ref. This uses the application's transfer engine, not a shell or file.write_text; large files do not enter model context. Returns transfer_ref and queue progress, NOT proof of file completion. Reuse the same request_key to observe the original submission; never retry an unknown outcome with a new key. Same-name conflicts require the existing transfer conflict UI. Use wait_transfer/get_transfer; cancellation of AI generation does not cancel an accepted transfer.", true, session ++ "," ++ path("local_path") ++ "," ++ path("remote_directory") ++ "," ++ key, "\"session_ref\",\"local_path\",\"remote_directory\",\"request_key\""),
-    tool("download_file", "Queue a binary file or directory download from an absolute remote_path in an authorized SSH/SFTP session_ref. local_directory is an absolute Mac directory; omit it to use the application's configured download directory. The resolved destination is shown in approval and returned with transfer_ref. File bytes never enter context. Queued is not completed: use wait_transfer/get_transfer. Reuse request_key after a lost reply; never redispatch an unknown submission under a new key. Same-name conflicts use the transfer conflict UI.", true, session ++ "," ++ path("remote_path") ++ "," ++ path("local_directory") ++ "," ++ key, "\"session_ref\",\"remote_path\",\"request_key\""),
-    tool("list_transfers", "List transfer tasks in the current authorized session or group, including AI-created and user-initiated transfers. Each entry reports task_id (shown as #N in the transfer manager), direction, original source path, source_count, destination directory, session_ref, state, byte progress, speed, failure, cleanup and completion facts. Read-only. Use offset/limit to page; next_offset is present when more tasks remain. Use task_id with get_transfer, wait_transfer or cancel_transfer. Never lists tasks outside the current binding.", false, page, ""),
+    tool("upload_file", "Queue a binary file or directory upload from an absolute path on the user's Mac to an absolute remote_directory in an authorized SSH/SFTP session_ref. This uses the application's transfer engine, not a shell or file.write_text; large files do not enter model context. Returns transfer_ref and queue progress, NOT proof of file completion. Reuse the same request_key to observe the original submission; never retry an unknown outcome with a new key. Same-name conflicts require the existing transfer conflict UI. Use host.wait_transfer/host.get_transfer; cancellation of AI generation does not cancel an accepted transfer.", true, session ++ "," ++ path("local_path") ++ "," ++ path("remote_directory") ++ "," ++ key, "\"session_ref\",\"local_path\",\"remote_directory\""),
+    tool("download_file", "Queue a binary file or directory download from an absolute remote_path in an authorized SSH/SFTP session_ref. local_directory is an absolute Mac directory; omit it to use the application's configured download directory. The resolved destination is shown in approval and returned with transfer_ref. File bytes never enter context. Queued is not completed: use host.wait_transfer/host.get_transfer. Reuse request_key after a lost reply; never redispatch an unknown submission under a new key. Same-name conflicts use the transfer conflict UI.", true, session ++ "," ++ path("remote_path") ++ "," ++ path("local_directory") ++ "," ++ key, "\"session_ref\",\"remote_path\""),
+    tool("list_transfers", "List transfer tasks in the current authorized session or group, including AI-created and user-initiated transfers. Each entry reports task_id (shown as #N in the transfer manager), direction, original source path, source_count, destination directory, session_ref, state, byte progress, speed, failure, cleanup and completion facts. Read-only. Use offset/limit to page; next_offset is present when more tasks remain. Use task_id with host.get_transfer, host.wait_transfer or host.cancel_transfer. Never lists tasks outside the current binding.", false, page, ""),
     tool("get_transfer", "Read progress of a transfer in the current authorized session or group, identified by transfer_ref (AI-created in this conversation) or by task_id from the transfer manager (including a user-initiated transfer). Provide exactly one identifier. Reports bytes, state, conflict waiting, checksum and actual IO cleanup; completed is true only after successful transfer and release. Unavailable after restart is not evidence of success or permission to resubmit. Never inspects tasks outside the current binding.", false, ref ++ "," ++ task_ref, ""),
-    tool("wait_transfer", "Wait up to wait_ms (default 1000, maximum 10000) for a transfer in the current authorized session or group to settle, pause or require conflict resolution. Identify it by transfer_ref or task_id; provide exactly one. A wait timeout returns current progress and does not cancel the transfer. Never claim completion from queue acceptance or byte count alone.", false, ref ++ "," ++ task_ref ++ "," ++ wait, ""),
+    tool("wait_transfer", "Wait up to wait_ms (default 1000, maximum 120000) for a transfer in the current authorized session or group to settle, pause or require conflict resolution. Identify it by transfer_ref or task_id; provide exactly one. A wait timeout returns current progress and does not cancel the transfer. Never claim completion from queue acceptance or byte count alone.", false, ref ++ "," ++ task_ref ++ "," ++ wait, ""),
     tool("cancel_transfer", "Request cancellation of a transfer in the current authorized session or group, identified by transfer_ref (AI-created in this conversation) or by task_id from the transfer manager (including a user-initiated transfer). Provide exactly one identifier. Repeated cancellation never creates a replacement transfer. Inspect subsequent progress: cancelling is not yet proof that original IO released. Uses current permission policy and never cancels tasks outside the current binding.", true, ref ++ "," ++ task_ref, ""),
 };
 pub fn kind(name: []const u8) ?Kind {
@@ -101,6 +101,25 @@ pub fn parse(invocation: host.Invocation) !Request {
         result.source = try absolute(try text(invocation.arguments, if (k == .upload_file) "local_path" else "remote_path", 4096));
         const target = if (k == .upload_file) "remote_directory" else "local_directory";
         if (k == .upload_file or invocation.arguments.object.contains(target)) result.destination = try absolute(try text(invocation.arguments, target, 4096));
+        {
+            const local_path = @import("../host/local_path.zig");
+            const home_opt: ?[]const u8 = if (std.c.getenv("HOME")) |raw_home| std.mem.span(raw_home) else null;
+            if (k == .upload_file) {
+                if (result.source.len != 0 and local_path.isSensitiveOrContainsSensitive(result.source, home_opt)) return error.SensitivePathProtected;
+            } else if (result.destination.len != 0) {
+                if (local_path.isSensitiveRealPath(result.destination, home_opt)) return error.SensitivePathProtected;
+                const remote_base = std.fs.path.basename(result.source);
+                if (remote_base.len != 0 and !std.mem.eql(u8, remote_base, ".") and !std.mem.eql(u8, remote_base, "..")) {
+                    var joined_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+                    const trimmed = std.mem.trimEnd(u8, result.destination, "/");
+                    if (trimmed.len + 1 + remote_base.len > joined_buf.len) return error.SensitivePathProtected;
+                    if (trimmed.len != 0) @memcpy(joined_buf[0..trimmed.len], trimmed);
+                    joined_buf[trimmed.len] = '/';
+                    @memcpy(joined_buf[trimmed.len + 1 ..][0..remote_base.len], remote_base);
+                    if (local_path.isSensitiveRealPath(joined_buf[0 .. trimmed.len + 1 + remote_base.len], home_opt)) return error.SensitivePathProtected;
+                }
+            }
+        }
         result.request_key = try text(invocation.arguments, "request_key", 128);
         for (result.request_key) |c| if (!std.ascii.isAlphanumeric(c) and c != '-' and c != '_' and c != '.' and c != ':') return error.InvalidArguments;
     } else {
@@ -116,7 +135,7 @@ pub fn parse(invocation: host.Invocation) !Request {
             result.task_id = std.math.cast(transfer.JobId, value.integer) orelse return error.InvalidArguments;
         }
         if (invocation.arguments.object.get("wait_ms")) |value| {
-            if (value != .integer or value.integer < 0 or value.integer > 10000) return error.InvalidArguments;
+            if (value != .integer or value.integer < 0 or value.integer > 120000) return error.InvalidArguments;
             result.wait_ms = @intCast(value.integer);
         }
     }

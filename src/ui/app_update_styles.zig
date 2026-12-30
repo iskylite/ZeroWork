@@ -2,9 +2,10 @@
 const ui = @import("ui");
 pub const theme = @import("app_theme.zig");
 pub fn dialog(width: f32, height: f32, target: f32) ui.BoxStyle {
+    const c = theme.current();
     // Modal's YSS declares corner_radius and shadows. Override those exact
     // fields: border.radius / shadow alone lose to its retained ext values.
-    return .{ .width = .{ .px = @min(520, @max(1, width - 32)) }, .height = .{ .px = @min(target, @max(1, height - 32)) }, .padding = .ZERO, .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = theme.radius.dialog }, .corner_radius = theme.radius.dialog, .shadow = theme.floatingPaneShadow() };
+    return .{ .width = .{ .px = @min(520, @max(1, width - 32)) }, .height = .{ .px = @min(target, @max(1, height - 32)) }, .padding = .ZERO, .background = c.overlay, .glass = theme.floatingPaneGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 14 }, .corner_radius = 14, .shadow = theme.floatingPaneShadow() };
 }
 pub const Metrics = struct { padding: f32, body_top: f32, summary_gap: f32, summary_padding: f32, row_height: f32, footer_gap: f32 };
 pub fn metrics(height: f32) Metrics {
@@ -27,7 +28,9 @@ pub fn button(primary: bool, danger: bool, width: f32) ui.BoxStyle {
 
 pub fn summary(height: f32) ui.BoxStyle {
     const m = metrics(height);
-    return .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .margin = .{ .top = m.summary_gap, .bottom = m.summary_gap }, .padding = .all(m.summary_padding), .background = theme.current().surface_2, .border = .{ .width = 0, .radius = 10 }, .flex_shrink = 0 };
+    const c = theme.current();
+    const dark = theme.currentName() == .dark;
+    return .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .margin = .{ .top = m.summary_gap, .bottom = m.summary_gap }, .padding = .{ .left = m.summary_padding, .right = m.summary_padding, .top = 4, .bottom = 4 }, .background = theme.settingsCard(), .border = .{ .width = 0.75, .color = if (dark) ui.Color.WHITE.withAlpha(24) else c.border.withAlpha(115), .radius = 10 }, .flex_shrink = 0 };
 }
 
 pub fn helpButton() ui.BoxStyle {

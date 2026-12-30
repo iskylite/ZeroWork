@@ -966,7 +966,7 @@ test "AI step aggregation native disclosure indents step cards within soft edges
     defer scope.dispose();
     cx.reduced_motion = true;
     cx.setViewport(600, 456);
-    const root = try ui.box(cx, .{ .width = .{ .px = 570 }, .height = .fill(), .direction = .column }, .{});
+    const root = try ui.box(cx, .{ .width = .{ .px = 598 }, .height = .fill(), .direction = .column, .padding = .{ .left = 14, .right = 14 } }, .{});
     cx.root = root;
     const group = try aggregation.State.create(a, 0, false);
     defer group.release();
@@ -980,8 +980,46 @@ test "AI step aggregation native disclosure indents step cards within soft edges
         cx.layout();
         _ = cx.render();
     }
-    try std.testing.expectApproxEqAbs(@as(f32, 32), view.root.globalRect().h, 0.1);
+    const group_rect = view.root.globalRect();
+    try std.testing.expectApproxEqAbs(@as(f32, 14), group_rect.x, 0.1);
+    try std.testing.expectApproxEqAbs(@as(f32, 570), group_rect.w, 0.1);
+    try std.testing.expectApproxEqAbs(@as(f32, 32), group_rect.h, 0.1);
     const header = find(view.root, "ai.step_group.header").?;
+    const header_rect = header.globalRect();
+    const status_icon = find(view.root, "ai.step_group.status").?;
+    const disclosure_icon = find(view.root, "ai.step_group.disclosure").?;
+    const title_rect = find(view.root, "ai.step_group.title").?.globalRect();
+    const elapsed_rect = find(view.root, "ai.step_group.elapsed").?.globalRect();
+    // Frameless at rest with 8px optical bleed; icon aligns at +0px (prose/status logo),
+    // title at +22px (status label), elapsed right edge at content width.
+    try std.testing.expectEqual(@as(u8, 0), header.getBackground().a);
+    try std.testing.expectApproxEqAbs(group_rect.x - 8, header_rect.x, 0.1);
+    try std.testing.expectApproxEqAbs(group_rect.w + 16, header_rect.w, 0.1);
+    try std.testing.expectApproxEqAbs(group_rect.x, status_icon.globalRect().x, 0.1);
+    try std.testing.expectApproxEqAbs(@as(f32, 14), status_icon.globalRect().w, 0.1);
+    try std.testing.expectApproxEqAbs(group_rect.x + 22, title_rect.x, 0.1);
+    try std.testing.expectApproxEqAbs(group_rect.x + group_rect.w, elapsed_rect.x + elapsed_rect.w, 0.1);
+    // Hovering inside the optical bleed reveals hover background and swaps icon without shifting content.
+    cx.handleMouseMove(group_rect.x - 4, header_rect.y + header_rect.h / 2);
+    for (0..3) |_| {
+        cx.advanceFrameClock();
+        cx.layout();
+        _ = cx.render();
+    }
+    try std.testing.expect(header.getBackground().a > 0);
+    try std.testing.expectEqual(@as(f32, 0), status_icon.getOpacity());
+    try std.testing.expectEqual(@as(f32, 1), disclosure_icon.getOpacity());
+    try std.testing.expectApproxEqAbs(group_rect.x, disclosure_icon.globalRect().x, 0.1);
+    try std.testing.expectApproxEqAbs(title_rect.x, find(view.root, "ai.step_group.title").?.globalRect().x, 0.1);
+    cx.handleMouseMove(599, 455);
+    for (0..3) |_| {
+        cx.advanceFrameClock();
+        cx.layout();
+        _ = cx.render();
+    }
+    try std.testing.expectEqual(@as(u8, 0), header.getBackground().a);
+    try std.testing.expectEqual(@as(f32, 1), status_icon.getOpacity());
+    try std.testing.expectEqual(@as(f32, 0), disclosure_icon.getOpacity());
     header.behavior.events.on_click.?.invoke();
     for (0..3) |_| {
         cx.advanceFrameClock();
@@ -991,8 +1029,10 @@ test "AI step aggregation native disclosure indents step cards within soft edges
     try std.testing.expect(group.expanded);
     try std.testing.expectApproxEqAbs(@as(f32, 32), card.globalRect().h, 0.1);
     try std.testing.expectApproxEqAbs(@as(f32, 76), view.root.globalRect().h, 0.1);
-    try std.testing.expectApproxEqAbs(header.globalRect().x + 12, card.globalRect().x, 0.1);
-    try std.testing.expectApproxEqAbs(header.globalRect().w - 12, card.globalRect().w, 0.1);
+    try std.testing.expectApproxEqAbs(group_rect.x + 12, card.globalRect().x, 0.1);
+    try std.testing.expectApproxEqAbs(group_rect.w - 12, card.globalRect().w, 0.1);
+    try std.testing.expectApproxEqAbs(title_rect.x, find(card, "ai.step.status").?.globalRect().x, 0.1);
+    try std.testing.expectApproxEqAbs(card.globalRect().x + 30, find(card, "ai.step.title").?.globalRect().x, 0.1);
     try std.testing.expectEqualStrings("已完成 · original summary", find(card, "ai.step.projection").?.getText().?.content);
     try std.testing.expect(find(card, "ai.step.separator") != null);
     try std.testing.expectEqual(@as(f32, 0), view.root.style.border.width);
@@ -1375,4 +1415,223 @@ test "AI transcript virtual history preserves unchanged visible bodies through d
     try std.testing.expectEqual(first, view.state.pool_nodes[0].children.items[0]);
     try std.testing.expectEqual(calls, context.calls[0]);
     try std.testing.expectEqual(@as(usize, 99), view.state.item_count);
+}
+
+test "step group outcome propagates execution failures and warnings to header color and label" {
+    const events = @import("ai/step_events.zig");
+    const groups = @import("ai/step_groups.zig");
+    const GroupView = @import("ui/ai_step_group_view.zig");
+    const facts = @import("ai/tool_results.zig");
+    const theme = @import("ui/app_theme.zig");
+    const previous = theme.currentName();
+    defer theme.select(previous);
+    theme.select(.sauber);
+    const c = theme.current();
+
+    const makeExecRecord = struct {
+        fn build(turn_id: u64, call_id: []const u8, state: @import("host/terminal_execution.zig").State, exit_code: ?u8, remote_unknown: bool) !facts.Record {
+            return .{
+                .arena = .init(a),
+                .owner = .{ .session = 1 },
+                .turn_id = turn_id,
+                .call_id = call_id,
+                .name = "host.run_in_terminal",
+                .arguments = "{\"command\":\"scan\"}",
+                .command = "{\"command\":\"scan\"}",
+                .arguments_hash = @splat(0),
+                .targets = &.{},
+                .dispatched = true,
+                .execution = .{
+                    .conversation_id = .generate(),
+                    .task_id = .generate(),
+                    .call_status = if (remote_unknown) .outcome_unknown else .succeeded,
+                    .state = state,
+                    .remote_effect_unknown = remote_unknown,
+                    .process = if (exit_code) |code| .{ .foreground_finished = true, .exit_code = code } else null,
+                },
+            };
+        }
+    }.build;
+
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    cx.setTheme(theme.widgetTheme(.sauber));
+    cx.setViewport(520, 320);
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    cx.root = try ui.box(cx, .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column }, .{});
+
+    // Case 1: 6 steps (thinking + 3 failed host.run_in_terminal whose step.phase is .succeeded).
+    {
+        var turn: turns.Turn = .{ .id = 11, .sent_at_ms = 1 };
+        defer turn.deinit(a);
+        try turn.applyEvent(a, .{ .kind = .thinking, .detail = "Let me run scan.", .phase = .running, .at_ms = 10 });
+        try turn.applyEvent(a, .{ .call_id = "c1", .name = "host.run_in_terminal", .command = "{\"command\":\"scan\"}", .phase = .running, .at_ms = 20 });
+        try turn.applyEvent(a, .{ .call_id = "c1", .phase = .succeeded, .at_ms = 30 });
+        try turn.applyEvent(a, .{ .kind = .thinking, .detail = "Let me look.", .phase = .running, .at_ms = 40 });
+        try turn.applyEvent(a, .{ .call_id = "c2", .name = "host.run_in_terminal", .command = "{\"command\":\"scan\"}", .phase = .running, .at_ms = 50 });
+        try turn.applyEvent(a, .{ .call_id = "c2", .phase = .succeeded, .at_ms = 60 });
+        try turn.applyEvent(a, .{ .kind = .thinking, .detail = "Run command.", .phase = .running, .at_ms = 70 });
+        try turn.applyEvent(a, .{ .call_id = "c3", .name = "host.run_in_terminal", .command = "{\"command\":\"scan\"}", .phase = .running, .at_ms = 80 });
+        try turn.applyEvent(a, .{ .call_id = "c3", .phase = .succeeded, .at_ms = 90 });
+
+        var store = facts.Store.init(a);
+        defer store.deinit();
+        for ([_][]const u8{ "c1", "c2", "c3" }) |id| {
+            const record = try a.create(facts.Record);
+            record.* = try makeExecRecord(11, id, .interval_recorded, 1, false);
+            try store.records.append(a, record);
+        }
+
+        const summary = groups.summarize(&turn, 0, turn.timeline.items.len, 100);
+        try std.testing.expectEqual(@as(usize, 6), summary.count);
+        const outcome = try groups.resolveOutcome(a, &turn, &store, 0, turn.timeline.items.len, summary);
+        try std.testing.expectEqual(events.Phase.failed, outcome.phase);
+        try std.testing.expectEqual(groups.Tone.danger, outcome.tone);
+        try std.testing.expectEqualStrings("命令执行失败", outcome.status.?);
+
+        const group_state = try groups.State.create(a, 0, false);
+        defer group_state.release();
+        const mounted = try GroupView.mount(cx, scope, .{
+            .group = group_state,
+            .title = "在终端中执行命令",
+            .projection = "",
+            .tool_name = "host.run_in_terminal",
+            .step_count = summary.count,
+            .phase = outcome.phase,
+            .tone = outcome.tone,
+            .status = outcome.status,
+            .elapsed_ms = summary.elapsed_ms,
+        });
+        try cx.root.?.appendChild(a, mounted.root);
+        try std.testing.expectEqualStrings("命令执行失败", find(mounted.root, "ai.step_group.projection").?.getText().?.content);
+        try std.testing.expectEqual(c.danger_ink, find(mounted.root, "ai.step_group.projection").?.getText().?.color);
+        try std.testing.expectEqual(c.danger_ink, find(mounted.root, "ai.step_group.status").?.getIcon().?.tint);
+    }
+
+    // Case 2: Earlier failed execution followed by later succeeded execution -> group must still report failure in red.
+    {
+        var turn: turns.Turn = .{ .id = 12, .sent_at_ms = 1 };
+        defer turn.deinit(a);
+        try turn.applyEvent(a, .{ .call_id = "c1", .name = "host.run_in_terminal", .command = "{\"command\":\"bad\"}", .phase = .running, .at_ms = 10 });
+        try turn.applyEvent(a, .{ .call_id = "c1", .phase = .succeeded, .at_ms = 20 });
+        try turn.applyEvent(a, .{ .call_id = "c2", .name = "host.run_in_terminal", .command = "{\"command\":\"ok\"}", .phase = .running, .at_ms = 30 });
+        try turn.applyEvent(a, .{ .call_id = "c2", .phase = .succeeded, .at_ms = 40 });
+
+        var store = facts.Store.init(a);
+        defer store.deinit();
+        const r1 = try a.create(facts.Record);
+        r1.* = try makeExecRecord(12, "c1", .interval_recorded, 2, false);
+        try store.records.append(a, r1);
+        const r2 = try a.create(facts.Record);
+        r2.* = try makeExecRecord(12, "c2", .interval_recorded, 0, false);
+        try store.records.append(a, r2);
+
+        const summary = groups.summarize(&turn, 0, turn.timeline.items.len, 50);
+        const outcome = try groups.resolveOutcome(a, &turn, &store, 0, turn.timeline.items.len, summary);
+        try std.testing.expectEqual(events.Phase.failed, outcome.phase);
+        try std.testing.expectEqual(groups.Tone.danger, outcome.tone);
+        try std.testing.expect(outcome.status == null);
+
+        const group_state = try groups.State.create(a, 0, false);
+        defer group_state.release();
+        const mounted = try GroupView.mount(cx, scope, .{
+            .group = group_state,
+            .title = "在终端中执行命令",
+            .projection = "",
+            .tool_name = "host.run_in_terminal",
+            .step_count = summary.count,
+            .phase = outcome.phase,
+            .tone = outcome.tone,
+            .status = outcome.status,
+            .elapsed_ms = summary.elapsed_ms,
+        });
+        try cx.root.?.appendChild(a, mounted.root);
+        try std.testing.expectEqualStrings("有步骤失败", find(mounted.root, "ai.step_group.projection").?.getText().?.content);
+        try std.testing.expectEqual(c.danger_ink, find(mounted.root, "ai.step_group.projection").?.getText().?.color);
+        try std.testing.expectEqual(c.danger_ink, find(mounted.root, "ai.step_group.status").?.getIcon().?.tint);
+    }
+
+    // Case 3: Warning/unknown execution -> yellow icon & text; later ok does not hide earlier warning.
+    {
+        var turn: turns.Turn = .{ .id = 13, .sent_at_ms = 1 };
+        defer turn.deinit(a);
+        try turn.applyEvent(a, .{ .call_id = "w1", .name = "host.run_in_terminal", .command = "{\"command\":\"check\"}", .phase = .running, .at_ms = 10 });
+        try turn.applyEvent(a, .{ .call_id = "w1", .phase = .succeeded, .at_ms = 20 });
+
+        var store = facts.Store.init(a);
+        defer store.deinit();
+        const r1 = try a.create(facts.Record);
+        r1.* = try makeExecRecord(13, "w1", .outcome_unknown, null, true);
+        try store.records.append(a, r1);
+
+        const summary1 = groups.summarize(&turn, 0, turn.timeline.items.len, 30);
+        const outcome1 = try groups.resolveOutcome(a, &turn, &store, 0, turn.timeline.items.len, summary1);
+        try std.testing.expectEqual(groups.Tone.warning, outcome1.tone);
+        try std.testing.expectEqualStrings("结果待核实", outcome1.status.?);
+
+        try turn.applyEvent(a, .{ .call_id = "ok1", .name = "host.run_in_terminal", .command = "{\"command\":\"ok\"}", .phase = .running, .at_ms = 30 });
+        try turn.applyEvent(a, .{ .call_id = "ok1", .phase = .succeeded, .at_ms = 40 });
+        const r2 = try a.create(facts.Record);
+        r2.* = try makeExecRecord(13, "ok1", .interval_recorded, 0, false);
+        try store.records.append(a, r2);
+
+        const summary2 = groups.summarize(&turn, 0, turn.timeline.items.len, 50);
+        const outcome2 = try groups.resolveOutcome(a, &turn, &store, 0, turn.timeline.items.len, summary2);
+        try std.testing.expectEqual(groups.Tone.warning, outcome2.tone);
+        try std.testing.expect(outcome2.status == null);
+
+        const group_state = try groups.State.create(a, 0, false);
+        defer group_state.release();
+        const mounted = try GroupView.mount(cx, scope, .{
+            .group = group_state,
+            .title = "在终端中执行命令",
+            .projection = "",
+            .tool_name = "host.run_in_terminal",
+            .step_count = summary2.count,
+            .phase = outcome2.phase,
+            .tone = outcome2.tone,
+            .status = outcome2.status,
+            .elapsed_ms = summary2.elapsed_ms,
+        });
+        try cx.root.?.appendChild(a, mounted.root);
+        try std.testing.expectEqualStrings("有步骤待核实", find(mounted.root, "ai.step_group.projection").?.getText().?.content);
+        try std.testing.expectEqual(c.warn_ink, find(mounted.root, "ai.step_group.projection").?.getText().?.color);
+        try std.testing.expectEqual(c.warn_ink, find(mounted.root, "ai.step_group.status").?.getIcon().?.tint);
+    }
+
+    // Case 4: Still-running execution stays neutral (not green); persisted history without tool_results still detects failure.
+    {
+        var turn: turns.Turn = .{ .id = 14, .sent_at_ms = 1 };
+        defer turn.deinit(a);
+        try turn.applyEvent(a, .{ .call_id = "run1", .name = "host.run_in_terminal", .command = "{\"command\":\"sleep 10\"}", .phase = .running, .at_ms = 10 });
+        try turn.applyEvent(a, .{ .call_id = "run1", .phase = .succeeded, .at_ms = 20 });
+
+        var store = facts.Store.init(a);
+        defer store.deinit();
+        const r1 = try a.create(facts.Record);
+        r1.* = try makeExecRecord(14, "run1", .running, null, false);
+        try store.records.append(a, r1);
+
+        const summary = groups.summarize(&turn, 0, turn.timeline.items.len, 30);
+        const outcome = try groups.resolveOutcome(a, &turn, &store, 0, turn.timeline.items.len, summary);
+        try std.testing.expectEqual(groups.Tone.neutral, outcome.tone);
+        try std.testing.expectEqualStrings("运行中", outcome.status.?);
+    }
+    {
+        var turn: turns.Turn = .{ .id = 15, .sent_at_ms = 1 };
+        defer turn.deinit(a);
+        const receipt: @import("ai/host_tools.zig").Receipt = .{ .conversation_id = .generate(), .task_id = .generate(), .operation_id = 1, .binding_revision = 1 };
+        const structured = "{\"snapshot\":{\"state\":\"interval_recorded\",\"process\":{\"foreground_finished\":true,\"exit_code\":1}}}";
+        const detail = try std.json.Stringify.valueAlloc(a, .{ .status = "succeeded", .receipt = receipt, .content = [_]struct { structured: []const u8 }{.{ .structured = structured }} }, .{});
+        defer a.free(detail);
+        try turn.applyEvent(a, .{ .call_id = "hist1", .name = "host.run_in_terminal", .command = "{\"command\":\"false\"}", .phase = .running, .at_ms = 10 });
+        try turn.applyEvent(a, .{ .call_id = "hist1", .detail = detail, .phase = .succeeded, .at_ms = 20 });
+
+        const summary = groups.summarize(&turn, 0, turn.timeline.items.len, 30);
+        const outcome = try groups.resolveOutcome(a, &turn, null, 0, turn.timeline.items.len, summary);
+        try std.testing.expectEqual(events.Phase.failed, outcome.phase);
+        try std.testing.expectEqual(groups.Tone.danger, outcome.tone);
+        try std.testing.expectEqualStrings("命令执行失败", outcome.status.?);
+    }
 }

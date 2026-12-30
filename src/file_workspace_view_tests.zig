@@ -144,9 +144,15 @@ test "file workspace file tooltip keeps filename path and metadata on separate v
     var f: Fixture = undefined;
     try f.init(1194, 794);
     defer f.deinit();
-    f.cx.setFocus(f.row(.local, entries[2].absolute_path));
-    f.settle();
+    const row = f.row(.local, entries[2].absolute_path);
     const expected = "alpha.txt\n/tmp/fixture/alpha.txt\n1024 B · 10-20 09:12";
+    f.cx.focus_manager.noteInputModality(.keyboard);
+    f.cx.setFocus(row);
+    f.settle();
+    try std.testing.expect(tooltipWithText(f.cx.root.?, expected) == null);
+    f.cx.focus_manager.clearFocus();
+    f.cx.focus_manager.setFocusWithReason(row, .tab);
+    f.settle();
     const popup = tooltipWithText(f.cx.root.?, expected) orelse return error.TooltipNotVisible;
     const label = popup.children.items[0];
     const style = label.getText().?;

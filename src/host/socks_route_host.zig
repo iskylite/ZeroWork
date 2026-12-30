@@ -557,6 +557,7 @@ const Runtime = struct {
                 self.failure_reason = err;
                 self.failed.store(true, .release);
                 self.phase.store(.failed, .release);
+                @import("../platform/presentation_wakeup.zig").notify();
             }
         };
         self.releaseNative();
@@ -573,6 +574,7 @@ const Runtime = struct {
         if (self.proxy.?.state() != .listening) return self.proxy.?.last_failure orelse error.ForwardListenFailed;
         self.port.store(self.proxy.?.port(), .release);
         self.phase.store(.ready, .release);
+        @import("../platform/presentation_wakeup.zig").notify();
         while (!self.closing.load(.acquire)) {
             self.copyStats();
             if (self.proxy.?.state() != .listening) return self.proxy.?.last_failure orelse error.SocksListenerStopped;
@@ -581,6 +583,7 @@ const Runtime = struct {
     }
     fn releaseNative(self: *Runtime) void {
         self.phase.store(.closing, .release);
+        @import("../platform/presentation_wakeup.zig").notify();
         self.host_bridge.cancel();
         self.auth_bridge.cancel();
         if (self.proxy) |proxy| {
@@ -606,6 +609,7 @@ const Runtime = struct {
             .unknown => .cleanup_unknown,
         }, .release);
         self.done.store(true, .release);
+        @import("../platform/presentation_wakeup.zig").notify();
     }
     fn retryCleanup(self: *Runtime) !void {
         if (!self.done.load(.acquire) or self.receipt() == .released) return;

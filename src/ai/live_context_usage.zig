@@ -3,6 +3,7 @@ const std = @import("std");
 const provider = @import("provider.zig");
 const usage = @import("context_usage.zig");
 const budget = @import("local_text_request.zig");
+const UnfairMutex = @import("../host/unfair_mutex.zig").UnfairMutex;
 pub const Snapshot = struct {
     fixed: usage.Fixed,
     summary: @import("composer_usage_cache.zig").Summary,
@@ -60,11 +61,11 @@ pub const Tracker = struct {
 };
 
 pub const Mailbox = struct {
-    mutex: std.atomic.Mutex = .unlocked,
+    mutex: UnfairMutex = .unlocked,
     turn: u64 = 0,
     value: ?Snapshot = null,
     fn lock(self: *Mailbox) void {
-        while (!self.mutex.tryLock()) std.atomic.spinLoopHint();
+        self.mutex.lock();
     }
     /// Reset only before starting a joined worker's next turn.
     pub fn reset(self: *Mailbox, turn: u64) void {

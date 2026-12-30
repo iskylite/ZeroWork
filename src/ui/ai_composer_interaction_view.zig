@@ -207,11 +207,13 @@ pub const View = struct {
             break;
         };
         self.accept = try self.button(self.actions, "允许执行", self.accept_a11y, "check", "ai.interaction.approve", true, approve);
+        _ = try @import("control_hint.zig").attach(cx, scope, self.accept, "允许执行（⌘↵）", .{});
         for (self.accept.children.items) |child| if (child.getText() != null) {
             self.accept_text = child;
             break;
         };
         self.submit_button = try self.button(self.actions, "提交答案", "提交答案", "check", "ai.interaction.submit", true, submit);
+        _ = try @import("control_hint.zig").attach(cx, scope, self.submit_button, "提交答案（⌘↵）", .{});
         self.pending = try ui.widgets.Button(.{ .variant = .secondary, .a11y_label = "继续处理待办请求", .base_style = S.pending(), .on_click = cx.on(View, self, reopen) }).mount(scope, cx);
         for (self.pending.children.items) |child| child.setDisplay(.none);
         self.pending.meta.ownership.meta.test_id = "ai.interaction.pending";
@@ -368,6 +370,20 @@ pub const View = struct {
     }
     pub fn expanded(self: *const View) bool {
         return self.visible and self.source != null and !self.postponed;
+    }
+    pub fn handleKey(self: *View, key: ui.events.KeyEvent) bool {
+        if (!self.expanded() or self.submitted) return false;
+        const source = self.source orelse return false;
+        if (key.key == .@"return" and key.modifiers.super and !key.modifiers.alt and !key.modifiers.ctrl) {
+            if (source.value.ticket == .question) {
+                if (self.custom.state.ime_preedit_len != 0) return false;
+                self.submit();
+            } else {
+                self.approve();
+            }
+            return true;
+        }
+        return false;
     }
     pub fn pendingVisible(self: *const View) bool {
         return self.visible and self.source != null and self.postponed;

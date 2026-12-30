@@ -8,6 +8,8 @@ const icons = @import("../../ui/file_workspace_icons.zig");
 const scoped_modal = @import("../../ui/scoped_modal.zig");
 const FileSheet = @import("../../platform/file_sheet.zig").Sheet;
 const model = @import("model.zig");
+const local_files = @import("local_files.zig");
+const md_file_io = @import("../markdown_file/file_io.zig");
 const Store = @import("store.zig").Store;
 const sessions = @import("document_sessions.zig");
 const editor = @import("editor.zig");
@@ -76,6 +78,23 @@ const TreeMetadata = struct {
 const MoreMenu = struct { button: *ui.Node, open: *ui.Signal(bool), wrapper: *ui.Node };
 const Card = enum { none, tree, outline, search };
 const BodyMode = struct { key: model.NoteKey, read_only: bool, source: bool, can_lock: bool };
+const ActiveLocalFile = struct {
+    note_id: model.NoteId,
+    file_path: []u8,
+    title: []u8,
+    draft: []u8,
+    stamp: md_file_io.FileStamp,
+    read_only: bool = false,
+    dirty: bool = false,
+    conflict: bool = false,
+    revision: u64 = 1,
+
+    fn deinit(self: *ActiveLocalFile, a: std.mem.Allocator) void {
+        a.free(self.file_path);
+        a.free(self.title);
+        a.free(self.draft);
+    }
+};
 /// Rendering can keep unchanged physical lines while a new whole-document
 /// grammar is pending. This mapping never authorizes source commands or hits.
 const PendingPresentation = struct {
@@ -512,7 +531,19 @@ const View = struct {
     pending: ?Action = null,
     restore_pending: bool = true,
     web_editor: ?*web_editor_mod.Surface = null,
+    web_sidebar_editor: ?*web_editor_mod.Surface = null,
     web_slot: ?*ui.Node = null,
+    web_cards_backdrop: ?*ui.Node = null,
+    web_sidebar_card: ?*ui.Node = null,
+    web_content_card: ?*ui.Node = null,
+    web_sidebar_open: bool = true,
+    web_sidebar_overlay: bool = false,
+    web_sidebar_width: f32 = S.directory_width,
+    web_sidebar_ready_seen: bool = false,
+    web_sidebar_theme_dirty: bool = true,
+    web_sidebar_workspace_dirty: bool = true,
+    floating_sidebar_open: bool = false,
+    floating_sidebar_motion: web_editor_mod.Motion = .{},
     web_doc_session_id: u64 = 0,
     web_loaded_key: ?model.NoteKey = null,
     web_loaded_generation: ?u64 = null,
@@ -523,16 +554,306 @@ const View = struct {
     web_code_wrap: bool = true,
     web_code_folded: bool = false,
     web_theme_version: u32 = 0,
+    web_notes_prefs_version: u64 = 0,
     web_theme_compact: ?bool = null,
+    web_theme_density: ?@TypeOf(S.theme.density()) = null,
+    web_theme_window_active: ?bool = null,
     web_theme_pad_x: f32 = -1,
     web_focus_requested: bool = false,
+    web_ready_seen: bool = false,
+    web_dirty_pending: bool = false,
+    flushing_web: bool = false,
+    web_insert_byte: ?usize = null,
+    web_workspace_dirty: bool = true,
+    web_bg_floating: ?bool = null,
+    web_material_transparency: f32 = -1,
+    web_material_blur: f32 = -1,
+    web_surface_style: ?S.theme.SurfaceStyle = null,
+    web_increase_contrast: ?bool = null,
     web_outline: std.ArrayList(web_editor_mod.OwnedOutlineHeading) = .empty,
     floating_motion: web_editor_mod.Motion = .{},
+    reveal_in_finder: ?*const fn ([]const u8) bool = null,
+    active_local: ?ActiveLocalFile = null,
+
+    fn syncHostTabPresentation(self: *View, title: []const u8, details: []const u8) void {
+        if (PluginWindowHost.forCx(self.cx)) |win_host| {
+            win_host.application.workspace.setOwnerTabPresentation(self.owner, title, details);
+        }
+    }
+
+    fn freeActiveLocal(self: *View) void {
+        if (self.active_local) |*local| {
+            local.deinit(self.cx.allocator);
+            self.active_local = null;
+            if (self.web_editor) |web| {
+                web.sendRawJson("{\"type\":\"external_conflict_clear\"}") catch {};
+            }
+        }
+    }
+
+    fn pushWebSaveStatus(self: *View, status: []const u8) void {
+        const web = self.web_editor orelse return;
+        const Payload = struct {
+            type: []const u8 = "save_status",
+            status: []const u8,
+        };
+        const json = std.json.Stringify.valueAlloc(self.cx.allocator, Payload{ .status = status }, .{}) catch return;
+        defer self.cx.allocator.free(json);
+        web.sendRawJson(json) catch {};
+    }
+
+    fn pushWebConflictBanner(self: *View, message: []const u8) void {
+        const web = self.web_editor orelse return;
+        const Payload = struct {
+            type: []const u8 = "external_conflict",
+            message: []const u8,
+        };
+        const json = std.json.Stringify.valueAlloc(self.cx.allocator, Payload{ .message = message }, .{}) catch return;
+        defer self.cx.allocator.free(json);
+        web.sendRawJson(json) catch {};
+    }
+
+    fn clearWebConflictBanner(self: *View) void {
+        const web = self.web_editor orelse return;
+        web.sendRawJson("{\"type\":\"external_conflict_clear\"}") catch {};
+    }
+
+    fn saveActiveLocal(self: *View, force: bool) !void {
+        const local = if (self.active_local) |*l| l else return;
+        if (local.read_only) return error.FileReadOnly;
+        self.pushWebSaveStatus("saving");
+        const next_stamp = md_file_io.saveFileAtomic(
+            self.store.io,
+            self.cx.allocator,
+            local.file_path,
+            local.draft,
+            local.stamp,
+            force,
+        ) catch |err| {
+            if (err == error.ExternalConflict) {
+                local.conflict = true;
+                self.pushWebConflictBanner("磁盘上的文件已被外部修改，请选择重新加载或覆盖保存");
+                self.pushWebSaveStatus("error");
+            } else {
+                self.pushWebSaveStatus("error");
+                self.postWebToast("保存失败，请检查文件权限或磁盘空间", true);
+            }
+            return err;
+        };
+        local.stamp = next_stamp;
+        local.dirty = false;
+        local.conflict = false;
+        local.revision = self.store.bumpLocalFileRevision(local.note_id) catch local.revision + 1;
+        self.clearWebConflictBanner();
+        self.pushWebSaveStatus("clean");
+        self.postWebToast("已保存", false);
+        self.web_workspace_dirty = true;
+    }
+
+    fn reloadActiveLocal(self: *View, notify: bool) void {
+        const local = if (self.active_local) |*l| l else return;
+        const loaded = md_file_io.loadFile(self.store.io, self.cx.allocator, local.file_path) catch {
+            if (notify) self.postWebToast("重新加载文件失败", true);
+            return;
+        };
+        self.cx.allocator.free(local.draft);
+        local.draft = loaded.body;
+        local.stamp = loaded.stamp;
+        local.read_only = loaded.read_only;
+        local.dirty = false;
+        local.conflict = false;
+        self.read_revision_seen = (self.read_revision_seen orelse 1) +% 1;
+        self.web_loaded_generation = null;
+        self.clearWebConflictBanner();
+        self.body_dirty = true;
+        self.web_workspace_dirty = true;
+        if (notify) self.postWebToast("已重新加载磁盘版本", false);
+        self.redraw();
+    }
+
+    fn checkActiveLocalDiskChange(self: *View) void {
+        if (self.active_local == null) return;
+        if (self.web_editor != null) {
+            self.flushWebDraftSync();
+            if (self.disposed) return;
+        }
+        const local = if (self.active_local) |*l| l else return;
+        const changed = md_file_io.checkExternalChange(self.store.io, self.cx.allocator, local.file_path, local.stamp) catch return;
+        if (!changed) return;
+        if (!local.dirty) {
+            self.reloadActiveLocal(false);
+            self.postWebToast("检测到外部修改，已自动刷新", false);
+        } else {
+            local.conflict = true;
+            self.pushWebConflictBanner("磁盘上的文件已被外部修改，请选择重新加载或覆盖保存");
+        }
+    }
+
+    fn importLocalFileToLibrary(self: *View, maybe_note_id: ?[]const u8, requested_library_id: ?[]const u8) void {
+        if (self.web_editor != null) {
+            self.flushWebDraftSync();
+            if (self.disposed) return;
+        }
+        const a = self.cx.allocator;
+        const target_nid: model.NoteId = if (maybe_note_id) |raw|
+            (model.NoteId.parse(raw) catch return)
+        else if (self.active_local) |local|
+            local.note_id
+        else
+            return;
+
+        var owned_body: ?[]u8 = null;
+        defer if (owned_body) |b| a.free(b);
+        var owned_path: ?[]u8 = null;
+        defer if (owned_path) |p| a.free(p);
+
+        var body_md: []const u8 = "";
+        var title_source: []const u8 = "";
+        if (self.active_local) |local| {
+            if (local.note_id.eql(target_nid)) {
+                body_md = local.draft;
+                title_source = local.title;
+            }
+        }
+        if (title_source.len == 0) {
+            const path = self.store.resolveLocalFilePath(a, target_nid) catch {
+                self.postWebToast("无法定位本地文件", true);
+                return;
+            };
+            owned_path = path;
+            const loaded = md_file_io.loadFile(self.store.io, a, path) catch {
+                self.postWebToast("读取本地文件失败", true);
+                return;
+            };
+            owned_body = loaded.body;
+            body_md = loaded.body;
+            title_source = std.fs.path.basename(path);
+        }
+        if (body_md.len > @import("store.zig").max_note_bytes) {
+            self.postWebToast("收录失败：文档超过笔记库单篇大小上限", true);
+            return;
+        }
+        var arena = std.heap.ArenaAllocator.init(a);
+        defer arena.deinit();
+        const aa = arena.allocator();
+        var lib_id: ?model.LibraryId = null;
+        if (requested_library_id) |raw| {
+            if (model.LibraryId.parse(raw)) |parsed| {
+                if (!local_files.isLocalLibrary(parsed)) lib_id = parsed;
+            } else |_| {}
+        }
+        if (lib_id == null) {
+            const ids = self.store.listLibraryIds(aa, .active) catch &.{};
+            if (ids.len != 0) {
+                lib_id = ids[0];
+            } else {
+                lib_id = self.store.createLibrary("外部导入") catch {
+                    self.postWebToast("创建「外部导入」笔记库失败", true);
+                    return;
+                };
+            }
+        }
+        const ext = std.fs.path.extension(title_source);
+        const raw_title = if (ext.len != 0 and title_source.len > ext.len)
+            title_source[0 .. title_source.len - ext.len]
+        else
+            title_source;
+        var title_buf: [model.max_title * 4]u8 = undefined;
+        const note_title = local_files.titleFromPath(raw_title, &title_buf);
+        const key = self.store.createNote(lib_id.?, null, note_title) catch {
+            self.postWebToast("收录失败：无法创建笔记", true);
+            return;
+        };
+        _ = self.store.changeNote(key, 1, .{ .save = .{ .title = note_title, .body_md = body_md } }) catch {
+            self.postWebToast("收录失败：无法写入正文", true);
+            return;
+        };
+        self.tree_dirty = true;
+        self.web_workspace_dirty = true;
+        self.pushWebWorkspaceState();
+        self.postWebToast("已收录到笔记库", false);
+        self.redraw();
+    }
 
     fn selectNote(self: *View, key: model.NoteKey) !void {
         if (std.meta.eql(self.key, @as(?model.NoteKey, key)) and self.occupied == null) return;
         try self.finishInput();
-        try self.flushDraft();
+        if (self.active_local) |*local| {
+            if (self.web_editor != null) {
+                self.flushWebDraftSync();
+                if (self.disposed) return;
+            }
+            if (local.dirty) {
+                try self.saveActiveLocal(false);
+            }
+        } else {
+            try self.flushDraft();
+        }
+
+        if (local_files.isLocalLibrary(key.library_id)) {
+            const a = self.cx.allocator;
+            const file_path = try self.store.resolveLocalFilePath(a, key.note_id);
+            errdefer a.free(file_path);
+            const loaded = try md_file_io.loadFile(self.store.io, a, file_path);
+            errdefer a.free(loaded.body);
+            var title_buf: [model.max_title * 4]u8 = undefined;
+            const title = try a.dupe(u8, local_files.titleFromPath(file_path, &title_buf));
+            errdefer a.free(title);
+            var revision: u64 = 1;
+            if (self.store.loadLocalLibraryState(a)) |parsed| {
+                defer parsed.deinit();
+                if (parsed.value.entryIndex(key.note_id)) |idx| {
+                    revision = parsed.value.entries[idx].revision;
+                }
+            } else |_| {}
+            if (self.lease) |old| try self.documents.release(old);
+            self.lease = null;
+            self.freeActiveLocal();
+            self.active_local = .{
+                .note_id = key.note_id,
+                .file_path = file_path,
+                .title = title,
+                .draft = loaded.body,
+                .stamp = loaded.stamp,
+                .read_only = loaded.read_only,
+                .dirty = false,
+                .conflict = false,
+                .revision = revision,
+            };
+            self.cancelImagePicker();
+            self.cancelExportPicker();
+            if (self.export_job == null) self.setExportStatus(null);
+            self.body_generation_seen = null;
+            self.read_revision_seen = (self.read_revision_seen orelse 0) +% 1;
+            self.web_insert_byte = null;
+            self.clearImportInput();
+            self.import_feedback = .idle;
+            self.syncImportFeedback();
+            self.occupied = null;
+            self.lock_failure = null;
+            self.scroll_restore = 0;
+            self.key = key;
+            self.showCard(.none);
+            self.directory = null;
+            self.directory_selected = false;
+            self.editing = !loaded.read_only;
+            self.reading_caret = null;
+            self.editor_offset = 0;
+            self.source_mode = false;
+            self.reading_mode = false;
+            self.source_range = null;
+            self.title_invalid = false;
+            self.title_rejected = false;
+            self.title_dirty = false;
+            self.body_dirty = true;
+            self.tree_dirty = true;
+            self.web_workspace_dirty = true;
+            self.focus_pending = true;
+            self.clearError();
+            self.syncHostTabPresentation(title, file_path);
+            self.store.rememberNote(key) catch |err| std.log.warn("remember Note: {s}", .{@errorName(err)});
+            return;
+        }
 
         // Load and acquire the next lease before releasing the existing view.
         // A read or save failure leaves the original editor mounted.
@@ -549,12 +870,15 @@ const View = struct {
         };
         errdefer if (next_lease) |lease| self.documents.release(lease) catch {};
         if (self.lease) |old| try self.documents.release(old);
+        self.freeActiveLocal();
+        self.syncHostTabPresentation("我的笔记", "我的笔记");
         self.cancelImagePicker();
         self.cancelExportPicker();
         if (self.export_job == null) self.setExportStatus(null);
         self.lease = next_lease;
         self.body_generation_seen = null;
         self.read_revision_seen = null;
+        self.web_insert_byte = null;
         self.clearImportInput();
         self.import_feedback = .idle;
         self.syncImportFeedback();
@@ -776,6 +1100,14 @@ const View = struct {
                 }
             },
             .toggle_tree => {
+                if (self.web_editor) |web| {
+                    if (self.floating_header != null) {
+                        self.setFloatingSidebarOpenImpl(!self.floating_sidebar_open);
+                    } else {
+                        web.execCommand("toggle_sidebar", null) catch {};
+                    }
+                    return;
+                }
                 if (self.floating_header != null) {
                     try self.perform(.browse_tree);
                 } else {
@@ -1292,6 +1624,8 @@ const View = struct {
         if (self.key == null) return;
         if (self.card != .search) {
             try self.finishInput();
+            self.flushWebDraftSync();
+            if (self.disposed) return;
             try self.find_model.setSource(try self.currentBody());
             self.find_model.open = true;
             self.showCard(.search);
@@ -1318,30 +1652,35 @@ const View = struct {
 
     fn findNext(raw: ?*anyopaque) void {
         const self: *View = @ptrCast(@alignCast(raw.?));
+        if (self.web_editor) |web| {
+            web.find(self.find_model.query.items, true, "next") catch {};
+            self.redraw();
+            return;
+        }
         self.find_model.next();
         self.find_view.refresh();
         self.find_theme = self.cx.theme_version;
         self.find_reveal = true;
-        if (self.web_editor) |web| {
-            web.find(self.find_model.query.items, true, "next") catch {};
-        }
         self.redraw();
     }
 
     fn findPrevious(raw: ?*anyopaque) void {
         const self: *View = @ptrCast(@alignCast(raw.?));
+        if (self.web_editor) |web| {
+            web.find(self.find_model.query.items, true, "prev") catch {};
+            self.redraw();
+            return;
+        }
         self.find_model.previous();
         self.find_view.refresh();
         self.find_theme = self.cx.theme_version;
         self.find_reveal = true;
-        if (self.web_editor) |web| {
-            web.find(self.find_model.query.items, true, "prev") catch {};
-        }
         self.redraw();
     }
 
     fn findClose(raw: ?*anyopaque) void {
         const self: *View = @ptrCast(@alignCast(raw.?));
+        self.find_model.external_counts = null;
         if (self.web_editor) |web| {
             web.find("", false, "clear") catch {};
         }
@@ -1444,6 +1783,15 @@ const View = struct {
         if (self.input) |input| if (input.state.imeIsComposing()) return;
         if (self.title) |title| if (title.state.imeIsComposing()) return;
         if (self.title_invalid or self.title_rejected) return;
+        if (self.web_dirty_pending) {
+            self.flushWebDraftSync();
+            if (self.disposed) return;
+        }
+        if (self.active_local != null) {
+            self.checkActiveLocalDiskChange();
+            self.committed_dirty = false;
+            return;
+        }
         if (self.lease) |lease| {
             const before = try self.documents.state(lease);
             if (before.saving != null) return;
@@ -1471,7 +1819,12 @@ const View = struct {
 
     fn afterLayout(raw: *anyopaque, _: u8, _: bool) ui.AfterLayoutResult {
         const self: *View = @ptrCast(@alignCast(raw));
-        if (self.disposed or !self.active) return .done;
+        if (self.disposed) return .done;
+        if (!self.active) {
+            if (self.web_editor) |web| web.detach();
+            if (self.web_sidebar_editor) |sw| sw.detach();
+            return .done;
+        }
         self.render_counts.layouts += 1;
         if (self.pending) |pending| {
             self.pending = null;
@@ -1508,20 +1861,26 @@ const View = struct {
             self.applyLayout(compact);
             changed = true;
         }
-        if (self.tree_dirty or self.tree_filter_dirty) {
-            const refresh = self.tree_dirty;
+        if (self.web_editor == null) {
+            if (self.tree_dirty or self.tree_filter_dirty) {
+                const refresh = self.tree_dirty;
+                self.tree_dirty = false;
+                self.tree_filter_dirty = false;
+                self.rebuildTree(refresh) catch |err| self.showError(err);
+                changed = true;
+            } else if (self.tree_geometry_refresh and self.tree_open and self.tree_content.globalRect().w > 0) {
+                self.tree_geometry_refresh = false;
+                // Moving content from a hidden tab can restore the scroll viewport
+                // while leaving its retained rows with zero layout bounds.
+                if (self.tree_content.children.items.len != 0 and self.tree_content.children.items[0].globalRect().h <= 0) {
+                    self.rebuildTree(false) catch |err| self.showError(err);
+                    changed = true;
+                }
+            }
+        } else {
             self.tree_dirty = false;
             self.tree_filter_dirty = false;
-            self.rebuildTree(refresh) catch |err| self.showError(err);
-            changed = true;
-        } else if (self.tree_geometry_refresh and self.tree_open and self.tree_content.globalRect().w > 0) {
             self.tree_geometry_refresh = false;
-            // Moving content from a hidden tab can restore the scroll viewport
-            // while leaving its retained rows with zero layout bounds.
-            if (self.tree_content.children.items.len != 0 and self.tree_content.children.items[0].globalRect().h <= 0) {
-                self.rebuildTree(false) catch |err| self.showError(err);
-                changed = true;
-            }
         }
         if (self.refresh_find_source) {
             self.refresh_find_source = false;
@@ -1540,7 +1899,7 @@ const View = struct {
                 } else |_| {}
             };
         }
-        if (self.updateTreeActions()) changed = true;
+        if (self.web_editor == null and self.updateTreeActions()) changed = true;
         if (self.card == .tree and self.fitTreeCard()) changed = true;
         if (self.tree_open and self.focus_tree and self.tree_scroll.container.globalRect().h > 0) {
             self.focus_tree = false;
@@ -1671,6 +2030,22 @@ const View = struct {
     }
 
     fn applyLayout(self: *View, compact: bool) void {
+        if (self.web_editor != null) {
+            self.compact = compact;
+            self.layout_dirty = false;
+            self.tree_open = false;
+            self.saved_focus = null;
+            self.tree.setDisplay(.none);
+            self.directory_header.setDisplay(.none);
+            self.directory_shield.setDisplay(.none);
+            self.outline_card.setDisplay(.none);
+            self.find_view.root.setDisplay(.none);
+            self.toolbar.setDisplay(.none);
+            self.toggle.setDisplay(.none);
+            self.body_scroll.container.setDisplay(.none);
+            if (self.web_slot) |slot| slot.setDisplay(.flex);
+            return;
+        }
         const floating = self.floating_header != null;
         const hosted = self.workspace_rail_host != null and !floating;
         const was_covered = self.saved_focus != null or (!hosted and !floating and self.compact == true and self.tree_open);
@@ -1856,6 +2231,29 @@ const View = struct {
         if (header) |slots| {
             _ = setWorkspaceRailHost(self, null);
             self.showCard(.none);
+            if (self.web_editor != null) {
+                const was_floating = self.floating_header != null;
+                slots.editing.setDisplay(.none);
+                slots.document.setDisplay(.none);
+                if (slots.document.parent) |p| p.setDisplay(.none);
+                slots.directory.setDisplay(.none);
+                slots.separator.setDisplay(.none);
+                self.path_slot.setDisplay(.none);
+                self.directory_header.setDisplay(.none);
+                self.toolbar.setDisplay(.none);
+                self.floating_header = header;
+                self.syncDirectoryToggleDisplay(false);
+                if (!was_floating) {
+                    self.floating_sidebar_open = false;
+                    if (self.web_sidebar_editor) |sw| sw.hide();
+                    self.web_workspace_dirty = true;
+                    self.web_sidebar_workspace_dirty = true;
+                    self.web_bg_floating = null;
+                }
+                self.syncWebCardsBackdrop();
+                self.layout_dirty = true;
+                return;
+            }
             slots.breadcrumb.appendChild(a, self.path_slot) catch unreachable;
             self.path_slot.setStyleInline(a, .{ .width = .{ .fit = .{} }, .flex_shrink = 1 });
             self.path_button.setStyle(a, .max_width, std.math.inf(f32));
@@ -1883,6 +2281,24 @@ const View = struct {
             }
         } else if (self.floating_header) |slots| {
             self.showCard(.none);
+            if (self.web_editor != null) {
+                slots.editing.setDisplay(.none);
+                slots.document.setDisplay(.none);
+                if (slots.document.parent) |p| p.setDisplay(.none);
+                slots.directory.setDisplay(.none);
+                slots.separator.setDisplay(.none);
+                self.floating_header = null;
+                self.floating_sidebar_open = false;
+                if (self.web_sidebar_editor) |sw| sw.hide();
+                self.syncDirectoryToggleDisplay(false);
+                self.web_workspace_dirty = true;
+                self.web_sidebar_workspace_dirty = true;
+                self.web_bg_floating = null;
+                self.syncWebCardsBackdrop();
+                self.layout_dirty = true;
+                return;
+            }
+            if (slots.document.parent) |p| p.setDisplay(.flex);
             for ([_]*ui.Node{ self.toolbar, slots.breadcrumb, slots.editing, slots.directory }) |node| {
                 node.behavior.events.capture_context = null;
                 node.behavior.events.on_event_capture = null;
@@ -1919,6 +2335,17 @@ const View = struct {
     }
 
     fn syncDocumentTools(self: *View) void {
+        if (self.web_editor != null) {
+            self.toolbar.setDisplay(.none);
+            if (self.floating_header) |slots| {
+                slots.editing.setDisplay(.none);
+                slots.document.setDisplay(.none);
+                if (slots.document.parent) |p| p.setDisplay(.none);
+                slots.directory.setDisplay(.none);
+                slots.separator.setDisplay(.none);
+            }
+            return;
+        }
         const floating = self.floating_header != null;
         self.document_menu.setDisplay(if (floating) .none else .flex);
         self.search_button.setDisplay(if (!floating and self.search_origin == null) .flex else .none);
@@ -2261,7 +2688,7 @@ const View = struct {
         if (selected) self.tree_selection = directory_button;
         const controls = try ui.box(self.cx, .{ .direction = .row, .gap = 2, .align_items = .center, .flex_shrink = 0 }, .{});
         try row.appendChild(a, controls);
-        if (directory.depth < 2) try controls.appendChild(a, try self.actionButton(scope, .{ .create = .{ .folder = directory } }, "新建子目录", ui.icons.folder_plus, true, "notes.directory.add-folder"));
+        if (directory.depth < model.max_folder_depth) try controls.appendChild(a, try self.actionButton(scope, .{ .create = .{ .folder = directory } }, "新建子目录", ui.icons.folder_plus, true, "notes.directory.add-folder"));
         try controls.appendChild(a, try self.actionButton(scope, .{ .create = .{ .note = directory } }, "新建文档", ui.icons.file_plus, true, "notes.directory.add-document"));
         const target: management.Target = .{ .directory = directory };
         const remove = try self.menuItem(scope, "删除", .{ .manage = .{ .delete = target } }, true);
@@ -2533,7 +2960,7 @@ const View = struct {
             try self.documents.requireUnleasedSubtreeExcept(value, dir.folder, if (deleted_selection) self.lease else null);
             if (dir.folder) |id| {
                 const parent = value.folders[value.folderIndex(id) orelse return error.Unavailable].parent_id;
-                fallback = .{ .library = dir.library, .folder = parent, .depth = @intFromBool(parent != null) };
+                fallback = .{ .library = dir.library, .folder = parent, .depth = value.folderDepth(parent) orelse 0 };
             }
         }
         if (dir.folder) |id| {
@@ -2563,7 +2990,8 @@ const View = struct {
         } else if (mutation.change == .move) {
             if (self.directory) |selected| {
                 if (selected.library.eql(dir.library) and std.meta.eql(dir.folder, selected.folder)) {
-                    self.directory.?.depth = if (mutation.change.move == null) 1 else 2;
+                    const parent_depth: u8 = if (mutation.change.move) |p| (value.folderDepth(p) orelse 0) else 0;
+                    self.directory.?.depth = parent_depth + 1;
                 }
             }
         }
@@ -2605,6 +3033,8 @@ const View = struct {
         self.clearImportInput();
         self.import_feedback = .idle;
         self.syncImportFeedback();
+        self.freeActiveLocal();
+        self.syncHostTabPresentation("我的笔记", "我的笔记");
         self.lease = null;
         self.key = null;
         self.occupied = null;
@@ -2618,6 +3048,7 @@ const View = struct {
         self.showSearch(false);
         self.clearError();
         self.body_dirty = true;
+        self.web_workspace_dirty = true;
     }
 
     fn resetImageCache(self: *View) void {
@@ -2641,12 +3072,13 @@ const View = struct {
             .height = .fill(),
             .flex = 1,
         });
-        if (self.web_slot) |slot| slot.setDisplay(.none);
+        if (self.web_slot) |slot| slot.setDisplay(if (self.web_editor != null) .flex else .none);
         self.web_loaded_key = null;
         self.web_loaded_generation = null;
         self.web_loaded_read_only = null;
         self.web_loaded_source = null;
         self.web_active_code = false;
+        self.web_insert_byte = null;
         self.clearWebOutline();
         self.title = null;
         self.title_value = null;
@@ -2673,9 +3105,15 @@ const View = struct {
 
     fn rebuildBody(self: *View) !void {
         defer self.syncDocumentTools();
+        if (self.active_local) |local| {
+            const key = self.key orelse return;
+            try self.mountDocument(.{ .key = key, .read_only = local.read_only, .can_lock = false, .source = self.source_mode }, local.title, local.draft);
+            return;
+        }
         try self.updateBreadcrumb();
         const key = self.key orelse {
             _ = try self.resetBody();
+            self.web_workspace_dirty = true;
             self.lock.setDisplay(.none);
             self.unlock.setDisplay(.none);
             return;
@@ -2694,6 +3132,7 @@ const View = struct {
     }
 
     fn updateBreadcrumb(self: *View) !void {
+        if (self.active_local != null) return;
         const a = self.cx.allocator;
         const library_id = if (self.key) |key| key.library_id else if (self.directory) |directory| directory.library else {
             self.path_folder_group.setDisplay(.none);
@@ -2712,11 +3151,21 @@ const View = struct {
         self.path_folder_group.setDisplay(if (folder != null) .flex else .none);
         try self.path_library.setTextContent(a, value.name);
         const item = folder orelse return;
-        const parent = if (item.parent_id) |id| value.folders[value.folderIndex(id) orelse return error.Unavailable].name else null;
-        const folders = if (parent) |name| try std.fmt.allocPrint(a, "{s}  ›  {s}", .{ name, item.name }) else try a.dupe(u8, item.name);
+        var parts: [model.max_folder_depth][]const u8 = undefined;
+        var depth: usize = 0;
+        var cursor: ?model.FolderId = item.id;
+        while (cursor) |id| {
+            if (depth >= parts.len) break;
+            const entry = value.folders[value.folderIndex(id) orelse return error.Unavailable];
+            parts[depth] = entry.name;
+            depth += 1;
+            cursor = entry.parent_id;
+        }
+        std.mem.reverse([]const u8, parts[0..depth]);
+        const folders = try std.mem.join(a, "  ›  ", parts[0..depth]);
         defer a.free(folders);
         try self.path_folders.setTextContent(a, folders);
-        if (parent != null) {
+        if (depth > 1) {
             const leaf = try std.fmt.allocPrint(a, "… › {s}", .{item.name});
             defer a.free(leaf);
             try self.path_leaf.setTextContent(a, leaf);
@@ -2760,12 +3209,7 @@ const View = struct {
         try self.mountDocumentEditor(text, mode.read_only);
         self.applyDocumentPermission(mode);
         if (self.web_editor != null) {
-            self.body_scroll.container.setStyleInline(self.cx.allocator, .{
-                .height = .{ .fit = .{} },
-                .flex = 0,
-                .flex_shrink = 0,
-                .cursor = .inherit,
-            });
+            self.body_scroll.container.setDisplay(.none);
             if (self.web_slot) |slot| slot.setDisplay(.flex);
             try self.syncWebDocumentContent(mode, text);
             if (self.focus_pending) {
@@ -3011,7 +3455,13 @@ const View = struct {
             return false;
         }
         if (self.web_editor) |web| {
-            web.revealRange(source.range.start_byte, source.range.end_byte, "") catch {};
+            var key_buf: [65]u8 = undefined;
+            const note_key_str: []const u8 = if (self.key) |k| blk: {
+                const lh = std.fmt.bytesToHex(k.library_id.bytes, .lower);
+                const nh = std.fmt.bytesToHex(k.note_id.bytes, .lower);
+                break :blk std.fmt.bufPrint(&key_buf, "{s}:{s}", .{ &lh, &nh }) catch "";
+            } else "";
+            web.revealRange(note_key_str, source.range.start_byte, source.range.end_byte, "") catch {};
             self.source_range = null;
             return true;
         }
@@ -5407,6 +5857,8 @@ const View = struct {
     fn commitReadOnly(self: *View) !void {
         if (self.lock_mode != null) return;
         try self.finishInput();
+        self.flushWebDraftSync();
+        if (self.disposed) return;
         const lease = self.lease orelse return;
         try self.settleSave();
         const saved = try self.documents.snapshot(lease);
@@ -5519,6 +5971,7 @@ const View = struct {
             self.syncLockState();
         }
         self.tree_dirty = self.tree_dirty or refresh_tree;
+        if (refresh_tree or read_only_changed) self.web_workspace_dirty = true;
         if (self.active) {
             if (self.save_banner and !self.title_invalid) self.clearError();
             self.redraw();
@@ -5527,6 +5980,8 @@ const View = struct {
 
     fn flushDraft(self: *View) !void {
         const lease = self.lease orelse return;
+        self.flushWebDraftIfDirty();
+        if (self.disposed) return;
         try self.settleSave();
         self.documents.flush(lease) catch |err| {
             if (err != error.ImportInProgress) self.showSaveError(err);
@@ -5535,6 +5990,7 @@ const View = struct {
         self.resolveSaveFeedback();
         self.cancelSaveTimer();
         self.tree_dirty = self.tree_dirty or self.title_dirty;
+        if (self.title_dirty) self.web_workspace_dirty = true;
         self.title_dirty = false;
     }
 
@@ -5548,35 +6004,55 @@ const View = struct {
         self.startSave();
     }
 
-    fn captureDocumentExport(self: *View) !document_export.Snapshot {
-        const key = self.key orelse return error.Unavailable;
+    fn captureDocumentExportTarget(self: *View, target_key: ?model.NoteKey) !document_export.Snapshot {
+        const key = target_key orelse self.key orelse return error.Unavailable;
         if (!self.active or self.search_open) return error.Unavailable;
-        if (self.lock_mode != null or self.import_ticket != null or self.import_waiting_for_editor) return error.ImportInProgress;
-        if (self.title_invalid or self.title_rejected) return error.InvalidName;
-        if (self.input) |input| if (input.state.imeIsComposing()) return error.InputComposition;
-        if (self.title) |title| if (title.state.imeIsComposing()) return error.InputComposition;
-        if (self.lease) |lease| {
-            if (!std.meta.eql(lease.key, key)) return error.RevisionChanged;
-            const document = try self.documents.snapshot(lease);
-            if (document.pending_import != null) return error.ImportInProgress;
-            return document_export.Snapshot.init(std.heap.c_allocator, key, document.title, document.body_md);
+        if (std.meta.eql(self.key, @as(?model.NoteKey, key))) {
+            if (self.lock_mode != null or self.import_ticket != null or self.import_waiting_for_editor) return error.ImportInProgress;
+            if (self.title_invalid or self.title_rejected) return error.InvalidName;
+            if (self.web_ime_composing) return error.InputComposition;
+            if (self.input) |input| if (input.state.imeIsComposing()) return error.InputComposition;
+            if (self.title) |title| if (title.state.imeIsComposing()) return error.InputComposition;
+            if (self.active_local != null) {
+                self.flushWebDraftSync();
+                if (self.disposed) return error.Unavailable;
+                const live = self.active_local orelse return error.Unavailable;
+                return document_export.Snapshot.init(std.heap.c_allocator, key, live.title, live.draft);
+            }
+            if (self.lease) |lease| {
+                if (!std.meta.eql(lease.key, key)) return error.RevisionChanged;
+                self.flushWebDraftSync();
+                if (self.disposed) return error.Unavailable;
+                const document = try self.documents.snapshot(lease);
+                if (document.pending_import != null) return error.ImportInProgress;
+                return document_export.Snapshot.init(std.heap.c_allocator, key, document.title, document.body_md);
+            }
+            var committed = try self.store.loadNote(self.cx.allocator, key, .active);
+            defer committed.deinit();
+            if (self.read_revision_seen != committed.value.revision) {
+                self.body_dirty = true;
+                self.redraw();
+                return error.RevisionChanged;
+            }
+            return document_export.Snapshot.init(std.heap.c_allocator, key, committed.value.title, committed.value.body_md);
         }
-        // Another window's draft is not ours to read. Export only this
-        // view's current committed revision, never that unseen draft.
         var committed = try self.store.loadNote(self.cx.allocator, key, .active);
         defer committed.deinit();
-        if (self.read_revision_seen != committed.value.revision) {
-            self.body_dirty = true;
-            self.redraw();
-            return error.RevisionChanged;
-        }
         return document_export.Snapshot.init(std.heap.c_allocator, key, committed.value.title, committed.value.body_md);
     }
 
+    fn captureDocumentExport(self: *View) !document_export.Snapshot {
+        return self.captureDocumentExportTarget(null);
+    }
+
     fn chooseExport(self: *View, format: document_export.Format) !void {
+        return self.chooseExportTarget(format, null);
+    }
+
+    fn chooseExportTarget(self: *View, format: document_export.Format, target_key: ?model.NoteKey) !void {
         if (self.export_picker != null or self.export_job != null) return error.DocumentExportBusy;
         if (self.image_picker != null) return error.ImportInProgress;
-        const snapshot = try self.captureDocumentExport();
+        const snapshot = try self.captureDocumentExportTarget(target_key);
         errdefer snapshot.deinit();
         var filename: [192:0]u8 = undefined;
         const sheet = try FileSheet.begin(self.cx, .{
@@ -5620,7 +6096,7 @@ const View = struct {
     /// Consumes snapshot exactly once. Called only for a confirmed save
     /// result from the active Note, or a scoped synthetic test.
     fn acceptExportSelection(self: *View, snapshot: document_export.Snapshot, format: document_export.Format, chosen: []const u8) !void {
-        if (!self.active or self.disposed or !std.meta.eql(self.key, @as(?model.NoteKey, snapshot.key))) {
+        if (!self.active or self.disposed) {
             snapshot.deinit();
             return error.RevisionChanged;
         }
@@ -5658,7 +6134,7 @@ const View = struct {
             if (picker.sheet.count()) |count| {
                 self.export_picker = null;
                 defer picker.sheet.deinit();
-                if (count != 1 or !std.meta.eql(self.key, @as(?model.NoteKey, picker.snapshot.key))) {
+                if (count != 1) {
                     picker.snapshot.deinit();
                     return;
                 }
@@ -5815,13 +6291,25 @@ const View = struct {
     fn startImport(self: *View) !void {
         if (self.import_job != null) return error.ImportInProgress;
         const pending = self.import_input orelse return;
-        if (self.web_editor) |web| {
+        if (self.web_editor != null) {
             if (!std.meta.eql(self.lease, @as(?sessions.Lease, pending.lease))) return error.Unavailable;
-            web.execCommand("flush_now", null) catch {};
+            self.flushWebDraftSync();
+            if (self.disposed) return error.Unavailable;
             try self.settleSave();
             const saved = try self.documents.snapshot(pending.lease);
-            const range: sessions.Range = .{ .start = saved.body_md.len, .end = saved.body_md.len };
-            try editor_images.validateInsertion(saved.body_md, saved.pending_import orelse range);
+            const fallback_range: sessions.Range = .{ .start = saved.body_md.len, .end = saved.body_md.len };
+            const range: sessions.Range = if (saved.pending_import) |existing|
+                existing
+            else if (self.web_insert_byte) |pos| blk: {
+                if (pos <= saved.body_md.len) {
+                    const candidate: sessions.Range = .{ .start = pos, .end = pos };
+                    if (editor_images.validateInsertion(saved.body_md, candidate)) |_| {
+                        break :blk candidate;
+                    } else |_| {}
+                }
+                break :blk fallback_range;
+            } else fallback_range;
+            try editor_images.validateInsertion(saved.body_md, range);
             const ticket = self.import_ticket orelse try self.documents.beginImport(saved.stamp, range);
             self.import_ticket = ticket;
             const worker = try editor_images.Import.start(self.cx.allocator, self.store, ticket, pending.input);
@@ -5890,6 +6378,10 @@ const View = struct {
     fn finishImport(self: *View, job: *editor_images.Import) !void {
         const imported = try job.result;
         const lease = job.ticket.stamp.lease;
+        if (self.web_editor != null) {
+            self.flushWebDraftSync();
+            if (self.disposed) return error.Unavailable;
+        }
         const saved = try self.documents.snapshot(lease);
         const range = saved.pending_import orelse return error.StaleImport;
         const markdown = try editor_images.insertion(self.cx.allocator, saved.body_md, range, imported.relativePath());
@@ -5900,7 +6392,7 @@ const View = struct {
                 const st = try self.documents.state(lease);
                 self.web_loaded_generation = st.body_generation;
                 self.body_generation_seen = st.body_generation;
-                web.insertImageAsset(self.web_doc_session_id, "", imported.relativePath()) catch {
+                web.insertImageAsset(self.web_doc_session_id, "图片", imported.relativePath()) catch {
                     self.web_loaded_generation = null;
                     self.body_dirty = true;
                 };
@@ -6574,8 +7066,15 @@ const View = struct {
         if (self.title_invalid) return error.InvalidName;
         if (self.import_waiting_for_editor) return error.ImportInProgress;
         if (self.settings.open.peek()) try self.settings.commit();
-        if (self.web_editor) |web| web.execCommand("flush_now", null) catch {};
         self.web_ime_composing = false;
+        self.flushWebDraftSync();
+        if (self.disposed) return;
+        if (self.active_local) |local| {
+            if (local.dirty) {
+                if (local.read_only) return error.FileReadOnly;
+                try self.saveActiveLocal(false);
+            }
+        }
         if (self.input) |input| if (input.state.imeIsComposing()) input.state.cancelImeComposition();
         if (self.title) |title| if (title.state.imeIsComposing()) title.state.cancelImeComposition();
         try self.finishInput();
@@ -6595,12 +7094,17 @@ const View = struct {
         self.redraw();
     }
 
-    fn focusChanged(_: *anyopaque, _: bool) void {}
+    fn focusChanged(raw: *anyopaque, focused: bool) void {
+        const self: *View = @ptrCast(@alignCast(raw));
+        if (focused and !self.disposed and self.active_local != null) {
+            self.checkActiveLocalDiskChange();
+        }
+    }
 
     fn setWorkspaceRailHost(raw: *anyopaque, requested: ?*ui.Node) bool {
         const self: *View = @ptrCast(@alignCast(raw));
         if (self.disposed) return false;
-        const host = if (self.floating_header != null) null else requested;
+        const host = if (self.floating_header != null or self.web_editor != null) null else requested;
         if (self.workspace_rail_host == host) return false;
         const a = self.cx.allocator;
         if (host) |slot| {
@@ -6651,6 +7155,18 @@ const View = struct {
         return self.toggle;
     }
 
+    fn workspaceRailOpen(raw: *anyopaque) bool {
+        const self: *View = @ptrCast(@alignCast(raw));
+        if (self.disposed) return false;
+        return if (self.web_editor != null) self.web_sidebar_open else self.tree_open;
+    }
+
+    fn usesSplitCards(raw: *anyopaque) bool {
+        const self: *View = @ptrCast(@alignCast(raw));
+        if (self.disposed) return false;
+        return self.web_editor != null and self.floating_header == null;
+    }
+
     fn presentationChanged(raw: *anyopaque, value: contract.ContentPresentation) void {
         const self: *View = @ptrCast(@alignCast(raw));
         const visible = value == .active;
@@ -6664,7 +7180,9 @@ const View = struct {
             self.tree_geometry_refresh = true;
             self.syncLockState();
             self.syncImportFeedback();
-            if (self.lease) |lease| if (self.documents.snapshot(lease)) |document| {
+            if (self.active_local != null) {
+                self.checkActiveLocalDiskChange();
+            } else if (self.lease) |lease| if (self.documents.snapshot(lease)) |document| {
                 if (document.save_error) |err| self.showSaveError(err) else if (self.save_banner) self.clearError();
                 if (self.body_generation_seen != document.body_generation) {
                     self.editing = self.input != null;
@@ -6682,6 +7200,12 @@ const View = struct {
             }
             self.redraw();
         } else {
+            if (self.web_editor != null) {
+                self.flushWebDraftIfDirty();
+                if (self.disposed) return;
+                if (self.web_editor) |web| web.hide();
+            }
+            if (self.web_sidebar_editor) |sw| sw.hide();
             self.showCard(.none);
             self.cancelImagePoll();
             self.suspendSyntax();
@@ -6716,16 +7240,14 @@ const View = struct {
     fn focusDocument(self: *View) void {
         if (self.search_open) return self.search.focus();
         if (self.web_editor) |web| {
-            if (self.key != null) {
-                self.cx.clearFocus();
-                if (!web.focus()) {
-                    self.web_focus_requested = true;
-                    self.redraw();
-                } else {
-                    self.web_focus_requested = false;
-                }
-                return;
+            self.cx.clearFocus();
+            if (!web.focus()) {
+                self.web_focus_requested = true;
+                self.redraw();
+            } else {
+                self.web_focus_requested = false;
             }
+            return;
         }
         self.cx.setFocus(if (self.input) |input| input.input else self.root);
     }
@@ -6773,10 +7295,30 @@ const View = struct {
             web.destroy();
             self.web_editor = null;
         }
+        if (self.web_sidebar_editor) |sw| {
+            sw.destroy();
+            self.web_sidebar_editor = null;
+        }
         self.clearWebOutline();
         self.web_outline.deinit(self.cx.allocator);
+        self.freeActiveLocal();
         self.cx.removeAfterLayoutHook(self);
         self.documents.releaseOwner(self.owner) catch |err| std.log.warn("notes release: {s}", .{@errorName(err)});
+    }
+
+    fn flushWebDraftIfDirty(self: *View) void {
+        if (!self.web_dirty_pending) return;
+        self.flushWebDraftSync();
+    }
+
+    fn flushWebDraftSync(self: *View) void {
+        const web = self.web_editor orelse return;
+        if (self.web_ime_composing or self.flushing_web) return;
+        self.flushing_web = true;
+        defer self.flushing_web = false;
+        if (web.flushSync(150)) {
+            self.web_dirty_pending = false;
+        }
     }
 
     fn clearWebOutline(self: *View) void {
@@ -6801,6 +7343,19 @@ const View = struct {
             const note_hex = std.fmt.bytesToHex(mode.key.note_id.bytes, .lower);
             var key_buf: [65]u8 = undefined;
             const key_str = std.fmt.bufPrint(&key_buf, "{s}:{s}", .{ &lib_hex, &note_hex }) catch &note_hex;
+            const is_local = self.active_local != null;
+            const doc_title: []const u8 = if (self.active_local) |local|
+                local.title
+            else if (self.lease) |lease|
+                (if (self.documents.state(lease)) |st| st.title else |_| "")
+            else
+                (if (self.title_value) |tv| tv.peek() else "");
+            const ts: model.Timestamps = if (self.active_local) |local|
+                .{ .created_at = null, .updated_at = local_files.timestampMsFromNs(local.stamp.mtime_ns) }
+            else if (self.lease) |lease|
+                (if (self.documents.state(lease)) |st| st.timestamps else |_| .{ .created_at = null, .updated_at = 0 })
+            else
+                (self.timestamps_seen orelse .{ .created_at = null, .updated_at = 0 });
             try web.loadDocument(.{
                 .doc_session_id = self.web_doc_session_id,
                 .note_key = key_str,
@@ -6809,14 +7364,35 @@ const View = struct {
                 .markdown = text,
                 .read_only = effective_ro,
                 .mode = if (mode.source) "source" else "rich",
-                .heading_numbering = true,
+                .heading_numbering = S.theme.notesPreferences().heading_numbering,
                 .compact = self.compact == true,
+                .title = doc_title,
+                .created_at = ts.created_at,
+                .updated_at = ts.updated_at,
+                .can_lock = mode.can_lock,
+                .floating = self.floating_header != null,
+                .doc_kind = if (is_local) "local_file" else "note",
+                .file_path = if (self.active_local) |local| local.file_path else null,
             });
+            if (self.active_local) |local| {
+                self.pushWebSaveStatus(if (local.dirty) "dirty" else "clean");
+                if (local.conflict) {
+                    self.pushWebConflictBanner("磁盘上的文件已被外部修改，请选择重新加载或覆盖保存");
+                } else {
+                    self.clearWebConflictBanner();
+                }
+            } else {
+                self.clearWebConflictBanner();
+            }
             self.web_loaded_key = mode.key;
             self.web_loaded_generation = generation;
             self.web_loaded_read_only = effective_ro;
             self.web_loaded_source = mode.source;
             self.web_active_code = false;
+            self.web_dirty_pending = false;
+            if (self.web_sidebar_editor) |sw| {
+                sw.execCommand("set_active_note_key", key_str) catch {};
+            }
         } else if (self.web_loaded_read_only != effective_ro or self.web_loaded_source != mode.source) {
             try web.setMode(.{
                 .mode = if (mode.source) "source" else "rich",
@@ -6828,48 +7404,142 @@ const View = struct {
         }
     }
 
+    fn syncWebCardsBackdrop(self: *View) void {
+        const is_floating = self.floating_header != null;
+        const dual = self.web_editor != null and !is_floating;
+        if (self.root.style.overflow_hidden != !dual) {
+            self.root.style.overflow_hidden = !dual;
+            self.root.markLayoutDirty();
+        }
+        const backdrop = self.web_cards_backdrop orelse return;
+        const want_backdrop: @TypeOf(backdrop.style.display) = if (dual) .flex else .none;
+        if (backdrop.style.display != want_backdrop) backdrop.setDisplay(want_backdrop);
+        if (!dual) return;
+        const gap = S.shell_styles.layoutMetrics().gap;
+        if (backdrop.style.gap != gap) backdrop.setStyle(self.cx.allocator, .gap, gap);
+        const tokens = S.theme.widgetTheme(S.theme.currentName());
+        if (self.web_sidebar_card) |side| {
+            if (side.meta.ownership.meta.component_name != null) {
+                side.meta.ownership.meta.component_name = null;
+                side.invalidateTreeStructure();
+            }
+            const show_side = self.web_sidebar_open and !self.web_sidebar_overlay;
+            const want_side: @TypeOf(side.style.display) = if (show_side) .flex else .none;
+            if (side.style.display != want_side) side.setDisplay(want_side);
+            if (show_side) {
+                const side_w = std.math.clamp(self.web_sidebar_width, 200, 360);
+                const side_recipe = S.shell_styles.sidebar(tokens);
+                side.setStyleInline(self.cx.allocator, .{
+                    .width = .{ .px = side_w },
+                    .background = side_recipe.background,
+                    .border = side_recipe.border,
+                    .outline = side_recipe.outline,
+                    .shape = side_recipe.shape,
+                    .shadow = side_recipe.shadow,
+                    .inset_shadow = side_recipe.inset_shadow,
+                    .hit_behavior = .pass_through,
+                });
+                S.shell_styles.applyGlass(self.cx.allocator, side, side_recipe.glass);
+            }
+        }
+        if (self.web_content_card) |content| {
+            if (content.meta.ownership.meta.component_name != null) {
+                content.meta.ownership.meta.component_name = null;
+                content.invalidateTreeStructure();
+            }
+            const pane_recipe = S.shell_styles.pane(tokens);
+            content.setStyleInline(self.cx.allocator, .{
+                .background = pane_recipe.background,
+                .border = pane_recipe.border,
+                .outline = pane_recipe.outline,
+                .shape = pane_recipe.shape,
+                .shadow = pane_recipe.shadow,
+                .inset_shadow = pane_recipe.inset_shadow,
+                .hit_behavior = .pass_through,
+            });
+            S.shell_styles.applyGlass(self.cx.allocator, content, pane_recipe.glass);
+        }
+    }
+
+    fn buildWebThemeOptions(self: *View, compact: bool, sidebar_only: bool) web_editor_mod.ThemeOptions {
+        const is_floating = !sidebar_only and self.floating_header != null;
+        return @import("web_theme.zig").build(.{
+            .compact = compact,
+            .is_floating = is_floating,
+            .sidebar_only = sidebar_only,
+            .floating_sidebar_open = is_floating and self.floating_sidebar_open,
+            .dual_cards = !is_floating and !sidebar_only,
+            .host_rail = !is_floating and !sidebar_only,
+        });
+    }
+
+    fn setFloatingSidebarOpenImpl(self: *View, open: bool) void {
+        const next = open and self.floating_header != null;
+        if (self.floating_sidebar_open == next) return;
+        self.floating_sidebar_open = next;
+        if (self.web_editor) |web| {
+            web.execCommand("set_floating_sidebar_active", if (next) "true" else "false") catch {};
+        }
+        if (next) {
+            self.web_sidebar_workspace_dirty = true;
+            self.web_sidebar_theme_dirty = true;
+        } else if (self.web_sidebar_editor) |sw| {
+            sw.releaseFocus();
+        }
+        self.redraw();
+    }
+
     fn syncWebEditor(self: *View, compact: bool) void {
         const web = self.web_editor orelse return;
         const slot = self.web_slot orelse return;
         const win_host = PluginWindowHost.forCx(self.cx) orelse {
             web.detach();
+            if (self.web_sidebar_editor) |sw| sw.detach();
             return;
         };
-        const edge = self.documentInset();
-        const side = self.documentHorizontalInset(edge);
+        const is_floating = self.floating_header != null;
+        const mat = S.theme.materialParameters();
+        const surface_style = S.theme.surfaceStyle();
+        const density = S.theme.density();
+        const window_active = S.theme.windowActive();
+        const high_contrast = ui.a11y.preferences.increaseContrast();
         if (self.web_theme_version != self.cx.theme_version or
+            self.web_notes_prefs_version != S.theme.notesPreferencesVersion() or
             self.web_theme_compact != compact or
-            @abs(self.web_theme_pad_x - side) >= 0.5)
+            self.web_theme_density != density or
+            self.web_theme_window_active != window_active or
+            self.web_bg_floating != is_floating or
+            self.web_material_transparency != mat.transparency or
+            self.web_material_blur != mat.blur or
+            self.web_surface_style != surface_style or
+            self.web_increase_contrast != high_contrast)
         {
-            const colors = S.theme.current();
-            const luma = @as(u32, colors.app.r) * 299 + @as(u32, colors.app.g) * 587 + @as(u32, colors.app.b) * 114;
-            web.setTheme(.{
-                .dark = luma < 128000,
-                .compact = compact,
-                .pad_x_px = side,
-                .fg = colors.fg_1,
-                .fg_muted = colors.fg_2,
-                .fg_subtle = colors.fg_3,
-                .accent = colors.accent_ink,
-                .border = colors.border,
-                .surface = colors.surface_1,
-                .overlay = colors.overlay,
-            }) catch {};
+            self.syncWebCardsBackdrop();
+            web.setBackground(ui.Color.TRANSPARENT);
+            web.setTheme(self.buildWebThemeOptions(compact, false)) catch {};
+            self.web_sidebar_theme_dirty = true;
             self.web_theme_version = self.cx.theme_version;
+            self.web_notes_prefs_version = S.theme.notesPreferencesVersion();
             self.web_theme_compact = compact;
-            self.web_theme_pad_x = side;
+            self.web_theme_density = density;
+            self.web_theme_window_active = window_active;
+            self.web_bg_floating = is_floating;
+            self.web_material_transparency = mat.transparency;
+            self.web_material_blur = mat.blur;
+            self.web_surface_style = surface_style;
+            self.web_increase_contrast = high_contrast;
+        }
+        if (self.web_workspace_dirty and self.active) {
+            self.pushWebWorkspaceState();
         }
         const floating_root: ?*ui.Node = if (self.floating_header) |fh| fh.panel_root else null;
+        const floating_sidebar_root: ?*ui.Node = if (self.floating_header) |fh| fh.sidebar_root else null;
         const compact_actions: ?*const ui.Node = if (self.floating_header) |fh| fh.compact_actions else null;
         const extra_occlusions = [_]?*const ui.Node{
-            self.outline_card,
-            self.find_view.root,
-            self.directory_shield,
-            self.tree,
-            self.settings.popup.wrapper,
             compact_actions,
+            floating_sidebar_root,
         };
-        const visible = self.active and self.key != null and !self.search_open;
+        const visible = self.active;
         const mounted = win_host.syncNotesWebSurface(.{
             .owner = self.owner,
             .surface = web,
@@ -6878,6 +7548,7 @@ const View = struct {
             .extra_occlusions = &extra_occlusions,
             .motion = if (floating_root != null) self.floating_motion else .{},
             .visible = visible,
+            .z_rank = if (floating_root != null) 1 else 0,
             .focus_entered = onWebFocusEntered,
             .focus_exited = onWebFocusExited,
             .left_press = onWebLeftPress,
@@ -6886,6 +7557,312 @@ const View = struct {
         if (mounted and visible and self.web_focus_requested) {
             if (web.focus()) self.web_focus_requested = false;
         }
+
+        const sidebar_slot: ?*ui.Node = if (self.floating_header) |fh| fh.sidebar_slot else null;
+        const sidebar_animating = self.floating_sidebar_motion.active != 0;
+        const want_sidebar_web = is_floating and visible and (self.floating_sidebar_open or sidebar_animating) and
+            floating_sidebar_root != null and sidebar_slot != null and
+            floating_sidebar_root.?.isDisplayedInTree();
+        if (want_sidebar_web) {
+            if (self.web_sidebar_editor == null and self.floating_sidebar_open and win_host.native_web_surface) {
+                if (web_editor_mod.Surface.create(self.cx.allocator, self.store, View.onWebSidebarEvent, self)) |sw| {
+                    self.web_sidebar_editor = sw;
+                    self.web_sidebar_ready_seen = false;
+                    self.web_sidebar_theme_dirty = true;
+                    self.web_sidebar_workspace_dirty = true;
+                } else |_| {}
+            }
+            if (self.web_sidebar_editor) |sw| {
+                if (self.web_sidebar_theme_dirty) {
+                    sw.setBackground(ui.Color.TRANSPARENT);
+                    sw.setTheme(self.buildWebThemeOptions(compact, true)) catch {};
+                    self.web_sidebar_theme_dirty = false;
+                }
+                if (self.web_sidebar_workspace_dirty) {
+                    self.pushWebWorkspaceStateTo(sw, true);
+                    self.web_sidebar_workspace_dirty = false;
+                }
+                const sidebar_grip: ?*const ui.Node = if (self.floating_header) |fh| fh.sidebar_grip else null;
+                const sidebar_occlusions = [_]?*const ui.Node{sidebar_grip};
+                _ = win_host.syncNotesWebSurface(.{
+                    .owner = self.owner,
+                    .surface = sw,
+                    .slot = sidebar_slot.?,
+                    .floating_root = floating_sidebar_root.?,
+                    .extra_occlusions = &sidebar_occlusions,
+                    .motion = self.floating_sidebar_motion,
+                    .visible = true,
+                    .input_enabled = self.floating_sidebar_open,
+                    .z_rank = 2,
+                    .focus_entered = onWebFocusEntered,
+                    .focus_exited = onWebSidebarFocusExited,
+                    .left_press = onWebLeftPress,
+                    .input_context = self,
+                });
+            }
+        } else if (self.web_sidebar_editor) |sw| {
+            sw.hide();
+        }
+    }
+
+    fn pushWebWorkspaceState(self: *View) void {
+        if (self.web_editor) |web| {
+            self.pushWebWorkspaceStateTo(web, false);
+        }
+        self.web_workspace_dirty = false;
+        if (self.web_sidebar_editor) |sw| {
+            if (self.floating_header != null and self.floating_sidebar_open and self.active) {
+                self.pushWebWorkspaceStateTo(sw, true);
+                self.web_sidebar_workspace_dirty = false;
+            } else {
+                self.web_sidebar_workspace_dirty = true;
+            }
+        } else {
+            self.web_sidebar_workspace_dirty = true;
+        }
+    }
+
+    fn pushWebWorkspaceStateTo(self: *View, web: *web_editor_mod.Surface, sidebar_only: bool) void {
+        var arena = std.heap.ArenaAllocator.init(self.cx.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+
+        var out: std.Io.Writer.Allocating = .init(a);
+        defer out.deinit();
+        var jw: std.json.Stringify = .{ .writer = &out.writer };
+        jw.beginObject() catch return;
+        jw.objectField("type") catch return;
+        jw.write("workspace_state") catch return;
+        jw.objectField("max_folder_depth") catch return;
+        jw.write(model.max_folder_depth) catch return;
+        jw.objectField("sidebar_only") catch return;
+        jw.write(sidebar_only) catch return;
+        jw.objectField("floating") catch return;
+        jw.write(!sidebar_only and self.floating_header != null) catch return;
+        jw.objectField("floating_sidebar_open") catch return;
+        jw.write(!sidebar_only and self.floating_header != null and self.floating_sidebar_open) catch return;
+        jw.objectField("active_note_key") catch return;
+        if (self.key) |k| {
+            const lh = std.fmt.bytesToHex(k.library_id.bytes, .lower);
+            const nh = std.fmt.bytesToHex(k.note_id.bytes, .lower);
+            const key_str = std.fmt.allocPrint(a, "{s}:{s}", .{ &lh, &nh }) catch return;
+            jw.write(key_str) catch return;
+        } else {
+            jw.write(null) catch return;
+        }
+        jw.objectField("libraries") catch return;
+        jw.beginArray() catch return;
+
+        // Emit the persistent virtual「本地目录」library first.
+        if (self.store.loadLocalLibraryState(a)) |local_parsed| {
+            defer local_parsed.deinit();
+            const ls = local_parsed.value;
+            const local_lh = local_files.libraryIdHex();
+            jw.beginObject() catch return;
+            jw.objectField("id") catch return;
+            jw.write(&local_lh) catch return;
+            jw.objectField("name") catch return;
+            jw.write(local_files.library_name) catch return;
+            jw.objectField("virtual_kind") catch return;
+            jw.write("local_files") catch return;
+            jw.objectField("revision") catch return;
+            jw.write(ls.revision) catch return;
+            jw.objectField("ai_readable") catch return;
+            jw.write(ls.ai_readable) catch return;
+            jw.objectField("ai_writable") catch return;
+            jw.write(ls.ai_writable) catch return;
+            jw.objectField("folders") catch return;
+            jw.beginArray() catch return;
+            jw.endArray() catch return;
+            jw.objectField("notes") catch return;
+            jw.beginArray() catch return;
+            var title_buf: [model.max_title * 4]u8 = undefined;
+            for (ls.entries) |entry| {
+                const nh = std.fmt.bytesToHex(entry.id.bytes, .lower);
+                const is_active = if (self.active_local) |l| l.note_id.eql(entry.id) else false;
+                var missing = false;
+                var read_only = false;
+                if (is_active) {
+                    read_only = self.active_local.?.read_only;
+                } else {
+                    const parent_path = std.fs.path.dirname(entry.path) orelse "/";
+                    const base = std.fs.path.basename(entry.path);
+                    if (std.Io.Dir.openDirAbsolute(self.store.io, parent_path, .{})) |parent_const| {
+                        var parent = parent_const;
+                        defer parent.close(self.store.io);
+                        if (parent.statFile(self.store.io, base, .{ .follow_symlinks = true })) |_| {} else |_| {
+                            missing = true;
+                        }
+                    } else |_| {
+                        missing = true;
+                    }
+                }
+                jw.beginObject() catch return;
+                jw.objectField("id") catch return;
+                jw.write(&nh) catch return;
+                jw.objectField("library_id") catch return;
+                jw.write(&local_lh) catch return;
+                jw.objectField("folder_id") catch return;
+                jw.write(null) catch return;
+                jw.objectField("title") catch return;
+                jw.write(local_files.titleFromPath(entry.path, &title_buf)) catch return;
+                jw.objectField("file_path") catch return;
+                jw.write(entry.path) catch return;
+                jw.objectField("read_only") catch return;
+                jw.write(read_only) catch return;
+                jw.objectField("missing") catch return;
+                jw.write(missing) catch return;
+                jw.objectField("updated_at") catch return;
+                jw.write(entry.last_opened_at) catch return;
+                jw.endObject() catch return;
+            }
+            jw.endArray() catch return;
+            jw.endObject() catch return;
+        } else |_| {}
+
+        const lib_ids = self.store.listLibraryIds(a, .active) catch return;
+        for (lib_ids) |lid| {
+            var parsed = self.store.loadLibrary(a, lid, .active) catch continue;
+            defer parsed.deinit();
+            const lib = parsed.value;
+            const lh = std.fmt.bytesToHex(lib.id.bytes, .lower);
+
+            jw.beginObject() catch return;
+            jw.objectField("id") catch return;
+            jw.write(&lh) catch return;
+            jw.objectField("name") catch return;
+            jw.write(lib.name) catch return;
+            jw.objectField("revision") catch return;
+            jw.write(lib.revision) catch return;
+            jw.objectField("ai_readable") catch return;
+            jw.write(lib.ai_readable) catch return;
+            jw.objectField("ai_writable") catch return;
+            jw.write(lib.ai_writable) catch return;
+
+            jw.objectField("folders") catch return;
+            jw.beginArray() catch return;
+            for (lib.folders) |folder| {
+                if (!lib.folderVisible(folder.id)) continue;
+                const fh = std.fmt.bytesToHex(folder.id.bytes, .lower);
+                jw.beginObject() catch return;
+                jw.objectField("id") catch return;
+                jw.write(&fh) catch return;
+                jw.objectField("parent_id") catch return;
+                if (folder.parent_id) |pid| {
+                    const ph = std.fmt.bytesToHex(pid.bytes, .lower);
+                    jw.write(&ph) catch return;
+                } else {
+                    jw.write(null) catch return;
+                }
+                jw.objectField("name") catch return;
+                jw.write(folder.name) catch return;
+                jw.objectField("depth") catch return;
+                jw.write(lib.folderDepth(folder.id) orelse 1) catch return;
+                jw.endObject() catch return;
+            }
+            jw.endArray() catch return;
+
+            jw.objectField("notes") catch return;
+            jw.beginArray() catch return;
+            const summaries = self.store.listNoteSummaries(a, lid, .active) catch &.{};
+            const live_state = if (self.lease) |lease| (self.documents.state(lease) catch null) else null;
+            for (summaries) |s| {
+                if (s.deleted_at != null or !lib.folderVisible(s.folder_id)) continue;
+                const is_active_live = if (self.key) |k| k.library_id.eql(lid) and k.note_id.eql(s.id) else false;
+                const note_title = if (is_active_live) (if (live_state) |ls| ls.title else s.title) else s.title;
+                const note_ro = if (is_active_live) (if (live_state) |ls| ls.read_only else s.read_only) else s.read_only;
+                const nh = std.fmt.bytesToHex(s.id.bytes, .lower);
+                jw.beginObject() catch return;
+                jw.objectField("id") catch return;
+                jw.write(&nh) catch return;
+                jw.objectField("library_id") catch return;
+                jw.write(&lh) catch return;
+                jw.objectField("folder_id") catch return;
+                if (s.folder_id) |fid| {
+                    const fh = std.fmt.bytesToHex(fid.bytes, .lower);
+                    jw.write(&fh) catch return;
+                } else {
+                    jw.write(null) catch return;
+                }
+                jw.objectField("title") catch return;
+                jw.write(note_title) catch return;
+                jw.objectField("read_only") catch return;
+                jw.write(note_ro) catch return;
+                jw.objectField("updated_at") catch return;
+                jw.write(s.updated_at) catch return;
+                jw.endObject() catch return;
+            }
+            jw.endArray() catch return;
+            jw.endObject() catch return;
+        }
+        jw.endArray() catch return;
+        jw.endObject() catch return;
+
+        web.sendRawJson(out.written()) catch return;
+    }
+
+    fn pushWebSearchResults(self: *View, query_text: []const u8) void {
+        if (self.web_editor == null and self.web_sidebar_editor == null) return;
+        var arena = std.heap.ArenaAllocator.init(self.cx.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+
+        var out: std.Io.Writer.Allocating = .init(a);
+        defer out.deinit();
+        var jw: std.json.Stringify = .{ .writer = &out.writer };
+        jw.beginObject() catch return;
+        jw.objectField("type") catch return;
+        jw.write("search_results") catch return;
+        jw.objectField("query") catch return;
+        jw.write(query_text) catch return;
+        jw.objectField("hits") catch return;
+        jw.beginArray() catch return;
+
+        const trimmed = std.mem.trim(u8, query_text, " \t\r\n");
+        if (trimmed.len > 0) {
+            const q = queries.Queries{ .store = self.store };
+            if (q.search(a, .user, .{ .query = trimmed, .limit = 20 }, null)) |checked| {
+                for (checked.value.entries) |hit| {
+                    const lh = std.fmt.bytesToHex(hit.library_id.bytes, .lower);
+                    const nh = std.fmt.bytesToHex(hit.note_id.bytes, .lower);
+                    jw.beginObject() catch return;
+                    jw.objectField("library_id") catch return;
+                    jw.write(&lh) catch return;
+                    jw.objectField("note_id") catch return;
+                    jw.write(&nh) catch return;
+                    jw.objectField("title") catch return;
+                    jw.write(hit.title) catch return;
+                    jw.objectField("excerpt") catch return;
+                    jw.write(hit.excerpt) catch return;
+                    jw.objectField("start_byte") catch return;
+                    jw.write(hit.start_byte) catch return;
+                    jw.objectField("end_byte") catch return;
+                    jw.write(hit.end_byte) catch return;
+                    jw.endObject() catch return;
+                }
+            } else |_| {}
+        }
+        jw.endArray() catch return;
+        jw.endObject() catch return;
+        if (self.web_editor) |web| web.sendRawJson(out.written()) catch {};
+        if (self.web_sidebar_editor) |sw| {
+            if (self.floating_header != null and self.floating_sidebar_open) sw.sendRawJson(out.written()) catch {};
+        }
+    }
+
+    fn postWebToast(self: *View, message: []const u8, is_error: bool) void {
+        const web = self.web_editor orelse return;
+        const Payload = struct {
+            type: []const u8 = "toast",
+            message: []const u8,
+            is_error: bool,
+        };
+        const json = std.json.Stringify.valueAlloc(self.cx.allocator, Payload{
+            .message = message,
+            .is_error = is_error,
+        }, .{}) catch return;
+        defer self.cx.allocator.free(json);
+        web.sendRawJson(json) catch {};
     }
 
     fn onWebFocusEntered(raw: ?*anyopaque) callconv(.c) void {
@@ -6902,6 +7879,36 @@ const View = struct {
             web.execCommand("flush_now", null) catch {};
         }
         self.scheduleFastSave();
+    }
+
+    fn onWebSidebarFocusExited(_: ?*anyopaque) callconv(.c) void {}
+
+    fn onWebSidebarEvent(raw: *anyopaque, event: web_editor_mod.InboundEvent) void {
+        const self: *View = @ptrCast(@alignCast(raw));
+        if (self.disposed or self.flushing_web) return;
+        switch (event) {
+            .ready => {
+                self.web_sidebar_ready_seen = true;
+                self.web_sidebar_theme_dirty = true;
+                self.web_sidebar_workspace_dirty = true;
+                self.redraw();
+            },
+            .request_workspace => {
+                if (self.web_sidebar_editor) |sw| {
+                    self.pushWebWorkspaceStateTo(sw, true);
+                    self.web_sidebar_workspace_dirty = false;
+                }
+            },
+            .layout_state => {},
+            .request_dismiss, .close_floating_sidebar => {
+                self.setFloatingSidebarOpenImpl(false);
+                self.focusDocument();
+            },
+            .toggle_floating_sidebar => {
+                self.setFloatingSidebarOpenImpl(!self.floating_sidebar_open);
+            },
+            else => onWebEditorEvent(raw, event),
+        }
     }
 
     fn onWebLeftPress(raw: ?*anyopaque) callconv(.c) void {
@@ -6968,24 +7975,53 @@ const View = struct {
     fn onWebEditorEvent(raw: *anyopaque, event: web_editor_mod.InboundEvent) void {
         const self: *View = @ptrCast(@alignCast(raw));
         if (self.disposed) return;
+        if (self.flushing_web and event != .doc_mutated and event != .title_changed) return;
         switch (event) {
             .ready => {
+                if (self.web_ready_seen) {
+                    self.web_loaded_key = null;
+                    self.web_loaded_generation = null;
+                    self.web_loaded_read_only = null;
+                    self.web_loaded_source = null;
+                    self.web_ime_composing = false;
+                    self.web_active_code = false;
+                    self.web_insert_byte = null;
+                    if (self.key != null) self.body_dirty = true;
+                }
+                self.web_ready_seen = true;
                 self.web_theme_version = 0;
+                self.web_notes_prefs_version = 0;
+                self.web_theme_compact = null;
+                self.web_bg_floating = null;
+                self.web_workspace_dirty = true;
                 self.redraw();
             },
             .ime_state => |composing| {
                 self.web_ime_composing = composing;
             },
             .doc_mutated => |mut| {
+                self.web_dirty_pending = false;
                 if (mut.doc_session_id != self.web_doc_session_id) return;
+                self.web_insert_byte = mut.insert_byte;
+                if (self.active_local) |*local| {
+                    if (local.read_only or self.reading_mode) return;
+                    if (std.mem.eql(u8, local.draft, mut.markdown)) return;
+                    const copy = self.cx.allocator.dupe(u8, mut.markdown) catch return;
+                    self.cx.allocator.free(local.draft);
+                    local.draft = copy;
+                    local.dirty = true;
+                    self.pushWebSaveStatus("dirty");
+                    return;
+                }
                 const lease = self.lease orelse return;
                 const current = self.documents.state(lease) catch return;
                 if (current.read_only or self.reading_mode) return;
                 const snap = self.documents.snapshot(lease) catch return;
-                if (std.mem.eql(u8, snap.body_md, mut.markdown)) return;
+                const diff = computeMinimalUtf8Diff(snap.body_md, mut.markdown);
+                if (!diff.changed) return;
                 const landed = self.documents.replaceBody(
                     current.stamp,
-                    .{ .range = .{ .start = 0, .end = current.body_len }, .text = mut.markdown },
+                    .{ .range = .{ .start = diff.start, .end = diff.old_end }, .text = diff.insert },
                     .{ .anchor = 0, .head = 0 },
                     .{ .anchor = 0, .head = 0 },
                 ) catch |err| {
@@ -7022,7 +8058,13 @@ const View = struct {
                     self.redraw();
                 }
             },
-            .find_status => {},
+            .find_status => |st| {
+                if (self.card == .search) {
+                    self.find_model.external_counts = .{ .count = st.count, .active = st.active };
+                    self.find_view.refresh();
+                    self.redraw();
+                }
+            },
             .paste_image => |sid| {
                 if (sid != 0 and sid != self.web_doc_session_id) return;
                 self.pasteImageFromWeb();
@@ -7034,6 +8076,219 @@ const View = struct {
             .open_external_url => |url| {
                 _ = web_editor_mod.openExternalUrl(url);
             },
+            .open_notes_settings => {
+                if (PluginWindowHost.forCx(self.cx)) |win_host| win_host.openNotesSettings();
+            },
+            .update_notes_pref => |pref| {
+                const win_host = PluginWindowHost.forCx(self.cx) orelse return;
+                const cfg_mod = @import("../../config/config.zig");
+                if (std.mem.eql(u8, pref.key, "page_width")) {
+                    if (std.meta.stringToEnum(cfg_mod.NotesPageWidth, pref.value)) |w| {
+                        win_host.updateNotesPref(.{ .page_width = w });
+                    }
+                } else if (std.mem.eql(u8, pref.key, "heading_numbering")) {
+                    if (std.mem.eql(u8, pref.value, "true")) {
+                        win_host.updateNotesPref(.{ .heading_numbering = true });
+                    } else if (std.mem.eql(u8, pref.value, "false")) {
+                        win_host.updateNotesPref(.{ .heading_numbering = false });
+                    }
+                } else if (std.mem.eql(u8, pref.key, "toc_mode")) {
+                    if (std.meta.stringToEnum(cfg_mod.NotesTocMode, pref.value)) |m| {
+                        win_host.updateNotesPref(.{ .toc_mode = m });
+                    }
+                }
+            },
+            .force_save_external => {
+                if (self.active_local != null) {
+                    self.saveActiveLocal(true) catch {};
+                }
+            },
+            .reload_external => {
+                if (self.active_local != null) {
+                    self.reloadActiveLocal(true);
+                }
+            },
+            .reveal_external_in_finder => {
+                if (self.active_local) |local| {
+                    if (self.reveal_in_finder) |reveal| _ = reveal(local.file_path);
+                }
+            },
+            .import_external_to_library => |req| {
+                self.importLocalFileToLibrary(req.note_id, req.library_id);
+            },
+            .copy_note_content => |req| {
+                const a = self.cx.allocator;
+                const lid = model.LibraryId.parse(req.library_id) catch return;
+                const nid = model.NoteId.parse(req.note_id) catch return;
+                const key: model.NoteKey = .{ .library_id = lid, .note_id = nid };
+                if (self.key != null and std.meta.eql(self.key.?, key)) {
+                    self.flushWebDraftSync();
+                    if (self.disposed) return;
+                }
+                var text_to_copy: ?[]const u8 = null;
+                var loaded_note: ?std.json.Parsed(model.Note) = null;
+                defer if (loaded_note) |*n| n.deinit();
+                if (self.active_local) |local| {
+                    if (local_files.isLocalLibrary(lid) and local.note_id.eql(nid)) {
+                        text_to_copy = local.draft;
+                    }
+                }
+                if (text_to_copy == null) if (self.lease) |lease| {
+                    if (std.meta.eql(lease.key, key)) {
+                        if (self.documents.snapshot(lease)) |snap| text_to_copy = snap.body_md else |_| {}
+                    }
+                };
+                if (text_to_copy == null) {
+                    loaded_note = self.store.loadNote(a, key, .active) catch {
+                        self.postWebToast("读取文档内容失败", true);
+                        return;
+                    };
+                    text_to_copy = loaded_note.?.value.body_md;
+                }
+                if (ui.platform_services.clipboardSetText(self.cx.system_sdk, text_to_copy.?)) {
+                    self.postWebToast("已复制文件内容", false);
+                } else {
+                    self.postWebToast("无法访问系统剪贴板", true);
+                }
+            },
+            .copy_note_reference => |req| {
+                const a = self.cx.allocator;
+                const lid = model.LibraryId.parse(req.library_id) catch return;
+                const nid = model.NoteId.parse(req.note_id) catch return;
+                const key: model.NoteKey = .{ .library_id = lid, .note_id = nid };
+                var title_buf: [model.max_title * 4]u8 = undefined;
+                var title: ?[]const u8 = null;
+                var loaded_note: ?std.json.Parsed(model.Note) = null;
+                defer if (loaded_note) |*n| n.deinit();
+                var owned_path: ?[]u8 = null;
+                defer if (owned_path) |p| a.free(p);
+                if (local_files.isLocalLibrary(lid)) {
+                    owned_path = self.store.resolveLocalFilePath(a, nid) catch return;
+                    title = local_files.titleFromPath(owned_path.?, &title_buf);
+                } else {
+                    loaded_note = self.store.loadNote(a, key, .active) catch return;
+                    title = loaded_note.?.value.title;
+                }
+                self.copyReference(key, title.?) catch {
+                    self.postWebToast("复制引用失败", true);
+                    return;
+                };
+                self.postWebToast("已复制笔记引用", false);
+            },
+            .reveal_local_file => |raw_nid| {
+                const nid = model.NoteId.parse(raw_nid) catch return;
+                const path = self.store.resolveLocalFilePath(self.cx.allocator, nid) catch {
+                    self.postWebToast("无法定位本地文件", true);
+                    return;
+                };
+                defer self.cx.allocator.free(path);
+                if (self.reveal_in_finder) |reveal| {
+                    if (!reveal(path)) self.postWebToast("无法在访达中显示该文件", true);
+                }
+            },
+            .remove_local_file => |raw_nid| {
+                const nid = model.NoteId.parse(raw_nid) catch return;
+                const removing_active = if (self.active_local) |l| l.note_id.eql(nid) else false;
+                if (removing_active) {
+                    self.flushWebDraftSync();
+                    if (self.disposed) return;
+                    if (self.active_local) |l| if (l.dirty) {
+                        self.saveActiveLocal(false) catch return;
+                    };
+                }
+                self.store.removeLocalFile(nid) catch {
+                    self.postWebToast("移除失败", true);
+                    return;
+                };
+                if (removing_active) {
+                    self.clearDocument();
+                }
+                self.tree_dirty = true;
+                self.web_workspace_dirty = true;
+                self.pushWebWorkspaceState();
+                self.postWebToast("已从「本地目录」移除（未删除原文件）", false);
+                self.redraw();
+            },
+            .clear_local_files => {
+                const clearing_active = self.active_local != null;
+                if (clearing_active) {
+                    self.flushWebDraftSync();
+                    if (self.disposed) return;
+                    if (self.active_local) |l| if (l.dirty) {
+                        self.saveActiveLocal(false) catch return;
+                    };
+                }
+                self.store.clearLocalFiles() catch {
+                    self.postWebToast("清空失败", true);
+                    return;
+                };
+                if (clearing_active) {
+                    self.clearDocument();
+                }
+                self.tree_dirty = true;
+                self.web_workspace_dirty = true;
+                self.pushWebWorkspaceState();
+                self.postWebToast("已清空「本地目录」（未删除原文件）", false);
+                self.redraw();
+            },
+            .toggle_note_read_only => |req| {
+                const lid = model.LibraryId.parse(req.library_id) catch return;
+                const nid = model.NoteId.parse(req.note_id) catch return;
+                if (local_files.isLocalLibrary(lid)) return;
+                const key: model.NoteKey = .{ .library_id = lid, .note_id = nid };
+                if (self.key != null and std.meta.eql(self.key.?, key)) {
+                    self.enqueue(.toggle_read_only);
+                    return;
+                }
+                self.documents.requireUnleasedNote(key) catch {
+                    self.postWebToast("笔记正在其他窗口编辑", true);
+                    return;
+                };
+                var note = self.store.loadNote(self.cx.allocator, key, .active) catch return;
+                defer note.deinit();
+                const change: @import("store.zig").NoteChange = if (note.value.read_only)
+                    .unlock
+                else
+                    .{ .lock = .{ .title = note.value.title, .body_md = note.value.body_md } };
+                _ = self.store.changeNote(key, note.value.revision, change) catch |err| {
+                    self.postWebToast(@errorName(err), true);
+                    return;
+                };
+                self.tree_dirty = true;
+                self.web_workspace_dirty = true;
+                self.pushWebWorkspaceState();
+                self.redraw();
+            },
+            .set_library_ai_permission => |req| {
+                const lid = model.LibraryId.parse(req.library_id) catch return;
+                var parsed = self.store.loadLibrary(self.cx.allocator, lid, .active) catch return;
+                defer parsed.deinit();
+                var rev = parsed.value.revision;
+                if (parsed.value.ai_readable != req.ai_readable) {
+                    rev = self.store.changeLibrary(lid, rev, .{ .ai_readable = req.ai_readable }) catch |err| {
+                        self.postWebToast(@errorName(err), true);
+                        return;
+                    };
+                }
+                const want_write = req.ai_readable and req.ai_writable;
+                if (parsed.value.ai_writable != want_write) {
+                    _ = self.store.changeLibrary(lid, rev, .{ .ai_writable = want_write }) catch |err| {
+                        self.postWebToast(@errorName(err), true);
+                        return;
+                    };
+                }
+                self.tree_dirty = true;
+                self.web_workspace_dirty = true;
+                self.pushWebWorkspaceState();
+                self.postWebToast("已更新 AI 访问权限", false);
+                self.redraw();
+            },
+            .download_code_block => |req| {
+                if (self.web_editor) |web| _ = web.saveTextFile(req.code, req.suggested_name);
+            },
+            .send_code_to_terminal,
+            .undo_clear_scratchpad,
+            => {},
             .preview_image => |img| {
                 self.previewWebAssetImage(img.relative_path, img.alt);
             },
@@ -7046,14 +8301,414 @@ const View = struct {
                 }
             },
             .request_dismiss => {
-                if (self.card != .none) self.enqueue(.dismiss_card);
+                if (self.card != .none) {
+                    self.enqueue(.dismiss_card);
+                } else if (self.floating_header != null) {
+                    if (PluginWindowHost.forCx(self.cx)) |win_host| {
+                        if (win_host.application.workspace.dismiss_notes_float) |dismiss| dismiss.invoke();
+                    }
+                }
             },
-            .open_find => {
-                self.enqueue(.find_document);
+            .open_in_tab => {
+                if (self.floating_header) |fh| {
+                    if (fh.open_in_tab) |handler| handler.invoke();
+                }
             },
+            .toggle_floating_sidebar => {
+                self.setFloatingSidebarOpenImpl(!self.floating_sidebar_open);
+            },
+            .close_floating_sidebar => {
+                self.setFloatingSidebarOpenImpl(false);
+                self.focusDocument();
+            },
+            .dirty_state => |dirty| {
+                self.web_dirty_pending = dirty;
+            },
+            .open_find => {},
             .save_now => {
-                self.scheduleFastSave();
-                self.retrySave();
+                if (self.active_local != null) {
+                    self.saveActiveLocal(false) catch {};
+                } else {
+                    self.scheduleFastSave();
+                    self.retrySave();
+                }
+            },
+            .request_workspace => {
+                self.web_workspace_dirty = true;
+                self.pushWebWorkspaceState();
+            },
+            .select_note => |req| {
+                const lid = model.LibraryId.parse(req.library_id) catch return;
+                const nid = model.NoteId.parse(req.note_id) catch return;
+                self.selectNote(.{ .library_id = lid, .note_id = nid }) catch |err| {
+                    self.postWebToast(@errorName(err), true);
+                    self.pushWebWorkspaceState();
+                    return;
+                };
+                self.redraw();
+            },
+            .title_changed => |req| {
+                if (req.doc_session_id != 0 and req.doc_session_id != self.web_doc_session_id) return;
+                const lease = self.lease orelse return;
+                const current = self.documents.state(lease) catch return;
+                if (current.read_only or self.reading_mode) return;
+                const clean = model.normalizeName(req.title, model.max_title) catch return;
+                self.documents.editTitle(current.stamp, clean) catch |err| {
+                    self.postWebToast(@errorName(err), true);
+                    return;
+                };
+                self.title_dirty = true;
+                self.web_workspace_dirty = true;
+                self.scheduleSave();
+                self.redraw();
+            },
+            .create_library => |name| {
+                _ = self.store.createLibrary(name) catch |err| {
+                    self.postWebToast(@errorName(err), true);
+                    return;
+                };
+                self.tree_dirty = true;
+                self.web_workspace_dirty = true;
+                self.pushWebWorkspaceState();
+                self.redraw();
+            },
+            .rename_library => |req| {
+                const lid = model.LibraryId.parse(req.library_id) catch return;
+                var parsed = self.store.loadLibrary(self.cx.allocator, lid, .active) catch return;
+                defer parsed.deinit();
+                _ = self.store.changeLibrary(lid, parsed.value.revision, .{ .rename = req.name }) catch |err| {
+                    self.postWebToast(@errorName(err), true);
+                    return;
+                };
+                self.tree_dirty = true;
+                self.web_workspace_dirty = true;
+                self.pushWebWorkspaceState();
+                self.redraw();
+            },
+            .delete_library => |raw_lid| {
+                const lid = model.LibraryId.parse(raw_lid) catch return;
+                var parsed = self.store.loadLibrary(self.cx.allocator, lid, .active) catch return;
+                defer parsed.deinit();
+                const deleting_active = if (self.key) |k| k.library_id.eql(lid) else false;
+                if (deleting_active) {
+                    self.flushDraft() catch |err| {
+                        if (!self.disposed) self.postWebToast(@errorName(err), true);
+                        return;
+                    };
+                    if (self.disposed) return;
+                }
+                self.documents.requireUnleasedSubtreeExcept(parsed.value, null, if (deleting_active) self.lease else null) catch |err| {
+                    self.postWebToast(if (err == error.DocumentInUse or err == error.NoteOccupied or err == error.Busy) "笔记库内有笔记正在其他窗口编辑" else @errorName(err), true);
+                    return;
+                };
+                _ = self.store.changeLibrary(lid, parsed.value.revision, .delete) catch |err| {
+                    const msg = if (err == error.ProtectedDocument) "笔记库包含只读笔记，无法删除" else @errorName(err);
+                    self.postWebToast(msg, true);
+                    return;
+                };
+                if (deleting_active) {
+                    if (self.lease) |lease| self.documents.release(lease) catch {};
+                    self.clearDocument();
+                }
+                if (self.directory) |selected| {
+                    if (selected.library.eql(lid)) self.directory = null;
+                }
+                self.tree_dirty = true;
+                self.web_workspace_dirty = true;
+                self.pushWebWorkspaceState();
+                self.redraw();
+            },
+            .create_folder => |req| {
+                const lid = model.LibraryId.parse(req.library_id) catch return;
+                const parent_id: ?model.FolderId = if (req.parent_id) |raw_pid| (model.FolderId.parse(raw_pid) catch return) else null;
+                var parsed = self.store.loadLibrary(self.cx.allocator, lid, .active) catch return;
+                defer parsed.deinit();
+                _ = self.store.createFolder(lid, parent_id, req.name, parsed.value.revision) catch |err| {
+                    const msg = switch (err) {
+                        error.FolderDepthExceeded => "已达到最大目录层级",
+                        error.NameConflict => "当前位置已存在同名目录",
+                        else => @errorName(err),
+                    };
+                    self.postWebToast(msg, true);
+                    return;
+                };
+                self.tree_dirty = true;
+                self.web_workspace_dirty = true;
+                self.pushWebWorkspaceState();
+                self.redraw();
+            },
+            .rename_folder => |req| {
+                const lid = model.LibraryId.parse(req.library_id) catch return;
+                const fid = model.FolderId.parse(req.folder_id) catch return;
+                var parsed = self.store.loadLibrary(self.cx.allocator, lid, .active) catch return;
+                defer parsed.deinit();
+                _ = self.store.changeFolder(lid, fid, parsed.value.revision, .{ .rename = req.name }) catch |err| {
+                    const msg = if (err == error.NameConflict) "当前位置已存在同名目录" else @errorName(err);
+                    self.postWebToast(msg, true);
+                    return;
+                };
+                self.tree_dirty = true;
+                self.web_workspace_dirty = true;
+                self.pushWebWorkspaceState();
+                self.redraw();
+            },
+            .move_folder => |req| {
+                const lid = model.LibraryId.parse(req.library_id) catch return;
+                const fid = model.FolderId.parse(req.folder_id) catch return;
+                const parent_id: ?model.FolderId = if (req.parent_id) |raw_pid| (model.FolderId.parse(raw_pid) catch return) else null;
+                var parsed = self.store.loadLibrary(self.cx.allocator, lid, .active) catch return;
+                defer parsed.deinit();
+                _ = self.store.changeFolder(lid, fid, parsed.value.revision, .{ .move = parent_id }) catch |err| {
+                    const msg = switch (err) {
+                        error.FolderDepthExceeded => "无法移入自身子目录或超过最大层级",
+                        error.NameConflict => "目标位置已存在同名目录",
+                        error.ProtectedDocument => "目录包含只读笔记，无法移动",
+                        else => @errorName(err),
+                    };
+                    self.postWebToast(msg, true);
+                    return;
+                };
+                self.tree_dirty = true;
+                self.web_workspace_dirty = true;
+                self.pushWebWorkspaceState();
+                self.redraw();
+            },
+            .delete_folder => |req| {
+                const lid = model.LibraryId.parse(req.library_id) catch return;
+                const fid = model.FolderId.parse(req.folder_id) catch return;
+                var parsed = self.store.loadLibrary(self.cx.allocator, lid, .active) catch return;
+                defer parsed.deinit();
+                var deleting_active = false;
+                if (self.key) |k| {
+                    if (k.library_id.eql(lid)) {
+                        if (self.lease) |lease| {
+                            if (self.documents.snapshot(lease)) |snap| {
+                                deleting_active = parsed.value.containsFolder(fid, snap.folder_id);
+                            } else |_| {}
+                        } else if (self.store.loadNote(self.cx.allocator, k, .active)) |note| {
+                            defer note.deinit();
+                            deleting_active = parsed.value.containsFolder(fid, note.value.folder_id);
+                        } else |_| {}
+                    }
+                }
+                if (deleting_active) {
+                    self.flushDraft() catch |err| {
+                        if (!self.disposed) self.postWebToast(@errorName(err), true);
+                        return;
+                    };
+                    if (self.disposed) return;
+                }
+                self.documents.requireUnleasedSubtreeExcept(parsed.value, fid, if (deleting_active) self.lease else null) catch |err| {
+                    self.postWebToast(if (err == error.DocumentInUse or err == error.NoteOccupied or err == error.Busy) "目录内有笔记正在其他窗口编辑" else @errorName(err), true);
+                    return;
+                };
+                const parent_fallback: @TypeOf(self.directory) = if (parsed.value.folderIndex(fid)) |idx| blk: {
+                    const parent = parsed.value.folders[idx].parent_id;
+                    break :blk .{ .library = lid, .folder = parent, .depth = parsed.value.folderDepth(parent) orelse 0 };
+                } else null;
+                _ = self.store.changeFolder(lid, fid, parsed.value.revision, .delete) catch |err| {
+                    const msg = if (err == error.ProtectedDocument) "目录包含只读笔记，无法删除" else @errorName(err);
+                    self.postWebToast(msg, true);
+                    return;
+                };
+                if (deleting_active) {
+                    if (self.lease) |lease| self.documents.release(lease) catch {};
+                    self.clearDocument();
+                }
+                if (self.directory) |selected| {
+                    if (selected.library.eql(lid) and parsed.value.containsFolder(fid, selected.folder)) {
+                        self.directory = parent_fallback;
+                    }
+                }
+                self.tree_dirty = true;
+                self.web_workspace_dirty = true;
+                self.pushWebWorkspaceState();
+                self.redraw();
+            },
+            .create_note => |req| {
+                const lid = model.LibraryId.parse(req.library_id) catch return;
+                const fid: ?model.FolderId = if (req.folder_id) |raw_fid| (model.FolderId.parse(raw_fid) catch return) else null;
+                const key = self.store.createNote(lid, fid, req.title) catch |err| {
+                    self.postWebToast(@errorName(err), true);
+                    return;
+                };
+                self.selectNote(key) catch |err| {
+                    self.postWebToast(@errorName(err), true);
+                    return;
+                };
+                self.tree_dirty = true;
+                self.web_workspace_dirty = true;
+                self.pushWebWorkspaceState();
+                self.redraw();
+            },
+            .rename_note => |req| {
+                const lid = model.LibraryId.parse(req.library_id) catch return;
+                const nid = model.NoteId.parse(req.note_id) catch return;
+                const key: model.NoteKey = .{ .library_id = lid, .note_id = nid };
+                if (self.key != null and std.meta.eql(self.key.?, key)) {
+                    const lease = self.lease orelse {
+                        self.postWebToast("笔记正在其他窗口编辑", true);
+                        return;
+                    };
+                    const current = self.documents.state(lease) catch return;
+                    self.documents.editTitle(current.stamp, req.title) catch |err| {
+                        self.postWebToast(@errorName(err), true);
+                        return;
+                    };
+                    self.title_dirty = true;
+                    self.scheduleSave();
+                } else {
+                    self.documents.requireUnleasedNote(key) catch {
+                        self.postWebToast("笔记正在其他窗口编辑", true);
+                        return;
+                    };
+                    var note = self.store.loadNote(self.cx.allocator, key, .active) catch return;
+                    defer note.deinit();
+                    _ = self.store.changeNote(key, note.value.revision, .{ .save = .{ .title = req.title, .body_md = note.value.body_md } }) catch |err| {
+                        self.postWebToast(@errorName(err), true);
+                        return;
+                    };
+                }
+                self.tree_dirty = true;
+                self.web_workspace_dirty = true;
+                self.pushWebWorkspaceState();
+                self.redraw();
+            },
+            .move_note => |req| {
+                const lid = model.LibraryId.parse(req.library_id) catch return;
+                const nid = model.NoteId.parse(req.note_id) catch return;
+                const fid: ?model.FolderId = if (req.folder_id) |raw_fid| (model.FolderId.parse(raw_fid) catch return) else null;
+                const key: model.NoteKey = .{ .library_id = lid, .note_id = nid };
+                if (self.key != null and std.meta.eql(self.key.?, key)) {
+                    const lease = self.lease orelse {
+                        self.postWebToast("笔记正在其他窗口编辑", true);
+                        return;
+                    };
+                    self.flushWebDraftSync();
+                    if (self.disposed) return;
+                    self.settleSave() catch |err| {
+                        if (!self.disposed) self.postWebToast(@errorName(err), true);
+                        return;
+                    };
+                    const snap = self.documents.snapshot(lease) catch return;
+                    self.documents.move(snap.stamp, fid) catch |err| {
+                        self.postWebToast(@errorName(err), true);
+                        return;
+                    };
+                    var parsed = self.store.loadLibrary(self.cx.allocator, lid, .active) catch null;
+                    defer if (parsed) |*p| p.deinit();
+                    const depth: u8 = if (parsed) |p| (p.value.folderDepth(fid) orelse 0) else 0;
+                    self.directory = .{ .library = lid, .folder = fid, .depth = depth };
+                } else {
+                    self.documents.requireUnleasedNote(key) catch {
+                        self.postWebToast("笔记正在其他窗口编辑", true);
+                        return;
+                    };
+                    var note = self.store.loadNote(self.cx.allocator, key, .active) catch return;
+                    defer note.deinit();
+                    _ = self.store.changeNote(key, note.value.revision, .{ .move = fid }) catch |err| {
+                        self.postWebToast(@errorName(err), true);
+                        return;
+                    };
+                }
+                self.tree_dirty = true;
+                self.web_workspace_dirty = true;
+                self.pushWebWorkspaceState();
+                self.redraw();
+            },
+            .delete_note => |req| {
+                const lid = model.LibraryId.parse(req.library_id) catch return;
+                const nid = model.NoteId.parse(req.note_id) catch return;
+                const key: model.NoteKey = .{ .library_id = lid, .note_id = nid };
+                if (self.key != null and std.meta.eql(self.key.?, key)) {
+                    const lease = self.lease orelse {
+                        self.postWebToast("笔记正在其他窗口编辑", true);
+                        return;
+                    };
+                    self.flushWebDraftSync();
+                    if (self.disposed) return;
+                    self.settleSave() catch |err| {
+                        if (!self.disposed) self.postWebToast(@errorName(err), true);
+                        return;
+                    };
+                    const snap = self.documents.snapshot(lease) catch return;
+                    self.documents.delete(snap.stamp) catch |err| {
+                        const msg = if (err == error.ProtectedDocument or err == error.ReadOnly) "只读笔记无法删除" else @errorName(err);
+                        self.postWebToast(msg, true);
+                        return;
+                    };
+                    self.clearDocument();
+                } else {
+                    self.documents.requireUnleasedNote(key) catch {
+                        self.postWebToast("笔记正在其他窗口编辑", true);
+                        return;
+                    };
+                    var note = self.store.loadNote(self.cx.allocator, key, .active) catch return;
+                    defer note.deinit();
+                    _ = self.store.changeNote(key, note.value.revision, .delete) catch |err| {
+                        const msg = if (err == error.ProtectedDocument or err == error.ReadOnly) "只读笔记无法删除" else @errorName(err);
+                        self.postWebToast(msg, true);
+                        return;
+                    };
+                }
+                self.tree_dirty = true;
+                self.web_workspace_dirty = true;
+                self.pushWebWorkspaceState();
+                self.redraw();
+            },
+            .toggle_read_only => {
+                self.enqueue(.toggle_read_only);
+            },
+            .export_note => |req| {
+                const fmt: document_export.Format = if (std.mem.eql(u8, req.format, "html"))
+                    .html
+                else if (std.mem.eql(u8, req.format, "pdf"))
+                    .pdf
+                else
+                    .markdown;
+                const target_key: ?model.NoteKey = if (req.library_id != null and req.note_id != null) blk: {
+                    const lid = model.LibraryId.parse(req.library_id.?) catch return;
+                    const nid = model.NoteId.parse(req.note_id.?) catch return;
+                    break :blk .{ .library_id = lid, .note_id = nid };
+                } else null;
+                self.chooseExportTarget(fmt, target_key) catch |err| {
+                    self.postWebToast(@errorName(err), true);
+                };
+            },
+            .search_notes => |q| {
+                self.pushWebSearchResults(q);
+            },
+            .open_search_hit => |req| {
+                const lid = model.LibraryId.parse(req.library_id) catch return;
+                const nid = model.NoteId.parse(req.note_id) catch return;
+                const key: model.NoteKey = .{ .library_id = lid, .note_id = nid };
+                self.selectNote(key) catch |err| {
+                    self.postWebToast(@errorName(err), true);
+                    return;
+                };
+                if (self.web_editor) |web| {
+                    const lh = std.fmt.bytesToHex(lid.bytes, .lower);
+                    const nh = std.fmt.bytesToHex(nid.bytes, .lower);
+                    var key_buf: [65]u8 = undefined;
+                    const note_key_str = std.fmt.bufPrint(&key_buf, "{s}:{s}", .{ &lh, &nh }) catch "";
+                    web.revealRange(note_key_str, req.start_byte, req.end_byte, req.query) catch {};
+                }
+                self.web_workspace_dirty = true;
+                self.redraw();
+            },
+            .layout_state => |ls| {
+                if (self.floating_header != null) return;
+                const clamped_w = std.math.clamp(ls.sidebar_width, 200, 360);
+                if (self.web_sidebar_open != ls.sidebar_open or
+                    self.web_sidebar_overlay != ls.sidebar_overlay or
+                    @abs(self.web_sidebar_width - clamped_w) > 0.5)
+                {
+                    self.web_sidebar_open = ls.sidebar_open;
+                    self.web_sidebar_overlay = ls.sidebar_overlay;
+                    self.web_sidebar_width = clamped_w;
+                    self.syncWebCardsBackdrop();
+                    self.redraw();
+                }
             },
         }
     }
@@ -7158,6 +8813,8 @@ const vtable: contract.RendererInstance.VTable = .{
     .toggle_workspace_rail = View.toggleWorkspaceRail,
     .workspace_rail_toggle_label = View.workspaceRailToggleLabel,
     .workspace_rail_toggle_node = View.workspaceRailToggleNode,
+    .workspace_rail_open = View.workspaceRailOpen,
+    .uses_split_cards = View.usesSplitCards,
 };
 
 fn from(instance: contract.RendererInstance) ?*View {
@@ -7176,10 +8833,46 @@ pub const FloatingHeader = struct {
     document: *ui.Node,
     directory: *ui.Node,
     panel_root: ?*ui.Node = null,
+    sidebar_root: ?*ui.Node = null,
+    sidebar_slot: ?*ui.Node = null,
+    sidebar_grip: ?*const ui.Node = null,
     compact_actions: ?*ui.Node = null,
+    open_in_tab: ?ui.HandlerRef = null,
 };
 
 pub const FloatingMotion = web_editor_mod.Motion;
+
+pub fn usesWebEditor(instance: contract.RendererInstance) bool {
+    const view = from(instance) orelse return false;
+    return !view.disposed and view.web_editor != null;
+}
+
+pub fn hasNativeFocus(instance: contract.RendererInstance) bool {
+    const view = from(instance) orelse return false;
+    if (view.disposed) return false;
+    if (view.web_editor) |web| if (web.hasFocus()) return true;
+    if (view.web_sidebar_editor) |sw| if (sw.hasFocus()) return true;
+    return false;
+}
+
+pub fn isFloatingSidebarOpen(instance: contract.RendererInstance) bool {
+    const view = from(instance) orelse return false;
+    if (view.disposed or view.web_editor == null) return false;
+    return view.floating_sidebar_open;
+}
+
+pub fn setFloatingSidebarOpen(instance: contract.RendererInstance, open: bool) void {
+    const view = from(instance) orelse return;
+    if (view.disposed or view.web_editor == null) return;
+    view.setFloatingSidebarOpenImpl(open);
+}
+
+pub fn setFloatingSidebarMotion(instance: contract.RendererInstance, motion_state: FloatingMotion) void {
+    const view = from(instance) orelse return;
+    if (view.disposed) return;
+    view.floating_sidebar_motion = motion_state;
+    view.redraw();
+}
 
 pub fn setFloatingHeader(instance: contract.RendererInstance, header: ?FloatingHeader) void {
     const view = from(instance) orelse return;
@@ -7235,6 +8928,7 @@ pub fn notifyCommitted(instance: contract.RendererInstance) void {
     if (view.disposed) return;
     view.tree_dirty = true;
     view.committed_dirty = true;
+    view.web_workspace_dirty = true;
     view.redraw();
 }
 
@@ -7245,6 +8939,10 @@ pub fn advanceBackgroundWork(instance: contract.RendererInstance, now_ns: i128) 
 }
 
 pub fn mount(request: contract.ContentMount, store: *Store, documents: *sessions.Sessions) !contract.RendererInstance {
+    return mountWithReveal(request, store, documents, null);
+}
+
+pub fn mountWithReveal(request: contract.ContentMount, store: *Store, documents: *sessions.Sessions, reveal_in_finder: ?*const fn ([]const u8) bool) !contract.RendererInstance {
     const cx = request.cx;
     const scope = request.scope;
     const self = try scope.createState(View, .{
@@ -7253,8 +8951,10 @@ pub fn mount(request: contract.ContentMount, store: *Store, documents: *sessions
         .store = store,
         .documents = documents,
         .owner = request.owner,
+        .source_mode = S.theme.notesPreferences().default_mode == .source,
         .save_feedback = request.save_feedback,
         .focus_content = request.focus_content,
+        .reveal_in_finder = reveal_in_finder,
         .find_model = terminal_search.Model.init(cx.allocator),
         .texture_backend = if (request.frame_sink) |sink| sink.backend else null,
         .image_open = try scope.createSignal(bool, false),
@@ -7500,6 +9200,47 @@ pub fn mount(request: contract.ContentMount, store: *Store, documents: *sessions
                 slot.behavior.events.on_drop = ui.Cx.dropHandlerFrom(View, self, View.onDropFiles);
                 try self.main.appendChild(cx.allocator, slot);
                 self.web_slot = slot;
+                const cards_backdrop = try ui.box(cx, .{
+                    .position = .absolute,
+                    .inset = .{ .top = .{ .px = 0 }, .right = .{ .px = 0 }, .bottom = .{ .px = 0 }, .left = .{ .px = 0 } },
+                    .width = .fill(),
+                    .height = .fill(),
+                    .direction = .row,
+                    .gap = S.shell_styles.layoutMetrics().gap,
+                    .hit_behavior = .pass_through,
+                    .z_index = 0,
+                }, .{});
+                cards_backdrop.meta.ownership.meta.test_id = "notes.cards.backdrop";
+                const side_card = try ui.boxStyled(cx, S.shell_styles.sidebar, .{});
+                side_card.meta.ownership.meta.test_id = "notes.card.sidebar";
+                S.shell_styles.markGlass(side_card);
+                side_card.setStyleInline(cx.allocator, .{
+                    .width = .{ .px = S.directory_width },
+                    .height = .fill(),
+                    .flex_shrink = 0,
+                    .hit_behavior = .pass_through,
+                });
+                const content_card = try ui.boxStyled(cx, S.shell_styles.pane, .{});
+                content_card.meta.ownership.meta.test_id = "notes.card.content";
+                S.shell_styles.markGlass(content_card);
+                content_card.setStyleInline(cx.allocator, .{
+                    .width = .fill(),
+                    .height = .fill(),
+                    .flex = 1,
+                    .min_width = 0,
+                    .min_height = 0,
+                    .hit_behavior = .pass_through,
+                });
+                try cards_backdrop.appendChild(cx.allocator, side_card);
+                try cards_backdrop.appendChild(cx.allocator, content_card);
+                try self.root.insertChildBefore(cx.allocator, cards_backdrop, self.main);
+                self.web_cards_backdrop = cards_backdrop;
+                self.web_sidebar_card = side_card;
+                self.web_content_card = content_card;
+                self.syncWebCardsBackdrop();
+                self.toolbar.setDisplay(.none);
+                body_scroll.container.setDisplay(.none);
+                slot.setDisplay(.flex);
             } else |_| {}
         }
     }
@@ -11165,4 +12906,99 @@ test "notes reading mode, selection toolbar, wrap-on-selection, and slash comman
     try std.testing.expect(!view.reading_mode);
     try std.testing.expect(!input.state.read_only);
     try std.testing.expect(!input.state.hide_caret);
+}
+
+const MinimalUtf8Diff = struct {
+    changed: bool,
+    start: usize = 0,
+    old_end: usize = 0,
+    insert: []const u8 = "",
+};
+
+/// Compute the smallest UTF-8-boundary-safe replacement range transforming `old` into `new`.
+fn computeMinimalUtf8Diff(old: []const u8, new: []const u8) MinimalUtf8Diff {
+    const min_len = @min(old.len, new.len);
+    var prefix: usize = 0;
+    while (prefix < min_len and old[prefix] == new[prefix]) : (prefix += 1) {}
+    if (prefix == old.len and prefix == new.len) {
+        return .{ .changed = false };
+    }
+    // Back up off UTF-8 continuation bytes so `start` falls on a codepoint boundary.
+    while (prefix > 0 and ((prefix < old.len and (old[prefix] & 0xC0) == 0x80) or
+        (prefix < new.len and (new[prefix] & 0xC0) == 0x80)))
+    {
+        prefix -= 1;
+    }
+
+    var old_end = old.len;
+    var new_end = new.len;
+    while (old_end > prefix and new_end > prefix and old[old_end - 1] == new[new_end - 1]) {
+        old_end -= 1;
+        new_end -= 1;
+    }
+    // Advance off UTF-8 continuation bytes so `old_end`/`new_end` fall on codepoint boundaries.
+    while (old_end < old.len and new_end < new.len and
+        ((old[old_end] & 0xC0) == 0x80 or (new[new_end] & 0xC0) == 0x80))
+    {
+        old_end += 1;
+        new_end += 1;
+    }
+    return .{
+        .changed = true,
+        .start = prefix,
+        .old_end = old_end,
+        .insert = new[prefix..new_end],
+    };
+}
+
+test "computeMinimalUtf8Diff handles identical, ASCII, CJK, and emoji edits on UTF-8 boundaries" {
+    const eq = computeMinimalUtf8Diff("hello 世界", "hello 世界");
+    try std.testing.expect(!eq.changed);
+
+    // Pure middle ASCII insertion
+    const ins = computeMinimalUtf8Diff("abcdef", "abcXYdef");
+    try std.testing.expect(ins.changed);
+    try std.testing.expectEqual(@as(usize, 3), ins.start);
+    try std.testing.expectEqual(@as(usize, 3), ins.old_end);
+    try std.testing.expectEqualStrings("XY", ins.insert);
+
+    // Pure middle deletion
+    const del = computeMinimalUtf8Diff("abcXYdef", "abcdef");
+    try std.testing.expect(del.changed);
+    try std.testing.expectEqual(@as(usize, 3), del.start);
+    try std.testing.expectEqual(@as(usize, 5), del.old_end);
+    try std.testing.expectEqualStrings("", del.insert);
+
+    // CJK replacement sharing leading UTF-8 bytes (e.g. '你' E4BDA0 vs '他' E4BB96)
+    const cjk_old = "前你后";
+    const cjk_new = "前他后";
+    const cjk = computeMinimalUtf8Diff(cjk_old, cjk_new);
+    try std.testing.expect(cjk.changed);
+    try std.testing.expect(std.unicode.utf8ValidateSlice(cjk_old[0..cjk.start]));
+    try std.testing.expect(std.unicode.utf8ValidateSlice(cjk.insert));
+    try std.testing.expect(std.unicode.utf8ValidateSlice(cjk_old[cjk.old_end..]));
+    try std.testing.expectEqualStrings("你", cjk_old[cjk.start..cjk.old_end]);
+    try std.testing.expectEqualStrings("他", cjk.insert);
+
+    // Emoji replacement sharing leading/trailing UTF-8 bytes (😀 F09F9880 vs 😁 F09F9881)
+    const em_old = "a😀b";
+    const em_new = "a😁b";
+    const em = computeMinimalUtf8Diff(em_old, em_new);
+    try std.testing.expect(em.changed);
+    try std.testing.expect(std.unicode.utf8ValidateSlice(em_old[0..em.start]));
+    try std.testing.expect(std.unicode.utf8ValidateSlice(em.insert));
+    try std.testing.expect(std.unicode.utf8ValidateSlice(em_old[em.old_end..]));
+    try std.testing.expectEqualStrings("😀", em_old[em.start..em.old_end]);
+    try std.testing.expectEqualStrings("😁", em.insert);
+
+    // Emoji insertion/deletion at boundary sharing suffix byte
+    const em2_old = "x🎉🎉y";
+    const em2_new = "x🎉y";
+    const em2 = computeMinimalUtf8Diff(em2_old, em2_new);
+    try std.testing.expect(em2.changed);
+    try std.testing.expect(std.unicode.utf8ValidateSlice(em2_old[0..em2.start]));
+    try std.testing.expect(std.unicode.utf8ValidateSlice(em2.insert));
+    try std.testing.expect(std.unicode.utf8ValidateSlice(em2_old[em2.old_end..]));
+    try std.testing.expectEqualStrings("🎉", em2_old[em2.start..em2.old_end]);
+    try std.testing.expectEqualStrings("", em2.insert);
 }

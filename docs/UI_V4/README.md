@@ -1,74 +1,51 @@
-# UI_V4 · SVG 设计
+# UI_V4 · 设计总览与索引
 
-本目录保存当前可编辑 SVG 设计稿、规范与说明。除连接向导稿沿用当时的深色绿主题外，其余界面稿使用“晴霜”主题，逻辑单位均为点。
+本目录采用**平铺结构**，统一存放全部可编辑 `.svg` 设计稿与配套 `.md` 规范（共 **10 份总稿 + 10 份文档 = 20 个文件**，无子目录、无独立的根目录 `design/`）。所有逻辑单位均为点（pt），且已对齐 ZeroWork 0.9.1 现行落地实现与后续迭代设计。
 
-## 目录
+## 设计总稿与配套规范
 
-| 目录 | 内容 |
-| --- | --- |
-| [standards](standards/) | 设计要求、风格指南、遮罩范围审查 |
-| [workspace](workspace/) | 主工作区、窄窗、侧栏与主界面规范 |
-| [connection-wizard](connection-wizard/) | SSH 连接向导的路由、身份、核对与保存错误 |
-| [web-connection](web-connection/) | V0.6 网页连接、书签与地址栏 |
-| [ai](ai/) | MCP 服务、本地技能、AI 本地工作区 |
-| [notes](notes/) | V0.5 笔记插件 |
-| [kvm](kvm/) | KVM 工具栏响应式布局 |
-| [notifications](notifications/) | 通知关闭倒计时 |
+| 设计总稿（SVG） | 画布与内容 | 配套规范（MD） |
+| --- | --- | --- |
+| [settings.svg](settings.svg) | `3792 × 6364` · 偏好设置 14 页、27 个二次操作弹窗/浮层及全应用更新重构（65 个界面，配色基准） | [settings.md](settings.md) |
+| [workspace.svg](workspace.svg) | `3012 × 3272` · 主工作区双卡、单页签隐藏槽与混合组、沉浸态、窄窗展开、命令面板/查找/端口转发及组件标本（12 张） | [workspace.md](workspace.md) |
+| [connection-wizard.svg](connection-wizard.svg) | `3436 × 3874` · SSH 连接向导（连接认证、路由、核对、保存错误）与代理配置（15 张） | [connection-wizard.md](connection-wizard.md) |
+| [web-connection.svg](web-connection.svg) | `3012 × 2184` · 浏览器多标签三行工具栏、空白页书签芯片、`ZWWebPopupWindow` 独立子窗口、路线态、书签维护与编辑器（6 张） | [web-connection.md](web-connection.md) |
+| [notes.svg](notes.svg) | `3012 × 2424` · 离线双模态 WebKit 笔记工作台（富文本 / 源码+查找+大文档横幅、2/3 浮窗、窄窗覆盖、空态/设置/只读/保存失败/冲突，5 张） | [notes.md](notes.md) |
+| [ai.svg](ai.svg) | `3416 × 3046` · 附加式 AI 助手（右侧停靠双卡、窄窗待审批）、Swarm/Boost 编排、本地工作区、技能选择器、沙箱与 MCP（23 张） | [ai.md](ai.md) |
+| [kvm.svg](kvm.svg) | `2200 × 576` · BMC iKVM 工具栏响应式布局与控制台界面（2 张，保留黑色视频画面） | [standards.md](standards.md) |
+| [transfers-notifications.svg](transfers-notifications.svg) | `1722 × 396` · 传输进度条、命令失败倒计时与多行粘贴确认（3 张） | [transfers-notifications.md](transfers-notifications.md) |
+| [overlays.svg](overlays.svg) | `3544 × 5756` · 工作区菜单、工具栏、广播、快速连接、主机确认、认证与传输冲突弹窗（20 张） | [standards.md](standards.md#遮罩范围审查) |
+| [builtin-commands.svg](builtin-commands.svg) | `2352 × 2088` · 终端内容页内置指令体系：`@` 分组面板、中文模糊搜索、行内着色与校验、四类参数浮层、内嵌执行卡片、交互式 `@help` 速查与 `⌘K`/窄分栏响应（6 张） | [builtin-commands.md](builtin-commands.md) |
 
-## 规范
+## 全局规范
 
-- [SVG 设计要求](standards/DESIGN_REQUIREMENTS.md)
-- [SVG 主界面风格指南](standards/STYLE_GUIDE.md)
-- [遮罩范围审查](standards/overlay-scope-audit.md)
+- [standards.md](standards.md)：目录边界、SVG 设计要求、视觉风格指南（含统一色板、投影与字体映射）及全应用遮罩范围审查。
 
-## 主工作区
+## 统一配色基准（Rex / Orchard Breeze 浅色暖白 / 鼠尾草绿）
 
-| 设计稿 | 逻辑视口 |
-| --- | --- |
-| [主工作区](workspace/mist-workspace.svg) | 1440 × 900 |
-| [统一端口转发气泡](workspace/port-forwarding.svg) | 1440 × 900 |
-| [窄窗口收起态](workspace/mist-workspace-compact.svg) | 860 × 480 |
-| [窄窗口展开态](workspace/mist-workspace-compact-expanded.svg) | 860 × 480 |
-| [主机分组侧栏](workspace/host-group-sidebar.svg) | 262 × 600 |
-| [主界面规范](workspace/mist-design.md) | — |
+全部 10 份 SVG 均已统一采用 Rex / Orchard Breeze 浅色暖白 / 鼠尾草绿视觉体系（[settings.svg](settings.svg) 为设置与浮层配色基准）。原生应用仍以主题系统 token（`src/config/theme_presets.zig` 与 `src/config/rex_theme_presets.zig`）为准，不硬编码浅色色值。
 
-## 连接向导
+| 语义角色 | Hex | 用途 |
+| --- | --- | --- |
+| 画板底色 | `#ECEFE9` | SVG 总稿背景 |
+| 外壳 / 导航底 | `#F0F4EB` | 设置左侧栏、窗口底壳 |
+| 浅表层 | `#F8FBF5` | 内容区与浮层背景 |
+| 卡片表面 | `#FAFDF7` / `#FAFDF8` | 玻璃态分组卡片抬亮面 |
+| 纯白高光面 | `#FFFFFF` | 选中分段、输入框、弹层 |
+| 凹槽 / 控件底 | `#E6EBE0` / `#E1E7D9` | 搜索框、次级按钮、分段槽 |
+| 细描边 / 分隔线 | `#D7DDD0` / `#CCD3C5` | 卡片外发丝边、行分隔线 |
+| 主 / 次 / 弱文字 | `#1F291E` / `#546050` / `#7B8577` | 标题正文、说明、辅助元信息 |
+| 品牌主绿 | `#3E7B27` / `#2D5E1E` / `#4F9440` | 主按钮、开关、选中描边与编号 |
+| 主绿柔底 | `#DCE9D5` | 选中行、状态浅底 |
+| 危险色 | `#E0443E` / `#A8352A` / `#FDECEB` | 错误提示、破坏性操作 |
+| 警告色 | `#D89E24` / `#B56812` / `#EFE5D3` | 警示态与次要提醒 |
+| 交通灯 | `#FF5F57` / `#FEBC2E` / `#28C840` | macOS 窗口控制按钮 |
+| 柔和投影 | `#1A2218` / `#1E2B1C`（α ≤ 0.10） | 卡片与浮层阴影 |
 
-[SSH 连接向导说明](connection-wizard/README.md)：9 张 SVG 覆盖连接与认证、连接路径、核对与测试及保存错误。
+> 真实语义暗色区域（如 [notes.svg](notes.svg) 中的 `#1A1F1A` 终端代码块、[web-connection.svg](web-connection.svg) 的 BMC 远程控制台与 [kvm.svg](kvm.svg) 的黑色视频画面）按内容本身保留。
 
-## 网页连接
+## 目录与维护约束
 
-[V0.6 网页连接与书签](web-connection/web-connection.md)：地址栏、书签、网页会话与窄窗规则。
-
-## AI 辅助
-
-| 设计稿 | 说明 |
-| --- | --- |
-| [MCP 服务规范](ai/mcp-services.md) | [列表](ai/mcp-services.svg) 640 × 390、[窄版](ai/mcp-services-compact.svg) 440 × 390 |
-| [本地技能规范](ai/skills.md) | [列表](ai/skills.svg) 640 × 390、[窄版](ai/skills-compact.svg) 440 × 390 |
-| [AI 本地工作区与文件变更](ai/ai-project-workspace.md) | [设计](ai/ai-project-workspace.svg) 664 × 520、[设置入口](ai/ai-project-workspace-setup.svg) 664 × 520 |
-
-## 笔记
-
-[V0.5 笔记插件](notes/README.md)：标准内容页与连接会话内 2/3 右侧浮窗、文档只读、块级实时编辑、搜索返回、保存／恢复错误及宽窄 15 张 SVG；知识库下最多两级子目录，隐藏暂停、显示增量渲染。
-
-## KVM
-
-[KVM 工具栏](kvm/kvm-toolbar-responsive.svg) 展示 520／336／240 点会话宽度：左侧显示图标和主机名，右侧显示连接状态及操作；不足 480 点时，五项操作和连接状态都转为纯图标，主机名按可用宽度省略；不足完整图标行所需的 264 点时，电源与启动才收进三点菜单。工具栏高 44、图标按钮 32、视频间距 16。原生实现同时验证 480／264 点切换边界和 228 点最小排列宽度。
-
-## 通知
-
-[通知关闭时间](notifications/command-error-countdown.md)：命令执行失败与全局通知的关闭倒计时、悬停暂停及历史保留。
-
-## 约束与工具
-
-**本目录只允许 `.svg` 和 `.md` 文件。禁止存放 PNG、JPG、WebP、GIF 等图片，也不存放截图、预览、验证报告、日志、JSON 或脚本。** SVG 必须是可编辑设计稿，不用 SVG 外壳包装截图。
-
-生成器与验证器位于 `tools/ui_v4/`；本地导出、截图、测量和机器报告统一写入仓库外部的临时目录，或仓库根目录已忽略的 `artifacts/ui-v4/`。运行：
-
-```sh
-python3 tools/ui_v4/generate_mist.py
-python3 tools/ui_v4/verify_mist.py
-```
-
-本目录仅保留最新设计，不存放历史方案和逐次修订记录。
+- **`docs/UI_V4/` 仅允许平铺 `.svg` 和 `.md` 文件**：不再创建子目录，不再维护独立的根目录 `design/`，不保留已被合并或替代的旧稿副本。
+- **严禁存放** PNG/JPG/WebP/GIF 等栅格图片、截图、验证报告、日志、JSON 或脚本。临时渲染、测量与验证文件统一写入仓库外临时目录（如 `/tmp`）或已忽略的 `artifacts/ui-v4/`，用完即清理。
+- 本目录仅保留最新设计总稿与有效规范，不堆积历史方案或逐次变更流水。

@@ -16,6 +16,13 @@ const BoardFilterPick = struct {
         self.view.setBoardFilters(null, self.view.board_filter_ask_only);
     }
 };
+const BoardExpandPick = struct {
+    view: *View,
+    index: usize,
+    fn toggle(self: *BoardExpandPick) void {
+        self.view.toggleBoardExpand(self.index);
+    }
+};
 
 /// V0.7 §14: page tab click handler (cx.on needs a named outer type).
 const TabPick = struct {
@@ -105,6 +112,7 @@ pub const View = struct {
     /// V0.7 §14.2 Board filters: member (#seq), category, ask-only.
     board_filter_member: ?u32 = null,
     board_filter_ask_only: bool = false,
+    board_expanded_index: ?usize = null,
     rows: std.ArrayList(*Row) = .empty,
     fingerprint: u64 = 0,
     a11y_label: [128]u8 = undefined,
@@ -321,6 +329,7 @@ pub const View = struct {
         std.hash.autoHash(&hash, rows.len != 0);
         std.hash.autoHash(&hash, self.board_filter_member);
         std.hash.autoHash(&hash, self.board_filter_ask_only);
+        std.hash.autoHash(&hash, self.board_expanded_index);
         for (rows) |row| {
             // §14.2 filters: by member, by category, ask-only.
             if (self.board_filter_member) |member| if (member != row.origin) continue;
@@ -346,7 +355,7 @@ pub const View = struct {
             self.cx.destroyDetached(child);
         }
         var shown: usize = 0;
-        for (rows) |row| {
+        for (rows, 0..) |row, row_index| {
             if (self.board_filter_member) |member| if (member != row.origin) continue;
             if (self.board_filter_ask_only and !std.mem.eql(u8, row.category, "ask") and !std.mem.eql(u8, row.category, "answer")) continue;
             shown += 1;
@@ -354,8 +363,23 @@ pub const View = struct {
             const head = try std.fmt.bufPrint(&label, "从 #{d} → {s} · {s}", .{ row.origin, row.to, row.category });
             const wrap = try ui.box(self.cx, .{ .width = .fill(), .direction = .column, .gap = 2, .flex_shrink = 0 }, .{});
             try wrap.appendChild(self.cx.allocator, try ui.textStyled(self.cx, S.secondary, head));
-            const body = if (row.text.len > 160) row.text[0..160] else row.text;
-            try wrap.appendChild(self.cx.allocator, try ui.textStyled(self.cx, S.name, body));
+            const expanded = self.board_expanded_index == row_index;
+            if (!expanded and row.text.len > 160) {
+                const cut = utf8PrefixLen(row.text, 160);
+                var preview: [168]u8 = undefined;
+                const body = try std.fmt.bufPrint(&preview, "{s}…", .{row.text[0..cut]});
+                try wrap.appendChild(self.cx.allocator, try ui.textStyled(self.cx, S.name, body));
+                const pick = try self.board_scope.?.createState(BoardExpandPick, .{ .view = self, .index = row_index });
+                const more = try ui.widgets.Button(.{ .label = "展开全文", .variant = .ghost, .on_click = self.cx.on(BoardExpandPick, pick, BoardExpandPick.toggle) }).mount(self.board_scope.?, self.cx);
+                try wrap.appendChild(self.cx.allocator, more);
+            } else {
+                try wrap.appendChild(self.cx.allocator, try ui.textStyled(self.cx, S.name, row.text));
+                if (expanded and row.text.len > 160) {
+                    const pick = try self.board_scope.?.createState(BoardExpandPick, .{ .view = self, .index = row_index });
+                    const less = try ui.widgets.Button(.{ .label = "收起", .variant = .ghost, .on_click = self.cx.on(BoardExpandPick, pick, BoardExpandPick.toggle) }).mount(self.board_scope.?, self.cx);
+                    try wrap.appendChild(self.cx.allocator, less);
+                }
+            }
             try list.appendChild(self.cx.allocator, wrap);
         }
         if (shown == 0) try list.appendChild(self.cx.allocator, try ui.textStyled(self.cx, S.secondary, if (rows.len == 0) "暂无留言" else "暂无匹配留言"));
@@ -384,6 +408,21 @@ pub const View = struct {
         self.board_filter_ask_only = ask_only;
         self.board_fingerprint = 0;
         self.cx.requestRedraw();
+    }
+    fn toggleBoardExpand(self: *View, index: usize) void {
+        self.board_expanded_index = if (self.board_expanded_index == index) null else index;
+        self.board_fingerprint = 0;
+        self.cx.requestRedraw();
+    }
+    fn utf8PrefixLen(text: []const u8, limit: usize) usize {
+        var cut = @min(text.len, limit);
+        while (cut > 0 and cut < text.len and (text[cut] & 0xc0) == 0x80) cut -= 1;
+        return cut;
+    }
+    fn formatTokens(buf: []u8, count: u64) []const u8 {
+        if (count >= 1_000_000) return std.fmt.bufPrint(buf, "{d:.1}M", .{@as(f64, @floatFromInt(count)) / 1_000_000.0}) catch "1M+";
+        if (count >= 1_000) return std.fmt.bufPrint(buf, "{d:.1}K", .{@as(f64, @floatFromInt(count)) / 1_000.0}) catch "1K+";
+        return std.fmt.bufPrint(buf, "{d}", .{count}) catch "0";
     }
     /// V0.7 §14.2 Graph: radial layout with readable cards in a scrollable canvas.
     pub fn updateGraph(self: *View, entries: []const projection.Entry, posts: []const projection.BoardRow) !void {
@@ -806,9 +845,11 @@ pub const View = struct {
             const seconds: i64 = if (entry.changed_at_ms > 0) @max(0, @divTrunc(@import("../platform/realtime.zig").milliseconds(undefined) - entry.changed_at_ms, 1000)) else 0;
             var summary_len = @min(entry.summary.len, 100);
             while (summary_len != 0 and summary_len < entry.summary.len and entry.summary[summary_len] & 0xc0 == 0x80) summary_len -= 1;
+            var tok_buf: [24]u8 = undefined;
+            const tok_text = View.formatTokens(&tok_buf, entry.tokens);
             // V0.7 §3.8: usage facts as established facts (no ledger).
             const detail = if (self.approval) status else if (entry.requests != 0)
-                try std.fmt.bufPrint(&buf, "{s}{s} · {d} 次请求 · {d} tokens · {d} 秒前", .{ if (entry.summary.len != 0) entry.summary[0..summary_len] else entry.status, if (entry.reusable) " · 可复用" else "", entry.requests, entry.tokens, seconds })
+                try std.fmt.bufPrint(&buf, "{s}{s} · {d} 次请求 · {s} tokens · {d} 秒前", .{ if (entry.summary.len != 0) entry.summary[0..summary_len] else entry.status, if (entry.reusable) " · 可复用" else "", entry.requests, tok_text, seconds })
             else
                 try std.fmt.bufPrint(&buf, "{s}{s} · {d} 秒前", .{ if (entry.summary.len != 0) entry.summary[0..summary_len] else entry.status, if (entry.reusable) " · 可复用" else "", seconds });
             if (!View.sameText(self.detail, detail)) try self.detail.setTextContent(self.view.cx.allocator, detail);

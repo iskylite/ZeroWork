@@ -31,7 +31,7 @@ test "BMC composition includes Web and notes, and acceptance adds its fixture" {
     defer production.deinit() catch unreachable;
     var normal = try linked.initRegistry(a, &.{}, production.manifests(), production.renderers());
     defer normal.deinit();
-    try T.expectEqual(@as(usize, 3), normal.manifests().len);
+    try T.expectEqual(@as(usize, 4), normal.manifests().len);
     for (normal.manifests()) |manifest| try T.expect(!std.mem.eql(u8, manifest.id, "ai"));
     const manifest = normal.find("bmc_ikvm").?;
     try T.expect(normal.find("fixture_probe") == null);
@@ -42,6 +42,11 @@ test "BMC composition includes Web and notes, and acceptance adds its fixture" {
     try T.expect(notes.quick_create != null and notes.connection == null and notes.session_factory != null);
     try T.expectEqual(@as(usize, 0), notes.services.len);
     try T.expect(normal.renderer(notes.content_renderer).?.mount != null);
+    const md = normal.find("markdown_file").?;
+    try T.expect(md.quick_create != null and md.connection == null and md.session_factory != null);
+    try T.expect(!md.integration.ai);
+    try T.expectEqual(@as(usize, 0), md.services.len);
+    try T.expect(normal.renderer(md.content_renderer).?.mount != null);
     try T.expectEqual(budgets.Limits.kvm, manifest.frame_limits.?);
     try T.expectEqual(budgets.application_bytes, production.frameBudget().limit);
 
@@ -49,11 +54,12 @@ test "BMC composition includes Web and notes, and acceptance adds its fixture" {
     defer acceptance.deinit() catch unreachable;
     var combined = try linked.initRegistry(a, &.{}, acceptance.manifests(), acceptance.renderers());
     defer combined.deinit();
-    try T.expectEqual(@as(usize, 4), combined.manifests().len);
+    try T.expectEqual(@as(usize, 5), combined.manifests().len);
     try T.expect(combined.find("bmc_ikvm") != null);
     try T.expect(combined.find("fixture_probe") != null);
     try T.expect(combined.find("web") != null);
     try T.expect(combined.find("notes") != null);
+    try T.expect(combined.find("markdown_file") != null);
     try T.expect(combined.find("fixture_probe").?.frame_limits == null);
 }
 

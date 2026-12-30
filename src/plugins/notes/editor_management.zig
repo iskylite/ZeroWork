@@ -61,18 +61,28 @@ fn capture(a: std.mem.Allocator, store: *Store, target: Target, library: model.L
     }
 }
 
+fn subtreeHeight(library: model.Library, root: model.FolderId, depth_seen: u8) u8 {
+    if (depth_seen >= model.max_folder_depth) return 0;
+    var best: u8 = 0;
+    for (library.folders) |folder| {
+        if (folder.parent_id) |pid| {
+            if (pid.eql(root)) {
+                const h = 1 + subtreeHeight(library, folder.id, depth_seen + 1);
+                if (h > best) best = h;
+            }
+        }
+    }
+    return best;
+}
+
 fn canMove(target: Target, library: model.Library, parent: ?model.FolderId) bool {
     if (!library.folderVisible(parent)) return false;
     if (target != .directory) return true;
     const moving = target.directory.folder orelse return false;
-    const destination = parent orelse return true;
-    if (destination.eql(moving)) return false;
-    if (library.folders[library.folderIndex(destination).?].parent_id != null) return false;
-    for (library.folders) |folder| {
-        // Deleted children still participate in the persisted hierarchy.
-        if (folder.parent_id) |id| if (id.eql(moving)) return false;
-    }
-    return true;
+    if (library.containsFolder(moving, parent)) return false;
+    const dest_depth = library.folderDepth(parent) orelse return false;
+    const height = subtreeHeight(library, moving, 0);
+    return dest_depth + 1 + height <= model.max_folder_depth;
 }
 
 fn suggestName(a: std.mem.Allocator, store: *Store, item: Item) ![]const u8 {

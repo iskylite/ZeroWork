@@ -5,6 +5,7 @@
 #include <string.h>
 #include <limits.h>
 #include <math.h>
+#include <os/lock.h>
 
 static NSString *zenitCTStringFromUTF8(const char *bytes, NSUInteger len);
 
@@ -451,15 +452,63 @@ static CTFontRef createPreferredSymbolFallbackFontForBaseFont(CTFontRef baseFont
 
 // Programming fonts such as Fira Code and JetBrains Mono use OpenType contextual
 // alternates. kCTLigatureAttributeName alone leaves those substitutions enabled.
+// Cache the derived no-ligature CTFontRef per (identity_hash, font_ptr) to avoid
+// descriptor + font copy allocations on every shaping call.
+typedef struct {
+    unsigned long long hash;
+    CTFontRef source;
+    CTFontRef derived;
+} ZenitNoLigCacheEntry;
+
+static ZenitNoLigCacheEntry g_no_lig_cache[64];
+static unsigned int g_no_lig_cache_next = 0;
+static os_unfair_lock g_no_lig_lock = OS_UNFAIR_LOCK_INIT;
+
+void coretext_trim_caches(void) {
+    os_unfair_lock_lock(&g_no_lig_lock);
+    for (unsigned int i = 0; i < 64; i++) {
+        if (g_no_lig_cache[i].derived) {
+            CFRelease(g_no_lig_cache[i].derived);
+            g_no_lig_cache[i].derived = NULL;
+        }
+        g_no_lig_cache[i].source = NULL;
+        g_no_lig_cache[i].hash = 0;
+    }
+    g_no_lig_cache_next = 0;
+    os_unfair_lock_unlock(&g_no_lig_lock);
+}
+
 static CTFontRef copyFontWithoutContextualLigatures(CTFontRef font) {
-    NSArray *features = @[
-        @{ (id)kCTFontOpenTypeFeatureTag: @"calt", (id)kCTFontOpenTypeFeatureValue: @0 },
-        @{ (id)kCTFontOpenTypeFeatureTag: @"clig", (id)kCTFontOpenTypeFeatureValue: @0 },
-    ];
-    CTFontDescriptorRef descriptor = CTFontDescriptorCreateWithAttributes(
-        (__bridge CFDictionaryRef)@{ (id)kCTFontFeatureSettingsAttribute: features });
-    CTFontRef result = CTFontCreateCopyWithAttributes(font, 0, NULL, descriptor);
-    CFRelease(descriptor);
+    const unsigned long long h = coretext_font_identity_hash((void*)font);
+    static CTFontDescriptorRef s_no_lig_descriptor = NULL;
+    os_unfair_lock_lock(&g_no_lig_lock);
+    for (unsigned int i = 0; i < 64; i++) {
+        if (g_no_lig_cache[i].derived && g_no_lig_cache[i].source == font && g_no_lig_cache[i].hash == h) {
+            CTFontRef hit = (CTFontRef)CFRetain(g_no_lig_cache[i].derived);
+            os_unfair_lock_unlock(&g_no_lig_lock);
+            return hit;
+        }
+    }
+    if (!s_no_lig_descriptor) {
+        NSArray *features = @[
+            @{ (id)kCTFontOpenTypeFeatureTag: @"calt", (id)kCTFontOpenTypeFeatureValue: @0 },
+            @{ (id)kCTFontOpenTypeFeatureTag: @"clig", (id)kCTFontOpenTypeFeatureValue: @0 },
+        ];
+        s_no_lig_descriptor = CTFontDescriptorCreateWithAttributes(
+            (__bridge CFDictionaryRef)@{ (id)kCTFontFeatureSettingsAttribute: features });
+    }
+    CTFontDescriptorRef desc = s_no_lig_descriptor;
+    os_unfair_lock_unlock(&g_no_lig_lock);
+    CTFontRef result = CTFontCreateCopyWithAttributes(font, 0, NULL, desc);
+    if (result) {
+        os_unfair_lock_lock(&g_no_lig_lock);
+        unsigned int slot = g_no_lig_cache_next++ & 63u;
+        if (g_no_lig_cache[slot].derived) CFRelease(g_no_lig_cache[slot].derived);
+        g_no_lig_cache[slot].hash = h;
+        g_no_lig_cache[slot].source = font;
+        g_no_lig_cache[slot].derived = (CTFontRef)CFRetain(result);
+        os_unfair_lock_unlock(&g_no_lig_lock);
+    }
     return result;
 }
 
@@ -470,12 +519,31 @@ static NSAttributedString* createAttributedStringWithPreferredSymbolFallback(NSS
         ? @{ (id)kCTFontAttributeName: fontAttribute }
         : @{ (id)kCTFontAttributeName: fontAttribute, (id)kCTLigatureAttributeName: @(ligatures) };
     if (configuredFont) CFRelease(configuredFont);
+
+    // Pure-ASCII fast path: ASCII never triggers symbol/emoji fallback scans,
+    // so skip NSMutableAttributedString allocation and both UTF-16 passes.
+    const NSUInteger utf16Len = text.length;
+    BOOL allAscii = YES;
+    unichar asciiBuf[128];
+    NSUInteger pos = 0;
+    while (pos < utf16Len) {
+        NSUInteger chunk = MIN((NSUInteger)128, utf16Len - pos);
+        [text getCharacters:asciiBuf range:NSMakeRange(pos, chunk)];
+        for (NSUInteger i = 0; i < chunk; i++) {
+            if (asciiBuf[i] >= 0x80) { allAscii = NO; break; }
+        }
+        if (!allAscii) break;
+        pos += chunk;
+    }
+    if (allAscii) {
+        return [[NSAttributedString alloc] initWithString:text attributes:attrs];
+    }
+
     NSMutableAttributedString *attr = [[NSMutableAttributedString alloc] initWithString:text
                                                                              attributes:attrs];
 
     CTFontRef fallbackFont = NULL;
     CTFontRef emojiFont = NULL;
-    const NSUInteger utf16Len = text.length;
     for (NSUInteger i = 0; i < utf16Len; i++) {
         unichar ch = [text characterAtIndex:i];
         uint32_t codepoint = ch;
@@ -1103,30 +1171,52 @@ int coretext_shape_text(
         }
 
         // Map original storage bytes, including six-byte surrogate pairs
-        // created at edit seams. Both units of a four-byte scalar map to its start.
+        // created at edit seams. Pure ASCII maps 1:1 (UTF-16 index == UTF-8 byte).
         NSUInteger utf16Len = nsText.length;
-        unsigned int* utf16ToUtf8 = calloc(utf16Len + 1, sizeof(unsigned int));
-        if (!utf16ToUtf8) {
-            free(glyphs); CFRelease(line); if (baseCgFont) CFRelease(baseCgFont);
-            return -1;
-        }
-        NSUInteger byte = 0, wide = 0;
-        while (byte < text_len) {
-            const unsigned int start = (unsigned int)byte;
-            uint32_t cp;
-            if (!zenitCTDecodeStorage(text, text_len, &byte, &cp)) {
-                free(utf16ToUtf8); free(glyphs); CFRelease(line);
-                if (baseCgFont) CFRelease(baseCgFont);
-                return -1;
+        BOOL pureAscii = (utf16Len == text_len);
+        if (pureAscii) {
+            for (unsigned int bi = 0; bi < text_len; bi++) {
+                if ((unsigned char)text[bi] >= 0x80) { pureAscii = NO; break; }
             }
-            utf16ToUtf8[wide++] = start;
-            if (cp > 0xFFFF) utf16ToUtf8[wide++] = start;
         }
-        utf16ToUtf8[wide] = text_len;
+        unsigned int utf16Stack[129];
+        unsigned int* utf16ToUtf8 = NULL;
+        BOOL utf16Heap = NO;
+        if (!pureAscii) {
+            if (utf16Len < 129) {
+                utf16ToUtf8 = utf16Stack;
+                memset(utf16Stack, 0, (utf16Len + 1) * sizeof(unsigned int));
+            } else {
+                utf16ToUtf8 = calloc(utf16Len + 1, sizeof(unsigned int));
+                if (!utf16ToUtf8) {
+                    free(glyphs); CFRelease(line); if (baseCgFont) CFRelease(baseCgFont);
+                    return -1;
+                }
+                utf16Heap = YES;
+            }
+            NSUInteger byte = 0, wide = 0;
+            while (byte < text_len) {
+                const unsigned int start = (unsigned int)byte;
+                uint32_t cp;
+                if (!zenitCTDecodeStorage(text, text_len, &byte, &cp)) {
+                    if (utf16Heap) free(utf16ToUtf8);
+                    free(glyphs); CFRelease(line);
+                    if (baseCgFont) CFRelease(baseCgFont);
+                    return -1;
+                }
+                utf16ToUtf8[wide++] = start;
+                if (cp > 0xFFFF) utf16ToUtf8[wide++] = start;
+            }
+            utf16ToUtf8[wide] = text_len;
+        }
 
         // Extract glyph info from all runs
         unsigned int glyphIdx = 0;
         float pen_x = 0.0f;
+        CGGlyph stackGlyphs[128];
+        CGPoint stackPositions[128];
+        CGSize stackAdvances[128];
+        CFIndex stackIndices[128];
         for (CFIndex r = 0; r < runCount; r++) {
             CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(runs, r);
             CFIndex count = CTRunGetGlyphCount(run);
@@ -1136,7 +1226,7 @@ int coretext_shape_text(
             CFDictionaryRef runAttrs = CTRunGetAttributes(run);
             CTFontRef runFont = (CTFontRef)CFDictionaryGetValue(runAttrs, kCTFontAttributeName);
             int isFallbackFont = 0;
-            if (runFont) {
+            if (runFont && runFont != font) {
                 // Don't use raw pointer inequality here:
                 // CT may materialize equivalent CTFont instances per run,
                 // especially after deriving fonts at fractional sizes.
@@ -1150,30 +1240,74 @@ int coretext_shape_text(
                 }
             }
             int needsSyntheticItalic = 0;
-            if (synthetic_italic && isFallbackFont && runFont) {
-                // Check fallback fonts (e.g., CJK fallback to PingFang SC) for synthetic italic.
-                // Primary font (e.g., Inter-Italic VF) already has italic glyphs; don't skew.
+            if (synthetic_italic && runFont) {
+                // Apply GPU synthetic italic skew whenever the run font lacks a real
+                // italic/oblique face — covers both CJK fallback fonts (PingFang SC)
+                // and primary families without italic variants (e.g., Monaco, bundled
+                // JetBrains Mono Regular / Fira Code), while never double-slanting
+                // true italic or oblique faces (e.g., Inter-Italic VF, Menlo-Italic).
                 CTFontSymbolicTraits runTraits = CTFontGetSymbolicTraits(runFont);
-                if (!(runTraits & kCTFontItalicTrait)) {
+                CGFloat slantAngle = CTFontGetSlantAngle(runFont);
+                if (!(runTraits & kCTFontItalicTrait) && fabs(slantAngle) <= 0.01) {
                     needsSyntheticItalic = 1;
                 }
             }
 
-            // Get glyph IDs
-            CGGlyph* runGlyphs = (CGGlyph*)malloc(count * sizeof(CGGlyph));
-            CTRunGetGlyphs(run, CFRangeMake(0, count), runGlyphs);
+            // Prefer CoreText zero-copy direct pointers; fall back to stack/heap copy only when NULL.
+            const CGGlyph* runGlyphs = CTRunGetGlyphsPtr(run);
+            CGGlyph* heapGlyphs = NULL;
+            if (!runGlyphs) {
+                CGGlyph* dst = count <= 128 ? stackGlyphs : (heapGlyphs = (CGGlyph*)malloc(count * sizeof(CGGlyph)));
+                if (dst) {
+                    CTRunGetGlyphs(run, CFRangeMake(0, count), dst);
+                    runGlyphs = dst;
+                }
+            }
 
-            // Get positions
-            CGPoint* positions = (CGPoint*)malloc(count * sizeof(CGPoint));
-            CTRunGetPositions(run, CFRangeMake(0, count), positions);
+            const CGPoint* positions = CTRunGetPositionsPtr(run);
+            CGPoint* heapPositions = NULL;
+            if (!positions) {
+                CGPoint* dst = count <= 128 ? stackPositions : (heapPositions = (CGPoint*)malloc(count * sizeof(CGPoint)));
+                if (dst) {
+                    CTRunGetPositions(run, CFRangeMake(0, count), dst);
+                    positions = dst;
+                }
+            }
 
-            // Get advances
-            CGSize* advances = (CGSize*)malloc(count * sizeof(CGSize));
-            CTRunGetAdvances(run, CFRangeMake(0, count), advances);
+            const CGSize* advances = CTRunGetAdvancesPtr(run);
+            CGSize* heapAdvances = NULL;
+            if (!advances) {
+                CGSize* dst = count <= 128 ? stackAdvances : (heapAdvances = (CGSize*)malloc(count * sizeof(CGSize)));
+                if (dst) {
+                    CTRunGetAdvances(run, CFRangeMake(0, count), dst);
+                    advances = dst;
+                }
+            }
 
-            // Get string indices (for cluster mapping)
-            CFIndex* indices = (CFIndex*)malloc(count * sizeof(CFIndex));
-            CTRunGetStringIndices(run, CFRangeMake(0, count), indices);
+            const CFIndex* indices = CTRunGetStringIndicesPtr(run);
+            CFIndex* heapIndices = NULL;
+            if (!indices) {
+                CFIndex* dst = count <= 128 ? stackIndices : (heapIndices = (CFIndex*)malloc(count * sizeof(CFIndex)));
+                if (dst) {
+                    CTRunGetStringIndices(run, CFRangeMake(0, count), dst);
+                    indices = dst;
+                }
+            }
+
+            if (!runGlyphs || !positions || !advances || !indices) {
+                if (heapGlyphs) free(heapGlyphs);
+                if (heapPositions) free(heapPositions);
+                if (heapAdvances) free(heapAdvances);
+                if (heapIndices) free(heapIndices);
+                for (unsigned int k = 0; k < glyphIdx; k++) {
+                    if (glyphs[k].fallback_font_ref) CFRelease((CFTypeRef)glyphs[k].fallback_font_ref);
+                }
+                if (baseCgFont) CFRelease(baseCgFont);
+                if (utf16Heap) free(utf16ToUtf8);
+                free(glyphs);
+                CFRelease(line);
+                return -1;
+            }
 
             for (CFIndex i = 0; i < count && glyphIdx < totalGlyphs; i++) {
                 glyphs[glyphIdx].glyph_index = (unsigned int)runGlyphs[i];
@@ -1205,14 +1339,14 @@ int coretext_shape_text(
                 pen_x += (float)advances[i].width;
             }
 
-            free(runGlyphs);
-            free(positions);
-            free(advances);
-            free(indices);
+            if (heapGlyphs) free(heapGlyphs);
+            if (heapPositions) free(heapPositions);
+            if (heapAdvances) free(heapAdvances);
+            if (heapIndices) free(heapIndices);
         }
         if (baseCgFont) CFRelease(baseCgFont);
 
-        if (utf16ToUtf8) free(utf16ToUtf8);
+        if (utf16Heap) free(utf16ToUtf8);
         CFRelease(line);
 
         *out_glyphs = glyphs;

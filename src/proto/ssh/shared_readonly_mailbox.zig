@@ -3,6 +3,7 @@ const std = @import("std");
 const ssh = @import("session.zig");
 pub const readonly = @import("sftp_readonly.zig");
 const clock = @import("../../platform/realtime.zig");
+const UnfairMutex = @import("../../host/unfair_mutex.zig").UnfairMutex;
 pub const Provider = struct {
     context: *anyopaque,
     attach: *const fn (*anyopaque, readonly.EndpointRef, readonly.OperationKey) anyerror!*Mailbox,
@@ -31,7 +32,7 @@ pub const Mailbox = struct {
     allocator: std.mem.Allocator,
     endpoint: readonly.EndpointRef,
     key: readonly.OperationKey,
-    mutex: std.atomic.Value(bool) = .init(false),
+    mutex: UnfairMutex = .unlocked,
     work: ?*Work = null,
     startup: ?readonly.OwnedResult = null,
     initialized: bool = false,
@@ -56,10 +57,10 @@ pub const Mailbox = struct {
         return self;
     }
     fn lock(self: *Mailbox) void {
-        while (self.mutex.swap(true, .acquire)) std.atomic.spinLoopHint();
+        self.mutex.lock();
     }
     fn unlock(self: *Mailbox) void {
-        self.mutex.store(false, .release);
+        self.mutex.unlock();
     }
     pub fn submit(self: *Mailbox, key: readonly.OperationKey, request: readonly.Request) !void {
         self.lock();
@@ -187,26 +188,34 @@ pub const Mailbox = struct {
             return false;
         }
         const w = self.work orelse return false;
-        if (!w.retry and w.phase != .close and w.phase != .done and (w.cancel or clock.monotonicNs() >= w.deadline)) {
-            w.result.value.body = if (w.cancel) .cancelled else .{ .failure = .timeout };
-            w.phase = .close;
-        }
-        if (w.phase == .directory and self.results.items.len >= 32) return false;
-        self.advance(w, session) catch |err| {
-            if (err == error.WouldBlock) {
-                w.retry = true;
-                return true;
+        const step_deadline = clock.monotonicNs() + 2 * std.time.ns_per_ms;
+        var budget: usize = 0;
+        while (budget < 256) : (budget += 1) {
+            if (!w.retry and w.phase != .close and w.phase != .done and (w.cancel or clock.monotonicNs() >= w.deadline)) {
+                w.result.value.body = if (w.cancel) .cancelled else .{ .failure = .timeout };
+                w.phase = .close;
             }
-            if (err == error.ChannelOpenBusy) {
+            if (w.phase == .directory and self.results.items.len >= 32) return false;
+            self.advance(w, session) catch |err| {
+                if (err == error.WouldBlock) {
+                    w.retry = true;
+                    return true;
+                }
+                if (err == error.ChannelOpenBusy) {
+                    w.retry = false;
+                    return false;
+                }
                 w.retry = false;
+                w.result.value.body = .{ .failure = readonly.classify(err) };
+                w.phase = if (w.handle != null) .close else .done;
+            };
+            w.retry = false;
+            if (w.phase == .done) {
+                self.finish(w);
                 return false;
             }
-            w.retry = false;
-            w.result.value.body = .{ .failure = readonly.classify(err) };
-            w.phase = if (w.handle != null) .close else .done;
-        };
-        w.retry = false;
-        if (w.phase == .done) self.finish(w);
+            if (clock.monotonicNs() >= step_deadline) return false;
+        }
         return false;
     }
     fn advance(self: *Mailbox, w: *Work, session: *ssh.Session) !void {
@@ -250,7 +259,7 @@ pub const Mailbox = struct {
                 w.phase = .read;
             },
             .read => {
-                const n = try w.handle.?.read(w.bytes[w.used..][0..@min(w.bytes.len - w.used, 4096)]);
+                const n = try w.handle.?.read(w.bytes[w.used..][0..@min(w.bytes.len - w.used, 32 * 1024)]);
                 w.used += n;
                 if (n == 0 or w.used == w.bytes.len) w.phase = .after;
             },

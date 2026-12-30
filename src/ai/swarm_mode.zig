@@ -16,11 +16,23 @@ pub const Session = struct {
     last_auto_upgrade: bool = false,
 };
 
-/// 信号词（任一命中即开启判定，不足以单独升级）。
-const signal_words = [_][]const u8{ "并行", "同时", "各自", "分别", "另开", "顺便" };
+/// 信号词（任一命中即开启判定，不足以单独升级；支持中英文）。
+const signal_words = [_][]const u8{
+    "并行", "同时", "各自", "分别", "另开", "顺便",
+    "in parallel", "concurrently", "simultaneously", "separately", "side by side", "each host", "all hosts", "for each",
+};
+
+const explain_only_phrases = [_][]const u8{
+    "解释一下", "解释给我", "什么意思", "含义是什么", "explain what", "what does this error mean",
+};
 
 pub fn hasSignal(text: []const u8) bool {
-    for (signal_words) |word| if (std.mem.indexOf(u8, text, word) != null) return true;
+    for (explain_only_phrases) |phrase| {
+        if (std.ascii.findIgnoreCase(text, phrase) != null) return false;
+    }
+    for (signal_words) |word| {
+        if (std.ascii.findIgnoreCase(text, word) != null) return true;
+    }
     return false;
 }
 

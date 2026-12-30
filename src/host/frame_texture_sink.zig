@@ -151,39 +151,60 @@ pub const Sink = struct {
         self.entries[write % capacity] = frame;
         self.write.store(write +% 1, .release);
     }
-    /// Processes at most the bounded queue. Old generations and revisions are
-    /// freed on the main thread; they never update an unrelated texture.
+    /// Processes at most the bounded queue, coalescing superseded queued frames
+    /// so at most one GPU texture upload runs per drain pass. Old generations
+    /// and revisions are freed on the main thread; they never update an unrelated texture.
     pub fn drain(self: *Sink) !bool {
         try self.requireMain();
-        var changed = false;
-        while (self.take()) |value| {
+        var latest: ?Frame = null;
+        defer if (latest) |*frame| frame.deinit();
+        var taken: usize = 0;
+        while (taken < capacity) : (taken += 1) {
+            const value = self.take() orelse break;
             var frame = value;
-            defer frame.deinit();
-            if (!self.accepting.load(.acquire) or !frame.owner.eql(self.owner) or frame.revision <= self.revision or frame.frame_generation < self.newest_generation.load(.acquire)) continue;
-            try frame.validate(self.owner, self.limits, self.budget, .queued);
-            frame.allocation.?.state = .uploading;
-            if (self.texture == null or self.width != frame.width or self.height != frame.height) {
-                var reservation: ?budget_api.Reservation = if (self.budget) |budget| try budget.reserve(self.owner, frame.rgba.len, .gpu_texture) else null;
-                errdefer if (reservation) |*value_reservation| value_reservation.release();
-                if (reservation) |value_reservation| try value_reservation.validate(self.owner, .gpu_texture, try self.limits.byteLength(frame.width, frame.height), null);
-                const next = try self.backend.create(self.backend.context, frame.width, frame.height);
-                errdefer self.backend.release(self.backend.context, next);
-                try self.backend.update(self.backend.context, next, frame.rgba);
-                if (self.texture) |old| self.backend.release(self.backend.context, old);
-                if (self.texture_reservation) |*old| old.release();
-                self.texture = next;
-                self.texture_reservation = reservation;
-                self.width = frame.width;
-                self.height = frame.height;
-            } else {
-                if (self.texture_reservation) |reservation| try reservation.validate(self.owner, .gpu_texture, frame.rgba.len, null);
-                try self.backend.update(self.backend.context, self.texture.?, frame.rgba);
+            if (!self.accepting.load(.acquire) or !frame.owner.eql(self.owner) or frame.revision <= self.revision or frame.frame_generation < self.newest_generation.load(.acquire)) {
+                frame.deinit();
+                continue;
             }
-            self.revision = frame.revision;
-            self.frame_generation = frame.frame_generation;
-            changed = true;
+            frame.validate(self.owner, self.limits, self.budget, .queued) catch |err| {
+                frame.deinit();
+                return err;
+            };
+            if (latest) |*prev| {
+                if (frame.frame_generation < prev.frame_generation or (frame.frame_generation == prev.frame_generation and frame.revision <= prev.revision)) {
+                    frame.deinit();
+                    continue;
+                }
+                prev.deinit();
+            }
+            latest = frame;
         }
-        return changed;
+        if (!self.accepting.load(.acquire)) return false;
+        const value = latest orelse return false;
+        latest = null;
+        var frame = value;
+        defer frame.deinit();
+        frame.allocation.?.state = .uploading;
+        if (self.texture == null or self.width != frame.width or self.height != frame.height) {
+            var reservation: ?budget_api.Reservation = if (self.budget) |budget| try budget.reserve(self.owner, frame.rgba.len, .gpu_texture) else null;
+            errdefer if (reservation) |*value_reservation| value_reservation.release();
+            if (reservation) |value_reservation| try value_reservation.validate(self.owner, .gpu_texture, try self.limits.byteLength(frame.width, frame.height), null);
+            const next = try self.backend.create(self.backend.context, frame.width, frame.height);
+            errdefer self.backend.release(self.backend.context, next);
+            try self.backend.update(self.backend.context, next, frame.rgba);
+            if (self.texture) |old| self.backend.release(self.backend.context, old);
+            if (self.texture_reservation) |*old| old.release();
+            self.texture = next;
+            self.texture_reservation = reservation;
+            self.width = frame.width;
+            self.height = frame.height;
+        } else {
+            if (self.texture_reservation) |reservation| try reservation.validate(self.owner, .gpu_texture, frame.rgba.len, null);
+            try self.backend.update(self.backend.context, self.texture.?, frame.rgba);
+        }
+        self.revision = frame.revision;
+        self.frame_generation = frame.frame_generation;
+        return true;
     }
     /// Revoke input/stop producer first, then join it, then close this sink.
     pub fn stop(self: *Sink) void {

@@ -1,8 +1,10 @@
 //! Authorized queries over immutable captures of committed notes.
 const std = @import("std");
 const model = @import("model.zig");
+const local_files = @import("local_files.zig");
 const storage = @import("store.zig");
 const assets = @import("assets.zig");
+const casefold = @import("markdown_casefold.zig");
 const Allocator = std.mem.Allocator;
 pub const CancelToken = @import("../../ai/provider.zig").CancelToken;
 pub const Access = storage.QueryAccess;
@@ -147,12 +149,15 @@ pub const CreateArgs = struct {
     body_md: []const u8 = "",
 };
 
+pub const UpdateMode = enum { replace, append };
+
 pub const UpdateArgs = struct {
     library_id: model.LibraryId,
     note_id: model.NoteId,
     expected_revision: u64,
     title: []const u8,
     body_md: []const u8,
+    mode: UpdateMode = .replace,
 };
 
 /// Mutation acknowledgements deliberately contain no document content. Once
@@ -247,11 +252,18 @@ pub const Queries = struct {
         for (page, matches.items[offset..end]) |*hit, match| {
             const note = match.note;
             const range = excerptRange(note.body_md, match.match.body_position);
+            const hit_path = if (local_files.isLocalLibrary(note.library_id)) blk: {
+                const disk_path = self.store.resolveLocalFilePath(work, note.id) catch note.title;
+                const pair = try a.alloc([]const u8, 2);
+                pair[0] = try a.dupe(u8, local_files.library_name);
+                pair[1] = try a.dupe(u8, disk_path);
+                break :blk pair;
+            } else try copyPath(a, match.path);
             hit.* = .{
                 .library_id = note.library_id,
                 .note_id = note.id,
                 .title = try a.dupe(u8, note.title),
-                .path = try copyPath(a, match.path),
+                .path = hit_path,
                 .revision = note.revision,
                 .start_byte = range.start_byte,
                 .end_byte = range.end_byte,
@@ -288,11 +300,18 @@ pub const Queries = struct {
             const entry = try seen.getOrPut(work, asset);
             if (!entry.found_existing) try refs.append(a, try a.dupe(u8, asset));
         }
+        const read_path = if (local_files.isLocalLibrary(captured.library.id)) blk: {
+            const disk_path = self.store.resolveLocalFilePath(work, note.id) catch note.title;
+            const pair = try a.alloc([]const u8, 2);
+            pair[0] = try a.dupe(u8, local_files.library_name);
+            pair[1] = try a.dupe(u8, disk_path);
+            break :blk pair;
+        } else try copyPath(a, pathOf(captured.library, note.folder_id));
         const value: ReadResult = .{
             .library_id = note.library_id,
             .note_id = note.id,
             .title = try a.dupe(u8, note.title),
-            .path = try copyPath(a, pathOf(captured.library, note.folder_id)),
+            .path = read_path,
             .revision = note.revision,
             .ai_writable = captured.library.ai_readable and captured.library.ai_writable and !note.read_only,
             .read_only = note.read_only,
@@ -312,7 +331,9 @@ pub const Queries = struct {
         const captured = try self.locate(a, access, args.note_id, cancel);
         const note = captured.notes[0];
         try requireRevision(note, args.expected_revision);
-        if (!assets.isReferenced(note.body_md, args.asset_ref)) return error.Unavailable;
+        if (local_files.isLocalLibrary(note.library_id)) {
+            if (std.mem.indexOf(u8, note.body_md, args.asset_ref) == null) return error.Unavailable;
+        } else if (!assets.isReferenced(note.body_md, args.asset_ref)) return error.Unavailable;
         const guard = try documentGuard(a, access, captured.fence, note.key());
         const value: PreparedImage = .{ .key = note.key(), .body_md = note.body_md, .asset_ref = try a.dupe(u8, args.asset_ref) };
         try self.revalidate(access, guard, cancel);
@@ -354,7 +375,7 @@ pub const Queries = struct {
 
     pub fn update(self: Queries, args: UpdateArgs, cancel: ?*const CancelToken) !WriteResult {
         if (!args.library_id.valid() or !args.note_id.valid() or args.expected_revision == 0) return error.InvalidArguments;
-        const receipt = try self.store.updateAssistantNote(.{ .library_id = args.library_id, .note_id = args.note_id }, args.expected_revision, .{ .title = args.title, .body_md = args.body_md }, cancel);
+        const receipt = try self.store.updateAssistantNote(.{ .library_id = args.library_id, .note_id = args.note_id }, args.expected_revision, .{ .title = args.title, .body_md = args.body_md, .append = args.mode == .append }, cancel);
         return .{ .library_id = receipt.key.library_id, .note_id = receipt.key.note_id, .revision = receipt.revision };
     }
 
@@ -496,7 +517,7 @@ fn idLess(lhs: anytype, rhs: @TypeOf(lhs)) bool {
 }
 
 const Path = struct {
-    parts: [3][]const u8,
+    parts: [model.max_folder_depth + 1][]const u8,
     len: usize,
 
     fn slice(self: *const Path) []const []const u8 {
@@ -505,18 +526,20 @@ const Path = struct {
 };
 
 fn pathOf(library: model.Library, folder_id: ?model.FolderId) Path {
-    var path: Path = .{ .parts = .{ library.name, "", "" }, .len = 1 };
-    if (folder_id) |id| {
-        const folder = library.folders[library.folderIndex(id).?];
-        if (folder.parent_id) |parent| {
-            path.parts[1] = library.folders[library.folderIndex(parent).?].name;
-            path.parts[2] = folder.name;
-            path.len = 3;
-        } else {
-            path.parts[1] = folder.name;
-            path.len = 2;
-        }
+    var path: Path = .{ .parts = undefined, .len = 1 };
+    path.parts[0] = library.name;
+    var cursor = folder_id;
+    var depth: usize = 0;
+    while (cursor) |id| {
+        if (1 + depth >= path.parts.len) break;
+        const idx = library.folderIndex(id) orelse break;
+        const folder = library.folders[idx];
+        path.parts[1 + depth] = folder.name;
+        depth += 1;
+        cursor = folder.parent_id;
     }
+    std.mem.reverse([]const u8, path.parts[1 .. 1 + depth]);
+    path.len = 1 + depth;
     return path;
 }
 
@@ -538,17 +561,17 @@ const Ranked = struct {
 };
 
 fn rank(note: model.Note, path: []const []const u8, query: []const u8, cancel: ?*const CancelToken) !?Match {
-    if (std.ascii.eqlIgnoreCase(note.title, query)) return .{ .quality = .title_exact };
+    if (unicodeEqlIgnoreCase(note.title, query)) return .{ .quality = .title_exact };
     var terms = std.mem.tokenizeAny(u8, query, whitespace);
     var match: Match = .{ .quality = .title };
     while (terms.next()) |term| {
         try checkCancel(cancel);
-        if (std.ascii.findIgnoreCase(note.title, term) != null) continue;
+        if (unicodeFindIgnoreCase(note.title, term) != null) continue;
         if (pathContains(path, term)) {
             if (match.quality == .title) match.quality = .path;
             continue;
         }
-        const position = std.ascii.findIgnoreCase(note.body_md, term) orelse return null;
+        const position = unicodeFindIgnoreCase(note.body_md, term) orelse return null;
         match.quality = .body;
         match.body_position = @min(match.body_position orelse position, position);
     }
@@ -556,8 +579,83 @@ fn rank(note: model.Note, path: []const []const u8, query: []const u8, cancel: ?
 }
 
 fn pathContains(path: []const []const u8, term: []const u8) bool {
-    for (path) |part| if (std.ascii.findIgnoreCase(part, term) != null) return true;
+    for (path) |part| if (unicodeFindIgnoreCase(part, term) != null) return true;
     return false;
+}
+
+fn isAsciiSlice(text: []const u8) bool {
+    for (text) |byte| if (byte >= 0x80) return false;
+    return true;
+}
+
+const FoldIter = struct {
+    it: std.unicode.Utf8Iterator,
+    buf: [3]u21 = .{ 0, 0, 0 },
+    idx: usize = 0,
+    len: usize = 0,
+
+    fn init(text: []const u8) ?FoldIter {
+        const view = std.unicode.Utf8View.init(text) catch return null;
+        return .{ .it = view.iterator() };
+    }
+
+    fn fromValidated(text: []const u8) FoldIter {
+        return .{ .it = std.unicode.Utf8View.initUnchecked(text).iterator() };
+    }
+
+    fn next(self: *FoldIter) ?u21 {
+        if (self.idx < self.len) {
+            const cp = self.buf[self.idx];
+            self.idx += 1;
+            return cp;
+        }
+        const raw = self.it.nextCodepoint() orelse return null;
+        const folded = casefold.fold(raw);
+        self.buf = folded.points;
+        self.len = folded.len;
+        self.idx = 1;
+        return self.buf[0];
+    }
+};
+
+fn unicodeEqlIgnoreCase(a: []const u8, b: []const u8) bool {
+    if (isAsciiSlice(a) and isAsciiSlice(b)) return std.ascii.eqlIgnoreCase(a, b);
+    var ia = FoldIter.init(a) orelse return std.ascii.eqlIgnoreCase(a, b);
+    var ib = FoldIter.init(b) orelse return std.ascii.eqlIgnoreCase(a, b);
+    while (true) {
+        const ca = ia.next();
+        const cb = ib.next();
+        if (ca == null and cb == null) return true;
+        if (ca == null or cb == null or ca.? != cb.?) return false;
+    }
+}
+
+fn unicodeFindIgnoreCase(haystack: []const u8, needle: []const u8) ?usize {
+    if (needle.len == 0) return 0;
+    if (isAsciiSlice(needle) and isAsciiSlice(haystack)) return std.ascii.findIgnoreCase(haystack, needle);
+    var needle_folded: [max_query_bytes * 3]u21 = undefined;
+    var needle_len: usize = 0;
+    var nit = FoldIter.init(needle) orelse return std.ascii.findIgnoreCase(haystack, needle);
+    while (nit.next()) |cp| {
+        if (needle_len >= needle_folded.len) return std.ascii.findIgnoreCase(haystack, needle);
+        needle_folded[needle_len] = cp;
+        needle_len += 1;
+    }
+    if (needle_len == 0) return 0;
+    const hview = std.unicode.Utf8View.init(haystack) catch return std.ascii.findIgnoreCase(haystack, needle);
+    var outer = hview.iterator();
+    while (true) {
+        const start_byte = outer.i;
+        if (outer.nextCodepoint() == null) break;
+        var probe = FoldIter.fromValidated(haystack[start_byte..]);
+        var matched: usize = 0;
+        while (matched < needle_len) : (matched += 1) {
+            const cp = probe.next() orelse break;
+            if (cp != needle_folded[matched]) break;
+        }
+        if (matched == needle_len) return start_byte;
+    }
+    return null;
 }
 
 fn lessMatch(_: void, lhs: Ranked, rhs: Ranked) bool {
@@ -580,4 +678,13 @@ fn previousBoundary(text: []const u8, end: usize) usize {
 fn excerptRange(body: []const u8, position: ?usize) Range {
     const start = previousBoundary(body, (position orelse 0) -| excerpt_context);
     return .{ .start_byte = start, .end_byte = previousBoundary(body, start + @min(body.len - start, excerpt_bytes)) };
+}
+
+test "notes unicode casefold search matches non-ASCII case variants" {
+    try std.testing.expect(unicodeEqlIgnoreCase("Éclair", "éclair"));
+    try std.testing.expect(unicodeEqlIgnoreCase("Straße", "STRASSE"));
+    try std.testing.expect(unicodeFindIgnoreCase("Recipe for Éclair au chocolat", "éclair") != null);
+    try std.testing.expect(unicodeFindIgnoreCase("Hauptstraße 12", "strasse") != null);
+    try std.testing.expect(unicodeFindIgnoreCase("Greek Ωmega value", "ωmega") != null);
+    try std.testing.expect(unicodeFindIgnoreCase("中文笔记标题", "笔记") != null);
 }

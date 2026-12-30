@@ -7,6 +7,7 @@ const ServiceHandle = @import("../../host/session_host.zig").ServiceHandle;
 const operation = @import("../../host/operation.zig");
 const c = @import("generated_ssh_channel");
 const sc = @import("generated_ssh_session");
+const Wakeup = @import("../../platform/wakeup.zig").Wakeup;
 
 /// One mailbox attached to the existing Session IO owner, never another SSH
 /// thread. Public submission/poll/cancel perform no native calls. step() owns
@@ -20,6 +21,7 @@ pub const SshExecBridge = struct {
     mutex: std.atomic.Value(bool) = .init(false),
     close_requested: std.atomic.Value(bool) = .init(false),
     io_owner: ?std.Thread.Id = null,
+    wakeup: ?*const Wakeup = null,
     binding: ?ServiceHandle = null,
     next_call_id: u64 = 1,
     exhausted: bool = false,
@@ -109,12 +111,14 @@ pub const SshExecBridge = struct {
         if (!diagnostic_call) {
             if (call_id == std.math.maxInt(u64) - 1) self.exhausted = true else self.next_call_id = call_id + 1;
         }
+        if (self.wakeup) |w| w.notify();
         return .{ .ptr = item };
     }
 
     pub fn abortHandle(handle: bridge.ExecHandle) void {
         const item: *Command = @ptrCast(@alignCast(handle.ptr));
         item.cancel_requested.store(true, .release);
+        if (item.owner.wakeup) |w| w.notify();
     }
     pub fn pollHandle(handle: bridge.ExecHandle) ?bridge.ExecResult {
         const item: *Command = @ptrCast(@alignCast(handle.ptr));
@@ -167,6 +171,7 @@ pub const SshExecBridge = struct {
     /// stops polling. A missing peer close acknowledgement is not released.
     pub fn close(self: *SshExecBridge) void {
         self.close_requested.store(true, .release);
+        if (self.wakeup) |w| w.notify();
     }
     pub fn closeReceipt(self: *SshExecBridge) ssh.ReleaseReceipt {
         self.close();
@@ -332,10 +337,12 @@ pub const SshExecBridge = struct {
             errdefer stdout.deinit(allocator);
             var stderr: std.ArrayList(u8) = .empty;
             errdefer stderr.deinit(allocator);
-            // All bounded capture storage exists before an exec packet can be
-            // sent; OOM cannot lose bookkeeping for an already running command.
-            try stdout.ensureTotalCapacity(allocator, opts.capture_cap);
-            try stderr.ensureTotalCapacity(allocator, opts.capture_cap);
+            // Lazy initial capture capacity avoids eager 16-32 MiB allocation
+            // on every exec call; drain() grows on demand up to cap and falls
+            // back to truncation on OOM without losing call bookkeeping.
+            const initial_cap = @min(opts.capture_cap, 4096);
+            try stdout.ensureTotalCapacity(allocator, initial_cap);
+            try stderr.ensureTotalCapacity(allocator, initial_cap);
             return .{ .owner = owner, .call_id = call_id, .key = key, .binding = binding, .command = command, .wire_command = wire, .cwd = cwd, .stdin = input, .cap = opts.capture_cap, .timeout_ms = opts.timeout_ms, .started_ms = accepted_ms, .stdout = stdout, .stderr = stderr };
         }
         fn terminal(self: *const Command) bool {
@@ -374,6 +381,9 @@ pub const SshExecBridge = struct {
         fn requestAllowed(self: *Command) bool {
             self.checkStop();
             return self.state == .requesting;
+        }
+        fn shouldDrain(self: *const Command) bool {
+            return !self.terminal();
         }
         fn step(self: *Command) void {
             const session = self.owner.session;
@@ -428,9 +438,14 @@ pub const SshExecBridge = struct {
             }
             if (self.state == .running or self.state == .closing) {
                 if (self.state == .running) self.sendInput();
-                self.drain() catch {
-                    if (!self.terminal()) self.stop(.failed, "ChannelReadFailed");
-                };
+                // Once terminal (e.g. cancelled/timed_out while closing),
+                // pollHandle() may already have returned borrowed stdout/stderr
+                // slices after unlocking. Never reallocate them after terminal().
+                if (self.shouldDrain()) {
+                    self.drain() catch {
+                        if (!self.terminal()) self.stop(.failed, "ChannelReadFailed");
+                    };
+                }
                 self.captureExit();
                 if (self.state == .running and c.zw_libssh2_channel_eof(self.channel.?.handle) != 0) {
                     self.state = .closing;
@@ -461,7 +476,7 @@ pub const SshExecBridge = struct {
             if (rc < 0) self.stop(.failed, "StdinEofFailed") else if (rc == 0) self.stdin_eof = true;
         }
         fn drain(self: *Command) !void {
-            var buffer: [4096]u8 = undefined;
+            var buffer: [32 * 1024]u8 = undefined;
             for (0..2) |stream| {
                 for (0..8) |_| {
                     const count = if (stream == 0) c.zw_libssh2_channel_read(self.channel.?.handle, &buffer, buffer.len) else c.zw_libssh2_channel_read_stderr(self.channel.?.handle, &buffer, buffer.len);
@@ -474,7 +489,12 @@ pub const SshExecBridge = struct {
                     if (stream == 0) self.stdout_bytes +|= size else self.stderr_bytes +|= size;
                     const keep = @min(size, self.cap - self.stdout.items.len - self.stderr.items.len);
                     const destination = if (stream == 0) &self.stdout else &self.stderr;
-                    destination.appendSliceAssumeCapacity(buffer[0..keep]);
+                    if (keep > 0) {
+                        destination.appendSlice(self.owner.allocator, buffer[0..keep]) catch {
+                            self.truncated = true;
+                            continue;
+                        };
+                    }
                     if (keep < size) self.truncated = true;
                 }
             }
@@ -672,4 +692,33 @@ test "OS diagnostic does not consume caller exec call IDs" {
     try std.testing.expectEqual(@as(u64, 1), mailbox.next_call_id);
     _ = try mailbox.exec("printf first-user-command", .{ .call_id = 1 });
     try std.testing.expectEqual(@as(u64, 2), mailbox.next_call_id);
+}
+
+test "ssh exec freezes capture draining once terminal while keeping EOF closing drainable" {
+    var session: Session = .{ .state = .active };
+    var mailbox = SshExecBridge.init(&session, std.testing.allocator);
+    defer mailbox.deinitLocal();
+    const h = try mailbox.exec("printf ok", .{ .call_id = 1 });
+    const item: *SshExecBridge.Command = @ptrCast(@alignCast(h.ptr));
+    item.state = .running;
+    item.status = .running;
+    try item.stdout.appendSlice(std.testing.allocator, "partial");
+    try std.testing.expect(item.shouldDrain());
+    try std.testing.expect(SshExecBridge.pollHandle(h) == null);
+
+    // Normal peer EOF moves to .closing while still non-terminal: draining stays enabled.
+    item.state = .closing;
+    try std.testing.expect(!item.terminal());
+    try std.testing.expect(item.shouldDrain());
+
+    // Cancel while closing makes terminal() true: pollHandle exposes stdout, so draining stops.
+    const ptr_before = item.stdout.items.ptr;
+    item.stop(.cancelled, null);
+    try std.testing.expect(item.state == .closing);
+    try std.testing.expect(item.terminal());
+    try std.testing.expect(!item.shouldDrain());
+    const result = SshExecBridge.pollHandle(h).?;
+    try std.testing.expectEqual(bridge.Status.cancelled, result.status);
+    try std.testing.expectEqual(ptr_before, result.stdout.ptr);
+    try std.testing.expectEqualStrings("partial", result.stdout);
 }

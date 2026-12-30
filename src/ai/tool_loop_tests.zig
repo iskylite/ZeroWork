@@ -1710,3 +1710,90 @@ test "tool diagnostics distinguishes JSON syntax object type and missing search 
     }
     try std.testing.expect(!loop.uncertain);
 }
+
+test "tool call reliability loop suggests tool name derives request_key and keeps preflight errors non-uncertain" {
+    const tools = @import("plugin_tools.zig");
+    const execution = @import("host_execution.zig");
+    const identity = @import("../host/identity.zig");
+    const canonical = @import("canonical_arguments.zig");
+    const authority: tools.host.Context = .{ .conversation_id = identity.ConversationId.generate(), .task_id = identity.TaskId.generate(), .binding = .{ .group = 7 }, .binding_revision = 2, .grant_revision = 3 };
+    const empty_scope: scope_mod.Scope = .{ .owner = authority.binding, .members = .{} };
+    var table = try tools.RequestTable.initWithHost(a, empty_scope, &.{}, &.{}, authority, &.{execution.contributions[0]});
+    defer table.deinit();
+    const wire = try tools.providerDefinitions(&table, table.arena.allocator());
+    const HostStub = struct {
+        calls: usize = 0,
+        fn legacy(_: *anyopaque, _: loop_mod.Invocation, _: std.mem.Allocator, _: ?*provider.CancelToken) !loop_mod.Outcome {
+            return error.UnexpectedLegacyDispatch;
+        }
+        fn invoke(raw: *anyopaque, invocation: tools.host.Invocation, allocator: std.mem.Allocator, _: ?*provider.CancelToken) !tools.host.Result {
+            const self: *@This() = @ptrCast(@alignCast(raw));
+            self.calls += 1;
+            const rk = invocation.arguments.object.get("request_key").?.string;
+            try std.testing.expect(std.mem.startsWith(u8, rk, "zw:"));
+            try std.testing.expectEqualSlices(u8, &(try canonical.digest(allocator, invocation.arguments)), &invocation.canonical_arguments_hash);
+            if (self.calls == 2) return error.StaleReference;
+            const blocks = try allocator.alloc(tools.host.Block, 1);
+            blocks[0] = .{ .structured = try allocator.dupe(u8, "{\"state\":\"completed\"}") };
+            return .{ .status = .succeeded, .blocks = blocks, .receipt = .{ .conversation_id = invocation.context.conversation_id, .task_id = invocation.context.task_id, .operation_id = invocation.operation_id, .binding_revision = invocation.context.binding_revision } };
+        }
+    };
+    var stub: HostStub = .{};
+    const callbacks: loop_mod.Host = .{ .context = &stub, .execute = HostStub.legacy, .execute_host = HostStub.invoke };
+    var loop = loop_mod.Loop.init(a, empty_scope, 1, .{ .context_window = 100_000 });
+    defer loop.deinit();
+    try loop.start(.{ .model = "model", .system = "", .messages = &.{}, .tools = wire, .tool_table = &table });
+
+    // 1. Dotted internal name returns ToolNotInRequest with suggested_tool and does not abort or mark uncertain.
+    try loop.complete("", &.{.{ .id = "c-dot", .name = "host.run_in_terminal", .arguments = "{}" }}, callbacks, .{}, 1, null);
+    const dot_body = loop.records.items[0].result_body.?;
+    try std.testing.expect(std.mem.indexOf(u8, dot_body, "ToolNotInRequest") != null);
+    try std.testing.expect(std.mem.indexOf(u8, dot_body, "host__run_uin_uterminal") != null);
+    try std.testing.expect(!loop.uncertain);
+
+    // 2. Omitted request_key auto-derives and dispatches cleanly.
+    try loop.complete("", &.{.{ .id = "c-auto", .name = wire[0].name(), .arguments = "{\"session_ref\":\"s1:x\",\"command\":\"pwd\"}" }}, callbacks, .{}, 1, null);
+    try std.testing.expectEqual(.succeeded, loop.records.items[1].host_result.?.status);
+    try std.testing.expectEqual(@as(usize, 1), stub.calls);
+    try std.testing.expect(!loop.uncertain);
+
+    // 3. Unknown field includes allowed_fields and next_step hint.
+    try loop.complete("", &.{.{ .id = "c-extra", .name = wire[0].name(), .arguments = "{\"session_ref\":\"s1:x\",\"command\":\"pwd\",\"bogus\":1}" }}, callbacks, .{}, 1, null);
+    const extra_body = loop.records.items[2].result_body.?;
+    try std.testing.expect(std.mem.indexOf(u8, extra_body, "allowed_fields") != null);
+    try std.testing.expect(std.mem.indexOf(u8, extra_body, "next_step") != null);
+    try std.testing.expect(!loop.uncertain);
+
+    // 4. Preflight host error (StaleReference) on affecting tool stays rejected and does NOT set loop.uncertain.
+    try loop.complete("", &.{.{ .id = "c-stale", .name = wire[0].name(), .arguments = "{\"session_ref\":\"s1:old\",\"command\":\"pwd\"}" }}, callbacks, .{}, 1, null);
+    const stale_body = loop.records.items[3].result_body.?;
+    try std.testing.expect(std.mem.indexOf(u8, stale_body, "\"status\":\"rejected\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, stale_body, "StaleReference") != null);
+    try std.testing.expect(std.mem.indexOf(u8, stale_body, "\"side_effect_started\":false") != null);
+    try std.testing.expect(!loop.uncertain);
+
+    // 5. Subsequent affecting call still succeeds (not blocked by EarlierToolOutcomeUnknown), and nextRequest passes provider_http validation.
+    try loop.complete("", &.{.{ .id = "c-next", .name = wire[0].name(), .arguments = "{\"session_ref\":\"s1:x\",\"command\":\"ls\"}" }}, callbacks, .{}, 1, null);
+    try std.testing.expectEqual(.succeeded, loop.records.items[4].host_result.?.status);
+    try std.testing.expectEqual(@as(usize, 3), stub.calls);
+    try http.validateToolMessages(try loop.nextRequest());
+}
+
+test "microPruneOldToolOutputs preserves outcome_unknown status on oversized tool results" {
+    const filler = try a.alloc(u8, 5000);
+    defer a.free(filler);
+    @memset(filler, 'x');
+    const oversized = try std.fmt.allocPrint(a, "{{\"status\":\"outcome_unknown\",\"detail\":\"{s}\"}}", .{filler});
+    defer a.free(oversized);
+
+    const empty_scope: scope_mod.Scope = .{ .owner = .{ .group = 7 }, .members = .{} };
+    var loop = loop_mod.Loop.init(a, empty_scope, 1, .{ .context_window = 2000 });
+    defer loop.deinit();
+    const loop_arena = loop.arena.allocator();
+    try loop.messages.append(loop_arena, .{ .role = .tool, .tool_call_id = "call-1", .content = try loop_arena.dupe(u8, oversized) });
+    for (0..4) |_| try loop.messages.append(loop_arena, .{ .role = .user, .content = "ping" });
+
+    try std.testing.expect(try loop.microPruneOldToolOutputs());
+    try std.testing.expect(std.mem.indexOf(u8, loop.messages.items[0].content, "\"status\":\"outcome_unknown\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, loop.messages.items[0].content, "\"status\":\"failed\"") == null);
+}

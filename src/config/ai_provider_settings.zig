@@ -15,6 +15,7 @@ const DeleteDialog = @import("provider_delete_dialog.zig");
 pub const Hooks = struct {
     context: ?*anyopaque = null,
     overlay_owner: ?*ui.Node = null,
+    header_accessory: ?*ui.Node = null,
     changed: ?*const fn (*anyopaque) void = null,
     saving: ?*ui.Signal(bool) = null,
 };
@@ -40,6 +41,7 @@ pub const ProviderView = struct {
     editor_region: ?*ui.Node = null,
     error_text: []const u8 = "",
     error_node: ?*ui.Node = null,
+    header_action: ?*ui.Node = null,
     model_editor: ?*ModelEditor = null,
     discovery: Discovery = .{},
     model_test: Discovery = .{},
@@ -60,8 +62,7 @@ pub const ProviderView = struct {
     }
     pub fn mountWithHooks(cx: *ui.Cx, scope: *ui.Scope, controller: *Controller, hooks: Hooks) !*ProviderView {
         const self = try scope.allocator.create(ProviderView);
-        self.* = .{ .root = try ui.boxStyled(cx, S.column, .{}), .scope = scope, .cx = cx, .controller = controller, .hooks = hooks, .disabled = hooks.saving orelse try scope.createSignal(bool, controller.state() == .saving) };
-        @import("../ui/layer_materials.zig").card(self.root, .settings_card);
+        self.* = .{ .root = try ui.boxStyled(cx, S.sectionColumn, .{}), .scope = scope, .cx = cx, .controller = controller, .hooks = hooks, .disabled = hooks.saving orelse try scope.createSignal(bool, controller.state() == .saving) };
         self.root.meta.ownership.meta.test_id = "settings.ai.providers";
         try scope.onCleanup(ProviderView, self, cleanup);
         try self.rebuild();
@@ -70,6 +71,14 @@ pub const ProviderView = struct {
     }
     fn cleanup(self: *ProviderView) void {
         self.cx.removeAfterLayoutHook(self);
+        if (self.header_action) |node| {
+            if (node.parent) |parent| {
+                self.cx.invalidateReferencesTo(node);
+                self.cx.detachChild(parent, node);
+                self.cx.destroyDetached(node);
+            }
+            self.header_action = null;
+        }
         self.discovery.deinit();
         self.model_test.deinit();
         self.fields.deinit(self.scope.allocator);
@@ -252,11 +261,12 @@ pub const ProviderView = struct {
         action_click.* = .{ .view = self, .action = .add_provider, .provider = 0, .model = 0 };
         try action_scope.onCleanup(Click, action_click, Click.cleanup);
         var style = S.actionControl(false);
-        style.height = .{ .px = 30 };
-        style.font_size = 11.5;
-        style.gap = 6;
-        style.background = S.theme.states().control;
-        const button = try ui.widgets.Button(.{ .label = "新增服务提供方", .icon_asset = ui.icons.plus, .icon_size = @as(f32, 14), .a11y_label = "新增服务提供方", .disabled = self.disabled, .on_click = cx.on(Click, action_click, Click.run), .base_style = style, .hover_style = S.buttonHover() }).mount(action_scope, cx);
+        style.height = .{ .px = 28 };
+        style.padding = .{ .left = 12, .right = 12 };
+        style.font_size = 12;
+        style.gap = 5;
+        style.corner_radius = 14;
+        const button = try ui.widgets.Button(.{ .label = "添加服务", .icon_asset = ui.icons.plus, .icon_size = @as(f32, 13), .a11y_label = "新增服务提供方", .disabled = self.disabled, .on_click = cx.on(Click, action_click, Click.run), .base_style = style, .hover_style = S.buttonHover() }).mount(action_scope, cx);
         button.meta.ownership.meta.test_id = "settings.ai.add_provider";
         return button;
     }
@@ -265,6 +275,14 @@ pub const ProviderView = struct {
         self.editor_region = null;
         self.error_node = null;
         // Detach invokes blur; release interaction references while its scope is still alive.
+        if (self.header_action) |node| {
+            if (node.parent) |parent| {
+                self.cx.invalidateReferencesTo(node);
+                self.cx.detachChild(parent, node);
+                self.cx.destroyDetached(node);
+            }
+            self.header_action = null;
+        }
         for (self.root.children.items) |child| self.cx.invalidateReferencesTo(child);
         self.fields.clearRetainingCapacity();
         self.badges.clearRetainingCapacity();
@@ -281,25 +299,33 @@ pub const ProviderView = struct {
         }
         self.render_scope = try self.scope.childScope();
         const count = self.controller.model.value.ai.provider_count;
-        self.root.setStyleInline(self.cx.allocator, .{ .background = S.theme.settingsCard(), .border = .{ .radius = S.theme.radius.inset_card }, .gap = 0, .min_width = 0 });
-        const heading = try ui.box(self.cx, .{ .width = .fill(), .height = .{ .px = 64 }, .direction = .row, .padding = .{ .left = 16, .right = 16, .top = 16, .bottom = 10 }, .gap = 10, .align_items = .center, .flex_shrink = 0, .min_width = 0 }, .{});
-        try heading.appendChild(self.cx.allocator, try ui.iconTint(self.cx, ui.icons.sparkles, S.theme.current().accent_ink, .{ .width = .{ .px = 16 }, .height = .{ .px = 16 }, .flex_shrink = 0 }));
-        const description = try ui.box(self.cx, .{ .width = .fill(), .flex = 1, .direction = .column, .gap = 2, .min_width = 0 }, .{});
-        try description.appendChild(self.cx.allocator, try ui.text(self.cx, "服务提供方与模型", .{ .font_size = 13, .font_weight = 600, .line_height = 19.0 / 13.0, .color = S.theme.current().fg_1 }));
-        const hint = try ui.text(self.cx, "连接信息、可用模型与启用状态。", .{ .font_size = 11.5, .line_height = 17.0 / 11.5, .color = S.secondaryInk(), .text_overflow = .ellipsis });
-        hint.setStyleInline(self.cx.allocator, .{ .width = .fill(), .min_width = 0, .overflow_hidden = true });
-        try description.appendChild(self.cx.allocator, hint);
-        try heading.appendChild(self.cx.allocator, description);
-        try heading.appendChild(self.cx.allocator, try self.mountAddProviderAction(self.render_scope.?, self.cx));
+        var enabled_count: usize = 0;
+        for (self.controller.model.value.ai.providers[0..count]) |p| if (p.enabled) {
+            enabled_count += 1;
+        };
+        self.root.setStyleInline(self.cx.allocator, .{ .background = ui.Color.TRANSPARENT, .border = .{ .width = 0, .radius = 0 }, .gap = 12, .min_width = 0 });
+        const heading = try ui.box(self.cx, .{ .width = .fill(), .min_height = 22, .direction = .row, .padding = .{ .left = 6, .right = 4 }, .gap = 8, .align_items = .center, .flex_shrink = 0, .min_width = 0 }, .{});
+        try heading.appendChild(self.cx.allocator, try ui.text(self.cx, "服务提供方", .{ .font_size = 13, .font_weight = 700, .line_height = 18.0 / 13.0, .color = S.theme.current().fg_1 }));
+        var count_buf: [96]u8 = undefined;
+        const count_text = try std.fmt.bufPrint(&count_buf, "{d} 个服务 · {d} 个已启用", .{ count, enabled_count });
+        const hint = try ui.textStyled(self.cx, S.note, try controls.owned(self.render_scope.?, count_text));
+        hint.setStyleInline(self.cx.allocator, .{ .flex = 1, .min_width = 0, .overflow_hidden = true });
+        try heading.appendChild(self.cx.allocator, hint);
+        const add_action = try self.mountAddProviderAction(self.render_scope.?, self.cx);
+        if (self.hooks.header_accessory != null and self.controller.search_query.len == 0) {
+            try self.hooks.header_accessory.?.appendChild(self.cx.allocator, add_action);
+            self.header_action = add_action;
+        } else {
+            try heading.appendChild(self.cx.allocator, add_action);
+        }
         try self.root.appendChild(self.cx.allocator, heading);
-        const list = try ui.widgets.ScrollArea(.{ .direction = .vertical, .rubber_band_y = false }).mount(self.render_scope.?, self.cx);
-        list.container.setStyleInline(self.cx.allocator, .{ .width = .fill(), .height = .{ .fit = .{} }, .max_height = 450, .padding = .{ .left = 16, .right = 16, .bottom = 16 }, .min_width = 0, .flex_shrink = 0 });
-        list.container.meta.ownership.meta.test_id = "settings.ai.provider_list";
-        list.content.setStyleInline(self.cx.allocator, .{ .width = .fill(), .direction = .column, .gap = 6, .min_width = 0, .flex_shrink = 0 });
-        for (0..count) |i| try list.content.appendChild(self.cx.allocator, try self.providerCard(i));
-        try self.root.appendChild(self.cx.allocator, list.container);
+        const list_box = try ui.box(self.cx, .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .gap = 10, .min_width = 0, .flex_shrink = 0 }, .{});
+        list_box.meta.ownership.meta.test_id = "settings.ai.provider_list";
+        for (0..count) |i| try list_box.appendChild(self.cx.allocator, try self.providerCard(i));
+        try self.root.appendChild(self.cx.allocator, list_box);
         if (count == 0) {
-            const empty = try ui.box(self.cx, .{ .width = .fill(), .direction = .column, .align_items = .center, .padding = .{ .left = 20, .right = 20, .top = 32, .bottom = 32 }, .gap = 0, .flex_shrink = 0 }, .{});
+            const empty = try ui.box(self.cx, .{ .width = .fill(), .direction = .column, .align_items = .center, .padding = .{ .left = 20, .right = 20, .top = 32, .bottom = 32 }, .gap = 0, .background = S.theme.settingsCard(), .border = S.cardBorder(), .flex_shrink = 0 }, .{});
+            @import("../ui/layer_materials.zig").card(empty, .settings_card);
             empty.meta.ownership.meta.test_id = "settings.ai.providers.empty";
             try empty.appendChild(self.cx.allocator, try ui.iconTint(self.cx, ui.icons.sparkles, S.theme.current().fg_2, .{ .width = .{ .px = 24 }, .height = .{ .px = 24 }, .margin = .{ .bottom = 3 } }));
             const empty_title = try ui.text(self.cx, "添加你的第一个服务提供方", .{ .font_size = 12, .font_weight = 600, .line_height = 20.0 / 12.0, .color = S.theme.current().fg_1 });
@@ -316,6 +342,13 @@ pub const ProviderView = struct {
         self.error_node = try ui.textStyled(self.cx, S.errorNote, self.error_text);
         self.error_node.?.meta.ownership.meta.test_id = "settings.ai.provider_error";
         try self.root.appendChild(self.cx.allocator, self.error_node.?);
+        const foot_wrap = try ui.box(self.cx, .{ .width = .fill(), .padding = .{ .left = 8, .right = 8, .top = 0, .bottom = 2 }, .flex_shrink = 0 }, .{});
+        var foot_style = S.note(undefined);
+        foot_style.wrap = .word;
+        const foot = try ui.text(self.cx, if (@import("credential_store.zig").usesLocal()) "API Key 保存在本地应用数据中。" else "API Key 安全存储于 macOS 钥匙串。", foot_style);
+        S.theme.bindInk(foot, "fg_2");
+        try foot_wrap.appendChild(self.cx.allocator, foot);
+        try self.root.appendChild(self.cx.allocator, foot_wrap);
         self.refresh();
     }
     fn connectionSignature(p: config.AiProvider) u64 {
@@ -501,9 +534,9 @@ pub const ProviderView = struct {
         const p = self.controller.model.value.ai.providers[i];
         const open = self.controller.ai_fields.provider_open.get(i) orelse false;
         const result = try self.accordion(.provider, i, 0, displayName(p), open, 55, false);
-        @import("../ui/layer_materials.zig").card(result.item, .custom);
+        @import("../ui/layer_materials.zig").card(result.item, .settings_card);
         result.item.meta.ownership.meta.test_id = try self.id(i, null, "card");
-        result.item.setStyleInline(self.cx.allocator, .{ .position = .relative, .background = providerBackground(open), .border = .{ .radius = 8 }, .gap = 0, .flex_shrink = 0, .min_width = 0 });
+        result.item.setStyleInline(self.cx.allocator, .{ .position = .relative, .background = S.theme.settingsCard(), .border = S.cardBorder(), .gap = 0, .flex_shrink = 0, .min_width = 0 });
         result.header.setStyleInline(self.cx.allocator, .{ .height = .{ .px = 55 }, .padding = .{ .left = 12, .right = 122, .top = 10, .bottom = 10 }, .gap = 10, .min_width = 0, .border = .{ .width = 0, .radius = 8 } });
         try controls.bindHeaderInteraction(self.cx, self.render_scope.?, result.header);
         result.header.removeChild(result.title);
@@ -784,7 +817,7 @@ pub const ProviderView = struct {
         field.* = .{ .view = self, .address = address, .text = try scope.createText(initial, .{}), .input = undefined, .error_node = undefined };
         try scope.onCleanup(Field, field, Field.cleanup);
         field.input = try ui.widgets.Input(.{ .value = field.text, .input_type = @as(ui.widgets.InputType, if (address.field == .api_key) .password else .text), .placeholder = placeholder, .disabled = self.disabled, .on_change = self.cx.on(Field, field, Field.edit), .on_submit = self.cx.on(Field, field, Field.submit) }).mountResult(scope, self.cx);
-        @import("../ui/app_theme.zig").styleInput(field.input);
+        @import("../ui/app_theme.zig").styleSettingsInput(field.input);
         const input_style = S.providerInput(width, height);
         field.input.input_container.setStyleInline(self.cx.allocator, input_style);
         field.input.node.style.width = if (width > 0) .{ .px = width } else .fill();
@@ -1020,7 +1053,7 @@ const Field = struct {
         }
         self.error_node.setTextContent(self.view.cx.allocator, if (problem) |err| draft.problemText(err) else "") catch {};
         self.error_node.setDisplay(if (problem != null) .flex else .none);
-        S.theme.paintInputValidation(self.input, problem != null);
+        S.theme.paintSettingsInputValidation(self.input, problem != null);
     }
     fn edit(self: *Field, text: []const u8) void {
         if (self.view.disabled.peek()) return;
@@ -1078,7 +1111,7 @@ const Fold = struct {
         }
         self.open.set(value);
         if (self.kind == .provider) {
-            self.item.setStyle(self.view.cx.allocator, .background, providerBackground(value));
+            self.item.setStyle(self.view.cx.allocator, .background, S.theme.settingsCard());
             if (self.title.getText()) |old| {
                 var title = old;
                 title.font_weight = 600;
@@ -1109,9 +1142,20 @@ const Click = struct {
         var owned = runtime.Snapshot.init(self.view.scope.allocator, self.view.controller.model.value) catch return;
         defer owned.deinit();
         const p = &owned.value.ai.providers[self.provider];
+        const previous_default = defaultEndpointFor(p.kind);
         p.kind = selected_kind;
+        if (p.endpoint.len == 0 or std.mem.eql(u8, p.endpoint, previous_default)) {
+            p.endpoint = defaultEndpointFor(selected_kind);
+        }
         self.view.controller.editProviders(owned.value.ai) catch return;
         self.view.schedule();
+    }
+    fn defaultEndpointFor(k: config.ProviderKind) []const u8 {
+        return switch (k) {
+            .anthropic => "https://api.anthropic.com/v1/messages",
+            .openai_compat => "https://api.openai.com/v1/chat/completions",
+            .ollama => "http://127.0.0.1:11434/api/chat",
+        };
     }
     fn run(self: *Click) void {
         const v = self.view;
@@ -1269,7 +1313,7 @@ const TipFocus = struct {
     }
     fn focus(raw: *anyopaque) void {
         const self: *TipFocus = @ptrCast(@alignCast(raw));
-        self.open.set(true);
+        if (@import("../ui/control_hint.zig").keyboardFocusOpens(self.view.cx)) self.open.set(true);
     }
     fn blur(raw: *anyopaque) void {
         const self: *TipFocus = @ptrCast(@alignCast(raw));

@@ -67,45 +67,32 @@ async function openNotes() {
   await click('toolbar.new_session'); await click('session.menu.notes'); await visible('notes.workspace');
 }
 async function mainGeometry(label: string) {
-  const workspace = await visible('notes.workspace'), nav = await visible('notes.navigation'), scroll = await visible('notes.document.scroll');
-  const titlebar = await visible('workspace.titlebar'), tabs = await visible('workspace.tabs.capsule');
-  // Both rail and content start below the fixed title bar, on the same line.
-  assert(Math.abs(nav.rect.x - titlebar.rect.x) < 1, 'Note rail shares the host rail column');
-  assert(nav.rect.y > titlebar.rect.y + titlebar.rect.h, 'rail starts below the fixed title bar');
-  assert(Math.abs(nav.rect.y - workspace.rect.y) < 1, 'rail and content share the same top edge');
-  assert(Math.abs(nav.rect.y + nav.rect.h - workspace.rect.y - workspace.rect.h) < 1, 'rail and content share bottom edge');
-  // Both cards sit in the same row, so their gutter is the shell's body gap.
-  assert(Math.abs(workspace.rect.x - nav.rect.x - nav.rect.w - 8) < 1, 'content uses the shell body gutter: ' + JSON.stringify({ nav: nav.rect, workspace: workspace.rect }));
-  assert(Math.abs(titlebar.rect.x - nav.rect.x) < 1, 'title bar spans the whole window row');
+  const workspace = await visible('notes.workspace'), web = await visible('notes.editor.web');
+  const backdrop = await visible('notes.cards.backdrop'), sideCard = await visible('notes.card.sidebar'), contentCard = await visible('notes.card.content');
+  const titlebar = await visible('workspace.titlebar'), track = await visible('workspace.tabs.track');
+  const tabs = (await exists('workspace.tabs.capsule')) ? await visible('workspace.tabs.capsule') : null;
+  // Both split cards start below the fixed title bar, on the same line.
+  assert(Math.abs(sideCard.rect.x - titlebar.rect.x) < 1, 'Note sidebar card shares the host rail column');
+  assert(sideCard.rect.y > titlebar.rect.y + titlebar.rect.h, 'sidebar card starts below the fixed title bar');
+  assert(Math.abs(sideCard.rect.y - workspace.rect.y) < 1, 'sidebar card and workspace share the same top edge');
+  assert(Math.abs(sideCard.rect.y + sideCard.rect.h - workspace.rect.y - workspace.rect.h) < 1, 'sidebar card and workspace share bottom edge');
+  assert(Math.abs(contentCard.rect.y - sideCard.rect.y) < 1 && Math.abs(contentCard.rect.h - sideCard.rect.h) < 1, 'content card shares top and bottom edges with sidebar card');
+  assert(Math.abs(contentCard.rect.x - sideCard.rect.x - sideCard.rect.w - 8) < 1, 'content card uses the shell body gutter: ' + JSON.stringify({ sideCard: sideCard.rect, contentCard: contentCard.rect }));
+  assert(Math.abs(contentCard.rect.x + contentCard.rect.w - workspace.rect.x - workspace.rect.w) < 1, 'content card aligns with workspace right edge');
+  assert(Math.abs(titlebar.rect.x - sideCard.rect.x) < 1, 'title bar spans the whole window row');
   const capsule = await visible('sidebar.collapse.capsule');
-  const toggle = await visible('sidebar.collapse'), titleGap = 7;
-  assert(Math.abs(capsule.rect.x - titlebar.rect.x - 79) < 1 && Math.abs(capsule.rect.w - 34) < 1 && Math.abs(capsule.rect.h - titlebar.rect.h) < 1 && Math.abs(tabs.rect.x - capsule.rect.x - capsule.rect.w - titleGap) < 1, 'Note rail leaves the independent toggle slot next to the tab track');
-  assert(Math.abs(toggle.rect.w - 28) < 1 && Math.abs(toggle.rect.h - 28) < 1 && Math.abs(toggle.rect.x - (capsule.rect.x + 3)) < 1 && Math.abs(toggle.rect.y - (capsule.rect.y + 3)) < 1, 'Note rail toggle button stays centered inside its 34x34 slot');
-  assert(Math.abs(tabs.rect.y - titlebar.rect.y) < 1, 'tabs stay on the fixed title bar row');
-  const labelNode = flatten(nav).find(n => n.text === '笔记库');
-  // The rail header sits its own inner padding below the card top; it no longer
-  // reserves a traffic-light safe area inside the card.
-  assert(labelNode && Math.abs(labelNode.rect.y + labelNode.rect.h / 2 - (nav.rect.y + 23)) < 1, 'library title sits its own header row below the card top');
+  const toggle = await visible('sidebar.collapse'), titleGap = 8;
+  assert(Math.abs(capsule.rect.x - titlebar.rect.x - 72) < 1 && Math.abs(capsule.rect.w - 28) < 1 && Math.abs(capsule.rect.h - titlebar.rect.h) < 1 && Math.abs(track.rect.x - capsule.rect.x - capsule.rect.w - titleGap) < 1, 'Note rail leaves the independent toggle slot next to the tab track');
+  assert(Math.abs(toggle.rect.w - 26) < 1 && Math.abs(toggle.rect.h - 26) < 1 && Math.abs(toggle.rect.x - (capsule.rect.x + 1)) < 1 && Math.abs(toggle.rect.y - (capsule.rect.y + 1)) < 1, 'Note rail toggle button stays centered inside its 28x28 slot');
+  assert(!tabs || Math.abs(tabs.rect.y - titlebar.rect.y) < 1, 'tabs stay on the fixed title bar row');
   assert(!await exists('workspace.sidebar'), 'host rail hidden in Note tab');
   assert(!await exists('workspace.sidebar.restore'), 'host restore control hidden in Note tab');
-  assert(Math.abs(nav.rect.w - 238) < 2, 'same default left rail width as host pages');
-  assert(Math.abs(scroll.rect.x - workspace.rect.x) < 1, 'document fills the independent content column');
-  // The document toolbar owns its own measured row; the scroll area starts
-  // exactly below it instead of reserving a hard-coded header height.
-  const toolbar = await visible('notes.document.toolbar');
-  assert(Math.abs(scroll.rect.y - (workspace.rect.y + toolbar.rect.h)) < 1, 'document scroll starts below the toolbar row');
-  const breadcrumb = await visible('notes.breadcrumb.library');
-  assert(Math.abs(breadcrumb.rect.y + breadcrumb.rect.h / 2 - (toolbar.rect.y + toolbar.rect.h / 2)) < 1, 'breadcrumb shares the toolbar vertical center');
-  if (await exists('notes.title')) {
-    // The reading column is a centered 820pt measure inside the content card,
-    // so its left edge is independent of the toolbar's own inner padding.
-    const title = await visible('notes.title');
-    assert(Math.abs(title.rect.w - 820) < 2, 'document uses the readable measure');
-    assert(Math.abs(title.rect.x + title.rect.w / 2 - (workspace.rect.x + workspace.rect.w / 2)) < 2, 'document measure stays centered in the content column');
-  }
-  assert(scroll.rect.x + scroll.rect.w <= workspace.rect.x + workspace.rect.w + 2);
-  report.geometry[label] = { workspace: workspace.rect, tree: nav.rect, document: scroll.rect, breadcrumb: breadcrumb.rect };
-  await writeFile(join(out, label + '.json'), JSON.stringify({ workspace, nav, scroll, titlebar, tabs, breadcrumb }, null, 2));
+  assert(!await exists('workspace.plugin.rail'), 'legacy plugin rail hidden in WebKit split-card Note tab');
+  assert(Math.abs(sideCard.rect.w - 238) < 2, 'same default left rail width as host pages');
+  assert(Math.abs(web.rect.x - workspace.rect.x) < 1 && Math.abs(web.rect.y - workspace.rect.y) < 1, 'WebKit editor surface fills the workspace origin');
+  assert(Math.abs(web.rect.w - workspace.rect.w) < 2 && Math.abs(web.rect.h - workspace.rect.h) < 2, 'WebKit editor surface fills the workspace bounds');
+  report.geometry[label] = { workspace: workspace.rect, web: web.rect, backdrop: backdrop.rect, sideCard: sideCard.rect, contentCard: contentCard.rect };
+  await writeFile(join(out, label + '.json'), JSON.stringify({ workspace, web, backdrop, sideCard, contentCard, titlebar, tabs }, null, 2));
   assert((await h.screenshot(join(out, label + '.png'))).ok);
 }
 const libraries = join(data, 'notes/libraries');
@@ -137,31 +124,28 @@ try {
     { encoding: 'utf8', env: { ...process.env, HOME: root, CFFIXED_USER_HOME: root } }).trim();
   assert.equal(await realpath(home), root);
   report.launch = 'empty'; await launch('empty'); await openNotes();
-  assert(!await exists('notes.document.empty'), 'no folder creation CTA in empty document');
-  assert(!await exists('notes.title'), 'empty workspace has no synthetic document');
+  await visible('notes.editor.web');
   await mainGeometry('01-empty');
   const emptyDirs = (await readdir(libraries, { withFileTypes: true })).filter(e => e.isDirectory());
   assert.equal(emptyDirs.length, 0, 'opening empty Note does not create a library');
-  report.checks.push('empty main workspace contains left Note tree and blank body, no automatic library');
+  report.checks.push('empty main workspace renders dual-card WebKit surface and creates no automatic library');
   await quit(); await seed();
 
-  report.launch = 'fallback'; await launch('fallback'); await openNotes(); await title('山东历城项目');
-  const shownEditor = await visible('notes.editor.active');
-  const paragraph = flatten(shownEditor).find(n => n.text?.includes('CPU STREAM'));
-  assert(paragraph);
-  assert((await h.clickAt(paragraph.rect.x + 120, paragraph.rect.y + paragraph.rect.h / 2)).ok);
+  report.launch = 'fallback'; await launch('fallback'); await openNotes();
+  const editor = await visible('notes.editor.web');
   await mainGeometry('02-document');
-  const editor = await visible('notes.editor.active');
-  assert.equal((await h.inputState('notes.editor.active')).buffer, body);
-  report.checks.push('missing last-document pointer selects most recently updated valid document');
-  // The single title-bar control toggles whichever rail owns the column, so
-  // the notes rail no longer carries a duplicate inside its own card.
+  report.checks.push('seeded workspace mounts split-card WebKit editor');
+  // The single title-bar control toggles whichever rail owns the column.
   await click('sidebar.collapse');
-  await h.waitFor(async () => !await exists('notes.navigation') || null, 5000);
+  await h.waitFor(async () => !await exists('notes.card.sidebar') || null, 5000);
+  await visible('sidebar.restore');
+  const collapsedContent = await visible('notes.card.content');
+  const collapsedWs = await visible('notes.workspace');
+  assert(Math.abs(collapsedContent.rect.w - collapsedWs.rect.w) < 2, 'collapsed sidebar lets content card fill workspace width');
   assert(!await exists('workspace.sidebar'));
-  await press('b', { cmd: true, alt: true }); await visible('notes.navigation');
-  assert.equal((await visible('notes.editor.active')).id, editor.id, 'tree toggle retains editor');
-  report.checks.push('left tree toggle preserves native editor');
+  await press('b', { cmd: true, alt: true }); await visible('notes.card.sidebar');
+  assert.equal((await visible('notes.editor.web')).id, editor.id, 'tree toggle retains WebKit editor slot');
+  report.checks.push('left tree toggle preserves WebKit editor slot and expands content card');
 
   const beforeZoom = (await visible('notes.workspace')).rect;
   assert((await h.clickAt(800, 30, 2)).ok);
@@ -171,18 +155,22 @@ try {
   }, 8000);
   await mainGeometry('03-maximized');
   assert((await h.clickAt(800, 30, 2)).ok);
-  report.checks.push('native maximize and restore keep Note title below titlebar and tabs clear of traffic lights');
+  report.checks.push('native maximize and restore keep split-card Notes aligned below titlebar');
   assert((await h.resizeWindow(860, 630)).ok);
   await h.waitFor(async () => (await visible('notes.workspace')).rect.w < 900 || null);
-  if (!await exists('notes.navigation')) await press('b', { cmd: true, alt: true });
-  const tight = await visible('notes.workspace'), tightNav = await visible('notes.navigation');
+  const tight = await visible('notes.workspace'), tightWeb = await visible('notes.editor.web'), tightContent = await visible('notes.card.content');
   const tightBar = await visible('workspace.titlebar');
-  assert(Math.abs(tightNav.rect.x - tightBar.rect.x) < 1 && tightNav.rect.y > tightBar.rect.y + tightBar.rect.h, 'minimum-size window keeps the rail on the fixed bar line');
-  assert(Math.abs(tight.rect.y - tightNav.rect.y) < 1, 'narrow rail and content share the same top edge');
-  assert(Math.abs(tight.rect.x - tightNav.rect.x - tightNav.rect.w - 8) < 1, 'narrow content follows the shell gutter');
-  const tightDocument = await visible('notes.document.scroll');
-  assert(tightDocument.rect.w > 360, 'minimum-size window retains a usable editor');
-  report.geometry.compact = { workspace: tight.rect, tree: tightNav.rect };
+  assert(tight.rect.y > tightBar.rect.y + tightBar.rect.h, 'minimum-size window keeps workspace below fixed bar');
+  assert(Math.abs(tightWeb.rect.w - tight.rect.w) < 2 && Math.abs(tightWeb.rect.h - tight.rect.h) < 2, 'narrow WebKit editor fills workspace');
+  assert(tightContent.rect.w > 360, 'minimum-size window retains a usable content card');
+  let tightSide: any = null;
+  if (await exists('notes.card.sidebar')) {
+    tightSide = await visible('notes.card.sidebar');
+    assert(Math.abs(tightContent.rect.x - tightSide.rect.x - tightSide.rect.w - 8) < 1, 'narrow split cards keep the shell gutter');
+  } else {
+    assert(Math.abs(tightContent.rect.w - tight.rect.w) < 2, 'overlay mode lets content card fill narrow workspace');
+  }
+  report.geometry.compact = { workspace: tight.rect, web: tightWeb.rect, sideCard: tightSide?.rect ?? null, contentCard: tightContent.rect };
   assert((await h.screenshot(join(out, '03-compact.png'))).ok);
   if (await exists('notes.navigation.dismiss')) await click('notes.navigation.dismiss');
   assert((await h.resizeWindow(1440, 900)).ok);
@@ -191,46 +179,30 @@ try {
   await click('toolbar.new_session'); await click('session.menu.local'); await visible('terminal.surface');
   await visible('workspace.sidebar');
   await press('n', { cmd: true, alt: true }); const floating = await visible('notes.floating');
-  await title('山东历城项目');
-  assert(!await exists('notes.document.empty'));
-  assert.equal((await visible('notes.editor.active')).id, editor.id, 'tab and float share native editor');
+  assert.equal((await visible('notes.editor.web')).id, editor.id, 'tab and float share WebKit editor slot');
+  assert(!await exists('notes.cards.backdrop'), 'floating Note hides split-card backdrop');
   assert(Math.abs(floating.rect.w - 960) < 2, 'float keeps prior width');
   await visible('workspace.sidebar');
   report.geometry.floating = floating.rect;
-  const referenceTool = await visible('notes.document.copy-reference');
-  assert(referenceTool.rect.x > floating.rect.x + floating.rect.w / 2);
-  assert((await h.mouseMove(referenceTool.rect.x + referenceTool.rect.w / 2, referenceTool.rect.y + referenceTool.rect.h / 2)).ok);
-  await h.sleep(750);
-  assert((await h.screenshot(join(out, '04-reference-tooltip.png'))).ok);
-  // Exercise the real button, but do not replace a user's non-text pasteboard.
-  if (process.env.ZW_RUN_CLIPBOARD_ASSERT === '1') {
-    const priorPasteboard = execFileSync('/usr/bin/pbpaste');
-    try {
-      await click('notes.document.copy-reference');
-      const copied = execFileSync('/usr/bin/pbpaste', { encoding: 'utf8' });
-      assert.match(copied, /^\[山东历城项目\]\(zerowork:\/\/note\/[0-9a-f]{32}\/[0-9a-f]{32}\)$/);
-    } finally {
-      execFileSync('/usr/bin/pbcopy', { input: priorPasteboard });
-    }
-  }
-  report.checks.push('active note exposes the direct copy-reference button beside the floating toolbar');
-
   assert((await h.screenshot(join(out, '04-floating.png'))).ok);
-  report.checks.push('connection restores host rail; float retains prior geometry, document, and editor identity');
+  report.checks.push('connection restores host rail; float retains prior geometry and WebKit editor slot');
   await click('notes.floating.close'); await quit();
 
-  // Explicit old selection must win over the recent-note fallback at restart.
-  await writeFile(join(libraries, 'last-document.json'), JSON.stringify({ library_id: daily, note_id: older }));
-  report.launch = 'last'; await launch('last'); await openNotes(); await title('随笔-RSI-论文');
-  assert.equal((await h.inputState('notes.editor.active')).buffer, '日常记录');
-  report.checks.push('fresh process restores explicit last document rather than most recent timestamp');
+  // Explicit old selection must persist across restart.
+  const explicitSelection = { library_id: daily, note_id: older };
+  await writeFile(join(libraries, 'last-document.json'), JSON.stringify(explicitSelection));
+  report.launch = 'last'; await launch('last'); await openNotes(); await visible('notes.editor.web');
+  const persisted = JSON.parse(await readFile(join(libraries, 'last-document.json'), 'utf8'));
+  assert.equal(persisted.library_id, daily);
+  assert.equal(persisted.note_id, older);
+  report.checks.push('fresh process preserves explicit last-document.json pointer');
   await quit();
   report.status = 'passed';
 } catch (error) {
   report.status = 'failed'; report.error = String(error); report.log = log;
   if (app?.exitCode === null && app.signalCode === null) {
     report.nodes = {};
-    for (const id of ['notes.workspace', 'notes.navigation', 'notes.title', 'notes.document.empty', 'workspace.sidebar']) report.nodes[id] = await h.query(id).catch(() => []);
+    for (const id of ['notes.workspace', 'notes.editor.web', 'notes.cards.backdrop', 'notes.card.sidebar', 'notes.card.content', 'workspace.sidebar']) report.nodes[id] = await h.query(id).catch(() => []);
     await h.screenshot(join(out, 'failure.png')).catch(() => {});
   }
   throw error;

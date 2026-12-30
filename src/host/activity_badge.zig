@@ -64,6 +64,17 @@ pub const Tracker = struct {
         item.output_sequence = sequence;
         item.eof = facts.eof_seen;
     }
+    /// Advances the observed terminal output baseline across a quiet interval
+    /// without arming `tab_pending`, preserving any prior unread activity.
+    pub fn observeTerminalQuiet(self: *Tracker, owner: identity.ContentOwner, quiet_from: u64, quiet_to: u64) !void {
+        if (quiet_to == 0 or quiet_from > quiet_to) return;
+        const item = try self.entry(owner);
+        if (item.tab_pending) return;
+        if (item.initialized and item.output_sequence < quiet_from) return;
+        if (quiet_to <= item.output_sequence) return;
+        item.initialized = true;
+        item.output_sequence = quiet_to;
+    }
     pub fn observeAi(self: *Tracker, owner: identity.ContentOwner, operation: u64, turn: u64) !void {
         const item = try self.entry(owner);
         for (self.ai_receipts.items) |*receipt| if (receipt.operation == operation) {

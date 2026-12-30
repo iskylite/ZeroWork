@@ -162,6 +162,7 @@ const char *zw_libssh2_session_cipher_sc(LIBSSH2_SESSION *session);
 const char *zw_libssh2_session_cipher_cs(LIBSSH2_SESSION *session);
 const char *zw_libssh2_session_hostkey_method(LIBSSH2_SESSION *session);
 int zw_libssh2_session_last_error(LIBSSH2_SESSION *session);
+int zw_libssh2_session_block_directions(LIBSSH2_SESSION *session);
 void zw_libssh2_channel_close_free(LIBSSH2_CHANNEL *channel);
 void zw_libssh2_session_disconnect_free(LIBSSH2_SESSION *session);
 /* Release receipts: 0 = native free completed, 1 = EAGAIN (still owned),

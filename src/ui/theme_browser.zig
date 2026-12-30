@@ -84,7 +84,8 @@ const tones = [_]?themes.Appearance{ null, .dark, .light };
 const tone_keys = [_][]const u8{ "all", "dark", "light" };
 pub const search_height: f32 = 30;
 pub const filter_height: f32 = 26;
-pub const gap: f32 = 4;
+pub const chip_height: f32 = filter_height - 4;
+pub const gap: f32 = 6;
 pub const fixed_height: f32 = search_height + filter_height + gap;
 
 pub fn segmentTrack() ui.BoxStyle {
@@ -140,14 +141,14 @@ pub const Controls = struct {
         self.input.input_container.meta.ownership.meta.test_id = prefix ++ ".search";
         search_glass.bindInput(self.input);
         try search_row.appendChild(cx.allocator, self.input.node);
-        const tone_track = try ui.box(cx, .{ .direction = .row, .align_items = .center, .gap = gap, .flex_shrink = 0 }, .{});
+        const tone_track = try ui.box(cx, .{ .height = .{ .px = filter_height }, .direction = .row, .align_items = .center, .padding = ui.Padding.all(2), .gap = 2, .flex_shrink = 0 }, .{});
         inline for (tones, tone_keys, 0..) |appearance, key, i| {
             const label = if (appearance) |tone| appearanceLabel(tone) else "不限明暗";
             try self.mountChip(cx, tone_track, i, .{ .appearance = appearance }, label, prefix ++ ".appearance." ++ key);
         }
         try search_row.appendChild(cx.allocator, tone_track);
         try root.appendChild(cx.allocator, search_row);
-        const groups = try ui.box(cx, .{ .width = .fill(), .direction = .row, .flex_wrap = .wrap, .gap = gap, .flex_shrink = 0, .min_width = 0 }, .{});
+        const groups = try ui.box(cx, .{ .width = .{ .fit = .{} }, .direction = .row, .align_items = .center, .flex_wrap = .wrap, .padding = ui.Padding.all(2), .gap = 2, .flex_shrink = 0, .min_width = 0 }, .{});
         inline for (std.enums.values(Group), group_labels, tones.len..) |group, label, i| {
             try self.mountChip(cx, groups, i, .{ .group = group }, label, prefix ++ ".filter." ++ @tagName(group));
         }
@@ -197,15 +198,15 @@ pub const Controls = struct {
 
     fn chipStyle(selected: bool) ui.BoxStyle {
         return .{
-            .height = .{ .px = filter_height },
-            .padding = .{ .left = 6, .right = 6 },
+            .height = .{ .px = chip_height },
+            .padding = .{ .left = 7, .right = 7 },
             .flex_shrink = 0,
             .background = if (selected) search_glass.readableCoat(theme.popupSelection(), 225) else ui.Color.TRANSPARENT,
-            .corner_radius = filter_height / 2,
+            .corner_radius = chip_height / 2,
             .border_width = if (selected) theme.glassRimWidth() else 0,
             .border_color = if (selected) theme.glassRim() else ui.Color.TRANSPARENT,
             .font_size = 10.5,
-            .font_weight = if (selected) 600 else 400,
+            .font_weight = if (selected) 600 else 450,
             .text_color = if (selected) theme.current().fg_1 else theme.current().fg_2,
         };
     }

@@ -1,4 +1,4 @@
-//! design/overlay-review/native-transfers.svg
+//! docs/UI_V4/overlays.svg
 const ui = @import("ui");
 pub const theme = @import("app_theme.zig");
 pub const Mode = enum { choice, rename, remote_confirmation, local_confirmation };

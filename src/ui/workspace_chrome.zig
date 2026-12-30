@@ -12,6 +12,7 @@ pub const View = struct {
     workspace: *Workspace,
     bar: *ui.Node,
     host_bar: ?*ui.Node = null,
+    track_slot: ?*ui.Node = null,
     tabs: *ui.Node,
     tools: *ui.Node,
     groups: [1]*ui.Node,
@@ -40,15 +41,15 @@ pub const View = struct {
         self.identities = .{ remote, local };
         for (self.identities) |node| {
             try move(self.cx, self.bar, node.?);
-            node.?.setStyleInline(self.cx.allocator, .{ .position = .absolute, .width = .{ .px = 28 }, .height = .{ .px = 28 }, .padding = .{}, .corner_radius = 14, .z_index = 5 });
+            node.?.setStyleInline(self.cx.allocator, .{ .position = .absolute, .width = .{ .px = 24 }, .height = .{ .px = 24 }, .padding = .{}, .corner_radius = 12, .z_index = 5 });
         }
     }
     pub fn mount(cx: *ui.Cx, scope: *ui.Scope, workspace: *Workspace, bar: *ui.Node, tabs: *ui.Node, tools: *ui.Node, groups: [1]*ui.Node) !*View {
         const self = try scope.createState(View, .{ .cx = cx, .workspace = workspace, .bar = bar, .tabs = tabs, .tools = tools, .groups = groups, .more = undefined });
         const capsule = try ui.boxStyled(cx, S.titleFloating, .{});
-        capsule.setStyleInline(cx.allocator, .{ .width = .{ .px = 28 }, .justify = .center });
+        capsule.setStyleInline(cx.allocator, .{ .width = .{ .px = 26 }, .justify = .center });
         capsule.meta.ownership.meta.test_id = "toolbar.compact";
-        const button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.ellipsis, .icon_size = @as(f32, 16), .a11y_label = "展开全部工具", .on_click = cx.on(View, self, expand) }).mount(scope, cx);
+        const button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.ellipsis, .icon_size = @as(f32, 15), .a11y_label = "展开全部工具", .on_click = cx.on(View, self, expand) }).mount(scope, cx);
         S.titleToolbarButton(cx.allocator, button);
         button.meta.ownership.meta.test_id = "toolbar.expand";
         try capsule.appendChild(cx.allocator, button);
@@ -191,6 +192,13 @@ pub const View = struct {
         const self: *View = @ptrCast(@alignCast(raw));
         const immersive_changed = self.updateImmersiveToolbar();
         if (self.chromeBar().style.display == .none) return if (immersive_changed) .needs_layout else .done;
+        const show_tabs = self.workspace.model.visibleCount() >= 1;
+        const tabs_display: @TypeOf(self.tabs.style.display) = if (show_tabs) .flex else .none;
+        var tabs_changed = false;
+        if (self.tabs.style.display != tabs_display) {
+            self.tabs.setDisplay(tabs_display);
+            tabs_changed = true;
+        }
         if (self.workspace.active_tab) |index| {
             if (index < self.workspace.tabs.items.len) {
                 const active_id = self.workspace.model.active;
@@ -204,15 +212,21 @@ pub const View = struct {
                 };
                 for (self.identities, 0..) |maybe, kind| if (maybe) |node| {
                     const capsule = if (self.workspace.strip_viewport) |viewport| viewport.globalRect() else self.tabs.globalRect();
-                    const icon_visible = if (active_rect) |r| r.x + 5 >= capsule.x and r.x + 33 <= capsule.x + capsule.w else false;
-                    node.setDisplay(if (icon_visible and (kind == 1) == local) .flex else .none);
+                    const right_pad: f32 = if (grouped) 32 else 29;
+                    const icon_visible = if (self.tabs.style.display != .none) (if (active_rect) |r| r.w > 0 and r.x + 5 >= capsule.x and r.x + right_pad <= capsule.x + capsule.w else false) else false;
+                    const next_display: @TypeOf(node.style.display) = if (icon_visible and (kind == 1) == local) .flex else .none;
+                    if (node.style.display != next_display) {
+                        node.setDisplay(next_display);
+                        tabs_changed = true;
+                    }
                     if (active_rect) |r| {
                         const parent = self.bar.globalRect();
-                        const left = r.x + (if (grouped) @as(f32, 10) else 5) - parent.x;
-                        const top = r.y + (r.h - 28) / 2 - parent.y;
+                        const left = r.x + (if (grouped) @as(f32, 8) else 5) - parent.x;
+                        const top = r.y + (r.h - 24) / 2 - parent.y;
                         const ext = node.style.ensureExtPanic(self.cx.allocator);
                         if (ext.inset.left != .px or ext.inset.top != .px or @abs(ext.inset.left.px - left) > 0.5 or @abs(ext.inset.top.px - top) > 0.5) {
                             node.setStyleInline(self.cx.allocator, .{ .inset = .{ .left = .{ .px = left }, .top = .{ .px = top } } });
+                            tabs_changed = true;
                         }
                     }
                 };
@@ -223,7 +237,7 @@ pub const View = struct {
             }
         }
         const width = self.bar.globalRect().w;
-        if (width <= 0) return .done;
+        if (width <= 0) return if (immersive_changed or tabs_changed) .needs_layout else .done;
         var tools_width: f32 = 0;
         var widths_changed = false;
         for (self.groups) |group| {
@@ -231,7 +245,7 @@ pub const View = struct {
             for (group.children.items) |child| if (child.style.display != .none) {
                 visible += 1;
             };
-            const w = @as(f32, @floatFromInt(visible)) * 33 - (if (visible > 0) @as(f32, 5) else 0);
+            const w = @as(f32, @floatFromInt(visible)) * 30 - (if (visible > 0) @as(f32, 4) else 0);
             tools_width += w;
             if (group.style.width != .px or group.style.width.px != w) {
                 group.setStyle(self.cx.allocator, .width, .{ .px = w });
@@ -241,7 +255,7 @@ pub const View = struct {
         // Tab overflow scrolls inside its own viewport. Only collapse the
         // tools when there is no longer room for a useful viewport.
         const compact = width < tools_width + 280;
-        var changed = immersive_changed or widths_changed or self.compact != compact;
+        var changed = immersive_changed or tabs_changed or widths_changed or self.compact != compact;
         self.compact = compact;
         if (!compact) self.expanded = false;
         const more_rect = self.more.globalRect();
@@ -271,9 +285,9 @@ pub const View = struct {
             self.more.setDisplay(more_display);
             changed = true;
         }
-        // Keep tools in the flex row even while expanded. The track's
+        // Keep tools in the flex row even while expanded. The track slot's
         // *laid out* inner width accounts for the rail, gaps, padding, and +.
-        const track = self.tabs.globalRect();
+        const track = (self.track_slot orelse self.tabs).globalRect();
         const budget = @max(0, track.w - self.tabs.style.padding.left - self.tabs.style.padding.right);
         if (self.workspace.tab_budget == null or @abs(self.workspace.tab_budget.? - budget) > 0.5) {
             self.workspace.tab_budget = budget;
@@ -297,7 +311,7 @@ pub fn move(cx: *ui.Cx, parent: *ui.Node, child: *ui.Node) !void {
 pub fn iconOnly(cx: *ui.Cx, button: *ui.Node, icon: *ui.Node, label: ?*ui.Node) void {
     S.titleToolbarButton(cx.allocator, button);
     button.setStyleInline(cx.allocator, .{ .gap = 0, .justify = .center, .align_items = .center });
-    icon.setStyleInline(cx.allocator, .{ .position = .absolute, .inset = .{ .left = .{ .px = 6 }, .top = .{ .px = 6 } }, .width = .{ .px = 16 }, .height = .{ .px = 16 } });
+    icon.setStyleInline(cx.allocator, .{ .position = .absolute, .inset = .{ .left = .{ .px = 5.5 }, .top = .{ .px = 5.5 } }, .width = .{ .px = 15 }, .height = .{ .px = 15 } });
     if (label) |node| node.setDisplay(.none);
 }
 pub fn retainLegacy(cx: *ui.Cx, bar: *ui.Node) void {
@@ -319,17 +333,20 @@ test "immersive toolbar expands content, reveals on top hot zone and tab switch,
     const root = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .direction = .column }, .{});
     cx.root = root;
     const title_bar = try ui.boxStyled(cx, S.title, .{});
-    const controls = try ui.box(cx, .{ .width = .fill(), .direction = .row, .align_items = .center, .gap = 6 }, .{});
+    const controls = try ui.box(cx, .{ .width = .fill(), .direction = .row, .align_items = .center, .gap = 4 }, .{});
+    const track_slot = try ui.boxStyled(cx, S.tabTrack, .{});
     const tabs = try ui.boxStyled(cx, S.tabCapsule, .{});
+    tabs.setDisplay(.none);
     const tab_strip = try ui.box(cx, .{ .direction = .row }, .{});
     try tabs.appendChild(a, tab_strip);
+    try track_slot.appendChild(a, tabs);
     const actions = try ui.hstack(cx, .{ .gap = 8, .height = .{ .px = S.title_height }, .align_items = .center, .flex_shrink = 0 }, .{});
     const group = try ui.boxStyled(cx, S.titleFloating, .{});
     const btn = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.settings, .a11y_label = "设置" }).mount(scope, cx);
     try group.appendChild(a, btn);
     _ = try @import("control_hint.zig").attach(cx, scope, btn, "设置", .{});
     try actions.appendChild(a, group);
-    try controls.appendChild(a, tabs);
+    try controls.appendChild(a, track_slot);
     try controls.appendChild(a, actions);
     try title_bar.appendChild(a, controls);
     const content = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .flex = 1 }, .{});
@@ -345,20 +362,40 @@ test "immersive toolbar expands content, reveals on top hot zone and tab switch,
 
     const view = try View.mount(cx, scope, workspace, controls, tabs, actions, .{group});
     view.host_bar = title_bar;
+    view.track_slot = track_slot;
     const popup_open = try scope.createSignal(bool, false);
     view.own(popup_open);
 
-    // Default .always keeps title bar in flow.
+    // Default .always keeps title bar in flow and hides the tab trough when empty.
     cx.frame_time_ms = 100;
     _ = cx.render();
     const docked_content = content.globalRect();
     try std.testing.expectEqual(.flex, title_bar.style.display);
+    try std.testing.expectEqual(.none, tabs.style.display);
     try std.testing.expectEqual(S.title_height + S.layoutMetrics().title_gap, docked_content.y);
+    try workspace.model.append(@fromBackingInt(1), .{ .session = .{ .session_id = @fromBackingInt(1) } }, "One");
+    cx.frame_time_ms = 116;
+    cx.requestRedraw();
+    _ = cx.render();
+    try std.testing.expectEqual(.flex, tabs.style.display);
+    try workspace.model.append(@fromBackingInt(2), .{ .session = .{ .session_id = @fromBackingInt(2) } }, "Two");
+    tab_strip.setStyle(a, .width, .{ .px = 383 });
+    cx.frame_time_ms = 132;
+    cx.requestRedraw();
+    _ = cx.render();
+    try std.testing.expectEqual(.flex, tabs.style.display);
+    try std.testing.expect(tabs.globalRect().w > 0 and tabs.globalRect().w < track_slot.globalRect().w);
+    // Remove synthetic model-only tabs before later viewport resizes trigger renderTabBar.
+    try workspace.model.completeClose(@fromBackingInt(2), .{ .session = .{ .session_id = @fromBackingInt(2) } });
+    try workspace.model.completeClose(@fromBackingInt(1), .{ .session = .{ .session_id = @fromBackingInt(1) } });
+    tab_strip.setStyle(a, .width, .{ .px = 0 });
+    workspace.tab_rebuild_pending = false;
 
     // Switching to .on_hover expands content upward and hides title bar.
     view.setToolbarBehavior(.on_hover);
     cx.mouse_x = 500;
     cx.mouse_y = 300;
+    cx.frame_time_ms = 150;
     _ = cx.render();
     const hidden_content = content.globalRect();
     try std.testing.expectEqual(.none, title_bar.style.display);
@@ -415,8 +452,8 @@ test "immersive toolbar expands content, reveals on top hot zone and tab switch,
     try std.testing.expectEqual(.flex, title_bar.style.display);
     try std.testing.expectApproxEqAbs(@as(f32, 1.0), view.reveal_amount, 0.001);
     try std.testing.expect(!view.compact);
-    try std.testing.expectApproxEqAbs(actions.globalRect().x - 6, tabs.globalRect().x + tabs.globalRect().w, 0.1);
-    try std.testing.expectApproxEqAbs(tabs.globalRect().w - 4, workspace.tab_budget.?, 0.1);
+    try std.testing.expectApproxEqAbs(actions.globalRect().x - 4, track_slot.globalRect().x + track_slot.globalRect().w, 0.1);
+    try std.testing.expectApproxEqAbs(track_slot.globalRect().w - 4, workspace.tab_budget.?, 0.1);
     cx.setViewport(300, 640);
     cx.mouse_x = 100;
     _ = cx.render();

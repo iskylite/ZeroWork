@@ -83,7 +83,8 @@ test "tool result view shows actual mixed target facts after source ledger destr
     const title_rect = find(root, "ai.tool.result.title").?.globalRect();
     const summary_rect = find(root, "ai.tool.result.status").?.globalRect();
     const elapsed_rect = find(root, "ai.tool.result.elapsed").?.globalRect();
-    try std.testing.expectApproxEqAbs(@as(f32, 38), title_rect.x - card_rect.x, 0.1);
+    try std.testing.expectApproxEqAbs(@as(f32, 10), find(root, "ai.tool.result.icon").?.globalRect().x - card_rect.x, 0.1);
+    try std.testing.expectApproxEqAbs(@as(f32, 30), title_rect.x - card_rect.x, 0.1);
     const separator_rect = find(root, "ai.tool.result.separator").?.globalRect();
     try std.testing.expect(title_rect.w < 84);
     try std.testing.expectApproxEqAbs(@as(f32, 6), separator_rect.x - title_rect.x - title_rect.w, 0.1);
@@ -634,7 +635,8 @@ test "tool result unknown cleanup keeps warning color and explicit feedback on i
     const state = try View.State.mount(cx, scope, &record);
     cx.root = state.root;
     try std.testing.expectEqual(ui.icons.get("code").?.icon_id.?, state.status_icon.?.getIcon().?.icon_id);
-    try std.testing.expectEqual(@import("ui/app_theme.zig").current().warn, state.status_icon.?.getIcon().?.tint);
+    try std.testing.expectEqual(@import("ui/app_theme.zig").current().warn_ink, state.status_icon.?.getIcon().?.tint);
+    try std.testing.expectEqual(@import("ui/app_theme.zig").current().warn_ink, find(state.root, "ai.tool.result.status").?.getText().?.color);
     try std.testing.expectEqualStrings("清理待核实", state.feedback.getText().?.content);
 }
 
@@ -1569,4 +1571,134 @@ test "readonly verification card captures original call target and preserves evi
     try std.testing.expect(ui.Color.eql(strip.color(.unknown, 0, 0), indicator.dots[0].getBackground()));
     indicator.update(.{ .x = 0, .y = 0, .w = 360, .h = 40 }, true, .unknown, 9, false);
     try std.testing.expect(ui.Color.eql(strip.color(.unknown, 0, 0), indicator.dots[0].getBackground()));
+}
+
+test "execution and tool step headers apply semantic danger warning and ok colors across themes" {
+    const Execution = @import("ui/ai_execution_result_view.zig");
+    const ExecStyles = @import("ui/ai_execution_result_styles.zig");
+    const Step = @import("ui/ai_step_view.zig");
+    const theme = @import("ui/app_theme.zig");
+    const previous = theme.currentName();
+    defer theme.select(previous);
+
+    inline for (.{ .dark, .light, .sauber }) |name| {
+        theme.select(name);
+        const c = theme.current();
+        const cx = try ui.Cx.init(a, std.testing.io);
+        defer cx.deinit();
+        cx.setTheme(theme.widgetTheme(name));
+        cx.setViewport(420, 600);
+        const scope = try ui.Scope.init(a, null, cx.owner);
+        defer scope.dispose();
+        cx.root = try ui.box(cx, .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column }, .{});
+
+        // 1. Execution card: non-zero exit -> danger red icon & summary text.
+        {
+            var record = executionFixture(.interval_recorded, "err\n");
+            defer record.deinit();
+            record.expanded = false;
+            record.execution.?.process = .{ .foreground_finished = true, .exit_code = 1 };
+            var store = facts.Store.init(a);
+            defer store.records.deinit(a);
+            try store.records.append(a, &record);
+            const node = try Execution.mount(cx, scope, &store, &record, null, null);
+            try cx.root.?.appendChild(a, node);
+            try std.testing.expectEqualStrings("命令执行失败", find(node, "ai.execution.result.summary").?.getText().?.content);
+            try std.testing.expectEqual(c.danger_ink, find(node, "ai.execution.result.icon").?.getIcon().?.tint);
+            try std.testing.expectEqual(ExecStyles.summaryDanger(cx.tokens).color, find(node, "ai.execution.result.summary").?.getText().?.color);
+        }
+        // 2. Execution card: rejected / uncertain / interrupted / output warning -> warning yellow icon & summary text.
+        {
+            var rejected = executionFixture(.cancelled_unsent, "");
+            defer rejected.deinit();
+            rejected.expanded = false;
+            rejected.execution.?.call_status = .rejected;
+            var store = facts.Store.init(a);
+            defer store.records.deinit(a);
+            try store.records.append(a, &rejected);
+            const node = try Execution.mount(cx, scope, &store, &rejected, null, null);
+            try cx.root.?.appendChild(a, node);
+            try std.testing.expectEqual(c.warn_ink, find(node, "ai.execution.result.icon").?.getIcon().?.tint);
+            try std.testing.expectEqual(ExecStyles.summaryWarning(cx.tokens).color, find(node, "ai.execution.result.summary").?.getText().?.color);
+        }
+        {
+            var interrupted = executionFixture(.interval_recorded, "");
+            defer interrupted.deinit();
+            interrupted.expanded = false;
+            interrupted.execution.?.stop_requested = true;
+            interrupted.execution.?.effect_state = .partial_possible;
+            interrupted.execution.?.process = .{ .foreground_finished = true, .exit_code = 130 };
+            var store = facts.Store.init(a);
+            defer store.records.deinit(a);
+            try store.records.append(a, &interrupted);
+            const node = try Execution.mount(cx, scope, &store, &interrupted, null, null);
+            try cx.root.?.appendChild(a, node);
+            try std.testing.expectEqualStrings("命令已中断", find(node, "ai.execution.result.summary").?.getText().?.content);
+            try std.testing.expectEqual(c.warn_ink, find(node, "ai.execution.result.icon").?.getIcon().?.tint);
+            try std.testing.expectEqual(ExecStyles.summaryWarning(cx.tokens).color, find(node, "ai.execution.result.summary").?.getText().?.color);
+        }
+        // 3. Execution card: clean exit 0 -> ok green icon, neutral summary text.
+        {
+            var ok_rec = executionFixture(.interval_recorded, "ok\n");
+            defer ok_rec.deinit();
+            ok_rec.expanded = false;
+            ok_rec.execution.?.process = .{ .foreground_finished = true, .exit_code = 0 };
+            var store = facts.Store.init(a);
+            defer store.records.deinit(a);
+            try store.records.append(a, &ok_rec);
+            const node = try Execution.mount(cx, scope, &store, &ok_rec, null, null);
+            try cx.root.?.appendChild(a, node);
+            try std.testing.expectEqual(c.ok_ink, find(node, "ai.execution.result.icon").?.getIcon().?.tint);
+            try std.testing.expectEqual(ExecStyles.summary(cx.tokens).color, find(node, "ai.execution.result.summary").?.getText().?.color);
+        }
+        // 4. Execution card: running -> neutral icon & neutral summary text.
+        {
+            var running = executionFixture(.running, "");
+            defer running.deinit();
+            running.expanded = false;
+            var store = facts.Store.init(a);
+            defer store.records.deinit(a);
+            try store.records.append(a, &running);
+            const node = try Execution.mount(cx, scope, &store, &running, null, null);
+            try cx.root.?.appendChild(a, node);
+            try std.testing.expectEqual(c.fg_2, find(node, "ai.execution.result.icon").?.getIcon().?.tint);
+            try std.testing.expectEqual(ExecStyles.summary(cx.tokens).color, find(node, "ai.execution.result.summary").?.getText().?.color);
+        }
+        // 5. Legacy/generic tool result card distinguishes failure (red) vs rejected (yellow) vs ok (green icon / neutral text).
+        {
+            var failed_target = [_]facts.Target{.{ .result = .{ .session_id = 101, .status = .failed, .exit = 1 } }};
+            var failed_record: facts.Record = .{ .arena = .init(a), .owner = .{ .session = 101 }, .turn_id = 1, .call_id = "fail", .name = "run_command", .arguments = "{}", .command = "false", .arguments_hash = @splat(0), .targets = &failed_target, .dispatched = true };
+            defer failed_record.deinit();
+            const failed_view = try View.State.mount(cx, scope, &failed_record);
+            try cx.root.?.appendChild(a, failed_view.root);
+            try std.testing.expectEqual(c.danger_ink, failed_view.status_icon.?.getIcon().?.tint);
+            try std.testing.expectEqual(c.danger_ink, find(failed_view.root, "ai.tool.result.status").?.getText().?.color);
+
+            var rejected_target = [_]facts.Target{.{ .result = .{ .session_id = 101, .status = .rejected } }};
+            var rejected_record: facts.Record = .{ .arena = .init(a), .owner = .{ .session = 101 }, .turn_id = 1, .call_id = "rej", .name = "run_command", .arguments = "{}", .command = "rm", .arguments_hash = @splat(0), .targets = &rejected_target, .dispatched = true };
+            defer rejected_record.deinit();
+            const rejected_view = try View.State.mount(cx, scope, &rejected_record);
+            try cx.root.?.appendChild(a, rejected_view.root);
+            try std.testing.expectEqual(c.warn_ink, rejected_view.status_icon.?.getIcon().?.tint);
+            try std.testing.expectEqual(c.warn_ink, find(rejected_view.root, "ai.tool.result.status").?.getText().?.color);
+        }
+        // 6. Step view distinguishes failed (red), rejected/warning (yellow), succeeded (green icon / neutral text).
+        {
+            var expanded = false;
+            const failed_step = try Step.mount(cx, scope, .{ .title = "工具调用", .tool_name = "host.run_in_terminal", .projection = "命令执行失败", .projection_is_status = true, .detail = "", .phase = .failed, .elapsed_ms = 10, .expanded = &expanded });
+            try cx.root.?.appendChild(a, failed_step);
+            try std.testing.expectEqual(c.danger_ink, find(failed_step, "ai.step.status").?.getIcon().?.tint);
+            try std.testing.expectEqual(c.danger_ink, find(failed_step, "ai.step.projection").?.getText().?.color);
+
+            const rejected_step = try Step.mount(cx, scope, .{ .title = "工具调用", .tool_name = "host.run_in_terminal", .projection = "未执行 · 已拒绝", .projection_is_status = true, .detail = "", .phase = .rejected, .elapsed_ms = 10, .expanded = &expanded });
+            try cx.root.?.appendChild(a, rejected_step);
+            try std.testing.expectEqual(c.warn_ink, find(rejected_step, "ai.step.status").?.getIcon().?.tint);
+            try std.testing.expectEqual(c.warn_ink, find(rejected_step, "ai.step.projection").?.getText().?.color);
+
+            const warning_step = try Step.mount(cx, scope, .{ .title = "工具调用", .tool_name = "host.run_in_terminal", .projection = "执行状态待核实", .projection_is_status = true, .detail = "", .phase = .failed, .tone = .warning, .elapsed_ms = 10, .expanded = &expanded });
+            try cx.root.?.appendChild(a, warning_step);
+            try std.testing.expectEqual(c.warn_ink, find(warning_step, "ai.step.status").?.getIcon().?.tint);
+            try std.testing.expectEqual(c.warn_ink, find(warning_step, "ai.step.projection").?.getText().?.color);
+        }
+    }
 }

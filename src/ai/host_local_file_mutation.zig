@@ -15,7 +15,7 @@ pub const write_id = "host.local_write_text";
 pub const edit_id = "host.local_edit_text";
 pub const delete_id = "host.local_delete";
 pub const move_id = "host.local_move";
-const key_field = "\"request_key\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":128,\"description\":\"Use 1 to 128 ASCII letters, digits, or these characters: - _ . :\"}";
+const key_field = "\"request_key\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":128,\"description\":\"Optional. Use 1 to 128 ASCII letters, digits, or these characters: - _ . : . Omit to derive a per-call key automatically; reuse the same key only to inspect or retry an identical request.\"}";
 const version_field = "\"expected_version\":{\"type\":\"string\",\"minLength\":68,\"maxLength\":68,\"description\":\"Use the exact version from a current local read. Required for edit, replace, append, delete and move. Omit for create.\"}";
 const ref_field = "\"file_ref\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":8192}";
 pub const contributions = buildContributions(false);
@@ -27,20 +27,24 @@ pub fn contributionsFor(scoped: bool) []const host.Contribution {
 
 fn buildContributions(comptime scoped: bool) [4]host.Contribution {
     return .{
-        definition(scoped, write_id, "Create, replace, or append UTF-8 text on the Mac. Use a stable request_key. Create is exclusive and requires omitting expected_version. Replace and append require expected_version from a current local read; append adds text at the end of the existing file. Use create_parents=true only with mode=create.", key_field ++ "," ++ version_field ++ ",\"mode\":{\"type\":\"string\",\"enum\":[\"create\",\"replace\",\"append\"]},\"text\":{\"type\":\"string\"},\"create_parents\":{\"type\":\"boolean\",\"description\":\"Set to true only with mode=create to allow creating missing parent directories.\"}", "\"request_key\",\"path\",\"mode\",\"text\""),
-        definition(scoped, edit_id, "Apply exact, nonoverlapping edits to one local UTF-8 file on the Mac. Supply exactly one of path and file_ref, plus expected_version from a current local read. Each old_text must match its occurrence (default 1) exactly; when old_text appears multiple times, pass occurrence to select one instead of enlarging the context. Alternatively replace the inclusive line_start..line_end range with text. Omit base_directory with file_ref. Reuse request_key only for the same request.", key_field ++ "," ++ version_field ++ "," ++ ref_field ++ ",\"edits\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":128,\"items\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"old_text\":{\"type\":\"string\",\"minLength\":1},\"new_text\":{\"type\":\"string\"},\"occurrence\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":1000000}},\"required\":[\"old_text\",\"new_text\"]}},\"line_start\":{\"type\":\"integer\",\"minimum\":1,\"description\":\"Exclusive alternative to edits: replace this first line (1-based, inclusive).\"},\"line_end\":{\"type\":\"integer\",\"minimum\":1,\"description\":\"Last line of the inclusive replacement range.\"},\"text\":{\"type\":\"string\",\"description\":\"Replacement for the line range.\"}", "\"request_key\",\"expected_version\""),
-        definition(scoped, delete_id, "Delete one regular UTF-8 file on the Mac. The file content is shown for approval and retained in the operation recovery reference; it is not sent to a remote host. Supply exactly one of path and file_ref, plus expected_version from a current local read. Deletion is atomic and verifiable through host.local_get_changes; do not retry an unknown outcome under a new key.", key_field ++ "," ++ version_field ++ "," ++ ref_field, "\"request_key\",\"expected_version\""),
-        definition(scoped, move_id, "Move or rename one regular UTF-8 file on the Mac between two resolved Mac paths; this never touches a remote host. Supply source_path or source_file_ref, the target_path whose parent directory must already exist, and expected_version from a current local read of the source. An existing target is rejected. Moving invalidates file references to the old path. Cross-volume moves are rejected; copy and delete explicitly instead.", key_field ++ ",\"source_path\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":4095},\"source_file_ref\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":8192},\"target_path\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":4095}," ++ version_field, "\"request_key\",\"target_path\",\"expected_version\""),
+        definition(scoped, true, write_id, "Create, replace, or append UTF-8 text on the Mac. Optional request_key; omit to derive one per call, or reuse the same key for identical retries. Create is exclusive and requires omitting expected_version. Replace and append require expected_version from a current local read; append adds text at the end of the existing file. Use create_parents=true only with mode=create.", key_field ++ "," ++ version_field ++ ",\"mode\":{\"type\":\"string\",\"enum\":[\"create\",\"replace\",\"append\"]},\"text\":{\"type\":\"string\"},\"create_parents\":{\"type\":\"boolean\",\"description\":\"Set to true only with mode=create to allow creating missing parent directories.\"}", "\"path\",\"mode\",\"text\""),
+        definition(scoped, true, edit_id, "Apply exact, nonoverlapping edits to one local UTF-8 file on the Mac. Supply exactly one of path and file_ref, plus expected_version from a current local read. Each old_text must match its occurrence (default 1) exactly; when old_text appears multiple times, pass occurrence to select one instead of enlarging the context. Alternatively replace the inclusive line_start..line_end range with text. Omit base_directory with file_ref. Reuse request_key only for the same request.", key_field ++ "," ++ version_field ++ "," ++ ref_field ++ ",\"edits\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":128,\"items\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"old_text\":{\"type\":\"string\",\"minLength\":1},\"new_text\":{\"type\":\"string\"},\"occurrence\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":1000000}},\"required\":[\"old_text\",\"new_text\"]}},\"line_start\":{\"type\":\"integer\",\"minimum\":1,\"description\":\"Exclusive alternative to edits: replace this first line (1-based, inclusive).\"},\"line_end\":{\"type\":\"integer\",\"minimum\":1,\"description\":\"Last line of the inclusive replacement range.\"},\"text\":{\"type\":\"string\",\"description\":\"Replacement for the line range.\"}", "\"expected_version\""),
+        definition(scoped, true, delete_id, "Delete one regular UTF-8 file on the Mac. The file content is shown for approval and retained in the operation recovery reference; it is not sent to a remote host. Supply exactly one of path and file_ref, plus expected_version from a current local read. Deletion is atomic and verifiable through host.local_get_changes; do not retry an unknown outcome under a new key.", key_field ++ "," ++ version_field ++ "," ++ ref_field, "\"expected_version\""),
+        definition(scoped, false, move_id, "Move or rename one regular UTF-8 file on the Mac between two resolved Mac paths; this never touches a remote host. Supply source_path or source_file_ref, the target_path whose parent directory must already exist, and expected_version from a current local read of the source. An existing target is rejected. Moving invalidates file references to the old path. Cross-volume moves are rejected; copy and delete explicitly instead.", key_field ++ ",\"source_path\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":4095},\"source_file_ref\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":8192},\"target_path\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":4095}," ++ version_field, "\"target_path\",\"expected_version\""),
     };
 }
-fn definition(comptime scoped: bool, comptime id: []const u8, comptime description: []const u8, comptime extra: []const u8, comptime required: []const u8) host.Contribution {
+fn definition(comptime scoped: bool, comptime include_path: bool, comptime id: []const u8, comptime description: []const u8, comptime extra: []const u8, comptime required: []const u8) host.Contribution {
+    const leading_fields = if (include_path)
+        (if (scoped) "\"path\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":4095}," else local.path_fields ++ ",")
+    else
+        (if (scoped) "" else "\"base_directory\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":4095,\"description\":\"Absolute Mac directory for a relative path. Omit with an absolute path, a ~/ path, or source_file_ref.\"},");
     return .{ .authority = .local_files, .definition = .{
         .id = id,
         .description = if (scoped)
             "Use the current selected Mac workspace, with a relative or in-root absolute path. No terminal is needed. Omit base_directory. " ++ description
         else
             description,
-        .schema = "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{" ++ (if (scoped) "\"path\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":4095}" else local.path_fields) ++ "," ++ extra ++ "},\"required\":[" ++ required ++ "]}",
+        .schema = "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{" ++ leading_fields ++ extra ++ "},\"required\":[" ++ required ++ "]}",
         .max_argument_bytes = 512 * 1024,
         .effect = .resource_write,
         .approval_policy = .confirm,
@@ -237,7 +241,7 @@ fn runNew(a: std.mem.Allocator, io: std.Io, state: local.State, invocation: host
         .base_directory = args.base_directory,
         .workspace = state.workspace,
         .local_cwd = state.cwd,
-        .home = if (state.scoped_workspace) null else state.home,
+        .home = state.home,
         .scoped_workspace = state.scoped_workspace,
         .app_data_root = state.app_data_root,
         .conversation = invocation.context.conversation_id,
@@ -262,7 +266,7 @@ fn runNew(a: std.mem.Allocator, io: std.Io, state: local.State, invocation: host
             .base_directory = args.base_directory,
             .workspace = state.workspace,
             .local_cwd = state.cwd,
-            .home = if (state.scoped_workspace) null else state.home,
+            .home = state.home,
             .scoped_workspace = state.scoped_workspace,
             .app_data_root = state.app_data_root,
             .conversation = invocation.context.conversation_id,

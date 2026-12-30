@@ -64,7 +64,7 @@ pub const Plugin = struct {
             .host_api_version = 2,
             .order = 40,
             .dependencies = &dependencies,
-            .icons = .{ .settings = "globe", .protocol = "globe", .tab = "globe" },
+            .icons = .{ .settings = "globe", .protocol = "browser_logo", .tab = "browser_logo" },
             .connection = .{
                 .create_kind = .saved_or_temporary,
                 .payload_version = config.payload_version,
@@ -78,14 +78,24 @@ pub const Plugin = struct {
             },
             .workspace_kind = workspace_kind,
             .content_renderer = workspace_kind,
+            .settings_section = .{ .fields = &.{.{
+                .key = "background_hibernation",
+                .label = "后台 Web 标签页自动休眠",
+                .description = "默认关闭。开启后，同一会话内后台闲置超过 10 分钟或超出 4 个活跃上限的标签页将自动休眠以释放内存与 CPU；切回已休眠页签会产生约 1–3 秒白屏重载、中断页内 WebSocket / 实时监控流，并丢失未保存的页面临时表单状态。",
+                .kind = .boolean,
+                .default_value = "false",
+                .apply_timing = .immediate,
+            }} },
             .services = &declared_services,
             .required_services = &declared_services,
+            .integration = .{ .ai = true },
+            .ai_context = .{ .identity = "Web browser tab", .context = self, .summarize = summarizeAiContext },
             .session_factory = .{ .context = self, .vtable = &factory_vtable, .poll = poll },
         };
     }
 
     pub fn renderer(self: *Plugin) contract.RendererDefinition {
-        return .{ .kind = workspace_kind, .context = self, .mount = @import("renderer.zig").mount };
+        return .{ .kind = workspace_kind, .context = self, .mount = @import("renderer.zig").mount, .supports_window_transfer = true };
     }
 
     fn requireThread(self: *const Plugin) !void {
@@ -99,6 +109,12 @@ pub const Plugin = struct {
     fn runtimeFor(self: *Plugin, owner: identity.SessionHandle) ?*Runtime {
         for (self.runtimes.items) |runtime| if (runtime.owner.eql(owner)) return runtime;
         return null;
+    }
+
+    fn summarizeAiContext(raw: ?*anyopaque, owner: identity.SessionHandle, a: std.mem.Allocator) ![]const u8 {
+        const self = from(raw orelse return error.PluginUnavailable);
+        const runtime = self.runtimeFor(owner) orelse return error.StaleBinding;
+        return runtime.summarizeForAi(a);
     }
 
     fn create(raw: *anyopaque, request: sessions.CreateRequest) !void {
@@ -188,11 +204,19 @@ pub const Plugin = struct {
         if (runtime.operation.eql(key)) _ = runtime.close();
     }
 
+    fn rebindContext(raw: *anyopaque, owner: identity.SessionHandle, context: @import("../../host/host_context.zig").HostContext) !void {
+        const self = from(raw);
+        try self.requireThread();
+        const runtime = self.runtimeFor(owner) orelse return error.StaleSession;
+        try runtime.rebindContext(context);
+    }
+
     const factory_vtable: sessions.Adapter.VTable = .{
         .create = create,
         .cancel = cancel,
         .close = close,
         .release_stale = releaseStale,
+        .rebind_context = rebindContext,
     };
 };
 

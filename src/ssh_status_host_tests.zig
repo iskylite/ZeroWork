@@ -511,8 +511,8 @@ test "workspace toolbar state updates keep broadcast chain forwarding and theme 
             f.settle();
             for (buttons, labels) |button, label| {
                 try std.testing.expectEqual(.none, label.style.display);
-                try std.testing.expectApproxEqAbs(@as(f32, 28), button.globalRect().w, 0.01);
-                try std.testing.expectApproxEqAbs(@as(f32, 28), button.globalRect().h, 0.01);
+                try std.testing.expectApproxEqAbs(@as(f32, 26), button.globalRect().w, 0.01);
+                try std.testing.expectApproxEqAbs(@as(f32, 26), button.globalRect().h, 0.01);
             }
             try std.testing.expectEqualStrings("", controls.broadcast_label.getText().?.content);
             try std.testing.expectEqual(running, controls.broadcast_button.behavior.interaction.a11y.?.pressed);

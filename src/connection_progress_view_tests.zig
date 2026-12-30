@@ -55,15 +55,25 @@ test "connection progress full values survive updates and keyboard tooltips clos
     try std.testing.expectEqualStrings("", f.view.log_help.getText().?.content);
     const close = f.view.close_icon.?.parent.?;
     const copy = f.view.copy_icon.?.parent.?;
-    close.behavior.events.on_focus.?.invoke();
+    // Opening the modal or programmatic/pointer focus must not auto-open tooltips.
+    try std.testing.expect(!f.view.action_tips[0].open.?.peek());
+    f.cx.focus_manager.noteInputModality(.keyboard);
+    f.cx.focus_manager.setFocusWithReason(close, .programmatic);
+    try std.testing.expect(!f.view.action_tips[0].open.?.peek());
+    f.cx.focus_manager.setFocusWithReason(close, .click);
+    try std.testing.expect(!f.view.action_tips[0].open.?.peek());
+
+    f.cx.focus_manager.clearFocus();
+    f.cx.focus_manager.setFocusWithReason(close, .tab);
     try std.testing.expect(f.view.action_tips[0].open.?.peek());
     try std.testing.expectEqualStrings("关闭窗口将取消本次连接", f.view.action_tips[0].content.children.items[0].getText().?.content);
-    close.behavior.events.on_blur.?.invoke();
+    f.cx.focus_manager.clearFocus();
     try std.testing.expect(!f.view.action_tips[0].open.?.peek());
-    copy.behavior.events.on_focus.?.invoke();
+    f.cx.focus_manager.setFocusWithReason(copy, .tab);
+    try std.testing.expect(f.view.action_tips[1].open.?.peek());
     try std.testing.expectEqualStrings("复制连接日志，日志不含凭据", f.view.action_tips[1].content.children.items[0].getText().?.content);
     const slot = &f.view.slots[1];
-    slot.node.behavior.events.on_focus.?.invoke();
+    f.cx.focus_manager.setFocusWithReason(slot.node, .tab);
     try std.testing.expect(slot.tip_open.peek());
     // A progress update replaces the owned snapshot while focus stays on the row.
     f.record(0, 1, .transport, .started);
@@ -71,9 +81,9 @@ test "connection progress full values survive updates and keyboard tooltips clos
     try std.testing.expectEqualStrings(full, slot.tip_label.getText().?.content);
     try std.testing.expectEqualStrings(full, slot.node.behavior.interaction.a11y.?.label.?);
     try std.testing.expect(slot.tip_open.peek());
-    slot.node.behavior.events.on_blur.?.invoke();
+    f.cx.focus_manager.clearFocus();
     try std.testing.expect(!slot.tip_open.peek());
-    slot.node.behavior.events.on_focus.?.invoke();
+    f.cx.focus_manager.setFocusWithReason(slot.node, .tab);
     f.view.identity_tip_open.set(true);
     f.view.hide();
     try std.testing.expect(!slot.tip_open.peek());
@@ -642,4 +652,31 @@ test "connection progress hover shows only the original diagnostic for that fail
     try std.testing.expect(f.view.diagnostic_open.peek());
     f.view.toggleLogs();
     try std.testing.expect(!f.view.diagnostic_open.peek());
+}
+
+test "connection progress surfaces use borderless tonal hierarchy without nested card strokes" {
+    var f: Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    f.record(0, 1, .transport, .started);
+    try f.show(f.snapshot(&direct));
+    try std.testing.expectEqual(@as(f32, 0), f.view.header_indicator.style.border.width);
+    try std.testing.expectEqual(@as(f32, 0), f.view.state_badge.style.border.width);
+    try std.testing.expectEqual(@as(f32, 0), f.view.summary.style.border.width);
+    try std.testing.expectEqual(@as(f32, 0), f.view.identity_chip.style.border.width);
+    try std.testing.expectEqual(ui.Color.TRANSPARENT, f.view.identity_chip.getBackground());
+    try std.testing.expectEqual(@as(f32, 0), f.view.chain_scroll.content.style.border.width);
+    try std.testing.expectEqual(@as(f32, 0), f.view.slots[1].skin.peek().border.?.width);
+    try std.testing.expectEqual(@as(f32, 0), f.view.logs_scroll.container.style.border.width);
+    // Clicking a hop to filter logs keeps a borderless tonal selection surface.
+    f.view.slots[1].node.behavior.events.on_click.?.invoke();
+    try std.testing.expectEqual(@as(f32, 0), f.view.slots[1].skin.peek().border.?.width);
+    // Failed state preserves borderless tonal status surfaces too.
+    var failed = f.snapshot(&direct);
+    failed.state = .failed;
+    failed.cleanup = .released;
+    try f.show(failed);
+    try std.testing.expectEqual(@as(f32, 0), f.view.summary.style.border.width);
+    try std.testing.expectEqual(@as(f32, 0), f.view.state_badge.style.border.width);
+    try std.testing.expectEqual(@as(f32, 0), f.view.header_indicator.style.border.width);
 }

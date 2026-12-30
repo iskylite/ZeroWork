@@ -68,6 +68,13 @@ pub const CachedRenderSlice = struct {
     /// hardware (RPC screenshot path shows no issue). Stamp captures the write-frame glass
     /// parameter hash; parameter change -> MISS and re-record. maxInt = no glass.
     cached_glass_hash: u64 = std.math.maxInt(u64),
+    /// Inherited local backdrop color + global linear-correction state active when this slice
+    /// was recorded; mismatch invalidates splice only when this subtree's text/icons actually
+    /// depend on the inherited backdrop (L2: opaque subtrees or shape-only subtrees survive
+    /// parent tint transitions without cache thrash).
+    cached_backdrop_rgba: ?types.Color = null,
+    cached_global_linear: bool = false,
+    depends_on_inherited_backdrop: bool = false,
     world_bounds: ComputedRect = ComputedRect.init(0, 0, 0, 0),
     world_transform: Transform2D = .{},
     allocator: Allocator,

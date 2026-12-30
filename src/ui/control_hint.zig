@@ -78,6 +78,13 @@ const Hover = struct {
     }
 };
 
+/// Only explicit keyboard traversal (`Tab` / `Shift+Tab`) should open a
+/// tooltip from focus. Programmatic focus (modal auto-focus, focus restore
+/// after dismissing an overlay) and pointer clicks leave tooltips to hover.
+pub fn keyboardFocusOpens(cx: *const ui.Cx) bool {
+    return cx.focus_manager.focus_visible and cx.focus_manager.last_focus_reason == .tab;
+}
+
 pub fn mount(cx: *ui.Cx, scope: *ui.Scope, control: *ui.Node, text: anytype, options: Options) !ui.widgets.TooltipResult {
     const tip = try ui.widgets.Tooltip(.{ .text = text, .open_delay_ms = 450, .position = if (options.toolbar) ui.widgets.popover.PopoverPosition.bottom else .bottom_end, .width = options.width, .wrap = options.wrap, .font_size = 11, .background = theme.current().overlay.withAlpha(255), .text_color = theme.current().fg_1 }).mount(scope, cx);
     if (options.toolbar) {
@@ -133,9 +140,9 @@ pub fn mount(cx: *ui.Cx, scope: *ui.Scope, control: *ui.Node, text: anytype, opt
         tip.wrapper.behavior.events.on_hover = cx.on(Hover, hover, Hover.show);
     }
     const focus = try ui.hooks.useFocusState(tip_scope, cx, options.focus_target orelse control);
-    try tip_scope.createEffect(.{ .focused = focus.visible, .open = tip.open.?, .visible = options.visible, .enabled = options.enabled }, struct {
+    try tip_scope.createEffect(.{ .cx = cx, .focused = focus.visible, .open = tip.open.?, .visible = options.visible, .enabled = options.enabled }, struct {
         fn update(value: anytype) void {
-            const focused = value.focused.get();
+            const focused = value.focused.get() and keyboardFocusOpens(value.cx);
             const visible = if (value.visible) |signal| signal.get() else true;
             const enabled = if (value.enabled) |signal| signal.get() else true;
             value.open.set(visible and enabled and focused);
@@ -249,4 +256,33 @@ test "control hint releases layout observer when a menu row is replaced" {
         cx.destroyDetached(tip.wrapper);
         try std.testing.expectEqual(before, cx.after_layout_hooks.items.len);
     }
+}
+
+test "control hint opens on Tab focus only and suppresses programmatic or click focus" {
+    const a = std.testing.allocator;
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    const root = try ui.box(cx, .{ .width = .{ .px = 400 }, .height = .{ .px = 300 } }, .{});
+    cx.root = root;
+    const button = try ui.box(cx, .{ .width = .{ .px = 28 }, .height = .{ .px = 28 } }, .{});
+    button.setFocusable(true);
+    const tip = try mount(cx, scope, button, "关闭窗口", .{});
+    try root.appendChild(a, tip.wrapper);
+
+    // Even while keyboard modality is active (e.g. after Cmd+T / Esc), programmatic
+    // modal auto-focus or focus restoration must not auto-open the tooltip.
+    cx.focus_manager.noteInputModality(.keyboard);
+    cx.focus_manager.setFocusWithReason(button, .programmatic);
+    try std.testing.expect(!tip.open.?.peek());
+
+    cx.focus_manager.setFocusWithReason(button, .click);
+    try std.testing.expect(!tip.open.?.peek());
+
+    cx.focus_manager.setFocusWithReason(button, .tab);
+    try std.testing.expect(tip.open.?.peek());
+
+    cx.focus_manager.clearFocus();
+    try std.testing.expect(!tip.open.?.peek());
 }

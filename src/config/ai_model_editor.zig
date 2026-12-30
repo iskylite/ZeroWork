@@ -63,7 +63,6 @@ pub const Editor = struct {
         for (@constCast(self.candidates)) |*candidate| candidate.id = try controls.owned(scope, candidate.id);
         try scope.onCleanup(Editor, self, release);
         self.modal = try ui.widgets.Modal(.{ .managed_focus = hooks.overlay_owner == null, .open = ui.split(self.open, cx.on(Editor, self, opened)), .width = @as(f32, 480), .max_height = @as(f32, 640), .background = S.theme.current().overlay, .close_on_overlay = true }).mount(scope, cx);
-        if (hooks.overlay_owner) |owner| _ = try @import("../ui/scoped_modal.zig").bind(cx, scope, self.modal, .{ .owner = .{ .node = owner } });
         self.modal.overlay.meta.ownership.meta.test_id = "settings.ai.model.overlay";
         self.modal.dialog.meta.ownership.meta.test_id = "settings.ai.model.dialog";
         self.modal.dialog.setStyleInline(cx.allocator, .{ .width = .{ .px = 480 }, .height = .{ .px = 520 }, .padding = .{}, .direction = .column, .gap = 0, .background = S.theme.current().overlay, .glass = S.theme.floatingPaneGlass(), .border = .{ .width = S.theme.glassRimWidth(), .color = S.theme.glassRim(), .radius = S.theme.radius.dialog }, .overflow_hidden = true });
@@ -180,6 +179,7 @@ pub const Editor = struct {
         save.meta.ownership.meta.test_id = "settings.ai.model.save";
         try footer.appendChild(cx.allocator, save);
         try self.modal.body.appendChild(cx.allocator, footer);
+        if (hooks.overlay_owner) |owner| _ = try @import("../ui/scoped_modal.zig").bind(cx, scope, self.modal, .{ .owner = .{ .node = owner }, .initial_focus = self.inputs[0].input_container });
         self.resize();
         return self;
     }
@@ -592,6 +592,7 @@ pub const Editor = struct {
 /// Compact metadata provenance; icon shape and a tooltip supplement its color.
 const SourceIndicator = struct {
     const Kind = enum { api, manual, missing };
+    cx: *ui.Cx,
     icons: [3]*ui.Node,
     text: *ui.Signal([]const u8),
     open: *ui.Signal(bool),
@@ -599,7 +600,7 @@ const SourceIndicator = struct {
     fn mount(editor: *Editor, parent: *ui.Node, kind: Kind, id: []const u8) !*SourceIndicator {
         const cx = editor.cx;
         const scope = editor.scope;
-        const self = try scope.createState(SourceIndicator, .{ .icons = undefined, .text = try scope.createText("", .{}), .open = try scope.createSignal(bool, false), .trigger = undefined });
+        const self = try scope.createState(SourceIndicator, .{ .cx = cx, .icons = undefined, .text = try scope.createText("", .{}), .open = try scope.createSignal(bool, false), .trigger = undefined });
         const tip = try ui.widgets.Tooltip(.{ .text = self.text, .open = self.open, .open_delay_ms = 450, .background = S.theme.current().overlay, .text_color = S.theme.current().fg_1, .font_size = 11 }).mount(scope, cx);
         tip.content.meta.ownership.meta.test_id = try controls.stableId(scope, id, ".tooltip");
         self.trigger = tip.trigger;
@@ -630,7 +631,7 @@ const SourceIndicator = struct {
     }
     fn focus(raw: *anyopaque) void {
         const self: *SourceIndicator = @ptrCast(@alignCast(raw));
-        self.open.set(true);
+        if (@import("../ui/control_hint.zig").keyboardFocusOpens(self.cx)) self.open.set(true);
     }
     fn blur(raw: *anyopaque) void {
         const self: *SourceIndicator = @ptrCast(@alignCast(raw));

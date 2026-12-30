@@ -20,7 +20,7 @@ pub fn mountContent(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
     const page = try controls.Page.create(cx, bound, "settings.ssh");
     const query = bound.controller.search_query;
     if (binding.matches(query, "连接 保活 KeepAlive 超时 终端 TERM 压缩 keepalive_sec connect_timeout_sec term compression 自动 会话 初始化 命令 状态 shell integration auto_shell_integration")) {
-        const section = try page.section("连接", "连接保活、超时与终端类型", ui.icons.network, 8, "settings.ssh.connection", null);
+        const section = try page.section("连接默认值", "", ui.icons.network, 8, "settings.ssh.connection", null);
         try section.input(.{ .section = "ssh", .key = "keepalive_sec" }, "KeepAlive 间隔（秒）", "用于新连接和重连。", null);
         try section.input(.{ .section = "ssh", .key = "connect_timeout_sec" }, "连接超时（秒）", "", null);
         var term_options: [terms.len + 1]ui.widgets.SelectOption = undefined;
@@ -43,7 +43,7 @@ pub fn mountContent(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
         const section = try page.section("断线重连", "自动重连与输入缓存", ui.icons.rotate_ccw, 9, "settings.ssh.reconnect", null);
         try section.toggle(.{ .section = "ssh", .key = "auto_reconnect" }, "自动重连", "", null);
         try section.input(.{ .section = "ssh", .key = "reconnect_max" }, "最大重连次数（次）", "0 表示不重试。", reconnectEnabled);
-        try section.input(.{ .section = "ssh", .key = "reconnect_backoff" }, "重连间隔（秒）", "5 个间隔，以逗号分隔；每项 0–255 秒。", retriesEnabled);
+        try section.input(.{ .section = "ssh", .key = "reconnect_backoff" }, "重连退避间隔（秒）", "5 个间隔，以逗号分隔；每项 0–255 秒。", retriesEnabled);
         try section.toggle(.{ .section = "ssh", .key = "buffer_input" }, "重连期间缓存输入", "恢复后回放缓存输入，关闭可避免意外执行。", retriesEnabled);
     }
     if (binding.matches(query, "SOCKS5 默认值 本地端口 绑定地址 socks_port socks_bind")) {
@@ -56,6 +56,7 @@ pub fn mountContent(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
         try section.toggle(.{ .section = "ssh", .key = "otp_modal" }, "专用验证码表单", "为六位验证码显示专用输入框。", null);
         try section.toggle(.{ .section = "ssh", .key = "totp_autofill" }, "TOTP 自动填充", "填入已配置主机的验证码，提交前仍需确认。", null);
     }
+    if (query.len == 0) try page.footnote("SSH 与网络设置保存后应用于后续新建连接与重连会话。");
     return page.finish();
 }
 

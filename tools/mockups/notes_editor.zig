@@ -1,4 +1,4 @@
-//! Live Markdown editor probe for the document region in docs/UI_V4/notes/compact-editing.svg.
+//! Live Markdown editor probe for the document region in docs/UI_V4/notes.svg.
 //! Run with zig build mockup -Dmockup=notes-editor -Dtest-mode=true.
 const ui = @import("ui");
 

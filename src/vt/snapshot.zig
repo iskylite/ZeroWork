@@ -124,8 +124,18 @@ pub const Projection = struct {
     metadata_truncated: bool = false,
     commands: []const Command = &.{},
     commands_truncated: bool = false,
+    has_blinking_cells: bool = false,
+    arena: ?*std.heap.ArenaAllocator = null,
 
     pub fn deinit(self: *Projection, allocator: std.mem.Allocator) void {
+        if (self.arena) |arena| {
+            // The arena owns its storage; release with the allocator that created it.
+            const owner = arena.child_allocator;
+            arena.deinit();
+            owner.destroy(arena);
+            self.* = undefined;
+            return;
+        }
         allocator.free(self.visible_rows);
         allocator.free(self.cells);
         allocator.free(self.graphemes);
@@ -137,37 +147,42 @@ pub const Projection = struct {
         self.* = undefined;
     }
     pub fn clone(self: Projection, allocator: std.mem.Allocator) !Projection {
-        var result = self;
-        result.visible_rows = try allocator.dupe(Row, self.visible_rows);
-        errdefer allocator.free(result.visible_rows);
-        result.cells = try allocator.dupe(Cell, self.cells);
-        errdefer allocator.free(result.cells);
-        result.graphemes = try allocator.dupe(u8, self.graphemes);
-        errdefer allocator.free(result.graphemes);
-        result.reported_cwd = if (self.reported_cwd) |cwd| try allocator.dupe(u8, cwd) else null;
-        errdefer if (result.reported_cwd) |cwd| allocator.free(cwd);
-        const events = try allocator.alloc(Event, self.events.len);
-        var count: usize = 0;
+        var total_bytes: usize = 64;
+        total_bytes += self.visible_rows.len * @sizeOf(Row) + 16;
+        total_bytes += self.cells.len * @sizeOf(Cell) + 16;
+        total_bytes += self.graphemes.len + 16;
+        if (self.reported_cwd) |cwd| total_bytes += cwd.len + 16;
+        total_bytes += self.events.len * @sizeOf(Event) + 16;
+        for (self.events) |event| total_bytes += event.text.len + 16;
+        total_bytes += self.commands.len * @sizeOf(Command) + 16;
+        for (self.commands) |command| if (command.command) |text| {
+            total_bytes += text.len + 16;
+        };
+        const arena = try allocator.create(std.heap.ArenaAllocator);
+        arena.* = std.heap.ArenaAllocator.init(allocator);
         errdefer {
-            for (events[0..count]) |event| allocator.free(event.text);
-            allocator.free(events);
+            arena.deinit();
+            allocator.destroy(arena);
         }
+        _ = try arena.allocator().alloc(u8, total_bytes);
+        _ = arena.reset(.retain_capacity);
+        const a = arena.allocator();
+        var result = self;
+        result.arena = arena;
+        result.visible_rows = try a.dupe(Row, self.visible_rows);
+        result.cells = try a.dupe(Cell, self.cells);
+        result.graphemes = try a.dupe(u8, self.graphemes);
+        result.reported_cwd = if (self.reported_cwd) |cwd| try a.dupe(u8, cwd) else null;
+        const events = try a.alloc(Event, self.events.len);
         for (self.events, 0..) |event, i| {
             events[i] = event;
-            events[i].text = try allocator.dupe(u8, event.text);
-            count += 1;
+            events[i].text = try a.dupe(u8, event.text);
         }
         result.events = events;
-        const commands = try allocator.alloc(Command, self.commands.len);
-        var command_count: usize = 0;
-        errdefer {
-            for (commands[0..command_count]) |command| if (command.command) |text| allocator.free(text);
-            allocator.free(commands);
-        }
+        const commands = try a.alloc(Command, self.commands.len);
         for (self.commands, 0..) |command, i| {
             commands[i] = command;
-            commands[i].command = if (command.command) |text| try allocator.dupe(u8, text) else null;
-            command_count += 1;
+            commands[i].command = if (command.command) |text| try a.dupe(u8, text) else null;
         }
         result.commands = commands;
         return result;

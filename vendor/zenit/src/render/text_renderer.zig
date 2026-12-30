@@ -292,6 +292,12 @@ const LongSegmentCache = struct {
         return true;
     }
 
+    fn clear(self: *LongSegmentCache, allocator: std.mem.Allocator) void {
+        var it = self.entries.valueIterator();
+        while (it.next()) |entry| release(allocator, entry.*);
+        self.entries.clearRetainingCapacity();
+    }
+
     fn deinit(self: *LongSegmentCache, allocator: std.mem.Allocator) void {
         var it = self.entries.valueIterator();
         while (it.next()) |entry| release(allocator, entry.*);
@@ -324,7 +330,11 @@ const WidthCache = struct {
     }
 
     fn put(self: *WidthCache, allocator: std.mem.Allocator, key: Key, text: []const u8, width: f32) void {
-        if (self.entries.count() >= 4096 or text.len > 2 * 1024 * 1024 - self.bytes) return;
+        if (text.len > 64 * 1024) return;
+        if (self.entries.count() >= 4096 or text.len > 2 * 1024 * 1024 -| self.bytes) {
+            // Hard-capped L8 eviction: reset before refilling so persistent cache stays bounded.
+            self.clear(allocator);
+        }
         const owned = allocator.dupe(u8, text) catch return;
         const slot = self.entries.getOrPut(allocator, key) catch {
             allocator.free(owned);
@@ -338,7 +348,7 @@ const WidthCache = struct {
         self.bytes += text.len;
     }
 
-    fn clear(self: *WidthCache, allocator: std.mem.Allocator) void {
+    pub fn clear(self: *WidthCache, allocator: std.mem.Allocator) void {
         var it = self.entries.valueIterator();
         while (it.next()) |entry| allocator.free(entry.text);
         self.entries.clearRetainingCapacity();
@@ -978,6 +988,7 @@ pub const TextRenderer = struct {
         if (changed != 0) {
             self.atlas.invalidateRaster();
             self.prewarm_signature_valid = false;
+            self.width_cache.clear(self.allocator);
         }
         return changed != 0;
     }
@@ -994,11 +1005,13 @@ pub const TextRenderer = struct {
         self.overflow_write_offset = 0;
         self.uniform_overflow_used = 0;
         self.uniform_peak_slots = 0;
-        self.width_cache.clear(self.allocator);
         self.current_frame += 1;
         // DPI changed (drag window across screens) -> glyph raster size and subpixel
-        // bin key change; prewarm skip baseline invalidated.
-        if (self.scale_factor != scale) self.prewarm_signature_valid = false;
+        // bin key change; prewarm skip baseline and persistent width cache invalidated.
+        if (self.scale_factor != scale) {
+            self.prewarm_signature_valid = false;
+            self.width_cache.clear(self.allocator);
+        }
         // viewport_size passes physical pixels to shader
         self.viewport_width = width * scale;
         self.viewport_height = height * scale;
@@ -1334,6 +1347,7 @@ pub const TextRenderer = struct {
         if (self.fallback_stack == stack) return;
         self.fallback_stack = stack;
         self.primary_coverage_cache.clearRetainingCapacity();
+        self.width_cache.clear(self.allocator);
         // Font selection changed -> prewarm 'glyphs from last frame must be resident' baseline
         // invalidated.
         self.prewarm_signature_valid = false;
@@ -1400,9 +1414,6 @@ pub const TextRenderer = struct {
             if (p.fallback_font) |fallback_font| {
                 return fallback_font;
             }
-        }
-        if (glyph.is_synthetic_italic and p.fallback_font != null) {
-            return p.fallback_font.?;
         }
         return p.font;
     }
@@ -1783,6 +1794,12 @@ pub const TextRenderer = struct {
         return true;
     }
 
+    /// L8 memory-pressure hook: discard transient shaping/width caches.
+    pub fn trimCaches(self: *TextRenderer) void {
+        self.width_cache.clear(self.allocator);
+        self.long_segment_cache.clear(self.allocator);
+    }
+
     /// How wide a text segment ACTUALLY draws: uses the same segmentation, shaper and
     /// glyphAdvance formula as the drawTextWithOptions emit loop, just doesn't emit.
     ///
@@ -1820,6 +1837,22 @@ pub const TextRenderer = struct {
             .ligatures = ligatures,
         };
         if (self.width_cache.get(width_key, text)) |width| return width;
+        // Monospace pure printable ASCII fast path (no ligature contraction):
+        // every ASCII byte occupies exactly one fixed_advance cell without invoking CoreText.
+        if (fixed_advance > 0 and ligatures == false) {
+            var all_printable_ascii = true;
+            for (text) |b| {
+                if (b < 0x20 or b >= 0x7f) {
+                    all_printable_ascii = false;
+                    break;
+                }
+            }
+            if (all_printable_ascii) {
+                const total = @as(f32, @floatFromInt(text.len)) * fixed_advance;
+                self.width_cache.put(self.allocator, width_key, text, total);
+                return total;
+            }
+        }
         const text_scale: f32 = if (requested_size > 0 and font_physical_size > 0)
             requested_size / font_physical_size
         else
@@ -2264,7 +2297,9 @@ pub const TextRenderer = struct {
             }
         }
 
-        // Emit with per-glyph span coloring
+        // Emit with per-glyph span coloring and run-level fallback font caching.
+        var cached_fb_ref: ?*anyopaque = null;
+        var cached_fb_font: ?*Font = null;
         for (glyphs, 0..) |glyph, i| {
             const global_cluster = glyph.cluster + global_byte_start;
             var glyph_color = base_color;
@@ -2273,6 +2308,20 @@ pub const TextRenderer = struct {
                 glyph_color = spans[span_idx.*].color;
             }
             const span = clusterSpanAt(glyphs, i, seg_end_byte);
+            var glyph_p = seg_p;
+            if (glyph.is_fallback_font) {
+                if (glyph.fallback_font_ref) |ref| {
+                    if (cached_fb_ref != ref) {
+                        cached_fb_ref = ref;
+                        cached_fb_font = try self.selectRenderFontForGlyph(glyph, seg_p);
+                    }
+                    if (cached_fb_font) |fb_font| {
+                        glyph_p.resolved_font = fb_font;
+                        cursor_x += try self.emitGlyphInstance(glyph, span, cursor_x, y, glyph_color, glyph_p);
+                        continue;
+                    }
+                }
+            }
             cursor_x += try self.emitGlyphInstance(glyph, span, cursor_x, y, glyph_color, seg_p);
         }
         return cursor_x;
@@ -3161,4 +3210,46 @@ test "glyph UV wire round trips every 4096 atlas texel boundary exactly" {
         const uv = UV.init(arbitrary);
         try std.testing.expectEqualSlices(u8, std.mem.asBytes(&arbitrary), std.mem.asBytes(&uv));
     }
+}
+
+test "selectRenderFontForGlyph keeps primary font for synthetic-italic non-fallback glyphs" {
+    var primary: Font = undefined;
+    var fallback: Font = undefined;
+    var tr: TextRenderer = undefined;
+    const params: TextRenderer.EmitParams = .{
+        .font = &primary,
+        .fallback_font = &fallback,
+        .resolved_font = null,
+        .requested_size = 14,
+        .layout_scale = 1,
+        .scale = 2,
+        .fixed_advance = 8,
+        .synthetic_skew = 2.0,
+        .use_subpixel = true,
+        .snap_to_device_pixels = true,
+        .shader_snap = true,
+        .instance_list = undefined,
+    };
+    const primary_synth = text_module.ShapedGlyph{
+        .glyph_index = 42,
+        .cluster = 0,
+        .x_advance = 8,
+        .y_advance = 0,
+        .x_offset = 0,
+        .y_offset = 0,
+        .is_synthetic_italic = true,
+        .is_fallback_font = false,
+    };
+    try std.testing.expectEqual(&primary, try tr.selectRenderFontForGlyph(primary_synth, params));
+    const fallback_synth = text_module.ShapedGlyph{
+        .glyph_index = 99,
+        .cluster = 1,
+        .x_advance = 14,
+        .y_advance = 0,
+        .x_offset = 0,
+        .y_offset = 0,
+        .is_synthetic_italic = true,
+        .is_fallback_font = true,
+    };
+    try std.testing.expectEqual(&fallback, try tr.selectRenderFontForGlyph(fallback_synth, params));
 }

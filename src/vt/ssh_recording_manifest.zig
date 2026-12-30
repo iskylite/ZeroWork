@@ -82,8 +82,9 @@ pub fn publish(allocator: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, option
     }
     const events = try eventMappings(allocator, timeline);
     defer allocator.free(events);
-    const end: manifest.Position = if (timeline.events.items.len == 0) .{ .raw_offset = options.total_received } else .{ .raw_offset = options.total_received, .event_sequence = timeline.events.items[timeline.events.items.len - 1].event_sequence };
-    const start: manifest.Position = if (timeline.events.items.len == 0) .{} else .{ .raw_offset = timeline.events.items[0].stream_offset, .event_sequence = timeline.events.items[0].event_sequence };
+    const live_events = timeline.eventSlice();
+    const end: manifest.Position = if (live_events.len == 0) .{ .raw_offset = options.total_received } else .{ .raw_offset = options.total_received, .event_sequence = live_events[live_events.len - 1].event_sequence };
+    const start: manifest.Position = if (live_events.len == 0) .{} else .{ .raw_offset = live_events[0].stream_offset, .event_sequence = live_events[0].event_sequence };
     const generations = try allocator.dupe(manifest.Generation, options.generations);
     defer allocator.free(generations);
     const segments = try allocator.alloc(manifest.Segment, generations.len);
@@ -112,8 +113,9 @@ pub fn publish(allocator: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, option
 }
 
 fn eventMappings(allocator: std.mem.Allocator, timeline: *const Timeline) ![]manifest.Event {
-    const events = try allocator.alloc(manifest.Event, timeline.events.items.len);
-    for (timeline.events.items, events, 1..) |event, *target, cast_line| {
+    const live_events = timeline.eventSlice();
+    const events = try allocator.alloc(manifest.Event, live_events.len);
+    for (live_events, events, 1..) |event, *target, cast_line| {
         target.* = .{
             .sequence = event.event_sequence,
             .raw_offset = event.stream_offset,

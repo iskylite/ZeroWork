@@ -105,11 +105,11 @@ pub fn labelGroup(_: *const ui.ThemeTokens) ui.BoxStyle {
 }
 pub fn control(width: f32, height: f32) ButtonStyle {
     const c = theme.current();
-    return .{ .width = .{ .px = width }, .height = .{ .px = height }, .background = c.well, .text_color = c.fg_1, .font_size = 11.5, .font_weight = 400, .padding = .{ .left = 10, .right = 8 }, .corner_radius = 8, .border_width = 0, .flex_shrink = 0 };
+    const border = base.inputBorder(false, false);
+    return .{ .width = .{ .px = width }, .height = .{ .px = height }, .background = base.inputFill(), .text_color = c.fg_1, .font_size = 11.5, .font_weight = 400, .padding = .{ .left = 10, .right = 8 }, .corner_radius = 7, .border_width = border.width, .border_color = border.color, .flex_shrink = 0 };
 }
 pub fn field(width: f32, height: f32) ui.BoxStyle {
-    const c = theme.current();
-    return .{ .width = .{ .px = width }, .height = .{ .px = height }, .min_width = 0, .background = c.well, .padding = .{ .left = 10, .right = 8 }, .border = .{ .width = 0, .radius = 8 }, .flex_shrink = 0 };
+    return .{ .width = .{ .px = width }, .height = .{ .px = height }, .min_width = 0, .background = base.inputFill(), .padding = .{ .left = 10, .right = 8 }, .border = base.inputBorder(false, false), .flex_shrink = 0 };
 }
 pub fn plainButton(width: f32, height: f32, selected: bool) ButtonStyle {
     const c = theme.current();

@@ -27,7 +27,9 @@ pub const IconInstance = extern struct {
     corner_radius: f32,
     opacity: f32,
     rotate: f32 = 0, // rotation angle in radians; centered transform origin
-    _padding2: f32 = 0,
+    /// Packed linear-coverage metadata on Metal (bit 0 = gamma correct, bit 1 = Display P3,
+    /// bits 8..15 = encoded background luma byte). Keeps exact 64-byte struct size.
+    metadata: u32 = 0,
 
     comptime {
         if (@sizeOf(IconInstance) != 64) @compileError("IconInstance must be 64 bytes");
@@ -140,6 +142,8 @@ pub const IconRenderer = struct {
     clip_polygon_end_points: [MAX_CLIP_POLYGON_CONTOURS]u32 = @as([MAX_CLIP_POLYGON_CONTOURS]u32, @splat(0)),
     clip_polygon_points: [MAX_CLIP_POLYGON_POINTS][2]f32 = @as([MAX_CLIP_POLYGON_POINTS][2]f32, @splat(.{ 0, 0 })),
     current_rect_clip: [4]f32 = .{ 0, 0, -1, -1 },
+    linear_correction_bg_luma: ?u8 = null,
+    linear_correction_display_p3: bool = false,
     instance_high_water_mark: usize = 0,
     buffer_write_offset: usize = 0,
 
@@ -165,6 +169,8 @@ pub const IconRenderer = struct {
         @memset(&self.clip_polygon_end_points, 0);
         @memset(&self.clip_polygon_points, .{ 0, 0 });
         self.current_rect_clip = .{ 0, 0, -1, -1 };
+        self.linear_correction_bg_luma = null;
+        self.linear_correction_display_p3 = false;
         self.instance_high_water_mark = 0;
         self.buffer_write_offset = 0;
 
@@ -287,6 +293,8 @@ pub const IconRenderer = struct {
         self.clip_polygon_end_points = @as([MAX_CLIP_POLYGON_CONTOURS]u32, @splat(0));
         self.clip_polygon_points = @as([MAX_CLIP_POLYGON_POINTS][2]f32, @splat(.{ 0, 0 }));
         self.current_rect_clip = .{ 0, 0, -1, -1 };
+        self.linear_correction_bg_luma = null;
+        self.linear_correction_display_p3 = false;
         self.frame_index += 1;
     }
 
@@ -320,6 +328,19 @@ pub const IconRenderer = struct {
 
     pub fn setRectClip(self: *IconRenderer, rect: ?[4]f32) void {
         self.current_rect_clip = rect orelse .{ 0, 0, -1, -1 };
+    }
+
+    pub fn setLinearCorrection(self: *IconRenderer, bg_luma: ?u8, display_p3: bool) void {
+        self.linear_correction_bg_luma = bg_luma;
+        self.linear_correction_display_p3 = display_p3;
+    }
+
+    fn iconMetadata(self: *const IconRenderer) u32 {
+        const bg_luma = self.linear_correction_bg_luma orelse return 0;
+        var flags: u32 = 1;
+        if (self.linear_correction_display_p3) flags |= (1 << 1);
+        flags |= (@as(u32, bg_luma) << 8);
+        return flags;
     }
 
     /// The mask is rasterized at whole physical pixels. Drawing it at a
@@ -371,6 +392,7 @@ pub const IconRenderer = struct {
             .corner_radius = corner_radius,
             .opacity = opacity,
             .rotate = rotate,
+            .metadata = self.iconMetadata(),
         });
         try self.instance_texture_ids.append(self.allocator, texture_id);
     }
@@ -384,7 +406,9 @@ pub const IconRenderer = struct {
 
         self.stats.cache_miss += 1;
         self.stats.rasterize_count += 1;
-        var mask = try svg.rasterizeIconMask(self.allocator, rep, key.physical_width, key.physical_height, 2);
+        // 4x4 SSAA (17 coverage levels) eliminates stair-stepping on 12-16pt thin strokes;
+        // masks are cached per (icon_id, rep_size, physical_size), so zero per-frame cost.
+        var mask = try svg.rasterizeIconMask(self.allocator, rep, key.physical_width, key.physical_height, 4);
         defer mask.deinit(self.allocator);
 
         try self.evictToFit(mask.pixels.len);
@@ -648,4 +672,18 @@ test "snappedIconRect puts the mask on whole device pixels, one texel per pixel"
     const r3 = IconRenderer.snappedIconRect(7.1, 3.3, 28, 28, 1.75);
     try std.testing.expectApproxEqAbs(@round(r3[0] * 1.75), r3[0] * 1.75, 1e-4);
     try std.testing.expectApproxEqAbs(@as(f32, 16), r3[2], 1e-4);
+}
+
+test "IconRenderer.setLinearCorrection packs metadata inside 64-byte IconInstance" {
+    try std.testing.expectEqual(@as(usize, 64), @sizeOf(IconInstance));
+    var r: IconRenderer = undefined;
+    r.linear_correction_bg_luma = null;
+    r.linear_correction_display_p3 = false;
+    try std.testing.expectEqual(@as(u32, 0), r.iconMetadata());
+    r.setLinearCorrection(214, true);
+    try std.testing.expectEqual(@as(u32, 1 | (1 << 1) | (@as(u32, 214) << 8)), r.iconMetadata());
+    r.setLinearCorrection(0, false);
+    try std.testing.expectEqual(@as(u32, 1), r.iconMetadata());
+    r.setLinearCorrection(null, false);
+    try std.testing.expectEqual(@as(u32, 0), r.iconMetadata());
 }

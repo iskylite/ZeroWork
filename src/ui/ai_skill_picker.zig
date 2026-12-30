@@ -6,6 +6,7 @@ const Skill = @import("../config/ai_extensions.zig").Skill;
 const reference = @import("../plugins/notes/reference.zig");
 pub const NoteChoice = @import("../plugins/notes/choices.zig").Choice;
 const note_command = "/引用笔记";
+const note_alias = "/note";
 const command = "/skill";
 pub const Shortcut = enum {
     skill,
@@ -16,6 +17,9 @@ pub const Shortcut = enum {
     auto,
     swarm,
     boost,
+    new_session,
+    compact,
+    workspace,
     fn name(self: Shortcut) []const u8 {
         return switch (self) {
             .skill => "/skill",
@@ -26,18 +30,29 @@ pub const Shortcut = enum {
             .auto => "/auto",
             .swarm => "/swarm",
             .boost => "/boost",
+            .new_session => "/new",
+            .compact => "/compact",
+            .workspace => "/workspace",
         };
+    }
+    fn matchesPrefix(self: Shortcut, prefix: []const u8) bool {
+        if (std.mem.startsWith(u8, self.name(), prefix)) return true;
+        if (self == .note and std.mem.startsWith(u8, note_alias, prefix)) return true;
+        return false;
     }
     fn hint(self: Shortcut) []const u8 {
         return switch (self) {
             .skill => "选择技能",
-            .note => "按标题或目录查找笔记",
+            .note => "按标题或目录查找笔记（/note）",
             .model => "模型与推理强度",
             .permission => "工具执行权限",
             .execution => "命令执行方式",
             .auto => "自动编排智能体",
             .swarm => "协作智能体编排",
             .boost => "强化智能体编排",
+            .new_session => "新建 AI 会话",
+            .compact => "立即压缩对话上下文",
+            .workspace => "选择或更换本地工作区",
         };
     }
     fn glyph(self: Shortcut) ui.SvgAsset {
@@ -50,6 +65,9 @@ pub const Shortcut = enum {
             .auto => ui.icons.wand_sparkles,
             .swarm => ui.icons.users,
             .boost => ui.icons.zap,
+            .new_session => ui.icons.plus,
+            .compact => ui.icons.get("minimize-2") orelse ui.icons.sparkles,
+            .workspace => ui.icons.folder,
         };
     }
     fn testId(self: Shortcut) []const u8 {
@@ -62,6 +80,9 @@ pub const Shortcut = enum {
             .auto => "ai.command.auto",
             .swarm => "ai.command.swarm",
             .boost => "ai.command.boost",
+            .new_session => "ai.command.new",
+            .compact => "ai.command.compact",
+            .workspace => "ai.command.workspace",
         };
     }
 };
@@ -79,12 +100,13 @@ const max_rows = 6;
 
 fn menu(line: []const u8) ?Menu {
     if (line.len == 0) return null;
-    if (std.mem.eql(u8, line, note_command)) return .{ .notes = "" };
+    if (std.mem.eql(u8, line, note_command) or std.mem.eql(u8, line, note_alias)) return .{ .notes = "" };
     if (std.mem.startsWith(u8, line, note_command ++ " ")) return .{ .notes = std.mem.trim(u8, line[note_command.len + 1 ..], " \t\r") };
+    if (std.mem.startsWith(u8, line, note_alias ++ " ")) return .{ .notes = std.mem.trim(u8, line[note_alias.len + 1 ..], " \t\r") };
     if (std.mem.eql(u8, line, command)) return .{ .skills = "" };
     if (std.mem.startsWith(u8, line, command ++ " ")) return .{ .skills = std.mem.trim(u8, line[command.len + 1 ..], " \t\r") };
     if (line[0] == '/') for (std.enums.values(Shortcut)) |choice| {
-        if (std.mem.startsWith(u8, choice.name(), line)) return .{ .commands = line };
+        if (choice.matchesPrefix(line)) return .{ .commands = line };
     };
     return null;
 }
@@ -96,13 +118,14 @@ fn lineAt(text: []const u8, cursor: usize) struct { start: usize, text: []const 
     const pos = if (std.mem.lastIndexOfScalar(u8, before, '\n')) |i| i + 1 else 0;
     const segment = std.mem.sliceTo(text[pos..], '\n');
     const is_note = std.mem.startsWith(u8, segment, note_command) or
-        (segment.len > 1 and std.mem.startsWith(u8, note_command, segment));
+        std.mem.startsWith(u8, segment, note_alias) or
+        (segment.len > 1 and (std.mem.startsWith(u8, note_command, segment) or std.mem.startsWith(u8, note_alias, segment)));
     return .{ .start = pos, .text = if (pos == 0 or is_note) segment else "" };
 }
 
 pub fn isIncomplete(text: []const u8) bool {
     var lines = std.mem.splitScalar(u8, text, '\n');
-    while (lines.next()) |line| if (std.mem.eql(u8, line, note_command) or std.mem.startsWith(u8, line, note_command ++ " ")) return true;
+    while (lines.next()) |line| if (std.mem.eql(u8, line, note_command) or std.mem.startsWith(u8, line, note_command ++ " ") or std.mem.eql(u8, line, note_alias) or std.mem.startsWith(u8, line, note_alias ++ " ")) return true;
     if (menu(text)) |level| return level == .commands or level == .notes or (level == .skills and level.skills.len == 0);
     return false;
 }
@@ -205,7 +228,7 @@ pub const View = struct {
         switch (level.?) {
             .commands => |prefix| {
                 for (std.enums.values(Shortcut)) |choice| {
-                    if (self.available(choice) and std.mem.startsWith(u8, choice.name(), prefix)) try self.addRow(row_scope, choice.name(), choice);
+                    if (self.available(choice) and choice.matchesPrefix(prefix)) try self.addRow(row_scope, choice.name(), choice);
                 }
                 if (self.rows.items.len == 0) try self.emptyHint("当前会话暂不可使用此命令");
             },
@@ -352,7 +375,7 @@ pub const View = struct {
         const chosen = row.shortcut;
         if ((level == .commands) != (chosen != null)) return;
         if (chosen) |item| {
-            if (!self.available(item) or !std.mem.startsWith(u8, item.name(), line)) return;
+            if (!self.available(item) or !item.matchesPrefix(line)) return;
             if (item == .skill or item == .note) {
                 try editor.replaceRangeChecked(self.line_start, self.line_start + line.len, if (item == .note) note_command ++ " " else item.name());
             } else {

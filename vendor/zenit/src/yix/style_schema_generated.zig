@@ -110,7 +110,7 @@ pub const props = [_]Prop{
     .{ .name = "selectable", .box = false, .text = true, .category = "", .type_name = "bool", .values = &.{ "true", "false" } },
     .{ .name = "shadow", .box = true, .text = false, .category = "shadow", .type_name = "Shadow" },
     .{ .name = "shadows", .box = true, .text = false, .category = "", .type_name = "ShadowList", .doc = "Multi outer shadow (CSS order, max max_shadows; when both shadow and shadows set, shadows\nwins)." },
-    .{ .name = "shape", .box = true, .text = false, .category = "", .type_name = "ShapeSpec", .values = &.{ "rounded_rect", "ellipse" } },
+    .{ .name = "shape", .box = true, .text = false, .category = "", .type_name = "ShapeSpec", .values = &.{ "rounded_rect", "ellipse", "continuous_rect" } },
     .{ .name = "sticky_insets", .box = true, .text = false, .category = "", .type_name = "StickyInsets" },
     .{ .name = "strikethrough", .box = false, .text = true, .category = "", .type_name = "bool", .values = &.{ "true", "false" } },
     .{ .name = "tab_index", .box = true, .text = false, .category = "", .type_name = "i32" },

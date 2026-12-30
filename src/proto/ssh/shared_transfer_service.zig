@@ -7,6 +7,7 @@ const c = @import("generated_ssh_session");
 const transfer = @import("../../transfer/manager.zig");
 const engine_mod = @import("../../transfer/sftp_engine.zig");
 const identity = @import("../../host/identity.zig");
+const SignalEvent = @import("../../host/signal_event.zig").SignalEvent;
 pub const readonly_mailbox = @import("shared_readonly_mailbox.zig");
 const routing = @import("../../transfer/engine_mux.zig");
 
@@ -16,7 +17,8 @@ pub const Service = struct {
     backend: *engine_mod.SftpEngine,
     origin: ?identity.SessionHandle,
     binding: ?transfer.ServiceHandle = null,
-    mutex: std.atomic.Value(bool) = .init(false),
+    wakeup: ?*const @import("../../platform/wakeup.zig").Wakeup = null,
+    mutex: @import("../../host/unfair_mutex.zig").UnfairMutex = .unlocked,
     pending: ?*Request = null,
     readers: std.ArrayList(*readonly_mailbox.Mailbox) = .empty,
     readonly_retry: ?*readonly_mailbox.Mailbox = null,
@@ -60,6 +62,7 @@ pub const Service = struct {
         operation: Operation,
         deadline_ns: i128 = std.math.maxInt(i128),
         done: std.atomic.Value(bool) = .init(false),
+        event: SignalEvent = .{},
         result: Result = .success,
         attributes: c.ZW_SFTP_ATTRIBUTES = undefined,
         opened_file: ?*File = null,
@@ -75,14 +78,14 @@ pub const Service = struct {
     }
 
     fn lock(self: *Service) void {
-        while (self.mutex.swap(true, .acquire)) std.atomic.spinLoopHint();
+        self.mutex.lock();
     }
     fn unlock(self: *Service) void {
-        self.mutex.store(false, .release);
+        self.mutex.unlock();
     }
 
     pub fn bindService(self: *Service, binding: transfer.ServiceHandle) !void {
-        if (self.mutex.swap(true, .acquire)) return error.WorkerBusy;
+        if (!self.mutex.tryLock()) return error.WorkerBusy;
         defer self.unlock();
         if (self.closing.load(.acquire) or self.parent_released.load(.acquire) or self.faulted.load(.acquire)) return error.TransferServiceClosed;
         const origin = self.origin orelse return error.MissingOperation;
@@ -176,6 +179,7 @@ pub const Service = struct {
 
     fn call(self: *Service, operation: Operation) !Result {
         var request: Request = .{ .operation = operation, .deadline_ns = @import("../../platform/realtime.zig").monotonicNs() + 30 * std.time.ns_per_s };
+        defer request.event.deinit();
         self.lock();
         if (self.parent_released.load(.acquire)) {
             self.unlock();
@@ -190,11 +194,12 @@ pub const Service = struct {
             return error.ConcurrentTransferRpc;
         }
         self.pending = &request;
+        const wake = self.wakeup;
         self.unlock();
-        while (!request.done.load(.acquire)) {
-            var wait: std.c.timespec = .{ .sec = 0, .nsec = std.time.ns_per_ms };
-            _ = std.c.nanosleep(&wait, null);
-        }
+        if (wake) |w| w.notify();
+        // Synchronize completion solely via request.event.wait() so request
+        // cannot be destroyed/popped before the IO thread finishes set().
+        request.event.wait();
         return switch (request.result) {
             .failure => |err| err,
             else => request.result,
@@ -250,7 +255,7 @@ pub const Service = struct {
     /// Called solely by SshWorker.step after interactive/exec IO. EAGAIN keeps
     /// this exact request and all arguments pinned, while PTY steps continue.
     pub fn step(self: *Service) !void {
-        if (self.mutex.swap(true, .acquire)) return;
+        if (!self.mutex.tryLock()) return;
         defer self.unlock();
         const current = std.Thread.getCurrentId();
         if (self.io_owner) |owner| {
@@ -300,6 +305,7 @@ pub const Service = struct {
             request.result = result;
             self.pending = null;
             request.done.store(true, .release);
+            request.event.set();
         }
         for (self.readers.items) |reader| {
             if (reader.hasPending()) {
@@ -495,6 +501,7 @@ pub const Service = struct {
             };
             self.pending = null;
             request.done.store(true, .release);
+            request.event.set();
         }
     }
     pub fn adoptIoAfterOwnerStopped(self: *Service) void {

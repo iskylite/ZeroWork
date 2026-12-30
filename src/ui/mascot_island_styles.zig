@@ -11,8 +11,13 @@ pub const rail_gap: f32 = 7;
 // body/keyboard-focus clearance inside the pane, never a tool reserve.
 pub const body_margin: f32 = 6;
 
+/// Sits in the window overlay portal above all workspace overlays (`.overlay`
+/// 100..999, including the floating notes card and AI panel) and below modal
+/// dialogs/settings (`.dialog` 1000+), toasts (2000+), and tooltips (3000+).
+pub const portal_z_index: i16 = 900;
+
 pub fn root() ui.BoxStyle {
-    return .{ .position = .absolute, .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 }, .right = .{ .px = 0 }, .bottom = .{ .px = 0 } }, .width = .fill(), .height = .fill(), .padding = .{}, .hit_roles = .{ .pointer = false, .scroll = false }, .z_index = 320 };
+    return .{ .position = .absolute, .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 }, .right = .{ .px = 0 }, .bottom = .{ .px = 0 } }, .width = .fill(), .height = .fill(), .padding = .{}, .hit_roles = .{ .pointer = false, .scroll = false }, .z_index = portal_z_index };
 }
 
 pub fn body() ui.BoxStyle {

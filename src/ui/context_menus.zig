@@ -19,6 +19,8 @@ pub const Action = enum {
     open_in_current_group,
     duplicate_into_group,
     new_window,
+    move_to_new_window,
+    move_to_other_window,
     reuse_connection,
     clone_host,
     edit_host,
@@ -53,6 +55,7 @@ pub const Item = struct {
 
 pub fn isVisible(action: Action, context: Context) bool {
     if (action == .duplicate_into_group and !context.single_session) return false;
+    if (action == .move_to_other_window and !context.has_other_window) return false;
     if (context.has_saved_connection) |saved| if (!saved and action == .edit_host) return false;
     if (context.has_exportable_node_config) |exportable| if (!exportable and action == .export_host_config) return false;
     if (action == .save_host and !context.has_unsaved_connection) return false;
@@ -109,6 +112,8 @@ pub fn isEnabled(action: Action, context: Context) bool {
         .duplicate_into_group => context.single_session and !context.read_only and !context.session_ended and
             (if (context.capability_snapshot) |snapshot| actions.project(.join_group, snapshot).enabled else true),
         .new_window => context.new_window_available,
+        .move_to_new_window => context.can_move_to_new_window,
+        .move_to_other_window => context.has_other_window and context.can_transfer_tab,
         .reuse_connection => context.reuse_connection_available and !context.session_ended,
         .ask_ai => context.has_selection and context.ai_selection_available,
         .copy, .export_selection => context.has_selection,
@@ -129,6 +134,9 @@ pub const Context = struct {
     has_exportable_node_config: ?bool = null,
     has_unsaved_connection: bool = false,
     new_window_available: bool = false,
+    can_move_to_new_window: bool = false,
+    can_transfer_tab: bool = false,
+    has_other_window: bool = false,
     reuse_connection_available: bool = false,
     local_session: bool = false,
     read_only: bool = false,
@@ -187,8 +195,8 @@ pub fn panelSize(kind: Kind, context: Context) @import("overlay_anchor.zig").Siz
 test "menu bounds include headings and only the visible rows and separators" {
     try std.testing.expectEqual(@as(f32, 400), panelSize(.host_asset, .{ .background_socks = true }).height);
     try std.testing.expectEqual(@as(f32, 370), panelSize(.host_asset, .{}).height);
-    try std.testing.expectEqual(@as(f32, 384), panelSize(.tab, .{ .local_session = true, .single_session = true }).height);
-    try std.testing.expectEqual(@as(f32, 474), panelSize(.tab, .{ .single_session = true, .has_saved_connection = true }).height);
+    try std.testing.expectEqual(@as(f32, 414), panelSize(.tab, .{ .local_session = true, .single_session = true }).height);
+    try std.testing.expectEqual(@as(f32, 504), panelSize(.tab, .{ .single_session = true, .has_saved_connection = true }).height);
     try std.testing.expectEqual(@as(f32, 440), panelSize(.terminal, .{ .single_session = true }).height);
 }
 
@@ -198,6 +206,8 @@ const tab_menu = [_]Item{
     .{ .action = .new_tab, .label = "新标签连接", .icon = "plus" },
     .{ .action = .reuse_connection, .label = "复用连接", .icon = "copy" },
     .{ .action = .new_window, .label = "新窗口连接", .icon = "app-window" },
+    .{ .action = .move_to_new_window, .label = "移至新窗口", .icon = "app-window" },
+    .{ .action = .move_to_other_window, .label = "移至其他窗口", .icon = "arrow-up-right" },
     .{ .action = .join_session_group, .label = "加入会话组…", .icon = "group", .separator_before = true },
     .{ .action = .duplicate_into_group, .label = "复制并创建会话组", .icon = "panels-top-left" },
     .{ .action = .edit_host, .label = "编辑主机配置", .icon = "settings", .separator_before = true },
@@ -216,6 +226,8 @@ const tab_menu = [_]Item{
 const local_tab = [_]Item{
     .{ .action = .clone_session, .label = "复制会话与目录", .icon = "copy" },
     .{ .action = .new_tab, .label = "新建本地会话", .icon = "plus" },
+    .{ .action = .move_to_new_window, .label = "移至新窗口", .icon = "app-window" },
+    .{ .action = .move_to_other_window, .label = "移至其他窗口", .icon = "arrow-up-right" },
     .{ .action = .search, .label = "搜索终端", .icon = "search", .shortcut = "⌘F", .separator_before = true },
     .{ .action = .command_history, .label = "命令历史", .icon = "list-restart" },
     .{ .action = .history, .label = "当前会话历史", .icon = "history" },
@@ -245,8 +257,8 @@ const local_terminal_ended = local_terminal ++ [_]Item{
 test "local menus expose current local capabilities without remote or future operations" {
     for ([_]Kind{ .tab, .session_ended }) |kind| {
         const list = items(kind, .{ .local_session = true });
-        try std.testing.expectEqual(@as(usize, 11), list.len);
-        const order = [_]Action{ .clone_session, .new_tab, .search, .command_history, .history, .export_session, .join_session_group, .duplicate_into_group, .rename_tab, .tab_color, .close_session };
+        try std.testing.expectEqual(@as(usize, 13), list.len);
+        const order = [_]Action{ .clone_session, .new_tab, .move_to_new_window, .move_to_other_window, .search, .command_history, .history, .export_session, .join_session_group, .duplicate_into_group, .rename_tab, .tab_color, .close_session };
         for (list, order) |item, action| try std.testing.expectEqual(action, item.action);
         try std.testing.expect(list[0].shortcut == null);
         for (list) |item| try std.testing.expect(item.action != .edit_host and item.action != .view_jump_chain and item.action != .reconnect);
@@ -354,9 +366,9 @@ test "context menus keep terminal and host actions separate" {
 
 test "tab menu carries session lifecycle actions, disjoint from text ops" {
     const tab = items(.tab, .{});
-    try std.testing.expectEqual(@as(usize, 15), tab.len);
-    try std.testing.expectEqual(Action.export_host_config, tab[7].action);
-    try std.testing.expectEqual(Action.rename_tab, tab[10].action);
+    try std.testing.expectEqual(@as(usize, 17), tab.len);
+    try std.testing.expectEqual(Action.export_host_config, tab[9].action);
+    try std.testing.expectEqual(Action.rename_tab, tab[12].action);
     // Terminal text operations never appear on the tab menu (zero-overlap rule).
     for (tab) |item| {
         try std.testing.expect(item.action != .copy);
@@ -364,8 +376,8 @@ test "tab menu carries session lifecycle actions, disjoint from text ops" {
         try std.testing.expect(item.action != .search);
     }
     // Danger styling on disconnect+close.
-    try std.testing.expect(tab[14].danger);
-    try std.testing.expectEqual(Action.close_session, tab[14].action);
+    try std.testing.expect(tab[16].danger);
+    try std.testing.expectEqual(Action.close_session, tab[16].action);
     // "Close others" requires multiple open tabs.
     try std.testing.expect(!isEnabled(.close_others, .{ .multi_tabs = false }));
     try std.testing.expect(isEnabled(.close_others, .{ .multi_tabs = true }));
@@ -470,4 +482,13 @@ test "ended terminal middle-click menus expose reconnect, close, and retained re
     try std.testing.expect(isEnabled(.search, ended_local));
     try std.testing.expect(!isEnabled(.paste, ended_local));
     try std.testing.expect(!isEnabled(.duplicate_into_group, ended_local));
+}
+
+test "tab move-to-window actions enforce multi-tab, transferability, and other-window state" {
+    try std.testing.expect(!isEnabled(.move_to_new_window, .{}));
+    try std.testing.expect(isEnabled(.move_to_new_window, .{ .can_move_to_new_window = true }));
+    try std.testing.expect(!isVisible(.move_to_other_window, .{}));
+    try std.testing.expect(isVisible(.move_to_other_window, .{ .has_other_window = true }));
+    try std.testing.expect(!isEnabled(.move_to_other_window, .{ .has_other_window = true, .can_transfer_tab = false }));
+    try std.testing.expect(isEnabled(.move_to_other_window, .{ .has_other_window = true, .can_transfer_tab = true }));
 }

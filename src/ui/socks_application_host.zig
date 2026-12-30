@@ -552,7 +552,6 @@ pub const Host = struct {
         const tab = self.workspace.sessionTab(legacy) orelse return;
         if (rendererForwarding(tab)) |forwarding| {
             info.update(automaticForwardingData(tab, forwarding)) catch {};
-            if (forwarding.state == .listening) self.cx.scheduleRedrawAfterNs(250 * std.time.ns_per_ms);
             return;
         }
         const host = self.configured(legacy) orelse return;
@@ -738,9 +737,8 @@ pub const Host = struct {
                 self.probe_success_expires_ns = null;
             }
         }
-        const active = self.backend.safeTick() catch |err| blk: {
+        _ = self.backend.safeTick() catch |err| {
             applog.warn(.ui, "SOCKS5 owner tick: {s}", .{@errorName(err)});
-            break :blk true;
         };
         // Reconnect advances the domain generation while the native facade
         // and local port persist. Close gestures bind to the new real owner.
@@ -798,7 +796,19 @@ pub const Host = struct {
             }
         }
         if (self.info) |view| if (view.root.style.display != .none or view.logs_visible) self.updateInfo();
-        if (active or self.pending_restart != null) self.cx.scheduleRedrawAfterNs(40 * std.time.ns_per_ms);
+        var transitional = self.pending_restart != null;
+        if (!transitional) {
+            for (self.bindings.items) |binding| {
+                const value = self.backend.snapshot(binding.owner) orelse continue;
+                if (value.phase == .connecting or value.phase == .closing or value.phase == .cleanup_unknown or value.cleanup == .awaiting) {
+                    transitional = true;
+                    break;
+                }
+            }
+        }
+        if (transitional) {
+            self.cx.scheduleRedrawAfterNs(40 * std.time.ns_per_ms);
+        }
     }
     pub fn hookRun(raw: *anyopaque, _: u8, _: bool) ui.AfterLayoutResult {
         const self: *Host = @ptrCast(@alignCast(raw));

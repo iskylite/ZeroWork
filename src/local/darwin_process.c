@@ -425,12 +425,20 @@ int zw_local_foreground(ZW_LOCAL_PROCESS *p, ZW_LOCAL_FOREGROUND *out) {
     /* Foreground metadata needs only this process group. A machine-wide
      * session scan here held the terminal mutex across unrelated processes.
      * Exit/close still perform their full ownership scan before signalling. */
-    int size = proc_listpids(PROC_PGRP_ONLY, (uint32_t)group, NULL, 0);
-    if (size <= 0 || size > INT_MAX - (int)(32 * sizeof(pid_t))) return 0;
-    size += 32 * sizeof(pid_t);
-    pid_t *pids = malloc((size_t)size);
-    if (!pids) return 0;
-    int bytes = proc_listpids(PROC_PGRP_ONLY, (uint32_t)group, pids, size);
+    pid_t stack_pids[64];
+    int bytes = proc_listpids(PROC_PGRP_ONLY, (uint32_t)group, stack_pids, (int)sizeof(stack_pids));
+    pid_t *pids = stack_pids;
+    int allocated = 0;
+    int size = (int)sizeof(stack_pids);
+    if (bytes >= size) {
+        size = proc_listpids(PROC_PGRP_ONLY, (uint32_t)group, NULL, 0);
+        if (size <= 0 || size > INT_MAX - (int)(32 * sizeof(pid_t))) return 0;
+        size += 32 * sizeof(pid_t);
+        pids = malloc((size_t)size);
+        if (!pids) return 0;
+        allocated = 1;
+        bytes = proc_listpids(PROC_PGRP_ONLY, (uint32_t)group, pids, size);
+    }
     int found = 0;
     if (bytes > 0 && bytes < size) for (size_t i = 0; i < (size_t)bytes / sizeof(pid_t); ++i) {
         struct proc_bsdinfo info;
@@ -443,7 +451,7 @@ int zw_local_foreground(ZW_LOCAL_PROCESS *p, ZW_LOCAL_FOREGROUND *out) {
         found = 1;
         break;
     }
-    free(pids);
+    if (allocated) free(pids);
     return found;
 }
 int zw_local_interrupt_foreground(ZW_LOCAL_PROCESS *p) {

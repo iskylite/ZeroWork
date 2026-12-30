@@ -119,7 +119,10 @@ pub fn mount(cx: *ui.Cx, scope: *ui.Scope, receipt: Receipt, options: Options) !
     const status = receipt.statusLabel();
     if (status.len != 0) {
         const node = try detail(cx, body, status, S.text(cx.tokens), "ai.workspace.change.status");
-        node.setTextColor(@import("app_theme.zig").current().warn);
+        const disclosure = @import("ai_step_disclosure.zig");
+        const status_tone: disclosure.Tone = if (receipt.status == .partial) .danger else if (receipt.status == .verified) .ok else .warning;
+        node.setTextColor(disclosure.statusColor(status_tone));
+        disclosure.bindStatusColor(node, status_tone);
     }
     if (receipt.error_code) |code| {
         const reason: ?[]const u8 = if (std.mem.eql(u8, code, "WorkspaceChanged")) "工作区已变更" else if (std.mem.eql(u8, code, "SourceChanged")) "文件已变更，请重新读取" else if (std.mem.eql(u8, code, "VersionFormatUnsupported")) "版本格式已更新，请重新读取" else if (std.mem.eql(u8, code, "ToolApprovalRejected")) "审批已拒绝" else null;
@@ -173,6 +176,11 @@ pub fn mount(cx: *ui.Cx, scope: *ui.Scope, receipt: Receipt, options: Options) !
             .partial => .failed,
             .rejected => .rejected,
             .committed_unverified, .unknown => .failed,
+        },
+        .tone = switch (receipt.status) {
+            .verified => .ok,
+            .partial => .danger,
+            .rejected, .committed_unverified, .unknown => .warning,
         },
         .elapsed_ms = options.elapsed_ms orelse 0,
         .show_elapsed = options.elapsed_ms != null,

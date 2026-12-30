@@ -455,7 +455,15 @@ pub fn toggleProtocol(kind: registry.Kind, endpoint: []const u8, model: []const 
     };
     if (std.ascii.eqlIgnoreCase(h, "openrouter.ai")) return .openrouter;
     const bare = if (std.mem.lastIndexOfScalar(u8, model, '/')) |i| model[i + 1 ..] else model;
-    if (std.ascii.startsWithIgnoreCase(bare, "mimo-v2.")) return .thinking_type;
+    if (std.ascii.startsWithIgnoreCase(bare, "mimo-v2.") or
+        std.ascii.startsWithIgnoreCase(bare, "deepseek-r1") or
+        std.ascii.startsWithIgnoreCase(bare, "deepseek-reasoner") or
+        std.ascii.startsWithIgnoreCase(bare, "deepseek-v3") or
+        std.ascii.startsWithIgnoreCase(bare, "qwen3") or
+        std.ascii.startsWithIgnoreCase(bare, "qwq") or
+        std.ascii.startsWithIgnoreCase(bare, "kimi-k2") or
+        std.ascii.startsWithIgnoreCase(bare, "glm-4"))
+        return .thinking_type;
     return .none;
 }
 pub fn supportsThinking(ai: app_config.Ai, selection: ?ModelSelection) !bool {

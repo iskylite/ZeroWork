@@ -129,6 +129,7 @@ pub const Host = struct {
                 if (record.draft) |text| state.draft = try self.allocator.dupe(u8, text);
                 const presentation = @import("conversation_presentation.zig");
                 state.history = try presentation.restoreHistory(self.allocator, record.presentation, record.last_turn, record.history.messages);
+                if (state.panel_layout == null) state.panel_layout = presentation.restorePanelLayout(self.allocator, record.presentation);
                 if (record.history_pinned) {
                     try self.presentations.reserveHistoryPin(state.id, true);
                     self.presentations.projectHistoryPin(state.id, true);
@@ -183,7 +184,9 @@ pub const Host = struct {
         var controls: legacy.Controls = .{};
         errdefer controls.deinit(self.allocator);
         if (record.conversation_model) |model| try controls.restoreConversationModel(self.allocator, model);
-        state.history = try @import("conversation_presentation.zig").restoreHistory(self.allocator, record.presentation, record.last_turn, record.history.messages);
+        const presentation = @import("conversation_presentation.zig");
+        state.history = try presentation.restoreHistory(self.allocator, record.presentation, record.last_turn, record.history.messages);
+        if (state.panel_layout == null) state.panel_layout = presentation.restorePanelLayout(self.allocator, record.presentation);
         state.controls = controls;
         state.wire_history = wire;
         state.draft = draft;

@@ -33,8 +33,8 @@ extern fn zw_mcp_write(*anyopaque, [*]const u8, usize, c_uint, Cancel, ?*anyopaq
 extern fn zw_mcp_read(*anyopaque, [*]u8, usize, c_uint, Cancel, ?*anyopaque) c_int;
 extern fn zw_mcp_close(*anyopaque) void;
 const Sink = *const fn (?*anyopaque, [*]const u8, usize) callconv(.c) c_int;
-extern fn zw_mcp_http([*:0]const u8, [*:0]const u8, [*]const [*:0]const u8, usize, [*]const u8, usize, c_uint, Sink, ?*anyopaque, Cancel, ?*anyopaque, [*]u8, [*]u8, [*]u8, *c_uint, ?Sink, ?*anyopaque, ?[*]u8, ?[*]const u8, usize) c_int;
-extern fn zw_mcp_subscription_start([*:0]const u8, [*]const [*:0]const u8, usize, [*]const u8, usize, c_uint) ?*anyopaque;
+extern fn zw_mcp_http([*:0]const u8, c_int, [*:0]const u8, [*]const [*:0]const u8, usize, [*]const u8, usize, c_uint, Sink, ?*anyopaque, Cancel, ?*anyopaque, [*]u8, [*]u8, [*]u8, *c_uint, ?Sink, ?*anyopaque, ?[*]u8, ?[*]const u8, usize) c_int;
+extern fn zw_mcp_subscription_start([*:0]const u8, c_int, [*]const [*:0]const u8, usize, [*]const u8, usize, c_uint) ?*anyopaque;
 extern fn zw_mcp_subscription_read(*anyopaque, [*]u8, usize, c_uint, Cancel, ?*anyopaque) c_int;
 extern fn zw_mcp_subscription_close(*anyopaque) void;
 fn cancelled(raw: ?*anyopaque) callconv(.c) c_int {
@@ -120,7 +120,15 @@ pub const Client = struct {
         for ([_][]config.Value{ self.server.environment, self.server.headers }) |values| for (values) |value| if (value.secret) {
             std.crypto.secureZero(u8, @constCast(value.value));
         };
-        if (self.access_token.len != 0) std.crypto.secureZero(u8, @constCast(self.access_token));
+        if (self.access_token.len != 0) {
+            std.crypto.secureZero(u8, @constCast(self.access_token));
+            self.allocator.free(self.access_token);
+            self.access_token = "";
+        }
+        if (self.auth_challenge.len != 0) {
+            self.allocator.free(self.auth_challenge);
+            self.auth_challenge = "";
+        }
         self.arena.deinit();
     }
     pub fn close(self: *Client) void {
@@ -296,8 +304,12 @@ pub const Client = struct {
         if (self.session_id[0] != 0) try headers.append(a, (try std.fmt.allocPrintSentinel(a, "Mcp-Session-Id: {s}", .{std.mem.sliceTo(&self.session_id, 0)}, 0)).ptr);
         const access_token = if (std.mem.eql(u8, method, "DELETE")) (if (self.access_token.len == 0) null else try a.dupe(u8, self.access_token)) else try @import("mcp_oauth.zig").accessToken(a, self.server, cancel);
         if (access_token) |token| {
-            if (self.access_token.len != 0) std.crypto.secureZero(u8, @constCast(self.access_token));
-            self.access_token = try self.arena.allocator().dupe(u8, token);
+            const next_token = try self.allocator.dupe(u8, token);
+            if (self.access_token.len != 0) {
+                std.crypto.secureZero(u8, @constCast(self.access_token));
+                self.allocator.free(self.access_token);
+            }
+            self.access_token = next_token;
             try headers.append(a, (try std.fmt.allocPrintSentinel(a, "Authorization: Bearer {s}", .{token}, 0)).ptr);
         }
         for (self.server.headers) |header| try headers.append(a, (try std.fmt.allocPrintSentinel(a, "{s}: {s}", .{ header.name, header.value }, 0)).ptr);
@@ -319,9 +331,12 @@ pub const Client = struct {
         capture.subscription_stream = is_subscription;
         if (self.modern and self.ready and self.subscriptions_selected and !is_subscription and request_id != null) try self.ensureHttpSubscription(a, headers.items, cancel);
         const duplex = !self.modern and self.ready and request_id != null and self.session_id[0] != 0 and std.mem.eql(u8, method, "POST");
-        const transport_result = zw_mcp_http(try a.dupeSentinel(u8, self.server.endpoint, 0), method, headers.items.ptr, headers.items.len, body.ptr, body.len, timeout, Capture.sink, &capture, cancelled, cancel, &new_session, &content_type, &challenge, &status, if (duplex) Capture.sink else null, if (duplex) &listener else null, if (duplex) &listener_kind else null, null, 0);
+        const allow_private: c_int = @intFromBool(effective_class == .approved_private);
+        const transport_result = zw_mcp_http(try a.dupeSentinel(u8, self.server.endpoint, 0), allow_private, method, headers.items.ptr, headers.items.len, body.ptr, body.len, timeout, Capture.sink, &capture, cancelled, cancel, &new_session, &content_type, &challenge, &status, if (duplex) Capture.sink else null, if (duplex) &listener else null, if (duplex) &listener_kind else null, null, 0);
         self.http_status = status;
-        self.auth_challenge = try self.arena.allocator().dupe(u8, std.mem.sliceTo(&challenge, 0));
+        const next_challenge = try self.allocator.dupe(u8, std.mem.sliceTo(&challenge, 0));
+        if (self.auth_challenge.len != 0) self.allocator.free(self.auth_challenge);
+        self.auth_challenge = next_challenge;
         if (status == 401) return error.McpAuthorizationRequired;
         if (status == 403) return error.McpInsufficientScope;
         if (capture.problem) |problem| return problem;
@@ -347,7 +362,8 @@ pub const Client = struct {
     fn ensureHttpSubscription(self: *Client, a: std.mem.Allocator, headers: []const [*:0]const u8, cancel: ?*Provider.CancelToken) !void {
         if (self.subscription == null) {
             const body = try self.subscriptionBody(a);
-            self.subscription = zw_mcp_subscription_start(try a.dupeSentinel(u8, self.server.endpoint, 0), headers.ptr, headers.len, body.ptr, body.len, self.server.timeout_ms) orelse return error.McpTransportFailure;
+            const allow_private: c_int = @intFromBool(self.server.address_class == .approved_private);
+            self.subscription = zw_mcp_subscription_start(try a.dupeSentinel(u8, self.server.endpoint, 0), allow_private, headers.ptr, headers.len, body.ptr, body.len, self.server.timeout_ms) orelse return error.McpTransportFailure;
         }
         const deadline = (Clock{}).now() + @as(i128, self.server.timeout_ms) * std.time.ns_per_ms;
         while (!self.subscription_acknowledged) {
@@ -949,10 +965,22 @@ pub const Client = struct {
                 const title = tool.object.get("title");
                 const annotations = if (tool.object.get("annotations")) |value| try std.json.Stringify.valueAlloc(a, value, .{}) else null;
                 const description = tool.object.get("description");
-                catalog_bytes += if (title != null and title.? == .string) title.?.string.len else 0;
-                catalog_bytes += if (annotations) |text| text.len else 0;
+                const title_text = if (title != null and title.? == .string) try a.dupe(u8, title.?.string) else "";
+                const desc_text = if (description != null and description.? == .string and description.?.string.len <= 2048) try a.dupe(u8, description.?.string) else "";
+                catalog_bytes += title_text.len + if (annotations) |text| text.len else 0;
                 if (catalog_bytes > 4 * 1024 * 1024) return error.McpSchemaLimit;
-                try self.tools.append(self.allocator, .{ .name = try a.dupe(u8, name.string), .description = if (description != null and description.? == .string and description.?.string.len <= 2048) try a.dupe(u8, description.?.string) else "", .schema = schema_text, .hash = hash, .available = allowed, .reason = if (allowed) "" else if (!binding) "未授权此工具" else "工具参数 schema 无效或引用无法解析", .output_schema = output_schema, .annotations = annotations, .title = if (title != null and title.? == .string) try a.dupe(u8, title.?.string) else "" });
+                {
+                    var combined = std.crypto.hash.sha2.Sha256.init(.{});
+                    combined.update(&hash);
+                    combined.update(&.{0});
+                    combined.update(title_text);
+                    combined.update(&.{0});
+                    combined.update(desc_text);
+                    combined.update(&.{0});
+                    if (annotations) |ann| combined.update(ann);
+                    combined.final(&hash);
+                }
+                try self.tools.append(self.allocator, .{ .name = try a.dupe(u8, name.string), .description = desc_text, .schema = schema_text, .hash = hash, .available = allowed, .reason = if (allowed) "" else if (!binding) "未授权此工具" else "工具参数 schema 无效或引用无法解析", .output_schema = output_schema, .annotations = annotations, .title = title_text });
             }
             const next = result.object.get("nextCursor") orelse {
                 self.changed = false;

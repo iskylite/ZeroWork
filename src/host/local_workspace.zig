@@ -91,6 +91,37 @@ pub fn inspect(allocator: std.mem.Allocator, io: std.Io, path: []const u8) !Snap
     const canonical = try std.Io.Dir.realPathFileAbsoluteAlloc(io, path, allocator);
     defer allocator.free(canonical);
     try validatePath(canonical);
+    const trimmed_canonical = std.mem.trimEnd(u8, canonical, "/");
+    if (trimmed_canonical.len == 0) return error.InvalidWorkspaceDirectory;
+    const local_path = @import("local_path.zig");
+    const home_opt: ?[]const u8 = if (std.c.getenv("HOME")) |raw_home| std.mem.span(raw_home) else null;
+    if (local_path.isSensitiveRealPath(canonical, home_opt)) return error.SensitivePathProtected;
+    if (home_opt) |raw_home| {
+        const home = std.mem.trimEnd(u8, raw_home, "/");
+        if (home.len != 0) {
+            if (std.ascii.eqlIgnoreCase(trimmed_canonical, home)) return error.InvalidWorkspaceDirectory;
+            const firmlink = "/System/Volumes/Data";
+            if (trimmed_canonical.len > firmlink.len and
+                std.ascii.startsWithIgnoreCase(trimmed_canonical, firmlink) and
+                trimmed_canonical[firmlink.len] == '/' and
+                std.ascii.eqlIgnoreCase(trimmed_canonical[firmlink.len..], home))
+            {
+                return error.InvalidWorkspaceDirectory;
+            }
+            var hz: [std.Io.Dir.max_path_bytes + 1]u8 = undefined;
+            var hreal: [std.Io.Dir.max_path_bytes + 1]u8 = undefined;
+            if (home.len < hz.len) {
+                @memcpy(hz[0..home.len], home);
+                hz[home.len] = 0;
+                if (std.c.realpath(@ptrCast(&hz), @ptrCast(&hreal))) |rp| {
+                    const resolved_home = std.mem.trimEnd(u8, std.mem.span(rp), "/");
+                    if (resolved_home.len != 0 and std.ascii.eqlIgnoreCase(trimmed_canonical, resolved_home)) {
+                        return error.InvalidWorkspaceDirectory;
+                    }
+                }
+            }
+        }
+    }
     const resolved = try std.Io.Dir.openDirAbsolute(io, canonical, .{ .follow_symlinks = false, .iterate = true });
     defer resolved.close(io);
     // Reopening through the held descriptor also checks search permission.

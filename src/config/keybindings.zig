@@ -100,7 +100,7 @@ fn isNotesAction(action: Action) bool {
     return action == .notes_float or action == .notes_directory;
 }
 
-const layout_version = "3";
+const layout_version = "4";
 const previous_defaults = [_]struct { action: Action, chord: Chord }{
     .{ .action = .completion, .chord = .{ .key = .semicolon } },
     .{ .action = .broadcast, .chord = .{ .key = .i, .shift = true } },
@@ -108,7 +108,7 @@ const previous_defaults = [_]struct { action: Action, chord: Chord }{
 
 fn canBeUnbound(action: Action) bool {
     return switch (action) {
-        .notes_float, .notes_directory, .quick_connect, .completion, .broadcast, .previous_pane, .next_pane => true,
+        .new_tab, .notes_float, .notes_directory, .quick_connect, .completion, .broadcast, .previous_pane, .next_pane => true,
         else => false,
     };
 }
@@ -208,7 +208,7 @@ pub const Map = struct {
             const name = std.mem.trim(u8, line[0..split], " ");
             const quoted = std.mem.trim(u8, line[split + 1 ..], " ");
             if (std.mem.eql(u8, name, "layout_version")) {
-                if (version != null or (!std.mem.eql(u8, quoted, "2") and !std.mem.eql(u8, quoted, layout_version))) return error.InvalidFormat;
+                if (version != null or (!std.mem.eql(u8, quoted, "2") and !std.mem.eql(u8, quoted, "3") and !std.mem.eql(u8, quoted, layout_version))) return error.InvalidFormat;
                 version = quoted;
                 continue;
             }
@@ -242,13 +242,25 @@ pub const Map = struct {
             else
                 unbound;
         }
-        // Version 2 used Cmd+P. Older files may still carry Cmd+K.
-        // Never take a custom binding or fall back to the conflicting print key.
+        // Version 3 used Cmd+Shift+O, version 2 used Cmd+P, and older files
+        // used Cmd+K. Never steal a custom binding or a key held by another action.
+        const is_current_layout = std.mem.eql(u8, version orelse "", layout_version);
         const quick = @backingInt(Action.quick_connect);
         const old = map.chords[quick];
-        if (!seen[quick] or (!std.mem.eql(u8, version orelse "", layout_version) and
-            (old.eql(.{ .key = .p }) or (version == null and old.eql(.{ .key = .k })))))
-        {
+        const is_old_quick_default =
+            (version == null and (old.eql(.{ .key = .k }) or old.eql(.{ .key = .p }) or old.eql(.{ .key = .o, .shift = true }))) or
+            (std.mem.eql(u8, version orelse "", "2") and old.eql(.{ .key = .p })) or
+            (std.mem.eql(u8, version orelse "", "3") and old.eql(.{ .key = .o, .shift = true }));
+        const will_migrate_quick = !seen[quick] or (!is_current_layout and is_old_quick_default);
+        // Layout v4 moves Cmd+T from the + session menu to Quick Connect and
+        // leaves the + session menu unbound by default. Release an unedited
+        // pre-v4 Cmd+T on `new_tab` only when `quick_connect` is actually
+        // migrating to Cmd+T, while keeping customized bindings untouched.
+        const new_tab_index = @backingInt(Action.new_tab);
+        if (!seen[new_tab_index] or (!is_current_layout and will_migrate_quick and map.chords[new_tab_index].eql(.{ .key = .t }))) {
+            map.chords[new_tab_index] = unbound;
+        }
+        if (will_migrate_quick) {
             const preferred = defaults()[quick];
             map.chords[quick] = if (map.conflict(.quick_connect, preferred) == null) preferred else unbound;
         }
@@ -330,8 +342,8 @@ pub fn hint(label: []const u8, chord: Chord, buffer: []u8) []const u8 {
 test "shortcut hint follows custom bindings and omits unbound keys" {
     var keys: Map = .{};
     var buffer: [128]u8 = undefined;
-    try std.testing.expectEqualStrings("新建会话 ⌘T", hint("新建会话", keys.get(.new_tab), &buffer));
-    try std.testing.expectEqualStrings("快速连接 ⌘⇧O", hint("快速连接", keys.get(.quick_connect), &buffer));
+    try std.testing.expectEqualStrings("新建会话", hint("新建会话", keys.get(.new_tab), &buffer));
+    try std.testing.expectEqualStrings("快速连接 ⌘T", hint("快速连接", keys.get(.quick_connect), &buffer));
     try keys.set(.quick_connect, .{ .key = .slash, .shift = true });
     try std.testing.expectEqualStrings("快速连接 ⌘⇧/", hint("快速连接", keys.get(.quick_connect), &buffer));
     try std.testing.expectEqualStrings("广播", hint("广播", keys.get(.broadcast), &buffer));
@@ -376,7 +388,7 @@ fn symbol(key: KeyCode) []const u8 {
 }
 fn defaults() [action_count]Chord {
     return .{
-        .{ .key = .t },
+        unbound,
         .{ .key = .w },
         .{ .key = .@"1" },
         .{ .key = .@"2" },
@@ -397,7 +409,7 @@ fn defaults() [action_count]Chord {
         .{ .key = .f },
         .{ .key = .i },
         .{ .key = .right, .command = false },
-        .{ .key = .o, .shift = true },
+        .{ .key = .t },
         .{ .key = .r },
         .{ .key = .b },
         .{ .key = .j },
@@ -486,19 +498,26 @@ test "pane focus defaults respect existing custom arrow bindings" {
     try std.testing.expectEqualDeep(legacy, try Map.parse(try legacy.format(&buffer)));
 }
 
-test "quick connect migrates print shortcut without stealing custom bindings" {
+test "quick connect migrates legacy defaults to Cmd+T without stealing custom bindings" {
     const v2 = "[keys]\nlayout_version = 2\n";
-    const migrated = try Map.parse(v2 ++ "quick_connect = \"cmd+p\"\n");
-    try std.testing.expectEqualDeep(Map{}, migrated);
-    const custom = try Map.parse(v2 ++ "quick_connect = \"cmd+k\"\ncompletion = \"cmd+semicolon\"\n");
-    try std.testing.expectEqual(KeyCode.k, custom.get(.quick_connect).key);
-    try std.testing.expectEqual(KeyCode.semicolon, custom.get(.completion).key);
-    const occupied = try Map.parse(v2 ++ "quick_connect = \"cmd+p\"\nsearch = \"cmd+shift+o\"\n");
+    const v3 = "[keys]\nlayout_version = 3\n";
+    const migrated_v2 = try Map.parse(v2 ++ "new_tab = \"cmd+t\"\nquick_connect = \"cmd+p\"\n");
+    try std.testing.expectEqualDeep(Map{}, migrated_v2);
+    const migrated_v3 = try Map.parse(v3 ++ "new_tab = \"cmd+t\"\nquick_connect = \"cmd+shift+o\"\n");
+    try std.testing.expectEqualDeep(Map{}, migrated_v3);
+    const custom_v2 = try Map.parse(v2 ++ "quick_connect = \"cmd+k\"\ncompletion = \"cmd+semicolon\"\n");
+    try std.testing.expectEqual(KeyCode.k, custom_v2.get(.quick_connect).key);
+    try std.testing.expectEqual(KeyCode.semicolon, custom_v2.get(.completion).key);
+    const custom_v3 = try Map.parse(v3 ++ "new_tab = \"cmd+shift+b\"\nquick_connect = \"cmd+p\"\n");
+    try std.testing.expect(custom_v3.get(.new_tab).eql(.{ .key = .b, .shift = true }));
+    try std.testing.expectEqual(KeyCode.p, custom_v3.get(.quick_connect).key);
+    const occupied = try Map.parse(v3 ++ "new_tab = \"cmd+shift+b\"\nquick_connect = \"cmd+shift+o\"\nsearch = \"cmd+t\"\n");
     try std.testing.expectEqual(KeyCode.unknown, occupied.get(.quick_connect).key);
-    try std.testing.expectEqualDeep(migrated.get(.quick_connect), occupied.get(.search));
-    try std.testing.expectEqual(KeyCode.unknown, (try Map.parse(v2 ++ "quick_connect = \"unbound\"\n")).get(.quick_connect).key);
+    try std.testing.expectEqualDeep(migrated_v3.get(.quick_connect), occupied.get(.search));
+    try std.testing.expectEqual(KeyCode.unknown, (try Map.parse(v3 ++ "quick_connect = \"unbound\"\n")).get(.quick_connect).key);
     var chosen: Map = .{};
     try chosen.set(.quick_connect, .{ .key = .p });
+    try chosen.set(.new_tab, .{ .key = .t });
     var buffer: [4096]u8 = undefined;
     try std.testing.expectEqualDeep(chosen, try Map.parse(try chosen.format(&buffer)));
 }

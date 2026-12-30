@@ -4,7 +4,7 @@ const Timeline = @import("../vt/timeline.zig").Timeline;
 const catalog = @import("command_catalog.zig");
 
 pub const default_log_path = "logs/session.log";
-pub const help_text = "@up @dl @ai @new @dup @grp @pin @sync @ts @history @log @socks @theme @shell @help @dots @@";
+pub const help_text = "@up @dl @sftp @note @ai @fix @copy @new @split @dup @reconn @grp @pin @color @sync @ts @history @log @mark @notify @export @socks @fwd @web @route @theme @shell @help @dots @@";
 pub const HelpEntry = catalog.Entry;
 
 pub const Context = struct {
@@ -23,6 +23,18 @@ pub fn formatHelp(_: std.mem.Allocator, buffer: []u8) ![]const u8 {
         if (index != 0) try writer.writeByte('\n');
         try writer.print("{s}  {s} — {s}", .{ entry.name, entry.usage, entry.description });
     }
+    return writer.buffered();
+}
+
+pub fn formatCommandHelp(query: []const u8, buffer: []u8) !?[]const u8 {
+    const entry = catalog.findFlexible(query) orelse return null;
+    var writer = std.Io.Writer.fixed(buffer);
+    try writer.print("{s} — {s}\n用法：{s}\n示例：{s}", .{
+        entry.name,
+        entry.description,
+        entry.usage,
+        entry.example,
+    });
     return writer.buffered();
 }
 
@@ -59,16 +71,21 @@ fn validateRelativePath(path: []const u8) !void {
     }
 }
 
-test "formatted help renders every local command" {
-    var buffer: [1024]u8 = undefined;
+test "formatted help renders every local command and single command detail" {
+    var buffer: [4096]u8 = undefined;
     const text = try formatHelp(std.testing.allocator, &buffer);
     try std.testing.expect(std.mem.indexOf(u8, text, "@help  @help") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "@sync  @sync") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "@note  @note") != null);
+    var detail_buf: [512]u8 = undefined;
+    const detail = (try formatCommandHelp("socks", &detail_buf)).?;
+    try std.testing.expect(std.mem.indexOf(u8, detail, "@socks") != null);
+    try std.testing.expect(std.mem.indexOf(u8, detail, "示例：@socks on 1080") != null);
 }
 
 test "help entries mirror local command catalog" {
     const entries = helpEntries();
-    try std.testing.expectEqual(@as(usize, catalog.operation_count + 1), entries.len);
+    try std.testing.expectEqual(@as(usize, catalog.operation_count + 2), entries.len);
     try std.testing.expect(catalog.find("@help") != null);
     try std.testing.expect(catalog.find("@sync") != null);
     try std.testing.expect(catalog.find("@@") != null);

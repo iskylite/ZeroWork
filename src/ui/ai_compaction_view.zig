@@ -39,8 +39,14 @@ pub fn append(cx: *ui.Cx, scope: *ui.Scope, parent: *ui.Node, activity: Activity
     } else if (activity.status == .succeeded) {
         var buffer: [128]u8 = undefined;
         const before: u128 = activity.before_tokens;
-        const percent = ((before - activity.after_tokens) * 100 + before / 2) / before;
-        const detail = try std.fmt.bufPrint(&buffer, "历史输入约 {d} → {d} tokens · 减少 {d}%", .{ activity.before_tokens, activity.after_tokens, percent });
+        const detail = if (before == 0)
+            try std.fmt.bufPrint(&buffer, "历史输入约 {d} → {d} tokens", .{ activity.before_tokens, activity.after_tokens })
+        else if (activity.after_tokens >= activity.before_tokens)
+            try std.fmt.bufPrint(&buffer, "历史输入约 {d} → {d} tokens · 未缩减", .{ activity.before_tokens, activity.after_tokens })
+        else blk: {
+            const percent = ((before - activity.after_tokens) * 100 + before / 2) / before;
+            break :blk try std.fmt.bufPrint(&buffer, "历史输入约 {d} → {d} tokens · 减少 {d}%", .{ activity.before_tokens, activity.after_tokens, percent });
+        };
         try row.appendChild(cx.allocator, try ui.textStyled(cx, Recovery.summary, detail));
     }
 }

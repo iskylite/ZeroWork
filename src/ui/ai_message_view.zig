@@ -371,12 +371,16 @@ const CodeState = struct {
     copy_button: *@import("copy_button.zig").Button = undefined,
     wrap_label: *ui.Signal([]const u8),
     wrap_style: *ui.Signal(S.ButtonStyle),
+    expand_label: *ui.Signal([]const u8),
+    expand_style: *ui.Signal(S.ButtonStyle),
     scroll: ui.widgets.ScrollAreaResult = undefined,
     text: *ui.Node = undefined,
     button: *ui.Node = undefined,
+    expand_button: *ui.Node = undefined,
     natural_width: f32 = 1,
     available_width: f32 = -1,
     wrapped: bool = false,
+    expanded: bool = false,
     fn update(self: *CodeState, code: []const u8, source: []const u8) !void {
         const before = self.text.getText().?.content;
         if (!std.mem.eql(u8, before, code)) {
@@ -390,6 +394,14 @@ const CodeState = struct {
     }
     fn copy(self: *CodeState) void {
         self.copy_button.copy(self.source.get());
+    }
+    fn toggleExpand(self: *CodeState) void {
+        self.expanded = !self.expanded;
+        self.expand_label.set(if (self.expanded) "收起代码块" else "展开代码块");
+        self.expand_style.set(S.codeWrapButton(self.expanded));
+        if (self.expand_button.behavior.interaction.a11y) |*a11y| a11y.pressed = self.expanded;
+        self.scroll.container.setStyleInline(self.cx.allocator, .{ .max_height = if (self.expanded) null else S.code_max_height });
+        self.cx.requestRedraw();
     }
     fn toggleWrap(self: *CodeState) void {
         self.wrapped = !self.wrapped;
@@ -413,7 +425,11 @@ const CodeState = struct {
             self.text.setStyleInline(self.cx.allocator, .{ .width = .{ .px = @max(1, width - 20) } });
             return .needs_layout;
         }
-        const height = @min(@max(16, self.text.globalRect().h) + 12, S.code_max_height);
+        const full_height = @max(16, self.text.globalRect().h) + 12;
+        const overflow = full_height > S.code_max_height + 2;
+        const want_display: @TypeOf(self.expand_button.style.display) = if (overflow or self.expanded) .flex else .none;
+        if (self.expand_button.style.display != want_display) self.expand_button.setDisplay(want_display);
+        const height = if (self.expanded) full_height else @min(full_height, S.code_max_height);
         if (@abs(viewport.h - height) > 0.1) {
             self.scroll.container.setStyleInline(self.cx.allocator, .{ .height = .{ .px = height } });
             return .needs_layout;
@@ -441,7 +457,13 @@ fn appendCode(cx: *ui.Cx, scope: *ui.Scope, parent: *ui.Node, code: []const u8, 
     label.meta.ownership.meta.test_id = "ai.message.code.language";
     label.setStyleInline(cx.allocator, .{ .width = .fill(), .min_width = 0, .flex = 1 });
     try toolbar.appendChild(cx.allocator, label);
-    const state = try scope.createState(CodeState, .{ .cx = cx, .source = try scope.createText(source, .{}), .language = try scope.createText(language, .{}), .wrap_label = try scope.createText("自动换行", .{}), .wrap_style = try scope.createSignal(S.ButtonStyle, S.codeWrapButton(false)) });
+    const state = try scope.createState(CodeState, .{ .cx = cx, .source = try scope.createText(source, .{}), .language = try scope.createText(language, .{}), .wrap_label = try scope.createText("自动换行", .{}), .wrap_style = try scope.createSignal(S.ButtonStyle, S.codeWrapButton(false)), .expand_label = try scope.createText("展开代码块", .{}), .expand_style = try scope.createSignal(S.ButtonStyle, S.codeWrapButton(false)) });
+    const expand = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.get("chevrons-up-down") orelse ui.icons.chevron_down, .icon_size = @as(f32, 13), .a11y_label = state.expand_label, .base_style = state.expand_style, .on_click = cx.on(CodeState, state, CodeState.toggleExpand) }).mount(scope, cx);
+    expand.meta.ownership.meta.test_id = "ai.message.code.expand";
+    expand.setDisplay(.none);
+    state.expand_button = expand;
+    try toolbar.appendChild(cx.allocator, expand);
+    _ = try @import("control_hint.zig").attach(cx, scope, expand, state.expand_label, .{});
     const wrap = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.get("wrap-text").?, .icon_size = @as(f32, 13), .a11y_label = state.wrap_label, .base_style = state.wrap_style, .on_click = cx.on(CodeState, state, CodeState.toggleWrap) }).mount(scope, cx);
     wrap.meta.ownership.meta.test_id = "ai.message.code.wrap";
     state.button = wrap;
@@ -506,14 +528,42 @@ pub fn preserveCodeLines(allocator: std.mem.Allocator, value: []const u8) ![]u8 
 }
 
 pub fn textWidth(cx: *ui.Cx, value: []const u8, size: f32, weight: u16) f32 {
+    if (value.len == 0) return 1;
+    // Fast path for monospace ASCII lines: measure one representative glyph advance
+    // once instead of invoking CoreText visualLine on every line of a 64 KiB output.
+    const mono_advance: f32 = blk: {
+        const sample = cx.text.visualLine(.{ .text = "MMMMMMMM", .font_family = "system", .font_size = size, .font_weight = weight, .use_monospace = true }) catch null;
+        if (sample) |v| {
+            if (v.width > 0) break :blk v.width / 8.0;
+        }
+        break :blk 0;
+    };
     var width: f32 = 1;
+    var max_ascii_len: usize = 0;
     var lines = std.mem.splitScalar(u8, value, '\n');
     while (lines.next()) |line| {
+        if (line.len == 0) continue;
+        if (mono_advance > 0) {
+            var pure_ascii = true;
+            for (line) |b| {
+                if (b >= 0x80 or b == '\t' or b < 0x20) {
+                    pure_ascii = false;
+                    break;
+                }
+            }
+            if (pure_ascii) {
+                if (line.len > max_ascii_len) max_ascii_len = line.len;
+                continue;
+            }
+        }
         const visual = cx.text.visualLine(.{ .text = line, .font_family = "system", .font_size = size, .font_weight = weight, .use_monospace = true }) catch {
             width = @max(width, cx.text.measureTextWidth(line, size, weight, false) * 1.25 + 1);
             continue;
         };
         width = @max(width, visual.width + 1);
+    }
+    if (max_ascii_len > 0) {
+        width = @max(width, @as(f32, @floatFromInt(max_ascii_len)) * mono_advance + 1);
     }
     return width;
 }
@@ -527,8 +577,9 @@ pub const Retained = struct {
     chunks: std.ArrayList(Chunk) = .empty,
     selection: *@import("ai_text_selection.zig").Selection = undefined,
     width: f32 = 0,
+    has_width_dependent: bool = false,
     note_opener: ?ui.Handler([]const u8) = null,
-    const Chunk = struct { root: *ui.Node, scope: *ui.Scope, source: []const u8, owned: *ui.Signal([]const u8), selection_start: usize, plain: ?*ui.Node = null, code: ?*CodeState = null };
+    const Chunk = struct { root: *ui.Node, scope: *ui.Scope, source: []const u8, owned: *ui.Signal([]const u8), selection_start: usize, plain: ?*ui.Node = null, code: ?*CodeState = null, byte_start: usize = 0, byte_end: usize = 0, committed: bool = false };
     pub fn mount(cx: *ui.Cx, scope: *ui.Scope) !*Retained {
         const self = try scope.createState(Retained, .{ .cx = cx, .scope = scope, .root = try ui.box(cx, S.assistantMessage(), .{}) });
         self.selection = try @import("ai_text_selection.zig").retained(cx, scope, self.root);
@@ -546,13 +597,25 @@ pub const Retained = struct {
             old.scope.dispose();
             self.cx.destroyDetached(old.root);
         }
+        if (count == 0) self.has_width_dependent = false;
     }
     pub fn update(self: *Retained, source: []const u8, width: f32, images: ?@import("ai_transcript_images.zig").Context) !void {
-        if (self.width != width) self.truncate(0);
+        if (self.width != width and self.has_width_dependent) self.truncate(0);
         self.width = width;
         var start: usize = 0;
         var offset: usize = 0;
         var slot: usize = 0;
+        // Skip re-scanning already-committed leading blocks when source shares the
+        // exact same committed prefix bytes (streaming append fast path).
+        for (self.chunks.items) |c| {
+            if (!c.committed or c.byte_end > source.len) break;
+            if (c.byte_start < start or c.byte_end < c.byte_start) break;
+            if (std.mem.trim(u8, source[start..c.byte_start], " \t\r\n").len != 0) break;
+            if (!std.mem.eql(u8, source[c.byte_start..c.byte_end], c.source)) break;
+            slot += 1;
+            start = c.byte_end;
+            offset = c.byte_end;
+        }
         var fence: u8 = 0;
         var fence_len: usize = 0;
         var container_end: usize = 0;
@@ -574,19 +637,24 @@ pub const Retained = struct {
                 }
             }
             if (complete and fence == 0 and end >= container_end and (line.len == 0 or closed)) {
-                try self.chunk(&slot, source[start..end], width, images);
+                try self.chunk(&slot, source[start..end], width, images, start, end, true);
                 start = end;
             }
             offset = end;
         }
-        try self.chunk(&slot, source[start..], width, images);
+        try self.chunk(&slot, source[start..], width, images, start, source.len, false);
         self.truncate(slot);
     }
-    fn chunk(self: *Retained, slot: *usize, text: []const u8, width: f32, images: ?@import("ai_transcript_images.zig").Context) !void {
+    fn chunk(self: *Retained, slot: *usize, text: []const u8, width: f32, images: ?@import("ai_transcript_images.zig").Context, byte_start: usize, byte_end: usize, committed: bool) !void {
         if (std.mem.trim(u8, text, " \t\r\n").len == 0) return;
         const index = slot.*;
         slot.* += 1;
-        if (index < self.chunks.items.len and std.mem.eql(u8, self.chunks.items[index].source, text)) return;
+        if (index < self.chunks.items.len and std.mem.eql(u8, self.chunks.items[index].source, text)) {
+            self.chunks.items[index].byte_start = byte_start;
+            self.chunks.items[index].byte_end = byte_end;
+            self.chunks.items[index].committed = committed;
+            return;
+        }
         if (index + 1 == self.chunks.items.len) {
             const old = &self.chunks.items[index];
             if (old.code) |code| if (codeParts(text)) |parts| {
@@ -594,6 +662,9 @@ pub const Retained = struct {
                     try code.update(parts.code, parts.source);
                     old.owned.set(text);
                     old.source = old.owned.peek();
+                    old.byte_start = byte_start;
+                    old.byte_end = byte_end;
+                    old.committed = committed;
                     return;
                 }
             };
@@ -604,6 +675,9 @@ pub const Retained = struct {
                 try node.setTextContent(self.cx.allocator, text);
                 old.owned.set(text);
                 old.source = old.owned.peek();
+                old.byte_start = byte_start;
+                old.byte_end = byte_end;
+                old.committed = committed;
                 return;
             }
         }
@@ -613,18 +687,30 @@ pub const Retained = struct {
         const owned = try scope.createText(text, .{});
         var code_state: ?*CodeState = null;
         const root = try mountContent(self.cx, scope, owned.peek(), width, images, false, &code_state, 0);
+        if (images != null and @import("ai_transcript_images.zig").reference(text) != null) self.has_width_dependent = true;
         if (self.note_opener) |opener| @import("ai_markdown_links.zig").setNoteOpener(root, opener);
         errdefer self.cx.destroyDetached(root);
         try self.chunks.ensureUnusedCapacity(self.cx.allocator, 1);
         try self.root.appendChild(self.cx.allocator, root);
         const selection_start = self.selection.entries.items.len;
         try self.selection.append(scope, root);
-        self.chunks.appendAssumeCapacity(.{ .root = root, .scope = scope, .source = owned.peek(), .owned = owned, .selection_start = selection_start, .plain = if (plainSource(text)) plainNode(root, text) else null, .code = if (codeParts(text) != null) code_state else null });
+        self.chunks.appendAssumeCapacity(.{ .root = root, .scope = scope, .source = owned.peek(), .owned = owned, .selection_start = selection_start, .plain = if (plainSource(text)) plainNode(root, text) else null, .code = if (codeParts(text) != null) code_state else null, .byte_start = byte_start, .byte_end = byte_end, .committed = committed });
     }
 };
 
 fn plainSource(text: []const u8) bool {
-    return text.len != 0 and std.mem.trim(u8, text, " ").len == text.len and std.mem.indexOfAny(u8, text, "\n\r\t`*_[]<>#!|~\\-+.") == null;
+    if (text.len == 0 or std.mem.trim(u8, text, " ").len != text.len) return false;
+    if (std.mem.indexOfAny(u8, text, "\n\r\t`*_[]<>#!|~\\") != null) return false;
+    // Allow periods, hyphens and plus signs inside prose (e.g. sentences, URLs,
+    // CLI flags), rejecting only Markdown list/hr/link prefixes.
+    if (text[0] == '-' or text[0] == '+') return false;
+    if (std.mem.indexOf(u8, text, "http://") != null or std.mem.indexOf(u8, text, "https://") != null) return false;
+    if (std.ascii.isDigit(text[0])) {
+        var i: usize = 0;
+        while (i < text.len and std.ascii.isDigit(text[i])) : (i += 1) {}
+        if (i < text.len and (text[i] == '.' or text[i] == ')')) return false;
+    }
+    return true;
 }
 fn plainNode(root: *ui.Node, text: []const u8) ?*ui.Node {
     if (root.getText()) |value| if (value.spans.len == 0 and std.mem.eql(u8, value.content, text)) return root;

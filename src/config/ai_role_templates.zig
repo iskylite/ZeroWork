@@ -141,6 +141,10 @@ pub const Stored = struct {
     efforts: [5]?@import("../ai/provider.zig").Effort = @splat(null),
     /// Older configurations store only a model ID. Resolve it only when unique.
     providers: [5]?[]const u8 = @splat(null),
+    /// Per-slot narrowing skill ID allow-lists (null = inherit parent projection).
+    skill_ids: [5]?[]const []const u8 = @splat(null),
+    /// Per-slot narrowing tool ID allow-lists (null = inherit parent projection).
+    tool_ids: [5]?[]const []const u8 = @splat(null),
     is_default: bool = false,
 
     pub fn active(templates: []const Stored) ?Stored {

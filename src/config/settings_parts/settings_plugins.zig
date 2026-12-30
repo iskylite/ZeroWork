@@ -13,41 +13,11 @@ pub fn mountContent(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
 }
 
 const Card = struct { root: *ui.Node, body: *ui.Node };
-fn card(cx: *ui.Cx, bound: *binding.Binding, title: []const u8, summary: []const u8, icon: ui.SvgAsset, bit: u6, initially_open: bool) !Card {
-    const fold = try cx.allocator.create(Fold);
-    fold.* = .{ .bound = bound, .bit = bit, .positive = initially_open };
-    try bound.scope.onCleanup(Fold, fold, Fold.cleanup);
-    const stored = (bound.controller.folded_sections & (@as(u64, 1) << bit)) != 0;
-    const open = if (bound.controller.search_query.len != 0) true else if (initially_open) stored else !stored;
-    const result = try @import("../settings_accordion.zig").item(.{ .title = title, .expanded = open, .on_change = ui.Handler(bool).from(Fold, fold, Fold.change), .variant = .ghost }).mount(bound.scope, cx);
-    _ = try controls.sectionHeader(cx, bound.scope, result, icon, open, summary, title);
-    const header = result.header;
-    header.meta.ownership.meta.test_id = title;
-    if (bound.controller.state() == .saving) {
-        header.behavior.events.on_event = null;
-        header.behavior.interaction.focusable = false;
-    }
-    result.body.style.padding = .{ .left = 16, .right = 16, .bottom = 16 };
-    result.body.style.width = .fill();
-    result.body.style.direction = .column;
-    result.body.style.gap = 0;
-    return .{ .root = result.item, .body = result.body };
+fn card(cx: *ui.Cx, bound: *binding.Binding, title: []const u8, summary: []const u8, _: ui.SvgAsset, _: u6, _: bool) !Card {
+    const rex = try controls.rexCard(cx, bound, title, summary, title);
+    rex.header.meta.ownership.meta.test_id = title;
+    return .{ .root = rex.root, .body = rex.body };
 }
-const Fold = struct {
-    bound: *binding.Binding,
-    bit: u6,
-    positive: bool,
-    fn cleanup(self: *Fold) void {
-        self.bound.scope.allocator.destroy(self);
-    }
-    fn change(self: *Fold, open: bool) void {
-        if (self.bound.controller.state() == .saving) return;
-        const mask = @as(u64, 1) << self.bit;
-        const stored = if (self.positive) open else !open;
-        if (stored) self.bound.controller.folded_sections |= mask else self.bound.controller.folded_sections &= ~mask;
-        self.bound.cx.requestRedraw();
-    }
-};
 
 fn mountList(cx: *ui.Cx, bound: *binding.Binding, root: *ui.Node) !void {
     const source = bound.controller.plugin_page.registry_source;
@@ -68,8 +38,19 @@ fn mountList(cx: *ui.Cx, bound: *binding.Binding, root: *ui.Node) !void {
         var group_matches: usize = 0;
         for (source.manifests()) |entry| {
             if (entry.origin != origin) continue;
-            if (!binding.matches(bound.controller.search_query, entry.display_name) and !binding.matches(bound.controller.search_query, title)) continue;
+            var field_matched = false;
+            if (entry.settings_section) |preferences| for (preferences.fields) |field| {
+                if (binding.matches(bound.controller.search_query, field.label) or
+                    binding.matches(bound.controller.search_query, field.key) or
+                    (field.description != null and binding.matches(bound.controller.search_query, field.description.?)))
+                {
+                    field_matched = true;
+                    break;
+                }
+            };
+            if (!field_matched and !binding.matches(bound.controller.search_query, entry.display_name) and !binding.matches(bound.controller.search_query, title)) continue;
             group_matches += 1;
+            if (section.body.children.items.len > 0) try section.body.appendChild(cx.allocator, try ui.boxStyled(cx, S.rowDivider, .{}));
             try section.body.appendChild(cx.allocator, try pluginRow(cx, bound, details, entry));
             if (entry.settings_section) |preferences| for (preferences.fields) |field| {
                 try section.body.appendChild(cx.allocator, try preferenceRow(cx, bound, entry.id, field));
@@ -78,7 +59,17 @@ fn mountList(cx: *ui.Cx, bound: *binding.Binding, root: *ui.Node) !void {
         matched += group_matches;
         if (group_matches != 0 or bound.controller.search_query.len == 0) try root.appendChild(cx.allocator, section.root) else cx.destroyDetached(section.root);
     }
-    if (matched == 0) try root.appendChild(cx.allocator, try ui.textStyled(cx, S.note, if (bound.controller.search_query.len == 0) "没有已注册的插件" else "没有匹配的设置"));
+    if (matched == 0) {
+        try root.appendChild(cx.allocator, try ui.textStyled(cx, S.note, if (bound.controller.search_query.len == 0) "没有已注册的插件" else "没有匹配的设置"));
+    } else if (bound.controller.search_query.len == 0) {
+        const note_wrap = try ui.box(cx, .{ .width = .fill(), .padding = .{ .left = 8, .right = 8, .top = 0, .bottom = 2 }, .flex_shrink = 0 }, .{});
+        var note_style = S.note(undefined);
+        note_style.wrap = .word;
+        const foot = try ui.text(cx, "点击右侧 ⓘ 可查看各协议插件的版本信息与系统权限说明。", note_style);
+        S.theme.bindInk(foot, "fg_2");
+        try note_wrap.appendChild(cx.allocator, foot);
+        try root.appendChild(cx.allocator, note_wrap);
+    }
 }
 pub fn description(entry: registry.PluginManifest) []const u8 {
     if (std.mem.eql(u8, entry.id, "local")) return "本机 Shell 与终端会话";
@@ -165,6 +156,16 @@ fn preferenceRow(cx: *ui.Cx, bound: *binding.Binding, plugin_id: []const u8, fie
     labels.setStyleInline(cx.allocator, .{ .direction = .row, .align_items = .center, .gap = 4 });
     try labels.appendChild(cx.allocator, try ui.textStyled(cx, S.label, field.label));
     try labels.appendChild(cx.allocator, try controls.inlineHint(cx, bound, try pluginId(bound.scope, plugin_id, try controls.stableId(bound.scope, field.key, ".timing")), if (field.apply_timing == .next_connection) "下次连接生效" else "保存后生效", if (field.apply_timing == .next_connection) ui.icons.clock_3 else ui.icons.circle_check, if (field.apply_timing == .next_connection) S.theme.current().accent_ink else S.theme.current().fg_2));
+    if (field.description) |desc| {
+        const desc_wrap = try ui.box(cx, .{ .width = .fill(), .padding = .{ .top = 0, .bottom = 6, .left = 0, .right = 4 }, .flex_shrink = 0 }, .{});
+        var desc_style = S.note(undefined);
+        desc_style.wrap = .word;
+        const desc_node = try ui.text(cx, desc, desc_style);
+        desc_node.style.width = .fill();
+        S.theme.bindInk(desc_node, "fg_2");
+        try desc_wrap.appendChild(cx.allocator, desc_node);
+        try root.appendChild(cx.allocator, desc_wrap);
+    }
     const message = try ui.textStyled(cx, S.note, "");
     message.setDisplay(.none);
     try root.appendChild(cx.allocator, message);
@@ -185,7 +186,7 @@ fn preferenceRow(cx: *ui.Cx, bound: *binding.Binding, plugin_id: []const u8, fie
         .string => {
             const value = try bound.scope.createText(current, .{});
             var input = try ui.widgets.Input(.{ .value = value, .disabled = bound.saving, .on_change = cx.on(PreferenceControl, state, PreferenceControl.edit) }).mountResult(bound.scope, cx);
-            @import("../../ui/app_theme.zig").styleInput(input);
+            @import("../../ui/app_theme.zig").styleSettingsInput(input);
             input.input_container.setStyleInline(cx.allocator, S.fieldControl(undefined));
             input.node.meta.ownership.meta.test_id = test_id;
             input.node.style.width = .{ .px = S.geometry.control_width };

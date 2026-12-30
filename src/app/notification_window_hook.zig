@@ -183,9 +183,7 @@ pub const NotificationWindowHook = struct {
                 ai.settings_request = false;
                 ai.openRequestedSettings();
             },
-            4 => if (Deps.processState().windows) |process| if (process.updater) |updater| if (self.nav.application_host) |host| {
-                updater.openFromWindow(host.window_id);
-            },
+            4 => self.settings.openSettingsPage(@import("../config/settings_pages.zig").general_index),
             5 => if (Deps.processState().windows) |process| if (process.updater) |updater| if (self.nav.application_host) |host| {
                 updater.installFromWindow(host.window_id);
             },
@@ -277,7 +275,7 @@ pub const NotificationWindowHook = struct {
     pub fn feedback(raw: *anyopaque, message: []const u8) void {
         const self: *NotificationWindowHook = @ptrCast(@alignCast(raw));
         if (self.workspace.shutting_down) return;
-        if (self.settings.open and self.settings.controller.model.page_index == 10) self.settings.refresh(message) else self.workspace.status(message);
+        if (self.settings.open and self.settings.controller.model.page_index == @import("../config/settings_pages.zig").notifications_index) self.settings.refresh(message) else self.workspace.status(message);
         self.cx.requestRedraw();
     }
     pub fn observeReconnect(self: *NotificationWindowHook, tab: *ws.SessionTab) void {
@@ -304,10 +302,15 @@ pub const NotificationWindowHook = struct {
         self.history_revision = self.host.coordinator.history_revision;
         return .done;
     }
+    pub fn observeFromBridge(raw: ?*anyopaque) void {
+        const self: *NotificationWindowHook = @ptrCast(@alignCast(raw orelse return));
+        self.observe();
+        self.history_revision = self.host.coordinator.history_revision;
+    }
     pub fn maintain(raw: *anyopaque, settings_changed: bool) void {
         const self: *NotificationWindowHook = @ptrCast(@alignCast(raw));
         if (self.workspace.shutting_down) return;
-        if (settings_changed and self.settings.open and self.settings.controller.model.page_index == 10) {
+        if (settings_changed and self.settings.open and self.settings.controller.model.page_index == @import("../config/settings_pages.zig").notifications_index) {
             self.settings.pending_rebuild = true;
             self.cx.requestRedraw();
         }
@@ -354,6 +357,11 @@ pub const NotificationWindowHook = struct {
                 continue;
             };
             const activity_sequence = facts.effectiveOutputSequence();
+            const quiet_to = @min(activity_sequence, facts.quiet_activity_to);
+            if (quiet_to != 0 and facts.quiet_activity_from <= quiet_to) {
+                self.host.activity.observeTerminalQuiet(tab.content_owner, facts.quiet_activity_from, quiet_to) catch |err| applog.warn(.app, "menu bar quiet activity: {s}", .{@errorName(err)});
+                self.host.coordinator.observeQuietOutput(tab.content_owner, facts.quiet_activity_from, quiet_to) catch {};
+            }
             self.host.activity.observeTerminal(facts) catch |err| applog.warn(.app, "menu bar activity: {s}", .{@errorName(err)});
             self.host.publishRecordingStatus(self.id, owner, facts.recording_error) catch |err| applog.warn(.app, "recording risk notification: {s}", .{@errorName(err)});
             if (activity_sequence != 0) _ = self.host.coordinator.observeOutput(tab.content_owner, activity_sequence) catch false;

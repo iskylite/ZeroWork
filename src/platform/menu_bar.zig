@@ -1,5 +1,7 @@
 //! AppKit menu bar boundary; all functions are main-thread only.
+const std = @import("std");
 const assets = @import("app_icon_assets");
+pub const action_toggle_scratchpad: u64 = std.math.maxInt(u64);
 extern fn zw_menu_bar_start([*]const u8, usize) bool;
 extern fn zw_menu_bar_set_action_handler(*anyopaque, *const fn (*anyopaque, u64) callconv(.c) void) void;
 extern fn zw_menu_bar_stop() void;
@@ -8,6 +10,9 @@ extern fn zw_menu_bar_update(u64) void;
 extern fn zw_menu_bar_add_session(u64, [*]const u8, usize, [*]const u8, usize, [*]const u8, usize, u32, u32, bool, bool, bool, [*]const u8, usize) void;
 extern fn zw_menu_bar_finish() void;
 extern fn zw_menu_bar_take_action() u64;
+extern fn zw_menu_bar_trim_caches() void;
+extern fn zw_memory_pressure_start() void;
+extern fn zw_memory_pressure_epoch() u64;
 pub fn start() bool {
     return zw_menu_bar_start(assets.transparent.ptr, assets.transparent.len);
 }
@@ -20,6 +25,9 @@ pub const active = zw_menu_bar_active;
 pub const update = zw_menu_bar_update;
 pub const finish = zw_menu_bar_finish;
 pub const takeAction = zw_menu_bar_take_action;
+pub const trimCaches = zw_menu_bar_trim_caches;
+pub const startMemoryPressureMonitor = zw_memory_pressure_start;
+pub const memoryPressureEpoch = zw_memory_pressure_epoch;
 
 extern fn zw_menu_bar_snapshot([*]u8, usize) usize;
 pub fn testSnapshot(buffer: []u8) ?[]const u8 {

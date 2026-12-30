@@ -194,7 +194,8 @@ pub const Config = struct {
     visual_quality: render.visual_quality.Quality = .auto,
     clear_color: ClearColor = .{},
     /// Optional eager glyph upload; draw encoding still resolves missing glyphs.
-    prewarm_text: bool = true,
+    /// On Metal, on-demand atlas rasterization avoids a duplicate full-tree pass.
+    prewarm_text: bool = gpu.backend_kind != .metal,
 };
 
 pub const RecordingFrameFn = *const fn (texture: *const gpu.Backend.Texture) bool;
@@ -475,7 +476,10 @@ pub const AppRenderer = struct {
     /// missed or
     /// mis-bound to per-frame encoder.
     pub fn setFonts(self: *AppRenderer, fonts: *FontSelector) void {
-        if (self.fonts != fonts) self.frame_damage.invalidate();
+        if (self.fonts != fonts) {
+            self.frame_damage.invalidate();
+            self.text_renderer.width_cache.clear(self.text_renderer.allocator);
+        }
         if (self.fonts) |previous| {
             if (previous.drawn_width_ctx == @as(*anyopaque, @ptrCast(&self.text_renderer))) {
                 previous.setDrawnWidthSource(null, null);
@@ -1143,7 +1147,7 @@ pub const AppRenderer = struct {
         var prefix_len: usize = 0;
         var reuse_background = false;
         var background_update: ?[4]u32 = null;
-        if (frame_cache_enabled and !self.frame_damage.pending_valid) {
+        if (frame_cache_enabled and !self.frame_damage.pending_valid and !self.frame_damage.bypassing_this_frame) {
             const commands = cx.lowerForEncoderPaintTable();
             const candidate = render.FrameDamage.flatPrefixEnd(commands);
             if (candidate > 0) {
@@ -1414,7 +1418,7 @@ pub const AppRenderer = struct {
                 if (damage) |rect| {
                     if (rect[2] == 0 or rect[3] == 0) self.frame_reuse_count += 1 else self.frame_partial_count += 1;
                 }
-            } else self.frame_damage.invalidate();
+            } else if (!self.frame_damage.bypassing_this_frame) self.frame_damage.invalidate();
         } else cmd_buffer.submit();
         if (self.prev_frame_cmd_buffer) |*previous| previous.deinit();
         self.prev_frame_cmd_buffer = cmd_buffer.retained();
@@ -1980,10 +1984,18 @@ pub const AppRenderer = struct {
         return .{ rs / nf, gs / nf, bs / nf };
     }
 
+    const srgb_to_linear_lut: [256]f64 = blk: {
+        @setEvalBranchQuota(100_000);
+        var lut: [256]f64 = undefined;
+        for (0..256) |i| {
+            const v = @as(f64, @floatFromInt(i)) / 255.0;
+            lut[i] = if (v <= 0.04045) v / 12.92 else std.math.pow(f64, (v + 0.055) / 1.055, 2.4);
+        }
+        break :blk lut;
+    };
+
     fn srgbByteToLinear(c: u8) f64 {
-        const v = @as(f64, @floatFromInt(c)) / 255.0;
-        if (v <= 0.04045) return v / 12.92;
-        return std.math.pow(f64, (v + 0.055) / 1.055, 2.4);
+        return srgb_to_linear_lut[c];
     }
 
     pub fn getLastFrameStats(self: *const AppRenderer) FrameStats {

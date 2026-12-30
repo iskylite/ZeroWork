@@ -14,7 +14,7 @@ pub const key: typed.ServiceKey = .{ .name = "bmc_ikvm.ai_control", .major = 1 }
 pub const Region = image.Region;
 pub const Point = image.Point;
 pub const Transform = image.Transform;
-pub const max_observation_age_ms: u32 = 15_000;
+pub const max_observation_age_ms: u32 = 120_000;
 pub const ScreenshotRequest = struct {
     after_operation_id: ?u64 = null,
     region: ?Region = null,

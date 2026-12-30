@@ -541,6 +541,147 @@ pub const grok = blk: {
     };
     break :blk Asset{ .svg_data = @embedFile("assets/ai-brands/grok.svg"), .default_width = 24, .default_height = 24, .icon_id = 54503, .reps = &zi_reps };
 };
+pub const hunyuan = blk: {
+    const s0_c0_pts = [_]icon_ir.Point{
+        .{ .x = 12, .y = 0 },
+        .{ .x = 16.670765, .y = 0.94307816 },
+        .{ .x = 20.485126, .y = 3.514875 },
+        .{ .x = 23.056923, .y = 7.329234 },
+        .{ .x = 24, .y = 12 },
+        .{ .x = 23.056923, .y = 16.670765 },
+        .{ .x = 20.485126, .y = 20.485126 },
+        .{ .x = 16.670765, .y = 23.056923 },
+        .{ .x = 12, .y = 24 },
+        .{ .x = 7.329234, .y = 23.056923 },
+        .{ .x = 3.514875, .y = 20.485126 },
+        .{ .x = 0.94307816, .y = 16.670765 },
+        .{ .x = 0, .y = 12 },
+        .{ .x = 0.94307816, .y = 7.329234 },
+        .{ .x = 3.514875, .y = 3.514875 },
+        .{ .x = 7.329234, .y = 0.94307816 },
+        .{ .x = 12, .y = 0 },
+    };
+    const s0_c1_pts = [_]icon_ir.Point{
+        .{ .x = 13.652, .y = 1.123 },
+        .{ .x = 13.642, .y = 1.122 },
+        .{ .x = 14.03275, .y = 1.2019999 },
+        .{ .x = 14.401751, .y = 1.29625 },
+        .{ .x = 14.743375, .y = 1.404375 },
+        .{ .x = 15.052, .y = 1.526 },
+        .{ .x = 18.683765, .y = 4.177641 },
+        .{ .x = 20.307125, .y = 7.779625 },
+        .{ .x = 19.70317, .y = 11.839296 },
+        .{ .x = 16.653, .y = 15.864 },
+        .{ .x = 15.353645, .y = 16.616257 },
+        .{ .x = 13.91657, .y = 16.805307 },
+        .{ .x = 12.51346, .y = 16.441706 },
+        .{ .x = 11.316, .y = 15.536 },
+        .{ .x = 10.838871, .y = 14.865491 },
+        .{ .x = 10.526742, .y = 14.114845 },
+        .{ .x = 10.388243, .y = 13.313779 },
+        .{ .x = 10.432, .y = 12.492 },
+        .{ .x = 9.097672, .y = 13.138798 },
+        .{ .x = 8.030624, .y = 14.137625 },
+        .{ .x = 7.283266, .y = 15.42614 },
+        .{ .x = 6.908, .y = 16.942 },
+        .{ .x = 6.899625, .y = 18.405344 },
+        .{ .x = 7.21, .y = 19.879751 },
+        .{ .x = 7.883375, .y = 21.293781 },
+        .{ .x = 8.964, .y = 22.576 },
+        .{ .x = 9.209, .y = 22.643 },
+        .{ .x = 9.885422, .y = 22.797077 },
+        .{ .x = 10.577126, .y = 22.908875 },
+        .{ .x = 11.2825165, .y = 22.976984 },
+        .{ .x = 12, .y = 23 },
+        .{ .x = 16.281641, .y = 22.135548 },
+        .{ .x = 19.778126, .y = 19.778126 },
+        .{ .x = 22.135548, .y = 16.281641 },
+        .{ .x = 23, .y = 12 },
+        .{ .x = 22.283562, .y = 8.086749 },
+        .{ .x = 20.310501, .y = 4.793 },
+        .{ .x = 17.345188, .y = 2.3834999 },
+        .{ .x = 13.652, .y = 1.123 },
+    };
+    const s0_c2_pts = [_]icon_ir.Point{
+        .{ .x = 2.748, .y = 6.21 },
+        .{ .x = 2.6160002, .y = 6.411406 },
+        .{ .x = 2.487, .y = 6.61225 },
+        .{ .x = 2.361, .y = 6.8127184 },
+        .{ .x = 2.238, .y = 7.013 },
+        .{ .x = 2.003, .y = 7.407 },
+        .{ .x = 2.081, .y = 7.24 },
+        .{ .x = 1.6107116, .y = 8.378602 },
+        .{ .x = 1.2720631, .y = 9.559038 },
+        .{ .x = 1.067633, .y = 10.769955 },
+        .{ .x = 1, .y = 12 },
+        .{ .x = 1.5739688, .y = 15.516406 },
+        .{ .x = 3.1707501, .y = 18.562 },
+        .{ .x = 5.6026564, .y = 20.949093 },
+        .{ .x = 8.682, .y = 22.49 },
+        .{ .x = 8.896, .y = 22.555 },
+        .{ .x = 5.739734, .y = 19.45722 },
+        .{ .x = 4.306875, .y = 16.158249 },
+        .{ .x = 4.562078, .y = 12.588907 },
+        .{ .x = 6.47, .y = 8.68 },
+        .{ .x = 6.7416234, .y = 8.149545 },
+        .{ .x = 6.8624907, .y = 7.5761695 },
+        .{ .x = 6.830213, .y = 6.991083 },
+        .{ .x = 6.642405, .y = 6.425494 },
+        .{ .x = 6.3118396, .y = 5.9296217 },
+        .{ .x = 5.870268, .y = 5.544418 },
+        .{ .x = 5.3437686, .y = 5.2871885 },
+        .{ .x = 4.758422, .y = 5.175242 },
+        .{ .x = 4.164297, .y = 5.2219234 },
+        .{ .x = 3.612633, .y = 5.419493 },
+        .{ .x = 3.131257, .y = 5.753627 },
+        .{ .x = 2.748, .y = 6.21 },
+    };
+    const s0_c3_pts = [_]icon_ir.Point{
+        .{ .x = 12.905, .y = 1.038 },
+        .{ .x = 15.310515, .y = 2.4680624 },
+        .{ .x = 16.217625, .y = 4.4309998 },
+        .{ .x = 16.080172, .y = 6.428437 },
+        .{ .x = 15.352, .y = 7.962 },
+        .{ .x = 14.520343, .y = 8.673515 },
+        .{ .x = 13.470249, .y = 9.208125 },
+        .{ .x = 12.4340315, .y = 9.6791725 },
+        .{ .x = 11.644, .y = 10.2 },
+        .{ .x = 11.192641, .y = 10.718563 },
+        .{ .x = 10.838875, .y = 11.281 },
+        .{ .x = 10.584672, .y = 11.875688 },
+        .{ .x = 10.432, .y = 12.491 },
+        .{ .x = 10.816604, .y = 12.388683 },
+        .{ .x = 11.207245, .y = 12.315579 },
+        .{ .x = 11.602264, .y = 12.271936 },
+        .{ .x = 12, .y = 12.258 },
+        .{ .x = 14.03718, .y = 11.88278 },
+        .{ .x = 15.755986, .y = 10.841449 },
+        .{ .x = 17.005217, .y = 9.267251 },
+        .{ .x = 17.633661, .y = 7.293435 },
+        .{ .x = 17.513287, .y = 5.225488 },
+        .{ .x = 16.692535, .y = 3.3910842 },
+        .{ .x = 15.284934, .y = 1.9567466 },
+        .{ .x = 13.404, .y = 1.089 },
+        .{ .x = 13.279241, .y = 1.0737584 },
+        .{ .x = 13.154311, .y = 1.0600102 },
+        .{ .x = 13.029226, .y = 1.0477569 },
+        .{ .x = 12.904, .y = 1.037 },
+        .{ .x = 12.905, .y = 1.038 },
+    };
+    const s0_contours = [_]icon_ir.Contour{
+        .{ .points = &s0_c0_pts, .closed = true },
+        .{ .points = &s0_c1_pts, .closed = true },
+        .{ .points = &s0_c2_pts, .closed = true },
+        .{ .points = &s0_c3_pts, .closed = true },
+    };
+    const zi_shapes = [_]icon_ir.Shape{
+        .{ .contours = &s0_contours, .fill = true, .stroke_width = 0, .fill_rule = .evenodd },
+    };
+    const zi_reps = [_]icon_ir.Rep{
+        .{ .size = 24, .view_min_x = 0, .view_min_y = 0, .view_width = 24, .view_height = 24, .shapes = &zi_shapes },
+    };
+    break :blk Asset{ .svg_data = @embedFile("assets/ai-brands/hunyuan.svg"), .default_width = 24, .default_height = 24, .icon_id = 54504, .reps = &zi_reps };
+};
 pub const kimi = blk: {
     const s0_c0_pts = [_]icon_ir.Point{
         .{ .x = 21.846, .y = 0 },
@@ -651,7 +792,7 @@ pub const kimi = blk: {
     const zi_reps = [_]icon_ir.Rep{
         .{ .size = 24, .view_min_x = 0, .view_min_y = 0, .view_width = 24, .view_height = 24, .shapes = &zi_shapes },
     };
-    break :blk Asset{ .svg_data = @embedFile("assets/ai-brands/kimi.svg"), .default_width = 24, .default_height = 24, .icon_id = 54504, .reps = &zi_reps };
+    break :blk Asset{ .svg_data = @embedFile("assets/ai-brands/kimi.svg"), .default_width = 24, .default_height = 24, .icon_id = 54505, .reps = &zi_reps };
 };
 pub const meta = blk: {
     const s0_c0_pts = [_]icon_ir.Point{
@@ -869,7 +1010,7 @@ pub const meta = blk: {
     const zi_reps = [_]icon_ir.Rep{
         .{ .size = 24, .view_min_x = 0, .view_min_y = 0, .view_width = 24, .view_height = 24, .shapes = &zi_shapes },
     };
-    break :blk Asset{ .svg_data = @embedFile("assets/ai-brands/meta.svg"), .default_width = 24, .default_height = 24, .icon_id = 54505, .reps = &zi_reps };
+    break :blk Asset{ .svg_data = @embedFile("assets/ai-brands/meta.svg"), .default_width = 24, .default_height = 24, .icon_id = 54506, .reps = &zi_reps };
 };
 pub const minimax = blk: {
     const s0_c0_pts = [_]icon_ir.Point{
@@ -1080,7 +1221,7 @@ pub const minimax = blk: {
     const zi_reps = [_]icon_ir.Rep{
         .{ .size = 24, .view_min_x = 0, .view_min_y = 0, .view_width = 24, .view_height = 24, .shapes = &zi_shapes },
     };
-    break :blk Asset{ .svg_data = @embedFile("assets/ai-brands/minimax.svg"), .default_width = 24, .default_height = 24, .icon_id = 54506, .reps = &zi_reps };
+    break :blk Asset{ .svg_data = @embedFile("assets/ai-brands/minimax.svg"), .default_width = 24, .default_height = 24, .icon_id = 54507, .reps = &zi_reps };
 };
 pub const mistral = blk: {
     const s0_c0_pts = [_]icon_ir.Point{
@@ -1129,7 +1270,7 @@ pub const mistral = blk: {
     const zi_reps = [_]icon_ir.Rep{
         .{ .size = 24, .view_min_x = 0, .view_min_y = 0, .view_width = 24, .view_height = 24, .shapes = &zi_shapes },
     };
-    break :blk Asset{ .svg_data = @embedFile("assets/ai-brands/mistral.svg"), .default_width = 24, .default_height = 24, .icon_id = 54507, .reps = &zi_reps };
+    break :blk Asset{ .svg_data = @embedFile("assets/ai-brands/mistral.svg"), .default_width = 24, .default_height = 24, .icon_id = 54508, .reps = &zi_reps };
 };
 pub const moonshot = blk: {
     const s0_c0_pts = [_]icon_ir.Point{
@@ -1614,7 +1755,7 @@ pub const moonshot = blk: {
     const zi_reps = [_]icon_ir.Rep{
         .{ .size = 24, .view_min_x = 0, .view_min_y = 0, .view_width = 24, .view_height = 24, .shapes = &zi_shapes },
     };
-    break :blk Asset{ .svg_data = @embedFile("assets/ai-brands/moonshot.svg"), .default_width = 24, .default_height = 24, .icon_id = 54508, .reps = &zi_reps };
+    break :blk Asset{ .svg_data = @embedFile("assets/ai-brands/moonshot.svg"), .default_width = 24, .default_height = 24, .icon_id = 54509, .reps = &zi_reps };
 };
 pub const ollama = blk: {
     const s0_c0_pts = [_]icon_ir.Point{
@@ -2113,7 +2254,7 @@ pub const ollama = blk: {
     const zi_reps = [_]icon_ir.Rep{
         .{ .size = 24, .view_min_x = 0, .view_min_y = 0, .view_width = 24, .view_height = 24, .shapes = &zi_shapes },
     };
-    break :blk Asset{ .svg_data = @embedFile("assets/ai-brands/ollama.svg"), .default_width = 24, .default_height = 24, .icon_id = 54509, .reps = &zi_reps };
+    break :blk Asset{ .svg_data = @embedFile("assets/ai-brands/ollama.svg"), .default_width = 24, .default_height = 24, .icon_id = 54510, .reps = &zi_reps };
 };
 pub const openai = blk: {
     const s0_c0_pts = [_]icon_ir.Point{
@@ -2350,7 +2491,7 @@ pub const openai = blk: {
     const zi_reps = [_]icon_ir.Rep{
         .{ .size = 24, .view_min_x = 0, .view_min_y = 0, .view_width = 24, .view_height = 24, .shapes = &zi_shapes },
     };
-    break :blk Asset{ .svg_data = @embedFile("assets/ai-brands/openai.svg"), .default_width = 24, .default_height = 24, .icon_id = 54510, .reps = &zi_reps };
+    break :blk Asset{ .svg_data = @embedFile("assets/ai-brands/openai.svg"), .default_width = 24, .default_height = 24, .icon_id = 54511, .reps = &zi_reps };
 };
 pub const qwen = blk: {
     const s0_c0_pts = [_]icon_ir.Point{
@@ -2495,7 +2636,7 @@ pub const qwen = blk: {
     const zi_reps = [_]icon_ir.Rep{
         .{ .size = 24, .view_min_x = 0, .view_min_y = 0, .view_width = 24, .view_height = 24, .shapes = &zi_shapes },
     };
-    break :blk Asset{ .svg_data = @embedFile("assets/ai-brands/qwen.svg"), .default_width = 24, .default_height = 24, .icon_id = 54511, .reps = &zi_reps };
+    break :blk Asset{ .svg_data = @embedFile("assets/ai-brands/qwen.svg"), .default_width = 24, .default_height = 24, .icon_id = 54512, .reps = &zi_reps };
 };
 pub const zhipu = blk: {
     const s0_c0_pts = [_]icon_ir.Point{
@@ -3241,7 +3382,7 @@ pub const zhipu = blk: {
     const zi_reps = [_]icon_ir.Rep{
         .{ .size = 24, .view_min_x = 0, .view_min_y = 0, .view_width = 24, .view_height = 24, .shapes = &zi_shapes },
     };
-    break :blk Asset{ .svg_data = @embedFile("assets/ai-brands/zhipu.svg"), .default_width = 24, .default_height = 24, .icon_id = 54512, .reps = &zi_reps };
+    break :blk Asset{ .svg_data = @embedFile("assets/ai-brands/zhipu.svg"), .default_width = 24, .default_height = 24, .icon_id = 54513, .reps = &zi_reps };
 };
 pub const Entry = struct {
     name: []const u8,
@@ -3253,6 +3394,7 @@ pub const all = [_]Entry{
     .{ .name = "deepseek", .asset = deepseek },
     .{ .name = "gemini", .asset = gemini },
     .{ .name = "grok", .asset = grok },
+    .{ .name = "hunyuan", .asset = hunyuan },
     .{ .name = "kimi", .asset = kimi },
     .{ .name = "meta", .asset = meta },
     .{ .name = "minimax", .asset = minimax },

@@ -7,7 +7,7 @@ const provider = @import("provider.zig");
 pub const max_options = 6;
 pub const contribution: host.Contribution = .{ .authority = .conversation_context, .definition = .{
     .id = "host.request_user_input",
-    .description = "Ask the user a question in the assistant composer and wait for their explicit answer. Use for missing information or a choice; never use to approve tool execution or request secrets. Use a nonblank question and nonblank option IDs and labels. Option IDs must be unique. Text limits are measured in UTF-8 bytes. If allow_custom=false, supply at least one option. The user can postpone without answering. Returns selected option ID and answer text. Cancellation produces no answer.",
+    .description = "Ask the user a question in the assistant composer and wait for their explicit answer. Use for missing information or a choice; never use to approve tool execution or request secrets. Use a nonblank question and nonblank option IDs and labels. Option IDs must be unique (up to 64 bytes). Question supports up to 1024 characters (3072 bytes), option labels up to 256 characters (768 bytes), descriptions up to 512 characters (1536 bytes). If allow_custom=false, supply at least one option. The user can postpone without answering. Returns selected option ID and answer text. Cancellation produces no answer.",
     .schema =
     \\{"type":"object","additionalProperties":false,"properties":{"question":{"type":"string","minLength":1,"maxLength":1024},"options":{"type":"array","maxItems":6,"items":{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","minLength":1,"maxLength":64},"label":{"type":"string","minLength":1,"maxLength":256},"description":{"type":"string","maxLength":512}},"required":["id","label"]}},"allow_custom":{"type":"boolean"}},"required":["question"]}
     ,
@@ -30,7 +30,7 @@ pub fn Text(comptime capacity: usize) type {
         }
     };
 }
-pub const Option = struct { id: Text(64), label: Text(256), description: Text(512) = .{} };
+pub const Option = struct { id: Text(64), label: Text(768), description: Text(1536) = .{} };
 pub const Ticket = struct {
     context: host.Context,
     sequence: u64,
@@ -44,7 +44,7 @@ pub const Ticket = struct {
 pub const Snapshot = struct {
     ticket: Ticket,
     call: Text(provider.max_tool_call_id_bytes),
-    question: Text(1024),
+    question: Text(3072),
     options: [max_options]Option = undefined,
     option_count: usize = 0,
     allow_custom: bool = true,
@@ -87,12 +87,15 @@ pub const Broker = struct {
         const parsed = try std.json.parseFromValue(Request, allocator, invocation.arguments, .{});
         defer parsed.deinit();
         const request = parsed.value;
-        if (std.mem.trim(u8, request.question, " \t\r\n").len == 0 or request.options.len > max_options or (request.options.len == 0 and !request.allow_custom)) return error.InvalidUserQuestion;
-        var snapshot_value: Snapshot = .{ .ticket = undefined, .call = try Text(provider.max_tool_call_id_bytes).init(invocation.call_id), .question = try Text(1024).init(request.question), .allow_custom = request.allow_custom, .option_count = request.options.len };
+        const question_cp = std.unicode.utf8CountCodepoints(request.question) catch return error.InvalidUserQuestion;
+        if (question_cp > 1024 or std.mem.trim(u8, request.question, " \t\r\n").len == 0 or request.options.len > max_options or (request.options.len == 0 and !request.allow_custom)) return error.InvalidUserQuestion;
+        var snapshot_value: Snapshot = .{ .ticket = undefined, .call = try Text(provider.max_tool_call_id_bytes).init(invocation.call_id), .question = try Text(3072).init(request.question), .allow_custom = request.allow_custom, .option_count = request.options.len };
         for (request.options, 0..) |option, index| {
-            if (std.mem.trim(u8, option.id, " \t\r\n").len == 0 or std.mem.trim(u8, option.label, " \t\r\n").len == 0) return error.InvalidUserQuestion;
+            const label_cp = std.unicode.utf8CountCodepoints(option.label) catch return error.InvalidUserQuestion;
+            const desc_cp = std.unicode.utf8CountCodepoints(option.description) catch return error.InvalidUserQuestion;
+            if (label_cp > 256 or desc_cp > 512 or std.mem.trim(u8, option.id, " \t\r\n").len == 0 or std.mem.trim(u8, option.label, " \t\r\n").len == 0) return error.InvalidUserQuestion;
             for (request.options[0..index]) |previous| if (std.mem.eql(u8, previous.id, option.id)) return error.InvalidUserQuestion;
-            snapshot_value.options[index] = .{ .id = try Text(64).init(option.id), .label = try Text(256).init(option.label), .description = try Text(512).init(option.description) };
+            snapshot_value.options[index] = .{ .id = try Text(64).init(option.id), .label = try Text(768).init(option.label), .description = try Text(1536).init(option.description) };
         }
         self.lock();
         defer self.mutex.unlock();

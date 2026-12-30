@@ -1,9 +1,10 @@
 //! Worker-to-UI owned text batches. Neither thread borrows the other's bytes.
 const std = @import("std");
+const UnfairMutex = @import("../host/unfair_mutex.zig").UnfairMutex;
 pub const Batch = struct { reset: bool, bytes: []u8, thinking: []u8 };
 pub const Mailbox = struct {
     allocator: std.mem.Allocator,
-    mutex: std.atomic.Mutex = .unlocked,
+    mutex: UnfairMutex = .unlocked,
     pending: std.ArrayList(u8) = .empty,
     reset_pending: bool = false,
     thinking: std.ArrayList(u8) = .empty,
@@ -13,7 +14,7 @@ pub const Mailbox = struct {
         return .{ .allocator = allocator };
     }
     fn lock(self: *Mailbox) void {
-        while (!self.mutex.tryLock()) std.atomic.spinLoopHint();
+        self.mutex.lock();
     }
     pub fn reset(self: *Mailbox) void {
         self.lock();

@@ -138,7 +138,15 @@ pub const FontRegistry = struct {
             .numeric_weight = weight,
             .style = if (italic) .italic else .normal,
         };
-        const font = fs.findFont(desc) catch return null;
+        const font = fs.findFont(desc) catch blk: {
+            if (!italic) return null;
+            // Stay in the requested family when it ships no dedicated italic face
+            // (e.g. Monaco, bundled single-style monospace fonts) so shaping can
+            // apply synthetic skew instead of escaping to the default UI font.
+            var normal_desc = desc;
+            normal_desc.style = .normal;
+            break :blk fs.findFont(normal_desc) catch return null;
+        };
         // WARN: must apply current scale before cache insertion. missing it = 2x screen rasterizes
         // at 1x, glyphs blurry (same symptom as noted in FontSelector.setScaleFactor comment).
         font.setScaleFactor(self.scale_factor);

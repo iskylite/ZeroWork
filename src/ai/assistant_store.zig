@@ -474,6 +474,35 @@ pub const Store = struct {
         if (self.attachmentDraftFor(state.id)) |draft| draft.owner = plan.to;
         if (self.imageDraftFor(state.id)) |draft| draft.owner = plan.to;
     }
+    /// Reserve/validate a controlled group-to-session handoff when dissolving
+    /// a group with an idle bound conversation (path 2a).
+    pub fn prepareDissolveHandoff(self: *Store, id: ConversationId, from: scope.Owner, revision: u64, session_id: u64) !Handoff {
+        const state = self.findConversation(id) orelse return error.ConversationNotFound;
+        if (state.child_agent != null or state.closed or state.ended or !state.owner.eql(from) or state.binding_revision != revision) return error.BindingChanged;
+        if (from != .group or session_id == 0) return error.InvalidBindingHandoff;
+        if (self.authority) |service| if (service.store.hasBoundChildren(id)) return error.ChildSettlementRequired;
+        const to: scope.Owner = .{ .session = session_id };
+        for (self.states.items) |other| if (other.child_agent == null and !other.closed and !other.ended and other.id != state.id and other.owner.eql(to)) return error.BindingConflict;
+        return .{ .id = id, .runtime_id = state.id, .from = from, .to = to, .revision = revision, .next_revision = try @import("../host/identity.zig").advance(revision) };
+    }
+    pub fn commitDissolveHandoff(self: *Store, plan: Handoff) !void {
+        const state = self.findConversation(plan.id) orelse return error.ConversationNotFound;
+        if (state.child_agent != null or state.id != plan.runtime_id or state.closed or state.ended or !state.owner.eql(plan.from) or state.binding_revision != plan.revision) return error.BindingChanged;
+        if (plan.from != .group or plan.to != .session or plan.to.session == 0 or plan.next_revision != try @import("../host/identity.zig").advance(plan.revision)) return error.InvalidBindingHandoff;
+        for (self.states.items) |other| if (other.child_agent == null and !other.closed and !other.ended and other.id != state.id and other.owner.eql(plan.to)) return error.BindingConflict;
+        if (self.authority) |service| if (service.store.find(plan.id)) |record| {
+            const ticket = try service.store.fence(record.id);
+            if (ticket.binding != plan.revision) return error.BindingChanged;
+            const committed = try service.handoffDissolve(ticket, plan.to.session);
+            if (committed.binding != plan.next_revision) return error.BindingChanged;
+        };
+        if (state.initial_owner == null) state.initial_owner = plan.from;
+        state.owner = plan.to;
+        state.binding_revision = plan.next_revision;
+        state.selected = true;
+        if (self.attachmentDraftFor(state.id)) |draft| draft.owner = plan.to;
+        if (self.imageDraftFor(state.id)) |draft| draft.owner = plan.to;
+    }
     pub fn attachmentDraftForTicket(self: *Store, ticket: @import("local_text_attachments.zig").Ticket) ?*@import("local_text_attachments.zig").Draft {
         if (ticket.conversation_id) |id| {
             const state = self.findConversation(id) orelse return null;
@@ -772,6 +801,29 @@ test "group conversation cannot be transferred back to a retired independent tab
         .next_revision = state.binding_revision + 1,
     }));
     try std.testing.expect(state.owner.eql(.{ .group = 13 }));
+}
+
+test "dissolve handoff moves idle group conversation and drafts to target session and rejects conflicts" {
+    const a = std.testing.allocator;
+    var store = Store.init(a);
+    defer store.deinit();
+    const state = try store.create(.{ .group = 21 });
+    const id = state.conversation_id;
+    state.draft = try a.dupe(u8, "keep draft");
+    const files = try store.attachmentDraftForState(state.id);
+    const images = try store.imageDraftForState(state.id);
+    const conflict = try store.create(.{ .session = 88 });
+    try std.testing.expectError(error.BindingConflict, store.prepareDissolveHandoff(id, .{ .group = 21 }, state.binding_revision, 88));
+    conflict.ended = true;
+    conflict.selected = false;
+
+    const plan = try store.prepareDissolveHandoff(id, .{ .group = 21 }, state.binding_revision, 88);
+    try store.commitDissolveHandoff(plan);
+    try std.testing.expect(state.owner.eql(.{ .session = 88 }));
+    try std.testing.expectEqual(plan.next_revision, state.binding_revision);
+    try std.testing.expectEqualStrings("keep draft", state.draft.?);
+    try std.testing.expect(files.owner.eql(.{ .session = 88 }));
+    try std.testing.expect(images.owner.eql(.{ .session = 88 }));
 }
 
 test "owner controls fall back to supported effort across models and providers" {

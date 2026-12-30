@@ -7,7 +7,7 @@ const scope = @import("tool_scope.zig");
 const file_commit = @import("../host/local_file_commit.zig");
 const file_reads = @import("../host/local_file_reads.zig");
 pub const local_file_tool_id = "host.local_file_mutation";
-const max_file_records = 4096;
+pub const max_file_records = 4096;
 pub const max_recovery_bytes = 128 * 1024 * 1024;
 pub const LocalFileSelector = union(enum) {
     request_key: []const u8,
@@ -258,6 +258,22 @@ pub const Journal = struct {
         self.lock_file.close(self.io);
         self.* = undefined;
     }
+    fn isPrunableLocalFile(record: Record) bool {
+        if (!isLocalFile(record.tool_id)) return false;
+        if (!isLocalFileTerminal(record.stage) or record.stage == .outcome_unknown) return false;
+        return record.local_file_material_expired == true or record.local_file_evidence == null;
+    }
+
+    fn resolveIndex(self: *const Journal, handle: Handle) !usize {
+        if (handle.index < self.records.items.len and self.records.items[handle.index].operation_ref.eql(handle.operation_ref)) {
+            return handle.index;
+        }
+        for (self.records.items, 0..) |record, i| {
+            if (record.operation_ref.eql(handle.operation_ref)) return i;
+        }
+        return error.StaleOperation;
+    }
+
     /// Repeated provider call IDs do not create another operation. A changed
     /// binding/grant may inspect the old receipt but does not revive authority.
     pub fn begin(self: *Journal, request: Request) !Handle {
@@ -272,21 +288,58 @@ pub const Journal = struct {
             if (!operation.valid() or !std.mem.eql(u8, request.tool_id, "host.reconnect_session")) return error.InvalidJournalRequest;
             for (self.records.items) |record| if (record.operation_ref.eql(operation)) return error.ReconnectAlreadyRequested;
         }
+        var drop_count: usize = 0;
         if (isLocalFile(request.tool_id)) {
             var file_count: usize = 0;
+            var prunable_count: usize = 0;
             for (self.records.items) |record| {
-                if (isLocalFile(record.tool_id)) file_count += 1;
+                if (isLocalFile(record.tool_id)) {
+                    file_count += 1;
+                    if (isPrunableLocalFile(record)) prunable_count += 1;
+                }
             }
-            if (file_count >= max_file_records) return error.LocalFileOperationLimit;
+            if (file_count >= max_file_records) {
+                const want_drop = file_count -| (max_file_records / 2);
+                drop_count = @min(want_drop, prunable_count);
+                if (file_count - drop_count >= max_file_records) return error.LocalFileOperationLimit;
+            }
         }
         try self.records.ensureUnusedCapacity(self.allocator, 1);
         var record = try (Record{ .context = request.context, .operation_ref = request.existing_operation orelse identity.HostOperationId.generate(), .tool_id = request.tool_id, .request_key = request.request_key, .canonical_hash = request.canonical_hash, .original_turn = request.turn_id, .original_call = request.call_id }).clone(self.allocator);
         errdefer record.deinit(self.allocator);
-        const next = try self.allocator.alloc(Record, self.records.items.len + 1);
+        const keep_len = self.records.items.len - drop_count;
+        const next = try self.allocator.alloc(Record, keep_len + 1);
         defer self.allocator.free(next);
-        @memcpy(next[0..self.records.items.len], self.records.items);
-        next[self.records.items.len] = record;
+        if (drop_count == 0) {
+            @memcpy(next[0..self.records.items.len], self.records.items);
+        } else {
+            var rem_drop = drop_count;
+            var out_idx: usize = 0;
+            for (self.records.items) |existing| {
+                if (rem_drop > 0 and isPrunableLocalFile(existing)) {
+                    rem_drop -= 1;
+                    continue;
+                }
+                next[out_idx] = existing;
+                out_idx += 1;
+            }
+        }
+        next[keep_len] = record;
+        // Persist the pruned+appended state BEFORE mutating/freeing in-memory records.
         try self.persist(next);
+        if (drop_count > 0) {
+            var rem_drop = drop_count;
+            var i: usize = 0;
+            while (i < self.records.items.len and rem_drop > 0) {
+                if (isPrunableLocalFile(self.records.items[i])) {
+                    var removed = self.records.orderedRemove(i);
+                    removed.deinit(self.allocator);
+                    rem_drop -= 1;
+                } else {
+                    i += 1;
+                }
+            }
+        }
         self.records.appendAssumeCapacity(record);
         return .{ .index = self.records.items.len - 1, .operation_ref = record.operation_ref };
     }
@@ -405,11 +458,12 @@ pub const Journal = struct {
     }
 
     fn get(self: *Journal, handle: Handle) !Record {
-        if (handle.index >= self.records.items.len or !self.records.items[handle.index].operation_ref.eql(handle.operation_ref)) return error.StaleOperation;
-        return self.records.items[handle.index];
+        const idx = try self.resolveIndex(handle);
+        return self.records.items[idx];
     }
     pub fn update(self: *Journal, handle: Handle, expected_revision: u64, change: Update) !void {
-        var record = try self.get(handle);
+        const idx = try self.resolveIndex(handle);
+        var record = self.records.items[idx];
         if (record.revision != expected_revision) return error.JournalRevisionChanged;
         if (isLocalFile(record.tool_id)) {
             if (!localTransitionAllowed(record, change)) return error.InvalidJournalTransition;
@@ -502,11 +556,11 @@ pub const Journal = struct {
         errdefer if (owned_file_result) |result| freeFileResult(self.allocator, result);
         const next = try self.allocator.dupe(Record, self.records.items);
         defer self.allocator.free(next);
-        next[handle.index] = record;
+        next[idx] = record;
         try self.persist(next);
-        if (change.execution_receipt != null) if (self.records.items[handle.index].execution_receipt) |prior| if (prior.output_attribution_reason) |reason| self.allocator.free(reason);
-        if (owned_file_result != null) if (self.records.items[handle.index].local_file_result) |prior| freeFileResult(self.allocator, prior);
-        self.records.items[handle.index] = record;
+        if (change.execution_receipt != null) if (self.records.items[idx].execution_receipt) |prior| if (prior.output_attribution_reason) |reason| self.allocator.free(reason);
+        if (owned_file_result != null) if (self.records.items[idx].local_file_result) |prior| freeFileResult(self.allocator, prior);
+        self.records.items[idx] = record;
         if (record.local_file_order) |order| self.local_file_last_order = @max(self.local_file_last_order, order);
     }
     fn persist(self: *Journal, records: []const Record) !void {

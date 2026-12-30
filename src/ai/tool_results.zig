@@ -81,6 +81,25 @@ pub const Record = struct {
         for (self.targets) |target| if (target.result.status == .unknown or target.result.remote_effect_unknown or !target.result.local_released) return true;
         return false;
     }
+    pub fn tone(self: *const Record) execution_projection.Tone {
+        if (self.execution) |execution| return execution.tone();
+        var all_succeeded = self.targets.len > 0;
+        var warning = self.error_status == .unknown or self.error_status == .rejected or self.error_status == .timed_out or (self.dispatched and self.host == null and self.targets.len == 0 and self.error_status == null);
+        var failed = self.error_status == .failed;
+        for (self.targets) |target| {
+            const target_failed = target.result.status == .failed or target.result.signal != null or (target.result.exit != null and target.result.exit.? != 0);
+            const target_warning = target.result.remote_effect_unknown or target.result.status == .unknown or target.result.status == .rejected or target.result.status == .timed_out or !target.result.local_released;
+            all_succeeded = all_succeeded and target.result.status == .succeeded and target.feedback == null and !target_failed and !target_warning;
+            failed = failed or target_failed;
+            warning = warning or target_warning;
+        }
+        if (self.host) |fact| {
+            all_succeeded = fact.status == .succeeded and !fact.receipt.remote_effect_unknown and fact.receipt.local_released;
+            failed = fact.status == .failed;
+            warning = fact.status == .rejected or fact.status == .outcome_unknown or fact.receipt.remote_effect_unknown or !fact.receipt.local_released;
+        }
+        return if (failed) .danger else if (warning) .warning else if (all_succeeded) .ok else .neutral;
+    }
     pub fn summary(self: *const Record, buffer: []u8) []const u8 {
         if (self.host) |fact| if (fact.fetch) |feedback| return feedback.label;
         if (self.host) |fact| return switch (fact.status) {
@@ -251,7 +270,7 @@ pub const Store = struct {
             execution.source_revision,                  execution.state,               execution.call_status,      execution.output_cursor,
             @intFromPtr(execution.terminal_output.ptr), execution.terminal_output.len, execution.output_available, execution.output_gap,
             execution.output_truncated,                 execution.output_retained,     execution.stop_requested,   execution.process,
-            execution.effect_state,                     execution.output_from_earlier, execution.shell_framing_only,
+            execution.effect_state,                     execution.output_from_earlier, execution.shell_framing_only, execution.tone(),
         });
     }
 

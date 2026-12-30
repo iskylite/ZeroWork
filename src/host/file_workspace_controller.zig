@@ -109,6 +109,7 @@ const Directory = struct {
     path: []const u8,
     rows: []Row,
     entries: []View.Entry,
+    by_path: std.StringHashMapUnmanaged(usize) = .{},
     fn empty(allocator: std.mem.Allocator, directory_path: []const u8) !Directory {
         var arena = std.heap.ArenaAllocator.init(allocator);
         errdefer arena.deinit();
@@ -118,6 +119,20 @@ const Directory = struct {
     fn sort(self: *Directory, sort_: View.Sort) void {
         std.mem.sort(Row, self.rows, sort_, lessThan);
         for (self.rows, self.entries) |row, *entry| entry.* = row.entry;
+        self.rebuildIndex();
+    }
+    fn rebuildIndex(self: *Directory) void {
+        self.by_path.clearRetainingCapacity();
+        if (self.entries.len == 0) return;
+        const a = self.arena.allocator();
+        self.by_path.ensureTotalCapacity(a, @intCast(self.entries.len)) catch return;
+        for (self.entries, 0..) |entry, i| {
+            self.by_path.putAssumeCapacity(entry.absolute_path, i);
+        }
+    }
+    fn findEntry(self: *const Directory, key: []const u8) ?usize {
+        if (self.by_path.count() == self.entries.len) return self.by_path.get(key);
+        return entryIndex(self.entries, key);
     }
 };
 const Selection = struct {
@@ -163,6 +178,7 @@ const Work = struct {
     mode: Mode,
     arena: std.heap.ArenaAllocator,
     rows: std.ArrayList(Row) = .empty,
+    seen: std.StringHashMapUnmanaged(void) = .{},
     resolved: ?[]const u8 = null,
     next_page: u32 = 0,
     invalid: bool = false,
@@ -260,9 +276,12 @@ pub const Controller = struct {
             defer work.deinit(self.allocator);
             const a = work.arena.allocator();
             work.resolved = try a.dupe(u8, resolved);
+            try work.seen.ensureTotalCapacity(a, @intCast(source.entries.len));
             for (source.entries) |entry| {
-                if (!validEntry(resolved, entry) or rowIndex(work.rows.items, entry.absolute_path) != null) return error.InvalidDirectoryEntry;
-                try work.rows.append(a, try convertEntry(a, entry));
+                if (!validEntry(resolved, entry) or work.seen.contains(entry.absolute_path)) return error.InvalidDirectoryEntry;
+                const converted = try convertEntry(a, entry);
+                try work.seen.put(a, converted.entry.absolute_path, {});
+                try work.rows.append(a, converted);
             }
             try self.commit(&work);
         }
@@ -674,12 +693,14 @@ pub const Controller = struct {
                     } else {
                         const a = work.arena.allocator();
                         if (work.resolved == null) work.resolved = try a.dupe(u8, value);
+                        try work.seen.ensureUnusedCapacity(a, @intCast(page_.entries.len));
                         for (page_.entries) |entry| {
-                            if (!validEntry(value, entry) or rowIndex(work.rows.items, entry.absolute_path) != null) {
+                            if (!validEntry(value, entry) or work.seen.contains(entry.absolute_path)) {
                                 self.failWork(work, "目录响应不完整，请重试");
                                 break;
                             }
                             const converted = try convertEntry(a, entry);
+                            try work.seen.put(a, converted.entry.absolute_path, {});
                             try work.rows.append(a, converted);
                         }
                         work.next_page += 1;
@@ -773,8 +794,9 @@ pub const Controller = struct {
             value.failure = if (pane.state == .stale) .unavailable else .io;
             return;
         }
-        const entries = pane.directory.?.entries;
-        const at = entryIndex(entries, value.path) orelse {
+        const dir = &pane.directory.?;
+        const entries = dir.entries;
+        const at = dir.findEntry(value.path) orelse {
             value.phase = .created_refresh_failed;
             value.failure = .not_found;
             return;
@@ -800,16 +822,19 @@ pub const Controller = struct {
         const entries = try a.alloc(View.Entry, work.rows.items.len);
         var next: Directory = .{ .arena = work.arena, .path = work.resolved.?, .rows = work.rows.items, .entries = entries };
         next.sort(pane.sort);
+        // Sync any new arena slabs allocated by rebuildIndex back onto work so
+        // an error below never leaks slabs when work.deinit() runs.
+        work.arena = next.arena;
         var keys: std.ArrayList([]const u8) = .empty;
         defer keys.deinit(self.allocator);
         const previous: View.Selection = if (pane.selection) |selection| selection.value else .{ .keys = &.{}, .anchor = null, .focused_key = null };
         // Refresh keeps keys that still exist, never the old row numbers.
         const same_directory = if (pane.directory) |directory| std.mem.eql(u8, directory.path, next.path) else false;
-        if (same_directory) for (previous.keys) |key| if (entryIndex(next.entries, key) != null) try keys.append(self.allocator, key);
+        if (same_directory) for (previous.keys) |key| if (next.findEntry(key) != null) try keys.append(self.allocator, key);
         var selection = try Selection.init(self.allocator, .{
             .keys = keys.items,
-            .anchor = if (same_directory and optionalExists(next.entries, previous.anchor)) previous.anchor else null,
-            .focused_key = if (same_directory and optionalExists(next.entries, previous.focused_key)) previous.focused_key else null,
+            .anchor = if (same_directory and (if (previous.anchor) |k| next.findEntry(k) != null else false)) previous.anchor else null,
+            .focused_key = if (same_directory and (if (previous.focused_key) |k| next.findEntry(k) != null else false)) previous.focused_key else null,
         });
         errdefer selection.arena.deinit();
         const selection_revision = try identity.advance(pane.selection_revision);
@@ -821,6 +846,7 @@ pub const Controller = struct {
         pane.directory = next;
         work.arena = std.heap.ArenaAllocator.init(self.allocator);
         work.rows = .empty;
+        work.seen = .{};
         work.resolved = null;
         pane.selection = selection;
         pane.selection_revision = selection_revision;
@@ -841,17 +867,24 @@ pub const Controller = struct {
         pane.selection_revision = revision;
     }
     fn validateSelection(self: *const Controller, side: Side, value: View.Selection) !void {
-        const directory = self.panes[index(side)].directory orelse return error.FileProjectionUnavailable;
+        const directory = &(self.panes[index(side)].directory orelse return error.FileProjectionUnavailable);
         if (value.keys.len > directory.entries.len) return error.InvalidFileSelection;
+        var seen: std.StringHashMapUnmanaged(void) = .{};
+        defer seen.deinit(self.allocator);
+        if (value.keys.len > 16) try seen.ensureTotalCapacity(self.allocator, @intCast(value.keys.len));
         for (value.keys, 0..) |key, i| {
-            const at = entryIndex(directory.entries, key) orelse return error.InvalidFileSelection;
-            if (isParent(directory.entries[at]) or contains(value.keys[0..i], key)) return error.InvalidFileSelection;
+            const at = directory.findEntry(key) orelse return error.InvalidFileSelection;
+            if (isParent(directory.entries[at])) return error.InvalidFileSelection;
+            if (value.keys.len > 16) {
+                const gop = try seen.getOrPut(self.allocator, key);
+                if (gop.found_existing) return error.InvalidFileSelection;
+            } else if (contains(value.keys[0..i], key)) return error.InvalidFileSelection;
         }
         if (value.anchor) |key| {
-            const at = entryIndex(directory.entries, key) orelse return error.InvalidFileSelection;
+            const at = directory.findEntry(key) orelse return error.InvalidFileSelection;
             if (isParent(directory.entries[at])) return error.InvalidFileSelection;
         }
-        if (value.focused_key) |key| if (entryIndex(directory.entries, key) == null) return error.InvalidFileSelection;
+        if (value.focused_key) |key| if (directory.findEntry(key) == null) return error.InvalidFileSelection;
     }
     fn transfer(self: *Controller, envelope: View.Envelope, request: View.Transfer) !void {
         const callback = self.options.callbacks.transfer orelse return error.UnsupportedFileAction;

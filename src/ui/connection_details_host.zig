@@ -198,18 +198,24 @@ pub const Host = struct {
         self.group_refresh_at = null;
         self.group.hide();
     }
-    /// Member rows are a snapshot; refresh them while the bubble stays open.
+    /// Member rows are a snapshot; only poll while a member is still connecting.
     fn refreshGroupData(self: *Host) void {
         if (!self.group.isVisible()) return;
         const group_id = self.group_id orelse return;
-        if (self.group_refresh_at) |deadline| if (self.cx.frame_time_ms < deadline) {
-            self.cx.scheduleRedrawAfterNs(@intFromFloat((deadline - self.cx.frame_time_ms) * std.time.ns_per_ms));
-            return;
-        };
+        if (self.group_refresh_at) |deadline| {
+            if (self.cx.frame_time_ms < deadline) {
+                self.cx.scheduleRedrawAfterNs(@intFromFloat((deadline - self.cx.frame_time_ms) * std.time.ns_per_ms));
+                return;
+            }
+        } else return;
         const snapshot = self.groupSnapshot(group_id) catch return;
         self.group.update(snapshot) catch {};
-        self.group_refresh_at = self.cx.frame_time_ms + 500;
-        self.cx.scheduleRedrawAfterNs(500 * std.time.ns_per_ms);
+        if (snapshot.connecting > 0) {
+            self.group_refresh_at = self.cx.frame_time_ms + 500;
+            self.cx.scheduleRedrawAfterNs(500 * std.time.ns_per_ms);
+        } else {
+            self.group_refresh_at = null;
+        }
     }
     fn groupClicked(raw: *anyopaque) void {
         const self: *Host = @ptrCast(@alignCast(raw));
@@ -224,8 +230,12 @@ pub const Host = struct {
         self.logs.hide();
         self.ssh_status.info.dismiss();
         self.group.show(snapshot, controls.identity_button, controls.bar.globalRect().y) catch {};
-        self.group_refresh_at = self.cx.frame_time_ms + 500;
-        self.cx.scheduleRedrawAfterNs(500 * std.time.ns_per_ms);
+        if (snapshot.connecting > 0) {
+            self.group_refresh_at = self.cx.frame_time_ms + 500;
+            self.cx.scheduleRedrawAfterNs(500 * std.time.ns_per_ms);
+        } else {
+            self.group_refresh_at = null;
+        }
     }
     /// The tab identity trigger opens the projection of whatever is active.
     pub fn identityTarget(raw: *anyopaque) Preview.Target {
@@ -485,8 +495,26 @@ pub const Host = struct {
         self.view.flush() catch {};
         self.logs.flush() catch {};
         self.ssh_status.info.flush() catch {};
-        self.cx.scheduleRedrawAfterNs(33 * std.time.ns_per_ms);
+        if (self.needsLivePoll(snapshot)) self.cx.scheduleRedrawAfterNs(33 * std.time.ns_per_ms);
         return .done;
+    }
+
+    fn needsLivePoll(self: *const Host, snapshot: Details.Snapshot) bool {
+        for (snapshot.hops[0..snapshot.hop_count]) |hop| {
+            if (hop.status == .negotiating or hop.status == .releasing) return true;
+            if (hop.rtt_sample) |sample| {
+                if (sample.status == .pending or sample.cleanup == .releasing) return true;
+            }
+        }
+        if (snapshot.target_rtt_sample) |sample| {
+            if (sample.status == .pending or sample.cleanup == .releasing) return true;
+        }
+        if (self.view.isVisible() and !self.view.expired and !self.view.sample_failure) {
+            if (self.view.sample_request) |req| {
+                if (snapshot.target_rtt_sample == null or snapshot.target_rtt_sample.?.request_id != req.id) return true;
+            }
+        }
+        return false;
     }
 
     fn validate(self: *Host, key: OperationKey) !void {

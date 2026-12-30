@@ -258,6 +258,7 @@ pub const InsetValue = core_types.InsetValue;
 pub const StyleOverride = core_types.StyleOverride;
 pub const InteractionState = core_types.InteractionState;
 pub const Outline = core_types.Outline;
+pub const ShapeSpec = core_types.ShapeSpec;
 pub const CursorShape = core_types.CursorShape;
 
 /// Custom bitmap cursor descriptor (input to `Cx.setCustomCursor`). SVG preserves aspect ratio;
@@ -2088,6 +2089,7 @@ pub const Cx = struct {
         self.global_font_smoothing = font_smoothing;
         self.global_linear_correction = linear_correction;
         self.global_bg_hint_rgba = bg_hint_rgba;
+        if (self.root) |r| r.markRenderDirty();
         self.requestRedraw();
     }
 
@@ -2815,6 +2817,14 @@ pub const Cx = struct {
         const released = self.display_list.trimIdleCapacity(retain_bytes);
         self.idle_scratch_limit = retain_bytes;
         self.scheduleRedrawAfterNs(1);
+        return released;
+    }
+
+    /// Memory-pressure variant: shrink idle buffers without forcing an immediate
+    /// redraw that would wake occluded windows and reallocate scratch storage.
+    pub fn trimIdleRenderCapacitySilent(self: *Cx, retain_bytes: usize) usize {
+        const released = self.display_list.trimIdleCapacity(retain_bytes);
+        self.idle_scratch_limit = retain_bytes;
         return released;
     }
 

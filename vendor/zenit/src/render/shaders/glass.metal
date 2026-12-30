@@ -86,6 +86,20 @@ float sdf_rr(float2 p, float2 b, float r) {
     return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
 }
 
+// 4x4 Bayer ordered dither in [-0.5/255, +0.5/255] to eliminate 8-bit dark glass banding.
+constant uchar glass_bayer_4x4[16] = {
+     0,  8,  2, 10,
+    12,  4, 14,  6,
+     3, 11,  1,  9,
+    15,  7, 13,  5,
+};
+
+inline float glass_bayer_dither(float2 pos) {
+    uint ix = uint(pos.x) & 3u;
+    uint iy = uint(pos.y) & 3u;
+    return (float(glass_bayer_4x4[iy * 4u + ix]) - 7.5) / (16.0 * 255.0);
+}
+
 // Glass popover silhouette (native SwiftUI .popover, native_menu_morph.swift):
 // the body is the node rect minus the arrow extent on the arrow side; the arrow
 // is a 90°-apex rounded diamond (sides at 45°, tip radius ap.w) whose side
@@ -681,6 +695,8 @@ float4 native_glass(GlassVertexOutput in, constant GlassUniforms& u,
     float T = u.native_params.z * s;
     float edge_mix = clamp(u.native_params.w, 0.0, 1.0);
     int shape_count = int(round(u.group_params.x));
+    bool panel_optics = shape_count == 0 && u.tab_lens_params[0].x < -0.5;
+    bool panel_continuous = panel_optics && u.tab_lens_params[0].y > 0.5;
     float4 cr4 = clamp(u.corner_radii * s, 0.0, mh);
     bool per_corner = shape_count == 0 && u.arrow_params.x < 0.5 && u.corner_radii.x >= 0.0
         && (abs(cr4.x - cr4.y) + abs(cr4.y - cr4.z) + abs(cr4.z - cr4.w)) > 0.01;
@@ -731,6 +747,10 @@ float4 native_glass(GlassVertexOutput in, constant GlassUniforms& u,
         float3 tl_sd = sdf_tab_lens(p, half_px, cr);
         d = tl_sd.x;
         out_n = tl_sd.yz;
+    } else if (panel_continuous) {
+        float3 pc_sd = sdf_tab_lens(p, half_px, cr);
+        d = pc_sd.x;
+        out_n = pc_sd.yz;
     } else {
         d = sdf_rr(p, half_px, cr);
         out_n = sdf_grad(p, half_px, cr);
@@ -828,7 +848,9 @@ float4 native_glass(GlassVertexOutput in, constant GlassUniforms& u,
     // ── blur mix (source-space normalized inset) ──
     float inset_s = shape_count > 0 ? max(-group_union(ps, u, s, shape_count).d, 0.0)
                   : u.arrow_params.x > 0.5 ? max(-sdf_popover(ps, half_px, cr, u.arrow_params, s), 0.0)
-                  : max(-sdf_rr(ps, half_px, per_corner ? corner_pick(ps, cr4) : cr), 0.0);
+                  : per_corner ? max(-sdf_rr(ps, half_px, corner_pick(ps, cr4)), 0.0)
+                  : panel_continuous ? max(-sdf_tab_lens(ps, half_px, cr).x, 0.0)
+                  : max(-sdf_rr(ps, half_px, cr), 0.0);
     float rho = saturate(inset_s / mh);
     float2 grad = gradient_blur_level(node_uv, bl, u);
     float m = grad.x * mix(edge_mix, 1.0, smoothstep(0.1, 1.0, rho));
@@ -1220,12 +1242,36 @@ float4 native_glass(GlassVertexOutput in, constant GlassUniforms& u,
         float normal_l1 = abs(out_n.x) + abs(out_n.y);
         float diagonal = sqrt(max(0.0, 1.0 + 2.0 * out_n.x * out_n.y) + 1e-6) / sqrt(1.0 + 1e-6);
         float directional_strength = mix(0.939641238, 0.021349595, size_t);
-        float directional = mix(1.0, diagonal, directional_strength);
-        float profile = o < 1.0 ? directional * max(0.0, radial.x + radial.y * o
-                             + (normal_l1 - 1.0) * (angular.x + angular.y * o)) : 0.0;
-        // First-pixel alpha is a captured-color normalization. Curved pixels
-        // can exceed that first sample; clipping alpha at one loses the peak.
-        e = clamp(e + (target - e) * sop * profile, 0.0, 1.0);
+        float rim_mix = 0.0;
+        if (panel_optics && u.a11y_params.x < 1.5) {
+            float rim_dir_floor = clamp(u.tab_lens_params[0].z, 0.0, 1.0);
+            float rim_w = max(u.tab_lens_params[0].w, 0.5);
+            directional_strength = max(directional_strength, rim_dir_floor);
+            float directional = mix(1.0, diagonal, directional_strength);
+            float o_norm = o / rim_w;
+            float profile = o_norm < 1.0 ? directional * max(0.0, radial.x + radial.y * o_norm
+                                 + (normal_l1 - 1.0) * (angular.x + angular.y * o_norm)) : 0.0;
+            float4 bevel = u.tab_lens_params[1];
+            float bevel_w = 0.0;
+            if (bevel.z > 0.5 && o < bevel.z) {
+                float top_n = max(-out_n.y, 0.0);
+                float bot_n = max(out_n.y, 0.0);
+                float edge_w = bevel.x * (top_n * top_n)
+                             + bevel.y * (bot_n * bot_n)
+                             + bevel.w * (out_n.x * out_n.x);
+                bevel_w = powr(max(1.0 - o / bevel.z, 1e-6), 1.65) * edge_w;
+            }
+            rim_mix = sop * (profile + bevel_w * (1.0 - saturate(profile)));
+            e = clamp(e + (target - e) * rim_mix, 0.0, 1.0);
+        } else {
+            float directional = mix(1.0, diagonal, directional_strength);
+            float profile = o < 1.0 ? directional * max(0.0, radial.x + radial.y * o
+                                 + (normal_l1 - 1.0) * (angular.x + angular.y * o)) : 0.0;
+            // First-pixel alpha is a captured-color normalization. Curved pixels
+            // can exceed that first sample; clipping alpha at one loses the peak.
+            rim_mix = sop * profile;
+            e = clamp(e + (target - e) * rim_mix, 0.0, 1.0);
+        }
         // Controlled gray corner fits support a gamma-space edge blend,
         // although the fixed SDF coverage and intrinsic rim still have an
         // independent curvature residual (see RIM_MODEL.md).
@@ -1234,12 +1280,18 @@ float4 native_glass(GlassVertexOutput in, constant GlassUniforms& u,
         // A translucent capture is not the opaque destination. Leave uncovered
         // samples to the premultiplied source-over replay instead of baking them in.
         if (under.a < 0.999) {
+            if (panel_optics && glass_tint.a < 0.001 && bl < 0.001 && shape_count == 0 && u.a11y_params.x < 0.5) {
+                float a_rim = saturate(rim_mix) * coverage;
+                return float4(target * a_rim, a_rim + (1.0 - a_rim) * shadow_a);
+            }
             // The group's black drop shadow sits behind the material and adds
             // opacity, not radiance. Single shapes have zero shadow_a.
-            return float4(e * coverage, coverage + (1.0 - coverage) * shadow_a);
+            float3 dithered_e = saturate(e + glass_bayer_dither(in.position.xy));
+            return float4(dithered_e * coverage, coverage + (1.0 - coverage) * shadow_a);
         }
         float3 under_gamma = clamp(under.rgb / max(under.a, 1e-3), 0.0, 1.0) * (1.0 - shadow_a);
         e = mix(under_gamma, e, coverage);
+        e = saturate(e + glass_bayer_dither(in.position.xy) * step(0.002, coverage));
         return float4(e, 1.0);
     }
 
@@ -1646,7 +1698,8 @@ fragment float4 glass_fragment_main(
         float directional = mix(1.0 - 0.7 * max(-2.0 * out_n.x * out_n.y, 0.0), 1.0, tint_chroma);
         float3 reflection = clamp(base * (1.0 + mix(4.0, 12.0, tint_chroma) * sop * directional), 0.0, 1.0);
         base = mix(base, reflection, edge * gi_gate);
-        return float4(linear_to_srgb(clamp(base, 0.0, 1.0)) * mask, mask);
+        float3 srgb_plate = saturate(linear_to_srgb(clamp(base, 0.0, 1.0)) + glass_bayer_dither(in.position.xy));
+        return float4(srgb_plate * mask, mask);
     }
 
     // -- Specular Highlight (tunable angle)—primary surface highlight --
@@ -1704,5 +1757,6 @@ fragment float4 glass_fragment_main(
     // here.
 
     base = clamp(base, 0.0, 1.0);
-    return float4(linear_to_srgb(clamp(base, 0.0, 1.0)) * mask, mask);
+    float3 srgb_out = saturate(linear_to_srgb(clamp(base, 0.0, 1.0)) + glass_bayer_dither(in.position.xy));
+    return float4(srgb_out * mask, mask);
 }

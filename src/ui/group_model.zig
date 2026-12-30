@@ -35,6 +35,7 @@ pub const GroupEntry = struct {
     members: std.ArrayList(Member) = .empty,
     pinned_pane: ?u64 = null,
     membership_revision: u64 = 1,
+    had_multiple_members: bool = false,
 
     fn deinit(self: *GroupEntry, allocator: std.mem.Allocator) void {
         allocator.free(self.name);
@@ -142,6 +143,14 @@ pub const Roster = struct {
         }
     }
 
+    pub fn dissolve(self: *Roster, id: u32) void {
+        if (self.findById(id)) |group| {
+            group.members.clearRetainingCapacity();
+            group.pinned_pane = null;
+        }
+        self.removeEmpty(id);
+    }
+
     pub fn find(self: *Roster, name: []const u8) ?*GroupEntry {
         for (self.groups.items) |*group| if (std.mem.eql(u8, group.name, name)) return group;
         return null;
@@ -150,6 +159,24 @@ pub const Roster = struct {
     pub fn findById(self: *Roster, id: u32) ?*GroupEntry {
         for (self.groups.items) |*group| if (group.id == id) return group;
         return null;
+    }
+
+    /// Detach a group entry for cross-window transfer without freeing its name
+    /// or members list. Ownership moves to the caller.
+    pub fn removeForTransfer(self: *Roster, id: u32) ?GroupEntry {
+        for (self.groups.items, 0..) |entry, index| {
+            if (entry.id != id) continue;
+            return self.groups.orderedRemove(index);
+        }
+        return null;
+    }
+
+    /// Adopt a group entry transferred from another window in the same process.
+    /// Keeps the exact process-unique group ID and revision.
+    pub fn adoptTransferred(self: *Roster, entry: GroupEntry) !void {
+        if (entry.id == 0 or self.findById(entry.id) != null) return error.GroupIdentityConflict;
+        try self.groups.ensureUnusedCapacity(self.allocator, self.reserved_groups + 1);
+        self.groups.appendAssumeCapacity(entry);
     }
 
     /// Idempotent join: joining again does not duplicate a pane.
@@ -169,6 +196,7 @@ pub const Roster = struct {
         try group.members.ensureUnusedCapacity(self.allocator, 1);
         group.members.appendAssumeCapacity(.{ .pane_id = pane_id, .membership_revision = revision });
         group.membership_revision = revision;
+        if (group.members.items.len >= 2) group.had_multiple_members = true;
         return group;
     }
 
@@ -345,4 +373,42 @@ test "membership epoch changes on leave and rejoin but not duplicate join or pin
     try roster.leave("stable", 101);
     _ = try roster.join("stable", 101, 0);
     try std.testing.expect(group.members.items[0].membership_revision > epoch);
+}
+
+test "had_multiple_members tracks multi-member history and dissolve clears roster" {
+    var roster = Roster.init(std.testing.allocator);
+    defer roster.deinit();
+    const group = try roster.join("solo", 101, 0xff112233);
+    const id = group.id;
+    try std.testing.expect(!group.had_multiple_members);
+    _ = try roster.join("solo", 101, 0xff112233);
+    try std.testing.expect(!group.had_multiple_members);
+    _ = try roster.join("solo", 102, 0xff112233);
+    try std.testing.expect(group.had_multiple_members);
+    try roster.leave("solo", 102);
+    try std.testing.expect(group.had_multiple_members);
+    roster.dissolve(id);
+    try std.testing.expect(roster.findById(id) == null);
+    try std.testing.expectEqual(@as(usize, 0), roster.groups.items.len);
+}
+
+test "removeForTransfer and adoptTransferred preserve process-unique group id and members" {
+    var source = Roster.init(std.testing.allocator);
+    defer source.deinit();
+    var dest = Roster.init(std.testing.allocator);
+    defer dest.deinit();
+    var shared_id: u32 = 1;
+    source.shared_identity = &shared_id;
+    dest.shared_identity = &shared_id;
+    const g = try source.join("prod", 11, 0xff224466);
+    _ = try source.join("prod", 12, 0xff224466);
+    const id = g.id;
+    const detached = source.removeForTransfer(id).?;
+    try std.testing.expect(source.findById(id) == null);
+    try dest.adoptTransferred(detached);
+    const adopted = dest.findById(id).?;
+    try std.testing.expectEqual(id, adopted.id);
+    try std.testing.expectEqual(@as(usize, 2), adopted.members.items.len);
+    try std.testing.expectEqualStrings("prod", adopted.name);
+    try std.testing.expectError(error.GroupIdentityConflict, dest.adoptTransferred(adopted.*));
 }

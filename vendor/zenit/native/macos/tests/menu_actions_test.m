@@ -72,7 +72,21 @@ int main(void) {
   assert(macos_get_menu_action_event(&window,&action)==1 && window==0 && action==MenuActionOpenFile);
   assert(macos_get_menu_action_event(&window,&action)==1 && window==2002 && action==MenuActionCloseWindow);
   assert(macos_get_menu_action_event(&window,&action)==0);
-  fprintf(stderr,"PASS: legacy 40/300 actions, captured window IDs, ordered delivery and scoped cleanup\n");
+  [NSApplication sharedApplication];
+  while ([NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate distantPast] inMode:NSDefaultRunLoopMode dequeue:YES]) {}
+  zenit_test_menu_reset();
+  pushMenuActionForWindow(MenuActionNewWindow,1001);
+  assert(g_menu_actions.count==1 && zenitHasPendingMenuCommands() && !zenitHasPendingSystemMenuCommands());
+  macos_pump_app_events_timeout(0);
+  NSEvent *marker=[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:456 data1:0 data2:0];
+  [NSApp postEvent:marker atStart:NO];
+  macos_pump_app_events_timeout(20);
+  assert([NSApp nextEventMatchingMask:NSEventMaskApplicationDefined untilDate:[NSDate distantPast] inMode:NSDefaultRunLoopMode dequeue:YES]==nil);
+  NSTimeInterval spinBefore=[NSDate timeIntervalSinceReferenceDate];
+  macos_pump_app_events_timeout(30);
+  assert([NSDate timeIntervalSinceReferenceDate]-spinBefore>=0.015);
+  zenit_test_menu_reset();
+  fprintf(stderr,"PASS: legacy 40/300 actions, captured window IDs, ordered delivery, scoped cleanup and non-starving pump\n");
  }
  return 0;
 }

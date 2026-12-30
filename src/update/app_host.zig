@@ -22,6 +22,13 @@ pub fn Host(comptime Process: type) type {
         view_scope: ?*ui.Scope = null,
         requested_window: ?identity.WindowId = null,
         view_window: ?identity.WindowId = null,
+        draining_pill: ?*ui.Node = null,
+        draining_pill_title: ?*ui.Node = null,
+        draining_pill_scope: ?*ui.Scope = null,
+        draining_pill_cx: ?*ui.Cx = null,
+        draining_pill_window: ?identity.WindowId = null,
+        draining_pill_count: usize = 0,
+        last_draining_count: usize = 0,
         phase: enum { idle, confirm, closing, blocked, handoff, cancel_pending, committed } = .idle,
         snapshot: ?[:0]u8 = null,
         original_snapshot: ?[:0]u8 = null,
@@ -152,6 +159,154 @@ pub fn Host(comptime Process: type) type {
                 self.view = null;
                 self.view_scope = null;
                 self.view_window = null;
+            }
+            if (self.draining_pill_window == id) {
+                self.draining_pill = null;
+                self.draining_pill_title = null;
+                self.draining_pill_scope = null;
+                self.draining_pill_cx = null;
+                self.draining_pill_window = null;
+                self.draining_pill_count = 0;
+            }
+        }
+        fn clearDrainingPill(self: *Self) void {
+            if (self.draining_pill_scope) |s| s.dispose();
+            if (self.draining_pill) |pill| {
+                if (self.draining_pill_cx) |cx| {
+                    if (pill.parent) |parent| cx.detachChild(parent, pill);
+                    cx.destroyDetached(pill);
+                }
+            }
+            self.draining_pill = null;
+            self.draining_pill_title = null;
+            self.draining_pill_scope = null;
+            self.draining_pill_cx = null;
+            self.draining_pill_window = null;
+            self.draining_pill_count = 0;
+        }
+        fn openDraining(raw: *anyopaque) void {
+            const self: *Self = @ptrCast(@alignCast(raw));
+            self.show() catch |err| self.note(@errorName(err));
+        }
+        fn syncDrainingPill(self: *Self) void {
+            const count = if (!self.coordinator.intent) self.coordinator.draining() else 0;
+            const show_pill = count != 0 and !self.modalOpen();
+            if (!show_pill) {
+                if (self.draining_pill) |pill| pill.setDisplay(.none);
+                self.draining_pill_count = 0;
+                return;
+            }
+            const app = self.presentationWindow(self.view_window) orelse return;
+            const nav = Process.navFor(app) orelse return;
+            const host = nav.application_host orelse return;
+            const settings_host = nav.settings orelse return;
+            const win_id = host.window_id;
+            if (self.draining_pill != null and self.draining_pill_window != win_id) {
+                self.clearDrainingPill();
+            }
+            if (self.draining_pill == null) {
+                const root = app.cx.root orelse return;
+                const scope = settings_host.scope.childScope() catch return;
+                const pill = ui.boxStyled(app.cx, struct {
+                    fn s(_: *const ui.ThemeTokens) ui.BoxStyle {
+                        const colors = theme.current();
+                        return .{
+                            .position = .absolute,
+                            .inset = .{ .bottom = .{ .px = 18 }, .left = .{ .px = 16 } },
+                            .max_width = 520,
+                            .height = .{ .px = 42 },
+                            .direction = .row,
+                            .align_items = .center,
+                            .gap = 12,
+                            .padding = .{ .left = 14, .right = 10 },
+                            .background = colors.overlay,
+                            .glass = theme.toastGlass(),
+                            .border = .{ .width = 0.75, .color = colors.warn.withAlpha(110), .radius = 21 },
+                            .shadow = theme.floatingPaneShadow(),
+                            .z_index = 9500,
+                            .hit_behavior = .@"opaque",
+                        };
+                    }
+                }.s, .{}) catch {
+                    scope.dispose();
+                    return;
+                };
+                pill.meta.ownership.meta.test_id = "update.workspace.draining_pill";
+                const col = ui.box(app.cx, .{ .direction = .column, .gap = 1, .flex = 1, .min_width = 0 }, .{}) catch {
+                    app.cx.destroyDetached(pill);
+                    scope.dispose();
+                    return;
+                };
+                const title_node = ui.text(app.cx, "更新已取消", .{ .font_size = 11.5, .font_weight = 600, .color = theme.current().fg_1, .wrap = .none, .text_overflow = .ellipsis }) catch {
+                    app.cx.destroyDetached(col);
+                    app.cx.destroyDetached(pill);
+                    scope.dispose();
+                    return;
+                };
+                theme.bindInk(title_node, "fg_1");
+                const sub_node = ui.text(app.cx, "已发出的关闭请求继续完成，其余会话与任务正常运行。", .{ .font_size = 10, .color = theme.current().fg_2, .wrap = .none, .text_overflow = .ellipsis }) catch {
+                    app.cx.destroyDetached(title_node);
+                    app.cx.destroyDetached(col);
+                    app.cx.destroyDetached(pill);
+                    scope.dispose();
+                    return;
+                };
+                theme.bindInk(sub_node, "fg_2");
+                col.appendChild(app.cx.allocator, title_node) catch {
+                    app.cx.destroyDetached(sub_node);
+                    app.cx.destroyDetached(title_node);
+                    app.cx.destroyDetached(col);
+                    app.cx.destroyDetached(pill);
+                    scope.dispose();
+                    return;
+                };
+                col.appendChild(app.cx.allocator, sub_node) catch {
+                    app.cx.destroyDetached(sub_node);
+                    app.cx.destroyDetached(col);
+                    app.cx.destroyDetached(pill);
+                    scope.dispose();
+                    return;
+                };
+                pill.appendChild(app.cx.allocator, col) catch {
+                    app.cx.destroyDetached(col);
+                    app.cx.destroyDetached(pill);
+                    scope.dispose();
+                    return;
+                };
+                const btn = ui.widgets.Button(.{
+                    .label = "查看进度",
+                    .variant = .secondary,
+                    .base_style = .{ .height = .{ .px = 26 }, .padding = .{ .left = 10, .right = 10 }, .corner_radius = 13, .font_size = 11, .font_weight = 550, .flex_shrink = 0 },
+                }).mount(scope, app.cx) catch {
+                    app.cx.destroyDetached(pill);
+                    scope.dispose();
+                    return;
+                };
+                btn.behavior.events.on_click = .{ .callback = openDraining, .context = self };
+                btn.meta.ownership.meta.test_id = "update.workspace.draining_pill.open";
+                pill.appendChild(app.cx.allocator, btn) catch {
+                    app.cx.destroyDetached(btn);
+                    app.cx.destroyDetached(pill);
+                    scope.dispose();
+                    return;
+                };
+                root.appendChild(app.cx.allocator, pill) catch {
+                    app.cx.destroyDetached(pill);
+                    scope.dispose();
+                    return;
+                };
+                self.draining_pill = pill;
+                self.draining_pill_title = title_node;
+                self.draining_pill_scope = scope;
+                self.draining_pill_cx = app.cx;
+                self.draining_pill_window = win_id;
+            }
+            self.draining_pill.?.setDisplay(.flex);
+            if (self.draining_pill_count != count) {
+                self.draining_pill_count = count;
+                var buf: [96]u8 = undefined;
+                const msg = std.fmt.bufPrint(&buf, "更新已取消 · 仍有 {d} 项工作正在收尾", .{count}) catch "更新已取消 · 仍有工作正在收尾";
+                if (self.draining_pill_title) |t| t.setTextContent(app.cx.allocator, msg) catch {};
             }
         }
         fn action(raw: *anyopaque, a: View.Action) void {
@@ -409,6 +564,13 @@ pub fn Host(comptime Process: type) type {
             self.note("请先在更新窗口取消更新，待安装程序确认后即可关闭应用。");
             client.zw_update_open();
         }
+        pub fn isActive(self: *const Self) bool {
+            if (self.phase != .idle or self.coordinator.draining() != 0) return true;
+            return switch (self.status.state) {
+                1, 3, 4, 6, 7 => true,
+                else => false,
+            };
+        }
         pub fn tick(self: *Self) !void {
             client.zw_update_tick();
             client.zw_update_status(&self.status);
@@ -419,8 +581,27 @@ pub fn Host(comptime Process: type) type {
             if (self.view_window) |id| if (self.process.domain.ownerForWindow(id) == null) {
                 self.windowGone(id);
             };
-            if (client.zw_update_take_present() != 0) try self.show();
+            if (self.draining_pill_window) |id| if (self.process.domain.ownerForWindow(id) == null) {
+                self.windowGone(id);
+            };
+            if (client.zw_update_take_present() != 0) {
+                const safety_gate = self.phase != .idle or self.coordinator.draining() != 0 or self.status.state == 5 or self.status.state == 9 or self.status.state == 11;
+                var presented_inline = false;
+                if (!safety_gate) {
+                    if (self.presentationWindow(self.requested_window)) |app| {
+                        if (Process.navFor(app)) |nav| if (nav.settings) |settings| {
+                            if (!settings.busy()) {
+                                self.requested_window = null;
+                                settings.openSettingsPage(@import("../config/settings_pages.zig").general_index);
+                                presented_inline = true;
+                            }
+                        };
+                    }
+                }
+                if (!presented_inline) try self.show();
+            }
             self.syncNotifications();
+            self.syncDrainingPill();
             self.syncMenuTitle();
             for (self.coordinator.work.items) |work| if (work.operation == null and self.receipt(self.sources.items[work.owner - 1]) == .released) self.coordinator.observeReleased(work.owner);
             // Poll issued operations even after cancellation and before a new plan.
@@ -437,29 +618,35 @@ pub fn Host(comptime Process: type) type {
                 if (now() - self.started > 15 * std.time.ns_per_s and self.coordinator.draining() != 0) {
                     self.phase = .blocked;
                     self.note("部分任务尚未确认释放。可继续等待原关闭操作，或取消更新返回工作区。");
-                } else if (self.coordinator.next()) |owner| {
-                    const op = try self.issue(self.sources.items[owner - 1]);
-                    try self.coordinator.issued(owner, op);
-                    self.started = now();
-                    self.dirty = true;
-                } else if (self.coordinator.canPrepare()) {
-                    // Final resource inventory: no newly created owner may escape
-                    // the frozen plan, including retained/background work.
-                    const count = self.sources.items.len;
-                    try self.inventory();
-                    if (count != self.sources.items.len) {
-                        self.coordinator.cancel();
-                        self.phase = .idle;
-                        admission.set(false);
-                        self.note("任务清单发生变化，请重新确认后安装");
-                    } else if (self.process.updateFinalReceipt() != .released) {
-                        self.phase = .blocked;
-                        self.note("仍有后台资源尚未释放，应用未退出。请等待收尾后重试或取消更新。");
-                    } else {
-                        self.phase = .handoff;
-                        const colors = helperColors();
-                        client.zw_update_prepare(self.snapshot.?.ptr, &colors);
+                } else {
+                    var issued_any = false;
+                    while (self.coordinator.next()) |owner| {
+                        const op = try self.issue(self.sources.items[owner - 1]);
+                        try self.coordinator.issued(owner, op);
+                        issued_any = true;
+                    }
+                    if (issued_any) {
+                        self.started = now();
                         self.dirty = true;
+                    } else if (self.coordinator.canPrepare()) {
+                        // Final resource inventory: no newly created owner may escape
+                        // the frozen plan, including retained/background work.
+                        const count = self.sources.items.len;
+                        try self.inventory();
+                        if (count != self.sources.items.len) {
+                            self.coordinator.cancel();
+                            self.phase = .idle;
+                            admission.set(false);
+                            self.note("任务清单发生变化，请重新确认后安装");
+                        } else if (self.process.updateFinalReceipt() != .released) {
+                            self.phase = .blocked;
+                            self.note("仍有后台资源尚未释放，应用未退出。请等待收尾后重试或取消更新。");
+                        } else {
+                            self.phase = .handoff;
+                            const colors = helperColors();
+                            client.zw_update_prepare(self.snapshot.?.ptr, &colors);
+                            self.dirty = true;
+                        }
                     }
                 }
             }
@@ -490,8 +677,21 @@ pub fn Host(comptime Process: type) type {
                 admission.set(false);
                 self.dirty = true;
             }
+            const draining_now = self.coordinator.draining();
+            if (draining_now != self.last_draining_count) {
+                self.last_draining_count = draining_now;
+                self.dirty = true;
+            }
             if (self.dirty) {
                 self.dirty = false;
+                for (self.process.runtime.windows.items) |managed| {
+                    const nav = Process.navFor(managed.app) orelse continue;
+                    const settings = nav.settings orelse continue;
+                    if (settings.open) {
+                        if (managed.app.cx.root) |root| root.markLayoutDirty();
+                        managed.app.cx.requestRedraw();
+                    }
+                }
                 try self.render();
             }
         }
@@ -722,9 +922,8 @@ pub fn Host(comptime Process: type) type {
                     }
                     if (!std.mem.eql(u8, std.mem.sliceTo(&self.notified_available_version, 0), version)) {
                         var title_buf: [256]u8 = undefined;
-                        var detail_buf: [512]u8 = undefined;
                         const title = std.fmt.bufPrint(&title_buf, "发现新版本 {s}", .{version}) catch "发现新版本";
-                        const detail = std.fmt.bufPrint(&detail_buf, "ZeroWork {s} 正式版已发布，点击查看更新说明并下载安装。", .{version}) catch "新版本已发布，点击查看更新。";
+                        const detail = "点击查看更新说明并下载安装。";
                         if (self.process.updateNotify(.available, self.status.generation, title, detail)) |pub_res| {
                             copyVersion(&self.notified_available_version, version);
                             self.notified_kind = .available;
@@ -743,9 +942,9 @@ pub fn Host(comptime Process: type) type {
                     }
                     if (self.notified_kind != .downloading or self.notified_generation != self.status.generation) {
                         var title_buf: [256]u8 = undefined;
-                        const title = std.fmt.bufPrint(&title_buf, "发现新版本 {s}，正在自动下载", .{version}) catch "正在自动下载更新";
+                        const title = std.fmt.bufPrint(&title_buf, "正在后台下载 ZeroWork {s}", .{version}) catch "正在自动下载更新";
                         self.process.updateResolveNotices();
-                        if (self.process.updateNotify(.downloading, self.status.generation, title, "更新包正在后台下载并校验，完成后将提示重启应用以生效。")) |pub_res| {
+                        if (self.process.updateNotify(.downloading, self.status.generation, title, "完成后自动校验签名。")) |pub_res| {
                             copyVersion(&self.notified_available_version, version);
                             self.notified_kind = .downloading;
                             self.notified_generation = self.status.generation;
@@ -764,9 +963,9 @@ pub fn Host(comptime Process: type) type {
                     }
                     if (!std.mem.eql(u8, std.mem.sliceTo(&self.notified_ready_version, 0), version)) {
                         var title_buf: [256]u8 = undefined;
-                        const title = std.fmt.bufPrint(&title_buf, "新版本 {s} 已下载完成", .{version}) catch "更新已下载完成";
+                        const title = std.fmt.bufPrint(&title_buf, "ZeroWork {s} 已下载完成", .{version}) catch "更新已下载完成";
                         self.process.updateResolveNotices();
-                        if (self.process.updateNotify(.ready, self.status.generation, title, "更新包已校验通过，重启 ZeroWork 后生效。")) |pub_res| {
+                        if (self.process.updateNotify(.ready, self.status.generation, title, "更新包已校验通过，重启后生效。")) |pub_res| {
                             copyVersion(&self.notified_ready_version, version);
                             self.notified_kind = .ready;
                             self.notified_generation = self.status.generation;

@@ -266,10 +266,18 @@ const Owned = struct {
         copy.scope_label = try a.dupe(u8, value.scope_label);
         copy.notice = try a.dupe(u8, value.notice);
         const rows = try a.dupe(Task, value.rows);
+        var seen_jobs: std.AutoHashMapUnmanaged(backend.JobId, void) = .{};
+        defer seen_jobs.deinit(std.heap.c_allocator);
+        if (rows.len > 16) try seen_jobs.ensureTotalCapacity(std.heap.c_allocator, @intCast(rows.len));
         for (rows, 0..) |*task, i| {
             if (task.target.job == 0) return error.InvalidJob;
             if (task.target.owner) |owner| if (@backingInt(owner.session_id) == 0 or owner.generation == 0) return error.InvalidOwner;
-            for (rows[0..i]) |previous| if (previous.target.job == task.target.job) return error.DuplicateJob;
+            if (rows.len > 16) {
+                const gop = try seen_jobs.getOrPut(std.heap.c_allocator, task.target.job);
+                if (gop.found_existing) return error.DuplicateJob;
+            } else {
+                for (rows[0..i]) |previous| if (previous.target.job == task.target.job) return error.DuplicateJob;
+            }
             inline for (.{ "name", "owner_label", "local_path", "remote_path", "route", "status_detail", "options", "events", "event_summary" }) |field| @field(task, field) = try a.dupe(u8, @field(task, field));
         }
         copy.rows = rows;
@@ -1150,12 +1158,24 @@ pub const Panel = struct {
             props.text_align = .end;
             status.setText(props);
         }
+        var fill_node: *ui.Node = undefined;
         {
             const track = try ui.box(cx, S.track(), .{});
             track.meta.ownership.meta.test_id = "transfer.task.progress";
             try row.appendChild(cx.allocator, track);
-            try track.appendChild(cx.allocator, try ui.box(cx, S.fill(@floatCast(fraction), progressColor(task_.phase)), .{}));
+            fill_node = try ui.box(cx, S.fill(@floatCast(fraction), progressColor(task_.phase)), .{});
+            try track.appendChild(cx.allocator, fill_node);
         }
+        const progress_refs = try scope.createState(ProgressNodes, .{
+            .bytes = bytes,
+            .speed = speed,
+            .percent = percent,
+            .eta = eta,
+            .status = status,
+            .fill = fill_node,
+        });
+        root.meta.ownership.meta.test_id = "transfer.task.card";
+        root.behavior.events.event_context = progress_refs;
         tip.chrome.setStyleInline(cx.allocator, S.hoverDetail());
         const detail_ext = try tip.content.style.ensureExtFallible(cx.allocator);
         detail_ext.hit_shape = .{ .rounded_rect = 10 };
@@ -1199,6 +1219,15 @@ pub const Panel = struct {
         tip.trigger.behavior.interaction.a11y = .{ .role = .button, .label = task_.name };
         return root;
     }
+    const ProgressNodes = struct {
+        bytes: *ui.Node,
+        speed: *ui.Node,
+        percent: *ui.Node,
+        eta: *ui.Node,
+        status: *ui.Node,
+        fill: *ui.Node,
+    };
+
     fn progressNode(root: *ui.Node, id: []const u8) ?*ui.Node {
         if (root.meta.ownership.meta.test_id) |value| if (std.mem.eql(u8, value, id)) return root;
         for (root.children.items) |child| if (progressNode(child, id)) |found| return found;
@@ -1260,6 +1289,22 @@ pub const Panel = struct {
     }
 
     fn patchProgress(self: *Panel, root: *ui.Node, task_: Task) !void {
+        if (root.children.items.len > 0) {
+            const target_root = root.children.items[0];
+            if (target_root.meta.ownership.meta.test_id) |tid| if (std.mem.eql(u8, tid, "transfer.task.card")) {
+                if (target_root.behavior.events.event_context) |raw| {
+                    const refs: *ProgressNodes = @ptrCast(@alignCast(raw));
+                    const fraction = try self.applyMetrics(refs.bytes, refs.speed, refs.percent, task_);
+                    try self.applyEta(refs.eta, task_);
+                    const label_ = taskStatus(task_);
+                    try self.format(refs.status, "{s}", .{label_});
+                    const width: f32 = @floatCast(fraction * 100);
+                    if (!std.meta.eql(refs.fill.style.width, S.fill(@floatCast(fraction), progressColor(task_.phase)).width.?))
+                        refs.fill.setStyleInline(self.cx.allocator, .{ .width = .{ .percent = width } });
+                    return;
+                }
+            };
+        }
         const bytes_node = progressNode(root, "transfer.task.bytes") orelse return;
         const fraction = try self.applyMetrics(bytes_node, progressNode(root, "transfer.task.speed"), progressNode(root, "transfer.task.percent"), task_);
         if (progressNode(root, "transfer.task.eta")) |eta| try self.applyEta(eta, task_);
@@ -1678,15 +1723,19 @@ pub const Panel = struct {
         var arena = std.heap.ArenaAllocator.init(self.cx.allocator);
         defer arena.deinit();
         const a = arena.allocator();
-        const rows = try a.alloc(Task, manager.count());
-        for (rows, 0..) |*row, i| {
+        const scope_restricted = self.options.presentation == .session_popover or self.options.presentation == .session_tray;
+        var row_list: std.ArrayList(Task) = .empty;
+        try row_list.ensureTotalCapacity(a, manager.count());
+        for (0..manager.count()) |i| {
             const p = manager.progressAt(i).?;
-            const spec = manager.jobs.items[i].spec;
             const session = manager.sessionId(p.job) orelse 0;
+            const owner = if (self.callbacks.?.owner) |resolve| resolve(self.callbacks.?.context, p.job) else if (session == 0) null else identity.SessionHandle{ .session_id = @fromBackingInt(session) };
+            if (scope_restricted and !belongs(self.selected_scope, owner)) continue;
+            const spec = manager.jobs.items[i].spec;
             const original = manager.sourceName(i) orelse "";
             const name = spec.rename orelse std.fs.path.basename(original);
             const display_name = if (spec.sources.len > 1) try std.fmt.allocPrint(a, "{s} 等{d}个文件", .{ name, spec.sources.len }) else name;
-            row.* = .{ .target = .{ .job = p.job, .attempt = p.attempt, .owner = if (self.callbacks.?.owner) |resolve| resolve(self.callbacks.?.context, p.job) else if (session == 0) null else .{ .session_id = @fromBackingInt(session) } }, .direction = spec.direction, .name = display_name, .owner_label = if (session == 0) "归属未知" else try std.fmt.allocPrint(a, "会话 #{d}", .{session}), .local_path = if (spec.direction == .upload) original else try std.fs.path.join(a, &.{ spec.local_dir, name }), .remote_path = if (spec.direction == .download) original else try std.fs.path.join(a, &.{ spec.remote_dir, name }), .phase = if (p.job_cleanup == .unknown) .cleanup_unknown else if (p.state == .failed and p.failure == .checksum) .checksum_failed else std.meta.stringToEnum(Phase, @tagName(p.state)).?, .done_bytes = p.done_bytes, .total_bytes = if (p.total_bytes == 0 and p.state != .succeeded) null else p.total_bytes, .speed_bps = p.speed_bps, .status_detail = progressDetail(p), .route = if (self.callbacks.?.metadata) |call| call(self.callbacks.?.context, p.job) else "", .options = if (p.pty) "终端通道 · SHA-256" else try std.fmt.allocPrint(a, "断点续传 {s} · MD5 {s}", .{ if (spec.resume_transfer) "开" else "关", if (spec.md5_check) "开" else "关" }) };
+            var row: Task = .{ .target = .{ .job = p.job, .attempt = p.attempt, .owner = owner }, .direction = spec.direction, .name = display_name, .owner_label = if (session == 0) "归属未知" else try std.fmt.allocPrint(a, "会话 #{d}", .{session}), .local_path = if (spec.direction == .upload) original else try std.fs.path.join(a, &.{ spec.local_dir, name }), .remote_path = if (spec.direction == .download) original else try std.fs.path.join(a, &.{ spec.remote_dir, name }), .phase = if (p.job_cleanup == .unknown) .cleanup_unknown else if (p.state == .failed and p.failure == .checksum) .checksum_failed else std.meta.stringToEnum(Phase, @tagName(p.state)).?, .done_bytes = p.done_bytes, .total_bytes = if (p.total_bytes == 0 and p.state != .succeeded) null else p.total_bytes, .speed_bps = p.speed_bps, .status_detail = progressDetail(p), .route = if (self.callbacks.?.metadata) |call| call(self.callbacks.?.context, p.job) else "", .options = if (p.pty) "终端通道 · SHA-256" else try std.fmt.allocPrint(a, "断点续传 {s} · MD5 {s}", .{ if (spec.resume_transfer) "开" else "关", if (spec.md5_check) "开" else "关" }) };
             if (p.state == .running) if (p.verification) |verification| {
                 row.phase = .verifying;
                 row.speed_bps = 0;
@@ -1736,7 +1785,9 @@ pub const Panel = struct {
             row.can_resume = manager.canResume(p.job);
             row.can_reveal = if (self.callbacks.?.can_reveal) |read_capability| read_capability(self.callbacks.?.context, p.job) else false;
             row.can_dismiss = if (self.callbacks.?.can_dismiss) |read_capability| read_capability(self.callbacks.?.context, p.job) else manager.canDismiss(p.job);
+            row_list.appendAssumeCapacity(row);
         }
+        const rows = row_list.items;
         var speed: u64 = 0;
         for (rows) |row| if (row.phase == .running) {
             speed +|= row.speed_bps;

@@ -183,6 +183,13 @@ pub const RendererInstance = struct {
         /// column. The plugin owns its own name and shortcut; null falls back
         /// to the host rail's wording.
         workspace_rail_toggle_label: ?*const fn (ctx: *anyopaque, shown: bool) []const u8 = null,
+        /// Optional live state for plugins that manage their own navigation
+        /// rail inside their content root rather than reparenting into the host slot.
+        workspace_rail_open: ?*const fn (*anyopaque) bool = null,
+        /// True when a standalone plugin tab renders its own independent L1
+        /// glass cards inside `terminal_area`, so the host leaves `terminal_area`
+        /// transparent and lets the card fills composite with a gap between them.
+        uses_split_cards: ?*const fn (*anyopaque) bool = null,
     };
 };
 pub const ConnectionStatus = struct {

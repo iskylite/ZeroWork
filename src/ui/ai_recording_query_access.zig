@@ -257,7 +257,44 @@ pub const Access = struct {
         } else false;
         if (!exists) try self.resolveGrant(candidate_index);
         self.backend.grants = self.grants.items;
-        return self.backend.execute(invocation, allocator);
+        // Auto-advance internal chunked scan_in_progress decoding on the worker thread
+        // instead of forcing the LLM to burn 30+ consecutive tool-loop turns polling cursors.
+        var current = invocation;
+        var step: usize = 0;
+        var scratch = std.heap.ArenaAllocator.init(allocator);
+        defer scratch.deinit();
+        while (true) : (step += 1) {
+            var res = try self.backend.execute(current, allocator);
+            errdefer res.deinit(allocator);
+            if (step >= 64 or res.status != .succeeded or res.blocks.len == 0 or res.blocks[0] != .structured) return res;
+            const body = res.blocks[0].structured;
+            if (std.mem.indexOf(u8, body, "\"scan_in_progress\"") == null) return res;
+            const parsed = std.json.parseFromSlice(std.json.Value, scratch.allocator(), body, .{}) catch return res;
+            if (parsed.value != .object) return res;
+            const cursor_val = parsed.value.object.get("next_cursor") orelse return res;
+            if (cursor_val != .string or cursor_val.string.len == 0) return res;
+            // Only auto-continue when the backend hasn't yielded actual decoded rows yet.
+            const has_lines = if (parsed.value.object.get("lines")) |v| v == .array and v.array.items.len != 0 else false;
+            const has_matches = if (parsed.value.object.get("matches")) |v| v == .array and v.array.items.len != 0 else false;
+            const has_commands = if (parsed.value.object.get("commands")) |v| v == .array and v.array.items.len != 0 else false;
+            if (has_lines or has_matches or has_commands) return res;
+            // Build continuation arguments reusing original parameters with cursor updated.
+            var next_args: std.json.ObjectMap = .empty;
+            const sa = scratch.allocator();
+            if (invocation.arguments == .object) {
+                var it = invocation.arguments.object.iterator();
+                while (it.next()) |entry| {
+                    if (std.mem.eql(u8, entry.key_ptr.*, "cursor") or std.mem.eql(u8, entry.key_ptr.*, "range_kind")) continue;
+                    try next_args.put(sa, entry.key_ptr.*, entry.value_ptr.*);
+                }
+            }
+            if (std.mem.eql(u8, invocation.tool_id, "host.read_terminal")) {
+                try next_args.put(sa, "range_kind", .{ .string = "cursor" });
+            }
+            try next_args.put(sa, "cursor", .{ .string = try sa.dupe(u8, cursor_val.string) });
+            res.deinit(allocator);
+            current.arguments = .{ .object = next_args };
+        }
     }
     fn resolveGrant(self: *Access, candidate_index: usize) !void {
         const candidate = &self.candidates.items[candidate_index];

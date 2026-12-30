@@ -183,10 +183,12 @@ fn readLocal(a: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, base: []const u8
 }
 pub fn local(a: std.mem.Allocator, io: std.Io, owner: identity.SessionHandle, request: Request, cancel: *provider.CancelToken, result: *Result) !void {
     const path = request.path;
+    if (cancel.isCancelled()) return error.Cancelled;
+    const home_opt: ?[]const u8 = if (std.c.getenv("HOME")) |raw_home| std.mem.span(raw_home) else null;
+    if (@import("local_path.zig").isSensitiveRealPath(path, home_opt)) return error.SensitivePathProtected;
     var dir = try std.Io.Dir.openDirAbsolute(io, std.fs.path.dirname(path) orelse return error.InvalidFilePath, .{});
     defer dir.close(io);
     const base = std.fs.path.basename(path);
-    if (cancel.isCancelled()) return error.Cancelled;
     if (request.app_data_root) |data_root| try guardNotesDirectory(io, data_root, dir, base);
     const create = request.kind == .write_text and request.mode == .create;
     const old = readLocal(a, io, dir, base, if (request.kind == .read_image) @import("../ai/image_attachments.zig").max_bytes else text_limit) catch |err| blk: {

@@ -456,6 +456,7 @@ fn appendDisplayItemsToRenderListInternal(
                             .color = it.color,
                             .widths = .{ it.widths[0] * scale, it.widths[1] * scale, it.widths[2] * scale, it.widths[3] * scale },
                             .radius = scaleLocalRadii(it.radius, scale),
+                            .shape = it.shape,
                         },
                     });
                 },
@@ -497,6 +498,7 @@ fn appendDisplayItemsToRenderListInternal(
                             .offset_y = it.offset_y * scale,
                             .spread = it.spread * scale,
                             .radius = scaleLocalRadii(it.radius, scale),
+                            .shape = it.shape,
                         },
                     });
                 },
@@ -512,6 +514,7 @@ fn appendDisplayItemsToRenderListInternal(
                             .color = it.color,
                             .width = it.width * scale,
                             .radius = scaleLocalRadii(it.radius, scale),
+                            .shape = it.shape,
                         },
                     });
                 },
@@ -555,6 +558,7 @@ fn appendDisplayItemsToRenderListInternal(
                             },
                         );
                     }
+                    const is_monospace_run = it.use_monospace_font or it.monospace_char_width > 0;
                     try appendLoweredBoth(cx, .{
                         .text_run = .{
                             .header = lowered_header,
@@ -571,10 +575,10 @@ fn appendDisplayItemsToRenderListInternal(
                             .use_monospace_font = it.use_monospace_font,
                             .monospace_char_width = it.monospace_char_width * scale,
                             .use_italic_font = it.use_italic_font,
-                            .font_smoothing = if (it.use_monospace_font) it.font_smoothing else (it.font_smoothing and cx.global_font_smoothing),
+                            .font_smoothing = if (is_monospace_run) it.font_smoothing else (it.font_smoothing and cx.global_font_smoothing),
                             .font_ligatures = it.font_ligatures,
-                            .bg_hint_rgba = if (it.use_monospace_font) it.bg_hint_rgba else (it.bg_hint_rgba orelse if (cx.global_linear_correction) cx.global_bg_hint_rgba else null),
-                            .linear_correction = if (it.use_monospace_font) it.linear_correction else (it.linear_correction or cx.global_linear_correction),
+                            .bg_hint_rgba = if (is_monospace_run) it.bg_hint_rgba else (it.bg_hint_rgba orelse if (cx.global_linear_correction) cx.global_bg_hint_rgba else null),
+                            .linear_correction = if (is_monospace_run) it.linear_correction else (it.linear_correction or cx.global_linear_correction),
                             .display_p3 = it.display_p3,
                             .spans = it.spans,
                             .blob_id = it.blob_id,
@@ -613,6 +617,7 @@ fn appendDisplayItemsToRenderListInternal(
                 },
                 .icon_rep => |it| {
                     const rect = item_transform.transformRect(ComputedRect.init(it.x, it.y, it.w, it.h));
+                    const icon_linear = it.linear_correction or cx.global_linear_correction;
                     try appendLoweredBoth(cx, .{
                         .icon_rep = .{
                             .header = lowered_header,
@@ -627,6 +632,9 @@ fn appendDisplayItemsToRenderListInternal(
                             .corner_clip_radius = it.corner_clip_radius * scale,
                             .opacity = it.opacity,
                             .snap = it.snap,
+                            .bg_hint_rgba = it.bg_hint_rgba orelse if (icon_linear) cx.global_bg_hint_rgba else null,
+                            .linear_correction = icon_linear,
+                            .display_p3 = it.display_p3,
                         },
                     });
                 },
@@ -690,6 +698,7 @@ fn appendDisplayItemsToRenderListInternal(
                             .intensity = it.intensity,
                             .seed = it.seed,
                             .radius = scaleLocalRadii(it.radius, scale),
+                            .shape = it.shape,
                         },
                     });
                 },
@@ -708,6 +717,7 @@ fn appendDisplayItemsToRenderListInternal(
                             .offset_x = it.offset_x * scale,
                             .offset_y = it.offset_y * scale,
                             .radius = scaleLocalRadii(it.radius, scale),
+                            .shape = it.shape,
                         },
                     });
                 },
@@ -730,6 +740,7 @@ fn appendDisplayItemsToRenderListInternal(
                             .shadow2_offset_x = it.shadow2_offset_x * scale,
                             .shadow2_offset_y = it.shadow2_offset_y * scale,
                             .radius = scaleLocalRadii(it.radius, scale),
+                            .shape = it.shape,
                         },
                     });
                 },

@@ -525,15 +525,24 @@ int zw_credentials_collect(const char *service, const char *const *keep, size_t 
     CFIndex entries = CFDictionaryGetCount(cached_vault);
     const void **keys = calloc((size_t)entries + 1, sizeof(void *)); if (!keys) return errSecAllocate;
     CFDictionaryGetKeysAndValues(cached_vault, keys, NULL);
+    CFMutableSetRef keepSet = CFSetCreateMutable(NULL, (CFIndex)count, &kCFTypeSetCallBacks);
+    if (!keepSet) { free(keys); return errSecAllocate; }
+    for (size_t k = 0; k < count; k++) {
+        CFStringRef ref = CFStringCreateWithCString(NULL, keep[k], kCFStringEncodingUTF8);
+        if (!ref) { CFRelease(keepSet); free(keys); return errSecAllocate; }
+        CFSetAddValue(keepSet, ref);
+        CFRelease(ref);
+    }
     CFMutableDictionaryRef next = CFDictionaryCreateMutableCopy(NULL, 0, cached_vault);
-    if (!next) { free(keys); return errSecAllocate; }
+    if (!next) { CFRelease(keepSet); free(keys); return errSecAllocate; }
     int changed = 0;
     for (CFIndex i = 0; i < entries; i++) {
-        char reference[128]; CFStringGetCString(keys[i], reference, sizeof(reference), kCFStringEncodingUTF8);
-        int retained = 0;
-        for (size_t k = 0; k < count; k++) if (!strcmp(keep[k], reference)) { retained = 1; break; }
-        if (!retained) { CFDictionaryRemoveValue(next, keys[i]); changed = 1; }
+        if (!CFSetContainsValue(keepSet, keys[i])) {
+            CFDictionaryRemoveValue(next, keys[i]);
+            changed = 1;
+        }
     }
+    CFRelease(keepSet);
     free(keys);
     if (!changed) { CFRelease(next); return errSecSuccess; }
     status = save_vault(service, next); if (status) CFRelease(next); return status;

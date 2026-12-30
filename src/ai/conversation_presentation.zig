@@ -46,6 +46,7 @@ const Snapshot = struct {
     schema: u8 = 1,
     messages: []const Message,
     context: []const journal.Message = &.{},
+    panel_layout: ?messages.PanelLayout = null,
 };
 
 // Before/after checkpoints often share most of their provider messages.
@@ -120,9 +121,14 @@ pub const Capture = struct {
     history: std.ArrayList(messages.Message) = .empty,
     current: ?messages.Message = null,
     cards: @import("card_stream.zig").Stream,
+    panel_layout: ?messages.PanelLayout = null,
 
     pub fn init(a: std.mem.Allocator, history: []const messages.Message, current: ?messages.Message, cards: []const @import("card.zig").Card) !Capture {
-        var result: Capture = .{ .cards = .init(a) };
+        return initWithLayout(a, history, current, cards, null);
+    }
+
+    pub fn initWithLayout(a: std.mem.Allocator, history: []const messages.Message, current: ?messages.Message, cards: []const @import("card.zig").Card, panel_layout: ?messages.PanelLayout) !Capture {
+        var result: Capture = .{ .cards = .init(a), .panel_layout = panel_layout };
         errdefer result.deinit(a);
         try result.history.ensureTotalCapacity(a, history.len);
         for (history) |message| result.history.appendAssumeCapacity(try message.clone(a));
@@ -144,7 +150,7 @@ pub const Capture = struct {
     }
 
     pub fn encode(self: *const Capture, a: std.mem.Allocator) ![]u8 {
-        return capture(a, self.history.items, self.current, self.cards.cards.items);
+        return captureWithLayout(a, self.history.items, self.current, self.cards.cards.items, self.panel_layout);
     }
 };
 
@@ -196,6 +202,9 @@ fn encodeMessage(a: std.mem.Allocator, source: messages.Message, context: *Conte
 }
 /// Include the currently displayed final turn without moving it out of its view.
 pub fn capture(allocator: std.mem.Allocator, history: []const messages.Message, current: ?messages.Message, cards: []const @import("card.zig").Card) ![]u8 {
+    return captureWithLayout(allocator, history, current, cards, null);
+}
+pub fn captureWithLayout(allocator: std.mem.Allocator, history: []const messages.Message, current: ?messages.Message, cards: []const @import("card.zig").Card, panel_layout: ?messages.PanelLayout) ![]u8 {
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const a = arena.allocator();
@@ -213,6 +222,9 @@ pub fn capture(allocator: std.mem.Allocator, history: []const messages.Message, 
     }
     // Placing the context before the turn rows keeps a streaming tail update
     // contiguous in the journal patch even when its current row grows.
+    if (panel_layout) |layout| {
+        return std.json.Stringify.valueAlloc(allocator, .{ .schema = @as(u8, 2), .panel_layout = layout, .context = context.entries.items, .messages = result.items }, .{});
+    }
     return std.json.Stringify.valueAlloc(allocator, .{ .schema = @as(u8, 2), .context = context.entries.items, .messages = result.items }, .{});
 }
 fn decodeHistory(allocator: std.mem.Allocator, source: []const journal.Message, refs: *std.ArrayList(images.ContentRef)) !wire.History {
@@ -334,6 +346,14 @@ pub fn restore(a: std.mem.Allocator, bytes: []const u8, through: u64) !std.Array
         result.appendAssumeCapacity(try decodeMessage(a, message, context, &refs));
     }
     return result;
+}
+
+pub fn restorePanelLayout(a: std.mem.Allocator, bytes: ?[]const u8) ?messages.PanelLayout {
+    const raw = bytes orelse return null;
+    const LayoutOnly = struct { panel_layout: ?messages.PanelLayout = null };
+    const parsed = std.json.parseFromSlice(LayoutOnly, a, raw, .{ .ignore_unknown_fields = true }) catch return null;
+    defer parsed.deinit();
+    return parsed.value.panel_layout;
 }
 
 /// Older journals retained model messages before display snapshots existed.
@@ -549,4 +569,23 @@ test "conversation presentation retained image pixels survive original bundle re
     try std.testing.expectEqualStrings("original.png", content.path);
     try std.testing.expectEqualSlices(u8, png, content.bytes);
     try std.testing.expectEqual(@as(u32, 1), content.width);
+}
+
+test "conversation presentation persists per-root panel_layout across restart" {
+    const a = std.testing.allocator;
+    const layout: messages.PanelLayout = .{
+        .docked = true,
+        .dock_maximized = false,
+        .dock_width = 512,
+        .dock_edge = .bottom,
+        .dock_height = 340,
+        .maximized = false,
+    };
+    const bytes = try captureWithLayout(a, &.{}, .{ .user = true, .text = @constCast("hi") }, &.{}, layout);
+    defer a.free(bytes);
+    const restored = restorePanelLayout(a, bytes) orelse return error.MissingPanelLayout;
+    try std.testing.expect(restored.docked);
+    try std.testing.expectEqual(@as(f32, 512), restored.dock_width);
+    try std.testing.expectEqual(@import("../config/workspace_layout.zig").DockEdge.bottom, restored.dock_edge);
+    try std.testing.expectEqual(@as(f32, 340), restored.dock_height);
 }

@@ -39,6 +39,7 @@ pub const Config = struct {
     log: Log = .{},
     notify: Notify = .{},
     updates: Updates = .{},
+    notes: Notes = .{},
     keys: keybindings.Map = .{},
     plugin_preferences: []const PluginPreference = &.{},
     unknown_fields: []const UnknownField = &.{},
@@ -58,6 +59,11 @@ pub const Config = struct {
     pub fn parseWithDetails(allocator: ?std.mem.Allocator, text: []const u8, details: ?*ParseDetails) ParseError!Config {
         var result: Config = .{};
         const allow_unknown = if (details) |diagnostic| diagnostic.allow_unknown else false;
+        var pref_list: std.ArrayList(PluginPreference) = .empty;
+        var provider_list: std.ArrayList(AiProvider) = .empty;
+        const ModelCap = struct { ptr: ?[*]AiModel = null, cap: usize = 0 };
+        var model_caps: std.ArrayList(ModelCap) = .empty;
+        defer if (allocator) |a| model_caps.deinit(a);
         var unknown: std.ArrayList(UnknownField) = .empty;
         var filtered_keys: ?[]u8 = null;
         var section: Section = .none;
@@ -75,12 +81,10 @@ pub const Config = struct {
             if (line.len == 0) continue;
             if (eq(line, "[[plugin_preferences]]")) {
                 const a = allocator orelse return error.RequiresAllocator;
-                if (result.plugin_preferences.len == 1024) return error.OutOfRange;
-                const next = a.alloc(PluginPreference, result.plugin_preferences.len + 1) catch return error.OutOfMemory;
-                @memcpy(next[0..result.plugin_preferences.len], result.plugin_preferences);
-                preference_index = result.plugin_preferences.len;
-                next[preference_index.?] = .{};
-                result.plugin_preferences = next;
+                if (pref_list.items.len == 1024) return error.OutOfRange;
+                preference_index = pref_list.items.len;
+                pref_list.append(a, .{}) catch return error.OutOfMemory;
+                result.plugin_preferences = pref_list.items;
                 provider_index = null;
                 model_index = null;
                 section = .plugin_preferences;
@@ -92,18 +96,18 @@ pub const Config = struct {
                 preference_index = null;
                 if (eq(line, "[[ai.providers]]")) {
                     if (!provider_array_started) {
+                        provider_list = .empty;
+                        model_caps.clearRetainingCapacity();
                         result.ai.providers = @constCast(&[_]AiProvider{});
                         result.ai.provider_count = 0;
                         provider_array_started = true;
                     }
                     const i = result.ai.provider_count;
-                    if (i != result.ai.providers.len) return error.OutOfRange;
-                    const next_count = std.math.add(usize, i, 1) catch return error.Overflow;
-                    const next = a.alloc(AiProvider, next_count) catch return error.OutOfMemory;
-                    @memcpy(next[0..i], result.ai.providers);
-                    next[i] = .{};
-                    result.ai.providers = next;
-                    result.ai.provider_count = next_count;
+                    if (i != provider_list.items.len) return error.OutOfRange;
+                    provider_list.append(a, .{}) catch return error.OutOfMemory;
+                    model_caps.append(a, .{}) catch return error.OutOfMemory;
+                    result.ai.providers = provider_list.items;
+                    result.ai.provider_count = provider_list.items.len;
                     provider_index = i;
                     model_index = null;
                 } else {
@@ -114,10 +118,18 @@ pub const Config = struct {
                     const j = p.model_count;
                     if (j != p.models.len) return error.OutOfRange;
                     const next_count = std.math.add(usize, j, 1) catch return error.Overflow;
-                    const next = a.alloc(AiModel, next_count) catch return error.OutOfMemory;
-                    @memcpy(next[0..j], p.models);
-                    next[j] = .{};
-                    p.models = next;
+                    if (i < model_caps.items.len and model_caps.items[i].ptr != null and model_caps.items[i].ptr.? == p.models.ptr and next_count <= model_caps.items[i].cap) {
+                        p.models = p.models.ptr[0..next_count];
+                        p.models[j] = .{};
+                    } else {
+                        const prev_cap = if (i < model_caps.items.len and model_caps.items[i].ptr != null and model_caps.items[i].ptr.? == p.models.ptr) model_caps.items[i].cap else p.models.len;
+                        const new_cap = @max(next_count, @max(@as(usize, 4), prev_cap * 2));
+                        const backing = a.alloc(AiModel, new_cap) catch return error.OutOfMemory;
+                        @memcpy(backing[0..j], p.models);
+                        backing[j] = .{};
+                        p.models = backing[0..next_count];
+                        if (i < model_caps.items.len) model_caps.items[i] = .{ .ptr = backing.ptr, .cap = new_cap };
+                    }
                     p.model_count = next_count;
                     model_index = j;
                 }
@@ -315,6 +327,13 @@ pub const Config = struct {
         try self.writeUnknown(&writer, .@"ui.materials.background", null, null, null);
         try writer.print("[updates]\nauto_check = {}\nauto_download = {}\n", .{ self.updates.auto_check, self.updates.auto_download });
         try self.writeUnknown(&writer, .updates, null, null, null);
+        try writer.writeByte('\n');
+        try writer.writeAll("[notes]\nfont_family = ");
+        try std.json.Stringify.value(self.notes.font_family, .{}, &writer);
+        try writer.print("\nfont_size = {d}\nline_height = {d:.2}\ncode_font_sync_terminal = {}\ncode_font_family = ", .{ self.notes.font_size, self.notes.line_height, self.notes.code_font_sync_terminal });
+        try std.json.Stringify.value(self.notes.code_font_family, .{}, &writer);
+        try writer.print("\ncode_font_size = {d}\npage_width = \"{s}\"\npage_width_px = {d}\nheading_numbering = {}\ntoc_mode = \"{s}\"\ncode_wrap = {}\ndefault_mode = \"{s}\"\n", .{ self.notes.code_font_size, @tagName(self.notes.page_width), self.notes.page_width_px, self.notes.heading_numbering, @tagName(self.notes.toc_mode), self.notes.code_wrap, @tagName(self.notes.default_mode) });
+        try self.writeUnknown(&writer, .notes, null, null, null);
         try writer.writeByte('\n');
         try writer.print("[completion]\nenabled = {}\n", .{self.completion.enabled});
         try self.writeUnknown(&writer, .completion, null, null, null);
@@ -593,6 +612,9 @@ pub const Config = struct {
             .updates => {
                 if (eq(key, "auto_check")) self.updates.auto_check = try parseBool(value) else if (eq(key, "auto_download")) self.updates.auto_download = try parseBool(value) else return error.UnknownKey;
             },
+            .notes => {
+                if (eq(key, "font_family")) self.notes.font_family = try parseOwnedString(allocator, value) else if (eq(key, "font_size")) self.notes.font_size = try parseInt(u8, value) else if (eq(key, "line_height")) self.notes.line_height = try parseFloat(value) else if (eq(key, "code_font_sync_terminal")) self.notes.code_font_sync_terminal = try parseBool(value) else if (eq(key, "code_font_family")) self.notes.code_font_family = try parseOwnedString(allocator, value) else if (eq(key, "code_font_size")) self.notes.code_font_size = try parseInt(u8, value) else if (eq(key, "page_width")) self.notes.page_width = std.meta.stringToEnum(NotesPageWidth, try parseString(value)) orelse return error.InvalidValue else if (eq(key, "page_width_px")) self.notes.page_width_px = try parseInt(u16, value) else if (eq(key, "heading_numbering")) self.notes.heading_numbering = try parseBool(value) else if (eq(key, "toc_mode")) self.notes.toc_mode = std.meta.stringToEnum(NotesTocMode, try parseString(value)) orelse return error.InvalidValue else if (eq(key, "code_wrap")) self.notes.code_wrap = try parseBool(value) else if (eq(key, "default_mode")) self.notes.default_mode = std.meta.stringToEnum(NotesDefaultMode, try parseString(value)) orelse return error.InvalidValue else return error.UnknownKey;
+            },
             .notify => {
                 if (eq(key, "transfer_done")) self.notify.transfer_done = try parseBool(value) else if (eq(key, "reconnect")) self.notify.reconnect = try parseBool(value) else if (eq(key, "ai_ready")) self.notify.ai_ready = try parseBool(value) else if (eq(key, "bell")) self.notify.bell = try parseBool(value) else if (eq(key, "tab_dot")) self.notify.tab_dot = try parseBool(value) else if (eq(key, "quiet_hours")) self.notify.quiet_hours = try parseString(value) else if (eq(key, "position")) self.notify.position = std.meta.stringToEnum(NotificationPosition, try parseString(value)) orelse return error.InvalidValue else return error.UnknownKey;
             },
@@ -711,6 +733,11 @@ pub const Config = struct {
         if (std.mem.trim(u8, self.ui.font_family, " \t\r\n").len == 0 or !std.unicode.utf8ValidateSlice(self.ui.font_family) or std.mem.indexOfAny(u8, self.ui.font_family, "\"\\\n\r") != null) return error.InvalidValue;
         if (!validFontWeight(self.ui.font_weight) or !validCursorStyle(self.ui.cursor_style)) return error.InvalidValue;
         try self.ui.materials.validate();
+        if (!validNotesFontFamily(self.notes.font_family) or !validNotesFontFamily(self.notes.code_font_family)) return error.InvalidValue;
+        if (self.notes.font_size < 12 or self.notes.font_size > 24) return error.OutOfRange;
+        if (!std.math.isFinite(self.notes.line_height) or self.notes.line_height < 1.4 or self.notes.line_height > 2.2) return error.OutOfRange;
+        if (self.notes.code_font_size < 11 or self.notes.code_font_size > 20) return error.OutOfRange;
+        if (self.notes.page_width_px < 600 or self.notes.page_width_px > 1600) return error.OutOfRange;
         if (self.transfer.window_chunks == 0 or self.transfer.chunk_kb == 0) return error.OutOfRange;
         if (self.ssh.reconnect_max > self.ssh.reconnect_backoff.len) return error.OutOfRange;
         if (self.log.ring_mb == 0 or self.log.checkpoint_sec == 0) return error.OutOfRange;
@@ -931,9 +958,42 @@ pub const Log = struct { ring_mb: u16 = 64, checkpoint_sec: u16 = 30, retention_
 
 pub const Updates = struct { auto_check: bool = true, auto_download: bool = false };
 
+pub const NotesPageWidth = enum { narrow, standard, wide, full, custom };
+pub const NotesTocMode = enum { rail, pinned, hidden };
+pub const NotesDefaultMode = enum { rich, source };
+
+pub const Notes = struct {
+    font_family: []const u8 = "system",
+    font_size: u8 = 15,
+    line_height: f32 = 1.75,
+    code_font_sync_terminal: bool = true,
+    code_font_family: []const u8 = "JetBrains Mono",
+    code_font_size: u8 = 13,
+    page_width: NotesPageWidth = .wide,
+    page_width_px: u16 = 1120,
+    heading_numbering: bool = true,
+    toc_mode: NotesTocMode = .rail,
+    code_wrap: bool = false,
+    default_mode: NotesDefaultMode = .rich,
+};
+
+pub fn validNotesFontFamily(value: []const u8) bool {
+    if (value.len == 0 or value.len > 64) return false;
+    if (std.mem.trim(u8, value, " \t\r\n").len == 0) return false;
+    if (!std.unicode.utf8ValidateSlice(value)) return false;
+    for (value) |byte| {
+        if (byte < 0x20 or byte == 0x7f) return false;
+        switch (byte) {
+            '"', '\\', ';', '{', '}', '\n', '\r' => return false,
+            else => {},
+        }
+    }
+    return true;
+}
+
 pub const Notify = struct { transfer_done: bool = false, reconnect: bool = true, ai_ready: bool = false, bell: bool = false, tab_dot: bool = true, quiet_hours: []const u8 = "22:00-08:00", position: NotificationPosition = .top_right };
 
-const Section = enum { plugin_preferences, unknown, none, meta, ui, @"ui.materials", @"ui.materials.background", completion, transfer, ssh, ai, log, notify, updates, keys };
+const Section = enum { plugin_preferences, unknown, none, meta, ui, @"ui.materials", @"ui.materials.background", completion, transfer, ssh, ai, log, notify, updates, notes, keys };
 
 /// Unknown assignment text borrows the input, just like ordinary parsed strings.
 pub const UnknownField = struct {
@@ -1931,4 +1991,62 @@ test "unknown fields preserve top-level keys and nested provider tables" {
     }
     try std.testing.expectError(error.InvalidSection, Config.parseWithDetails(arena.allocator(), "[ai.providers.future]\nflag=true\n", &details));
     try std.testing.expectError(error.MissingSection, Config.parse("future_top=true\n"));
+}
+
+test "notes config defaults to wide width, round trips, validates, and preserves unknown fields" {
+    const defaults: Config = .{};
+    try std.testing.expectEqual(NotesPageWidth.wide, defaults.notes.page_width);
+    try std.testing.expectEqual(@as(u8, 15), defaults.notes.font_size);
+    try std.testing.expectEqualStrings("system", defaults.notes.font_family);
+    try std.testing.expect(defaults.notes.code_font_sync_terminal);
+    try std.testing.expect(defaults.notes.heading_numbering);
+
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var value: Config = .{};
+    value.notes = .{
+        .font_family = "PingFang SC",
+        .font_size = 17,
+        .line_height = 1.9,
+        .code_font_sync_terminal = false,
+        .code_font_family = "Fira Code",
+        .code_font_size = 14,
+        .page_width = .custom,
+        .page_width_px = 980,
+        .heading_numbering = false,
+        .toc_mode = .pinned,
+        .code_wrap = true,
+        .default_mode = .source,
+    };
+    var buffer: [16384]u8 = undefined;
+    const encoded = try value.format(&buffer);
+    const parsed = try Config.parseWithAllocator(arena.allocator(), encoded);
+    try std.testing.expectEqualStrings("PingFang SC", parsed.notes.font_family);
+    try std.testing.expectEqual(@as(u8, 17), parsed.notes.font_size);
+    try std.testing.expectApproxEqAbs(@as(f32, 1.9), parsed.notes.line_height, 0.001);
+    try std.testing.expect(!parsed.notes.code_font_sync_terminal);
+    try std.testing.expectEqualStrings("Fira Code", parsed.notes.code_font_family);
+    try std.testing.expectEqual(@as(u8, 14), parsed.notes.code_font_size);
+    try std.testing.expectEqual(NotesPageWidth.custom, parsed.notes.page_width);
+    try std.testing.expectEqual(@as(u16, 980), parsed.notes.page_width_px);
+    try std.testing.expect(!parsed.notes.heading_numbering);
+    try std.testing.expectEqual(NotesTocMode.pinned, parsed.notes.toc_mode);
+    try std.testing.expect(parsed.notes.code_wrap);
+    try std.testing.expectEqual(NotesDefaultMode.source, parsed.notes.default_mode);
+
+    try std.testing.expectError(error.OutOfRange, Config.parseWithAllocator(arena.allocator(), "[notes]\nfont_size = 10\n"));
+    try std.testing.expectError(error.OutOfRange, Config.parseWithAllocator(arena.allocator(), "[notes]\nfont_size = 25\n"));
+    try std.testing.expectError(error.OutOfRange, Config.parseWithAllocator(arena.allocator(), "[notes]\nline_height = 1.2\n"));
+    try std.testing.expectError(error.OutOfRange, Config.parseWithAllocator(arena.allocator(), "[notes]\ncode_font_size = 22\n"));
+    try std.testing.expectError(error.OutOfRange, Config.parseWithAllocator(arena.allocator(), "[notes]\npage_width_px = 500\n"));
+    try std.testing.expectError(error.InvalidValue, Config.parseWithAllocator(arena.allocator(), "[notes]\npage_width = \"ultra\"\n"));
+    try std.testing.expectError(error.InvalidValue, Config.parseWithAllocator(arena.allocator(), "[notes]\nfont_family = \"Bad;Font\"\n"));
+    try std.testing.expect(!validNotesFontFamily(""));
+    try std.testing.expect(!validNotesFontFamily("Font{x}"));
+
+    var details: ParseDetails = .{ .allow_unknown = true };
+    const with_unknown = try Config.parseWithDetails(arena.allocator(), "[notes]\npage_width = \"narrow\"\nfuture_notes_flag = true\n", &details);
+    const reencoded = try with_unknown.format(&buffer);
+    try std.testing.expect(std.mem.indexOf(u8, reencoded, "future_notes_flag = true") != null);
+    try std.testing.expect(std.mem.indexOf(u8, reencoded, "page_width = \"narrow\"") != null);
 }

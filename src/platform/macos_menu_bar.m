@@ -1,7 +1,10 @@
 #import <AppKit/AppKit.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <math.h>
+
+static const uint64_t ZW_MENU_ACTION_TOGGLE_SCRATCHPAD = UINT64_MAX;
 
 static NSString *ActivityBadgeLabel(uint64_t count) {
     if (!count) return nil;
@@ -52,6 +55,10 @@ static NSString *ActivityBadgeLabel(uint64_t count) {
 @property(nonatomic) void (*actionHandler)(void *, uint64_t);
 @property(nonatomic, strong) NSTimer *animationTimer;
 @property(nonatomic) NSTimeInterval animationStart;
+@property(nonatomic) BOOL hasCachedCount;
+@property(nonatomic) uint64_t cachedBadgeCount;
+@property(nonatomic, strong) NSMutableDictionary<NSString *, NSImage *> *iconCache;
+@property(nonatomic, strong) NSMutableDictionary<NSString *, NSImage *> *sourceIconCache;
 - (NSImage *)imageForCount:(uint64_t)count;
 @end
 @implementation ZWMenuBar
@@ -128,6 +135,11 @@ static NSString *ActivityBadgeLabel(uint64_t count) {
     if (self.actionHandler) self.actionHandler(self.actionContext, token);
     else self.action = token;
 }
+- (void)toggleScratchpad:(id)sender {
+    (void)sender;
+    if (self.actionHandler) self.actionHandler(self.actionContext, ZW_MENU_ACTION_TOGGLE_SCRATCHPAD);
+    else self.action = ZW_MENU_ACTION_TOGGLE_SCRATCHPAD;
+}
 - (void)quit:(id)sender { (void)sender; self.action = 2; }
 - (void)open:(id)sender {
     (void)sender;
@@ -178,18 +190,75 @@ void zw_menu_bar_stop(void) {
     menuBar = nil;
 }
 bool zw_menu_bar_active(void) { return NSApp.isActive; }
+static uint64_t zw_fnv1a(const unsigned char *bytes, size_t len) {
+    uint64_t h = 14695981039346656037ULL;
+    for (size_t i = 0; i < len; ++i) {
+        h ^= (uint64_t)bytes[i];
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
+void zw_menu_bar_trim_caches(void) {
+    if (!NSThread.isMainThread || !menuBar) return;
+    [menuBar.iconCache removeAllObjects];
+    [menuBar.sourceIconCache removeAllObjects];
+}
+
+static _Atomic uint64_t g_zw_memory_pressure_epoch = 0;
+static dispatch_source_t g_zw_memory_pressure_source = nil;
+
+void zw_memory_pressure_start(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        g_zw_memory_pressure_source = dispatch_source_create(
+            DISPATCH_SOURCE_TYPE_MEMORYPRESSURE,
+            0,
+            DISPATCH_MEMORYPRESSURE_WARN | DISPATCH_MEMORYPRESSURE_CRITICAL,
+            dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+        if (g_zw_memory_pressure_source) {
+            dispatch_source_set_event_handler(g_zw_memory_pressure_source, ^{
+                atomic_fetch_add_explicit(&g_zw_memory_pressure_epoch, 1, memory_order_release);
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (NSApp) {
+                        NSEvent *wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
+                                                           location:NSZeroPoint
+                                                      modifierFlags:0
+                                                          timestamp:0
+                                                       windowNumber:0
+                                                            context:nil
+                                                            subtype:0
+                                                              data1:0
+                                                              data2:0];
+                        if (wake) [NSApp postEvent:wake atStart:NO];
+                    }
+                });
+            });
+            dispatch_resume(g_zw_memory_pressure_source);
+        }
+    });
+}
+
+uint64_t zw_memory_pressure_epoch(void) {
+    return atomic_load_explicit(&g_zw_memory_pressure_epoch, memory_order_acquire);
+}
+
 void zw_menu_bar_update(uint64_t count) {
     if (!NSThread.isMainThread || !menuBar) return;
     menuBar.count = count;
-    menuBar.item.button.image = [menuBar imageForCount:count];
-    // Both surfaces consume the same activity projection and clear together.
-    NSApp.dockTile.badgeLabel = ActivityBadgeLabel(count);
-    NSString *summary = count == 0 ? @"没有新活动的会话" : [NSString stringWithFormat:@"%llu 个会话有新活动", (unsigned long long)count];
+    if (!menuBar.hasCachedCount || menuBar.cachedBadgeCount != count) {
+        menuBar.hasCachedCount = YES;
+        menuBar.cachedBadgeCount = count;
+        menuBar.item.button.image = [menuBar imageForCount:count];
+        // Both surfaces consume the same activity projection and clear together.
+        NSApp.dockTile.badgeLabel = ActivityBadgeLabel(count);
+        NSString *summary = count == 0 ? @"没有新活动的会话" : [NSString stringWithFormat:@"%llu 个会话有新活动", (unsigned long long)count];
+        menuBar.item.button.toolTip = [@"ZeroWork · " stringByAppendingString:summary];
+        [menuBar.item.button setAccessibilityLabel:menuBar.item.button.toolTip];
+    }
     [menuBar.menu removeAllItems];
     NSMenuItem *heading = [[NSMenuItem alloc] initWithTitle:count ? @"活动会话" : @"没有新活动的会话" action:nil keyEquivalent:@""];
     [menuBar.menu addItem:heading];
-    menuBar.item.button.toolTip = [@"ZeroWork · " stringByAppendingString:summary];
-    [menuBar.item.button setAccessibilityLabel:menuBar.item.button.toolTip];
 }
 
 void zw_menu_bar_add_session(uint64_t token, const unsigned char *title, size_t length, const unsigned char *svg, size_t svg_length, const unsigned char *rgba, size_t rgba_length, uint32_t tint, uint32_t backdrop, bool original, bool bouncing, bool current, const unsigned char *status, size_t status_length) {
@@ -204,19 +273,40 @@ void zw_menu_bar_add_session(uint64_t token, const unsigned char *title, size_t 
     item.state = current ? NSControlStateValueOn : NSControlStateValueOff;
     if (status && status_length) item.toolTip = [[NSString alloc] initWithBytes:status length:status_length encoding:NSUTF8StringEncoding];
     {
+        if (!menuBar.iconCache) menuBar.iconCache = [NSMutableDictionary dictionary];
+        if (!menuBar.sourceIconCache) menuBar.sourceIconCache = [NSMutableDictionary dictionary];
+        if (menuBar.iconCache.count > 128) [menuBar.iconCache removeAllObjects];
+        if (menuBar.sourceIconCache.count > 64) [menuBar.sourceIconCache removeAllObjects];
+        uint64_t srcHash = 0;
+        BOOL hasRgba = (rgba && rgba_length == 72 * 72 * 4);
+        BOOL hasSvg = (!hasRgba && svg && svg_length);
+        if (hasRgba) srcHash = zw_fnv1a(rgba, rgba_length);
+        else if (hasSvg) srcHash = zw_fnv1a(svg, svg_length);
         NSImage *source = nil;
-        if (rgba && rgba_length == 72 * 72 * 4) {
+        NSString *srcKey = (hasRgba || hasSvg) ? [NSString stringWithFormat:@"%c:%llx:%zu", hasRgba ? 'r' : 's', (unsigned long long)srcHash, hasRgba ? rgba_length : svg_length] : nil;
+        if (srcKey) source = menuBar.sourceIconCache[srcKey];
+        if (!source && hasRgba) {
             NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:72 pixelsHigh:72 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bitmapFormat:NSBitmapFormatAlphaNonpremultiplied bytesPerRow:72*4 bitsPerPixel:32];
             if (rep) {
                 memcpy(rep.bitmapData, rgba, rgba_length);
                 source = [[NSImage alloc] initWithSize:NSMakeSize(14, 14)];
                 [source addRepresentation:rep];
             }
-        } else if (svg && svg_length) source = [[NSImage alloc] initWithData:[NSData dataWithBytes:svg length:svg_length]];
+            if (source.valid && srcKey) menuBar.sourceIconCache[srcKey] = source;
+        } else if (!source && hasSvg) {
+            source = [[NSImage alloc] initWithData:[NSData dataWithBytes:svg length:svg_length]];
+            if (source.valid && srcKey) menuBar.sourceIconCache[srcKey] = source;
+        }
         if (source.valid) {
             item.sourceIcon = source;
             item.iconColor = [NSColor colorWithSRGBRed:((tint >> 24) & 255)/255.0 green:((tint >> 16) & 255)/255.0 blue:((tint >> 8) & 255)/255.0 alpha:(tint & 255)/255.0];
-            item.image = [item iconAtOffset:0];
+            NSString *renderKey = [NSString stringWithFormat:@"%@:%x:%x:%d:%d", srcKey, tint, backdrop, (int)original, (int)bouncing];
+            NSImage *rendered = menuBar.iconCache[renderKey];
+            if (!rendered) {
+                rendered = [item iconAtOffset:0];
+                if (rendered) menuBar.iconCache[renderKey] = rendered;
+            }
+            item.image = rendered;
         }
     }
     item.target = menuBar;
@@ -225,6 +315,10 @@ void zw_menu_bar_add_session(uint64_t token, const unsigned char *title, size_t 
 }
 void zw_menu_bar_finish(void) {
     if (!NSThread.isMainThread || !menuBar) return;
+    [menuBar.menu addItem:NSMenuItem.separatorItem];
+    NSMenuItem *scratchpad = [[NSMenuItem alloc] initWithTitle:@"临时笔记 (⌥⇧N)" action:@selector(toggleScratchpad:) keyEquivalent:@""];
+    scratchpad.target = menuBar;
+    [menuBar.menu addItem:scratchpad];
     [menuBar.menu addItem:NSMenuItem.separatorItem];
     NSMenuItem *quit = [[NSMenuItem alloc] initWithTitle:@"退出 ZeroWork" action:@selector(quit:) keyEquivalent:@""];
     quit.target = menuBar; [menuBar.menu addItem:quit];

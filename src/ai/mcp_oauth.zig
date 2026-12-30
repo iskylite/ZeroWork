@@ -8,7 +8,7 @@ const Clock = @import("retry.zig").Clock;
 const str = @import("mcp_interaction.zig").string;
 const Cancel = *const fn (?*anyopaque) callconv(.c) c_int;
 const Sink = *const fn (?*anyopaque, [*]const u8, usize) callconv(.c) c_int;
-extern fn zw_mcp_http([*:0]const u8, [*:0]const u8, [*]const [*:0]const u8, usize, [*]const u8, usize, c_uint, Sink, ?*anyopaque, Cancel, ?*anyopaque, [*]u8, [*]u8, [*]u8, *c_uint, ?Sink, ?*anyopaque, ?[*]u8, ?[*]const u8, usize) c_int;
+extern fn zw_mcp_http([*:0]const u8, c_int, [*:0]const u8, [*]const [*:0]const u8, usize, [*]const u8, usize, c_uint, Sink, ?*anyopaque, Cancel, ?*anyopaque, [*]u8, [*]u8, [*]u8, *c_uint, ?Sink, ?*anyopaque, ?[*]u8, ?[*]const u8, usize) c_int;
 extern fn zw_mcp_callback_start(*c_uint) c_int;
 extern fn zw_mcp_callback_wait(c_int, [*]u8, usize, c_uint, Cancel, ?*anyopaque) c_int;
 extern fn zw_mcp_callback_close(c_int) void;
@@ -67,14 +67,44 @@ fn code(result: c_int) !void {
     if (result == -2) return error.McpAuthorizationTimeout;
     if (result < 0) return error.McpTransportFailure;
 }
+fn isLoopbackUrl(url: []const u8) bool {
+    const uri = std.Uri.parse(url) catch return false;
+    const host = if (uri.host) |h| h.percent_encoded else return false;
+    return @import("local_sandbox_policy.zig").isLoopbackHost(host);
+}
 pub fn validateUrl(url: []const u8) !void {
     try config.text(url, 8192, false);
     const uri = std.Uri.parse(url) catch return error.InvalidMcpOAuthMetadata;
     if (uri.user != null or uri.password != null or uri.fragment != null or uri.host == null) return error.InvalidMcpOAuthMetadata;
-    if (!std.mem.eql(u8, uri.scheme, "https") and !(std.mem.eql(u8, uri.scheme, "http") and (std.mem.eql(u8, uri.host.?.percent_encoded, "localhost") or std.mem.eql(u8, uri.host.?.percent_encoded, "127.0.0.1") or std.mem.eql(u8, uri.host.?.percent_encoded, "[::1]")))) return error.InvalidMcpOAuthMetadata;
+    const loopback = @import("local_sandbox_policy.zig").isLoopbackHost(uri.host.?.percent_encoded);
+    if (!std.mem.eql(u8, uri.scheme, "https") and !(std.mem.eql(u8, uri.scheme, "http") and loopback)) return error.InvalidMcpOAuthMetadata;
+}
+fn validateDiscoveredUrl(url: []const u8, server: config.Server) !void {
+    try validateUrl(url);
+    const policy = @import("local_sandbox_policy.zig");
+    const server_uri = std.Uri.parse(server.endpoint) catch return error.InvalidMcpOAuthMetadata;
+    const server_host = if (server_uri.host) |h| h.percent_encoded else return error.InvalidMcpOAuthMetadata;
+    const server_loopback = policy.isLoopbackHost(server_host);
+    const uri = std.Uri.parse(url) catch return error.InvalidMcpOAuthMetadata;
+    const host = if (uri.host) |h| h.percent_encoded else return error.InvalidMcpOAuthMetadata;
+    if (!server_loopback and policy.isLoopbackHost(host)) return error.InvalidMcpOAuthMetadata;
+    const server_class: policy.AddressClass = switch (server.address_class) {
+        .public => .public,
+        .approved_private => .approved_private,
+        .explicit_loopback => .explicit_loopback,
+    };
+    const target_class: policy.AddressClass = if (server_loopback and policy.isLoopbackHost(host))
+        .explicit_loopback
+    else
+        server_class;
+    policy.validateEndpointUrl(url, target_class) catch return error.InvalidMcpOAuthMetadata;
+    // Prevent an approved_private MCP server from pivoting discovery/token calls to other internal hosts.
+    if (server.address_class == .approved_private and !std.ascii.eqlIgnoreCase(host, server_host)) {
+        policy.validateEndpointUrl(url, .public) catch return error.InvalidMcpOAuthMetadata;
+    }
 }
 const Response = struct { status: u32, value: std.json.Value, challenge: []const u8 };
-fn web(owned: std.mem.Allocator, url: []const u8, method: [:0]const u8, body: []const u8, mime: [:0]const u8, cancel: ?*provider.CancelToken) !Response {
+fn web(owned: std.mem.Allocator, url: []const u8, allow_private: bool, method: [:0]const u8, body: []const u8, mime: [:0]const u8, cancel: ?*provider.CancelToken) !Response {
     try validateUrl(url);
     const Capture = struct {
         owned: std.mem.Allocator,
@@ -99,7 +129,7 @@ fn web(owned: std.mem.Allocator, url: []const u8, method: [:0]const u8, body: []
     var kind: [128]u8 = @splat(0);
     var challenge: [8192]u8 = @splat(0);
     var status: c_uint = 0;
-    const rc = zw_mcp_http(try owned.dupeSentinel(u8, url, 0), method, &headers, headers.len, body.ptr, body.len, 30000, Capture.sink, &capture, cancelled, cancel, &session, &kind, &challenge, &status, null, null, null, null, 0);
+    const rc = zw_mcp_http(try owned.dupeSentinel(u8, url, 0), @intFromBool(allow_private), method, &headers, headers.len, body.ptr, body.len, 30000, Capture.sink, &capture, cancelled, cancel, &session, &kind, &challenge, &status, null, null, null, null, 0);
     if (capture.problem) |problem| return problem;
     try code(rc);
     const parsed = std.json.parseFromSlice(std.json.Value, owned, capture.bytes.items, .{ .allocate = .alloc_always }) catch null;
@@ -127,19 +157,24 @@ pub fn parameter(value: []const u8, name: []const u8) ?[]const u8 {
 }
 fn origin(owned: std.mem.Allocator, url: []const u8) ![]const u8 {
     const scheme = std.mem.indexOf(u8, url, "://") orelse return error.InvalidMcpOAuthMetadata;
-    const end = std.mem.indexOfScalarPos(u8, url, scheme + 3, '/') orelse url.len;
+    const start = scheme + 3;
+    const end = std.mem.indexOfAnyPos(u8, url, start, "/?#") orelse url.len;
     return owned.dupe(u8, url[0..end]);
 }
 fn metadata(owned: std.mem.Allocator, server: config.Server, cancel: ?*provider.CancelToken) !struct { resource: []const u8, issuer: []const u8, metadata: std.json.Value, scope: []const u8 } {
     const endpoint = server.endpoint[0 .. std.mem.indexOfScalar(u8, server.endpoint, '?') orelse server.endpoint.len];
-    const probe = try web(owned, endpoint, "GET", "", "Content-Type: application/json", cancel);
+    const allow_private = server.address_class == .approved_private;
+    const probe = try web(owned, endpoint, allow_private, "GET", "", "Content-Type: application/json", cancel);
     const base = try origin(owned, endpoint);
     var resource_response: Response = undefined;
     if (parameter(probe.challenge, "resource_metadata")) |url| {
-        resource_response = try web(owned, url, "GET", "", "Content-Type: application/json", cancel);
+        try validateDiscoveredUrl(url, server);
+        const meta_origin = try origin(owned, url);
+        if (!std.ascii.eqlIgnoreCase(meta_origin, base)) return error.InvalidMcpOAuthMetadata;
+        resource_response = try web(owned, url, allow_private, "GET", "", "Content-Type: application/json", cancel);
     } else {
-        resource_response = try web(owned, try std.fmt.allocPrint(owned, "{s}/.well-known/oauth-protected-resource{s}", .{ base, endpoint[base.len..] }), "GET", "", "Content-Type: application/json", cancel);
-        if (resource_response.status == 404) resource_response = try web(owned, try std.fmt.allocPrint(owned, "{s}/.well-known/oauth-protected-resource", .{base}), "GET", "", "Content-Type: application/json", cancel);
+        resource_response = try web(owned, try std.fmt.allocPrint(owned, "{s}/.well-known/oauth-protected-resource{s}", .{ base, endpoint[base.len..] }), allow_private, "GET", "", "Content-Type: application/json", cancel);
+        if (resource_response.status == 404) resource_response = try web(owned, try std.fmt.allocPrint(owned, "{s}/.well-known/oauth-protected-resource", .{base}), allow_private, "GET", "", "Content-Type: application/json", cancel);
     }
     if (resource_response.status != 200) return error.McpOAuthDiscoveryFailed;
     const resource = str(resource_response.value, "resource") orelse return error.InvalidMcpOAuthMetadata;
@@ -147,7 +182,7 @@ fn metadata(owned: std.mem.Allocator, server: config.Server, cancel: ?*provider.
     const issuers = if (resource_response.value == .object) resource_response.value.object.get("authorization_servers") orelse return error.InvalidMcpOAuthMetadata else return error.InvalidMcpOAuthMetadata;
     if (issuers != .array or issuers.array.items.len == 0 or issuers.array.items[0] != .string) return error.InvalidMcpOAuthMetadata;
     const issuer = std.mem.trimEnd(u8, issuers.array.items[0].string, "/");
-    try validateUrl(issuer);
+    try validateDiscoveredUrl(issuer, server);
     const issuer_base = try origin(owned, issuer);
     const path = issuer[issuer_base.len..];
     const paths = [_][]const u8{
@@ -156,7 +191,7 @@ fn metadata(owned: std.mem.Allocator, server: config.Server, cancel: ?*provider.
         try std.fmt.allocPrint(owned, "{s}/.well-known/openid-configuration", .{issuer}),
     };
     for (paths) |url| {
-        const reply = try web(owned, url, "GET", "", "Content-Type: application/json", cancel);
+        const reply = try web(owned, url, allow_private, "GET", "", "Content-Type: application/json", cancel);
         if (reply.status != 200) continue;
         const actual = str(reply.value, "issuer") orelse return error.InvalidMcpOAuthMetadata;
         if (!std.mem.eql(u8, std.mem.trimEnd(u8, actual, "/"), issuer)) return error.McpOAuthIssuerMismatch;
@@ -211,15 +246,32 @@ fn store(server: config.Server, value: Tokens) !void {
 }
 pub fn accessToken(owned: std.mem.Allocator, server: config.Server, cancel: ?*provider.CancelToken) !?[]const u8 {
     for (server.headers) |header| if (std.ascii.eqlIgnoreCase(header.name, "Authorization")) return null;
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const scratch = arena.allocator();
+    const wanted = key(server);
+    // Fast path: return fresh cached token or null without blocking on refresh_mutex.
+    try lock(cancel);
+    const initial = blk: {
+        defer mutex.unlock();
+        for (cache.items) |entry| if (entry) |old| {
+            if (std.mem.eql(u8, &old.key, &wanted)) break :blk try scratch.dupe(u8, old.bytes);
+        };
+        return null;
+    };
+    {
+        defer std.crypto.secureZero(u8, initial);
+        const parsed_fast = try std.json.parseFromSlice(Tokens, scratch, initial, .{ .allocate = .alloc_always });
+        const cur = parsed_fast.value;
+        if (cur.expires_at_ms == 0 or cur.expires_at_ms > @divTrunc((Clock{}).now(), std.time.ns_per_ms) + 30000) {
+            return try owned.dupe(u8, cur.access_token);
+        }
+    }
     while (!refresh_mutex.tryLock()) {
         if (cancel) |token| if (token.isCancelled()) return error.Cancelled;
         (Clock{}).sleep(std.time.ns_per_ms);
     }
     defer refresh_mutex.unlock();
-    var arena = std.heap.ArenaAllocator.init(a);
-    defer arena.deinit();
-    const scratch = arena.allocator();
-    const wanted = key(server);
     try lock(cancel);
     const snapshot = snapshot: {
         defer mutex.unlock();
@@ -234,7 +286,7 @@ pub fn accessToken(owned: std.mem.Allocator, server: config.Server, cancel: ?*pr
     if (current.expires_at_ms == 0 or current.expires_at_ms > @divTrunc((Clock{}).now(), std.time.ns_per_ms) + 30000) return try owned.dupe(u8, current.access_token);
     const refresh = current.refresh_token orelse return error.McpAuthorizationRequired;
     const body = try std.fmt.allocPrint(scratch, "grant_type=refresh_token&refresh_token={s}&client_id={s}&resource={s}", .{ try encode(scratch, refresh), try encode(scratch, current.client_id), try encode(scratch, current.resource) });
-    const response = try web(scratch, current.token_endpoint, "POST", body, "Content-Type: application/x-www-form-urlencoded", cancel);
+    const response = try web(scratch, current.token_endpoint, server.address_class == .approved_private, "POST", body, "Content-Type: application/x-www-form-urlencoded", cancel);
     var next = try tokens(scratch, response, current.client_id, current.token_endpoint, current.resource, refresh);
     next.issuer = current.issuer;
     try lock(cancel);
@@ -250,11 +302,12 @@ pub fn accessToken(owned: std.mem.Allocator, server: config.Server, cancel: ?*pr
 pub const Browser = struct { context: *anyopaque, open: *const fn (*anyopaque, []const u8) anyerror!void };
 pub fn login(owned: std.mem.Allocator, io: std.Io, server: config.Server, browser: Browser, cancel: ?*provider.CancelToken) !void {
     if (server.transport != .http) return error.InvalidMcpConfig;
+    const allow_private = server.address_class == .approved_private;
     const discovered = try metadata(owned, server, cancel);
     const authorization_endpoint = str(discovered.metadata, "authorization_endpoint") orelse return error.InvalidMcpOAuthMetadata;
     const token_endpoint = str(discovered.metadata, "token_endpoint") orelse return error.InvalidMcpOAuthMetadata;
-    try validateUrl(authorization_endpoint);
-    try validateUrl(token_endpoint);
+    try validateDiscoveredUrl(authorization_endpoint, server);
+    try validateDiscoveredUrl(token_endpoint, server);
     var port: c_uint = 0;
     const socket = zw_mcp_callback_start(&port);
     if (socket < 0) return error.McpOAuthCallbackFailed;
@@ -263,8 +316,9 @@ pub fn login(owned: std.mem.Allocator, io: std.Io, server: config.Server, browse
     var client_id = server.oauth_client_id;
     if (client_id.len == 0) {
         const registration = str(discovered.metadata, "registration_endpoint") orelse return error.McpOAuthClientIdRequired;
+        try validateDiscoveredUrl(registration, server);
         const body = try std.json.Stringify.valueAlloc(owned, .{ .client_name = "ZeroWork", .application_type = "native", .redirect_uris = [_][]const u8{redirect}, .grant_types = [_][]const u8{ "authorization_code", "refresh_token" }, .response_types = [_][]const u8{"code"}, .token_endpoint_auth_method = "none" }, .{});
-        const registered = try web(owned, registration, "POST", body, "Content-Type: application/json", cancel);
+        const registered = try web(owned, registration, allow_private, "POST", body, "Content-Type: application/json", cancel);
         if (registered.status != 200 and registered.status != 201) return error.McpOAuthRegistrationFailed;
         client_id = str(registered.value, "client_id") orelse return error.McpOAuthRegistrationFailed;
         if (str(registered.value, "token_endpoint_auth_method")) |method| if (!std.mem.eql(u8, method, "none")) return error.McpOAuthPublicClientRequired;
@@ -288,7 +342,7 @@ pub fn login(owned: std.mem.Allocator, io: std.Io, server: config.Server, browse
     try validateCallbackIssuer(owned, query, discovered.issuer);
     const authorization_code = try authorizationCode(owned, query, state);
     const body = try std.fmt.allocPrint(owned, "grant_type=authorization_code&code={s}&client_id={s}&redirect_uri={s}&code_verifier={s}&resource={s}", .{ try encode(owned, authorization_code), try encode(owned, client_id), try encode(owned, redirect), try encode(owned, verifier), try encode(owned, discovered.resource) });
-    const response = try web(owned, token_endpoint, "POST", body, "Content-Type: application/x-www-form-urlencoded", cancel);
+    const response = try web(owned, token_endpoint, allow_private, "POST", body, "Content-Type: application/x-www-form-urlencoded", cancel);
     var current = try tokens(owned, response, client_id, token_endpoint, discovered.resource, null);
     current.issuer = discovered.issuer;
     try lock(cancel);

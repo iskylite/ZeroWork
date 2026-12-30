@@ -235,6 +235,7 @@ fn loadRules(
     cancel: *const CancelToken,
     notes_boundary: ?paths.NotesBoundary,
     scoped_workspace: ?@import("local_workspace.zig").Snapshot,
+    home: ?[]const u8,
 ) ![]const Rule {
     const stat = directory.statFile(io, ".gitignore", .{ .follow_symlinks = false }) catch |err| switch (err) {
         error.FileNotFound => return &.{},
@@ -243,7 +244,7 @@ fn loadRules(
     if (stat.kind == .sym_link) return &.{}; // Git also ignores symlinked ignore files.
     if (stat.kind != .file or stat.size > max_ignore_bytes) return error.IgnoreRulesUnavailable;
     const path = try std.fmt.allocPrint(allocator, "{s}/.gitignore", .{std.mem.trimEnd(u8, absolute, "/")});
-    const target = try paths.resolveWithNotesBoundary(allocator, io, .{ .path = path, .workspace = scoped_workspace orelse .{}, .scoped_workspace = scoped_workspace != null }, .file, notes_boundary);
+    const target = try paths.resolveWithNotesBoundary(allocator, io, .{ .path = path, .workspace = scoped_workspace orelse .{}, .scoped_workspace = scoped_workspace != null, .home = home }, .file, notes_boundary);
     defer target.deinit(allocator, io);
     if (!std.meta.eql(target.parent_identity, try paths.Identity.of(directory))) return error.SourceChanged;
     const page = try reads.readText(allocator, io, &target, .{
@@ -299,6 +300,7 @@ const Walker = struct {
     follow_links: bool,
     context_lines: u8,
     notes_boundary: ?paths.NotesBoundary,
+    home: ?[]const u8 = null,
     scoped_workspace: ?@import("local_workspace.zig").Snapshot = null,
     entries: std.ArrayList(Entry) = .empty,
     matches: std.ArrayList(Match) = .empty,
@@ -333,7 +335,7 @@ const Walker = struct {
             .parent = parent_rules,
             .prefix_len = if (prefix.len == 0) 0 else prefix.len + 1,
             .rules = if (self.respect_ignores)
-                loadRules(a, self.io, directory, absolute, self.cancel, self.notes_boundary, self.scoped_workspace) catch |err| switch (err) {
+                loadRules(a, self.io, directory, absolute, self.cancel, self.notes_boundary, self.scoped_workspace, self.home) catch |err| switch (err) {
                     error.OutOfMemory, error.Cancelled => return err,
                     error.Canceled => return error.Cancelled,
                     else => {
@@ -389,6 +391,7 @@ const Walker = struct {
                 self.skip(.unsupported_path_encoding);
                 continue;
             };
+            if (paths.isSensitivePath(child, self.home)) continue;
             var relative_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
             const relative = (if (prefix.len == 0)
                 std.fmt.bufPrintSentinel(&relative_buf, "{s}", .{name}, 0)
@@ -463,7 +466,7 @@ const Walker = struct {
         var temporary: std.heap.ArenaAllocator = .init(self.allocator);
         defer temporary.deinit();
         const a = temporary.allocator();
-        const target = paths.resolveWithNotesBoundary(a, self.io, .{ .path = child }, .directory, self.notes_boundary) catch |err| switch (err) {
+        const target = paths.resolveWithNotesBoundary(a, self.io, .{ .path = child, .home = self.home }, .directory, self.notes_boundary) catch |err| switch (err) {
             error.NotDir, error.ManagedRecoveryMaterial, error.NotesStoreProtected, error.SensitivePathProtected => return,
             error.OutOfMemory, error.Cancelled => return err,
             error.Canceled => return error.Cancelled,
@@ -500,8 +503,8 @@ const Walker = struct {
         var temporary: std.heap.ArenaAllocator = .init(self.allocator);
         defer temporary.deinit();
         const a = temporary.allocator();
-        const target = paths.resolveWithNotesBoundary(a, self.io, .{ .path = path, .workspace = self.scoped_workspace orelse .{}, .scoped_workspace = self.scoped_workspace != null }, .file, self.notes_boundary) catch |err| switch (err) {
-            error.NotesStoreProtected => return,
+        const target = paths.resolveWithNotesBoundary(a, self.io, .{ .path = path, .workspace = self.scoped_workspace orelse .{}, .scoped_workspace = self.scoped_workspace != null, .home = self.home }, .file, self.notes_boundary) catch |err| switch (err) {
+            error.NotesStoreProtected, error.SensitivePathProtected => return,
             error.OutOfMemory, error.Cancelled => return err,
             error.Canceled => return error.Cancelled,
             else => {
@@ -630,6 +633,7 @@ fn scan(
         .follow_links = follow_links and !root.scoped_workspace,
         .context_lines = context_lines,
         .notes_boundary = root.notes_boundary,
+        .home = root.home,
         .scoped_workspace = if (root.scoped_workspace) .{
             .availability = .ready,
             .directory = root.workspace_anchor.?.selected,
@@ -978,4 +982,35 @@ test "local scan skips managed recovery material even through a directory alias"
         const alias_file = try std.fs.path.join(a, &.{ root_path, alias_name, "entry" });
         try std.testing.expectError(error.ManagedRecoveryMaterial, paths.resolve(a, io, .{ .path = alias_file }, .file));
     }
+}
+
+test "local scan skips sensitive home directories during list and search" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const io = std.testing.io;
+    try tmp.dir.createDirPath(io, "home/.ssh");
+    try tmp.dir.createDirPath(io, "home/.aws");
+    try tmp.dir.createDirPath(io, "home/project");
+    try tmp.dir.writeFile(io, .{ .sub_path = "home/.ssh/id_ed25519", .data = "secret-token-needle" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "home/.aws/credentials", .data = "secret-token-needle" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "home/project/readme.txt", .data = "secret-token-needle" });
+    const home_path = try tmp.dir.realPathFileAlloc(io, "home", a);
+    const root = try paths.resolve(a, io, .{
+        .path = home_path,
+        .home = home_path,
+        .conversation = @import("identity.zig").ConversationId.generate(),
+    }, .directory);
+    defer root.deinit(a, io);
+    const cancel: CancelToken = .{};
+    const listing = try list(a, io, &root, .{ .respect_ignores = false }, @splat(9), &cancel);
+    for (listing.entries) |entry| {
+        try std.testing.expect(!std.mem.eql(u8, entry.name, ".ssh"));
+        try std.testing.expect(!std.mem.eql(u8, entry.name, ".aws"));
+    }
+    const matches = try search(a, io, &root, .{ .pattern = "secret-token-needle", .respect_ignores = false }, @splat(9), &cancel);
+    try std.testing.expectEqual(@as(usize, 1), matches.matches.len);
+    try std.testing.expect(std.mem.endsWith(u8, matches.matches[0].path, "/project/readme.txt"));
 }

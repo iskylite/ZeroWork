@@ -164,7 +164,8 @@ static void zenitPresentWindow(NSWindow *window) {
 - (void)encodeTexture:(id<MTLTexture>)source commandBuffer:(id<MTLCommandBuffer>)buffer revision:(uint64_t)revision;
 @end
 static WindowWrapper* wrapperForWindow(NSWindow *window);
-static NSView *zenitEmbeddedAccessibilityView(NSView *host);
+static NSArray<NSView *> *zenitEmbeddedAccessibilityViews(NSView *host);
+static BOOL zenitEmbeddedHasFocus(WindowWrapper *wrapper);
 static id zenitEmbeddedAccessibilityFocus(NSView *host);
 static id zenitEmbeddedAccessibilityHitTest(NSView *host, NSPoint point);
 static BOOL zenitPrepareFullscreen(NSWindow *window);
@@ -2776,10 +2777,10 @@ static NSString *const kZenitAXScrollToVisible = @"AXScrollToVisible";
         [kids addObject:[self zenitA11yElementForHandle:h accessibilityParent:[self zenitA11yRootParent]]];
     }
     // Metal's virtual tree replaces NSView's default child enumeration. Merge
-    // only the registered live native subtree; detached/hidden pages must not
+    // only registered live native subtrees; detached/hidden pages must not
     // survive through AppKit's fallback children or our virtual-element cache.
-    NSView *embedded = zenitEmbeddedAccessibilityView(self);
-    if (embedded) for (id child in NSAccessibilityUnignoredChildren(@[embedded])) {
+    NSArray<NSView *> *embeddedViews = zenitEmbeddedAccessibilityViews(self);
+    if (embeddedViews.count > 0) for (id child in NSAccessibilityUnignoredChildren(embeddedViews)) {
         if (child != self && ![kids containsObject:child]) [kids addObject:child];
     }
     return kids;
@@ -2949,6 +2950,17 @@ typedef struct {
 typedef int (*ZenitEmbeddedHostKey)(void *context, uint16_t keycode, uint32_t modifiers);
 typedef void (*ZenitEmbeddedInputCallback)(void *context);
 
+@interface ZenitEmbeddedInputEntry : NSObject
+@property (nonatomic, weak) NSView *view;
+@property (nonatomic) ZenitEmbeddedHostKey hostKey;
+@property (nonatomic) ZenitEmbeddedInputCallback focusEntered;
+@property (nonatomic) ZenitEmbeddedInputCallback leftPress;
+@property (nonatomic) void *inputContext;
+@end
+
+@implementation ZenitEmbeddedInputEntry
+@end
+
 @interface WindowWrapper : NSObject <NSWindowDelegate> {
 @public
     // One CVDisplayLink writer, main-thread cadence/timing snapshots.
@@ -2958,11 +2970,14 @@ typedef void (*ZenitEmbeddedInputCallback)(void *context);
 }
 @property (nonatomic, strong) NSWindow *window;
 @property (nonatomic, strong) MetalView *metalView;
-@property (nonatomic, weak) NSView *embeddedInputView;
-@property (nonatomic) ZenitEmbeddedHostKey embeddedHostKey;
-@property (nonatomic) ZenitEmbeddedInputCallback embeddedFocusEntered;
-@property (nonatomic) ZenitEmbeddedInputCallback embeddedLeftPress;
-@property (nonatomic) void *embeddedInputContext;
+@property (nonatomic, strong) NSVisualEffectView *vibrancyView;
+@property (nonatomic) BOOL vibrancyEnabled;
+@property (nonatomic) BOOL vibrancyDark;
+@property (nonatomic) BOOL vibrancySavedState;
+@property (nonatomic) BOOL savedWindowOpaque;
+@property (nonatomic, strong) NSColor *savedWindowBackgroundColor;
+@property (nonatomic, strong) NSAppearance *savedWindowAppearance;
+@property (nonatomic, strong) NSMutableArray<ZenitEmbeddedInputEntry *> *embeddedInputEntries;
 @property (nonatomic) NSUInteger embeddedMouseButtons;
 @property (nonatomic, weak) NSView *embeddedMouseGestureView;
 @property (nonatomic, strong) ZenitFullscreenHeaderHost *fullscreenHeader;
@@ -3384,12 +3399,22 @@ static void zenitInstallFullscreenTrace(void) {
     self.chromeStateGeneration++;macos_post_empty_event();
 }
 - (void)windowDidDeminiaturize:(NSNotification *)notification {
+    self.chromeStateGeneration++;
+    macos_post_empty_event();
     if(!self.waitingForDeminiaturize) return;
     // No toolbar installation or native toggle until AppKit finished restoring.
     if(self.window.miniaturized) { // Unexpected/late delivery: never loop restoration.
         [self cancelFullscreenRestoration:notification];return;
     }
     [self finishFullscreenEntry];[self.window toggleFullScreen:nil];
+}
+
+- (void)windowDidChangeOcclusionState:(NSNotification *)notification {
+    (void)notification;
+    if ((self.window.occlusionState & NSWindowOcclusionStateVisible) != 0) {
+        self.chromeStateGeneration++;
+        macos_post_empty_event();
+    }
 }
 
 - (void)cancelFullscreenRestoration:(NSNotification *)notification {
@@ -3494,7 +3519,10 @@ static void zenitInstallFullscreenTrace(void) {
 - (void)windowDidBecomeKey:(NSNotification *)notification {
     // makeFirstResponder is the supported activation boundary. AppKit owns the
     // corresponding NSTextInputContext activate/deactivate calls.
-    if (self.metalView && self.window.firstResponder != self.metalView) {
+    // Preserve firstResponder when an active embedded native view (e.g. Notes
+    // or Web WKWebView) owns focus so app/panel reactivation such as clipboard
+    // managers routes Cmd+V and typing back to it instead of MetalView.
+    if (self.metalView && self.window.firstResponder != self.metalView && !zenitEmbeddedHasFocus(self)) {
         [self.window makeFirstResponder:self.metalView];
     }
 }
@@ -4071,20 +4099,55 @@ void* macos_get_metal_view(void* window_ptr) {
     }
 }
 
-static BOOL zenitEmbeddedHasFocus(WindowWrapper *wrapper) {
-    NSView *view = wrapper.embeddedInputView;
-    NSResponder *responder = wrapper.window.firstResponder;
-    return view && [responder isKindOfClass:[NSView class]] &&
-        [(NSView *)responder isDescendantOf:view];
+static void zenitPruneEmbeddedEntries(WindowWrapper *wrapper) {
+    if (!wrapper || !wrapper.embeddedInputEntries.count) return;
+    NSView *host = wrapper.metalView;
+    for (NSInteger i = (NSInteger)wrapper.embeddedInputEntries.count - 1; i >= 0; --i) {
+        NSView *v = wrapper.embeddedInputEntries[(NSUInteger)i].view;
+        if (!v || v.superview != host || v.window != host.window) {
+            [wrapper.embeddedInputEntries removeObjectAtIndex:(NSUInteger)i];
+        }
+    }
 }
 
-static NSView *zenitEmbeddedAccessibilityView(NSView *host) {
+static ZenitEmbeddedInputEntry *zenitEmbeddedEntryForView(WindowWrapper *wrapper, NSView *view) {
+    if (!wrapper || !view) return nil;
+    for (ZenitEmbeddedInputEntry *entry in wrapper.embeddedInputEntries) {
+        if (entry.view == view) return entry;
+    }
+    return nil;
+}
+
+static ZenitEmbeddedInputEntry *zenitEmbeddedEntryForResponder(WindowWrapper *wrapper) {
+    if (!wrapper) return nil;
+    zenitPruneEmbeddedEntries(wrapper);
+    NSResponder *responder = wrapper.window.firstResponder;
+    if (![responder isKindOfClass:[NSView class]]) return nil;
+    NSView *rView = (NSView *)responder;
+    for (ZenitEmbeddedInputEntry *entry in wrapper.embeddedInputEntries) {
+        NSView *v = entry.view;
+        if (v && !v.hiddenOrHasHiddenAncestor && [rView isDescendantOf:v]) return entry;
+    }
+    return nil;
+}
+
+static BOOL zenitEmbeddedHasFocus(WindowWrapper *wrapper) {
+    return zenitEmbeddedEntryForResponder(wrapper) != nil;
+}
+
+static NSArray<NSView *> *zenitEmbeddedAccessibilityViews(NSView *host) {
     WindowWrapper *wrapper = wrapperForWindow(host.window);
-    NSView *view = wrapper.embeddedInputView;
-    if (host != wrapper.metalView || !view || view.superview != host ||
-        view.window != host.window || view.hiddenOrHasHiddenAncestor ||
-        NSIsEmptyRect(NSIntersectionRect(view.bounds, view.visibleRect))) return nil;
-    return view;
+    if (!wrapper || host != wrapper.metalView) return @[];
+    zenitPruneEmbeddedEntries(wrapper);
+    NSMutableArray<NSView *> *live = [NSMutableArray arrayWithCapacity:wrapper.embeddedInputEntries.count];
+    for (NSView *sub in host.subviews) {
+        ZenitEmbeddedInputEntry *entry = zenitEmbeddedEntryForView(wrapper, sub);
+        if (!entry) continue;
+        if (sub.hiddenOrHasHiddenAncestor ||
+            NSIsEmptyRect(NSIntersectionRect(sub.bounds, sub.visibleRect))) continue;
+        [live addObject:sub];
+    }
+    return live;
 }
 
 // A native view's default implementation can ask its ignored parent for focus
@@ -4093,9 +4156,14 @@ static NSView *zenitEmbeddedAccessibilityView(NSView *host) {
 static _Thread_local BOOL zenitEmbeddedAXQuery;
 static id zenitEmbeddedAccessibilityFocus(NSView *host) {
     if (zenitEmbeddedAXQuery) return nil;
-    NSView *view = zenitEmbeddedAccessibilityView(host);
+    WindowWrapper *wrapper = wrapperForWindow(host.window);
+    if (!wrapper || host != wrapper.metalView) return nil;
+    ZenitEmbeddedInputEntry *entry = zenitEmbeddedEntryForResponder(wrapper);
+    NSView *view = entry.view;
     NSResponder *responder = host.window.firstResponder;
-    if (!view || ![responder isKindOfClass:NSView.class] ||
+    if (!view || view.superview != host || view.hiddenOrHasHiddenAncestor ||
+        NSIsEmptyRect(NSIntersectionRect(view.bounds, view.visibleRect)) ||
+        ![responder isKindOfClass:NSView.class] ||
         ![(NSView *)responder isDescendantOf:view]) return nil;
     zenitEmbeddedAXQuery = YES;
     id focused = [(NSView *)responder accessibilityFocusedUIElement];
@@ -4106,26 +4174,31 @@ static id zenitEmbeddedAccessibilityFocus(NSView *host) {
 
 static id zenitEmbeddedAccessibilityHitTest(NSView *host, NSPoint point) {
     if (zenitEmbeddedAXQuery) return nil;
-    NSView *view = zenitEmbeddedAccessibilityView(host);
-    if (!view) return nil;
+    NSArray<NSView *> *views = zenitEmbeddedAccessibilityViews(host);
+    if (!views.count) return nil;
     NSPoint windowPoint = [host.window convertPointFromScreen:point];
-    NSPoint local = [view convertPoint:windowPoint fromView:nil];
-    if (!NSPointInRect(local, NSIntersectionRect(view.bounds, view.visibleRect))) return nil;
-    // Respect native siblings above the surface (including native overlays).
     NSPoint parentPoint = host.superview ? [host.superview convertPoint:windowPoint fromView:nil] : windowPoint;
     NSView *hitView = [host hitTest:parentPoint];
-    if (![hitView isDescendantOf:view]) return nil;
-    zenitEmbeddedAXQuery = YES;
-    // The registered clipping view is ignored by AX and its default method
-    // returns the window. Query the actual native hit descendant instead.
-    id hit = [hitView accessibilityHitTest:point];
-    zenitEmbeddedAXQuery = NO;
-    return hit != host && hit != host.window &&
-        ![hit isKindOfClass:ZenitA11yElement.class] ? hit : nil;
+    for (NSInteger i = (NSInteger)views.count - 1; i >= 0; --i) {
+        NSView *view = views[(NSUInteger)i];
+        NSPoint local = [view convertPoint:windowPoint fromView:nil];
+        if (!NSPointInRect(local, NSIntersectionRect(view.bounds, view.visibleRect))) continue;
+        if (![hitView isDescendantOf:view]) continue;
+        zenitEmbeddedAXQuery = YES;
+        // The registered clipping view is ignored by AX and its default method
+        // returns the window. Query the actual native hit descendant instead.
+        id hit = [hitView accessibilityHitTest:point];
+        zenitEmbeddedAXQuery = NO;
+        return hit != host && hit != host.window &&
+            ![hit isKindOfClass:ZenitA11yElement.class] ? hit : nil;
+    }
+    return nil;
 }
 
-// The explicit view must be attached directly to the registered window's Metal
-// content view. Unregistering an old view cannot revoke its replacement.
+// Each explicit view must be attached directly to the registered window's Metal
+// content view. Multiple concurrent embedded views (e.g., floating notes body
+// and its independent sidebar card) are supported and dispatched in topmost
+// subview order. Unregistering one view does not revoke its siblings.
 int macos_set_embedded_input_view(void *view_ptr, int enabled, ZenitEmbeddedHostKey hostKey,
                                  ZenitEmbeddedInputCallback focusEntered, ZenitEmbeddedInputCallback leftPress,
                                  void *inputContext) {
@@ -4133,27 +4206,62 @@ int macos_set_embedded_input_view(void *view_ptr, int enabled, ZenitEmbeddedHost
     NSView *view = (__bridge NSView *)view_ptr;
     WindowWrapper *wrapper = wrapperForWindow(view.window);
     if (!wrapper || view.superview != wrapper.metalView) return 0;
+    if (!wrapper.embeddedInputEntries) {
+        wrapper.embeddedInputEntries = [NSMutableArray array];
+    }
+    zenitPruneEmbeddedEntries(wrapper);
+    ZenitEmbeddedInputEntry *existing = zenitEmbeddedEntryForView(wrapper, view);
     BOOL changed = NO;
     if (enabled) {
-        if (wrapper.embeddedInputView && wrapper.embeddedInputView != view) return 0;
-        changed = wrapper.embeddedInputView != view;
-        wrapper.embeddedInputView = view;
-        wrapper.embeddedHostKey = hostKey;
-        wrapper.embeddedFocusEntered = focusEntered;
-        wrapper.embeddedLeftPress = leftPress;
-        wrapper.embeddedInputContext = inputContext;
-    } else if (wrapper.embeddedInputView == view) {
+        if (existing) {
+            existing.hostKey = hostKey;
+            existing.focusEntered = focusEntered;
+            existing.leftPress = leftPress;
+            existing.inputContext = inputContext;
+        } else {
+            ZenitEmbeddedInputEntry *entry = [[ZenitEmbeddedInputEntry alloc] init];
+            entry.view = view;
+            entry.hostKey = hostKey;
+            entry.focusEntered = focusEntered;
+            entry.leftPress = leftPress;
+            entry.inputContext = inputContext;
+            [wrapper.embeddedInputEntries addObject:entry];
+            changed = YES;
+        }
+    } else if (existing) {
         changed = YES;
-        if (zenitEmbeddedHasFocus(wrapper)) [wrapper.window makeFirstResponder:wrapper.metalView];
-        wrapper.embeddedInputView = nil;
-        wrapper.embeddedHostKey = NULL;
-        wrapper.embeddedFocusEntered = NULL;
-        wrapper.embeddedLeftPress = NULL;
-        wrapper.embeddedInputContext = NULL;
-        if (wrapper.embeddedMouseGestureView == view) wrapper.embeddedMouseGestureView = nil;
+        NSResponder *responder = wrapper.window.firstResponder;
+        if ([responder isKindOfClass:[NSView class]] && [(NSView *)responder isDescendantOf:view]) {
+            [wrapper.window makeFirstResponder:wrapper.metalView];
+        }
+        [wrapper.embeddedInputEntries removeObjectIdenticalTo:existing];
+        if (wrapper.embeddedMouseGestureView == view) {
+            wrapper.embeddedMouseGestureView = nil;
+            wrapper.embeddedMouseButtons &= (NSUInteger)[NSEvent pressedMouseButtons];
+        }
     }
     if (changed) NSAccessibilityPostNotification(wrapper.window, NSAccessibilityLayoutChangedNotification);
     return 1;
+}
+
+static ZenitEmbeddedInputEntry *zenitHitTestEmbeddedEntry(WindowWrapper *wrapper, NSEvent *event) {
+    if (!wrapper || event.window != wrapper.window) return nil;
+    zenitPruneEmbeddedEntries(wrapper);
+    if (!wrapper.embeddedInputEntries.count) return nil;
+    NSView *host = wrapper.metalView;
+    NSArray<NSView *> *subs = host.subviews;
+    NSPoint hostPoint = [host convertPoint:event.locationInWindow fromView:nil];
+    NSPoint parentPoint = host.superview
+        ? [host.superview convertPoint:event.locationInWindow fromView:nil]
+        : event.locationInWindow;
+    NSView *topHit = [host hitTest:parentPoint];
+    for (NSInteger i = (NSInteger)subs.count - 1; i >= 0; --i) {
+        NSView *sub = subs[(NSUInteger)i];
+        ZenitEmbeddedInputEntry *entry = zenitEmbeddedEntryForView(wrapper, sub);
+        if (!entry || sub.hiddenOrHasHiddenAncestor) continue;
+        if ([sub hitTest:hostPoint] && (!topHit || [topHit isDescendantOf:sub])) return entry;
+    }
+    return nil;
 }
 
 static BOOL zenitDispatchEmbeddedPointer(WindowWrapper *wrapper, NSEvent *event) {
@@ -4173,8 +4281,8 @@ static BOOL zenitDispatchEmbeddedPointer(WindowWrapper *wrapper, NSEvent *event)
         case NSEventTypeMagnify: break;
         default: return NO;
     }
-    NSView *view = wrapper.embeddedInputView;
-    if (!view && !wrapper.embeddedMouseButtons) return NO;
+    zenitPruneEmbeddedEntries(wrapper);
+    if (!wrapper.embeddedInputEntries.count && !wrapper.embeddedMouseButtons) return NO;
 
     NSUInteger button = 0;
     if ((down || up || drag) && event.buttonNumber >= 0 && event.buttonNumber < sizeof(NSUInteger) * 8) {
@@ -4186,25 +4294,38 @@ static BOOL zenitDispatchEmbeddedPointer(WindowWrapper *wrapper, NSEvent *event)
         if (!captured) return NO;
         // Consume the remainder of an old gesture if its surface was hidden
         // before the mouse-up, so Zig never sees an unmatched button event.
-        if (view && view == wrapper.embeddedMouseGestureView) [NSApp sendEvent:event];
+        NSView *gestureView = wrapper.embeddedMouseGestureView;
+        if (gestureView && zenitEmbeddedEntryForView(wrapper, gestureView)) [NSApp sendEvent:event];
         if (!wrapper.embeddedMouseButtons) wrapper.embeddedMouseGestureView = nil;
         return YES;
     }
-    if (view && event.window == wrapper.window &&
-        [view hitTest:[view.superview convertPoint:event.locationInWindow fromView:nil]]) {
+    ZenitEmbeddedInputEntry *hitEntry = zenitHitTestEmbeddedEntry(wrapper, event);
+    if (hitEntry) {
+        NSView *view = hitEntry.view;
         if (down) {
+            // A modal loop (menu, drag session, screenshot) can swallow the
+            // matching mouse-up; reconcile against live hardware state.
+            NSUInteger liveButtons = (NSUInteger)[NSEvent pressedMouseButtons];
+            wrapper.embeddedMouseButtons &= (liveButtons & ~button);
+            if (!wrapper.embeddedMouseButtons) wrapper.embeddedMouseGestureView = nil;
             if (wrapper.embeddedMouseButtons && wrapper.embeddedMouseGestureView != view) return YES;
             wrapper.embeddedMouseButtons |= button;
             wrapper.embeddedMouseGestureView = view;
         }
-        const BOOL mayTransferFocus = down && !zenitEmbeddedHasFocus(wrapper);
+        NSResponder *prevResponder = wrapper.window.firstResponder;
+        const BOOL hadFocusInHit = [prevResponder isKindOfClass:[NSView class]] &&
+            [(NSView *)prevResponder isDescendantOf:view];
+        const BOOL mayTransferFocus = down && !hadFocusInHit;
         [NSApp sendEvent:event];
-        if (event.type == NSEventTypeLeftMouseDown && wrapper.embeddedInputView == view && wrapper.embeddedLeftPress) {
-            wrapper.embeddedLeftPress(wrapper.embeddedInputContext);
+        ZenitEmbeddedInputEntry *liveAfter = zenitEmbeddedEntryForView(wrapper, view);
+        if (event.type == NSEventTypeLeftMouseDown && liveAfter && liveAfter.leftPress) {
+            liveAfter.leftPress(liveAfter.inputContext);
         }
-        if (mayTransferFocus && wrapper.embeddedInputView == view &&
-            zenitEmbeddedHasFocus(wrapper) && wrapper.embeddedFocusEntered) {
-            wrapper.embeddedFocusEntered(wrapper.embeddedInputContext);
+        NSResponder *nextResponder = wrapper.window.firstResponder;
+        const BOOL nowFocusedInHit = [nextResponder isKindOfClass:[NSView class]] &&
+            [(NSView *)nextResponder isDescendantOf:view];
+        if (mayTransferFocus && liveAfter && nowFocusedInHit && liveAfter.focusEntered) {
+            liveAfter.focusEntered(liveAfter.inputContext);
         }
         return YES;
     }
@@ -4696,6 +4817,7 @@ void* macos_get_metal_device(void* view_ptr) {
 
 // ==== Global exit flag (multi-window architecture) ====
 static BOOL zenitHasPendingMenuCommands(void);
+static BOOL zenitHasPendingSystemMenuCommands(void);
 void macos_menu_discard_window_commands(uint64_t window_id);
 
 static BOOL g_app_should_quit = NO;
@@ -6144,6 +6266,83 @@ void macos_set_titlebar_drag_height(void* window_ptr, float height) {
     }
 }
 
+void macos_set_window_vibrancy(void* window_ptr, int enabled, int dark) {
+    @autoreleasepool {
+        if (!window_ptr) return;
+        WindowWrapper *wrapper = (__bridge WindowWrapper*)window_ptr;
+        NSWindow *window = wrapper.window;
+        if (!window || wrapper.nativeCloseStarted || wrapper.nativeCloseObserved || !wrapper.metalView) return;
+        BOOL want = enabled != 0;
+        BOOL wantDark = dark != 0;
+        if (wrapper.vibrancyEnabled == want && (!want || wrapper.vibrancyDark == wantDark)) return;
+        BOOL wasEnabled = wrapper.vibrancyEnabled;
+        wrapper.vibrancyEnabled = want;
+        wrapper.vibrancyDark = wantDark;
+        if (want) {
+            if (!wasEnabled && !wrapper.vibrancySavedState) {
+                wrapper.savedWindowOpaque = window.opaque;
+                wrapper.savedWindowBackgroundColor = window.backgroundColor;
+                wrapper.savedWindowAppearance = window.appearance;
+                wrapper.vibrancySavedState = YES;
+            }
+            if (!wrapper.vibrancyView) {
+                NSVisualEffectView *vev = [[NSVisualEffectView alloc] initWithFrame:wrapper.metalView.frame];
+                vev.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+                vev.material = NSVisualEffectMaterialUnderWindowBackground;
+                vev.state = NSVisualEffectStateFollowsWindowActiveState;
+                vev.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+                wrapper.vibrancyView = vev;
+            }
+            window.opaque = NO;
+            window.backgroundColor = [NSColor clearColor];
+            window.appearance = [NSAppearance appearanceNamed:(wantDark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua)];
+            if (!wrapper.fullscreenHeader.active && window.contentView == wrapper.metalView) {
+                NSResponder *prevResponder = window.firstResponder;
+                NSRect bounds = wrapper.metalView.frame;
+                wrapper.vibrancyView.frame = bounds;
+                [wrapper.metalView removeFromSuperview];
+                window.contentView = wrapper.vibrancyView;
+                wrapper.metalView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+                [wrapper.vibrancyView addSubview:wrapper.metalView];
+                wrapper.metalView.frame = wrapper.vibrancyView.bounds;
+                NSResponder *nextResponder = ([prevResponder isKindOfClass:[NSView class]] && [(NSView *)prevResponder isDescendantOf:wrapper.metalView]) ? prevResponder : wrapper.metalView;
+                [window makeFirstResponder:nextResponder];
+            } else if (wrapper.fullscreenHeader.body && window.contentView == wrapper.fullscreenHeader.body) {
+                if (wrapper.vibrancyView.superview != wrapper.fullscreenHeader.body) {
+                    [wrapper.vibrancyView removeFromSuperview];
+                    wrapper.vibrancyView.frame = wrapper.fullscreenHeader.body.bounds;
+                    [wrapper.fullscreenHeader.body addSubview:wrapper.vibrancyView positioned:NSWindowBelow relativeTo:wrapper.metalView];
+                } else {
+                    wrapper.vibrancyView.frame = wrapper.fullscreenHeader.body.bounds;
+                }
+            }
+            [window invalidateShadow];
+        } else {
+            if (wrapper.vibrancySavedState) {
+                window.opaque = wrapper.savedWindowOpaque;
+                window.backgroundColor = wrapper.savedWindowBackgroundColor;
+                window.appearance = wrapper.savedWindowAppearance;
+                wrapper.vibrancySavedState = NO;
+                wrapper.savedWindowBackgroundColor = nil;
+                wrapper.savedWindowAppearance = nil;
+            }
+            if (!wrapper.fullscreenHeader.active && wrapper.vibrancyView && window.contentView == wrapper.vibrancyView) {
+                NSResponder *prevResponder = window.firstResponder;
+                NSRect bounds = wrapper.vibrancyView.bounds;
+                [wrapper.metalView removeFromSuperview];
+                wrapper.metalView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+                window.contentView = wrapper.metalView;
+                wrapper.metalView.frame = bounds;
+                NSResponder *nextResponder = ([prevResponder isKindOfClass:[NSView class]] && [(NSView *)prevResponder isDescendantOf:wrapper.metalView]) ? prevResponder : wrapper.metalView;
+                [window makeFirstResponder:nextResponder];
+            } else if (wrapper.fullscreenHeader.body && wrapper.vibrancyView && wrapper.vibrancyView.superview == wrapper.fullscreenHeader.body) {
+                [wrapper.vibrancyView removeFromSuperview];
+            }
+            [window invalidateShadow];
+        }
+    }
+}
+
 // Window title after creation (Window menu, Mission Control, accessibility;
 // hidden in the titlebar when the app draws its own header).
 void macos_set_window_title(void* window_ptr, const char* title) {
@@ -6345,7 +6544,11 @@ static void pumpAppEventsWithTimeout(uint32_t timeout_ms) {
             if (wrapper.inputTextQueue.count || wrapper.imePreeditQueue.count ||
                 wrapper.imeCommitQueue.count) return;
         }
-        if (zenitHasPendingMenuCommands()) return;
+        // Only gate on system_sdk menu commands (zenitPendingMenuCommands), which
+        // MacOSBackend drains via macos_menu_poll_command(). Legacy g_menu_actions
+        // is not polled by system_sdk apps; gating on it would permanently starve
+        // nextEventMatchingMask: and spin at 100% CPU.
+        if (zenitHasPendingSystemMenuCommands()) return;
         BOOL shouldBlockForFirstEvent = timeout_ms != 0;
         for (NSUInteger batch = 0; batch < 256; batch++) {
             // check any window in live resize
@@ -6370,7 +6573,7 @@ static void pumpAppEventsWithTimeout(uint32_t timeout_ms) {
             // nextEvent runs the run loop and may deliver an asynchronous
             // text callback before returning a keyboard event. Let Zig apply
             // that callback first; leave the event in its original order.
-            if (g_input_event_sequence != sequenceBeforeWait || zenitHasPendingMenuCommands()) {
+            if (g_input_event_sequence != sequenceBeforeWait || zenitHasPendingSystemMenuCommands()) {
                 if (event) [NSApp postEvent:event atStart:YES];
                 break;
             }
@@ -6480,8 +6683,9 @@ static void pumpAppEventsWithTimeout(uint32_t timeout_ms) {
                     }
                 }
 
-                if (zenitEmbeddedHasFocus(target)) {
-                    if (target.embeddedHostKey && target.embeddedHostKey(target.embeddedInputContext, event.keyCode, (uint32_t)event.modifierFlags)) {
+                ZenitEmbeddedInputEntry *focusedEmbedded = zenitEmbeddedEntryForResponder(target);
+                if (focusedEmbedded) {
+                    if (focusedEmbedded.hostKey && focusedEmbedded.hostKey(focusedEmbedded.inputContext, event.keyCode, (uint32_t)event.modifierFlags)) {
                         enqueueKeyEvent(target, event);
                     } else {
                         [NSApp sendEvent:event];
@@ -6616,7 +6820,6 @@ static void pumpAppEventsWithTimeout(uint32_t timeout_ms) {
             }
 
             [NSApp sendEvent:event];
-            [NSApp updateWindows];
             if (event.type == NSEventTypeMouseMoved || event.type == NSEventTypeLeftMouseDragged || event.type == NSEventTypeRightMouseDragged || event.type == NSEventTypeOtherMouseDragged) {
                 [target.metalView presentDesiredCursor];
             }
@@ -6627,7 +6830,9 @@ static void pumpAppEventsWithTimeout(uint32_t timeout_ms) {
             if (event.type != NSEventTypeMouseMoved &&
                 event.type != NSEventTypeLeftMouseDragged &&
                 event.type != NSEventTypeRightMouseDragged &&
-                event.type != NSEventTypeOtherMouseDragged) break;
+                event.type != NSEventTypeOtherMouseDragged) {
+                break;
+            }
         }
 
         // same as macos_poll_events: fill updateWindows, else
@@ -7511,6 +7716,10 @@ int macos_menu_commit(void) {
 
 static BOOL zenitHasPendingMenuCommands(void) {
     return zenitPendingMenuCommands.count > 0 || g_menu_actions.count > 0;
+}
+
+static BOOL zenitHasPendingSystemMenuCommands(void) {
+    return zenitPendingMenuCommands.count > 0;
 }
 
 void macos_menu_discard_window_commands(uint64_t window_id) {

@@ -42,6 +42,8 @@ pub const Runtime = struct {
     proxy_downloaded: u64 = 0,
     surface: ?web.Surface = null,
     developer_mode: bool = false,
+    hibernation_enabled: bool = false,
+    state_revision: u64 = 1,
     page_prompts: ?page_requests.Bridge = null,
     surface_state: ?web.Snapshot = null,
     displayed_url_revision: u64 = 0,
@@ -103,6 +105,30 @@ pub const Runtime = struct {
         self.allocator.destroy(self);
     }
 
+    pub fn rebindContext(self: *Runtime, new_context: context_api.HostContext) !void {
+        if (std.Thread.getCurrentId() != self.owner_thread) return error.WebRuntimeOffMainThread;
+        if (self.stopping) return error.StaleWebOwner;
+        try new_context.requireOwner(self.owner);
+        if (!new_context.operation.eql(self.operation)) return error.StaleHostContext;
+        if (self.page_prompts) |*prompts| {
+            if (prompts.visible != null) return error.OwnerChallengePending;
+            if (new_context.challenges) |host| {
+                prompts.host = host;
+                prompts.tls_context = if (new_context.trust.tls) |trust| .{ .trust = trust, .operation = self.operation } else null;
+            }
+        }
+        if (self.ssh_prompts) |prompts| {
+            if (prompts.visible_request != null) return error.OwnerChallengePending;
+            if (new_context.challenges) |host| prompts.host = host;
+        }
+        self.unbindSurface();
+        self.presentation = null;
+        self.controller.setContentSlotAttached(false);
+        self.context = new_context;
+        self.bumpRevision();
+        wakeup.notify();
+    }
+
     pub fn poll(self: *Runtime) !bool {
         if (self.stopping) {
             const pending = self.proxy != null;
@@ -120,12 +146,20 @@ pub const Runtime = struct {
                 }) or changed;
             }
         }
-        if (self.surface) |*surface| changed = (try self.pollSurface(surface)) or changed;
-        if (self.controller.path == .idle and self.proxy != null) return changed;
+        if (self.surface) |*surface| {
+            self.syncHibernationPreference(surface);
+            if (self.hibernation_enabled) surface.maybeHibernate() catch {};
+            changed = (try self.pollSurface(surface)) or changed;
+        }
+        if (self.controller.path == .idle and self.proxy != null) {
+            if (changed) self.bumpRevision();
+            return changed;
+        }
         if (self.controller.route == .direct and self.surface == null and self.controller.content_slot_attached and self.controller.pending_url != null) {
             self.openSurface(null) catch |err| {
                 self.controller.failPendingLoad();
                 self.page_error = surfaceError(err);
+                self.bumpRevision();
                 return true;
             };
             _ = self.controller.markViewReady(self.controller.view());
@@ -149,9 +183,30 @@ pub const Runtime = struct {
                     };
                 },
             }
+            self.bumpRevision();
             return true;
         }
+        if (changed) self.bumpRevision();
         return changed;
+    }
+
+    fn bumpRevision(self: *Runtime) void {
+        self.state_revision +%= 1;
+        if (self.state_revision == 0) self.state_revision = 1;
+    }
+
+    fn readHibernationPreference(self: *const Runtime) bool {
+        const ctx = self.context orelse return false;
+        const prefs = ctx.preferences orelse return false;
+        const raw = prefs.read("background_hibernation") orelse return false;
+        return std.mem.eql(u8, raw, "true");
+    }
+
+    fn syncHibernationPreference(self: *Runtime, surface: *web.Surface) void {
+        const desired = self.readHibernationPreference();
+        if (desired == self.hibernation_enabled) return;
+        self.hibernation_enabled = desired;
+        surface.setHibernationEnabled(desired) catch {};
     }
 
     pub fn close(self: *Runtime) sessions.CloseReceipt {
@@ -298,6 +353,8 @@ pub const Runtime = struct {
         if (self.developer_mode) try surface.setInspectable(true);
         try surface.setChangeCallback(nativeChanged);
         try surface.setTabMode(true);
+        self.hibernation_enabled = self.readHibernationPreference();
+        try surface.setHibernationEnabled(self.hibernation_enabled);
         try surface.setPopupContext(self.popup_owner_label orelse "关联自: 浏览器");
         if (self.context) |ctx| if (ctx.challenges) |host| {
             self.page_prompts = page_requests.Bridge.init(self.owner, host, &self.ssh_prompt_ids);
@@ -332,13 +389,17 @@ pub const Runtime = struct {
         self.native_mount = null;
     }
 
-    fn syncActiveTab(self: *Runtime, surface: *web.Surface) !bool {
+    fn syncActiveTab(self: *Runtime, surface: *web.Surface, force: bool) !bool {
         const index = surface.activeTab() catch return false;
-        if (index == self.active_tab_index) return false;
+        if (!force and index == self.active_tab_index) return false;
         self.active_tab_index = index;
         const state = try surface.snapshot();
         self.surface_state = state;
-        self.native_navigation_id = state.navigation_id;
+        // If this tab has an active/woken navigation in flight, leave
+        // native_navigation_id at 0 so pollSurface attaches controller.navigation
+        // and drives didCommit/didFinish cleanly instead of stalling in .loading.
+        const in_flight = !state.displayed and !state.failed and (state.loading or state.navigation_id != 0);
+        self.native_navigation_id = if (in_flight) 0 else state.navigation_id;
         self.displayed_url_revision = state.url_revision;
         self.awaiting_navigation = false;
         self.page_error = null;
@@ -382,7 +443,7 @@ pub const Runtime = struct {
 
     fn pollSurface(self: *Runtime, surface: *web.Surface) !bool {
         if (self.controller.path == .disconnected) return false;
-        const tab_switched = try self.syncActiveTab(surface);
+        const tab_switched = try self.syncActiveTab(surface, false);
         const state = try surface.snapshot();
         var changed = tab_switched or !std.meta.eql(self.surface_state, @as(?web.Snapshot, state));
         if (self.page_prompts) |*prompts| {
@@ -433,6 +494,23 @@ pub const Runtime = struct {
             } else if (state.displayed and !state.loading) {
                 changed = self.controller.didFinish(request) or changed;
             }
+        } else if (state.displayed and !state.failed and self.controller.page != .displayed and self.controller.page != .failed) {
+            if (try surface.copyUrl(self.allocator)) |raw_url| {
+                defer self.allocator.free(raw_url);
+                const normalized = @import("urls.zig").normalize(self.allocator, raw_url) catch |err| switch (err) {
+                    error.OutOfMemory => return err,
+                    else => {
+                        self.page_error = "网页返回的地址不可用。";
+                        try surface.stop();
+                        self.controller.page = .failed;
+                        return true;
+                    },
+                };
+                self.controller.page = .displayed;
+                if (self.controller.document) |doc| self.allocator.free(doc.url);
+                self.controller.document = .{ .url = normalized.text, .method = if (state.committed_get) .get else .other_or_unknown };
+            }
+            changed = true;
         }
         // A history change may arrive after commit but before the page finishes loading.
         if (self.displayed_url_revision != state.url_revision and self.controller.page == .displayed and state.committed and !state.loading and !state.failed) {
@@ -460,9 +538,16 @@ pub const Runtime = struct {
         .release_focus = releaseFocus,
         .command = command,
         .mutate_bookmark = mutateBookmark,
+        .revision = stateRevision,
     };
     pub fn pageVTable() *const page_api.VTable {
         return &vtable;
+    }
+
+    fn stateRevision(raw: *anyopaque, owner: identity.SessionHandle) !u64 {
+        const self = try active(raw, owner);
+        const rev = self.state_revision +% native_change_epoch.load(.monotonic);
+        return if (rev == 0) 1 else rev;
     }
 
     fn active(raw: *anyopaque, owner: identity.SessionHandle) !*Runtime {
@@ -479,6 +564,7 @@ pub const Runtime = struct {
         self.next_presentation = try identity.advance(token);
         self.presentation = token;
         self.controller.setContentSlotAttached(true);
+        self.bumpRevision();
         wakeup.notify();
         return token;
     }
@@ -506,7 +592,10 @@ pub const Runtime = struct {
 
     fn command(raw: *anyopaque, owner: identity.SessionHandle, value: page_api.Command) !void {
         const self = try active(raw, owner);
-        defer wakeup.notify();
+        defer {
+            self.bumpRevision();
+            wakeup.notify();
+        }
         switch (value) {
             .navigate => |url| {
                 try self.controller.queueGet(url);
@@ -522,17 +611,17 @@ pub const Runtime = struct {
                 } else {
                     if (!try surface.newTab(null)) return error.WebTabLimitReached;
                 }
-                _ = try self.syncActiveTab(surface);
+                _ = try self.syncActiveTab(surface, true);
             },
             .select_tab => |index| {
                 const surface = try self.readySurface();
                 if (!try surface.selectTab(index)) return error.WebTabUnavailable;
-                _ = try self.syncActiveTab(surface);
+                _ = try self.syncActiveTab(surface, true);
             },
             .close_tab => |index| {
                 const surface = try self.readySurface();
                 if (!try surface.closeTab(index)) return error.WebTabUnavailable;
-                _ = try self.syncActiveTab(surface);
+                _ = try self.syncActiveTab(surface, true);
             },
             .acknowledge_reset => self.controller.markResetWarningShown(),
             .dismiss_login_notice => _ = self.controller.takeLoginNotice(),
@@ -603,9 +692,43 @@ pub const Runtime = struct {
             .updated => |result| {
                 std.mem.swap(std.heap.ArenaAllocator, &candidate, &self.bookmark_arena);
                 self.bookmark_items = result.items;
+                self.bumpRevision();
                 wakeup.notify();
             },
         }
+    }
+
+    pub fn summarizeForAi(self: *Runtime, a: std.mem.Allocator) ![]const u8 {
+        var snap = try snapshot(self, self.owner, a);
+        defer snap.deinit();
+        const raw_url = snap.current_url orelse snap.pending_url orelse snap.start_url orelse "(blank page)";
+        const q_pos = std.mem.indexOfScalar(u8, raw_url, '?') orelse raw_url.len;
+        const f_pos = std.mem.indexOfScalar(u8, raw_url, '#') orelse raw_url.len;
+        const stripped_url = raw_url[0..@min(q_pos, f_pos)];
+        var url_end: usize = @min(stripped_url.len, 256);
+        while (url_end > 0 and url_end < stripped_url.len and (stripped_url[url_end] & 0xC0) == 0x80) url_end -= 1;
+        const safe_url = stripped_url[0..url_end];
+
+        const raw_title = snap.title orelse "(untitled)";
+        var title_buf: [160]u8 = undefined;
+        var title_len: usize = 0;
+        var i: usize = 0;
+        while (i < raw_title.len and title_len < title_buf.len) {
+            const b = raw_title[i];
+            if (b < 0x20 or b == 0x7f) {
+                title_buf[title_len] = ' ';
+                title_len += 1;
+                i += 1;
+            } else {
+                const cp_len = std.unicode.utf8ByteSequenceLength(b) catch 1;
+                if (i + cp_len > raw_title.len or title_len + cp_len > title_buf.len) break;
+                @memcpy(title_buf[title_len..][0..cp_len], raw_title[i .. i + cp_len]);
+                title_len += cp_len;
+                i += cp_len;
+            }
+        }
+        const safe_title = if (title_len > 0) title_buf[0..title_len] else "(untitled)";
+        return std.fmt.allocPrint(a, "Web connection tab; title={s}; url={s}; page_state={s}; path={s}; bookmarks={d}. This is a browser tab without shell/terminal execution.", .{ safe_title, safe_url, @tagName(snap.page), @tagName(snap.path), snap.bookmarks.len });
     }
 
     fn snapshot(raw: *anyopaque, owner: identity.SessionHandle, a: std.mem.Allocator) !page_api.Snapshot {
@@ -718,7 +841,10 @@ pub const Runtime = struct {
     }
 };
 
+var native_change_epoch: std.atomic.Value(u64) = .init(0);
+
 fn nativeChanged() callconv(.c) void {
+    _ = native_change_epoch.fetchAdd(1, .monotonic);
     wakeup.notify();
 }
 

@@ -35,6 +35,7 @@ pub const View = struct {
     scope_tag: *ui.Node = undefined,
     manage_button: *ui.Node = undefined,
     manage_icon: *ui.Node = undefined,
+    list_divider: *ui.Node = undefined,
     filters: *browser.Controls = undefined,
     reset_scroll: bool = false,
     feedback_row: *ui.Node = undefined,
@@ -108,6 +109,8 @@ pub const View = struct {
         try self.content.appendChild(cx.allocator, self.header);
         self.filters = try browser.Controls.mount(cx, popup.scope, "status.theme", "", .{}, cx.on(View, self, filterChanged), cx.on(View, self, queryChanged));
         try self.content.appendChild(cx.allocator, self.filters.root);
+        self.list_divider = try ui.box(cx, S.divider(), .{});
+        try self.content.appendChild(cx.allocator, self.list_divider);
         self.body = try ui.box(cx, S.body(), .{});
         try self.content.appendChild(cx.allocator, self.body);
         self.scope_row = try ui.box(cx, S.passiveRow(), .{});
@@ -123,7 +126,7 @@ pub const View = struct {
         self.scroll = try ui.widgets.ScrollArea(.{ .direction = .vertical, .height = 90, .rubber_band_y = false }).mount(popup.scope, cx);
         self.scroll.container.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .px = 90 }, .min_height = 0, .flex_shrink = 0 });
         self.scroll.container.meta.ownership.meta.test_id = "status.theme.list";
-        self.scroll.content.setStyleInline(cx.allocator, S.body());
+        self.scroll.content.setStyleInline(cx.allocator, S.listContent());
         try self.body.appendChild(cx.allocator, self.scroll.container);
         self.feedback_row = try ui.box(cx, S.passiveRow(), .{});
         self.feedback_icon = try ui.iconTint(cx, ui.icons.get("circle-check").?, S.theme.current().ok_ink, S.icon(14));
@@ -253,6 +256,7 @@ pub const View = struct {
             _ = self.scope_icon.setTint(S.theme.current().fg_2);
             self.manage_button.setStyleInline(self.cx.allocator, S.close());
             _ = self.manage_icon.setTint(S.theme.current().fg_2);
+            self.list_divider.setStyleInline(self.cx.allocator, S.divider());
             _ = self.scroll_hint.setTint(S.theme.current().fg_3);
             self.rendered_registry_revision = self.registry.revision;
             self.paint_revision = self.cx.theme_version;
@@ -290,7 +294,8 @@ pub const View = struct {
         const center = self.anchor_rect.x + self.anchor_rect.w / 2;
         const left = std.math.clamp(center - width / 2, 8, @max(8, self.cx.viewport.width - width - 8));
         self.scroll_hint.setStyleInline(self.cx.allocator, S.scrollHint(std.math.clamp(center - left - 6, 14, @max(14, width - 26))));
-        self.scroll_hint.setDisplay(if (total_height > list_height) .flex else .none);
+        const has_more_below = total_height > list_height and self.scroll.state.scroll_y < total_height - list_height - 2;
+        self.scroll_hint.setDisplay(if (has_more_below) .flex else .none);
         self.scope_row.setDisplay(.none);
         self.feedback_row.setDisplay(if (self.feedback == .applied and !busy) .none else .flex);
         switch (self.feedback) {
@@ -345,13 +350,15 @@ pub const View = struct {
         const preview = try S.previewThumbnail(self.cx, record);
         try content.appendChild(self.cx.allocator, preview);
         var style = S.label();
-        if (current) style.font_weight = 550;
+        if (current) style.font_weight = 580;
         const label = try ui.text(self.cx, record.theme.name, style);
-        label.setStyleInline(self.cx.allocator, .{ .min_width = 0, .max_width = 190, .height = .{ .px = 16 } });
+        label.setStyleInline(self.cx.allocator, .{ .min_width = 0, .max_width = 176, .height = .{ .px = 16 } });
         try content.appendChild(self.cx.allocator, label);
-        if (current) try content.appendChild(self.cx.allocator, try ui.iconTint(self.cx, ui.icons.check, S.theme.current().accent_ink, S.icon(14)));
+        if (current) try content.appendChild(self.cx.allocator, try ui.iconTint(self.cx, ui.icons.check, S.theme.current().accent_ink, S.icon(13)));
         try content.appendChild(self.cx.allocator, try ui.spacer(self.cx));
-        try content.appendChild(self.cx.allocator, try ui.text(self.cx, browser.appearanceLabel(record.appearance()), S.appearanceLabel()));
+        const badge = try ui.box(self.cx, S.appearanceBadge(), .{});
+        try badge.appendChild(self.cx.allocator, try ui.text(self.cx, browser.appearanceLabel(record.appearance()), S.appearanceLabel()));
+        try content.appendChild(self.cx.allocator, badge);
     }
 
     fn filterChanged(self: *View, _: browser.Filter) void {

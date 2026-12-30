@@ -122,7 +122,11 @@ pub const FontSystem = struct {
             weight,
             italic,
         ) orelse {
-            std.log.err("[FontSystem/CoreText] Failed to find font: {s}", .{descriptor.family});
+            if (italic != 0) {
+                std.log.debug("[FontSystem/CoreText] Font family has no italic face: {s}", .{descriptor.family});
+            } else {
+                std.log.err("[FontSystem/CoreText] Failed to find font: {s}", .{descriptor.family});
+            }
             return error.FontNotFound;
         };
 

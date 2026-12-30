@@ -25,23 +25,12 @@ pub fn assemble(allocator: std.mem.Allocator, app: *App, roster: *Roster, scope:
             const available = !tab.closing and !tab.failed and !tab.archived;
             var clean = try @import("ai_session_context.zig").assemble(a, app, owner, context_window, redact);
             defer clean.deinit(a);
-            try context.add(.{ .id = id, .generation = owner.generation, .name = if (redact) "<redacted>" else tab.titleSlice(), .summary = try a.dupe(u8, clean.text), .transport = .plugin, .available = available });
+            const transport: @FieldType(model.Member, "transport") = if (tab.local) .local else if (tab.terminal != null) .ssh else .plugin;
+            try context.add(.{ .id = id, .generation = owner.generation, .name = if (redact) "<redacted>" else tab.titleSlice(), .summary = try a.dupe(u8, clean.text), .transport = transport, .available = available });
             if (group.pinned_pane == tab.id) context.anchor_id = id;
             break;
         };
         if (!found) return error.StaleSession;
     }
     return context.assemble(scope.owner.group, group.membership_revision, context_window);
-}
-
-fn flatten(allocator: std.mem.Allocator, lines: []const []const u8) ![]u8 {
-    var bytes: std.ArrayList(u8) = .empty;
-    defer bytes.deinit(allocator);
-    for (lines) |line| {
-        const keep = @min(line.len, 16384 - bytes.items.len);
-        try bytes.appendSlice(allocator, line[0..keep]);
-        if (bytes.items.len < 16384) try bytes.append(allocator, '\n');
-        if (bytes.items.len == 16384) break;
-    }
-    return bytes.toOwnedSlice(allocator);
 }

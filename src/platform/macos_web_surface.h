@@ -118,5 +118,7 @@ int zw_web_surface_close_tab(ZWWebSurface *surface, size_t index);
 char *zw_web_surface_copy_tab_title(ZWWebSurface *surface, size_t index);
 char *zw_web_surface_copy_tab_url(ZWWebSurface *surface, size_t index);
 int zw_web_surface_tab_loading(ZWWebSurface *surface, size_t index);
+void zw_web_surface_set_hibernation_enabled(ZWWebSurface *surface, int enabled);
+void zw_web_surface_maybe_hibernate(ZWWebSurface *surface);
 
 #endif

@@ -29,6 +29,7 @@ const events_mod = @import("../events.zig");
 const hitSceneDebugEnabled = debug_env.hitSceneDebugEnabled;
 const inspector_mod = @import("inspector.zig");
 const interaction_drag = @import("../interaction/drag.zig");
+const interaction_semantics = @import("interaction_semantics.zig");
 const logDebugNodeSummary = cx_hit_target.logDebugNodeSummary;
 const resolveInteractionTarget = cx_hit_target.resolveInteractionTarget;
 const shouldPreserveFocusForOverlayPointerTarget = cx_hit_target.shouldPreserveFocusForOverlayPointerTarget;
@@ -293,8 +294,27 @@ pub fn handleMouseMoveEx(self: *Cx, x: f32, y: f32, modifiers: Modifiers) void {
         if (raw_hovered == null and !has_capture) {
             if (self.hovered_handle) |h| {
                 if (self.node_registry.resolve(h, &self.perf)) |prev| {
-                    const r = prev.rectFromWorldOrFallback();
-                    if (r.w > 0 and r.h > 0 and r.contains(x, y)) raw_hovered = prev;
+                    const r = inspector_mod.nodeWorldRect(prev);
+                    if (r.w > 0 and r.h > 0 and r.contains(x, y)) {
+                        var valid = true;
+                        var reached_root = false;
+                        var cur: ?*Node = prev;
+                        while (cur) |anc| : (cur = anc.parent) {
+                            if (anc.pending_free_cx != null or anc.freeing or !interaction_semantics.nodeParticipatesInHitTest(anc)) {
+                                valid = false;
+                                break;
+                            }
+                            if (anc != prev and anc.style.overflow == .hidden) {
+                                const clip_r = inspector_mod.nodeWorldRect(anc);
+                                if (!clip_r.contains(x, y)) {
+                                    valid = false;
+                                    break;
+                                }
+                            }
+                            if (anc == self.root) reached_root = true;
+                        }
+                        if (valid and reached_root) raw_hovered = prev;
+                    }
                 }
             }
         }

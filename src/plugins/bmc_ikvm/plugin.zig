@@ -113,7 +113,7 @@ pub const Plugin = struct {
             .host_api_version = 2,
             .order = 30,
             .dependencies = &dependencies,
-            .icons = .{ .settings = "monitor", .protocol = "monitor", .tab = "monitor" },
+            .icons = .{ .settings = "monitor", .protocol = "kvm_logo", .tab = "kvm_logo" },
             .integration = .{ .ai = true, .transport_loss = true, .retry_after_end = true },
             .connection = .{ .create_kind = .saved_or_temporary, .payload_version = 1, .validate_payload = model.validatePayload, .editor_factory = .{ .context = self, .mount = @import("editor.zig").mountEditor }, .encode = codec.encode, .decode = codec.decode, .migrate = codec.migrate, .credential_references = codec.credentialReferences, .remap_import = codec.remapImport, .probe_factory = .{ .context = self, .begin = beginProbe, .poll = pollProbe, .cancel = cancelProbe } },
             .workspace_kind = model.workspace_kind,

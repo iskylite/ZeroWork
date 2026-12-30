@@ -52,10 +52,14 @@ fn openRegular(root: std.Io.Dir, io: std.Io, path: []const u8) !std.Io.File {
     if ((try file.stat(io)).kind != .file) return error.UnsupportedSkillFile;
     return file;
 }
+const max_skill_md_bytes: u64 = 512 * 1024;
+const max_import_depth: usize = 16;
+
 pub fn readFile(root: std.Io.Dir, io: std.Io, a: std.mem.Allocator, path: []const u8) ![]u8 {
     const file = try openRegular(root, io, path);
     defer file.close(io);
     const stat = try file.stat(io);
+    if (stat.size > max_skill_md_bytes) return error.SkillPackageTooLarge;
     const bytes = try a.alloc(u8, std.math.cast(usize, stat.size) orelse return error.OutOfMemory);
     errdefer a.free(bytes);
     if (try file.readPositionalAll(io, bytes, 0) != bytes.len or (try file.stat(io)).size != bytes.len) return error.SkillSourceChanged;
@@ -63,10 +67,11 @@ pub fn readFile(root: std.Io.Dir, io: std.Io, a: std.mem.Allocator, path: []cons
 }
 /// Copy opaque resources in bounded chunks. Scripts/assets are never decoded,
 /// parsed or included in the model context by importing a skill.
-fn snapshot(dir: std.Io.Dir, destination: std.Io.Dir, io: std.Io, name: []const u8, path: []const u8, cancel: ?*@import("provider.zig").CancelToken) !Entry {
+fn snapshot(dir: std.Io.Dir, destination: std.Io.Dir, io: std.Io, name: []const u8, path: []const u8, max_bytes: ?u64, cancel: ?*@import("provider.zig").CancelToken) !Entry {
     const source = try openRegular(dir, io, name);
     defer source.close(io);
     const stat = try source.stat(io);
+    if (max_bytes) |limit| if (stat.size > limit) return error.SkillPackageTooLarge;
     if (std.fs.path.dirname(path)) |parent| try destination.createDirPath(io, parent);
     const out = try destination.createFile(io, path, .{ .exclusive = true, .permissions = @fromBackingInt(0o600) });
     defer out.close(io);
@@ -87,7 +92,8 @@ fn snapshot(dir: std.Io.Dir, destination: std.Io.Dir, io: std.Io, name: []const 
     hash.final(&digest);
     return .{ .path = path, .size = std.math.cast(usize, stat.size) orelse return error.OutOfMemory, .sha256 = digest };
 }
-fn collect(dir: std.Io.Dir, destination: std.Io.Dir, io: std.Io, a: std.mem.Allocator, prefix: []const u8, files: *std.ArrayList(File), diagnostic: ?*Diagnostic, cancel: ?*@import("provider.zig").CancelToken) !void {
+fn collect(dir: std.Io.Dir, destination: std.Io.Dir, io: std.Io, a: std.mem.Allocator, prefix: []const u8, files: *std.ArrayList(File), total_bytes: *u64, depth: usize, diagnostic: ?*Diagnostic, cancel: ?*@import("provider.zig").CancelToken) !void {
+    if (depth > max_import_depth) return error.SkillPackageTooLarge;
     var iterator = dir.iterate();
     while (try iterator.next(io)) |entry| {
         if (cancel) |token| if (token.isCancelled()) return error.Cancelled;
@@ -99,9 +105,12 @@ fn collect(dir: std.Io.Dir, destination: std.Io.Dir, io: std.Io, a: std.mem.Allo
         if (entry.kind == .directory) {
             var child = try dir.openDir(io, entry.name, .{ .iterate = true, .follow_symlinks = false });
             defer child.close(io);
-            try collect(child, destination, io, a, path, files, diagnostic, cancel);
+            try collect(child, destination, io, a, path, files, total_bytes, depth + 1, diagnostic, cancel);
         } else if (entry.kind == .file) {
-            try files.append(a, try snapshot(dir, destination, io, entry.name, path, cancel));
+            const limit: ?u64 = if (std.mem.eql(u8, path, "SKILL.md")) max_skill_md_bytes else null;
+            const entry_file = try snapshot(dir, destination, io, entry.name, path, limit, cancel);
+            total_bytes.* +|= entry_file.size;
+            try files.append(a, entry_file);
         } else return error.UnsupportedSkillFile;
     }
 }
@@ -181,12 +190,13 @@ pub fn importLocalCancellable(a: std.mem.Allocator, io: std.Io, data: std.Io.Dir
         var dir = try std.Io.Dir.cwd().openDir(io, std.fs.path.dirname(source).?, .{ .follow_symlinks = false, .iterate = true });
         defer dir.close(io);
         if (diagnostic) |d| d.set("SKILL.md");
-        try files.append(owned, try snapshot(dir, destination, io, "SKILL.md", "SKILL.md", cancel));
+        try files.append(owned, try snapshot(dir, destination, io, "SKILL.md", "SKILL.md", max_skill_md_bytes, cancel));
         // A file import has no implied access to adjacent resources.
     } else {
         var dir = try std.Io.Dir.cwd().openDir(io, source, .{ .follow_symlinks = false, .iterate = true });
         defer dir.close(io);
-        try collect(dir, destination, io, owned, "", &files, diagnostic, cancel);
+        var imported_bytes: u64 = 0;
+        try collect(dir, destination, io, owned, "", &files, &imported_bytes, 0, diagnostic, cancel);
     }
     std.mem.sort(File, files.items, {}, struct {
         fn less(_: void, x: File, y: File) bool {

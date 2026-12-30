@@ -7,6 +7,8 @@ const ssh = @import("session.zig");
 const identity = @import("../../host/identity.zig");
 const operation = @import("../../host/operation.zig");
 const clock = @import("../../platform/realtime.zig");
+const Wakeup = @import("../../platform/wakeup.zig").Wakeup;
+const UnfairMutex = @import("../../host/unfair_mutex.zig").UnfairMutex;
 const c = @import("generated_ssh_session");
 
 pub const OperationKey = operation.OperationKey;
@@ -144,12 +146,12 @@ const Work = struct {
     finished: bool = false,
 };
 const Mutex = struct {
-    locked: std.atomic.Value(bool) = .init(false),
+    inner: UnfairMutex = .unlocked,
     fn lock(self: *Mutex) void {
-        while (self.locked.swap(true, .acquire)) std.atomic.spinLoopHint();
+        self.inner.lock();
     }
     fn unlock(self: *Mutex) void {
-        self.locked.store(false, .release);
+        self.inner.unlock();
     }
 };
 
@@ -158,6 +160,7 @@ pub const Service = struct {
     endpoint: EndpointRef,
     connector: Connector,
     mutex: Mutex = .{},
+    wakeup: Wakeup,
     works: std.ArrayList(*Work) = .empty,
     results: std.ArrayList(OwnedResult) = .empty,
     closing: std.atomic.Value(bool) = .init(false),
@@ -176,7 +179,9 @@ pub const Service = struct {
         try validateKey(endpoint, connector.key, false);
         const self = try allocator.create(Service);
         errdefer allocator.destroy(self);
-        self.* = .{ .allocator = allocator, .endpoint = endpoint, .connector = connector };
+        var wakeup = try Wakeup.init();
+        errdefer wakeup.deinit();
+        self.* = .{ .allocator = allocator, .endpoint = endpoint, .connector = connector, .wakeup = wakeup };
         try self.works.ensureTotalCapacity(allocator, request_limit);
         errdefer self.works.deinit(allocator);
         try self.results.ensureTotalCapacity(allocator, 32);
@@ -211,6 +216,7 @@ pub const Service = struct {
         if (self.works.items.len >= request_limit) return error.QueueFull;
         for (self.works.items) |previous| if (previous.key.eql(key)) return error.DuplicateOperation;
         self.works.appendAssumeCapacity(work);
+        self.wakeup.notify();
     }
 
     pub fn cancel(self: *Service, key: OperationKey) bool {
@@ -218,6 +224,7 @@ pub const Service = struct {
         defer self.mutex.unlock();
         for (self.works.items) |work| if (work.key.eql(key) and !work.finished) {
             work.cancelled.store(true, .release);
+            self.wakeup.notify();
             return true;
         };
         return false;
@@ -237,11 +244,13 @@ pub const Service = struct {
                 break;
             };
         }
+        self.wakeup.notify();
         return result;
     }
 
     pub fn requestClose(self: *Service) void {
         self.closing.store(true, .release);
+        self.wakeup.notify();
     }
 
     pub fn closeReceipt(self: *const Service) ReleaseReceipt {
@@ -261,6 +270,7 @@ pub const Service = struct {
             self.allocator.destroy(work);
         }
         self.works.deinit(self.allocator);
+        self.wakeup.deinit();
         self.allocator.destroy(self);
     }
 
@@ -327,10 +337,26 @@ pub const Service = struct {
                 };
                 result.value.cleanup = context.cleanup;
                 self.publishFinal(work, result);
-            } else pause(-1);
+            } else if (os_probe != null) {
+                self.waitSession(session, 10);
+            } else {
+                self.wakeup.wait(-1, false, -1);
+            }
         }
         self.drainCancelled();
         self.finishClose();
+    }
+
+    fn waitSession(self: *Service, session: *const ssh.Session, timeout_ms: c_int) void {
+        const dirs = if (session.handle) |h| c.zw_libssh2_session_block_directions(h) else 0;
+        const events: c_short = (if ((dirs & 1) != 0) @as(c_short, std.c.POLL.IN) else 0) |
+            (if ((dirs & 2) != 0) @as(c_short, std.c.POLL.OUT) else 0);
+        var fds = [_]std.c.pollfd{
+            .{ .fd = self.wakeup.read_fd, .events = std.c.POLL.IN, .revents = 0 },
+            .{ .fd = session.socket_fd, .events = if (events != 0) events else std.c.POLL.IN, .revents = 0 },
+        };
+        _ = std.c.poll(&fds, if (session.socket_fd >= 0) 2 else 1, timeout_ms);
+        if (fds[0].revents != 0) self.wakeup.drain();
     }
 
     fn publishFinal(self: *Service, work: *Work, result: OwnedResult) void {
@@ -351,7 +377,7 @@ pub const Service = struct {
             self.mutex.unlock();
             if (work.cancelled.load(.acquire) or self.closing.load(.acquire)) return error.Cancelled;
             if (clock.monotonicNs() >= work.deadline) return error.Timeout;
-            pause(-1);
+            self.wakeup.wait(-1, false, 50);
         }
     }
 
@@ -424,7 +450,7 @@ const Context = struct {
                     self.service.closing.store(true, .release);
                     return error.Timeout;
                 }
-                pause(self.service.session.?.socket_fd);
+                self.service.waitSession(&self.service.session.?, 50);
                 continue;
             };
         }
@@ -445,7 +471,7 @@ const Context = struct {
                 c.zw_libssh2_session_abort_io(session.handle.?, session.socket_fd);
                 self.service.closing.store(true, .release);
             }
-            pause(self.service.session.?.socket_fd);
+            self.service.waitSession(&self.service.session.?, 50);
         }
     }
     fn canonical(self: *Context, allocator: std.mem.Allocator, path: [:0]const u8) ![:0]u8 {

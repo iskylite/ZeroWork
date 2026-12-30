@@ -160,15 +160,15 @@ test "quick connect native saved prototype geometry and keyboard submit use capt
     try part(view.primary, view.chrome, 432, 238, 72, 28);
     const row = view.scroll.content.children.items[0];
     try near(42, row.globalRect().h);
+    try std.testing.expectEqual(owner_a, view.selected.?);
     const pieces = row.children.items[row.children.items.len - 1].children.items;
     try part(pieces[0], row, 10, 11, 20, 20);
-    try part(pieces[1], row, 38, 4, 386, 34);
-    try part(pieces[1].children.items[0], row, 38, 4, 386, 18);
-    try part(pieces[1].children.items[1], row, 38, 22, 386, 16);
-    try part(pieces[2], row, 432, 9, 46, 24);
+    try part(pieces[1], row, 38, 4, 362, 34);
+    try part(pieces[1].children.items[0], row, 38, 4, 362, 18);
+    try part(pieces[1].children.items[1], row, 38, 22, 362, 16);
+    try part(pieces[2], row, 408, 9, 46, 24);
+    try part(pieces[3], row, 462, 13, 16, 16);
     try std.testing.expect(pieces[1].children.items[1].getText().?.use_monospace_font);
-    h.key(.down);
-    try std.testing.expectEqual(owner_a, view.selected.?);
     h.key(.@"return");
     h.key(.@"return");
     try std.testing.expectEqual(@as(usize, 1), probe.saved_count);
@@ -190,38 +190,38 @@ test "quick connect two matches use the compact panel and keep the profile actio
     try std.testing.expectEqual(@as(usize, 1), probe.profile_count);
     try std.testing.expectEqual(@as(usize, 0), probe.saved_count);
 }
-test "quick connect empty query waits for arrow selection and disables submit until selected" {
+test "quick connect empty query highlights first result for immediate Enter and wraps with arrows" {
     var probe: Probe = .{};
     const h = try H.init(&probe);
     defer h.deinit();
     const view = h.view;
-    try std.testing.expect(view.selected == null);
-    try std.testing.expect(view.disabled.peek());
-    h.key(.@"return");
-    h.click(view.primary);
-    try std.testing.expectEqual(@as(usize, 0), probe.saved_count);
-    try std.testing.expect(view.isOpen());
-
-    h.key(.down);
     try std.testing.expectEqual(owner_a, view.selected.?);
     try std.testing.expect(!view.disabled.peek());
+
+    h.key(.down);
+    try std.testing.expectEqual(owner_b, view.selected.?);
+    h.key(.up);
+    try std.testing.expectEqual(owner_a, view.selected.?);
     h.key(.up);
     try std.testing.expectEqual(assets[2].owner, view.selected.?);
 
     h.query("DB");
     try std.testing.expectEqual(owner_a, view.selected.?);
     h.query("");
-    try std.testing.expect(view.selected == null);
-    try std.testing.expect(view.disabled.peek());
+    try std.testing.expectEqual(owner_a, view.selected.?);
+    try std.testing.expect(!view.disabled.peek());
     h.key(.up);
     try std.testing.expectEqual(assets[2].owner, view.selected.?);
-    try std.testing.expect(!view.disabled.peek());
 
     view.hide();
     try view.show();
     h.frames();
-    try std.testing.expect(view.selected == null);
-    try std.testing.expect(view.disabled.peek());
+    try std.testing.expectEqual(owner_a, view.selected.?);
+    try std.testing.expect(!view.disabled.peek());
+    h.key(.@"return");
+    try std.testing.expectEqual(@as(usize, 1), probe.saved_count);
+    try std.testing.expectEqual(owner_a, probe.owner.?);
+    try std.testing.expect(!view.isOpen());
 }
 test "quick connect native invalid raw port remains editable and corrected fields submit structured IPv6" {
     var probe: Probe = .{};
@@ -424,6 +424,7 @@ test "quick connect initial empty state distinguishes absent saved hosts from fa
 }
 
 test "quick connect native local search keyboard click and empty registry" {
+    const session_icon = @import("ui/session_icon.zig");
     var probe: Probe = .{};
     const h = try H.init(&probe);
     defer h.deinit();
@@ -431,8 +432,9 @@ test "quick connect native local search keyboard click and empty registry" {
     try h.view.show();
     h.frames();
     try std.testing.expect(h.view.local_matches);
-    h.key(.down);
     try std.testing.expect(h.view.local_selected);
+    try std.testing.expectEqual(session_icon.resolve(.local).icon_id.?, find(h.view.chrome, "quick.local.icon").?.getIcon().?.icon_id);
+    try std.testing.expectEqual(ui.Color.WHITE, find(h.view.chrome, "quick.local.icon").?.getIcon().?.tint);
     h.key(.down);
     try std.testing.expect(!h.view.local_selected);
     try std.testing.expectEqual(owner_a, h.view.selected.?);
@@ -460,4 +462,31 @@ test "quick connect native local search keyboard click and empty registry" {
     h.frames();
     try std.testing.expectEqual(@as(usize, 5), probe.local_count);
     try std.testing.expect(!h.view.isOpen());
+}
+
+test "quick connect refreshes host icons when cached OS changes within same revision" {
+    const session_icon = @import("ui/session_icon.zig");
+    var probe: Probe = .{};
+    const h = try H.init(&probe);
+    defer h.deinit();
+    const initial = [_]V.SavedAsset{
+        .{ .owner = owner_a, .name = "Kylin-Node", .host = "10.17.50.193", .user = "root", .os = .unknown, .icon = session_icon.forHost(.{}, "ssh", .unknown) },
+        .{ .owner = owner_b, .name = "Web-Admin", .host = "web.local", .user = "", .icon = ui.icons.globe },
+    };
+    try h.view.update(10, &initial);
+    h.frames();
+    try std.testing.expectEqual(@as(usize, 2), h.view.row_icons.items.len);
+    try std.testing.expectEqual(session_icon.forHost(.{}, "ssh", .unknown).icon_id.?, h.view.row_icons.items[0].getIcon().?.icon_id);
+    try std.testing.expectEqual(ui.Color.WHITE, h.view.row_icons.items[0].getIcon().?.tint);
+    try std.testing.expectEqual(session_icon.browserInk(), h.view.row_icons.items[1].getIcon().?.tint);
+
+    // OS discovery updates cached OS without bumping registry revision.
+    const discovered = [_]V.SavedAsset{
+        .{ .owner = owner_a, .name = "Kylin-Node", .host = "10.17.50.193", .user = "root", .os = .kylin, .icon = session_icon.forHost(.{}, "ssh", .kylin) },
+        .{ .owner = owner_b, .name = "Web-Admin", .host = "web.local", .user = "", .icon = ui.icons.globe },
+    };
+    try h.view.update(10, &discovered);
+    h.frames();
+    try std.testing.expectEqual(session_icon.forHost(.{}, "ssh", .kylin).icon_id.?, h.view.row_icons.items[0].getIcon().?.icon_id);
+    try std.testing.expectEqual(ui.Color.WHITE, h.view.row_icons.items[0].getIcon().?.tint);
 }

@@ -27,7 +27,7 @@ pub const Caption = struct {
 
 fn measure(cx: *ui.Cx, text: []const u8) f32 {
     // The layout engine snaps fractional advances to device pixels.
-    return @ceil(cx.text.measureTextWidth(text, 13, 500, false)) + 1;
+    return @ceil(cx.text.measureTextWidth(text, 12, 500, false)) + 1;
 }
 
 fn fit(cx: *ui.Cx, out: *[96]u8, caption: []const u8, name_len: usize, room: f32) []const u8 {
@@ -52,9 +52,9 @@ test "pane caption keeps the session number and restores full names at larger wi
     var buf: [96]u8 = undefined;
     const name = "ScaleX40-VM01";
     const full = name ++ " #1";
-    const title = try ui.text(cx, full, .{ .font_size = 13, .font_weight = 500 });
+    const title = try ui.text(cx, full, .{ .font_size = 12, .font_weight = 500 });
     defer cx.destroyDetached(title);
-    const path = try ui.text(cx, "/root", .{ .font_size = 13 });
+    const path = try ui.text(cx, "/root", .{ .font_size = 12 });
     defer cx.destroyDetached(path);
     var caption: Caption = .{};
     try std.testing.expect(try caption.sync(cx, title, path, full, name.len, 50));

@@ -79,6 +79,8 @@ pub const SettingsHost = struct {
     navigation: ?*ui.Node = null,
     header_title: ?*ui.Node = null,
     header_icon: ?*ui.Node = null,
+    header_accessory: ?*ui.Node = null,
+    logo_textures: [3]?u32 = .{ null, null, null },
     /// Right content column (rebuilt on page switch / save / discard).
     content: *ui.Node = undefined,
     open: bool = false,
@@ -102,7 +104,7 @@ pub const SettingsHost = struct {
     mounted_filtered: bool = false,
     mounted_theme_library_open: bool = false,
     mounted_plugin_preview: ?@import("../config/plugin_page.zig").PreviewKind = null,
-    search_scroll_offsets: [13]f32 = @splat(0),
+    search_scroll_offsets: [settings_pages_mod.pages.len]f32 = @splat(0),
     plugin_preview_scroll_offsets: [2][7]f32 = @splat(@splat(0)),
     focus_return: ?*ui.Node = null,
     decision_open: ?*ui.Signal(bool) = null,
@@ -155,6 +157,8 @@ pub const SettingsHost = struct {
     /// this State/Registry with the instantaneous status theme transaction.
     on_appearance_publish: ?*const fn (*SettingsHost) void = null,
     on_material_preview: ?*const fn (*SettingsHost, bool) void = null,
+    system_integration_feedback: [256]u8 = @splat(0),
+    system_integration_feedback_len: usize = 0,
 
     const settings_pages_mod = @import("../config/settings_pages.zig");
     const settings_values_mod = @import("../config/settings_values.zig");
@@ -186,7 +190,7 @@ pub const SettingsHost = struct {
     }
     pub fn fontStatus(raw: *anyopaque) @import("../config/appearance_ui_context.zig").FontStatus {
         const self: *SettingsHost = @ptrCast(@alignCast(raw));
-        return .{ .family_id = if (self.font_result) |font| font.family_id else 0, .actual_family = if (self.font_result) |font| font.actual_family else "", .cell_width = if (self.font_result) |font| font.cell_width else 0, .fallback = if (self.font_result) |font| font.fallback_reason != null else false, .problem = if (self.font_problem) |problem| @import("../config/appearance_font.zig").problemMessage(problem) else null };
+        return .{ .family_id = if (self.font_result) |font| font.family_id else 0, .actual_family = if (self.font_result) |font| font.actual_family else "", .cell_width = if (self.font_result) |font| font.cell_width else 0, .ascent = if (self.font_result) |font| font.ascent else 0, .descent = if (self.font_result) |font| font.descent else 0, .fallback = if (self.font_result) |font| font.fallback_reason != null else false, .problem = if (self.font_problem) |problem| @import("../config/appearance_font.zig").problemMessage(problem) else null };
     }
     pub fn validateFont(self: *SettingsHost) void {
         const registry = Deps.processState().font_registry orelse {
@@ -740,7 +744,7 @@ pub const SettingsHost = struct {
     // Save against the mounted view, not the already changed search/page state.
     // A short preview or empty search must not replace the list's reading position.
     pub fn mountedScrollOffset(self: *SettingsHost) *f32 {
-        if (self.mounted_page_index == 0 and self.mounted_theme_library_open and !self.mounted_filtered) return &self.controller.theme_library.scroll;
+        if (self.mounted_page_index == settings_pages_mod.themes_index and self.mounted_theme_library_open and !self.mounted_filtered) return &self.controller.theme_library.scroll;
         if (self.mounted_plugin_preview) |preview| return &self.plugin_preview_scroll_offsets[@intFromBool(self.mounted_filtered)][@backingInt(preview)];
         if (self.mounted_filtered) return &self.search_scroll_offsets[self.mounted_page_index];
         return &self.controller.scroll_offsets[self.mounted_page_index];
@@ -968,6 +972,7 @@ pub const SettingsHost = struct {
                 if (tab.archived) continue;
                 tab.terminal.?.setLetterSpacing(setting.letter_spacing);
                 tab.terminal.?.setTypographyFamily(setting.font_size, setting.line_height, font.weight, font.actual_family, font.family_id) catch {};
+                tab.terminal.?.setFontVerticalMetrics(font.ascent, font.descent);
                 tab.terminal.?.setCursorStyle(if (std.mem.eql(u8, setting.cursor_style, "bar")) .bar else if (std.mem.eql(u8, setting.cursor_style, "underline")) .underline else .block);
                 tab.terminal.?.setInputLineHighlight(setting.input_line_highlight) catch {};
                 // Keep the live terminal behavior in sync with the saved
@@ -1239,6 +1244,32 @@ pub const SettingsHost = struct {
         }
     }
 
+    pub fn openSettingsPage(self: *SettingsHost, index: usize) void {
+        if (self.busy()) return;
+        if (!self.open) self.toggle();
+        if (!self.open) return;
+        if (self.appearance_context.preview_active) self.setMaterialPreview(false);
+        if (self.controller.model.page_index == index and self.controller.search_query.len == 0) {
+            self.cx.requestRedraw();
+            return;
+        }
+        self.selectPage(index);
+        self.pending_rebuild = true;
+        self.cx.requestRedraw();
+    }
+
+    pub fn loadLogoTextures(self: *SettingsHost) void {
+        const app = self.app_runtime orelse return;
+        const assets = @import("app_icon_assets");
+        const bytes = [3][]const u8{ assets.transparent, assets.light, assets.dark };
+        for (bytes, 0..) |png, i| {
+            if (self.logo_textures[i] != null) continue;
+            var decoded = @import("../config/background_asset.zig").decode(self.allocator, png, .{}) catch continue;
+            defer decoded.deinit(self.allocator);
+            self.logo_textures[i] = app.renderer.image_renderer.loadTexture(decoded.width, decoded.height, decoded.pixels) catch null;
+        }
+    }
+
     pub fn rebuildNav(self: *SettingsHost) !void {
         if (self.nav_scope) |old| old.dispose();
         self.nav_scope = null;
@@ -1250,10 +1281,53 @@ pub const SettingsHost = struct {
         const nav_scope = try self.scope.childScope();
         self.nav_scope = nav_scope;
         const current = self.controller.model.page_index;
+        const searching = std.mem.trim(u8, self.controller.search_query, " \t\r\n").len != 0;
+        if (self.header_title) |title_node| {
+            title_node.setTextContent(self.cx.allocator, if (searching) "搜索结果" else settings_pages_mod.pages[current].name) catch {};
+            title_node.setTextColor(@import("../ui/app_theme.zig").current().fg_1);
+        }
         const settings_styles = @import("../config/settings_styles.zig");
-        const icons = [_]ui.SvgAsset{ ui.icons.palette, ui.icons.terminal, ui.icons.keyboard, ui.icons.network, ui.icons.arrow_down_up, ui.icons.sparkles, ui.icons.get("messages-square").?, ui.icons.get("users").?, ui.icons.get("layers").?, ui.icons.plug, ui.icons.bell, ui.icons.database, ui.icons.refresh_cw };
+        const icons = [_]ui.SvgAsset{
+            ui.icons.settings, // 0 通用
+            ui.icons.get("app-window") orelse ui.icons.palette, // 1 界面
+            ui.icons.palette, // 2 主题
+            ui.icons.terminal, // 3 终端
+            ui.icons.get("notebook") orelse ui.icons.file_text, // 4 笔记
+            ui.icons.keyboard, // 5 快捷键
+            ui.icons.network, // 6 SSH 与网络
+            ui.icons.arrow_down_up, // 7 文件传输
+            ui.icons.sparkles, // 8 AI 模型
+            ui.icons.get("messages-square") orelse ui.icons.sparkles, // 9 AI 助手
+            ui.icons.get("users") orelse ui.icons.sparkles, // 10 AI 编排
+            ui.icons.get("layers") orelse ui.icons.sparkles, // 11 技能与 MCP
+            ui.icons.plug, // 12 协议插件
+            ui.icons.bell, // 13 通知
+            ui.icons.database, // 14 数据与日志
+        };
+        const test_ids = [_][]const u8{
+            "settings.nav.general",
+            "settings.nav.interface",
+            "settings.nav.themes",
+            "settings.nav.terminal",
+            "settings.nav.notes",
+            "settings.nav.keys",
+            "settings.nav.ssh",
+            "settings.nav.transfer",
+            "settings.nav.ai.models",
+            "settings.nav.ai",
+            "settings.nav.ai.children",
+            "settings.nav.ai.context",
+            "settings.nav.plugins",
+            "settings.nav.notifications",
+            "settings.nav.data",
+        };
+        const group_breaks = [_]usize{ 1, 3, 6, 8, 12, 13 };
         for (settings_pages_mod.pages, 0..) |page, index| {
-            const selected = index == current;
+            for (group_breaks) |brk| if (index == brk) {
+                const spacer_node = try ui.box(self.cx, .{ .width = .fill(), .height = .{ .px = 10 }, .flex_shrink = 0, .hit_behavior = .pass_through }, .{});
+                try self.nav_list.appendChild(self.cx.allocator, spacer_node);
+            };
+            const selected = !searching and index == current;
             const click = try self.cx.allocator.create(SettingsNavClick);
             click.* = .{ .host = self, .page_index = index };
             try nav_scope.onCleanup(SettingsNavClick, click, SettingsNavClick.cleanup);
@@ -1261,10 +1335,20 @@ pub const SettingsHost = struct {
             const btn = try ui.widgets.Button(.{ .a11y_label = page.name, .variant = .ghost, .disabled = self.controller.state() == .saving, .on_click = self.cx.on(SettingsNavClick, click, SettingsNavClick.activate), .base_style = recipe, .hover_style = settings_styles.navigationHover(selected), .pressed_style = settings_styles.navigationHover(selected) }).mount(nav_scope, self.cx);
             btn.setStyleInline(self.cx.allocator, recipe);
             if (btn.behavior.interaction.a11y) |*attrs| attrs.selected = selected;
+            const badge = try ui.box(self.cx, .{
+                .width = .{ .px = 20 },
+                .height = .{ .px = 20 },
+                .border = .{ .radius = 5.5 },
+                .background = settings_styles.navBadgeColor(index),
+                .align_items = .center,
+                .justify = .center,
+                .flex_shrink = 0,
+                .hit_behavior = .pass_through,
+            }, .{});
+            try badge.appendChild(self.cx.allocator, try ui.iconTint(self.cx, icons[index], ui.Color.WHITE, .{ .width = .{ .px = 12 }, .height = .{ .px = 12 }, .flex_shrink = 0 }));
+            try btn.appendChild(self.cx.allocator, badge);
             const ink = settings_styles.navigationInk(selected);
-            try btn.appendChild(self.cx.allocator, try ui.iconTint(self.cx, icons[index], ink, .{ .width = .{ .px = 15 }, .height = .{ .px = 15 }, .flex_shrink = 0 }));
-            try btn.appendChild(self.cx.allocator, try ui.text(self.cx, page.name, .{ .font_size = 12, .font_weight = if (selected) @as(u16, 600) else 450, .color = ink }));
-            const test_ids = [_][]const u8{ "settings.nav.appearance", "settings.nav.terminal", "settings.nav.keys", "settings.nav.ssh", "settings.nav.transfer", "settings.nav.ai.models", "settings.nav.ai", "settings.nav.ai.children", "settings.nav.ai.context", "settings.nav.plugins", "settings.nav.notifications", "settings.nav.data", "settings.nav.updates" };
+            try btn.appendChild(self.cx.allocator, try ui.text(self.cx, page.name, .{ .font_size = 12.5, .font_weight = if (selected) @as(u16, 600) else 450, .color = ink }));
             btn.meta.ownership.meta.test_id = test_ids[index];
             try self.nav_list.appendChild(self.cx.allocator, btn);
         }
@@ -1272,6 +1356,7 @@ pub const SettingsHost = struct {
 
     pub fn contentOwnsFocus(self: *SettingsHost, focused: *ui.Node) bool {
         if (focused.isDescendantOf(self.content)) return true;
+        if (self.header_accessory) |acc| if (focused.isDescendantOf(acc)) return true;
         for (self.picker_nodes.items) |picker| if (focused.isDescendantOf(picker)) return true;
         if (self.picker) |picker| if (focused.isDescendantOf(picker)) return true;
         const content_scope = self.content_scope orelse return false;
@@ -1317,6 +1402,13 @@ pub const SettingsHost = struct {
             self.cx.detachChild(self.content, child);
             self.cx.destroyDetached(child);
         }
+        if (self.header_accessory) |acc| {
+            while (acc.children.items.len > 0) {
+                const child = acc.children.items[acc.children.items.len - 1];
+                self.cx.detachChild(acc, child);
+                self.cx.destroyDetached(child);
+            }
+        }
         const page_scope = try self.scope.childScope();
         self.content_scope = page_scope;
         self.content.style.padding = ui.Padding.ZERO;
@@ -1326,6 +1418,7 @@ pub const SettingsHost = struct {
                 .width = .{ .px = @max(1, @min(@import("../ui/v3_geometry.zig").settings_width, self.cx.viewport.width - 32)) },
             });
         }
+        self.loadLogoTextures();
         const view = try settings_content_view.mountPage(self.cx, page_scope, &self.controller, .{
             .context = @ptrCast(self),
             .changed = contentChanged,
@@ -1343,12 +1436,16 @@ pub const SettingsHost = struct {
             .authorization_feedback = notificationAuthorizationFeedback,
             .keybindings = &self.controller.model.value.keys,
             .appearance = if (self.appearance_initialized) &self.appearance_context else null,
+            .app_icon_textures = self.logo_textures,
+            .header_accessory = self.header_accessory,
+            .update_snapshot = readUpdateSnapshot,
+            .system_integration_snapshot = readSystemIntegrationSnapshot,
         });
         self.mounted_page = view;
         self.mounted_page_index = self.controller.model.page_index;
         self.mounted_filtered = self.controller.search_query.len != 0;
-        self.mounted_theme_library_open = self.mounted_page_index == 0 and self.controller.theme_library.open;
-        self.mounted_plugin_preview = if (self.mounted_page_index == 9) self.controller.plugin_page.preview_kind else null;
+        self.mounted_theme_library_open = self.mounted_page_index == settings_pages_mod.themes_index and self.controller.theme_library.open;
+        self.mounted_plugin_preview = if (self.mounted_page_index == settings_pages_mod.plugins_index) self.controller.plugin_page.preview_kind else null;
         self.restore_scroll = true;
         try self.content.appendChild(self.allocator, view.root);
         if (focus) |snapshot| _ = view.restoreFocus(snapshot);
@@ -1510,12 +1607,72 @@ pub const SettingsHost = struct {
         self.cx.requestRedraw();
     }
 
+    pub fn readUpdateSnapshot(raw: *anyopaque) settings_content_view.UpdateSnapshot {
+        const self: *SettingsHost = @ptrCast(@alignCast(raw));
+        const client = @import("../update/client.zig");
+        const SnapshotBuf = struct {
+            var status: client.Status = .{};
+            var reason: [512]u8 = @splat(0);
+        };
+        const Native = struct {
+            extern fn zw_update_summary() [*:0]const u8;
+            extern fn zw_update_last_check() [*:0]const u8;
+            extern fn zw_update_current_version() [*:0]const u8;
+        };
+        client.zw_update_status(&SnapshotBuf.status);
+        @memset(&SnapshotBuf.reason, 0);
+        const can_install = client.zw_update_can_install(&SnapshotBuf.reason, SnapshotBuf.reason.len) != 0;
+        var draining: usize = 0;
+        if (Deps.processState().windows) |process| if (process.updater) |updater| {
+            if (!updater.coordinator.intent) draining = updater.coordinator.draining();
+        };
+        _ = self;
+        return .{
+            .state = SnapshotBuf.status.state,
+            .received = SnapshotBuf.status.received,
+            .expected = SnapshotBuf.status.expected,
+            .failure_stage = SnapshotBuf.status.failure_stage,
+            .can_install = can_install,
+            .manual_reason = std.mem.sliceTo(&SnapshotBuf.reason, 0),
+            .version = SnapshotBuf.status.versionText(),
+            .message = std.mem.span(Native.zw_update_summary()),
+            .notes = SnapshotBuf.status.notesText(),
+            .last_check = std.mem.span(Native.zw_update_last_check()),
+            .current_version = std.mem.span(Native.zw_update_current_version()),
+            .version_metadata = @import("application_options").version_metadata,
+            .draining = draining,
+        };
+    }
+
     pub fn contentAction(raw: *anyopaque, action: settings_content_view.Action) void {
         const self: *SettingsHost = @ptrCast(@alignCast(raw));
         switch (action) {
             .check_updates => {
                 if (Deps.processState().windows) |process| if (process.updater) |updater| if (self.application_host) |host| {
                     updater.openFromWindow(host.window_id);
+                    return;
+                };
+                @import("../update/client.zig").zw_update_open();
+                return;
+            },
+            .check_updates_inline => {
+                @import("../update/client.zig").zw_update_command(8);
+                self.cx.requestRedraw();
+                return;
+            },
+            .download_update => {
+                @import("../update/client.zig").zw_update_command(2);
+                self.cx.requestRedraw();
+                return;
+            },
+            .cancel_update_download => {
+                @import("../update/client.zig").zw_update_command(3);
+                self.cx.requestRedraw();
+                return;
+            },
+            .install_update => {
+                if (Deps.processState().windows) |process| if (process.updater) |updater| if (self.application_host) |host| {
+                    updater.installFromWindow(host.window_id);
                     return;
                 };
                 @import("../update/client.zig").zw_update_open();
@@ -1572,10 +1729,99 @@ pub const SettingsHost = struct {
                 self.showDecision(if (action == .credential_local) .credential_local else .credential_keychain) catch |err| self.refresh(@errorName(err));
                 return;
             },
+            .set_default_markdown => {
+                const sys = @import("../platform/system_integration.zig");
+                if (!sys.isBundledApp()) {
+                    self.setSystemFeedback("请从 /Applications/ZeroWork.app 启动后再设置默认打开应用。");
+                } else if (sys.setDefaultMarkdownApp()) {
+                    self.setSystemFeedback("已将 ZeroWork 设为 Markdown 文档默认打开应用。");
+                } else {
+                    self.setSystemFeedback("设置默认应用失败，可在访达「显示简介 → 打开方式」中手动更改。");
+                }
+                self.pending_rebuild = true;
+                self.cx.requestRedraw();
+                return;
+            },
+            .refresh_system_services => {
+                const sys = @import("../platform/system_integration.zig");
+                _ = sys.refreshServices();
+                self.setSystemFeedback("已向系统重新注册应用并刷新访达服务菜单。");
+                self.pending_rebuild = true;
+                self.cx.requestRedraw();
+                return;
+            },
+            .open_services_settings => {
+                const sys = @import("../platform/system_integration.zig");
+                if (sys.openServicesSettings()) {
+                    self.setSystemFeedback("已打开系统键盘设置，请在「键盘快捷键 → 服务」中确认勾选。");
+                } else {
+                    self.setSystemFeedback("无法打开系统设置，请手动前往「系统设置 → 键盘 → 键盘快捷键 → 服务」。");
+                }
+                self.pending_rebuild = true;
+                self.cx.requestRedraw();
+                return;
+            },
+            .install_cli_tool => {
+                const sys = @import("../platform/system_integration.zig");
+                var buf: [1024]u8 = undefined;
+                if (sys.installCli(&buf)) |installed| {
+                    var msg_buf: [256]u8 = undefined;
+                    const msg = if (std.mem.indexOf(u8, installed, "/.local/bin/") != null)
+                        std.fmt.bufPrint(&msg_buf, "已安装：{s}（请确认 ~/.local/bin 已加入 PATH）。", .{installed}) catch "已安装命令行工具 zw。"
+                    else
+                        std.fmt.bufPrint(&msg_buf, "已安装命令行工具：{s}", .{installed}) catch "已安装命令行工具 zw。";
+                    self.setSystemFeedback(msg);
+                } else {
+                    self.setSystemFeedback("无法安装命令行工具 zw，请检查 /usr/local/bin 或 ~/.local/bin 权限。");
+                }
+                self.pending_rebuild = true;
+                self.cx.requestRedraw();
+                return;
+            },
+            .uninstall_cli_tool => {
+                const sys = @import("../platform/system_integration.zig");
+                if (sys.uninstallCli()) {
+                    self.setSystemFeedback("已卸载命令行工具 zw，后续启动不会自动重新安装。");
+                } else {
+                    self.setSystemFeedback("卸载 zw 失败，请检查文件权限。");
+                }
+                self.pending_rebuild = true;
+                self.cx.requestRedraw();
+                return;
+            },
         }
         if (action == .save) self.applyRuntimeSettings();
         self.pending_rebuild = true;
         self.cx.requestRedraw();
+    }
+
+    fn setSystemFeedback(self: *SettingsHost, msg: []const u8) void {
+        const len = @min(msg.len, self.system_integration_feedback.len);
+        @memcpy(self.system_integration_feedback[0..len], msg[0..len]);
+        self.system_integration_feedback_len = len;
+    }
+
+    pub fn readSystemIntegrationSnapshot(raw: *anyopaque) settings_content_view.SystemIntegrationSnapshot {
+        const self: *SettingsHost = @ptrCast(@alignCast(raw));
+        const sys = @import("../platform/system_integration.zig");
+        const Buffers = struct {
+            var handler_name: [256]u8 = @splat(0);
+            var cli_path: [1024]u8 = @splat(0);
+        };
+        const md = sys.markdownDefaultStatus(&Buffers.handler_name);
+        const cli = sys.cliStatus(&Buffers.cli_path);
+        const fb: ?[]const u8 = if (self.system_integration_feedback_len != 0)
+            self.system_integration_feedback[0..self.system_integration_feedback_len]
+        else
+            null;
+        return .{
+            .bundled_app = sys.isBundledApp(),
+            .markdown_is_default = md.is_default,
+            .markdown_handler_name = md.handler_name,
+            .cli_installed = cli != null,
+            .cli_path = cli orelse "",
+            .feedback = fb,
+        };
     }
 
     pub fn openNotificationPermission(self: *SettingsHost) !void {
@@ -1991,7 +2237,7 @@ pub const SettingsHost = struct {
     }
     pub fn mountProviders(raw: *anyopaque, cx: *ui.Cx, scope: *ui.Scope) !*ui.Node {
         const self: *SettingsHost = @ptrCast(@alignCast(raw));
-        const providers = try @import("../config/ai_provider_settings.zig").ProviderView.mountWithHooks(cx, scope, &self.controller, .{ .context = raw, .changed = providersChanged, .overlay_owner = self.card orelse self.panel });
+        const providers = try @import("../config/ai_provider_settings.zig").ProviderView.mountWithHooks(cx, scope, &self.controller, .{ .context = raw, .changed = providersChanged, .overlay_owner = self.card orelse self.panel, .header_accessory = self.header_accessory });
         self.providers = providers;
         if (self.pending_ai_problem) |address| {
             self.pending_ai_problem = null;
@@ -2212,6 +2458,14 @@ pub const SettingsHost = struct {
             self.appearance_state.deinit();
             self.registry.deinit();
             if (self.resource_dir) |directory| directory.close(self.io);
+        }
+        if (self.app_runtime) |app| {
+            for (&self.logo_textures) |*slot| {
+                if (slot.*) |id| {
+                    app.renderer.image_renderer.unloadTexture(id);
+                    slot.* = null;
+                }
+            }
         }
         self.picker_nodes.deinit(self.allocator);
         self.navigation_history.reset(self.allocator);

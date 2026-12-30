@@ -1,7 +1,29 @@
 #include "jpeg.h"
 #include <CoreGraphics/CoreGraphics.h>
 #include <ImageIO/ImageIO.h>
+#include <dispatch/dispatch.h>
 #include <limits.h>
+
+static CFDictionaryRef zw_jpeg_options(void) {
+    static CFDictionaryRef options = NULL;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        const void *keys[] = { kCGImageSourceShouldCache };
+        const void *values[] = { kCFBooleanFalse };
+        options = CFDictionaryCreate(NULL, keys, values, 1,
+            &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    });
+    return options;
+}
+
+static CGColorSpaceRef zw_srgb_colorspace(void) {
+    static CGColorSpaceRef colour = NULL;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        colour = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    });
+    return colour;
+}
 
 int zw_rfb_decode_jpeg(const uint8_t *data, size_t size, uint32_t width, uint32_t height,
                        uint8_t *output, size_t output_size) {
@@ -10,14 +32,11 @@ int zw_rfb_decode_jpeg(const uint8_t *data, size_t size, uint32_t width, uint32_
         output_size != (size_t)width * height * 4) return -1;
     CFDataRef bytes = CFDataCreateWithBytesNoCopy(NULL, data, (CFIndex)size, kCFAllocatorNull);
     if (!bytes) return -1;
-    const void *keys[] = { kCGImageSourceShouldCache };
-    const void *values[] = { kCFBooleanFalse };
-    CFDictionaryRef options = CFDictionaryCreate(NULL, keys, values, 1,
-        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFDictionaryRef options = zw_jpeg_options();
     CGImageSourceRef source = CGImageSourceCreateWithData(bytes, options);
     CFDictionaryRef properties = NULL;
     CGImageRef image = NULL;
-    CGColorSpaceRef colour = NULL;
+    CGColorSpaceRef colour = zw_srgb_colorspace();
     CGContextRef context = NULL;
     if (!source || !CGImageSourceGetType(source) ||
         !CFEqual(CGImageSourceGetType(source), CFSTR("public.jpeg")) ||
@@ -32,7 +51,6 @@ int zw_rfb_decode_jpeg(const uint8_t *data, size_t size, uint32_t width, uint32_
         source_width != width || source_height != height) goto cleanup;
     image = CGImageSourceCreateImageAtIndex(source, 0, options);
     if (!image || CGImageGetWidth(image) != width || CGImageGetHeight(image) != height) goto cleanup;
-    colour = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     if (!colour) goto cleanup;
     context = CGBitmapContextCreate(output, width, height, 8, (size_t)width * 4, colour,
         kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
@@ -43,11 +61,9 @@ int zw_rfb_decode_jpeg(const uint8_t *data, size_t size, uint32_t width, uint32_
     result = 0;
 cleanup:
     if (context) CGContextRelease(context);
-    if (colour) CGColorSpaceRelease(colour);
     if (image) CGImageRelease(image);
     if (properties) CFRelease(properties);
     if (source) CFRelease(source);
-    if (options) CFRelease(options);
     CFRelease(bytes);
     return result;
 }

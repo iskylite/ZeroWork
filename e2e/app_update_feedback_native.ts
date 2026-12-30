@@ -29,15 +29,16 @@ const text=async(id:string)=>flat(await h.query(id)).map(n=>n.text??'').join('')
 const cap=(name:string)=>h.screenshot(join(out,name+'.png'));
 try{
  await h.waitForServerReady();await h.resizeWindow(1000,700);
- await route('theme',{theme_name:'dark'});await route('downloading');await visible('update.download.progress');
- assert((await text('update.download.progress')).includes('37%'));
- assert(!(await h.query('update.summary')).some(shown));assert(!(await h.query('update.message')).some(shown));
- const help=await visible('update.help');await h.mouseMove(help.rect.x+help.rect.w/2,help.rect.y+help.rect.h/2);
- await visible('update.help.tooltip');assert((await text('update.help.tooltip')).includes('取消下载'));await cap('download-help');
- await h.mouseMove(1,1);await h.waitFor(async()=>!(await h.query('update.help.tooltip')).some(shown)||null);await cap('download');
- await route('downloading',{received:20200000,expected:20200000});await h.waitFor(async()=> (await text('update.download.progress')).includes('100%')||null);
- await route('downloading',{received:1,expected:0});await h.waitFor(async()=>!(await h.query('update.download.progress')).some(shown)||null);
- checks.push('Live native download shows 37% then 100%; unknown totals do not fabricate a percentage; routine text is hidden behind hover help');
+ await route('theme',{theme_name:'dark'});await route('downloading');await visible('settings.updates.inline_state');
+ assert(!(await h.query('update.modal')).some(shown));
+ assert((await text('settings.updates.badge')).includes('下载中'));
+ assert((await text('settings.updates.inline_state')).includes('37%'));
+ assert((await text('settings.updates.open')).includes('取消'));
+ await cap('download');
+ await route('downloading',{received:20200000,expected:20200000});await h.waitFor(async()=> (await text('settings.updates.inline_state')).includes('100%')||null);
+ await route('downloading',{received:1,expected:0});await h.waitFor(async()=>!(await text('settings.updates.inline_state')).includes('%')||null);
+ await click('settings.close');
+ checks.push('Live native download routes inline in General Settings, shows 37% then 100%; unknown totals do not fabricate a percentage');
  await route('ready');await h.waitFor(async()=> (await text('update.title')).includes('更新已准备好安装')||null);await cap('ready');await click('update.cancel');
  await click('workspace.empty.local');await visible('terminal.surface');await click('ai.strip');await visible('ai.prompt');await click('ai.prompt');await h.type_('UNSENT_DRAFT_FOR_UPDATE');
  await h.waitFor(async()=> (await route()).draft_reason!==null||null);

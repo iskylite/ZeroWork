@@ -16,6 +16,7 @@ pub const Timeline = struct {
     };
     allocator: std.mem.Allocator,
     events: std.ArrayList(Event) = .empty,
+    events_head: usize = 0,
     max_events: usize,
     max_bytes: usize,
     bytes: usize = 0,
@@ -61,8 +62,12 @@ pub const Timeline = struct {
         return .{ .allocator = allocator, .max_events = max_events, .max_bytes = max_bytes };
     }
 
+    pub fn eventSlice(self: *const Timeline) []const Event {
+        return self.events.items[self.events_head..];
+    }
+
     pub fn deinit(self: *Timeline) void {
-        for (self.events.items) |event| {
+        for (self.eventSlice()) |event| {
             event.storage.release();
         }
         self.events.deinit(self.allocator);
@@ -153,7 +158,7 @@ pub const Timeline = struct {
         self.lock();
         defer self.mutex.unlock();
         try self.events.ensureUnusedCapacity(self.allocator, 1);
-        while (self.events.items.len >= self.max_events or self.bytes + bytes.len > self.max_bytes) self.evictOldest();
+        while (self.eventSlice().len >= self.max_events or self.bytes + bytes.len > self.max_bytes) self.evictOldest();
         const seq = sequence orelse self.next_event_sequence;
         if (seq < self.next_event_sequence) return error.InvalidEventOrder;
         self.next_event_sequence = seq +| 1;
@@ -171,7 +176,7 @@ pub const Timeline = struct {
         self.lock();
         defer self.mutex.unlock();
         try self.events.ensureUnusedCapacity(self.allocator, 1);
-        while (self.events.items.len >= self.max_events) self.evictOldest();
+        while (self.eventSlice().len >= self.max_events) self.evictOldest();
         const sequence = self.next_event_sequence;
         self.next_event_sequence = try std.math.add(u64, sequence, 1);
         self.events.appendAssumeCapacity(.{ .timestamp_ms = timestamp_ms, .stream_offset = stream_offset, .event_sequence = sequence, .payload = storage.bytes, .storage = storage, .kind = .boundary });
@@ -203,7 +208,7 @@ pub const Timeline = struct {
     }
 
     pub fn eventCount(self: *const Timeline) usize {
-        return self.events.items.len;
+        return self.eventSlice().len;
     }
 
     /// Exports a stable line-oriented representation. Payload bytes are escaped so
@@ -236,8 +241,9 @@ pub const Timeline = struct {
         }
         copy.command_history_bytes = self.command_history_bytes;
         copy.command_history_revision = self.command_history_revision;
-        try copy.events.ensureTotalCapacity(allocator, self.events.items.len);
-        for (self.events.items) |event| {
+        const live = self.eventSlice();
+        try copy.events.ensureTotalCapacity(allocator, live.len);
+        for (live) |event| {
             _ = event.storage.refs.fetchAdd(1, .monotonic);
             copy.events.appendAssumeCapacity(event);
             copy.bytes += event.payload.len;
@@ -248,9 +254,10 @@ pub const Timeline = struct {
     pub fn snapshotExecution(self: *Timeline, allocator: std.mem.Allocator, start: u64, end: u64, id: @import("../host/identity.zig").ExecutionId, generation: u64) !Timeline {
         self.lock();
         defer self.mutex.unlock();
-        const first = if (self.events.items.len > 0) self.events.items[0].event_sequence else return error.ExecutionIntervalNotRetained;
-        if (start < first or end < start or end - first >= self.events.items.len) return error.ExecutionIntervalNotRetained;
-        const events = self.events.items[@intCast(start - first) .. @as(usize, @intCast(end - first)) + 1];
+        const live = self.eventSlice();
+        const first = if (live.len > 0) live[0].event_sequence else return error.ExecutionIntervalNotRetained;
+        if (start < first or end < start or end - first >= live.len) return error.ExecutionIntervalNotRetained;
+        const events = live[@intCast(start - first) .. @as(usize, @intCast(end - first)) + 1];
         if (events[0].event_sequence != start or events[events.len - 1].event_sequence != end or events[0].kind != .boundary or events[events.len - 1].kind != .boundary) return error.ExecutionIntervalNotRetained;
         var copy = try Timeline.init(allocator, self.max_events, self.max_bytes);
         errdefer copy.deinit();
@@ -273,7 +280,7 @@ pub const Timeline = struct {
     }
 
     pub fn exportTextUnlocked(self: *const Timeline, writer: *std.Io.Writer) !void {
-        for (self.events.items) |event| {
+        for (self.eventSlice()) |event| {
             if (event.kind == .application) {
                 const value = try std.json.parseFromSlice(@import("../host/terminal_service.zig").ApplicationRecord, self.allocator, event.payload, .{});
                 defer value.deinit();
@@ -306,19 +313,20 @@ pub const Timeline = struct {
         try writer.print("{{\"version\":2,\"width\":{d},\"height\":{d}", .{ cols, rows });
         if (self.evicted_events > 0) try writer.print(",\"zerowork\":{{\"replay_baseline\":\"unavailable\",\"evicted_events\":{d}}}", .{self.evicted_events});
         try writer.writeAll("}\n");
-        const origin = if (self.events.items.len == 0) 0 else self.events.items[0].timestamp_ms;
+        const live = self.eventSlice();
+        const origin = if (live.len == 0) 0 else live[0].timestamp_ms;
         // PTY reads may split a UTF-8 scalar. Keep its prefix across events so
         // JSON contains Unicode text, rather than Latin-1 escapes of UTF-8 bytes.
         var pending: [4]u8 = undefined;
         var pending_len: usize = 0;
         var expected: usize = 0;
         var previous_ms: i64 = origin;
-        var last_output = self.events.items.len;
+        var last_output = live.len;
         while (last_output > 0) : (last_output -= 1) {
-            const event = self.events.items[last_output - 1];
+            const event = live[last_output - 1];
             if (event.kind == .output and event.payload.len != 0) break;
         }
-        for (self.events.items, 0..) |event, index| {
+        for (live, 0..) |event, index| {
             const monotonic_ms = @max(previous_ms, event.timestamp_ms);
             previous_ms = monotonic_ms;
             const elapsed = @as(f64, @floatFromInt(monotonic_ms - origin)) / 1000.0;
@@ -421,11 +429,21 @@ pub const Timeline = struct {
     }
 
     fn evictOldest(self: *Timeline) void {
-        if (self.events.items.len == 0) return;
-        const event = self.events.orderedRemove(0);
+        if (self.events_head >= self.events.items.len) return;
+        const event = self.events.items[self.events_head];
+        self.events_head += 1;
         self.evicted_events +|= 1;
         self.bytes -= event.payload.len;
         event.storage.release();
+        if (self.events_head == self.events.items.len) {
+            self.events.clearRetainingCapacity();
+            self.events_head = 0;
+        } else if (self.events_head >= 1024 and self.events_head * 2 >= self.events.items.len) {
+            const remaining = self.events.items.len - self.events_head;
+            std.mem.copyForwards(Event, self.events.items[0..remaining], self.events.items[self.events_head..]);
+            self.events.items.len = remaining;
+            self.events_head = 0;
+        }
     }
 };
 
@@ -437,7 +455,7 @@ test "timeline is bounded and evicts oldest stream segments" {
     try timeline.append(30, 4, "ef");
     try std.testing.expectEqual(@as(usize, 2), timeline.eventCount());
     try std.testing.expectEqual(@as(usize, 4), timeline.bytes);
-    try std.testing.expectEqual(@as(i64, 20), timeline.events.items[0].timestamp_ms);
+    try std.testing.expectEqual(@as(i64, 20), timeline.eventSlice()[0].timestamp_ms);
 }
 
 test "timeline export escapes control bytes" {
@@ -469,7 +487,7 @@ test "timeline captures bounded raw tap snapshot" {
     defer timeline.deinit();
     try timeline.appendTap(&tap, 42);
     try std.testing.expectEqual(@as(usize, 1), timeline.eventCount());
-    try std.testing.expectEqualStrings("hello", timeline.events.items[0].payload);
+    try std.testing.expectEqualStrings("hello", timeline.eventSlice()[0].payload);
 }
 
 test "cast preserves Unicode split across reads and sanitizes invalid bytes" {
@@ -564,10 +582,10 @@ test "timeline snapshot pins immutable bytes after producer eviction and destruc
     try timeline.append(1, 0, "old output");
     var frozen = try timeline.snapshotWithAllocator(std.testing.allocator);
     defer frozen.deinit();
-    try std.testing.expect(frozen.events.items[0].payload.ptr == timeline.events.items[0].payload.ptr);
+    try std.testing.expect(frozen.eventSlice()[0].payload.ptr == timeline.eventSlice()[0].payload.ptr);
     try timeline.append(2, 10, "replacement");
     timeline.deinit();
-    try std.testing.expectEqualStrings("old output", frozen.events.items[0].payload);
+    try std.testing.expectEqualStrings("old output", frozen.eventSlice()[0].payload);
 }
 
 test "command history capacity failure and immutable export snapshot preserve provenance" {

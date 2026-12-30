@@ -235,7 +235,12 @@ pub const TextContext = struct {
             self.resolveDefaultFont(opts)
         else
             null;
-        const font = borrowed orelse try fs.findFont(desc);
+        const font = borrowed orelse (fs.findFont(desc) catch |err| blk: {
+            if (!opts.use_italic) return err;
+            var normal_desc = desc;
+            normal_desc.style = .normal;
+            break :blk try fs.findFont(normal_desc);
+        });
         defer if (borrowed == null) font.deinit();
 
         var shaper = try TextShaper.init(self.allocator);
@@ -252,17 +257,15 @@ pub const TextContext = struct {
         defer self.allocator.free(shaped);
         defer releaseShapedFallbackFontRefs(shaped);
 
-        // FontMetrics: Font does not yet expose ascent/descent; placeholder 0 for now (caller
-        // mainly
-        // cares about total_advance). Add Font.metrics() after Phase B/C switch.
+        const scale = if (ranges != null) 1 else if (font.pixelSize() > 0) opts.font_size / font.pixelSize() else 1;
+        const FontType = @TypeOf(native_font.*);
         const metrics = FontMetrics{
-            .ascent = 0,
-            .descent = 0,
-            .line_gap = 0,
+            .ascent = if (comptime @hasDecl(FontType, "getAscent")) native_font.getAscent() * scale else 0,
+            .descent = if (comptime @hasDecl(FontType, "getDescent")) native_font.getDescent() * scale else 0,
+            .line_gap = if (comptime @hasDecl(FontType, "getLeading")) native_font.getLeading() * scale else 0,
             .font_size = opts.font_size,
         };
         var run = try text_shaper_adapter.fromShapedGlyphs(self.allocator, shaped, metrics, .ltr);
-        const scale = if (ranges != null) 1 else if (font.pixelSize() > 0) opts.font_size / font.pixelSize() else 1;
         for (@constCast(run.glyphs)) |*glyph| {
             glyph.x_advance *= scale;
             glyph.y_advance *= scale;
@@ -299,7 +302,12 @@ pub const TextContext = struct {
             self.resolveDefaultFont(opts)
         else
             null;
-        const font = borrowed orelse try fs.findFont(desc);
+        const font = borrowed orelse (fs.findFont(desc) catch |err| blk: {
+            if (!opts.use_italic) return err;
+            var normal_desc = desc;
+            normal_desc.style = .normal;
+            break :blk try fs.findFont(normal_desc);
+        });
         defer if (borrowed == null) font.deinit();
         const ranges = try self.resolveFontRanges(opts, font);
         defer self.releaseFontRanges(ranges);

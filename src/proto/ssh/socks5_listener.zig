@@ -9,6 +9,7 @@ const ssh_session = @import("session.zig");
 const ssh_channel = @import("channel.zig");
 const native = @import("generated_ssh_session");
 const clock = @import("../../platform/realtime.zig");
+const UnfairMutex = @import("../../host/unfair_mutex.zig").UnfairMutex;
 pub const limits = @import("forward_limits.zig");
 
 pub const ListenerState = enum(u8) { off = 0, listening = 1, error_state = 2, starting = 3 };
@@ -66,8 +67,8 @@ const idle_poll_ms: i32 = 15;
 const handshake_guard_ms: i32 = 10_000;
 /// 隧道期单次 IO 守护：写对端 30s 无进展即拆（stop() join 的最坏等待）。
 const io_guard_ms: i32 = 30_000;
-/// 上下行搬运缓冲（每连接两块栈缓冲）。
-const buf_size: usize = 16 * 1024;
+/// 上下行搬运缓冲（每连接两块缓冲）。
+const buf_size: usize = 32 * 1024;
 /// 监听 backlog。
 const listen_backlog: c_uint = 16;
 /// 优雅关闭的排空上限（pollRead 1ms 粒度的迭代数）。
@@ -75,17 +76,15 @@ const drain_close_iters: u32 = 100;
 /// 127.0.0.1（网络序由调用处转换）。
 const loopback_ipv4: u32 = (127 << 24) | 1;
 
-/// Zig 0.17 移除了 std.Thread.Mutex（std.atomic.Mutex 只有 tryLock 语义）；
-/// 控制面临界极短，自旋锁实现阻塞语义（与 sftp_engine.zig 同源实现）。
 const SpinMutex = struct {
-    state: std.atomic.Value(bool) = .init(false), // false=unlocked, true=locked
+    inner: UnfairMutex = .unlocked,
 
     pub fn lock(self: *SpinMutex) void {
-        while (self.state.swap(true, .acquire)) std.atomic.spinLoopHint();
+        self.inner.lock();
     }
 
     pub fn unlock(self: *SpinMutex) void {
-        self.state.store(false, .release);
+        self.inner.unlock();
     }
 };
 
@@ -473,7 +472,9 @@ pub const Socks5Listener = struct {
             polls.clearRetainingCapacity();
             polls.append(self.allocator, .{ .fd = self.listen_fd, .events = std.posix.POLL.IN, .revents = 0 }) catch break;
             if (self.session) |session| if (session.state == .active) {
-                polls.append(self.allocator, .{ .fd = session.socket_fd, .events = std.posix.POLL.IN, .revents = 0 }) catch break;
+                const dirs = if (session.handle) |h| native.zw_libssh2_session_block_directions(h) else 0;
+                const ssh_events: i16 = std.posix.POLL.IN | (if ((dirs & 2) != 0) @as(i16, std.posix.POLL.OUT) else 0);
+                polls.append(self.allocator, .{ .fd = session.socket_fd, .events = ssh_events, .revents = 0 }) catch break;
             };
             for (self.clients.items) |conn| {
                 if (conn.fd < 0) continue;

@@ -1,24 +1,71 @@
 #import "native.h"
 #import <AppKit/AppKit.h>
 #import <libproc.h>
+#import <pthread.h>
+#import <stdatomic.h>
 #import <sys/stat.h>
 #import <unistd.h>
 
+@class ZWRecoveryActions;
+static pthread_mutex_t directoryLock=PTHREAD_MUTEX_INITIALIZER;
 static NSString *directory,*recordFile;
+static NSString *GetDirectory(void){pthread_mutex_lock(&directoryLock);NSString *d=[directory copy];pthread_mutex_unlock(&directoryLock);return d;}
+static void SetDirectory(NSString *d){pthread_mutex_lock(&directoryLock);directory=[d copy];pthread_mutex_unlock(&directoryLock);}
 static NSMutableDictionary *record;
 static NSTextField *headline;
 static NSTextView *detail;
+static NSProgressIndicator *progressBar;
 static NSWindow *window;
-static BOOL terminal=NO;
-static BOOL repairRequested=NO;
+static NSButton *helperButtons[4];
+static ZWRecoveryActions *recoveryActions=nil;
+static _Atomic(BOOL) terminal=NO;
+static _Atomic(BOOL) repairRequested=NO;
 static BOOL Exists(NSString *path){return [NSFileManager.defaultManager fileExistsAtPath:path];}
+static void LayoutHelperButtons(BOOL restored, BOOL canRepair){
+    CGFloat width=520, rightEdge=width-24, closeW=restored?144:96, x=24, gap=10;
+    CGFloat widths[3]={116,88,88};
+    for(int i=0;i<3;i++){
+        if(i==2 && !canRepair){helperButtons[i].hidden=YES;continue;}
+        helperButtons[i].hidden=NO;
+        helperButtons[i].frame=NSMakeRect(x,20,widths[i],32);
+        x+=widths[i]+gap;
+    }
+    helperButtons[3].hidden=NO;
+    helperButtons[3].frame=NSMakeRect(rightEdge-closeW,20,closeW,32);
+}
 static void Surface(NSString *title, NSString *message){
-    if([record[@"stage"] isEqual:@"prepared"] || [record[@"stage"] isEqual:@"waiting_parent"])return;
-    if([record[@"stage"] isEqual:@"cancelled"] && !record[@"error"])return;
+    NSString *capturedStage=[record[@"stage"] copy];
+    id capturedError=record[@"error"];
+    if([capturedStage isEqual:@"prepared"] || [capturedStage isEqual:@"waiting_parent"])return;
+    if([capturedStage isEqual:@"cancelled"] && !capturedError)return;
+    NSString *capturedDir=GetDirectory();
+    NSString *capturedTitle=[title copy];
+    NSString *capturedMessage=[message copy];
 
-    dispatch_async(dispatch_get_main_queue(),^{headline.stringValue=title;NSDictionary *snapshot=directory?ZWRead([directory stringByAppendingPathComponent:@"record.json"]):nil;
+    dispatch_async(dispatch_get_main_queue(),^{
+        headline.stringValue=capturedTitle?:@"";
+        NSDictionary *snapshot=capturedDir?ZWRead([capturedDir stringByAppendingPathComponent:@"record.json"]):nil;
+        NSString *stage=snapshot[@"stage"]?:capturedStage?:@"";
         NSString *backup=snapshot[@"backup"];
-        detail.string=[NSString stringWithFormat:@"%@%@\n\n恢复记录：%@",message,backup?[NSString stringWithFormat:@"\n\n应用备份：%@",backup]:@"",directory?:@""];[window makeKeyAndOrderFront:nil];[NSApp activateIgnoringOtherApps:YES];});
+        BOOL working=[@[@"new_started",@"data_access_granted",@"new_placed",@"backup_verified",@"launching_new",@"parent_released",@"readiness_unknown"] containsObject:stage];
+        BOOL restored=[stage isEqual:@"old_restored_verified"];
+        BOOL incompatible=[stage isEqual:@"incompatible_data"] || [stage isEqual:@"recovery_unknown_process"];
+        BOOL canRepair=[stage isEqual:@"incompatible_data"] || [stage isEqual:@"launch_failed_live"] || [stage isEqual:@"restore_failed"];
+        if(progressBar){
+            progressBar.hidden=!working;
+            if(working)[progressBar startAnimation:nil];else[progressBar stopAnimation:nil];
+        }
+        if(helperButtons[0] && helperButtons[1] && helperButtons[2] && helperButtons[3]){
+            helperButtons[0].title=incompatible?@"前往官方发布页":@"官方发布页";
+            helperButtons[1].title=@"恢复记录";
+            helperButtons[2].title=@"检查修复";
+            helperButtons[3].title=restored?@"重新打开 ZeroWork":@"关闭";
+            LayoutHelperButtons(restored,canRepair);
+        }
+        detail.string=[NSString stringWithFormat:@"%@%@\n\n恢复记录：%@",capturedMessage?:@"",backup?[NSString stringWithFormat:@"\n\n旧应用备份：%@",backup]:@"",capturedDir?:@""];
+        [window makeKeyAndOrderFront:nil];
+        [NSApp activateIgnoringOtherApps:YES];
+    });
 }
 static void Stage(NSString *stage){record[@"stage"]=stage;ZWWrite(recordFile,record);
 #if ZW_UPDATE_TESTING
@@ -129,22 +176,25 @@ static void Run(void){
     @try{
         NSArray *args=NSProcessInfo.processInfo.arguments;
         if(args.count==1){NSString *executable=ZWCanonical(args[0]);NSString *candidate=executable.stringByDeletingLastPathComponent;if(Exists([candidate stringByAppendingPathComponent:@"record.json"]))args=@[executable,candidate];}
-        if(args.count!=2)ZWFail(@"请从 ZeroWork 更新入口启动安装，或打开保留的事务目录内的安装程序");directory=ZWCanonical(args[1]);
+        if(args.count!=2)ZWFail(@"请从 ZeroWork 更新入口启动安装，或打开保留的事务目录内的安装程序");
+        NSString *resolvedDir=ZWCanonical(args[1]);
+        SetDirectory(resolvedDir);
         ZWVerifyCode(ZWCanonical(args[0]),@"com.zerowork.updater");
-        recordFile=[directory stringByAppendingPathComponent:@"record.json"];
+        recordFile=[resolvedDir stringByAppendingPathComponent:@"record.json"];
         NSDictionary *initial=ZWRead(recordFile);if(!initial)ZWFail(@"事务记录无效");
-        NSString *root=ZWRoot(initial[@"target"],initial[@"data"]);ZWPrivateDirectory(root);ZWPrivateDirectory(directory);
-        if(![directory.stringByDeletingLastPathComponent isEqual:root] || ![directory.lastPathComponent hasPrefix:@"txn-"] || ![ZWCanonical(args[0]) isEqual:[directory stringByAppendingPathComponent:@"ZeroWorkUpdater"]])ZWFail([NSString stringWithFormat:@"事务路径验证失败：目录 %@；预期根目录 %@；执行路径 %@",directory,root,args[0]]);
+        NSString *root=ZWRoot(initial[@"target"],initial[@"data"]);ZWPrivateDirectory(root);ZWPrivateDirectory(resolvedDir);
+        if(![resolvedDir.stringByDeletingLastPathComponent isEqual:root] || ![resolvedDir.lastPathComponent hasPrefix:@"txn-"] || ![ZWCanonical(args[0]) isEqual:[resolvedDir stringByAppendingPathComponent:@"ZeroWorkUpdater"]])ZWFail([NSString stringWithFormat:@"事务路径验证失败：目录 %@；预期根目录 %@；执行路径 %@",resolvedDir,root,args[0]]);
         // Only the lock owner may load a record for mutation, including failure recovery.
         lock=ZWLockInstaller(root);
-        NSDictionary *active=ZWRead([root stringByAppendingPathComponent:@"active.json"]);if(![active[@"transaction"] isEqual:directory])ZWFail(@"事务不是当前活动安装");
+        NSDictionary *active=ZWRead([root stringByAppendingPathComponent:@"active.json"]);if(![active[@"transaction"] isEqual:resolvedDir])ZWFail(@"事务不是当前活动安装");
         NSDictionary *current=ZWRead(recordFile);
         if(![current[@"target"] isEqual:initial[@"target"]] || ![current[@"data"] isEqual:initial[@"data"]])ZWFail(@"事务记录无效");
         record=[current mutableCopy];
         record[@"helper_pid"]=@(getpid());record[@"helper_birth"]=@(ZWBirth(getpid()));ZWWrite(recordFile,record);
         if([@[@"healthy",@"old_restored_verified",@"cancelled",@"aborted_before_replace"] containsObject:record[@"stage"]]){Surface(@"此安装事务已结束",@"历史事务不会重新获得安装授权。可关闭此窗口；重新更新时会创建新的事务。");return;}
         if([record[@"decision"] isEqual:@"committed"] && ![record[@"stage"] isEqual:@"waiting_parent"]){
-            if((repairRequested || Request(@"repair.request")) && [record[@"stage"] isEqual:@"incompatible_data"]) {
+            BOOL repair=atomic_exchange(&repairRequested,NO);
+            if((repair || Request(@"repair.request")) && [record[@"stage"] isEqual:@"incompatible_data"]) {
                 pid_t pid=[record[@"new_pid"] intValue];uint64_t birth=[record[@"new_birth"] unsignedLongLongValue];
                 if(pid<=0 || birth==0){UnknownLaunch();return;}
                 if(ZWAlive(pid,birth)){Surface(@"新版尚未退出",@"请先关闭新版，再继续检查修复条件。");return;}
@@ -159,12 +209,13 @@ static void Run(void){
             char processPath[PROC_PIDPATHINFO_MAXSIZE]={0};proc_pidpath(parent,processPath,sizeof(processPath));
             if(!ZWAlive(parent,birth) || ![ZWCanonical([NSString stringWithUTF8String:processPath]) isEqual:[target stringByAppendingPathComponent:@"Contents/MacOS/ZeroWork"]])ZWFail(@"原应用进程身份不匹配，未授权安装");
             ZWVerifyApp(target,record[@"old_version"]);
-            NSData *envelope=[NSData dataWithContentsOfFile:[directory stringByAppendingPathComponent:@"envelope.json"]];NSDictionary *m=ZWManifest(envelope);
+            NSString *resolvedDir=GetDirectory();
+            NSData *envelope=[NSData dataWithContentsOfFile:[resolvedDir stringByAppendingPathComponent:@"envelope.json"]];NSDictionary *m=ZWManifest(envelope);
             if(![m[@"version"] isEqual:record[@"version"]] || !zw_update_newer([m[@"version"] UTF8String],[record[@"old_version"] UTF8String]))ZWFail(@"安装版本未通过独立校验");
-            NSString *zip=[directory stringByAppendingPathComponent:@"update.zip"];struct stat st;
+            NSString *zip=[resolvedDir stringByAppendingPathComponent:@"update.zip"];struct stat st;
             if(lstat(zip.fileSystemRepresentation,&st) || !S_ISREG(st.st_mode) || st.st_size!=[m[@"bytes"] unsignedLongLongValue] || ![ZWSHA256(zip) isEqual:m[@"sha256"]])ZWFail(@"独立安装程序的包校验失败");
-            NSString *staging=[target.stringByDeletingLastPathComponent stringByAppendingFormat:@"/.ZeroWork.staging-%@",directory.lastPathComponent];
-            NSString *backup=[target.stringByDeletingLastPathComponent stringByAppendingFormat:@"/.ZeroWork.backup-%@.app",directory.lastPathComponent];
+            NSString *staging=[target.stringByDeletingLastPathComponent stringByAppendingFormat:@"/.ZeroWork.staging-%@",resolvedDir.lastPathComponent];
+            NSString *backup=[target.stringByDeletingLastPathComponent stringByAppendingFormat:@"/.ZeroWork.backup-%@.app",resolvedDir.lastPathComponent];
             if(Exists(staging) || Exists(backup))ZWFail(@"暂存或备份路径已存在，未覆盖");
             record[@"staging"]=staging;record[@"backup"]=backup;ZWWrite(recordFile,record);
             ZWExtract(zip,staging,[m[@"expanded_bytes"] unsignedLongLongValue]);ZWVerifyApp([staging stringByAppendingPathComponent:@"ZeroWork.app"],m[@"version"]);Stage(@"prepared");
@@ -173,7 +224,9 @@ static void Run(void){
             while([record[@"decision"] isEqual:@"undecided"]){
                 // This single owner serializes durable decisions. ACK is the
                 // atomic record; a late cancel can never rewrite committed.
-                if(Request(@"cancel.request") || !ZWAlive(parent,birth) || NSDate.date.timeIntervalSince1970>deadline){record[@"decision"]=@"cancelled";Stage(@"cancelled");Surface(@"安装已取消",@"应用未被替换。已验证包和工作区快照已保留。");return;}
+                if(Request(@"cancel.request")){record[@"decision"]=@"cancelled";Stage(@"cancelled");Surface(@"安装已取消",@"应用未被替换。已验证包和工作区快照已保留。");return;}
+                if(!ZWAlive(parent,birth)){record[@"decision"]=@"cancelled";record[@"error"]=@"主应用已退出，安装准备已取消";Stage(@"cancelled");Surface(@"安装准备已取消",@"主应用已退出，应用未被替换。已验证包和工作区快照已保留。");return;}
+                if(NSDate.date.timeIntervalSince1970>deadline){record[@"decision"]=@"cancelled";record[@"error"]=@"等待主应用提交安装超时，未替换应用";Stage(@"cancelled");Surface(@"安装准备已超时",@"等待主应用提交安装超时，应用未被替换。可返回应用重试。");return;}
                 if(Request(@"commit.request")){record[@"decision"]=@"committed";Stage(@"waiting_parent");break;}usleep(50000);
             }
         }
@@ -189,31 +242,53 @@ static void Run(void){
             if([record[@"decision"] isEqual:@"committed"] && record[@"backup"])Restore(e.reason);
             else{if(record){record[@"decision"]=@"cancelled";Stage(@"cancelled");}Surface(@"安装准备失败，应用未替换",e.reason);}
         }@catch(NSException *writeError){Surface(@"更新恢复信息需要保留",[NSString stringWithFormat:@"%@\n%@",e.reason,writeError.reason]);}
-    }@finally{if(lock>=0)close(lock);terminal=YES;
+    }@finally{
+        BOOL shouldTerminate = (record && [record[@"stage"] isEqual:@"cancelled"] && !record[@"error"]);
+        if(lock>=0)close(lock);
+        atomic_store(&terminal,YES);
 #if ZW_UPDATE_TESTING
         if(getenv("ZW_UPDATE_HEADLESS"))return;
 #endif
-        if([record[@"stage"] isEqual:@"cancelled"] && !record[@"error"])dispatch_async(dispatch_get_main_queue(),^{[NSApp terminate:nil];});}
+        if(shouldTerminate)dispatch_async(dispatch_get_main_queue(),^{[NSApp terminate:nil];});
+    }
 }
-@interface ZWRecoveryActions:NSObject
+@interface ZWRecoveryActions:NSObject<NSWindowDelegate>
 @end
 @implementation ZWRecoveryActions
-- (void)repair:(id)sender{if(!terminal)return;repairRequested=YES;terminal=NO;dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{Run();});}
+- (void)repair:(id)sender{if(!atomic_exchange(&terminal,NO))return;atomic_store(&repairRequested,YES);dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{Run();});}
 - (void)releasePage:(id)sender{[NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:ZWReleases]];}
-- (void)diagnostics:(id)sender{if(directory)[NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:directory]];}
-- (void)hide:(id)sender{[window orderOut:nil];if(terminal)[NSApp terminate:nil];}
+- (void)diagnostics:(id)sender{NSString *d=GetDirectory();if(d)[NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:d]];}
+- (void)hide:(id)sender{
+    NSString *d=GetDirectory();
+    NSDictionary *snapshot=d?ZWRead([d stringByAppendingPathComponent:@"record.json"]):nil;
+    id target=snapshot[@"target"];
+    if([snapshot[@"stage"] isEqual:@"old_restored_verified"] && [target isKindOfClass:NSString.class] && [NSFileManager.defaultManager fileExistsAtPath:target]){
+        [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:target]];
+    }
+    [window orderOut:nil];
+    if(atomic_load(&terminal))[NSApp terminate:nil];
+}
+- (void)windowWillClose:(NSNotification *)notification{
+    (void)notification;
+    if(atomic_load(&terminal))[NSApp terminate:nil];
+}
 @end
 void zw_update_helper_main(void){@autoreleasepool{
 #if ZW_UPDATE_TESTING
     if(getenv("ZW_UPDATE_HEADLESS")){Run();return;}
 #endif
     [NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
-    window=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,520,378) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];window.title=@"ZeroWork 更新";[window center];window.releasedWhenClosed=NO;
-    NSArray *args=NSProcessInfo.processInfo.arguments;if(args.count==2){directory=args[1];NSDictionary *r=ZWRead([directory stringByAppendingPathComponent:@"record.json"]);NSArray *c=r[@"theme"];if(c.count==16){window.backgroundColor=[NSColor colorWithRed:[c[0] doubleValue] green:[c[1] doubleValue] blue:[c[2] doubleValue] alpha:1];window.appearance=[NSAppearance appearanceNamed:([c[0] doubleValue]*.299+[c[1] doubleValue]*.587+[c[2] doubleValue]*.114<.5)?NSAppearanceNameDarkAqua:NSAppearanceNameAqua];}}
-    headline=[NSTextField labelWithString:@"正在检查安装事务…"];headline.frame=NSMakeRect(24,316,472,28);headline.font=[NSFont systemFontOfSize:16 weight:NSFontWeightSemibold];[window.contentView addSubview:headline];
-    NSScrollView *scroll=[[NSScrollView alloc] initWithFrame:NSMakeRect(24,76,472,224)];scroll.hasVerticalScroller=YES;scroll.drawsBackground=NO;detail=[[NSTextView alloc] initWithFrame:scroll.bounds];detail.editable=NO;detail.drawsBackground=NO;detail.font=[NSFont systemFontOfSize:12];NSMutableParagraphStyle *paragraph=[NSMutableParagraphStyle new];paragraph.minimumLineHeight=18;paragraph.maximumLineHeight=18;detail.defaultParagraphStyle=paragraph;detail.textContainerInset=NSMakeSize(0,6);detail.autoresizingMask=NSViewWidthSizable;scroll.documentView=detail;[window.contentView addSubview:scroll];
-    NSDictionary *initial=directory?ZWRead([directory stringByAppendingPathComponent:@"record.json"]):nil;NSArray *colors=initial[@"theme"];if(colors.count==16){NSColor *ink=[NSColor colorWithRed:[colors[4] doubleValue] green:[colors[5] doubleValue] blue:[colors[6] doubleValue] alpha:1];headline.textColor=ink;detail.textColor=ink;}
-    ZWRecoveryActions *actions=[ZWRecoveryActions new];NSArray *titles=@[@"官方发布页",@"恢复记录",@"检查修复",@"关闭"];NSArray *selectors=@[NSStringFromSelector(@selector(releasePage:)),NSStringFromSelector(@selector(diagnostics:)),NSStringFromSelector(@selector(repair:)),NSStringFromSelector(@selector(hide:))];
-    for(int i=0;i<4;i++){NSButton *button=[NSButton buttonWithTitle:titles[i] target:actions action:NSSelectorFromString(selectors[i])];button.frame=NSMakeRect(24+i*120,22,112,32);if(colors.count==16){button.contentTintColor=[NSColor colorWithRed:[colors[4] doubleValue] green:[colors[5] doubleValue] blue:[colors[6] doubleValue] alpha:1];if(i==0){button.bezelColor=[NSColor colorWithRed:[colors[12] doubleValue] green:[colors[13] doubleValue] blue:[colors[14] doubleValue] alpha:1];button.contentTintColor=NSColor.whiteColor;}}[window.contentView addSubview:button];}
+    window=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,520,384) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];window.title=@"ZeroWork 更新";[window center];window.releasedWhenClosed=NO;
+    NSArray *args=NSProcessInfo.processInfo.arguments;
+    NSString *initialDir=nil;
+    if(args.count==2){initialDir=ZWCanonical(args[1]);SetDirectory(initialDir);NSDictionary *r=ZWRead([initialDir stringByAppendingPathComponent:@"record.json"]);NSArray *c=r[@"theme"];if(c.count==16){window.backgroundColor=[NSColor colorWithRed:[c[0] doubleValue] green:[c[1] doubleValue] blue:[c[2] doubleValue] alpha:1];window.appearance=[NSAppearance appearanceNamed:([c[0] doubleValue]*.299+[c[1] doubleValue]*.587+[c[2] doubleValue]*.114<.5)?NSAppearanceNameDarkAqua:NSAppearanceNameAqua];}}
+    headline=[NSTextField labelWithString:@"正在检查安装事务…"];headline.frame=NSMakeRect(24,332,472,26);headline.font=[NSFont systemFontOfSize:16 weight:NSFontWeightSemibold];[window.contentView addSubview:headline];
+    progressBar=[[NSProgressIndicator alloc] initWithFrame:NSMakeRect(24,306,472,14)];progressBar.style=NSProgressIndicatorStyleBar;progressBar.indeterminate=YES;[progressBar startAnimation:nil];[window.contentView addSubview:progressBar];
+    NSScrollView *scroll=[[NSScrollView alloc] initWithFrame:NSMakeRect(24,72,472,222)];scroll.hasVerticalScroller=YES;scroll.drawsBackground=YES;scroll.backgroundColor=[NSColor.controlBackgroundColor colorWithAlphaComponent:0.55];scroll.wantsLayer=YES;scroll.layer.cornerRadius=10;scroll.layer.borderWidth=0.75;scroll.layer.borderColor=[[NSColor.separatorColor colorWithAlphaComponent:0.5] CGColor];
+    detail=[[NSTextView alloc] initWithFrame:scroll.bounds];detail.editable=NO;detail.drawsBackground=NO;detail.font=[NSFont systemFontOfSize:12];NSMutableParagraphStyle *paragraph=[NSMutableParagraphStyle new];paragraph.minimumLineHeight=18;paragraph.maximumLineHeight=18;detail.defaultParagraphStyle=paragraph;detail.textContainerInset=NSMakeSize(12,10);detail.autoresizingMask=NSViewWidthSizable;scroll.documentView=detail;[window.contentView addSubview:scroll];
+    NSDictionary *initial=initialDir?ZWRead([initialDir stringByAppendingPathComponent:@"record.json"]):nil;NSArray *colors=initial[@"theme"];if(colors.count==16){NSColor *ink=[NSColor colorWithRed:[colors[4] doubleValue] green:[colors[5] doubleValue] blue:[colors[6] doubleValue] alpha:1];headline.textColor=ink;detail.textColor=ink;}
+    recoveryActions=[ZWRecoveryActions new];window.delegate=recoveryActions;NSArray *titles=@[@"官方发布页",@"恢复记录",@"检查修复",@"关闭"];NSArray *selectors=@[NSStringFromSelector(@selector(releasePage:)),NSStringFromSelector(@selector(diagnostics:)),NSStringFromSelector(@selector(repair:)),NSStringFromSelector(@selector(hide:))];
+    for(int i=0;i<4;i++){NSButton *button=[NSButton buttonWithTitle:titles[i] target:recoveryActions action:NSSelectorFromString(selectors[i])];helperButtons[i]=button;if(colors.count==16){button.contentTintColor=[NSColor colorWithRed:[colors[4] doubleValue] green:[colors[5] doubleValue] blue:[colors[6] doubleValue] alpha:1];if(i==0){button.bezelColor=[NSColor colorWithRed:[colors[12] doubleValue] green:[colors[13] doubleValue] blue:[colors[14] doubleValue] alpha:1];button.contentTintColor=NSColor.whiteColor;}}[window.contentView addSubview:button];}
+    LayoutHelperButtons(NO,NO);
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{Run();});[NSApp run];
 }}

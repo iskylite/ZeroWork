@@ -4,12 +4,15 @@ const terminal = @import("terminal_styles.zig");
 const notification = @import("notification_styles.zig");
 
 // Status, bounded output preview, then compact metadata and action.
+pub fn panelWidth(width: f32) f32 {
+    return @min(terminal.message_width, @max(0, width - terminal.message_inset * 2));
+}
 pub fn panel(width: f32) ui.BoxStyle {
     var style = notification.card(&ui.theme.dark);
     const anchor = terminal.copiedMessage(&ui.theme.dark);
     style.position = anchor.position;
     style.inset = anchor.inset;
-    style.width = .{ .px = @min(terminal.message_width, @max(0, width - terminal.message_inset * 2)) };
+    style.width = .{ .px = panelWidth(width) };
     style.height = .{ .fit = .{} };
     style.direction = .column;
     style.align_items = .stretch;

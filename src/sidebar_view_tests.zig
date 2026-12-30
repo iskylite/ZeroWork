@@ -267,9 +267,12 @@ test "sidebar native chrome gives host names the unused width and keeps hover ac
     try std.testing.expectEqual(@as(u8, 0), row.actions.getBackground().a);
     try std.testing.expect(row.actions.style.glass_params() == null);
     try std.testing.expect(find(row.node, "sidebar.host.protocol") == null);
-    // The status dot stays at the trailing edge when the action appears.
-    try std.testing.expectApproxEqAbs(before - V.styles.host_connect_size - V.styles.host_action_gap, row.name.globalRect().w, 0.1);
-    try std.testing.expectApproxEqAbs(rect.x + rect.w - V.styles.content().padding.?.right, row.trailing.globalRect().x + row.trailing.globalRect().w, 0.1);
+    // The connect action replaces the status dot at the trailing edge.
+    try std.testing.expect(!row.online_dot.isDisplayedInTree());
+    try std.testing.expectApproxEqAbs(before - (V.styles.host_connect_size - V.styles.status(true).width.?.px), row.name.globalRect().w, 0.1);
+    const trailing_right = rect.x + rect.w - V.styles.content().padding.?.right;
+    try std.testing.expectApproxEqAbs(trailing_right, row.actions.globalRect().x + row.actions.globalRect().w, 0.1);
+    try std.testing.expectApproxEqAbs(trailing_right, row.trailing.globalRect().x + row.trailing.globalRect().w, 0.1);
     h.click(find(row.node, "sidebar.host.connect").?);
     try std.testing.expectEqual(@as(usize, 1), c.connected);
     try std.testing.expect(find(row.node, "sidebar.host.edit") == null);
@@ -1122,7 +1125,7 @@ test "sidebar native workspace actual groups search captured assets and collapse
     chrome.root.setDisplay(.none);
     try rail.refresh();
     h.frames();
-    try std.testing.expectApproxEqAbs(@as(f32, 36), rail.root.globalRect().w, 0.1);
+    try std.testing.expectApproxEqAbs(@as(f32, 28), rail.root.globalRect().w, 0.1);
     try std.testing.expect(find(rail.root, "sidebar.rail.host.1") == null);
     const restore = find(rail.root, "sidebar.restore").?;
     h.click(restore);
@@ -1346,7 +1349,7 @@ test "sidebar icons share Tab artwork and keep source colours across session sta
             row.node.setStyleInline(h.cx.allocator, .{ .width = .{ .px = 202 } });
             h.frames();
             const tab_icon = Icon.forTab(kind == .local, false, kind != .file);
-            const host_ink = if (kind == .local) ui.Color.hex(0xa1a1aa) else T.current().fg_2;
+            const host_ink = if (kind == .local) ui.Color.WHITE else T.current().fg_2;
             try std.testing.expectEqual(tab_icon.icon_id.?, row.dot.getIcon().?.icon_id);
             try std.testing.expectEqual(host_ink, row.dot.getIcon().?.tint);
             row.setSelected(true);
@@ -1405,19 +1408,20 @@ test "sidebar KVM ink follows every retained theme while uploaded OS artwork kee
             h.cx.handleMouseMove(if (selected) rect.x + 10 else 899, if (selected) rect.y + 10 else 793);
             h.frames();
             try std.testing.expectEqual(retained_id, row.dot.id);
-            try std.testing.expectEqual(ui.icons.screen_share.icon_id.?, row.dot.getIcon().?.icon_id);
-            try std.testing.expectEqual(V.styles.kvmIconInk(), row.dot.getIcon().?.tint);
+            try std.testing.expectEqual(@import("ui/host_os_assets.zig").kvm.icon_id.?, row.dot.getIcon().?.icon_id);
+            try std.testing.expectEqual(ui.Color.WHITE, row.dot.getIcon().?.tint);
             try std.testing.expectEqual(ui.Color.WHITE, os.dot.getImage().?.tint);
         }
     }
-    try std.testing.expectEqual(ui.icons.screen_share.icon_id, icons.forHost(.{}, "bmc_ikvm", .linux).icon_id);
+    try std.testing.expectEqual(@import("ui/host_os_assets.zig").kvm.icon_id, icons.forHost(.{}, "bmc_ikvm", .linux).icon_id);
+    try std.testing.expectEqual(@import("ui/host_os_assets.zig").browser.icon_id, icons.forHost(.{}, "web", .unknown).icon_id);
     icons.setHostNode(row.dot, .{}, "ssh", .rocky);
     try std.testing.expectEqual(ui.Color.WHITE, row.dot.getIcon().?.tint);
     icons.setHostNode(row.dot, .{}, "bmc_ikvm", .unknown);
-    try std.testing.expectEqual(V.styles.kvmIconInk(), row.dot.getIcon().?.tint);
+    try std.testing.expectEqual(ui.Color.WHITE, row.dot.getIcon().?.tint);
 }
 
-test "sidebar and dark tabs preserve path contrast and custom palettes" {
+test "sidebar and dark tabs preserve close contrast and custom palettes" {
     const tabs = @import("ui/workspace_tab_styles.zig");
     const testing = @import("std").testing;
     const contrast = @import("ui/theme_states.zig").contrast;
@@ -1428,14 +1432,14 @@ test "sidebar and dark tabs preserve path contrast and custom palettes" {
     try testing.expectEqual(@as(u8, 0x71), V.styles.hostSelection().r);
     const top = tabs.tab(180, true, false).gradient.?.from;
     try testing.expect(tabs.tab(180, false, false).gradient == null);
-    try testing.expect(contrast(tabs.pathInk(true), top) >= 4.5);
+    try testing.expect(contrast(tabs.closeInk(true), top) >= 4.5);
     try testing.expect(contrast(tabs.titleInk(0x444444, true), top) >= 4.5);
     var custom = @import("config/theme_registry.zig").builtinTokens("dark");
     custom.tab_on = 0x203040ff;
     T.selectTokens(custom);
     try testing.expectEqual(T.current().accent, V.styles.headerIconInk());
     try testing.expect(tabs.tab(180, true, false).gradient == null);
-    try testing.expectEqual(T.current().fg_3, tabs.pathInk(true));
+    try testing.expectEqual(T.current().fg_3, tabs.closeInk(true));
 }
 
 test "sidebar selected rail preserves theme hues as translucent surfaces" {
@@ -1537,11 +1541,11 @@ test "reported input typography and narrow host hover geometry" {
         const actions = row.actions.globalRect();
         try std.testing.expect(find(row.node, "sidebar.host.protocol") == null);
         try std.testing.expect(row.actions.style.display == .flex);
+        try std.testing.expect(!row.online_dot.isDisplayedInTree());
         try std.testing.expect(row.name.globalRect().w > 0);
         try std.testing.expect(row.name.globalRect().x + row.name.globalRect().w <= actions.x + 0.1);
-        const status = row.online_dot.globalRect();
-        try std.testing.expectApproxEqAbs(rect.x + rect.w - V.styles.content().padding.?.right, status.x + status.w, 0.1);
-        try std.testing.expectApproxEqAbs(status.x - V.styles.host_action_gap, actions.x + actions.w, 0.1);
+        const trailing_right = rect.x + rect.w - V.styles.content().padding.?.right;
+        try std.testing.expectApproxEqAbs(trailing_right, actions.x + actions.w, 0.1);
         // A two-digit hop count still fits the icon corner inside the row and
         // never reaches the host name.
         try std.testing.expect(row.hops_badge.?.isDisplayedInTree());
@@ -1549,8 +1553,19 @@ test "reported input typography and narrow host hover geometry" {
         try std.testing.expect(badge.x + badge.w <= rect.x + rect.w);
         try std.testing.expect(badge.y >= rect.y);
         try std.testing.expect(badge.x + badge.w <= row.name.globalRect().x);
+        // Offline hover keeps the action aligned to the same trailing edge.
+        row.setOnline(false);
+        h.frames();
+        try std.testing.expect(!row.online_dot.isDisplayedInTree());
+        try std.testing.expectApproxEqAbs(trailing_right, row.actions.globalRect().x + row.actions.globalRect().w, 0.1);
+        row.setOnline(true);
+        h.frames();
         h.cx.handleMouseMove(800, 700);
         h.frames();
+        try std.testing.expect(!row.actions.isDisplayedInTree());
+        try std.testing.expect(row.online_dot.isDisplayedInTree());
+        const status = row.online_dot.globalRect();
+        try std.testing.expectApproxEqAbs(trailing_right, status.x + status.w, 0.1);
     }
 }
 
@@ -1622,7 +1637,7 @@ test "sidebar theme state selection acquired after focus survives focused paint 
         const focused = row.node.getBackground();
         row.setSelected(true);
         h.frames();
-        try std.testing.expectEqual(T.states().selected_hover, row.node.getBackground());
+        try std.testing.expectEqual(V.styles.hostSelection(), row.node.getBackground());
         try std.testing.expect(row.node.behavior.interaction.a11y.?.selected);
         try std.testing.expect(row.node.style.glass_params() == null);
         try std.testing.expectEqual(@as(f32, 0), row.node.style.border.width);
@@ -1692,16 +1707,16 @@ test "rail toggle updates button child icon without duplicating icon on root" {
     try std.testing.expectEqualStrings("sidebar.collapse.capsule", toggle.wrapper.meta.ownership.meta.test_id.?);
     const slot = toggle.wrapper.globalRect();
     const button_rect = toggle.button.globalRect();
-    try std.testing.expectApproxEqAbs(@as(f32, 34), slot.w, 0.01);
-    try std.testing.expectApproxEqAbs(@as(f32, 34), slot.h, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 28), slot.w, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 28), slot.h, 0.01);
     try std.testing.expectEqual(@as(u8, 0), toggle.wrapper.getBackground().a);
     try std.testing.expect(toggle.wrapper.style.glass_params() == null);
     try std.testing.expect(toggle.wrapper.style.shadow() == null);
     try std.testing.expectEqual(@as(f32, 0), toggle.wrapper.style.border.width);
-    try std.testing.expectApproxEqAbs(@as(f32, 28), button_rect.w, 0.01);
-    try std.testing.expectApproxEqAbs(@as(f32, 28), button_rect.h, 0.01);
-    try std.testing.expectApproxEqAbs(slot.x + 3, button_rect.x, 0.01);
-    try std.testing.expectApproxEqAbs(slot.y + 3, button_rect.y, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 26), button_rect.w, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 26), button_rect.h, 0.01);
+    try std.testing.expectApproxEqAbs(slot.x + 1, button_rect.x, 0.01);
+    try std.testing.expectApproxEqAbs(slot.y + 1, button_rect.y, 0.01);
 
     try std.testing.expect(toggle.button.getIcon() == null);
     try std.testing.expectEqual(@as(usize, 1), countIcons(toggle.button));
@@ -1749,12 +1764,12 @@ test "rail toggle stays free of nested glass border and outline across hover pre
     const button_rect = toggle.button.globalRect();
     const icon_node = firstIcon(toggle.button).?;
     const icon_rect = icon_node.globalRect();
-    try std.testing.expectApproxEqAbs(@as(f32, 28), button_rect.w, 0.01);
-    try std.testing.expectApproxEqAbs(@as(f32, 28), button_rect.h, 0.01);
-    try std.testing.expectApproxEqAbs(@as(f32, 16), icon_rect.w, 0.01);
-    try std.testing.expectApproxEqAbs(@as(f32, 16), icon_rect.h, 0.01);
-    try std.testing.expectApproxEqAbs(button_rect.x + 6, icon_rect.x, 0.01);
-    try std.testing.expectApproxEqAbs(button_rect.y + 6, icon_rect.y, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 26), button_rect.w, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 26), button_rect.h, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 15), icon_rect.w, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 15), icon_rect.h, 0.01);
+    try std.testing.expectApproxEqAbs(button_rect.x + 5.5, icon_rect.x, 0.01);
+    try std.testing.expectApproxEqAbs(button_rect.y + 5.5, icon_rect.y, 0.01);
 
     try std.testing.expect(toggle.button.style.glass_params() == null);
     try std.testing.expectEqual(@as(f32, 0), toggle.button.style.border.width);
@@ -1833,10 +1848,15 @@ test "sidebar default group displays default local terminal without persisting h
 
     const BridgeSpy = struct {
         local_created: usize = 0,
+        notes_opened: usize = 0,
         remote_menu: usize = 0,
         fn createLocal(raw: ?*anyopaque, _: ?[]const u8) anyerror!void {
             const self: *@This() = @ptrCast(@alignCast(raw.?));
             self.local_created += 1;
+        }
+        fn openNotes(raw: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(raw));
+            self.notes_opened += 1;
         }
         fn fireMenu(raw: ?*anyopaque, _: W.MenuBridge.Trigger, _: usize, _: ?usize, _: bool, _: ui.ComputedRect) void {
             const self: *@This() = @ptrCast(@alignCast(raw.?));
@@ -1863,6 +1883,7 @@ test "sidebar default group displays default local terminal without persisting h
         .empty_state = h.root,
         .session_bridge = .{ .context = &spy, .create_local = BridgeSpy.createLocal },
         .menu_bridge = .{ .context = &spy, .fire = BridgeSpy.fireMenu },
+        .open_notes = ui.Cx.simpleHandler(BridgeSpy.openNotes, &spy),
     };
     defer {
         h.scope.dispose();
@@ -1884,20 +1905,25 @@ test "sidebar default group displays default local terminal without persisting h
     try workspace.setSidebarBridge(capture.bridge());
     h.frames();
 
-    // 1. Empty registry still shows 默认分组 with 默认本地终端 only (not in registry/host_rows).
+    // 1. Empty registry still shows 默认分组 with 本地终端 and 我的笔记 (not in registry/host_rows).
     try std.testing.expectEqual(@as(usize, 0), workspace.registry.hosts.len);
     try std.testing.expectEqual(@as(usize, 0), workspace.host_rows.items.len);
     try std.testing.expect(workspace.default_group_row != null);
-    try std.testing.expectEqual(@as(usize, 1), workspace.default_group_row.?.count);
+    try std.testing.expectEqual(@as(usize, 2), workspace.default_group_row.?.count);
     const local_row = workspace.local_host_row orelse return error.TestUnexpectedResult;
     try std.testing.expectEqualStrings("sidebar.local", local_row.node.meta.ownership.meta.test_id.?);
     try std.testing.expectEqualStrings("本地终端", local_row.name.getText().?.content);
     try std.testing.expect(find(local_row.node, "sidebar.local.connect") != null);
+    const notes_row = workspace.notes_host_row orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("sidebar.notes", notes_row.node.meta.ownership.meta.test_id.?);
+    try std.testing.expectEqualStrings("我的笔记", notes_row.name.getText().?.content);
+    try std.testing.expect(find(notes_row.node, "sidebar.notes.connect") != null);
     try std.testing.expect(find(local_row.node, "sidebar.host") == null);
 
     // 2. Left click selects local entry; right click does not open remote host context menu.
     h.click(local_row.node);
     try std.testing.expect(workspace.selected_local);
+    try std.testing.expect(!workspace.selected_notes);
     try std.testing.expect(workspace.selected_host == null);
     const local_rect = local_row.node.globalRect();
     h.cx.handleMouseDownEx(local_rect.x + local_rect.w / 2, local_rect.y + local_rect.h / 2, .right, .{});
@@ -1905,14 +1931,24 @@ test "sidebar default group displays default local terminal without persisting h
     try std.testing.expectEqual(@as(usize, 0), spy.remote_menu);
     try std.testing.expect(workspace.selected_local);
 
-    // 3. Clicking the connect button invokes create_local.
+    // 3. Clicking the connect button invokes create_local; clicking notes connect opens notes.
     h.cx.handleMouseMove(local_rect.x + local_rect.w - 16, local_rect.y + local_rect.h / 2);
     h.frames();
     const connect_btn = find(local_row.node, "sidebar.local.connect").?;
     h.click(connect_btn);
     try std.testing.expectEqual(@as(usize, 1), spy.local_created);
 
-    // 4. Selecting a saved host clears selected_local.
+    h.click(notes_row.node);
+    try std.testing.expect(!workspace.selected_local);
+    try std.testing.expect(workspace.selected_notes);
+    const notes_rect = notes_row.node.globalRect();
+    h.cx.handleMouseMove(notes_rect.x + notes_rect.w - 16, notes_rect.y + notes_rect.h / 2);
+    h.frames();
+    const notes_connect_btn = find(notes_row.node, "sidebar.notes.connect").?;
+    h.click(notes_connect_btn);
+    try std.testing.expectEqual(@as(usize, 1), spy.notes_opened);
+
+    // 4. Selecting a saved host clears selected_local and selected_notes.
     workspace.registry.deinit();
     workspace.registry = try @import("config/hosts.zig").Registry.parse(std.testing.allocator,
         \\[[hosts]]
@@ -1920,28 +1956,43 @@ test "sidebar default group displays default local terminal without persisting h
     );
     try workspace.rebuildSidebar();
     h.frames();
-    try std.testing.expectEqual(@as(usize, 2), workspace.default_group_row.?.count);
+    try std.testing.expectEqual(@as(usize, 3), workspace.default_group_row.?.count);
     try std.testing.expectEqual(@as(usize, 1), workspace.host_rows.items.len);
     h.click(workspace.host_rows.items[0].node);
     try std.testing.expect(!workspace.selected_local);
+    try std.testing.expect(!workspace.selected_notes);
     try std.testing.expectEqual(@as(?usize, 0), workspace.selected_host);
 
     // 5. Search filtering.
     workspace.setSearch("本地");
     h.frames();
     try std.testing.expect(workspace.local_host_row != null);
+    try std.testing.expect(workspace.notes_host_row == null);
     try std.testing.expectEqual(@as(usize, 0), workspace.host_rows.items.len);
     workspace.setSearch("local");
     h.frames();
     try std.testing.expect(workspace.local_host_row != null);
+    try std.testing.expect(workspace.notes_host_row == null);
+    try std.testing.expectEqual(@as(usize, 0), workspace.host_rows.items.len);
+    workspace.setSearch("笔记");
+    h.frames();
+    try std.testing.expect(workspace.local_host_row == null);
+    try std.testing.expect(workspace.notes_host_row != null);
+    try std.testing.expectEqual(@as(usize, 0), workspace.host_rows.items.len);
+    workspace.setSearch("notes");
+    h.frames();
+    try std.testing.expect(workspace.local_host_row == null);
+    try std.testing.expect(workspace.notes_host_row != null);
     try std.testing.expectEqual(@as(usize, 0), workspace.host_rows.items.len);
     workspace.setSearch("DB");
     h.frames();
     try std.testing.expect(workspace.local_host_row == null);
+    try std.testing.expect(workspace.notes_host_row == null);
     try std.testing.expectEqual(@as(usize, 1), workspace.host_rows.items.len);
     workspace.setSearch("no-such-item-xyz");
     h.frames();
     try std.testing.expect(workspace.local_host_row == null);
+    try std.testing.expect(workspace.notes_host_row == null);
     try std.testing.expectEqual(@as(usize, 0), workspace.host_rows.items.len);
     try std.testing.expectEqual(@as(usize, 0), workspace.group_headers.items.len);
 }

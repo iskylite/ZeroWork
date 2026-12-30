@@ -151,7 +151,7 @@ pub const contribution: @import("host_tools.zig").Contribution = .{ .authority =
     \\{
     \\  "type":"object","additionalProperties":false,"required":["category","text"],
     \\  "properties":{
-    \\    "to":{"type":"string","minLength":3,"maxLength":32,"description":"Optional. parent, @N (member seq) or @all. Omitted means @all."},
+    \\    "to":{"type":"string","minLength":2,"maxLength":32,"description":"Optional. parent, @N (member seq) or @all. Omitted means @all."},
     \\    "category":{"type":"string","enum":["progress","ask","answer","note"]},
     \\    "text":{"type":"string","minLength":1,"maxLength":8192}
     \\  }

@@ -114,7 +114,7 @@ pub const Transport = struct {
     }
 };
 
-pub const WriteRequest = struct { input_sequence: u64, mode_revision: u64 = 1, bytes: []const u8, submission: bool = false };
+pub const WriteRequest = struct { input_sequence: u64, mode_revision: u64 = 1, bytes: []const u8, submission: bool = false, protocol: bool = false };
 pub const KeyRequest = struct { input_sequence: u64, mode_revision: u64, event: KeyEvent };
 pub const MouseRequest = struct { input_sequence: u64, mode_revision: u64, geometry_revision: u64, event: MouseEvent };
 /// Acceptance into the bounded mailbox is distinct from a PTY write receipt.
@@ -133,6 +133,8 @@ pub const NotificationSnapshot = struct {
     owner: identity.SessionHandle,
     output_sequence: u64,
     activity_sequence: ?u64 = null,
+    quiet_activity_from: u64 = 0,
+    quiet_activity_to: u64 = 0,
     bell_count: u64,
     recording_error: ?[]const u8 = null,
     eof_seen: bool = false,
@@ -148,6 +150,8 @@ pub const Status = struct {
     geometry: Geometry,
     output_sequence: u64,
     activity_sequence: ?u64 = null,
+    quiet_activity_from: u64 = 0,
+    quiet_activity_to: u64 = 0,
     bell_count: u64 = 0,
     pending_input_bytes: usize,
     resize_error: ?[]const u8 = null,
@@ -160,7 +164,7 @@ pub const Status = struct {
     modes: Modes = .{},
 
     pub fn notification(self: Status) NotificationSnapshot {
-        return .{ .owner = self.owner, .output_sequence = self.output_sequence, .activity_sequence = self.activity_sequence, .bell_count = self.bell_count, .recording_error = self.recording_error, .eof_seen = self.eof_seen };
+        return .{ .owner = self.owner, .output_sequence = self.output_sequence, .activity_sequence = self.activity_sequence, .quiet_activity_from = self.quiet_activity_from, .quiet_activity_to = self.quiet_activity_to, .bell_count = self.bell_count, .recording_error = self.recording_error, .eof_seen = self.eof_seen };
     }
 };
 
@@ -176,8 +180,59 @@ pub const TerminalSnapshot = struct {
     eof_seen: bool,
     projection: Projection,
     applied_theme_revision: u64 = 0,
+    backing_frame: ?*@import("../vt/projection_slot.zig").Frame = null,
+    owned_commands: ?[]@import("../vt/snapshot.zig").Command = null,
+    owned_visible_rows: ?[]@import("../vt/snapshot.zig").Row = null,
     pub fn deinit(self: *TerminalSnapshot, allocator: std.mem.Allocator) void {
+        if (self.owned_commands) |commands| allocator.free(commands);
+        if (self.owned_visible_rows) |rows| allocator.free(rows);
+        if (self.backing_frame) |frame| {
+            frame.release();
+            self.* = undefined;
+            return;
+        }
         self.projection.deinit(allocator);
+    }
+
+    /// Returns a writable slice for `projection.visible_rows` without cloning
+    /// large cell/grapheme arrays or mutating a shared `ProjectionSlot.Frame`.
+    pub fn ensureMutableVisibleRows(self: *TerminalSnapshot, allocator: std.mem.Allocator) ![]@import("../vt/snapshot.zig").Row {
+        if (self.owned_visible_rows) |rows| return rows;
+        if (self.backing_frame != null) {
+            const copy = try allocator.dupe(@import("../vt/snapshot.zig").Row, self.projection.visible_rows);
+            self.owned_visible_rows = copy;
+            self.projection.visible_rows = copy;
+            return copy;
+        }
+        return @constCast(self.projection.visible_rows);
+    }
+
+    /// Converts a refcounted `backing_frame` snapshot into an independently
+    /// owned arena-backed `Projection` so callers may replace viewport slices.
+    pub fn detachBackingFrame(self: *TerminalSnapshot, allocator: std.mem.Allocator) !void {
+        if (self.backing_frame) |frame| {
+            const owned = try self.projection.clone(allocator);
+            if (self.owned_commands) |commands| {
+                allocator.free(commands);
+                self.owned_commands = null;
+            }
+            if (self.owned_visible_rows) |rows| {
+                allocator.free(rows);
+                self.owned_visible_rows = null;
+            }
+            frame.release();
+            self.backing_frame = null;
+            self.projection = owned;
+        } else if (self.owned_visible_rows) |rows| {
+            if (self.projection.arena) |arena| {
+                self.projection.visible_rows = try arena.allocator().dupe(@import("../vt/snapshot.zig").Row, rows);
+                allocator.free(rows);
+                self.owned_visible_rows = null;
+            } else {
+                // projection.deinit already frees projection.visible_rows directly.
+                self.owned_visible_rows = null;
+            }
+        }
     }
 };
 /// Owns the exact validated text shown by confirmation. A changed input,

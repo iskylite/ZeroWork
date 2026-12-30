@@ -77,17 +77,17 @@ pub const Persist = struct {
     consume_batch: ?*const fn (*anyopaque, []const Consumption, []const provider.Message) anyerror!void = null,
 };
 pub const Budget = struct {
-    mutex: std.atomic.Mutex = .unlocked,
+    mutex: @import("../host/unfair_mutex.zig").UnfairMutex = .unlocked,
     count: usize = 0,
     text_bytes: usize = 0,
     fn reserve(self: *Budget, count: usize, bytes: usize) !void {
-        while (!self.mutex.tryLock()) std.atomic.spinLoopHint();
+        self.mutex.lock();
         defer self.mutex.unlock();
         self.count += count;
         self.text_bytes += bytes;
     }
     fn release(self: *Budget, count: usize, bytes: usize) void {
-        while (!self.mutex.tryLock()) std.atomic.spinLoopHint();
+        self.mutex.lock();
         defer self.mutex.unlock();
         self.count -= count;
         self.text_bytes -= bytes;
@@ -95,7 +95,7 @@ pub const Budget = struct {
 };
 pub const Inbox = struct {
     allocator: std.mem.Allocator,
-    mutex: std.atomic.Mutex = .unlocked,
+    mutex: @import("../host/unfair_mutex.zig").UnfairMutex = .unlocked,
     fence: Fence,
     admission: bool = true,
     active_turn: ?u64 = null,
@@ -120,7 +120,7 @@ pub const Inbox = struct {
         return .{ .allocator = a, .fence = fence };
     }
     pub fn lock(self: *Inbox) void {
-        while (!self.mutex.tryLock()) std.atomic.spinLoopHint();
+        self.mutex.lock();
     }
     pub fn unlock(self: *Inbox) void {
         self.mutex.unlock();

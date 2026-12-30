@@ -393,28 +393,40 @@ pub const Palette = struct {
         const entry = self.selectedEntry() orelse return null;
         self.adopt_buf.clearRetainingCapacity();
         self.adopt_buf.appendSlice(gpa, entry.name) catch return null;
-        // entry.name 含前导 '@'；过滤串比命令名长出来的部分是参数（保留原样）。
-        const name_core_len = entry.name.len - 1;
-        if (self.query.items.len > name_core_len) {
-            self.adopt_buf.appendSlice(gpa, self.query.items[name_core_len..]) catch return null;
+        // Preserve typed arguments when the query already starts with the command name
+        // followed by whitespace (e.g. "theme dark-pro"), but discard Chinese/alias search
+        // keywords (e.g. "代理" -> adopt "@socks").
+        const name_core = entry.name[1..];
+        if (self.query.items.len > name_core.len and
+            asciiStartsWithIgnoreCase(self.query.items, name_core) and
+            (self.query.items[name_core.len] == ' ' or self.query.items[name_core.len] == '\t'))
+        {
+            self.adopt_buf.appendSlice(gpa, self.query.items[name_core.len..]) catch return null;
         }
         return self.adopt_buf.items;
     }
 
     /// 重算匹配 + 粘滞选中（过滤后原选中命令仍匹配则保持选中）。
-    /// 匹配规则：命令名（去 '@’）与过滤串互为大小写不敏感前缀 —
-    /// “th” 匹配 @theme；“theme dark” 也匹配 @theme（参数延伸）。
+    /// 支持命令名前缀/参数延伸 + 英文别名/中文关键词与描述加权模糊匹配。
     pub fn rebuild(self: *Palette) void {
         const prev = if (self.match_count > 0 and self.selected < self.match_count) self.matches[self.selected] else null;
+        const Candidate = struct { index: usize, score: u8 };
+        var ranked: [builtin.catalog.len]Candidate = undefined;
         var count: usize = 0;
         for (builtin.catalog, 0..) |entry, index| {
-            if (self.local_session and (std.mem.eql(u8, entry.name, "@socks") or
+            if (self.local_session and (std.mem.eql(u8, entry.name, "@socks") or std.mem.eql(u8, entry.name, "@fwd") or std.mem.eql(u8, entry.name, "@sftp") or
                 (!self.foreground_ssh and (std.mem.eql(u8, entry.name, "@up") or std.mem.eql(u8, entry.name, "@dl"))))) continue;
-            if (matchesQuery(entry, self.query.items)) {
-                self.matches[count] = index;
+            if (matchScore(entry, self.query.items)) |score| {
+                ranked[count] = .{ .index = index, .score = score };
                 count += 1;
             }
         }
+        std.mem.sort(Candidate, ranked[0..count], {}, struct {
+            fn lessThan(_: void, a: Candidate, b: Candidate) bool {
+                return if (a.score == b.score) a.index < b.index else a.score < b.score;
+            }
+        }.lessThan);
+        for (ranked[0..count], 0..) |item, i| self.matches[i] = item.index;
         self.match_count = count;
         var next: usize = 0;
         if (prev) |wanted| {
@@ -453,15 +465,40 @@ test "complete typed shell attach dispatches exact arguments without selecting a
     try std.testing.expectEqual(builtin.Command{ .shell = .attach }, builtin.parse(palette.adoptedText().?));
 }
 
-fn matchesQuery(entry: builtin.Entry, query: []const u8) bool {
-    const name = entry.name[1..]; // 去掉前导 '@'
-    if (query.len == 0) return true;
-    if (query.len <= name.len) {
-        return asciiStartsWithIgnoreCase(name, query);
+fn matchScore(entry: builtin.Entry, raw_query: []const u8) ?u8 {
+    const name = entry.name[1..]; // strip leading '@'
+    if (raw_query.len == 0) return 0;
+    // Exact command name or command name + parameter extension ("theme dark")
+    if (raw_query.len == name.len and asciiStartsWithIgnoreCase(name, raw_query)) return 0;
+    if (raw_query.len > name.len and asciiStartsWithIgnoreCase(raw_query, name) and
+        (raw_query[name.len] == ' ' or raw_query[name.len] == '\t')) return 1;
+    // Direct ASCII prefix of command name ("th" -> "@theme", "d" -> "@dl/@dup/@dots")
+    if (raw_query.len < name.len and asciiStartsWithIgnoreCase(name, raw_query)) return 2;
+    // Do not fall back to fuzzy description matching when user already typed whitespace arguments.
+    if (std.mem.indexOfAny(u8, raw_query, " \t") != null) return null;
+    // Keyword / alias / Chinese description matching
+    if (containsIgnoreCase(entry.aliases, raw_query)) return 3;
+    if (containsIgnoreCase(entry.paletteDescription(), raw_query) or containsIgnoreCase(entry.description, raw_query)) return 4;
+    return null;
+}
+
+pub fn findHighlightRange(text: []const u8, query: []const u8) ?struct { start: usize, end: usize } {
+    const trimmed = std.mem.trim(u8, query, " \t\r\n");
+    if (trimmed.len == 0 or trimmed.len > text.len or std.mem.indexOfAny(u8, trimmed, " \t") != null) return null;
+    for (0..text.len - trimmed.len + 1) |i| {
+        if (std.ascii.eqlIgnoreCase(text[i .. i + trimmed.len], trimmed)) {
+            return .{ .start = i, .end = i + trimmed.len };
+        }
     }
-    // A parameter begins at a separator; @newest must not execute @new.
-    return asciiStartsWithIgnoreCase(query, name) and
-        (query[name.len] == ' ' or query[name.len] == '\t');
+    return null;
+}
+
+fn containsIgnoreCase(haystack: []const u8, needle: []const u8) bool {
+    if (needle.len == 0 or needle.len > haystack.len) return false;
+    for (0..haystack.len - needle.len + 1) |i| {
+        if (std.ascii.eqlIgnoreCase(haystack[i .. i + needle.len], needle)) return true;
+    }
+    return false;
 }
 
 fn asciiStartsWithIgnoreCase(haystack: []const u8, needle: []const u8) bool {
@@ -871,13 +908,35 @@ test "local command catalog excludes remote transfer and forwarding but preserve
     var palette: Palette = .{ .local_session = true };
     defer palette.deinit(std.testing.allocator);
     palette.open();
-    try std.testing.expectEqual(builtin.catalog.len - 3, palette.matchCount());
+    try std.testing.expectEqual(builtin.catalog.len - 5, palette.matchCount());
     for (0..palette.matchCount()) |index| {
         const entry = palette.matchAt(index);
         try std.testing.expect(!std.mem.eql(u8, entry.name, "@up"));
         try std.testing.expect(!std.mem.eql(u8, entry.name, "@dl"));
+        try std.testing.expect(!std.mem.eql(u8, entry.name, "@sftp"));
         try std.testing.expect(!std.mem.eql(u8, entry.name, "@socks"));
+        try std.testing.expect(!std.mem.eql(u8, entry.name, "@fwd"));
     }
     _ = palette.handleChar(std.testing.allocator, "theme");
     try std.testing.expectEqualStrings("@theme", palette.matchAt(0).name);
+}
+
+test "palette supports Chinese keywords, English aliases and clean adoption without query corruption" {
+    var palette: Palette = .{};
+    defer palette.deinit(std.testing.allocator);
+
+    palette.open();
+    try std.testing.expectEqual(TextResult.filtered, palette.handleChar(std.testing.allocator, "代理"));
+    try std.testing.expect(palette.matchCount() >= 4);
+    try std.testing.expectEqualStrings("@socks", palette.matchAt(0).name);
+    // Adopting a Chinese search result yields pure "@socks", never appending query bytes.
+    try std.testing.expectEqual(KeyResult.adopt, palette.handleKey(std.testing.allocator, .adopt));
+    try std.testing.expectEqualStrings("@socks", palette.adoptedText().?);
+
+    palette.open();
+    try std.testing.expectEqual(TextResult.filtered, palette.handleChar(std.testing.allocator, "upload"));
+    try std.testing.expectEqualStrings("@up", palette.matchAt(0).name);
+
+    const hit = findHighlightRange("SOCKS5 动态代理转发", "代理").?;
+    try std.testing.expectEqualStrings("代理", "SOCKS5 动态代理转发"[hit.start..hit.end]);
 }

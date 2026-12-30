@@ -23,60 +23,77 @@ const report: any = { status: 'running', prefix, scenes: [], checks: [] };
 let app: ReturnType<typeof spawn> | undefined, exited: Promise<void> | undefined, log = '';
 let width = 1440, height = 900;
 async function scene(name: string, kind: 'host' | 'note') {
-  const railId = kind === 'host' ? 'workspace.sidebar' : 'notes.navigation';
-  const headerId = kind === 'host' ? 'sidebar.header' : 'notes.navigation.header';
-  // One control on the fixed title bar serves both rails; a plugin rail no
-  // longer keeps a second copy inside its own card.
-  const collapseId = 'sidebar.collapse';
   // The title bar is one fixed window row: every column below it - both rails
   // and the content card - starts on the same line and ends on the same bottom.
-  // Density follows the theme setting rather than the window width, so the
-  // expectations are measured from the bar instead of assumed from the size.
   const bar = await visible('workspace.titlebar');
   const outer = bar.rect.x;
   const barHeight = bar.rect.h;
   const expectedWidth = width < 1000 ? 220 : 238;
-  // The content card is the reference line: every column below the fixed bar
-  // starts on its top edge, so the rail has to match it exactly.
-  const bodyTop = (await visible('workspace.pane')).rect.y;
-  assert(bodyTop > bar.rect.y + barHeight, 'columns start below the fixed title bar');
-  const rail = await h.waitFor(async () => {
-    const n = await visible(railId);
-    return Math.abs(n.rect.y - bodyTop) < 1 && Math.abs(n.rect.h - (height - outer - bodyTop)) < 1 && Math.abs(n.rect.w - expectedWidth) < 1 ? n : null;
-  }, 10000);
-  rectClose(rail.rect, { x: outer, y: bodyTop, w: expectedWidth, h: height - outer - bodyTop });
   const content = await visible('workspace.pane');
-  assert(Math.abs(content.rect.y - rail.rect.y) < 1, 'rail card top matches the content card top');
-  assert(Math.abs(content.rect.y + content.rect.h - (rail.rect.y + rail.rect.h)) < 1, 'rail card bottom matches the content card bottom');
-  // The rail header row keeps the design's 28pt row; it now sits directly
-  // inside the card instead of clearing a title bar that no longer overlaps it.
-  const header = await visible(headerId);
-  assert(Math.abs(header.rect.y - (rail.rect.y + 9)) < 1 && Math.abs(header.rect.h - 28) < 1, 'rail header sits its own inner padding below the card top: ' + headerId + ' ' + JSON.stringify(header.rect));
+  const bodyTop = content.rect.y;
+  assert(bodyTop > bar.rect.y + barHeight, 'columns start below the fixed title bar');
+  let rail: any = null;
+  let header: any = null;
+  if (kind === 'host') {
+    rail = await h.waitFor(async () => {
+      const n = await visible('workspace.sidebar');
+      return Math.abs(n.rect.y - bodyTop) < 1 && Math.abs(n.rect.h - (height - outer - bodyTop)) < 1 && Math.abs(n.rect.w - expectedWidth) < 1 ? n : null;
+    }, 10000);
+    rectClose(rail.rect, { x: outer, y: bodyTop, w: expectedWidth, h: height - outer - bodyTop });
+    assert(Math.abs(content.rect.y - rail.rect.y) < 1, 'rail card top matches the content card top');
+    assert(Math.abs(content.rect.y + content.rect.h - (rail.rect.y + rail.rect.h)) < 1, 'rail card bottom matches the content card bottom');
+    header = await visible('sidebar.header');
+    assert(Math.abs(header.rect.y - (rail.rect.y + 9)) < 1 && Math.abs(header.rect.h - 28) < 1, 'rail header sits its own inner padding below the card top: ' + JSON.stringify(header.rect));
+  } else {
+    await visible('notes.workspace');
+    await visible('notes.editor.web');
+    await visible('notes.cards.backdrop');
+    const contentCard = await visible('notes.card.content');
+    assert(!await exists('workspace.sidebar'), 'host rail hidden in Note tab');
+    assert(!await exists('workspace.plugin.rail'), 'legacy plugin rail hidden in WebKit split-card Note tab');
+    if (width >= 1000 || await exists('notes.card.sidebar')) {
+      rail = await h.waitFor(async () => {
+        const n = await visible('notes.card.sidebar');
+        return Math.abs(n.rect.y - bodyTop) < 1 && Math.abs(n.rect.h - (height - outer - bodyTop)) < 1 && Math.abs(n.rect.w - expectedWidth) < 1 ? n : null;
+      }, 10000);
+      rectClose(rail.rect, { x: outer, y: bodyTop, w: expectedWidth, h: height - outer - bodyTop });
+      assert(Math.abs(contentCard.rect.x - rail.rect.x - rail.rect.w - 8) < 1, 'content card uses the shell gutter');
+      assert(Math.abs(contentCard.rect.y - rail.rect.y) < 1 && Math.abs(contentCard.rect.h - rail.rect.h) < 1, 'content card shares top and bottom edges with sidebar card');
+    } else {
+      rectClose(contentCard.rect, content.rect);
+    }
+  }
   const capsule = await visible('sidebar.collapse.capsule');
-  assert(Math.abs(capsule.rect.x - (outer + 79)) < 1 && Math.abs(capsule.rect.y - outer) < 1 && Math.abs(capsule.rect.w - 34) < 1 && Math.abs(capsule.rect.h - barHeight) < 1, 'rail toggle matches top-bar height and follows native controls');
+  assert(Math.abs(capsule.rect.x - (outer + 72)) < 1 && Math.abs(capsule.rect.y - outer) < 1 && Math.abs(capsule.rect.w - 28) < 1 && Math.abs(capsule.rect.h - barHeight) < 1, 'rail toggle matches top-bar height and follows native controls');
+  const collapseId = rail ? 'sidebar.collapse' : 'sidebar.restore';
   const collapse = await visible(collapseId);
-  assert(Math.abs(collapse.rect.w - 28) < 1 && Math.abs(collapse.rect.h - 28) < 1, 'rail toggle button matches 28x28 top-bar button size');
-  assert(Math.abs(collapse.rect.x - (capsule.rect.x + 3)) < 1 && Math.abs(collapse.rect.y - (capsule.rect.y + 3)) < 1, 'rail toggle button stays centered inside its slot');
+  assert(Math.abs(collapse.rect.w - 26) < 1 && Math.abs(collapse.rect.h - 26) < 1, 'rail toggle button matches 26x26 top-bar button size');
+  assert(Math.abs(collapse.rect.x - (capsule.rect.x + 1)) < 1 && Math.abs(collapse.rect.y - (capsule.rect.y + 1)) < 1, 'rail toggle button stays centered inside its slot');
   assert(!await exists('notes.navigation.toggle'), 'a hosted plugin rail keeps no duplicate toggle in its card');
   const titlebar = await visible('workspace.titlebar');
   assert(Math.abs(titlebar.rect.x - outer) < 1, 'title bar spans the whole window row');
   assert(Math.abs(titlebar.rect.y - outer) < 1, 'title bar is the top-most row');
-  const tabs = await visible('workspace.tabs.capsule');
-  const titleGap = 7;
-  assert(Math.abs(tabs.rect.x - (capsule.rect.x + capsule.rect.w) - titleGap) < 1, 'tab track immediately follows the toggle slot regardless of rail width');
+  const track = await visible('workspace.tabs.track');
+  const titleGap = 8;
+  assert(Math.abs(track.rect.x - (capsule.rect.x + capsule.rect.w) - titleGap) < 1, 'tab track immediately follows the toggle slot regardless of rail width');
+  const tabsShown = await exists('workspace.tabs.capsule');
+  const tabs = tabsShown ? await visible('workspace.tabs.capsule') : null;
+  if (tabs) {
+    assert(Math.abs(tabs.rect.x - track.rect.x) < 1 && tabs.rect.w <= track.rect.w + 1, 'tab trough hugs tabs inside the track');
+    assert(Math.abs(tabs.rect.y - outer) < 1, 'tabs stay on the title bar row');
+  }
   const tools = (await h.query('toolbar.compact')).find(shown) ?? await visible('toolbar.group.global');
   const add = await visible('toolbar.new_session');
+  const divider = await visible('toolbar.new_session.divider');
   assert(Math.abs(tools.rect.h - barHeight) < 1 && Math.abs(tools.rect.x + tools.rect.w - (bar.rect.x + bar.rect.w)) < 1, 'global tools occupy the far right edge');
-  assert(Math.abs(add.rect.x - tabs.rect.x - tabs.rect.w - 5) < 1, 'new session immediately follows the tab track');
-  assert(Math.abs(tools.rect.x - add.rect.x - add.rect.w - 5) < 1, 'global tools follow new session at the same spacing');
-  assert(Math.abs(tabs.rect.y - outer) < 1, 'tabs stay on the title bar row');
+  assert(Math.abs(add.rect.x - track.rect.x - track.rect.w - 4) < 1, 'new session immediately follows the tab track');
+  assert(divider.rect.x >= add.rect.x + add.rect.w && tools.rect.x >= divider.rect.x + divider.rect.w, 'hairline divider separates new session from global tools');
   if (kind === 'host') assert(!await exists('workspace.plugin.rail'));
-  else { await visible('workspace.plugin.rail'); assert(!await exists('workspace.sidebar')); }
   await h.mouseMove(width - 8, height - 8);
   assert((await h.screenshot(join(out, name + '.png'))).ok);
   const snapshot = { name, kind, rail, header, collapse, titlebar, tabs };
   await writeFile(join(out, name + '.json'), JSON.stringify(snapshot, null, 2));
-  report.scenes.push({ name, kind, rect: rail.rect, header: header.rect, collapse: collapse.rect, titlebar: titlebar.rect });
+  report.scenes.push({ name, kind, rect: rail?.rect ?? null, header: header?.rect ?? null, collapse: collapse.rect, titlebar: titlebar.rect });
   return rail;
 }
 async function selectTab(index: number) { await key(String(index), { cmd: true }); }
@@ -118,16 +135,16 @@ try {
   assert((await h.resizeWindow(width, height)).ok);
   await newPage('session.menu.local'); await visible('terminal.surface');
   const host = await scene('01-host', 'host');
-  await newPage('session.menu.notes'); await visible('notes.editor.active');
+  await newPage('session.menu.notes'); await visible('notes.editor.web');
   const noteRail = await scene('04-note', 'note');
-  const editor = await visible('notes.editor.active');
+  const editor = await visible('notes.editor.web');
   // The title-bar control follows whichever rail owns the column: same slot,
-  // same inset, but it now drives the notes rail instead of the host list.
+  // same inset, but it now drives the notes sidebar card instead of the host list.
   await click('sidebar.collapse');
-  await h.waitFor(async () => !await exists('workspace.plugin.rail') || null, 6000);
+  await h.waitFor(async () => !await exists('notes.card.sidebar') || null, 6000);
   await key('b', { cmd: true, alt: true });
   assert.equal((await scene('05-note-restored', 'note')).id, noteRail.id);
-  assert.equal((await visible('notes.editor.active')).id, editor.id);
+  assert.equal((await visible('notes.editor.web')).id, editor.id);
   for (const [index, kind] of [[1, 'host'], [2, 'note']] as const) { await selectTab(index); await scene('06-switch-' + kind, kind); }
   width = 860; height = 630; assert((await h.resizeWindow(width, height)).ok);
   for (const [index, kind] of [[1, 'host'], [2, 'note']] as const) { await selectTab(index); await scene('07-narrow-' + kind, kind); }
@@ -142,13 +159,14 @@ try {
   assert(Math.abs(floating.rect.y - card.rect.y) < 1, 'floating note aligns with the content card top');
   // The panel is right-aligned inside the content slot at every rail width.
   assert(Math.abs(floating.rect.x + floating.rect.w - card.rect.x - card.rect.w) < 1, 'floating note aligns with the right edge of its content column: ' + JSON.stringify({ floating: floating.rect, card: card.rect }));
-  assert.equal((await visible('notes.editor.active')).id, editor.id);
+  assert.equal((await visible('notes.editor.web')).id, editor.id);
+  assert(!await exists('notes.cards.backdrop'));
   assert(!await exists('workspace.plugin.rail'));
   await scene('09-host-with-float', 'host');
   await click('notes.floating.close');
   await selectTab(2); await visible('notes.workspace');
   await key('w', { cmd: true }); await visible('terminal.surface'); await scene('11-note-closed', 'host');
-  report.checks.push('Host and Note rails use the same x/y/width/height and title/control baselines.', 'Tab switching, collapse/restore and narrow resize preserve original nodes and editor.', 'Floating Note remains 960pt wide and matches the content height while the host sidebar remains active.');
+  report.checks.push('Host and Note split cards use the same x/y/width/height and title/control baselines.', 'Tab switching, collapse/restore and narrow resize preserve original nodes and WebKit editor slot.', 'Floating Note remains 960pt wide and matches the content height while the host sidebar remains active.');
   await quit(); report.status = 'passed';
 } catch (error) {
   report.status = 'failed'; report.error = String(error);

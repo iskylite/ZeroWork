@@ -14,6 +14,7 @@ pub const Request = struct {
     kind: Kind,
     offset: usize = 0,
     limit: usize = 20,
+    query: ?[]const u8 = null,
     source: ?identity.AssetOwner = null,
     value: ?hosts.HostConfig = null,
     request_key: []const u8 = "",
@@ -21,8 +22,8 @@ pub const Request = struct {
 pub const contributions = [_]host.Contribution{
     .{ .authority = .conversation_context, .definition = .{
         .id = "host.list_hosts",
-        .description = "List saved host configurations only: name, protocol, host, port, user and revision-bound source_ref. Contains no credentials, private key data, credential references or information about existing sessions/groups. A saved source permits a new work session in the current group, never access to an already-open session. Follow next_offset to read more saved hosts.",
-        .schema = "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"offset\":{\"type\":\"integer\",\"minimum\":0},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":50}}}",
+        .description = "List saved host configurations only: name, protocol, host, port, user and revision-bound source_ref. Contains no credentials, private key data, credential references or information about existing sessions/groups. Optional query filters case-insensitively across name, host, user and protocol. A saved source permits a new work session in the current group, never access to an already-open session. Follow next_offset to read more saved hosts.",
+        .schema = "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"offset\":{\"type\":\"integer\",\"minimum\":0},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":50},\"query\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":128}}}",
     } },
     .{ .authority = .conversation_context, .definition = .{
         .id = "host.get_host",
@@ -33,8 +34,8 @@ pub const contributions = [_]host.Contribution{
         .id = "host.create_host",
         .effect = .resource_write,
         .approval_policy = .always_confirm,
-        .description = "After exact host authorization under the current permission mode, save a new SSH host in the saved host list and return its source_ref and stable operation_ref. The required request_key is scoped to this conversation/task/tool: the same key and canonical arguments return the original operation and saved asset, changed arguments return IdempotencyConflict. Saving does not connect or execute commands. Then use open_session with new_only in the current group; a single-session conversation must first create_group. Supply only static configuration. The host and user fields cannot contain whitespace. Passwords, private key contents, passphrases and credential references are forbidden; authentication secrets must be entered in the host's secure connection UI. Existing hosts cannot be edited, deleted or overwritten. After an unknown outcome inspect the original operation and saved catalog; never replay the save or use a new key/name to recover the reply.",
-        .schema = "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"request_key\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":128,\"description\":\"Use 1 to 128 ASCII letters, digits, or these characters: - _ . :\"},\"name\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":120},\"protocol\":{\"type\":\"string\",\"enum\":[\"ssh\"]},\"host\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":255},\"port\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":65535},\"user\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":128},\"auth_mode\":{\"type\":\"string\",\"enum\":[\"agent\",\"password\",\"private_key\"]},\"identity_file\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":4096,\"description\":\"Required only with auth_mode=private_key. Use an absolute path or ~/ path. Omit for all other authentication modes.\"}},\"required\":[\"name\",\"host\",\"user\",\"request_key\"]}",
+        .description = "After exact host authorization under the current permission mode, save a new SSH host in the saved host list and return its source_ref and stable operation_ref. Optional request_key (omit to derive per call) is scoped to this conversation/task/tool: the same key and canonical arguments return the original operation and saved asset, changed arguments return IdempotencyConflict. Saving does not connect or execute commands. Then use host.open_session with new_only in the current group; a single-session conversation must first host.create_group. Supply only static configuration. The host and user fields cannot contain whitespace. Passwords, private key contents, passphrases and credential references are forbidden; authentication secrets must be entered in the host's secure connection UI. Existing hosts cannot be edited, deleted or overwritten. After an unknown outcome inspect the original operation and saved catalog; never replay the save or use a new key/name to recover the reply.",
+        .schema = "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"request_key\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":128,\"description\":\"Optional. Use 1 to 128 ASCII letters, digits, or these characters: - _ . : . Omit to derive a per-call key automatically.\"},\"name\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":120},\"protocol\":{\"type\":\"string\",\"enum\":[\"ssh\"]},\"host\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":255},\"port\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":65535},\"user\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":128},\"auth_mode\":{\"type\":\"string\",\"enum\":[\"agent\",\"password\",\"private_key\"]},\"identity_file\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":4096,\"description\":\"Required only with auth_mode=private_key. Use an absolute path or ~/ path. Omit for all other authentication modes.\"}},\"required\":[\"name\",\"host\",\"user\"]}",
     } },
 };
 
@@ -64,7 +65,7 @@ pub fn parse(invocation: host.Invocation) !Request {
     const args = invocation.arguments;
     if (args != .object) return error.InvalidArguments;
     const allowed: []const []const u8 = switch (operation) {
-        .list_hosts => &.{ "offset", "limit" },
+        .list_hosts => &.{ "offset", "limit", "query" },
         .get_host => &.{"source_ref"},
         .create_host => &.{ "name", "protocol", "host", "port", "user", "auth_mode", "identity_file", "request_key" },
     };
@@ -82,12 +83,17 @@ pub fn parse(invocation: host.Invocation) !Request {
                 if (value != .integer or value.integer < 1 or value.integer > 50) return error.InvalidArguments;
                 request.limit = @intCast(value.integer);
             }
+            if (args.object.get("query") != null) {
+                request.query = try text(args, "query", 128);
+            }
         },
         .get_host => request.source = try references.connectionOwner(invocation.context, try text(args, "source_ref", 128)),
         .create_host => {
             request.request_key = try text(args, "request_key", 128);
             for (request.request_key) |byte| if (!std.ascii.isAlphanumeric(byte) and byte != '-' and byte != '_' and byte != '.' and byte != ':') return error.InvalidArguments;
-            var value: hosts.HostConfig = .{ .name = try text(args, "name", 120), .host = try text(args, "host", 255), .user = try text(args, "user", 128) };
+            const host_name = try text(args, "name", 480);
+            if ((std.unicode.utf8CountCodepoints(host_name) catch return error.InvalidArguments) > 120) return error.InvalidArguments;
+            var value: hosts.HostConfig = .{ .name = host_name, .host = try text(args, "host", 255), .user = try text(args, "user", 128) };
             for (value.host) |byte| if (std.ascii.isWhitespace(byte)) return error.InvalidArguments;
             for (value.user) |byte| if (std.ascii.isWhitespace(byte)) return error.InvalidArguments;
             if (args.object.get("protocol") != null) if (!std.mem.eql(u8, try text(args, "protocol", 16), "ssh")) return error.UnsupportedSource;
@@ -161,7 +167,15 @@ pub fn executeRead(registry: *const hosts.Registry, invocation: host.Invocation,
             var encoded_bytes: usize = 0;
             var next = start;
             while (next < registry.hosts.len and rows.items.len < request.limit) : (next += 1) {
-                const row = try view(a, invocation.context, registry.hosts[next]);
+                const candidate = registry.hosts[next];
+                if (request.query) |q| {
+                    const matched = std.ascii.findIgnoreCase(candidate.name, q) != null or
+                        std.ascii.findIgnoreCase(candidate.host, q) != null or
+                        std.ascii.findIgnoreCase(candidate.user, q) != null or
+                        std.ascii.findIgnoreCase(candidate.protocolId(), q) != null;
+                    if (!matched) continue;
+                }
+                const row = try view(a, invocation.context, candidate);
                 const encoded = try std.json.Stringify.valueAlloc(a, row, .{});
                 if (encoded_bytes + encoded.len > 48 * 1024) break;
                 encoded_bytes += encoded.len;

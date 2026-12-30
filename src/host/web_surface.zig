@@ -92,6 +92,8 @@ extern fn zw_web_surface_close_tab(*NativeSurface, usize) c_int;
 extern fn zw_web_surface_copy_tab_title(*NativeSurface, usize) ?[*:0]u8;
 extern fn zw_web_surface_copy_tab_url(*NativeSurface, usize) ?[*:0]u8;
 extern fn zw_web_surface_tab_loading(*NativeSurface, usize) c_int;
+extern fn zw_web_surface_set_hibernation_enabled(*NativeSurface, c_int) void;
+extern fn zw_web_surface_maybe_hibernate(*NativeSurface) void;
 
 pub fn supportsProxy() bool {
     return zw_web_surface_supports_proxy() != 0;
@@ -412,6 +414,14 @@ pub const Surface = struct {
 
     pub fn tabLoading(self: *const Surface, index: usize) !bool {
         return zw_web_surface_tab_loading(try self.nativeOnMain(), index) != 0;
+    }
+
+    pub fn setHibernationEnabled(self: *Surface, enabled: bool) !void {
+        zw_web_surface_set_hibernation_enabled(try self.nativeOnMain(), @intFromBool(enabled));
+    }
+
+    pub fn maybeHibernate(self: *Surface) !void {
+        zw_web_surface_maybe_hibernate(try self.nativeOnMain());
     }
 
     fn nativeOnMain(self: *const Surface) !*NativeSurface {

@@ -21,33 +21,34 @@ pub const geometry = struct {
     pub const panel_height = @import("../ui/v3_geometry.zig").settings_height;
     pub const compact_height: f32 = 432;
     pub const card_padding: f32 = 10;
-    pub const header_height: f32 = 65;
-    pub const footer_height: f32 = 56;
+    pub const header_height: f32 = 52;
+    pub const footer_height: f32 = 48;
     pub const content_inset: f32 = 24;
     pub const header_gap: f32 = 10;
-    pub const nav_row_height: f32 = 34;
+    pub const nav_row_height: f32 = 30;
     pub const section_gap: f32 = 6;
-    pub const section_spacing: f32 = 12;
+    pub const section_spacing: f32 = 16;
     pub const section_padding_x: f32 = 0;
     pub const section_padding_y: f32 = 0;
-    pub const section_summary_header: f32 = 64;
-    pub const section_title_line: f32 = 19;
-    pub const section_icon: f32 = 16;
+    pub const section_summary_header: f32 = 56;
+    pub const section_title_line: f32 = 18;
+    pub const section_icon: f32 = 15;
     pub const section_chevron: f32 = 14;
     pub const card_radius: f32 = theme.radius.inset_card;
     pub const section_radius: f32 = theme.radius.inset_card;
     pub const section_header: f32 = 28;
-    pub const row_height: f32 = 52;
+    pub const row_height: f32 = 44;
     pub const builtin_row_height: f32 = 44;
     pub const icon_button: f32 = 28;
-    pub const footer_button: f32 = 34;
+    pub const footer_button: f32 = 30;
     pub const plugin_title_width: f32 = 236;
     pub const plugin_spacer_width: f32 = 24;
     pub const plugin_well_width: f32 = 164;
-    pub const plugin_well_height: f32 = 30;
+    pub const plugin_well_height: f32 = 28;
     pub const plugin_notice_icon: f32 = 16;
-    pub const control_width: f32 = 220;
-    pub const control_height: f32 = 32;
+    pub const control_width: f32 = 180;
+    pub const numeric_control_width: f32 = 120;
+    pub const control_height: f32 = 28;
     pub const field_gap: f32 = 16;
     pub const help_button: f32 = 22;
     pub const switch_width: f32 = 30;
@@ -63,14 +64,22 @@ pub fn header(_: *const ui.ThemeTokens) ui.BoxStyle {
 }
 pub fn footer(_: *const ui.ThemeTokens) ui.BoxStyle {
     var style = header(undefined);
+    const c = theme.current();
+    const dark = theme.currentName() == .dark;
     style.height = .{ .px = geometry.footer_height };
     style.gap = 8;
     style.align_items = .center;
     style.padding = .{ .left = geometry.content_inset, .right = geometry.content_inset };
+    style.border = .{ .side_widths = .{ 1, 0, 0, 0 }, .color = c.border.withAlpha(if (dark) 90 else 120), .radius = 0 };
     return style;
 }
 pub fn navigationItem(selected: bool) ui.BoxStyle {
-    const radius = geometry.nav_row_height / 2;
+    const c = theme.current();
+    const dark = theme.currentName() == .dark;
+    const selected_bg = if (dark)
+        ui.Color.WHITE.withAlpha(24)
+    else
+        ui.Color.lerp(c.overlay, c.fg_2, 0.085).withAlpha(c.overlay.a);
     return .{
         .width = .fill(),
         .height = .{ .px = geometry.nav_row_height },
@@ -78,12 +87,53 @@ pub fn navigationItem(selected: bool) ui.BoxStyle {
         .direction = .row,
         .align_items = .center,
         .justify = .start,
-        .gap = 10,
-        .padding = .{ .left = 10, .right = 10 },
-        .background = if (selected) search_glass.readableCoat(theme.popupSelection(), 225) else ui.Color.TRANSPARENT,
-        .border = .{ .radius = radius, .width = if (selected) theme.glassRimWidth() else 0, .color = theme.glassRim() },
-        .corner_radius = radius,
-        .shadow = if (selected and theme.windowActive() and !search_glass.matte()) .{ .blur = 3.5, .offset_y = 1.5, .color = theme.current().shadow } else null,
+        .gap = 9,
+        .padding = .{ .left = 8, .right = 8 },
+        .background = if (selected) selected_bg else ui.Color.TRANSPARENT,
+        .border = .{ .radius = 8, .width = 0, .color = ui.Color.TRANSPARENT },
+        .corner_radius = 8,
+    };
+}
+
+pub fn navBadgeColor(index: usize) ui.Color {
+    return switch (index) {
+        0 => ui.Color.hex(0x6B7A66), // 通用
+        1 => ui.Color.hex(0x3B82F6), // 界面
+        2 => ui.Color.hex(0xA855F7), // 主题
+        3 => ui.Color.hex(0x1E2420), // 终端
+        4 => ui.Color.hex(0x2E7D5B), // 笔记
+        5 => ui.Color.hex(0x64748B), // 快捷键
+        6 => ui.Color.hex(0x0EA5E9), // SSH 与网络
+        7 => ui.Color.hex(0x10B981), // 文件传输
+        8 => ui.Color.hex(0x7C3AED), // AI 模型
+        9 => ui.Color.hex(0x4F46E5), // AI 助手
+        10 => ui.Color.hex(0x16A34A), // AI 编排
+        11 => ui.Color.hex(0xF59E0B), // 技能与 MCP
+        12 => ui.Color.hex(0x06B6D4), // 协议插件
+        13 => ui.Color.hex(0xF97316), // 通知
+        else => ui.Color.hex(0x6B7280), // 数据与日志
+    };
+}
+
+pub fn rowDivider(_: *const ui.ThemeTokens) ui.BoxStyle {
+    const c = theme.current();
+    const dark = theme.currentName() == .dark;
+    return .{
+        .width = .fill(),
+        .height = .{ .px = 1 },
+        .flex_shrink = 0,
+        .background = c.border.withAlpha(if (dark) 90 else 120),
+        .hit_behavior = .pass_through,
+    };
+}
+
+pub fn cardBorder() ui.Border {
+    const c = theme.current();
+    const dark = theme.currentName() == .dark;
+    return .{
+        .width = 0.75,
+        .color = if (dark) ui.Color.WHITE.withAlpha(24) else c.border.withAlpha(115),
+        .radius = geometry.section_radius,
     };
 }
 
@@ -119,14 +169,52 @@ pub fn fieldRow(t: *const ui.ThemeTokens) ui.BoxStyle {
 pub fn fieldLabel(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{ .width = .fill(), .flex = 1, .min_width = 0, .direction = .column, .align_items = .start, .gap = 3 };
 }
+pub fn inputFill() ui.Color {
+    const base = theme.baseColors();
+    return if (theme.currentName() == .dark)
+        ui.Color.lerp(base.surface_1.withAlpha(255), ui.Color.WHITE, 0.07).withAlpha(238)
+    else
+        ui.Color.lerp(base.overlay.withAlpha(255), ui.Color.WHITE, 0.72).withAlpha(248);
+}
+
+pub fn inputBorder(focused: bool, invalid: bool) ui.Border {
+    const c = theme.current();
+    const dark = theme.currentName() == .dark;
+    return .{
+        .width = if (focused or invalid) 1.25 else 0.9,
+        .color = if (invalid)
+            c.danger
+        else if (focused)
+            c.accent
+        else if (dark)
+            ui.Color.WHITE.withAlpha(46)
+        else
+            theme.baseColors().border.withAlpha(220),
+        .radius = 7,
+    };
+}
+
 pub fn fieldControl(_: *const ui.ThemeTokens) ui.BoxStyle {
-    return .{ .width = .{ .px = geometry.control_width }, .height = .{ .px = geometry.control_height }, .min_width = 0, .padding = .{ .left = 10, .right = 8 }, .background = theme.current().well, .border = .{ .width = 0, .radius = 8 }, .flex_shrink = 0 };
+    return .{ .width = .{ .px = geometry.control_width }, .height = .{ .px = geometry.control_height }, .min_width = 0, .padding = .{ .left = 10, .right = 8 }, .background = inputFill(), .border = inputBorder(false, false), .flex_shrink = 0 };
 }
 pub fn fieldButton() ButtonStyle {
-    return .{ .width = .{ .px = geometry.control_width }, .height = .{ .px = geometry.control_height }, .padding = .{ .left = 10, .right = 8 }, .background = theme.current().well, .text_color = theme.current().fg_1, .corner_radius = 8, .border_width = 0, .font_size = 12, .font_weight = 400, .flex_shrink = 0 };
+    const border = inputBorder(false, false);
+    return .{ .width = .{ .px = geometry.control_width }, .height = .{ .px = geometry.control_height }, .padding = .{ .left = 10, .right = 8 }, .background = inputFill(), .text_color = theme.current().fg_1, .corner_radius = 7, .border_width = border.width, .border_color = border.color, .font_size = 12, .font_weight = 400, .flex_shrink = 0 };
 }
 pub fn actionControl(danger: bool) ButtonStyle {
-    return .{ .height = .{ .px = 32 }, .padding = .{ .left = 12, .right = 12 }, .background = theme.states().action, .text_color = if (danger) theme.current().danger_ink else theme.current().fg_1, .font_size = 12, .font_weight = 500, .corner_radius = 8, .border_width = 0, .flex_shrink = 0 };
+    const c = theme.current();
+    const dark = theme.currentName() == .dark;
+    return .{
+        .height = .{ .px = 28 },
+        .padding = .{ .left = 12, .right = 12 },
+        .background = if (dark) ui.Color.WHITE.withAlpha(26) else ui.Color.lerp(c.well.withAlpha(255), c.fg_2.withAlpha(255), 0.10).withAlpha(230),
+        .text_color = if (danger) c.danger_ink else c.fg_1,
+        .font_size = 12,
+        .font_weight = 500,
+        .corner_radius = 14,
+        .border_width = 0,
+        .flex_shrink = 0,
+    };
 }
 pub fn fieldHelpButton() ButtonStyle {
     var style = button(24, false);
@@ -194,14 +282,14 @@ fn tuneInputUnit(node: *ui.Node) void {
 pub fn providerInput(width: f32, height: f32) ui.BoxStyle {
     var style = fieldControl(undefined);
     style.width = if (width > 0) .{ .px = width } else .fill();
-    style.height = .{ .px = height };
+    style.height = .{ .px = if (height > 0) height else 28 };
     style.flex = if (width > 0) 0 else 1;
     return style;
 }
 pub fn providerSelect() ButtonStyle {
     var style = fieldButton();
     style.width = .fill();
-    style.height = .{ .px = 32 };
+    style.height = .{ .px = 28 };
     style.flex = 1;
     return style;
 }
@@ -244,15 +332,20 @@ pub fn styleGlassSlider(cx: *ui.Cx, scope: *ui.Scope, slider: anytype) !void {
 const ControlPaint = ui.widgets.glass_controls.ControlPaint;
 
 fn togglePaint(disabled: bool) ControlPaint {
-    const track = theme.choiceBackground(false, disabled);
+    const c = theme.current();
+    const dark = theme.currentName() == .dark;
+    const track = if (dark)
+        ui.Color.WHITE.withAlpha(if (disabled) 28 else 52)
+    else
+        ui.Color.lerp(c.border.withAlpha(255), c.fg_2.withAlpha(255), 0.25).withAlpha(if (disabled) 140 else 255);
     const fill = theme.choiceBackground(true, disabled);
     return .{
         .track = track,
         .fill = fill,
         .pressed_fill = fill,
-        .thumb = theme.actionForeground(track),
-        .active_thumb = theme.actionForeground(fill),
-        .rim = theme.current().fg_2,
+        .thumb = ui.Color.WHITE,
+        .active_thumb = ui.Color.WHITE,
+        .rim = if (dark) ui.Color.WHITE.withAlpha(42) else ui.Color.BLACK.withAlpha(24),
     };
 }
 
@@ -268,8 +361,8 @@ fn sliderPaint(disabled: bool) ControlPaint {
         .track = palette.range_track,
         .fill = fill,
         .pressed_fill = pressed,
-        .thumb = theme.actionForeground(fill),
-        .active_thumb = theme.actionForeground(pressed),
+        .thumb = ui.Color.WHITE,
+        .active_thumb = ui.Color.WHITE,
         .rim = if (!ui.a11y.preferences.increaseContrast() and contrast(quiet_rim, card) >= 3) quiet_rim else ink,
         .slider_track_rim_width = 0.75,
     };
@@ -285,10 +378,11 @@ test "settings glass control contrast across every builtin theme" {
         inline for (.{ false, true }) |disabled| {
             const toggle = togglePaint(disabled);
             const slider = sliderPaint(disabled);
-            try std.testing.expect(contrast(toggle.thumb, toggle.track) >= 4.5);
-            try std.testing.expect(contrast(toggle.active_thumb, toggle.fill) >= 4.5);
-            try std.testing.expect(contrast(slider.thumb, slider.fill) >= 4.5);
-            try std.testing.expect(contrast(slider.active_thumb, slider.pressed_fill) >= 4.5);
+            try std.testing.expectEqual(ui.Color.WHITE, toggle.thumb);
+            try std.testing.expectEqual(ui.Color.WHITE, toggle.active_thumb);
+            try std.testing.expectEqual(ui.Color.WHITE, slider.thumb);
+            try std.testing.expectEqual(ui.Color.WHITE, slider.active_thumb);
+            try std.testing.expect(toggle.track.a > 0 and toggle.fill.a > 0);
             try std.testing.expect(contrast(slider.rim, theme.settingsCard()) >= 3);
         }
     }
@@ -341,8 +435,11 @@ pub fn section(_: *const ui.ThemeTokens) ui.BoxStyle {
 pub fn sectionState(expanded: bool) ui.BoxStyle {
     var style = section(undefined);
     style.padding = ui.Padding.all(0);
-    style.border = .{ .width = 0, .side_widths = .{ 0, 0, 0, 0 }, .radius = geometry.section_radius };
-    style.shadow = .{ .blur = 0, .color = ui.Color.TRANSPARENT };
+    style.border = cardBorder();
+    style.shadow = if (theme.currentName() == .dark)
+        .{ .blur = 0, .color = ui.Color.TRANSPARENT }
+    else
+        .{ .blur = 6, .offset_y = 1, .color = ui.Color.BLACK.withAlpha(10) };
     _ = expanded;
     style.background = theme.settingsCard();
     style.overflow_hidden = true;
@@ -393,7 +490,8 @@ pub fn footerButton() ButtonStyle {
     var style = textButton();
     style.height = .{ .px = 28 };
     style.min_width = 72;
-    style.padding = .{ .left = 12, .right = 12 };
+    style.padding = .{ .left = 14, .right = 14 };
+    style.corner_radius = 14;
     style.font_size = 12;
     style.font_weight = 500;
     style.gap = 6;

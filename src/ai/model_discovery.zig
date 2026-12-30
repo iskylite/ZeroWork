@@ -706,6 +706,7 @@ fn probeChat(a: std.mem.Allocator, t: transport.Transport, resolved: @import("pr
             const self: *@This() = @ptrCast(@alignCast(raw));
             switch (delta) {
                 .text, .thinking => |text| self.content = self.content or text.len != 0,
+                .thinking_signature, .redacted_thinking => {},
                 .tool_plan => self.content = true,
                 .done => self.done = true,
                 .err => |message| {

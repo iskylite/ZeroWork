@@ -42,6 +42,8 @@ cmp zig-out/bin/zerowork "$APP/Contents/MacOS/ZeroWork"
 python3 - "$APP" "$INSTANCE_NAME" "$BUNDLE_ID" "$DATA_DIR" <<'PY'
 import plistlib, sys
 from pathlib import Path
+sys.path.insert(0, str(Path('scripts').resolve()))
+from macos_info_plist import apply_system_integration
 app, name, bundle_id, data_dir = sys.argv[1:]
 plist = {
     'CFBundleExecutable': 'ZeroWork',
@@ -53,6 +55,7 @@ plist = {
     'LSMinimumSystemVersion': '13.0',
     'NSLocalNetworkUsageDescription': 'ZeroWork 需要连接局域网中的 SSH 主机以建立终端和文件传输会话。',
 }
+apply_system_integration(plist, name, include_url_schemes=False)
 if data_dir:
     # LaunchServices injects instance storage while CFBundleExecutable remains
     # the signed Mach-O binary required by macOS application launching.

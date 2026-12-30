@@ -3,18 +3,23 @@ const Card = @import("card.zig").Card;
 pub const Stream = struct {
     allocator: std.mem.Allocator,
     cards: std.ArrayList(Card) = .empty,
+    text_capacities: std.ArrayList(usize) = .empty,
     pub fn init(allocator: std.mem.Allocator) Stream {
         return .{ .allocator = allocator };
     }
     pub fn deinit(self: *Stream) void {
-        for (self.cards.items) |card| freeCard(self.allocator, card);
+        for (self.cards.items, self.text_capacities.items) |card, cap| freeCardWithCap(self.allocator, card, cap);
         self.cards.deinit(self.allocator);
+        self.text_capacities.deinit(self.allocator);
         self.* = undefined;
     }
     pub fn append(self: *Stream, card: Card) !usize {
         const owned = try cloneCard(self.allocator, card);
-        errdefer freeCard(self.allocator, owned);
-        try self.cards.append(self.allocator, owned);
+        errdefer freeCardWithCap(self.allocator, owned, if (owned == .text) owned.text.len else 0);
+        try self.cards.ensureUnusedCapacity(self.allocator, 1);
+        try self.text_capacities.ensureUnusedCapacity(self.allocator, 1);
+        self.cards.appendAssumeCapacity(owned);
+        self.text_capacities.appendAssumeCapacity(if (owned == .text) owned.text.len else 0);
         return self.cards.items.len - 1;
     }
 
@@ -25,16 +30,35 @@ pub const Stream = struct {
         if (index >= self.cards.items.len) return error.CardOutOfBounds;
         const card = &self.cards.items[index];
         if (card.* != .text) return error.NotATextCard;
+        if (text.len == 0) return;
         const existing = card.text;
-        const combined = try self.allocator.alloc(u8, existing.len + text.len);
-        @memcpy(combined[0..existing.len], existing);
-        @memcpy(combined[existing.len..], text);
-        card.* = .{ .text = combined };
-        self.allocator.free(existing);
+        const cap = self.text_capacities.items[index];
+        const needed = existing.len + text.len;
+        if (needed <= cap) {
+            const buf = @constCast(existing.ptr)[0..cap];
+            @memcpy(buf[existing.len..needed], text);
+            card.* = .{ .text = buf[0..needed] };
+            return;
+        }
+        const next_cap = @max(needed, @max(@as(usize, 256), cap * 2));
+        const buf = try self.allocator.alloc(u8, next_cap);
+        @memcpy(buf[0..existing.len], existing);
+        @memcpy(buf[existing.len..needed], text);
+        if (cap > 0) self.allocator.free(@constCast(existing.ptr)[0..cap]);
+        self.text_capacities.items[index] = next_cap;
+        card.* = .{ .text = buf[0..needed] };
     }
     pub fn clearRetainingCapacity(self: *Stream) void {
-        for (self.cards.items) |card| freeCard(self.allocator, card);
-        self.cards.clearRetainingCapacity();
+        self.truncate(0);
+    }
+
+    pub fn truncate(self: *Stream, limit: usize) void {
+        if (limit >= self.cards.items.len) return;
+        for (self.cards.items[limit..], self.text_capacities.items[limit..]) |card, cap| {
+            freeCardWithCap(self.allocator, card, cap);
+        }
+        self.cards.shrinkRetainingCapacity(limit);
+        self.text_capacities.shrinkRetainingCapacity(limit);
     }
 
     fn cloneBytes(allocator: std.mem.Allocator, value: []const u8) ![]const u8 {
@@ -49,6 +73,13 @@ pub const Stream = struct {
             .exec_state => |value| .{ .exec_state = .{ .handle = value.handle, .phase = value.phase, .exit = value.exit, .elapsed_ms = value.elapsed_ms, .summary = try cloneBytes(allocator, value.summary) } },
             .file_ref => |value| .{ .file_ref = .{ .path = try cloneBytes(allocator, value.path), .head_bytes = value.head_bytes } },
         };
+    }
+
+    fn freeCardWithCap(allocator: std.mem.Allocator, card: Card, cap: usize) void {
+        switch (card) {
+            .text => |value| if (cap > 0) allocator.free(@constCast(value.ptr)[0..cap]) else allocator.free(value),
+            else => freeCard(allocator, card),
+        }
     }
 
     fn freeCard(allocator: std.mem.Allocator, card: Card) void {
@@ -70,7 +101,8 @@ pub const Stream = struct {
     pub fn updateExecution(self: *Stream, call_id: []const u8, state: @import("card.zig").ExecState) !void {
         const index = self.findExecution(call_id) orelse return error.UnknownCall;
         const owned = try cloneCard(self.allocator, .{ .exec_state = state });
-        freeCard(self.allocator, self.cards.items[index]);
+        freeCardWithCap(self.allocator, self.cards.items[index], self.text_capacities.items[index]);
+        self.text_capacities.items[index] = 0;
         self.cards.items[index] = owned;
     }
 

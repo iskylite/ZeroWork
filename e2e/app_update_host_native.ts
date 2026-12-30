@@ -28,14 +28,14 @@ const click=async(id:string)=>{await visible(id);assert((await h.clickTestId(id)
 const allTabs=async()=>flat(await h.query('tabs.strip')).filter(n=>/^tabs\.tab\.\d+$/.test(n.test_id??'')&&n.rect.w>0);
 try{
  await h.waitForServerReady();await h.resizeWindow(1000,700);
- await click('toolbar.settings');await click('settings.nav.updates');
+ await click('toolbar.settings');await click('settings.nav.general');
  for(const theme of ['dark','light','sauber']){await route('theme',{theme_name:theme});await h.sleep(120);await h.screenshot(join(out,theme+'-settings.png'));await writeFile(join(out,theme+'-settings-geometry.json'),JSON.stringify({version:(await visible('settings.updates.version')).rect,preferences:(await visible('settings.updates.preferences')).rect,open:(await visible('settings.updates.open')).rect},null,2));}
- const initialConfig=await readFile(join(data,'config.toml'),'utf8');await click('settings.field.auto_check');
+ const initialConfig=await readFile(join(data,'config.toml'),'utf8');await click('settings.updates.mode.manual');
  assert.equal(await readFile(join(data,'config.toml'),'utf8'),initialConfig);
  await click('settings.revert');assert.equal(await readFile(join(data,'config.toml'),'utf8'),initialConfig);
- await click('settings.field.auto_check');await click('settings.save');await h.waitFor(async()=> (await readFile(join(data,'config.toml'),'utf8')).includes('auto_check = false')||null,10000);
- await click('settings.close');await click('toolbar.settings');await click('settings.nav.updates');
- await click('settings.field.auto_check');await click('settings.save');await h.waitFor(async()=> (await readFile(join(data,'config.toml'),'utf8')).includes('auto_check = true')||null,10000);
+ await click('settings.updates.mode.manual');await click('settings.save');await h.waitFor(async()=> (await readFile(join(data,'config.toml'),'utf8')).includes('auto_check = false')||null,10000);
+ await click('settings.close');await click('toolbar.settings');await click('settings.nav.general');
+ await click('settings.updates.mode.notify');await click('settings.save');await h.waitFor(async()=> (await readFile(join(data,'config.toml'),'utf8')).includes('auto_check = true')||null,10000);
  await click('settings.close');checks.push('About/update page opens without index overflow; theme snapshots; automatic preference saves only on Save, can revert, and reads back on reopen');
 
  await click('workspace.empty.local');await h.waitFor(async()=> (await allTabs()).length===1||null);

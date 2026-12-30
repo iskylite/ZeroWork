@@ -97,6 +97,7 @@ pub const VTable = struct {
     release_focus: *const fn (*anyopaque, identity.SessionHandle, u64) anyerror!void,
     command: *const fn (*anyopaque, identity.SessionHandle, Command) anyerror!void,
     mutate_bookmark: *const fn (*anyopaque, identity.SessionHandle, bookmarks_api.Mutation) anyerror!void,
+    revision: ?*const fn (*anyopaque, identity.SessionHandle) anyerror!u64 = null,
 };
 
 pub const Page = struct {
@@ -141,6 +142,12 @@ pub const Page = struct {
     pub fn mutateBookmark(self: Page, mutation: bookmarks_api.Mutation) !void {
         const live = try self.binding();
         try live.vtable.mutate_bookmark(live.context, self.access.owner, mutation);
+    }
+
+    pub fn revision(self: Page) !u64 {
+        const live = try self.binding();
+        if (live.vtable.revision) |get_rev| return get_rev(live.context, self.access.owner);
+        return 0;
     }
 
     fn binding(self: Page) !struct { context: *anyopaque, vtable: *const VTable } {

@@ -40,7 +40,7 @@ pub const Import = struct {
 
     fn run(self: *Import) void {
         defer self.done.store(true, .release);
-        const a = std.heap.page_allocator;
+        const a = std.heap.c_allocator;
         const library = self.ticket.stamp.lease.key.library_id;
         self.result = switch (self.input) {
             .file => |path| assets.importFile(a, self.store, library, path, &self.cancel, .{}),
@@ -87,7 +87,7 @@ const Decode = struct {
 
     fn run(self: *Decode) void {
         defer self.done.store(true, .release);
-        self.image = assets.readReferenced(std.heap.page_allocator, self.store, self.library, self.line, self.path, &self.cancel, .{});
+        self.image = assets.readReferenced(std.heap.c_allocator, self.store, self.library, self.line, self.path, &self.cancel, .{});
     }
 
     fn release(self: *Decode, a: std.mem.Allocator) void {

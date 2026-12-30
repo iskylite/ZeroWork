@@ -54,9 +54,18 @@ fn facts(record: Record) Facts {
     return .{ .owner = record.owner, .operation_id = record.operation_id, .arguments_hash = record.arguments_hash, .authorization_revision = record.authorization_revision, .event_revision = record.event_revision, .stage = record.stage, .resources_released = record.resources_released, .owner_closed = record.owner_closed, .query_of = record.query_of };
 }
 pub const Store = struct {
+    const IndexKey = struct {
+        session_id: u64,
+        generation: u64,
+        operation_id: u64,
+        fn from(owner: identity.SessionHandle, operation_id: u64) IndexKey {
+            return .{ .session_id = @backingInt(owner.session_id), .generation = owner.generation, .operation_id = operation_id };
+        }
+    };
     allocator: std.mem.Allocator,
     // Internal storage; callers must use count/lookup/snapshot across threads.
     records: std.ArrayList(Record) = .empty,
+    index: std.AutoHashMapUnmanaged(IndexKey, usize) = .empty,
     mutex: UnfairMutex = .unlocked,
     fn lock(self: *Store) void {
         self.mutex.lock();
@@ -70,6 +79,7 @@ pub const Store = struct {
         defer self.mutex.unlock();
         for (self.records.items) |record| self.release(record);
         self.records.deinit(self.allocator);
+        self.index.deinit(self.allocator);
     }
     pub fn count(self: *Store) usize {
         self.lock();
@@ -105,8 +115,11 @@ pub const Store = struct {
         }
         const owned = try self.allocator.dupe(u8, tool_id);
         errdefer self.allocator.free(owned);
+        try self.index.ensureUnusedCapacity(self.allocator, 1);
         try self.records.append(self.allocator, .{ .owner = owner, .operation_id = operation_id, .tool_id = owned, .arguments_hash = arguments_hash, .authorization_revision = authorization_revision });
-        return &self.records.items[self.records.items.len - 1];
+        const slot = self.records.items.len - 1;
+        self.index.putAssumeCapacity(IndexKey.from(owner, operation_id), slot);
+        return &self.records.items[slot];
     }
     /// A safe follow-up query is a distinct operation with fresh authorization.
     pub fn beginReadQuery(self: *Store, owner: identity.SessionHandle, operation_id: u64, tool_id: []const u8, arguments_hash: [32]u8, authorization_revision: u64, original: QueryTarget) !Facts {
@@ -227,16 +240,25 @@ pub const Store = struct {
         record.resources_released = true;
         record.event_revision = revision;
     }
+    fn rebuildIndexLocked(self: *Store) void {
+        self.index.clearRetainingCapacity();
+        for (self.records.items, 0..) |record, slot| {
+            self.index.putAssumeCapacity(IndexKey.from(record.owner, record.operation_id), slot);
+        }
+    }
     fn pruneCompletedLocked(self: *Store, target_len: usize) void {
         var i: usize = 0;
+        var changed = false;
         while (self.records.items.len > target_len and i < self.records.items.len) {
             const record = self.records.items[i];
             if (record.terminal() and record.resources_released and record.stage != .outcome_unknown and !record.owner_closed) {
                 self.release(self.records.orderedRemove(i));
+                changed = true;
             } else {
                 i += 1;
             }
         }
+        if (changed) self.rebuildIndexLocked();
     }
     pub fn clearCompleted(self: *Store, include_unknown: bool) usize {
         self.lock();
@@ -250,12 +272,13 @@ pub const Store = struct {
                 removed += 1;
             } else i += 1;
         }
+        if (removed > 0) self.rebuildIndexLocked();
         return removed;
     }
     // Internal pointers never escape a method's lock.
     fn find(self: *Store, owner: identity.SessionHandle, operation_id: u64) ?*Record {
-        for (self.records.items) |*record| if (record.owner.eql(owner) and record.operation_id == operation_id) return record;
-        return null;
+        const slot = self.index.get(IndexKey.from(owner, operation_id)) orelse return null;
+        return &self.records.items[slot];
     }
     fn release(self: *Store, record: Record) void {
         self.allocator.free(record.tool_id);

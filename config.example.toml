@@ -37,3 +37,17 @@ error_hint = true
 [log]
 ring_mb = 64
 checkpoint_sec = 30
+
+[notes]
+font_family = "system"
+font_size = 15
+line_height = 1.75
+code_font_sync_terminal = true
+code_font_family = "JetBrains Mono"
+code_font_size = 13
+page_width = "wide"
+page_width_px = 1120
+heading_numbering = true
+toc_mode = "rail"
+code_wrap = false
+default_mode = "rich"

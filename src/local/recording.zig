@@ -104,6 +104,7 @@ pub const Recording = struct {
     committed_cast_path: ?[]u8 = null,
     ranges: std.ArrayList(Range) = .empty,
     mappings: std.ArrayList(manifest.Event) = .empty,
+    mappings_head: usize = 0,
     evicted_through_sequence: u64 = 0,
     ordered_boundaries: [64]manifest.Position = undefined,
     boundary_count: usize = 0,
@@ -115,8 +116,9 @@ pub const Recording = struct {
     cols: u16,
     rows: u16,
     retention_days: std.atomic.Value(u16),
-    mutex: std.atomic.Mutex = .unlocked,
+    mutex: @import("../host/unfair_mutex.zig").UnfairMutex = .unlocked,
     queue: std.ArrayList(Segment) = .empty,
+    queue_head: usize = 0,
     queued_bytes: usize = 0,
     pending_commands: usize = 0,
     queue_capacity: usize,
@@ -226,7 +228,7 @@ pub const Recording = struct {
     fn releaseExport(self: *Recording) void {
         if (self.references.fetchSub(1, .acq_rel) != 1) return;
         self.wakeup.deinit();
-        for (self.queue.items) |segment| self.allocator.free(segment.bytes);
+        for (self.queue.items[self.queue_head..]) |segment| self.allocator.free(segment.bytes);
         self.queue.deinit(self.allocator);
         self.ranges.deinit(self.allocator);
         self.display_arena.deinit();
@@ -255,7 +257,25 @@ pub const Recording = struct {
         self.releaseExport();
     }
     fn lock(self: *Recording) void {
-        while (!self.mutex.tryLock()) std.atomic.spinLoopHint();
+        self.mutex.lock();
+    }
+    fn queuedCountLocked(self: *const Recording) usize {
+        return self.queue.items.len - self.queue_head;
+    }
+    fn popSegmentLocked(self: *Recording) ?Segment {
+        if (self.queue_head >= self.queue.items.len) return null;
+        const segment = self.queue.items[self.queue_head];
+        self.queue_head += 1;
+        if (self.queue_head == self.queue.items.len) {
+            self.queue.clearRetainingCapacity();
+            self.queue_head = 0;
+        } else if (self.queue_head >= 256 and self.queue_head * 2 >= self.queue.items.len) {
+            const remaining = self.queue.items.len - self.queue_head;
+            std.mem.copyForwards(Segment, self.queue.items[0..remaining], self.queue.items[self.queue_head..]);
+            self.queue.items.len = remaining;
+            self.queue_head = 0;
+        }
+        return segment;
     }
     fn fail(self: *Recording, err: anyerror) void {
         self.lock();
@@ -408,7 +428,7 @@ pub const Recording = struct {
         self.cols = cols;
         self.rows = rows;
         defer self.mutex.unlock();
-        if (self.stop or self.queue.items.len >= 65536) {
+        if (self.stop or self.queuedCountLocked() >= 65536) {
             self.checkpoint_valid = false;
             self.failLocked(error.RecordingQueueFull);
             return;
@@ -427,7 +447,7 @@ pub const Recording = struct {
         if (!self.owner.eql(owner)) return;
         self.lock();
         defer self.mutex.unlock();
-        if (self.stop or self.queue.items.len >= 65536) {
+        if (self.stop or self.queuedCountLocked() >= 65536) {
             self.checkpoint_valid = false;
             self.failLocked(error.RecordingQueueFull);
             return;
@@ -748,13 +768,26 @@ pub const Recording = struct {
         const bytes = if (segment.geometry) |geometry| try std.fmt.bufPrint(&geometry_buffer, "{d}x{d}", .{ geometry.cols, geometry.rows }) else segment.bytes;
         const kind: @FieldType(Timeline.Event, "kind") = if (segment.geometry != null) .resize else if (segment.application) .application else .output;
         try self.timeline.appendOrdered(segment.timestamp_ms, segment.raw_offset, bytes, kind, segment.sequence);
-        try self.mappings.append(self.allocator, .{ .sequence = segment.sequence, .raw_offset = segment.raw_offset, .raw_length = if (kind == .output) bytes.len else 0, .cast_line = self.timeline.evicted_events + self.timeline.events.items.len, .kind = switch (kind) {
+        const event_count = self.timeline.eventCount();
+        try self.mappings.append(self.allocator, .{ .sequence = segment.sequence, .raw_offset = segment.raw_offset, .raw_length = if (kind == .output) bytes.len else 0, .cast_line = self.timeline.evicted_events + event_count, .kind = switch (kind) {
             .output => .output,
             .resize => .resize,
             .application => .application,
             .boundary => unreachable,
         } });
-        while (self.mappings.items.len > self.timeline.events.items.len) self.evicted_through_sequence = @max(self.evicted_through_sequence, self.mappings.orderedRemove(0).sequence);
+        while (self.mappings.items.len - self.mappings_head > event_count) {
+            self.evicted_through_sequence = @max(self.evicted_through_sequence, self.mappings.items[self.mappings_head].sequence);
+            self.mappings_head += 1;
+        }
+        if (self.mappings_head == self.mappings.items.len) {
+            self.mappings.clearRetainingCapacity();
+            self.mappings_head = 0;
+        } else if (self.mappings_head >= 1024 and self.mappings_head * 2 >= self.mappings.items.len) {
+            const remaining = self.mappings.items.len - self.mappings_head;
+            std.mem.copyForwards(manifest.Event, self.mappings.items[0..remaining], self.mappings.items[self.mappings_head..]);
+            self.mappings.items.len = remaining;
+            self.mappings_head = 0;
+        }
     }
     fn commitManifest(self: *Recording, state: @FieldType(manifest.Manifest, "state"), ended_ms: ?i64, exit_code: ?i32, commit_state: @FieldType(@FieldType(manifest.Manifest, "commit"), "state")) !void {
         // This is called by the sole writer, or after it has been joined.
@@ -810,12 +843,13 @@ pub const Recording = struct {
             frozen_gaps[gap_count] = gap;
             gap_count += 1;
         }
-        for (self.mappings.items, 0..) |*mapping, index| mapping.cast_line = index + 1;
+        const live_mappings = self.mappings.items[self.mappings_head..];
+        for (live_mappings, 0..) |*mapping, index| mapping.cast_line = index + 1;
         const segment: manifest.Segment = .{ .start = start, .end = self.committed_position, .data_file_ref = data_path, .committed_length = files[0].committed_length, .checksum = files[0].checksum };
         const generation: manifest.Generation = .{ .recording_generation = self.recording_generation, .session_id = @backingInt(self.owner.session_id), .session_generation = self.owner.generation, .initial_cols = self.initial_cols, .initial_rows = self.initial_rows, .receive_time_origin = self.receive_time_origin, .segments = &.{segment}, .baselines = if (self.replayability == .verified) &.{baseline} else &.{} };
         self.timeline.applyPrivateEvidence(ranges);
         for (frozen.command_history.items) |*item| manifest.applyPrivateCommandEvidence(&item.value, item.recording_generation, ranges);
-        try manifest.save(self.allocator, self.io, self.dir, self.manifest_path, .{ .archive_key = &self.archive_key, .recording_id = &self.recording_id, .manifest_revision = revision, .source_kind = .local, .started_ms = self.started_ms, .ended_ms = ended_ms, .exit_code = exit_code, .end_reason = if (state == .closed) "process_closed" else null, .state = state, .recording = .{ .generations = &.{generation} }, .execution_ranges = ranges, .command_history = frozen.command_history.items, .files = files[0..count], .events = self.mappings.items, .display = display, .coverage = self.coverage, .replayability = self.replayability, .total_received = total_received, .retained_range = .{ .start = start, .end = self.committed_position }, .gaps = frozen_gaps[0..gap_count], .failure = failure, .commit = .{ .state = commit_state, .committed_length = files[0].committed_length } });
+        try manifest.save(self.allocator, self.io, self.dir, self.manifest_path, .{ .archive_key = &self.archive_key, .recording_id = &self.recording_id, .manifest_revision = revision, .source_kind = .local, .started_ms = self.started_ms, .ended_ms = ended_ms, .exit_code = exit_code, .end_reason = if (state == .closed) "process_closed" else null, .state = state, .recording = .{ .generations = &.{generation} }, .execution_ranges = ranges, .command_history = frozen.command_history.items, .files = files[0..count], .events = live_mappings, .display = display, .coverage = self.coverage, .replayability = self.replayability, .total_received = total_received, .retained_range = .{ .start = start, .end = self.committed_position }, .gaps = frozen_gaps[0..gap_count], .failure = failure, .commit = .{ .state = commit_state, .committed_length = files[0].committed_length } });
         if (self.committed_cast_path) |previous| {
             if (!std.mem.eql(u8, previous, self.cast_path)) self.dir.deleteFile(self.io, previous) catch {};
             self.allocator.free(previous);
@@ -834,18 +868,37 @@ pub const Recording = struct {
         self.writer = null;
     }
     fn writeLoop(self: *Recording) void {
+        var batch: [32]Segment = undefined;
+        var raw_coalesce: [64 * 1024]u8 = undefined;
         while (true) {
             self.lock();
-            const segment = if (self.queue.items.len > 0) self.queue.orderedRemove(0) else null;
-            if (segment) |value| self.queued_bytes -= value.bytes.len + (if (value.command != null) @sizeOf(Segment) else @as(usize, 0));
-            const done = self.stop and segment == null;
+            var batch_len: usize = 0;
+            while (batch_len < batch.len) {
+                const seg = self.popSegmentLocked() orelse break;
+                self.queued_bytes -= seg.bytes.len + (if (seg.command != null) @sizeOf(Segment) else @as(usize, 0));
+                batch[batch_len] = seg;
+                batch_len += 1;
+            }
+            const done = self.stop and batch_len == 0;
             self.mutex.unlock();
             if (done) {
                 self.saveCheckpoint(@intCast(@import("native.zig").zw_local_monotonic_ms())) catch |err| self.fail(err);
                 return;
             }
-            if (segment) |value| {
+            if (batch_len == 0) {
+                self.wakeup.wait(-1, false, -1);
+                continue;
+            }
+            var raw_len: usize = 0;
+            var last_raw_ts: i64 = 0;
+            for (batch[0..batch_len]) |value| {
                 defer self.allocator.free(value.bytes);
+                const is_plain_output = value.command == null and value.request == null and !value.boundary_marker and !value.application and value.theme == null and value.geometry == null;
+                if (!is_plain_output and raw_len > 0) {
+                    self.checkpoint.appendRaw(raw_coalesce[0..raw_len]) catch |err| self.fail(err);
+                    raw_len = 0;
+                    if (self.checkpoint.scheduler.due(last_raw_ts)) self.saveCheckpoint(last_raw_ts) catch |err| self.fail(err);
+                }
                 if (value.command) |command| {
                     self.timeline.recordCommand(self.recording_generation, command) catch |err| self.fail(err);
                     self.lock();
@@ -898,11 +951,28 @@ pub const Recording = struct {
                     }
                 } else {
                     c.ghostty_terminal_vt_write(self.terminal, value.bytes.ptr, value.bytes.len);
-                    self.checkpoint.appendRaw(value.bytes) catch |err| self.fail(err);
+                    last_raw_ts = value.timestamp_ms;
+                    if (value.bytes.len > raw_coalesce.len) {
+                        if (raw_len > 0) {
+                            self.checkpoint.appendRaw(raw_coalesce[0..raw_len]) catch |err| self.fail(err);
+                            raw_len = 0;
+                        }
+                        self.checkpoint.appendRaw(value.bytes) catch |err| self.fail(err);
+                        if (self.checkpoint.scheduler.due(last_raw_ts)) self.saveCheckpoint(last_raw_ts) catch |err| self.fail(err);
+                    } else {
+                        if (raw_len + value.bytes.len > raw_coalesce.len) {
+                            self.checkpoint.appendRaw(raw_coalesce[0..raw_len]) catch |err| self.fail(err);
+                            raw_len = 0;
+                        }
+                        @memcpy(raw_coalesce[raw_len..][0..value.bytes.len], value.bytes);
+                        raw_len += value.bytes.len;
+                    }
                 }
-                if (self.checkpoint.scheduler.due(value.timestamp_ms)) self.saveCheckpoint(value.timestamp_ms) catch |err| self.fail(err);
-            } else {
-                self.wakeup.wait(-1, false, -1);
+                if (!is_plain_output and self.checkpoint.scheduler.due(value.timestamp_ms)) self.saveCheckpoint(value.timestamp_ms) catch |err| self.fail(err);
+            }
+            if (raw_len > 0) {
+                self.checkpoint.appendRaw(raw_coalesce[0..raw_len]) catch |err| self.fail(err);
+                if (self.checkpoint.scheduler.due(last_raw_ts)) self.saveCheckpoint(last_raw_ts) catch |err| self.fail(err);
             }
         }
     }

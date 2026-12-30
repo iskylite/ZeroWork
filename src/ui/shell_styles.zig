@@ -11,7 +11,7 @@ pub const LayoutMetrics = struct {
     terminal_v: f32,
 };
 
-const comfortable: LayoutMetrics = .{ .outer = 8, .gap = 8, .title_gap = 5, .card_radius = theme.radius.card_comfortable, .terminal_h = 11, .terminal_v = 4 };
+const comfortable: LayoutMetrics = .{ .outer = 6, .gap = 8, .title_gap = 6, .card_radius = theme.radius.card_comfortable, .terminal_h = 11, .terminal_v = 4 };
 const compact: LayoutMetrics = .{ .outer = 6, .gap = 6, .title_gap = 6, .card_radius = theme.radius.card_compact, .terminal_h = 8, .terminal_v = 3 };
 
 pub fn layoutMetrics() LayoutMetrics {
@@ -42,7 +42,7 @@ pub fn applyGlass(allocator: std.mem.Allocator, node: *ui.Node, glass: ?ui.Glass
 pub const outer = comfortable.outer;
 pub const gap = comfortable.gap;
 pub const card_radius = comfortable.card_radius;
-pub const title_height: f32 = 34;
+pub const title_height: f32 = 28;
 
 /// Immersive chrome floats the title bar over the content and hides it, so the
 /// columns below run to the window top again and the rails have to clear the
@@ -66,7 +66,7 @@ pub const status_height: f32 = @import("v3_geometry.zig").status_height;
 pub const sidebar_width: f32 = @import("sidebar_model.zig").default_width;
 pub const sidebar_collapsed: f32 = 0;
 // Native traffic lights are hosted above the sidebar, outside the tool row.
-pub const title_controls_inset: f32 = 79;
+pub const title_controls_inset: f32 = 72;
 pub const title_content_inset: f32 = 10;
 
 /// Left segment of the fixed title bar. It only covers the native traffic
@@ -77,7 +77,7 @@ pub fn titleRail(_: *const ui.ThemeTokens) ui.BoxStyle {
 }
 /// Right inset of the rail control: the gap the track starts after.
 pub fn titleRailInset() f32 {
-    return 7;
+    return 8;
 }
 /// The rail segment is independent of the rail column: the traffic lights plus
 /// the collapse control, so the tabs start at the same x in both rail states.
@@ -140,7 +140,7 @@ pub fn floating(_: *const ui.ThemeTokens) ui.BoxStyle {
 }
 /// Compact top-level chrome; content-page toolbars retain floating().
 pub fn titleFloating(_: *const ui.ThemeTokens) ui.BoxStyle {
-    return .{ .height = .{ .px = title_height }, .direction = .row, .align_items = .center, .padding = ui.Padding.ZERO, .gap = 5, .flex_shrink = 0, .background = ui.Color.TRANSPARENT };
+    return .{ .height = .{ .px = title_height }, .direction = .row, .align_items = .center, .padding = ui.Padding.ZERO, .gap = 4, .flex_shrink = 0, .background = ui.Color.TRANSPARENT };
 }
 pub fn titleFloatingSquare(t: *const ui.ThemeTokens) ui.BoxStyle {
     var style = titleFloating(t);
@@ -148,55 +148,77 @@ pub fn titleFloatingSquare(t: *const ui.ThemeTokens) ui.BoxStyle {
     style.justify = .center;
     return style;
 }
+pub fn tabTrack(_: *const ui.ThemeTokens) ui.BoxStyle {
+    return .{ .width = .fill(), .flex = 1, .min_width = 0, .height = .{ .px = title_height }, .direction = .row, .align_items = .center, .background = ui.Color.TRANSPARENT };
+}
+pub fn titleDivider(_: *const ui.ThemeTokens) ui.BoxStyle {
+    return .{ .width = .{ .px = 1 }, .height = .{ .px = 12 }, .margin = .{ .left = 4, .right = 4 }, .background = theme.current().fg_1.withAlpha(if (ui.a11y.preferences.increaseContrast()) 72 else 30), .hit_behavior = .pass_through, .flex_shrink = 0 };
+}
 fn chromeCoat() ui.Color {
     const c = theme.current();
     return c.overlay.withAlpha(@intCast((@as(u16, c.overlay.a) * 225 + 127) / 255));
 }
 pub fn tabCapsule(t: *const ui.ThemeTokens) ui.BoxStyle {
     var style = titleFloating(t);
-    style.width = .fill();
+    style.width = .{ .fit = .{} };
     style.min_width = 0;
     style.flex_shrink = 1;
     style.gap = 0;
     style.padding = ui.Padding.all(2);
-    style.border = .{ .radius = title_height / 2 };
+    style.border = .{ .width = 0.5, .color = theme.current().fg_1.withAlpha(if (theme.currentName() == .dark) 22 else 14), .radius = title_height / 2 };
     style.background = tabCapsuleCoat();
     return style;
 }
 pub fn tabCapsuleCoat() ui.Color {
-    const alpha: u8 = if (ui.a11y.preferences.increaseContrast()) 36 else if (theme.isDefaultDark()) 15 else if (theme.currentName() == .dark) 22 else 17;
+    const alpha: u8 = if (ui.a11y.preferences.increaseContrast()) 34 else if (theme.isDefaultDark()) 13 else if (theme.currentName() == .dark) 18 else 11;
     return theme.current().fg_1.withAlpha(alpha);
 }
 pub fn body(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{ .width = .fill(), .height = .fill(), .flex = 1, .min_height = 0, .direction = .row, .gap = layoutMetrics().gap };
 }
-// A single contour keeps adjacent cards distinct
-// even over a pale wallpaper. Preserve the matte and high-contrast palettes.
+// Outer card edges use a subtle exterior hairline outline in glass modes so
+// the native inner optical rim is never overwritten. Matte and high-contrast
+// modes keep their drawn border.
 pub fn workspaceBorder() ui.Border {
     const radius = layoutMetrics().card_radius;
-    if (theme.glassRimWidth() > 0)
-        return .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = radius };
-    if (theme.isDefaultDark()) return .{ .width = 1, .color = ui.Color.hex(0x393e45), .radius = radius };
-    // Zenit attenuates the stroke to 58% on modern glass.
-    const ink = if (theme.currentName() == .dark) ui.Color.WHITE else ui.Color.BLACK;
-    return .{ .width = 1, .color = ink.withAlpha(if (theme.windowActive()) 64 else 48), .radius = radius };
+    if (theme.surfaceStyle() != .use_theme and !ui.a11y.preferences.increaseContrast())
+        return .{ .width = 0, .color = ui.Color.TRANSPARENT, .radius = radius };
+    return .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = radius };
+}
+
+pub fn workspaceOutline() ui.Outline {
+    if (theme.surfaceStyle() == .use_theme or ui.a11y.preferences.increaseContrast())
+        return .{ .width = 0, .color = ui.Color.TRANSPARENT };
+    const dark = theme.currentName() == .dark;
+    const width: f32 = if (dark) 0.75 else 0.5;
+    const alpha: u8 = if (dark) (if (theme.windowActive()) 72 else 54) else (if (theme.windowActive()) 22 else 14);
+    return .{ .width = width, .offset = 0, .color = ui.Color.BLACK.withAlpha(alpha) };
+}
+
+pub fn workspaceCardShape() ui.ShapeSpec {
+    return if (theme.surfaceStyle() == .use_theme) .rounded_rect else .continuous_rect;
 }
 
 pub fn workspaceHighlight() @typeInfo(@FieldType(ui.BoxStyle, "inset_shadow")).optional.child {
     if (theme.surfaceStyle() == .use_theme or ui.a11y.preferences.increaseContrast()) return cardHighlight();
-    if (theme.isDefaultDark()) return .{ .blur = 2, .offset_y = 1, .color = ui.Color.WHITE.withAlpha(21) };
-    return .{ .blur = 2.5, .offset_y = 1, .color = ui.Color.WHITE.withAlpha(if (theme.currentName() == .dark) 56 else 250) };
+    const dark = theme.currentName() == .dark;
+    return .{ .blur = 5.0, .offset_y = 1.5, .color = ui.Color.WHITE.withAlpha(if (dark) 26 else 165) };
 }
 
 pub fn sidebar(_: *const ui.ThemeTokens) ui.BoxStyle {
     const c = theme.current();
-    return .{ .shadow = workspaceShadow(), .width = .{ .px = sidebar_width }, .height = .fill(), .flex_shrink = 0, .direction = .column, .background = c.surface_1, .glass = theme.sidebarGlass(), .border = workspaceBorder(), .inset_shadow = cardHighlight(), .overflow = .hidden };
+    return .{ .shadow = workspaceShadow(), .width = .{ .px = sidebar_width }, .height = .fill(), .flex_shrink = 0, .direction = .column, .background = c.surface_1, .glass = theme.sidebarGlass(), .border = workspaceBorder(), .outline = workspaceOutline(), .shape = workspaceCardShape(), .inset_shadow = cardHighlight(), .overflow = .hidden };
 }
 pub fn workspaceShadow() ui.Shadow {
-    var shadow = cardShadow();
-    shadow.offset_y = 1;
-    if (!ui.a11y.preferences.increaseContrast()) shadow.color.a /= 2;
-    return shadow;
+    if (ui.a11y.preferences.increaseContrast()) {
+        var shadow = cardShadow();
+        shadow.offset_y = 1;
+        return shadow;
+    }
+    const dark = theme.currentName() == .dark;
+    const active = theme.windowActive();
+    if (dark) return .{ .blur = 10.0, .offset_y = 2.5, .color = theme.current().shadow.withAlpha(if (active) 54 else 36) };
+    return .{ .blur = 8.0, .offset_y = 2.0, .color = ui.Color.BLACK.withAlpha(if (active) 14 else 9) };
 }
 pub fn terminalShadow(raised: bool) ui.Shadow {
     const dark = theme.currentName() == .dark;
@@ -207,11 +229,11 @@ pub fn terminalShadow(raised: bool) ui.Shadow {
 pub fn pane(_: *const ui.ThemeTokens) ui.BoxStyle {
     const c = theme.current();
     const opacity: u8 = @intCast((@as(u16, c.surface_1.a) * 235 + 127) / 255);
-    return .{ .width = .fill(), .height = .fill(), .min_width = 0, .min_height = 0, .direction = .column, .background = c.terminal.withAlpha(opacity), .glass = theme.contentCardGlass(), .border = workspaceBorder(), .inset_shadow = cardHighlight(), .shadow = terminalShadow(false), .overflow = .hidden, .overflow_hidden = true };
+    return .{ .width = .fill(), .height = .fill(), .min_width = 0, .min_height = 0, .direction = .column, .background = c.terminal.withAlpha(opacity), .glass = theme.contentCardGlass(), .border = workspaceBorder(), .outline = workspaceOutline(), .shape = workspaceCardShape(), .inset_shadow = cardHighlight(), .shadow = terminalShadow(false), .overflow = .hidden, .overflow_hidden = true };
 }
 pub fn status(_: *const ui.ThemeTokens) ui.BoxStyle {
     const c = theme.current();
-    return .{ .shadow = cardShadow(), .inset_shadow = cardHighlight(), .width = .fill(), .height = .{ .px = status_height }, .flex_shrink = 0, .direction = .row, .align_items = .center, .gap = 8, .padding = .{ .left = 10, .right = 10 }, .background = c.surface_1, .border = .{ .width = 0, .color = c.border, .radius = layoutMetrics().card_radius } };
+    return .{ .shadow = cardShadow(), .inset_shadow = cardHighlight(), .width = .fill(), .height = .{ .px = status_height }, .flex_shrink = 0, .direction = .row, .align_items = .center, .gap = 8, .padding = .{ .left = 10, .right = 10 }, .background = c.surface_1, .border = .{ .width = 0, .color = c.border, .radius = layoutMetrics().card_radius }, .shape = workspaceCardShape() };
 }
 pub fn settingsBackdrop(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{
@@ -261,17 +283,41 @@ test "light settings surfaces stay light across transparency and retained theme 
 
 pub fn settingsPanel(_: *const ui.ThemeTokens) ui.BoxStyle {
     const c = theme.current();
-    return .{ .width = .{ .px = @import("v3_geometry.zig").settings_width }, .height = .{ .px = @import("v3_geometry.zig").settings_height }, .direction = .column, .background = c.overlay, .glass = theme.floatingPaneGlass(), .border = .{ .width = theme.glassRimWidth(), .radius = theme.radius.dialog, .color = theme.glassRim() }, .shadow = .{ .blur = 32, .offset_y = 14, .color = c.shadow }, .overflow_hidden = true, .hit_behavior = .@"opaque", .hit_roles = .{ .pointer = true, .scroll = true } };
+    const dark = theme.currentName() == .dark;
+    const min_alpha: u8 = if (dark) 228 else 236;
+    const alpha: u8 = if (theme.materialParameters().transparency == 0) (if (dark) 248 else 252) else @max(min_alpha, c.overlay.a);
+    return .{ .width = .{ .px = @import("v3_geometry.zig").settings_width }, .height = .{ .px = @import("v3_geometry.zig").settings_height }, .direction = .row, .background = c.overlay.withAlpha(alpha), .glass = theme.floatingPaneGlass(), .shape = workspaceCardShape(), .border = .{ .width = 0.75, .radius = theme.radius.dialog, .color = if (dark) ui.Color.WHITE.withAlpha(32) else c.border.withAlpha(135) }, .shadow = .{ .blur = 32, .offset_y = 14, .color = c.shadow }, .overflow_hidden = true, .hit_behavior = .@"opaque", .hit_roles = .{ .pointer = true, .scroll = true } };
 }
 pub fn settingsBody(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{ .width = .fill(), .height = .fill(), .min_height = 0, .direction = .row };
 }
 pub fn settingsNavigation(_: *const ui.ThemeTokens) ui.BoxStyle {
     const c = theme.current();
-    return .{ .width = .{ .px = @import("v3_geometry.zig").settings_sidebar }, .height = .fill(), .flex_shrink = 0, .direction = .column, .margin = ui.Padding.all(8), .gap = 8, .padding = ui.Padding.all(8), .background = c.surface_1.withAlpha(@min(c.surface_1.a, 51)), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = 12 }, .overflow = .hidden };
+    const dark = theme.currentName() == .dark;
+    const bg = if (dark)
+        ui.Color.lerp(c.overlay.withAlpha(255), c.surface_1.withAlpha(255), 0.55).withAlpha(@max(@as(u8, 224), @min(@as(u8, 238), c.overlay.a)))
+    else
+        ui.Color.lerp(c.overlay.withAlpha(255), c.surface_2.withAlpha(255), 0.42).withAlpha(@max(@as(u8, 236), @min(@as(u8, 246), c.overlay.a)));
+    return .{
+        .width = .{ .px = @import("v3_geometry.zig").settings_sidebar },
+        .height = .fill(),
+        .flex_shrink = 0,
+        .direction = .column,
+        .gap = 8,
+        .padding = .{ .left = 10, .right = 10, .top = 12, .bottom = 12 },
+        .background = bg,
+        .border = .{ .side_widths = .{ 0, 1, 0, 0 }, .color = c.border.withAlpha(if (dark) 120 else 140), .radius = 0 },
+        .overflow = .hidden,
+    };
 }
 pub fn settingsContent(_: *const ui.ThemeTokens) ui.BoxStyle {
-    return .{ .width = .fill(), .height = .fill(), .min_width = 0, .min_height = 0, .direction = .column };
+    const c = theme.current();
+    const dark = theme.currentName() == .dark;
+    const bg = if (dark)
+        c.overlay.withAlpha(238)
+    else
+        ui.Color.lerp(c.overlay.withAlpha(255), ui.Color.WHITE, 0.35).withAlpha(244);
+    return .{ .width = .fill(), .height = .fill(), .min_width = 0, .min_height = 0, .direction = .column, .background = bg };
 }
 pub fn toolbarButton(allocator: std.mem.Allocator, node: *ui.Node) void {
     const c = theme.current();
@@ -281,7 +327,7 @@ pub fn toolbarButton(allocator: std.mem.Allocator, node: *ui.Node) void {
 // Compact native workspace tool hit target.
 pub fn titleToolbarButton(allocator: std.mem.Allocator, node: *ui.Node) void {
     toolbarButton(allocator, node);
-    node.setStyleInline(allocator, .{ .width = .{ .px = 28 }, .height = .{ .px = 28 }, .corner_radius = 14, .border = .{ .width = 0, .radius = 14 } });
+    node.setStyleInline(allocator, .{ .width = .{ .px = 26 }, .height = .{ .px = 26 }, .corner_radius = 13, .border = .{ .width = 0, .radius = 13 } });
 }
 
 pub fn emptyGuide(_: *const ui.ThemeTokens) ui.BoxStyle {
@@ -293,7 +339,7 @@ pub fn emptyActions(_: *const ui.ThemeTokens) ui.BoxStyle {
 
 pub fn collapsedSidebar(_: *const ui.ThemeTokens) ui.BoxStyle {
     const c = theme.current();
-    return .{ .shadow = cardShadow(), .inset_shadow = cardHighlight(), .width = .{ .px = sidebar_collapsed }, .height = .fill(), .flex_shrink = 0, .direction = .column, .align_items = .center, .gap = 4, .padding = .{ .top = 8, .bottom = 8 }, .background = c.surface_1, .border = .{ .width = 0, .color = c.border, .radius = layoutMetrics().card_radius } };
+    return .{ .shadow = cardShadow(), .inset_shadow = cardHighlight(), .width = .{ .px = sidebar_collapsed }, .height = .fill(), .flex_shrink = 0, .direction = .column, .align_items = .center, .gap = 4, .padding = .{ .top = 8, .bottom = 8 }, .background = c.surface_1, .border = .{ .width = 0, .color = c.border, .radius = layoutMetrics().card_radius }, .shape = workspaceCardShape() };
 }
 
 pub fn collapsedAction() ui.BoxStyle {
@@ -309,14 +355,16 @@ test "workspace shell density preserves glass hierarchy and terminal insets" {
 
     const tokens = theme.widgetTheme(theme.currentName());
     theme.setSurfacePreferences(.blend_theme, .comfortable, true);
-    try std.testing.expectEqual(ui.Padding.all(8), root(tokens).padding.?);
+    try std.testing.expectEqual(ui.Padding.all(6), root(tokens).padding.?);
     try std.testing.expectEqual(@as(f32, 8), body(tokens).gap.?);
-    try std.testing.expectEqual(@as(f32, 47), layoutMetrics().outer + title(tokens).height.?.px + title(tokens).margin.?.bottom);
+    try std.testing.expectEqual(@as(f32, 40), layoutMetrics().outer + title(tokens).height.?.px + title(tokens).margin.?.bottom);
     try std.testing.expectEqual(ui.Color.TRANSPARENT, title(tokens).background.?);
     try std.testing.expect(title(tokens).glass == null);
     try std.testing.expectEqual(@as(f32, 12), pane(tokens).border.?.radius);
     try std.testing.expectEqual(sidebar(tokens).border, pane(tokens).border);
-    try std.testing.expect(pane(tokens).border.?.width > 0);
+    try std.testing.expectEqual(@as(f32, 0), pane(tokens).border.?.width);
+    try std.testing.expect(pane(tokens).outline.?.width > 0);
+    try std.testing.expectEqual(ui.ShapeSpec.continuous_rect, pane(tokens).shape.?);
     try std.testing.expectEqual(@as(u8, 0), pane(tokens).inset_shadow.?.color.a);
     try std.testing.expectEqual(ui.Padding{ .left = -8, .right = -8 }, gripMargin());
     try std.testing.expectEqual(ui.Padding{ .left = 11, .right = 11, .top = 4, .bottom = 4 }, @import("terminal_styles.zig").contentPadding(false));
@@ -324,9 +372,11 @@ test "workspace shell density preserves glass hierarchy and terminal insets" {
     try std.testing.expectEqual(sidebar(tokens).shadow, pane(tokens).shadow);
     const active_lens = @import("workspace_tab_styles.zig").tab(120, true, false);
     try std.testing.expect(active_lens.glass == null);
-    try std.testing.expectEqual(@as(f32, 0.65), active_lens.border.?.width);
+    try std.testing.expectEqual(@as(f32, 0.5), active_lens.border.?.width);
+    try std.testing.expectEqual(@as(f32, 0), active_lens.outline.?.width);
+    try std.testing.expect(active_lens.inset_shadows == null);
     try std.testing.expect(active_lens.inset_shadow != null);
-    try std.testing.expectEqual(@as(f32, 3.0), active_lens.shadow.?.blur);
+    try std.testing.expectEqual(@as(f32, 4.0), active_lens.shadow.?.blur);
     try std.testing.expectEqual(@as(f32, 1.0), active_lens.shadow.?.offset_y);
 
     theme.setSurfacePreferences(.blend_theme, .compact, false);
@@ -352,13 +402,14 @@ test "workspace shell density preserves glass hierarchy and terminal insets" {
     }
     for ([_]ui.BoxStyle{ titleFloating(tokens), titleFloatingSquare(tokens), tabCapsule(tokens) }) |style| {
         try std.testing.expect(style.glass == null and style.shadow == null);
-        try std.testing.expectEqual(@as(f32, 34), style.height.?.px);
+        try std.testing.expectEqual(@as(f32, 28), style.height.?.px);
     }
     const square = titleFloatingSquare(tokens);
-    try std.testing.expectEqual(@as(f32, 34), square.width.?.px);
+    try std.testing.expectEqual(@as(f32, 28), square.width.?.px);
     try std.testing.expectEqual(ui.Color.TRANSPARENT, square.background.?);
     const track = tabCapsule(tokens);
-    try std.testing.expectEqual(@as(f32, 17), track.border.?.radius);
+    try std.testing.expectEqual(@as(f32, 14), track.border.?.radius);
+    try std.testing.expectEqual(ui.Sizing{ .fit = .{} }, track.width.?);
     try std.testing.expectEqual(ui.Padding.all(2), track.padding.?);
     try std.testing.expectEqual(@as(f32, 0), track.min_width.?);
     try std.testing.expect(sidebar_styles.host(true, false).glass == null);
@@ -408,7 +459,7 @@ test "shell publishes reused registry tokens and repaints retained chrome" {
         try std.testing.expectEqual(content_id, content.id);
         try std.testing.expectEqual(layoutMetrics().card_radius, content.style.border.radius);
         try std.testing.expect(!content.style.glass_params().?.capture_current_target);
-        try std.testing.expect(content.style.glass_params().?.refraction_level <= 0.15);
+        try std.testing.expect(content.style.glass_params().?.refraction_level <= 0.26);
         try std.testing.expect(titlebar.style.shadow() == null);
         try std.testing.expectEqual(sidebar(cx.tokens).shadow.?.color, side.style.shadow().?.color);
         try std.testing.expectEqual(c.fg_1, cx.tokens.tokens.color.fg_primary);
@@ -463,7 +514,16 @@ test "global material publication repaints retained shell after an image becomes
     try std.testing.expectEqual(@import("v3_geometry.zig").settings_sidebar, nodes[4].style.width.px);
     _ = theme.setMaterialVisible(false);
     publication.publish(cx, theme.widgetTheme(.dark));
-    for (nodes, 0..) |node, index| try std.testing.expectEqual(if (index == 0) @as(u8, 0) else if (index == 3) theme.current().overlay.a else if (index == 4) @min(theme.current().surface_1.a, 51) else theme.current().surface_1.a, node.getBackground().a);
+    for (nodes, 0..) |node, index| {
+        if (index == 3) {
+            try std.testing.expect(node.getBackground().a >= 228);
+        } else if (index == 4) {
+            try std.testing.expect(node.getBackground().a >= 224);
+        } else {
+            const expected = if (index == 0) @as(u8, 0) else theme.current().surface_1.a;
+            try std.testing.expectEqual(expected, node.getBackground().a);
+        }
+    }
     try std.testing.expectEqual(@as(u8, 0), shell.getBackground().a);
 }
 
@@ -563,6 +623,6 @@ test "unified corner radius scale stays consistent across tiers and densities" {
     try std.testing.expectEqual(theme.radius.inset_card, settings_styles.geometry.card_radius);
     try std.testing.expectEqual(theme.radius.inset_card, settings_styles.geometry.section_radius);
     try std.testing.expectEqual(theme.radius.inset_card, @import("../config/settings_parts/appearance_styles.zig").g.card_radius);
-    try std.testing.expectEqual(theme.radius.inset_card, @import("../config/settings_mcp_styles.zig").service(tokens).border.?.radius);
+    try std.testing.expectEqual(@as(f32, 0), @import("../config/settings_mcp_styles.zig").service(tokens).border.?.radius);
     try std.testing.expectEqual(theme.radius.inset_card, @import("../config/settings_parts/settings_updates_styles.zig").card(tokens).border.?.radius);
 }

@@ -5,8 +5,10 @@
 comptime {
     _ = @import("notes_scrollbar_tests.zig");
     _ = @import("ui/mascot_island.zig");
+    _ = @import("ui/transfer_toolbar_view.zig");
     _ = @import("ui/control_hint.zig");
     _ = @import("ui/ai_dock_slot.zig");
+    _ = @import("ui/command_help_view.zig");
     _ = @import("ui/command_history_styles.zig");
     _ = @import("markdown_rendering_tests.zig");
     _ = @import("ui/file_workspace_icons.zig");
@@ -40,6 +42,7 @@ test {
     _ = @import("ui/ai_host_terminal_queries.zig");
     _ = @import("terminal_search_service_tests.zig");
     _ = @import("ui/history_replay.zig");
+    _ = @import("ui/history_player.zig");
     _ = @import("platform/snapshot_scratch.zig");
     _ = @import("vt/search_task.zig");
     _ = @import("platform/idle_memory.zig");
@@ -107,6 +110,8 @@ test {
     _ = @import("ai_tool_approval_view_tests.zig");
     _ = @import("ai_children_view_tests.zig");
     _ = @import("ui/ai_child_logo.zig");
+    _ = @import("ui/ai_brand.zig");
+    _ = @import("ui/ai_brand_assets.zig");
     _ = @import("ai_tool_results_view_tests.zig");
     _ = @import("ai_recovery_view_tests.zig");
     _ = @import("connection_host_tests.zig");

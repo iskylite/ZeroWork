@@ -11,29 +11,46 @@ pub const Result = struct {
     can_scroll_left: bool,
     can_scroll_right: bool,
 };
-/// Floor that still fits the icon slot, a hostname prefix and the reserved
-/// close slot. Only the second compression stage goes below `compact`.
-pub const minimum: f32 = 92;
-/// The active tab keeps a longer readable prefix in a compressed track.
-pub const compact: f32 = 112;
-pub const maximum: f32 = 282;
-pub const preferred: f32 = 228;
-/// A scrolling strip never returns to natural width: wide tabs stay capped so
-/// more of them stay visible with a readable hostname prefix.
-pub const overflow_maximum: f32 = 128;
-pub const gap: f32 = 4;
-/// Title inset plus the reserved close slot, both side paddings included.
-pub const chrome: f32 = 63;
+pub const TabMetric = struct {
+    advance: f32,
+    extra_chrome: f32 = 0,
+};
+/// Floor for a regular tab: icon slot (28pt), short title (22pt) and reserved
+/// close slot (26pt). Keeps click and drag-to-group hit zones reliable.
+pub const minimum: f32 = 76;
+/// Active tab protection floor during tight compression. Never exceeds a tab's
+/// own natural width, so short active titles stay compact.
+pub const compact: f32 = 104;
+/// Upper cap for content-adaptive tabs in normal mode so a single long title
+/// cannot dominate the strip or crowd out draggable titlebar space.
+pub const maximum: f32 = 260;
+/// Cap used once the strip overflows into horizontal scrolling.
+pub const overflow_maximum: f32 = 144;
+pub const gap: f32 = 3;
+/// Title left inset (28) plus reserved close slot (26) plus 2pt rounding safety.
+pub const chrome: f32 = 56;
+/// Extra horizontal chrome carried by a stacked group tab icon slot (38 - 28).
+pub const group_extra_chrome: f32 = 10;
 
-/// Width a tab needs to show its whole title and every control.
+pub fn minimumWidth(extra_chrome: f32) f32 {
+    return @min(maximum, minimum + extra_chrome);
+}
+
+/// Width a regular tab needs to show its whole title and every control.
 pub fn naturalWidth(advance: f32) f32 {
-    return std.math.clamp(advance + chrome, compact, maximum);
+    return naturalWidthWithChrome(advance, 0);
+}
+
+/// Width a tab with optional extra chrome (such as a group stack icon) needs
+/// to show its whole title and every control.
+pub fn naturalWidthWithChrome(advance: f32, extra_chrome: f32) f32 {
+    return std.math.clamp(advance + chrome + extra_chrome, minimumWidth(extra_chrome), maximum);
 }
 
 /// Until the first native layout supplies the measured track width, allow
-/// for traffic lights and toggle (120), six actions (198), and 2pt insets.
+/// for traffic lights and toggle (108), six actions + divider (178), and 2pt insets.
 pub fn initialBudget(header_width: f32) f32 {
-    return @max(0, header_width - 120 - 198 - 4);
+    return @max(0, header_width - 108 - 178 - 4);
 }
 
 pub fn calculate(header_width: f32, title_advances: []const f32, widths: []f32, requested_offset: f32, active_index: ?usize) !Result {
@@ -41,63 +58,82 @@ pub fn calculate(header_width: f32, title_advances: []const f32, widths: []f32, 
 }
 
 pub fn calculateBudget(available: f32, title_advances: []const f32, widths: []f32, requested_offset: f32, active_index: ?usize) !Result {
+    return calculateBudgetGeneric(available, title_advances, widths, requested_offset, active_index);
+}
+
+pub fn calculateMetrics(header_width: f32, metrics: []const TabMetric, widths: []f32, requested_offset: f32, active_index: ?usize) !Result {
+    return calculateBudgetMetrics(initialBudget(header_width), metrics, widths, requested_offset, active_index);
+}
+
+pub fn calculateBudgetMetrics(available: f32, metrics: []const TabMetric, widths: []f32, requested_offset: f32, active_index: ?usize) !Result {
+    return calculateBudgetGeneric(available, metrics, widths, requested_offset, active_index);
+}
+
+fn itemAdvance(item: anytype) f32 {
+    return if (@TypeOf(item) == f32) item else item.advance;
+}
+
+fn itemExtraChrome(item: anytype) f32 {
+    return if (@TypeOf(item) == f32) 0 else item.extra_chrome;
+}
+
+fn calculateBudgetGeneric(available: f32, items: anytype, widths: []f32, requested_offset: f32, active_index: ?usize) !Result {
     if (!std.math.isFinite(available) or available < 0 or !std.math.isFinite(requested_offset)) return error.InvalidGeometry;
-    if (widths.len != title_advances.len) return error.InvalidOutput;
+    if (widths.len != items.len) return error.InvalidOutput;
     if (active_index) |index| if (index >= widths.len) return error.InvalidTab;
     var natural: f32 = 0;
-    for (title_advances, widths) |advance, *width| {
-        if (!std.math.isFinite(advance) or advance < 0) return error.InvalidGeometry;
-        width.* = naturalWidth(advance);
-        natural += width.*;
-    }
     const gaps = if (widths.len > 0) @as(f32, @floatFromInt(widths.len - 1)) * gap else 0;
+    var floor_total = gaps;
+    for (items, widths, 0..) |item, *width, index| {
+        const advance = itemAdvance(item);
+        const extra = itemExtraChrome(item);
+        if (!std.math.isFinite(advance) or advance < 0 or !std.math.isFinite(extra) or extra < 0) return error.InvalidGeometry;
+        width.* = naturalWidthWithChrome(advance, extra);
+        natural += width.*;
+        floor_total += floorWidthFor(index, active_index, width.*, extra);
+    }
     natural += gaps;
     const budget = available;
-    const full_total = @as(f32, @floatFromInt(widths.len)) * compact + gaps;
-    var floor_total = gaps;
-    for (0..widths.len) |index| floor_total += floorWidth(index, active_index);
     var mode: Mode = .normal;
     var content = natural;
     var viewport = budget;
-    if (natural <= budget and widths.len != 0) {
-        // Fill the track evenly when possible. Reserve long hostnames
-        // before distributing the remaining space to short titles.
-        const share = @min(if (widths.len == 1) preferred else maximum, (budget - gaps) / @as(f32, @floatFromInt(widths.len)));
-        var wanted: f32 = 0;
-        for (widths) |width| wanted += @max(0, share - width);
-        if (wanted > 0) {
-            const factor = @min(1, (budget - natural) / wanted);
-            for (widths) |*width| width.* += @max(0, share - width.*) * factor;
-            content = @min(budget, natural + wanted);
-        }
-    } else if (natural > budget) {
-        if (full_total <= budget) {
-            // First stage: every tab keeps its whole control set and gives up
-            // only the flexible part of its natural width.
+    if (natural > budget) {
+        if (floor_total <= budget) {
+            // Water-filling compression: lower a shared title cap from the top
+            // so the longest tabs trim first while short titles remain intact.
+            // Below `compact`, inactive tabs yield down to `minimum` while the
+            // active tab keeps its readable prefix (never exceeding natural).
             mode = .compressed;
-            const remaining = budget - full_total;
-            const flexibility = natural - full_total;
-            for (widths) |*width| width.* = compact + (width.* - compact) * remaining / flexibility;
-            content = budget;
-        } else if (floor_total <= budget) {
-            // Second stage: shrink inactive titles first. Both states
-            // reserve the same space for the close button on hover.
-            mode = .compressed;
-            const remaining = budget - floor_total;
-            const flexibility = full_total - floor_total;
-            const amount = if (flexibility > 0) remaining / flexibility else 1;
-            for (widths, 0..) |*width, index| {
-                const floor = floorWidth(index, active_index);
-                width.* = floor + (compact - floor) * amount;
+            var lo: f32 = minimum;
+            var hi: f32 = maximum;
+            for (0..32) |_| {
+                const mid = lo + (hi - lo) * 0.5;
+                var total = gaps;
+                for (items, widths, 0..) |item, natural_width, index| {
+                    const extra = itemExtraChrome(item);
+                    const floor = floorWidthFor(index, active_index, natural_width, extra);
+                    total += std.math.clamp(mid + extra, floor, natural_width);
+                }
+                if (total > budget) hi = mid else lo = mid;
             }
-            content = budget;
+            content = gaps;
+            for (items, widths, 0..) |item, *width, index| {
+                const extra = itemExtraChrome(item);
+                const floor = floorWidthFor(index, active_index, width.*, extra);
+                width.* = std.math.clamp(lo + extra, floor, width.*);
+                content += width.*;
+            }
         } else {
-            // Scrolling never bounces back to natural width: the cap keeps a
-            // readable prefix and more tabs visible at once.
+            // Scrolling keeps wide titles capped so more tabs stay visible at
+            // once, while short titles retain their own compact widths.
             mode = .overflow;
             content = gaps;
-            for (title_advances, widths, 0..) |advance, *width, index| {
-                width.* = std.math.clamp(advance + chrome, floorWidth(index, active_index), overflow_maximum);
+            for (items, widths, 0..) |item, *width, index| {
+                const extra = itemExtraChrome(item);
+                const natural_width = width.*;
+                const floor = floorWidthFor(index, active_index, natural_width, extra);
+                const cap = @min(maximum, overflow_maximum + extra);
+                width.* = std.math.clamp(natural_width, floor, cap);
                 content += width.*;
             }
             viewport = @max(0, budget - 88);
@@ -107,9 +143,9 @@ pub fn calculateBudget(available: f32, title_advances: []const f32, widths: []f3
     return .{ .mode = mode, .viewport = viewport, .content = content, .offset = offset, .can_scroll_left = offset > 0, .can_scroll_right = offset < @max(0, content - viewport) };
 }
 
-fn floorWidth(index: usize, active_index: ?usize) f32 {
-    if (active_index) |active| if (active == index) return compact;
-    return minimum;
+fn floorWidthFor(index: usize, active_index: ?usize, natural_width: f32, extra_chrome: f32) f32 {
+    if (active_index) |active| if (active == index) return @min(natural_width, @min(maximum, compact + extra_chrome));
+    return minimumWidth(extra_chrome);
 }
 
 /// Use for explicit activation, rename and resize. Output-only status changes
@@ -125,80 +161,90 @@ pub fn reveal(layout: Result, widths: []const f32, index: usize) !f32 {
     return std.math.clamp(offset, 0, @max(0, layout.content - layout.viewport));
 }
 
-test "header budgets follow logical card width at default and compact sizes" {
+test "normal mode fits each tab to its title without inflating short tabs" {
     var widths: [3]f32 = undefined;
-    for ([_]struct { header: f32, budget: f32 }{ .{ .header = 1424, .budget = 1102 }, .{ .header = 1169, .budget = 847 }, .{ .header = 1008, .budget = 686 }, .{ .header = 844, .budget = 522 } }) |sample| {
-        const layout = try calculate(sample.header, &.{ 72, 84, 47 }, &widths, 0, null);
+    const advances = [_]f32{ 16, 84, 240 };
+    for ([_]struct { header: f32, budget: f32 }{ .{ .header = 1428, .budget = 1138 }, .{ .header = 1173, .budget = 883 }, .{ .header = 1012, .budget = 722 }, .{ .header = 848, .budget = 558 } }) |sample| {
+        const layout = try calculate(sample.header, &advances, &widths, 0, 0);
         try std.testing.expectEqual(Mode.normal, layout.mode);
         try std.testing.expectEqual(sample.budget, layout.viewport);
-        const share = @min(maximum, (sample.budget - 2 * gap) / 3);
-        for (widths) |width| try std.testing.expectApproxEqAbs(share, width, 0.001);
-        try std.testing.expectApproxEqAbs(3 * share + 2 * gap, layout.content, 0.001);
+        try std.testing.expectEqualSlices(f32, &.{ 76, 140, 260 }, &widths);
+        try std.testing.expectApproxEqAbs(@as(f32, 76 + 140 + 260 + 2 * gap), layout.content, 0.001);
     }
 }
 
-test "compression keeps the active title readable before scrolling" {
-    const advances = [_]f32{ 124, 104, 84, 64, 44 };
-    var widths: [advances.len]f32 = undefined;
-    // First stage: natural widths down to 112 with room for every control.
-    const full = try calculate(910, &advances, &widths, 80, null);
-    try std.testing.expectEqual(Mode.compressed, full.mode);
-    try std.testing.expectEqual(@as(f32, 0), full.offset);
-    var sum: f32 = 0;
-    for (widths) |width| {
-        try std.testing.expect(width >= compact and width <= maximum);
-        sum += width;
-    }
-    try std.testing.expectApproxEqAbs(@as(f32, 588), sum + 4 * gap, 0.001);
-    try std.testing.expectApproxEqAbs(@as(f32, 588), full.content, 0.001);
-
-    // Second stage: inactive tabs drop to the
-    // 92pt floor, while the selected tab keeps the full-control width.
-    const narrow = try calculate(850, &advances, &widths, 80, 2);
-    try std.testing.expectEqual(Mode.compressed, narrow.mode);
-    try std.testing.expectEqual(@as(f32, 0), narrow.offset);
-    sum = 0;
-    for (widths, 0..) |width, index| {
-        sum += width;
-        if (index == 2) {
-            try std.testing.expectEqual(compact, width);
-        } else {
-            try std.testing.expect(width >= minimum and width < compact);
-        }
-    }
-    try std.testing.expectApproxEqAbs(@as(f32, 528), sum + 4 * gap, 0.001);
+test "group tabs account for extra icon chrome without truncating titles" {
+    var widths: [3]f32 = undefined;
+    const metrics = [_]TabMetric{
+        .{ .advance = 12, .extra_chrome = 0 },
+        .{ .advance = 12, .extra_chrome = group_extra_chrome },
+        .{ .advance = 60, .extra_chrome = group_extra_chrome },
+    };
+    const layout = try calculateBudgetMetrics(800, &metrics, &widths, 0, 1);
+    try std.testing.expectEqual(Mode.normal, layout.mode);
+    try std.testing.expectEqualSlices(f32, &.{ 76, 86, 126 }, &widths);
 }
 
-test "overflow keeps the compressed cap instead of restoring natural width" {
-    const advances = [_]f32{ 100, 100, 100, 100, 100, 100, 100, 20 };
+test "water-filling compression trims the longest tabs first and protects short and active titles" {
+    // Natural widths: [76, 104, 138, 178, 260], gaps = 12, natural total = 768.
+    const advances = [_]f32{ 14, 48, 82, 122, 220 };
     var widths: [advances.len]f32 = undefined;
-    const overflow = try calculate(844, &advances, &widths, 0, 0);
+
+    // Shed 68pt: only the 260pt peak trims down to 192pt; all shorter tabs stay untouched.
+    const peak_trim = try calculateBudget(700, &advances, &widths, 80, 2);
+    try std.testing.expectEqual(Mode.compressed, peak_trim.mode);
+    try std.testing.expectEqual(@as(f32, 0), peak_trim.offset);
+    try std.testing.expectApproxEqAbs(@as(f32, 76), widths[0], 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 104), widths[1], 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 138), widths[2], 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 178), widths[3], 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 192), widths[4], 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 700), peak_trim.content, 0.01);
+
+    // Tight compression: active tab (index 2) holds its 104pt readable prefix
+    // while inactive tabs yield smoothly toward 76pt and the short tab stays intact.
+    const tight = try calculateBudget(480, &advances, &widths, 80, 2);
+    try std.testing.expectEqual(Mode.compressed, tight.mode);
+    try std.testing.expectEqual(@as(f32, 0), tight.offset);
+    try std.testing.expectApproxEqAbs(@as(f32, 76), widths[0], 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 104), widths[2], 0.01);
+    for ([_]usize{ 1, 3, 4 }) |index| {
+        try std.testing.expect(widths[index] >= minimum and widths[index] < compact);
+        try std.testing.expectApproxEqAbs(widths[1], widths[index], 0.01);
+    }
+    try std.testing.expectApproxEqAbs(@as(f32, 480), tight.content, 0.01);
+}
+
+test "overflow caps wide tabs while keeping short tabs compact without inflating active short titles" {
+    const advances = [_]f32{ 120, 120, 120, 120, 120, 120, 120, 14 };
+    var widths: [advances.len]f32 = undefined;
+    const overflow = try calculate(800, &advances, &widths, 0, 7);
     try std.testing.expectEqual(Mode.overflow, overflow.mode);
-    try std.testing.expectEqual(@as(f32, 434), overflow.viewport);
-    // Seven long titles stay at the compressed cap; the short one keeps its
-    // own narrow width instead of padding out to a natural 112pt segment.
-    try std.testing.expectEqualSlices(f32, &.{ 128, 128, 128, 128, 128, 128, 128, 92 }, &widths);
-    try std.testing.expectApproxEqAbs(@as(f32, 1016), overflow.content, 0.001);
+    try std.testing.expectEqual(@as(f32, 422), overflow.viewport);
+    // Seven long titles cap at 144pt; the active short title stays 76pt instead of inflating to 104pt.
+    try std.testing.expectEqualSlices(f32, &.{ 144, 144, 144, 144, 144, 144, 144, 76 }, &widths);
+    try std.testing.expectApproxEqAbs(@as(f32, 7 * 144 + 76 + 7 * gap), overflow.content, 0.001);
     try std.testing.expect(!overflow.can_scroll_left and overflow.can_scroll_right);
-    const end = try calculate(844, &advances, &widths, 9999, 0);
+    const end = try calculate(800, &advances, &widths, 9999, 7);
     try std.testing.expect(end.can_scroll_left and !end.can_scroll_right);
     try std.testing.expectEqual(end.offset, try reveal(overflow, &widths, advances.len - 1));
     try std.testing.expectEqual(@as(f32, 0), try reveal(end, &widths, 0));
 }
 
-test "an active tab keeps its full-control floor once the strip scrolls" {
+test "short active tab never inflates past its natural width when strip scrolls" {
     var widths: [3]f32 = undefined;
-    const layout = try calculateBudget(0, &.{ 10, 10, 10 }, &widths, 0, 1);
+    const layout = try calculateBudget(0, &.{ 10, 10, 100 }, &widths, 0, 1);
     try std.testing.expectEqual(Mode.overflow, layout.mode);
-    try std.testing.expectEqual(compact, widths[1]);
     try std.testing.expectEqual(minimum, widths[0]);
-    try std.testing.expectEqual(minimum, widths[2]);
+    try std.testing.expectEqual(minimum, widths[1]);
+    try std.testing.expectEqual(overflow_maximum, widths[2]);
     try std.testing.expectEqual(@as(f32, 0), layout.viewport);
 }
-test "one short name and one extra long name both leave draggable track space" {
+
+test "one short name stays compact and one extra long name caps cleanly" {
     var widths: [1]f32 = undefined;
-    _ = try calculateBudget(1200, &.{40}, &widths, 0, 0);
-    try std.testing.expectEqual(preferred, widths[0]);
+    _ = try calculateBudget(1200, &.{20}, &widths, 0, 0);
+    try std.testing.expectEqual(minimum, widths[0]);
     _ = try calculateBudget(1200, &.{800}, &widths, 0, 0);
     try std.testing.expectEqual(maximum, widths[0]);
 }

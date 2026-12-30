@@ -13,9 +13,9 @@ const single_target = "\"session_ids\":{\"type\":\"array\",\"items\":{\"type\":\
 const point_properties = "\"x\":{\"type\":\"number\",\"minimum\":0},\"y\":{\"type\":\"number\",\"minimum\":0}";
 const point_schema = "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{" ++ point_properties ++ "},\"required\":[\"x\",\"y\"]}";
 const observation_property = "\"observation_id\":{\"type\":\"integer\",\"minimum\":1}";
-pub const screenshot_schema = "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{" ++ single_target ++ ",\"wait_ms\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":30000},\"after_operation_id\":{\"type\":\"integer\",\"minimum\":1},\"region\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"x\":{\"type\":\"integer\",\"minimum\":0},\"y\":{\"type\":\"integer\",\"minimum\":0},\"width\":{\"type\":\"integer\",\"minimum\":1},\"height\":{\"type\":\"integer\",\"minimum\":1}},\"required\":[\"x\",\"y\",\"width\",\"height\"]},\"max_width\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":1920},\"max_height\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":1200},\"max_age_ms\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":15000}},\"required\":[\"session_ids\"]}";
+pub const screenshot_schema = "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{" ++ single_target ++ ",\"wait_ms\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":30000},\"after_operation_id\":{\"type\":\"integer\",\"minimum\":1},\"region\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"x\":{\"type\":\"integer\",\"minimum\":0},\"y\":{\"type\":\"integer\",\"minimum\":0},\"width\":{\"type\":\"integer\",\"minimum\":1},\"height\":{\"type\":\"integer\",\"minimum\":1}},\"required\":[\"x\",\"y\",\"width\",\"height\"]},\"max_width\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":1920},\"max_height\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":1200},\"max_age_ms\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":120000}},\"required\":[\"session_ids\"]}";
 pub const pointer_schema = "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{" ++ single_target ++ "," ++ observation_property ++ ",\"action\":{\"type\":\"string\",\"enum\":[\"move\",\"click\",\"drag\",\"wheel\"]}," ++ point_properties ++ ",\"button\":{\"type\":\"string\",\"enum\":[\"left\",\"middle\",\"right\"]},\"count\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":2},\"points\":{\"type\":\"array\",\"minItems\":2,\"maxItems\":32,\"items\":" ++ point_schema ++ "},\"steps_x\":{\"type\":\"integer\",\"minimum\":-16,\"maximum\":16},\"steps_y\":{\"type\":\"integer\",\"minimum\":-16,\"maximum\":16}},\"required\":[\"session_ids\",\"observation_id\",\"action\"]}";
-pub const keyboard_schema = "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{" ++ single_target ++ "," ++ observation_property ++ ",\"action\":{\"type\":\"string\",\"enum\":[\"key\",\"chord\",\"text\"]},\"keysym\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":65535},\"keys\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":8,\"uniqueItems\":true,\"items\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":65535}},\"text\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":256},\"layout\":{\"type\":\"string\",\"enum\":[\"us_ascii\"]}},\"required\":[\"session_ids\",\"observation_id\",\"action\"]}";
+pub const keyboard_schema = "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{" ++ single_target ++ "," ++ observation_property ++ ",\"action\":{\"type\":\"string\",\"enum\":[\"key\",\"chord\",\"text\"]},\"keysym\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":65535},\"key\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":32,\"description\":\"Symbolic key name such as Enter, Escape, Tab, Backspace, Delete, Space, Up, Down, Left, Right, Home, End, PageUp, PageDown, F1..F12, Ctrl, Alt, Shift, Super, or a single printable ASCII character.\"},\"keys\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":8,\"uniqueItems\":true,\"items\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":65535}},\"key_names\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":8,\"uniqueItems\":true,\"items\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":32}},\"text\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":256},\"layout\":{\"type\":\"string\",\"enum\":[\"us_ascii\"]}},\"required\":[\"session_ids\",\"observation_id\",\"action\"]}";
 pub const status_schema = "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{" ++ single_target ++ ",\"operation_id\":{\"type\":\"integer\",\"minimum\":1}},\"required\":[\"session_ids\",\"operation_id\"]}";
 pub const read_image_schema = "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{" ++ single_target ++ ",\"image_ref\":{\"type\":\"string\",\"minLength\":77,\"maxLength\":77}},\"required\":[\"session_ids\",\"image_ref\"]}";
 pub const definitions = [_]api.ToolDefinition{
@@ -222,23 +222,65 @@ fn pointerAction(value: std.json.Value) !ai.PointerAction {
 pub fn validatePointer(value: std.json.Value) !void {
     _ = try pointerAction(value);
 }
+fn parseKeysymName(name: []const u8) ?u32 {
+    if (name.len == 1 and name[0] >= 0x20 and name[0] <= 0x7e) return name[0];
+    if (std.ascii.eqlIgnoreCase(name, "enter") or std.ascii.eqlIgnoreCase(name, "return")) return 0xff0d;
+    if (std.ascii.eqlIgnoreCase(name, "esc") or std.ascii.eqlIgnoreCase(name, "escape")) return 0xff1b;
+    if (std.ascii.eqlIgnoreCase(name, "tab")) return 0xff09;
+    if (std.ascii.eqlIgnoreCase(name, "backspace")) return 0xff08;
+    if (std.ascii.eqlIgnoreCase(name, "delete") or std.ascii.eqlIgnoreCase(name, "del")) return 0xffff;
+    if (std.ascii.eqlIgnoreCase(name, "space")) return 0x0020;
+    if (std.ascii.eqlIgnoreCase(name, "left")) return 0xff51;
+    if (std.ascii.eqlIgnoreCase(name, "up")) return 0xff52;
+    if (std.ascii.eqlIgnoreCase(name, "right")) return 0xff53;
+    if (std.ascii.eqlIgnoreCase(name, "down")) return 0xff54;
+    if (std.ascii.eqlIgnoreCase(name, "home")) return 0xff50;
+    if (std.ascii.eqlIgnoreCase(name, "end")) return 0xff57;
+    if (std.ascii.eqlIgnoreCase(name, "pageup") or std.ascii.eqlIgnoreCase(name, "page_up")) return 0xff55;
+    if (std.ascii.eqlIgnoreCase(name, "pagedown") or std.ascii.eqlIgnoreCase(name, "page_down")) return 0xff56;
+    if (std.ascii.eqlIgnoreCase(name, "insert")) return 0xff63;
+    if (std.ascii.eqlIgnoreCase(name, "ctrl") or std.ascii.eqlIgnoreCase(name, "control") or std.ascii.eqlIgnoreCase(name, "control_l")) return 0xffe3;
+    if (std.ascii.eqlIgnoreCase(name, "alt") or std.ascii.eqlIgnoreCase(name, "alt_l")) return 0xffe9;
+    if (std.ascii.eqlIgnoreCase(name, "shift") or std.ascii.eqlIgnoreCase(name, "shift_l")) return 0xffe1;
+    if (std.ascii.eqlIgnoreCase(name, "super") or std.ascii.eqlIgnoreCase(name, "meta") or std.ascii.eqlIgnoreCase(name, "cmd")) return 0xffeb;
+    if (name.len >= 2 and (name[0] == 'F' or name[0] == 'f')) {
+        const num = std.fmt.parseInt(u32, name[1..], 10) catch return null;
+        if (num >= 1 and num <= 12) return 0xffbd + num;
+    }
+    return null;
+}
+
+fn parseKeysymItem(item: std.json.Value) !u32 {
+    return switch (item) {
+        .integer => @intCast(try unsigned(item, 1, 65535)),
+        .string => |s| parseKeysymName(s) orelse return error.InvalidToolArguments,
+        else => return error.InvalidToolArguments,
+    };
+}
+
 fn keyboardAction(value: std.json.Value) !ai.KeyboardAction {
     _ = try targets(value, true);
     _ = try unsigned(value.object.get("observation_id") orelse return error.InvalidToolArguments, 1, std.math.maxInt(u64));
     const action = try stringField(value, "action");
     if (std.mem.eql(u8, action, "key")) {
-        try fields(value, &.{ "session_ids", "observation_id", "action", "keysym" }, &.{"keysym"});
-        const symbol = try u32Field(value, "keysym", 1, 65535);
+        try fields(value, &.{ "session_ids", "observation_id", "action", "keysym", "key" }, &.{});
+        const has_sym = value.object.get("keysym") != null;
+        const has_name = value.object.get("key") != null;
+        if (has_sym == has_name) return error.InvalidToolArguments;
+        const symbol = if (has_sym) try u32Field(value, "keysym", 1, 65535) else try parseKeysymItem(value.object.get("key").?);
         if (!automation.validKeysym(symbol)) return error.InvalidToolArguments;
         return .{ .key = symbol };
     }
     if (std.mem.eql(u8, action, "chord")) {
-        try fields(value, &.{ "session_ids", "observation_id", "action", "keys" }, &.{"keys"});
-        const keys = value.object.get("keys").?;
+        try fields(value, &.{ "session_ids", "observation_id", "action", "keys", "key_names" }, &.{});
+        const has_keys = value.object.get("keys") != null;
+        const has_names = value.object.get("key_names") != null;
+        if (has_keys == has_names) return error.InvalidToolArguments;
+        const keys = if (has_keys) value.object.get("keys").? else value.object.get("key_names").?;
         if (keys != .array or keys.array.items.len == 0 or keys.array.items.len > 8) return error.InvalidToolArguments;
         var symbols: [8]u32 = undefined;
         for (keys.array.items, 0..) |item, index| {
-            symbols[index] = @intCast(try unsigned(item, 1, 65535));
+            symbols[index] = if (has_keys) @intCast(try unsigned(item, 1, 65535)) else try parseKeysymItem(item);
             if (!automation.validKeysym(symbols[index])) return error.InvalidToolArguments;
             for (symbols[0..index]) |prior| if (prior == symbols[index]) return error.InvalidToolArguments;
         }
@@ -349,4 +391,23 @@ fn expectedFailure(target: Target, invocation: api.Invocation, a: std.mem.Alloca
     const blocks = try a.alloc(api.ContentBlock, 1);
     blocks[0] = .{ .structured = bytes };
     return .{ .status = status, .blocks = blocks, .observation_retry_ms = if (pending) 50 else null, .observation_preparing = err == error.ImageEncodingPending, .receipt = .{ .owner = target.owner, .operation_id = invocation.operation_id } };
+}
+
+test "bmc ikvm keyboard accepts symbolic key names and chords alongside X11 keysyms" {
+    const a = std.testing.allocator;
+    const key_enter = try std.json.parseFromSlice(std.json.Value, a, "{\"session_ids\":[1],\"observation_id\":1,\"action\":\"key\",\"key\":\"Enter\"}", .{});
+    defer key_enter.deinit();
+    try validateKeyboard(key_enter.value);
+
+    const key_f12 = try std.json.parseFromSlice(std.json.Value, a, "{\"session_ids\":[1],\"observation_id\":1,\"action\":\"key\",\"key\":\"f12\"}", .{});
+    defer key_f12.deinit();
+    try validateKeyboard(key_f12.value);
+
+    const chord = try std.json.parseFromSlice(std.json.Value, a, "{\"session_ids\":[1],\"observation_id\":1,\"action\":\"chord\",\"key_names\":[\"Ctrl\",\"Alt\",\"Delete\"]}", .{});
+    defer chord.deinit();
+    try validateKeyboard(chord.value);
+
+    const bad = try std.json.parseFromSlice(std.json.Value, a, "{\"session_ids\":[1],\"observation_id\":1,\"action\":\"key\",\"key\":\"UnknownKey\"}", .{});
+    defer bad.deinit();
+    try std.testing.expectError(error.InvalidToolArguments, validateKeyboard(bad.value));
 }

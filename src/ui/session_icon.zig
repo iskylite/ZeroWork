@@ -3,11 +3,14 @@ const ui = @import("ui");
 pub const Kind = enum { local, history, file, terminal };
 pub fn resolve(kind: Kind) ui.SvgAsset {
     return switch (kind) {
-        .local => @import("assets_generated.zig").local_apple,
+        .local => @import("host_os_assets.zig").macos,
         .history => ui.icons.history,
         .file => ui.icons.folder,
         .terminal => ui.icons.terminal,
     };
+}
+pub fn notes() ui.SvgAsset {
+    return @import("host_os_assets.zig").notes;
 }
 pub fn forTab(local: bool, archived: bool, has_terminal: bool) ui.SvgAsset {
     return resolve(if (local) .local else if (archived) .history else if (!has_terminal) .file else .terminal);
@@ -16,7 +19,12 @@ pub fn forTab(local: bool, archived: bool, has_terminal: bool) ui.SvgAsset {
 /// Resolve contributed assets without branching on provider identity.
 /// Application assets participate in the same catalog as the UI icon set.
 pub fn asset(name: []const u8) ui.SvgAsset {
-    if (@import("std").mem.eql(u8, name, "local_apple")) return @import("assets_generated.zig").local_apple;
+    const os = @import("host_os_assets.zig");
+    if (@import("std").mem.eql(u8, name, "local_apple")) return os.macos;
+    if (@import("std").mem.eql(u8, name, "notes_logo")) return os.notes;
+    if (@import("std").mem.eql(u8, name, "kvm_logo")) return os.kvm;
+    if (@import("std").mem.eql(u8, name, "browser_logo")) return os.browser;
+    if (@import("std").mem.eql(u8, name, "markdown_logo")) return os.markdown;
     return ui.icons.get(name) orelse ui.icons.plug;
 }
 pub fn forPlugin(source: @import("../host/plugin_registry.zig").Registry, protocol_id: []const u8, archived: bool) ui.SvgAsset {
@@ -29,6 +37,11 @@ pub const TabState = enum { normal, connecting, failed };
 
 pub fn browserInk() ui.Color {
     return ui.Color.hex(if (@import("app_theme.zig").currentName() == .dark) 0x88b4ff else 0x2d5ca8);
+}
+
+/// High-contrast theme foreground for the macOS Apple silhouette across dark and light palettes.
+pub fn appleInk() ui.Color {
+    return @import("app_theme.zig").current().fg_1;
 }
 
 pub fn glyphInk(icon: ui.SvgAsset) ui.Color {
@@ -49,7 +62,7 @@ pub fn tabTint(state: TabState, asset_value: ui.SvgAsset) ui.Color {
     return switch (state) {
         .failed => theme.danger_ink,
         .connecting => theme.fg_3,
-        .normal => if (@import("host_os_assets.zig").index(asset_value.icon_id.?) != null) ui.Color.WHITE else if (asset_value.icon_id == resolve(.local).icon_id) ui.Color.hex(0xa1a1aa) else glyphInk(asset_value),
+        .normal => if (@import("host_os_assets.zig").index(asset_value.icon_id.?) != null) ui.Color.WHITE else if (asset_value.icon_id == resolve(.local).icon_id) appleInk() else glyphInk(asset_value),
     };
 }
 
@@ -57,7 +70,7 @@ pub fn forOs(kind: Os) ?ui.SvgAsset {
     const os = @import("host_os_assets.zig");
     return switch (kind) {
         .unknown => null,
-        .macos => @import("assets_generated.zig").local_apple,
+        .macos => os.macos,
         .windows => os.windows,
         .ubuntu => os.ubuntu,
         .sugon => os.sugon,
@@ -97,7 +110,8 @@ test "SFTP icons stay folders and SSH tabs prefer the OS icon" {
 /// Tab appearance is selected independently through tabTint.
 pub fn forHost(source: @import("../host/plugin_registry.zig").Registry, protocol_id: []const u8, kind: Os) ui.SvgAsset {
     if (@import("std").mem.eql(u8, protocol_id, "sftp")) return resolve(.file);
-    if (@import("std").mem.eql(u8, protocol_id, "bmc_ikvm")) return ui.icons.screen_share;
+    if (@import("std").mem.eql(u8, protocol_id, "bmc_ikvm")) return @import("host_os_assets.zig").kvm;
+    if (@import("std").mem.eql(u8, protocol_id, "web")) return @import("host_os_assets.zig").browser;
     const os = @import("host_os_assets.zig");
     return switch (kind) {
         .ubuntu => os.ubuntu,
@@ -200,5 +214,17 @@ test "tab OS colour uses original artwork except connecting and failed states" {
             try std.testing.expectEqual(theme.current().fg_3, tabTint(.connecting, logo));
             try std.testing.expectEqual(forHost(.{}, "ssh", kind).icon_id, logo.icon_id);
         }
+        try std.testing.expectEqual(ui.Color.WHITE, tabTint(.normal, resolve(.local)));
+        try std.testing.expectEqual(ui.Color.WHITE, tabTint(.normal, notes()));
+        try std.testing.expectEqual(ui.Color.WHITE, tabTint(.normal, forOs(.macos).?));
+        const artwork = @import("host_os_assets.zig");
+        try std.testing.expectEqual(ui.Color.WHITE, tabTint(.normal, artwork.kvm));
+        try std.testing.expectEqual(ui.Color.WHITE, tabTint(.normal, artwork.browser));
+        try std.testing.expectEqual(ui.Color.WHITE, tabTint(.normal, artwork.markdown));
+        try std.testing.expectEqual(@as(usize, 72 * 72 * 4), artwork.pixels[artwork.index(resolve(.local).icon_id.?).?].len);
+        try std.testing.expectEqual(@as(usize, 72 * 72 * 4), artwork.pixels[artwork.index(notes().icon_id.?).?].len);
+        try std.testing.expectEqual(@as(usize, 72 * 72 * 4), artwork.pixels[artwork.index(artwork.kvm.icon_id.?).?].len);
+        try std.testing.expectEqual(@as(usize, 72 * 72 * 4), artwork.pixels[artwork.index(artwork.browser.icon_id.?).?].len);
+        try std.testing.expectEqual(@as(usize, 72 * 72 * 4), artwork.pixels[artwork.index(artwork.markdown.icon_id.?).?].len);
     }
 }

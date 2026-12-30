@@ -53,6 +53,7 @@ pub const View = struct {
     message_paragraphs: std.ArrayList(*ui.Node) = .empty,
     footer: *ui.Node,
     row_nodes: [4]*ui.Node,
+    row_separators: [3]*ui.Node,
     row_labels: [4]*ui.Node,
     row_values: [4]*ui.Node,
     row_icons: [4]*ui.Node,
@@ -128,20 +129,26 @@ pub const View = struct {
         try content.appendChild(cx.allocator, summary);
         const summary_text = try text(cx, summary, "", 12, 20, 400);
         var row_nodes: [4]*ui.Node = undefined;
+        var row_separators: [3]*ui.Node = undefined;
         var row_labels: [4]*ui.Node = undefined;
         var row_values: [4]*ui.Node = undefined;
         var row_icons: [4]*ui.Node = undefined;
         for ([_]ui.SvgAsset{ ui.icons.terminal, ui.icons.arrow_down_up, ui.icons.sparkles, ui.icons.network }, 0..) |asset, i| {
-            const row = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 34 }, .direction = .row, .align_items = .center, .gap = 8, .flex_shrink = 0 }, .{});
+            if (i > 0) {
+                const sep = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 1 }, .background = S.theme.current().border.withAlpha(105), .flex_shrink = 0, .hit_behavior = .pass_through }, .{});
+                row_separators[i - 1] = sep;
+                try summary.appendChild(cx.allocator, sep);
+            }
+            const row = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 36 }, .direction = .row, .align_items = .center, .gap = 8, .flex_shrink = 0 }, .{});
             try summary.appendChild(cx.allocator, row);
             row_nodes[i] = row;
-            const icon = try ui.iconTint(cx, asset, S.theme.current().fg_2, .{ .width = .{ .px = 16 }, .height = .{ .px = 16 }, .flex_shrink = 0 });
+            const icon = try ui.iconTint(cx, asset, S.theme.current().fg_2, .{ .width = .{ .px = 15 }, .height = .{ .px = 15 }, .flex_shrink = 0 });
             try row.appendChild(cx.allocator, icon);
             row_icons[i] = icon;
-            row_labels[i] = try text(cx, row, "", 12, 18, 400);
-            row_values[i] = try ui.text(cx, "", .{ .font_size = 11, .line_height = 18.0 / 11.0, .color = S.theme.current().fg_2, .text_align = .end });
+            row_labels[i] = try text(cx, row, "", 12, 18, 500);
+            row_values[i] = try ui.text(cx, "", .{ .font_size = 11, .line_height = 18.0 / 11.0, .font_weight = 600, .color = S.theme.current().fg_2, .text_align = .center });
             try row.appendChild(cx.allocator, row_values[i]);
-            row_values[i].setStyleInline(cx.allocator, .{ .width = .{ .px = 108 }, .height = .{ .px = 18 }, .flex_shrink = 0 });
+            row_values[i].setStyleInline(cx.allocator, .{ .width = .{ .px = 108 }, .height = .{ .px = 20 }, .padding = .{ .left = 8, .right = 8 }, .border = .{ .radius = 10 }, .flex_shrink = 0 });
         }
         const message = try ui.box(cx, .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .gap = 6, .margin = .{ .bottom = 6 }, .flex_shrink = 0 }, .{});
         try content.appendChild(cx.allocator, message);
@@ -169,7 +176,7 @@ pub const View = struct {
         const primary = try ui.widgets.Button(.{ .label = primary_text, .variant = primary_variant, .disabled = disabled, .on_click = cx.on(View, self, primaryClicked), .base_style = primary_base, .hover_style = primary_interaction, .pressed_style = primary_interaction }).mount(scope, cx);
         primary.meta.ownership.meta.test_id = "update.primary";
         try actions.appendChild(cx.allocator, primary);
-        self.* = .{ .cx = cx, .hooks = hooks, .open = open, .disabled = disabled, .cancel_disabled = cancel_disabled, .dialog = modal.dialog, .overlay = modal.overlay, .binding = binding, .body = modal.body, .scroll = scroll.container, .actions = actions, .content = content, .heading = heading, .heading_icon = heading_icon, .description = description, .help = help.wrapper, .help_icon = help_icon, .help_text = help_text, .progress = progress, .progress_value = progress_value, .summary = summary, .summary_text = summary_text, .message = message, .footer = footer, .row_nodes = row_nodes, .row_labels = row_labels, .row_values = row_values, .row_icons = row_icons, .primary_interaction = primary_interaction, .primary_base = primary_base, .cancel_base = cancel_base, .release_base = release_base, .primary_variant = primary_variant, .primary_text = primary_text, .cancel_text = cancel_text, .primary = primary, .cancel = cancel, .cancel_label = cancel_label, .release = release, .release_label = release_label, .close = close_button, .close_icon = close_icon, .colors = S.theme.current() };
+        self.* = .{ .cx = cx, .hooks = hooks, .open = open, .disabled = disabled, .cancel_disabled = cancel_disabled, .dialog = modal.dialog, .overlay = modal.overlay, .binding = binding, .body = modal.body, .scroll = scroll.container, .actions = actions, .content = content, .heading = heading, .heading_icon = heading_icon, .description = description, .help = help.wrapper, .help_icon = help_icon, .help_text = help_text, .progress = progress, .progress_value = progress_value, .summary = summary, .summary_text = summary_text, .message = message, .footer = footer, .row_nodes = row_nodes, .row_separators = row_separators, .row_labels = row_labels, .row_values = row_values, .row_icons = row_icons, .primary_interaction = primary_interaction, .primary_base = primary_base, .cancel_base = cancel_base, .release_base = release_base, .primary_variant = primary_variant, .primary_text = primary_text, .cancel_text = cancel_text, .primary = primary, .cancel = cancel, .cancel_label = cancel_label, .release = release, .release_label = release_label, .close = close_button, .close_icon = close_icon, .colors = S.theme.current() };
         try scope.onCleanup(View, self, cleanup);
         try cx.addAfterLayoutHook(self, frame);
         self.retheme();
@@ -210,6 +217,7 @@ pub const View = struct {
         self.description.setStyleInline(self.cx.allocator, .{ .margin = .{ .bottom = if (p.summary.len == 0 and p.rows.len == 0) 6 else 0 } });
         self.row_count = @min(4, p.rows.len);
         for (0..4) |i| {
+            if (i > 0) self.row_separators[i - 1].setDisplay(if (i < self.row_count) .flex else .none);
             self.row_nodes[i].setDisplay(if (i < self.row_count) .flex else .none);
             if (i < self.row_count) {
                 try self.row_labels[i].setTextContent(self.cx.allocator, p.rows[i].label);
@@ -297,25 +305,28 @@ pub const View = struct {
         if (asset.icon_id) |id| if (asset.pickRep(18)) |rep| self.heading_icon.setIcon(.{ .icon_id = id, .rep = rep, .tint = if (self.warning or self.danger) c.warn_ink else c.accent_ink });
         _ = self.close_icon.setTint(c.fg_2);
         _ = self.help_icon.setTint(c.fg_2);
+        for (0..3) |i| self.row_separators[i].setBackground(c.border.withAlpha(105));
         for (0..4) |i| {
             self.row_nodes[i].setStyleInline(self.cx.allocator, .{ .height = .{ .px = m.row_height } });
             self.row_labels[i].setTextColor(c.fg_1);
             if (i < self.row_count) {
                 // Counts can grow beyond one digit. Keep the approved 108px
                 // minimum, then use actual text width while reserving the
-                // category label, its 16px icon and both existing 8px gaps.
+                // category label, its 15px icon, both 8px gaps and pill padding.
                 const row_width = S.dialog(self.cx.viewport.width, self.cx.viewport.height, self.desired_height).width.?.px - 2 * m.padding - 2 * m.summary_padding;
-                const label_width = self.cx.text.measureTextWidth(self.row_labels[i].getText().?.content, 12, 400, false);
-                const value_width = @ceil(self.cx.text.measureTextWidth(self.row_values[i].getText().?.content, 11, 400, false));
-                const max_width = @max(108, row_width - label_width - 16 - 8 - 8);
+                const label_width = self.cx.text.measureTextWidth(self.row_labels[i].getText().?.content, 12, 500, false);
+                const value_width = @ceil(self.cx.text.measureTextWidth(self.row_values[i].getText().?.content, 11, 600, false)) + 16;
+                const max_width = @max(108, row_width - label_width - 15 - 8 - 8);
                 self.row_values[i].setStyleInline(self.cx.allocator, .{ .width = .{ .px = @min(max_width, @max(108, value_width)) } });
             }
-            self.row_values[i].setTextColor(switch (self.row_tones[i]) {
+            const tone_color = switch (self.row_tones[i]) {
                 .neutral => c.fg_2,
                 .accent => c.accent_ink,
                 .warning => c.warn_ink,
                 .success => c.ok_ink,
-            });
+            };
+            self.row_values[i].setTextColor(tone_color);
+            self.row_values[i].setBackground(tone_color.withAlpha(if (self.row_tones[i] == .neutral) 18 else 28));
             _ = self.row_icons[i].setTint(c.fg_2);
         }
         self.primary_variant.set(if (self.danger) .danger else .primary);

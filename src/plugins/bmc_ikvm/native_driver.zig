@@ -1413,9 +1413,35 @@ pub const NativeDriver = struct {
     fn wait(context: *anyopaque, milliseconds: u32) void {
         cast(context).pause(milliseconds);
     }
-    fn pause(_: *NativeDriver, milliseconds: u32) void {
-        var fds: [1]std.c.pollfd = undefined;
-        _ = std.c.poll(&fds, 0, @intCast(@min(milliseconds, 20)));
+    fn pause(self: *NativeDriver, milliseconds: u32) void {
+        var fds: [2]std.c.pollfd = undefined;
+        var count: usize = 0;
+        if (self.video_channel != null) {
+            if (self.pair.video) |stream| {
+                if (stream.fd >= 0) {
+                    const events: i16 = if (self.video_write_pending)
+                        @intCast(std.c.POLL.IN | std.c.POLL.OUT)
+                    else
+                        @intCast(std.c.POLL.IN);
+                    fds[count] = .{ .fd = stream.fd, .events = events, .revents = 0 };
+                    count += 1;
+                }
+            }
+        }
+        if (self.management_channel != null and self.transaction != null) {
+            if (self.pair.management) |stream| {
+                if (stream.fd >= 0) {
+                    const tx = &self.transaction.?;
+                    const events: i16 = if (tx.offset < tx.request.bytes.len)
+                        @intCast(std.c.POLL.IN | std.c.POLL.OUT)
+                    else
+                        @intCast(std.c.POLL.IN);
+                    fds[count] = .{ .fd = stream.fd, .events = events, .revents = 0 };
+                    count += 1;
+                }
+            }
+        }
+        _ = std.c.poll(&fds, @intCast(count), @intCast(@min(milliseconds, 20)));
     }
     fn now(_: *anyopaque) u64 {
         return timestamp();

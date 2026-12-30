@@ -280,7 +280,7 @@ pub const Host = struct {
     }
     pub fn publishAi(self: *Host, owner: ContentOwner, operation_id: u64, turn_id: u64, completion: AiCompletion) !void {
         if (completion.result == .cancelled) return;
-        try self.publishLegacy(.{
+        const notify_activity = try self.publishLegacy(.{
             .event_id = 0,
             .kind = .ai_ready,
             .owner = owner,
@@ -311,11 +311,13 @@ pub const Host = struct {
             try self.publishOperationError(origin.window, owner, "AI 助手", "AI 请求失败", if (completion.details.detail.len > 0) completion.details.detail else "请求未完成，请在 AI 助手中查看原因并重试。", null);
             break;
         };
-        self.activity.observeAi(owner, operation_id, turn_id) catch |err| std.log.warn("menu bar AI activity: {s}", .{@errorName(err)});
+        if (notify_activity) {
+            self.activity.observeAi(owner, operation_id, turn_id) catch |err| std.log.warn("menu bar AI activity: {s}", .{@errorName(err)});
+        }
     }
     pub fn publishTransfer(self: *Host, owner: ContentOwner, job: u64, attempt: u64, completion: TransferCompletion) !void {
         if (completion.result == .cancelled) return;
-        try self.publishLegacy(.{
+        const notify_activity = try self.publishLegacy(.{
             .event_id = 0,
             .kind = .transfer_done,
             .owner = owner,
@@ -341,7 +343,9 @@ pub const Host = struct {
         } });
         // A completed transfer is a real session event. Tab attention must not
         // depend on the system notification switches (transfer_done/ai_ready).
-        self.activity.observeTabActivity(owner) catch |err| std.log.warn("tab transfer activity: {s}", .{@errorName(err)});
+        if (notify_activity) {
+            self.activity.observeTabActivity(owner) catch |err| std.log.warn("tab transfer activity: {s}", .{@errorName(err)});
+        }
     }
     pub const TransferBatchState = enum { active, blocked, ended };
     /// The transfer controller supplies the frozen source count and a real
@@ -384,7 +388,7 @@ pub const Host = struct {
         return self.publishReconnectDetails(owner, operation_id, attempt, result, .{});
     }
     pub fn publishReconnectDetails(self: *Host, owner: ContentOwner, operation_id: u64, attempt: u64, result: ReconnectResult, details: Details) !void {
-        try self.publishLegacy(.{
+        _ = try self.publishLegacy(.{
             .event_id = 0,
             .kind = .reconnect,
             .owner = owner,
@@ -407,9 +411,9 @@ pub const Host = struct {
             .failed => "未能重新建立连接，请查看连接日志。",
         } });
     }
-    fn publishLegacy(self: *Host, value: notifications.Event, details: Details) !void {
+    fn publishLegacy(self: *Host, value: notifications.Event, details: Details) !bool {
         for (self.coordinator.records.items) |record| if (record.event.kind == value.kind and record.event.owner.eql(value.owner) and
-            record.event.operation_id == value.operation_id and record.event.attempt_or_turn_id == value.attempt_or_turn_id and record.event.result == value.result) return;
+            record.event.operation_id == value.operation_id and record.event.attempt_or_turn_id == value.attempt_or_turn_id and record.event.result == value.result) return false;
         if (self.next_event == 0) return error.NotificationEventIdentityExhausted;
         var event = value;
         event.event_id = self.next_event;
@@ -522,6 +526,7 @@ pub const Host = struct {
             const encoded_target = try platform.encodeTarget(self.coordinator.records.items[published.record_index].target());
             std.debug.print("NOTIFICATION_FACT {{\"event_id\":{d},\"kind\":\"{s}\",\"result\":\"{s}\",\"owner_kind\":{d},\"owner_id\":{d},\"owner_revision\":{d},\"operation_id\":{d},\"attempt_or_turn\":{d},\"system\":\"{s}\"}}\n", .{ event.event_id, @tagName(event.kind), @tagName(event.result), encoded_target.owner_kind, encoded_target.owner_id, encoded_target.owner_revision, encoded_target.operation_id, encoded_target.attempt_or_turn_id, @tagName(self.coordinator.records.items[published.record_index].system.disposition) });
         }
+        return !published.duplicate and !already_presented;
     }
     pub fn registerDefinition(self: *Host, definition: notifications.NotificationDefinition) !void {
         try self.coordinator.registerDefinition(definition);

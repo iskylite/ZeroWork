@@ -80,7 +80,7 @@ const Exchange = struct {
     }
 };
 pub fn execute(access: Access, bridge: *Bridge, invocation: host.Invocation, a: std.mem.Allocator, cancel: ?*provider.CancelToken) !host.Result {
-    const request = try transfers.parse(invocation);
+    const request = transfers.parse(invocation) catch |err| return rejectedTransfer(invocation, err, a);
     var exchange: Exchange = .{ .access = access, .invocation = invocation, .allocator = a };
     defer if (exchange.prepared) |*prepared| prepared.deinit(a);
     if (request.kind == .list_transfers) {
@@ -92,7 +92,7 @@ pub fn execute(access: Access, bridge: *Bridge, invocation: host.Invocation, a: 
         const deadline = clock.now() + @as(i128, request.wait_ms) * std.time.ns_per_ms;
         while (true) {
             exchange.timed_out = request.kind == .wait_transfer and clock.now() >= deadline;
-            try bridge.callController(&exchange, Exchange.query, cancel);
+            bridge.callController(&exchange, Exchange.query, cancel) catch |err| return rejectedTransfer(invocation, err, a);
             if (request.kind == .get_transfer or exchange.settled or exchange.timed_out) return exchange.result orelse error.InvalidControllerReceipt;
             exchange.result.?.deinit(a);
             exchange.result = null;
@@ -114,7 +114,7 @@ pub fn execute(access: Access, bridge: *Bridge, invocation: host.Invocation, a: 
             try value.failed(err);
             return value.failureResult(invocation, err, a);
         }
-        return err;
+        return rejectedTransfer(invocation, err, a);
     };
     var reconfirm = false;
     while (true) {
@@ -156,4 +156,28 @@ pub fn execute(access: Access, bridge: *Bridge, invocation: host.Invocation, a: 
         return value.failureResult(invocation, err, a);
     };
     return result;
+}
+
+fn rejectedTransfer(invocation: host.Invocation, failure: anyerror, a: std.mem.Allocator) !host.Result {
+    const body = try std.json.Stringify.valueAlloc(a, .{
+        .error_code = @errorName(failure),
+        .message = @import("../ai/step_failure.zig").explanation(@errorName(failure)),
+        .next_step = @import("../ai/step_failure.zig").nextStepHint(invocation.tool_id, @errorName(failure)),
+        .side_effect_started = false,
+        .local_released = true,
+        .remote_effect_unknown = false,
+    }, .{ .emit_null_optional_fields = false });
+    errdefer a.free(body);
+    const blocks = try a.alloc(host.Block, 1);
+    blocks[0] = .{ .structured = body };
+    return .{
+        .status = if (failure == error.CancelledBeforeDispatch) .cancelled_unsent else .rejected,
+        .blocks = blocks,
+        .receipt = .{
+            .conversation_id = invocation.context.conversation_id,
+            .task_id = invocation.context.task_id,
+            .operation_id = invocation.operation_id,
+            .binding_revision = invocation.context.binding_revision,
+        },
+    };
 }

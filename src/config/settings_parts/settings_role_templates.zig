@@ -164,6 +164,11 @@ fn templateHeader(bound: *binding.Binding, item: templates.Stored, index: usize,
     const title = try ui.text(cx, name, .{ .font_size = 12, .font_weight = 500, .color = controls.S.theme.current().fg_1, .text_overflow = .ellipsis });
     title.setStyleInline(cx.allocator, .{ .width = .fill(), .flex = 1, .min_width = 0 });
     try header.appendChild(cx.allocator, title);
+    if (item.is_default) {
+        const badge = try ui.box(cx, .{ .height = .{ .px = 18 }, .padding = .{ .left = 6, .right = 6 }, .align_items = .center, .justify = .center, .background = controls.S.theme.current().accent.withAlpha(32), .border = .{ .radius = 9 }, .flex_shrink = 0 }, .{});
+        try badge.appendChild(cx.allocator, try ui.text(cx, "已启用", .{ .font_size = 10.5, .font_weight = 500, .color = controls.S.theme.current().accent_ink }));
+        try header.appendChild(cx.allocator, badge);
+    }
     const chevron = try ui.iconTintStyled(cx, if (expanded) ui.icons.chevron_up else ui.icons.chevron_down, controls.S.theme.current().fg_2, controls.S.sectionChevron(undefined));
     try header.appendChild(cx.allocator, chevron);
     return header;
@@ -186,12 +191,23 @@ pub fn mount(section: *controls.Section) !void {
     try actions.appendChild(cx.allocator, count);
     try actions.appendChild(cx.allocator, try ui.spacer(cx));
     const create = try bound.scope.createState(RowAction, .{ .bound = bound, .index = null, .kind = .create, .error_label = error_label });
-    const add = try ui.widgets.Button(.{ .variant = .secondary, .icon_only = true, .icon_asset = ui.icons.plus, .icon_size = @as(f32, 14), .a11y_label = "新建模板", .base_style = .{ .width = .{ .px = 28 }, .height = .{ .px = 28 }, .padding = ui.Padding.ZERO, .background = controls.S.theme.states().control, .text_color = controls.S.theme.current().fg_1, .corner_radius = 7, .border_width = 0, .flex_shrink = 0 }, .hover_style = controls.S.buttonHover(), .on_click = cx.on(RowAction, create, RowAction.run) }).mount(bound.scope, cx);
+    var add_style = controls.S.actionControl(false);
+    add_style.height = .{ .px = 26 };
+    add_style.padding = .{ .left = 10, .right = 10 };
+    add_style.gap = 4;
+    add_style.font_size = 11.5;
+    add_style.corner_radius = 13;
+    const add = try ui.widgets.Button(.{ .label = "新建模板", .variant = .secondary, .icon_asset = ui.icons.plus, .icon_size = @as(f32, 13), .a11y_label = "新建模板", .base_style = add_style, .hover_style = controls.S.buttonHover(), .on_click = cx.on(RowAction, create, RowAction.run) }).mount(bound.scope, cx);
     add.meta.ownership.meta.test_id = "settings.template.create";
-    try actions.appendChild(cx.allocator, add);
-    _ = try @import("../../ui/control_hint.zig").attach(cx, bound.scope, add, "新建模板", .{});
+    if (section.heading.trailing) |trailing| {
+        actions.setStyleInline(cx.allocator, .{ .height = .{ .px = 36 }, .padding = .{ .top = 4, .bottom = 4 } });
+        try trailing.appendChild(cx.allocator, add);
+    } else {
+        try actions.appendChild(cx.allocator, add);
+    }
     try section.body.appendChild(cx.allocator, actions);
     for (current, 0..) |item, index| {
+        try section.body.appendChild(cx.allocator, try ui.boxStyled(cx, controls.S.rowDivider, .{}));
         const expanded = bound.controller.role_template_editor == index;
         try section.body.appendChild(cx.allocator, try templateHeader(bound, item, index, expanded, error_label));
         if (expanded) try mountEditor(bound, section.body, item, index, error_label);
@@ -268,10 +284,10 @@ fn mountEditor(bound: *binding.Binding, parent: *ui.Node, item: templates.Stored
         }
     }
     const editor = try bound.scope.createState(Editor, .{ .bound = bound, .index = index, .name = try bound.scope.createText(item.name, .{ .capacity = 128 }), .choices = models.items, .error_label = error_label });
-    const card = try ui.box(cx, .{ .width = .fill(), .direction = .column, .gap = 4, .padding = ui.Padding.all(8), .border = .{ .radius = 8 }, .background = controls.S.theme.popupInset() }, .{});
+    const card = try ui.box(cx, .{ .width = .fill(), .direction = .column, .gap = 6, .padding = ui.Padding.all(10), .margin = .{ .top = 4, .bottom = 8 }, .border = controls.S.cardBorder(), .background = controls.S.theme.popupInset() }, .{});
     card.meta.ownership.meta.test_id = "settings.template.editor";
     const field = try ui.widgets.Input(.{ .value = editor.name, .placeholder = "模板名称" }).mountResult(bound.scope, cx);
-    @import("../../ui/app_theme.zig").styleInput(field);
+    @import("../../ui/app_theme.zig").styleSettingsInput(field);
     try bound.registerInput(field.state);
     field.input_container.meta.ownership.meta.test_id = "settings.template.name";
     try card.appendChild(cx.allocator, field.node);
@@ -284,7 +300,7 @@ fn mountEditor(bound: *binding.Binding, parent: *ui.Node, item: templates.Stored
         .{ .value = "high", .label = "高", .test_id = "settings.template.effort.high" },
         .{ .value = "xhigh", .label = "较高" },
         .{ .value = "max", .label = "最高" },
-        .{ .value = "ultra", .label = "极高" },
+        .{ .value = "ultra", .label = "超高" },
     };
     for (1..5) |slot| {
         const line = try row(cx);

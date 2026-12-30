@@ -8,6 +8,7 @@ const sftp = @import("../transfer/sftp_engine.zig");
 const transfer = @import("../transfer/manager.zig");
 const mux = @import("../transfer/engine_mux.zig");
 const clock = @import("../platform/realtime.zig");
+const Wakeup = @import("../platform/wakeup.zig").Wakeup;
 const c = @import("generated_ssh_session");
 const identity = @import("identity.zig");
 const operations = @import("operation.zig");
@@ -75,6 +76,7 @@ pub const Runtime = struct {
     retain_cancel: std.atomic.Value(bool) = .init(false),
     transport_fault: std.atomic.Value(bool) = .init(false),
     fault_handoff: std.atomic.Value(bool) = .init(false),
+    wakeup: ?Wakeup = null,
 
     /// The caller prepares the connector using the frozen source and the same
     /// SessionHost journal. Ownership transfers only when start succeeds.
@@ -97,7 +99,9 @@ pub const Runtime = struct {
         errdefer allocator.destroy(self);
         const backend = try sftp.SftpEngine.init(allocator);
         errdefer backend.deinit();
-        self.* = .{ .allocator = allocator, .binding = binding, .connector = connector, .backend = backend, .auxiliary = auxiliary };
+        var wakeup = try Wakeup.init();
+        errdefer wakeup.deinit();
+        self.* = .{ .allocator = allocator, .binding = binding, .connector = connector, .backend = backend, .auxiliary = auxiliary, .wakeup = wakeup };
         self.thread = try std.Thread.spawn(.{}, run, .{self});
         return self;
     }
@@ -125,8 +129,13 @@ pub const Runtime = struct {
         return .{ .context = self, .receipt = cleanup };
     }
 
+    fn notifyWakeup(self: *const Runtime) void {
+        if (self.wakeup) |*w| w.notify();
+    }
+
     pub fn requestClose(self: *Runtime) void {
         self.closing.store(true, .release);
+        self.notifyWakeup();
     }
 
     /// Memory-only acceptance. This must precede ordinary requestClose; native
@@ -149,6 +158,7 @@ pub const Runtime = struct {
         for (owned, jobs) |*destination, original| destination.* = .{ .original = original };
         self.retained = .{ .allocator = self.allocator, .owner = owner, .retained_owner = retained_owner, .close_key = close_key, .binding = self.binding, .jobs = owned };
         self.closing.store(true, .release);
+        self.notifyWakeup();
     }
 
     /// An exact failed connector operation, not an invented session-close key.
@@ -178,6 +188,7 @@ pub const Runtime = struct {
         // close request already set closing while the fault held its payload.
         self.fault_handoff.store(true, .release);
         self.closing.store(true, .release);
+        self.notifyWakeup();
     }
 
     pub fn takeRetained(self: *Runtime) !?OwnedRetainedBatch {
@@ -233,6 +244,7 @@ pub const Runtime = struct {
     pub fn deinit(self: *Runtime) error{Busy}!void {
         if (!self.canDestroy()) return error.Busy;
         if (self.thread) |thread| thread.join();
+        if (self.wakeup) |*w| w.deinit();
         self.backend.deinit();
         self.allocator.destroy(self);
     }
@@ -345,14 +357,25 @@ pub const Runtime = struct {
                 @import("../platform/presentation_wakeup.zig").notify();
                 break;
             }
-            pause();
+            if (self.wakeup) |*w| {
+                // Only watch socket error/hangup (never POLLIN, since SftpEngine owns reading SSH bytes).
+                // Use a 250ms bounded timeout because macOS orderly peer FIN signals POLLIN without POLLHUP.
+                var fds = [_]std.c.pollfd{
+                    .{ .fd = w.read_fd, .events = std.c.POLL.IN, .revents = 0 },
+                    .{ .fd = self.session.?.socket_fd, .events = 0, .revents = 0 },
+                };
+                _ = std.c.poll(&fds, if (self.session.?.socket_fd >= 0) 2 else 1, 250);
+                if (fds[0].revents != 0) w.drain();
+            } else pause();
         }
         if (self.transport_fault.load(.acquire)) {
             // Even an ordinary Host close cannot consume paused data. Only
             // the explicit handoff or application shutdown may leave this gate.
             while (!self.fault_handoff.load(.acquire) and !self.retain_cancel.load(.acquire)) {
                 if (self.closing.load(.acquire) and self.backend.faultJobCount() == 0) break;
-                pause();
+                if (self.wakeup) |*w| {
+                    w.wait(-1, false, if (self.closing.load(.acquire)) 25 else -1);
+                } else pause();
             }
             if (self.retain_cancel.load(.acquire) and !self.fault_handoff.load(.acquire)) {
                 self.backend.cancelFaulted();
@@ -444,7 +467,17 @@ pub const Runtime = struct {
                 if (err != error.WouldBlock) return err;
                 // Retry this same native initialization, or abandon the whole
                 // dedicated binding on cancel. No other owner uses it yet.
-                pause();
+                const dirs = c.zw_libssh2_session_block_directions(session.handle.?);
+                const events: c_short = (if ((dirs & 1) != 0) @as(c_short, std.c.POLL.IN) else 0) |
+                    (if ((dirs & 2) != 0) @as(c_short, std.c.POLL.OUT) else 0);
+                if (self.wakeup) |*w| {
+                    var fds = [_]std.c.pollfd{
+                        .{ .fd = w.read_fd, .events = std.c.POLL.IN, .revents = 0 },
+                        .{ .fd = session.socket_fd, .events = if (events != 0) events else std.c.POLL.IN, .revents = 0 },
+                    };
+                    _ = std.c.poll(&fds, if (session.socket_fd >= 0) 2 else 1, 50);
+                    if (fds[0].revents != 0) w.drain();
+                } else pause();
                 continue;
             };
             // Existing transfer engine APIs require a blocking dedicated

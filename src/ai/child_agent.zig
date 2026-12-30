@@ -95,7 +95,9 @@ fn validateText(value: []const u8, max: usize) !void {
 /// "host-assigned display only (#N)"; a provided label is at most 32 chars.
 fn validateLabel(value: []const u8) !void {
     if (value.len == 0) return;
-    if (std.mem.trim(u8, value, " \t\r\n").len == 0 or value.len > 32 or std.mem.indexOfScalar(u8, value, 0) != null or !std.unicode.utf8ValidateSlice(value)) return error.InvalidChildConfiguration;
+    if (std.mem.trim(u8, value, " \t\r\n").len == 0 or value.len > 128 or std.mem.indexOfScalar(u8, value, 0) != null) return error.InvalidChildConfiguration;
+    const count = std.unicode.utf8CountCodepoints(value) catch return error.InvalidChildConfiguration;
+    if (count > 32) return error.InvalidChildConfiguration;
 }
 
 /// User-editable next-task preferences. Creation provenance in Info is immutable.

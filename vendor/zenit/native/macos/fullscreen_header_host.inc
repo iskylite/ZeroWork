@@ -58,6 +58,9 @@ static BOOL zenitHeaderVisible(NSView *view) {
         self.bodyMask.path=path;CGPathRelease(path);
         self.maskRect=rect;self.hasMaskRect=YES;
     }
+    if(owner.vibrancyEnabled && owner.vibrancyView && owner.vibrancyView.superview==self) {
+        owner.vibrancyView.frame=self.bounds;
+    }
     // setFrameSize synchronously renders. Publish clipping first so that
     // callback sees a complete layout, and never redraw for an unchanged frame.
     NSRect frame=NSMakeRect(0,0,self.bounds.size.width,bodyHeight+host.height);
@@ -238,6 +241,12 @@ static void zenitReleaseHeaderPixels(void *info,const void *data,size_t size) { 
     self.body=[[ZenitHeaderBodyView alloc] initWithFrame:w.metalView.frame];self.body.host=self;
     self.body.wantsLayer=YES;self.body.layer.masksToBounds=YES;
     [w.metalView removeFromSuperview];w.window.contentView=self.body;
+    if(w.vibrancyEnabled && w.vibrancyView) {
+        [w.vibrancyView removeFromSuperview];
+        w.vibrancyView.frame=self.body.bounds;
+        w.vibrancyView.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
+        [self.body addSubview:w.vibrancyView];
+    }
     w.metalView.autoresizingMask=NSViewNotSizable;[self.body addSubview:w.metalView];
     [self.body setNeedsLayout:YES];[self.body layoutSubtreeIfNeeded];
 }
@@ -286,9 +295,19 @@ static void zenitReleaseHeaderPixels(void *info,const void *data,size_t size) { 
     [self.drawableLock lock];self.generation++;self.acquisitionSerial++;self.cachedDrawable=nil;self.acquisitionPending=NO;[self.drawableLock unlock];
     [self.accessory removeFromParentViewController];
     if(self.body) {
-        [w.metalView removeFromSuperview];w.window.contentView=w.metalView;
+        [w.metalView removeFromSuperview];
         w.metalView.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
-        w.metalView.frame=NSMakeRect(0,0,self.body.bounds.size.width,self.body.bounds.size.height);
+        if(w.vibrancyEnabled && w.vibrancyView) {
+            [w.vibrancyView removeFromSuperview];
+            w.window.contentView=w.vibrancyView;
+            w.vibrancyView.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
+            w.vibrancyView.frame=NSMakeRect(0,0,self.body.bounds.size.width,self.body.bounds.size.height);
+            [w.vibrancyView addSubview:w.metalView];
+            w.metalView.frame=w.vibrancyView.bounds;
+        } else {
+            w.window.contentView=w.metalView;
+            w.metalView.frame=NSMakeRect(0,0,self.body.bounds.size.width,self.body.bounds.size.height);
+        }
     }
     // A consumer may replace its toolbar during our preparation/transition.
     // Restore only while the window still owns the toolbar we installed.

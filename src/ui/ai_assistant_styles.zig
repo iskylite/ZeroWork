@@ -4,7 +4,7 @@ const theme = @import("app_theme.zig");
 const float = @import("../ai/float_model.zig");
 pub const ButtonStyle = @FieldType(ui.widgets.ControlShellConfig, "style");
 pub fn panel(_: *const ui.ThemeTokens) ui.BoxStyle {
-    return .{ .hit_behavior = .@"opaque", .width = .{ .px = 600 }, .height = .{ .px = float.default_height }, .direction = .column, .padding = ui.Padding.all(1), .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = theme.radius.dialog }, .shadow = theme.floatingPaneShadow(), .overflow = .hidden, .overflow_hidden = true };
+    return .{ .hit_behavior = .@"opaque", .width = .{ .px = 600 }, .height = .{ .px = float.default_height }, .direction = .column, .padding = ui.Padding.all(1), .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = theme.radius.dialog }, .shape = @import("shell_styles.zig").workspaceCardShape(), .shadow = theme.floatingPaneShadow(), .overflow = .hidden, .overflow_hidden = true };
 }
 /// The same retained panel moves between a floating overlay and an inline
 /// workspace page. Move its *material role* with it; otherwise the material
@@ -19,10 +19,10 @@ pub fn panelMaterial(cx: *ui.Cx, node: *ui.Node, embedded: bool) void {
             node.style.ensureExtPanic(cx.allocator).glass = null;
             node.markRenderDirty();
         }
-        node.setStyleInline(cx.allocator, .{ .background = theme.current().surface_1, .border_width = 0, .shadows = ui.ShadowList.of(&.{}), .shadow = .{ .color = ui.Color.TRANSPARENT } });
+        node.setStyleInline(cx.allocator, .{ .background = theme.current().surface_1, .border_width = 0, .outline = .{ .width = 0, .color = ui.Color.TRANSPARENT }, .shape = .rounded_rect, .shadows = ui.ShadowList.of(&.{}), .shadow = .{ .color = ui.Color.TRANSPARENT } });
     } else {
         layers.card(node, .overlay);
-        node.setStyleInline(cx.allocator, .{ .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = theme.radius.dialog }, .shadows = ui.ShadowList.of(&.{theme.floatingPaneShadow()}) });
+        node.setStyleInline(cx.allocator, .{ .background = theme.current().overlay, .glass = theme.floatingPaneGlass(), .border = .{ .width = theme.glassRimWidth(), .color = theme.glassRim(), .radius = theme.radius.dialog }, .outline = .{ .width = 0, .color = ui.Color.TRANSPARENT }, .shape = @import("shell_styles.zig").workspaceCardShape(), .shadows = ui.ShadowList.of(&.{theme.floatingPaneShadow()}) });
     }
 }
 pub fn dockMaterial(cx: *ui.Cx, node: *ui.Node) void {
@@ -38,6 +38,8 @@ pub fn dockMaterial(cx: *ui.Cx, node: *ui.Node) void {
         .background = c.terminal.withAlpha(opacity),
         .glass = theme.contentCardGlass(),
         .border = shell.workspaceBorder(),
+        .outline = shell.workspaceOutline(),
+        .shape = shell.workspaceCardShape(),
         .inset_shadow = shell.cardHighlight(),
         .shadows = ui.ShadowList.of(&.{shell.workspaceShadow()}),
     });

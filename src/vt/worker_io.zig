@@ -286,6 +286,9 @@ pub const WorkerIo = struct {
         self.reply_len = 0;
         // Old peer queries never become input to a successor shell.
         while ((self.feed.engine.readReply(&self.reply_buffer) catch 0) != 0) {}
+        self.feed.sync_output_since_ms = null;
+        self.feed.last_publish_ms = 0;
+        self.feed.republish_pending = true;
         self.reader = reader;
         self.writer = writer;
         self.closed = false;
@@ -686,6 +689,16 @@ test "worker IO drains buffered packets after socket readiness disappears withou
     try std.testing.expectEqual(@as(u32, 1000), worker.readTimeout(1000));
     // Transport replacement must not inherit the previous queue's state.
     worker.read_budget_exhausted = true;
+    worker.feed.sync_output_since_ms = 123;
+    worker.feed.last_publish_ms = 456;
+    worker.feed.republish_pending = false;
+    var slot = try TextSlot.init(std.testing.allocator, 256);
+    defer slot.deinit(std.testing.allocator);
+    worker.feed.text_slot = &slot;
     worker.resetTransport(worker.reader, worker.writer);
     try std.testing.expectEqual(@as(u32, 1000), worker.readTimeout(1000));
+    try std.testing.expect(worker.feed.sync_output_since_ms == null);
+    try std.testing.expectEqual(@as(i64, 0), worker.feed.last_publish_ms);
+    try std.testing.expect(worker.feed.republish_pending);
+    try std.testing.expectEqual(@as(u32, 0), worker.feed.publicationTimeout(50, 5));
 }

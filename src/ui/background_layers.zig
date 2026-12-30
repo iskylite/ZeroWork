@@ -34,6 +34,7 @@ pub const View = struct {
     shell_sources: [6]?*ui.Node = @splat(null),
     shell_paints: [6]?*ui.Node = @splat(null),
     terminal_p3_backing: ?ui.Color = null,
+    window_vibrancy: bool = false,
 
     pub fn mount(cx: *ui.Cx, scope: *ui.Scope) !*View {
         const self = try cx.allocator.create(View);
@@ -92,8 +93,15 @@ pub const View = struct {
         self.shell_paints[index] = fill;
     }
     fn findGroup(node: *ui.Node) ?*ui.Node {
+        if (node.style.display == .none) return null;
         if (node.isDisplayedInTree() and std.mem.eql(u8, node.meta.ownership.meta.test_id orelse "", "groups.workspace")) return node;
         for (node.children.items) |child| if (findGroup(child)) |found| return found;
+        return null;
+    }
+    fn findNotesCards(node: *ui.Node) ?*ui.Node {
+        if (node.style.display == .none) return null;
+        if (node.isDisplayedInTree() and std.mem.eql(u8, node.meta.ownership.meta.test_id orelse "", "notes.cards.backdrop")) return node;
+        for (node.children.items) |child| if (findNotesCards(child)) |found| return found;
         return null;
     }
     fn collectGroupPanes(allocator: std.mem.Allocator, node: *ui.Node, result: *std.ArrayList(*ui.Node)) !void {
@@ -112,6 +120,12 @@ pub const View = struct {
         self.cx.requestRedraw();
     }
 
+    pub fn setWindowVibrancy(self: *View, enabled: bool) void {
+        if (self.window_vibrancy == enabled) return;
+        self.window_vibrancy = enabled;
+        self.fingerprint = null;
+    }
+
     fn clearShellFill(node: *ui.Node) void {
         // Retained theme and status hooks may repaint between layout and render.
         if (node.getBackground().a != 0) node.setBackground(ui.Color.TRANSPARENT);
@@ -127,9 +141,14 @@ pub const View = struct {
         var needs_layout = false;
         const workspace = if (self.shell_sources[2]) |pane| findGroup(pane) else null;
         const group = if (workspace) |node| if (node.isDisplayedInTree()) node else null else null;
+        const notes_cards = if (group == null) (if (self.shell_sources[2]) |pane| findNotesCards(pane) else null) else null;
         var panes: std.ArrayList(*ui.Node) = .empty;
         defer panes.deinit(self.cx.allocator);
-        if (group) |node| collectGroupPanes(self.cx.allocator, node, &panes) catch {};
+        if (group) |node| collectGroupPanes(self.cx.allocator, node, &panes) catch {} else if (notes_cards) |node| {
+            for (node.children.items) |child| {
+                if (child.style.display != .none) panes.append(self.cx.allocator, child) catch {};
+            }
+        }
         while (self.group_paints.items.len < panes.items.len) {
             const fill = ui.box(self.cx, .{ .position = .absolute, .hit_behavior = .pass_through }, .{}) catch break;
             self.veil.appendChild(self.cx.allocator, fill) catch break;
@@ -150,15 +169,25 @@ pub const View = struct {
             }
             const radius = panes.items[i].style.effectiveRadius();
             if (fill.style.effectiveRadius() != radius) fill.setStyle(self.cx.allocator, .corner_radius, .{ .all = radius });
-            fill.setPaintDisplayP3(self.terminal_p3_backing != null);
-            // Pane selection survives focus moving to a menu or a popover.
-            const children = panes.items[i].children.items;
-            const selected = if (children.len != 0 and children[0].behavior.interaction.a11y != null)
-                children[0].behavior.interaction.a11y.?.selected
-            else
-                true;
-            const canvas = if (!selected and theme.isDefaultDark()) @import("group_workspace_styles.zig").dark_idle_canvas else theme.baseColors().terminal.withAlpha(255);
-            fill.setBackground(self.terminal_p3_backing orelse canvas);
+            const card_shape = @import("shell_styles.zig").workspaceCardShape();
+            if (fill.style.shape() != card_shape) fill.setStyleInline(self.cx.allocator, .{ .shape = card_shape });
+            if (notes_cards != null) {
+                fill.setPaintDisplayP3(false);
+                const id = panes.items[i].meta.ownership.meta.test_id orelse "";
+                const color = if (std.mem.eql(u8, id, "notes.card.sidebar")) theme.baseColors().surface_1.withAlpha(255) else theme.baseColors().terminal.withAlpha(255);
+                if (!ui.Color.eql(fill.getBackground(), color)) fill.setBackground(color);
+                clearShellFill(panes.items[i]);
+            } else {
+                fill.setPaintDisplayP3(self.terminal_p3_backing != null);
+                // Pane selection survives focus moving to a menu or a popover.
+                const children = panes.items[i].children.items;
+                const selected = if (children.len != 0 and children[0].behavior.interaction.a11y != null)
+                    children[0].behavior.interaction.a11y.?.selected
+                else
+                    true;
+                const canvas = if (!selected and theme.isDefaultDark()) @import("group_workspace_styles.zig").dark_idle_canvas else theme.baseColors().terminal.withAlpha(255);
+                fill.setBackground(self.terminal_p3_backing orelse canvas);
+            }
         }
         for (self.shell_sources, self.shell_paints, 0..) |maybe, paint_maybe, index| {
             const source = maybe orelse continue;
@@ -166,7 +195,7 @@ pub const View = struct {
             const rect = source.globalRect();
             const wide = if (index == 2) self.terminal_p3_backing else null;
             // Leave the gaps and rounded corners open to the window background.
-            var visible = rect.w > 0 and rect.h > 0 and index != 0 and !(index == 2 and group != null) and !(index == 5 and source.children.items.len == 0);
+            var visible = rect.w > 0 and rect.h > 0 and index != 0 and !(index == 2 and (group != null or notes_cards != null)) and !(index == 5 and source.children.items.len == 0);
             var ancestor: ?*ui.Node = source;
             while (ancestor) |node| : (ancestor = node.parent) {
                 if (node.style.display == .none) visible = false;
@@ -193,6 +222,8 @@ pub const View = struct {
             if (!ui.Color.eql(fill.getBackground(), color)) fill.setBackground(color);
             const radius = if (index == 5 and source.children.items.len != 0) source.children.items[0].style.effectiveRadius() else source.style.effectiveRadius();
             if (fill.style.effectiveRadius() != radius) fill.setStyle(self.cx.allocator, .corner_radius, .{ .all = radius });
+            const card_shape = @import("shell_styles.zig").workspaceCardShape();
+            if (fill.style.shape() != card_shape) fill.setStyleInline(self.cx.allocator, .{ .shape = card_shape });
             if (index == 5) clearDockedCardFill(source) else if (source.getBackground().a != 0) source.setBackground(ui.Color.TRANSPARENT);
         }
         if (self.crossfading) {
@@ -243,13 +274,17 @@ pub const View = struct {
         // Shell fills repaint from surface_1/terminal, and glass recipes follow
         // the surface style; a palette or style change must repaint the canvas.
         const base = theme.baseColors();
-        std.hash.autoHash(&hash, .{ if (texture) |image| image.id else @as(u32, 0), if (texture) |image| image.width else @as(u32, 0), if (texture) |image| image.height else @as(u32, 0), if (texture) |image| image.repeating else null, background.enabled, @as(u32, @bitCast(width)), @as(u32, @bitCast(height)), background.fit, background.alignment_x, background.alignment_y, @as(u32, @bitCast(background.transparency)), materials.blur_px, materials.surface_style, base.app, base.surface_1, base.terminal });
+        std.hash.autoHash(&hash, .{ if (texture) |image| image.id else @as(u32, 0), if (texture) |image| image.width else @as(u32, 0), if (texture) |image| image.height else @as(u32, 0), if (texture) |image| image.repeating else null, background.enabled, @as(u32, @bitCast(width)), @as(u32, @bitCast(height)), background.fit, background.alignment_x, background.alignment_y, @as(u32, @bitCast(background.transparency)), materials.blur_px, materials.surface_style, self.window_vibrancy, base.app, base.surface_1, base.terminal });
         const fingerprint = hash.final();
         if (self.fingerprint == fingerprint) return;
         const next_texture_id: ?u32 = if (background.enabled and texture != null) texture.?.id else null;
         const texture_changed = self.has_painted and self.active_texture_id != null and next_texture_id != null and self.active_texture_id.? != next_texture_id.?;
+        const light = theme.contrast(base.app, ui.Color.BLACK) > theme.contrast(base.app, ui.Color.WHITE);
+        const vibrant = self.window_vibrancy and (!background.enabled or texture == null);
+        const gutter_alpha: u8 = if (!vibrant) 255 else if (materials.surface_style == .modern) (if (light) 186 else 174) else 214;
         // Apply the one canvas alpha only when effective material changes.
-        self.veil.setStyleInline(self.cx.allocator, .{ .composited_group = true, .opacity = 1 - background.alpha(), .background = theme.baseColors().app.withAlpha(255) });
+        const veil_opacity: f32 = if (!background.enabled or texture == null) 1.0 else 1.0 - background.alpha();
+        self.veil.setStyleInline(self.cx.allocator, .{ .composited_group = true, .opacity = veil_opacity, .background = base.app.withAlpha(gutter_alpha) });
         if (!background.enabled or texture == null) {
             self.crossfading = false;
             self.setLayerComposite(self.images, false);
@@ -259,7 +294,7 @@ pub const View = struct {
             self.active_texture_id = null;
             self.active_tile_count = 0;
             self.has_painted = true;
-            self.root.setBackground(theme.baseColors().app);
+            self.root.setBackground(if (vibrant) ui.Color.TRANSPARENT else base.app);
             self.root.setDisplay(.flex);
             self.images.setDisplay(.none);
             self.blur.setDisplay(.none);
@@ -711,4 +746,110 @@ test "docked AI card shares content canvas fill and releases it when detached to
     }
     try std.testing.expectEqual(.none, view.shell_paints[5].?.style.display);
     try std.testing.expectEqual(theme.current().overlay, ai_card.getBackground());
+}
+
+test "window vibrancy opens transparent gutters and keeps shell cards opaque continuous rects" {
+    const saved_style = theme.surfaceStyle();
+    const saved_density = theme.density();
+    const saved_active = theme.windowActive();
+    defer theme.setSurfacePreferences(saved_style, saved_density, saved_active);
+    theme.setSurfacePreferences(.modern, .comfortable, true);
+
+    const cx = try ui.Cx.init(std.testing.allocator, std.testing.io);
+    defer cx.deinit();
+    const scope = try ui.Scope.init(std.testing.allocator, null, cx.owner);
+    defer scope.dispose();
+    const view = try View.mount(cx, scope);
+    cx.root = view.root;
+    cx.setViewport(1200, 800);
+    var sources: [4]*ui.Node = undefined;
+    for (&sources, 0..) |*source, i| {
+        source.* = try ui.box(cx, .{ .position = .absolute, .width = .{ .px = 200 }, .height = .{ .px = 50 }, .inset = .{ .left = .{ .px = 5 }, .top = .{ .px = @floatFromInt(5 + i * 60) } }, .background = theme.baseColors().surface_1.withAlpha(255), .border = .{ .radius = 12 } }, .{});
+        try view.root.appendChild(cx.allocator, source.*);
+    }
+    try view.bindShell(sources);
+
+    const plain: material.Materials = .{ .surface_style = .modern };
+    view.setWindowVibrancy(true);
+    try view.update(null, plain, 1200, 800);
+    cx.layout();
+    _ = View.syncShell(view, 0, false);
+    try std.testing.expectEqual(@as(u8, 0), view.root.getBackground().a);
+    try std.testing.expect(view.veil.getBackground().a < 255);
+    for (view.shell_paints[1..4]) |paint| {
+        try std.testing.expectEqual(@as(u8, 255), paint.?.getBackground().a);
+        try std.testing.expectEqual(ui.ShapeSpec.continuous_rect, paint.?.style.shape());
+    }
+
+    // Enabling a wallpaper disables the behind-window vibrancy gutter path.
+    const with_wallpaper: material.Materials = .{ .surface_style = .modern, .background = .{ .enabled = true, .path = "/fixture", .fit = .fit } };
+    try view.update(.{ .id = 9, .width = 320, .height = 180 }, with_wallpaper, 1200, 800);
+    try std.testing.expectEqual(theme.baseColors().app, view.root.getBackground());
+    try std.testing.expectEqual(@as(u8, 255), view.veil.getBackground().a);
+
+    // Disabling vibrancy restores an opaque plain canvas.
+    view.setWindowVibrancy(false);
+    try view.update(null, plain, 1200, 800);
+    try std.testing.expectEqual(theme.baseColors().app, view.root.getBackground());
+    try std.testing.expectEqual(@as(u8, 255), view.veil.getBackground().a);
+}
+
+test "notes split-card backdrop hides pane paint and fills sidebar and content independently" {
+    const previous = theme.currentName();
+    defer theme.select(previous);
+    theme.select(.light);
+    const a = std.testing.allocator;
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    const view = try View.mount(cx, scope);
+    cx.root = view.root;
+    cx.setViewport(1440, 900);
+    try view.update(null, .{}, 1440, 900);
+    var sources: [4]*ui.Node = undefined;
+    for (&sources) |*source| {
+        source.* = try ui.box(cx, .{ .width = .{ .px = 1182 }, .height = .{ .px = 854 } }, .{});
+        try view.root.appendChild(a, source.*);
+    }
+    try view.bindShell(sources);
+    const backdrop = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .direction = .row, .gap = 8 }, .{});
+    backdrop.meta.ownership.meta.test_id = "notes.cards.backdrop";
+    try sources[2].appendChild(a, backdrop);
+    const side = try ui.box(cx, .{ .width = .{ .px = 238 }, .height = .fill(), .background = theme.baseColors().surface_1, .border = .{ .radius = 12 } }, .{});
+    side.meta.ownership.meta.test_id = "notes.card.sidebar";
+    const content = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .flex = 1, .background = theme.baseColors().terminal, .border = .{ .radius = 12 } }, .{});
+    content.meta.ownership.meta.test_id = "notes.card.content";
+    try backdrop.appendChild(a, side);
+    try backdrop.appendChild(a, content);
+    for (0..3) |_| {
+        cx.layout();
+        _ = View.syncShell(view, 0, false);
+    }
+    cx.layout();
+    try std.testing.expectEqual(.none, view.shell_paints[2].?.style.display);
+    try std.testing.expectEqual(@as(usize, 2), view.group_paints.items.len);
+    try std.testing.expectEqual(theme.baseColors().surface_1.withAlpha(255), view.group_paints.items[0].getBackground());
+    try std.testing.expectEqual(theme.baseColors().terminal.withAlpha(255), view.group_paints.items[1].getBackground());
+    try std.testing.expectEqual(@as(u8, 0), side.getBackground().a);
+    try std.testing.expectEqual(@as(u8, 0), content.getBackground().a);
+    const sr = view.group_paints.items[0].globalRect();
+    const cr = view.group_paints.items[1].globalRect();
+    try std.testing.expectApproxEqAbs(@as(f32, 8), cr.x - (sr.x + sr.w), 0.01);
+}
+
+test "window vibrancy keeps veil opacity opaque when wallpaper is disabled" {
+    const previous = theme.currentName();
+    defer theme.select(previous);
+    theme.select(.light);
+    const a = std.testing.allocator;
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    const view = try View.mount(cx, scope);
+    cx.root = view.root;
+    view.setWindowVibrancy(true);
+    try view.update(null, .{ .background = .{ .enabled = false, .transparency = 45 } }, 1200, 800);
+    try std.testing.expectApproxEqAbs(@as(f32, 1.0), view.veil.getOpacity(), 0.001);
 }

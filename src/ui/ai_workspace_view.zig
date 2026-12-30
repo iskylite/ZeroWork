@@ -216,10 +216,26 @@ pub const View = struct {
         const workspace_visible = self.slot.style.display != .none;
         const workspace_min: f32 = if (workspace_visible) S.workspace_min_width else 0;
         var owner_width: f32 = 0;
-        if (header.owner_pill.style.display != .none) {
+        var workspace_width: f32 = 0;
+        // Compression priority: local workspace slot compresses first so the
+        // session/owner identity badge stays readable in narrow docks.
+        const owner_preferred: f32 = if (header.owner_pill.style.display != .none) blk: {
             const text = header.owner.getText().?.content;
-            const preferred = @min(160, 16 + @ceil(self.cx.text.measureTextWidth(text, 11, 400, false)));
-            owner_width = @min(preferred, @max(0, available - workspace_min));
+            break :blk @min(160, 16 + @ceil(self.cx.text.measureTextWidth(text, 11, 400, false)));
+        } else 0;
+        const workspace_preferred: f32 = if (workspace_visible) blk: {
+            const text = self.name.getText().?.content;
+            break :blk std.math.clamp(S.workspace_chrome_width + self.cx.text.measureTextWidth(text, 11, 400, false), workspace_min, S.workspace_max_width);
+        } else 0;
+        if (workspace_visible and header.owner_pill.style.display != .none) {
+            owner_width = @min(owner_preferred, @max(0, available - workspace_min));
+            workspace_width = @min(workspace_preferred, @max(0, available - owner_width));
+        } else if (header.owner_pill.style.display != .none) {
+            owner_width = @min(owner_preferred, available);
+        } else if (workspace_visible) {
+            workspace_width = @min(workspace_preferred, available);
+        }
+        if (header.owner_pill.style.display != .none) {
             const width: ui.Sizing = .{ .px = owner_width };
             const owner_inset = @min(8, owner_width / 2);
             if (!std.meta.eql(header.owner_pill.style.width, width)) {
@@ -237,9 +253,7 @@ pub const View = struct {
             }
         }
         if (workspace_visible) {
-            const text = self.name.getText().?.content;
-            const preferred = std.math.clamp(S.workspace_chrome_width + self.cx.text.measureTextWidth(text, 11, 400, false), workspace_min, S.workspace_max_width);
-            const width = @min(preferred, @max(0, available - owner_width));
+            const width = workspace_width;
             if (@abs(width - self.slot_width) > 0.25) {
                 self.slot_width = width;
                 self.slot.setStyleInline(self.cx.allocator, S.workspaceSlot(width));

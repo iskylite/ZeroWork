@@ -67,6 +67,90 @@ pub fn installedMonospaceFamilies(allocator: std.mem.Allocator) !InstalledFamili
     return .{ .allocator = allocator, .names = try result.toOwnedSlice(allocator) };
 }
 
+pub const NotesFontPreset = struct { value: []const u8, label: []const u8 };
+
+pub const notes_font_presets = [_]NotesFontPreset{
+    .{ .value = "system", .label = "系统默认（无衬线）" },
+    .{ .value = "serif", .label = "衬线阅读" },
+    .{ .value = "mono", .label = "等宽写作" },
+};
+
+pub const notes_suggested_families = [_][]const u8{
+    "PingFang SC",    "Hiragino Sans GB", "Songti SC",    "Kaiti SC",
+    "Inter",          "SF Pro Text",      "Helvetica Neue", "Avenir Next",
+    "New York",       "Georgia",          "Palatino",     "Noto Sans SC",
+    "Noto Serif SC",  "LXGW WenKai",      "Sarasa Gothic SC",
+};
+
+pub fn notesFontDisplayLabel(value: []const u8) []const u8 {
+    for (notes_font_presets) |preset| {
+        if (std.mem.eql(u8, preset.value, value)) return preset.label;
+    }
+    return value;
+}
+
+fn isValidNotesFontName(value: []const u8) bool {
+    if (value.len == 0 or value.len > family_name_capacity) return false;
+    if (std.mem.trim(u8, value, " \t\r\n").len == 0) return false;
+    if (!std.unicode.utf8ValidateSlice(value)) return false;
+    for (value) |byte| {
+        if (byte < 0x20 or byte == 0x7f) return false;
+        switch (byte) {
+            '"', '\\', ';', '{', '}', '\n', '\r' => return false,
+            else => {},
+        }
+    }
+    return true;
+}
+
+/// Enumerates proportional and monospace installed text fonts for Notes prose.
+/// Excludes hidden dot-prefixed system faces, symbolic fonts, and unsafe names.
+pub fn installedTextFamilies(allocator: std.mem.Allocator) !InstalledFamilies {
+    var result: std.ArrayList([]u8) = .empty;
+    errdefer {
+        for (result.items) |name| allocator.free(name);
+        result.deinit(allocator);
+    }
+    if (builtin.os.tag == .macos) {
+        const count = platform.coretext_family_count();
+        if (count > 0) {
+            const names = try allocator.alloc(?[*:0]u8, @intCast(count));
+            defer allocator.free(names);
+            @memset(names, null);
+            const copied = platform.coretext_copy_family_names(names.ptr, count);
+            defer for (names) |name| if (name) |text| platform.coretext_free_c_string(text);
+            for (names[0..@intCast(@max(0, @min(copied, count)))]) |maybe_name| {
+                const native = maybe_name orelse continue;
+                const name = std.mem.span(native);
+                if (name.len == 0 or name[0] == '.' or !isValidNotesFontName(name) or !isInstalled(name)) continue;
+                var info: platform.FamilyInfo = undefined;
+                if (platform.coretext_family_info(native, &info) != 0 or info.is_symbolic != 0 or info.can_render_name == 0) continue;
+                const owned = try allocator.dupe(u8, name);
+                errdefer allocator.free(owned);
+                try result.append(allocator, owned);
+            }
+        }
+    }
+    std.mem.sort([]u8, result.items, {}, struct {
+        fn less(_: void, a: []u8, b: []u8) bool {
+            return std.ascii.lessThanIgnoreCase(a, b);
+        }
+    }.less);
+    return .{ .allocator = allocator, .names = try result.toOwnedSlice(allocator) };
+}
+
+test "installedTextFamilies returns valid non-hidden text families" {
+    var installed = try installedTextFamilies(std.testing.allocator);
+    defer installed.deinit();
+    if (builtin.os.tag == .macos) {
+        try std.testing.expect(installed.names.len > 0);
+    }
+    for (installed.names) |name| {
+        try std.testing.expect(name.len > 0 and name[0] != '.');
+        try std.testing.expect(isValidNotesFontName(name));
+    }
+}
+
 /// Terminal cells need equal printable ASCII advances. Nerd Font patching and
 /// some coding fonts omit the native monospace trait; measure the actual face
 /// instead of treating that metadata flag as the source of truth.
@@ -346,6 +430,27 @@ const platform = struct {
     extern "CoreText" fn CTFontCreateWithName(name: *const anyopaque, size: f64, matrix: ?*const anyopaque) ?*const anyopaque;
     extern "CoreText" fn CTFontGetGlyphsForCharacters(font: *const anyopaque, characters: [*]const u16, glyphs: [*]u16, count: isize) u8;
     extern "CoreText" fn CTFontGetAdvancesForGlyphs(font: *const anyopaque, orientation: u32, glyphs: [*]const u16, advances: [*]Size, count: isize) f64;
+    const CoreTextShapedGlyph = extern struct {
+        glyph_id: u32,
+        cluster: u32,
+        x_advance: f32,
+        y_advance: f32,
+        x_offset: f32,
+        y_offset: f32,
+        is_synthetic_italic: u32,
+        is_fallback_font: u32,
+        fallback_font_ref: ?*anyopaque,
+    };
+    extern fn coretext_shape_text(
+        font_ptr: *anyopaque,
+        text: [*]const u8,
+        text_len: c_uint,
+        out_glyphs: *?[*]CoreTextShapedGlyph,
+        out_count: *c_uint,
+        synthetic_italic: c_int,
+        ligatures: c_int,
+    ) c_int;
+    extern fn coretext_free_shaped_glyphs(glyphs: ?[*]CoreTextShapedGlyph, count: c_uint) void;
     extern fn coretext_family_count() c_int;
     extern fn coretext_copy_family_names(out: [*]?[*:0]u8, capacity: c_int) c_int;
     extern fn coretext_family_info(family: [*:0]const u8, out: *FamilyInfo) c_int;
@@ -419,6 +524,42 @@ test "appearance font Monaco regular resolves and unsupported bold is explicit" 
     try std.testing.expect(value.fallback_reason == null);
     try std.testing.expect(value.cell_width > 0 and value.ascent > 0 and value.descent >= 0);
     try std.testing.expectError(error.UnsupportedWeight, resolve(std.testing.allocator, &registry, .{ .family = "Monaco", .size = 18, .weight = "bold" }));
+}
+
+test "appearance font italic stays in requested family and shapes with synthetic skew when no italic face exists" {
+    if (builtin.os.tag != .macos) return error.SkipZigTest;
+    var system = try FontSystem.init(std.testing.allocator, std.testing.io);
+    defer system.deinit();
+    var registry = FontRegistry.init(std.testing.allocator);
+    defer registry.deinit();
+    registry.setFontSystem(&system);
+
+    const monaco_id = try registry.intern("Monaco");
+    const monaco_italic = registry.resolve(monaco_id, 14, 400, true) orelse return error.FontUnavailable;
+    const monaco_family = try nativeFamily(std.testing.allocator, monaco_italic.ct_font);
+    defer std.testing.allocator.free(monaco_family);
+    try std.testing.expectEqualStrings("Monaco", monaco_family);
+
+    var monaco_glyphs: ?[*]platform.CoreTextShapedGlyph = null;
+    var monaco_count: c_uint = 0;
+    try std.testing.expectEqual(@as(c_int, 0), platform.coretext_shape_text(monaco_italic.ct_font, "abc", 3, &monaco_glyphs, &monaco_count, 1, -1));
+    defer platform.coretext_free_shaped_glyphs(monaco_glyphs, monaco_count);
+    try std.testing.expectEqual(@as(c_uint, 3), monaco_count);
+    for (monaco_glyphs.?[0..monaco_count]) |g| {
+        try std.testing.expectEqual(@as(u32, 1), g.is_synthetic_italic);
+        try std.testing.expectEqual(@as(u32, 0), g.is_fallback_font);
+    }
+
+    const menlo_id = try registry.intern("Menlo");
+    const menlo_italic = registry.resolve(menlo_id, 14, 400, true) orelse return error.FontUnavailable;
+    var menlo_glyphs: ?[*]platform.CoreTextShapedGlyph = null;
+    var menlo_count: c_uint = 0;
+    try std.testing.expectEqual(@as(c_int, 0), platform.coretext_shape_text(menlo_italic.ct_font, "abc", 3, &menlo_glyphs, &menlo_count, 1, -1));
+    defer platform.coretext_free_shaped_glyphs(menlo_glyphs, menlo_count);
+    try std.testing.expectEqual(@as(c_uint, 3), menlo_count);
+    for (menlo_glyphs.?[0..menlo_count]) |g| {
+        try std.testing.expectEqual(@as(u32, 0), g.is_synthetic_italic);
+    }
 }
 
 test "appearance font missing family preserves request and reports actual fallback" {

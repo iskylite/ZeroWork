@@ -6,7 +6,7 @@ const S = @import("command_palette_styles.zig");
 const matches = @import("../config/settings_search.zig").matches;
 const virtual = ui.widgets.virtual_list;
 
-pub const Kind = enum { host, tab, theme, settings };
+pub const Kind = enum { host, tab, command, theme, settings };
 pub const Item = struct {
     kind: Kind,
     id: []const u8,
@@ -51,6 +51,7 @@ pub const Mode = enum {
     all,
     host,
     tab,
+    command,
     theme,
     settings,
 
@@ -63,6 +64,7 @@ pub const Mode = enum {
             .all => "全部",
             .host => "主机",
             .tab => "页签",
+            .command => "指令",
             .theme => "主题",
             .settings => "设置与操作",
         };
@@ -84,7 +86,22 @@ fn prefix(value: []const u8, query: []const u8) bool {
 }
 
 fn rank(item: Item, query: []const u8) ?u8 {
-    if (query.len == 0 or std.ascii.eqlIgnoreCase(item.title, query)) return 0;
+    if (query.len == 0) return 0;
+    if (query[0] == '@') {
+        const sub = query[1..];
+        if (item.kind == .command) {
+            if (sub.len == 0) return 0;
+            if (std.ascii.eqlIgnoreCase(item.title, query)) return 0;
+            if (prefix(item.title, query) or prefix(item.id, query)) return 1;
+            if (matches(sub, item.title) or matches(sub, item.id)) return 2;
+            if (matches(sub, item.detail) or matches(sub, item.keywords)) return 3;
+            return null;
+        }
+        if (matches(query, item.title) or matches(query, item.id)) return 6;
+        if (matches(query, item.detail) or matches(query, item.keywords)) return 7;
+        return null;
+    }
+    if (std.ascii.eqlIgnoreCase(item.title, query)) return 0;
     if (std.ascii.eqlIgnoreCase(item.id, query)) return 1;
     if (prefix(item.title, query) or prefix(item.id, query)) return 2;
     if (matches(query, item.title) or matches(query, item.id)) return 3;
@@ -168,7 +185,7 @@ pub const View = struct {
 
         self.input = try ui.widgets.Input(.{
             .value = self.query,
-            .placeholder = "搜索主机、页签、主题或设置",
+            .placeholder = "搜索主机、页签、@指令、主题或设置",
             .leading_icon_asset = ui.icons.search,
             .embedded = true,
             .on_change = cx.on(View, self, queryChanged),
@@ -401,6 +418,7 @@ pub const View = struct {
         const icon = item.icon orelse switch (item.kind) {
             .host => ui.icons.server,
             .tab => ui.icons.terminal,
+            .command => ui.icons.command,
             .theme => ui.icons.palette,
             .settings => ui.icons.settings,
         };
@@ -411,10 +429,18 @@ pub const View = struct {
         } else {
             try button.appendChild(cx.allocator, try ui.iconTint(cx, icon, S.theme.current().fg_2, .{ .width = .{ .px = 16 }, .height = .{ .px = 16 }, .flex_shrink = 0 }));
         } else {
-            try button.appendChild(cx.allocator, try ui.iconTint(cx, icon, S.theme.current().fg_2, .{ .width = .{ .px = 16 }, .height = .{ .px = 16 }, .flex_shrink = 0 }));
+            const tint = if (std.mem.eql(u8, item.id, "quick-connect")) S.theme.current().accent else S.theme.current().fg_2;
+            const icon_node = try ui.iconTint(cx, icon, tint, .{ .width = .{ .px = 16 }, .height = .{ .px = 16 }, .flex_shrink = 0 });
+            if (item.kind == .host or std.mem.eql(u8, item.id, "local-terminal")) {
+                @import("session_icon.zig").refreshHostTint(icon_node);
+                icon_node.meta.ownership.meta.test_id = "command.palette.host.icon";
+            }
+            try button.appendChild(cx.allocator, icon_node);
         }
         const content = try ui.box(cx, .{ .width = .fill(), .flex = 1, .direction = .column, .gap = 2, .min_width = 0, .overflow = .hidden }, .{});
-        try content.appendChild(cx.allocator, try ui.text(cx, item.title, S.text(false)));
+        var title_style = S.text(false);
+        if (item.kind == .command) title_style.use_monospace_font = true;
+        try content.appendChild(cx.allocator, try ui.text(cx, item.title, title_style));
         if (item.detail.len != 0) try content.appendChild(cx.allocator, try ui.text(cx, item.detail, S.text(true)));
         try button.appendChild(cx.allocator, content);
         if (item.shortcut.len != 0) {
@@ -463,8 +489,16 @@ test "command palette ranks names, stable identities and cross-field search" {
     try std.testing.expectEqual(@as(?u8, 6), rank(item, "production example"));
     try std.testing.expectEqual(@as(?u8, null), rank(item, "production missing"));
     try std.testing.expect(Mode.all.includes(.theme));
+    try std.testing.expect(Mode.all.includes(.command));
+    try std.testing.expect(Mode.command.includes(.command));
+    try std.testing.expect(!Mode.command.includes(.host));
     try std.testing.expect(Mode.host.includes(.host));
     try std.testing.expect(!Mode.host.includes(.tab));
+    const cmd_item: Item = .{ .kind = .command, .id = "@export", .title = "@export", .detail = "导出终端输出", .keywords = "export md txt cast 导出" };
+    try std.testing.expectEqual(@as(?u8, 0), rank(cmd_item, "@"));
+    try std.testing.expectEqual(@as(?u8, 1), rank(cmd_item, "@exp"));
+    try std.testing.expectEqual(@as(?u8, 3), rank(cmd_item, "@导出"));
+    try std.testing.expectEqual(@as(?u8, null), rank(item, "@exp"));
     try std.testing.expect(Match.lessThan({}, .{ .source = 2, .score = 3 }, .{ .source = 4, .score = 3 }));
 }
 

@@ -16,7 +16,9 @@ pub const Document = struct {
     timeline: Timeline,
     accounted_bytes: usize = 0,
     reading: ?@import("history_reading.zig").Model = null,
+    player: ?*@import("history_player.zig").Player = null,
     pub fn deinit(self: *Document) void {
+        if (self.player) |player| player.destroy();
         self.timeline.deinit();
         if (self.reading) |*reading| reading.deinit();
         self.lease.deinit();
@@ -92,12 +94,15 @@ pub const Job = struct {
         const cast = try lease.cast().readAll(self.allocator, 128 * 1024 * 1024);
         defer self.allocator.free(cast);
         if (self.cancel.load(.acquire)) return error.Cancelled;
-        var timeline = try @import("history_cast.zig").loadWithManifest(self.allocator, cast, &self.cancel, record.descriptor.display, record.descriptor.document);
-        errdefer timeline.deinit();
+        const player = try @import("history_player.zig").Player.initFromCast(self.allocator, cast, &self.cancel, record.descriptor.document);
+        errdefer player.destroy();
         if (self.cancel.load(.acquire)) return error.Cancelled;
-        var reading = try @import("history_reading.zig").Model.init(self.allocator, &timeline);
-        errdefer reading.deinit();
-        const document_bytes = timeline.bytes + reading.storageBytes();
+        var timeline = Timeline.init(self.allocator, 128 * 1024 * 1024);
+        errdefer timeline.deinit();
+        for (player.commands.items, player.command_events.items) |cmd, event_index| {
+            try timeline.recordCommand(cmd, event_index);
+        }
+        const document_bytes = player.storageBytes() + timeline.bytes;
         const previous = decoded_bytes.fetchAdd(document_bytes, .acq_rel);
         if (document_bytes > decoded_budget -| previous) {
             _ = decoded_bytes.fetchSub(document_bytes, .acq_rel);
@@ -105,7 +110,7 @@ pub const Job = struct {
         }
         errdefer _ = decoded_bytes.fetchSub(document_bytes, .acq_rel);
         const document = try self.allocator.create(Document);
-        document.* = .{ .allocator = self.allocator, .record = record, .lease = lease, .timeline = timeline, .accounted_bytes = document_bytes, .reading = reading };
+        document.* = .{ .allocator = self.allocator, .record = record, .lease = lease, .timeline = timeline, .accounted_bytes = document_bytes, .reading = null, .player = player };
         self.document = document;
     }
 };
@@ -256,7 +261,7 @@ test "history asynchronous load holds the recording lease through document teard
     try std.testing.expect(job.done.load(.acquire));
     try std.testing.expect(job.failure == null);
     const document = job.document orelse return error.MissingDocument;
-    try std.testing.expect(document.timeline.frames.items.len > 0 and document.reading != null);
+    try std.testing.expect(document.player != null and document.player.?.events.len > 0);
     try std.testing.expect(try Archive.isReferenced(archive.io, archive.dir, descriptor.entry.cast_path));
     document.destroy();
     job.document = null;

@@ -128,6 +128,9 @@ pub const NodeExecutionState = struct {
     is_promoted_layer: bool,
     promoted_surface_valid: bool,
     subtree_force_linear_text: bool,
+    /// Effective composited local surface backdrop under this node (seeded from
+    /// `cx.global_bg_hint_rgba` at root and composited over ancestor fills/gradients).
+    backdrop_color: ?types.Color = null,
 };
 
 // ---------------------------------------------------------------------

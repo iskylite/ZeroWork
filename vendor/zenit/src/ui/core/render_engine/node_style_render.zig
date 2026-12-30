@@ -48,6 +48,28 @@ test "borrowed display headers preserve value API and own their snapshot" {
     try std.testing.expectEqual(@as(u64, 17), header.paint_order);
 }
 
+test "resolveNodeBackdropColor composites opaque and translucent fills over parent backdrop" {
+    const allocator = std.testing.allocator;
+    const white = types.Color.rgba(255, 255, 255, 255);
+    const accent = types.Color.rgba(10, 96, 224, 255);
+
+    const opaque_node = try Node.create(allocator, 1, .box, .{});
+    defer opaque_node.destroy(allocator);
+    opaque_node.setBackground(accent);
+    try std.testing.expectEqual(accent, resolveNodeBackdropColor(opaque_node, white, 1.0).?);
+
+    const transparent_node = try Node.create(allocator, 2, .box, .{});
+    defer transparent_node.destroy(allocator);
+    try std.testing.expectEqual(white, resolveNodeBackdropColor(transparent_node, white, 1.0).?);
+
+    const half_dark = try Node.create(allocator, 3, .box, .{});
+    defer half_dark.destroy(allocator);
+    half_dark.setBackground(types.Color.rgba(0, 0, 0, 128));
+    const blended = resolveNodeBackdropColor(half_dark, white, 1.0).?;
+    try std.testing.expect(blended.r >= 120 and blended.r <= 135);
+    try std.testing.expectEqual(@as(u8, 255), blended.a);
+}
+
 pub fn scaleLocalRadii(radii: [4]f32, scale: f32) [4]f32 {
     return .{ radii[0] * scale, radii[1] * scale, radii[2] * scale, radii[3] * scale };
 }
@@ -71,6 +93,60 @@ pub fn computeEffectiveBackdropFill(node: *Node, draw_opacity: f32) ?types.Color
     }
 
     return bg;
+}
+
+/// Composites `node`'s own background fill or gradient over `parent_backdrop` to derive
+/// the effective local backdrop color for linear-light text and icon coverage correction.
+pub fn resolveNodeBackdropColor(node: *Node, parent_backdrop: ?types.Color, draw_opacity: f32) ?types.Color {
+    var result = parent_backdrop;
+    var overlay: ?types.Color = null;
+
+    if (node.style.multi_gradient()) |mg| {
+        if (mg.stop_count > 0) {
+            const first = mg.stops[0].color;
+            const last = mg.stops[mg.stop_count - 1].color;
+            const mid = types.Color.lerp(first, last, 0.5);
+            const modulated = geometry.modulateColorOpacity(mid, draw_opacity);
+            if (modulated.a > 0) overlay = modulated;
+        }
+    } else if (node.style.gradient()) |grad| {
+        const mid = types.Color.lerp(grad.from, grad.to, 0.5);
+        const modulated = geometry.modulateColorOpacity(mid, draw_opacity);
+        if (modulated.a > 0) overlay = modulated;
+    } else {
+        overlay = computeEffectiveBackdropFill(node, draw_opacity);
+    }
+
+    if (overlay) |bg| {
+        if (bg.a == 255) {
+            result = bg;
+        } else if (bg.a > 0) {
+            if (result) |base| {
+                const t = @as(f32, @floatFromInt(bg.a)) / 255.0;
+                result = types.Color.lerp(base.withAlpha(255), bg.withAlpha(255), t);
+            } else if (bg.a >= 128) {
+                result = bg.withAlpha(255);
+            }
+        }
+    }
+
+    if (node.style.glass_params()) |gp| {
+        if (gp.backdrop_blur >= 0.5 and gp.glass_intensity > 0.01) {
+            if (gp.glass_tint) |tint| {
+                const tint_mod = geometry.modulateColorOpacity(tint, draw_opacity);
+                if (tint_mod.a > 0) {
+                    if (result) |base| {
+                        const t = @as(f32, @floatFromInt(tint_mod.a)) / 255.0;
+                        result = types.Color.lerp(base.withAlpha(255), tint_mod.withAlpha(255), t);
+                    } else if (tint_mod.a >= 128) {
+                        result = tint_mod.withAlpha(255);
+                    }
+                }
+            }
+        }
+    }
+
+    return result;
 }
 
 pub fn computeEffectiveBackdropBorderColor(node: *Node, color: types.Color, draw_opacity: f32) types.Color {
@@ -155,6 +231,7 @@ pub fn appendNodeShadowAndBackgroundBorrowed(
                     .offset_y = sh.offset_y,
                     .spread = sh.spread,
                     .radius = local_radii,
+                    .shape = @backingInt(node.style.shape()),
                 },
             });
         }
@@ -179,6 +256,7 @@ pub fn appendNodeShadowAndBackgroundBorrowed(
                 .shadow2_offset_x = s2.offset_x,
                 .shadow2_offset_y = s2.offset_y,
                 .radius = local_radii,
+                .shape = @backingInt(node.style.shape()),
             },
         });
     } else if (shadow_slice.len == 1) {
@@ -200,6 +278,7 @@ pub fn appendNodeShadowAndBackgroundBorrowed(
                 .offset_x = s1.offset_x,
                 .offset_y = s1.offset_y,
                 .radius = local_radii,
+                .shape = @backingInt(node.style.shape()),
             },
         });
     }
@@ -294,6 +373,7 @@ pub fn appendNodeShadowAndBackgroundBorrowed(
                 .intensity = np.intensity,
                 .seed = np.seed,
                 .radius = local_radii,
+                .shape = @backingInt(node.style.shape()),
             },
         });
     }
@@ -322,6 +402,7 @@ pub fn appendNodeShadowAndBackgroundBorrowed(
                     .offset_x = is.offset_x,
                     .offset_y = is.offset_y,
                     .radius = local_radii,
+                    .shape = @backingInt(node.style.shape()),
                 },
             });
         }
@@ -490,6 +571,7 @@ pub fn appendNodeBorderBorrowed(
                     border_widths_raw[types.Border.SIDE_LEFT],
                 },
                 .radius = local_radii,
+                .shape = @backingInt(node.style.shape()),
             },
         });
         return;
@@ -513,6 +595,7 @@ pub fn appendNodeBorderBorrowed(
                 .color = effective_top_border,
                 .widths = .{ border_widths_raw[types.Border.SIDE_TOP], 0, 0, 0 },
                 .radius = local_radii,
+                .shape = @backingInt(node.style.shape()),
             },
         });
     }
@@ -529,6 +612,7 @@ pub fn appendNodeBorderBorrowed(
                 .color = effective_right_border,
                 .widths = .{ 0, border_widths_raw[types.Border.SIDE_RIGHT], 0, 0 },
                 .radius = local_radii,
+                .shape = @backingInt(node.style.shape()),
             },
         });
     }
@@ -545,6 +629,7 @@ pub fn appendNodeBorderBorrowed(
                 .color = effective_bottom_border,
                 .widths = .{ 0, 0, border_widths_raw[types.Border.SIDE_BOTTOM], 0 },
                 .radius = local_radii,
+                .shape = @backingInt(node.style.shape()),
             },
         });
     }
@@ -561,6 +646,7 @@ pub fn appendNodeBorderBorrowed(
                 .color = effective_left_border,
                 .widths = .{ 0, 0, 0, border_widths_raw[types.Border.SIDE_LEFT] },
                 .radius = local_radii,
+                .shape = @backingInt(node.style.shape()),
             },
         });
     }
@@ -616,6 +702,7 @@ pub fn appendNodeOutlineBorrowed(
                 local_radii[2] + out.offset + out.width,
                 local_radii[3] + out.offset + out.width,
             },
+            .shape = @backingInt(node.style.shape()),
         },
     });
 }
@@ -699,6 +786,9 @@ pub fn appendNodeMediaBorrowed(
                     // Same rule as text: continuous positions under transform
                     // animation, pixel-snapped otherwise.
                     .snap = !exec_state.subtree_force_linear_text,
+                    .bg_hint_rgba = if (cx.global_linear_correction) exec_state.backdrop_color else null,
+                    .linear_correction = cx.global_linear_correction,
+                    .display_p3 = exec_state.paint_display_p3,
                 },
             });
         }

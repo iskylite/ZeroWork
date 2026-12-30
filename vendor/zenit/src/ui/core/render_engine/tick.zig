@@ -427,6 +427,8 @@ fn runHookTimed(node: *Node, hook: *const fn (*Node) void) bool {
 // traversal stack. Its allocations survive until Cx drains, but callbacks
 // must stop: their Scope-owned state may already have been disposed.
 fn isRetiring(node: *Node) bool {
+    const lifetime = @import("../cx_node_lifetime.zig");
+    if (lifetime.active_deferred_frees == 0 and lifetime.active_freeing_depth == 0) return false;
     var current: ?*Node = node;
     while (current) |ancestor| : (current = ancestor.parent) {
         if (ancestor.pending_free_cx != null or ancestor.freeing) return true;

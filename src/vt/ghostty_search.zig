@@ -30,14 +30,14 @@ const SnapshotArena = struct {
 
 /// Decode the bulk row view using the linked library's published manifest,
 /// never fixed bit positions. Unknown layouts keep the public getter path.
-const CellLayout = struct {
-    const Field = struct {
+pub const CellLayout = struct {
+    pub const Field = struct {
         lsb: u8,
         width: u8,
         fn valid(self: Field, max_width: u8) bool {
             return self.width > 0 and self.width <= max_width and @as(u16, self.lsb) + self.width <= 64;
         }
-        fn read(self: Field, raw: u64) u64 {
+        pub fn read(self: Field, raw: u64) u64 {
             return (raw >> @as(u6, @intCast(self.lsb))) & ((@as(u64, 1) << @as(u6, @intCast(self.width))) - 1);
         }
     };
@@ -45,12 +45,34 @@ const CellLayout = struct {
     tag: Field,
     style: Field,
     codepoint: Field,
-    fn load() ?CellLayout {
+    semantic_content: ?Field = null,
+
+    var cached_state: std.atomic.Value(u8) = .init(0);
+    var cached_value: ?CellLayout = null;
+
+    pub fn load() ?CellLayout {
+        if (cached_state.load(.acquire) == 2) return cached_value;
+        if (cached_state.cmpxchgStrong(0, 1, .acq_rel, .acquire) == null) {
+            cached_value = loadUncached();
+            cached_state.store(2, .release);
+        } else {
+            while (cached_state.load(.acquire) != 2) std.atomic.spinLoopHint();
+        }
+        return cached_value;
+    }
+
+    fn loadUncached() ?CellLayout {
         const Arm = struct { bits: struct { codepoint: Field } };
         const Descriptor = struct {
             kind: []const u8,
             size: u8,
-            bits: struct { wide: Field, content_tag: Field, style_id: Field, content: struct { lsb: u8, arms: struct { CODEPOINT: Arm, CODEPOINT_GRAPHEME: Arm } } },
+            bits: struct {
+                wide: Field,
+                content_tag: Field,
+                style_id: Field,
+                semantic_content: ?Field = null,
+                content: struct { lsb: u8, arms: struct { CODEPOINT: Arm, CODEPOINT_GRAPHEME: Arm } },
+            },
         };
         const Manifest = struct { schema: u32, types: struct { GhosttyCell: Descriptor } };
         const json = c.ghostty_type_json();
@@ -62,7 +84,8 @@ const CellLayout = struct {
         var cp = d.bits.content.arms.CODEPOINT.bits.codepoint;
         if (!std.meta.eql(cp, d.bits.content.arms.CODEPOINT_GRAPHEME.bits.codepoint) or @as(u16, cp.lsb) + d.bits.content.lsb > 63) return null;
         cp.lsb += d.bits.content.lsb;
-        const layout: CellLayout = .{ .wide = d.bits.wide, .tag = d.bits.content_tag, .style = d.bits.style_id, .codepoint = cp };
+        const sem = if (d.bits.semantic_content) |f| (if (f.valid(8)) f else null) else null;
+        const layout: CellLayout = .{ .wide = d.bits.wide, .tag = d.bits.content_tag, .style = d.bits.style_id, .codepoint = cp, .semantic_content = sem };
         if (!layout.wide.valid(8) or !layout.tag.valid(8) or !layout.style.valid(16) or !layout.codepoint.valid(32)) return null;
         return layout;
     }

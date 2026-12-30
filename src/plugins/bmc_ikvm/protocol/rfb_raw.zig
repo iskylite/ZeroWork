@@ -88,10 +88,14 @@ pub const PixelFormat = struct {
             @intCast((value >> @intCast(self.blue_shift)) & self.blue_max),
         };
     }
-    pub fn rgba(self: PixelFormat, bytes: []const u8, tight: bool) [4]u8 {
+    pub inline fn rgba(self: PixelFormat, bytes: []const u8, tight: bool) [4]u8 {
+        if (tight and self.compact()) return .{ bytes[0], bytes[1], bytes[2], 255 };
         return self.componentsRgba(self.components(bytes, tight));
     }
-    pub fn componentsRgba(self: PixelFormat, value: [3]u16) [4]u8 {
+    pub inline fn componentsRgba(self: PixelFormat, value: [3]u16) [4]u8 {
+        if (self.red_max == 255 and self.green_max == 255 and self.blue_max == 255) {
+            return .{ @intCast(value[0]), @intCast(value[1]), @intCast(value[2]), 255 };
+        }
         return .{ scale(value[0], self.red_max), scale(value[1], self.green_max), scale(value[2], self.blue_max), 255 };
     }
 };
@@ -111,6 +115,10 @@ pub fn checkRectangle(rect: Rect, width: u16, height: u16) !void {
 }
 pub fn put(frame: []u8, frame_width: u16, rect: Rect, index: usize, colour: [4]u8) void {
     const offset = ((@as(usize, rect.y) + index / rect.width) * frame_width + rect.x + index % rect.width) * 4;
+    @memcpy(frame[offset..][0..4], &colour);
+}
+pub inline fn putXY(frame: []u8, frame_width: usize, x: usize, y: usize, colour: [4]u8) void {
+    const offset = (y * frame_width + x) * 4;
     @memcpy(frame[offset..][0..4], &colour);
 }
 

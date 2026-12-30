@@ -4,9 +4,12 @@ const std = @import("std");
 const ui = @import("ui");
 
 pub fn codepoint(text: []const u8) ?u21 {
-    if (text.len != 3 or text[0] != 0xe2) return null;
+    if (text.len != 3 or (text[0] != 0xe2 and text[0] != 0xee)) return null;
     const cp = std.unicode.utf8Decode(text) catch return null;
-    return if (cp >= 0x2500 and cp <= 0x259f) cp else null;
+    if (cp >= 0x2500 and cp <= 0x259f) return cp;
+    if (cp >= 0x2800 and cp <= 0x28ff) return cp;
+    if (cp >= 0xe0b0 and cp <= 0xe0bf) return cp;
+    return null;
 }
 
 pub const Drawing = struct {
@@ -33,41 +36,189 @@ pub const Drawing = struct {
             if (right <= x or bottom <= y) continue;
             try dl.append(.{ .fill_rect = .{ .header = header, .x = x, .y = y, .w = right - x, .h = bottom - y, .color = self.color } });
         }
+        const w = ctx.local_w;
+        const h = ctx.local_h;
         if (self.cp >= 0x256d and self.cp <= 0x2573) {
             const commands = try ctx.frame_allocator.alloc(ui.path.PathCommand, 6);
             var count: usize = 0;
-            const w = ctx.local_w;
-            const h = ctx.local_h;
+            // Match the exact snapped centerline and outer edges of adjacent ─/│ fill_rects
+            // so curved corners and diagonals join seamlessly on odd physical-pixel cells.
+            const x0 = snap(ctx.render_x, 0, scale);
+            const x1 = snap(ctx.render_x, w, scale);
+            const y0 = snap(ctx.render_y, 0, scale);
+            const y1 = snap(ctx.render_y, h, scale);
+            const cx = (snap(ctx.render_x, (w - t) / 2, scale) + snap(ctx.render_x, (w + t) / 2, scale)) * 0.5;
+            const cy = (snap(ctx.render_y, (h - t) / 2, scale) + snap(ctx.render_y, (h + t) / 2, scale)) * 0.5;
             if (self.cp <= 0x2570) {
                 const spec = box_specs[self.cp - 0x2500];
                 const dx: f32 = if (spec.r > 0) 1 else -1;
                 const dy: f32 = if (spec.d > 0) 1 else -1;
-                const radius = @min(w, h) / 2;
-                commands[0] = .{ .move_to = .{ .x = if (dx > 0) w else 0, .y = h / 2 } };
-                commands[1] = .{ .line_to = .{ .x = w / 2 + dx * radius, .y = h / 2 } };
-                commands[2] = .{ .quad_to = .{ .ctrl = .{ .x = w / 2, .y = h / 2 }, .end = .{ .x = w / 2, .y = h / 2 + dy * radius } } };
-                commands[3] = .{ .line_to = .{ .x = w / 2, .y = if (dy > 0) h else 0 } };
+                const avail_x = if (dx > 0) x1 - cx else cx - x0;
+                const avail_y = if (dy > 0) y1 - cy else cy - y0;
+                const radius = @max(0, @min(avail_x, avail_y));
+                commands[0] = .{ .move_to = .{ .x = if (dx > 0) x1 else x0, .y = cy } };
+                commands[1] = .{ .line_to = .{ .x = cx + dx * radius, .y = cy } };
+                commands[2] = .{ .quad_to = .{ .ctrl = .{ .x = cx, .y = cy }, .end = .{ .x = cx, .y = cy + dy * radius } } };
+                commands[3] = .{ .line_to = .{ .x = cx, .y = if (dy > 0) y1 else y0 } };
                 count = 4;
             } else {
                 if (self.cp != 0x2572) {
-                    commands[count] = .{ .move_to = .{ .x = w, .y = 0 } };
+                    commands[count] = .{ .move_to = .{ .x = x1, .y = y0 } };
                     count += 1;
-                    commands[count] = .{ .line_to = .{ .x = 0, .y = h } };
+                    commands[count] = .{ .line_to = .{ .x = x0, .y = y1 } };
                     count += 1;
                 }
                 if (self.cp != 0x2571) {
-                    commands[count] = .{ .move_to = .{ .x = 0, .y = 0 } };
+                    commands[count] = .{ .move_to = .{ .x = x0, .y = y0 } };
                     count += 1;
-                    commands[count] = .{ .line_to = .{ .x = w, .y = h } };
+                    commands[count] = .{ .line_to = .{ .x = x1, .y = y1 } };
                     count += 1;
                 }
             }
             const path = try ctx.frame_allocator.create(ui.path.PathGeometry);
-            path.* = .{ .commands = commands[0..count], .bounds = .{ .x = 0, .y = 0, .w = w, .h = h } };
+            path.* = .{ .commands = commands[0..count], .bounds = .{ .x = x0, .y = y0, .w = x1 - x0, .h = y1 - y0 } };
             try dl.append(.{ .stroke_path = .{ .header = header, .geometry = path, .color = self.color, .width = t } });
+        } else if (self.cp >= 0xe0b0 and self.cp <= 0xe0bf) {
+            try appendPowerline(ctx, dl, header, self.cp, w, h, t, scale, self.color);
         }
     }
 };
+
+fn appendPowerline(
+    ctx: ui.DrawContext,
+    dl: anytype,
+    header: @TypeOf(ctx.display_header.?),
+    cp: u21,
+    w: f32,
+    h: f32,
+    t: f32,
+    scale: f32,
+    color: ui.Color,
+) anyerror!void {
+    const x0 = snap(ctx.render_x, 0, scale);
+    const x1 = snap(ctx.render_x, w, scale);
+    const y0 = snap(ctx.render_y, 0, scale);
+    const y1 = snap(ctx.render_y, h, scale);
+    const ym = (y0 + y1) * 0.5;
+    const rx = @max(0, x1 - x0);
+    const ry = @max(0, (y1 - y0) * 0.5);
+    const kappa: f32 = 0.55228475;
+    const commands = try ctx.frame_allocator.alloc(ui.path.PathCommand, 5);
+    var count: usize = 0;
+    var filled = false;
+    switch (cp) {
+        0xe0b0, 0xe0b1 => {
+            filled = cp == 0xe0b0;
+            commands[0] = .{ .move_to = .{ .x = x0, .y = y0 } };
+            commands[1] = .{ .line_to = .{ .x = x1, .y = ym } };
+            commands[2] = .{ .line_to = .{ .x = x0, .y = y1 } };
+            count = 3;
+            if (filled) {
+                commands[3] = .close;
+                count = 4;
+            }
+        },
+        0xe0b2, 0xe0b3 => {
+            filled = cp == 0xe0b2;
+            commands[0] = .{ .move_to = .{ .x = x1, .y = y0 } };
+            commands[1] = .{ .line_to = .{ .x = x0, .y = ym } };
+            commands[2] = .{ .line_to = .{ .x = x1, .y = y1 } };
+            count = 3;
+            if (filled) {
+                commands[3] = .close;
+                count = 4;
+            }
+        },
+        0xe0b4, 0xe0b5 => {
+            filled = cp == 0xe0b4;
+            commands[0] = .{ .move_to = .{ .x = x0, .y = y0 } };
+            commands[1] = .{ .cubic_to = .{
+                .ctrl1 = .{ .x = x0 + rx * kappa, .y = y0 },
+                .ctrl2 = .{ .x = x1, .y = ym - ry * kappa },
+                .end = .{ .x = x1, .y = ym },
+            } };
+            commands[2] = .{ .cubic_to = .{
+                .ctrl1 = .{ .x = x1, .y = ym + ry * kappa },
+                .ctrl2 = .{ .x = x0 + rx * kappa, .y = y1 },
+                .end = .{ .x = x0, .y = y1 },
+            } };
+            count = 3;
+            if (filled) {
+                commands[3] = .close;
+                count = 4;
+            }
+        },
+        0xe0b6, 0xe0b7 => {
+            filled = cp == 0xe0b6;
+            commands[0] = .{ .move_to = .{ .x = x1, .y = y0 } };
+            commands[1] = .{ .cubic_to = .{
+                .ctrl1 = .{ .x = x1 - rx * kappa, .y = y0 },
+                .ctrl2 = .{ .x = x0, .y = ym - ry * kappa },
+                .end = .{ .x = x0, .y = ym },
+            } };
+            commands[2] = .{ .cubic_to = .{
+                .ctrl1 = .{ .x = x0, .y = ym + ry * kappa },
+                .ctrl2 = .{ .x = x1 - rx * kappa, .y = y1 },
+                .end = .{ .x = x1, .y = y1 },
+            } };
+            count = 3;
+            if (filled) {
+                commands[3] = .close;
+                count = 4;
+            }
+        },
+        0xe0b8 => {
+            filled = true;
+            commands[0] = .{ .move_to = .{ .x = x0, .y = y0 } };
+            commands[1] = .{ .line_to = .{ .x = x1, .y = y1 } };
+            commands[2] = .{ .line_to = .{ .x = x0, .y = y1 } };
+            commands[3] = .close;
+            count = 4;
+        },
+        0xe0b9, 0xe0bf => {
+            commands[0] = .{ .move_to = .{ .x = x0, .y = y0 } };
+            commands[1] = .{ .line_to = .{ .x = x1, .y = y1 } };
+            count = 2;
+        },
+        0xe0ba => {
+            filled = true;
+            commands[0] = .{ .move_to = .{ .x = x1, .y = y0 } };
+            commands[1] = .{ .line_to = .{ .x = x1, .y = y1 } };
+            commands[2] = .{ .line_to = .{ .x = x0, .y = y1 } };
+            commands[3] = .close;
+            count = 4;
+        },
+        0xe0bb, 0xe0bd => {
+            commands[0] = .{ .move_to = .{ .x = x1, .y = y0 } };
+            commands[1] = .{ .line_to = .{ .x = x0, .y = y1 } };
+            count = 2;
+        },
+        0xe0bc => {
+            filled = true;
+            commands[0] = .{ .move_to = .{ .x = x0, .y = y0 } };
+            commands[1] = .{ .line_to = .{ .x = x1, .y = y0 } };
+            commands[2] = .{ .line_to = .{ .x = x0, .y = y1 } };
+            commands[3] = .close;
+            count = 4;
+        },
+        0xe0be => {
+            filled = true;
+            commands[0] = .{ .move_to = .{ .x = x0, .y = y0 } };
+            commands[1] = .{ .line_to = .{ .x = x1, .y = y0 } };
+            commands[2] = .{ .line_to = .{ .x = x1, .y = y1 } };
+            commands[3] = .close;
+            count = 4;
+        },
+        else => return,
+    }
+    const path = try ctx.frame_allocator.create(ui.path.PathGeometry);
+    path.* = .{ .commands = commands[0..count], .bounds = .{ .x = x0, .y = y0, .w = rx, .h = y1 - y0 } };
+    if (filled) {
+        try dl.append(.{ .fill_path = .{ .header = header, .geometry = path, .color = color } });
+    } else {
+        try dl.append(.{ .stroke_path = .{ .header = header, .geometry = path, .color = color, .width = t } });
+    }
+}
 
 fn snap(origin: f32, offset: f32, scale: f32) f32 {
     return @round((origin + offset) * scale) / scale - origin;
@@ -85,6 +236,28 @@ pub const Shape = struct {
 
 pub fn geometry(cp: u21, w: f32, h: f32, t: f32) Shape {
     var out: Shape = .{};
+    if (cp >= 0x2800 and cp <= 0x28ff) {
+        const bits: u8 = @intCast(cp - 0x2800);
+        if (bits == 0) return out;
+        // Standard Unicode 2x4 Braille dot layout: bits 0..2 = left col rows 0..2,
+        // bits 3..5 = right col rows 0..2, bit 6 = left row 3, bit 7 = right row 3.
+        const dot_coords = [8][2]u8{
+            .{ 0, 0 }, .{ 0, 1 }, .{ 0, 2 },
+            .{ 1, 0 }, .{ 1, 1 }, .{ 1, 2 },
+            .{ 0, 3 }, .{ 1, 3 },
+        };
+        const slot_w = w / 2.0;
+        const slot_h = h / 4.0;
+        const dot_w = @min(slot_w * 0.65, @max(t, w * 0.28));
+        const dot_h = @min(slot_h * 0.65, @max(t, dot_w * 1.15));
+        for (dot_coords, 0..) |pos, bit| {
+            if (bits & (@as(u8, 1) << @intCast(bit)) == 0) continue;
+            const cx = slot_w * (@as(f32, @floatFromInt(pos[0])) + 0.5);
+            const cy = slot_h * (@as(f32, @floatFromInt(pos[1])) + 0.5);
+            out.rect(cx - dot_w * 0.5, cy - dot_h * 0.5, dot_w, dot_h);
+        }
+        return out;
+    }
     if (cp >= 0x2580 and cp <= 0x259f) {
         switch (cp) {
             0x2580 => out.rect(0, 0, w, h / 2),
@@ -292,3 +465,21 @@ const box_specs = [_]Box{
     .{ .l = 2, .r = 1, .u = 0, .d = 0, .dash = 0 }, // 257E ╾
     .{ .l = 0, .r = 0, .u = 2, .d = 1, .dash = 0 }, // 257F ╿
 };
+
+test "terminal cell graphics recognizes box drawing, braille, and powerline separators" {
+    try std.testing.expectEqual(@as(?u21, 0x2500), codepoint("─"));
+    try std.testing.expectEqual(@as(?u21, 0x2800), codepoint("\u{2800}"));
+    try std.testing.expectEqual(@as(?u21, 0x28ff), codepoint("⣿"));
+    try std.testing.expectEqual(@as(?u21, 0xe0b0), codepoint("\u{e0b0}"));
+    try std.testing.expectEqual(@as(?u21, 0xe0bf), codepoint("\u{e0bf}"));
+    try std.testing.expectEqual(@as(?u21, null), codepoint("A"));
+    try std.testing.expectEqual(@as(?u21, null), codepoint("\u{e0a0}"));
+
+    const blank = geometry(0x2800, 8, 18, 1);
+    try std.testing.expectEqual(@as(usize, 0), blank.len);
+    const full = geometry(0x28ff, 8, 18, 1);
+    try std.testing.expectEqual(@as(usize, 8), full.len);
+    for (full.rects[0..full.len]) |r| {
+        try std.testing.expect(r.x >= 0 and r.y >= 0 and r.x + r.w <= 8 + 1e-4 and r.y + r.h <= 18 + 1e-4);
+    }
+}

@@ -101,6 +101,8 @@ pub const Snapshot = struct {
         copy.transfer.conflict_policy = try owned.dupe(u8, value.transfer.conflict_policy);
         copy.notify.quiet_hours = try owned.dupe(u8, value.notify.quiet_hours);
         copy.log.export_format = try owned.dupe(u8, value.log.export_format);
+        copy.notes.font_family = try owned.dupe(u8, value.notes.font_family);
+        copy.notes.code_font_family = try owned.dupe(u8, value.notes.code_font_family);
         return .{ .arena = arena, .value = copy };
     }
 
@@ -742,4 +744,32 @@ test "workspace glass preferences persist and merge without losing blur" {
     try std.testing.expectEqual(.compact, restarted.value.ui.density);
     try std.testing.expectEqual(.modern, restarted.value.ui.materials.surface_style);
     try std.testing.expectEqual(@as(u8, 28), restarted.value.ui.materials.blur_px);
+}
+
+test "snapshot owns notes font family strings and notes round trip through runtime config" {
+    var body = [_]u8{ 'P', 'i', 'n', 'g', 'F', 'a', 'n', 'g', ' ', 'S', 'C' };
+    var code = [_]u8{ 'F', 'i', 'r', 'a', ' ', 'C', 'o', 'd', 'e' };
+    var cfg: config.Config = .{};
+    cfg.notes.font_family = &body;
+    cfg.notes.code_font_family = &code;
+    var snap = try Snapshot.init(std.testing.allocator, cfg);
+    defer snap.deinit();
+    body[0] = 'X';
+    code[0] = 'Y';
+    try std.testing.expectEqualStrings("PingFang SC", snap.value.notes.font_family);
+    try std.testing.expectEqualStrings("Fira Code", snap.value.notes.code_font_family);
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var runtime = try RuntimeConfig.loadOrDefault(std.testing.io, tmp.dir, std.testing.allocator, "config.toml");
+    defer runtime.deinit();
+    try std.testing.expectEqual(config.NotesPageWidth.wide, runtime.value.notes.page_width);
+    try runtime.updateSetting(std.testing.io, tmp.dir, "notes", "page_width", .{ .text = "standard" });
+    try runtime.updateSetting(std.testing.io, tmp.dir, "notes", "font_size", .{ .unsigned = 16 });
+    try runtime.updateSetting(std.testing.io, tmp.dir, "notes", "heading_numbering", .{ .boolean = false });
+    var restarted = try RuntimeConfig.loadOrDefault(std.testing.io, tmp.dir, std.testing.allocator, "config.toml");
+    defer restarted.deinit();
+    try std.testing.expectEqual(config.NotesPageWidth.standard, restarted.value.notes.page_width);
+    try std.testing.expectEqual(@as(u8, 16), restarted.value.notes.font_size);
+    try std.testing.expect(!restarted.value.notes.heading_numbering);
 }

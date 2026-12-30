@@ -25,8 +25,9 @@ pub const Relay = struct {
     state: std.atomic.Value(u8) = .init(0), // 0 running, 1 EOF, 2 failure, 3 cancelled
     session: ?*Session = null,
     forward: std.atomic.Value(?*Forward) = .init(null),
-    forwards_mutex: std.atomic.Mutex = .unlocked,
+    forwards_mutex: @import("../../host/unfair_mutex.zig").UnfairMutex = .unlocked,
     shared_forwards: ?*Forward = null,
+    has_shared_forwards: std.atomic.Value(bool) = .init(false),
 
     /// Consumes fd on success and failure; channel remains owned by its Session.
     pub fn start(allocator: std.mem.Allocator, fd: c_int, channel: *Channel) !*Relay {
@@ -67,18 +68,21 @@ pub const Relay = struct {
                 self.state.store(2, .release);
                 return;
             };
-            self.stepSharedForwards() catch |err| {
-                std.log.err("relay shared forward IO owner violation: {s}", .{@errorName(err)});
-                self.state.store(2, .release);
-                return;
-            };
+            if (self.has_shared_forwards.load(.acquire)) {
+                self.stepSharedForwards() catch |err| {
+                    std.log.err("relay shared forward IO owner violation: {s}", .{@errorName(err)});
+                    self.state.store(2, .release);
+                    return;
+                };
+            }
             const result = c.zw_ssh_relay_step(self.native);
             if (result != 0) {
                 self.state.store(if (result > 0) 1 else 2, .release);
                 return;
             }
             const session = self.session;
-            c.zw_ssh_relay_wait(self.native, if (session) |s| s.socket_fd else -1, if (session) |s| s.handle else null, if (self.forward.load(.acquire) != null) 5 else 20);
+            const forward_active = (if (self.forward.load(.acquire)) |fwd| fwd.isActive() else false) or self.has_shared_forwards.load(.acquire);
+            c.zw_ssh_relay_wait(self.native, if (session) |s| s.socket_fd else -1, if (session) |s| s.handle else null, if (forward_active) 5 else 50);
         }
         self.state.store(3, .release);
     }
@@ -89,7 +93,7 @@ pub const Relay = struct {
         self.forward.store(forward, .release);
     }
     fn lockForwards(self: *Relay) void {
-        while (!self.forwards_mutex.tryLock()) std.atomic.spinLoopHint();
+        self.forwards_mutex.lock();
     }
     pub fn bindSharedForward(self: *Relay, forward: *Forward) void {
         self.lockForwards();
@@ -99,11 +103,15 @@ pub const Relay = struct {
         forward.relay_next = self.shared_forwards;
         forward.relay_registered.store(true, .release);
         self.shared_forwards = forward;
+        self.has_shared_forwards.store(true, .release);
     }
     fn stepSharedForwards(self: *Relay) !void {
         const session = self.session orelse return;
         self.lockForwards();
-        defer self.forwards_mutex.unlock();
+        defer {
+            self.has_shared_forwards.store(self.shared_forwards != null, .release);
+            self.forwards_mutex.unlock();
+        }
         var link = &self.shared_forwards;
         while (link.*) |forward| {
             if (forward.relay_detach.load(.acquire)) {

@@ -596,6 +596,7 @@ fn subtreeCanUseDisplayListPrepass(
             exec_state.content_transform,
             exec_state.effective_clip,
             exec_state.subtree_force_linear_text,
+            exec_state.backdrop_color,
         ) orelse return false;
         const child_exec_plan = buildNodeExecutionPlan(cx, child, &child_exec_state, exec_state.retained_ids.effect_id);
         if (child.children.items.len == 0) {
@@ -639,6 +640,7 @@ fn subtreeCanUseDisplayListPrepassWithSelfScale(
             exec_state.content_transform,
             exec_state.effective_clip,
             exec_state.subtree_force_linear_text,
+            exec_state.backdrop_color,
         ) orelse return false;
         const child_exec_plan = buildNodeExecutionPlan(cx, child, &child_exec_state, exec_state.retained_ids.effect_id);
         if (child.children.items.len == 0) {
@@ -687,6 +689,7 @@ fn subtreeCanUseDisplayListPrepassWithSelfBlur(
             exec_state.content_transform,
             exec_state.effective_clip,
             exec_state.subtree_force_linear_text,
+            exec_state.backdrop_color,
         ) orelse return false;
         const child_exec_plan = buildNodeExecutionPlan(cx, child, &child_exec_state, exec_state.retained_ids.effect_id);
         if (child.children.items.len == 0) {
@@ -854,14 +857,26 @@ fn nodeCleanForSubtreePayloadSplice(node: *Node) bool {
         !dirty.pipeline.composite and !dirty.pipeline.subtree_composite;
 }
 
+fn colorOptEql(a: ?types.Color, b: ?types.Color) bool {
+    if (a) |ca| {
+        if (b) |cb| return types.Color.eql(ca, cb);
+        return false;
+    }
+    return b == null;
+}
+
 fn subtreePayloadStampValid(
     runtime: scene_runtime_mod.SceneNodeRuntime,
     cache: node_mod.CachedRenderSlice,
+    inherited_backdrop: ?types.Color,
+    global_linear: bool,
 ) bool {
     if (cache.cached_transform_id != runtime.transform_id) return false;
     if (cache.cached_effect_id != runtime.effect_id) return false;
     if (cache.cached_clip_id != runtime.clip_id) return false;
     if (cache.content_version != runtime.content_version) return false;
+    if (cache.cached_global_linear != global_linear) return false;
+    if (cache.depends_on_inherited_backdrop and !colorOptEql(cache.cached_backdrop_rgba, inherited_backdrop)) return false;
     if (@abs(cache.world_bounds.w - runtime.world_bounds.w) > 0.01) return false;
     if (@abs(cache.world_bounds.h - runtime.world_bounds.h) > 0.01) return false;
     return true;
@@ -871,7 +886,7 @@ fn subtreePayloadStampValid(
 /// directly append cached copy to display_list current position (matches fresh prebuild
 /// landing, paint-order invariant maintained), backfill runtime ranges + prebuilt flag,
 /// paint pass takes existing subtree-replay shortcut.
-fn trySpliceSubtreePayloadCache(cx: *RenderContext, node: *Node) !bool {
+fn trySpliceSubtreePayloadCache(cx: *RenderContext, node: *Node, inherited_backdrop: ?types.Color) !bool {
     if (@import("zenit_environment").has("ZENIT_DISABLE_SUBTREE_SPLICE")) return false; // Escape hatch: cut when investigating clipping / artifacts
     const cache = node.meta.per_frame.caches.commands.subtree_payload orelse return false;
     if (!nodeCleanForSubtreePayloadSplice(node)) return false;
@@ -879,7 +894,7 @@ fn trySpliceSubtreePayloadCache(cx: *RenderContext, node: *Node) !bool {
     // Stamp checks are O(1). Do them before the boundary tree walk and evict
     // caches that can no longer be reused, otherwise a deep tree can rescan the
     // same stale subtrees every frame.
-    if (!subtreePayloadStampValid(runtime, cache)) {
+    if (!subtreePayloadStampValid(runtime, cache, inherited_backdrop, cx.global_linear_correction)) {
         dropSubtreePayloadCache(node);
         return false;
     }
@@ -918,7 +933,7 @@ fn trySpliceSubtreePayloadCache(cx: *RenderContext, node: *Node) !bool {
 /// After fresh prebuild, write cross-frame cache: copy section just written to
 /// display_list by this subtree, materialize text blob reference then deep-copy persist.
 /// Called only within .simple strategy subtrees.
-fn maybeWriteSubtreePayloadCache(cx: *RenderContext, node: *Node, subtree_display_start: usize) void {
+fn maybeWriteSubtreePayloadCache(cx: *RenderContext, node: *Node, exec_state: *const NodeExecutionState, subtree_display_start: usize, inherited_backdrop: ?types.Color) void {
     const end = cx.display_list.items.items.len;
     if (end <= subtree_display_start) {
         dropSubtreePayloadCache(node);
@@ -969,6 +984,26 @@ fn maybeWriteSubtreePayloadCache(cx: *RenderContext, node: *Node, subtree_displa
     // versions, splice side compares against runtime.content_version).
     if (node.meta.per_frame.caches.commands.subtree_payload) |*cache| {
         cache.content_version = runtime.content_version;
+        cache.cached_backdrop_rgba = inherited_backdrop;
+        cache.cached_global_linear = cx.global_linear_correction;
+        const draw_opacity: f32 = if (exec_state.use_opacity_layer) 1.0 else exec_state.node_opacity;
+        const opaque_self_fill = node.style.glass_params() == null and
+            node.style.multi_gradient() == null and
+            node.style.gradient() == null and
+            if (style_render.computeEffectiveBackdropFill(node, draw_opacity)) |bg| bg.a == 255 else false;
+        var depends = false;
+        if (!opaque_self_fill) {
+            for (buf) |item| {
+                switch (item) {
+                    .text_run, .icon_rep => {
+                        depends = true;
+                        break;
+                    },
+                    else => {},
+                }
+            }
+        }
+        cache.depends_on_inherited_backdrop = depends;
     }
     cx.perf.subtree_payload_cache_write_count += 1;
 }
@@ -977,6 +1012,7 @@ fn prebuildSimpleDisplayPayloadSubtree(
     cx: *RenderContext,
     node: *Node,
     exec_state: *const NodeExecutionState,
+    inherited_backdrop: ?types.Color,
     allow_subtree_payload_cache: bool,
 ) anyerror!void {
     const subtree_display_start = cx.display_list.items.items.len;
@@ -997,7 +1033,7 @@ fn prebuildSimpleDisplayPayloadSubtree(
         if (!shouldRenderChildInPass(child, exec_state.use_opacity_layer, .regular)) continue;
         // Downstream regression: clean sibling subtree cross-frame payload hit -> splice
         // directly, avoid re-record.
-        if (allow_subtree_payload_cache and try trySpliceSubtreePayloadCache(cx, child)) continue;
+        if (allow_subtree_payload_cache and try trySpliceSubtreePayloadCache(cx, child, exec_state.backdrop_color)) continue;
         // prebuild phase doesn't pass parent_clip to children, avoid viewport culling
         // causing cached display payload missing culled child content. display payload reused
         // cross-frame, but clip area changes with scrolling.
@@ -1007,8 +1043,9 @@ fn prebuildSimpleDisplayPayloadSubtree(
             exec_state.content_transform,
             null,
             exec_state.subtree_force_linear_text,
+            exec_state.backdrop_color,
         ) orelse continue;
-        try prebuildSimpleDisplayPayloadSubtree(cx, child, &child_exec_state, allow_subtree_payload_cache);
+        try prebuildSimpleDisplayPayloadSubtree(cx, child, &child_exec_state, exec_state.backdrop_color, allow_subtree_payload_cache);
     }
     try prebuildScrollClipEnd(cx, exec_state, scroll_clip_on);
 
@@ -1016,7 +1053,7 @@ fn prebuildSimpleDisplayPayloadSubtree(
 
     updateNodeSubtreeDisplayPayloadRanges(cx, node.id, subtree_display_start, subtree_blob_start);
     if (allow_subtree_payload_cache) {
-        maybeWriteSubtreePayloadCache(cx, node, subtree_display_start);
+        maybeWriteSubtreePayloadCache(cx, node, exec_state, subtree_display_start, inherited_backdrop);
     }
 }
 
@@ -1026,6 +1063,7 @@ fn prebuildDisplayPayloadSubtrees(
     parent_transform: Transform2D,
     parent_clip: ?ComputedRect,
     inherited_force_linear_text: bool,
+    inherited_backdrop: ?types.Color,
     parent_effect_id: u32,
 ) !void {
     // Paint-order prefix invariant: if some earlier node left content for paint pass, all
@@ -1056,7 +1094,7 @@ fn prebuildDisplayPayloadSubtrees(
     // Downstream regression: clean subtree cross-frame payload hit -> entire subtree
     // avoids re-record (includes both own/subtree prebuild passes, subtree_prebuilt=true
     // shortcuts both own and paint passes).
-    if (try trySpliceSubtreePayloadCache(cx, node)) return;
+    if (try trySpliceSubtreePayloadCache(cx, node, inherited_backdrop)) return;
     setNodeDisplayPayloadSubtreePrebuilt(cx, node.id, false, .none);
     const exec_state = buildNodeExecutionState(
         cx,
@@ -1064,6 +1102,7 @@ fn prebuildDisplayPayloadSubtrees(
         parent_transform,
         parent_clip,
         inherited_force_linear_text,
+        inherited_backdrop,
     ) orelse return;
 
     // Overlay candidates (z_index>0) with before_render hooks (Popover/Menu/Dropdown content) are
@@ -1100,13 +1139,13 @@ fn prebuildDisplayPayloadSubtrees(
     }
 
     if (subtreeCanUseDisplayListPrepassWithSelfScale(cx, node, &exec_state, parent_effect_id)) {
-        try prebuildSimpleDisplayPayloadSubtree(cx, node, &exec_state, false);
+        try prebuildSimpleDisplayPayloadSubtree(cx, node, &exec_state, inherited_backdrop, false);
         setNodeDisplayPayloadSubtreePrebuilt(cx, node.id, true, .self_scale);
         cx.perf.display_list_subtree_prebuild_count += 1;
         return;
     }
     if (subtreeCanUseDisplayListPrepassWithSelfBlur(cx, node, &exec_state, parent_effect_id)) {
-        try prebuildSimpleDisplayPayloadSubtree(cx, node, &exec_state, false);
+        try prebuildSimpleDisplayPayloadSubtree(cx, node, &exec_state, inherited_backdrop, false);
         setNodeDisplayPayloadSubtreePrebuilt(cx, node.id, true, .self_blur);
         cx.perf.display_list_subtree_prebuild_count += 1;
         return;
@@ -1120,7 +1159,7 @@ fn prebuildDisplayPayloadSubtrees(
                     .simple;
             // Cross-frame payload cache conservative version covers only .simple strategy (no
             // self-effect spatial transform, splice semantics identical to fresh emit).
-            try prebuildSimpleDisplayPayloadSubtree(cx, node, &exec_state, strategy == .simple);
+            try prebuildSimpleDisplayPayloadSubtree(cx, node, &exec_state, inherited_backdrop, strategy == .simple);
             setNodeDisplayPayloadSubtreePrebuilt(
                 cx,
                 node.id,
@@ -1180,6 +1219,7 @@ fn prebuildDisplayPayloadSubtrees(
                 exec_state.content_transform,
                 exec_state.effective_clip,
                 exec_state.subtree_force_linear_text,
+                exec_state.backdrop_color,
                 exec_state.retained_ids.effect_id,
             );
         }
@@ -1235,6 +1275,7 @@ fn prebuildOwnDisplayPayloads(
     parent_transform: Transform2D,
     parent_clip: ?ComputedRect,
     inherited_force_linear_text: bool,
+    inherited_backdrop: ?types.Color,
     parent_effect_id: u32,
 ) !void {
     // Prefix invariant (same as prebuildDisplayPayloadSubtrees entry): own pass runs after
@@ -1252,6 +1293,7 @@ fn prebuildOwnDisplayPayloads(
         parent_transform,
         parent_clip,
         inherited_force_linear_text,
+        inherited_backdrop,
     ) orelse return;
 
     // Stage B S5.2: if prebuildDisplayPayloadSubtrees already handled this node own
@@ -1281,6 +1323,7 @@ fn prebuildOwnDisplayPayloads(
                 exec_state.content_transform,
                 exec_state.effective_clip,
                 exec_state.subtree_force_linear_text,
+                exec_state.backdrop_color,
                 exec_state.retained_ids.effect_id,
             );
         }
@@ -1295,6 +1338,7 @@ fn prebuildDisplayPayloads(
     parent_transform: Transform2D,
     parent_clip: ?ComputedRect,
     inherited_force_linear_text: bool,
+    inherited_backdrop: ?types.Color,
     parent_effect_id: u32,
 ) !void {
     try prebuildDisplayPayloadSubtrees(
@@ -1303,6 +1347,7 @@ fn prebuildDisplayPayloads(
         parent_transform,
         parent_clip,
         inherited_force_linear_text,
+        inherited_backdrop,
         parent_effect_id,
     );
     try prebuildOwnDisplayPayloads(
@@ -1311,6 +1356,7 @@ fn prebuildDisplayPayloads(
         parent_transform,
         parent_clip,
         inherited_force_linear_text,
+        inherited_backdrop,
         parent_effect_id,
     );
 }
@@ -1750,6 +1796,7 @@ fn buildNodeExecutionState(
     parent_transform: Transform2D,
     parent_clip: ?ComputedRect,
     inherited_force_linear_text: bool,
+    inherited_backdrop: ?types.Color,
 ) ?NodeExecutionState {
     const retained_runtime = cx.scene_runtime.get(node.id) orelse return null;
     const retained_ids = RetainedIds{
@@ -1814,6 +1861,7 @@ fn buildNodeExecutionState(
         .is_promoted_layer = is_promoted_layer,
         .promoted_surface_valid = if (is_promoted_layer) plan_state.frame_flags.surface_valid else false,
         .subtree_force_linear_text = inherited_force_linear_text or node.frame_state.state_bits.flags.text_stabilize_subtree or auto_stabilize_text,
+        .backdrop_color = style_render.resolveNodeBackdropColor(node, inherited_backdrop, if (content_state.use_opacity_layer) 1.0 else content_state.node_opacity),
     };
 }
 
@@ -1977,6 +2025,7 @@ fn renderChildWithParentClip(
         exec_state.content_transform,
         exec_state.effective_clip,
         exec_state.subtree_force_linear_text,
+        exec_state.backdrop_color,
         exec_state.retained_ids.transform_id,
         exec_state.retained_ids.clip_id,
         exec_state.retained_ids.effect_id,
@@ -3135,8 +3184,8 @@ pub fn renderNode(cx: *RenderContext, node: *Node) anyerror!void {
     if (cx.layer_tree.frame_promoted_count != 0) {
         _ = syncPromotedState(cx, node);
     }
-    try prebuildDisplayPayloads(cx, node, Transform2D.identity(), null, false, INVALID_ID);
-    const r = renderNodeTransform(cx, node, Transform2D.identity(), null, false, 0, INVALID_ID, INVALID_ID);
+    try prebuildDisplayPayloads(cx, node, Transform2D.identity(), null, false, cx.global_bg_hint_rgba, INVALID_ID);
+    const r = renderNodeTransform(cx, node, Transform2D.identity(), null, false, cx.global_bg_hint_rgba, 0, INVALID_ID, INVALID_ID);
 
     // Stage B-1: shadow GpuDraw encode (debug-only). Doesn't alter main path, only
     // verify display_list -> GpuDraw lowering doesn't lose info in real scenarios.
@@ -3230,6 +3279,7 @@ fn renderNodeTransform(
     parent_transform: Transform2D,
     parent_clip: ?ComputedRect,
     inherited_force_linear_text: bool,
+    inherited_backdrop: ?types.Color,
     _: u32,
     _: u32,
     parent_effect_id: u32,
@@ -3237,7 +3287,7 @@ fn renderNodeTransform(
     // on_before_render already unified in tickBeforeRender.
     const subtree_display_start = cx.display_list.items.items.len;
     const subtree_blob_start = cx.text_blob_store.blobs.items.len;
-    const exec_state = buildNodeExecutionState(cx, node, parent_transform, parent_clip, inherited_force_linear_text) orelse return;
+    const exec_state = buildNodeExecutionState(cx, node, parent_transform, parent_clip, inherited_force_linear_text, inherited_backdrop) orelse return;
     const exec_plan = buildNodeExecutionPlan(cx, node, &exec_state, parent_effect_id);
     debugOverlayPlan(cx, node, exec_state, exec_plan, "render");
 

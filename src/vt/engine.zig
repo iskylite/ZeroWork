@@ -33,6 +33,8 @@ pub const Snapshot = struct {
     /// Pure metadata/mode control sequences (e.g. OSC 0/2/7/133) leave this
     /// counter unchanged so background tabs do not bounce without content change.
     activity_sequence: ?u64 = null,
+    quiet_activity_from: u64 = 0,
+    quiet_activity_to: u64 = 0,
     bell_count: u64 = 0,
     mode_revision: u64 = 1,
     modes: Modes = .{},
@@ -78,6 +80,7 @@ pub const VtEngine = struct {
         register_ai_submission: ?*const fn (*anyopaque, @import("../host/identity.zig").ExecutionId, []const u8) anyerror!void = null,
         cancel_ai_submission: ?*const fn (*anyopaque, @import("../host/identity.zig").ExecutionId) void = null,
         abandon_commands: ?*const fn (*anyopaque) void = null,
+        reset_for_reconnect: ?*const fn (*anyopaque) void = null,
         set_command_observer: ?*const fn (*anyopaque, ?CommandObserver) void = null,
         search_snapshot: ?*const fn (*anyopaque, std.mem.Allocator) anyerror!@import("search_snapshot.zig").Document = null,
     };
@@ -147,6 +150,9 @@ pub const VtEngine = struct {
     }
     pub fn abandonCommands(self: VtEngine) void {
         if (self.vtable.abandon_commands) |abandon| abandon(self.ptr);
+    }
+    pub fn resetForReconnect(self: VtEngine) void {
+        if (self.vtable.reset_for_reconnect) |reset| reset(self.ptr);
     }
     pub fn setCommandObserver(self: VtEngine, observer: ?CommandObserver) void {
         if (self.vtable.set_command_observer) |set| set(self.ptr, observer);
@@ -241,6 +247,9 @@ pub const VtEngine = struct {
             fn callAbandonCommands(ptr: *anyopaque) void {
                 if (@hasDecl(T, "abandonCommands")) cast(ptr).abandonCommands();
             }
+            fn callResetForReconnect(ptr: *anyopaque) void {
+                if (@hasDecl(T, "resetForReconnect")) cast(ptr).resetForReconnect();
+            }
             fn callSetCommandObserver(ptr: *anyopaque, observer: ?CommandObserver) void {
                 if (@hasDecl(T, "setCommandObserver")) cast(ptr).setCommandObserver(observer);
             }
@@ -248,7 +257,7 @@ pub const VtEngine = struct {
                 if (@hasDecl(T, "searchSnapshot")) return cast(ptr).searchSnapshot(allocator);
                 return error.SearchUnavailable;
             }
-            const vtable: VTable = .{ .destroy = callDestroy, .feed = callFeed, .resize = callResize, .snapshot = callSnapshot, .line_at = callLineAt, .selection_text = callSelectionText, .set_osc_callback = callSetOscCallback, .copy_projection = callCopyProjection, .read_reply = callReadReply, .encode_key = callEncodeKey, .encode_mouse = callEncodeMouse, .create_anchor = callCreateAnchor, .resolve_anchor = callResolveAnchor, .release_anchor = callReleaseAnchor, .selection_from_anchors = callSelectionFromAnchors, .scroll = callScroll, .read_lines = callReadLines, .record_submission = callRecordSubmission, .set_theme = callSetTheme, .search_snapshot = callSearchSnapshot, .register_ai_submission = callRegisterAiSubmission, .cancel_ai_submission = callCancelAiSubmission, .set_command_observer = callSetCommandObserver, .abandon_commands = callAbandonCommands };
+            const vtable: VTable = .{ .destroy = callDestroy, .feed = callFeed, .resize = callResize, .snapshot = callSnapshot, .line_at = callLineAt, .selection_text = callSelectionText, .set_osc_callback = callSetOscCallback, .copy_projection = callCopyProjection, .read_reply = callReadReply, .encode_key = callEncodeKey, .encode_mouse = callEncodeMouse, .create_anchor = callCreateAnchor, .resolve_anchor = callResolveAnchor, .release_anchor = callReleaseAnchor, .selection_from_anchors = callSelectionFromAnchors, .scroll = callScroll, .read_lines = callReadLines, .record_submission = callRecordSubmission, .set_theme = callSetTheme, .search_snapshot = callSearchSnapshot, .register_ai_submission = callRegisterAiSubmission, .cancel_ai_submission = callCancelAiSubmission, .set_command_observer = callSetCommandObserver, .abandon_commands = callAbandonCommands, .reset_for_reconnect = callResetForReconnect };
         };
         return .{ .ptr = instance, .vtable = &Adapter.vtable };
     }

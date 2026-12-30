@@ -51,7 +51,18 @@ pub const linuxmint = source("linuxmint", 54139);
 pub const manjaro = source("manjaro", 54140);
 pub const openbsd = source("openbsd", 54141);
 pub const netbsd = source("netbsd", 54142);
+fn sourceWithFallback(comptime name: []const u8, comptime id: u16, base: ui.SvgAsset) ui.SvgAsset {
+    var value = base;
+    value.icon_id = id;
+    value.svg_data = @embedFile("assets/host-os/" ++ name ++ ".svg");
+    return value;
+}
 pub const sugon = source("sugon", 54143);
+pub const macos = sourceWithFallback("macos", 54144, @import("assets_generated.zig").local_apple);
+pub const notes = sourceWithFallback("notes", 54145, ui.icons.notebook);
+pub const kvm = sourceWithFallback("kvm", 54146, ui.icons.screen_share);
+pub const browser = sourceWithFallback("browser", 54147, ui.icons.globe);
+pub const markdown = sourceWithFallback("markdown", 54148, ui.icons.file_text);
 pub fn index(id: u32) ?usize {
     return if (id >= 54100 and id < 54100 + pixels.len) @intCast(id - 54100) else null;
 }
@@ -100,6 +111,11 @@ pub const pixels = [_][]const u8{
     @embedFile("assets/host-os/openbsd.rgba"),
     @embedFile("assets/host-os/netbsd.rgba"),
     @embedFile("assets/host-os/sugon.rgba"),
+    @embedFile("assets/host-os/macos.rgba"),
+    @embedFile("assets/host-os/notes.rgba"),
+    @embedFile("assets/host-os/kvm.rgba"),
+    @embedFile("assets/host-os/browser.rgba"),
+    @embedFile("assets/host-os/markdown.rgba"),
 };
 
 /// Selective readability helpers for source-colour artwork.

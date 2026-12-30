@@ -92,7 +92,18 @@ pub fn damageItemBounds(it: anytype) [4]f32 {
         else
             it.text_font_size;
         const n: f32 = @floatFromInt(it.text_content.len);
-        w = @max(w, n * per_byte);
+        var extra_w: f32 = 0;
+        var extra_h: f32 = 0;
+        if (it.text_spans) |spans| {
+            for (spans) |sp| {
+                extra_w += @max(sp.inline_box_padding_left, 0) + @max(sp.inline_box_padding_right, 0);
+                if (sp.underline) {
+                    const ul_ext = @max(sp.underline_offset, 0) + @max(sp.underline_thickness, 2.0);
+                    extra_h = @max(extra_h, ul_ext);
+                }
+            }
+        }
+        w = @max(w, n * per_byte + extra_w);
         // WARNING: text's geom.y is the **baseline** (text_item_render fills baseline_y in all
         // .text_run
         // branches); glyphs draw **above** it (glyph_y = cursor_y - bearing_y). A [y, y+2fs] range
@@ -103,7 +114,7 @@ pub fn damageItemBounds(it: anytype) [4]f32 {
         // (descenders + inline decoration).
         const fs = @max(it.text_font_size, 0);
         y -= fs * 1.3;
-        h = @max(h, fs * 1.9);
+        h = @max(h, fs * 1.9 + extra_h);
     }
     // Rotation (image/icon rotates around center, see rotate param in addImage/addIcon):
     // axis-aligned
@@ -340,6 +351,13 @@ fn hashPaintItem(hasher: *std.hash.Wyhash, it: anytype, comptime glass_address: 
     hasher.update(std.mem.asBytes(&it.icon_tint));
     hasher.update(std.mem.asBytes(&it.icon_rep_size));
     hasher.update(std.mem.asBytes(&it.icon_corner_clip_radius));
+    if (@hasField(@TypeOf(it), "icon_background_luma")) {
+        hasher.update(&.{@intFromBool(it.icon_background_luma != null)});
+        if (it.icon_background_luma) |luma| {
+            hasher.update(&.{ luma, @intFromBool(it.icon_background_display_p3) });
+            if (@hasField(@TypeOf(it), "icon_background_color")) hasher.update(std.mem.asBytes(&it.icon_background_color));
+        }
+    }
     // Shadow / gradient also affect pixels.
     hasher.update(std.mem.asBytes(&it.shadow2_color));
     // text_spans: span coloring/weight changes (selection highlight, syntax color) don't modify
@@ -353,9 +371,19 @@ fn hashPaintItem(hasher: *std.hash.Wyhash, it: anytype, comptime glass_address: 
             hasher.update(std.mem.asBytes(&sp.end));
             hashOptionalColor(hasher, sp.color);
             if (sp.font_weight) |fw| hasher.update(std.mem.asBytes(&fw)) else hasher.update("n");
-            const flags = [_]bool{ sp.use_italic_font, sp.use_monospace_font, sp.strikethrough };
+            const flags = [_]bool{ sp.use_italic_font, sp.use_monospace_font, sp.strikethrough, sp.underline };
             hasher.update(std.mem.asBytes(&flags));
             hashOptionalColor(hasher, sp.bg_color);
+            hasher.update(std.mem.asBytes(&sp.inline_box_padding_left));
+            hasher.update(std.mem.asBytes(&sp.inline_box_padding_right));
+            hasher.update(std.mem.asBytes(&sp.inline_box_inset_top));
+            hasher.update(std.mem.asBytes(&sp.inline_box_inset_bottom));
+            hasher.update(std.mem.asBytes(&sp.inline_box_corner_radius));
+            hashOptionalColor(hasher, sp.underline_color);
+            const ul_style: u8 = @intFromEnum(sp.underline_style);
+            hasher.update(std.mem.asBytes(&ul_style));
+            hasher.update(std.mem.asBytes(&sp.underline_offset));
+            hasher.update(std.mem.asBytes(&sp.underline_thickness));
         }
     }
     // path geometry: **must feed vertex content**. Feeding only pointer value: after frame_arena

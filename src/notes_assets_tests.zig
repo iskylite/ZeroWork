@@ -262,3 +262,33 @@ test "notes assets discard temporary bytes on atomic publish failure and allow r
     _ = try store.changeLibrary(library, 1, .delete);
     try expectError(error.Unavailable, assets.readReferenced(a, &store, library, "![](" ++ imported.path ++ ")", imported.relativePath(), &cancel, .{}));
 }
+
+test "notes assets recognize resized img tags and side-by-side image rows while rejecting unsafe HTML" {
+    const p1 = "assets/" ++ @as([64]u8, @splat('1')) ++ ".png";
+    const p2 = "assets/" ++ @as([64]u8, @splat('2')) ++ ".png";
+    const p3 = "assets/" ++ @as([64]u8, @splat('3')) ++ ".jpg";
+    const p4 = "assets/" ++ @as([64]u8, @splat('4')) ++ ".png";
+    const p5 = "assets/" ++ @as([64]u8, @splat('5')) ++ ".png";
+    const bad = "assets/" ++ @as([64]u8, @splat('9')) ++ ".png";
+
+    const markdown =
+        "<img src=\"" ++ p1 ++ "\" alt=\"缩放图\" width=\"480\">\n\n" ++
+        "![左图](" ++ p2 ++ ") ![右图](" ++ p3 ++ ")\n\n" ++
+        "<img src=\"" ++ p4 ++ "\" alt=\"宽表\" width=\"65%\"> <img src=\"" ++ p5 ++ "\" alt=\"终端\" width=\"35%\">\n\n" ++
+        "<img src=\"" ++ bad ++ "\" onerror=\"alert(1)\">\n" ++
+        "    <img src=\"" ++ bad ++ "\" width=\"300\">\n" ++
+        "正文混排 <img src=\"" ++ bad ++ "\" width=\"300\">\n" ++
+        "<img src=\"../" ++ bad ++ "\" width=\"300\">\n";
+
+    const found = try assets.references(a, markdown);
+    defer a.free(found);
+    try expectEqual(@as(usize, 5), found.len);
+    try expectEqualStrings(p1, found[0]);
+    try expectEqualStrings(p2, found[1]);
+    try expectEqualStrings(p3, found[2]);
+    try expectEqualStrings(p4, found[3]);
+    try expectEqualStrings(p5, found[4]);
+    try expect(!assets.isReferenced(markdown, bad));
+    try expectEqualStrings("缩放图", assets.parseImageLine("<img src=\"" ++ p1 ++ "\" alt=\"缩放图\" width=\"480\">").?.alt);
+    try expect(assets.parseImageLine("<img src=\"" ++ bad ++ "\" onerror=\"alert(1)\">") == null);
+}

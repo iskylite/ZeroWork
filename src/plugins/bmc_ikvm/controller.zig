@@ -17,6 +17,7 @@ const typed = @import("../../host/plugin_services.zig");
 const actions = @import("../../host/resource_actions.zig");
 const ledger = @import("management_journal.zig");
 const svc = @import("services.zig");
+const UnfairMutex = @import("../../host/unfair_mutex.zig").UnfairMutex;
 pub const progress = @import("connection_progress.zig");
 
 pub const RouteState = enum { frozen, connecting, connected, failed, closed };
@@ -84,6 +85,22 @@ pub const Driver = struct {
 pub const Controller = struct {
     const ControlCommand = union(enum) { request, reply: struct { context: [4]u8, value: video.rfb.ControlReply }, refresh };
     const QueuedControl = struct { generation: u64, value: ControlCommand };
+    const CoreState = struct {
+        owner: svc.identity.SessionHandle,
+        operation: svc.OperationKey,
+        transport_generation: u64 = 1,
+        route: RouteState = .frozen,
+        video: VideoState = .idle,
+        management: ManagementState = .idle,
+        cleanup: Cleanup = .not_started,
+        input: input.Snapshot = undefined,
+        published_frames: u64 = 0,
+        rfb_ready: bool = false,
+        control: video.rfb.ControlState = .read_only,
+        control_request: ?[4]u8 = null,
+        failure: ?anyerror = null,
+        performance: Performance = .{},
+    };
     allocator: std.mem.Allocator,
     config: svc.Owned(model.Payload),
     plan: route.Plan,
@@ -98,8 +115,8 @@ pub const Controller = struct {
     started: bool = false,
     driver: ?Driver = null,
     creator_thread: std.Thread.Id,
-    mutex: std.atomic.Value(bool) = .init(false),
-    state: Snapshot,
+    mutex: UnfairMutex = .unlocked,
+    state: CoreState,
     connection_progress: progress.Tracker = .{},
     control_command: ?QueuedControl = null,
 
@@ -181,16 +198,31 @@ pub const Controller = struct {
     /// without reserving a full diagnostic snapshot at every call site.
     pub fn pollInto(self: *Controller, state: *Snapshot) void {
         self.lock();
-        state.* = self.state;
+        const core = self.state;
         self.unlock();
-        state.input = self.remote_input.snapshot(self.remote_input.binding()) catch state.input;
+        state.* = .{
+            .owner = core.owner,
+            .operation = core.operation,
+            .transport_generation = core.transport_generation,
+            .route = core.route,
+            .video = core.video,
+            .management = core.management,
+            .cleanup = core.cleanup,
+            .input = self.remote_input.snapshot(self.remote_input.binding()) catch core.input,
+            .published_frames = core.published_frames,
+            .rfb_ready = core.rfb_ready,
+            .control = core.control,
+            .control_request = core.control_request,
+            .failure = core.failure,
+            .worker_exited = self.worker_exited.load(.acquire),
+            .progress = self.connection_progress.snapshot(),
+            .performance = core.performance,
+        };
         if (self.cancel_requested.load(.acquire)) {
             state.rfb_ready = false;
             state.control = .read_only;
             state.control_request = null;
         }
-        state.worker_exited = self.worker_exited.load(.acquire);
-        state.progress = self.connection_progress.snapshot();
     }
     pub fn cancel(self: *Controller) void {
         self.cancel_requested.store(true, .release);
@@ -443,9 +475,9 @@ pub const Controller = struct {
         };
     }
     fn lock(self: *Controller) void {
-        while (self.mutex.swap(true, .acquire)) std.atomic.spinLoopHint();
+        self.mutex.lock();
     }
     fn unlock(self: *Controller) void {
-        self.mutex.store(false, .release);
+        self.mutex.unlock();
     }
 };

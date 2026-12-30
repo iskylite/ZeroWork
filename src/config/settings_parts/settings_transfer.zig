@@ -13,7 +13,7 @@ pub fn mountContent(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
         try section.input(.{ .section = "transfer", .key = "shared_pacing_kbps" }, "共享通道限速（KB/s）", "0 表示不限速；用于新任务的共享通道。", null);
     }
     if (binding.matches(query, "SFTP 引擎 滑动窗口 块大小 断点续传 MD5 完成校验 最大并发任务 window_chunks chunk_kb resume verify_md5 max_tasks")) {
-        const section = try page.section("SFTP 引擎", "窗口、分块与并发", ui.icons.server, 17, "settings.transfer.engine", engineSummary);
+        const section = try page.section("SFTP 传输引擎", "", ui.icons.server, 17, "settings.transfer.engine", engineSummary);
         try section.input(.{ .section = "transfer", .key = "window_chunks" }, "窗口分块数（块）", "", null);
         try section.input(.{ .section = "transfer", .key = "chunk_kb" }, "分块大小（KiB）", "", null);
         try section.input(.{ .section = "transfer", .key = "max_tasks" }, "最大并发任务（个）", "", null);
@@ -25,6 +25,7 @@ pub fn mountContent(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
         try section.directory(.{ .section = "transfer", .key = "download_dir" }, "默认下载目录");
         try section.select(.{ .section = "transfer", .key = "conflict_policy" }, "同名文件处理", "覆盖、跳过或保留两者由每次冲突确认决定。", &[_]ui.widgets.SelectOption{.{ .value = "ask", .label = "每次询问" }}, null);
     }
+    if (query.len == 0) try page.footnote("修改传输默认值仅影响后续新建任务，正在运行中的任务保留原配置。");
     return page.finish();
 }
 fn connectionSummary(value: config.Config, buffer: []u8) ![]const u8 {

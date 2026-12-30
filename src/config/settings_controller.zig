@@ -64,7 +64,7 @@ pub const Controller = struct {
     close_ready: bool = false,
     search_query: []const u8 = "",
     search_return_page: ?usize = null,
-    scroll_offsets: [13]f32 = @splat(0),
+    scroll_offsets: [@import("settings_pages.zig").pages.len]f32 = @splat(0),
     role_template_editor: ?usize = null,
     folded_sections: u64 = 0,
     plugin_page: plugins.State,
@@ -280,7 +280,7 @@ pub const Controller = struct {
             const p = self.model.value.ai.providers[new.provider];
             if (new.model >= p.model_count or !ai_draft.modelValid(p.models[new.model])) return .{ .page = settings_pages.ai_models_index, .ai_address = .{ .provider = new.provider, .model = new.model, .field = .model_id }, .message = "请补齐模型 ID、上下文窗口和推理等级，或取消新增。" };
         }
-        if (self.model.dirty and !self.background.canSave(self.model.value.ui.materials.background)) return .{ .page = 0, .message = if (self.background.state == .loading) "背景图片正在准备，请稍后保存。" else "背景图片未准备完成，请重新选择图片或关闭背景图片。" };
+        if (self.model.dirty and !self.background.canSave(self.model.value.ui.materials.background)) return .{ .page = settings_pages.interface_index, .message = if (self.background.state == .loading) "背景图片正在准备，请稍后保存。" else "背景图片未准备完成，请重新选择图片或关闭背景图片。" };
         return null;
     }
 
@@ -337,6 +337,11 @@ pub const Controller = struct {
     pub fn fieldApplicable(self: *const Controller, index: usize) bool {
         if (index >= schema.fields.len) return false;
         const field = schema.fields[index];
+        if (std.mem.eql(u8, field.section, "notes")) {
+            if (std.mem.eql(u8, field.key, "code_font_family")) return !self.model.value.notes.code_font_sync_terminal;
+            if (std.mem.eql(u8, field.key, "page_width_px")) return self.model.value.notes.page_width == .custom;
+            return true;
+        }
         if (!std.mem.eql(u8, field.section, "ssh")) return true;
         if (std.mem.eql(u8, field.key, "reconnect_max")) return self.model.value.ssh.auto_reconnect;
         if (std.mem.eql(u8, field.key, "reconnect_backoff") or std.mem.eql(u8, field.key, "buffer_input")) return self.model.value.ssh.auto_reconnect and self.model.value.ssh.reconnect_max > 0;
@@ -950,7 +955,7 @@ test "closing unsaved settings preserves persisted baseline across page switches
     try controller.editKey("ui", "font_size", .{ .unsigned = 18 });
     try controller.save(std.testing.io, tmp.dir, &target);
     try controller.editKey("ui", "font_size", .{ .unsigned = 22 });
-    controller.model.selectPage(2);
+    controller.model.selectPage(@import("settings_pages.zig").transfer_index);
     try controller.editKey("transfer", "max_tasks", .{ .unsigned = 5 });
     controller.discard();
     try std.testing.expect(!controller.model.dirty);
@@ -1071,10 +1076,10 @@ test "settings validation routes model services and default providers to their o
     var c = try Controller.init(std.testing.allocator, saved);
     defer c.deinit();
     try c.editRaw("ai", "default_provider", "missing");
-    try std.testing.expectEqual(@as(usize, 6), c.validationProblem().?.page);
+    try std.testing.expectEqual(@import("settings_pages.zig").ai_behavior_index, c.validationProblem().?.page);
     c.discard();
     try std.testing.expectError(error.InvalidEndpoint, c.editAiRaw(.{ .provider = 0, .field = .endpoint }, "invalid"));
-    try std.testing.expectEqual(@as(usize, 5), c.validationProblem().?.page);
+    try std.testing.expectEqual(@import("settings_pages.zig").ai_models_index, c.validationProblem().?.page);
 }
 
 test "invalid raw stays dirty with last valid preview and reverting becomes clean" {
@@ -1317,7 +1322,7 @@ test "plugin preview validation and loading never dirty or block a real draft" {
     try c.plugin_page.showPreview(.validation);
     try std.testing.expectEqual(State.clean, c.state());
     try c.editRaw("ui", "font_size", "18");
-    c.model.selectPage(9);
+    c.model.selectPage(@import("settings_pages.zig").plugins_index);
     try c.plugin_page.showPreview(.loading);
     try std.testing.expect(c.canSave());
     try c.save(std.testing.io, tmp.dir, &target);

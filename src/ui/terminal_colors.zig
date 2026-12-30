@@ -27,17 +27,33 @@ fn linearRgb(color: Color) Channels {
     return .{ linear_channels[color.r], linear_channels[color.g], linear_channels[color.b] };
 }
 
+const P3CacheEntry = struct {
+    rgb: u24 = 0,
+    out: Color = Color.BLACK,
+    valid: bool = false,
+};
+
+threadlocal var p3_cache: [256]P3CacheEntry = @splat(.{});
+
 /// sRGB and Display P3 share the transfer curve and D65 white point.
 /// Convert the encoded RGB values before drawing on a Display P3 surface.
 pub fn toDisplayP3(color: Color) Color {
     if (color.r == color.g and color.g == color.b) return color;
+    const rgb_key: u24 = (@as(u24, color.r) << 16) | (@as(u24, color.g) << 8) | color.b;
+    const slot_idx: usize = @intCast(((@as(u32, rgb_key) *% 2654435761) >> 24) & 0xff);
+    const entry = &p3_cache[slot_idx];
+    if (entry.valid and entry.rgb == rgb_key) {
+        return .{ .r = entry.out.r, .g = entry.out.g, .b = entry.out.b, .a = color.a };
+    }
     const rgb = linearRgb(color);
-    return .{
+    const converted: Color = .{
         .r = encode(0.8224619687 * rgb[0] + 0.1775380313 * rgb[1]),
         .g = encode(0.0331941989 * rgb[0] + 0.9668058011 * rgb[1]),
         .b = encode(0.0170826307 * rgb[0] + 0.0723974407 * rgb[1] + 0.9105199286 * rgb[2]),
-        .a = color.a,
+        .a = 255,
     };
+    entry.* = .{ .rgb = rgb_key, .out = converted, .valid = true };
+    return .{ .r = converted.r, .g = converted.g, .b = converted.b, .a = color.a };
 }
 
 fn okLab(color: Color, display_p3: bool) Channels {
@@ -152,10 +168,39 @@ fn toward(fg: Color, bg: Color, endpoint: u8, background: f64, minimum: f64, dis
     return candidate(fg, endpoint, low);
 }
 
+const ContrastCacheEntry = struct {
+    fg: u32 = 0,
+    bg: u32 = 0,
+    min_bits: u32 = 0,
+    display_p3: bool = false,
+    valid: bool = false,
+    out: Color = Color.BLACK,
+};
+
+threadlocal var contrast_cache: [256]ContrastCacheEntry = @splat(.{});
+
+fn packColor(c: Color) u32 {
+    return (@as(u32, c.r) << 24) | (@as(u32, c.g) << 16) | (@as(u32, c.b) << 8) | c.a;
+}
+
 /// Pass the effective background after resolving background transparency.
 /// The foreground is tested at full glyph coverage, preserving its alpha.
 pub fn ensureContrast(fg: Color, bg: Color, minimum: f32, display_p3: bool) Color {
     if (minimum <= 1 or !std.math.isFinite(minimum) or fg.a == 0) return fg;
+    const fg_u32 = packColor(fg);
+    const bg_u32 = packColor(bg);
+    const min_bits: u32 = @bitCast(minimum);
+    const hash = (fg_u32 *% 2654435761) ^ (bg_u32 *% 2246822519) ^ (min_bits *% 3266489917) ^ (@as(u32, @intFromBool(display_p3)) << 24);
+    const entry = &contrast_cache[(hash >> 24) & 0xff];
+    if (entry.valid and entry.fg == fg_u32 and entry.bg == bg_u32 and entry.min_bits == min_bits and entry.display_p3 == display_p3) {
+        return entry.out;
+    }
+    const result = ensureContrastUncached(fg, bg, minimum, display_p3);
+    entry.* = .{ .fg = fg_u32, .bg = bg_u32, .min_bits = min_bits, .display_p3 = display_p3, .valid = true, .out = result };
+    return result;
+}
+
+fn ensureContrastUncached(fg: Color, bg: Color, minimum: f32, display_p3: bool) Color {
     const background = luminance(bg, display_p3);
     if (contrast(luminance(paint(fg, bg), display_p3), background) >= minimum) return fg;
 

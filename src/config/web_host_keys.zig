@@ -36,9 +36,11 @@ const Mods = struct { super: bool = false, ctrl: bool = false, alt: bool = false
 
 test "focused web page keeps configured workspace and recent-tab shortcuts" {
     const map: keys.Map = .{};
-    for ([_]keys.KeyCode{ .t, .w, .@"1", .@"2", .@"3", .@"4", .@"5", .@"6", .@"7", .@"8", .@"9", .l, .p, .r, .b, .j, .u, .d }) |key| {
+    for ([_]keys.KeyCode{ .t, .w, .@"1", .@"2", .@"3", .@"4", .@"5", .@"6", .@"7", .@"8", .@"9", .l, .r, .b, .j, .u, .d }) |key| {
         try std.testing.expect(isHostKey(map, key, Mods{ .super = true }));
     }
+    try std.testing.expect(!isHostKey(map, keys.KeyCode.o, Mods{ .super = true, .shift = true }));
+    try std.testing.expect(!isHostKey(map, keys.KeyCode.p, Mods{ .super = true }));
     try std.testing.expect(isHostKey(map, keys.KeyCode.tab, Mods{ .ctrl = true }));
     try std.testing.expect(isHostKey(map, keys.KeyCode.tab, Mods{ .ctrl = true, .shift = true }));
     try std.testing.expect(!isHostKey(map, keys.KeyCode.tab, Mods{}));
@@ -47,7 +49,7 @@ test "focused web page keeps configured workspace and recent-tab shortcuts" {
     try std.testing.expect(!isHostKey(map, keys.KeyCode.k, Mods{ .super = true }));
     try std.testing.expect(!isHostKey(map, keys.KeyCode.b, Mods{ .super = true, .shift = true }));
     var customized = map;
-    try customized.set(.new_tab, .{ .key = .f6, .shift = true });
+    try customized.set(.quick_connect, .{ .key = .f6, .shift = true });
     try std.testing.expect(isHostKey(customized, keys.KeyCode.f6, Mods{ .super = true, .shift = true }));
     try std.testing.expect(!isHostKey(customized, keys.KeyCode.t, Mods{ .super = true }));
     try std.testing.expect(isHostKey(map, keys.KeyCode.t, Mods{ .super = true }));

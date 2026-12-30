@@ -578,6 +578,18 @@ pub const Coordinator = struct {
         state.output_sequence = sequence;
         return true;
     }
+    /// Advances both output and read cursors together for an owner that was
+    /// already caught up before a quiet interval (startup prompt, reconnect
+    /// baseline, FocusOut/resize redraw). Any unread real output stays unread.
+    pub fn observeQuietOutput(self: *Coordinator, owner: Owner, quiet_from: u64, quiet_to: u64) !void {
+        try validOwner(owner);
+        if (quiet_to == 0 or quiet_from > quiet_to) return;
+        const state = try self.stateFor(owner);
+        if (state.output_sequence != state.read_sequence) return;
+        if (state.read_sequence < quiet_from or quiet_to <= state.output_sequence) return;
+        state.output_sequence = quiet_to;
+        state.read_sequence = quiet_to;
+    }
     pub fn hasDot(self: *const Coordinator, owner: Owner) bool {
         if (!self.policy.tab_dot) return false;
         for (self.attention.items) |state| if (state.owner.eql(owner)) return state.output_sequence > state.read_sequence or state.notification_sequence > state.notification_read_sequence;

@@ -29,11 +29,37 @@ const ProcessWindows = struct {
     credential_conversion_target: credential_store.Storage = .local,
     credential_conversion_result: credential_store.Conversion = .complete,
     font_system: ?@FieldType(App, "font_manager") = null,
+    scratchpad: ?*@import("plugins/notes/scratchpad_controller.zig").ScratchpadController = null,
+    notes_plugin: ?*@import("plugins/notes/plugin.zig").Plugin = null,
     pending: std.ArrayList(PendingWindow) = .empty,
+    pending_transfers: std.ArrayList(PendingTransfer) = .empty,
+    active_drag: ?ActiveCrossWindowDrag = null,
     update_test_legacy_preflight: bool = false,
     const PendingWindow = struct {
         source: @import("host/session_host.zig").AttachmentTarget,
         connection: application_host_mod.WindowConnection,
+    };
+    const PendingTransfer = struct {
+        source: @import("host/session_host.zig").AttachmentTarget,
+        kind: union(enum) {
+            tab: @import("host/identity.zig").TabId,
+            group: u32,
+        },
+        destination: union(enum) {
+            new_window: ?struct { x: f32, y: f32 },
+            existing_window: struct {
+                target: @import("host/session_host.zig").AttachmentTarget,
+                insert_index: ?usize = null,
+                dock: ?ws.Workspace.ExternalDock = null,
+            },
+        },
+    };
+    const ActiveCrossWindowDrag = struct {
+        source: @import("host/session_host.zig").AttachmentTarget,
+        source_window_number: u32,
+        tab_id: @import("host/identity.zig").TabId,
+        group_id: ?u32,
+        hovered_window_number: u32 = 0,
     };
 
     pub fn navFor(app: *App) ?*AppNavHost {
@@ -80,6 +106,169 @@ const ProcessWindows = struct {
         try self.pending.append(std.heap.c_allocator, .{ .source = .{ .window_id = source.window_id, .workspace_id = source.workspace_id }, .connection = connection });
     }
 
+    pub fn queueMoveTabToNewWindow(self: *ProcessWindows, source: *application_host_mod.ApplicationHost, tab_id: @import("host/identity.zig").TabId) !void {
+        try self.pending_transfers.append(std.heap.c_allocator, .{
+            .source = .{ .window_id = source.window_id, .workspace_id = source.workspace_id },
+            .kind = .{ .tab = tab_id },
+            .destination = .{ .new_window = null },
+        });
+        @import("platform/presentation_wakeup.zig").notify();
+    }
+
+    pub fn queueMoveTabToNextWindow(self: *ProcessWindows, source: *application_host_mod.ApplicationHost, tab_id: @import("host/identity.zig").TabId) !void {
+        const dest = self.findOtherWindow(source) orelse return error.NoOtherWindow;
+        try self.pending_transfers.append(std.heap.c_allocator, .{
+            .source = .{ .window_id = source.window_id, .workspace_id = source.workspace_id },
+            .kind = .{ .tab = tab_id },
+            .destination = .{ .existing_window = .{ .target = .{ .window_id = dest.window_id, .workspace_id = dest.workspace_id } } },
+        });
+        @import("platform/presentation_wakeup.zig").notify();
+    }
+
+    pub fn queueMoveGroupToNewWindow(self: *ProcessWindows, source: *application_host_mod.ApplicationHost, group_id: u32) !void {
+        try self.pending_transfers.append(std.heap.c_allocator, .{
+            .source = .{ .window_id = source.window_id, .workspace_id = source.workspace_id },
+            .kind = .{ .group = group_id },
+            .destination = .{ .new_window = null },
+        });
+        @import("platform/presentation_wakeup.zig").notify();
+    }
+
+    pub fn queueMoveGroupToNextWindow(self: *ProcessWindows, source: *application_host_mod.ApplicationHost, group_id: u32) !void {
+        const dest = self.findOtherWindow(source) orelse return error.NoOtherWindow;
+        try self.pending_transfers.append(std.heap.c_allocator, .{
+            .source = .{ .window_id = source.window_id, .workspace_id = source.workspace_id },
+            .kind = .{ .group = group_id },
+            .destination = .{ .existing_window = .{ .target = .{ .window_id = dest.window_id, .workspace_id = dest.workspace_id } } },
+        });
+        @import("platform/presentation_wakeup.zig").notify();
+    }
+
+    fn findOtherWindow(self: *ProcessWindows, source: *application_host_mod.ApplicationHost) ?*application_host_mod.ApplicationHost {
+        for (self.runtime.windows.items) |managed| {
+            const nav = navFor(managed.app) orelse continue;
+            const host = nav.application_host orelse continue;
+            if (host != source and !host.windowClosePending() and !nav.native_close_pending) return host;
+        }
+        return null;
+    }
+
+    fn appForHost(self: *ProcessWindows, host: *application_host_mod.ApplicationHost) ?*App {
+        for (self.runtime.windows.items) |managed| {
+            const nav = navFor(managed.app) orelse continue;
+            if (nav.application_host == host) return managed.app;
+        }
+        return null;
+    }
+
+    fn navForWindowNumber(self: *ProcessWindows, window_number: u32) ?*AppNavHost {
+        if (window_number == 0) return null;
+        for (self.runtime.windows.items) |managed| {
+            if (managed.app.cx.native_window_id == window_number) return navFor(managed.app);
+        }
+        return null;
+    }
+
+    fn clearDragPreview(self: *ProcessWindows, window_number: u32) void {
+        if (self.navForWindowNumber(window_number)) |nav| {
+            if (nav.workspace) |workspace| workspace.clearExternalTabDropPreview();
+        }
+    }
+
+    fn startCrossWindowDrag(
+        self: *ProcessWindows,
+        source_nav: *AppNavHost,
+        tab_id: @import("host/identity.zig").TabId,
+        group_id: ?u32,
+        title: []const u8,
+    ) bool {
+        if (self.active_drag != null) return false;
+        const source_host = source_nav.application_host orelse return false;
+        const source_app = source_nav.app_runtime orelse return false;
+        self.active_drag = .{
+            .source = .{ .window_id = source_host.window_id, .workspace_id = source_host.workspace_id },
+            .source_window_number = source_app.cx.native_window_id,
+            .tab_id = tab_id,
+            .group_id = group_id,
+        };
+        const started = @import("platform/tab_drag.zig").begin(title, onCrossWindowDragMove, onCrossWindowDragEnd, self);
+        if (!started) self.active_drag = null;
+        return started;
+    }
+
+    fn onCrossWindowDragMove(
+        raw: ?*anyopaque,
+        target_window_number: u32,
+        local_x: f32,
+        local_y: f32,
+        _: f32,
+        _: f32,
+    ) callconv(.c) void {
+        const self: *ProcessWindows = @ptrCast(@alignCast(raw orelse return));
+        const drag = &(self.active_drag orelse return);
+        if (drag.hovered_window_number != 0 and drag.hovered_window_number != target_window_number) {
+            self.clearDragPreview(drag.hovered_window_number);
+            drag.hovered_window_number = 0;
+        }
+        if (target_window_number == 0 or target_window_number == drag.source_window_number) return;
+        const dest_nav = self.navForWindowNumber(target_window_number) orelse return;
+        const dest_workspace = dest_nav.workspace orelse return;
+        dest_workspace.showExternalTabDropPreview(.{ .x = local_x, .y = local_y }, drag.group_id != null);
+        drag.hovered_window_number = target_window_number;
+    }
+
+    fn onCrossWindowDragEnd(
+        raw: ?*anyopaque,
+        target_window_number: u32,
+        local_x: f32,
+        local_y: f32,
+        screen_x: f32,
+        screen_y: f32,
+        cancelled: bool,
+    ) callconv(.c) void {
+        const self: *ProcessWindows = @ptrCast(@alignCast(raw orelse return));
+        const drag = self.active_drag orelse return;
+        if (drag.hovered_window_number != 0) self.clearDragPreview(drag.hovered_window_number);
+        self.active_drag = null;
+        if (cancelled) return;
+        if (target_window_number == drag.source_window_number) return;
+        const source_host = self.domain.ownerForTarget(drag.source) orelse return;
+        const source_app = self.appForHost(source_host) orelse return;
+        const source_nav = navFor(source_app) orelse return;
+        const source_workspace = source_nav.workspace orelse return;
+
+        if (target_window_number != 0) {
+            if (self.navForWindowNumber(target_window_number)) |dest_nav| {
+                const dest_host = dest_nav.application_host orelse return;
+                const dest_workspace = dest_nav.workspace orelse return;
+                if (dest_host == source_host) return;
+                const pt: ui.interaction.drag.Point = .{ .x = local_x, .y = local_y };
+                const insert_index = dest_workspace.tabBarInsertIndexAt(pt);
+                const dock = if (insert_index == null) dest_workspace.externalDockTargetAt(pt, drag.group_id != null) else null;
+                self.pending_transfers.append(std.heap.c_allocator, .{
+                    .source = drag.source,
+                    .kind = if (drag.group_id) |gid| .{ .group = gid } else .{ .tab = drag.tab_id },
+                    .destination = .{ .existing_window = .{
+                        .target = .{ .window_id = dest_host.window_id, .workspace_id = dest_host.workspace_id },
+                        .insert_index = insert_index,
+                        .dock = dock,
+                    } },
+                }) catch return;
+                @import("platform/presentation_wakeup.zig").notify();
+                return;
+            }
+        }
+        // Dropped outside all ZeroWork windows: tear off into a new standalone window.
+        if (source_workspace.model.visibleCount() > 1) {
+            self.pending_transfers.append(std.heap.c_allocator, .{
+                .source = drag.source,
+                .kind = if (drag.group_id) |gid| .{ .group = gid } else .{ .tab = drag.tab_id },
+                .destination = .{ .new_window = .{ .x = screen_x, .y = screen_y } },
+            }) catch return;
+            @import("platform/presentation_wakeup.zig").notify();
+        }
+    }
+
     /// Execute between MultiWindowApp ticks: creating a native App while its
     /// windows array is being rendered would invalidate the runtime iterator.
     fn drain(self: *ProcessWindows, registry: *FontRegistry) void {
@@ -91,19 +280,136 @@ const ProcessWindows = struct {
                 applog.warn(.workspace, "new window: {s}", .{@errorName(err)});
             };
         }
+        while (self.pending_transfers.items.len != 0) {
+            const pending = self.pending_transfers.orderedRemove(0);
+            self.executeTransfer(pending, registry) catch |err| {
+                if (self.domain.ownerForTarget(pending.source)) |source| source.workspace.statusFailure(@errorName(err));
+                applog.warn(.workspace, "tab transfer: {s}", .{@errorName(err)});
+            };
+        }
     }
 
-    fn open(self: *ProcessWindows, connection: *const application_host_mod.WindowConnection, registry: *FontRegistry) !void {
+    fn executeTransfer(self: *ProcessWindows, pending: PendingTransfer, registry: *FontRegistry) !void {
+        const source_host = self.domain.ownerForTarget(pending.source) orelse return error.SourceWindowClosed;
+        const source_app = self.appForHost(source_host) orelse return error.SourceWindowClosed;
+        const source_nav = navFor(source_app) orelse return error.SourceWindowClosed;
+        const source_workspace = source_nav.workspace orelse return error.SourceWindowClosed;
+        var created_app: ?*App = null;
+        errdefer if (created_app) |app| {
+            _ = self.runtime.closeWindow(app.windowId());
+        };
+        const dest_app: *App = switch (pending.destination) {
+            .new_window => |pos| blk: {
+                const app = try self.openEmptyWindow(registry);
+                created_app = app;
+                if (pos) |p| _ = @import("platform/tab_drag.zig").setWindowTopLeft(app.cx.native_window_id, p.x, p.y);
+                break :blk app;
+            },
+            .existing_window => |dest| blk: {
+                const host = self.domain.ownerForTarget(dest.target) orelse return error.DestinationWindowClosed;
+                break :blk self.appForHost(host) orelse return error.DestinationWindowClosed;
+            },
+        };
+        const dest_nav = navFor(dest_app) orelse return error.MissingApplicationController;
+        const insert_index: ?usize = switch (pending.destination) {
+            .new_window => null,
+            .existing_window => |dest| dest.insert_index,
+        };
+        const dock: ?ws.Workspace.ExternalDock = switch (pending.destination) {
+            .new_window => null,
+            .existing_window => |dest| dest.dock,
+        };
+        switch (pending.kind) {
+            .tab => |tab_id| {
+                _ = try self.transferSingleTab(source_nav, dest_nav, tab_id, insert_index, dock);
+            },
+            .group => |group_id| {
+                try self.transferGroup(source_nav, dest_nav, group_id, insert_index);
+            },
+        }
+        created_app = null;
+        _ = self.runtime.activateWindow(dest_app.windowId());
+        if (source_workspace.model.visibleCount() == 0 and self.runtime.windows.items.len > 1 and !source_host.windowClosePending() and !source_nav.native_close_pending) {
+            source_nav.native_close_pending = true;
+            source_nav.native_close_started = false;
+            source_app.cx.requestRedraw();
+        }
+    }
+
+    fn transferSingleTab(
+        _: *ProcessWindows,
+        source_nav: *AppNavHost,
+        dest_nav: *AppNavHost,
+        tab_id: @import("host/identity.zig").TabId,
+        insert_index: ?usize,
+        dock: ?ws.Workspace.ExternalDock,
+    ) !struct { tab_id: @import("host/identity.zig").TabId, session_id: u64 } {
+        const source_host = source_nav.application_host orelse return error.SourceWindowClosed;
+        const dest_host = dest_nav.application_host orelse return error.DestinationWindowClosed;
+        const source_workspace = source_nav.workspace orelse return error.SourceWindowClosed;
+        const dest_workspace = dest_nav.workspace orelse return error.DestinationWindowClosed;
+        const index = source_workspace.tabIndexById(tab_id) orelse return error.TabClosed;
+        if (!source_workspace.canTransferTab(index)) return error.ContentTransferUnavailable;
+        const tab = source_workspace.tabs.items[index];
+        const owner = tab.content_owner.session;
+        const new_tab_id = if (tab.plugin_renderer != null) blk: {
+            const pwin = source_nav.plugin_window orelse return error.PluginWindowUnavailable;
+            break :blk try pwin.transferNowAt(owner, dest_host.window_id, insert_index);
+        } else if (tab.local)
+            try source_host.transferLocalTo(dest_host, owner, insert_index)
+        else
+            try source_host.transferSshTo(dest_host, owner, insert_index);
+        if (tab.plugin_renderer == null) {
+            if (process_state.notifications) |nhost| if (dest_nav.plugin_window) |dest_pwin| if (dest_pwin.notification_window) |wid| {
+                nhost.revokeActions(.{ .session = owner });
+                nhost.moveOwner(.{ .session = owner }, wid);
+            };
+        }
+        const mapping = dest_host.findHandle(owner) orelse return error.UnknownSession;
+        if (dock) |target_dock| {
+            dest_workspace.pending_tab_drop = .{ .source = new_tab_id, .target = target_dock.target, .dock = target_dock.dock };
+        }
+        dest_workspace.cx.requestRedraw();
+        return .{ .tab_id = new_tab_id, .session_id = mapping.legacy_id };
+    }
+
+    fn transferGroup(
+        self: *ProcessWindows,
+        source_nav: *AppNavHost,
+        dest_nav: *AppNavHost,
+        group_id: u32,
+        insert_index: ?usize,
+    ) !void {
+        const source_workspace = source_nav.workspace orelse return error.SourceWindowClosed;
+        const dest_workspace = dest_nav.workspace orelse return error.DestinationWindowClosed;
+        if (!source_workspace.canTransferGroup(group_id)) return error.ContentTransferUnavailable;
+        const group = source_nav.roster.findById(group_id) orelse return error.UnknownGroup;
+        const MemberRef = struct { old_session: u64, tab_id: @import("host/identity.zig").TabId };
+        var members: std.ArrayList(MemberRef) = .empty;
+        defer members.deinit(source_nav.allocator);
+        for (group.members.items) |member| {
+            const tab = source_workspace.sessionTab(member.pane_id) orelse return error.TabClosed;
+            try members.append(source_nav.allocator, .{ .old_session = member.pane_id, .tab_id = tab.tab_id });
+        }
+        var snapshot = try source_workspace.captureAndDetachGroupForTransfer(group_id);
+        defer snapshot.deinit(source_nav.allocator);
+        var mapping_list: std.ArrayList(ws.TransferredSessionPair) = .empty;
+        defer mapping_list.deinit(source_nav.allocator);
+        for (members.items) |member| {
+            const moved = try self.transferSingleTab(source_nav, dest_nav, member.tab_id, null, null);
+            try mapping_list.append(source_nav.allocator, .{ .old = member.old_session, .new = moved.session_id });
+        }
+        _ = try dest_workspace.adoptTransferredGroup(&dest_nav.roster, &snapshot, mapping_list.items, insert_index);
+    }
+
+    fn openEmptyWindow(self: *ProcessWindows, registry: *FontRegistry) !*App {
         const app = try self.runtime.createWindowWith(.{
             .io = self.io,
             .font = .{ .fallback_families = @import("platform/ui_fonts.zig").families },
             .window = .{ .width = 1440, .height = 900, .min_width = 860, .min_height = 480, .title = "ZeroWork", .titlebar = .custom_inset, .titlebar_height = shell_styles.layoutMetrics().outer + shell_styles.title_height, .titlebar_drag_right_inset = 150 },
         }, mountUI);
-        // A mounted native window still belongs to this request if later
-        // attachment/factory validation fails. Close it through its owner at
-        // the next runtime boundary instead of leaving an orphan empty view.
         errdefer _ = self.runtime.closeWindow(app.windowId());
-        app.win.setTrafficLightsLayout(shell_styles.layoutMetrics().outer + 15, shell_styles.layoutMetrics().outer + shell_styles.title_height / 2, 13);
+        app.win.setTrafficLightsLayout(shell_styles.layoutMetrics().outer + 14, shell_styles.layoutMetrics().outer + shell_styles.title_height / 2, 12);
         installMonospaceFonts(app);
         app.setFontRegistry(registry);
         if (application_test_mode) try verifyUiFontPaths(app);
@@ -117,11 +423,21 @@ const ProcessWindows = struct {
             return err;
         };
         nav.plugin_window = plugin_window;
+        plugin_window.notes_pref_context = nav;
+        plugin_window.on_open_notes_settings = AppNavHost.openNotesSettings;
+        plugin_window.on_update_notes_pref = AppNavHost.updateNotesPref;
         if (nav.wizard) |wizard| wizard.probe_host = plugin_window.probes.?;
         if (nav.ai) |ai| if (ai.images_view) |view| {
             view.app = app;
         };
         app.setCloseRequestHandler(.{ .context = nav, .request = AppNavHost.nativeCloseRequest, .completed = AppNavHost.nativeCloseCompleted });
+        return app;
+    }
+
+    fn open(self: *ProcessWindows, connection: *const application_host_mod.WindowConnection, registry: *FontRegistry) !void {
+        const app = try self.openEmptyWindow(registry);
+        errdefer _ = self.runtime.closeWindow(app.windowId());
+        const nav: *AppNavHost = @ptrCast(@alignCast(app.cx.root.?.behavior.events.capture_context orelse return error.MissingApplicationController));
         const host = nav.application_host orelse return error.MissingApplicationController;
         _ = host.createWindowConnection(connection) catch |err| {
             host.workspace.statusFailure(@errorName(err));
@@ -445,12 +761,159 @@ const ProcessWindows = struct {
     /// selection while dispatching that native event, before tick renders it.
     fn menuBarAction(raw: *anyopaque, action: u64) callconv(.c) void {
         const self: *ProcessWindows = @ptrCast(@alignCast(raw));
+        if (action == @import("platform/menu_bar.zig").action_toggle_scratchpad) {
+            if (self.scratchpad) |sp| sp.toggle(null);
+            return;
+        }
         if (action >= 3) if (process_state.notifications) |notifications| {
             _ = notifications.activateActivity(action);
         };
         for (self.runtime.windows.items) |*managed| {
             managed.app.cx.requestRedraw();
             managed.force_frame = true;
+        }
+    }
+
+    fn sendCodeToActiveTerminal(raw: *anyopaque, code: []const u8) bool {
+        const self: *ProcessWindows = @ptrCast(@alignCast(raw));
+        if (code.len == 0) return false;
+        const target_app = self.runtime.activeWindow() orelse self.primary orelse return false;
+        const nav = navFor(target_app) orelse return false;
+        const workspace = nav.workspace orelse return false;
+        const tab = if (workspace.foregroundSession()) |sid|
+            workspace.sessionTab(sid)
+        else if (workspace.active_tab) |idx|
+            (if (idx < workspace.tabs.items.len) workspace.tabs.items[idx] else null)
+        else
+            null;
+        const active_tab = tab orelse return false;
+        const terminal = if (active_tab.terminal) |*t| t else return false;
+        if (active_tab.content_owner != .session) return false;
+        terminal.pasteTerminalText(active_tab.content_owner.session, code) catch return false;
+        return true;
+    }
+
+    fn targetHost(self: *ProcessWindows) ?*application_host_mod.ApplicationHost {
+        if (self.runtime.activeWindow()) |active| {
+            if (navFor(active)) |nav| if (nav.application_host) |host| return host;
+        }
+        if (self.primary) |primary| {
+            if (navFor(primary)) |nav| if (nav.application_host) |host| return host;
+        }
+        return null;
+    }
+
+    fn dispatchLaunchIntent(self: *ProcessWindows, intent: @import("host/launch_intent.zig").LaunchIntent) void {
+        const sys = @import("platform/system_integration.zig");
+        switch (intent) {
+            .open_terminal_dir => |dir| {
+                sys.activateApp();
+                if (self.targetHost()) |host| {
+                    _ = host.createLocal(dir) catch |err| {
+                        applog.warn(.app, "open terminal at dir failed: {s}", .{@errorName(err)});
+                        host.workspace.statusFailure("无法在该目录打开终端");
+                    };
+                }
+            },
+            .open_markdown_file => |path| {
+                sys.activateApp();
+                const target_app = self.runtime.activeWindow() orelse self.primary orelse return;
+                const nav = navFor(target_app) orelse return;
+                const host = nav.application_host orelse return;
+                if (self.notes_plugin) |notes_plugin| {
+                    if (nav.notes_float) |notes_float| {
+                        const store = notes_plugin.openStore() catch |err| {
+                            applog.warn(.app, "open notes store failed: {s}", .{@errorName(err)});
+                            host.workspace.statusFailure("无法打开笔记库");
+                            return;
+                        };
+                        const key = store.registerLocalFile(path) catch |err| {
+                            applog.warn(.app, "register local markdown failed: {s}", .{@errorName(err)});
+                            host.workspace.statusFailure("无法打开 Markdown 文档");
+                            return;
+                        };
+                        notes_float.openNoteInTab(host, key) catch |err| {
+                            applog.warn(.app, "open local markdown in notes failed: {s}", .{@errorName(err)});
+                            host.workspace.statusFailure("无法打开 Markdown 文档");
+                        };
+                        return;
+                    }
+                }
+                host.openExternalMarkdown(path) catch |err| {
+                    applog.warn(.app, "open external markdown failed: {s}", .{@errorName(err)});
+                    host.workspace.statusFailure("无法打开 Markdown 文档");
+                };
+            },
+            .open_scratchpad => |slot| {
+                if (self.scratchpad) |sp| sp.toggle(slot);
+            },
+            .clip_to_scratchpad => |text| {
+                if (self.scratchpad) |sp| sp.clipText(text);
+            },
+            .unsupported_file => {
+                sys.activateApp();
+                if (self.targetHost()) |host| {
+                    host.workspace.status("暂不支持直接打开该文件类型");
+                }
+            },
+        }
+    }
+
+    fn drainSystemInputs(self: *ProcessWindows) void {
+        const launch_intent = @import("host/launch_intent.zig");
+        const sys = @import("platform/system_integration.zig");
+        var path_buf: [4096]u8 = undefined;
+        for (self.runtime.windows.items) |managed| {
+            while (managed.app.win.getPendingOpenFile(&path_buf) catch null) |raw_path| {
+                const intent = launch_intent.classifyPath(self.domain.allocator, self.io, raw_path) catch continue;
+                defer intent.deinit(self.domain.allocator);
+                self.dispatchLaunchIntent(intent);
+            }
+        }
+        while (sys.pollEvent(self.domain.allocator) catch null) |event| {
+            defer event.deinit(self.domain.allocator);
+            switch (event.kind) {
+                .open_dir, .open_file => {
+                    const intent = launch_intent.classifyPath(self.domain.allocator, self.io, event.payload) catch continue;
+                    defer intent.deinit(self.domain.allocator);
+                    self.dispatchLaunchIntent(intent);
+                },
+                .open_url => {
+                    const maybe_intent = launch_intent.parseZeroWorkUrl(self.domain.allocator, event.payload) catch continue;
+                    if (maybe_intent) |parsed| {
+                        defer parsed.deinit(self.domain.allocator);
+                        switch (parsed) {
+                            .open_terminal_dir => |raw_dir| {
+                                const canonical = launch_intent.classifyPath(self.domain.allocator, self.io, raw_dir) catch |err| {
+                                    applog.warn(.app, "rejected zerowork://open?cwd=: {s}", .{@errorName(err)});
+                                    continue;
+                                };
+                                defer canonical.deinit(self.domain.allocator);
+                                if (canonical == .open_terminal_dir) {
+                                    self.dispatchLaunchIntent(canonical);
+                                } else {
+                                    applog.warn(.app, "rejected non-directory zerowork://open?cwd=", .{});
+                                }
+                            },
+                            .open_markdown_file => |raw_file| {
+                                const canonical = launch_intent.classifyPath(self.domain.allocator, self.io, raw_file) catch |err| {
+                                    applog.warn(.app, "rejected zerowork://open?file=: {s}", .{@errorName(err)});
+                                    continue;
+                                };
+                                defer canonical.deinit(self.domain.allocator);
+                                self.dispatchLaunchIntent(canonical);
+                            },
+                            else => self.dispatchLaunchIntent(parsed),
+                        }
+                    }
+                },
+                .toggle_scratchpad => {
+                    if (self.scratchpad) |sp| sp.toggle(null);
+                },
+                .clip_scratchpad => {
+                    if (self.scratchpad) |sp| sp.clipText(event.payload);
+                },
+            }
         }
     }
 
@@ -603,6 +1066,7 @@ fn applyResolvedTerminalTypography(terminal: *TerminalViewNode, setting: @import
     var font = try @import("config/appearance_font.zig").resolve(terminal.cx.allocator, registry, .{ .family = setting.font_family, .size = @floatFromInt(setting.font_size), .weight = setting.font_weight });
     defer font.deinit(terminal.cx.allocator);
     try terminal.setTypographyFamily(setting.font_size, setting.line_height, @backingInt(font.actual_weight), font.actual_family, font.family_id);
+    terminal.setFontVerticalMetrics(font.ascent, font.descent);
 }
 fn applyCommandInfoSettings(workspace: *ws.Workspace, global: bool) void {
     for (workspace.tabs.items) |tab| {
@@ -1021,7 +1485,7 @@ const AiHost = struct {
             return self.text[0..self.len];
         }
     };
-    const MessageAction = struct { kind: enum { rewind, edit, save, cancel, fork }, index: usize, conversation: ?u64 = null, submission: ?@import("host/identity.zig").SubmissionId = null };
+    const MessageAction = struct { kind: enum { rewind, edit, save, cancel, fork, regenerate }, index: usize, conversation: ?u64 = null, submission: ?@import("host/identity.zig").SubmissionId = null };
     const ExecutionAction = struct { action: @import("ui/ai_execution_result_view.zig").Action, target: @import("ai/tool_results.zig").ExecutionActionTarget };
     const HistoryMessage = @import("ai/assistant_store.zig").Message;
 
@@ -1814,7 +2278,8 @@ const AiHost = struct {
                 view.confirmation.set(false);
             }
         }
-        const panel_layout = saved.panel_layout orelse @import("ai/assistant_store.zig").PanelLayout.capture(saved.model, self.defaultDockPreference(), false, self.defaultDockWidth());
+        var panel_layout = saved.panel_layout orelse @import("ai/assistant_store.zig").PanelLayout.capture(saved.model, self.defaultDockPreference(), false, self.defaultDockWidth());
+        const had_saved_layout = saved.panel_layout != null;
         self.controller.model = saved.model;
         if (owner_changed) {
             if (keep_pinned) {
@@ -1852,6 +2317,12 @@ const AiHost = struct {
             if (self.history.items.len == 0 and self.last_user_text == null) {
                 const presentation = @import("ai/conversation_presentation.zig");
                 self.history = try presentation.restoreHistory(self.allocator, record.presentation, record.last_turn, record.history.messages);
+            }
+            if (!had_saved_layout) {
+                if (@import("ai/conversation_presentation.zig").restorePanelLayout(self.allocator, record.presentation)) |restored_layout| {
+                    panel_layout = restored_layout;
+                    saved.panel_layout = restored_layout;
+                }
             }
         };
         if (self.feedback) |view| view.clear();
@@ -3202,13 +3673,26 @@ const AiHost = struct {
     fn shortcutAvailable(raw: *anyopaque, conversation: u64, item: ComposerShortcut) bool {
         const self: *AiHost = @ptrCast(@alignCast(raw));
         if (self.display_conversation != conversation or !self.controller.model.visible) return false;
-        const controls = self.composer_controls orelse return false;
-        return controls.canOpen(shortcutKind(item) orelse return false);
+        switch (item) {
+            .new_session => return self.child_identity == null and self.display_owner != null,
+            .compact => return self.execution().thread_state.load(.acquire) == 0 and self.compaction.job == null and self.wire_history.messages.len > 0,
+            .workspace => return if (self.displayedWorkspace()) |visible| visible.editable else false,
+            else => {
+                const controls = self.composer_controls orelse return false;
+                return controls.canOpen(shortcutKind(item) orelse return false);
+            },
+        }
     }
     fn openShortcut(raw: *anyopaque, conversation: u64, item: ComposerShortcut) void {
         if (!shortcutAvailable(raw, conversation, item)) return;
         const self: *AiHost = @ptrCast(@alignCast(raw));
         switch (item) {
+            .new_session => self.newConversation(),
+            .compact => composerAction(self, .{ .owner = self.currentBinding() orelse return, .revision = self.controlsRevision(), .action = .compact_context }) catch |err| self.setFeedback(@errorName(err)),
+            .workspace => {
+                const visible = self.displayedWorkspace() orelse return;
+                workspaceAction(self, visible.ticket, .choose) catch |err| self.setFeedback(@errorName(err));
+            },
             .auto, .swarm, .boost => {
                 const selected: @import("ai/swarm_mode.zig").Mode = switch (item) {
                     .auto => .auto,
@@ -3482,7 +3966,9 @@ const AiHost = struct {
         var owner_label: []const u8 = "当前会话";
         if (self.workspace) |workspace| if (self.display_owner) |owner| switch (owner) {
             .session => |session| {
-                for (workspace.tabs.items) |tab| if (tab.id == session) {
+                if (self.tabForSession(session)) |tab| {
+                    owner_label = tab.titleSlice();
+                } else for (workspace.tabs.items) |tab| if (tab.id == session) {
                     owner_label = tab.titleSlice();
                     break;
                 };
@@ -3672,6 +4158,8 @@ const AiHost = struct {
             const editor = try ui.widgets.Textarea(.{ .value = self.edit_text.?, .rows = 3, .borderless = true }).mountResult(self.conversation_scope.?, cx);
             editor.wrapper.setStyleInline(self.allocator, .{ .width = .{ .px = @max(150, width * 0.65) }, .height = .{ .px = 76 }, .flex_shrink = 0 });
             editor.input.meta.ownership.meta.test_id = "ai.message.edit.input";
+            editor.input.behavior.events.capture_context = self;
+            editor.input.behavior.events.on_event_capture = AiHost.editMessageEvent;
             try bubble.appendChild(self.allocator, editor.wrapper);
         } else {
             const prompt = if (submission != null) ai_attachment_request.displayPrompt(message.text) else message.text;
@@ -3781,11 +4269,11 @@ const AiHost = struct {
                     fact.outputLabel() orelse "", fact.command orelse "",
                     fact.terminal_output,
                 });
-                try self.appendRetainedStep(parent, .{ .title = view.title(step.name), .tool_name = step.name, .tool_arguments = step.command, .projection = fact.statusLabel(), .projection_is_status = true, .detail = std.mem.trim(u8, detail, "\n"), .phase = fact.phase(), .elapsed_ms = fact.elapsed_ms orelse step.elapsedAt(now), .show_elapsed = step.activity_started_ms != null or fact.elapsed_ms != null, .expanded = &step.expanded, .test_id = "ai.step.tool", .on_toggle = on_toggle }, retained);
+                try self.appendRetainedStep(parent, .{ .title = view.title(step.name), .tool_name = step.name, .tool_arguments = step.command, .projection = fact.statusLabel(), .projection_is_status = true, .detail = std.mem.trim(u8, detail, "\n"), .phase = fact.phase(), .tone = fact.tone(), .elapsed_ms = fact.elapsed_ms orelse step.elapsedAt(now), .show_elapsed = step.activity_started_ms != null or fact.elapsed_ms != null, .expanded = &step.expanded, .test_id = "ai.step.tool", .on_toggle = on_toggle }, retained);
                 return true;
             }
             if (record == null and step.phase == .succeeded) {
-                try self.appendRetainedStep(parent, .{ .title = view.title(step.name), .tool_name = step.name, .tool_arguments = step.command, .projection = "执行状态待核实", .projection_is_status = true, .detail = "未保留执行回执，无法确认退出状态或输出。", .phase = .failed, .elapsed_ms = step.elapsedAt(now), .expanded = &step.expanded, .test_id = "ai.step.tool", .on_toggle = on_toggle }, retained);
+                try self.appendRetainedStep(parent, .{ .title = view.title(step.name), .tool_name = step.name, .tool_arguments = step.command, .projection = "执行状态待核实", .projection_is_status = true, .detail = "未保留执行回执，无法确认退出状态或输出。", .phase = .failed, .tone = .warning, .elapsed_ms = step.elapsedAt(now), .expanded = &step.expanded, .test_id = "ai.step.tool", .on_toggle = on_toggle }, retained);
                 return true;
             }
         }
@@ -3793,7 +4281,7 @@ const AiHost = struct {
             const failure = @import("ai/step_failure.zig");
             const description = try failure.describe(self.allocator, step.*);
             defer description.deinit(self.allocator);
-            try self.appendRetainedStep(parent, .{ .title = view.title(step.name), .tool_name = step.name, .projection = description.summary, .projection_is_status = true, .detail = description.detail, .phase = step.phase, .elapsed_ms = 0, .show_elapsed = false, .expanded = &step.expanded, .test_id = "ai.request.unsent", .on_toggle = on_toggle }, retained);
+            try self.appendRetainedStep(parent, .{ .title = view.title(step.name), .tool_name = step.name, .projection = description.summary, .projection_is_status = true, .detail = description.detail, .phase = step.phase, .tone = description.tone, .elapsed_ms = 0, .show_elapsed = false, .expanded = &step.expanded, .test_id = "ai.request.unsent", .on_toggle = on_toggle }, retained);
             return true;
         }
         if (record) |result_record| {
@@ -3836,10 +4324,12 @@ const AiHost = struct {
         turn: *@import("ai/conversation_turn.zig").Turn,
         first: usize,
         end: usize,
+        steps_ptr: usize = 0,
         fn sync(raw: *anyopaque, retained: *@import("ui/ai_timeline_view.zig").View) !void {
             const context: *DetailsContext = @ptrCast(@alignCast(raw));
             const self = context.host;
             const turn = context.turn;
+            context.steps_ptr = if (turn.steps.items.len > 0) @intFromPtr(turn.steps.items.ptr) else 0;
             const previous_scope = self.conversation_scope;
             defer self.conversation_scope = previous_scope;
             const now = turn.displayClock(@intCast(@divTrunc(@import("platform/realtime.zig").monotonicNs(), std.time.ns_per_ms)));
@@ -3985,39 +4475,10 @@ const AiHost = struct {
                         row.fingerprint = fingerprint;
                     }
                 } else {
-                    const summary = groups.summarize(turn, first, end, now);
-                    if (summary.latest) |latest| {
-                        const title = if (latest == .thinking) try self.allocator.dupe(u8, if (latest.thinking.ended_ms == null) "思考中" else "思考") else try @import("ui/ai_tool_titles.zig").action(self.allocator, turn.steps.items[latest.tool].name, turn.steps.items[latest.tool].command);
-                        defer self.allocator.free(title);
-                        const header = @import("ui/ai_tool_header_projection.zig");
-                        const projection = if (summary.thinking_projection) |text| try self.allocator.dupe(u8, text) else if (latest == .tool) projected: {
-                            const step = turn.steps.items[latest.tool];
-                            if (try header.userAnswer(self.allocator, step.name, if (step.phase == .succeeded) step.detail else null)) |answer| break :projected answer;
-                            break :projected if (summary.count == 1) try header.project(self.allocator, step.name, step.command) else try self.allocator.dupe(u8, "");
-                        } else try self.allocator.dupe(u8, "");
-                        defer self.allocator.free(projection);
-                        const execution_status: ?[]const u8 = if ((row.group == null or row.fingerprint != fingerprint) and latest == .tool and summary.thinking_projection == null and (summary.count == 1 or summary.phase == .succeeded)) status: {
-                            const step = turn.steps.items[latest.tool];
-                            if (self.tool_results.findCall(turn.id, step.call_id)) |record| {
-                                if (self.tool_results.executionProjection(record)) |fact| break :status fact.statusLabel();
-                            }
-                            if (@import("ai/execution_result_projection.zig").supports(step.name)) {
-                                var arena = std.heap.ArenaAllocator.init(self.allocator);
-                                defer arena.deinit();
-                                if (try @import("ai/execution_result_projection.zig").fromStep(arena.allocator(), step)) |fact| break :status fact.statusLabel();
-                                if (step.phase == .succeeded) break :status "执行状态待核实";
-                            }
-                            break :status null;
-                        } else null;
-                        const state = groups.find(turn, first).?;
-                        const props: @import("ui/ai_step_group_view.zig").Props = .{ .group = state, .title = title, .projection = projection, .tool_name = if (latest == .tool) turn.steps.items[latest.tool].name else null, .step_count = if (summary.count == 1 and latest == .tool and summary.thinking_projection == null) null else summary.count, .phase = summary.phase, .status = execution_status, .elapsed_ms = summary.elapsed_ms, .live = summary.live, .on_toggle = self.cx.on(@import("ui/ai_timeline_view.zig").View, retained, @import("ui/ai_timeline_view.zig").View.toggled) };
-                        if (row.group == null) {
-                            row.group = try @import("ui/ai_step_group_view.zig").mount(self.cx, row.scope, props);
-                            try row.root.appendChild(self.allocator, row.group.?.root);
-                        } else if (row.fingerprint != fingerprint) try row.group.?.update(props);
+                    const state = groups.find(turn, first);
+                    if (row.group != null and row.fingerprint == fingerprint) {
                         row.root.setDisplay(.flex);
-                        row.fingerprint = fingerprint;
-                        if (state.expanded) {
+                        if (state) |group_state| if (group_state.expanded) {
                             if (row.details == null) {
                                 const body = try retained.body(row, row.group.?.content);
                                 row.body_scope = try row.scope.childScope();
@@ -4027,11 +4488,50 @@ const AiHost = struct {
                                 row.details.?.root.setStyleInline(self.allocator, .{ .gap = 6 });
                             }
                             const details: *DetailsContext = @ptrCast(@alignCast(row.details.?.context));
-                            details.end = end;
-                            try DetailsContext.sync(details, row.details.?);
-                            row.details.?.dirty = false;
-                        }
-                    } else row.root.setDisplay(.none);
+                            const cur_steps_ptr: usize = if (turn.steps.items.len > 0) @intFromPtr(turn.steps.items.ptr) else 0;
+                            if (details.end != end or row.details.?.dirty or details.steps_ptr != cur_steps_ptr) {
+                                details.end = end;
+                                try DetailsContext.sync(details, row.details.?);
+                                row.details.?.dirty = false;
+                            }
+                        };
+                    } else {
+                        const summary = groups.summarize(turn, first, end, now);
+                        if (summary.latest) |latest| {
+                            const title = if (latest == .thinking) try self.allocator.dupe(u8, if (latest.thinking.ended_ms == null) "思考中" else "思考") else try @import("ui/ai_tool_titles.zig").action(self.allocator, turn.steps.items[latest.tool].name, turn.steps.items[latest.tool].command);
+                            defer self.allocator.free(title);
+                            const header = @import("ui/ai_tool_header_projection.zig");
+                            const projection = if (summary.thinking_projection) |text| try self.allocator.dupe(u8, text) else if (latest == .tool) projected: {
+                                const step = turn.steps.items[latest.tool];
+                                if (try header.userAnswer(self.allocator, step.name, if (step.phase == .succeeded) step.detail else null)) |answer| break :projected answer;
+                                break :projected if (summary.count == 1) try header.project(self.allocator, step.name, step.command) else try self.allocator.dupe(u8, "");
+                            } else try self.allocator.dupe(u8, "");
+                            defer self.allocator.free(projection);
+                            const outcome = try groups.resolveOutcome(self.allocator, turn, &self.tool_results, first, end, summary);
+                            const group_state = state.?;
+                            const props: @import("ui/ai_step_group_view.zig").Props = .{ .group = group_state, .title = title, .projection = projection, .tool_name = if (latest == .tool) turn.steps.items[latest.tool].name else null, .step_count = if (summary.count == 1 and latest == .tool and summary.thinking_projection == null) null else summary.count, .phase = outcome.phase, .tone = outcome.tone, .status = outcome.status, .elapsed_ms = summary.elapsed_ms, .live = summary.live, .on_toggle = self.cx.on(@import("ui/ai_timeline_view.zig").View, retained, @import("ui/ai_timeline_view.zig").View.toggled) };
+                            if (row.group == null) {
+                                row.group = try @import("ui/ai_step_group_view.zig").mount(self.cx, row.scope, props);
+                                try row.root.appendChild(self.allocator, row.group.?.root);
+                            } else try row.group.?.update(props);
+                            row.root.setDisplay(.flex);
+                            row.fingerprint = fingerprint;
+                            if (group_state.expanded) {
+                                if (row.details == null) {
+                                    const body = try retained.body(row, row.group.?.content);
+                                    row.body_scope = try row.scope.childScope();
+                                    const details = try row.body_scope.?.createState(DetailsContext, .{ .host = self, .turn = turn, .first = first, .end = end });
+                                    try self.bindTurnPointer(row.body_scope.?, turn, &details.turn);
+                                    row.details = try @import("ui/ai_timeline_view.zig").View.mount(self.cx, row.body_scope.?, body, details, DetailsContext.sync, self.cx.on(AiHost, self, presentationDisclosureChanged));
+                                    row.details.?.root.setStyleInline(self.allocator, .{ .gap = 6 });
+                                }
+                                const details: *DetailsContext = @ptrCast(@alignCast(row.details.?.context));
+                                details.end = end;
+                                try DetailsContext.sync(details, row.details.?);
+                                row.details.?.dirty = false;
+                            }
+                        } else row.root.setDisplay(.none);
+                    }
                 }
                 first = end;
             }
@@ -4186,6 +4686,8 @@ const AiHost = struct {
             try self.messageButton(row, index, .fork, ui.icons.copy, "复制模型正式输出", "ai.turn.copy", true, null);
             try row.appendChild(self.allocator, try status.dot(self.cx));
             try self.messageButton(row, index, .fork, ui.icons.get("git-fork").?, "分叉为新会话，内容截止此回合", "ai.turn.fork", false, null);
+            try row.appendChild(self.allocator, try status.dot(self.cx));
+            try self.messageButton(row, index, .regenerate, ui.icons.get("rotate-ccw") orelse ui.icons.refresh_cw, "重新生成此回合", "ai.turn.regenerate", false, null);
         }
         try parent.appendChild(self.allocator, row);
     }
@@ -4388,6 +4890,41 @@ const AiHost = struct {
                 if (err != error.ResourceCleanupPending and err != error.JournalBusy) return err;
                 self.message_action = action;
                 self.cx.scheduleRedrawAfterNs(16 * std.time.ns_per_ms);
+            },
+            .regenerate => {
+                const owner = self.display_owner orelse return;
+                const draft = try self.attachmentDraft(owner);
+                const images = try self.imageDraft(owner);
+                var next_files = try ai_attachments.Draft.init(self.allocator, owner);
+                defer next_files.deinit();
+                next_files.conversation_id = draft.conversation_id;
+                next_files.epoch = draft.epoch;
+                next_files.next_id = draft.next_id;
+                var next_images = try ai_images.Draft.init(self.allocator, owner);
+                defer next_images.deinit();
+                next_images.conversation_id = images.conversation_id;
+                next_images.epoch = images.epoch;
+                next_images.next_id = images.next_id;
+                if (message.attachments) |*bundle| try next_files.restoreHistory(bundle) else try next_files.clear();
+                if (message.images) |*bundle| try next_images.restoreHistory(bundle) else try next_images.clear();
+                const restored_text = try self.allocator.dupe(u8, message.text);
+                defer self.allocator.free(restored_text);
+                try self.truncateTurns(action.index, null);
+                self.rollback_to_start = self.history.items.len == 0;
+                self.cancelConversationReaders(self.display_conversation orelse return);
+                std.mem.swap(ai_attachments.Draft, draft, &next_files);
+                std.mem.swap(ai_images.Draft, images, &next_images);
+                self.prompt.set(restored_text);
+                self.resetRecall();
+                self.conversation_dirty = true;
+                if (self.attachments_view) |view| try view.update(draft);
+                if (self.images_view) |view| try view.update(images);
+                self.composer_hash = null;
+                self.promptChanged(self.prompt.peek());
+                self.markPresentationChanged(self.display_conversation);
+                self.saveDisplayedPresentation() catch |err| self.setFeedback(@errorName(err));
+                self.sendPrompt();
+                return;
             },
         }
         if (action.kind == .rewind or action.kind == .save) {
@@ -5213,7 +5750,7 @@ const AiHost = struct {
             const state = self.assistant_states.?.find(entry.id) orelse continue;
             entry.owner = if (state.historical_environment and !entry.bound) "历史连接环境" else self.conversationOwnerLabel(state.owner, &recent_owners[recent_slot]);
         }
-        const empty = try Empty.mount(cx, scope, self.welcomeModelState(), .{ .context = self, .logo_texture = self.welcome_logo_texture, .recent = recent[0..recent_count], .session_hooks = .{ .context = self, .select = selectConversation, .request_close = requestConversationClose, .remove = deleteConversation, .act = conversationAction }, .composer_ready = self.display_owner != null, .summarize = emptySummarize, .logs = emptyLogs, .history = emptyHistory, .settings = emptySettings, .ollama = emptyOllama });
+        const empty = try Empty.mount(cx, scope, self.welcomeModelState(), .{ .context = self, .logo_texture = self.welcome_logo_texture, .recent = recent[0..recent_count], .session_kind = self.emptySessionKind(), .session_hooks = .{ .context = self, .select = selectConversation, .request_close = requestConversationClose, .remove = deleteConversation, .act = conversationAction }, .composer_ready = self.display_owner != null, .summarize = emptySummarize, .logs = emptyLogs, .history = emptyHistory, .settings = emptySettings, .ollama = emptyOllama, .retry = emptyRetry });
         try root.appendChild(allocator, empty);
     }
 
@@ -5238,7 +5775,30 @@ const AiHost = struct {
     }
     fn panelCapture(event: ui.events.Event, raw: ?*anyopaque) ui.events.EventResult {
         const self: *AiHost = @ptrCast(@alignCast(raw orelse return .ignored));
-        if (event == .mouse_down) self.dock.pin();
+        switch (event) {
+            .mouse_down => self.dock.pin(),
+            .key_down => |key| {
+                if (self.composer_interaction) |view| if (view.handleKey(key)) return .stop;
+            },
+            else => {},
+        }
+        return .ignored;
+    }
+    fn editMessageEvent(event: ui.events.Event, raw: ?*anyopaque) ui.events.EventResult {
+        const self: *AiHost = @ptrCast(@alignCast(raw orelse return .ignored));
+        const index = self.editing_index orelse return .ignored;
+        if (event != .key_down) return .ignored;
+        const key = event.key_down;
+        if (key.key == .escape) {
+            self.message_action = .{ .kind = .cancel, .index = index, .conversation = self.display_conversation, .submission = self.editing_submission };
+            self.cx.requestRedraw();
+            return .stop;
+        }
+        if (key.key == .@"return" and !key.modifiers.shift and !key.modifiers.super and !key.modifiers.alt and !key.modifiers.ctrl) {
+            self.message_action = .{ .kind = .save, .index = index, .conversation = self.display_conversation, .submission = self.editing_submission };
+            self.cx.requestRedraw();
+            return .stop;
+        }
         return .ignored;
     }
     fn updateDock(self: *AiHost) void {
@@ -5506,7 +6066,10 @@ const AiHost = struct {
         const store = self.assistant_states orelse return;
         const state = store.find(self.display_conversation orelse return) orelse return;
         if (state.child_agent != null) return;
-        state.panel_layout = self.capturePanelLayout();
+        const next = self.capturePanelLayout();
+        const changed = if (state.panel_layout) |prev| !std.meta.eql(prev, next) else true;
+        state.panel_layout = next;
+        if (changed) self.markPresentationChanged(self.display_conversation);
     }
 
     fn restorePanelLayout(self: *AiHost, layout: @import("ai/assistant_store.zig").PanelLayout) void {
@@ -5530,13 +6093,6 @@ const AiHost = struct {
             return;
         };
         _ = self.setDocked(self.defaultDockPreference());
-    }
-
-    fn syncDockButton(self: *AiHost) void {
-        const button = self.dock_button orelse return;
-        const icon = self.dock_icon orelse return;
-        _ = icon.setTint(app_theme.current().fg_2);
-        button.setDisplay(.flex);
     }
 
     fn updatePresentation(self: *AiHost) void {
@@ -5851,6 +6407,357 @@ const AiHost = struct {
         self.execution().inventory_approval.clearConversation(source.conversation);
         if (self.display_conversation == source.id) self.collapse();
     }
+    fn hostHasPendingGroupWork(backend: *const AiHost, group_id: u32, owner: ai_attachments.Owner) bool {
+        for (backend.lifecycle_controllers.items) |controller| {
+            for (controller.prepared.items) |plan| {
+                if (plan.group.id == group_id) return true;
+            }
+        }
+        if (backend.task_finish) |*finish| {
+            for (finish.tasks.items) |task| {
+                if (task.context.binding.eql(owner) and (task.phase == .working or task.phase == .settling or task.phase == .choice or task.phase == .closing or task.pending_control != null or task.takeover_requested or task.stop_sent)) return true;
+            }
+        }
+        return false;
+    }
+
+    fn canDissolveGroup(self: *AiHost, group_id: u32) bool {
+        const owner: ai_attachments.Owner = .{ .group = group_id };
+        if (hostHasPendingGroupWork(self.execution(), group_id, owner)) return false;
+        if (self.shared_service) |shared_host| {
+            for (shared_host.bridges.items) |bridge| {
+                if (bridge.disposed) continue;
+                const backend: *AiHost = @ptrCast(@alignCast(bridge.context));
+                if (hostHasPendingGroupWork(backend, group_id, owner)) return false;
+                for (backend.lifecycle_controllers.items) |controller| {
+                    if (controller.child_group == group_id) {
+                        if (shared_host.service.runnerFor(bridge.agent)) |runner| {
+                            if (runner.thread != null or runner.agent.busy or runner.pending_commit or runner.pending_notify or !runner.saved or runner.agent.current != null) return false;
+                        }
+                        if (backend.thread_state.load(.acquire) == 1) return false;
+                        if (backend.tool_bridge.pending != null or backend.tool_bridge.controller != null or backend.tool_bridge.host_exchange != null or backend.tool_bridge.running != null or backend.tool_bridge.cleanup_clear_pending or backend.tool_bridge.retired.items.len != 0) return false;
+                    }
+                }
+                if (shared_host.service.runnerFor(bridge.agent)) |runner| {
+                    if (runner.agent.owner.eql(owner)) {
+                        if (runner.thread != null or runner.agent.busy or runner.pending_commit or runner.pending_notify or !runner.saved or backend.thread_state.load(.acquire) == 1) return false;
+                        if (backend.tool_bridge.pending != null or backend.tool_bridge.controller != null or backend.tool_bridge.host_exchange != null or backend.tool_bridge.running != null or backend.tool_bridge.cleanup_clear_pending or backend.tool_bridge.retired.items.len != 0) return false;
+                        if (runner.agent.current) |conv_id| {
+                            if (shared_host.service.store.find(conv_id)) |record| {
+                                if (record.ending != null or record.transition != null or record.task_pending or shared_host.service.store.hasBoundChildren(conv_id)) return false;
+                            }
+                        }
+                    }
+                }
+            }
+            for (shared_host.service.store.agents.items) |agent| {
+                if (agent.role == .attached and !agent.closing and agent.owner.eql(owner)) {
+                    if (agent.busy) return false;
+                    if (agent.current) |conv_id| {
+                        if (shared_host.service.store.find(conv_id)) |record| {
+                            if (record.ending != null or record.transition != null or record.task_pending or shared_host.service.store.hasBoundChildren(conv_id)) return false;
+                        }
+                    }
+                }
+            }
+        }
+        if (self.assistant_states) |store| {
+            if (store.active(owner)) |state| {
+                if (state.phase == .running or state.phase == .approval) return false;
+                if (self.compaction.job != null) if (self.compaction.status_identity) |value| if (value.conversation == state.id) return false;
+                if (self.lifecycle_command) |cmd| if (cmd.owner.eql(owner)) return false;
+            }
+        }
+        return true;
+    }
+
+    fn isSubstantialConversation(self: *AiHost, store: *@import("ai/assistant_store.zig").Store, state: *const @import("ai/assistant_store.zig").State, record: ?*const @import("ai/session_lifecycle.zig").Record) bool {
+        const displayed = self.display_conversation == state.id;
+        const history_len = if (displayed) self.history.items.len else state.history.items.len;
+        const wire_len = if (displayed) self.wire_history.messages.len else state.wire_history.messages.len;
+        const last_user = if (displayed) self.last_user_text else state.last_user_text;
+        const draft_text = if (displayed) self.prompt.peek() else (state.draft orelse "");
+        const has_files = if (store.attachmentDraftFor(state.id)) |d| (d.items.items.len != 0 or d.pending.items.len != 0) else false;
+        const has_images = if (store.imageDraftFor(state.id)) |d| d.items.items.len != 0 else false;
+        const has_record = if (record) |r| (r.binding != null or r.history.messages.len != 0 or r.last_turn != 0 or r.workspace.directory != null or (r.draft != null and r.draft.?.len != 0)) else false;
+        return history_len != 0 or wire_len != 0 or (last_user != null and last_user.?.len != 0) or draft_text.len != 0 or has_files or has_images or has_record;
+    }
+
+    fn retireIdleAgentsForOwner(shared_host: *@import("ai/attached_service.zig").Host, owner: ai_attachments.Owner) bool {
+        while (true) {
+            var found: ?@import("host/identity.zig").AgentId = null;
+            for (shared_host.service.store.agents.items) |agent| {
+                if (agent.role == .attached and !agent.closing and agent.owner.eql(owner)) {
+                    if (agent.current != null or agent.busy) return false;
+                    found = agent.id;
+                    break;
+                }
+            }
+            const agent_id = found orelse return true;
+            if (shared_host.service.runnerFor(agent_id)) |runner| {
+                if (runner.controller_busy or runner.thread != null or runner.pending_commit or runner.pending_notify or !runner.saved) return false;
+                shared_host.service.retire(agent_id) catch return false;
+            } else {
+                shared_host.service.store.retire(agent_id) catch return false;
+            }
+            for (shared_host.bridges.items) |*bridge| {
+                if (!bridge.disposed and bridge.agent.eql(agent_id)) {
+                    bridge.destroy(bridge.context);
+                    bridge.disposed = true;
+                }
+            }
+        }
+    }
+
+    fn clearDisplayedEmptyConversation(self: *AiHost) void {
+        self.display_owner = null;
+        self.display_conversation = null;
+        self.prompt.set("");
+        self.controller.stream.clearRetainingCapacity();
+        self.history.clearRetainingCapacity();
+        self.wire_history.deinit();
+        self.wire_history = .{};
+        self.current_turn.deinit(self.allocator);
+        self.current_turn = .{};
+        if (self.last_user_text) |old| self.allocator.free(old);
+        self.last_user_text = null;
+        if (self.last_user_wire) |old| self.allocator.free(old);
+        self.last_user_wire = null;
+        if (self.last_user_attachments) |*old| old.deinit();
+        self.last_user_attachments = null;
+        if (self.last_user_images) |*old| old.deinit();
+        self.last_user_images = null;
+        self.conversation_dirty = true;
+        self.composer_hash = null;
+    }
+
+    fn onGroupDissolved(self: *AiHost, event: ws.DissolveEvent) void {
+        const store = self.assistant_states orelse if (self.shared_service) |shared_host| &shared_host.presentations else return;
+        const group_owner: ai_attachments.Owner = .{ .group = event.group_id };
+        const state_g = store.active(group_owner);
+        const record_g = if (state_g) |s| if (self.shared_service) |shared_host| shared_host.service.store.find(s.conversation_id) else null else null;
+
+        if (state_g == null or !self.isSubstantialConversation(store, state_g.?, record_g)) {
+            if (self.shared_service) |shared_host| _ = retireIdleAgentsForOwner(shared_host, group_owner);
+            if (state_g) |s| {
+                if (self.display_conversation == s.id) self.clearDisplayedEmptyConversation();
+                store.remove(s.id);
+            }
+            return;
+        }
+
+        const sg_id = state_g.?.id;
+        const sg_initial = state_g.?;
+        const target_handle = event.target_session orelse {
+            self.archiveDissolvedGroupConversation(sg_initial, record_g, false);
+            return;
+        };
+        const target_owner: ai_attachments.Owner = .{ .session = @backingInt(target_handle.session_id) };
+        const session_agent_busy = if (self.shared_service) |shared_host| blk: {
+            for (shared_host.service.store.agents.items) |agent| {
+                if (agent.role == .attached and !agent.closing and agent.owner.eql(target_owner) and (agent.current != null or agent.busy)) break :blk true;
+            }
+            break :blk false;
+        } else false;
+        if (session_agent_busy) {
+            self.archiveDissolvedGroupConversation(sg_initial, record_g, true);
+            return;
+        }
+        // Scan all live non-child states on `target_owner` (not only the
+        // selected one): any substantial conversation blocks handoff, while
+        // empty welcome placeholders are cleared before prepareDissolveHandoff.
+        for (store.states.items) |*other| {
+            if (other.child_agent != null or other.closed or other.ended or other.id == sg_id or !other.owner.eql(target_owner)) continue;
+            const other_record = if (self.shared_service) |shared_host| shared_host.service.store.find(other.conversation_id) else null;
+            if (self.isSubstantialConversation(store, other, other_record)) {
+                self.archiveDissolvedGroupConversation(sg_initial, record_g, true);
+                return;
+            }
+        }
+
+        // Remove empty welcome placeholders and idle agents on the target session
+        // before handing the group conversation back to `target_owner`.
+        if (self.shared_service) |shared_host| {
+            if (!retireIdleAgentsForOwner(shared_host, target_owner)) {
+                self.archiveDissolvedGroupConversation(sg_initial, record_g, true);
+                return;
+            }
+        }
+        var state_idx: usize = store.states.items.len;
+        while (state_idx > 0) {
+            state_idx -= 1;
+            const other = &store.states.items[state_idx];
+            if (other.child_agent != null or other.closed or other.ended or other.id == sg_id or !other.owner.eql(target_owner)) continue;
+            const other_id = other.id;
+            if (self.display_conversation == other_id) self.clearDisplayedEmptyConversation();
+            store.remove(other_id);
+        }
+
+        // Re-resolve after `store.remove` shifts `store.states.items`.
+        const sg = store.find(sg_id) orelse return;
+        const displayed = self.display_conversation == sg_id;
+        const plan = store.prepareDissolveHandoff(sg.conversation_id, group_owner, sg.binding_revision, target_owner.session) catch {
+            self.archiveDissolvedGroupConversation(sg, record_g, true);
+            return;
+        };
+        store.commitDissolveHandoff(plan) catch {
+            self.archiveDissolvedGroupConversation(sg, record_g, true);
+            return;
+        };
+
+        var backend: *AiHost = self.execution();
+        if (self.shared_service) |shared_host| {
+            for (shared_host.service.store.agents.items) |agent| {
+                if (agent.role == .attached and !agent.closing and agent.owner.eql(target_owner)) {
+                    if (shared_host.bridgeFor(agent.id)) |bridge| {
+                        backend = @ptrCast(@alignCast(bridge.context));
+                        break;
+                    }
+                }
+            }
+        }
+
+        const next_notice_revision = @import("host/identity.zig").advance(@max(@as(u64, 1), backend.host_notice_revision)) catch backend.host_notice_revision +| 1;
+        const group_name = if (event.group_name.len > 0) event.group_name else "会话组";
+        const session_title = if (event.target_title.len > 0) event.target_title else "当前会话";
+        const notice_text = std.fmt.allocPrint(self.allocator, "会话组「{s}」已解散，当前对话已切换至单会话「{s}」，原组内其他成员已移出范围。", .{ group_name, session_title }) catch null;
+        defer if (notice_text) |t| self.allocator.free(t);
+
+        // Layer 1: persist structured host_context_notice in wire history while
+        // keeping `record_g.historical_messages` at the pre-dissolve boundary.
+        if (notice_text) |text| {
+            const wire_notice = std.json.Stringify.valueAlloc(self.allocator, .{
+                .host_context_change = "group_dissolved",
+                .previous_group_id = event.group_id,
+                .previous_group_name = group_name,
+                .current_binding = "session",
+                .current_session_id = target_owner.session,
+                .current_session_title = session_title,
+                .notice_revision = next_notice_revision,
+                .text = text,
+            }, .{}) catch null;
+            defer if (wire_notice) |w| self.allocator.free(w);
+            if (wire_notice) |w| {
+                if (self.shared_service) |shared_host| if (record_g) |r| if (r.history.messages.len > 0) {
+                    var messages: std.ArrayList(ai_provider.Message) = .empty;
+                    defer messages.deinit(self.allocator);
+                    if (messages.appendSlice(self.allocator, r.history.messages)) |_| {
+                        if (messages.append(self.allocator, .{ .role = .user, .origin = .host_context_notice, .content = w })) |_| {
+                            if (shared_host.service.store.fence(r.id)) |new_fence| {
+                                shared_host.service.store.checkpoint(new_fence, r.last_turn, messages.items, r.recoverable) catch {};
+                            } else |_| {}
+                        } else |_| {}
+                    } else |_| {}
+                };
+                if (store.wireHistoryFor(sg.id, self.display_conversation, &self.wire_history)) |destination| {
+                    if (destination.messages.len > 0) {
+                        var messages: std.ArrayList(ai_provider.Message) = .empty;
+                        defer messages.deinit(self.allocator);
+                        if (messages.appendSlice(self.allocator, destination.messages)) |_| {
+                            if (messages.append(self.allocator, .{ .role = .user, .origin = .host_context_notice, .content = w })) |_| {
+                                if (@import("ai/wire_history.zig").History.copy(self.allocator, messages.items, "")) |next_wire| {
+                                    destination.deinit();
+                                    destination.* = next_wire;
+                                } else |_| {}
+                            } else |_| {}
+                        } else |_| {}
+                    }
+                }
+            }
+
+            // Layer 2: append visible host notice card to the latest turn.
+            const target_turn: ?*@import("ai/conversation_turn.zig").Turn = blk: {
+                const cur = if (displayed) &self.current_turn else &sg.current_turn;
+                const last_user = if (displayed) self.last_user_text else sg.last_user_text;
+                if (cur.id != 0 and (cur.timeline.items.len > 0 or cur.steps.items.len > 0 or cur.prose.items.len > 0 or cur.thinking.items.len > 0 or cur.host_notices.items.len > 0 or last_user != null)) break :blk cur;
+                const history = if (displayed) self.history.items else sg.history.items;
+                var idx = history.len;
+                while (idx > 0) {
+                    idx -= 1;
+                    if (history[idx].turn != null) break :blk &history[idx].turn.?;
+                }
+                break :blk null;
+            };
+            if (target_turn) |turn| {
+                if (self.allocator.dupe(u8, text)) |owned| {
+                    const at_ms: u64 = @intCast(@max(0, @divTrunc(@import("platform/realtime.zig").monotonicNs(), std.time.ns_per_ms)));
+                    turn.appendNotice(self.allocator, .{ .revision = next_notice_revision, .target = target_handle, .execution_id = null, .text = owned }, at_ms) catch {
+                        self.allocator.free(owned);
+                    };
+                    self.markPresentationChanged(sg.id);
+                    sg.presentation_dirty = true;
+                } else |_| {}
+            }
+        }
+
+        // Layer 3 & 4: invalidate route/approvals/caches and prune removed-member attachments.
+        if (backend.tool_bridge.route_broker) |broker| broker.execution_route.revoke();
+        backend.inventory_approval.clearConversation(sg.conversation_id);
+        backend.resource_stamp = null;
+        backend.host_notice_revision = next_notice_revision;
+        if (backend.request_conversation == sg.id) {
+            backend.request_owner = target_owner;
+            backend.request_content_owner = .{ .session = target_handle };
+        }
+        backend.tool_bridge.bindingChanged(target_owner);
+        if (store.attachmentDraftFor(sg.id)) |draft| {
+            var i: usize = draft.items.items.len;
+            while (i > 0) {
+                i -= 1;
+                const item = draft.items.items[i];
+                if (item.reference.content()) |content| {
+                    if (content.source == .remote_file and content.source.remote_file.owner.session_id != target_handle.session_id) {
+                        _ = draft.remove(item.id);
+                    }
+                }
+            }
+        }
+
+        // Layer 5: update displayed owner/bridge and dismiss stale pickers.
+        if (displayed) {
+            self.display_owner = target_owner;
+            _ = self.bindAttached(target_owner) catch {};
+            if (self.remote_picker) |view| view.close();
+            if (self.attachments_view) |view| view.dismiss();
+            if (self.images_view) |view| view.dismiss();
+            if (self.sessions_view) |view| {
+                view.open.set(false);
+                view.history_open.set(false);
+                if (view.pending != null) {
+                    view.pending = null;
+                    view.confirmation.set(false);
+                }
+            }
+            if (self.children_view) |view| {
+                view.open.set(false);
+                view.graph_open.set(false);
+            }
+            if (self.composer_controls) |controls| controls.dismiss();
+            self.conversation_dirty = true;
+            self.composer_hash = null;
+            self.refresh("AI Float");
+        } else {
+            self.conversation_dirty = true;
+            self.composer_hash = null;
+            self.cx.requestRedraw();
+        }
+    }
+
+    fn archiveDissolvedGroupConversation(self: *AiHost, state: *@import("ai/assistant_store.zig").State, record: ?*const @import("ai/session_lifecycle.zig").Record, conflict: bool) void {
+        if (self.shared_service) |shared_host| if (record) |r| if (r.binding != null) {
+            if (shared_host.service.store.fence(r.id)) |ticket| {
+                const op = if (r.ending) |ending| ending.operation else @import("host/identity.zig").HostOperationId.generate();
+                shared_host.service.endConversation(ticket, op) catch {};
+            } else |_| {}
+        };
+        state.ended = true;
+        state.selected = false;
+        state.listed = true;
+        state.phase = .stopped;
+        if (self.display_conversation == state.id) self.clearDisplayedEmptyConversation();
+        if (conflict) if (self.workspace) |workspace| workspace.status("原会话组 AI 对话已归档（目标会话已有独立对话）");
+    }
+
     fn commitTabGrouping(self: *AiHost, plan: @import("ai/tab_grouping.zig").Plan) void {
         const store = if (self.assistant_states) |value| value else return;
         @import("ai/tab_grouping.zig").commit(store, plan, self, stopGroupedSource) catch |err| {
@@ -6694,11 +7601,40 @@ const AiHost = struct {
         self.showConversations();
     }
 
+    fn emptySessionKind(self: *AiHost) @import("ui/ai_empty_view.zig").SessionKind {
+        const owner = self.display_owner orelse return .terminal;
+        return switch (owner) {
+            .group => .group,
+            .session => |session_id| blk: {
+                const tab = self.tabForSession(session_id) orelse break :blk .terminal;
+                if (std.mem.eql(u8, tab.plugin_protocol_id, "notes")) break :blk .notes;
+                if (std.mem.eql(u8, tab.plugin_protocol_id, "web")) break :blk .web;
+                if (std.mem.eql(u8, tab.plugin_protocol_id, "bmc_ikvm")) break :blk .kvm;
+                break :blk .terminal;
+            },
+        };
+    }
+
+    fn emptyRetry(raw: *anyopaque) void {
+        const self: *AiHost = @ptrCast(@alignCast(raw));
+        self.model_discovery.refreshLists();
+        self.composer_hash = null;
+        self.conversation_dirty = true;
+        self.cx.requestRedraw();
+    }
+
     fn emptySummarize(raw: *anyopaque) void {
         const self: *AiHost = @ptrCast(@alignCast(raw));
+        const snippet = switch (self.emptySessionKind()) {
+            .terminal => "请概括终端报错，分析所选文字或最近输出。",
+            .group => "请汇总当前会话组各主机的终端状态与异常输出。",
+            .notes => "请帮我梳理并总结当前打开的笔记要点。",
+            .web => "请结合当前网页内容帮我概括要点并排查问题。",
+            .kvm => "请识别当前 KVM 画面内容并给出诊断建议。",
+        };
         // Append to the current owner's draft; never overwrite existing input.
         const previous = self.prompt.peek();
-        const next = std.fmt.allocPrint(self.allocator, "{s}{s}请概括终端报错，分析所选文字或最近输出。", .{ previous, if (previous.len == 0) "" else "\n" }) catch return;
+        const next = std.fmt.allocPrint(self.allocator, "{s}{s}{s}", .{ previous, if (previous.len == 0) "" else "\n", snippet }) catch return;
         defer self.allocator.free(next);
         self.prompt.set(next);
         self.promptChanged(self.prompt.peek());
@@ -6740,7 +7676,7 @@ const AiHost = struct {
             if (provider.kind != .ollama) continue;
             settings.controller.ai_fields.provider_open.put(self.allocator, index, true) catch return;
             settings.controller.ai_fields.connection_open.put(self.allocator, index, true) catch return;
-            settings.controller.scroll_offsets[5] = 0;
+            settings.controller.scroll_offsets[@import("config/settings_pages.zig").ai_models_index] = 0;
             break;
         };
         self.cx.requestRedraw();
@@ -7063,7 +7999,7 @@ const AiHost = struct {
                 var paths = std.mem.splitScalar(u8, drag.paths, '\n');
                 while (paths.next()) |path| {
                     if (path.len == 0) continue;
-                    self.addImagePath(owner, path) catch |err| {
+                    self.handleDroppedPath(owner, path) catch |err| {
                         self.refresh(@errorName(err));
                         return .stop;
                     };
@@ -7073,6 +8009,37 @@ const AiHost = struct {
             else => {},
         }
         return .ignored;
+    }
+
+    fn isImagePathExtension(path: []const u8) bool {
+        const ext = std.fs.path.extension(path);
+        const exts = [_][]const u8{ ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".heif", ".tiff", ".tif" };
+        for (exts) |candidate| if (std.ascii.eqlIgnoreCase(ext, candidate)) return true;
+        return false;
+    }
+
+    fn handleDroppedPath(self: *AiHost, owner: ai_attachments.Owner, path: []const u8) !void {
+        const stat = std.Io.Dir.cwd().statFile(self.cx.io, path, .{}) catch {
+            return self.addImagePath(owner, path);
+        };
+        if (stat.kind == .directory) {
+            const visible = self.displayedWorkspace() orelse return error.StaleWorkspace;
+            if (!visible.editable) return error.StaleWorkspace;
+            const shared_host = try self.shared();
+            const starting_fence = shared_host.service.store.fence(visible.ticket.conversation) catch |err| switch (err) {
+                error.ConversationNotFound => null,
+                else => return err,
+            };
+            try self.applyWorkspaceSelection(visible.ticket, starting_fence, path);
+            return;
+        }
+        if (isImagePathExtension(path)) {
+            return self.addImagePath(owner, path);
+        }
+        const draft = try self.attachmentDraft(owner);
+        const ticket = try draft.begin();
+        errdefer _ = draft.cancel(ticket);
+        try self.completeLocalText(ticket, null, path);
     }
 
     const AttachedInput = struct {
@@ -7733,7 +8700,7 @@ const AiHost = struct {
         if (history.len == 0 and current == null and record.history.messages.len != 0) return .saved;
         const baseline = if (displayed) self.wire_history.usage else state.wire_history.usage;
         if (state.presentation_revision == 0 and std.meta.eql(record.history.usage, baseline) and record.pending_presentation == null) return .saved;
-        const status = try shared_host.service.store.queuePresentation(record, .{ .content = state.presentation_revision, .context = record.history.revision, .usage = baseline }, history, current, if (displayed) self.controller.stream.cards.items else state.stream.cards.items);
+        const status = try shared_host.service.store.queuePresentationWithLayout(record, .{ .content = state.presentation_revision, .context = record.history.revision, .usage = baseline }, history, current, if (displayed) self.controller.stream.cards.items else state.stream.cards.items, state.panel_layout);
         if (status != .saved) self.cx.scheduleRedrawAfterNs(16 * std.time.ns_per_ms);
         return status;
     }
@@ -8251,10 +9218,12 @@ const AiHost = struct {
             const allowed = self.captureOwnerScope(owner) catch null;
             defer if (allowed) |scope| if (scope.inventory) |ids| self.allocator.free(ids);
             const targets = if (allowed) |scope| scope.memberIds().len else 0;
+            const has_parallel_signal = orchestration.hasSignal(submitted);
+            const workspace_ready = if (shared_host.service.store.find(state.conversation_id)) |record| record.workspace.availability == .ready else false;
             input.auto_parallel = orchestration.decideAuto(submitted, targets, .{
-                .independent_targets = targets >= 2,
-                .within_grant = targets >= 1,
-                .independently_acceptable = targets >= 2 and orchestration.hasSignal(submitted),
+                .independent_targets = targets >= 2 or (workspace_ready and has_parallel_signal),
+                .within_grant = targets >= 1 or workspace_ready,
+                .independently_acceptable = has_parallel_signal and (targets >= 2 or workspace_ready),
             }).upgrade;
         }
         var input_owned = true;
@@ -8664,8 +9633,8 @@ const AiHost = struct {
                 for (@import("ai/host_local_files.zig").contributionsFor(self.workspaceScopeRevision(authority.binding) == null)) |contribution| self.appendLocalContribution(contribution);
                 if (self.workspaceScopeRevision(authority.binding) != null) self.appendLocalContribution(@import("ai/local_file_change_query.zig").contribution);
             }
-            if (capability == .write and (authority.child_origin != null or self.localWriteWorkspaceReady(authority))) {
-                for (@import("ai/host_local_file_mutation.zig").contributionsFor(authority.child_origin == null)) |contribution| self.appendLocalContribution(contribution);
+            if (capability == .write and self.localWriteWorkspaceReady(authority)) {
+                for (@import("ai/host_local_file_mutation.zig").contributionsFor(true)) |contribution| self.appendLocalContribution(contribution);
             }
         }
         if (self.notesQueries()) |queries| {
@@ -9433,8 +10402,27 @@ const AiHost = struct {
             var skill_count: usize = 0;
             var mcp_ids: [16][]const u8 = undefined;
             var mcp_count: usize = 0;
+            const active_skill_mask: ?[]const []const u8 = blk: {
+                if (self_call.request.action != .create) break :blk null;
+                const templates = @import("config/ai_role_templates.zig");
+                const role: templates.Role = if (self_call.request.purpose == .verify or self_call.request.purpose == .challenge) .verifier else switch (self_call.request.role orelse .worker) {
+                    .planner => .planner,
+                    .worker => .worker,
+                    .batch => .batch,
+                };
+                const tmpl = templates.Stored.active(value.request_config.?.value.ai.child_role_templates) orelse break :blk null;
+                break :blk tmpl.skill_ids[@backingInt(role)];
+            };
             if (value.extension_session) |session| {
                 for (session.frozen.skills) |skill| if (skill.enabled and value.extensionAllowed(skill.id, false)) {
+                    if (active_skill_mask) |mask| {
+                        var allowed_by_mask = false;
+                        for (mask) |candidate| if (std.mem.eql(u8, candidate, skill.id)) {
+                            allowed_by_mask = true;
+                            break;
+                        };
+                        if (!allowed_by_mask) continue;
+                    }
                     skill_ids[skill_count] = skill.id;
                     skill_count += 1;
                 };
@@ -9557,10 +10545,10 @@ const AiHost = struct {
     fn dispatchBoardPost(self: *AiHost, bridge: *@import("ui/ai_tools.zig").Bridge, invocation: @import("ai/host_tools.zig").Invocation, allocator: std.mem.Allocator, cancel: ?*ai_provider.CancelToken) !@import("ai/host_tools.zig").Result {
         _ = cancel;
         const board = @import("ai/swarm_board.zig");
-        if (invocation.arguments != .object) return error.InvalidArguments;
-        const to = if (invocation.arguments.object.get("to")) |value| (if (value == .string) value.string else return error.InvalidArguments) else "";
-        const category = if (invocation.arguments.object.get("category")) |value| (if (value == .string) value.string else return error.InvalidArguments) else return error.InvalidArguments;
-        const text = if (invocation.arguments.object.get("text")) |value| (if (value == .string) value.string else return error.InvalidArguments) else return error.InvalidArguments;
+        if (invocation.arguments != .object) return rejectedHostInvocation(invocation, allocator, error.InvalidArguments);
+        const to = if (invocation.arguments.object.get("to")) |value| (if (value == .string) value.string else return rejectedHostInvocation(invocation, allocator, error.InvalidArguments)) else "";
+        const category = if (invocation.arguments.object.get("category")) |value| (if (value == .string) value.string else return rejectedHostInvocation(invocation, allocator, error.InvalidArguments)) else return rejectedHostInvocation(invocation, allocator, error.InvalidArguments);
+        const text = if (invocation.arguments.object.get("text")) |value| (if (value == .string) value.string else return rejectedHostInvocation(invocation, allocator, error.InvalidArguments)) else return rejectedHostInvocation(invocation, allocator, error.InvalidArguments);
         const parsed = board.parse(to, category, text) catch return rejectedHostInvocation(invocation, allocator, error.InvalidArguments);
         const Gate = struct {
             host: *AiHost,
@@ -9684,8 +10672,10 @@ const AiHost = struct {
             .boost => swarm_prompts.deep_lead_prompt,
         } else "";
         const budget = @import("ai/local_text_request.zig");
-        const history = if (self.attached_runner) |runner| if (runner.record) |record| record.history.messages else &.{} else &.{};
-        const reserved_input = budget.draftTokens(draft) +| budget.textTokens(additional_bytes +| orchestration.len) +| (try budget.messageTextTokens(history));
+        // Keep the system prompt skill catalog stable across turns (KV prefix cache stability):
+        // do not shrink the system catalog based on growing draft/history length.
+        _ = draft;
+        const reserved_input = budget.textTokens(additional_bytes +| orchestration.len);
         var base = try prompt.buildWithScopedSkillWindow(allocator, self.request_execution_policy.execution_mode, tools, .{
             .context_mode = ai.child_context_mode,
             .reuse_policy = self.requestChildReuse(),
@@ -9900,10 +10890,9 @@ const AiHost = struct {
             if (invocation.dispatch_fence) |fence| try fence.check();
             if (invocation.authority != .local_files) return error.InvalidHostAuthority;
             const workspace_only = host.workspaceScopeRevision(invocation.context.binding) == null;
-            // A foreground write always stays inside the selected Mac root,
-            // including Local adapter calls with their own terminal fence.
-            // Existing child grants are never enlarged by this selection.
-            const scoped = workspace_only or (mutation != null and invocation.context.child_origin == null);
+            // All local file writes (foreground and delegated child agents)
+            // always stay inside the selected Mac workspace root.
+            const scoped = workspace_only or mutation != null;
             if (self.scoped_workspace) |captured| if (captured != scoped) return error.ScopeChanged;
             if (workspace_only and (invocation.terminal_target != null or
                 (mutation == null and !@import("ai/host_local_files.zig").supports(invocation.tool_id)))) return error.ToolExecutionDenied;
@@ -10137,6 +11126,10 @@ const AiHost = struct {
                 error.InvalidVerification,
                 error.ChallengeReportPending,
                 error.ChildTaskNotFound,
+                error.ChildNotFound,
+                error.LabelAmbiguous,
+                error.DependencyCycle,
+                error.ChildCannotDelegate,
                 error.InvalidArguments,
                 => rejectedHostInvocation(invocation, allocator, err),
                 else => err,
@@ -10157,14 +11150,17 @@ const AiHost = struct {
             var validation: Validate = .{ .host = self, .invocation = invocation };
             try bridge.callController(&validation, Validate.run, cancel);
             if (cancel) |token| if (token.isCancelled()) return error.CancelledBeforeDispatch;
-            const ticket = try self.questionsRef().begin(invocation, allocator);
+            const ticket = self.questionsRef().begin(invocation, allocator) catch |err| switch (err) {
+                error.InvalidUserQuestion, error.UserQuestionBusy, error.UserQuestionLimit => return rejectedHostInvocation(invocation, allocator, err),
+                else => return err,
+            };
             const answer = try self.questionsRef().wait(ticket, cancel);
             try bridge.callController(&validation, Validate.run, cancel);
             return @import("ai/user_interaction.zig").result(invocation, answer, allocator);
         }
         if (self.execution().recording_access) |*access| access.expireIdle();
         if (@import("ai/host_terminal_queries.zig").supports(invocation.tool_id)) {
-            const request = try @import("ai/host_terminal_queries.zig").parse(invocation.tool_id, invocation.arguments);
+            const request = @import("ai/host_terminal_queries.zig").parse(invocation.tool_id, invocation.arguments) catch |err| return rejectedHostInvocation(invocation, allocator, err);
             if (request.source == .recording) {
                 const Validate = struct {
                     host: *AiHost,
@@ -10399,10 +11395,10 @@ const AiHost = struct {
             var prepared = @import("ui/ai_execution_backend.zig").prepare(invocation, allocator) catch |err| return rejectedHostInvocation(invocation, allocator, err);
             defer prepared.deinit();
             const Execution = @import("ai/host_execution.zig");
-            const occupied_policy = try Execution.occupiedPolicy(prepared.invocation.arguments);
-            const target_value = prepared.invocation.arguments.object.get("session_ref") orelse return error.InvalidArguments;
-            if (target_value != .string) return error.InvalidArguments;
-            const target = try @import("ai/host_terminal_queries.zig").resolveSession(invocation.context, target_value.string);
+            const occupied_policy = Execution.occupiedPolicy(prepared.invocation.arguments) catch |err| return rejectedHostInvocation(invocation, allocator, err);
+            const target_value = prepared.invocation.arguments.object.get("session_ref") orelse return rejectedHostInvocation(invocation, allocator, error.InvalidArguments);
+            if (target_value != .string) return rejectedHostInvocation(invocation, allocator, error.InvalidArguments);
+            const target = @import("ai/host_terminal_queries.zig").resolveSession(invocation.context, target_value.string) catch |err| return rejectedHostInvocation(invocation, allocator, err);
             const RoutePreflight = struct {
                 host: *AiHost,
                 invocation: @import("ai/host_tools.zig").Invocation,
@@ -10519,17 +11515,47 @@ const AiHost = struct {
                             continue;
                         }
                         auto_shell_attempts += 1;
-                        const Recovery = struct {
+                        const RecoveryStep = struct {
                             backend: *@import("ui/ai_execution_backend.zig").Context,
                             invocation: @import("ai/host_tools.zig").Invocation,
                             hash: [32]u8,
+                            trigger_attach: bool = true,
+                            ready: bool = false,
                             fn run(context: *anyopaque) !void {
                                 const value: *@This() = @ptrCast(@alignCast(context));
-                                try value.backend.autoRecoverShell(value.invocation, value.hash, 30000);
+                                value.ready = try value.backend.autoRecoverShellStep(value.invocation, value.hash, value.trigger_attach);
                             }
                         };
-                        var recovery: Recovery = .{ .backend = preflight.backend, .invocation = prepared.invocation, .hash = prepared.command_hash };
-                        bridge.callController(&recovery, Recovery.run, cancel) catch |recover_err| return rejectedHostInvocation(invocation, allocator, recover_err);
+                        const deadline = @import("platform/realtime.zig").monotonicNs() + 30_000 * std.time.ns_per_ms;
+                        var step_attempt: u8 = 0;
+                        var recover_failed: ?anyerror = null;
+                        recovery_loop: while (true) {
+                            step_attempt += 1;
+                            if (@import("platform/realtime.zig").monotonicNs() > deadline or step_attempt > 8) {
+                                recover_failed = error.ShellPromptNotObserved;
+                                break;
+                            }
+                            var step: RecoveryStep = .{ .backend = preflight.backend, .invocation = prepared.invocation, .hash = prepared.command_hash, .trigger_attach = true };
+                            bridge.callController(&step, RecoveryStep.run, cancel) catch |recover_err| {
+                                recover_failed = recover_err;
+                                break;
+                            };
+                            if (step.ready) break;
+                            const wait_deadline = @min(@import("platform/realtime.zig").monotonicNs() + 1000 * std.time.ns_per_ms, deadline);
+                            while (@import("platform/realtime.zig").monotonicNs() < wait_deadline) {
+                                @import("ai/retry.zig").wait(40, cancel) catch |wait_err| {
+                                    recover_failed = wait_err;
+                                    break :recovery_loop;
+                                };
+                                step.trigger_attach = false;
+                                bridge.callController(&step, RecoveryStep.run, cancel) catch |recover_err| {
+                                    recover_failed = recover_err;
+                                    break :recovery_loop;
+                                };
+                                if (step.ready) break :recovery_loop;
+                            }
+                        }
+                        if (recover_failed) |recover_err| return rejectedHostInvocation(invocation, allocator, recover_err);
                         continue;
                     }
                 };
@@ -10592,7 +11618,16 @@ const AiHost = struct {
         if ((recover_shell or host_execution.needsInputObservation(failure)) and std.mem.eql(u8, invocation.tool_id, "host.run_in_terminal")) return host_execution.rejectedRun(allocator, invocation, failure);
         const next_tool = if (recover_shell) try @import("ai/plugin_tools.zig").toolHints(allocator, &.{ "host.read_terminal", "host.get_session", "host.attach_shell" }) else null;
         defer if (next_tool) |hint| allocator.free(hint);
-        const body = try std.json.Stringify.valueAlloc(allocator, .{ .error_code = @errorName(failure), .message = @import("ai/step_failure.zig").explanation(@errorName(failure)), .next_tool = next_tool, .side_effect_started = false, .local_released = true, .remote_effect_unknown = false }, .{});
+        const step_failure = @import("ai/step_failure.zig");
+        const body = try std.json.Stringify.valueAlloc(allocator, .{
+            .error_code = @errorName(failure),
+            .message = step_failure.explanation(@errorName(failure)),
+            .next_tool = next_tool,
+            .next_step = step_failure.nextStepHint(invocation.tool_id, @errorName(failure)),
+            .side_effect_started = false,
+            .local_released = true,
+            .remote_effect_unknown = false,
+        }, .{ .emit_null_optional_fields = false });
         errdefer allocator.free(body);
         const blocks = try allocator.alloc(host.Block, 1);
         blocks[0] = .{ .structured = body };
@@ -11564,7 +12599,7 @@ const AiHost = struct {
                 has_child = true;
                 if (!budget.terminal(fact.status)) {
                     all_terminal = false;
-                    if (fact.status == .human_wait) any_human_wait = true else {
+                    if (fact.status == .human_wait) any_human_wait = true else if (fact.status != .queued_dependency) {
                         any_running = true;
                         const stuck = @divTrunc(now -| fact.changed_at_ms, 60000);
                         if (stuck > 0 and stuck > child_stuck_minutes) child_stuck_minutes = @intCast(stuck);
@@ -11697,7 +12732,9 @@ const AiHost = struct {
                 .origin = .host_context_notice,
                 .content = pending.text,
             }, .steer) catch continue;
+            pending.root.lock();
             pending.root.stall_wake_ms = now;
+            pending.root.mutex.unlock();
         }
         // Orphaned children: the old parent task may already be terminal and
         // its runner may be gone. Deliver terminal reports into the parent
@@ -12169,12 +13206,15 @@ const ChildDialog = struct {
         const collapse = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.minus, .icon_size = 14, .a11y_label = "收起子对话", .base_style = @import("ui/ai_assistant_styles.zig").windowControl(), .on_click = cx.on(ChildDialog, self, close) }).mount(scope, cx);
         collapse.meta.ownership.meta.test_id = "ai.child.collapse";
         try heading.appendChild(cx.allocator, collapse);
+        _ = try @import("ui/control_hint.zig").attach(cx, scope, collapse, "收起子对话（保持后台运行）", .{});
         const maximize = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.get("maximize-2").?, .icon_size = 14, .a11y_label = "放大或还原子对话", .base_style = @import("ui/ai_assistant_styles.zig").windowControl(), .on_click = cx.on(ChildDialog, self, toggleMaximize) }).mount(scope, cx);
         maximize.meta.ownership.meta.test_id = "ai.child.maximize";
         try heading.appendChild(cx.allocator, maximize);
-        const close_button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.x, .icon_size = 14, .a11y_label = "关闭子智能体", .base_style = @import("ui/ai_assistant_styles.zig").windowControl(), .on_click = cx.on(ChildDialog, self, close) }).mount(scope, cx);
+        _ = try @import("ui/control_hint.zig").attach(cx, scope, maximize, "放大或还原子对话", .{});
+        const close_button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.x, .icon_size = 14, .a11y_label = "关闭子对话窗口", .base_style = @import("ui/ai_assistant_styles.zig").windowControl(), .on_click = cx.on(ChildDialog, self, close) }).mount(scope, cx);
         close_button.meta.ownership.meta.test_id = "ai.child.close";
         try heading.appendChild(cx.allocator, close_button);
+        _ = try @import("ui/control_hint.zig").attach(cx, scope, close_button, "关闭窗口（子智能体保持后台运行）", .{});
         var parent_text: [192]u8 = undefined;
         self.parent_label = try ui.textStyled(cx, @import("ui/ai_children_styles.zig").secondary, try std.fmt.bufPrint(&parent_text, "父对话 {s} · {s}上下文", .{ std.fmt.bytesToHex(record.child.?.info.owning_parent_conversation.bytes, .lower)[0..8], if (record.child.?.info.context_mode == .inherit) "继承" else "独立" }));
         self.parent_label.setStyleInline(cx.allocator, .{ .width = .fill(), .padding = .{}, .flex_shrink = 0 });
@@ -12745,10 +13785,12 @@ const AppNavHost = struct {
     transfer_anchor: ?*ui.Node = null,
     notification_anchor: ?*ui.Node = null,
     help_overlay: ?*ui.Node = null,
+    help_view: ?*@import("ui/command_help_view.zig").View = null,
     help_open: bool = false,
     help_reveal: @import("ui/layout_motion.zig").Reveal = .{ .enter_ms = 200, .exit_ms = 160, .easing = .cubic_out },
     last_width: f32 = 0,
     last_height: f32 = 0,
+    titlebar_rects_hash: ?u64 = null,
     window_focused: ?bool = null,
     workspace: ?*ws.Workspace = null,
     wizard: ?*wizard_mod.Wizard = null,
@@ -12799,6 +13841,7 @@ const AppNavHost = struct {
     empty_choose_icon: ?*ui.Signal(?ui.SvgAsset) = null,
     empty_has_hosts: ?bool = null,
     host_artwork: [@import("ui/host_os_assets.zig").pixels.len]?u32 = @splat(null),
+    mascot_notes_icon: ?*ui.Node = null,
     empty_logo_texture: ?u32 = null,
     ai_logo_texture: ?u32 = null,
     chrome: struct {
@@ -12884,7 +13927,10 @@ const AppNavHost = struct {
                     defer self.cx.allocator.free(recent);
                     const top = @min(3, recent.len);
                     menu.setSaved(recent[0..top]) catch return;
-                    menu.setAll(recent[top..]) catch return;
+                    var shortcut_buf: [48]u8 = undefined;
+                    const quick_chord = workspace.app_config.keys.get(.quick_connect);
+                    const quick_text = if (quick_chord.key == .unknown) "" else keybindings.chordText(quick_chord, &shortcut_buf) catch "";
+                    menu.setQuickShortcut(quick_text) catch {};
                 }
                 menu.show(anchor) catch |err| applog.warn(.workspace, "session menu: {s}", .{@errorName(err)});
             }
@@ -13020,14 +14066,19 @@ const AppNavHost = struct {
         const index = workspace.active_tab orelse return null;
         const tab = workspace.tabs.items[index];
         if (tab.closing or !std.mem.eql(u8, tab.plugin_protocol_id, @import("plugins/notes/plugin.zig").id)) return null;
+        if (tab.plugin_renderer) |renderer| if (@import("plugins/notes/view.zig").hasNativeFocus(renderer)) return renderer;
         const focused = self.cx.focus_manager.getFocused() orelse return null;
         const in_rail = if (self.workspace_rail_slot) |slot| self.workspace_rail_visible and focused.isDescendantOf(slot) else false;
         if (!in_rail and !@import("ui/floating_input.zig").containsPress(self.cx, tab.root, focused)) return null;
         return tab.plugin_renderer;
     }
 
-    fn syncMascot(self: *AppNavHost) void {
-        const mascot = self.mascot orelse return;
+    fn notesFloatVisible(self: *const AppNavHost) bool {
+        return if (self.notes_float) |notes| notes.isVisible() else false;
+    }
+
+    fn syncMascot(self: *AppNavHost) bool {
+        const mascot = self.mascot orelse return false;
         mascot.setVisible(true);
         var activity: @import("ui/mascot_island.zig").Activity = .{};
         if (self.mist_transfer) |view| activity.transfer_active = view.phase != .idle;
@@ -13051,13 +14102,17 @@ const AppNavHost = struct {
                 if (index < workspace.tabs.items.len) activity.history_available = workspace.tabs.items[index].terminal != null;
             }
         }
+        const changed = !std.meta.eql(mascot.activity, activity);
         mascot.setActivity(activity);
+        return changed;
     }
 
-    fn persistAiDock(raw: *anyopaque, width: f32) void {
+    fn persistAiDock(raw: *anyopaque, extent: f32) void {
         const self: *AppNavHost = @ptrCast(@alignCast(raw));
         const ai = self.ai orelse return;
-        if (ai.dock_slot) |slot| if (slot.isHorizontal()) slot.setWidth(width);
+        if (ai.dock_slot) |slot| {
+            if (slot.isHorizontal()) slot.setWidth(extent) else slot.setHeight(extent);
+        }
         ai.rememberPanelLayout();
     }
 
@@ -13202,6 +14257,35 @@ const AppNavHost = struct {
         };
     }
 
+    fn openNotesSettings(raw: ?*anyopaque) void {
+        const self: *AppNavHost = @ptrCast(@alignCast(raw orelse return));
+        const settings = self.settings orelse return;
+        settings.openSettingsPage(@import("config/settings_pages.zig").notes_index);
+    }
+
+    fn updateNotesPref(raw: ?*anyopaque, update: @import("ui/plugin_window_host.zig").NotesPrefUpdate) void {
+        const self: *AppNavHost = @ptrCast(@alignCast(raw orelse return));
+        const settings = self.settings orelse return;
+        var candidate = settings.runtime.value;
+        switch (update) {
+            .page_width => |w| candidate.notes.page_width = w,
+            .heading_numbering => |n| candidate.notes.heading_numbering = n,
+            .toc_mode => |m| candidate.notes.toc_mode = m,
+        }
+        settings.runtime.save(settings.io, std.Io.Dir.cwd(), candidate) catch |err| {
+            if (self.workspace) |workspace| workspace.statusFailure("笔记设置保存失败");
+            std.log.err("failed to save notes preference: {s}", .{@errorName(err)});
+            return;
+        };
+        if (!settings.controller.model.dirty) {
+            settings.controller.discardLatest(settings.runtime) catch {};
+            if (settings.open) settings.pending_rebuild = true;
+        }
+        _ = app_theme.setNotesPreferences(settings.runtime.value.notes, settings.runtime.value.ui.font_family);
+        if (process_state.windows) |pw| if (pw.scratchpad) |sp| sp.syncTheme();
+        self.cx.requestRedraw();
+    }
+
     fn toggleSidebar(self: *AppNavHost) void {
         if (self.activeWorkspaceRailRenderer()) |renderer| if (renderer.vtable.toggle_workspace_rail) |toggle| {
             toggle(renderer.context);
@@ -13326,6 +14410,13 @@ const AppNavHost = struct {
         return @min(preferred, self.sidebarDockLimit(width));
     }
 
+    fn pluginRailOpen(self: *AppNavHost) bool {
+        if (self.activeWorkspaceRailRenderer()) |renderer| {
+            if (renderer.vtable.workspace_rail_open) |is_open| return is_open(renderer.context);
+        }
+        return self.workspace_rail_visible;
+    }
+
     fn applySidebar(self: *AppNavHost) void {
         const allowed = self.host_sidebar_allowed;
         const hidden = self.quick.sidebar.collapsed or !allowed;
@@ -13337,7 +14428,7 @@ const AppNavHost = struct {
         // Mist chrome keeps its single show/hide control on the fixed title bar;
         // the legacy status-bar capsule would be a second restore entry.
         if (self.mist == null) if (self.collapsed_sidebar) |collapsed| collapsed.setCollapsed(allowed and self.quick.sidebar.collapsed);
-        self.syncRailToggle(!hidden or self.workspace_rail_visible);
+        self.syncRailToggle(!hidden or self.pluginRailOpen());
     }
 
     fn syncColumnMotion(self: *AppNavHost, panel: *ui.Node, reveal: *@import("ui/layout_motion.zig").Reveal, want_open: bool, target_width: f32, snap: bool, grip_opt: ?*ui.Node) bool {
@@ -13423,14 +14514,33 @@ const AppNavHost = struct {
         const help = self.help_overlay orelse return;
         if (help.style.display == .none) self.help_reveal.snap(self.cx, false);
         self.help_open = true;
+        if (self.help_view) |view| view.prepareOpen();
         self.syncHelpOverlay();
         self.cx.requestRedraw();
+    }
+
+    fn closeHelpOverlayRaw(raw: ?*anyopaque) void {
+        const self: *AppNavHost = @ptrCast(@alignCast(raw orelse return));
+        self.closeHelpOverlay();
+    }
+
+    fn adoptHelpCommand(raw: ?*anyopaque, name: []const u8) void {
+        const self: *AppNavHost = @ptrCast(@alignCast(raw orelse return));
+        const workspace = self.workspace orelse return;
+        const active = workspace.active_tab orelse return;
+        if (active >= workspace.tabs.items.len) return;
+        if (workspace.tabs.items[active].terminal) |*terminal| {
+            terminal.adoptCommandText(name, false);
+        }
     }
 
     fn closeHelpOverlay(self: *AppNavHost) void {
         if (!self.help_open and (self.help_overlay == null or self.help_overlay.?.style.display == .none)) return;
         self.help_open = false;
         self.syncHelpOverlay();
+        if (self.workspace) |workspace| if (workspace.active_tab) |active| if (active < workspace.tabs.items.len) {
+            if (workspace.tabs.items[active].terminal) |*terminal| terminal.focus();
+        };
         self.cx.requestRedraw();
     }
 
@@ -13519,8 +14629,17 @@ const AppNavHost = struct {
         node.setImage(.{ .texture_id = self.host_artwork[index].?, .tint = ui.Color.WHITE });
         node.markRenderDirty();
     }
+    fn paintTaggedHostArtwork(self: *AppNavHost, node: *ui.Node, test_id: []const u8) void {
+        if (node.meta.ownership.meta.test_id) |id| if (std.mem.eql(u8, id, test_id)) {
+            self.paintHostArtwork(node);
+            return;
+        };
+        for (node.children.items) |child| self.paintTaggedHostArtwork(child, test_id);
+    }
     fn syncHostArtwork(self: *AppNavHost) void {
         const workspace = self.workspace orelse return;
+        if (workspace.local_host_row) |row| self.paintHostArtwork(row.dot);
+        if (workspace.notes_host_row) |row| self.paintHostArtwork(row.dot);
         for (workspace.host_rows.items) |row| self.paintHostArtwork(row.view.dot);
         for (workspace.tabs.items) |tab| if (tab.solo_header) |header| self.paintHostArtwork(@import("ui/workspace.zig").Workspace.paneLogo(header));
         for (workspace.group_views.items) |view| for (view.panes.items) |pane| {
@@ -13528,9 +14647,17 @@ const AppNavHost = struct {
         };
         for (workspace.tab_nodes.items) |tab| self.paintTabArtwork(tab.type_icon, tab.icon_asset);
         if (self.session_menu) |menu| if (menu.isOpen()) {
+            for (menu.icons) |icon| self.paintHostArtwork(icon);
             for (menu.saved_rows.items) |row| self.paintHostArtwork(row.icon);
-            for (menu.more_rows.items) |row| self.paintHostArtwork(row.icon);
         };
+        if (self.quick_host) |host| if (host.view.isOpen()) {
+            for (host.view.row_icons.items) |icon| self.paintHostArtwork(icon);
+        };
+        if (self.command_palette) |palette| if (palette.isOpen()) {
+            self.paintTaggedHostArtwork(palette.list_node, "command.palette.host.icon");
+        };
+        if (self.notes_float) |notes| if (notes.isVisible()) self.paintHostArtwork(notes.title_icon);
+        if (self.mascot_notes_icon) |icon| self.paintHostArtwork(icon);
     }
 
     fn paintTabArtwork(self: *AppNavHost, node: *ui.Node, asset: ui.SvgAsset) void {
@@ -13583,7 +14710,7 @@ const AppNavHost = struct {
         const self: *AppNavHost = @ptrCast(@alignCast(ctx));
         self.applyHostSidebarGate();
         const workspace_rail_changed = self.syncWorkspaceRail();
-        self.syncMascot();
+        const mascot_changed = self.syncMascot();
         if (self.menu_host) |menu| menu.drainSidebarAction();
         if (self.wizard_host) |host| if (self.workspace) |workspace| {
             if (host.wizard.overlay_session) |owner| {
@@ -13814,7 +14941,7 @@ const AppNavHost = struct {
             }
         };
         if (before != self.quick.sidebar.collapsed) self.applySidebar();
-        self.syncRailToggle(!self.quick.sidebar.collapsed and self.host_sidebar_allowed or self.workspace_rail_visible);
+        self.syncRailToggle((!self.quick.sidebar.collapsed and self.host_sidebar_allowed) or self.pluginRailOpen());
 
         if (self.workspace) |workspace| {
             if (workspace.sidebar_chrome) |sidebar| sidebar.setSearchAvailable(true);
@@ -13914,7 +15041,7 @@ const AppNavHost = struct {
         }
 
         if (comptime @import("builtin").os.tag == .macos) self.syncTitlebarClientRects();
-        return if (before != self.quick.sidebar.collapsed or resize or title_chrome_changed or sidebar_width_changed or notes_layout_changed or workspace_rail_changed) .needs_layout else .done;
+        return if (before != self.quick.sidebar.collapsed or resize or title_chrome_changed or sidebar_width_changed or notes_layout_changed or workspace_rail_changed or mascot_changed) .needs_layout else .done;
     }
 
     fn syncTitlebarClientRects(self: *AppNavHost) void {
@@ -13935,6 +15062,13 @@ const AppNavHost = struct {
             rects[count] = .{ .x = rect.x, .y = rect.y, .width = rect.w, .height = rect.h };
             count += 1;
         }
+        var hash = std.hash.Wyhash.init(count);
+        for (rects[0..count]) |r| {
+            std.hash.autoHash(&hash, .{ @as(u32, @bitCast(r.x)), @as(u32, @bitCast(r.y)), @as(u32, @bitCast(r.width)), @as(u32, @bitCast(r.height)) });
+        }
+        const fingerprint = hash.final();
+        if (self.titlebar_rects_hash == fingerprint) return;
+        self.titlebar_rects_hash = fingerprint;
         app.win.setTitlebarClientRects(rects[0..count]);
     }
 
@@ -14008,9 +15142,15 @@ const AppNavHost = struct {
         switch (event) {
             .double_click => |click| return self.zoomFromTitlebar(click),
             .mouse_down => |mouse| {
-                if (mouse.button == .left) if (self.cx.dispatcher.mouseDownNode()) |target| {
-                    self.dismissTransientSurfaces(target);
-                };
+                if (mouse.button == .left) {
+                    if (self.cx.dispatcher.mouseDownNode()) |target| {
+                        self.dismissTransientSurfaces(target);
+                    }
+                } else if (mouse.button == .right and !self.modalOwnsInput()) {
+                    if (self.cx.hitTest(mouse.x, mouse.y)) |target| {
+                        if (self.notes_float) |notes| notes.dismissOnOutsidePress(target);
+                    }
+                }
                 return .ignored;
             },
             .drag => |drag| return self.localDrag(drag),
@@ -14045,6 +15185,11 @@ const AppNavHost = struct {
                     };
                 }
                 if (self.session_menu) |menu| if (menu.isOpen()) {
+                    if (configured_action == .quick_connect) {
+                        menu.hide();
+                        self.toggleQuickConnect();
+                        return .stop;
+                    }
                     const result = menu.handleKey(key.key);
                     if (result != .ignored) return result;
                     if (key.modifiers.super) return .stop;
@@ -14120,7 +15265,7 @@ const AppNavHost = struct {
                     }
                 }
                 if (!key.modifiers.super) return .ignored;
-                if (configured_action == null and @import("ui/builtin_commands.zig").isPaletteShortcut(key.key, key.modifiers) and !self.focusedTextEditor()) {
+                if (configured_action == null and @import("ui/builtin_commands.zig").isPaletteShortcut(key.key, key.modifiers) and !self.focusedTextEditor() and !self.notesFloatVisible()) {
                     if (self.menu_host) |menu| if (menu.activeTerminal()) |terminal| {
                         if (terminal.openExplicitCommandPalette()) return .stop;
                     };
@@ -14158,7 +15303,7 @@ const AppNavHost = struct {
                         },
                         .quick_connect => {
                             self.toggleQuickConnect();
-                            return .handled;
+                            return .stop;
                         },
                         .sidebar => {
                             // Cmd+B belongs to Note's editor formatting; its
@@ -14194,11 +15339,13 @@ const AppNavHost = struct {
                         },
                         .search => {
                             if (self.focusedNotes() != null) return .ignored;
+                            if (self.notesFloatVisible()) return .stop;
                             if (self.menu_host) |menu| if (menu.activeTerminal()) |terminal| terminal.openSearch();
                             return .handled;
                         },
                         .completion => {
                             if (self.focusedTextEditor()) return .ignored;
+                            if (self.notesFloatVisible()) return .stop;
                             if (self.menu_host) |menu| if (menu.activeTerminal()) |terminal| {
                                 _ = terminal.openCompletion();
                             };
@@ -14219,7 +15366,11 @@ const AppNavHost = struct {
                         },
                         .copy => {
                             // Let the focused notes surface, editor, or message selection handle copy.
-                            if (self.focusedNotes() != null or self.focusedTextEditor() or @import("ui/ai_text_selection.zig").ownsFocus(self.cx)) return .ignored;
+                            if (self.focusedTextEditor() or @import("ui/ai_text_selection.zig").ownsFocus(self.cx)) return .ignored;
+                            if (self.focusedNotes()) |instance| {
+                                return if (@import("plugins/notes/view.zig").usesWebEditor(instance)) .stop else .ignored;
+                            }
+                            if (self.notesFloatVisible()) return .stop;
                             if (self.menu_host) |menu| {
                                 if (menu.activeTerminal()) |terminal| {
                                     if (!terminal.hasSelection()) _ = terminal.pushText("\x03") else menu.runAction(.copy);
@@ -14228,7 +15379,11 @@ const AppNavHost = struct {
                             return .stop;
                         },
                         .paste => {
-                            if (self.focusedNotes() != null or self.focusedTextEditor() or @import("ui/ai_text_selection.zig").ownsFocus(self.cx)) return .ignored;
+                            if (self.focusedTextEditor() or @import("ui/ai_text_selection.zig").ownsFocus(self.cx)) return .ignored;
+                            if (self.focusedNotes()) |instance| {
+                                return if (@import("plugins/notes/view.zig").usesWebEditor(instance)) .stop else .ignored;
+                            }
+                            if (self.notesFloatVisible()) return .stop;
                             if (self.menu_host) |menu| menu.runAction(.paste);
                             return .stop;
                         },
@@ -14360,6 +15515,13 @@ const AppNavHost = struct {
     }
 
     fn cleanup(self: *AppNavHost) void {
+        if (process_state.windows) |process| {
+            if (process.active_drag) |drag| {
+                if (self.app_runtime) |app| if (drag.source_window_number == app.cx.native_window_id) {
+                    @import("platform/tab_drag.zig").cancel();
+                };
+            }
+        }
         if (self.command_theme_preview) |id| self.allocator.free(id);
         if (self.hosts_import_picker) |sheet| sheet.deinit();
         if (self.app_runtime) |app| if (self.ai_logo_texture) |id| app.renderer.image_renderer.unloadTexture(id);
@@ -14423,6 +15585,12 @@ const AppNavHost = struct {
                 return .ignored;
             }
         }
+        if (workspace.notes_float_sidebar) |notes_sidebar| {
+            if (notes_sidebar.isDisplayedInTree() and notes_sidebar.globalRect().contains(drag.x, drag.y)) {
+                self.local_drop = null;
+                return .ignored;
+            }
+        }
         if (drag.kind == .entered or drag.kind == .updated) {
             if (self.local_drop != null) return .ignored;
             const index = workspace.active_tab orelse return .ignored;
@@ -14462,16 +15630,18 @@ const AppNavHost = struct {
 
     fn collectCommands(raw: *anyopaque, collector: *WorkspaceCommands.Collector) !void {
         const self: *AppNavHost = @ptrCast(@alignCast(raw));
+        const session_icon = @import("ui/session_icon.zig");
         if (self.workspace) |workspace| {
             for (workspace.registry.hosts) |host| {
                 var id: [24]u8 = undefined;
+                const os = @import("ui/session_os_cache.zig").load(workspace.allocator, workspace.io, workspace.hosts_path, host);
                 try collector.add(.{
                     .kind = .host,
                     .id = try std.fmt.bufPrint(&id, "{d}", .{@backingInt(host.connection_id)}),
                     .title = host.name,
                     .detail = host.host,
                     .keywords = host.user,
-                    .icon = ui.icons.get("server"),
+                    .icon = session_icon.forHost(workspace.plugins, host.protocolId(), os),
                 });
             }
             for (0..workspace.model.visibleCount()) |ordinal| {
@@ -14488,6 +15658,25 @@ const AppNavHost = struct {
                     .icon = ui.icons.terminal,
                 });
             }
+            if (workspace.active_tab) |active| if (active < workspace.tabs.items.len) {
+                const tab = workspace.tabs.items[active];
+                if (!tab.closing and tab.terminal != null) {
+                    const catalog = @import("ui/command_catalog.zig");
+                    const command_icons = @import("ui/command_icons.zig");
+                    for (catalog.entries) |entry| {
+                        if (tab.local and entry.ssh_only) continue;
+                        try collector.add(.{
+                            .kind = .command,
+                            .id = entry.name,
+                            .title = entry.name,
+                            .detail = entry.paletteDescription(),
+                            .keywords = entry.aliases,
+                            .shortcut = tab.titleSlice(),
+                            .icon = command_icons.forCommand(entry.name),
+                        });
+                    }
+                }
+            };
         }
         if (self.settings) |settings| {
             for (settings.registry.records.items) |record| {
@@ -14501,7 +15690,12 @@ const AppNavHost = struct {
                 try collector.add(.{ .kind = .settings, .id = try std.fmt.bufPrint(&id, "{d}", .{index}), .title = page.name, .keywords = keywords, .icon = ui.icons.settings });
             }
         }
-        try collector.add(.{ .kind = .settings, .id = "local-terminal", .title = "打开本地终端", .keywords = "local terminal shell", .icon = ui.icons.terminal });
+        var quick_shortcut_buf: [48]u8 = undefined;
+        const quick_chord = if (self.workspace) |workspace| workspace.app_config.keys.get(.quick_connect) else (keybindings.Map{}).get(.quick_connect);
+        const quick_shortcut = if (quick_chord.key == .unknown) "" else keybindings.chordText(quick_chord, &quick_shortcut_buf) catch "";
+        try collector.add(.{ .kind = .settings, .id = "quick-connect", .title = "快速连接", .detail = "搜索主机或输入 SSH 地址直接连接", .keywords = "quick connect ssh 快速连接 快捷连接 直连", .shortcut = quick_shortcut, .icon = @import("ui/quick_connect_icon.zig").asset });
+        try collector.add(.{ .kind = .settings, .id = "command-help", .title = "内置指令速查", .keywords = "@help command builtin 帮助 速查", .icon = ui.icons.book_open });
+        try collector.add(.{ .kind = .settings, .id = "local-terminal", .title = "打开本地终端", .keywords = "local terminal shell", .icon = session_icon.resolve(.local) });
         try collector.add(.{ .kind = .settings, .id = "new-connection", .title = "新建连接", .keywords = "new connection", .shortcut = "⌘N", .icon = ui.icons.plus });
         try collector.add(.{ .kind = .settings, .id = "toggle-sidebar", .title = "切换侧栏", .keywords = "toggle sidebar", .shortcut = "⌘B" });
     }
@@ -14528,8 +15722,29 @@ const AppNavHost = struct {
                 workspace.activateTabId(id);
                 if (self.mist) |mist| mist.revealAfterTabSwitch();
             },
+            .command => {
+                const active = workspace.active_tab orelse return;
+                if (active >= workspace.tabs.items.len) return;
+                if (workspace.tabs.items[active].terminal) |*terminal| {
+                    const direct = for ([_][]const u8{
+                        "@help", "@dup", "@pin", "@log", "@reconn", "@route", "@fix",
+                        "@copy", "@note", "@sftp", "@dots", "@ts", "@history",
+                    }) |name| {
+                        if (std.mem.eql(u8, name, item.id)) break true;
+                    } else false;
+                    terminal.adoptCommandText(item.id, direct);
+                }
+            },
             .theme => try selectGlobalTheme(self, item.id),
             .settings => {
+                if (std.mem.eql(u8, item.id, "quick-connect")) {
+                    self.toggleQuickConnect();
+                    return;
+                }
+                if (std.mem.eql(u8, item.id, "command-help")) {
+                    self.openHelpOverlay();
+                    return;
+                }
                 if (std.mem.eql(u8, item.id, "local-terminal")) return workspace.newLocalSession(null);
                 if (std.mem.eql(u8, item.id, "new-connection")) {
                     if (self.wizard) |wizard| wizard.show();
@@ -14580,7 +15795,7 @@ const AppNavHost = struct {
         if (settings.appearance_context.preview_active) settings.setMaterialPreview(false);
         settings.controller.theme_library.open = true;
         settings.appearance_context.library_dismissed = false;
-        settings.selectPage(0);
+        settings.selectPage(@import("config/settings_pages.zig").themes_index);
         settings.pending_rebuild = true;
         self.cx.requestRedraw();
     }
@@ -14645,6 +15860,7 @@ const AppNavHost = struct {
         const texture = if (preview) settings.draft_texture orelse settings.committed_texture else settings.committed_texture;
         const image: ?@import("ui/background_layers.zig").Image = if (texture) |value| .{ .id = value.id, .width = value.width, .height = value.height, .repeating = value.repeating } else null;
         const showing = materials.background.enabled and image != null;
+        const want_vibrancy = !showing and app_theme.surfaceStyle() != .use_theme and !ui.a11y.preferences.increaseContrast();
         _ = app_theme.setMaterialParameters(materials.background.transparency, @floatFromInt(materials.blur_px));
         _ = app_theme.setMaterialVisible(showing);
         if (self.status_theme_view) |view| {
@@ -14662,10 +15878,12 @@ const AppNavHost = struct {
             appearance.density,
         });
         const fingerprint = hash.final();
+        const notes_changed = app_theme.setNotesPreferences(runtime.notes, runtime.ui.font_family);
         const appearance_changed = self.appearance_ui_hash != fingerprint;
         if (appearance_changed) {
             app_theme.selectTokens(visual_record.ui_tokens);
             self.appearance_theme.publish(self.cx, app_theme.widgetTheme(app_theme.currentName()));
+            if (process_state.windows) |pw| if (pw.scratchpad) |sp| sp.syncTheme();
             if (settings.open) settings.pending_rebuild = true;
             self.rethemeChrome();
             if (self.local_status_view) |view| view.retheme();
@@ -14690,9 +15908,14 @@ const AppNavHost = struct {
             }
             if (self.collapsed_sidebar) |collapsed| try collapsed.refresh();
             self.appearance_ui_hash = fingerprint;
-        } else if (window_changed or a11y_changed) {
-            self.appearance_theme.publish(self.cx, app_theme.widgetTheme(app_theme.currentName()));
-            if (self.workspace) |workspace| workspace.repaintTabGlass();
+        } else if (window_changed or a11y_changed or notes_changed) {
+            if (notes_changed) {
+                if (process_state.windows) |pw| if (pw.scratchpad) |sp| sp.syncTheme();
+            }
+            if (window_changed or a11y_changed) {
+                self.appearance_theme.publish(self.cx, app_theme.widgetTheme(app_theme.currentName()));
+                if (self.workspace) |workspace| workspace.repaintTabGlass();
+            }
             self.cx.requestRedraw();
         }
         if (appearance_changed or window_changed or a11y_changed) if (self.ai) |host| if (host.card_box) |card| {
@@ -14709,6 +15932,8 @@ const AppNavHost = struct {
                 if (err != error.WorkerBusy) return err;
             };
         };
+        const vibrant_dark = app_theme.currentName() == .dark;
+        if (self.app_runtime) |app| app.setWindowVibrancy(want_vibrancy, vibrant_dark);
         if (self.background_view) |view| {
             const terminal_active = if (self.workspace) |workspace| active_terminal: {
                 const id = workspace.foregroundSession() orelse break :active_terminal false;
@@ -14717,6 +15942,7 @@ const AppNavHost = struct {
             } else false;
             const wide = if (runtime.ui.use_display_p3 and self.cx.window_display_p3 and terminal_active) visual_record.theme.display_p3 else null;
             view.setTerminalP3Backing(if (wide) |palette| @import("ui/terminal_surface.zig").p3Color(palette.bg, 255) else null);
+            view.setWindowVibrancy(want_vibrancy);
             try view.update(image, materials, self.cx.viewport.width, self.cx.viewport.height);
             if (!view.isCrossfading()) settings.releaseRetiringTexture();
         }
@@ -14735,7 +15961,7 @@ const AppNavHost = struct {
         const app = self.app_runtime orelse return;
         const outer = shell_styles.layoutMetrics().outer;
         app.win.setTitlebarDragHeight(outer + shell_styles.title_height);
-        app.win.setTrafficLightsLayout(outer + 15, outer + shell_styles.title_height / 2, 13);
+        app.win.setTrafficLightsLayout(outer + 14, outer + shell_styles.title_height / 2, 12);
         self.chrome_density = value;
     }
 
@@ -15080,12 +16306,28 @@ const AppNavHost = struct {
 
     fn refreshBroadcastStatus(self: *AppNavHost, controls: *@import("ui/ssh_status_host.zig").Controls) void {
         const workspace = self.workspace orelse return;
+        const BC = @import("ui/broadcast_controller.zig");
+        // Hoist per-group broadcastFacts out of the tabs loop: avoids O(T^2 * B)
+        // heap allocations and repeated capability/projection scans each frame.
+        var cached_facts = std.ArrayList(?[]BC.Fact).empty;
+        defer {
+            for (cached_facts.items) |maybe| if (maybe) |slice| self.allocator.free(slice);
+            cached_facts.deinit(self.allocator);
+        }
+        if (cached_facts.ensureTotalCapacity(self.allocator, self.broadcasts.items.len)) |_| {
+            for (self.broadcasts.items) |approval| {
+                const facts = self.broadcastFacts(approval.group_id) catch null;
+                cached_facts.appendAssumeCapacity(facts);
+            }
+        } else |_| {}
         for (workspace.tabs.items) |tab| {
             var enabled = false;
             if (self.application_host) |application| if (application.ownerForLegacy(tab.id)) |handle| {
-                for (self.broadcasts.items) |approval| {
-                    const facts = self.broadcastFacts(approval.group_id) catch continue;
-                    defer self.allocator.free(facts);
+                for (self.broadcasts.items, 0..) |approval, b_idx| {
+                    const facts = if (b_idx < cached_facts.items.len)
+                        (cached_facts.items[b_idx] orelse continue)
+                    else
+                        continue;
                     if (approval.participates(handle, facts)) {
                         enabled = true;
                         break;
@@ -15100,19 +16342,31 @@ const AppNavHost = struct {
         controls.broadcast_button.behavior.events.on_click = .{ .context = self, .callback = openBroadcastStatus };
         var participants: usize = 0;
         var running = false;
-        if (group_id) |id| if (self.broadcastFor(id)) |approval| if (approval.enabled) {
-            const facts = self.broadcastFacts(id) catch return;
-            defer self.allocator.free(facts);
-            participants = approval.participantCount(facts);
-            running = participants > 0;
-        };
+        var active_group_facts: ?[]BC.Fact = null;
+        if (group_id) |id| {
+            for (self.broadcasts.items, 0..) |*approval, b_idx| {
+                if (approval.group_id == id) {
+                    active_group_facts = if (b_idx < cached_facts.items.len) cached_facts.items[b_idx] else null;
+                    if (approval.enabled) {
+                        if (active_group_facts) |facts| {
+                            participants = approval.participantCount(facts);
+                            running = participants > 0;
+                        }
+                    }
+                    break;
+                }
+            }
+        }
         controls.setBroadcastState(self.cx, running, participants) catch {};
         if (self.broadcast_view) |view| if (view.open.peek()) {
             if (group_id) |id| {
                 if (self.broadcastFor(id)) |approval| {
-                    const facts = self.broadcastFacts(id) catch return;
-                    defer self.allocator.free(facts);
-                    self.showBroadcast(approval, facts);
+                    if (active_group_facts) |facts| {
+                        self.showBroadcast(approval, facts);
+                    } else if (self.broadcastFacts(id)) |facts| {
+                        defer self.allocator.free(facts);
+                        self.showBroadcast(approval, facts);
+                    } else |_| return;
                 }
             } else view.dismiss();
         };
@@ -15422,6 +16676,58 @@ const AppNavHost = struct {
         workspace.group_action_context = self;
         workspace.group_action = groupWorkspaceAction;
         workspace.ai_grouping_bridge = .{ .context = self, .prepare = prepareTabGrouping, .commit = commitTabGrouping, .capture = captureTabGrouping, .settle = settleTabGrouping, .release = releaseTabGrouping };
+        workspace.dissolve_bridge = .{ .context = self, .can_dissolve = canDissolveGroup, .on_dissolve = onGroupDissolved };
+        workspace.group_transfer_bridge = .{
+            .context = self,
+            .has_other_window = groupHasOtherWindow,
+            .move_to_new_window = groupMoveToNewWindow,
+            .move_to_other_window = groupMoveToOtherWindow,
+        };
+        workspace.cross_window_drag_bridge = .{
+            .context = self,
+            .start = startCrossWindowTabDrag,
+        };
+    }
+    fn groupHasOtherWindow(raw: ?*anyopaque) bool {
+        const self: *AppNavHost = @ptrCast(@alignCast(raw orelse return false));
+        const process = process_state.windows orelse return false;
+        const source = self.application_host orelse return false;
+        return process.findOtherWindow(source) != null;
+    }
+    fn groupMoveToNewWindow(raw: ?*anyopaque, group_id: u32) void {
+        const self: *AppNavHost = @ptrCast(@alignCast(raw orelse return));
+        const process = process_state.windows orelse return;
+        const source = self.application_host orelse return;
+        process.queueMoveGroupToNewWindow(source, group_id) catch |err| {
+            if (self.workspace) |workspace| workspace.statusFailure(@errorName(err));
+        };
+    }
+    fn groupMoveToOtherWindow(raw: ?*anyopaque, group_id: u32, _: *ui.Node) void {
+        const self: *AppNavHost = @ptrCast(@alignCast(raw orelse return));
+        const process = process_state.windows orelse return;
+        const source = self.application_host orelse return;
+        process.queueMoveGroupToNextWindow(source, group_id) catch |err| {
+            if (self.workspace) |workspace| workspace.statusFailure(@errorName(err));
+        };
+    }
+    fn startCrossWindowTabDrag(raw: ?*anyopaque, tab_id: @import("host/identity.zig").TabId, group_id: ?u32, title: []const u8) bool {
+        const self: *AppNavHost = @ptrCast(@alignCast(raw orelse return false));
+        const process = process_state.windows orelse return false;
+        return process.startCrossWindowDrag(self, tab_id, group_id, title);
+    }
+    fn canDissolveGroup(raw: ?*anyopaque, group_id: u32) bool {
+        const self: *AppNavHost = @ptrCast(@alignCast(raw orelse return true));
+        if (self.application_host) |app| if (app.groupHasActiveLifecycle(group_id)) return false;
+        if (self.ai) |ai| if (!ai.canDissolveGroup(group_id)) return false;
+        return true;
+    }
+    fn onGroupDissolved(raw: ?*anyopaque, event: ws.DissolveEvent) void {
+        const self: *AppNavHost = @ptrCast(@alignCast(raw orelse return));
+        self.stopBroadcast(event.group_id);
+        if (self.connection_details_host) |details| {
+            if (details.group_mode and details.group_id == event.group_id) details.group.dismiss();
+        }
+        if (self.ai) |ai| ai.onGroupDissolved(event);
     }
     fn captureTabGrouping(raw: *anyopaque, source: @import("host/identity.zig").SessionHandle, target: ?@import("host/identity.zig").SessionHandle) !@import("ai/tab_grouping.zig").Settlement {
         const self: *AppNavHost = @ptrCast(@alignCast(raw));
@@ -15537,12 +16843,125 @@ const AppNavHost = struct {
             try names.append(a, "本地终端");
             for (workspace.registry.hosts) |host| try names.append(a, host.name);
             try names.append(a, "--pick");
+        } else if (std.mem.eql(u8, command, "@split")) {
+            try names.append(a, "本地终端");
+            for (workspace.registry.hosts) |host| if (std.mem.eql(u8, host.protocolId(), "ssh")) try names.append(a, host.name);
+            try names.appendSlice(a, &.{ "-v", "-h" });
+        } else if (std.mem.eql(u8, command, "@web")) {
+            for (workspace.registry.hosts) |host| if (std.mem.eql(u8, host.protocolId(), "web")) try names.append(a, host.name);
+        } else if (std.mem.eql(u8, command, "@sftp")) {
+            for (workspace.registry.hosts) |host| if (std.mem.eql(u8, host.protocolId(), "sftp")) try names.append(a, host.name);
         } else if (std.mem.eql(u8, command, "@grp")) {
             try names.appendSlice(a, &.{ "off", "leave" });
             for (self.roster.groups.items) |group| try names.append(a, group.name);
         }
         return names.toOwnedSlice(a);
     }
+
+    fn builtinCommandStatus(raw: ?*anyopaque, origin: *const TerminalViewNode, cmd: []const u8, buf: []u8) ?[]const u8 {
+        const self: *AppNavHost = @ptrCast(@alignCast(raw orelse return null));
+        const workspace = self.workspace orelse return null;
+        var tab_opt: ?*ws.SessionTab = null;
+        for (workspace.tabs.items) |tab| {
+            if (tab.terminal != null and &tab.terminal.? == origin) {
+                tab_opt = tab;
+                break;
+            }
+        }
+        const tab = tab_opt orelse return null;
+        if (std.mem.eql(u8, cmd, "@socks") or std.mem.eql(u8, cmd, "@fwd")) {
+            if (self.socks_host) |socks| if (socks.hasLive(tab.id)) {
+                if (socks.currentForwarding()) |summary| if (summary.active) {
+                    return std.fmt.bufPrint(buf, "运行中", .{}) catch null;
+                };
+                return std.fmt.bufPrint(buf, "运行中", .{}) catch null;
+            };
+            return null;
+        }
+        if (std.mem.eql(u8, cmd, "@sync")) {
+            if (origin.local_state.broadcast) return std.fmt.bufPrint(buf, "广播中", .{}) catch null;
+            return null;
+        }
+        if (std.mem.eql(u8, cmd, "@grp")) {
+            for (self.roster.groups.items) |group| if (group.contains(tab.id)) {
+                return std.fmt.bufPrint(buf, "{s}", .{group.name}) catch null;
+            };
+            return null;
+        }
+        if (std.mem.eql(u8, cmd, "@pin")) {
+            for (self.roster.groups.items) |group| if (group.pinned_pane == tab.id) {
+                return std.fmt.bufPrint(buf, "已置顶", .{}) catch null;
+            };
+            return null;
+        }
+        if (std.mem.eql(u8, cmd, "@ts")) {
+            if (origin.local_state.timestamp_gutter) return std.fmt.bufPrint(buf, "已开启", .{}) catch null;
+            return null;
+        }
+        if (std.mem.eql(u8, cmd, "@notify")) {
+            if (origin.notify_threshold_ms) |ms| {
+                if (ms == 0) return std.fmt.bufPrint(buf, "单次", .{}) catch null;
+                return std.fmt.bufPrint(buf, ">{d}s", .{@divTrunc(ms, 1000)}) catch null;
+            }
+            return null;
+        }
+        return null;
+    }
+
+    fn builtinThemeCard(raw: ?*anyopaque, cx: *ui.Cx, id: []const u8) !*ui.Node {
+        return commandThemeCard(raw orelse return error.NoWorkspace, cx, id);
+    }
+
+    fn builtinPreviewTheme(raw: ?*anyopaque, id: ?[]const u8) void {
+        previewCommandTheme(raw orelse return, id);
+    }
+
+    fn builtinCurrentTheme(raw: ?*anyopaque) ?[]const u8 {
+        const self: *AppNavHost = @ptrCast(@alignCast(raw orelse return null));
+        const settings = self.settings orelse return null;
+        return settings.runtime.value.ui.theme;
+    }
+
+    fn builtinHostDetail(raw: ?*anyopaque, name: []const u8, buf: []u8) ?[]const u8 {
+        const self: *AppNavHost = @ptrCast(@alignCast(raw orelse return null));
+        if (std.mem.eql(u8, name, "本地终端") or std.ascii.eqlIgnoreCase(name, "local")) {
+            return std.fmt.bufPrint(buf, "本地 Shell", .{}) catch null;
+        }
+        if (std.mem.eql(u8, name, "--pick")) return std.fmt.bufPrint(buf, "打开选择菜单", .{}) catch null;
+        if (std.mem.eql(u8, name, "-v")) return std.fmt.bufPrint(buf, "上下分栏", .{}) catch null;
+        if (std.mem.eql(u8, name, "-h")) return std.fmt.bufPrint(buf, "左右分栏", .{}) catch null;
+        const workspace = self.workspace orelse return null;
+        for (workspace.registry.hosts) |host| {
+            if (!std.mem.eql(u8, host.name, name)) continue;
+            if (host.user.len > 0 and host.host.len > 0) {
+                return std.fmt.bufPrint(buf, "{s}@{s}", .{ host.user, host.host }) catch null;
+            }
+            if (host.host.len > 0) return std.fmt.bufPrint(buf, "{s}", .{host.host}) catch null;
+            return std.fmt.bufPrint(buf, "{s}", .{host.protocolId()}) catch null;
+        }
+        return null;
+    }
+
+    fn builtinCommandNotify(raw: ?*anyopaque, origin: *TerminalViewNode, command: []const u8, elapsed_sec: u64, exit_code: i32) void {
+        _ = origin;
+        const self: *AppNavHost = @ptrCast(@alignCast(raw orelse return));
+        const workspace = self.workspace orelse return;
+        var summary_buf: [256]u8 = undefined;
+        const cmd_preview = if (command.len > 48) command[0..48] else command;
+        const summary = if (exit_code == 0)
+            std.fmt.bufPrint(&summary_buf, "命令完成 ({d}s)：{s}", .{ elapsed_sec, cmd_preview }) catch "命令已完成"
+        else
+            std.fmt.bufPrint(&summary_buf, "命令失败 (exit {d}, {d}s)：{s}", .{ exit_code, elapsed_sec, cmd_preview }) catch "命令执行失败";
+        workspace.status(summary);
+        if (process_state.notifications) |notifications| {
+            const window_id = if (self.settings) |s| s.notification_window else null;
+            if (window_id) |wid| {
+                const title = if (exit_code == 0) "终端命令已完成" else "终端命令执行失败";
+                notifications.publishWindowAdvisory(wid, title, summary) catch {};
+            }
+        }
+    }
+
     fn onLocalCommandFrom(raw: ?*anyopaque, origin: *TerminalViewNode, text: []const u8, executed: bool) void {
         const self: *AppNavHost = @ptrCast(@alignCast(raw orelse return));
         const workspace = self.workspace orelse return;
@@ -15551,7 +16970,7 @@ const AppNavHost = struct {
         const command_id = origin.active_command_record;
         const parsed = @import("ui/builtin_commands.zig").parse(text);
         const creates = switch (parsed) {
-            .new_session, .duplicate => true,
+            .new_session, .duplicate, .split => true,
             else => false,
         };
         if (creates and owner != null and command_id != null) self.pending_command_creations.ensureUnusedCapacity(self.allocator, 1) catch {
@@ -15567,7 +16986,10 @@ const AppNavHost = struct {
             onLocalCommand(raw, text, executed);
             if (!executed) return;
             if (parsed == .new_session and parsed.new_session.len > 0 and application.sessions.sessions.items.len == before) return;
-            if (parsed == .upload or parsed == .download or parsed == .ai or parsed == .command_history or parsed == .sync) return;
+            switch (parsed) {
+                .upload, .download, .ai, .command_history, .sync, .help, .sftp, .note, .fix, .copy, .reconnect, .color, .export_log, .forward, .web, .route => return,
+                else => {},
+            }
             if (owner) |source| if (command_id) |id| {
                 if (creates and application.sessions.sessions.items.len > before) {
                     const created = application.sessions.sessions.items[before].handle;
@@ -15582,6 +17004,7 @@ const AppNavHost = struct {
                         .sync => "已更新本会话广播状态",
                         .theme => |name| if (name == null) "已打开主题选择器" else "已应用主题选择",
                         .socks => "已提交 SOCKS5 转发请求",
+                        .split => "已拆分终端分栏",
                         else => "内置指令已执行",
                     });
                 }
@@ -15655,11 +17078,26 @@ const AppNavHost = struct {
                 if (enabled) |show| history.show(show) else history.toggle();
                 self.commandSuccess(if (history.mode == .closed) "已隐藏命令历史" else "已打开命令历史");
             },
-            .help => {
-                if (workspace.command_output != null) {
+            .help => |maybe_query| {
+                if (maybe_query) |query| {
+                    if (std.ascii.eqlIgnoreCase(query, "ui") or std.ascii.eqlIgnoreCase(query, "--ui") or std.ascii.eqlIgnoreCase(query, "card")) {
+                        if (self.help_overlay != null) {
+                            self.cx.dispatcher.cancelScrollGesture();
+                            self.openHelpOverlay();
+                            self.commandSuccess("已打开内置指令速查卡");
+                        } else self.commandFailure("内置指令速查卡暂不可用");
+                    } else {
+                        var buffer: [1024]u8 = undefined;
+                        if (@import("ui/builtin_dispatch.zig").formatCommandHelp(query, &buffer) catch null) |detail| {
+                            self.commandSuccess(detail);
+                        } else {
+                            self.commandFailure("未找到该内置指令，可输入 @help 查看全部指令");
+                        }
+                    }
+                } else if (workspace.command_output != null) {
                     var buffer: [4096]u8 = undefined;
                     const help = @import("ui/builtin_dispatch.zig").formatHelp(self.allocator, &buffer) catch |err| {
-                        workspace.statusFailure(@errorName(err));
+                        self.commandFailure(@errorName(err));
                         return;
                     };
                     self.commandSuccess(help);
@@ -15667,6 +17105,328 @@ const AppNavHost = struct {
                     self.cx.dispatcher.cancelScrollGesture();
                     self.openHelpOverlay();
                 } else workspace.status("内置指令帮助暂不可用");
+            },
+            .sftp => |maybe_target| {
+                if (workspace.tabs.items[active].local) {
+                    self.commandFailure("@sftp 仅适用于远端连接会话");
+                    return;
+                }
+                if (maybe_target) |target| if (target.len > 0) {
+                    for (workspace.registry.hosts, 0..) |host, index| {
+                        if (std.mem.eql(u8, host.protocolId(), "sftp") and std.mem.eql(u8, host.name, target)) {
+                            workspace.openSession(index) catch |err| {
+                                self.commandFailure(@errorName(err));
+                                return;
+                            };
+                            self.commandSuccess("已打开 SFTP 文件会话");
+                            return;
+                        }
+                    }
+                };
+                // Match an existing open SFTP session or a saved SFTP host for the current server.
+                const current_host = if (workspace.tabs.items[active].host_snapshot) |saved| saved.value.host else "";
+                if (current_host.len > 0) {
+                    for (workspace.registry.hosts, 0..) |host, index| {
+                        if (std.mem.eql(u8, host.protocolId(), "sftp") and std.mem.eql(u8, host.host, current_host)) {
+                            workspace.openSession(index) catch |err| {
+                                self.commandFailure(@errorName(err));
+                                return;
+                            };
+                            self.commandSuccess("已打开当前主机的 SFTP 会话");
+                            return;
+                        }
+                    }
+                }
+                if (self.transfer_host) |transfer| {
+                    var found_sftp = false;
+                    for (workspace.tabs.items, 0..) |tab, idx| {
+                        if (tab.closing or tab.archived) continue;
+                        const proto = if (tab.plugin_protocol_id.len > 0) tab.plugin_protocol_id else if (tab.host_snapshot) |saved| saved.value.protocolId() else "";
+                        if (std.mem.eql(u8, proto, "sftp")) {
+                            workspace.selectTab(idx);
+                            found_sftp = true;
+                            break;
+                        }
+                    }
+                    if (found_sftp) {
+                        self.commandSuccess("已切换到已打开的 SFTP 会话");
+                    } else {
+                        transfer.showExistingSftp();
+                        self.commandSuccess("尚未打开 SFTP，请从已保存的 SFTP 连接进入或使用 @up / @dl");
+                    }
+                } else self.commandFailure("SFTP 功能暂不可用");
+            },
+            .note => |action| switch (action) {
+                .toggle => {
+                    toggleNotesFloat(self);
+                    self.commandSuccess("已切换浮层笔记");
+                },
+                .search => |query| {
+                    if (self.notes_float) |notes| if (self.application_host) |host| {
+                        if (!notes.want_visible) notes.toggle(host) catch |err| {
+                            self.commandFailure(@errorName(err));
+                            return;
+                        };
+                    };
+                    var msg: [192]u8 = undefined;
+                    self.commandSuccess(std.fmt.bufPrint(&msg, "已打开笔记面板（检索词：{s}）", .{query}) catch "已打开笔记面板");
+                },
+                .save => |title| {
+                    const terminal = if (workspace.tabs.items[active].terminal) |*t| t else {
+                        self.commandFailure("当前页签不支持摘录终端输出");
+                        return;
+                    };
+                    var extracted = (terminal.extractLastCommandText(.all, self.allocator) catch |err| {
+                        self.commandFailure(@errorName(err));
+                        return;
+                    }) orelse {
+                        self.commandFailure("当前终端暂无可摘录的命令输出");
+                        return;
+                    };
+                    defer extracted.deinit(self.allocator);
+                    const heading = if (title.len > 0) title else workspace.tabs.items[active].titleSlice();
+                    const markdown = std.fmt.allocPrint(self.allocator, "## {s}\n\n```text\n{s}\n```\n", .{
+                        if (heading.len > 0) heading else "终端摘录",
+                        extracted.text,
+                    }) catch {
+                        self.commandFailure("无法生成 Markdown 摘录");
+                        return;
+                    };
+                    defer self.allocator.free(markdown);
+                    _ = ui.platform_services.clipboardSetText(self.cx.system_sdk, markdown);
+                    if (self.notes_float) |notes| if (self.application_host) |host| {
+                        if (!notes.want_visible) notes.toggle(host) catch {};
+                    };
+                    var msg: [192]u8 = undefined;
+                    self.commandSuccess(std.fmt.bufPrint(&msg, "已生成 Markdown 摘录（{d} 行）并复制，已在浮层笔记打开", .{extracted.lines}) catch "已生成摘录并打开笔记");
+                },
+            },
+            .fix => {
+                const ai = self.ai orelse {
+                    self.commandFailure("AI 运维助手暂不可用");
+                    return;
+                };
+                if (ai.currentBinding() == null) {
+                    self.commandFailure("当前页签暂不支持 AI 助手");
+                    return;
+                }
+                const terminal = if (workspace.tabs.items[active].terminal) |*t| t else {
+                    self.commandFailure("当前页签不是终端会话");
+                    return;
+                };
+                var extracted = (terminal.extractLastCommandText(.all, self.allocator) catch |err| {
+                    self.commandFailure(@errorName(err));
+                    return;
+                }) orelse {
+                    self.commandFailure("未检测到最近的终端命令输出");
+                    return;
+                };
+                defer extracted.deinit(self.allocator);
+                ai.syncOwner() catch |err| {
+                    self.commandFailure(@errorName(err));
+                    return;
+                };
+                if (!ai.controller.model.visible) ai.toggle();
+                ai.dock.pin();
+                const draft = if (extracted.exit_code) |code|
+                    std.fmt.allocPrint(self.allocator, "请帮我诊断并修复以下终端执行结果（退出码 {d}）：\n\n```text\n{s}\n```", .{ code, extracted.text })
+                else
+                    std.fmt.allocPrint(self.allocator, "请帮我诊断并修复以下终端执行输出：\n\n```text\n{s}\n```", .{extracted.text});
+                if (draft) |text_draft| {
+                    defer self.allocator.free(text_draft);
+                    ai.prompt.set(text_draft);
+                    ai.promptChanged(ai.prompt.peek());
+                } else |_| {}
+                ai.focusComposer();
+                self.commandSuccess("已将最近输出填入 AI 诊断草稿（未自动发送）");
+            },
+            .copy => |mode| {
+                const terminal = if (workspace.tabs.items[active].terminal) |*t| t else {
+                    self.commandFailure("当前页签不支持复制终端输出");
+                    return;
+                };
+                var extracted = (terminal.extractLastCommandText(mode, self.allocator) catch |err| {
+                    self.commandFailure(@errorName(err));
+                    return;
+                }) orelse {
+                    self.commandFailure("未找到可复制的最近命令或输出");
+                    return;
+                };
+                defer extracted.deinit(self.allocator);
+                if (!ui.platform_services.clipboardSetText(self.cx.system_sdk, extracted.text)) {
+                    self.commandFailure("系统剪贴板不可用");
+                    return;
+                }
+                var msg: [160]u8 = undefined;
+                self.commandSuccess(std.fmt.bufPrint(&msg, "已复制 {d} 行（{d} B）到剪贴板", .{ extracted.lines, extracted.text.len }) catch "已复制到剪贴板");
+            },
+            .split => |req| {
+                if (req.target.len == 0) {
+                    workspace.splitGroup(&self.roster, req.stacked) catch |err| {
+                        self.commandFailure(@errorName(err));
+                        return;
+                    };
+                } else if (std.ascii.eqlIgnoreCase(req.target, "local") or std.mem.eql(u8, req.target, "本地终端")) {
+                    workspace.group_roster = &self.roster;
+                    workspace.openLocalInGroup(workspace.tabs.items[active].tab_id) catch |err| {
+                        self.commandFailure(@errorName(err));
+                        return;
+                    };
+                    if (workspace.pending_tab_drop) |*drop| {
+                        drop.dock = .{ .session = workspace.tabs.items[active].id, .edge = if (req.stacked) .bottom else .right };
+                    }
+                } else {
+                    var match: ?usize = null;
+                    for (workspace.registry.hosts, 0..) |host, idx| if (std.mem.eql(u8, host.name, req.target)) {
+                        match = idx;
+                        break;
+                    };
+                    const idx = match orelse {
+                        self.commandFailure("找不到目标主机，请确认已保存该连接名称");
+                        return;
+                    };
+                    workspace.group_roster = &self.roster;
+                    workspace.openHostInGroup(idx, workspace.tabs.items[active].tab_id) catch |err| {
+                        self.commandFailure(@errorName(err));
+                        return;
+                    };
+                    if (workspace.pending_tab_drop) |*drop| {
+                        drop.dock = .{ .session = workspace.tabs.items[active].id, .edge = if (req.stacked) .bottom else .right };
+                    }
+                }
+            },
+            .reconnect => {
+                workspace.reconnectTab(active) catch |err| {
+                    self.commandFailure(@errorName(err));
+                    return;
+                };
+                self.commandSuccess("正在重新连接当前会话…");
+            },
+            .color => |maybe_color| {
+                const tab_id = workspace.tabs.items[active].tab_id;
+                if (maybe_color) |raw_color| {
+                    if (std.ascii.eqlIgnoreCase(raw_color, "clear") or std.ascii.eqlIgnoreCase(raw_color, "off") or std.ascii.eqlIgnoreCase(raw_color, "none")) {
+                        if (workspace.setTabColor(tab_id, null)) self.commandSuccess("已清除页签颜色标识") else self.commandFailure("无法清除页签颜色");
+                    } else if (TerminalViewNode.colorPresetHex(raw_color)) |hex| {
+                        if (workspace.setTabColor(tab_id, hex)) {
+                            var msg: [96]u8 = undefined;
+                            self.commandSuccess(std.fmt.bufPrint(&msg, "已设置页签颜色为 {s} (#{X:0>6})", .{ raw_color, hex }) catch "已更新页签颜色");
+                        } else self.commandFailure("无法更新页签颜色");
+                    } else {
+                        self.commandFailure("不支持的颜色名称，可使用 red/orange/green/blue/purple/clear 或 #RRGGBB");
+                    }
+                } else {
+                    workspace.showTabColor(tab_id);
+                    self.commandSuccess("已打开页签颜色选择器");
+                }
+            },
+            .export_log => |fmt| {
+                const terminal = if (workspace.tabs.items[active].terminal) |*t| t else {
+                    self.commandFailure("当前页签不支持导出");
+                    return;
+                };
+                const payload = terminal.exportSessionText(fmt, workspace.tabs.items[active].titleSlice(), self.allocator) catch |err| {
+                    self.commandFailure(@errorName(err));
+                    return;
+                };
+                defer self.allocator.free(payload);
+                const ext: []const u8 = switch (fmt) {
+                    .md => "md",
+                    .txt => "txt",
+                    .cast => "cast",
+                };
+                var ts: std.c.timespec = undefined;
+                const ms: i64 = if (std.c.clock_gettime(.REALTIME, &ts) == 0)
+                    @as(i64, @intCast(ts.sec)) * 1000 + @divTrunc(@as(i64, @intCast(ts.nsec)), std.time.ns_per_ms)
+                else
+                    0;
+                const home: []const u8 = if (std.c.getenv("HOME")) |h| std.mem.span(h) else ".";
+                var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+                const path = std.fmt.bufPrint(&path_buf, "{s}/Downloads/zerowork-export-{d}.{s}", .{ home, ms, ext }) catch {
+                    self.commandFailure("导出路径过长");
+                    return;
+                };
+                var atomic_buffer: [4096]u8 = undefined;
+                var atomic = std.Io.Dir.cwd().createFileAtomic(workspace.io, path, .{
+                    .permissions = .fromMode(0o600),
+                    .make_path = true,
+                    .replace = true,
+                }) catch |err| {
+                    self.commandFailure(@errorName(err));
+                    return;
+                };
+                defer atomic.deinit(workspace.io);
+                var writer = atomic.file.writer(workspace.io, &atomic_buffer);
+                writer.interface.writeAll(payload) catch |err| {
+                    self.commandFailure(@errorName(err));
+                    return;
+                };
+                writer.flush() catch |err| {
+                    self.commandFailure(@errorName(err));
+                    return;
+                };
+                atomic.replace(workspace.io) catch |err| {
+                    self.commandFailure(@errorName(err));
+                    return;
+                };
+                var msg: [std.fs.max_path_bytes + 64]u8 = undefined;
+                self.commandSuccess(std.fmt.bufPrint(&msg, "已导出 ({d} B) 到 {s}", .{ payload.len, path }) catch "会话导出完成");
+            },
+            .forward => |action| {
+                const socks = self.socks_host orelse {
+                    self.commandFailure("端口转发面板暂不可用");
+                    return;
+                };
+                const original = workspace.tabs.items[active].id;
+                switch (action) {
+                    .info => {
+                        socks.showInfo();
+                        self.commandSuccess("已打开端口转发状态面板");
+                    },
+                    .stop => {
+                        if (socks.hasLive(original)) {
+                            _ = socks.stopForSession(original);
+                            self.commandSuccess("已停止当前会话端口转发");
+                        } else self.commandSuccess("当前会话无运行中的端口转发");
+                    },
+                    .socks_port => |port| {
+                        if (!socks.hasLive(original)) socks.commandToggle(port);
+                        var msg: [96]u8 = undefined;
+                        self.commandSuccess(if (port) |p|
+                            std.fmt.bufPrint(&msg, "已请求启动动态 SOCKS5 转发 (:{d})", .{p}) catch "已提交 SOCKS5 转发请求"
+                        else
+                            "已提交 SOCKS5 转发请求");
+                    },
+                    .tunnel => {
+                        socks.showInfo();
+                        self.commandSuccess("已打开转发管理面板（本地/远端直连转发请在面板或配置中管理，动态代理可用 @fwd -D <port>）");
+                    },
+                }
+            },
+            .web => |target| {
+                if (target.len > 0) {
+                    for (workspace.registry.hosts, 0..) |host, idx| {
+                        if (!std.mem.eql(u8, host.protocolId(), "web")) continue;
+                        if (std.mem.eql(u8, host.name, target) or std.mem.eql(u8, host.host, target)) {
+                            workspace.openSession(idx) catch |err| {
+                                self.commandFailure(@errorName(err));
+                                return;
+                            };
+                            self.commandSuccess("已打开 Web 托管页面");
+                            return;
+                        }
+                    }
+                    self.commandFailure("未找到匹配的已保存 Web 连接，请先在新建连接中添加或直接输入 @web 创建");
+                } else {
+                    newWebProfile(self);
+                    self.commandSuccess("已打开新建 Web 连接向导");
+                }
+            },
+            .route => {
+                if (self.connection_details_host) |details| {
+                    details.showForTab(active);
+                    self.commandSuccess("已打开连接链路与跳板机详情");
+                } else self.commandFailure("连接详情面板暂不可用");
             },
             .ai => |question| if (self.ai) |ai| {
                 if (ai.currentBinding() == null) {
@@ -15806,14 +17566,11 @@ const AppNavHost = struct {
                     selectGlobalTheme(self, target) catch |err| workspace.statusFailure(@errorName(err));
                 } else showThemeFromMenu(self);
             },
-            .timestamp, .log, .shell, .dots => {},
-            .invalid => |invalid| workspace.status(switch (invalid.reason) {
-                .missing_parameter => "命令缺少必要参数",
-                .unexpected_parameter => "命令参数不符合设计格式",
-                .invalid_switch => "命令开关只支持 on/off",
-                .invalid_port => "端口参数无效",
-                .invalid_path => "路径参数无效",
-            }),
+            .timestamp, .log, .shell, .dots, .mark, .notify => {},
+            .invalid => |invalid| {
+                var buf: [192]u8 = undefined;
+                workspace.status(@import("ui/builtin_commands.zig").invalidMessage(invalid.name, invalid.reason, &buf));
+            },
             .not_command => workspace.status("未知本地命令，未发送到远端"),
         }
         self.cx.requestRedraw();
@@ -15900,15 +17657,19 @@ fn mountTitleBar(cx: *ui.Cx, scope: *ui.Scope, p: Palette, settings_host: *Setti
     const rail_toggle = try @import("ui/sidebar_view.zig").RailToggle.mount(cx, scope, "sidebar.collapse", .{ .callback = AppNavHost.toggleRailOpaque, .context = nav_host });
     nav_host.rail_toggle = rail_toggle;
     try rail.appendChild(cx.allocator, rail_toggle.wrapper);
-    const controls = try ui.box(cx, .{ .width = .fill(), .min_width = 0, .height = .fill(), .direction = .row, .align_items = .center, .gap = 5 }, .{});
+    const controls = try ui.box(cx, .{ .width = .fill(), .min_width = 0, .height = .fill(), .direction = .row, .align_items = .center, .gap = 4 }, .{});
     nav_host.title_controls = controls;
     try bar.appendChild(cx.allocator, controls);
+    const tab_track = try ui.boxStyled(cx, shell_styles.tabTrack, .{});
+    tab_track.meta.ownership.meta.test_id = "workspace.tabs.track";
+    try controls.appendChild(cx.allocator, tab_track);
     const tabs = try ui.boxStyled(cx, shell_styles.tabCapsule, .{});
     tabs.meta.ownership.meta.test_id = "workspace.tabs.capsule";
+    tabs.setDisplay(.none);
     // Leave the unoccupied portion of the track draggable by AppKit.
     workspace.tab_bar.behavior.interaction.window_region = .client;
     workspace.tab_bar.setStyleInline(cx.allocator, .{ .hit_roles = .{ .pointer = true }, .hit_behavior = .@"opaque" });
-    try controls.appendChild(cx.allocator, tabs);
+    try tab_track.appendChild(cx.allocator, tabs);
     try tabs.appendChild(cx.allocator, workspace.tab_bar);
     const actions = try ui.hstack(cx, .{ .height = .fill(), .align_items = .center, .flex_shrink = 0 }, .{});
     try controls.appendChild(cx.allocator, actions);
@@ -15922,13 +17683,13 @@ fn mountTitleBar(cx: *ui.Cx, scope: *ui.Scope, p: Palette, settings_host: *Setti
     nav_host.chrome.window_pin = pin;
     try groups[0].appendChild(cx.allocator, pin.button);
     _ = try @import("ui/control_hint.zig").attach(cx, scope, pin.button, pin.hint, .{ .toolbar = true });
-    const history_button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.history, .icon_size = @as(f32, 16), .icon_tint = icon_tint, .a11y_label = "回看日志", .on_click = cx.on(HistoryHost, history_host, openGlobalHistory) }).mount(scope, cx);
+    const history_button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.history, .icon_size = @as(f32, 15), .icon_tint = icon_tint, .a11y_label = "回看日志", .on_click = cx.on(HistoryHost, history_host, openGlobalHistory) }).mount(scope, cx);
     shell_styles.titleToolbarButton(cx.allocator, history_button);
     history_button.meta.ownership.meta.test_id = "toolbar.history";
     history_host.trigger = history_button;
     try groups[0].appendChild(cx.allocator, history_button);
     _ = try @import("ui/control_hint.zig").attach(cx, scope, history_button, "回看日志", .{ .toolbar = true });
-    const notification_button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.bell, .icon_size = @as(f32, 16), .icon_tint = icon_tint, .a11y_label = "通知" }).mount(scope, cx);
+    const notification_button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.bell, .icon_size = @as(f32, 15), .icon_tint = icon_tint, .a11y_label = "通知" }).mount(scope, cx);
     shell_styles.titleToolbarButton(cx.allocator, notification_button);
     notification_button.meta.ownership.meta.test_id = "toolbar.notifications";
     nav_host.notification_anchor = notification_button;
@@ -15947,24 +17708,28 @@ fn mountTitleBar(cx: *ui.Cx, scope: *ui.Scope, p: Palette, settings_host: *Setti
     const transfer_anchor = try transferIcon(cx, scope, icon_tint, nav_host, onNavClick, @ptrCast(xfer_click));
     nav_host.transfer_anchor = transfer_anchor;
     nav_host.mist = try MistChrome.View.mount(cx, scope, workspace, controls, tabs, actions, groups);
-    const tab_add = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.plus, .icon_size = @as(f32, 16), .icon_tint = icon_tint, .a11y_label = "新建会话", .on_click = cx.on(AppNavHost, nav_host, AppNavHost.showSessionMenu) }).mount(scope, cx);
+    nav_host.mist.?.track_slot = tab_track;
+    const tab_add = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.plus, .icon_size = @as(f32, 15), .icon_tint = icon_tint, .a11y_label = "新建会话", .on_click = cx.on(AppNavHost, nav_host, AppNavHost.showSessionMenu) }).mount(scope, cx);
     shell_styles.titleToolbarButton(cx.allocator, tab_add);
     tab_add.meta.ownership.meta.test_id = "toolbar.new_session";
     nav_host.session_menu_anchor = tab_add;
     try controls.insertChildBefore(cx.allocator, tab_add, actions);
     _ = try @import("ui/control_hint.zig").attach(cx, scope, tab_add, ShortcutHint{ .map = &workspace.app_config.keys, .action = .new_tab, .label = "新建会话" }, .{ .toolbar = true, .id = "toolbar.new_session.hint" });
+    const divider = try ui.boxStyled(cx, shell_styles.titleDivider, .{});
+    divider.meta.ownership.meta.test_id = "toolbar.new_session.divider";
+    try controls.insertChildBefore(cx.allocator, divider, actions);
     nav_host.mist.?.new_session = tab_add;
     nav_host.mist.?.host_bar = bar;
     return bar;
 }
 
 fn fitMascotSlot(cx: *ui.Cx, node: *ui.Node) void {
-    node.setStyleInline(cx.allocator, .{ .position = .relative, .inset = .{}, .width = .{ .px = 28 }, .height = .{ .px = 28 }, .padding = .{}, .background = ui.Color.TRANSPARENT, .border = .{ .width = 0, .color = ui.Color.TRANSPARENT, .radius = 14 }, .gap = 0, .flex_shrink = 0 });
+    node.setStyleInline(cx.allocator, .{ .position = .relative, .inset = .{}, .width = .{ .px = 26 }, .height = .{ .px = 26 }, .padding = .{}, .background = ui.Color.TRANSPARENT, .border = .{ .width = 0, .color = ui.Color.TRANSPARENT, .radius = 13 }, .gap = 0, .flex_shrink = 0 });
 }
 
-/// 标题栏图标：30×28、圆角 7、透明底（mockup .icn）。
+/// 标题栏图标：26×26、圆角 13、透明底。
 fn titleSettingsIcon(cx: *ui.Cx, scope: *ui.Scope, color: *ui.Signal(?ui.Color), callback: *const fn (*anyopaque) void, ctx: *anyopaque) !*ui.Node {
-    const button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.settings, .icon_size = @as(f32, 16), .icon_tint = color, .a11y_label = "偏好设置", .on_click = ui.Handler(void){ .callback = callback, .context = ctx } }).mount(scope, cx);
+    const button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.settings, .icon_size = @as(f32, 15), .icon_tint = color, .a11y_label = "偏好设置", .on_click = ui.Handler(void){ .callback = callback, .context = ctx } }).mount(scope, cx);
     shell_styles.titleToolbarButton(cx.allocator, button);
     button.meta.ownership.meta.test_id = "toolbar.settings";
     return button;
@@ -16248,6 +18013,7 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     @import("platform/app_menu.zig").apply();
     if (process_state.notifications) |notifications| try notifications.updatePolicy(app_config.value.notify);
     app_theme.selectTokens(@import("config/theme_registry.zig").builtinTokens(app_config.value.ui.theme));
+    _ = app_theme.setNotesPreferences(app_config.value.notes, app_config.value.ui.font_family);
     cx.setTheme(app_theme.widgetTheme(app_theme.currentName()));
     const p = Palette.fromTheme();
 
@@ -16281,6 +18047,7 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     const ai_header_view = try @import("ui/ai_assistant_header.zig").mount(cx, ai_card_box, "");
     app_theme.bindInk(ai_header_view.brand_logo, "accent");
     app_theme.bindInk(ai_header_view.brand_drag, "fg_1");
+    _ = try @import("ui/control_hint.zig").attach(cx, scope, ai_header_view.brand_pill, "拖动到窗口四边停靠", .{});
     const ai_workspace_view = try AiHost.WorkspaceUI.View.mount(cx, scope, ai_header_view, .{ .context = ai_host, .action = AiHost.workspaceAction });
     const ai_header = ai_header_view.bar;
     const ai_status = ai_header_view.owner;
@@ -16291,6 +18058,7 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     app_theme.bindInk(ai_children_icon, "fg_2");
     try ai_children.appendChild(cx.allocator, ai_children_icon);
     try ai_header.appendChild(cx.allocator, ai_children);
+    _ = try @import("ui/control_hint.zig").attach(cx, scope, ai_children, "子智能体与协作面板", .{});
     const ai_new = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = "新建 AI 会话", .base_style = ai_window_base, .hover_style = ai_window_hovers[0], .on_click = cx.on(AiHost, ai_host, AiHost.newConversation) }).mount(scope, cx);
     ai_new.meta.ownership.meta.test_id = "ai.session.new";
     const ai_new_icon = try ui.iconTint(cx, ui.icons.plus, app_theme.current().fg_2, ai_styles.icon());
@@ -16302,18 +18070,22 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     app_theme.bindInk(ai_sessions_icon, "fg_2");
     try ai_sessions.appendChild(cx.allocator, ai_sessions_icon);
     try ai_header.appendChild(cx.allocator, ai_sessions);
+    _ = try @import("ui/control_hint.zig").attach(cx, scope, ai_sessions, "AI 会话列表", .{});
     try ai_header.appendChild(cx.allocator, ai_new);
+    _ = try @import("ui/control_hint.zig").attach(cx, scope, ai_new, "新建 AI 会话", .{});
     const ai_float_button = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = "恢复浮动", .base_style = ai_window_base, .hover_style = ai_window_hovers[0], .on_click = cx.on(AiHost, ai_host, AiHost.restoreFloat) }).mount(scope, cx);
     ai_float_button.meta.ownership.meta.test_id = "ai.float";
     ai_float_button.setDisplay(.none);
     const ai_float_icon = try ui.iconTint(cx, @import("ui/group_workspace_styles.zig").float_windows, app_theme.current().fg_2, ai_styles.windowIcon());
     try ai_float_button.appendChild(cx.allocator, ai_float_icon);
     try ai_header.appendChild(cx.allocator, ai_float_button);
+    _ = try @import("ui/control_hint.zig").attach(cx, scope, ai_float_button, "恢复浮动窗口", .{});
     const ai_maximize = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = "放大 AI 助手", .base_style = ai_window_base, .hover_style = ai_window_hovers[1], .on_click = cx.on(AiHost, ai_host, AiHost.maximize) }).mount(scope, cx);
     ai_maximize.meta.ownership.meta.test_id = "ai.maximize";
     const ai_maximize_icon = try ui.iconTint(cx, ui.icons.get("maximize-2").?, app_theme.current().fg_2, ai_styles.windowIcon());
     try ai_maximize.appendChild(cx.allocator, ai_maximize_icon);
     try ai_header.appendChild(cx.allocator, ai_maximize);
+    _ = try @import("ui/control_hint.zig").attach(cx, scope, ai_maximize, "放大或还原 AI 助手", .{});
     const ai_close = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = "收起 AI 助手", .base_style = ai_window_base, .hover_style = ai_window_hovers[0], .on_click = cx.on(AiHost, ai_host, AiHost.collapse) }).mount(scope, cx);
     ai_close.meta.ownership.meta.test_id = "ai.close";
     const ai_close_icon = try ui.iconTint(cx, ui.icons.x, app_theme.current().fg_2, ai_styles.windowIcon());
@@ -16462,34 +18234,42 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     const settings_card = try ui.boxStyled(cx, shell_styles.settingsPanel, .{});
     settings_card.meta.ownership.meta.test_id = "settings.panel";
     try settings_panel.appendChild(cx.allocator, settings_card);
-    const settings_header = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = @import("ui/v3_geometry.zig").settings_header }, .flex_shrink = 0, .direction = .row, .align_items = .center, .padding = .{ .left = 20, .right = 20 }, .gap = 10 }, .{});
-    const settings_header_icon = try ui.iconTint(cx, ui.icons.settings, app_theme.current().accent, .{ .width = .{ .px = 17 }, .height = .{ .px = 17 } });
-    settings_header_icon.meta.ownership.meta.test_id = "settings.header.icon";
-    const settings_identity = try ui.box(cx, .{ .width = .{ .px = 176 }, .direction = .row, .align_items = .center, .gap = 10, .flex_shrink = 0 }, .{});
-    try settings_identity.appendChild(cx.allocator, settings_header_icon);
-    const settings_header_title = try ui.text(cx, "偏好设置", .{ .font_size = 13.5, .font_weight = 700, .color = app_theme.current().fg_1 });
-    settings_header_title.meta.ownership.meta.test_id = "settings.header.title";
-    try settings_identity.appendChild(cx.allocator, settings_header_title);
-    try settings_header.appendChild(cx.allocator, settings_identity);
-    const settings_history = try ui.boxStyled(cx, settingsHistoryStyle, .{});
-    try settings_header.appendChild(cx.allocator, settings_history);
-    try settings_card.appendChild(cx.allocator, settings_header);
-    const settings_body = try ui.boxStyled(cx, shell_styles.settingsBody, .{});
-    try settings_card.appendChild(cx.allocator, settings_body);
+
+    // Rex two-column split shell: full-height left navigation sidebar +
+    // full-height right content column with integrated back/forward header.
     const settings_nav = try ui.boxStyled(cx, shell_styles.settingsNavigation, .{});
     settings_nav.meta.ownership.meta.test_id = "settings.navigation";
-    try settings_body.appendChild(cx.allocator, settings_nav);
+    try settings_card.appendChild(cx.allocator, settings_nav);
 
     const settings_nav_scroll = try ui.widgets.ScrollArea(.{ .direction = .vertical }).mount(scope, cx);
     settings_nav_scroll.container.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .fill(), .flex = 1, .min_height = 0 });
     settings_nav_scroll.container.meta.ownership.meta.test_id = "settings.navigation.scroll";
     const settings_nav_list = settings_nav_scroll.content;
-    settings_nav_list.setStyleInline(cx.allocator, .{ .width = .fill(), .direction = .column, .gap = 2 });
+    settings_nav_list.setStyleInline(cx.allocator, .{ .width = .fill(), .direction = .column, .gap = 1 });
     try settings_nav.appendChild(cx.allocator, settings_nav_scroll.container);
+
     const settings_right = try ui.boxStyled(cx, shell_styles.settingsContent, .{});
+    settings_right.setStyleInline(cx.allocator, .{ .flex = 1, .min_width = 0 });
+    try settings_card.appendChild(cx.allocator, settings_right);
+
+    const settings_header = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = @import("config/settings_styles.zig").geometry.header_height }, .flex_shrink = 0, .direction = .row, .align_items = .center, .padding = .{ .left = 18, .right = 16 }, .gap = 10 }, .{});
+    const settings_history = try ui.boxStyled(cx, settingsHistoryStyle, .{});
+    try settings_header.appendChild(cx.allocator, settings_history);
+    const settings_header_icon = try ui.iconTint(cx, ui.icons.settings, app_theme.current().accent, .{ .width = .{ .px = 15 }, .height = .{ .px = 15 } });
+    settings_header_icon.meta.ownership.meta.test_id = "settings.header.icon";
+    settings_header_icon.setDisplay(.none);
+    const settings_header_title = try ui.text(cx, "通用", .{ .font_size = 15, .font_weight = 700, .color = app_theme.current().fg_1 });
+    settings_header_title.meta.ownership.meta.test_id = "settings.header.title";
+    try settings_header.appendChild(cx.allocator, settings_header_icon);
+    try settings_header.appendChild(cx.allocator, settings_header_title);
+    try settings_header.appendChild(cx.allocator, try ui.spacer(cx));
+    const settings_header_accessory = try ui.box(cx, .{ .direction = .row, .align_items = .center, .gap = 6, .flex_shrink = 0 }, .{});
+    settings_header_accessory.meta.ownership.meta.test_id = "settings.header.accessory";
+    try settings_header.appendChild(cx.allocator, settings_header_accessory);
+    try settings_right.appendChild(cx.allocator, settings_header);
+
     const settings_content = try ui.boxStyled(cx, shell_styles.settingsContent, .{});
     try settings_right.appendChild(cx.allocator, settings_content);
-    try settings_body.appendChild(cx.allocator, settings_right);
     const settings_host = try cx.allocator.create(SettingsHost);
     settings_host.* = .{ .allocator = cx.allocator, .cx = cx, .scope = scope, .controller = try SettingsController.init(cx.allocator, app_config.value), .runtime = app_config, .io = cx.io, .panel = settings_panel, .status = undefined };
     ai_host.settings_host = settings_host;
@@ -16498,6 +18278,7 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     settings_host.navigation = settings_nav;
     settings_host.header_title = settings_header_title;
     settings_host.header_icon = settings_header_icon;
+    settings_host.header_accessory = settings_header_accessory;
     settings_host.back_disabled = try scope.createSignal(bool, true);
     settings_host.forward_disabled = try scope.createSignal(bool, true);
     const history_disabled = [_]*ui.Signal(bool){ settings_host.back_disabled.?, settings_host.forward_disabled.? };
@@ -16505,26 +18286,33 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
         .{ .id = "settings.navigation.back", .label = "返回上一页", .icon = "chevron-left", .action = SettingsHost.back },
         .{ .id = "settings.navigation.forward", .label = "前往下一页", .icon = "chevron-right", .action = SettingsHost.forward },
     }, 0..) |entry, index| {
-        const style: ui.BoxStyle = .{ .width = .{ .px = 28 }, .height = .{ .px = 28 }, .padding = .ZERO, .corner_radius = 14 };
-        const button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.get(entry.icon).?, .icon_size = @as(f32, 15), .a11y_label = entry.label, .disabled = history_disabled[index], .on_click = cx.on(SettingsHost, settings_host, entry.action), .base_style = style }).mount(scope, cx);
+        const style: ui.BoxStyle = .{ .width = .{ .px = 26 }, .height = .{ .px = 26 }, .padding = .ZERO, .corner_radius = 13 };
+        const button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.get(entry.icon).?, .icon_size = @as(f32, 14), .a11y_label = entry.label, .disabled = history_disabled[index], .on_click = cx.on(SettingsHost, settings_host, entry.action), .base_style = style }).mount(scope, cx);
         button.meta.ownership.meta.test_id = entry.id;
+        if (index == 1) {
+            const sep = try ui.boxStyled(cx, struct {
+                fn s(_: *const ui.ThemeTokens) ui.BoxStyle {
+                    return .{ .width = .{ .px = 1 }, .height = .{ .px = 14 }, .background = app_theme.current().border.withAlpha(140), .flex_shrink = 0, .hit_behavior = .pass_through };
+                }
+            }.s, .{});
+            try settings_history.appendChild(cx.allocator, sep);
+        }
         try settings_history.appendChild(cx.allocator, button);
         _ = try @import("ui/control_hint.zig").attach(cx, scope, button, entry.label, .{});
     }
-    try settings_header.appendChild(cx.allocator, try ui.spacer(cx));
     settings_host.content = settings_content;
     settings_host.card = settings_card;
     const settings_search_result = try ui.widgets.Input(.{ .size = .sm, .placeholder = "搜索设置…", .leading_icon_asset = ui.icons.search, .on_change = cx.on(SettingsHost, settings_host, SettingsHost.searchChanged) }).mountResult(scope, cx);
     settings_host.search_input = settings_search_result;
     const settings_search = settings_search_result.node;
-    settings_search.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .px = 32 }, .flex_shrink = 0 });
-    settings_search_result.input_container.setStyleInline(cx.allocator, .{ .height = .{ .px = 32 }, .padding = .{ .left = 10, .right = 10 }, .border = .{ .radius = 16 } });
+    settings_search.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .px = 30 }, .flex_shrink = 0 });
+    settings_search_result.input_container.setStyleInline(cx.allocator, .{ .height = .{ .px = 30 }, .padding = .{ .left = 10, .right = 10 }, .border = .{ .radius = 15 } });
     settings_content_view.styles.tuneInput(&settings_search_result);
     settings_content_view.styles.bindSearch(settings_search_result);
     settings_content_view.styles.paintSearch(cx, &settings_search_result);
     settings_search.meta.ownership.meta.test_id = "settings.search";
     try settings_nav.insertChildBefore(cx.allocator, settings_search, settings_nav_scroll.container);
-    const settings_close = try ui.widgets.Button(.{ .icon_asset = ui.icons.x, .icon_size = @as(f32, 15), .icon_only = true, .a11y_label = "关闭偏好设置", .variant = .ghost, .base_style = ui.BoxStyle{ .width = .{ .px = 28 }, .height = .{ .px = 28 }, .padding = .ZERO, .flex_shrink = 0, .corner_radius = 14 }, .on_click = cx.on(SettingsHost, settings_host, SettingsHost.toggle) }).mount(scope, cx);
+    const settings_close = try ui.widgets.Button(.{ .icon_asset = ui.icons.x, .icon_size = @as(f32, 15), .icon_only = true, .a11y_label = "关闭偏好设置", .variant = .ghost, .base_style = ui.BoxStyle{ .width = .{ .px = 26 }, .height = .{ .px = 26 }, .padding = .ZERO, .flex_shrink = 0, .corner_radius = 13 }, .on_click = cx.on(SettingsHost, settings_host, SettingsHost.toggle) }).mount(scope, cx);
     settings_close.meta.ownership.meta.test_id = "settings.close";
     try settings_header.appendChild(cx.allocator, settings_close);
     _ = try @import("ui/control_hint.zig").attach(cx, scope, settings_close, "关闭偏好设置（Esc）", .{});
@@ -16655,6 +18443,7 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
         empty_state,
     );
     workspace.history_card_host = history_card_host;
+    workspace.content_stack = content_stack;
     workspace.status_node = status_text;
     settings_host.workspace = workspace;
     workspace.settings_backdrop = settings_panel;
@@ -16738,6 +18527,7 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
 
     settings_host.native_close_waiter = &nav_host.native_close_pending;
     nav_host.notes_float = try @import("plugins/notes/floating.zig").View.mount(workspace, scope, panel_parent);
+    workspace.open_notes = ui.Cx.simpleHandler(AppNavHost.openNotes, nav_host);
     workspace.content_focus = .{ .context = nav_host, .focus = AppNavHost.focusContentOwner };
     const session_menu = try session_menu_mod.View.mount(cx, scope, .{ .context = nav_host, .new_profile = AppNavHost.newSessionProfile, .new_sftp = AppNavHost.newSftpProfile, .new_kvm = AppNavHost.newKvmProfile, .quick = AppNavHost.quickSession, .local = AppNavHost.newLocalSession, .notes = AppNavHost.openNotes, .new_web = AppNavHost.newWebProfile, .saved = AppNavHost.savedSession });
     session_menu.root.style.position = .absolute;
@@ -16773,9 +18563,21 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     application_host.install();
     application_host.setCloseExtension(nav_host, AppNavHost.closeStep);
     settings_host.controller.plugin_page.refreshRegistry(application_host.registry(), workspace.app_config.config_revision);
-    workspace.command_bridge = .{ .context = @ptrCast(nav_host), .on_command = AppNavHost.onLocalCommand, .on_command_from = AppNavHost.onLocalCommandFrom, .parameter_candidates = AppNavHost.builtinParameterCandidates };
+    workspace.command_bridge = .{
+        .context = @ptrCast(nav_host),
+        .on_command = AppNavHost.onLocalCommand,
+        .on_command_from = AppNavHost.onLocalCommandFrom,
+        .parameter_candidates = AppNavHost.builtinParameterCandidates,
+        .command_status = AppNavHost.builtinCommandStatus,
+        .theme_card = AppNavHost.builtinThemeCard,
+        .preview_theme = AppNavHost.builtinPreviewTheme,
+        .current_theme = AppNavHost.builtinCurrentTheme,
+        .host_detail = AppNavHost.builtinHostDetail,
+        .on_command_notify = AppNavHost.builtinCommandNotify,
+    };
     workspace.input_bridge = .{ .context = @ptrCast(nav_host), .on_input = AppNavHost.onTerminalInput, .on_service_input = AppNavHost.onServiceBroadcast, .paste_stamp = AppNavHost.broadcastPasteStamp };
     for (workspace.tabs.items) |tab| if (tab.terminal) |*terminal| {
+        terminal.palette_observer = workspace.command_bridge;
         terminal.input_observer = .{ .context = @ptrCast(nav_host), .on_input = AppNavHost.onTerminalInput, .on_service_input = AppNavHost.onServiceBroadcast, .paste_stamp = AppNavHost.broadcastPasteStamp };
     };
     root.behavior.events.event_context = @ptrCast(nav_host);
@@ -16818,10 +18620,16 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     try main_row.appendChild(cx.allocator, content_stack);
     const help_overlay = try ui.boxStyled(cx, helpOverlayStyle, .{});
     @import("ui/floating_input.zig").protect(cx, help_overlay);
-    try help_overlay.appendChild(cx.allocator, try @import("ui/command_help_view.zig").mountCard(cx));
+    const help_view = try @import("ui/command_help_view.zig").View.mount(cx, scope, .{
+        .context = @ptrCast(nav_host),
+        .adopt = AppNavHost.adoptHelpCommand,
+        .close = AppNavHost.closeHelpOverlayRaw,
+    });
+    try help_overlay.appendChild(cx.allocator, help_view.card);
     help_overlay.setDisplay(.none);
     try terminal_area.appendChild(cx.allocator, help_overlay);
     nav_host.help_overlay = help_overlay;
+    nav_host.help_view = help_view;
 
     // The title bar is a fixed window row above every column, not part of the
     // content stack: the rail cards and the content card all start below it on
@@ -16920,7 +18728,7 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
         settings_host.notification_window = notification_hook.id;
         ai_host.notification_window = notification_hook.id;
         transfer_host.notification_window = notification_hook.id;
-        workspace.setNotificationAttentionBridge(.{ .context = notification_hook, .has_dot = NotificationWindowHook.hasDot });
+        workspace.setNotificationAttentionBridge(.{ .context = notification_hook, .has_dot = NotificationWindowHook.hasDot, .observe = NotificationWindowHook.observeFromBridge });
     }
 
     // ── SOCKS5 动态转发：chip 开关 + 独立连接 ────────────────────────
@@ -17031,7 +18839,8 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
                 info.hide();
             }
         }.dismiss };
-        const mascot = try @import("ui/mascot_island.zig").View.mount(cx, scope, content_stack, .{ .context = nav_host, .save_anchor = AppNavHost.saveMascotAnchor, .open_preview = AppNavHost.showMascotPreview, .close_preview = AppNavHost.hideMascotPreview, .panel = AppNavHost.mascotPanel, .pin_preview = AppNavHost.pinMascotPreview }, app_config.value.ui.mascot_anchor_x, app_config.value.ui.mascot_anchor_y);
+        const mascot = try @import("ui/mascot_island.zig").View.mount(cx, scope, panel_parent, .{ .context = nav_host, .save_anchor = AppNavHost.saveMascotAnchor, .open_preview = AppNavHost.showMascotPreview, .close_preview = AppNavHost.hideMascotPreview, .panel = AppNavHost.mascotPanel, .pin_preview = AppNavHost.pinMascotPreview }, app_config.value.ui.mascot_anchor_x, app_config.value.ui.mascot_anchor_y);
+        mascot.setBoundsNode(content_stack);
         nav_host.mascot = mascot;
         socks_info.bindMascot(mascot);
         command_history.mascot = mascot;
@@ -17047,7 +18856,9 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
         }).mount(scope, cx);
         mascot_notes.setStyleInline(cx.allocator, .{ .align_items = .center, .justify = .center, .padding = .{}, .gap = 0 });
         mascot_notes.meta.ownership.meta.test_id = "mascot.notes";
-        try mascot_notes.appendChild(cx.allocator, try app_theme.icon(cx, ui.icons.notebook, "fg_2", .{ .width = .{ .px = 16 }, .height = .{ .px = 16 } }));
+        const mascot_notes_icon = try ui.iconTint(cx, @import("ui/session_icon.zig").notes(), ui.Color.WHITE, .{ .width = .{ .px = 16 }, .height = .{ .px = 16 } });
+        nav_host.mascot_notes_icon = mascot_notes_icon;
+        try mascot_notes.appendChild(cx.allocator, mascot_notes_icon);
         try mascot.slot(.notes).appendChild(cx.allocator, mascot_notes);
         fitMascotSlot(cx, mascot_notes);
         _ = try @import("ui/control_hint.zig").attach(cx, scope, mascot_notes, @import("ui/control_hint.zig").Shortcut{ .map = &workspace.app_config.keys, .action = .notes_float, .label = "笔记浮窗" }, .{});
@@ -17175,7 +18986,8 @@ const TransferHost = struct {
     failure_reported: std.atomic.Value(u8) = .init(0),
     settings: ?*SettingsHost = null,
     manager_panel: ?*transfer_manager_view.Panel = null,
-    seen_transfers: std.AutoHashMapUnmanaged(transfer_mod.JobId, void) = .empty,
+    seen_transfers: std.AutoHashMapUnmanaged(transfer_mod.JobId, u8) = .empty,
+    completed_auto_dismiss: @import("ui/transfer_toolbar_view.zig").CompletedAutoDismiss = .{},
     status_transfer: ?*@import("ui/status_transfer_view.zig").View = null,
     toolbar_progress: ?*@import("ui/transfer_toolbar_view.zig").View = null,
     ticker_scope: ?transfer_manager_view.Scope = null,
@@ -18366,20 +20178,37 @@ const TransferHost = struct {
         }
         self.workspace.status("尚未打开 SFTP，请从已保存的 SFTP 连接进入");
     }
+    fn isTransferSeen(self: *const TransferHost, job: transfer_mod.JobId, attempt: u8) bool {
+        return if (self.seen_transfers.get(job)) |seen_attempt| seen_attempt == attempt else false;
+    }
+
     fn unreadTransferCount(self: *const TransferHost) usize {
         var count: usize = 0;
-        for (self.manager.jobs.items) |job| {
-            if (!self.seen_transfers.contains(job.id)) count += 1;
+        for (0..self.manager.count()) |index| {
+            const value = self.manager.progressAt(index) orelse continue;
+            if (!self.isTransferSeen(value.job, value.attempt)) count += 1;
         }
         return count;
     }
 
-    fn acknowledgeTransfer(self: *TransferHost, job: transfer_mod.JobId) void {
-        self.seen_transfers.put(self.allocator, job, {}) catch {};
+    fn acknowledgeTransfer(self: *TransferHost, job: transfer_mod.JobId, attempt: u8) void {
+        self.seen_transfers.put(self.allocator, job, attempt) catch {};
+    }
+
+    fn acknowledgeCompletedTransfers(self: *TransferHost) void {
+        for (0..self.manager.count()) |index| {
+            const value = self.manager.progressAt(index) orelse continue;
+            if (value.state == .succeeded) self.acknowledgeTransfer(value.job, value.attempt);
+        }
     }
 
     pub fn acknowledgeTransfers(self: *TransferHost) void {
-        for (self.manager.jobs.items) |job| self.acknowledgeTransfer(job.id);
+        for (0..self.manager.count()) |index| {
+            const value = self.manager.progressAt(index) orelse continue;
+            if (value.state == .succeeded or value.state == .failed or value.state == .cancelled) {
+                self.acknowledgeTransfer(value.job, value.attempt);
+            }
+        }
     }
 
     fn showGlobalManager(self: *TransferHost) void {
@@ -18421,6 +20250,7 @@ const TransferHost = struct {
 
     fn managerClosed(raw: *anyopaque) void {
         const self: *TransferHost = @ptrCast(@alignCast(raw));
+        if (self.cx.window_active) self.acknowledgeTransfers();
         self.manager_visible = false;
         // Closing a task panel resumes typing in the active session rather
         // than leaving Return on its toolbar trigger, which reopens the panel.
@@ -19199,27 +21029,40 @@ const TransferHost = struct {
             _ = self.tasks.tick(wallClockMsTransfer(), self.workspace.app_config.transfer.max_tasks) catch |err| applog.warn(.transfer, "application task tick: {s}", .{@errorName(err)});
             self.refreshCompletedTransfers();
             self.refreshCommandTransfers();
-            if (process_state.notifications) |notifications| for (self.tasks.job_owners.items) |captured| {
-                const progress = self.manager.progress(captured.job) orelse continue;
-                const completed_job = for (self.manager.jobs.items) |job| {
-                    if (job.id == captured.job) break job;
-                } else continue;
-                const notify_complete = completed_job.spec.notify_complete;
-                var transfer_object_buffer: [1024]u8 = undefined;
-                const first_source = if (completed_job.spec.sources.len > 0) std.fs.path.basename(completed_job.spec.sources[0]) else "文件传输";
-                const transfer_object = if (completed_job.spec.sources.len > 1) std.fmt.bufPrint(&transfer_object_buffer, "{s} 等 {d} 项", .{ first_source, completed_job.spec.sources.len }) catch first_source else first_source;
-                const batch_state: ?@import("host/notification_host.zig").Host.TransferBatchState = switch (progress.state) {
-                    .queued, .running, .retry_wait => .active,
-                    .failed => if (progress.job_cleanup == .released) .blocked else null,
-                    .succeeded, .cancelled => if (progress.job_cleanup == .released) .ended else null,
-                    else => null,
-                };
-                if (batch_state) |state| if (self.notification_window) |window| {
-                    notifications.publishTransferBatch(window, .{ .session = captured.owner }, progress.job, progress.attempt, completed_job.spec.sources.len, state, .{ .object = transfer_object, .detail = @import("ui/transfer_manager_view.zig").progressDetail(progress) }) catch |err| applog.warn(.transfer, "batch notification: {s}", .{@errorName(err)});
-                };
-                if (progress.job_cleanup != .released or (progress.state != .succeeded and progress.state != .failed and progress.state != .cancelled)) continue;
-                notifications.publishTransfer(.{ .session = captured.owner }, progress.job, progress.attempt, .{ .result = if (progress.state == .succeeded) .succeeded else if (progress.state == .failed) .failed else .cancelled, .resources_released = true, .notify_complete = notify_complete, .details = .{ .object = transfer_object, .detail = @import("ui/transfer_manager_view.zig").progressDetail(progress) } }) catch |err| applog.warn(.app, "transfer notification: {s}", .{@errorName(err)});
-            };
+            if (process_state.notifications) |notifications| {
+                var job_index_map = std.AutoHashMapUnmanaged(transfer_mod.JobId, usize).empty;
+                defer job_index_map.deinit(self.allocator);
+                if (self.manager.jobs.items.len > 8) {
+                    if (job_index_map.ensureTotalCapacity(self.allocator, @intCast(self.manager.jobs.items.len))) |_| {
+                        for (self.manager.jobs.items, 0..) |job, idx| {
+                            job_index_map.putAssumeCapacity(job.id, idx);
+                        }
+                    } else |_| {}
+                }
+                for (self.tasks.job_owners.items) |captured| {
+                    const completed_job = if (job_index_map.count() > 0)
+                        (if (job_index_map.get(captured.job)) |idx| self.manager.jobs.items[idx] else continue)
+                    else for (self.manager.jobs.items) |job| {
+                        if (job.id == captured.job) break job;
+                    } else continue;
+                    const progress = self.manager.progress(captured.job) orelse continue;
+                    const notify_complete = completed_job.spec.notify_complete;
+                    var transfer_object_buffer: [1024]u8 = undefined;
+                    const first_source = if (completed_job.spec.sources.len > 0) std.fs.path.basename(completed_job.spec.sources[0]) else "文件传输";
+                    const transfer_object = if (completed_job.spec.sources.len > 1) std.fmt.bufPrint(&transfer_object_buffer, "{s} 等 {d} 项", .{ first_source, completed_job.spec.sources.len }) catch first_source else first_source;
+                    const batch_state: ?@import("host/notification_host.zig").Host.TransferBatchState = switch (progress.state) {
+                        .queued, .running, .retry_wait => .active,
+                        .failed => if (progress.job_cleanup == .released) .blocked else null,
+                        .succeeded, .cancelled => if (progress.job_cleanup == .released) .ended else null,
+                        else => null,
+                    };
+                    if (batch_state) |state| if (self.notification_window) |window| {
+                        notifications.publishTransferBatch(window, .{ .session = captured.owner }, progress.job, progress.attempt, completed_job.spec.sources.len, state, .{ .object = transfer_object, .detail = @import("ui/transfer_manager_view.zig").progressDetail(progress) }) catch |err| applog.warn(.transfer, "batch notification: {s}", .{@errorName(err)});
+                    };
+                    if (progress.job_cleanup != .released or (progress.state != .succeeded and progress.state != .failed and progress.state != .cancelled)) continue;
+                    notifications.publishTransfer(.{ .session = captured.owner }, progress.job, progress.attempt, .{ .result = if (progress.state == .succeeded) .succeeded else if (progress.state == .failed) .failed else .cancelled, .resources_released = true, .notify_complete = notify_complete, .details = .{ .object = transfer_object, .detail = @import("ui/transfer_manager_view.zig").progressDetail(progress) } }) catch |err| applog.warn(.app, "transfer notification: {s}", .{@errorName(err)});
+                }
+            }
             if (@import("platform/runtime_mode.zig").automation) for (self.tasks.job_owners.items) |*captured| {
                 const progress = self.manager.progress(captured.job) orelse continue;
                 const v = progress.verification orelse continue;
@@ -19292,6 +21135,7 @@ const TransferHost = struct {
         const presentation = self.files.presentation orelse return;
         for (self.workspace.tabs.items) |tab| {
             if (tab.content_owner != .session or tab.closing or tab.archived) continue;
+            if (!tab.root.isDisplayedInTree()) continue;
             const owner = tab.content_owner.session;
             const scope = presentation.transferScopeFor(owner) orelse continue;
             for ([_]@import("ui/file_workspace_view.zig").Side{ .local, .remote }, 0..) |side, index| {
@@ -19319,18 +21163,23 @@ const TransferHost = struct {
         var paused: usize = 0;
         var waiting: usize = 0;
         var unknown = false;
-        var failed = false;
-        var completed = false;
+        var unseen_failed = false;
+        var unseen_completed = false;
+        var completed_hash = std.hash.Wyhash.init(0);
         for (0..self.manager.count()) |index| {
             const value = self.manager.progressAt(index) orelse continue;
             switch (value.state) {
                 .cancelled => continue,
                 .failed => {
-                    failed = true;
+                    if (!self.isTransferSeen(value.job, value.attempt)) unseen_failed = true;
                     continue;
                 },
                 .succeeded => {
-                    completed = true;
+                    if (!self.isTransferSeen(value.job, value.attempt)) {
+                        unseen_completed = true;
+                        std.hash.autoHash(&completed_hash, value.job);
+                        std.hash.autoHash(&completed_hash, value.attempt);
+                    }
                     continue;
                 },
                 .paused, .pausing => paused += 1,
@@ -19345,9 +21194,29 @@ const TransferHost = struct {
             if (size == 0) unknown = true;
         }
         if (active != 0) {
+            self.completed_auto_dismiss.reset();
             const fraction: ?f32 = if (unknown or total == 0) null else @as(f32, @floatFromInt(done)) / @as(f32, @floatFromInt(total));
             view.update(if (paused == active) .paused else if (waiting + paused == active) .waiting else .running, fraction);
-        } else view.update(if (self.unreadTransferCount() == 0) .idle else if (failed) .failed else if (completed) .completed else .idle, null);
+            return;
+        }
+        if (unseen_failed) {
+            self.completed_auto_dismiss.reset();
+            view.update(.failed, null);
+            return;
+        }
+        if (unseen_completed) {
+            const step = self.completed_auto_dismiss.step(true, completed_hash.final(), self.manager_visible or view.isInteracting(), wallClockMsTransfer());
+            switch (step.outcome) {
+                .hold => {
+                    view.update(.completed, null);
+                    if (step.wake_after_ms) |delay_ms| self.cx.scheduleRedrawAfterNs(@max(@as(u64, 1), delay_ms) * std.time.ns_per_ms);
+                    return;
+                },
+                .expired => self.acknowledgeCompletedTransfers(),
+                .inactive => {},
+            }
+        } else self.completed_auto_dismiss.reset();
+        view.update(.idle, null);
     }
     fn refreshProgressRow(self: *TransferHost) void {
         self.refreshGlobalToolbar();
@@ -19405,7 +21274,7 @@ const TransferHost = struct {
             const shown_speed = value.speed_bps;
             const rate = if (value.state == .running and shown_speed > 0) @import("ui/status_transfer_view.zig").formatSpeed(&speed_buffer, shown_speed) else "— MiB/s";
             const counts = if (total > 99) "99+" else std.fmt.bufPrint(&count_buffer, "{d}", .{total}) catch "";
-            if (self.cx.window_active and view.root.isDisplayedInTree() and view.root.globalRect().w > 0) self.acknowledgeTransfer(value.job);
+            if (self.cx.window_active and view.root.isDisplayedInTree() and view.root.globalRect().w > 0 and (value.state == .succeeded or value.state == .failed or value.state == .cancelled)) self.acknowledgeTransfer(value.job, value.attempt);
             view.updateSummary(.{
                 .name = self.manager.sourceName(index) orelse "传输任务",
                 .percent = if (value.state == .succeeded) "100%" else pct,
@@ -19549,8 +21418,10 @@ fn runApplication(startup: *@import("platform/startup_alert.zig").StartupAlert) 
     domain.frame_budget = contributions.frameBudget();
     domain.editor_credentials = @import("host/editor_credentials.zig").Host.init(std.heap.c_allocator, io_threaded.io(), &domain.plugin_security.secret_store);
     for (domain.sessions.registry.manifests()) |manifest| for (manifest.notifications) |definition| try notifications.registerDefinition(definition);
+    const sys_integration = @import("platform/system_integration.zig");
+    contributions.setMarkdownRevealCallback(sys_integration.revealInFinder);
     var windows = MultiWindowApp.init(std.heap.c_allocator, .{ .shared_gpu = true, .on_event = ProcessWindows.notesWindowEvent });
-    var process: ProcessWindows = .{ .runtime = &windows, .domain = domain, .io = io_threaded.io(), .data_paths = &data_paths };
+    var process: ProcessWindows = .{ .runtime = &windows, .domain = domain, .io = io_threaded.io(), .data_paths = &data_paths, .notes_plugin = contributions.notesPlugin() };
     contributions.setBmcSavePasswordCallback(&process, ProcessWindows.saveBmcPassword);
     defer {
         process.stopAiHistory();
@@ -19567,13 +21438,17 @@ fn runApplication(startup: *@import("platform/startup_alert.zig").StartupAlert) 
         @import("ui/plugin_window_host.zig").Host.prepareShutdown(domain);
         windows.deinit();
     }
+    // Install kAEGetURL and servicesProvider BEFORE createWindow() invokes
+    // [NSApp finishLaunching], so cold-launch URLs and Finder Services are captured.
+    if (!sys_integration.start()) applog.warn(.app, "system integration initialization failed", .{});
+    defer sys_integration.stop();
     const app = try windows.createWindow(.{
         .io = io_threaded.io(),
         .font = .{ .fallback_families = @import("platform/ui_fonts.zig").families },
         .window = .{ .width = 1440, .height = 900, .min_width = 860, .min_height = 480, .title = "ZeroWork", .titlebar = .custom_inset, .titlebar_height = shell_styles.layoutMetrics().outer + shell_styles.title_height, .titlebar_drag_right_inset = 150 },
     });
     process.primary = app;
-    app.win.setTrafficLightsLayout(shell_styles.layoutMetrics().outer + 15, shell_styles.layoutMetrics().outer + shell_styles.title_height / 2, 13);
+    app.win.setTrafficLightsLayout(shell_styles.layoutMetrics().outer + 14, shell_styles.layoutMetrics().outer + shell_styles.title_height / 2, 12);
     installMonospaceFonts(app);
     registry.setFontSystem(&process.font_system.?);
     app.setFontRegistry(&registry);
@@ -19596,6 +21471,9 @@ fn runApplication(startup: *@import("platform/startup_alert.zig").StartupAlert) 
         return err;
     };
     nav.plugin_window = plugin_window;
+    plugin_window.notes_pref_context = nav;
+    plugin_window.on_open_notes_settings = AppNavHost.openNotesSettings;
+    plugin_window.on_update_notes_pref = AppNavHost.updateNotesPref;
     if (nav.wizard) |wizard| wizard.probe_host = plugin_window.probes.?;
     if (nav.ai) |ai| if (ai.images_view) |view| {
         view.app = app;
@@ -19606,6 +21484,27 @@ fn runApplication(startup: *@import("platform/startup_alert.zig").StartupAlert) 
     if (!menu_bar.start()) applog.warn(.app, "menu bar initialization failed", .{});
     defer menu_bar.stop();
     menu_bar.setActionHandler(&process, ProcessWindows.menuBarAction);
+    if (!application_test_mode) sys_integration.bootstrapIntegration();
+    defer {
+        if (process.scratchpad) |sp| {
+            sp.setSendCodeHandler(null, null);
+            sp.deinit();
+            process.scratchpad = null;
+        }
+    }
+    if (std.Io.Dir.openDirAbsolute(io_threaded.io(), data_paths.directory, .{ .follow_symlinks = false })) |app_data_dir| {
+        defer app_data_dir.close(io_threaded.io());
+        if (@import("plugins/notes/scratchpad_controller.zig").ScratchpadController.init(std.heap.c_allocator, io_threaded.io(), app_data_dir, contributions.notesPlugin())) |sp| {
+            sp.setSendCodeHandler(&process, ProcessWindows.sendCodeToActiveTerminal);
+            process.scratchpad = sp;
+            if (sp.shouldAutoShowOnLaunch()) sp.show(null, false);
+        } else |err| {
+            applog.warn(.app, "scratchpad initialization failed: {s}", .{@errorName(err)});
+        }
+    } else |err| {
+        applog.warn(.app, "scratchpad data dir unavailable: {s}", .{@errorName(err)});
+    }
+    var initial_cli_dispatched = false;
     var badge_fingerprint: ?u64 = null;
     var badge_revision: ?u64 = null;
     var updater: @import("update/app_host.zig").Host(ProcessWindows) = .{ .process = &process };
@@ -19619,6 +21518,8 @@ fn runApplication(startup: *@import("platform/startup_alert.zig").StartupAlert) 
     defer updater.deinit();
     @import("update/client.zig").zw_update_set_auto_download(@intFromBool(process.runtime_config.?.value.updates.auto_download));
     @import("update/client.zig").zw_update_start(@intFromBool(process.runtime_config.?.value.updates.auto_check));
+    var last_update_auto_check: bool = process.runtime_config.?.value.updates.auto_check;
+    var last_update_auto_download: bool = process.runtime_config.?.value.updates.auto_download;
     var update_healthy_sent = false;
     var next_config_check_ms: i64 = 0;
     var config_read_error: ?anyerror = null;
@@ -19627,16 +21528,59 @@ fn runApplication(startup: *@import("platform/startup_alert.zig").StartupAlert) 
     var startup_reported = false;
     var interactive_reported = false;
     var credential_unlock_reported = false;
+    menu_bar.startMemoryPressureMonitor();
+    var last_memory_pressure_epoch = menu_bar.memoryPressureEpoch();
     startup.complete = true;
     while (windows.shouldContinue()) {
+        const mp_epoch = menu_bar.memoryPressureEpoch();
+        if (mp_epoch != last_memory_pressure_epoch) {
+            last_memory_pressure_epoch = mp_epoch;
+            menu_bar.trimCaches();
+            @import("ui/session_os_cache.zig").clearCache();
+            for (windows.windows.items) |managed| managed.app.trimMemoryCaches();
+            applog.info(.app, "memory pressure cache trim epoch={d}", .{mp_epoch});
+        }
         process.publishAiHistory();
         const menu_action = menu_bar.takeAction();
+        if (menu_action == menu_bar.action_toggle_scratchpad) {
+            if (process.scratchpad) |sp| sp.toggle(null);
+            continue;
+        }
         if (menu_action == 2) {
+            if (process.scratchpad) |sp| sp.flush();
             windows.quit();
             continue;
         }
         if (menu_action >= 3) _ = notifications.activateActivity(menu_action);
         notifications.activity.setForeground(menu_bar.active());
+        if (!initial_cli_dispatched) {
+            initial_cli_dispatched = true;
+            const Argv = struct {
+                extern fn _NSGetArgc() *c_int;
+                extern fn _NSGetArgv() *[*:null]?[*:0]u8;
+            };
+            const argc_raw = Argv._NSGetArgc().*;
+            if (argc_raw > 1) {
+                const argv_raw = Argv._NSGetArgv().*;
+                const count: usize = @intCast(argc_raw);
+                if (std.heap.c_allocator.alloc([]const u8, count)) |args_slice| {
+                    defer std.heap.c_allocator.free(args_slice);
+                    var valid_count: usize = 0;
+                    for (0..count) |i| {
+                        const cstr = argv_raw[i] orelse break;
+                        args_slice[valid_count] = std.mem.span(cstr);
+                        valid_count += 1;
+                    }
+                    const launch_intent = @import("host/launch_intent.zig");
+                    if (launch_intent.parseCliArgs(std.heap.c_allocator, process.io, args_slice[0..valid_count])) |parsed_const| {
+                        var parsed = parsed_const;
+                        defer launch_intent.deinitList(std.heap.c_allocator, &parsed);
+                        for (parsed.items) |intent| process.dispatchLaunchIntent(intent);
+                    } else |_| {}
+                } else |_| {}
+            }
+        }
+        process.drainSystemInputs();
 
         const now_ms = std.Io.Clock.awake.now(process.io).toMilliseconds();
         var config_changed = false;
@@ -19684,7 +21628,9 @@ fn runApplication(startup: *@import("platform/startup_alert.zig").StartupAlert) 
         }
         // A native empty event interrupts a blocking tick; consume its publication
         // at this next loop boundary without another timed wait before painting.
-        windows.config.pump_timeout_ms = if (changed) 0 else 16;
+        // MultiWindowApp.tick() dynamically caps idle waits to active animations,
+        // scheduled Cx wakeups, or 500ms when completely idle.
+        windows.config.pump_timeout_ms = if (changed) 0 else if (updater.isActive()) 33 else 500;
         if (!try windows.tick()) break;
         if (!interactive_reported and (nav.startup_view == null or nav.startup_view.?.transition.finished)) {
             interactive_reported = true;
@@ -19768,8 +21714,16 @@ fn runApplication(startup: *@import("platform/startup_alert.zig").StartupAlert) 
             if (process.data_cleanup_exit) break;
         }
         if (process.data_cleanup_owner == null and !@import("update/admission.zig").blocked()) process.drain(&registry);
-        @import("update/client.zig").zw_update_set_automatic(@intFromBool(process.runtime_config.?.value.updates.auto_check));
-        @import("update/client.zig").zw_update_set_auto_download(@intFromBool(process.runtime_config.?.value.updates.auto_download));
+        const want_auto_check = process.runtime_config.?.value.updates.auto_check;
+        const want_auto_download = process.runtime_config.?.value.updates.auto_download;
+        if (want_auto_check != last_update_auto_check) {
+            last_update_auto_check = want_auto_check;
+            @import("update/client.zig").zw_update_set_automatic(@intFromBool(want_auto_check));
+        }
+        if (want_auto_download != last_update_auto_download) {
+            last_update_auto_download = want_auto_download;
+            @import("update/client.zig").zw_update_set_auto_download(@intFromBool(want_auto_download));
+        }
         updater.tick() catch |err| {
             applog.warn(.app, "updater: {s}", .{@errorName(err)});
             updater.failed(err);

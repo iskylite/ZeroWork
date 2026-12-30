@@ -785,14 +785,14 @@ static BOOL zenitAXFrameServiceEnabled(void) {
 
 /// AX mode present in main run loop (created when AX client connects). Once present,
 /// cache as true; check each time before (CFRunLoopCopyAllModes is just ~10 elements).
+static BOOL g_zenit_ax_mode_seen = NO;
 static BOOL zenitAXServerModeExists(void) {
-    static BOOL seen = NO;
-    if (seen) return YES;
+    if (g_zenit_ax_mode_seen) return YES;
     CFArrayRef modes = CFRunLoopCopyAllModes(CFRunLoopGetMain());
     if (!modes) return NO;
-    seen = CFArrayContainsValue(modes, CFRangeMake(0, CFArrayGetCount(modes)), zenitAXServerMode());
+    g_zenit_ax_mode_seen = CFArrayContainsValue(modes, CFRangeMake(0, CFArrayGetCount(modes)), zenitAXServerMode());
     CFRelease(modes);
-    return seen;
+    return g_zenit_ax_mode_seen;
 }
 
 static void zenitAXWakeSourcePerform(void *info) { (void)info; }
@@ -862,7 +862,8 @@ void* metal_layer_next_drawable(void* layer) {
             // normal path woken by wakeSource.
             SInt32 result = CFRunLoopRunInMode(zenitAXServerMode(), 0.1, true);
             if (result == kCFRunLoopRunFinished || result == kCFRunLoopRunStopped) {
-                // Mode removed / stopped externally: revert to blocking wait, never busy-loop.
+                // Mode removed / stopped externally: reset cached flag and block once.
+                g_zenit_ax_mode_seen = NO;
                 dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
                 break;
             }

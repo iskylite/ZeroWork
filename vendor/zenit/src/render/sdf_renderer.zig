@@ -115,6 +115,12 @@ pub const ShapeType = enum(u32) {
     /// (`sdf + border_width`, inside semantics, matching rect); per-side strokes gated in
     /// shader, entry folds to uniform width.
     ellipse = 4,
+    /// Continuous-curvature superellipse rounded rectangle (matching Core Animation's
+    /// `continuous` cornerCurve / `glass.metal:sdf_tab_lens`).
+    continuous_rect = 5,
+    /// Analytic sine-wave stroke (for wavy underlines: single SDF instance, zero
+    /// disk-overlap alpha beading, uniform thickness, round end-caps).
+    wavy_line = 6,
 };
 
 /// Gradient direction (shader packed_flags bit 0-7)
@@ -1347,6 +1353,34 @@ pub const SdfRenderer = struct {
             .shadow_offset_x = start_angle,
             .shadow_offset_y = end_angle,
             .shape_type = @backingInt(ShapeType.arc),
+            .packed_flags = 0,
+        });
+    }
+
+    /// Analytic sine-wave stroke packed into one SDF instance.
+    /// `params` = .{ period, amplitude, thickness, pad } in logical pixels (unclamped).
+    pub fn addWavyLine(
+        self: *SdfRenderer,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        color: [4]f32,
+        params: [4]f32,
+    ) !void {
+        try self.instances.append(self.allocator, .{
+            .rect = .{ x, y, w, h },
+            .rect_clip = self.current_rect_clip,
+            .fill_color = color,
+            .border_color = TRANSPARENT,
+            .shadow_color = TRANSPARENT,
+            .gradient_to_color = TRANSPARENT,
+            .corner_radii = params,
+            .border_width = 0,
+            .shadow_blur = 0,
+            .shadow_offset_x = 0,
+            .shadow_offset_y = 0,
+            .shape_type = @backingInt(ShapeType.wavy_line),
             .packed_flags = 0,
         });
     }

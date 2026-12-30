@@ -165,7 +165,7 @@ test "notes opening document falls back to an existing visible note without crea
     try expectEqual(@as(usize, 1), ids.len);
 }
 
-test "notes hierarchy enforces two levels for every document and directory operation" {
+test "notes hierarchy enforces max_folder_depth and rejects cycles for every document and directory operation" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     var store = try Store.init(a, io, tmp.dir);
@@ -178,12 +178,23 @@ test "notes hierarchy enforces two levels for every document and directory opera
     const second = try store.createFolder(library, first, "Nginx", 2);
     const sibling = try store.createFolder(library, null, "项目记录", 3);
     const foreign = try store.createFolder(other, null, "备忘", 1);
-    try expectError(error.FolderDepthExceeded, store.createFolder(library, second, "第三级", 4));
-    try expectError(error.FolderDepthExceeded, store.changeFolder(library, first, 4, .{ .move = sibling }));
-    try expectError(error.FolderDepthExceeded, store.changeFolder(library, first, 4, .{ .move = second }));
-    try expectError(error.FolderDepthExceeded, store.changeFolder(library, first, 4, .{ .move = first }));
-    try expectError(error.Unavailable, store.createFolder(library, foreign, "跨库", 4));
-    try expectError(error.NameConflict, store.createFolder(library, null, "服务器运维", 4));
+    const third = try store.createFolder(library, second, "第三级", 4);
+    var deepest = third;
+    var rev: u64 = 5;
+    var d: u8 = 3;
+    while (d < model.max_folder_depth) : (d += 1) {
+        deepest = try store.createFolder(library, deepest, "子目录", rev);
+        rev += 1;
+    }
+    try expectError(error.FolderDepthExceeded, store.createFolder(library, deepest, "超限目录", rev));
+    try expectError(error.FolderDepthExceeded, store.changeFolder(library, first, rev, .{ .move = second }));
+    try expectError(error.FolderDepthExceeded, store.changeFolder(library, first, rev, .{ .move = first }));
+    try expectError(error.Unavailable, store.createFolder(library, foreign, "跨库", rev));
+    try expectError(error.NameConflict, store.createFolder(library, null, "服务器运维", rev));
+    try expectEqual(rev + 1, try store.changeFolder(library, sibling, rev, .{ .move = third }));
+    rev += 1;
+    try expectEqual(rev + 1, try store.changeFolder(library, sibling, rev, .{ .move = null }));
+    rev += 1;
 
     const root_note = try store.createNote(library, null, "约定");
     const first_note = try store.createNote(library, first, "约定");
@@ -197,8 +208,9 @@ test "notes hierarchy enforces two levels for every document and directory opera
     try expect(moved.value.folder_id.?.eql(second));
     try expectEqualStrings("构建约定", moved.value.title);
 
-    try expectEqual(@as(u64, 5), try store.changeFolder(library, first, 4, .{ .rename = "基础设施" }));
-    try expectEqual(@as(u64, 6), try store.changeFolder(library, first, 5, .delete));
+    try expectEqual(rev + 1, try store.changeFolder(library, first, rev, .{ .rename = "基础设施" }));
+    rev += 1;
+    try expectEqual(rev + 1, try store.changeFolder(library, first, rev, .delete));
     try expectError(error.Unavailable, store.loadNote(a, first_note, .active));
     try expectError(error.Unavailable, store.loadNote(a, second_note, .active));
     try expectError(error.Unavailable, store.createNote(library, second, "不可写"));

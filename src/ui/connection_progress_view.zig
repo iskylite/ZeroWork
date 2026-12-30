@@ -135,8 +135,10 @@ const TipFocus = struct {
     previous_blur: ?ui.HandlerRef,
     fn focus(self: *TipFocus) void {
         if (self.previous_focus) |handler| handler.invoke();
-        self.open.set(true);
-        self.cx.requestRedraw();
+        if (@import("control_hint.zig").keyboardFocusOpens(self.cx)) {
+            self.open.set(true);
+            self.cx.requestRedraw();
+        }
     }
     fn blur(self: *TipFocus) void {
         if (self.previous_blur) |handler| handler.invoke();
@@ -226,12 +228,14 @@ pub const View = struct {
     title: *ui.Node,
     state_label: *ui.Node = undefined,
     state_badge: *ui.Node = undefined,
+    state_dot: *ui.Node = undefined,
     route_label: *ui.Node = undefined,
     toggle_icon: *ui.Node = undefined,
     copy_label: *ui.Node = undefined,
     identity_tip_content: *ui.Node = undefined,
     identity_tip_label: *ui.Node = undefined,
     identity_tip_open: *ui.Signal(bool) = undefined,
+    header_indicator: *ui.Node = undefined,
     header_icon: *ui.Node = undefined,
     header_spinner: *ui.Node = undefined,
     spinner_color: *ui.Signal(?ui.Color),
@@ -330,7 +334,8 @@ pub const View = struct {
         };
         try scope.onCleanup(View, self, cleanup);
         registered = true;
-        if (owner) |value| self.binding = try scoped_modal.bind(cx, scope, modal, .{ .owner = value });
+        modal.dialog.setFocusable(true);
+        if (owner) |value| self.binding = try scoped_modal.bind(cx, scope, modal, .{ .owner = value, .initial_focus = modal.dialog });
         modal.dialog.setStyleInline(cx.allocator, S.panel(S.normal_height, cx.viewport.width));
         modal.dialog.meta.ownership.meta.test_id = "connection.progress";
         modal.body.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .fill(), .padding = .{}, .gap = 0 });
@@ -340,12 +345,14 @@ pub const View = struct {
         self.compact = cx.viewport.width <= 860 or cx.viewport.height <= 480;
         const header = try ui.box(cx, S.attemptHeader(self.compact), .{});
         self.header = header;
-        self.header_icon = try ui.iconTint(cx, ui.icons.get("network").?, S.theme.current().accent, S.icon(22));
-        try header.appendChild(cx.allocator, self.header_icon);
-        self.header_spinner = try ui.widgets.Spinner(.{ .size = 22, .stroke_width = 2, .color = self.spinner_color }).mount(scope, cx);
+        self.header_indicator = try ui.box(cx, S.headerIndicator(false), .{});
+        self.header_icon = try ui.iconTint(cx, ui.icons.get("network").?, S.theme.current().accent, S.icon(16));
+        try self.header_indicator.appendChild(cx.allocator, self.header_icon);
+        self.header_spinner = try ui.widgets.Spinner(.{ .size = 16, .stroke_width = 2.2, .color = self.spinner_color }).mount(scope, cx);
         self.header_spinner.meta.ownership.meta.test_id = "connection.progress.spinner";
         self.header_spinner.setDisplay(.none);
-        try header.appendChild(cx.allocator, self.header_spinner);
+        try self.header_indicator.appendChild(cx.allocator, self.header_spinner);
+        try header.appendChild(cx.allocator, self.header_indicator);
         const identity_tip = try ui.widgets.Tooltip(.{ .text = "", .open_delay_ms = 450, .position = .bottom_start, .width = @as(f32, 420), .wrap = .word, .font_size = 11, .background = S.theme.popupInset(), .text_color = S.theme.current().fg_1 }).mount(scope, cx);
         identity_tip.wrapper.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .fit = .{} }, .flex = 1, .min_width = 0 });
         const identity = identity_tip.trigger;
@@ -356,14 +363,18 @@ pub const View = struct {
         identity_tip.content.meta.ownership.meta.test_id = "connection.progress.identity.tooltip";
         try header.appendChild(cx.allocator, identity_tip.wrapper);
         self.title = try self.appendLabel(identity, "连接进度", S.targetTitle());
-        self.title.setStyleInline(cx.allocator, .{ .width = .{ .fit = .{} }, .height = .{ .px = 26 }, .min_width = 0, .max_width = 200, .flex_shrink = 1 });
+        self.title.setStyleInline(cx.allocator, .{ .width = .{ .fit = .{} }, .height = .{ .px = 24 }, .min_width = 0, .max_width = 200, .flex_shrink = 1 });
         self.title.meta.ownership.meta.test_id = "connection.progress.target";
-        self.endpoint = try self.appendLabel(identity, "", S.text(11, 400, true));
+        self.endpoint = try self.appendLabel(identity, "", S.text(11.5, 400, true));
         self.endpoint.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .px = 16 }, .min_width = 0, .flex = 1 });
         self.endpoint.meta.ownership.meta.test_id = "connection.progress.endpoint";
         self.state_badge = try ui.box(cx, S.stateBadge(false), .{});
-        self.state_label = try self.appendLabel(self.state_badge, "正在连接", S.text(10.5, 500, false));
+        self.state_dot = try ui.box(cx, S.stateDot(false), .{});
+        try self.state_badge.appendChild(cx.allocator, self.state_dot);
+        self.state_label = try ui.text(cx, "正在连接", S.text(10.5, 500, false));
+        self.state_label.setStyleInline(cx.allocator, .{ .width = .{ .fit = .{} }, .height = .{ .px = 16 }, .flex_shrink = 0 });
         self.state_label.meta.ownership.meta.test_id = "connection.progress.state";
+        try self.state_badge.appendChild(cx.allocator, self.state_label);
         try header.appendChild(cx.allocator, self.state_badge);
         self.header_action = try ui.box(cx, S.iconButton(28), .{});
         try header.appendChild(cx.allocator, self.header_action);
@@ -378,7 +389,9 @@ pub const View = struct {
         try body.appendChild(cx.allocator, self.body_scroll.container);
         const content = self.body_scroll.content;
         const identity_row = try ui.box(cx, S.row(20), .{});
-        self.route_label = try self.appendLabel(identity_row, "连接路径", S.text(11, 500, false));
+        var route_style = S.text(11.5, 550, false);
+        route_style.color = S.theme.current().fg_2;
+        self.route_label = try self.appendLabel(identity_row, "连接路径", route_style);
         self.route_label.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .px = 16 }, .flex = 1, .min_width = 0 });
         self.route_label.meta.ownership.meta.test_id = "connection.progress.route";
         const chip = try ui.box(cx, S.chip(), .{});
@@ -548,11 +561,15 @@ pub const View = struct {
     pub fn retheme(self: *View) !void {
         const c = S.theme.current();
         self.dialog.setStyleInline(self.cx.allocator, S.panel(self.dialog.style.height.px, self.cx.viewport.width));
-        _ = self.header_icon.setTint(c.accent);
+        const is_failed = if (self.source) |s| s.value.state == .failed else false;
+        self.header_indicator.setStyleInline(self.cx.allocator, S.headerIndicator(is_failed));
+        self.state_badge.setStyleInline(self.cx.allocator, S.stateBadge(is_failed));
+        self.state_dot.setStyleInline(self.cx.allocator, S.stateDot(is_failed));
+        _ = self.header_icon.setTint(if (is_failed) c.danger_ink else c.accent);
         self.spinner_color.set(c.accent);
         self.title.setTextColor(c.fg_1);
         self.endpoint.setTextColor(c.fg_2);
-        self.route_label.setTextColor(c.fg_1);
+        self.route_label.setTextColor(c.fg_2);
         self.identity_tip_content.setBackground(S.theme.popupInset());
         self.identity_tip_label.setTextColor(c.fg_1);
         for (self.action_tips[0..self.action_tip_count]) |tip| {
@@ -562,7 +579,8 @@ pub const View = struct {
         if (self.copy_icon != null) self.copy_label.setTextColor(c.fg_1);
         self.identity_chip.setStyleInline(self.cx.allocator, S.chip());
         self.footer.setStyleInline(self.cx.allocator, S.footer(self.compact));
-        self.attempt.setTextColor(c.fg_2);
+        self.chain_scroll.content.setStyleInline(self.cx.allocator, S.chain(self.slot_count, @min(S.width, self.cx.viewport.width - 16) - 32));
+        self.attempt.setTextColor(c.fg_3);
         self.toggle_button.setStyleInline(self.cx.allocator, S.disclosure());
         self.toggle_button.unsetStyleInline(.{ .background = ui.Color.TRANSPARENT });
         ui.hooks.updateFocusRingConfig(self.cx, self.toggle_button, S.focusRing());
@@ -580,7 +598,7 @@ pub const View = struct {
         for (self.slots[0..self.slot_count]) |slot| {
             ui.hooks.updateFocusRingConfig(self.cx, slot.node, S.focusRing());
             slot.name.setTextColor(c.fg_1);
-            slot.endpoint.setTextColor(c.fg_2);
+            slot.endpoint.setTextColor(c.fg_3);
             slot.user.setTextColor(c.fg_2);
             slot.tip_content.setBackground(S.theme.popupInset());
             slot.tip_label.setTextColor(c.fg_1);
@@ -686,15 +704,18 @@ pub const View = struct {
         const state_label: []const u8 = if (source.attached) "已接入" else if (source.state == .failed) "连接失败" else if (source.state == .retrying) "正在重试" else if (source.state == .cancelled or self.cancel_requested) (if (source.cleanup == .released) "已取消" else "正在取消") else if (source.state == .waiting_auth) "等待认证" else if (source.state == .waiting_host_key) "等待确认" else "正在连接";
         try self.title.setTextContent(self.cx.allocator, target.name);
         try self.state_label.setTextContent(self.cx.allocator, state_label);
-        self.state_badge.setStyleInline(self.cx.allocator, S.stateBadge(source.state == .failed));
-        self.state_label.setTextColor(if (source.state == .failed) S.theme.current().danger_ink else S.theme.current().accent_ink);
+        const failed = source.state == .failed;
+        self.header_indicator.setStyleInline(self.cx.allocator, S.headerIndicator(failed));
+        self.state_badge.setStyleInline(self.cx.allocator, S.stateBadge(failed));
+        self.state_dot.setStyleInline(self.cx.allocator, S.stateDot(failed));
+        self.state_label.setTextColor(if (failed) S.theme.current().danger_ink else S.theme.current().accent_ink);
         try self.route_label.setTextContent(self.cx.allocator, if (source.hops.len == 1) (if (source.file_session) "连接路径 · SFTP 直连" else "连接路径 · 直连") else try std.fmt.bufPrint(&buffer, "连接路径 · {d} 级跳板{s}", .{ source.hops.len - 1, if (source.file_session) " · SFTP" else "" }));
         self.authentication_area.setDisplay(if (source.inline_authentication and !source.attached) .flex else .none);
         self.retry_disabled.set(self.retry_requested or !self.canRetry());
         self.cancel_disabled.set(self.cancel_requested or source.attached);
         self.header_disabled.set(if (source.state == .failed or source.state == .cancelled) !self.canDismiss() else self.cancel_requested or source.attached);
-        const icon = ui.icons.get(if (source.state == .failed) "triangle-alert" else "network").?;
-        if (icon.icon_id) |id| if (icon.pickRep(22)) |rep| self.header_icon.setIcon(.{ .icon_id = id, .rep = rep, .tint = if (source.state == .failed) S.theme.current().danger_ink else S.theme.current().accent });
+        const icon = ui.icons.get(if (failed) "triangle-alert" else "network").?;
+        if (icon.icon_id) |id| if (icon.pickRep(16)) |rep| self.header_icon.setIcon(.{ .icon_id = id, .rep = rep, .tint = if (failed) S.theme.current().danger_ink else S.theme.current().accent });
         try self.refreshCards();
         try self.refreshSummary();
         try self.refreshResources();
@@ -780,12 +801,14 @@ pub const View = struct {
             slot.node.meta.ownership.meta.test_id = try std.fmt.bufPrint(&slot.id, "connection.progress.hop.{d}", .{index});
             slot.marker = try ui.iconTint(self.cx, ui.icons.circle_check, S.theme.current().fg_3, S.icon(14));
             try slot.node.appendChild(self.cx.allocator, slot.marker);
-            slot.name = try self.cardLabel(slot.node, 18, S.text(11, 500, false));
+            slot.name = try self.cardLabel(slot.node, 18, S.text(11.5, 550, false));
             slot.name.setStyleInline(self.cx.allocator, .{ .width = .{ .px = 128 }, .height = .{ .px = 18 }, .flex_shrink = 0 });
-            slot.endpoint = try self.cardLabel(slot.node, 16, S.text(11, 400, true));
+            var ep_style = S.text(11, 400, true);
+            ep_style.color = S.theme.current().fg_3;
+            slot.endpoint = try self.cardLabel(slot.node, 16, ep_style);
             slot.user = try self.cardLabel(slot.node, 14, S.text(10, 400, false));
             slot.user.setDisplay(.none);
-            var status_style = S.text(10.5, 400, false);
+            var status_style = S.text(11, 500, false);
             status_style.text_align = .end;
             slot.status = try self.cardLabel(slot.node, 16, status_style);
             slot.status.setStyleInline(self.cx.allocator, .{ .width = .{ .px = 108 }, .height = .{ .px = 16 }, .flex_shrink = 0 });
@@ -829,7 +852,9 @@ pub const View = struct {
                 try slot.status.setTextContent(self.cx.allocator, label);
                 slot.status.setTextColor(color);
                 const current = source.state != .failed and source.state != .cancelled and !self.cancel_requested and source.cleanup == .not_started and if (self.latestEvent(null)) |event| event.hop == hop and !(event.phase == .ready and event.status == .succeeded) else false;
-                if (current and self.filter != hop) card_style.background = S.theme.current().accent.withAlpha(18);
+                if (current and self.filter != hop) {
+                    card_style.background = S.theme.current().accent.withAlpha(24);
+                }
                 const mark = if (fault != null and fault.?.hop == hop) ui.icons.circle_alert else if (current) ui.icons.get("circle-dot").? else if (latest != null and latest.?.phase == .ready and latest.?.status == .succeeded) ui.icons.circle_check else ui.icons.get("circle").?;
                 setMarker(slot.marker, mark, color);
             } else {

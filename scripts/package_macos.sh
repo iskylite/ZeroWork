@@ -106,10 +106,13 @@ python3 scripts/verify_release_environment.py "$APP/Contents/MacOS/zw_secret_con
 python3 scripts/verify_release_environment.py "$APP/Contents/MacOS/zw_execution_guard"
 python3 - "$APP" "$VERSION" "$SHORT_VERSION" "$BUILD_VERSION" <<'PY'
 import pathlib,plistlib,subprocess,sys
+sys.path.insert(0, str(pathlib.Path('scripts').resolve()))
+from macos_info_plist import apply_system_integration
 app=pathlib.Path(sys.argv[1]);version,short_version,build_version=sys.argv[2:]
 info={'CFBundleExecutable':'ZeroWork','CFBundleIdentifier':'com.zerowork.app','CFBundleName':'ZeroWork','CFBundleDisplayName':'ZeroWork','CFBundleIconFile':'AppIcon','CFBundlePackageType':'APPL','CFBundleShortVersionString':short_version,'CFBundleVersion':build_version,'ZeroWorkReleaseVersion':version,'LSMinimumSystemVersion':'13.0','LSArchitecturePriority':['arm64']}
 # The browser can open user-configured HTTP services. Native app requests keep ATS.
 info['NSAppTransportSecurity']={'NSAllowsArbitraryLoadsInWebContent':True}
+apply_system_integration(info, 'ZeroWork')
 with (app/'Contents/Info.plist').open('wb') as f: plistlib.dump(info,f)
 binary=(app/'Contents/MacOS/ZeroWork').read_bytes()
 commit=subprocess.check_output(['git','rev-parse','--short=12','HEAD'],text=True).strip()

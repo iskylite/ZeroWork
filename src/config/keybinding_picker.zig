@@ -178,7 +178,7 @@ pub const Recorder = struct {
 
 fn actionName(action: keys.Action) []const u8 {
     return switch (action) {
-        .new_tab => "新建页签",
+        .new_tab => "新建会话",
         .close_tab => "关闭页签",
         .tab_1 => "直达第 1 个页签",
         .tab_2 => "直达第 2 个页签",

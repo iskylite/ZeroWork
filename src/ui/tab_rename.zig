@@ -100,7 +100,7 @@ pub const Editor = struct {
     fn anchorRect(raw: *anyopaque) ui.widgets.popover.AnchorRect {
         const self: *Editor = @ptrCast(@alignCast(raw));
         if (self.hooks.anchor) |resolve| if (resolve(self.hooks.context, self.session_id)) |rect| return .{ .x = rect.x, .y = rect.y, .w = rect.w, .h = rect.h };
-        return .{ .x = 8, .y = 40, .w = 0, .h = 32 };
+        return .{ .x = 114, .y = 6, .w = 0, .h = @import("shell_styles.zig").title_height };
     }
     fn afterLayout(raw: *anyopaque, _: u8, _: bool) ui.AfterLayoutResult {
         const self: *Editor = @ptrCast(@alignCast(raw));

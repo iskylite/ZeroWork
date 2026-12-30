@@ -11,6 +11,12 @@ pub const FrameDamage = struct {
     pending_valid: bool = false,
     key: u64 = 0,
     pending_key: u64 = 0,
+    /// L6 circuit breaker: bypass per-item span/path hashing during sustained
+    /// full-screen redraw bursts (>70% dirty for 2+ consecutive frames), then
+    /// auto-probe again after 3 frames.
+    full_dirty_streak: u8 = 0,
+    bypass_frames: u8 = 0,
+    bypassing_this_frame: bool = false,
 
     pub fn deinit(self: *FrameDamage, a: std.mem.Allocator) void {
         self.previous.deinit(a);
@@ -19,6 +25,9 @@ pub const FrameDamage = struct {
     pub fn invalidate(self: *FrameDamage) void {
         self.valid = false;
         self.pending_valid = false;
+        self.full_dirty_streak = 0;
+        self.bypass_frames = 0;
+        self.bypassing_this_frame = false;
     }
     pub fn commit(self: *FrameDamage) void {
         std.mem.swap(std.ArrayList(Item), &self.previous, &self.current);
@@ -47,8 +56,15 @@ pub const FrameDamage = struct {
     /// mutable textures, transformed groups and dynamic noise always redraw.
     pub fn prepare(self: *FrameDamage, a: std.mem.Allocator, commands: anytype, width: u32, height: u32, scale: f32, context_key: u64) !?PixelRect {
         self.pending_valid = false;
+        self.bypassing_this_frame = false;
         self.current.clearRetainingCapacity();
         if (width == 0 or height == 0 or !std.math.isFinite(scale) or scale <= 0) return null;
+        if (self.bypass_frames > 0) {
+            self.bypass_frames -= 1;
+            self.bypassing_this_frame = true;
+            self.valid = false;
+            return null;
+        }
         var kh = std.hash.Wyhash.init(context_key);
         kh.update(std.mem.asBytes(&width));
         kh.update(std.mem.asBytes(&height));
@@ -82,17 +98,22 @@ pub const FrameDamage = struct {
                 }
                 continue;
             }
+            var bounds: [4]f32 = undefined;
             switch (it.kind) {
-                .rect, .shadow, .gradient => {},
+                .rect, .shadow, .gradient => bounds = paint.damageItemBounds(it),
                 .text => {
-                    if (it.text_font_family != 0 or it.text_spans != null or std.mem.indexOfAny(u8, it.text_content, "\r\n") != null) return null;
+                    if (std.mem.indexOfAny(u8, it.text_content, "\r\n") != null) return null;
+                    bounds = paint.damageItemBounds(it);
                 },
+                .path => bounds = paint.pathItemBounds(it),
                 // Icon representations are immutable; external image textures
                 // can change without changing a paint item and cannot be reused.
-                .image => if (it.icon_rep_ptr == null) return null,
+                .image => {
+                    if (it.icon_rep_ptr == null) return null;
+                    bounds = paint.damageItemBounds(it);
+                },
                 else => return null,
             }
-            var bounds = paint.damageItemBounds(it);
             for (bounds) |v| if (!std.math.isFinite(v)) return null;
             if (bounds[2] < 0 or bounds[3] < 0) return null;
             if (depth > 0) bounds = intersection(bounds, clips[depth - 1]);
@@ -103,7 +124,17 @@ pub const FrameDamage = struct {
         if (depth != 0) return null;
         self.pending_valid = true;
         if (!self.valid or self.key != self.pending_key) return null;
-        return diff(self.previous.items, self.current.items, width, height, scale);
+        const result = diff(self.previous.items, self.current.items, width, height, scale);
+        if (result == null) {
+            self.full_dirty_streak +|= 1;
+            if (self.full_dirty_streak >= 2) {
+                self.bypass_frames = 3;
+                self.full_dirty_streak = 0;
+            }
+        } else {
+            self.full_dirty_streak = 0;
+        }
+        return result;
     }
 };
 fn intersection(a: [4]f32, b: [4]f32) [4]f32 {

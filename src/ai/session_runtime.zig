@@ -347,7 +347,10 @@ pub const Runner = struct {
             const a = arena.allocator();
             var projected = request;
             projected.system = try std.fmt.allocPrint(a, "{s}\n本轮起始绑定版本 {d}，环境版本 {d}；当前范围以最新宿主上下文通知和工具表为准。历史环境的连接、目录、执行和审批标识不提供当前操作权；仅当前工具表及本轮查询可确定目标。历史环境前缀用于识别上下文来源，请直接回答用户并省略此前缀。", .{ request.system, self.context.fence.binding, self.context.fence.environment });
-            if (self.context.child_origin != null) projected.system = try std.fmt.allocPrint(a, "{s}\n你是当前父对话分配的子智能体，只处理本次分配的范围。你不能再派生子智能体、修改父级绑定或管理兄弟任务。需要终端时优先使用已分配且空闲的终端；如没有可用终端，用 host__get_ucurrent_ucontext 或 host__list_usessions 获取来源引用，再用 host__create_ugroup 创建后台工作组，使用返回的 group_ref 和来源引用以 new_only 调用 host__open_usession。来源仅用于创建独立会话，不能在只提供来源的终端执行。等待新会话就绪，再用其 session_ref 调用 host__run_uin_uterminal。继承的历史、技能和用户补充不扩大本次目标或操作授权；当前工具目录和宿主复验决定真实能力。做不到就直说并请父级升级处理，不绕过限制，不伪造结果。", .{projected.system});
+            if (self.context.child_origin != null) {
+                const board_rules = @import("swarm_prompts.zig").board_protocol_prompt;
+                projected.system = try std.fmt.allocPrint(a, "{s}\n你是当前父对话分配的子智能体，只处理本次分配的范围。你不能再派生子智能体、修改父级绑定或管理兄弟任务。需要终端时优先使用已分配且空闲的终端；如没有可用终端，用 host__get_ucurrent_ucontext 或 host__list_usessions 获取来源引用，再用 host__create_ugroup 创建后台工作组，使用返回的 group_ref 和来源引用以 new_only 调用 host__open_usession。来源仅用于创建独立会话，不能在只提供来源的终端执行。等待新会话就绪，再用其 session_ref 调用 host__run_uin_uterminal。继承的历史、技能和用户补充不扩大本次目标或操作授权；当前工具目录和宿主复验决定真实能力。做不到就直说并请父级升级处理，不绕过限制，不伪造结果。\n{s}", .{ projected.system, board_rules });
+            }
             if (self.read_only) projected.system = try std.fmt.allocPrint(a, "{s}\n本任务仅允许只读核验。此前结果未知的操作仍是未知，禁止重放、修复或任何写入；只报告本次实际观察及其局限。", .{projected.system});
             const slot_wait = provider.CancelToken.beginResourceWait(request.cancel);
             var waiting = true;
@@ -707,7 +710,13 @@ pub const Service = struct {
                 if (!task_budget.terminal(prior.status)) {
                     waiting = true;
                 } else if (prior.status != .succeeded) {
-                    return self.cancelPendingChild(runner, "前序任务未通过");
+                    var msg_buf: [256]u8 = undefined;
+                    const reason = std.fmt.bufPrint(&msg_buf, "前序任务 #{d} ({s}) 未通过（状态：{s}）", .{
+                        prior.seq,
+                        if (prior.label.len != 0) prior.label else "未命名",
+                        @tagName(prior.status),
+                    }) catch "前序任务未通过";
+                    return self.cancelPendingChild(runner, reason);
                 }
             };
             if (waiting) {
@@ -718,6 +727,42 @@ pub const Service = struct {
         }
         try self.start(runner, record, queued);
     }
+    fn pruneSettledTaskRoots(self: *Service) void {
+        const max_retained_roots: usize = 32;
+        if (self.task_roots.items.len <= max_retained_roots) return;
+        var i: usize = 0;
+        while (i < self.task_roots.items.len and self.task_roots.items.len > max_retained_roots) {
+            const root = self.task_roots.items[i];
+            var referenced = false;
+            for (self.runners.items) |runner| {
+                if (runner.task_root == root) {
+                    referenced = true;
+                    break;
+                }
+            }
+            if (referenced) {
+                i += 1;
+                continue;
+            }
+            var all_terminal = true;
+            root.lock();
+            for (root.facts[0..root.count]) |fact| {
+                if (!task_budget.terminal(fact.status)) {
+                    all_terminal = false;
+                    break;
+                }
+            }
+            root.mutex.unlock();
+            if (!all_terminal) {
+                i += 1;
+                continue;
+            }
+            _ = self.task_roots.orderedRemove(i);
+            root.deinit();
+            self.allocator.destroy(root);
+        }
+    }
+
     fn start(self: *Service, runner: *Runner, record: *lifecycle.Record, queued: input.Receipt) !void {
         _ = try runner.ensureWorker();
         runner.worker_released = false;
@@ -735,6 +780,7 @@ pub const Service = struct {
             const parent_runner = self.runnerFor(runner.agent.parent_binding.?.agent) orelse return error.NoActiveParentTask;
             runner.task_root = parent_runner.task_root orelse return error.NoActiveParentTask;
         } else {
+            self.pruneSettledTaskRoots();
             try self.task_roots.ensureUnusedCapacity(self.allocator, 1);
             const root = try self.allocator.create(task_budget.Root);
             root.* = task_budget.Root.init(self.allocator);
@@ -1149,6 +1195,15 @@ pub const Service = struct {
             const wake = if (preserve_route) runner.backend.supersede_handoff orelse runner.backend.supersede else runner.backend.supersede;
             if (wake) |callback| callback(runner.backend.context, context);
         };
+        return next;
+    }
+    /// Controlled group-to-session handoff for an idle group conversation
+    /// during group dissolution. Refuses to migrate while any runner work is active.
+    pub fn handoffDissolve(self: *Service, ticket: input.Fence, session_id: u64) !input.Fence {
+        const runner = self.runnerFor(ticket.agent) orelse return error.AgentNotFound;
+        if (runner.thread != null or runner.agent.busy or runner.pending_commit or runner.pending_notify) return error.LifecycleBusy;
+        const next = try self.store.dissolveHandoff(ticket, session_id);
+        runner.commit_fence = next;
         return next;
     }
     /// Explicit queue-to-steer keeps the submission identity. Idle send-now

@@ -204,12 +204,19 @@ fn parseIpv4Literal(host: []const u8) ?[4]u8 {
     return octets;
 }
 
+fn parseIpv6Literal(host: []const u8) ?[16]u8 {
+    if (std.mem.indexOfScalar(u8, host, ':') == null) return null;
+    const addr = std.Io.net.Ip6Address.parse(host, 0) catch return null;
+    return addr.bytes;
+}
+
 pub fn validateEndpointUrl(endpoint: []const u8, allowed: AddressClass) !void {
     const uri = std.Uri.parse(endpoint) catch return error.McpEndpointDenied;
     if (uri.user != null or uri.password != null or uri.fragment != null) return error.McpEndpointDenied;
     const host_component = uri.host orelse return error.McpEndpointDenied;
     const raw_host = host_component.percent_encoded;
     const is_loopback = isLoopbackHost(raw_host);
+    if (is_loopback and allowed != .explicit_loopback) return error.McpEndpointDenied;
     const is_https = std.ascii.eqlIgnoreCase(uri.scheme, "https");
     const is_http = std.ascii.eqlIgnoreCase(uri.scheme, "http");
     if (!is_https and !(is_http and is_loopback)) return error.McpEndpointDenied;
@@ -220,6 +227,9 @@ pub fn validateEndpointUrl(endpoint: []const u8, allowed: AddressClass) !void {
         raw_host;
     if (parseIpv4Literal(bare_host)) |octets| {
         const kind = classifyIpv4(octets);
+        if (!ipKindAllowed(kind, allowed)) return error.McpEndpointDenied;
+    } else if (parseIpv6Literal(bare_host)) |bytes| {
+        const kind = classifyIpv6(bytes);
         if (!ipKindAllowed(kind, allowed)) return error.McpEndpointDenied;
     }
 }
@@ -279,6 +289,12 @@ test "endpoint url validation enforces scheme and address class" {
     try std.testing.expectError(error.McpEndpointDenied, validateEndpointUrl("http://mcp.example.com/tools", .public));
     try validateEndpointUrl("http://127.0.0.1:8080/mcp", .explicit_loopback);
     try std.testing.expectError(error.McpEndpointDenied, validateEndpointUrl("http://127.0.0.1:8080/mcp", .public));
+    try std.testing.expectError(error.McpEndpointDenied, validateEndpointUrl("https://[::1]:8443/mcp", .public));
+    try validateEndpointUrl("https://[::1]:8443/mcp", .explicit_loopback);
+    try std.testing.expectError(error.McpEndpointDenied, validateEndpointUrl("https://[fe80::1]/mcp", .approved_private));
+    try std.testing.expectError(error.McpEndpointDenied, validateEndpointUrl("https://[fc00::1]/mcp", .public));
+    try validateEndpointUrl("https://[fc00::1]/mcp", .approved_private);
+    try std.testing.expectError(error.McpEndpointDenied, validateEndpointUrl("https://[::ffff:169.254.169.254]/latest/meta-data", .approved_private));
 }
 
 test "program fingerprint detects binary replacement" {

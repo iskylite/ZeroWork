@@ -2,6 +2,9 @@
 //! scope lock serializes processes; this mutex serializes in-process callers.
 const std = @import("std");
 const model = @import("model.zig");
+const local_files = @import("local_files.zig");
+const md_config = @import("../markdown_file/config.zig");
+const md_file_io = @import("../markdown_file/file_io.zig");
 const identity = @import("../../host/identity.zig");
 const Allocator = std.mem.Allocator;
 const Dir = std.Io.Dir;
@@ -43,6 +46,7 @@ pub const NoteChange = union(enum) {
 pub const Draft = struct {
     title: []const u8,
     body_md: []const u8,
+    append: bool = false,
 };
 
 pub const AssistantWriteReceipt = struct {
@@ -76,6 +80,7 @@ pub const QueryLibrary = struct {
 const CachedNote = struct {
     record: std.json.Parsed(model.Note),
     cost: usize,
+    last_used: u64,
 };
 
 const max_query_cache_bytes = 32 * 1024 * 1024;
@@ -83,10 +88,12 @@ const max_query_cache_bytes = 32 * 1024 * 1024;
 pub const Store = struct {
     allocator: Allocator,
     io: std.Io,
+    notes_dir: Dir,
     libraries: Dir,
     mutex: std.Io.Mutex = .init,
     cached_notes: std.AutoHashMapUnmanaged(model.NoteKey, CachedNote) = .empty,
     cached_note_bytes: usize = 0,
+    cache_clock: u64 = 0,
     document_revisions: std.AutoHashMapUnmanaged(model.LibraryId, u64) = .empty,
     query_cursor_key: [32]u8,
 
@@ -94,12 +101,13 @@ pub const Store = struct {
     /// holds its process lock until this repository and its workers close.
     pub fn init(allocator: Allocator, io: std.Io, application_data: Dir) !Store {
         const notes = try ensureDir(io, application_data, "notes", false);
-        defer notes.close(io);
+        errdefer notes.close(io);
         var query_cursor_key: [32]u8 = undefined;
         std.c.arc4random_buf(&query_cursor_key, query_cursor_key.len);
         return .{
             .allocator = allocator,
             .io = io,
+            .notes_dir = notes,
             .libraries = try ensureDir(io, notes, "libraries", true),
             .query_cursor_key = query_cursor_key,
         };
@@ -110,6 +118,7 @@ pub const Store = struct {
         self.cached_notes.deinit(self.allocator);
         self.document_revisions.deinit(self.allocator);
         self.libraries.close(self.io);
+        self.notes_dir.close(self.io);
         self.* = undefined;
     }
 
@@ -170,9 +179,143 @@ pub const Store = struct {
         return id;
     }
 
+    pub fn loadLocalLibraryState(self: *Store, a: Allocator) !std.json.Parsed(local_files.State) {
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        return self.readLocalStateLocked(a);
+    }
+
+    pub fn registerLocalFile(self: *Store, abs_path: []const u8) !model.NoteKey {
+        try md_config.validatePath(abs_path);
+        const canonical = self.canonicalizeLocalPath(self.allocator, abs_path) catch try self.allocator.dupe(u8, abs_path);
+        defer self.allocator.free(canonical);
+        try md_config.validatePath(canonical);
+
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        var parsed = try self.readLocalStateLocked(self.allocator);
+        defer parsed.deinit();
+        var state = parsed.value;
+        const ts = self.now();
+        if (state.pathIndex(canonical)) |idx| {
+            const entries = try self.allocator.dupe(local_files.Entry, state.entries);
+            defer self.allocator.free(entries);
+            entries[idx].last_opened_at = ts;
+            state.entries = entries;
+            try self.writeLocalStateLocked(state);
+            return .{ .library_id = local_files.library_id, .note_id = entries[idx].id };
+        }
+        if (state.entries.len >= local_files.max_entries) return error.TooManyLocalFiles;
+        const new_id = model.NoteId.generate();
+        const entries = try self.allocator.alloc(local_files.Entry, state.entries.len + 1);
+        defer self.allocator.free(entries);
+        @memcpy(entries[0..state.entries.len], state.entries);
+        entries[state.entries.len] = .{
+            .id = new_id,
+            .path = canonical,
+            .added_at = ts,
+            .last_opened_at = ts,
+            .revision = 1,
+        };
+        state.entries = entries;
+        state.revision = try identity.advance(state.revision);
+        state.access_revision = try identity.advance(state.access_revision);
+        try self.writeLocalStateLocked(state);
+        return .{ .library_id = local_files.library_id, .note_id = new_id };
+    }
+
+    pub fn removeLocalFile(self: *Store, note_id: model.NoteId) !void {
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        var parsed = try self.readLocalStateLocked(self.allocator);
+        defer parsed.deinit();
+        var state = parsed.value;
+        const idx = state.entryIndex(note_id) orelse return;
+        const entries = try self.allocator.alloc(local_files.Entry, state.entries.len - 1);
+        defer self.allocator.free(entries);
+        @memcpy(entries[0..idx], state.entries[0..idx]);
+        @memcpy(entries[idx..], state.entries[idx + 1 ..]);
+        state.entries = entries;
+        state.revision = try identity.advance(state.revision);
+        state.access_revision = try identity.advance(state.access_revision);
+        try self.writeLocalStateLocked(state);
+    }
+
+    pub fn clearLocalFiles(self: *Store) !void {
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        var parsed = try self.readLocalStateLocked(self.allocator);
+        defer parsed.deinit();
+        var state = parsed.value;
+        if (state.entries.len == 0) return;
+        state.entries = &.{};
+        state.revision = try identity.advance(state.revision);
+        state.access_revision = try identity.advance(state.access_revision);
+        try self.writeLocalStateLocked(state);
+    }
+
+    pub fn resolveLocalFilePath(self: *Store, a: Allocator, note_id: model.NoteId) ![]u8 {
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        var parsed = try self.readLocalStateLocked(self.allocator);
+        defer parsed.deinit();
+        const idx = parsed.value.entryIndex(note_id) orelse return error.Unavailable;
+        return a.dupe(u8, parsed.value.entries[idx].path);
+    }
+
+    pub fn bumpLocalFileRevision(self: *Store, note_id: model.NoteId) !u64 {
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        var parsed = try self.readLocalStateLocked(self.allocator);
+        defer parsed.deinit();
+        var state = parsed.value;
+        const idx = state.entryIndex(note_id) orelse return error.Unavailable;
+        const entries = try self.allocator.dupe(local_files.Entry, state.entries);
+        defer self.allocator.free(entries);
+        entries[idx].revision = try identity.advance(entries[idx].revision);
+        entries[idx].last_opened_at = self.now();
+        state.entries = entries;
+        state.revision = try identity.advance(state.revision);
+        try self.writeLocalStateLocked(state);
+        return entries[idx].revision;
+    }
+
+    fn canonicalizeLocalPath(self: *Store, a: Allocator, abs_path: []const u8) ![]u8 {
+        const parent_path = std.fs.path.dirname(abs_path) orelse "/";
+        const base = std.fs.path.basename(abs_path);
+        if (base.len == 0) return error.InvalidMarkdownPath;
+        var parent = try Dir.openDirAbsolute(self.io, parent_path, .{ .follow_symlinks = true });
+        defer parent.close(self.io);
+        var buf: [Dir.max_path_bytes]u8 = undefined;
+        const n = try parent.realPathFile(self.io, base, &buf);
+        return a.dupe(u8, buf[0..n]);
+    }
+
+    fn readLocalStateLocked(self: *Store, a: Allocator) !std.json.Parsed(local_files.State) {
+        const parsed = self.readRecord(local_files.State, a, self.notes_dir, local_files.manifest_filename, local_files.max_manifest_bytes) catch |err| switch (err) {
+            error.FileNotFound => return std.json.parseFromSlice(local_files.State, a, "{}", .{ .allocate = .alloc_always }),
+            else => return err,
+        };
+        errdefer parsed.deinit();
+        try parsed.value.validate();
+        return parsed;
+    }
+
+    fn writeLocalStateLocked(self: *Store, state: local_files.State) !void {
+        try state.validate();
+        try self.writeRecord(self.notes_dir, local_files.manifest_filename, state, local_files.max_manifest_bytes, true);
+    }
+
     pub fn loadLibrary(self: *Store, a: Allocator, id: model.LibraryId, visibility: Visibility) !std.json.Parsed(model.Library) {
         try self.mutex.lock(self.io);
         defer self.mutex.unlock(self.io);
+        if (local_files.isLocalLibrary(id)) {
+            var state = try self.readLocalStateLocked(self.allocator);
+            defer state.deinit();
+            const encoded = try std.json.Stringify.valueAlloc(self.allocator, local_files.synthesizeLibrary(state.value), .{});
+            defer self.allocator.free(encoded);
+            return std.json.parseFromSlice(model.Library, a, encoded, .{ .allocate = .alloc_always });
+        }
         const directory = try self.openLibrary(id);
         defer directory.close(self.io);
         const library = try self.readLibrary(a, directory, id);
@@ -208,6 +351,29 @@ pub const Store = struct {
     pub fn changeLibrary(self: *Store, id: model.LibraryId, expected_revision: u64, change: LibraryChange) !u64 {
         try self.mutex.lock(self.io);
         defer self.mutex.unlock(self.io);
+        if (local_files.isLocalLibrary(id)) {
+            var parsed = try self.readLocalStateLocked(self.allocator);
+            defer parsed.deinit();
+            var state = parsed.value;
+            try checkRevision(state.revision, expected_revision);
+            switch (change) {
+                .ai_readable => |enabled| {
+                    if (state.ai_readable == enabled and (enabled or !state.ai_writable)) return state.revision;
+                    state.ai_readable = enabled;
+                    if (!enabled) state.ai_writable = false;
+                },
+                .ai_writable => |enabled| {
+                    if (state.ai_writable == enabled and (!enabled or state.ai_readable)) return state.revision;
+                    state.ai_writable = enabled;
+                    if (enabled) state.ai_readable = true;
+                },
+                .rename, .delete, .restore => return error.Unavailable,
+            }
+            state.access_revision = try identity.advance(state.access_revision);
+            state.revision = try identity.advance(state.revision);
+            try self.writeLocalStateLocked(state);
+            return state.revision;
+        }
         const directory = try self.openLibrary(id);
         defer directory.close(self.io);
         var record = try self.readLibrary(self.allocator, directory, id);
@@ -254,6 +420,7 @@ pub const Store = struct {
     }
 
     pub fn createFolder(self: *Store, library_id: model.LibraryId, parent: ?model.FolderId, raw_name: []const u8, expected_revision: u64) !model.FolderId {
+        if (local_files.isLocalLibrary(library_id)) return error.Unavailable;
         const name = try model.normalizeName(raw_name, model.max_directory_name);
         try self.mutex.lock(self.io);
         defer self.mutex.unlock(self.io);
@@ -275,6 +442,7 @@ pub const Store = struct {
     }
 
     pub fn changeFolder(self: *Store, library_id: model.LibraryId, id: model.FolderId, expected_revision: u64, change: FolderChange) !u64 {
+        if (local_files.isLocalLibrary(library_id)) return error.Unavailable;
         try self.mutex.lock(self.io);
         defer self.mutex.unlock(self.io);
         const directory = try self.openLibrary(library_id);
@@ -299,6 +467,7 @@ pub const Store = struct {
             .move => |target| {
                 try requireVisibleFolder(library.*, target);
                 if (std.meta.eql(folder.parent_id, target)) return library.revision;
+                if (library.containsFolder(id, target)) return error.FolderDepthExceeded;
                 try self.requireNoProtectedNotes(directory, library.*, id);
                 folder.parent_id = target;
             },
@@ -321,6 +490,7 @@ pub const Store = struct {
     }
 
     pub fn createNote(self: *Store, library_id: model.LibraryId, folder_id: ?model.FolderId, raw_title: []const u8) !model.NoteKey {
+        if (local_files.isLocalLibrary(library_id)) return error.Unavailable;
         try self.mutex.lock(self.io);
         defer self.mutex.unlock(self.io);
         return (try self.createNoteLocked(library_id, folder_id, .{ .title = raw_title, .body_md = "" }, false, null)).key;
@@ -329,6 +499,7 @@ pub const Store = struct {
     /// Assistant writes can only create or save notes inside an explicitly
     /// authorized existing library. The permission check and commit share a lock.
     pub fn createAssistantNote(self: *Store, library_id: model.LibraryId, folder_id: ?model.FolderId, draft: Draft, cancel: ?*const CancelToken) !AssistantWriteReceipt {
+        if (local_files.isLocalLibrary(library_id)) return error.Unavailable;
         try checkQueryCancel(cancel);
         try self.mutex.lock(self.io);
         defer self.mutex.unlock(self.io);
@@ -369,6 +540,34 @@ pub const Store = struct {
     pub fn loadNote(self: *Store, a: Allocator, key: model.NoteKey, visibility: Visibility) !std.json.Parsed(model.Note) {
         try self.mutex.lock(self.io);
         defer self.mutex.unlock(self.io);
+        if (local_files.isLocalLibrary(key.library_id)) {
+            var state = try self.readLocalStateLocked(self.allocator);
+            defer state.deinit();
+            const idx = state.value.entryIndex(key.note_id) orelse return error.Unavailable;
+            const entry = state.value.entries[idx];
+            const arena = try a.create(std.heap.ArenaAllocator);
+            arena.* = .init(a);
+            errdefer {
+                arena.deinit();
+                a.destroy(arena);
+            }
+            const aa = arena.allocator();
+            const loaded = try md_file_io.loadFile(self.io, aa, entry.path);
+            var title_buf: [model.max_title * 4]u8 = undefined;
+            const title = try aa.dupe(u8, local_files.titleFromPath(entry.path, &title_buf));
+            const note: model.Note = .{
+                .id = entry.id,
+                .library_id = local_files.library_id,
+                .folder_id = null,
+                .title = title,
+                .body_md = loaded.body,
+                .read_only = loaded.read_only,
+                .revision = entry.revision,
+                .created_at = entry.added_at,
+                .updated_at = local_files.timestampMsFromNs(loaded.stamp.mtime_ns),
+            };
+            return .{ .arena = arena, .value = note };
+        }
         const directory = try self.openLibrary(key.library_id);
         defer directory.close(self.io);
         const library = try self.readLibrary(self.allocator, directory, key.library_id);
@@ -411,6 +610,31 @@ pub const Store = struct {
     pub fn listNoteSummaries(self: *Store, a: Allocator, library_id: model.LibraryId, visibility: Visibility) ![]NoteSummary {
         try self.mutex.lock(self.io);
         defer self.mutex.unlock(self.io);
+        if (local_files.isLocalLibrary(library_id)) {
+            var state = try self.readLocalStateLocked(self.allocator);
+            defer state.deinit();
+            var summaries = try a.alloc(NoteSummary, state.value.entries.len);
+            errdefer {
+                for (summaries) |s| a.free(s.title);
+                a.free(summaries);
+            }
+            var built: usize = 0;
+            errdefer for (summaries[0..built]) |s| a.free(s.title);
+            var title_buf: [model.max_title * 4]u8 = undefined;
+            for (state.value.entries, 0..) |entry, i| {
+                summaries[i] = .{
+                    .id = entry.id,
+                    .library_id = local_files.library_id,
+                    .folder_id = null,
+                    .title = try a.dupe(u8, local_files.titleFromPath(entry.path, &title_buf)),
+                    .read_only = false,
+                    .revision = entry.revision,
+                    .updated_at = entry.last_opened_at,
+                };
+                built = i + 1;
+            }
+            return summaries;
+        }
         const directory = try self.openLibrary(library_id);
         defer directory.close(self.io);
         const library = try self.readLibrary(self.allocator, directory, library_id);
@@ -481,6 +705,44 @@ pub const Store = struct {
         try checkQueryCancel(cancel);
         try self.mutex.lock(self.io);
         defer self.mutex.unlock(self.io);
+        if (local_files.isLocalLibrary(key.library_id)) {
+            var parsed = try self.readLocalStateLocked(self.allocator);
+            defer parsed.deinit();
+            var state = parsed.value;
+            if (!state.ai_readable or !state.ai_writable) return error.Unavailable;
+            const idx = state.entryIndex(key.note_id) orelse return error.Unavailable;
+            const entry = state.entries[idx];
+            try checkRevision(entry.revision, expected_revision);
+            const loaded = md_file_io.loadFile(self.io, self.allocator, entry.path) catch |err| switch (err) {
+                error.FileNotFound => return error.Unavailable,
+                error.AccessDenied => return error.ReadOnly,
+                else => return err,
+            };
+            defer self.allocator.free(loaded.body);
+            if (loaded.read_only) return error.ReadOnly;
+            var joined: ?[]u8 = null;
+            defer if (joined) |buf| self.allocator.free(buf);
+            const next_body: []const u8 = if (draft.append and loaded.body.len != 0 and draft.body_md.len != 0) blk: {
+                const sep: []const u8 = if (std.mem.endsWith(u8, loaded.body, "\n")) "\n" else "\n\n";
+                if (loaded.body.len + sep.len + draft.body_md.len > max_note_bytes) return error.RecordTooLarge;
+                joined = try std.mem.concat(self.allocator, u8, &.{ loaded.body, sep, draft.body_md });
+                break :blk joined.?;
+            } else if (!draft.append or loaded.body.len == 0) blk: {
+                if (draft.body_md.len > max_note_bytes) return error.RecordTooLarge;
+                break :blk draft.body_md;
+            } else loaded.body;
+            if (!std.unicode.utf8ValidateSlice(next_body)) return error.InvalidBody;
+            try checkQueryCancel(cancel);
+            _ = try md_file_io.saveFileAtomic(self.io, self.allocator, entry.path, next_body, loaded.stamp, false);
+            const entries = try self.allocator.dupe(local_files.Entry, state.entries);
+            defer self.allocator.free(entries);
+            entries[idx].revision = try identity.advance(entries[idx].revision);
+            entries[idx].last_opened_at = self.now();
+            state.entries = entries;
+            state.revision = try identity.advance(state.revision);
+            try self.writeLocalStateLocked(state);
+            return .{ .key = key, .revision = entries[idx].revision };
+        }
         const committed = try self.commitNoteLocked(key, expected_revision, .{ .save = draft }, true, cancel);
         return .{ .key = key, .revision = committed.revision };
     }
@@ -502,11 +764,21 @@ pub const Store = struct {
             if (!note.visible(library.value)) return error.Unavailable;
             if (note.read_only and change != .unlock) return error.ReadOnly;
         }
+        var appended_body: ?[]u8 = null;
+        defer if (appended_body) |buf| self.allocator.free(buf);
         switch (change) {
             .save, .lock => |draft| {
                 if (draft.body_md.len > max_note_bytes) return error.RecordTooLarge;
                 note.title = try model.normalizeName(draft.title, model.max_title);
-                note.body_md = draft.body_md;
+                if (draft.append and note.body_md.len != 0 and draft.body_md.len != 0) {
+                    const sep: []const u8 = if (std.mem.endsWith(u8, note.body_md, "\n")) "\n" else "\n\n";
+                    if (note.body_md.len + sep.len + draft.body_md.len > max_note_bytes) return error.RecordTooLarge;
+                    const joined = try std.mem.concat(self.allocator, u8, &.{ note.body_md, sep, draft.body_md });
+                    appended_body = joined;
+                    note.body_md = joined;
+                } else if (!draft.append or note.body_md.len == 0) {
+                    note.body_md = draft.body_md;
+                }
                 note.read_only = change == .lock;
             },
             .unlock => {
@@ -546,9 +818,12 @@ pub const Store = struct {
         var libraries: std.ArrayList(QueryLibrary) = .empty;
         if (scope.library_ids.len != 0) {
             for (scope.library_ids) |id| {
-                if (try self.captureLibrary(a, id, scope, cancel)) |library| try libraries.append(a, library);
+                if (local_files.isLocalLibrary(id)) {
+                    if (try self.captureLocalLibraryLocked(a, scope, cancel)) |local_lib| try libraries.append(a, local_lib);
+                } else if (try self.captureLibrary(a, id, scope, cancel)) |library| try libraries.append(a, library);
             }
         } else {
+            if (try self.captureLocalLibraryLocked(a, scope, cancel)) |local_lib| try libraries.append(a, local_lib);
             var entries = self.libraries.iterate();
             while (try entries.next(self.io)) |entry| {
                 try checkQueryCancel(cancel);
@@ -574,6 +849,21 @@ pub const Store = struct {
         var changed = false;
         for (fences) |fence| {
             try checkQueryCancel(cancel);
+            if (local_files.isLocalLibrary(fence.library_id)) {
+                var parsed = self.readLocalStateLocked(self.allocator) catch return error.Unavailable;
+                defer parsed.deinit();
+                const state = parsed.value;
+                if (state.entries.len == 0 or (access == .assistant and !state.ai_readable)) return error.Unavailable;
+                if (target) |key| if (local_files.isLocalLibrary(key.library_id)) {
+                    const idx = state.entryIndex(key.note_id) orelse return error.Unavailable;
+                    changed = changed or fence.note_revision != state.entries[idx].revision;
+                };
+                changed = changed or fence.library_revision != state.revision or fence.access_revision != state.access_revision;
+                if (fence.documents_revision) |revision| {
+                    changed = changed or revision != state.revision;
+                }
+                continue;
+            }
             const directory = self.openLibrary(fence.library_id) catch |err| switch (err) {
                 error.FileNotFound => return error.Unavailable,
                 else => return err,
@@ -607,6 +897,70 @@ pub const Store = struct {
         }
         try checkQueryCancel(cancel);
         if (changed) return error.RevisionChanged;
+    }
+
+    fn captureLocalLibraryLocked(self: *Store, a: Allocator, scope: QueryScope, cancel: ?*const CancelToken) !?QueryLibrary {
+        try checkQueryCancel(cancel);
+        if (scope.folder_id != null) return null;
+        var parsed = self.readLocalStateLocked(self.allocator) catch return null;
+        defer parsed.deinit();
+        const state = parsed.value;
+        if (state.entries.len == 0) return null;
+        if (scope.access == .assistant and !state.ai_readable) return null;
+
+        var notes: std.ArrayList(model.Note) = .empty;
+        var title_buf: [model.max_title * 4]u8 = undefined;
+        if (scope.documents == .one) {
+            const idx = state.entryIndex(scope.documents.one) orelse return null;
+            const entry = state.entries[idx];
+            const loaded = md_file_io.loadFile(self.io, a, entry.path) catch return null;
+            if (loaded.body.len > max_note_bytes) return null;
+            const title = try a.dupe(u8, local_files.titleFromPath(entry.path, &title_buf));
+            try notes.append(a, .{
+                .id = entry.id,
+                .library_id = local_files.library_id,
+                .folder_id = null,
+                .title = title,
+                .body_md = loaded.body,
+                .read_only = loaded.read_only,
+                .revision = entry.revision,
+                .created_at = entry.added_at,
+                .updated_at = local_files.timestampMsFromNs(loaded.stamp.mtime_ns),
+            });
+        } else if (scope.documents != .none) {
+            for (state.entries) |entry| {
+                try checkQueryCancel(cancel);
+                const loaded = md_file_io.loadFile(self.io, self.allocator, entry.path) catch continue;
+                defer self.allocator.free(loaded.body);
+                if (loaded.body.len > max_note_bytes) continue;
+                const title = try a.dupe(u8, local_files.titleFromPath(entry.path, &title_buf));
+                const body = if (scope.documents == .descendants) try a.dupe(u8, loaded.body) else "";
+                try notes.append(a, .{
+                    .id = entry.id,
+                    .library_id = local_files.library_id,
+                    .folder_id = null,
+                    .title = title,
+                    .body_md = body,
+                    .read_only = loaded.read_only,
+                    .revision = entry.revision,
+                    .created_at = entry.added_at,
+                    .updated_at = local_files.timestampMsFromNs(loaded.stamp.mtime_ns),
+                });
+            }
+        }
+        const synth = local_files.synthesizeLibrary(state);
+        const owned_notes = try notes.toOwnedSlice(a);
+        return .{
+            .library = synth,
+            .notes = owned_notes,
+            .fence = .{
+                .library_id = local_files.library_id,
+                .library_revision = state.revision,
+                .access_revision = state.access_revision,
+                .documents_revision = if (scope.documents == .none or scope.documents == .one) null else state.revision,
+                .note_revision = if (scope.documents == .one) owned_notes[0].revision else null,
+            },
+        };
     }
 
     fn captureLibrary(self: *Store, a: Allocator, id: model.LibraryId, scope: QueryScope, cancel: ?*const CancelToken) !?QueryLibrary {
@@ -683,12 +1037,32 @@ pub const Store = struct {
 
     fn cachedNote(self: *Store, directory: Dir, id: model.NoteId, library: model.Library) !model.Note {
         const key: model.NoteKey = .{ .library_id = library.id, .note_id = id };
-        if (self.cached_notes.get(key)) |cached| return cached.record.value;
+        self.cache_clock +%= 1;
+        if (self.cached_notes.getPtr(key)) |cached| {
+            cached.last_used = self.cache_clock;
+            return cached.record.value;
+        }
         const record = try self.readNote(self.allocator, directory, id, library);
         errdefer record.deinit();
         const cost = record.value.body_md.len + record.value.title.len + 1024;
-        if (self.cached_note_bytes + cost > max_query_cache_bytes) self.clearCachedNotes();
-        try self.cached_notes.put(self.allocator, key, .{ .record = record, .cost = cost });
+        // True LRU eviction instead of dropping the entire 32 MiB cache at once.
+        while (self.cached_note_bytes + cost > max_query_cache_bytes and self.cached_notes.count() > 0) {
+            var oldest_key: ?model.NoteKey = null;
+            var oldest_tick: u64 = std.math.maxInt(u64);
+            var it = self.cached_notes.iterator();
+            while (it.next()) |entry| {
+                if (entry.value_ptr.last_used < oldest_tick) {
+                    oldest_tick = entry.value_ptr.last_used;
+                    oldest_key = entry.key_ptr.*;
+                }
+            }
+            const evict_key = oldest_key orelse break;
+            if (self.cached_notes.fetchRemove(evict_key)) |removed| {
+                self.cached_note_bytes -|= removed.value.cost;
+                removed.value.record.deinit();
+            } else break;
+        }
+        try self.cached_notes.put(self.allocator, key, .{ .record = record, .cost = cost, .last_used = self.cache_clock });
         self.cached_note_bytes += cost;
         return record.value;
     }
@@ -826,9 +1200,7 @@ pub const Store = struct {
             if (!note.value.read_only) continue;
             const target = subtree orelse return error.ProtectedDocument;
             const folder = note.value.folder_id orelse continue;
-            if (folder.eql(target)) return error.ProtectedDocument;
-            const parent = library.folders[library.folderIndex(folder).?].parent_id;
-            if (parent != null and parent.?.eql(target)) return error.ProtectedDocument;
+            if (library.containsFolder(target, folder)) return error.ProtectedDocument;
         }
     }
 };
@@ -849,9 +1221,7 @@ fn inQueryFolder(note: model.Note, library: model.Library, scope: QueryScope) bo
     if (scope.documents == .children) return std.meta.eql(note.folder_id, scope.folder_id);
     const root = scope.folder_id orelse return true;
     const id = note.folder_id orelse return false;
-    if (id.eql(root)) return true;
-    const folder = library.folders[library.folderIndex(id).?];
-    return if (folder.parent_id) |parent| parent.eql(root) else false;
+    return library.containsFolder(root, id);
 }
 
 fn copyQueryNote(a: Allocator, source: model.Note, include_body: bool) !model.Note {

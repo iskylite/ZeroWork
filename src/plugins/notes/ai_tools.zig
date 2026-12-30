@@ -3,6 +3,8 @@
 const std = @import("std");
 const host = @import("../../ai/host_tools.zig");
 const assets = @import("assets.zig");
+const local_files = @import("local_files.zig");
+const md_file_io = @import("../markdown_file/file_io.zig");
 const query = @import("queries.zig");
 const Allocator = std.mem.Allocator;
 
@@ -17,12 +19,12 @@ const body_schema = "\"body_md\":{\"type\":\"string\",\"maxLength\":8388608}";
 const object = "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{";
 
 pub const contributions = [_]host.Contribution{
-    tool(.list, "Browse authorized notes in three steps: {} lists libraries. Supply only library_id from that result to list the library root. To open a subfolder, supply its exact returned folder_id together with its library_id. Do not send root, an empty string, null, a name, a path, or a guessed ID. For pagination pass the returned cursor with the original scope.", object ++ library ++ ",\"folder_id\":{\"type\":\"string\",\"minLength\":32,\"maxLength\":32,\"description\":\"Omit for library root; only use an exact folder_id previously returned by notes_list. Requires library_id.\"}," ++ cursor ++ "}}"),
+    tool(.list, "Browse authorized notes in three steps: {} lists libraries. Supply only library_id from that result to list the library root. To open a subfolder, supply its exact returned folder_id together with its library_id. Do not send root, an empty string, null, a name, a path, or a guessed ID. For pagination pass the returned cursor with the original scope.", object ++ library ++ ",\"folder_id\":{\"type\":\"string\",\"minLength\":32,\"maxLength\":32,\"description\":\"Omit for library root; only use an exact folder_id previously returned by host.notes_list. Requires library_id.\"}," ++ cursor ++ "}}"),
     tool(.search, "Find committed notes by short literal keywords, such as a configuration name or two Chinese characters. Results include source_ref for citation.", object ++ "\"query\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":256},\"library_ids\":{\"type\":\"array\",\"maxItems\":64,\"uniqueItems\":true,\"items\":" ++ id_schema ++ "}," ++ folder ++ "," ++ cursor ++ ",\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":20}},\"required\":[\"query\"]}"),
     tool(.read, "Read committed Markdown from an authorized note. For zerowork://note/<library_id>/<note_id> links always supply BOTH IDs; never look up by title or retry without library_id. A nonzero start_byte requires expected_revision. To continue, use the returned next_byte and revision.", object ++ library ++ "," ++ note ++ "," ++ revision ++ ",\"start_byte\":{\"type\":\"integer\",\"minimum\":0},\"max_bytes\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":32768}},\"required\":[\"note_id\"]}"),
     tool(.read_image, "Read one image explicitly referenced by the committed, authorized note at expected_revision.", object ++ note ++ "," ++ revision ++ ",\"asset_ref\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":128}},\"required\":[\"note_id\",\"expected_revision\",\"asset_ref\"]}"),
-    tool(.create, "Create a note with Markdown content inside an existing library whose ai_writable is true. An optional folder_id must already exist in that library. This cannot create libraries or folders.", object ++ library ++ "," ++ folder ++ "," ++ title ++ "," ++ body_schema ++ "},\"required\":[\"library_id\",\"title\"]}"),
-    tool(.update, "Replace an existing note's title and complete Markdown content in a writable library. Read the note first and pass its expected_revision; read_only notes cannot be changed. This cannot delete, move, or unlock notes or modify libraries.", object ++ library ++ "," ++ note ++ "," ++ revision ++ "," ++ title ++ "," ++ body_schema ++ "},\"required\":[\"library_id\",\"note_id\",\"expected_revision\",\"title\",\"body_md\"]}"),
+    tool(.create, "Create a note with Markdown content inside an existing library whose ai_writable is true. An optional folder_id must already exist in that library. Each tool call accepts up to 512 KiB of JSON arguments; for larger notes create first and append with host.notes_update (mode=\"append\"). This cannot create libraries or folders.", object ++ library ++ "," ++ folder ++ "," ++ title ++ "," ++ body_schema ++ "},\"required\":[\"library_id\",\"title\"]}"),
+    tool(.update, "Replace or append to an existing note's Markdown content in a writable library (set mode=\"append\" to append instead of replacing the entire body). Read the note first and pass its expected_revision; read_only notes cannot be changed. Each tool call accepts up to 512 KiB of JSON arguments. This cannot delete, move, or unlock notes or modify libraries.", object ++ library ++ "," ++ note ++ "," ++ revision ++ "," ++ title ++ "," ++ body_schema ++ ",\"mode\":{\"type\":\"string\",\"enum\":[\"replace\",\"append\"],\"description\":\"Defaults to replace; use append to add body_md to the end of the existing note.\"}},\"required\":[\"library_id\",\"note_id\",\"expected_revision\",\"title\",\"body_md\"]}"),
 };
 
 const text_contributions = contributions[0..3].* ++ contributions[4..].*;
@@ -44,6 +46,7 @@ fn tool(comptime kind: Kind, description: []const u8, schema: []const u8) host.C
         .id = "host.notes_" ++ @tagName(kind),
         .description = description,
         .schema = schema,
+        .max_argument_bytes = if (kind.mutates()) 512 * 1024 else 64 * 1024,
         .effect = if (kind.mutates()) .resource_write else if (kind == .read_image) .observe_image else .read_state,
         .approval_policy = if (kind.mutates()) .confirm else .read_only,
     } };
@@ -84,6 +87,7 @@ pub fn prepareWrite(queries: query.Queries, invocation: host.Invocation, a: Allo
     const body_md = if (create_args) |args| args.body_md else update_args.?.body_md;
     const model = @import("model.zig");
     if (!library_id.valid()) return error.InvalidArguments;
+    if (kind == .create and local_files.isLocalLibrary(library_id)) return error.Unavailable;
     const clean_title = try model.normalizeName(draft_title, model.max_title);
     if (body_md.len > @import("store.zig").max_note_bytes) return error.RecordTooLarge;
     if (!std.unicode.utf8ValidateSlice(body_md)) return error.InvalidBody;
@@ -116,7 +120,12 @@ pub fn prepareWrite(queries: query.Queries, invocation: host.Invocation, a: Allo
         .kind = .notes,
         .target = target,
         .detail = detail,
-        .impact = if (kind == .create) "将在此笔记库中新建笔记并填充正文。" else "将替换此笔记的标题和完整正文。",
+        .impact = if (kind == .create)
+            "将在此笔记库中新建笔记并填充正文。"
+        else if (update_args != null and update_args.?.mode == .append)
+            "将把以上内容追加到此笔记末尾。"
+        else
+            "将替换此笔记的标题和完整正文。",
     };
 }
 
@@ -236,7 +245,17 @@ fn image(queries: query.Queries, a: Allocator, scratch: Allocator, invocation: h
     const args = try parse(query.ImageArgs, scratch, invocation.arguments);
     const checked = try queries.prepareImage(scratch, .assistant, args, cancel);
     const never_cancel: query.CancelToken = .{};
-    var reference = try assets.readReferenced(a, queries.store, checked.value.key.library_id, checked.value.body_md, checked.value.asset_ref, cancel orelse &never_cancel, .{});
+    var reference = if (local_files.isLocalLibrary(checked.value.key.library_id)) blk: {
+        const file_path = try queries.store.resolveLocalFilePath(scratch, checked.value.key.note_id);
+        const dir = std.fs.path.dirname(file_path) orelse "/";
+        const loaded = md_file_io.readRelativeImage(queries.store.io, scratch, dir, checked.value.asset_ref) catch return error.Unavailable;
+        const ContentRef = @import("../../ai/image_attachments.zig").ContentRef;
+        const now_ms = std.Io.Clock.real.now(queries.store.io).toMilliseconds();
+        break :blk ContentRef.create(a, checked.value.asset_ref, loaded.bytes, now_ms, .{}) catch |err| switch (err) {
+            error.OutOfMemory => return err,
+            else => return error.Unavailable,
+        };
+    } else try assets.readReferenced(a, queries.store, checked.value.key.library_id, checked.value.body_md, checked.value.asset_ref, cancel orelse &never_cancel, .{});
     errdefer reference.release();
     const images = try a.alloc(@TypeOf(reference), 1);
     images[0] = reference;

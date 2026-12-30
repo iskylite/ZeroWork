@@ -24,7 +24,7 @@ const Start = struct { origin: operations.OperationKey, binding: sessions.Servic
 
 pub const Service = struct {
     allocator: std.mem.Allocator,
-    mutex: std.atomic.Value(bool) = .init(false),
+    mutex: @import("../../host/unfair_mutex.zig").UnfairMutex = .unlocked,
     published: Snapshot,
     pending: ?Start = null,
     stop_requested: std.atomic.Value(bool) = .init(false),
@@ -49,10 +49,15 @@ pub const Service = struct {
         return self;
     }
     fn lock(self: *Service) void {
-        while (self.mutex.swap(true, .acquire)) std.atomic.spinLoopHint();
+        self.mutex.lock();
     }
     fn unlock(self: *Service) void {
-        self.mutex.store(false, .release);
+        self.mutex.unlock();
+    }
+    pub fn isActive(self: *Service) bool {
+        self.lock();
+        defer self.unlock();
+        return self.listener != null or self.pending != null or self.stop_requested.load(.acquire) or self.parent_close_requested.load(.acquire);
     }
     pub fn snapshot(self: *Service) Snapshot {
         self.lock();
@@ -159,7 +164,10 @@ pub const Service = struct {
     }
     fn publish(self: *Service, phase: Phase, receipt: ssh.ReleaseReceipt, reason: ?anyerror) void {
         self.lock();
-        defer self.unlock();
+        const prev_phase = self.published.phase;
+        const prev_cleanup = self.published.cleanup;
+        const prev_port = self.published.port;
+        const prev_failure = self.published.failure;
         self.published.phase = phase;
         self.published.cleanup = receipt;
         self.published.failure = reason;
@@ -168,6 +176,12 @@ pub const Service = struct {
             self.published.stats = listener.stats();
             self.published.diagnostics = listener.diagnostics;
         } else self.published.port = 0;
+        const changed = prev_phase != self.published.phase or
+            prev_cleanup != self.published.cleanup or
+            prev_port != self.published.port or
+            prev_failure != self.published.failure;
+        self.unlock();
+        if (changed) @import("../../platform/presentation_wakeup.zig").notify();
     }
     /// Native-owner only. No mutex encloses libssh2 or native retries.
     pub fn step(self: *Service, session: *ssh.Session) !void {

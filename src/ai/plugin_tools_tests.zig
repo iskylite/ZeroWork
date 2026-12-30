@@ -859,3 +859,86 @@ test "API2 user approval waits indefinitely while exact authority and one use re
     try std.testing.expectError(error.ToolApprovalAlreadyUsed, tools.authorize(&table, call, captured, &members, .{}, &ticket, later + 1));
     try std.testing.expectEqual(@as(usize, 0), fake.count);
 }
+
+test "tool call reliability argument normalization request_key derivation suggestToolName and schema alignment" {
+    const a = std.testing.allocator;
+    const execution = @import("host_execution.zig");
+    const local_mutation = @import("host_local_file_mutation.zig");
+    const board = @import("swarm_board.zig");
+    const notes = @import("../plugins/notes/ai_tools.zig");
+    const canonical = @import("canonical_arguments.zig");
+    const authority: tools.host.Context = .{ .conversation_id = identity.ConversationId.generate(), .task_id = identity.TaskId.generate(), .binding = captured.owner, .binding_revision = 1, .grant_revision = 1 };
+    const contribs = [_]tools.host.Contribution{
+        execution.contributions[0], // host.run_in_terminal
+        local_mutation.contributions[3], // host.local_move (unscoped)
+        board.contribution, // host.post
+        notes.contributions[4], // host.notes_create
+        notes.contributions[5], // host.notes_update
+        .{ .authority = .conversation_context, .definition = .{
+            .id = "host.sample_norm",
+            .schema = "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"query\":{\"type\":\"string\",\"minLength\":1},\"folder_id\":{\"type\":\"string\",\"minLength\":32,\"maxLength\":32},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":100}},\"required\":[\"query\"]}",
+        } },
+    };
+    var table = try tools.RequestTable.initWithHost(a, captured, &.{}, &.{}, authority, &contribs);
+    defer table.deinit();
+
+    // 1. Optional null dropped, integral float coerced, required null and fractional float rejected.
+    var norm_ok = try table.parseWithCallId(a, "host__sample_unorm", "{\"query\":\"abc\",\"folder_id\":null,\"limit\":10.0}", "cid-1");
+    defer norm_ok.deinit();
+    try std.testing.expect(norm_ok.json.value.object.get("folder_id") == null);
+    try std.testing.expectEqual(@as(i64, 10), norm_ok.json.value.object.get("limit").?.integer);
+    try std.testing.expectEqualSlices(u8, &(try canonical.digest(a, norm_ok.json.value)), &norm_ok.canonical_arguments_hash.?);
+    try std.testing.expectError(error.InvalidToolArguments, table.parseWithCallId(a, "host__sample_unorm", "{\"query\":null}", "cid-2"));
+    try std.testing.expectError(error.InvalidToolArguments, table.parseWithCallId(a, "host__sample_unorm", "{\"query\":\"abc\",\"limit\":10.5}", "cid-3"));
+
+    // 2. additionalProperties populates allowed_fields.
+    var scratch = std.heap.ArenaAllocator.init(a);
+    defer scratch.deinit();
+    const extra_issue = (try table.argumentIssue(scratch.allocator(), "host__sample_unorm", "{\"query\":\"abc\",\"bogus\":1}")).?;
+    try std.testing.expectEqualStrings("additionalProperties", extra_issue.rule);
+    try std.testing.expect(extra_issue.allowed_fields != null and extra_issue.allowed_fields.?.len == 3);
+
+    // 3. Omitted request_key auto-derives valid zw:... key; invalid charset rejected with rule=charset.
+    var derived = try table.parseWithCallId(a, "host__run_uin_uterminal", "{\"session_ref\":\"s1:x\",\"command\":\"pwd\"}", "call-42");
+    defer derived.deinit();
+    const rk = derived.json.value.object.get("request_key").?.string;
+    try std.testing.expect(std.mem.startsWith(u8, rk, "zw:"));
+    try std.testing.expect(tools.validRequestKey(rk));
+    try std.testing.expectEqualSlices(u8, &(try canonical.digest(a, derived.json.value)), &derived.canonical_arguments_hash.?);
+    try std.testing.expectError(error.InvalidToolArguments, table.parseWithCallId(a, "host__run_uin_uterminal", "{\"session_ref\":\"s1:x\",\"command\":\"pwd\",\"request_key\":\"bad key 中文\"}", "call-43"));
+    const rk_issue = (try table.argumentIssue(scratch.allocator(), "host__run_uin_uterminal", "{\"session_ref\":\"s1:x\",\"command\":\"pwd\",\"request_key\":\"bad key 中文\"}")).?;
+    try std.testing.expectEqualStrings("charset", rk_issue.rule);
+    try std.testing.expectEqualStrings("request_key", rk_issue.field.?);
+
+    // 4. suggestToolName resolves dotted, missing-_u, and host.-stripped names while lookup remains strict.
+    try std.testing.expect(table.lookup("host.run_in_terminal") == null);
+    try std.testing.expect(table.lookup("host__run_in_terminal") == null);
+    try std.testing.expectEqualStrings("host__run_uin_uterminal", table.suggestToolName("host.run_in_terminal").?);
+    try std.testing.expectEqualStrings("host__run_uin_uterminal", table.suggestToolName("host__run_in_terminal").?);
+    try std.testing.expectEqualStrings("host__run_uin_uterminal", table.suggestToolName("run_in_terminal").?);
+
+    // 5. host.local_move schema excludes path in both unscoped and scoped variants.
+    for ([_]bool{ false, true }) |scoped| {
+        const move_schema = try std.json.parseFromSlice(std.json.Value, a, local_mutation.contributionsFor(scoped)[3].definition.schema, .{});
+        defer move_schema.deinit();
+        const props = move_schema.value.object.get("properties").?.object;
+        try std.testing.expect(!props.contains("path"));
+        try std.testing.expect(props.contains("source_path") and props.contains("target_path"));
+        try std.testing.expectEqual(!scoped, props.contains("base_directory"));
+    }
+
+    // 6. host.post accepts @1..@9.
+    var post_call = try table.parseWithCallId(a, "host__post", "{\"to\":\"@1\",\"category\":\"progress\",\"text\":\"done\"}", "call-post");
+    defer post_call.deinit();
+
+    // 7. host.notes_create/update allow up to 512 KiB payloads (> 64 KiB).
+    try std.testing.expectEqual(@as(usize, 512 * 1024), notes.contributions[4].definition.max_argument_bytes);
+    try std.testing.expectEqual(@as(usize, 512 * 1024), notes.contributions[5].definition.max_argument_bytes);
+    const big_body = try a.alloc(u8, 100 * 1024);
+    defer a.free(big_body);
+    @memset(big_body, 'a');
+    const big_args = try std.fmt.allocPrint(a, "{{\"library_id\":\"0123456789abcdef0123456789abcdef\",\"title\":\"big\",\"body_md\":\"{s}\"}}", .{big_body});
+    defer a.free(big_args);
+    var big_note = try table.parseWithCallId(a, "host__notes_ucreate", big_args, "call-note");
+    defer big_note.deinit();
+}

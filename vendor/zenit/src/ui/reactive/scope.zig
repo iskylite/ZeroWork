@@ -92,6 +92,13 @@ pub const Scope = struct {
     /// 4. clean Signals (free subscribers list + free)
     /// 5. free self
     pub fn dispose(self: *Scope) void {
+        // Alive sentinel must dominate `disposed` / `owner` reads: in Debug,
+        // freed memory is filled with 0xaa (non-zero => `disposed` reads true),
+        // turning double-dispose into a silent early return that never reaches
+        // `disposeNow`'s sentinel check.
+        if (self.alive_sentinel != ALIVE_SENTINEL) {
+            @panic("Scope.dispose: scope 已被释放（double dispose）或内存已损坏");
+        }
         if (self.disposed) return;
         if (self.owner.reactive_callback_depth > 0) {
             if (self.dispose_pending) return;
@@ -126,11 +133,8 @@ pub const Scope = struct {
     }
 
     fn disposeNow(self: *Scope) void {
-        // Alive sentinel: the check must dominate all other field accesses on the same pointer.
-        // Done in disposeNow, not dispose, because disposeNow is the common entry for both paths
-        // (sync / deferred) and calls allocator.destroy(self) at the end. Without the check, a
-        // double entry reads `disposed`, which may be a 0xaa overwrite (non-zero => true); with it,
-        // double dispose degrades to a silent early return, same as Node.
+        // Keep the alive-sentinel guard here as well for internal/deferred
+        // entry paths (`finishDeferredDispose`, child loop) that bypass `dispose`.
         if (self.alive_sentinel != ALIVE_SENTINEL) {
             @panic("Scope.disposeNow: scope 已被释放（double dispose）或内存已损坏");
         }
@@ -1076,7 +1080,8 @@ test "Scope: adoptResource 登记失败时当场跑 destroyFn，不留孤儿也�
     const owner = try SignalOwner.init(a);
     defer owner.deinit();
     const scope = try Scope.init(a, null, owner);
-    defer scope.dispose();
+    var scope_disposed = false;
+    defer if (!scope_disposed) scope.dispose();
 
     // first: resources first resize failed -> object must be claimed by destroyFn, error thrown
     // back.
@@ -1094,6 +1099,7 @@ test "Scope: adoptResource 登记失败时当场跑 destroyFn，不留孤儿也�
     try scope.adoptResource(@ptrCast(second), Probe.destroy);
     try std.testing.expectEqual(@as(usize, 1), scope.resources.items.len);
     scope.dispose();
+    scope_disposed = true;
     try std.testing.expectEqual(@as(usize, 2), Probe.destroyed);
 }
 
@@ -1149,4 +1155,32 @@ test "Scope: child cleanup disposing sibling during parent teardown runs once" {
     try parent.onCleanup(Probe, &probe, Probe.parentCleanup);
     parent.dispose();
     try std.testing.expectEqual(@as([4]u32, @splat(1)), probe.calls);
+}
+
+test "Scope: re-entrant parent dispose during child or parent cleanup stays safe" {
+    const allocator = std.testing.allocator;
+    var owner = try SignalOwner.init(allocator);
+    defer owner.deinit();
+
+    const parent = try Scope.init(allocator, null, owner);
+    const child = try parent.childScope();
+    const Probe = struct {
+        parent: *Scope,
+        child_calls: u32 = 0,
+        parent_calls: u32 = 0,
+        fn childCleanup(self: *@This()) void {
+            self.child_calls += 1;
+            self.parent.dispose();
+        }
+        fn parentCleanup(self: *@This()) void {
+            self.parent_calls += 1;
+            self.parent.dispose();
+        }
+    };
+    var probe: Probe = .{ .parent = parent };
+    try child.onCleanup(Probe, &probe, Probe.childCleanup);
+    try parent.onCleanup(Probe, &probe, Probe.parentCleanup);
+    parent.dispose();
+    try std.testing.expectEqual(@as(u32, 1), probe.child_calls);
+    try std.testing.expectEqual(@as(u32, 1), probe.parent_calls);
 }

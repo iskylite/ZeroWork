@@ -1,0 +1,23 @@
+<svg width="72" height="72" viewBox="0 0 72 72" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="kvm-frame-grad" x1="8" y1="10" x2="64" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4F46E5"/>
+      <stop offset="100%" stop-color="#2563EB"/>
+    </linearGradient>
+    <linearGradient id="kvm-screen-grad" x1="12" y1="14" x2="60" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="kvm-stand-grad" x1="36" y1="52" x2="36" y2="63" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#64748B"/>
+      <stop offset="100%" stop-color="#475569"/>
+    </linearGradient>
+  </defs>
+  <rect x="29" y="51" width="14" height="8" rx="1.5" fill="url(#kvm-stand-grad)"/>
+  <rect x="21" y="57.5" width="30" height="5.5" rx="2.75" fill="#475569"/>
+  <rect x="6" y="10" width="60" height="43" rx="9" fill="url(#kvm-frame-grad)"/>
+  <rect x="11" y="15" width="50" height="33" rx="5" fill="url(#kvm-screen-grad)"/>
+  <path d="M21 26L29.5 32L21 38" stroke="#38BDF8" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="34" y1="38" x2="46" y2="38" stroke="#34D399" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="53.5" cy="21.5" r="3.2" fill="#22C55E"/>
+</svg>

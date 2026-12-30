@@ -69,22 +69,12 @@ pub const State = struct {
         header.setStyleInline(cx.allocator, S.header(cx.tokens));
         for (header.children.items) |child| child.setDisplay(.none);
         try self.root.appendChild(cx.allocator, header);
-        var all_succeeded = record.targets.len > 0;
-        var unknown = record.error_status == .unknown or (record.dispatched and record.host == null and record.targets.len == 0 and record.error_status == null);
-        var failed = record.error_status == .failed or record.error_status == .rejected;
-        for (record.targets) |target| {
-            all_succeeded = all_succeeded and target.result.status == .succeeded and target.feedback == null;
-            failed = failed or target.result.status == .failed or target.result.status == .rejected;
-            unknown = unknown or target.result.remote_effect_unknown or target.result.status == .unknown or !target.result.local_released;
-        }
-        if (record.host) |fact| {
-            all_succeeded = fact.status == .succeeded;
-            failed = fact.status == .failed or fact.status == .rejected;
-            unknown = fact.status == .outcome_unknown or fact.receipt.remote_effect_unknown or !fact.receipt.local_released;
-        }
-        const palette = @import("app_theme.zig").current();
+        const unknown = record.hasUnknown() or (record.dispatched and record.host == null and record.targets.len == 0 and record.error_status == null);
+        const disclosure = @import("ai_step_disclosure.zig");
+        const tone = record.tone();
         header.meta.ownership.meta.test_id = "ai.tool.result.header";
-        self.indicator = try @import("ai_step_disclosure.zig").Indicator.mount(cx, scope, header, record.name, if (unknown or failed) palette.warn else if (all_succeeded) palette.ok else palette.fg_2, record.expanded, "ai.tool.result.icon", "ai.tool.result.chevron");
+        self.indicator = try disclosure.Indicator.mount(cx, scope, header, record.name, disclosure.iconColor(tone), record.expanded, "ai.tool.result.icon", "ai.tool.result.chevron");
+        disclosure.bindIconColor(self.indicator.activity, tone);
         self.indicator.slot.meta.ownership.meta.test_id = "ai.tool.result.disclosure";
         self.status_icon = self.indicator.activity;
         self.disclosure_icon = self.indicator.chevron;
@@ -103,7 +93,8 @@ pub const State = struct {
         const success_detail = if (record.host) |fact| if (fact.status == .succeeded and !unknown) fact.content else null else null;
         const projection = try @import("ai_tool_header_projection.zig").projectWithStatus(cx.allocator, record.name, record.command, success_detail, outcome);
         defer cx.allocator.free(projection);
-        const status = try ui.text(cx, projection, .{ .font_size = 10.5, .line_height = 16.0 / 10.5, .color = if (unknown or failed) palette.warn else palette.fg_2, .text_overflow = .ellipsis });
+        const status = try ui.text(cx, projection, .{ .font_size = 10.5, .line_height = 16.0 / 10.5, .color = disclosure.statusColor(tone), .text_overflow = .ellipsis });
+        disclosure.bindStatusColor(status, tone);
         status.setStyleInline(cx.allocator, S.headerSummary(cx.tokens));
         status.meta.ownership.meta.test_id = "ai.tool.result.status";
         try header.appendChild(cx.allocator, status);

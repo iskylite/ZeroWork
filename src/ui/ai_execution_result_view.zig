@@ -3,7 +3,6 @@
 const std = @import("std");
 const ui = @import("ui");
 const facts = @import("../ai/tool_results.zig");
-const theme = @import("app_theme.zig");
 const S = @import("ai_execution_result_styles.zig");
 pub const Action = enum { view_terminal, stop, takeover };
 pub const Callbacks = struct {
@@ -99,10 +98,10 @@ pub fn mount(cx: *ui.Cx, scope: *ui.Scope, store: *facts.Store, record: *facts.R
     header.meta.ownership.meta.test_id = "ai.execution.result.header";
     for (header.children.items) |child| child.setDisplay(.none);
     try root.appendChild(cx.allocator, header);
-    const uncertain = projection.remote_effect_unknown or projection.state == .outcome_unknown or projection.call_status == .outcome_unknown or (projection.input_result and projection.input_receipt != null and projection.input_receipt.?.stage == .outcome_unknown) or (projection.state == null and projection.call_status == .succeeded and (!projection.input_result or projection.input_receipt == null));
-    const finished = if (projection.input_result) projection.call_status == .succeeded and !uncertain and projection.input_receipt != null and (projection.input_receipt.?.stage == .consumed or projection.input_receipt.?.stage == .written) else !uncertain and projection.process != null and projection.process.?.foreground_finished and projection.process.?.exit_code == 0 and projection.process.?.signal == null;
-    const process_failed = projection.process != null and (projection.process.?.signal != null or (projection.process.?.exit_code != null and projection.process.?.exit_code.? != 0));
-    const indicator = try @import("ai_step_disclosure.zig").Indicator.mount(cx, scope, header, record.name, if (process_failed) theme.current().danger_ink else if (uncertain or projection.recording_failed or projection.outputWarning() != null) theme.current().warn_ink else if (finished) theme.current().ok_ink else theme.current().fg_2, record.expanded, "ai.execution.result.icon", "ai.execution.result.disclosure");
+    const disclosure = @import("ai_step_disclosure.zig");
+    const tone = projection.tone();
+    const indicator = try disclosure.Indicator.mount(cx, scope, header, record.name, disclosure.iconColor(tone), record.expanded, "ai.execution.result.icon", "ai.execution.result.disclosure");
+    disclosure.bindIconColor(indicator.activity, tone);
     const title = try ui.textStyled(cx, S.title, @import("ai_tool_titles.zig").title(record.name) orelse "执行命令");
     title.meta.ownership.meta.test_id = "ai.execution.result.title";
     title.setStyleInline(cx.allocator, @import("ai_tool_results_styles.zig").headerTitle(cx.tokens));
@@ -112,7 +111,11 @@ pub fn mount(cx: *ui.Cx, scope: *ui.Scope, store: *facts.Store, record: *facts.R
     try header.appendChild(cx.allocator, separator);
     const observed_status = try std.fmt.allocPrint(cx.allocator, "{s}{s}", .{ if (projection.input_result) "输入结果 · " else "", projection.statusLabel() });
     defer cx.allocator.free(observed_status);
-    const summary = try ui.textStyled(cx, S.summary, observed_status);
+    const summary = switch (tone) {
+        .danger => try ui.textStyled(cx, S.summaryDanger, observed_status),
+        .warning => try ui.textStyled(cx, S.summaryWarning, observed_status),
+        .ok, .neutral => try ui.textStyled(cx, S.summary, observed_status),
+    };
     if (header.behavior.interaction.a11y) |*attrs| attrs.label = (try scope.createText(observed_status, .{})).peek();
     summary.meta.ownership.meta.test_id = "ai.execution.result.summary";
     summary.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .px = 16 }, .flex = 1, .min_width = 0, .overflow = .hidden });

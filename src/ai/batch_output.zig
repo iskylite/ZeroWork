@@ -7,7 +7,7 @@ const store_limit = 32 * 1024 * 1024;
 pub const Context = struct { store: *Store, conversation_id: identity.ConversationId, owner: identity.SessionHandle };
 pub const contribution: host.Contribution = .{ .authority = .conversation_context, .definition = .{
     .id = "host.read_command_output",
-    .description = "Read a page of an existing run_command result, never executes or replays the command. Use output_ref and next_output_cursor returned by that result. Cursor is a byte offset over stdout then stderr. Pages default to 8192 bytes, maximum 8192. Returns next_output_cursor until all retained bytes are read, with the original exit/status and retained_truncated flag. Retention is bounded at 4 MiB per result and 32 MiB/32 results per assistant; expired references fail explicitly. Current conversation, session generation and execution-read capability are revalidated.",
+    .description = "Read a page of an existing run_command result, never executes or replays the command. Use output_ref and next_output_cursor returned by that result. Cursor is a byte offset over stdout then stderr. Pages default to 8192 bytes, maximum 8192. Returns next_output_cursor until all retained bytes are read, with the original exit/status and retained_truncated flag. Retention is bounded at 4 MiB per result and 32 MiB/128 results per assistant; expired references fail explicitly. Current conversation, session generation and execution-read capability are revalidated.",
     .schema = "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"output_ref\":{\"type\":\"string\",\"minLength\":32,\"maxLength\":32},\"output_cursor\":{\"type\":\"integer\",\"minimum\":0},\"max_bytes\":{\"type\":\"integer\",\"minimum\":4,\"maximum\":8192}},\"required\":[\"output_ref\"]}",
 } };
 pub fn supports(name: []const u8) bool {
@@ -88,7 +88,7 @@ pub const Store = struct {
         if (size > capture_limit) return error.ResultLimit;
         self.lock();
         defer self.mutex.unlock();
-        while (self.entries.items.len >= 32 or self.bytes + size > store_limit) self.release(self.entries.orderedRemove(0));
+        while (self.entries.items.len >= 128 or self.bytes + size > store_limit) self.release(self.entries.orderedRemove(0));
         const out = try self.allocator.dupe(u8, result.stdout);
         errdefer self.allocator.free(out);
         const err = try self.allocator.dupe(u8, result.stderr);
@@ -149,6 +149,6 @@ test "pagination batch output crosses UTF8 stdout stderr boundaries and never cr
     try std.testing.expectEqualStrings(result.stdout, out.items);
     try std.testing.expectEqualStrings(result.stderr, err.items);
     try std.testing.expectError(error.InvalidCursor, store.read(context.conversation_id, .{ .output_ref = &reference, .output_cursor = 999 }, a));
-    for (0..32) |_| _ = try store.put(context, result);
+    for (0..128) |_| _ = try store.put(context, result);
     try std.testing.expectError(error.OutputExpired, store.source(context.conversation_id, &reference));
 }

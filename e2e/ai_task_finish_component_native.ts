@@ -12,7 +12,7 @@ await mkdir(out,{recursive:true});
 const shown=(n:any)=>n&&n.visible!==false&&n.hidden!==true&&(n.effective_opacity??1)>0&&n.rect?.w>0&&n.rect?.h>0;
 const text=(n:any):string=>n.text??(n.children??[]).map(text).join('');
 const visible=async(id:string)=>h.waitFor(async()=>(await h.query(id)).find(shown)??null,10000);
-const report:any={status:'running',binary,binary_sha256:createHash('sha256').update(await readFile(binary)).digest('hex'),checks:[],limitations:['The isolated fixture renders the production native View with representative immutable resources. Actual Local lifecycle, recording, retention and cancellation are tested through ApplicationHost.'],working_design:'design/ai-task-finish/running.svg'};
+const report:any={status:'running',binary,binary_sha256:createHash('sha256').update(await readFile(binary)).digest('hex'),checks:[],limitations:['The isolated fixture renders the production native View with representative immutable resources. Actual Local lifecycle, recording, retention and cancellation are tested through ApplicationHost.'],working_design:'docs/UI_V4/ai.svg'};
 const fixtures=[];
 for(const theme of ['dark','light','sauber'])for(const width of [600,360])fixtures.push({name:`${theme}-${width}`,theme,width,state:'choice',decision:width===600?'keep':'close',long:false});
 fixtures.push({name:'long-compact',theme:'dark',width:360,state:'choice',decision:'keep',long:true});

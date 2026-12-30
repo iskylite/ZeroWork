@@ -78,6 +78,7 @@ pub fn lowerDisplayItem(item: DisplayItem) PaintItem {
             out.color = .{ .r = b.color.r, .g = b.color.g, .b = b.color.b, .a = b.color.a };
             out.radii = .{ .tl = b.radius[0], .tr = b.radius[1], .br = b.radius[2], .bl = b.radius[3] };
             out.border_widths = b.widths;
+            out.shape_kind = b.shape;
         },
         .outline_rect => |o| {
             out.local_bounds = .{ .min_x = o.x, .min_y = o.y, .max_x = o.x + o.w, .max_y = o.y + o.h };
@@ -85,6 +86,7 @@ pub fn lowerDisplayItem(item: DisplayItem) PaintItem {
             out.color = .{ .r = o.color.r, .g = o.color.g, .b = o.color.b, .a = o.color.a };
             out.radii = .{ .tl = o.radius[0], .tr = o.radius[1], .br = o.radius[2], .bl = o.radius[3] };
             out.stroke_width = o.width;
+            out.shape_kind = o.shape;
         },
         .shadow_rect => |s| {
             out.local_bounds = .{ .min_x = s.x, .min_y = s.y, .max_x = s.x + s.w, .max_y = s.y + s.h };
@@ -98,6 +100,7 @@ pub fn lowerDisplayItem(item: DisplayItem) PaintItem {
             out.shadow_offset_x = s.offset_x;
             out.shadow_offset_y = s.offset_y;
             out.shadow_spread = s.spread;
+            out.shape_kind = s.shape;
         },
         .text_run => |t| {
             out.local_bounds = .{ .min_x = t.x, .min_y = t.y, .max_x = t.x + 1, .max_y = t.y + 1 };
@@ -161,6 +164,18 @@ pub fn lowerDisplayItem(item: DisplayItem) PaintItem {
             out.icon_rep_size = ic.rep_size;
             out.icon_snap = ic.snap;
             out.rotate = ic.rotate;
+            if (ic.linear_correction) {
+                if (ic.bg_hint_rgba) |bg| {
+                    const weights: @Vector(3, f32) = if (ic.display_p3)
+                        .{ 0.2290, 0.6917, 0.0793 }
+                    else
+                        .{ 0.2126, 0.7152, 0.0722 };
+                    const rgb: @Vector(3, u8) = .{ bg.r, bg.g, bg.b };
+                    out.icon_background_luma = @intFromFloat(@round(@reduce(.Add, @as(@Vector(3, f32), @floatFromInt(rgb)) * weights)));
+                    out.icon_background_display_p3 = ic.display_p3;
+                    out.icon_background_color = .{ .r = bg.r, .g = bg.g, .b = bg.b, .a = 255 };
+                }
+            }
             // icon_rep_ptr from cx.lowerForEncoderPaintTable indexes from source ArrayList
             // (captured ic is
             // stack temporary, &ic.rep becomes invalid)
@@ -243,6 +258,7 @@ pub fn lowerDisplayItem(item: DisplayItem) PaintItem {
             out.noise_scale = nr.scale;
             out.noise_intensity = nr.intensity;
             out.noise_seed = nr.seed;
+            out.shape_kind = nr.shape;
         },
         .inset_shadow_rect => |is| {
             out.local_bounds = .{ .min_x = is.x, .min_y = is.y, .max_x = is.x + is.w, .max_y = is.y + is.h };
@@ -253,6 +269,7 @@ pub fn lowerDisplayItem(item: DisplayItem) PaintItem {
             out.shadow_blur = is.blur;
             out.shadow_offset_x = is.offset_x;
             out.shadow_offset_y = is.offset_y;
+            out.shape_kind = is.shape;
         },
         .shadow_dual_rect => |sd| {
             out.local_bounds = .{ .min_x = sd.x, .min_y = sd.y, .max_x = sd.x + sd.w, .max_y = sd.y + sd.h };
@@ -267,6 +284,7 @@ pub fn lowerDisplayItem(item: DisplayItem) PaintItem {
             out.shadow2_blur = sd.shadow2_blur;
             out.shadow2_offset_x = sd.shadow2_offset_x;
             out.shadow2_offset_y = sd.shadow2_offset_y;
+            out.shape_kind = sd.shape;
         },
         .arc => |ar| {
             // arc geometry has no rect bounds, use (cx-r, cy-r, 2r, 2r) as conservative AABB

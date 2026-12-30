@@ -210,6 +210,9 @@ pub const Journal = struct {
             };
         } else {
             try self.replayFile(store);
+            if (self.stamp) |stamp| if (stamp.size >= self.compact_at) {
+                self.compactFile() catch {};
+            };
         }
         try self.installPersistence(store);
     }
@@ -233,6 +236,9 @@ pub const Journal = struct {
                 }
             }
             if (position != stamp.size) try self.rollbackAppend(file, position);
+        };
+        if (self.stamp) |stamp| if (stamp.size >= self.compact_at) {
+            self.compactFile() catch {};
         };
         try self.installPersistence(store);
     }
@@ -482,7 +488,7 @@ pub const Journal = struct {
         }
         if (event.kind == .presentation) return self.appendPresentation(event);
         const extended = event.kind == .child_config or event.child_settings != null or event.kind == .child_create or event.kind == .child_bind or event.kind == .remove_family or event.kind == .task_fact or event.kind == .child_launch or event.kind == .board_post or event.board_post != null;
-        const schema: u8 = if (workspaceEvent(event) or event.kind == .conversation_model or hasMessageProvenance(original.messages)) 4 else if (event.kind == .task_fact or event.kind == .child_launch) 3 else if (extended) 2 else 1;
+        const schema: u8 = if (workspaceEvent(event) or event.kind == .conversation_model or event.kind == .history_pin or hasMessageProvenance(original.messages)) 4 else if (event.kind == .task_fact or event.kind == .child_launch) 3 else if (extended) 2 else 1;
         try self.append(.{ .schema = schema, .event = event }, original.messages, &.{});
     }
 

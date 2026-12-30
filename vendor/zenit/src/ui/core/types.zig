@@ -659,6 +659,7 @@ pub const HitShapeSpec = union(enum) {
 pub const ShapeSpec = enum {
     rounded_rect,
     ellipse,
+    continuous_rect,
 };
 
 pub const ClipShapeSpec = union(enum) {
@@ -1634,6 +1635,15 @@ pub const GlassParams = struct {
     native_tint_dark: f32 = 0.0,
     native_tint_chroma_base: f32 = 0.0,
     native_tint_chroma_slope: f32 = 0.0,
+    /// Opt-in panel optics packed into tab_lens_params with sentinel [0].x = -1.0
+    /// (mutually exclusive with tab_lens, which uses [0].x > 0.0).
+    continuous_corners: bool = false,
+    panel_rim_width: f32 = 0.0,
+    panel_rim_directional_floor: f32 = 0.0,
+    panel_bevel_top: f32 = 0.0,
+    panel_bevel_bottom: f32 = 0.0,
+    panel_bevel_side: f32 = 0.0,
+    panel_bevel_width_px: f32 = 0.0,
     /// Blur gradient (CSS linear-gradient-like; see BlurGradient). direction=.none disables.
     blur_gradient: BlurGradient = .{},
 
@@ -1714,7 +1724,18 @@ pub const GlassParams = struct {
                 .{ @as(f32, @floatFromInt(c.r)) / 255.0, @as(f32, @floatFromInt(c.g)) / 255.0, @as(f32, @floatFromInt(c.b)) / 255.0, @as(f32, @floatFromInt(c.a)) / 255.0 }
             else
                 .{ 0, 0, 0, -1 },
-            .tab_lens = self.tab_lens,
+            .tab_lens = if (self.tab_lens[0] <= 0.0 and (self.continuous_corners or self.panel_rim_width > 0.0 or self.panel_rim_directional_floor > 0.0 or self.panel_bevel_width_px > 0.0)) blk: {
+                var packed_lens: [24]f32 = @splat(0);
+                packed_lens[0] = -1.0;
+                packed_lens[1] = if (self.continuous_corners) 1.0 else 0.0;
+                packed_lens[2] = std.math.clamp(self.panel_rim_directional_floor, 0.0, 1.0);
+                packed_lens[3] = if (self.panel_rim_width > 0.0) std.math.clamp(self.panel_rim_width, 0.5, 4.0) else 1.0;
+                packed_lens[4] = std.math.clamp(self.panel_bevel_top, 0.0, 1.0);
+                packed_lens[5] = std.math.clamp(self.panel_bevel_bottom, 0.0, 1.0);
+                packed_lens[6] = std.math.clamp(self.panel_bevel_width_px, 0.0, 24.0);
+                packed_lens[7] = std.math.clamp(self.panel_bevel_side, 0.0, 1.0);
+                break :blk packed_lens;
+            } else self.tab_lens,
             .glass_intensity = std.math.clamp(self.glass_intensity, 0.0, 2.0),
             .specular_opacity = std.math.clamp(self.specular_opacity, 0.0, 1.0),
             .specular_saturation = std.math.clamp(self.specular_saturation, 1.0, 12.0),

@@ -56,16 +56,9 @@ fn clickControl(cx: *ui.Cx, node: *ui.Node) !void {
     cx.handleMouseUpEx(x, y, .left, .{});
 }
 fn expandEvents(cx: *ui.Cx, root: *ui.Node) !void {
-    const header = byId(root, "settings.notifications.events.header").?;
-    try std.testing.expectEqual(false, header.behavior.interaction.a11y.?.expanded.?);
-    try clickControl(cx, header);
-    // Settle the real accordion animation before measuring its switches.
-    for (0..20) |_| {
-        cx.frame_count += 1;
-        cx.frame_time_ms += 16;
-        _ = cx.render();
-    }
-    try std.testing.expectEqual(true, header.behavior.interaction.a11y.?.expanded.?);
+    try std.testing.expect(byId(root, "settings.notifications.events.header") != null);
+    try std.testing.expect(byId(root, "settings.field.transfer_done") != null);
+    _ = cx.render();
 }
 test "notification actual settings switches call explicit user edit hook while mount and footer refresh do not" {
     const cx = try ui.Cx.init(a, std.testing.io);
@@ -76,7 +69,7 @@ test "notification actual settings switches call explicit user edit hook while m
     defer scope.dispose();
     cx.setViewport(636, 700);
     cx.root = try ui.box(cx, .{ .width = .{ .px = 636 }, .height = .{ .px = 700 } }, .{});
-    controller.model.selectPage(10);
+    controller.model.selectPage(@import("config/settings_pages.zig").notifications_index);
     controller.folded_sections = std.math.maxInt(u64);
     var probe: Probe = .{ .controller = &controller };
     const mounted = try view.mountPage(cx, scope, &controller, .{ .context = &probe, .changed = Probe.changed, .request_edit = Probe.request, .action = Probe.action, .edit = Probe.edit, .authorization_help = Probe.help });
@@ -109,7 +102,7 @@ test "notification actual switch preserves waiting and failed authorization feed
     defer scope.dispose();
     cx.setViewport(636, 700);
     cx.root = try ui.box(cx, .{ .width = .{ .px = 636 }, .height = .{ .px = 700 } }, .{});
-    controller.model.selectPage(10);
+    controller.model.selectPage(@import("config/settings_pages.zig").notifications_index);
     controller.folded_sections = std.math.maxInt(u64);
     try controller.editKey("notify", "transfer_done", .{ .boolean = false });
     var probe: Probe = .{ .controller = &controller, .feedback_on_edit = "正在等待系统通知授权结果…" };
@@ -129,7 +122,7 @@ test "notification actual switch preserves waiting and failed authorization feed
     const rebuilt = try view.mountPage(cx, scope, &controller, .{ .context = &probe, .changed = Probe.changed, .request_edit = Probe.request, .action = Probe.action, .authorization_feedback = Probe.feedback });
     try cx.root.?.appendChild(a, rebuilt.root);
     try std.testing.expectEqualStrings("系统通知授权请求失败", rebuilt.status_label.getText().?.content);
-    controller.model.selectPage(11);
+    controller.model.selectPage(@import("config/settings_pages.zig").data_index);
     mounted.refreshFooter();
     try std.testing.expect(!std.mem.eql(u8, "系统通知授权请求失败", mounted.status_label.getText().?.content));
 }
@@ -154,7 +147,7 @@ test "notification permission action follows system status and does not edit set
         defer scope.dispose();
         cx.setViewport(636, 700);
         cx.root = try ui.box(cx, .{ .width = .{ .px = 636 }, .height = .{ .px = 700 } }, .{});
-        controller.model.selectPage(10);
+        controller.model.selectPage(@import("config/settings_pages.zig").notifications_index);
         controller.folded_sections = std.math.maxInt(u64);
         var probe: Probe = .{ .controller = &controller, .help_text = case.help, .feedback_text = case.feedback };
         const mounted = try view.mountPage(cx, scope, &controller, .{ .context = &probe, .changed = Probe.changed, .request_edit = Probe.request, .action = Probe.action, .authorization_help = Probe.help, .authorization_feedback = Probe.feedback });

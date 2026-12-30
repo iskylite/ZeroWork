@@ -50,6 +50,11 @@ fn nextValue(value: config.Config, entry: @TypeOf(schema.fields[0])) !values.Val
         .{ .section = "ui.materials.background", .key = "fit", .text = "fit" },
         .{ .section = "ui.materials.background", .key = "alignment_x", .text = "left" },
         .{ .section = "ui.materials.background", .key = "alignment_y", .text = "top" },
+        .{ .section = "notes", .key = "font_family", .text = "serif" },
+        .{ .section = "notes", .key = "code_font_family", .text = "Fira Code" },
+        .{ .section = "notes", .key = "page_width", .text = "standard" },
+        .{ .section = "notes", .key = "toc_mode", .text = "pinned" },
+        .{ .section = "notes", .key = "default_mode", .text = "source" },
     };
     for (choices) |choice| if (std.mem.eql(u8, entry.section, choice.section) and std.mem.eql(u8, entry.key, choice.key)) return .{ .text = choice.text };
     std.debug.print("missing audit value for {s}.{s}\n", .{ entry.section, entry.key });
@@ -88,8 +93,8 @@ test "settings scalar lifecycle covers every schema field through cancel save re
                 return err;
             };
             try std.testing.expect(c.dirty_fields.isSet(index));
-            c.model.selectPage(11);
-            c.model.selectPage(0);
+            c.model.selectPage(@import("config/settings_pages.zig").data_index);
+            c.model.selectPage(@import("config/settings_pages.zig").general_index);
             c.discard();
             try std.testing.expect(schema.fieldEqual(c.model.value, original, index));
             try std.testing.expect(schema.fieldEqual(target.value, original, index));

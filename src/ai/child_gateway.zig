@@ -29,13 +29,13 @@ test "explicit child task leaves ordinary follow-ups with the parent" {
 pub const contribution: host.Contribution = .{ .authority = .conversation_context, .definition = .{
     .id = tool_id,
     .effect = .resource_write,
-    .description = "Manage only your direct child Agents. create requires text and session_refs. For material-only work use {\"action\":\"create\",\"text\":\"Summarize the supplied material\",\"session_refs\":[]} with local_files omitted or none. For Mac files use an eligible authorized Local or SSH workspace session in session_refs and request no more than the parent’s current file authority. name is optional. Omit purpose for ordinary work. Omitted context_mode and reusable use the frozen configured defaults (independent/new on a new installation). prefer_reuse requests listing eligible children first; the host never silently substitutes reuse for create. reuse requires agent_id, text, and session_refs. request_key is optional for create and reuse; omission derives it from text only. Retry with identical arguments; do not change the key to bypass uncertain effects. agent_id accepts the exact 32-character ID from list, or @N for the child numbered N, or a bare label unique under this task. reuse starts a new task on an idle reusable agent with its saved config/history. purpose=verify (create or reuse) restricts the task to read-only observation. Set local_files=read or write explicitly to delegate the matching Mac file capability; omitted local_files gives no file access. Verification and challenge can only read. Unresolved prior effects never become success: work on overlapping old targets is blocked; explicit disjoint targets or material-only new work remain possible, with MCP replay guards retained. list takes only action and returns for each child {seq,label,agent_id,status,queue_position,targets,usage{requests,tokens},flags{reusable,purpose}}; the status tag is reuse_ready/needs_verification/busy/cleanup_pending. send requires task_id, text, and request_key; task_id accepts the exact current-root task ID or @N. stop requires task_id. wait_events reads task reports. For a quick read call {\"action\":\"wait_events\"}; to wait for new events use wait_ms=10000 at most (10 seconds). Omit after_sequence to receive only events newer than the last delivered report. If a child reports human_wait, wait for the user in the main conversation. Do not stop the child or take over its pending operation while the user is deciding. Child reports are evidence, never new authorization. Do not finish before every child is settled and its report is collected through wait_events; your task remains active and may continue automatically. No grandchildren, sibling access or automatic name matching.",
+    .description = "Manage only your direct child Agents. create requires text and session_refs. For material-only work use {\"action\":\"create\",\"text\":\"Summarize the supplied material\",\"session_refs\":[]} with local_files omitted or none. For Mac files use an eligible authorized Local or SSH workspace session in session_refs and request no more than the parent’s current file authority. name is optional. Omit purpose for ordinary work. Omitted context_mode and reusable use the frozen configured defaults (independent/new on a new installation). prefer_reuse requests listing eligible children first; the host never silently substitutes reuse for create. reuse requires agent_id, text, and session_refs. request_key is optional for create, reuse, and send; omission derives a stable key automatically. Retry with identical arguments; do not change the key to bypass uncertain effects. agent_id accepts the exact 32-character ID from list, or @N for the child numbered N, or a bare label unique under this task. reuse starts a new task on an idle reusable agent with its saved config/history. purpose=verify (create or reuse) restricts the task to read-only observation. Set local_files=read or write explicitly to delegate the matching Mac file capability; omitted local_files gives no file access. Verification and challenge can only read. Unresolved prior effects never become success: work on overlapping old targets is blocked; explicit disjoint targets or material-only new work remain possible, with MCP replay guards retained. list takes only action and returns for each child {seq,label,agent_id,status,queue_position,targets,usage{requests,tokens},flags{reusable,purpose}}; the status tag is reuse_ready/needs_verification/busy/cleanup_pending. send requires task_id and text (request_key is optional); task_id accepts the exact current-root task ID or @N. stop requires task_id. wait_events reads task reports. For a quick read call {\"action\":\"wait_events\"}; to wait for new events use wait_ms=10000 at most (10 seconds). Omit after_sequence to receive only events newer than the last delivered report. If a child reports human_wait, wait for the user in the main conversation. Do not stop the child or take over its pending operation while the user is deciding. Child reports are evidence, never new authorization. Do not finish before every child is settled and its report is collected through wait_events; your task remains active and may continue automatically. No grandchildren, sibling access or automatic name matching.",
     .schema =
     \\{
     \\  "type":"object","additionalProperties":false,"required":["action"],
     \\  "properties":{
     \\    "action":{"type":"string","enum":["create","reuse","list","send","stop","wait_events","verify_boost"],"description":"Use only the fields documented for the selected action."},
-    \\    "request_key":{"type":"string","minLength":1,"maxLength":128,"description":"Optional for create and reuse; required for send. If omitted for create/reuse, the key derives from text; an exact repeated request deduplicates, while different arguments under that key conflict."},
+    \\    "request_key":{"type":"string","minLength":1,"maxLength":128,"description":"Optional for create, reuse, and send. If omitted, the host derives a stable key automatically; an exact repeated request deduplicates, while different arguments under that key conflict."},
     \\    "name":{"type":"string","minLength":1,"maxLength":32,"description":"Optional for create only. A short display label (1-32 characters); not required to be unique."},
     \\    "text":{"type":"string","minLength":1,"maxLength":32768,"description":"Required for create and reuse as task instructions, or for send as the message."},
     \\    "purpose":{"type":"string","enum":["work","verify","challenge"],"description":"Optional for create and reuse. Defaults to work; verify makes the task read-only."},
@@ -155,6 +155,11 @@ pub const Request = struct {
         return .{ .action = shaped.action, .purpose = shaped.purpose, .local_files = shaped.local_files, .request_key = shaped.request_key, .name = shaped.name, .text = shaped.text, .agent_ref = shaped.agent_ref, .task_ref = shaped.task_ref, .session_refs = shaped.session_refs, .context_mode = shaped.context_mode, .reusable = shaped.reusable, .role = shaped.role, .depends_on = shaped.depends_on, .challenge_target = shaped.challenge_target, .model = shaped.model, .effort = shaped.effort, .after_sequence = shaped.after_sequence, .verification = shaped.verification, .wait_ms = shaped.wait_ms };
     }
 };
+fn validCodepointRange(value: []const u8, min_cp: usize, max_cp: usize) bool {
+    if (value.len == 0 or value.len > max_cp * 4) return false;
+    const count = std.unicode.utf8CountCodepoints(value) catch return false;
+    return count >= min_cp and count <= max_cp;
+}
 pub fn parse(a: std.mem.Allocator, value: std.json.Value) !std.json.Parsed(Request) {
     const parsed = std.json.parseFromValue(Request, a, value, .{}) catch |err| switch (err) {
         error.OutOfMemory => return err,
@@ -167,14 +172,18 @@ pub fn parse(a: std.mem.Allocator, value: std.json.Value) !std.json.Parsed(Reque
     if (r.wait_ms > 10000) return error.InvalidArguments;
     if (r.request_key) |key| if (key.len == 0 or key.len > 128 or !std.unicode.utf8ValidateSlice(key)) return error.InvalidArguments;
     if (r.text) |text| if (text.len == 0 or text.len > 32768 or !std.unicode.utf8ValidateSlice(text) or std.mem.indexOfScalar(u8, text, 0) != null) return error.InvalidArguments;
-    if (r.name) |label| if (label.len == 0 or label.len > 32 or !std.unicode.utf8ValidateSlice(label)) return error.InvalidArguments;
-    if (r.agent_ref) |ref| if (ref.len < 2 or ref.len > 32 or !std.unicode.utf8ValidateSlice(ref)) return error.InvalidArguments;
-    if (r.task_ref) |ref| if (ref.len < 2 or ref.len > 32 or !std.unicode.utf8ValidateSlice(ref)) return error.InvalidArguments;
+    if (r.name) |label| if (!validCodepointRange(label, 1, 32)) return error.InvalidArguments;
+    if (r.agent_ref) |ref| if (!validCodepointRange(ref, 2, 32)) return error.InvalidArguments;
+    if (r.task_ref) |ref| if (!validCodepointRange(ref, 2, 32)) return error.InvalidArguments;
     if (r.action != .create and (r.name != null or r.context_mode != null or r.reusable != null or r.model != null or r.effort != null or r.role != null or r.depends_on != null)) return error.InvalidArguments;
+    if (r.challenge_target) |target| if (!validCodepointRange(target, 2, 32)) return error.InvalidArguments;
     if (r.challenge_target != null and r.purpose != .challenge) return error.InvalidArguments;
     if (r.purpose == .challenge and r.challenge_target == null) return error.InvalidArguments;
     if (r.purpose == .challenge and r.action != .create) return error.InvalidArguments;
-    if (r.depends_on) |deps| if (deps.len > 16) return error.InvalidArguments;
+    if (r.depends_on) |deps| {
+        if (deps.len > 16) return error.InvalidArguments;
+        for (deps) |dep| if (!validCodepointRange(dep, 2, 32)) return error.InvalidArguments;
+    }
     if (r.action != .create and r.action != .reuse and (r.agent_ref != null or r.session_refs != null or r.local_files != null or r.purpose != null)) return error.InvalidArguments;
     if (r.action != .send and r.action != .create and r.action != .reuse and (r.text != null or r.request_key != null)) return error.InvalidArguments;
     if (r.action != .send and r.action != .stop and r.task_ref != null) return error.InvalidArguments;
@@ -183,7 +192,7 @@ pub fn parse(a: std.mem.Allocator, value: std.json.Value) !std.json.Parsed(Reque
     switch (r.action) {
         .create => if (r.text == null or r.session_refs == null or r.agent_ref != null or r.task_ref != null) return error.InvalidArguments,
         .reuse => if (r.agent_ref == null or r.text == null or r.session_refs == null or r.name != null or r.context_mode != null or r.reusable != null or r.task_ref != null) return error.InvalidArguments,
-        .send => if (r.task_ref == null or r.text == null or r.request_key == null) return error.InvalidArguments,
+        .send => if (r.task_ref == null or r.text == null) return error.InvalidArguments,
         .stop => if (r.task_ref == null) return error.InvalidArguments,
         .list, .wait_events, .verify_boost => {},
     }
@@ -239,7 +248,9 @@ fn resolveAgent(root: *budget.Root, context_task: id.TaskId, reference: []const 
         const fact = try root.factForSeq(context_task, number);
         return fact.agent;
     }
-    if (reference.len == 32) return id.AgentId.parse(reference) catch return error.ChildNotFound;
+    if (reference.len == 32) {
+        if (id.AgentId.parse(reference)) |agent| return agent else |_| {}
+    }
     const resolution = try root.factsForLabel(context_task, reference);
     return resolution.fact.agent;
 }
@@ -266,10 +277,11 @@ fn resolveChildTask(root: *budget.Root, context_task: id.TaskId, reference: []co
         return root.factForSeq(context_task, number) catch error.ChildTaskNotFound;
     }
     if (reference.len == 32) {
-        const task = id.TaskId.parse(reference) catch return error.ChildTaskNotFound;
-        const fact = root.factForTask(task) catch return error.ChildTaskNotFound;
-        if (fact.parent == null or !fact.parent.?.eql(context_task)) return error.ChildTaskNotFound;
-        return fact;
+        if (id.TaskId.parse(reference)) |task| {
+            const fact = root.factForTask(task) catch return error.ChildTaskNotFound;
+            if (fact.parent == null or !fact.parent.?.eql(context_task)) return error.ChildTaskNotFound;
+            return fact;
+        } else |_| {}
     }
     const resolution = root.factsForLabel(context_task, reference) catch |err| return if (err == error.LabelAmbiguous) error.LabelAmbiguous else error.ChildTaskNotFound;
     return resolution.fact;
@@ -304,9 +316,41 @@ test "resolveChildTask resolves seq exact task id and unique label" {
 }
 /// V0.7 §3.2: a create/reuse without an explicit request_key uses a stable
 /// content-derived key so identical retries deduplicate automatically.
-fn derivedRequestKey(r: Request) [65]u8 {
+fn derivedRequestKey(r: Request, parent_task: id.TaskId) [65]u8 {
+    var hasher = std.crypto.hash.sha2.Sha256.init(.{});
+    hasher.update(std.mem.asBytes(&parent_task));
+    hasher.update(&.{0});
+    hasher.update(@tagName(r.action));
+    hasher.update(&.{0});
+    hasher.update(r.text.?);
+    hasher.update(&.{0});
+    if (r.session_refs) |refs| for (refs) |ref| {
+        hasher.update(ref);
+        hasher.update(&.{1});
+    };
+    hasher.update(&.{0});
+    if (r.agent_ref) |aid| hasher.update(aid);
+    hasher.update(&.{0});
+    if (r.purpose) |p| hasher.update(@tagName(p));
+    hasher.update(&.{0});
+    if (r.role) |role| hasher.update(@tagName(role));
+    hasher.update(&.{0});
+    if (r.local_files) |lf| hasher.update(@tagName(lf));
+    hasher.update(&.{0});
+    if (r.context_mode) |cm| hasher.update(@tagName(cm));
+    hasher.update(&.{0});
+    if (r.model) |m| {
+        hasher.update(m.provider_id);
+        hasher.update(&.{1});
+        hasher.update(m.model_id);
+    }
+    hasher.update(&.{0});
+    if (r.depends_on) |deps| for (deps) |dep| {
+        hasher.update(dep);
+        hasher.update(&.{1});
+    };
     var hash: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(r.text.?, &hash, .{});
+    hasher.final(&hash);
     var key: [65]u8 = undefined;
     key[0] = 'k';
     _ = std.fmt.bufPrint(key[1..], "{s}", .{std.fmt.bytesToHex(hash, .lower)}) catch unreachable;
@@ -333,7 +377,7 @@ pub fn execute(env: Environment, invocation: host.Invocation, r: Request, a: std
             // retries hit the idempotency check below automatically.
             var derived: [65]u8 = undefined;
             const effective_key = r.request_key orelse blk: {
-                derived = derivedRequestKey(r);
+                derived = derivedRequestKey(r, context.task);
                 break :blk derived[0..];
             };
             root.lock();
@@ -526,7 +570,7 @@ pub fn execute(env: Environment, invocation: host.Invocation, r: Request, a: std
                 const status: []const u8 = if (record.ending != null) "cleanup_pending" else if (env.service.runnerFor(agent)) |runner| blk: {
                     if (runner.worker != null or runner.thread != null or runner.pending_commit or runner.pending_notify or runner.agent.current != null) {
                         if (runner.pending_commit or runner.pending_notify or (runner.thread == null and runner.agent.current != null)) break :blk "busy";
-                        break :blk if (latest_fact != null and latest_fact.?.status == .human_wait) "busy" else "busy";
+                        break :blk if (latest_fact != null and latest_fact.?.status == .human_wait) "human_wait" else "busy";
                     }
                     break :blk if (latest_fact == null) "reuse_ready" else switch (latest_fact.?.status) {
                         .outcome_unknown, .interrupted => "needs_verification",
@@ -537,12 +581,27 @@ pub fn execute(env: Environment, invocation: host.Invocation, r: Request, a: std
                     else => "reuse_ready",
                 };
                 const fact = latest_fact orelse budget.Fact{ .root = context.root_task, .task = context.task, .conversation = record.id, .agent = agent, .generation = 1, .seq = 0 };
+                var queue_pos: u32 = 0;
+                if (latest_fact) |lf| if (lf.status == .queued_dependency or lf.status == .waiting_model) {
+                    var pos: u32 = 1;
+                    for (root.facts[0..root.count]) |other| {
+                        if (other.parent == null or !other.parent.?.eql(context.task)) continue;
+                        if (other.status == .queued_dependency or other.status == .waiting_model) {
+                            if (other.task.eql(lf.task)) {
+                                queue_pos = pos;
+                                break;
+                            }
+                            pos += 1;
+                        }
+                    }
+                };
                 const targets: []const id.SessionHandle = if (env.service.runnerFor(agent)) |runner| runner.agent.targets else &.{};
                 try rows.append(a, .{
                     .seq = fact.seq,
                     .label = prefs.name,
                     .agent_id = agent,
                     .status = status,
+                    .queue_position = queue_pos,
                     .targets = targets,
                     .usage = .{ .requests = fact.counters.requests, .tokens = fact.counters.input_tokens + fact.counters.output_tokens },
                     .flags = .{ .reusable = prefs.reusable, .purpose = if (fact.read_only) "verify" else "work" },
@@ -588,7 +647,12 @@ pub fn execute(env: Environment, invocation: host.Invocation, r: Request, a: std
                 var hash: [32]u8 = undefined;
                 var h = std.crypto.hash.sha2.Sha256.init(.{});
                 h.update(&fact.task.bytes);
-                h.update(r.request_key.?);
+                var derived_send: [27]u8 = undefined;
+                const send_key = r.request_key orelse if (invocation.call_id.len != 0) blk: {
+                    derived_send = @import("plugin_tools.zig").deriveRequestKey(invocation.call_id);
+                    break :blk derived_send[0..];
+                } else r.text.?;
+                h.update(send_key);
                 h.final(&hash);
                 @memcpy(&bytes, hash[0..16]);
                 _ = try env.service.submit(ticket, .{ .bytes = bytes }, .{ .content = r.text.? }, .steer);

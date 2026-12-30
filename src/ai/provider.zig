@@ -131,6 +131,12 @@ pub const Message = struct {
     image_transform: u64 = 0,
     tool_calls: []const ToolCall = &.{},
     tool_call_id: ?[]const u8 = null,
+    /// Preserved reasoning/thinking text from assistant turns for replay across tool calls.
+    thinking: []const u8 = "",
+    /// Cryptographic signature required by Anthropic Messages API when replaying thinking blocks.
+    thinking_signature: []const u8 = "",
+    /// Opaque redacted_thinking payload returned by Anthropic Messages API.
+    redacted_thinking: []const u8 = "",
 };
 pub const OffloadedImage = struct {
     reference: @import("image_attachments.zig").ContentRef,
@@ -237,7 +243,7 @@ pub const ChatRequest = struct {
     /// worker thread, and never exposed as a pointer into a response header.
     retry_after_ms: ?*?u32 = null,
 };
-pub const Delta = union(enum) { text: []const u8, thinking: []const u8, tool_plan: struct { call_id: ?[]const u8, name: ?[]const u8 = null, index: u32 = 0, arguments: []const u8 }, done, err: []const u8 };
+pub const Delta = union(enum) { text: []const u8, thinking: []const u8, thinking_signature: []const u8, redacted_thinking: []const u8, tool_plan: struct { call_id: ?[]const u8, name: ?[]const u8 = null, index: u32 = 0, arguments: []const u8 }, done, err: []const u8 };
 pub const ChatStats = struct { input_tokens: u32 = 0, output_tokens: u32 = 0, request_count: u32 = 0, usage_reported: bool = true };
 pub const Provider = struct {
     ctx: *anyopaque,

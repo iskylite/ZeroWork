@@ -263,7 +263,7 @@ pub fn problemText(err: anyerror) []const u8 {
         error.MissingApiKey => "请填写 API Key，或停用此服务提供方。",
         error.LastEffortRequired => "请编辑模型，至少选择一个推理等级。",
         error.InvalidDefaultModel => "请选择一个默认模型：点击模型右侧的星标。",
-        error.InvalidDefaultProvider => "请在「其他行为」中选择已启用的默认服务提供方。",
+        error.InvalidDefaultProvider => "请在「对话与显示」中选择已启用的默认服务提供方。",
         error.DefaultProtected => "请先选择已有合法的默认替代项",
         error.IncompleteProvider => "请补齐服务提供方的连接信息",
         error.InvalidText => "内容包含配置不支持的字符",

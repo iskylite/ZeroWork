@@ -360,6 +360,37 @@ float sdf_rounded_rect_4(float2 p, float2 size, float4 radii) {
     return min(max(d.x, d.y), 0.0) + length(max(d, float2(0.0,0.0))) - r;
 }
 
+/// Continuous-curvature superellipse rounded rect (Core Animation's `continuous` cornerCurve,
+/// matching `glass.metal:sdf_tab_lens`).
+float sdf_continuous_rect(float2 p, float2 b, float r) {
+    float R = min(r, min(b.x, b.y));
+    if (R <= 0.001) {
+        float2 q = abs(p) - b;
+        return min(max(q.x, q.y), 0.0) + length(max(q, float2(0.0,0.0)));
+    }
+    float Rs = R * 1.528665;
+    float2 k = saturate((Rs - b) / (0.528665 * R));
+    float2 a = abs(p);
+    float2 q = a - b + lerp(Rs, R, max(k.x, k.y));
+    float2 uu = max(float2(0.0,0.0), (a - b + Rs) / Rs);
+    float L = length(uu);
+    float mx = max(uu.x, uu.y);
+    float t = mx == 0.0 ? 0.0 : saturate(min(uu.x, uu.y) / mx);
+    float poly = (((-0.926054 * t + 3.15601) * t - 3.64122) * t + 1.26803) * t + 0.268531;
+    float e = L + 1.0 - 1.0 / (1.0 - t * t * saturate(L) * poly);
+    float f = length(max(float2(0.0,0.0), uu * 1.528665 - 0.528665)) * 0.654166 + 0.345834;
+    float sg = uu.y > uu.x ? 1.0 : -1.0;
+    float blend = lerp(lerp(e, f, k.x), lerp(e, f, k.y), saturate(0.5 - sg + sg * t)) - 1.0;
+    return min(max(q.x, q.y), 0.0) + Rs * blend;
+}
+
+float sdf_continuous_rect_4(float2 p, float2 size, float4 radii) {
+    float r = (p.x < 0.0)
+        ? ((p.y < 0.0) ? radii.x : radii.w)
+        : ((p.y < 0.0) ? radii.y : radii.z);
+    return sdf_continuous_rect(p, size, r);
+}
+
 /// SDF circle.
 float sdf_circle(float2 p, float radius) {
     return length(p) - radius;
@@ -697,10 +728,38 @@ RegionVertexOutput sdf_region_vertex_main(uint vertex_id : SV_VertexID, uint ins
 // Shadow/inset shapes support rounded rect, circle and ellipse. Uses the same
 // if/else form as the primary shape in sdf_fragment_impl (see the WARP note
 // there) instead of three duplicated switches.
+float sdf_wavy_line(float2 local_pos, float2 half_size, float4 params) {
+    const float period = max(params.x, 1.0);
+    const float amp = max(params.y, 0.0);
+    const float half_th = max(params.z * 0.5, 0.5);
+    const float pad = params.w;
+    const float span_w = max(half_size.x * 2.0 - pad * 2.0, 0.0);
+    const float px = local_pos.x + half_size.x - pad;
+    const float ly = local_pos.y;
+    const float k = 6.28318530718 / period;
+
+    float u = clamp(px, 0.0, span_w);
+    [unroll]
+    for (int iter = 0; iter < 2; iter++) {
+        float s0 = sin(k * u);
+        float c0 = cos(k * u);
+        float wy = -amp * s0;
+        float dwy = -amp * k * c0;
+        float ddwy = amp * k * k * s0;
+        float f = (u - px) + (wy - ly) * dwy;
+        float df = 1.0 + dwy * dwy + (wy - ly) * ddwy;
+        u = clamp(u - f / max(df, 0.25), 0.0, span_w);
+    }
+    float2 diff = float2(px - u, ly + amp * sin(k * u));
+    return length(diff) - half_th;
+}
+
 float shape_sdf_basic(uint shape, float2 p, float2 size, float4 radii, float fallback) {
     if (shape == 0u) return sdf_rounded_rect_4(p, size, radii);
     if (shape == 1u) return sdf_circle(p, min(size.x, size.y));
     if (shape == 4u) return sdf_ellipse(p, size);
+    if (shape == 5u) return sdf_continuous_rect_4(p, size, radii);
+    if (shape == 6u) return sdf_wavy_line(p, size, radii);
     return fallback;
 }
 
@@ -747,6 +806,10 @@ float4 sdf_fragment_impl_ex(VertexOutput input, InstanceData inst, bool solid_on
     } else if (shape == 4u) {
         // ellipse: input.size is semi-axes (same convention as sdf_rounded_rect_4).
         sdf = sdf_ellipse(input.local_pos, input.size);
+    } else if (shape == 5u) {
+        sdf = sdf_continuous_rect_4(input.local_pos, input.size, corner_radii);
+    } else if (shape == 6u) {
+        sdf = sdf_wavy_line(input.local_pos, input.size, corner_radii);
     } else {
         sdf = 1.0;
     }
@@ -798,7 +861,7 @@ float4 sdf_fragment_impl_ex(VertexOutput input, InstanceData inst, bool solid_on
     // (sdf + border_width, shape-agnostic). Zig-side `addEllipse` folds the four values
     // to `border_width = max(...)`; taking the first would turn {0,0,0,4} into a
     // 0-width stroke.
-    bool has_per_side = (bw.x + bw.y + bw.z + bw.w) > 0.0 && inst.shape_type == 0u;
+    bool has_per_side = (bw.x + bw.y + bw.z + bw.w) > 0.0 && (inst.shape_type == 0u || inst.shape_type == 5u);
 
     const bool has_inset_shad = (inst.packed_flags & (1u << 24u)) != 0u;
     const bool want_inset = inset_layer && !solid_only && has_inset_shad && fill_alpha > 0.0;
@@ -826,7 +889,9 @@ float4 sdf_fragment_impl_ex(VertexOutput input, InstanceData inst, bool solid_on
             max(bw.z, bw.w)   // BL: bottom, left
         ), float4(0.0,0.0,0.0,0.0));
 
-        float inner_sdf = sdf_rounded_rect_4(input.local_pos - inner_offset, inner_half, inner_radii);
+        float inner_sdf = inst.shape_type == 5u
+            ? sdf_continuous_rect_4(input.local_pos - inner_offset, inner_half, inner_radii)
+            : sdf_rounded_rect_4(input.local_pos - inner_offset, inner_half, inner_radii);
         float outer_mask = aa_step(0.0, sdf, aa_width);
         float inner_mask = aa_step(0.0, inner_sdf, aa_width);
         border_alpha = outer_mask - inner_mask;
@@ -885,7 +950,7 @@ float4 sdf_fragment_impl_ex(VertexOutput input, InstanceData inst, bool solid_on
                 // Carving still uses body; only rounded-rect shadow changes shape by spread.
                 const bool has_spread = (inst.packed_flags & (1u << 28u)) != 0u;
                 const float spread = has_spread ? inst.noise_scale * s : 0.0;
-                if (inst.shape_type == 0u) {
+                if (inst.shape_type == 0u || inst.shape_type == 5u) {
                     half_size = max(input.size + spread, float2(0.0,0.0));
                     radii = max(corner_radii + spread, float4(0.0,0.0,0.0,0.0));
                 }

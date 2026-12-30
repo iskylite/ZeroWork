@@ -7,6 +7,7 @@ const identity = @import("../../host/identity.zig");
 const typed = @import("../../host/plugin_services.zig");
 const frames = @import("../../host/frame_texture_sink.zig");
 const budgets = @import("../../host/frame_budget.zig");
+const UnfairMutex = @import("../../host/unfair_mutex.zig").UnfairMutex;
 
 pub const service_key: typed.ServiceKey = .{ .name = "bmc_ikvm.framebuffer" };
 pub const key = service_key;
@@ -70,7 +71,7 @@ pub const Service = struct {
     leases: [64]?LeaseRecord = @splat(null),
     full_frame_mode: bool = true,
     closed: bool = false,
-    mutex: std.atomic.Value(bool) = .init(false),
+    mutex: UnfairMutex = .unlocked,
 
     pub fn init(allocator: std.mem.Allocator, owner: identity.SessionHandle, budget: *budgets.Budget) Service {
         return .{ .allocator = allocator, .owner = owner, .budget = budget };
@@ -312,10 +313,10 @@ pub const Service = struct {
         return self.acquireLatest(binding_value, after_sequence);
     }
     fn lock(self: *Service) void {
-        while (self.mutex.swap(true, .acquire)) std.atomic.spinLoopHint();
+        self.mutex.lock();
     }
     fn unlock(self: *Service) void {
-        self.mutex.store(false, .release);
+        self.mutex.unlock();
     }
 };
 pub const FramebufferService = Service;

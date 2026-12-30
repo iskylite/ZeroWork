@@ -92,7 +92,7 @@ pub fn automaticGroupInk(id: ?@import("../host/identity.zig").AssetGroupId) ui.C
 // Search can show fewer hosts than the group count (including none). Anchor
 // the bend to the visible stack, clipping it completely for an empty group.
 pub fn guideFrame() ui.BoxStyle {
-    return .{ .position = .absolute, .inset = .{ .left = .{ .px = (group_chevron_size - 1) / 2 }, .top = .{ .px = 0 }, .bottom = .{ .px = hostHeight() / 2 - 1 } }, .width = .{ .px = 7 }, .height = .fill(), .overflow_hidden = true, .hit_behavior = .pass_through, .hit_roles = .{ .pointer = false, .scroll = false, .inspect = false } };
+    return .{ .position = .absolute, .inset = .{ .left = .{ .px = (group_chevron_size - 1) / 2 }, .top = .{ .px = 0 }, .bottom = .{ .px = hostHeight() / 2 - 1 } }, .width = .{ .px = 5 }, .height = .fill(), .overflow_hidden = true, .hit_behavior = .pass_through, .hit_roles = .{ .pointer = false, .scroll = false, .inspect = false } };
 }
 pub fn groupGuide(ink: ui.Color) ui.BoxStyle {
     return .{ .position = .absolute, .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 }, .bottom = .{ .px = 6 } }, .width = .{ .px = 1 }, .height = .fill(), .background = ink.withAlpha(120), .hit_behavior = .pass_through, .hit_roles = .{ .pointer = false, .scroll = false, .inspect = false } };
@@ -104,22 +104,22 @@ const bend_points = blk: {
     var points: [10]ir.Point = undefined;
     for (0..9) |i| {
         const t = @as(f32, @floatFromInt(i)) / 8;
-        points[i] = .{ .x = 0.5 + 5 * t * t, .y = 5 * t * (2 - t) };
+        points[i] = .{ .x = 0.5 + 3.5 * t * t, .y = 5 * t * (2 - t) };
     }
-    points[9] = .{ .x = 6.5, .y = 5 };
+    points[9] = .{ .x = 4.5, .y = 5 };
     break :blk points;
 };
 pub const guide_bend: ir.Asset = .{
     .svg_data =
-    \\<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 7 6"><path d="M.5 0q0 5 5 5h1" stroke="currentColor" fill="none" stroke-linecap="round"/></svg>
+    \\<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 5 6"><path d="M.5 0q0 5 3.5 5h.5" stroke="currentColor" fill="none" stroke-linecap="round"/></svg>
     ,
-    .default_width = 7,
+    .default_width = 5,
     .default_height = 6,
     .icon_id = 60025,
-    .reps = &.{.{ .size = 7, .view_width = 7, .view_height = 6, .shapes = &.{.{ .contours = &.{.{ .points = &bend_points, .closed = false }}, .stroke_width = 1 }} }},
+    .reps = &.{.{ .size = 5, .view_width = 5, .view_height = 6, .shapes = &.{.{ .contours = &.{.{ .points = &bend_points, .closed = false }}, .stroke_width = 1 }} }},
 };
 pub fn guideBend() ui.BoxStyle {
-    return .{ .position = .absolute, .inset = .{ .left = .{ .px = 0 }, .bottom = .{ .px = 0 } }, .width = .{ .px = 7 }, .height = .{ .px = 6 }, .hit_behavior = .pass_through, .hit_roles = .{ .pointer = false, .scroll = false, .inspect = false } };
+    return .{ .position = .absolute, .inset = .{ .left = .{ .px = 0 }, .bottom = .{ .px = 0 } }, .width = .{ .px = 5 }, .height = .{ .px = 6 }, .hit_behavior = .pass_through, .hit_roles = .{ .pointer = false, .scroll = false, .inspect = false } };
 }
 pub fn footer() ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .px = footerHeight() }, .padding = .{ .left = 10, .right = 10 }, .direction = .row, .align_items = .center, .justify = .center, .gap = 6, .background = ui.Color.TRANSPARENT, .corner_radius = 8, .border = .{ .radius = 8 }, .font_size = 12, .font_weight = 500, .text_color = theme.current().fg_2, .flex_shrink = 0 };

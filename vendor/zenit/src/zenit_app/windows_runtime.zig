@@ -260,6 +260,12 @@ pub const App = struct {
         self.win.setTitle(title);
     }
 
+    pub fn setWindowVibrancy(self: *App, enabled: bool, dark: bool) void {
+        _ = self;
+        _ = enabled;
+        _ = dark;
+    }
+
     /// The GPU renderer behind this window: the shared AppRenderer when this
     /// Windows build paints through it, null for the native Direct2D painter.
     pub fn appRenderer(self: *App) ?*@import("renderer.zig").AppRenderer {
@@ -1055,6 +1061,10 @@ pub const MultiWindowApp = struct {
             if (app.cx.wantsFrame()) {
                 timeout = 0;
                 break;
+            }
+            if (app.cx.nextWakeDelayNs()) |delay_ns| {
+                const delay_ms: u32 = @intCast(@min(@as(u64, timeout), @max(@as(u64, 1), (delay_ns +| (std.time.ns_per_ms - 1)) / std.time.ns_per_ms)));
+                timeout = @min(timeout, delay_ms);
             }
         }
         if (!try self.pump(timeout)) return false;

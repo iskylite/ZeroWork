@@ -557,6 +557,7 @@ pub const RemoteEditor = struct {
 
     assets: []const Draft = &.{},
     asset_strings: std.ArrayList([]u8) = .empty,
+    asset_string_intern: std.StringHashMapUnmanaged(void) = .{},
     draft_id: u64 = 0,
     draft_revision: u64 = 1,
     source_owner: ?identity.AssetOwner = null,
@@ -907,14 +908,19 @@ pub const RemoteEditor = struct {
     }
 
     fn releaseAssetValues(self: *RemoteEditor) void {
+        self.asset_string_intern.deinit(self.alloc);
+        self.asset_string_intern = .{};
         for (self.asset_strings.items) |value| self.alloc.free(value);
         self.asset_strings.deinit(self.alloc);
         self.asset_strings = .empty;
     }
     fn ownAssetString(self: *RemoteEditor, text: []const u8) ![]const u8 {
+        if (self.asset_string_intern.getKey(text)) |existing| return existing;
         const value = try self.alloc.dupe(u8, text);
         errdefer self.alloc.free(value);
         try self.asset_strings.append(self.alloc, value);
+        errdefer _ = self.asset_strings.pop();
+        try self.asset_string_intern.put(self.alloc, value, {});
         return value;
     }
     fn viewportHook(raw: *anyopaque, _: u8, _: bool) ui.AfterLayoutResult {
@@ -929,7 +935,8 @@ pub const RemoteEditor = struct {
         self.pollPasswordVisibility();
         for (self.selects.items) |select| {
             paintSelectTypography(select.trigger);
-            paintSelectTypography(select.panel);
+            const is_open = if (select.open) |open| open.peek() else false;
+            if (is_open) paintSelectTypography(select.panel);
             paintSelectMenu(select);
             // Select's reactive label restores its mount-time palette after
             // loadDraft/value updates. Reapply the live role to that owned
@@ -1141,10 +1148,15 @@ pub const RemoteEditor = struct {
 
     /// Asset names must be unique. Pass the current registry as Draft views.
     pub fn setAssets(self: *RemoteEditor, assets: []const Draft) !void {
-        for (assets, 0..) |asset, index| {
+        var seen_ids: std.AutoHashMapUnmanaged(u64, void) = .{};
+        defer seen_ids.deinit(self.alloc);
+        try seen_ids.ensureTotalCapacity(self.alloc, @intCast(assets.len));
+        for (assets) |asset| {
             const owner = asset.source_owner orelse return error.InvalidIdentity;
-            if (@backingInt(owner.id) == 0 or owner.revision == 0) return error.InvalidIdentity;
-            for (assets[0..index]) |previous| if (previous.source_owner.?.id == owner.id) return error.DuplicateConnectionId;
+            const raw_id = @backingInt(owner.id);
+            if (raw_id == 0 or owner.revision == 0) return error.InvalidIdentity;
+            const gop = seen_ids.getOrPutAssumeCapacity(raw_id);
+            if (gop.found_existing) return error.DuplicateConnectionId;
         }
         if (self.sig_copy_source) |selection| if (selection.get()) |value| {
             self.copy_source_text.?.set(value);
@@ -1182,25 +1194,20 @@ pub const RemoteEditor = struct {
     pub fn setGroups(self: *RemoteEditor, names: []const []const u8) !void {
         var options: std.ArrayList(ui.widgets.SelectOption) = .empty;
         defer options.deinit(self.alloc);
+        var seen: std.StringHashMapUnmanaged(void) = .{};
+        defer seen.deinit(self.alloc);
+        try seen.ensureTotalCapacity(self.alloc, @intCast(names.len + 2));
         try options.append(self.alloc, .{ .value = "", .label = "未分组" });
+        try seen.put(self.alloc, "", {});
         for (names) |name| {
             if (name.len == 0) continue;
-            var duplicate = false;
-            for (options.items) |option| if (std.mem.eql(u8, option.value, name)) {
-                duplicate = true;
-                break;
-            };
-            if (duplicate) continue;
+            if (seen.contains(name)) continue;
             const owned = try self.ownAssetString(name);
+            try seen.put(self.alloc, owned, {});
             try options.append(self.alloc, .{ .value = owned, .label = owned });
         }
         const current = self.sig_group.?.get();
-        var found = current.len == 0;
-        for (options.items) |option| if (std.mem.eql(u8, option.value, current)) {
-            found = true;
-            break;
-        };
-        if (!found) {
+        if (!seen.contains(current)) {
             const owned = try self.ownAssetString(current);
             try options.append(self.alloc, .{ .value = owned, .label = owned });
         }
@@ -1379,7 +1386,7 @@ pub const RemoteEditor = struct {
         if (self.asset_options) |all_options| {
             const entries = self.alloc.dupe(ui.widgets.SelectOption, all_options.get()) catch return;
             defer self.alloc.free(entries);
-            for (self.jump_options, 0..) |options, row_index| {
+            for (self.jump_options[0..self.jump_count], 0..) |options, row_index| {
                 for (entries) |*entry| {
                     entry.disabled = false;
                     for (self.jump_values[0..self.jump_count], 0..) |selected, selected_index| {
@@ -3895,6 +3902,7 @@ fn paintSelectMenu(select: ui.widgets.SelectResult) void {
     select.trigger.setBorderColor(ui.Color.TRANSPARENT);
     _ = select.chevron_down.setTint(colors.fg_2);
     _ = select.chevron_up.setTint(colors.fg_2);
+    if (!state.shown_open and !(if (select.open) |open| open.peek() else false)) return;
     for (state.option_nodes, 0..) |row, i| {
         const sized = switch (row.style.height) {
             .px => |height| height == 32,
@@ -3945,11 +3953,14 @@ fn paintAuthLabels(group: *ui.Node) void {
 
 fn paintCheckboxLabels(node: *ui.Node) void {
     if (node.getText()) |old| {
-        var props = old;
-        props.font_size = 11;
-        props.line_height = 1.5;
-        props.color = S.theme.current().fg_1;
-        node.setText(props);
+        const ink = S.theme.current().fg_1;
+        if (old.font_size != 11 or old.line_height != 1.5 or !ui.Color.eql(old.color, ink)) {
+            var props = old;
+            props.font_size = 11;
+            props.line_height = 1.5;
+            props.color = ink;
+            node.setText(props);
+        }
     }
     for (node.children.items) |child| paintCheckboxLabels(child);
 }

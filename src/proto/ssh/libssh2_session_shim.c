@@ -987,6 +987,9 @@ const char *zw_libssh2_session_hostkey_method(LIBSSH2_SESSION *session) {
 int zw_libssh2_session_last_error(LIBSSH2_SESSION *session) {
     return libssh2_session_last_errno(session);
 }
+int zw_libssh2_session_block_directions(LIBSSH2_SESSION *session) {
+    return session ? libssh2_session_block_directions(session) : 0;
+}
 int zw_libssh2_session_prefer_rsa_sha2(LIBSSH2_SESSION *session) {
     return libssh2_session_method_pref(session, LIBSSH2_METHOD_SIGN_ALGO,
                                        "rsa-sha2-512,rsa-sha2-256,ssh-rsa");

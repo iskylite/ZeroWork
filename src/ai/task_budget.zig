@@ -118,7 +118,8 @@ pub const Fact = struct {
     }
     pub fn validate(self: Fact) !void {
         if (!self.root.valid() or !self.task.valid() or !self.conversation.valid() or !self.agent.valid() or self.generation == 0 or self.sequence == 0 or self.attempt == 0 or self.summary.len > 4096 or self.request_key.len > 128 or !std.unicode.utf8ValidateSlice(self.summary) or !std.unicode.utf8ValidateSlice(self.request_key)) return error.InvalidTaskFact;
-        if (self.label.len > 32 or !std.unicode.utf8ValidateSlice(self.label)) return error.InvalidTaskFact;
+        const label_cp = std.unicode.utf8CountCodepoints(self.label) catch return error.InvalidTaskFact;
+        if (self.label.len > 128 or label_cp > 32) return error.InvalidTaskFact;
         if ((self.parent == null and self.local_files != .none) or (self.read_only and self.local_files == .write)) return error.InvalidTaskFact;
         if (self.targets) |targets| {
             if (targets.len > 32) return error.InvalidTaskFact;

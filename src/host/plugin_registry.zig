@@ -80,6 +80,7 @@ pub const Integration = struct {
 pub const PreferenceField = struct {
     key: []const u8,
     label: []const u8,
+    description: ?[]const u8 = null,
     kind: enum { boolean, string, choice },
     default_value: ?[]const u8 = null,
     options: []const struct { value: []const u8, label: []const u8 } = &.{},

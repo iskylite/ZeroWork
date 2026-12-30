@@ -32,17 +32,19 @@ pub const ImageLine = struct {
     relative_path: []const u8,
 };
 
-/// A top-level image block. Borrowed slices point into the source line.
-/// The document parser must still exclude code and other opaque blocks.
-pub fn parseImageLine(raw: []const u8) ?ImageLine {
-    const line = std.mem.trimStart(u8, raw, " ");
-    if (raw.len - line.len > 3 or !std.mem.startsWith(u8, line, "![")) return null;
+const ParsedToken = struct {
+    image: ImageLine,
+    rest: []const u8,
+};
+
+fn parseMarkdownImageToken(slice: []const u8) ?ParsedToken {
+    if (!std.mem.startsWith(u8, slice, "![")) return null;
     var depth: usize = 1;
     var index: usize = 2;
-    while (index < line.len) : (index += 1) {
-        switch (line[index]) {
+    while (index < slice.len) : (index += 1) {
+        switch (slice[index]) {
             '\\' => {
-                if (index + 1 < line.len and std.ascii.isPunctuation(line[index + 1])) index += 1;
+                if (index + 1 < slice.len and std.ascii.isPunctuation(slice[index + 1])) index += 1;
             },
             '[' => depth += 1,
             ']' => {
@@ -52,26 +54,152 @@ pub fn parseImageLine(raw: []const u8) ?ImageLine {
             else => {},
         }
     }
-    if (depth != 0 or !std.mem.startsWith(u8, line[index + 1 ..], "(")) return null;
-    const destination = std.mem.trimEnd(u8, line[index + 2 ..], " \t\r");
-    if (!std.mem.endsWith(u8, destination, ")")) return null;
-    const path = destination[0 .. destination.len - 1];
+    if (depth != 0 or index + 1 >= slice.len or slice[index + 1] != '(') return null;
+    const dest_start = index + 2;
+    var close = dest_start;
+    while (close < slice.len and slice[close] != ')') : (close += 1) {
+        const ch = slice[close];
+        if (ch == ' ' or ch == '\t' or ch == '\r' or ch == '\n' or ch == '<' or ch == '>') return null;
+    }
+    if (close >= slice.len or slice[close] != ')') return null;
+    const path = slice[dest_start..close];
     _ = parsePath(path) orelse return null;
-    return .{ .alt = line[2..index], .relative_path = path };
+    return .{
+        .image = .{ .alt = slice[2..index], .relative_path = path },
+        .rest = slice[close + 1 ..],
+    };
 }
 
-/// Only standalone image blocks belong to the note asset grammar. Skip code
-/// fences and HTML comments. The renderer uses the same line parser.
+fn isValidDimensionAttr(value: []const u8) bool {
+    if (value.len == 0 or value.len > 12) return false;
+    var digits_end = value.len;
+    if (std.mem.endsWith(u8, value, "%")) {
+        digits_end -= 1;
+    } else if (value.len >= 2 and std.ascii.eqlIgnoreCase(value[value.len - 2 ..], "px")) {
+        digits_end -= 2;
+    }
+    if (digits_end == 0) return false;
+    for (value[0..digits_end]) |c| {
+        if (!std.ascii.isDigit(c)) return false;
+    }
+    return true;
+}
+
+fn parseHtmlImgToken(slice: []const u8) ?ParsedToken {
+    if (slice.len < 6 or slice[0] != '<') return null;
+    if (!std.ascii.eqlIgnoreCase(slice[1..4], "img")) return null;
+    if (slice[4] != ' ' and slice[4] != '\t') return null;
+
+    var i: usize = 5;
+    var src_opt: ?[]const u8 = null;
+    var alt_val: []const u8 = "";
+
+    while (i < slice.len) {
+        while (i < slice.len and (slice[i] == ' ' or slice[i] == '\t')) : (i += 1) {}
+        if (i >= slice.len) return null;
+        if (slice[i] == '>') {
+            const src = src_opt orelse return null;
+            _ = parsePath(src) orelse return null;
+            return .{
+                .image = .{ .alt = alt_val, .relative_path = src },
+                .rest = slice[i + 1 ..],
+            };
+        }
+        if (slice[i] == '/') {
+            if (i + 1 < slice.len and slice[i + 1] == '>') {
+                const src = src_opt orelse return null;
+                _ = parsePath(src) orelse return null;
+                return .{
+                    .image = .{ .alt = alt_val, .relative_path = src },
+                    .rest = slice[i + 2 ..],
+                };
+            }
+            return null;
+        }
+        const name_start = i;
+        while (i < slice.len and std.ascii.isAlphabetic(slice[i])) : (i += 1) {}
+        if (i == name_start) return null;
+        const name = slice[name_start..i];
+        while (i < slice.len and (slice[i] == ' ' or slice[i] == '\t')) : (i += 1) {}
+        if (i >= slice.len or slice[i] != '=') return null;
+        i += 1;
+        while (i < slice.len and (slice[i] == ' ' or slice[i] == '\t')) : (i += 1) {}
+        if (i >= slice.len or (slice[i] != '"' and slice[i] != '\'')) return null;
+        const quote = slice[i];
+        i += 1;
+        const val_start = i;
+        while (i < slice.len and slice[i] != quote) : (i += 1) {
+            if (slice[i] == '<' or slice[i] == '>' or slice[i] == '\r' or slice[i] == '\n') return null;
+        }
+        if (i >= slice.len or slice[i] != quote) return null;
+        const val = slice[val_start..i];
+        i += 1;
+
+        if (std.ascii.eqlIgnoreCase(name, "src")) {
+            if (src_opt != null) return null;
+            src_opt = val;
+        } else if (std.ascii.eqlIgnoreCase(name, "alt")) {
+            alt_val = val;
+        } else if (std.ascii.eqlIgnoreCase(name, "width") or std.ascii.eqlIgnoreCase(name, "height")) {
+            if (!isValidDimensionAttr(val)) return null;
+        } else {
+            return null;
+        }
+    }
+    return null;
+}
+
+fn parseCanonicalImageToken(slice: []const u8) ?ParsedToken {
+    return parseMarkdownImageToken(slice) orelse parseHtmlImgToken(slice);
+}
+
+fn parseCanonicalImageRow(raw: []const u8, out: *[2]ImageLine) usize {
+    const line = std.mem.trimStart(u8, raw, " ");
+    if (raw.len - line.len > 3) return 0;
+    const first = parseCanonicalImageToken(line) orelse return 0;
+    out[0] = first.image;
+    const trimmed_after_first = std.mem.trim(u8, first.rest, " \t\r");
+    if (trimmed_after_first.len == 0) return 1;
+
+    // Require whitespace separation between side-by-side images.
+    if (first.rest.len == 0 or (first.rest[0] != ' ' and first.rest[0] != '\t')) return 0;
+    const after_sep = std.mem.trimStart(u8, first.rest, " \t");
+    const second = parseCanonicalImageToken(after_sep) orelse return 0;
+    if (std.mem.trim(u8, second.rest, " \t\r").len != 0) return 0;
+    out[1] = second.image;
+    return 2;
+}
+
+/// A top-level image block. Borrowed slices point into the source line.
+/// The document parser must still exclude code and other opaque blocks.
+pub fn parseImageLine(raw: []const u8) ?ImageLine {
+    const line = std.mem.trimStart(u8, raw, " ");
+    if (raw.len - line.len > 3) return null;
+    const parsed = parseCanonicalImageToken(line) orelse return null;
+    if (std.mem.trim(u8, parsed.rest, " \t\r").len != 0) return null;
+    return parsed.image;
+}
+
+/// Only standalone image blocks (single or side-by-side dual image rows) belong
+/// to the note asset grammar. Skip code fences and HTML comments.
 pub const ReferenceIterator = struct {
     lines: std.mem.SplitIterator(u8, .any),
     fence: ?Fence = null,
     in_comment: bool = false,
+    pending: [2]ImageLine = undefined,
+    pending_len: usize = 0,
+    pending_index: usize = 0,
 
     pub fn init(markdown: []const u8) ReferenceIterator {
         return .{ .lines = std.mem.splitAny(u8, markdown, "\r\n") };
     }
 
     pub fn next(self: *ReferenceIterator) ?ImageLine {
+        if (self.pending_index < self.pending_len) {
+            const item = self.pending[self.pending_index];
+            self.pending_index += 1;
+            return item;
+        }
         while (self.lines.next()) |raw| {
             if (self.fence) |open| {
                 if (open.closes(raw)) self.fence = null;
@@ -89,7 +217,12 @@ pub const ReferenceIterator = struct {
                 self.in_comment = continues;
                 continue;
             }
-            if (parseImageLine(raw)) |image| return image;
+            const count = parseCanonicalImageRow(raw, &self.pending);
+            if (count > 0) {
+                self.pending_len = count;
+                self.pending_index = 1;
+                return self.pending[0];
+            }
         }
         return null;
     }

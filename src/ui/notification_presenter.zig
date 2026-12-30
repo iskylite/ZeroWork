@@ -343,6 +343,7 @@ pub const Presenter = struct {
             }
         }
         var any_visible = false;
+        var any_counting = false;
         for (self.slots[0..count], records[0..count]) |*slot, record| {
             // Errors caused by the active modal must be visible above that
             // modal, otherwise Save appears to do nothing again.
@@ -350,12 +351,14 @@ pub const Presenter = struct {
             any_visible = any_visible or !slot.obscured;
             slot.root.setOpacityRaw(if (slot.obscured) 0 else 1);
             slot.root.setStyle(self.cx.allocator, .hit_behavior, if (slot.obscured) .pass_through else .@"opaque");
-            self.host.coordinator.pauseNotification(record.fact_id, slot.hovered() or slot.obscured or slot.expanded or (if (self.cx.focus_manager.getFocused()) |focused| focused == slot.root or focused.isDescendantOf(slot.root) else false));
+            const paused = slot.hovered() or slot.obscured or slot.expanded or (if (self.cx.focus_manager.getFocused()) |focused| focused == slot.root or focused.isDescendantOf(slot.root) else false);
+            self.host.coordinator.pauseNotification(record.fact_id, paused);
+            if (!paused and !record.paused and record.remaining_ms > 0) any_counting = true;
             try slot.countdown_view.update(self.cx, record.remaining_ms, record.paused);
         }
 
         self.root.setDisplay(if (!any_visible or count == 0) .none else .flex);
-        if (count != 0) self.cx.scheduleRedrawAfterNs(100 * std.time.ns_per_ms);
+        if (any_counting) self.cx.scheduleRedrawAfterNs(100 * std.time.ns_per_ms);
     }
 };
 // One Cx-owned local receipt per window. The trigger rectangle is copied before

@@ -117,6 +117,7 @@ pub const DisplayItem = union(enum) {
         color: Color,
         widths: [4]f32, // top, right, bottom, left
         radius: [4]f32 = .{ 0, 0, 0, 0 },
+        shape: u8 = 0,
     },
     gradient_rect: struct {
         header: ItemHeader,
@@ -149,6 +150,7 @@ pub const DisplayItem = union(enum) {
         /// below).
         spread: f32 = 0,
         radius: [4]f32 = .{ 0, 0, 0, 0 },
+        shape: u8 = 0,
     },
     outline_rect: struct {
         header: ItemHeader,
@@ -159,6 +161,7 @@ pub const DisplayItem = union(enum) {
         color: Color,
         width: f32,
         radius: [4]f32 = .{ 0, 0, 0, 0 },
+        shape: u8 = 0,
     },
     text_run: struct {
         header: ItemHeader,
@@ -236,6 +239,9 @@ pub const DisplayItem = union(enum) {
         /// The mask is rasterized at whole physical pixels; drawn at a fractional
         /// offset, bilinear sampling smears each stroke over two pixels.
         snap: bool = true,
+        bg_hint_rgba: ?Color = null,
+        linear_correction: bool = false,
+        display_p3: bool = false,
     },
     arc: struct {
         header: ItemHeader,
@@ -283,6 +289,7 @@ pub const DisplayItem = union(enum) {
         intensity: f32 = 0.04,
         seed: u8 = 0,
         radius: [4]f32 = .{ 0, 0, 0, 0 },
+        shape: u8 = 0,
     },
     /// Inset Shadow inner shadow
     inset_shadow_rect: struct {
@@ -297,6 +304,7 @@ pub const DisplayItem = union(enum) {
         offset_x: f32 = 0,
         offset_y: f32 = 0,
         radius: [4]f32 = .{ 0, 0, 0, 0 },
+        shape: u8 = 0,
     },
     /// Double outer shadow
     shadow_dual_rect: struct {
@@ -315,6 +323,7 @@ pub const DisplayItem = union(enum) {
         shadow2_offset_x: f32 = 0,
         shadow2_offset_y: f32 = 0,
         radius: [4]f32 = .{ 0, 0, 0, 0 },
+        shape: u8 = 0,
     },
     /// Vector path fill (local coordinates, offset relative to node top-left)
     fill_path: struct {

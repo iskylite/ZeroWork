@@ -242,6 +242,7 @@ pub const ComputedRect = core.ComputedRect;
 pub const Margin = core.Margin;
 pub const Border = core.Border;
 pub const Outline = core.Outline;
+pub const ShapeSpec = core.ShapeSpec;
 pub const Sizing = core.Sizing;
 pub const Size = core.Size;
 pub const Point = core.Point;

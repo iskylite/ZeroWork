@@ -722,7 +722,7 @@ test "real group Local tools freeze both original sessions, approve once, preser
     var whole_context = try @import("ui/ai_group_context.zig").assemble(a, f.app, &roster, call.scope, 8192, false);
     defer whole_context.deinit(a);
     for ([_]@import("host/identity.zig").SessionHandle{ first, second }) |owner| {
-        const marker = try std.fmt.allocPrint(a, "session_id={d} generation={d} transport=plugin available=yes ", .{ @backingInt(owner.session_id), owner.generation });
+        const marker = try std.fmt.allocPrint(a, "session_id={d} generation={d} transport=local available=yes ", .{ @backingInt(owner.session_id), owner.generation });
         defer a.free(marker);
         const start = std.mem.indexOf(u8, whole_context.text, marker) orelse return error.OriginalMemberContextMissing;
         const remainder = whole_context.text[start + marker.len ..];

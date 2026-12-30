@@ -123,7 +123,7 @@ pub const Controls = struct {
             "";
         if (!std.mem.eql(u8, self.broadcast_label.getText().?.content, label)) {
             try self.broadcast_label.setTextContent(cx.allocator, label);
-            self.broadcast_style.set(S.metricTrigger(if (self.workspace_chrome) 28 else if (wide) 86 else if (running) 48 else 28));
+            self.broadcast_style.set(S.metricTrigger(if (self.workspace_chrome) 26 else if (wide) 86 else if (running) 48 else 28));
             self.broadcast_label.setStyleInline(cx.allocator, S.metricLabel(if (wide) 86 else 48));
         }
         self.broadcast_label.setDisplay(if (label.len == 0) .none else .flex);
@@ -453,7 +453,7 @@ pub const Host = struct {
             else => "连接异常",
         });
         _ = controls.state_dot.setTint(if (next.state == .online) S.theme.current().ok else S.theme.current().fg_3);
-        controls.identity_button.setStyleInline(self.cx.allocator, .{ .width = .{ .px = if (controls.workspace_chrome) 28 else S.identity_width } });
+        controls.identity_button.setStyleInline(self.cx.allocator, .{ .width = .{ .px = if (controls.workspace_chrome) 24 else S.identity_width } });
         controls.rtt_label.setDisplay(if (controls.workspace_chrome) .none else .flex);
         for ([_]*ui.Node{ controls.encoding_button, controls.grid_button, controls.more_button, controls.socks_button, controls.progress_slot }) |node| node.setDisplay(.none);
         if (controls.chain_button.behavior.interaction.a11y) |*props| props.description = "KVM 连接链路与连接日志";
@@ -542,7 +542,7 @@ pub const Host = struct {
             _ = child.setTint(chain_ink);
         };
         const identity_width: f32 = if (self.active != null) S.identity_width else 96;
-        controls.identity_button.setStyleInline(self.cx.allocator, .{ .width = .{ .px = if (controls.workspace_chrome) 28 else identity_width } });
+        controls.identity_button.setStyleInline(self.cx.allocator, .{ .width = .{ .px = if (controls.workspace_chrome) 24 else identity_width } });
         controls.identity_label.setDisplay(if (controls.workspace_chrome) .none else .flex);
         controls.icons[1].setDisplay(.none);
         const full_width: f32 = identity_width + 232 + S.action_width * 2 + controls.theme_button.globalRect().w + 20 + controls.progress_slot.globalRect().w;
@@ -553,8 +553,8 @@ pub const Host = struct {
         controls.rtt_label.setDisplay(if (controls.workspace_chrome or self.active == null) .none else .flex);
         controls.chain_label.setDisplay(if (controls.workspace_chrome) .none else .flex);
         controls.forward_label.setDisplay(if (controls.workspace_chrome) .none else .flex);
-        controls.chain_button.setStyleInline(self.cx.allocator, .{ .width = .{ .px = if (controls.workspace_chrome) 28 else S.action_width } });
-        controls.socks_button.setStyleInline(self.cx.allocator, .{ .width = .{ .px = if (controls.workspace_chrome) 28 else S.action_width } });
+        controls.chain_button.setStyleInline(self.cx.allocator, .{ .width = .{ .px = if (controls.workspace_chrome) 26 else S.action_width } });
+        controls.socks_button.setStyleInline(self.cx.allocator, .{ .width = .{ .px = if (controls.workspace_chrome) 26 else S.action_width } });
         for ([_]*ui.Node{ controls.encoding_button, controls.grid_button }) |node| node.setDisplay(if (narrow or self.file_active != null) .none else .flex);
         self.detail.reanchor(controls.bar.globalRect().y);
         try self.detail.flush();

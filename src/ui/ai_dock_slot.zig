@@ -338,8 +338,9 @@ pub const View = struct {
             },
             .end => {
                 self.dragging = false;
-                if (self.isHorizontal() and @abs(self.preferred_width - self.drag_restore) > 0.5)
-                    self.hooks.persist(self.hooks.context, self.preferred_width);
+                const current = if (self.isHorizontal()) self.preferred_width else self.preferred_height;
+                if (@abs(current - self.drag_restore) > 0.5)
+                    self.hooks.persist(self.hooks.context, current);
             },
             .cancel => {
                 self.dragging = false;

@@ -78,6 +78,7 @@ pub const View = struct {
         const root = try ui.boxStyled(cx, S.panel, .{});
         shell.markGlass(root);
         root.meta.ownership.meta.test_id = "workspace.sidebar";
+        root.setStyleInline(cx.allocator, .{ .hit_roles = .{ .pointer = true } });
         const full = try ui.box(cx, S.full(), .{});
         try root.appendChild(cx.allocator, full);
         const header = try ui.box(cx, S.header(), .{});
@@ -519,7 +520,7 @@ pub const RailToggle = struct {
             .variant = .ghost,
             .icon_only = false,
             .icon_asset = icon,
-            .icon_size = @as(f32, 16),
+            .icon_size = @as(f32, 15),
             .icon_tint = tint,
             .a11y_label = a11y_label,
             .base_style = .{ .background = ui.Color.TRANSPARENT, .align_items = .center, .justify = .center },
@@ -534,7 +535,7 @@ pub const RailToggle = struct {
         const popup = try mountHintAnchored(cx, scope, button, "隐藏侧栏 ⌘B", .bottom, null, null);
         popup.content.meta.ownership.meta.test_id = "sidebar.collapse.hint";
         const label = popup.content.children.items[0];
-        popup.wrapper.setStyleInline(cx.allocator, .{ .width = .{ .px = 28 }, .height = .{ .px = 28 }, .flex_shrink = 0 });
+        popup.wrapper.setStyleInline(cx.allocator, .{ .width = .{ .px = 26 }, .height = .{ .px = 26 }, .flex_shrink = 0 });
         // Keep the existing automation id on the unpainted layout slot.
         const slot = try ui.boxStyled(cx, shell.titleFloatingSquare, .{});
         slot.meta.ownership.meta.test_id = "sidebar.collapse.capsule";
@@ -592,7 +593,7 @@ pub const HostCallbacks = struct {
     chain: ?*const fn (*anyopaque) void = null,
 };
 pub const ForwardBadge = struct { port: ?u16, phase: @import("socks_background_model.zig").Phase };
-pub const HostData = struct { local: bool = false, protocol: []const u8 = "SSH", supports_route: bool = true, icon: ?ui.SvgAsset = null, kind: @import("session_icon.zig").Kind = .terminal, name: []const u8, detail: []const u8, route: []const u8, hops: usize, online: bool, selected: bool = false, forward: ?ForwardBadge = null };
+pub const HostData = struct { local: bool = false, notes: bool = false, protocol: []const u8 = "SSH", supports_route: bool = true, icon: ?ui.SvgAsset = null, kind: @import("session_icon.zig").Kind = .terminal, name: []const u8, detail: []const u8, route: []const u8, hops: usize, online: bool, selected: bool = false, forward: ?ForwardBadge = null };
 pub const HostRow = struct {
     cx: *ui.Cx,
     node: *ui.Node,
@@ -627,10 +628,11 @@ pub const HostRow = struct {
         const connect_tint = try scope.createSignal(?ui.Color, T.current().accent_ink);
         const self = try scope.createState(HostRow, .{ .cx = cx, .node = undefined, .name = undefined, .trailing = undefined, .hops = data.hops, .icon_frame = undefined, .actions = undefined, .dot = undefined, .online_dot = undefined, .online = data.online, .forward = undefined, .forward_label = undefined, .selected = selected, .menu_open = menu_open, .base = base, .hover = hover, .callbacks = callbacks });
         const node = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = try scope.createText(data.name, .{}), .base_style = base, .hover_style = ui.BoxStyle{}, .on_click = cx.on(HostRow, self, HostRow.select), .on_event = onEvent, .event_context = @as(?*anyopaque, self) }).mount(scope, cx);
-        node.meta.ownership.meta.test_id = if (data.local) "sidebar.local" else "sidebar.host";
+        node.meta.ownership.meta.test_id = if (data.local) "sidebar.local" else if (data.notes) "sidebar.notes" else "sidebar.host";
         node.behavior.events.on_event_capture = captureStatusClick;
         node.behavior.events.capture_context = self;
         setFocusRing(node);
+        suppressFocusSurface(node);
         self.node = node;
         self.menu_trigger = node;
         const content = try ui.box(cx, S.content(), .{});
@@ -639,7 +641,7 @@ pub const HostRow = struct {
         self.icon_frame = icon_frame;
         self.dot = try ui.iconTint(cx, data.icon orelse @import("session_icon.zig").resolve(data.kind), ui.Color.WHITE, S.icon(S.host_icon_size));
         @import("session_icon.zig").refreshHostTint(self.dot);
-        self.dot.meta.ownership.meta.test_id = if (data.local) "sidebar.local.icon" else "sidebar.host.icon";
+        self.dot.meta.ownership.meta.test_id = if (data.local) "sidebar.local.icon" else if (data.notes) "sidebar.notes.icon" else "sidebar.host.icon";
         // The hop count is a red dot on the icon's top-right corner. The badge
         // is a sibling of the icon button so the button's rounded clip never
         // crops it, and its centre sits on the icon's diagonal.
@@ -683,7 +685,7 @@ pub const HostRow = struct {
         try icon_frame.appendChild(cx.allocator, hops_badge);
         const metadata = try ui.box(cx, .{ .width = .{ .grow = .{ .min = 0 } }, .flex_shrink = 1, .height = .{ .px = 20 }, .direction = .row, .align_items = .center, .gap = 6, .min_width = 0 }, .{});
         const name = try ui.text(cx, data.name, S.hostName(data.selected));
-        name.meta.ownership.meta.test_id = if (data.local) "sidebar.local.name" else "sidebar.host.name";
+        name.meta.ownership.meta.test_id = if (data.local) "sidebar.local.name" else if (data.notes) "sidebar.notes.name" else "sidebar.host.name";
         name.setStyleInline(cx.allocator, .{ .width = .{ .grow = .{ .min = 0 } }, .min_width = 0, .flex_shrink = 1, .overflow_hidden = true });
         self.name = name;
         try metadata.appendChild(cx.allocator, name);
@@ -693,7 +695,7 @@ pub const HostRow = struct {
             try std.fmt.allocPrint(cx.allocator, "{s}\n{s}", .{ data.name, data.detail });
         defer cx.allocator.free(identity);
         const identity_hint = try mountHostHint(cx, scope, metadata, identity, node);
-        if (data.local) identity_hint.content.meta.ownership.meta.test_id = "sidebar.local.info";
+        if (data.local) identity_hint.content.meta.ownership.meta.test_id = "sidebar.local.info" else if (data.notes) identity_hint.content.meta.ownership.meta.test_id = "sidebar.notes.info";
         var metadata_viewport = S.titleViewport();
         metadata_viewport.height = .{ .px = 24 };
         identity_hint.wrapper.setStyleInline(cx.allocator, metadata_viewport);
@@ -701,18 +703,18 @@ pub const HostRow = struct {
         try content.appendChild(cx.allocator, identity_hint.wrapper);
         const trailing = try ui.box(cx, S.hostTrailing(), .{});
         self.trailing = trailing;
-        trailing.meta.ownership.meta.test_id = if (data.local) "sidebar.local.trailing" else "sidebar.host.trailing";
+        trailing.meta.ownership.meta.test_id = if (data.local) "sidebar.local.trailing" else if (data.notes) "sidebar.notes.trailing" else "sidebar.host.trailing";
         try content.appendChild(cx.allocator, trailing);
         self.forward = try ui.box(cx, .{ .width = .{ .px = S.forward_badge_width }, .height = .{ .px = 20 }, .direction = .row, .align_items = .center, .justify = .end, .flex_shrink = 0, .display = .none }, .{});
-        self.forward.meta.ownership.meta.test_id = if (data.local) "sidebar.local.background" else "sidebar.host.background";
+        self.forward.meta.ownership.meta.test_id = if (data.local) "sidebar.local.background" else if (data.notes) "sidebar.notes.background" else "sidebar.host.background";
         self.forward_label = try ui.text(cx, "", S.text(9, 500, true));
         self.forward_label.setStyleInline(cx.allocator, .{ .width = .fill(), .min_width = 0 });
         try self.forward.appendChild(cx.allocator, self.forward_label);
         try trailing.appendChild(cx.allocator, self.forward);
         const actions = try ui.box(cx, S.hostConnect(), .{});
         self.actions = actions;
-        const connect_label = if (data.local) "打开本地终端" else "新标签连接";
-        const connect_id = if (data.local) "sidebar.local.connect" else "sidebar.host.connect";
+        const connect_label = if (data.local) "打开本地终端" else if (data.notes) "打开我的笔记" else "新标签连接";
+        const connect_id = if (data.local) "sidebar.local.connect" else if (data.notes) "sidebar.notes.connect" else "sidebar.host.connect";
         const connect_button = try iconButtonWithSize(cx, scope, "play", connect_label, connect_id, S.action(S.host_connect_size), 13, connect_tint, hover, cx.on(HostRow, self, HostRow.connect), swallowDoubleClick);
         const connect_hint = try mountHint(cx, scope, connect_button, connect_label, .right, null);
         try actions.appendChild(cx.allocator, connect_hint.wrapper);
@@ -733,7 +735,7 @@ pub const HostRow = struct {
         }
         try trailing.appendChild(cx.allocator, actions);
         self.online_dot = try ui.box(cx, S.status(true), .{});
-        self.online_dot.meta.ownership.meta.test_id = if (data.local) "sidebar.local.online" else "sidebar.host.online";
+        self.online_dot.meta.ownership.meta.test_id = if (data.local) "sidebar.local.online" else if (data.notes) "sidebar.notes.online" else "sidebar.host.online";
         try trailing.appendChild(cx.allocator, self.online_dot);
         const hovered = try ui.hooks.useHover(scope, node);
         const name_hover = try ui.hooks.useHover(scope, identity_hint.trigger);
@@ -756,8 +758,9 @@ pub const HostRow = struct {
                 _ = ctx.theme.get();
                 const picked = ctx.self.selected.get();
                 const chain_focused = if (ctx.chain_focus) |focused| focused.get() else false;
-                const hot = ctx.hovered.get() or ctx.name_hover.get() or ctx.connect_hover.get() or ctx.focus.get() or ctx.connect_focus.get() or chain_focused or ctx.self.menu_open.get();
-                const identity_focus = ctx.focus_visible.get();
+                const hover_hot = ctx.hovered.get() or ctx.name_hover.get() or ctx.connect_hover.get() or ctx.self.menu_open.get();
+                const hot = hover_hot or ctx.focus.get() or ctx.connect_focus.get() or chain_focused;
+                const identity_focus = ctx.focus_visible.get() and @import("control_hint.zig").keyboardFocusOpens(ctx.self.cx);
                 if (ctx.last_identity_focus.* != identity_focus) {
                     ctx.last_identity_focus.* = identity_focus;
                     ctx.identity_open.set(identity_focus);
@@ -776,10 +779,11 @@ pub const HostRow = struct {
                 ctx.connect_tint.set(T.current().accent_ink);
                 ctx.self.hover.set(.{ .background = T.current().well });
                 ctx.self.online_dot.setBackground(T.current().ok);
-                const row_style = S.host(picked, hot);
+                const row_style = S.host(picked, hover_hot);
                 ctx.self.base.set(row_style);
                 ctx.self.node.setStyleInline(ctx.self.cx.allocator, row_style);
                 setFocusRing(ctx.self.node);
+                suppressFocusSurface(ctx.self.node);
                 ctx.self.hot = hot;
                 ctx.self.updateTrailing();
                 if (ctx.self.forward_badge) |badge| ctx.self.forward_label.setTextColor(@import("socks_background_styles.zig").ink(badge.phase));
@@ -808,10 +812,11 @@ pub const HostRow = struct {
     }
     fn updateTrailing(self: *HostRow) void {
         const show_forward = self.forward_badge != null and !self.hot;
+        const show_online = self.online and !self.hot;
         self.forward.setDisplay(if (show_forward) .flex else .none);
         self.actions.setDisplay(if (self.hot) .flex else .none);
-        self.online_dot.setDisplay(if (self.online) .flex else .none);
-        self.trailing.setDisplay(if (show_forward or self.hot or self.online) .flex else .none);
+        self.online_dot.setDisplay(if (show_online) .flex else .none);
+        self.trailing.setDisplay(if (show_forward or self.hot or show_online) .flex else .none);
     }
     pub fn setOnline(self: *HostRow, online: bool) void {
         if (self.online == online) return;
@@ -1197,6 +1202,14 @@ pub fn setFocusRing(node: *ui.Node) void {
         state.focus_color = ui.Color.TRANSPARENT;
     }
 }
+fn suppressFocusSurface(node: *ui.Node) void {
+    // Host rows paint their own selection/hover states; keep the theme focus
+    // hook from replacing a focused selected row with list_selection_hover_bg.
+    if (node.meta.per_frame.hooks.slots.focus_ring_anim) |raw| {
+        const state: *ui.hooks.FocusRingAnimState = @ptrCast(@alignCast(raw));
+        state.surface_cx = null;
+    }
+}
 fn swallowDoubleClick(event: ui.events.Event, _: ?*anyopaque) ui.events.EventResult {
     return switch (event) {
         .double_click, .mouse_down => .handled,
@@ -1244,7 +1257,7 @@ fn mountHintAnchored(cx: *ui.Cx, scope: *ui.Scope, node: *ui.Node, value: []cons
     try scope.createEffect(.{ .cx = cx, .focus = focus.visible, .open = popup.open.?, .last = last, .search = search, .theme = try cx.themeSignal(scope), .content = popup.content, .label = label }, struct {
         fn run(ctx: anytype) void {
             _ = ctx.theme.get();
-            const focused = ctx.focus.get();
+            const focused = ctx.focus.get() and @import("control_hint.zig").keyboardFocusOpens(ctx.cx);
             if (focused != ctx.last.*) {
                 const can_open = if (ctx.search) |view| view.searchHintCanOpen() else true;
                 ctx.open.set(focused and can_open);

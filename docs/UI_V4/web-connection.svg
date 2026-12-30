@@ -1,0 +1,540 @@
+<?xml version="1.0" encoding="utf-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="3012" height="2184" viewBox="0 0 3012 2184" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif">
+<defs>
+    <linearGradient id="v91-backdrop-grad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#E5ECE1"/>
+      <stop offset="52%" stop-color="#DBE4D7"/>
+      <stop offset="100%" stop-color="#E3EAE0"/>
+    </linearGradient>
+    <radialGradient id="v91-backdrop-bloom" cx="18%" cy="12%" r="55%" fx="18%" fy="12%">
+      <stop offset="0%" stop-color="#F8FCF4" stop-opacity="0.46"/>
+      <stop offset="65%" stop-color="#F4F9F0" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#E5ECE1" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="v91-backdrop-bloom-2" cx="84%" cy="86%" r="48%" fx="84%" fy="86%">
+      <stop offset="0%" stop-color="#C8DDD0" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#E3EAE0" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="v91-sidebar-fill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F2F7EE" stop-opacity="0.91"/>
+      <stop offset="100%" stop-color="#EAF1E5" stop-opacity="0.87"/>
+    </linearGradient>
+    <linearGradient id="v91-content-fill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FAFDF8" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#F4F9F0" stop-opacity="0.92"/>
+    </linearGradient>
+    <linearGradient id="v91-ai-fill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F8FCF4" stop-opacity="0.96"/>
+      <stop offset="100%" stop-color="#EEF5E8" stop-opacity="0.93"/>
+    </linearGradient>
+    <linearGradient id="v91-specular-rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.88"/>
+      <stop offset="22%" stop-color="#FFFFFF" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.06"/>
+    </linearGradient>
+    <linearGradient id="v91-active-tab-fill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FCFFF9"/>
+      <stop offset="100%" stop-color="#F1F7EB"/>
+    </linearGradient>
+    <linearGradient id="v91-selected-row-fill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#DCEDD5"/>
+      <stop offset="100%" stop-color="#D1E6C8"/>
+    </linearGradient>
+    <linearGradient id="v91-mascot-glass" x1=".1" x2=".8" y1="0" y2="1">
+      <stop stop-color="#e2edf6"/><stop offset="1" stop-color="#738599"/>
+    </linearGradient>
+    <linearGradient id="v91-mascot-suit" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#ffbd32"/><stop offset="1" stop-color="#ef670b"/>
+    </linearGradient>
+    <linearGradient id="v91-mascot-orb" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#426da3"/><stop offset=".54" stop-color="#19334f"/><stop offset="1" stop-color="#111b2a"/>
+    </linearGradient>
+    <linearGradient id="v91-primary-btn" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#4A8B30"/><stop offset="100%" stop-color="#356C20"/>
+    </linearGradient>
+    <filter id="v91-ws-shadow" x="-10%" y="-10%" width="120%" height="124%">
+      <feDropShadow dx="0" dy="2" stdDeviation="4" flood-color="#1E2B1C" flood-opacity="0.065"/>
+    </filter>
+    <filter id="v91-float-shadow" x="-20%" y="-20%" width="140%" height="145%">
+      <feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#1A2618" flood-opacity="0.10"/>
+      <feDropShadow dx="0" dy="1" stdDeviation="2.5" flood-color="#1A2618" flood-opacity="0.06"/>
+    </filter>
+    <filter id="v91-left-shadow" x="-15%" y="-8%" width="130%" height="118%">
+      <feDropShadow dx="-6" dy="2" stdDeviation="10" flood-color="#1A2618" flood-opacity="0.095"/>
+    </filter>
+    <filter id="v91-pill-shadow" x="-25%" y="-50%" width="150%" height="220%">
+      <feDropShadow dx="0" dy="1.5" stdDeviation="2.2" flood-color="#1E2B1C" flood-opacity="0.075"/>
+    </filter>
+    <filter id="v91-code-shadow" x="-10%" y="-14%" width="120%" height="132%">
+      <feDropShadow dx="0" dy="5" stdDeviation="8" flood-color="#1A2618" flood-opacity="0.095"/>
+    </filter>
+    <filter id="v91-mascot-shadow" x="-50%" y="-60%" width="200%" height="240%">
+      <feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#1E2B1C" flood-opacity="0.09"/>
+      <feDropShadow dx="0" dy="1" stdDeviation="1.5" flood-color="#1E2B1C" flood-opacity="0.05"/>
+    </filter>
+    </defs>
+<rect x="0" y="0" width="3012" height="2184" fill="#ECEFE9"/>
+<g id="panel_v091_web_multitab_bookmarks"><svg x="48" y="48" width="1440" height="900" viewBox="0 0 1440 900" overflow="hidden">
+    <clipPath id="web1-clip"><rect x="0" y="0" width="1440" height="900" rx="14"/></clipPath>
+    <g clip-path="url(#web1-clip)">
+      <rect x="0" y="0" width="1440" height="900" fill="url(#v91-backdrop-grad)"/>
+      <rect x="0" y="0" width="1440" height="900" fill="url(#v91-backdrop-bloom)"/>
+      <rect x="0" y="0" width="1440" height="900" fill="url(#v91-backdrop-bloom-2)"/>
+      <path d="M0 567 C288 342 576 540 878 405 C1123 306 1296 351 1440 270 L1440 900 L0 900 Z" fill="#8BB093" fill-opacity="0.16"/>
+      <path d="M0 747 C317 558 662 711 994 594 C1210 522 1339 558 1440 486 L1440 900 L0 900 Z" fill="#7AA19C" fill-opacity="0.13"/>
+    
+<circle cx="20" cy="20" r="6" fill="#FF5F57" stroke="#E0483F" stroke-width="0.5"/>
+<circle cx="40" cy="20" r="6" fill="#FEBC2E" stroke="#DF9E1A" stroke-width="0.5"/>
+<circle cx="60" cy="20" r="6" fill="#28C840" stroke="#1FAA30" stroke-width="0.5"/>
+<g transform="translate(84.50 12.50) scale(0.9375)" fill="none" stroke="#425440" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="1.8" y="2.5" width="12.4" height="11" rx="2.2"/><line x1="6.1" y1="2.7" x2="6.1" y2="13.3"/><polyline points="10.7,6.2 8.9,8 10.7,9.8"/></g>
+<rect x="114" y="6" width="303" height="28" rx="14" fill="#3A4C35" fill-opacity="0.065" stroke="#3A4C35" stroke-opacity="0.045" stroke-width="0.5"/>
+<g transform="translate(126.00 13.00) scale(0.8750)" fill="none" stroke="#7C3AED" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="2.4" y="2.8" width="11.2" height="4.2" rx="1.2"/><rect x="2.4" y="9" width="11.2" height="4.2" rx="1.2"/><circle cx="4.8" cy="4.9" r=".6" fill="currentColor" stroke="none"/><circle cx="4.8" cy="11.1" r=".6" fill="currentColor" stroke="none"/></g>
+<text x="145" y="24" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12" font-weight="450" fill="#4B5B47">CentOS8.5-Container</text>
+<rect x="301" y="8" width="114" height="24" rx="12" fill="url(#v91-active-tab-fill)" stroke="#2A3A26" stroke-opacity="0.11" stroke-width="0.5" filter="url(#v91-pill-shadow)"/>
+<rect x="301.75" y="8.75" width="112.5" height="22.5" rx="11.25" fill="none" stroke="url(#v91-specular-rim)" stroke-width="0.75"/>
+<g transform="translate(311.00 13.00) scale(0.8750)" fill="none" stroke="#2E7D9B" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.6"/><ellipse cx="8" cy="8" rx="2.5" ry="5.6"/><line x1="2.4" y1="8" x2="13.6" y2="8"/></g>
+<text x="330" y="24" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12" font-weight="580" fill="#253422">生产监控</text>
+<g transform="translate(397.00 15.00) scale(0.6250)" fill="none" stroke="#697965" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><line x1="4.4" y1="4.4" x2="11.6" y2="11.6"/><line x1="11.6" y1="4.4" x2="4.4" y2="11.6"/></g>
+<rect x="1276.5" y="14" width="1" height="12" rx="0.5" fill="#3A4C35" fill-opacity="0.16"/>
+<g transform="translate(1244.00 12.50) scale(0.9375)" fill="none" stroke="#425440" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="3.1" x2="8" y2="12.9"/><line x1="3.1" y1="8" x2="12.9" y2="8"/></g>
+<g transform="translate(1413.50 12.50) scale(0.9375)" fill="none" stroke="#425440" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.9l.8 1.6 1.8-.2.4 1.7 1.7.7-.6 1.6 1.1 1.4-1.3 1.2.3 1.8-1.8.4-.6 1.6-1.8-.5-1.2 1.2-1.2-1.2-1.8.5-.6-1.6-1.8-.4.3-1.8L2.8 8.7l1.1-1.4-.6-1.6 1.7-.7.4-1.7 1.8.2z" stroke-width="1.15"/></g>
+<g transform="translate(1383.50 12.50) scale(0.9375)" fill="none" stroke="#425440" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13.6a5.6 5.6 0 1 1 5.6-5.6c0 1.45-1.15 2.3-2.7 2.3h-.8c-1.05 0-1.85.8-1.85 1.85 0 .85-.15 1.45-.25 1.45Z"/><circle cx="5.1" cy="9.1" r=".6" fill="currentColor" stroke="none"/><circle cx="5.3" cy="6.3" r=".6" fill="currentColor" stroke="none"/><circle cx="8" cy="4.8" r=".6" fill="currentColor" stroke="none"/><circle cx="10.7" cy="6.5" r=".6" fill="currentColor" stroke="none"/></g>
+<g transform="translate(1353.50 12.50) scale(0.9375)" fill="none" stroke="#425440" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M3.4 11.2Q4.6 9.8 4.6 7.2a3.4 3.4 0 0 1 6.8 0q0 2.6 1.2 4Z"/><path d="M6.7 13a1.4 1.4 0 0 0 2.6 0"/></g>
+<circle cx="1367" cy="13.5" r="2.7" fill="#E5484D" stroke="#E3EAE0" stroke-width="1.1"/>
+<g transform="translate(1323.50 12.50) scale(0.9375)" fill="none" stroke="#425440" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M2.8 8a5.2 5.2 0 1 0 1.6-3.7L2.8 5.9"/><polyline points="2.8,2.9 2.8,5.9 5.8,5.9"/><polyline points="8,5.2 8,8 10.1,9.2"/></g>
+<g transform="translate(1293.50 12.50) scale(0.9375)" fill="none" stroke="#425440" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><line x1="2.5" y1="2.5" x2="13.5" y2="13.5"/><path d="M9.8 3.2l3 3-1.4 1.4 0.5 2.7-1.6 1.6-2.4-2.4-3.2 3.2-.6-.6 3.2-3.2-2.4-2.4 1.6-1.6 2.7.5z"/></g>
+
+    <rect x="6" y="40" width="238" height="854" rx="12" fill="url(#v91-sidebar-fill)" filter="url(#v91-ws-shadow)"/>
+    <rect x="6" y="40" width="238" height="854" rx="12" fill="none" stroke="#2A3A26" stroke-opacity="0.11" stroke-width="0.75"/>
+    <rect x="6.75" y="40.75" width="236.5" height="852.5" rx="11.25" fill="none" stroke="url(#v91-specular-rim)" stroke-width="1"/>
+    
+<g transform="translate(19.00 55.00) scale(0.9375)" fill="none" stroke="#3E7B27" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="2.4" y="2.8" width="11.2" height="4.2" rx="1.2"/><rect x="2.4" y="9" width="11.2" height="4.2" rx="1.2"/><circle cx="4.8" cy="4.9" r=".6" fill="currentColor" stroke="none"/><circle cx="4.8" cy="11.1" r=".6" fill="currentColor" stroke="none"/></g>
+<text x="40" y="67" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="13" font-weight="680" fill="#20311D">主机与连接</text>
+<g transform="translate(194.00 55.50) scale(0.8750)" fill="none" stroke="#546050" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.1" cy="7.1" r="4.5"/><line x1="10.5" y1="10.5" x2="13.5" y2="13.5"/></g>
+<g transform="translate(216.00 55.50) scale(0.8750)" fill="none" stroke="#546050" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="3.1" x2="8" y2="12.9"/><line x1="3.1" y1="8" x2="12.9" y2="8"/></g>
+<g transform="translate(18.00 92.00) scale(0.6875)" fill="none" stroke="#697965" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><polyline points="4.2,6.2 8,10 11.8,6.2"/></g>
+<circle cx="34" cy="97.5" r="3.4" fill="#74618E"/>
+<text x="43" y="101.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11.5" font-weight="600" fill="#4B5946">默认分组</text>
+<rect x="212" y="90" width="20" height="15" rx="7.5" fill="#3A4C35" fill-opacity="0.07"/>
+<text x="222" y="101" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="10.5" fill="#546050">4</text>
+<line x1="23" y1="110" x2="23" y2="141" stroke="#4B5946" stroke-opacity="0.16" stroke-width="1"/>
+<g transform="translate(34.00 119.00) scale(0.8750)" fill="none" stroke="#4B5946" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3.2" width="11" height="7.6" rx="1.2"/><line x1="1.5" y1="12.4" x2="14.5" y2="12.4"/></g>
+<text x="54" y="130.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" font-weight="450" fill="#2F3E2C">本地终端</text>
+<line x1="23" y1="140" x2="23" y2="171" stroke="#4B5946" stroke-opacity="0.16" stroke-width="1"/>
+<g transform="translate(34.00 149.00) scale(0.8750)" fill="none" stroke="#4F9440" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.2h5.2l3.1 3.1v8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3.2a1 1 0 0 1 1-1Z"/><path d="M9 2.4v3h3"/><line x1="5.4" y1="8.4" x2="10.6" y2="8.4"/><line x1="5.4" y1="11" x2="8.8" y2="11"/></g>
+<text x="54" y="160.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" font-weight="450" fill="#2F3E2C">我的笔记</text>
+<line x1="23" y1="170" x2="23" y2="201" stroke="#4B5946" stroke-opacity="0.16" stroke-width="1"/>
+<g transform="translate(34.00 179.00) scale(0.8750)" fill="none" stroke="#7C3AED" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="2.4" y="2.8" width="11.2" height="4.2" rx="1.2"/><rect x="2.4" y="9" width="11.2" height="4.2" rx="1.2"/><circle cx="4.8" cy="4.9" r=".6" fill="currentColor" stroke="none"/><circle cx="4.8" cy="11.1" r=".6" fill="currentColor" stroke="none"/></g>
+<text x="54" y="190.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" font-weight="450" fill="#2F3E2C">CentOS8.5-Container</text>
+<circle cx="225" cy="186" r="3.2" fill="#3E7B27"/>
+<path d="M23 200 V212 Q23 216 27 216 H29" fill="none" stroke="#4B5946" stroke-opacity="0.16" stroke-width="1"/>
+<g transform="translate(34.00 209.00) scale(0.8750)" fill="none" stroke="#3E7B27" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="12" height="10" rx="2"/><polyline points="4.8,6.2 7,8 4.8,9.8"/><line x1="8.4" y1="9.8" x2="11" y2="9.8"/></g>
+<text x="54" y="220.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" font-weight="450" fill="#2F3E2C">R97N0</text>
+<g transform="translate(18.00 248.00) scale(0.6875)" fill="none" stroke="#697965" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><polyline points="4.2,6.2 8,10 11.8,6.2"/></g>
+<circle cx="34" cy="253.5" r="3.4" fill="#387767"/>
+<text x="43" y="257.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11.5" font-weight="600" fill="#4B5946">ScaleX40</text>
+<rect x="212" y="246" width="20" height="15" rx="7.5" fill="#3A4C35" fill-opacity="0.07"/>
+<text x="222" y="257" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="10.5" fill="#546050">5</text>
+<line x1="23" y1="266" x2="23" y2="297" stroke="#4B5946" stroke-opacity="0.16" stroke-width="1"/>
+<g transform="translate(34.00 275.00) scale(0.8750)" fill="none" stroke="#2563EB" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="2.4" y="2.8" width="11.2" height="4.2" rx="1.2"/><rect x="2.4" y="9" width="11.2" height="4.2" rx="1.2"/><circle cx="4.8" cy="4.9" r=".6" fill="currentColor" stroke="none"/><circle cx="4.8" cy="11.1" r=".6" fill="currentColor" stroke="none"/></g>
+<text x="54" y="286.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" font-weight="450" fill="#2F3E2C">ScaleX40-AI01</text>
+<line x1="23" y1="296" x2="23" y2="327" stroke="#4B5946" stroke-opacity="0.16" stroke-width="1"/>
+<g transform="translate(34.00 305.00) scale(0.8750)" fill="none" stroke="#3E7B27" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="2.4" y="2.8" width="11.2" height="4.2" rx="1.2"/><rect x="2.4" y="9" width="11.2" height="4.2" rx="1.2"/><circle cx="4.8" cy="4.9" r=".6" fill="currentColor" stroke="none"/><circle cx="4.8" cy="11.1" r=".6" fill="currentColor" stroke="none"/></g>
+<text x="50" y="309" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="8.5" font-weight="700" fill="#3E7B27">1</text>
+<text x="58" y="316.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" font-weight="450" fill="#2F3E2C">ScaleX40-VM01</text>
+<line x1="23" y1="326" x2="23" y2="357" stroke="#4B5946" stroke-opacity="0.16" stroke-width="1"/>
+<g transform="translate(34.00 335.00) scale(0.8750)" fill="none" stroke="#2563EB" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.8" width="12" height="8.4" rx="1.5"/><line x1="5.5" y1="13.4" x2="10.5" y2="13.4"/><line x1="8" y1="11.2" x2="8" y2="13.4"/></g>
+<text x="50" y="339" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="8.5" font-weight="700" fill="#3E7B27">1</text>
+<text x="58" y="346.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" font-weight="450" fill="#2F3E2C">ScaleX40-A01-BMC</text>
+<rect x="28" y="358" width="206" height="28" rx="8" fill="url(#v91-selected-row-fill)"/>
+<line x1="23" y1="356" x2="23" y2="387" stroke="#4B5946" stroke-opacity="0.16" stroke-width="1"/>
+<g transform="translate(34.00 365.00) scale(0.8750)" fill="none" stroke="#2E7D9B" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.6"/><ellipse cx="8" cy="8" rx="2.5" ry="5.6"/><line x1="2.4" y1="8" x2="13.6" y2="8"/></g>
+<text x="50" y="369" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="8.5" font-weight="700" fill="#3E7B27">2</text>
+<text x="58" y="376.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" font-weight="580" fill="#20311D">生产监控</text>
+<circle cx="225" cy="372" r="3.2" fill="#3E7B27"/>
+<path d="M23 386 V398 Q23 402 27 402 H29" fill="none" stroke="#4B5946" stroke-opacity="0.16" stroke-width="1"/>
+<g transform="translate(34.00 395.00) scale(0.8750)" fill="none" stroke="#387767" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="2.2" y="4" width="11.6" height="8" rx="1.5"/><line x1="2.2" y1="8.2" x2="13.8" y2="8.2"/><circle cx="11.2" cy="10.2" r=".7" fill="currentColor" stroke="none"/></g>
+<text x="54" y="406.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" font-weight="450" fill="#2F3E2C">项目文件</text>
+<rect x="16" y="854" width="218" height="30" rx="8" fill="#3A4C35" fill-opacity="0.06"/>
+<text x="125.0" y="873.5" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12" font-weight="500" fill="#4B5946">＋ 新建连接</text>
+
+    <rect x="252" y="40" width="1182" height="854" rx="12" fill="url(#v91-content-fill)" filter="url(#v91-ws-shadow)"/>
+    <rect x="252" y="40" width="1182" height="854" rx="12" fill="none" stroke="#2A3A26" stroke-opacity="0.11" stroke-width="0.75"/>
+    <rect x="252.75" y="40.75" width="1180.5" height="852.5" rx="11.25" fill="none" stroke="url(#v91-specular-rim)" stroke-width="1"/>
+    
+<rect x="260" y="48" width="1166" height="28" rx="8" fill="#3A4C35" fill-opacity="0.05"/>
+<rect x="263" y="51" width="176" height="22" rx="6" fill="#FFFFFF" filter="url(#v91-pill-shadow)"/>
+<g transform="translate(272.00 55.50) scale(0.8125)" fill="none" stroke="#2E7D9B" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.6"/><ellipse cx="8" cy="8" rx="2.5" ry="5.6"/><line x1="2.4" y1="8" x2="13.6" y2="8"/></g>
+<text x="291" y="66" font-size="11.8" font-weight="580" fill="#1F291E">服务概览</text>
+<g transform="translate(420.00 57.00) scale(0.6250)" fill="none" stroke="#697965" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><line x1="4.4" y1="4.4" x2="11.6" y2="11.6"/><line x1="11.6" y1="4.4" x2="4.4" y2="11.6"/></g>
+<g transform="translate(452.00 55.50) scale(0.8125)" fill="none" stroke="#697965" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.6"/><ellipse cx="8" cy="8" rx="2.5" ry="5.6"/><line x1="2.4" y1="8" x2="13.6" y2="8"/></g>
+<text x="471" y="66" font-size="11.8" fill="#546050">告警列表</text>
+<g transform="translate(602.00 55.00) scale(0.8750)" fill="none" stroke="#425440" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="3.1" x2="8" y2="12.9"/><line x1="3.1" y1="8" x2="12.9" y2="8"/></g>
+<g transform="translate(268.00 89.00) scale(0.8750)" fill="none" stroke="#425440" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><polyline points="9.8,3.6 5.4,8 9.8,12.4"/></g>
+<g transform="translate(296.00 89.00) scale(0.8750)" fill="none" stroke="#9AA597" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><polyline points="6.2,3.6 10.6,8 6.2,12.4"/></g>
+<g transform="translate(324.00 89.00) scale(0.8750)" fill="none" stroke="#425440" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.5-3.6L13 5.9"/><polyline points="13,2.9 13,5.9 10,5.9"/></g>
+<rect x="346" y="89" width="1" height="14" fill="#3A4C35" fill-opacity="0.16"/>
+<rect x="358" y="82" width="978" height="28" rx="14" fill="#E6EBE0" stroke="#D7DDD0" stroke-width="0.75"/>
+<g transform="translate(370.00 89.00) scale(0.8438)" fill="none" stroke="#2E7D9B" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.6"/><ellipse cx="8" cy="8" rx="2.5" ry="5.6"/><line x1="2.4" y1="8" x2="13.6" y2="8"/></g>
+<text x="390" y="100.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12" fill="#1F291E">https://monitor.ops.example.com<tspan fill="#697965">/overview</tspan></text>
+<g transform="translate(1228.00 89.50) scale(0.8438)" fill="none" stroke="#D89E24" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path fill="currentColor" stroke="currentColor" d="M8 2.3l1.75 3.6 3.95.55-2.85 2.75.7 3.9L8 11.25 4.45 13.1l.7-3.9L2.3 6.45l3.95-.55z"/></g>
+<rect x="1252" y="86" width="76" height="20" rx="10" fill="#DCE9D5" stroke="#B6D1AB" stroke-width="0.6"/>
+<text x="1290" y="100" text-anchor="middle" font-size="10.8" font-weight="600" fill="#2D5E1E">子窗口 2</text>
+<g transform="translate(1348.00 89.00) scale(0.9062)" fill="none" stroke="#3E7B27" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 2.4h7.6a1 1 0 0 1 1 1v10.4L8 10.9l-4.8 2.9V3.4a1 1 0 0 1 1-1Z"/></g>
+<g transform="translate(1384.00 89.00) scale(0.9062)" fill="none" stroke="#425440" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><circle cx="3.6" cy="8" r="1.1" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1.1" fill="currentColor" stroke="none"/><circle cx="12.4" cy="8" r="1.1" fill="currentColor" stroke="none"/></g>
+<line x1="260" y1="117" x2="1426" y2="117" stroke="#D7DDD0" stroke-width="0.7"/>
+<g transform="translate(264.00 126.00) scale(0.7500)" fill="none" stroke="#9AA597" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><polyline points="9.8,3.6 5.4,8 9.8,12.4"/></g>
+<rect x="286" y="121" width="78" height="22" rx="6" fill="#DCE9D5" fill-opacity="0.75"/>
+<text x="325.0" y="135.5" text-anchor="middle" font-size="11.2" fill="#2D5E1E">服务概览</text>
+<rect x="370" y="121" width="78" height="22" rx="6" fill="#E6EBE0" fill-opacity="0.75"/>
+<text x="409.0" y="135.5" text-anchor="middle" font-size="11.2" fill="#3B4A38">告警中心</text>
+<rect x="454" y="121" width="78" height="22" rx="6" fill="#E6EBE0" fill-opacity="0.75"/>
+<text x="493.0" y="135.5" text-anchor="middle" font-size="11.2" fill="#3B4A38">Grafana</text>
+<rect x="538" y="121" width="78" height="22" rx="6" fill="#E6EBE0" fill-opacity="0.75"/>
+<text x="577.0" y="135.5" text-anchor="middle" font-size="11.2" fill="#3B4A38">BMC 入口</text>
+<rect x="622" y="121" width="82" height="22" rx="6" fill="#E6EBE0" fill-opacity="0.75"/>
+<text x="663.0" y="135.5" text-anchor="middle" font-size="11.2" fill="#3B4A38">集群拓扑</text>
+<g transform="translate(714.00 126.00) scale(0.7500)" fill="none" stroke="#425440" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><polyline points="6.2,3.6 10.6,8 6.2,12.4"/></g>
+<rect x="260" y="150" width="1166" height="736" rx="8" fill="#FFFFFF" stroke="#E1E7D9" stroke-width="0.75"/>
+<rect x="260" y="150" width="176" height="736" rx="8" fill="#243123"/>
+<text x="284" y="190" font-size="14" font-weight="680" fill="#F4F9F0">Ops Monitor</text>
+<rect x="272" y="208" width="152" height="30" rx="7" fill="#3E7B27"/>
+<text x="292" y="228" font-size="12.5" fill="#FFFFFF">概览</text>
+<text x="292" y="266" font-size="12.5" fill="#C1CFC0">主机指标</text>
+<text x="292" y="304" font-size="12.5" fill="#C1CFC0">告警规则</text>
+<text x="292" y="342" font-size="12.5" fill="#C1CFC0">日志检索</text>
+<text x="468" y="198" font-size="20" font-weight="680" fill="#1F291E">服务概览</text>
+<rect x="468" y="222" width="292" height="106" rx="10" fill="#F8FBF5" stroke="#D7DDD0" stroke-width="0.8"/>
+<text x="488" y="250" font-size="12" fill="#546050">服务可用率</text>
+<text x="488" y="286" font-size="26" font-weight="700" fill="#1F291E">99.98%</text>
+<text x="488" y="310" font-size="11" fill="#3E7B27">近 24 小时</text>
+<rect x="780" y="222" width="292" height="106" rx="10" fill="#F8FBF5" stroke="#D7DDD0" stroke-width="0.8"/>
+<text x="800" y="250" font-size="12" fill="#546050">请求速率</text>
+<text x="800" y="286" font-size="26" font-weight="700" fill="#1F291E">18.4k/s</text>
+<text x="800" y="310" font-size="11" fill="#3E7B27">较昨日 +4.2%</text>
+<rect x="1092" y="222" width="292" height="106" rx="10" fill="#F8FBF5" stroke="#D7DDD0" stroke-width="0.8"/>
+<text x="1112" y="250" font-size="12" fill="#546050">P95 延迟</text>
+<text x="1112" y="286" font-size="26" font-weight="700" fill="#1F291E">86 ms</text>
+<text x="1112" y="310" font-size="11" fill="#3E7B27">稳定</text>
+<rect x="468" y="352" width="916" height="240" rx="10" fill="#F8FBF5" stroke="#D7DDD0" stroke-width="0.8"/>
+<text x="490" y="382" font-size="13" font-weight="600" fill="#1F291E">请求趋势</text>
+<polyline points="494,548 560,520 626,536 692,480 758,495 824,448 890,466 956,428 1022,452 1088,434 1154,444 1220,418 1286,436 1358,412" fill="none" stroke="#3E7B27" stroke-width="2.4" stroke-linejoin="round"/>
+<circle cx="1402" cy="852" r="19" fill="#F8FCF5" fill-opacity="0.93" filter="url(#v91-mascot-shadow)"/>
+<circle cx="1402" cy="852" r="19" fill="none" stroke="#2A3A26" stroke-opacity="0.10" stroke-width="0.6"/>
+<circle cx="1402" cy="852" r="18.2" fill="none" stroke="url(#v91-specular-rim)" stroke-width="0.8"/>
+<svg x="1387.2" y="837.2" width="29.6" height="29.6" viewBox="0 0 100 100" role="img" aria-label="ZeroWork 吉祥物">
+            <g stroke="#292315" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <path fill="#85b647" d="M72 69c9-3 14-14 10-25l-4-5c12-2 19 13 15 25-3 13-11 17-24 16z"/>
+              <path fill="url(#v91-mascot-suit)" d="M27 56c5-10 35-13 45-6l11 14c6 9 7 18 1 25-4 5-18 8-33 8-16 0-34-3-39-10-5-7 0-17 5-23z"/>
+              <path fill="url(#v91-mascot-glass)" stroke="#fff" stroke-width="2.4" d="M14 28c4-18 24-28 42-24 18 4 30 19 27 36-2 16-20 24-40 22C24 60 10 46 14 28z"/>
+              <path fill="#93bc49" d="M18 37c6-7 16-6 21-11 5-6 11-9 17-7l9 5 11-3-4 7 8 1-6 6 5 1-5 4c0 10-13 17-27 17-14-1-24-4-29-13z"/>
+              <path fill="#ffd448" d="M31 57c16 6 34 0 45-10l4 4c-6 11-23 17-37 16-7-1-11-4-12-10z"/>
+              <path d="M20 42l6 3 3-2 1 3 4-2 8 1 4-2 2 2 2-3 6-1 3-3 2 1"/>
+              <ellipse cx="50" cy="30" rx="6.1" ry="5.2" fill="#ffe691" transform="rotate(-15 50 30)"/>
+              <ellipse cx="51" cy="30" rx="1.4" ry="3.4" fill="#292315" stroke="none"/>
+              <path d="M23 37l1.6 1.2"/>
+              <path fill="none" stroke="#fff" stroke-width="2.1" d="M20 24c4-7 10-11 16-13"/>
+              <circle cx="49" cy="76" r="19.5" fill="url(#v91-mascot-orb)" stroke="#18253f" stroke-width="2.5"/>
+              <path fill="#fff1bc" stroke="none" d="M49 66c2 5 4 7 9 10-5 2-7 5-9 10-2-5-4-8-10-10 6-3 8-5 10-10zm8 2c2-1 3-2 4-5 1 3 2 4 5 5-3 1-4 3-5 5-1-2-2-4-4-5zm-19 15c1 2 2 3 5 4-3 1-4 2-5 5-1-3-2-4-5-5 3-1 4-2 5-4z"/>
+              <path fill="none" stroke="#d5e8ff" d="M34 72c2-5 7-8 11-9m-13 12.5h.05"/>
+              <path fill="#ffd42a" d="M32 73c4 0 4 4 1 6 4 0 4 4 0 5 2 2 1 6-3 6-8 0-13-4-11-10 1-5 6-8 13-7zm36 0c7-1 12 2 13 7 2 6-3 10-11 10-4 0-5-4-3-6-4-1-4-5 0-5-3-2-3-6 1-6z"/>
+            </g>
+          </svg>
+
+    </g>
+    <rect x="0.375" y="0.375" width="1439.25" height="899.25" rx="13.625" fill="none" stroke="#BFC9BC" stroke-width="0.75"/>
+    </svg><rect x="48" y="48" width="1440" height="900" fill="none" stroke="#000000" stroke-opacity="0.08" stroke-width="1"/></g>
+<g id="panel_v091_web_manual_blank"><svg x="1524" y="48" width="1440" height="900" viewBox="0 0 1440 900" overflow="hidden">
+    <clipPath id="web2-clip"><rect x="0" y="0" width="1440" height="900" rx="14"/></clipPath>
+    <g clip-path="url(#web2-clip)">
+      <rect x="0" y="0" width="1440" height="900" fill="url(#v91-backdrop-grad)"/>
+      <rect x="0" y="0" width="1440" height="900" fill="url(#v91-backdrop-bloom)"/>
+      <rect x="0" y="0" width="1440" height="900" fill="url(#v91-backdrop-bloom-2)"/>
+      <path d="M0 567 C288 342 576 540 878 405 C1123 306 1296 351 1440 270 L1440 900 L0 900 Z" fill="#8BB093" fill-opacity="0.16"/>
+      <path d="M0 747 C317 558 662 711 994 594 C1210 522 1339 558 1440 486 L1440 900 L0 900 Z" fill="#7AA19C" fill-opacity="0.13"/>
+    
+<circle cx="20" cy="20" r="6" fill="#FF5F57" stroke="#E0483F" stroke-width="0.5"/>
+<circle cx="40" cy="20" r="6" fill="#FEBC2E" stroke="#DF9E1A" stroke-width="0.5"/>
+<circle cx="60" cy="20" r="6" fill="#28C840" stroke="#1FAA30" stroke-width="0.5"/>
+<g transform="translate(84.50 12.50) scale(0.9375)" fill="none" stroke="#425440" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="1.8" y="2.5" width="12.4" height="11" rx="2.2"/><line x1="6.1" y1="2.7" x2="6.1" y2="13.3"/><polyline points="10.7,6.2 8.9,8 10.7,9.8"/></g>
+<rect x="1276.5" y="14" width="1" height="12" rx="0.5" fill="#3A4C35" fill-opacity="0.16"/>
+<g transform="translate(1244.00 12.50) scale(0.9375)" fill="none" stroke="#425440" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="3.1" x2="8" y2="12.9"/><line x1="3.1" y1="8" x2="12.9" y2="8"/></g>
+<g transform="translate(1413.50 12.50) scale(0.9375)" fill="none" stroke="#425440" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.9l.8 1.6 1.8-.2.4 1.7 1.7.7-.6 1.6 1.1 1.4-1.3 1.2.3 1.8-1.8.4-.6 1.6-1.8-.5-1.2 1.2-1.2-1.2-1.8.5-.6-1.6-1.8-.4.3-1.8L2.8 8.7l1.1-1.4-.6-1.6 1.7-.7.4-1.7 1.8.2z" stroke-width="1.15"/></g>
+<g transform="translate(1383.50 12.50) scale(0.9375)" fill="none" stroke="#425440" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13.6a5.6 5.6 0 1 1 5.6-5.6c0 1.45-1.15 2.3-2.7 2.3h-.8c-1.05 0-1.85.8-1.85 1.85 0 .85-.15 1.45-.25 1.45Z"/><circle cx="5.1" cy="9.1" r=".6" fill="currentColor" stroke="none"/><circle cx="5.3" cy="6.3" r=".6" fill="currentColor" stroke="none"/><circle cx="8" cy="4.8" r=".6" fill="currentColor" stroke="none"/><circle cx="10.7" cy="6.5" r=".6" fill="currentColor" stroke="none"/></g>
+<g transform="translate(1353.50 12.50) scale(0.9375)" fill="none" stroke="#425440" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M3.4 11.2Q4.6 9.8 4.6 7.2a3.4 3.4 0 0 1 6.8 0q0 2.6 1.2 4Z"/><path d="M6.7 13a1.4 1.4 0 0 0 2.6 0"/></g>
+<circle cx="1367" cy="13.5" r="2.7" fill="#E5484D" stroke="#E3EAE0" stroke-width="1.1"/>
+<g transform="translate(1323.50 12.50) scale(0.9375)" fill="none" stroke="#425440" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M2.8 8a5.2 5.2 0 1 0 1.6-3.7L2.8 5.9"/><polyline points="2.8,2.9 2.8,5.9 5.8,5.9"/><polyline points="8,5.2 8,8 10.1,9.2"/></g>
+<g transform="translate(1293.50 12.50) scale(0.9375)" fill="none" stroke="#425440" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><line x1="2.5" y1="2.5" x2="13.5" y2="13.5"/><path d="M9.8 3.2l3 3-1.4 1.4 0.5 2.7-1.6 1.6-2.4-2.4-3.2 3.2-.6-.6 3.2-3.2-2.4-2.4 1.6-1.6 2.7.5z"/></g>
+
+    <rect x="6" y="40" width="238" height="854" rx="12" fill="url(#v91-sidebar-fill)" filter="url(#v91-ws-shadow)"/>
+    <rect x="6" y="40" width="238" height="854" rx="12" fill="none" stroke="#2A3A26" stroke-opacity="0.11" stroke-width="0.75"/>
+    <rect x="6.75" y="40.75" width="236.5" height="852.5" rx="11.25" fill="none" stroke="url(#v91-specular-rim)" stroke-width="1"/>
+    
+<g transform="translate(19.00 55.00) scale(0.9375)" fill="none" stroke="#3E7B27" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="2.4" y="2.8" width="11.2" height="4.2" rx="1.2"/><rect x="2.4" y="9" width="11.2" height="4.2" rx="1.2"/><circle cx="4.8" cy="4.9" r=".6" fill="currentColor" stroke="none"/><circle cx="4.8" cy="11.1" r=".6" fill="currentColor" stroke="none"/></g>
+<text x="40" y="67" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="13" font-weight="680" fill="#20311D">主机与连接</text>
+<g transform="translate(194.00 55.50) scale(0.8750)" fill="none" stroke="#546050" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.1" cy="7.1" r="4.5"/><line x1="10.5" y1="10.5" x2="13.5" y2="13.5"/></g>
+<g transform="translate(216.00 55.50) scale(0.8750)" fill="none" stroke="#546050" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="3.1" x2="8" y2="12.9"/><line x1="3.1" y1="8" x2="12.9" y2="8"/></g>
+<g transform="translate(18.00 92.00) scale(0.6875)" fill="none" stroke="#697965" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><polyline points="4.2,6.2 8,10 11.8,6.2"/></g>
+<circle cx="34" cy="97.5" r="3.4" fill="#74618E"/>
+<text x="43" y="101.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11.5" font-weight="600" fill="#4B5946">默认分组</text>
+<rect x="212" y="90" width="20" height="15" rx="7.5" fill="#3A4C35" fill-opacity="0.07"/>
+<text x="222" y="101" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="10.5" fill="#546050">4</text>
+<line x1="23" y1="110" x2="23" y2="141" stroke="#4B5946" stroke-opacity="0.16" stroke-width="1"/>
+<g transform="translate(34.00 119.00) scale(0.8750)" fill="none" stroke="#4B5946" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3.2" width="11" height="7.6" rx="1.2"/><line x1="1.5" y1="12.4" x2="14.5" y2="12.4"/></g>
+<text x="54" y="130.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" font-weight="450" fill="#2F3E2C">本地终端</text>
+<line x1="23" y1="140" x2="23" y2="171" stroke="#4B5946" stroke-opacity="0.16" stroke-width="1"/>
+<g transform="translate(34.00 149.00) scale(0.8750)" fill="none" stroke="#4F9440" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.2h5.2l3.1 3.1v8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3.2a1 1 0 0 1 1-1Z"/><path d="M9 2.4v3h3"/><line x1="5.4" y1="8.4" x2="10.6" y2="8.4"/><line x1="5.4" y1="11" x2="8.8" y2="11"/></g>
+<text x="54" y="160.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" font-weight="450" fill="#2F3E2C">我的笔记</text>
+<line x1="23" y1="170" x2="23" y2="201" stroke="#4B5946" stroke-opacity="0.16" stroke-width="1"/>
+<g transform="translate(34.00 179.00) scale(0.8750)" fill="none" stroke="#7C3AED" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="2.4" y="2.8" width="11.2" height="4.2" rx="1.2"/><rect x="2.4" y="9" width="11.2" height="4.2" rx="1.2"/><circle cx="4.8" cy="4.9" r=".6" fill="currentColor" stroke="none"/><circle cx="4.8" cy="11.1" r=".6" fill="currentColor" stroke="none"/></g>
+<text x="54" y="190.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" font-weight="450" fill="#2F3E2C">CentOS8.5-Container</text>
+<circle cx="225" cy="186" r="3.2" fill="#3E7B27"/>
+<path d="M23 200 V212 Q23 216 27 216 H29" fill="none" stroke="#4B5946" stroke-opacity="0.16" stroke-width="1"/>
+<g transform="translate(34.00 209.00) scale(0.8750)" fill="none" stroke="#3E7B27" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="12" height="10" rx="2"/><polyline points="4.8,6.2 7,8 4.8,9.8"/><line x1="8.4" y1="9.8" x2="11" y2="9.8"/></g>
+<text x="54" y="220.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" font-weight="450" fill="#2F3E2C">R97N0</text>
+<g transform="translate(18.00 248.00) scale(0.6875)" fill="none" stroke="#697965" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><polyline points="4.2,6.2 8,10 11.8,6.2"/></g>
+<circle cx="34" cy="253.5" r="3.4" fill="#387767"/>
+<text x="43" y="257.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11.5" font-weight="600" fill="#4B5946">ScaleX40</text>
+<rect x="212" y="246" width="20" height="15" rx="7.5" fill="#3A4C35" fill-opacity="0.07"/>
+<text x="222" y="257" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="10.5" fill="#546050">5</text>
+<line x1="23" y1="266" x2="23" y2="297" stroke="#4B5946" stroke-opacity="0.16" stroke-width="1"/>
+<g transform="translate(34.00 275.00) scale(0.8750)" fill="none" stroke="#2563EB" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="2.4" y="2.8" width="11.2" height="4.2" rx="1.2"/><rect x="2.4" y="9" width="11.2" height="4.2" rx="1.2"/><circle cx="4.8" cy="4.9" r=".6" fill="currentColor" stroke="none"/><circle cx="4.8" cy="11.1" r=".6" fill="currentColor" stroke="none"/></g>
+<text x="54" y="286.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" font-weight="450" fill="#2F3E2C">ScaleX40-AI01</text>
+<line x1="23" y1="296" x2="23" y2="327" stroke="#4B5946" stroke-opacity="0.16" stroke-width="1"/>
+<g transform="translate(34.00 305.00) scale(0.8750)" fill="none" stroke="#3E7B27" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="2.4" y="2.8" width="11.2" height="4.2" rx="1.2"/><rect x="2.4" y="9" width="11.2" height="4.2" rx="1.2"/><circle cx="4.8" cy="4.9" r=".6" fill="currentColor" stroke="none"/><circle cx="4.8" cy="11.1" r=".6" fill="currentColor" stroke="none"/></g>
+<text x="50" y="309" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="8.5" font-weight="700" fill="#3E7B27">1</text>
+<text x="58" y="316.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" font-weight="450" fill="#2F3E2C">ScaleX40-VM01</text>
+<line x1="23" y1="326" x2="23" y2="357" stroke="#4B5946" stroke-opacity="0.16" stroke-width="1"/>
+<g transform="translate(34.00 335.00) scale(0.8750)" fill="none" stroke="#2563EB" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.8" width="12" height="8.4" rx="1.5"/><line x1="5.5" y1="13.4" x2="10.5" y2="13.4"/><line x1="8" y1="11.2" x2="8" y2="13.4"/></g>
+<text x="50" y="339" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="8.5" font-weight="700" fill="#3E7B27">1</text>
+<text x="58" y="346.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" font-weight="450" fill="#2F3E2C">ScaleX40-A01-BMC</text>
+<rect x="28" y="358" width="206" height="28" rx="8" fill="url(#v91-selected-row-fill)"/>
+<line x1="23" y1="356" x2="23" y2="387" stroke="#4B5946" stroke-opacity="0.16" stroke-width="1"/>
+<g transform="translate(34.00 365.00) scale(0.8750)" fill="none" stroke="#2E7D9B" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.6"/><ellipse cx="8" cy="8" rx="2.5" ry="5.6"/><line x1="2.4" y1="8" x2="13.6" y2="8"/></g>
+<text x="50" y="369" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="8.5" font-weight="700" fill="#3E7B27">2</text>
+<text x="58" y="376.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" font-weight="580" fill="#20311D">生产监控</text>
+<circle cx="225" cy="372" r="3.2" fill="#3E7B27"/>
+<path d="M23 386 V398 Q23 402 27 402 H29" fill="none" stroke="#4B5946" stroke-opacity="0.16" stroke-width="1"/>
+<g transform="translate(34.00 395.00) scale(0.8750)" fill="none" stroke="#387767" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="2.2" y="4" width="11.6" height="8" rx="1.5"/><line x1="2.2" y1="8.2" x2="13.8" y2="8.2"/><circle cx="11.2" cy="10.2" r=".7" fill="currentColor" stroke="none"/></g>
+<text x="54" y="406.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12.2" font-weight="450" fill="#2F3E2C">项目文件</text>
+<rect x="16" y="854" width="218" height="30" rx="8" fill="#3A4C35" fill-opacity="0.06"/>
+<text x="125.0" y="873.5" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12" font-weight="500" fill="#4B5946">＋ 新建连接</text>
+
+    <rect x="252" y="40" width="1182" height="854" rx="12" fill="url(#v91-content-fill)" filter="url(#v91-ws-shadow)"/>
+    <rect x="252" y="40" width="1182" height="854" rx="12" fill="none" stroke="#2A3A26" stroke-opacity="0.11" stroke-width="0.75"/>
+    <rect x="252.75" y="40.75" width="1180.5" height="852.5" rx="11.25" fill="none" stroke="url(#v91-specular-rim)" stroke-width="1"/>
+    
+<g transform="translate(268.00 57.00) scale(0.8750)" fill="none" stroke="#9AA597" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><polyline points="9.8,3.6 5.4,8 9.8,12.4"/></g>
+<g transform="translate(296.00 57.00) scale(0.8750)" fill="none" stroke="#9AA597" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><polyline points="6.2,3.6 10.6,8 6.2,12.4"/></g>
+<g transform="translate(324.00 57.00) scale(0.8750)" fill="none" stroke="#9AA597" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.5-3.6L13 5.9"/><polyline points="13,2.9 13,5.9 10,5.9"/></g>
+<rect x="346" y="57" width="1" height="14" fill="#3A4C35" fill-opacity="0.16"/>
+<rect x="358" y="50" width="942" height="28" rx="14" fill="#FFFFFF" stroke="#3E7B27" stroke-width="1.2"/>
+<g transform="translate(370.00 57.00) scale(0.8438)" fill="none" stroke="#2E7D9B" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.6"/><ellipse cx="8" cy="8" rx="2.5" ry="5.6"/><line x1="2.4" y1="8" x2="13.6" y2="8"/></g>
+<text x="390" y="68.5" font-size="12" fill="#7B8577">输入网址，例如 https://intranet.example.com</text>
+<g transform="translate(1272.00 57.50) scale(0.8438)" fill="none" stroke="#9AA597" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.3l1.75 3.6 3.95.55-2.85 2.75.7 3.9L8 11.25 4.45 13.1l.7-3.9L2.3 6.45l3.95-.55z"/></g>
+<g transform="translate(1316.00 57.00) scale(0.9062)" fill="none" stroke="#425440" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 2.4h7.6a1 1 0 0 1 1 1v10.4L8 10.9l-4.8 2.9V3.4a1 1 0 0 1 1-1Z"/></g>
+<g transform="translate(1350.00 57.00) scale(0.9062)" fill="none" stroke="#425440" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="3.1" x2="8" y2="12.9"/><line x1="3.1" y1="8" x2="12.9" y2="8"/></g>
+<g transform="translate(1384.00 57.00) scale(0.9062)" fill="none" stroke="#425440" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><circle cx="3.6" cy="8" r="1.1" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1.1" fill="currentColor" stroke="none"/><circle cx="12.4" cy="8" r="1.1" fill="currentColor" stroke="none"/></g>
+<circle cx="843" cy="390" r="28" fill="#DCE9D5"/>
+<g transform="translate(830.00 377.00) scale(1.6250)" fill="none" stroke="#3E7B27" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.6"/><ellipse cx="8" cy="8" rx="2.5" ry="5.6"/><line x1="2.4" y1="8" x2="13.6" y2="8"/></g>
+<text x="843" y="450" text-anchor="middle" font-size="15.5" font-weight="620" fill="#1F291E">尚未打开网页</text>
+<rect x="636.0" y="476" width="96" height="30" rx="15" fill="#E6EBE0" stroke="#D7DDD0" stroke-width="0.75"/>
+<text x="684.0" y="495.5" text-anchor="middle" font-size="12" fill="#20311D">服务概览</text>
+<rect x="742.0" y="476" width="96" height="30" rx="15" fill="#E6EBE0" stroke="#D7DDD0" stroke-width="0.75"/>
+<text x="790.0" y="495.5" text-anchor="middle" font-size="12" fill="#20311D">告警中心</text>
+<rect x="848.0" y="476" width="96" height="30" rx="15" fill="#E6EBE0" stroke="#D7DDD0" stroke-width="0.75"/>
+<text x="896.0" y="495.5" text-anchor="middle" font-size="12" fill="#20311D">BMC 管理</text>
+<rect x="954.0" y="476" width="96" height="30" rx="15" fill="#E6EBE0" stroke="#D7DDD0" stroke-width="0.75"/>
+<text x="1002.0" y="495.5" text-anchor="middle" font-size="12" fill="#20311D">日志检索</text>
+<circle cx="1402" cy="852" r="19" fill="#F8FCF5" fill-opacity="0.93" filter="url(#v91-mascot-shadow)"/>
+<circle cx="1402" cy="852" r="19" fill="none" stroke="#2A3A26" stroke-opacity="0.10" stroke-width="0.6"/>
+<circle cx="1402" cy="852" r="18.2" fill="none" stroke="url(#v91-specular-rim)" stroke-width="0.8"/>
+<svg x="1387.2" y="837.2" width="29.6" height="29.6" viewBox="0 0 100 100" role="img" aria-label="ZeroWork 吉祥物">
+            <g stroke="#292315" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <path fill="#85b647" d="M72 69c9-3 14-14 10-25l-4-5c12-2 19 13 15 25-3 13-11 17-24 16z"/>
+              <path fill="url(#v91-mascot-suit)" d="M27 56c5-10 35-13 45-6l11 14c6 9 7 18 1 25-4 5-18 8-33 8-16 0-34-3-39-10-5-7 0-17 5-23z"/>
+              <path fill="url(#v91-mascot-glass)" stroke="#fff" stroke-width="2.4" d="M14 28c4-18 24-28 42-24 18 4 30 19 27 36-2 16-20 24-40 22C24 60 10 46 14 28z"/>
+              <path fill="#93bc49" d="M18 37c6-7 16-6 21-11 5-6 11-9 17-7l9 5 11-3-4 7 8 1-6 6 5 1-5 4c0 10-13 17-27 17-14-1-24-4-29-13z"/>
+              <path fill="#ffd448" d="M31 57c16 6 34 0 45-10l4 4c-6 11-23 17-37 16-7-1-11-4-12-10z"/>
+              <path d="M20 42l6 3 3-2 1 3 4-2 8 1 4-2 2 2 2-3 6-1 3-3 2 1"/>
+              <ellipse cx="50" cy="30" rx="6.1" ry="5.2" fill="#ffe691" transform="rotate(-15 50 30)"/>
+              <ellipse cx="51" cy="30" rx="1.4" ry="3.4" fill="#292315" stroke="none"/>
+              <path d="M23 37l1.6 1.2"/>
+              <path fill="none" stroke="#fff" stroke-width="2.1" d="M20 24c4-7 10-11 16-13"/>
+              <circle cx="49" cy="76" r="19.5" fill="url(#v91-mascot-orb)" stroke="#18253f" stroke-width="2.5"/>
+              <path fill="#fff1bc" stroke="none" d="M49 66c2 5 4 7 9 10-5 2-7 5-9 10-2-5-4-8-10-10 6-3 8-5 10-10zm8 2c2-1 3-2 4-5 1 3 2 4 5 5-3 1-4 3-5 5-1-2-2-4-4-5zm-19 15c1 2 2 3 5 4-3 1-4 2-5 5-1-3-2-4-5-5 3-1 4-2 5-4z"/>
+              <path fill="none" stroke="#d5e8ff" d="M34 72c2-5 7-8 11-9m-13 12.5h.05"/>
+              <path fill="#ffd42a" d="M32 73c4 0 4 4 1 6 4 0 4 4 0 5 2 2 1 6-3 6-8 0-13-4-11-10 1-5 6-8 13-7zm36 0c7-1 12 2 13 7 2 6-3 10-11 10-4 0-5-4-3-6-4-1-4-5 0-5-3-2-3-6 1-6z"/>
+            </g>
+          </svg>
+
+    </g>
+    <rect x="0.375" y="0.375" width="1439.25" height="899.25" rx="13.625" fill="none" stroke="#BFC9BC" stroke-width="0.75"/>
+    </svg><rect x="1524" y="48" width="1440" height="900" fill="none" stroke="#000000" stroke-opacity="0.08" stroke-width="1"/></g>
+<g id="panel_v091_web_popup_window"><svg x="48" y="992" width="960" height="600" viewBox="0 0 960 600" overflow="hidden">
+    <rect x="0" y="0" width="960" height="600" rx="12" fill="#F0F4EB" filter="url(#v91-float-shadow)"/>
+    <rect x="0" y="0" width="960" height="600" rx="12" fill="none" stroke="#2A3A26" stroke-opacity="0.11" stroke-width="0.75"/>
+    <rect x="0.75" y="0.75" width="958.5" height="598.5" rx="11.25" fill="none" stroke="url(#v91-specular-rim)" stroke-width="1"/>
+    
+<rect x="0" y="0" width="960" height="38" rx="12" fill="#F0F4EB"/>
+<line x1="0" y1="38" x2="960" y2="38" stroke="#D7DDD0" stroke-width="0.8"/>
+<circle cx="20" cy="19" r="5.8" fill="#FF5F57" stroke="#E0483F" stroke-width="0.5"/>
+<circle cx="39" cy="19" r="5.8" fill="#FEBC2E" stroke="#DF9E1A" stroke-width="0.5"/>
+<circle cx="58" cy="19" r="5.8" fill="#28C840" stroke="#1FAA30" stroke-width="0.5"/>
+<rect x="82" y="9" width="150" height="20" rx="10" fill="#DCE9D5"/>
+<text x="157" y="23" text-anchor="middle" font-size="10.8" font-weight="580" fill="#2D5E1E">生产监控 · SSH 代理</text>
+<rect x="244" y="7" width="600" height="24" rx="12" fill="#E1E7D9"/>
+<g transform="translate(256.00 13.00) scale(0.7500)" fill="none" stroke="#3E7B27" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="3.2" y="7" width="9.6" height="6.4" rx="1.6"/><path d="M5.2 7V5a2.8 2.8 0 0 1 5.6 0v2"/></g>
+<text x="275" y="23" font-family="'SF Mono', Menlo, 'JetBrains Mono', monospace" font-size="11.2" fill="#1F291E">https://bmc.ops.example.com/kvm</text>
+<g transform="translate(820.00 12.50) scale(0.7812)" fill="none" stroke="#546050" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="5.4" y="5.4" width="7.8" height="7.8" rx="1.5"/><path d="M10.4 5.4V4a1.4 1.4 0 0 0-1.4-1.4H4A1.4 1.4 0 0 0 2.6 4v5a1.4 1.4 0 0 0 1.4 1.4h1.4"/></g>
+<g transform="translate(864.00 12.00) scale(0.8750)" fill="none" stroke="#425440" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.5-3.6L13 5.9"/><polyline points="13,2.9 13,5.9 10,5.9"/></g>
+<g transform="translate(900.00 12.00) scale(0.8750)" fill="none" stroke="#425440" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><polyline points="9.6,3 13,3 13,6.4"/><polyline points="6.4,13 3,13 3,9.6"/><line x1="13" y1="3" x2="9.2" y2="6.8"/><line x1="3" y1="13" x2="6.8" y2="9.2"/></g>
+<g transform="translate(932.00 12.00) scale(0.8750)" fill="none" stroke="#425440" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><line x1="4.4" y1="4.4" x2="11.6" y2="11.6"/><line x1="11.6" y1="4.4" x2="4.4" y2="11.6"/></g>
+<rect x="10" y="46" width="940" height="544" rx="8" fill="#0B0E0B"/>
+<text x="36" y="94" font-family="'SF Mono', Menlo, 'JetBrains Mono', monospace" font-size="13" fill="#C9D6C6">[    0.000000] Linux version 5.14.0-503.el9.x86_64</text>
+<text x="36" y="118" font-family="'SF Mono', Menlo, 'JetBrains Mono', monospace" font-size="13" fill="#C9D6C6">[    0.842103] systemd[1]: Started OpenSSH server daemon.</text>
+<text x="36" y="142" font-family="'SF Mono', Menlo, 'JetBrains Mono', monospace" font-size="13" fill="#C9D6C6">[    1.120411] BMC HTML5 Remote Console · Active</text>
+<text x="36" y="166" font-family="'SF Mono', Menlo, 'JetBrains Mono', monospace" font-size="13" fill="#C9D6C6">Rocky Linux 9.5 (Blue Onyx)</text>
+<text x="36" y="190" font-family="'SF Mono', Menlo, 'JetBrains Mono', monospace" font-size="13" fill="#C9D6C6">Kernel 5.14.0-503.el9.x86_64 on an x86_64</text>
+<text x="36" y="214" font-family="'SF Mono', Menlo, 'JetBrains Mono', monospace" font-size="13" fill="#C9D6C6">node-bmc-01 login: _</text></svg><rect x="48" y="992" width="960" height="600" fill="none" stroke="#000000" stroke-opacity="0.08" stroke-width="1"/></g>
+<g id="panel_v091_web_route_states"><svg x="1044" y="992" width="1440" height="480" viewBox="0 0 1440 480" overflow="hidden"><rect x="0" y="0" width="1440" height="480" fill="#ECEFE9"/>
+
+    <rect x="12" y="20" width="700" height="440" rx="14" fill="#FAFDF7" filter="url(#v91-float-shadow)"/>
+    <rect x="12" y="20" width="700" height="440" rx="14" fill="none" stroke="#2A3A26" stroke-opacity="0.11" stroke-width="0.75"/>
+    <rect x="12.75" y="20.75" width="698.5" height="438.5" rx="13.25" fill="none" stroke="url(#v91-specular-rim)" stroke-width="1"/>
+    
+<circle cx="362" cy="146" r="24" fill="#DCE9D5"/>
+<g transform="translate(350.00 134.00) scale(1.5000)" fill="none" stroke="#3E7B27" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.5-3.6L13 5.9"/><polyline points="13,2.9 13,5.9 10,5.9"/></g>
+<text x="362" y="204" text-anchor="middle" font-size="16" font-weight="650" fill="#1F291E">正在连接 SSH</text>
+<text x="362" y="232" text-anchor="middle" font-size="12.5" fill="#546050">本机 → edge-gateway → prod-bastion → 生产监控</text>
+<rect x="312" y="266" width="100" height="32" rx="8" fill="#E6EBE0" stroke="#CCD3C5" stroke-width="0.75"/><text x="362.0" y="286.2" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12" font-weight="560" fill="#1F291E">取消连接</text>
+
+    <rect x="728" y="20" width="700" height="440" rx="14" fill="#FAFDF7" filter="url(#v91-float-shadow)"/>
+    <rect x="728" y="20" width="700" height="440" rx="14" fill="none" stroke="#2A3A26" stroke-opacity="0.11" stroke-width="0.75"/>
+    <rect x="728.75" y="20.75" width="698.5" height="438.5" rx="13.25" fill="none" stroke="url(#v91-specular-rim)" stroke-width="1"/>
+    
+<circle cx="1078" cy="134" r="24" fill="#FDECEB"/>
+<g transform="translate(1066.00 122.00) scale(1.5000)" fill="none" stroke="#A8352A" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.6"/><line x1="8" y1="5" x2="8" y2="8.6"/><circle cx="8" cy="11.1" r=".65" fill="currentColor" stroke="none"/></g>
+<text x="1078" y="192" text-anchor="middle" font-size="16" font-weight="650" fill="#1F291E">SSH 转发已断开</text>
+<text x="1078" y="218" text-anchor="middle" font-size="12.5" fill="#546050">经 prod-bastion 的通道已中断。</text>
+<rect x="868" y="238" width="420" height="44" rx="10" fill="#EFE5D3" stroke="#E0CAA3" stroke-width="0.75"/>
+<text x="1078" y="264.5" text-anchor="middle" font-size="12" fill="#6F420B">重新连接将清除网页登录、未提交内容和浏览历史。</text>
+<rect x="978" y="304" width="96" height="32" rx="8" fill="url(#v91-primary-btn)" /><text x="1026.0" y="324.2" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12" font-weight="560" fill="#FFFFFF">重新连接</text>
+<rect x="1086" y="304" width="92" height="32" rx="8" fill="#E6EBE0" stroke="#CCD3C5" stroke-width="0.75"/><text x="1132.0" y="324.2" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12" font-weight="560" fill="#1F291E">查看路径</text></svg><rect x="1044" y="992" width="1440" height="480" fill="none" stroke="#000000" stroke-opacity="0.08" stroke-width="1"/></g>
+<g id="panel_v091_web_bookmarks_and_menus"><svg x="48" y="1636" width="1440" height="440" viewBox="0 0 1440 440" overflow="hidden"><rect x="0" y="0" width="1440" height="440" fill="#ECEFE9"/>
+
+    <rect x="12" y="20" width="380" height="96" rx="12" fill="#FAFDF7" filter="url(#v91-float-shadow)"/>
+    <rect x="12" y="20" width="380" height="96" rx="12" fill="none" stroke="#2A3A26" stroke-opacity="0.11" stroke-width="0.75"/>
+    <rect x="12.75" y="20.75" width="378.5" height="94.5" rx="11.25" fill="none" stroke="url(#v91-specular-rim)" stroke-width="1"/>
+    
+<text x="34" y="54" font-size="12.5" fill="#1F291E">编辑书签…</text>
+<line x1="26" y1="68" x2="378" y2="68" stroke="#D7DDD0" stroke-width="0.75"/>
+<text x="34" y="94" font-size="12.5" fill="#A8352A">移除</text>
+
+    <rect x="12" y="136" width="380" height="284" rx="14" fill="#FAFDF7" filter="url(#v91-float-shadow)"/>
+    <rect x="12" y="136" width="380" height="284" rx="14" fill="none" stroke="#2A3A26" stroke-opacity="0.11" stroke-width="0.75"/>
+    <rect x="12.75" y="136.75" width="378.5" height="282.5" rx="13.25" fill="none" stroke="url(#v91-specular-rim)" stroke-width="1"/>
+    
+<text x="34" y="170" font-size="14" font-weight="650" fill="#1F291E">编辑书签</text>
+<text x="34" y="204" font-size="11.5" fill="#546050">名称</text>
+<rect x="34" y="212" width="336" height="32" rx="8" fill="#FFFFFF" stroke="#CCD3C5" stroke-width="0.85"/>
+<text x="46" y="232.5" font-size="12.5" fill="#1F291E">服务概览</text>
+<text x="34" y="270" font-size="11.5" fill="#546050">网址</text>
+<rect x="34" y="278" width="336" height="32" rx="8" fill="#FFFFFF" stroke="#CCD3C5" stroke-width="0.85"/>
+<text x="46" y="298.5" font-family="'SF Mono', Menlo, 'JetBrains Mono', monospace" font-size="11" fill="#1F291E">https://monitor.ops.example.com/overview</text>
+<rect x="224" y="366" width="68" height="30" rx="15.0" fill="#E6EBE0" stroke="#CCD3C5" stroke-width="0.75"/><text x="258.0" y="385.2" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12" font-weight="560" fill="#1F291E">取消</text>
+<rect x="302" y="366" width="68" height="30" rx="15.0" fill="url(#v91-primary-btn)" /><text x="336.0" y="385.2" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12" font-weight="560" fill="#FFFFFF">保存</text>
+
+    <rect x="416" y="20" width="540" height="400" rx="14" fill="#FAFDF7" filter="url(#v91-float-shadow)"/>
+    <rect x="416" y="20" width="540" height="400" rx="14" fill="none" stroke="#2A3A26" stroke-opacity="0.11" stroke-width="0.75"/>
+    <rect x="416.75" y="20.75" width="538.5" height="398.5" rx="13.25" fill="none" stroke="url(#v91-specular-rim)" stroke-width="1"/>
+    
+<text x="440" y="54" font-size="14.5" font-weight="650" fill="#1F291E">修复书签</text>
+<rect x="440" y="72" width="492" height="38" rx="9" fill="#FDECEB" stroke="#E6B8B4" stroke-width="0.8"/>
+<text x="456" y="95.5" font-size="12" fill="#A8352A">最多保存 16 个书签，请先移除一个并修正无效网址。</text>
+<rect x="440" y="128" width="492" height="54" rx="9" fill="#FFF6F5" stroke="#E6B8B4" stroke-width="0.8"/>
+<text x="456" y="151" font-size="12.2" font-weight="580" fill="#1F291E">旧监控入口</text>
+<text x="456" y="169" font-family="'SF Mono', Menlo, 'JetBrains Mono', monospace" font-size="11" fill="#A8352A">https://</text>
+<rect x="862" y="141" width="56" height="28" rx="14.0" fill="#FDECEB" stroke="#E6B8B4" stroke-width="0.75"/><text x="890.0" y="158.8" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11" font-weight="560" fill="#A8352A">移除</text>
+<rect x="440" y="192" width="492" height="54" rx="9" fill="#F0F4EB" stroke="#D7DDD0" stroke-width="0.8"/>
+<text x="456" y="215" font-size="12.2" font-weight="580" fill="#1F291E">服务概览</text>
+<text x="456" y="233" font-family="'SF Mono', Menlo, 'JetBrains Mono', monospace" font-size="11" fill="#546050">https://monitor.ops.example.com/overview</text>
+<rect x="862" y="205" width="56" height="28" rx="14.0" fill="#E6EBE0" stroke="#CCD3C5" stroke-width="0.75"/><text x="890.0" y="222.8" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11" font-weight="560" fill="#1F291E">移除</text>
+<rect x="440" y="256" width="492" height="54" rx="9" fill="#F0F4EB" stroke="#D7DDD0" stroke-width="0.8"/>
+<text x="456" y="279" font-size="12.2" font-weight="580" fill="#1F291E">告警中心</text>
+<text x="456" y="297" font-family="'SF Mono', Menlo, 'JetBrains Mono', monospace" font-size="11" fill="#546050">https://alerts.ops.example.com</text>
+<rect x="862" y="269" width="56" height="28" rx="14.0" fill="#E6EBE0" stroke="#CCD3C5" stroke-width="0.75"/><text x="890.0" y="286.9" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11" font-weight="560" fill="#1F291E">移除</text>
+<rect x="774" y="366" width="68" height="30" rx="15.0" fill="#E6EBE0" stroke="#CCD3C5" stroke-width="0.75"/><text x="808.0" y="385.2" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12" font-weight="560" fill="#1F291E">取消</text>
+<rect x="852" y="366" width="80" height="30" rx="15.0" fill="#E6EBE0" stroke="#CCD3C5" stroke-width="0.75"/><text x="892.0" y="385.2" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12" font-weight="560" fill="#1F291E">应用修复</text>
+
+    <rect x="980" y="20" width="448" height="174" rx="14" fill="#FAFDF7" filter="url(#v91-float-shadow)"/>
+    <rect x="980" y="20" width="448" height="174" rx="14" fill="none" stroke="#2A3A26" stroke-opacity="0.11" stroke-width="0.75"/>
+    <rect x="980.75" y="20.75" width="446.5" height="172.5" rx="13.25" fill="none" stroke="url(#v91-specular-rim)" stroke-width="1"/>
+    
+<text x="1002" y="50" font-size="13" font-weight="650" fill="#1F291E">子窗口 2</text>
+<rect x="1000" y="68" width="408" height="44" rx="9" fill="#F0F4EB"/>
+<g transform="translate(1014.00 82.00) scale(0.9375)" fill="none" stroke="#3E7B27" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.8" width="12" height="8.4" rx="1.5"/><line x1="5.5" y1="13.4" x2="10.5" y2="13.4"/><line x1="8" y1="11.2" x2="8" y2="13.4"/></g>
+<text x="1038" y="88" font-size="12.2" font-weight="580" fill="#1F291E">BMC 远程控制台 #1</text>
+<text x="1038" y="104" font-family="'SF Mono', Menlo, 'JetBrains Mono', monospace" font-size="10.5" fill="#546050">https://bmc.ops.example.com/kvm</text>
+<rect x="1000" y="122" width="408" height="44" rx="9" fill="#F0F4EB"/>
+<g transform="translate(1014.00 136.00) scale(0.9375)" fill="none" stroke="#3E7B27" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.8" width="12" height="8.4" rx="1.5"/><line x1="5.5" y1="13.4" x2="10.5" y2="13.4"/><line x1="8" y1="11.2" x2="8" y2="13.4"/></g>
+<text x="1038" y="142" font-size="12.2" font-weight="580" fill="#1F291E">系统日志报告 #2</text>
+<text x="1038" y="158" font-family="'SF Mono', Menlo, 'JetBrains Mono', monospace" font-size="10.5" fill="#546050">https://monitor.ops.example.com/report</text>
+
+    <rect x="980" y="214" width="448" height="206" rx="14" fill="#FAFDF7" filter="url(#v91-float-shadow)"/>
+    <rect x="980" y="214" width="448" height="206" rx="14" fill="none" stroke="#2A3A26" stroke-opacity="0.11" stroke-width="0.75"/>
+    <rect x="980.75" y="214.75" width="446.5" height="204.5" rx="13.25" fill="none" stroke="url(#v91-specular-rim)" stroke-width="1"/>
+    
+<text x="1004" y="246" font-size="12.5" fill="#1F291E">复制网址</text>
+<text x="1004" y="280" font-size="12.5" fill="#1F291E">回到起始网址</text>
+<text x="1004" y="314" font-size="12.5" fill="#1F291E">隐藏书签栏</text>
+<line x1="998" y1="325" x2="1410" y2="325" stroke="#D7DDD0" stroke-width="0.75"/>
+<text x="1004" y="348" font-size="12.5" fill="#1F291E">查看路径</text>
+<text x="1004" y="382" font-size="12.5" fill="#1F291E">打开 WebKit 控制台</text></svg><rect x="48" y="1636" width="1440" height="440" fill="none" stroke="#000000" stroke-opacity="0.08" stroke-width="1"/></g>
+<g id="panel_v091_web_editors"><svg x="1524" y="1636" width="1440" height="500" viewBox="0 0 1440 500" overflow="hidden"><rect x="0" y="0" width="1440" height="500" fill="#ECEFE9"/>
+
+    <rect x="12" y="20" width="700" height="460" rx="14" fill="#FAFDF7" filter="url(#v91-float-shadow)"/>
+    <rect x="12" y="20" width="700" height="460" rx="14" fill="none" stroke="#2A3A26" stroke-opacity="0.11" stroke-width="0.75"/>
+    <rect x="12.75" y="20.75" width="698.5" height="458.5" rx="13.25" fill="none" stroke="url(#v91-specular-rim)" stroke-width="1"/>
+    
+<text x="38" y="58" font-size="15" font-weight="660" fill="#1F291E">编辑连接 · 浏览器</text>
+<text x="38" y="96" font-size="12" fill="#546050">连接名称</text>
+<rect x="38" y="106" width="648" height="34" rx="8" fill="#FFFFFF" stroke="#CCD3C5" stroke-width="0.85"/>
+<text x="52" y="127.5" font-size="12.5" fill="#1F291E">生产监控</text>
+<text x="38" y="166" font-size="12" fill="#546050">网址模式</text>
+<rect x="38" y="176" width="212" height="30" rx="15" fill="#E6EBE0"/>
+<rect x="41" y="179" width="102" height="24" rx="12" fill="#FFFFFF" filter="url(#v91-pill-shadow)"/>
+<text x="92" y="195.5" text-anchor="middle" font-size="12" font-weight="600" fill="#1F291E">预设网址</text>
+<text x="195" y="195.5" text-anchor="middle" font-size="12" font-weight="450" fill="#1F291E">手动输入</text>
+<text x="38" y="228" font-size="12" fill="#546050">起始网址</text>
+<rect x="38" y="238" width="648" height="34" rx="8" fill="#FFFFFF" stroke="#CCD3C5" stroke-width="0.85"/>
+<text x="52" y="259.5" font-family="'SF Mono', Menlo, 'JetBrains Mono', monospace" font-size="11.5" fill="#1F291E">https://monitor.ops.example.com/overview</text>
+<text x="38" y="296" font-size="12" fill="#546050">连接路径</text>
+<rect x="38" y="306" width="648" height="64" rx="10" fill="#F0F4EB" stroke="#D7DDD0" stroke-width="0.75"/>
+<text x="56" y="332" font-size="12" font-weight="580" fill="#2D5E1E">经 SSH 跳板 · 2 跳</text>
+<text x="56" y="353" font-size="11.5" fill="#546050">本机 → edge-gateway → prod-bastion → 生产监控</text>
+<rect x="38" y="428" width="68" height="30" rx="15.0" fill="#E6EBE0" stroke="#CCD3C5" stroke-width="0.75"/><text x="72.0" y="447.2" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12" font-weight="560" fill="#1F291E">取消</text>
+<rect x="508" y="428" width="82" height="30" rx="15.0" fill="#E6EBE0" stroke="#CCD3C5" stroke-width="0.75"/><text x="549.0" y="447.2" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12" font-weight="560" fill="#1F291E">仅保存</text>
+<rect x="598" y="428" width="88" height="30" rx="15.0" fill="url(#v91-primary-btn)" /><text x="642.0" y="447.2" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12" font-weight="560" fill="#FFFFFF">保存并连接</text>
+
+    <rect x="728" y="20" width="700" height="460" rx="14" fill="#FAFDF7" filter="url(#v91-float-shadow)"/>
+    <rect x="728" y="20" width="700" height="460" rx="14" fill="none" stroke="#2A3A26" stroke-opacity="0.11" stroke-width="0.75"/>
+    <rect x="728.75" y="20.75" width="698.5" height="458.5" rx="13.25" fill="none" stroke="url(#v91-specular-rim)" stroke-width="1"/>
+    
+<text x="754" y="58" font-size="15" font-weight="660" fill="#1F291E">编辑连接 · 浏览器</text>
+<text x="754" y="96" font-size="12" fill="#546050">连接名称</text>
+<rect x="754" y="106" width="648" height="34" rx="8" fill="#FFFFFF" stroke="#CCD3C5" stroke-width="0.85"/>
+<text x="768" y="127.5" font-size="12.5" fill="#1F291E">内网网页</text>
+<text x="754" y="166" font-size="12" fill="#546050">网址模式</text>
+<rect x="754" y="176" width="212" height="30" rx="15" fill="#E6EBE0"/>
+<rect x="860" y="179" width="102" height="24" rx="12" fill="#FFFFFF" filter="url(#v91-pill-shadow)"/>
+<text x="808" y="195.5" text-anchor="middle" font-size="12" font-weight="450" fill="#1F291E">预设网址</text>
+<text x="911" y="195.5" text-anchor="middle" font-size="12" font-weight="600" fill="#1F291E">手动输入</text>
+<text x="754" y="228" font-size="12" fill="#546050">连接路径</text>
+<rect x="754" y="238" width="648" height="64" rx="10" fill="#F0F4EB" stroke="#D7DDD0" stroke-width="0.75"/>
+<text x="772" y="264" font-size="12" font-weight="580" fill="#2D5E1E">直接连接</text>
+<text x="772" y="285" font-size="11.5" fill="#546050">使用本机网络直接访问内网或公网网址</text>
+<rect x="754" y="428" width="68" height="30" rx="15.0" fill="#E6EBE0" stroke="#CCD3C5" stroke-width="0.75"/><text x="788.0" y="447.2" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12" font-weight="560" fill="#1F291E">取消</text>
+<rect x="1224" y="428" width="82" height="30" rx="15.0" fill="#E6EBE0" stroke="#CCD3C5" stroke-width="0.75"/><text x="1265.0" y="447.2" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12" font-weight="560" fill="#1F291E">临时连接</text>
+<rect x="1314" y="428" width="88" height="30" rx="15.0" fill="url(#v91-primary-btn)" /><text x="1358.0" y="447.2" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="12" font-weight="560" fill="#FFFFFF">保存并连接</text></svg><rect x="1524" y="1636" width="1440" height="500" fill="none" stroke="#000000" stroke-opacity="0.08" stroke-width="1"/></g>
+</svg>

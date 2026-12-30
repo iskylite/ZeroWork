@@ -58,25 +58,27 @@ pub fn floatingPaneTheme(node: *ui.Node, _: *const ui.ThemeTokens, allocator: @i
         .background = theme.baseColors().terminal.withAlpha(theme.layerAlpha(1)),
         .shadow = shell.terminalShadow(true),
         .border = shell.workspaceBorder(),
-        .inset_shadow = shell.workspaceHighlight(),
+        .outline = shell.workspaceOutline(),
+        .shape = shell.workspaceCardShape(),
+        .inset_shadow = shell.cardHighlight(),
     });
 }
 
 pub fn header() ui.BoxStyle {
     return .{
         .width = .fill(),
-        .height = .{ .px = 38 },
+        .height = .{ .px = 32 },
         .flex_shrink = 0,
         .direction = .row,
         .align_items = .center,
         .gap = 0,
-        .padding = .{ .left = 10, .right = 8, .top = 7, .bottom = 7 },
+        .padding = .{ .left = 10, .right = 8, .top = 5, .bottom = 5 },
         .background = ui.Color.TRANSPARENT,
         .overflow_hidden = true,
     };
 }
 pub fn control() ui.BoxStyle {
-    return .{ .width = .{ .px = 24 }, .height = .{ .px = 24 }, .flex_shrink = 0, .border = .{ .radius = 7 } };
+    return .{ .width = .{ .px = 22 }, .height = .{ .px = 22 }, .flex_shrink = 0, .border = .{ .radius = 6 } };
 }
 pub fn label() ui.TextStyle {
     return .{ .font_size = 12, .color = theme.current().fg_2, .selectable = false, .text_overflow = .ellipsis };

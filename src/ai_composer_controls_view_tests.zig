@@ -106,6 +106,63 @@ fn modelOption(node: *ui.Node, name: []const u8) ?*ui.Node {
     return null;
 }
 
+fn visibleModelDetails(node: *ui.Node) ?*ui.Node {
+    if (node.meta.ownership.meta.test_id) |id| if (std.mem.eql(u8, id, "ai.model.details")) {
+        if (node.getOpacity() > 0.01 and node.globalRect().w > 0) return node;
+    };
+    for (node.children.items) |child| if (visibleModelDetails(child)) |result| return result;
+    return null;
+}
+
+test "AI composer model details popover waits for hover or keyboard focus instead of opening on pointer click" {
+    var f: Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    var source = f.snapshot();
+    source.current = .{ .provider_id = "lab", .model_id = "quiet" };
+    try f.view.update(source);
+    f.settle();
+
+    // Typing before clicking the model button leaves modality at keyboard;
+    // clicking the model trigger must switch to pointer modality and keep the
+    // detail popover closed until a row is actually hovered.
+    f.cx.focus_manager.noteInputModality(.keyboard);
+    f.click(f.view.buttons[2]);
+    try std.testing.expect(f.view.isOpen());
+    try std.testing.expect(visibleModelDetails(f.cx.root.?) == null);
+    const alpha = modelOption(f.view.model_list, "alpha").?;
+    try std.testing.expect(ui.Color.eql(ui.Color.TRANSPARENT, alpha.getBackground()));
+
+    // Hovering a model row shows its details popover; leaving closes it.
+    const alpha_rect = alpha.globalRect();
+    f.cx.handleMouseMove(alpha_rect.x + alpha_rect.w / 2, alpha_rect.y + alpha_rect.h / 2);
+    f.settle();
+    const hovered_details = visibleModelDetails(f.cx.root.?) orelse return error.MissingHoveredModelDetails;
+    try std.testing.expectEqual(@as(f32, 284), hovered_details.globalRect().w);
+    try std.testing.expect(hasText(hovered_details, "alpha\nlab · alpha\n上下文 200.0K tokens · 可用\n支持图片输入 · 工具能力未声明\n推理档位：低 / 高"));
+
+    // Clicking a row to select it keeps the menu open, and moving the pointer
+    // away (e.g. down to the effort slider) must close the details popover.
+    f.click(alpha);
+    f.cx.handleMouseMove(10, 10);
+    f.settle();
+    try std.testing.expect(f.view.isOpen());
+    try std.testing.expect(visibleModelDetails(f.cx.root.?) == null);
+
+    // Keyboard navigation still opens the details popover for the focused row
+    // and closes it cleanly when Escape dismisses the model menu.
+    f.cx.handleKeyDown(.escape, .{});
+    f.settle();
+    try std.testing.expect(!f.view.isOpen());
+    f.enter(f.view.buttons[2]);
+    const keyboard_details = visibleModelDetails(f.cx.root.?) orelse return error.MissingKeyboardModelDetails;
+    try std.testing.expectEqual(@as(f32, 284), keyboard_details.globalRect().w);
+    f.cx.handleKeyDown(.escape, .{});
+    f.settle();
+    try std.testing.expect(!f.view.isOpen());
+    try std.testing.expect(visibleModelDetails(f.cx.root.?) == null);
+}
+
 test "AI composer model tooltip follows long model names and selection changes" {
     var f: Fixture = undefined;
     try f.init();
@@ -308,8 +365,14 @@ test "AI composer brand follows selected model and clears without a model" {
     try f.view.update(next);
     f.settle();
     try std.testing.expectEqual(marks.anthropic.icon_id.?, f.view.model_brand.children.items[0].children.items[0].getIcon().?.icon_id);
-    f.models[1].id = "团队自建模型";
+    f.models[0].id = "workbuddy/hy4flash-free";
     next.revision = 3;
+    next.current = .{ .provider_id = "lab", .model_id = f.models[0].id };
+    try f.view.update(next);
+    f.settle();
+    try std.testing.expectEqual(marks.hunyuan.icon_id.?, f.view.model_brand.children.items[0].children.items[0].getIcon().?.icon_id);
+    f.models[1].id = "团队自建模型";
+    next.revision = 4;
     next.current = .{ .provider_id = "lab", .model_id = f.models[1].id };
     try f.view.update(next);
     f.settle();
@@ -583,7 +646,7 @@ test "AI composer identical polling preserves open list and Escape restores its 
     for (0..5) |_| try f.view.update(f.snapshot());
     f.settle();
     try std.testing.expectEqual(version, f.view.model_version.peek());
-    try std.testing.expect(f.cx.focus_manager.current_focus == f.view.model_close);
+    try std.testing.expect(f.cx.focus_manager.current_focus == modelOption(f.view.model_list, "alpha").?);
     f.cx.handleKeyDown(.escape, .{});
     f.settle();
     try std.testing.expect(!f.view.isOpen());

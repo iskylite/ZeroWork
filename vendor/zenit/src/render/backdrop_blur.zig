@@ -1778,10 +1778,14 @@ fn tryBackdropBlur(encoder: anytype, p: BackdropBlurParams) !bool {
     // the member shapes with a translucent material veil (drawMaterialLayer);
     // no native banks or optical glass pass.
     const frosted = encoder.visual_quality == .frosted;
-    const native_gaussian = !frosted and p.native_params[0] > 0 and encoder.persistent.gaussian_pipeline != null;
+    // Rim-only glass (blur_level == 0 and no edge/gradient blur) only needs
+    // the sharp backdrop capture; skip full-res Gaussian and Kawase chains.
+    const skip_blur_passes = !frosted and p.blur_level <= 0.001 and p.blur_gradient_direction == 0 and
+        (p.native_params[0] <= 0 or p.native_params[3] <= 0.001);
+    const native_gaussian = !frosted and !skip_blur_passes and p.native_params[0] > 0 and encoder.persistent.gaussian_pipeline != null;
     // Native optics use a Gaussian below. Keep one small Kawase level only
     // for the asynchronous backdrop-luminance readback and fallback.
-    const max_levels = if (native_gaussian) @as(u32, 1) else chain.levels;
+    const max_levels: u32 = if (skip_blur_passes) 0 else if (native_gaussian) @as(u32, 1) else chain.levels;
     const offset_boost = chain.offset_scale;
 
     // Resolve every resource needed to recover the active target *before*

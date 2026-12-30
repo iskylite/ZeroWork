@@ -96,8 +96,9 @@ pub const View = struct {
         try modal.body.appendChild(cx.allocator, actions);
         self.history_open = try scope.createSignal(bool, false);
         const history_modal = try ui.widgets.Modal(.{ .managed_focus = overlay_owner == null, .open = self.history_open, .width = 600, .max_height = 480, .background = T.current().overlay }).mount(scope, cx);
+        history_modal.dialog.setFocusable(true);
         if (overlay_owner) |owner| {
-            _ = try @import("scoped_modal.zig").bind(cx, scope, history_modal, .{ .owner = .{ .node = owner } });
+            _ = try @import("scoped_modal.zig").bind(cx, scope, history_modal, .{ .owner = .{ .node = owner }, .initial_focus = history_modal.dialog });
         } else if (!history_modal.portaled) if (cx.root) |root| try root.appendChild(cx.allocator, history_modal.overlay);
         self.history_dialog = history_modal.dialog;
         history_modal.dialog.meta.ownership.meta.test_id = "ai.history";

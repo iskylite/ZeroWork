@@ -449,6 +449,8 @@ pub const Bridge = struct {
         self.snapshot.state = state;
         self.snapshot.recording_settled = true;
         self.observation_grant = null;
+        self.start_frame_len = 0;
+        self.end_frame_len = 0;
         if (self.lease.holder != null) self.lease.revoke((self.tx_offset > 0 and self.tx_offset < self.tx.items.len) or self.wake_pending or self.awaiting_submit_ack or self.streamInputPending());
         self.changed();
     }
@@ -460,6 +462,8 @@ pub const Bridge = struct {
         const helper_grant = if (helper_wait != null) self.lease.holder else null;
         if (!self.cancelInput()) return;
         self.observation_grant = null;
+        self.start_frame_len = 0;
+        self.end_frame_len = 0;
         self.snapshot.input_wait = null;
         self.input_inflight = false;
         self.tx_input = false;
@@ -891,7 +895,20 @@ pub const Bridge = struct {
         var cursor: usize = 0;
         while (cursor < bytes.len) {
             if (self.output_pending_len == 0) {
-                const next = if (self.start_frame_len == 0) bytes.len else if (std.mem.indexOfScalarPos(u8, bytes, cursor, 0x1b)) |index| index else bytes.len;
+                var next: usize = bytes.len;
+                if (self.start_frame_len != 0 or self.end_frame_len != 0) {
+                    var scan = cursor;
+                    while (std.mem.indexOfScalarPos(u8, bytes, scan, 0x1b)) |index| {
+                        // Start/end boundary frames always begin with OSC "\x1b]".
+                        // Skip non-OSC escapes (e.g. CSI SGR "\x1b[...m") so
+                        // colored build output is never fractured into tiny chunks.
+                        if (index + 1 == bytes.len or bytes[index + 1] == ']') {
+                            next = index;
+                            break;
+                        }
+                        scan = index + 1;
+                    }
+                }
                 if (next > cursor) {
                     sink.output(sink.context, bytes[cursor..next], self.raw_received);
                     self.raw_received += next - cursor;

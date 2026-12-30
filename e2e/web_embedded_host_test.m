@@ -3,6 +3,7 @@
 #import "../vendor/zenit/native/macos/window_bridge.m"
 #import "../src/platform/macos_web_surface.m"
 #import "../src/platform/macos_file_sheet.m"
+#import "../src/platform/macos_app_menu.m"
 #include "../vendor/zenit/native/macos/tests/no_render_copy.inc"
 #define zenit_a11y_root_count empty_root_count
 #define zenit_a11y_root_at empty_root_at
@@ -74,6 +75,37 @@ static void dispatch(WindowWrapper *window, NSEventType type, uint16_t code, NSS
     [NSApp postEvent:event atStart:YES];
     pumpAppEventsWithTimeout(0);
 }
+void zw_update_open(void) {}
+const char *zw_update_current_version(void) { return "0.0.0-test"; }
+bool zw_sys_install_cli(uint8_t *out_path, size_t cap, size_t *out_len) {
+    (void)out_path; (void)cap;
+    if (out_len) *out_len = 0;
+    return false;
+}
+static BOOL menuTreeHasLegacyAction(NSMenu *menu) {
+    for (NSMenuItem *item in menu.itemArray) {
+        if (isLegacyZenitMenuAction(item.action)) return YES;
+        if (item.submenu && menuTreeHasLegacyAction(item.submenu)) return YES;
+    }
+    return NO;
+}
+static BOOL menuHasTopLevelTitle(NSMenu *menu, NSString *title) {
+    for (NSMenuItem *item in menu.itemArray) {
+        if ([item.submenu.title isEqualToString:title]) return YES;
+    }
+    return NO;
+}
+static void dispatchCGKey(WindowWrapper *window, CGKeyCode code, CGEventFlags flags) {
+    (void)window;
+    CGEventRef cg = CGEventCreateKeyboardEvent(NULL, code, true);
+    CHECK(cg);
+    CGEventSetFlags(cg, flags);
+    NSEvent *ev = [NSEvent eventWithCGEvent:cg];
+    CFRelease(cg);
+    CHECK(ev);
+    [NSApp postEvent:ev atStart:YES];
+    pumpAppEventsWithTimeout(0);
+}
 
 int main(void) {
     @autoreleasepool {
@@ -125,6 +157,51 @@ int main(void) {
             fprintf(stderr, "Edit menu: native=%lu queued=%lu classified=%lu page keys=%lu\n", page.nativeEdits, window.keyEventQueue.count, second.calls, page.nativeKeys);
         CHECK(page.nativeEdits == 6 && window.keyEventQueue.count == 0 && second.calls == 1);
 
+        // Reactivating the window (e.g. after a clipboard manager panel closes)
+        // must preserve firstResponder on the visible embedded view so Cmd+V
+        // routes back to it rather than falling through to MetalView.
+        CHECK(window.window.firstResponder == page);
+        [window windowDidResignKey:[NSNotification notificationWithName:NSWindowDidResignKeyNotification object:window.window]];
+        [window windowDidBecomeKey:[NSNotification notificationWithName:NSWindowDidBecomeKeyNotification object:window.window]];
+        CHECK(window.window.firstResponder == page);
+        dispatch(window, NSEventTypeKeyDown, 9, @"v", NSEventModifierFlagCommand);
+        CHECK(page.nativeEdits == 7 && window.keyEventQueue.count == 0);
+        zw_app_menu_apply_branding("test@0000000");
+        CHECK(!menuHasTopLevelTitle(NSApp.mainMenu, @"File"));
+        CHECK(!menuTreeHasLegacyAction(NSApp.mainMenu));
+        dispatch(window, NSEventTypeKeyDown, 8, @"c", NSEventModifierFlagCommand);
+        CHECK(page.nativeEdits == 8 && window.keyEventQueue.count == 0);
+        [g_app_delegate setupMenuBar];
+        CHECK(!menuHasTopLevelTitle(NSApp.mainMenu, @"File"));
+        CHECK(!menuTreeHasLegacyAction(NSApp.mainMenu));
+        [window.window makeKeyAndOrderFront:nil];
+        CHECK([window.window makeFirstResponder:window.metalView]);
+        for (int i = 0; i < 8; i++) pumpAppEventsWithTimeout(5);
+        [window.keyEventQueue removeAllObjects];
+        g_menu_actions = [NSMutableArray array];
+        dispatchCGKey(window, 45, kCGEventFlagMaskCommand | kCGEventFlagMaskShift);
+        dispatchCGKey(window, 45, kCGEventFlagMaskCommand | kCGEventFlagMaskControl | kCGEventFlagMaskAlternate);
+        dispatchCGKey(window, 31, kCGEventFlagMaskCommand);
+        dispatchCGKey(window, 1, kCGEventFlagMaskCommand | kCGEventFlagMaskShift);
+        dispatchCGKey(window, 45, kCGEventFlagMaskCommand | kCGEventFlagMaskAlternate);
+        CHECK(g_menu_actions.count == 0 && !zenitHasPendingSystemMenuCommands());
+        CHECK(window.keyEventQueue.count >= 1);
+        KeyEventPacket lastPacket;
+        [window.keyEventQueue.lastObject getValue:&lastPacket];
+        const uint32_t cmdOpt = NSEventModifierFlagCommand | NSEventModifierFlagOption;
+        if (!(lastPacket.keycode == 45 && (lastPacket.modifiers & cmdOpt) == cmdOpt)) {
+            fprintf(stderr, "CGKey queue count=%lu last keycode=%u mods=0x%x pressed=%d\n",
+                    (unsigned long)window.keyEventQueue.count, lastPacket.keycode, lastPacket.modifiers, lastPacket.pressed);
+        }
+        CHECK(lastPacket.keycode == 45 && (lastPacket.modifiers & cmdOpt) == cmdOpt);
+        CHECK([window.window makeFirstResponder:page]);
+        [window.keyEventQueue removeAllObjects];
+        clip.hidden = YES;
+        [window windowDidBecomeKey:[NSNotification notificationWithName:NSWindowDidBecomeKeyNotification object:window.window]];
+        CHECK(window.window.firstResponder == window.metalView);
+        clip.hidden = NO;
+        CHECK([window.window makeFirstResponder:page]);
+
         NSArray *children = window.metalView.accessibilityChildren;
         CHECK(children.count == 2 && [children containsObject:page]);
         CHECK(window.metalView.accessibilityChildrenInNavigationOrder.count == 2);
@@ -132,17 +209,29 @@ int main(void) {
         CHECK(window.metalView.accessibilityFocusedUIElement == page);
         NSPoint point = [window.window convertPointToScreen:[page convertPoint:NSMakePoint(20, 20) toView:nil]];
         CHECK([window.metalView accessibilityHitTest:point] == page);
-        NSArray<NSValue *> *covers = @[[NSValue valueWithRect:NSMakeRect(10, 10, 40, 60)],
-                                      [NSValue valueWithRect:NSMakeRect(15, 15, 100, 40)]];
-        CHECK([clip applyOcclusions:covers]);
+        const ZWWebOcclusion coverItems[2] = {
+            { .x = 10, .y = 10, .w = 40, .h = 60, .radius = 0 },
+            { .x = 15, .y = 15, .w = 100, .h = 40, .radius = 0 },
+        };
+        NSData *covers = [NSData dataWithBytes:coverItems length:sizeof(coverItems)];
+        const ZWWebOcclusion fullItem = {
+            .x = (float)clip.bounds.origin.x,
+            .y = (float)clip.bounds.origin.y,
+            .w = (float)clip.bounds.size.width,
+            .h = (float)clip.bounds.size.height,
+            .radius = 0,
+        };
+        NSData *fullCover = [NSData dataWithBytes:&fullItem length:sizeof(fullItem)];
+        NSData *noCovers = [NSData data];
+        CHECK([clip applyOcclusionData:covers]);
         CAShapeLayer *mask = (CAShapeLayer *)clip.layer.mask;
         CHECK(!CGPathContainsPoint(mask.path, NULL, CGPointMake(20, 20), false));
         CHECK(CGPathContainsPoint(mask.path, NULL, CGPointMake(200, 20), false));
         CHECK([window.metalView accessibilityHitTest:point] != page);
         CHECK([clip hitTest:[clip convertPoint:NSMakePoint(200, 20) toView:clip.superview]] == page);
-        CHECK(![clip applyOcclusions:@[[NSValue valueWithRect:clip.bounds]]]);
+        CHECK(![clip applyOcclusionData:fullCover]);
         CHECK([clip hitTest:[clip convertPoint:NSMakePoint(200, 20) toView:clip.superview]] == nil);
-        CHECK([clip applyOcclusions:@[]] && clip.layer.mask == nil);
+        CHECK([clip applyOcclusionData:noCovers] && clip.layer.mask == nil);
         CHECK([window.metalView accessibilityHitTest:point] == page);
         NSPoint click = [page convertPoint:NSMakePoint(20, 20) toView:nil];
         NSEvent *down = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:click
@@ -151,9 +240,9 @@ int main(void) {
         NSEvent *up = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp location:click
             modifierFlags:0 timestamp:0 windowNumber:window.window.windowNumber
             context:nil eventNumber:1 clickCount:1 pressure:0];
-        CHECK([clip applyOcclusions:covers]);
+        CHECK([clip applyOcclusionData:covers]);
         CHECK(!zenitDispatchEmbeddedPointer(window, down) && second.leftPresses == 0);
-        CHECK([clip applyOcclusions:@[]]);
+        CHECK([clip applyOcclusionData:noCovers]);
         CHECK([window.window makeFirstResponder:page]);
         CHECK(zenitDispatchEmbeddedPointer(window, down) && second.leftPresses == 1 && first.leftPresses == 0);
         CHECK(zenitDispatchEmbeddedPointer(window, up) && second.leftPresses == 1);

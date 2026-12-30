@@ -13,7 +13,9 @@ pub const Model = struct {
     current: usize = 0,
     open: bool = false,
     composing: bool = false,
+    external_counts: ?ExternalCounts = null,
 
+    pub const ExternalCounts = struct { count: usize, active: usize };
     pub const Match = struct { start: usize, end: usize };
     pub fn init(allocator: std.mem.Allocator) Model {
         return .{ .allocator = allocator };
@@ -29,6 +31,7 @@ pub const Model = struct {
         self.recompute();
     }
     pub fn setQuery(self: *Model, text: []const u8) !void {
+        self.external_counts = null;
         self.query.clearRetainingCapacity();
         try self.query.appendSlice(self.allocator, text);
         self.current = 0;
@@ -53,9 +56,13 @@ pub const Model = struct {
         if (self.matches.items.len > 0) self.current = if (self.current == 0) self.matches.items.len - 1 else self.current - 1;
     }
     pub fn count(self: *const Model) usize {
+        if (self.external_counts) |ext| return ext.count;
         return self.matches.items.len;
     }
     pub fn currentIndex(self: *const Model) ?usize {
+        if (self.external_counts) |ext| {
+            return if (ext.count > 0 and ext.active > 0) @min(ext.active, ext.count) - 1 else null;
+        }
         return if (self.matches.items.len == 0) null else self.current;
     }
     pub fn match(self: *const Model, index: usize) ?Match {
@@ -63,6 +70,7 @@ pub const Model = struct {
     }
     pub fn close(self: *Model) void {
         self.open = false;
+        self.external_counts = null;
     }
 };
 
@@ -272,4 +280,18 @@ test "search model finds and cycles matches" {
     try std.testing.expectEqual(@as(usize, 1), m.currentIndex().?);
     m.previous();
     try std.testing.expectEqual(@as(usize, 0), m.currentIndex().?);
+
+    m.external_counts = .{ .count = 5, .active = 2 };
+    try std.testing.expectEqual(@as(usize, 5), m.count());
+    try std.testing.expectEqual(@as(?usize, 1), m.currentIndex());
+    m.external_counts = .{ .count = 0, .active = 0 };
+    try std.testing.expectEqual(@as(usize, 0), m.count());
+    try std.testing.expectEqual(@as(?usize, null), m.currentIndex());
+    m.external_counts = .{ .count = 3, .active = 1 };
+    try m.setQuery("a");
+    try std.testing.expectEqual(@as(?Model.ExternalCounts, null), m.external_counts);
+    try std.testing.expectEqual(@as(usize, 3), m.count());
+    m.external_counts = .{ .count = 4, .active = 3 };
+    m.close();
+    try std.testing.expectEqual(@as(?Model.ExternalCounts, null), m.external_counts);
 }

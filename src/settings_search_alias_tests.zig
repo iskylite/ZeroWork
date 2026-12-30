@@ -3,6 +3,7 @@ const ui = @import("ui");
 const view = @import("config/settings_content_view.zig");
 const Controller = @import("config/settings_controller.zig").Controller;
 const schema = @import("config/settings_schema.zig");
+const pages_mod = @import("config/settings_pages.zig");
 const a = std.testing.allocator;
 
 fn changed(_: *anyopaque) void {}
@@ -51,8 +52,8 @@ test "settings search schema aliases mount their actual appearance section and c
         .{ .query = "font_size", .section = "font", .control = "settings.field.font_size" },
         .{ .query = "font_weight", .section = "font", .control = "settings.field.font_weight" },
         .{ .query = "line_height", .section = "font", .control = "settings.field.line_height" },
-        .{ .query = "cursor_style", .section = "font", .control = "settings.field.cursor_style" },
-        .{ .query = "sidebar_collapsed", .section = "aids", .control = "settings.toggle.sidebar_collapsed" },
+        .{ .query = "cursor_style", .section = "aids", .control = "settings.field.cursor_style" },
+        .{ .query = "sidebar_collapsed", .section = "surface", .control = "settings.toggle.sidebar_collapsed" },
         .{ .query = "timestamp_gutter", .section = "aids", .control = "settings.toggle.timestamp_gutter" },
         .{ .query = "command_info", .section = "aids", .control = "settings.toggle.command_info" },
         .{ .query = "input_line_highlight", .section = "aids", .control = "settings.toggle.input_line_highlight" },
@@ -67,9 +68,9 @@ test "settings search schema aliases mount their actual appearance section and c
     for (cases) |case| {
         var f = try Fixture.init();
         defer f.deinit();
-        f.controller.model.selectPage(3);
+        f.controller.model.selectPage(pages_mod.ssh_index);
         try f.controller.setSearch(case.query);
-        try std.testing.expectEqual(@as(usize, 3), f.controller.model.page_index);
+        try std.testing.expectEqual(pages_mod.ssh_index, f.controller.model.page_index);
         const mounted = try f.mount();
         var buffer: [80]u8 = undefined;
         const id = try std.fmt.bufPrint(&buffer, "settings.appearance.{s}", .{case.section});
@@ -87,7 +88,7 @@ test "settings search schema aliases mount their actual appearance section and c
 test "settings search aliases preserve invalid raw draft and original category on clear" {
     var f = try Fixture.init();
     defer f.deinit();
-    f.controller.model.selectPage(4);
+    f.controller.model.selectPage(pages_mod.transfer_index);
     try std.testing.expectError(error.OutOfRange, f.controller.editRaw("ui", "font_size", "97"));
     const folds = f.controller.folded_sections;
     try f.controller.setSearch("font_size");
@@ -97,14 +98,14 @@ test "settings search aliases preserve invalid raw draft and original category o
     try std.testing.expect(byId(mounted.root, "settings.field.font_family") == null);
     try std.testing.expect(byId(mounted.root, "settings.field.font_weight") == null);
     try std.testing.expect(byId(mounted.root, "settings.field.line_height") == null);
-    try std.testing.expect(byId(mounted.root, "settings.field.cursor_style") != null);
+    try std.testing.expect(byId(mounted.root, "settings.field.cursor_style") == null);
     try std.testing.expect(byId(mounted.root, "settings.font.preview") != null);
     const raw = f.controller.raw_fields[schema.find("ui", "font_size").?];
     try std.testing.expectEqualStrings("97", raw.input.?);
     try std.testing.expect(raw.problem != null);
     try std.testing.expect(!f.controller.canSave());
     try f.controller.setSearch("");
-    try std.testing.expectEqual(@as(usize, 4), f.controller.model.page_index);
+    try std.testing.expectEqual(pages_mod.transfer_index, f.controller.model.page_index);
     try std.testing.expectEqual(folds, f.controller.folded_sections);
     try std.testing.expectEqualStrings("97", f.controller.raw_fields[schema.find("ui", "font_size").?].input.?);
 }
@@ -143,7 +144,9 @@ test "settings search every scalar schema key keeps its own category and mounts 
         const mounted = try f.mount();
         var buffer: [96]u8 = undefined;
         // 外观主题（0）与终端配置（1）共用同一套外观字段标识。
-        const id = if (expected_page <= 1) blk: {
+        const id = if (expected_page == pages_mod.notes_index)
+            try std.fmt.bufPrint(&buffer, "settings.notes.field.{s}", .{entry.key})
+        else if (expected_page >= pages_mod.interface_index and expected_page <= pages_mod.terminal_index) blk: {
             if (std.mem.eql(u8, entry.key, "theme")) break :blk "settings.theme.current";
             if (std.mem.eql(u8, entry.key, "minimum_contrast")) break :blk "settings.toggle.minimum_contrast";
             if (std.mem.eql(u8, entry.key, "path") or std.mem.eql(u8, entry.key, "source")) break :blk "settings.background.filename";

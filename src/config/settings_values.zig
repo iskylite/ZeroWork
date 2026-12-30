@@ -37,6 +37,7 @@ pub fn writeConfig(value: *config.Config, section: []const u8, key: []const u8, 
         if (std.mem.eql(u8, section, "ssh") and std.mem.eql(u8, key, "socks_bind") and !config.validBind(next.text)) return error.InvalidValue;
         if (std.mem.eql(u8, section, "transfer") and std.mem.eql(u8, key, "conflict_policy") and !std.mem.eql(u8, next.text, "ask")) return error.InvalidValue;
         if (std.mem.eql(u8, section, "notify") and std.mem.eql(u8, key, "quiet_hours") and !config.validQuietHours(next.text)) return error.InvalidValue;
+        if (std.mem.eql(u8, section, "notes") and (std.mem.eql(u8, key, "font_family") or std.mem.eql(u8, key, "code_font_family")) and !config.validNotesFontFamily(next.text)) return error.InvalidValue;
         if (std.mem.eql(u8, section, "log") and std.mem.eql(u8, key, "export_format") and !std.mem.eql(u8, next.text, "txt") and !std.mem.eql(u8, next.text, "cast") and !std.mem.eql(u8, next.text, "txt_cast")) return error.InvalidValue;
     }
     if (std.mem.eql(u8, section, "updates") and std.mem.eql(u8, key, "auto_check")) return setBool(&value.updates.auto_check, next);
@@ -163,6 +164,20 @@ pub fn writeConfig(value: *config.Config, section: []const u8, key: []const u8, 
         if (std.mem.eql(u8, key, "position")) return setEnum(config.NotificationPosition, &value.notify.position, next);
         if (std.mem.eql(u8, key, "tab_dot")) return setBool(&value.notify.tab_dot, next);
         if (std.mem.eql(u8, key, "quiet_hours")) return setText(&value.notify.quiet_hours, next);
+    }
+    if (std.mem.eql(u8, section, "notes")) {
+        if (std.mem.eql(u8, key, "font_family")) return setText(&value.notes.font_family, next);
+        if (std.mem.eql(u8, key, "font_size")) return setUnsigned(&value.notes.font_size, next, 12, 24);
+        if (std.mem.eql(u8, key, "line_height")) return setDecimal(&value.notes.line_height, next, 1.4, 2.2);
+        if (std.mem.eql(u8, key, "code_font_sync_terminal")) return setBool(&value.notes.code_font_sync_terminal, next);
+        if (std.mem.eql(u8, key, "code_font_family")) return setText(&value.notes.code_font_family, next);
+        if (std.mem.eql(u8, key, "code_font_size")) return setUnsigned(&value.notes.code_font_size, next, 11, 20);
+        if (std.mem.eql(u8, key, "page_width")) return setEnum(config.NotesPageWidth, &value.notes.page_width, next);
+        if (std.mem.eql(u8, key, "page_width_px")) return setUnsigned(&value.notes.page_width_px, next, 600, 1600);
+        if (std.mem.eql(u8, key, "heading_numbering")) return setBool(&value.notes.heading_numbering, next);
+        if (std.mem.eql(u8, key, "toc_mode")) return setEnum(config.NotesTocMode, &value.notes.toc_mode, next);
+        if (std.mem.eql(u8, key, "code_wrap")) return setBool(&value.notes.code_wrap, next);
+        if (std.mem.eql(u8, key, "default_mode")) return setEnum(config.NotesDefaultMode, &value.notes.default_mode, next);
     }
     return error.UnknownKey;
 }
@@ -321,6 +336,20 @@ pub fn read(value: config.Config, section: []const u8, key: []const u8) ?Value {
         if (std.mem.eql(u8, key, "tab_dot")) return .{ .boolean = value.notify.tab_dot };
         if (std.mem.eql(u8, key, "quiet_hours")) return .{ .text = value.notify.quiet_hours };
     }
+    if (std.mem.eql(u8, section, "notes")) {
+        if (std.mem.eql(u8, key, "font_family")) return .{ .text = value.notes.font_family };
+        if (std.mem.eql(u8, key, "font_size")) return .{ .unsigned = value.notes.font_size };
+        if (std.mem.eql(u8, key, "line_height")) return .{ .decimal = value.notes.line_height };
+        if (std.mem.eql(u8, key, "code_font_sync_terminal")) return .{ .boolean = value.notes.code_font_sync_terminal };
+        if (std.mem.eql(u8, key, "code_font_family")) return .{ .text = value.notes.code_font_family };
+        if (std.mem.eql(u8, key, "code_font_size")) return .{ .unsigned = value.notes.code_font_size };
+        if (std.mem.eql(u8, key, "page_width")) return .{ .text = @tagName(value.notes.page_width) };
+        if (std.mem.eql(u8, key, "page_width_px")) return .{ .unsigned = value.notes.page_width_px };
+        if (std.mem.eql(u8, key, "heading_numbering")) return .{ .boolean = value.notes.heading_numbering };
+        if (std.mem.eql(u8, key, "toc_mode")) return .{ .text = @tagName(value.notes.toc_mode) };
+        if (std.mem.eql(u8, key, "code_wrap")) return .{ .boolean = value.notes.code_wrap };
+        if (std.mem.eql(u8, key, "default_mode")) return .{ .text = @tagName(value.notes.default_mode) };
+    }
     return null;
 }
 
@@ -416,4 +445,43 @@ test "AI step aggregation settings edit and read the persisted display mode" {
     try std.testing.expectEqualStrings("expanded", read(value, "ai", "step_display").?.text);
     try std.testing.expectEqual(config.StepDisplay.expanded, value.ai.step_display);
     try std.testing.expectError(error.InvalidValue, writeConfig(&value, "ai", "step_display", .{ .text = "other" }));
+}
+
+test "notes settings validate ranges, enums, font safety, and expose reads" {
+    var value: config.Config = .{};
+    try std.testing.expectEqualStrings("wide", read(value, "notes", "page_width").?.text);
+    try writeConfig(&value, "notes", "font_family", .{ .text = "Songti SC" });
+    try writeConfig(&value, "notes", "font_size", .{ .unsigned = 18 });
+    try writeConfig(&value, "notes", "line_height", .{ .decimal = 1.95 });
+    try writeConfig(&value, "notes", "code_font_sync_terminal", .{ .boolean = false });
+    try writeConfig(&value, "notes", "code_font_family", .{ .text = "Fira Code" });
+    try writeConfig(&value, "notes", "code_font_size", .{ .unsigned = 15 });
+    try writeConfig(&value, "notes", "page_width", .{ .text = "custom" });
+    try writeConfig(&value, "notes", "page_width_px", .{ .unsigned = 1040 });
+    try writeConfig(&value, "notes", "heading_numbering", .{ .boolean = false });
+    try writeConfig(&value, "notes", "toc_mode", .{ .text = "pinned" });
+    try writeConfig(&value, "notes", "code_wrap", .{ .boolean = true });
+    try writeConfig(&value, "notes", "default_mode", .{ .text = "source" });
+
+    try std.testing.expectEqualStrings("Songti SC", read(value, "notes", "font_family").?.text);
+    try std.testing.expectEqual(@as(u32, 18), read(value, "notes", "font_size").?.unsigned);
+    try std.testing.expectApproxEqAbs(@as(f32, 1.95), read(value, "notes", "line_height").?.decimal, 0.001);
+    try std.testing.expect(!read(value, "notes", "code_font_sync_terminal").?.boolean);
+    try std.testing.expectEqualStrings("Fira Code", read(value, "notes", "code_font_family").?.text);
+    try std.testing.expectEqual(@as(u32, 15), read(value, "notes", "code_font_size").?.unsigned);
+    try std.testing.expectEqualStrings("custom", read(value, "notes", "page_width").?.text);
+    try std.testing.expectEqual(@as(u32, 1040), read(value, "notes", "page_width_px").?.unsigned);
+    try std.testing.expect(!read(value, "notes", "heading_numbering").?.boolean);
+    try std.testing.expectEqualStrings("pinned", read(value, "notes", "toc_mode").?.text);
+    try std.testing.expect(read(value, "notes", "code_wrap").?.boolean);
+    try std.testing.expectEqualStrings("source", read(value, "notes", "default_mode").?.text);
+
+    try std.testing.expectError(error.InvalidValue, writeConfig(&value, "notes", "font_family", .{ .text = "Bad;font" }));
+    try std.testing.expectError(error.OutOfRange, writeConfig(&value, "notes", "font_size", .{ .unsigned = 11 }));
+    try std.testing.expectError(error.OutOfRange, writeConfig(&value, "notes", "line_height", .{ .decimal = 2.5 }));
+    try std.testing.expectError(error.OutOfRange, writeConfig(&value, "notes", "code_font_size", .{ .unsigned = 21 }));
+    try std.testing.expectError(error.OutOfRange, writeConfig(&value, "notes", "page_width_px", .{ .unsigned = 1700 }));
+    try std.testing.expectError(error.InvalidValue, writeConfig(&value, "notes", "page_width", .{ .text = "huge" }));
+    try std.testing.expectError(error.InvalidValue, writeConfig(&value, "notes", "toc_mode", .{ .text = "float" }));
+    try std.testing.expectError(error.InvalidValue, writeConfig(&value, "notes", "default_mode", .{ .text = "preview" }));
 }

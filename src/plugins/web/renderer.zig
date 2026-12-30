@@ -23,6 +23,7 @@ const BookmarkControl = struct {
     full_title: *ui.Signal([]const u8),
     style: *ui.Signal(ui.BoxStyle),
     width: f32 = 0,
+    chip_width: f32 = 76,
     strip: bool,
     blank_chip: bool = false,
 
@@ -206,6 +207,11 @@ const View = struct {
     snapshot: ?api.Snapshot = null,
     saved_bookmarks: ?config.Decoded = null,
     saved_revision: u64 = 0,
+    last_state_revision: u64 = 0,
+    last_projected_saved_revision: u64 = 0,
+    last_bookmark_bar_visible: bool = false,
+    last_toolbar_width: f32 = -1,
+    last_theme_version: u32 = std.math.maxInt(u32),
     strip_width: f32 = -1,
     list_height: f32 = -1,
     strip_total: f32 = 0,
@@ -244,7 +250,44 @@ const View = struct {
         }
         const rect = self.document.globalRect();
         if (rect.w <= 0 or rect.h <= 0) return .done;
+        const freshly_attached = self.token == null;
         if (self.token == null) self.token = self.page.attach() catch return .done;
+        if (self.request.web_bookmarks) |facade| self.refreshSavedBookmarks(facade) catch {};
+        const rev = self.page.revision() catch 0;
+        const toolbar_width = self.toolbar.globalRect().w;
+        const theme_version = self.request.cx.theme_version;
+        const active_loading = if (self.snapshot) |snap|
+            snap.path == .connecting or snap.loading or (snap.pending_url != null and snap.page == .blank) or
+                (snap.path == .disconnected and snap.reset_warning == .needs_display)
+        else
+            true;
+        const needs_full_refresh = freshly_attached or self.snapshot == null or rev == 0 or
+            rev != self.last_state_revision or
+            self.saved_revision != self.last_projected_saved_revision or
+            self.bookmark_bar_visible != self.last_bookmark_bar_visible or
+            toolbar_width != self.last_toolbar_width or
+            theme_version != self.last_theme_version or
+            self.focus_address_pending or self.focus_edit_pending or
+            self.route_open.peek() or active_loading;
+        if (!needs_full_refresh) {
+            if (self.snapshot) |*state| {
+                const connection_down = state.path == .disconnected;
+                const visible = !connection_down and (state.page == .displayed or (state.page == .loading and state.current_url != null));
+                if (self.token) |token| {
+                    if (self.page.surfaceBinding(token) catch null) |binding| {
+                        if (self.request.web_surface) |facade| {
+                            facade.sync(binding.surface, binding.binding, self.document, visible) catch {};
+                        }
+                    }
+                }
+            }
+            return .done;
+        }
+        self.last_state_revision = rev;
+        self.last_projected_saved_revision = self.saved_revision;
+        self.last_bookmark_bar_visible = self.bookmark_bar_visible;
+        self.last_toolbar_width = toolbar_width;
+        self.last_theme_version = theme_version;
         const status_changed = self.refresh() catch return .done;
         const tabs_changed = self.projectTabs();
         const bookmarks_changed = self.projectBookmarks();
@@ -254,7 +297,6 @@ const View = struct {
 
     fn refresh(self: *View) !bool {
         const cx = self.request.cx;
-        if (self.request.web_bookmarks) |facade| self.refreshSavedBookmarks(facade) catch {};
         const next = try self.page.snapshot(cx.allocator);
         if (self.snapshot) |*old| old.deinit();
         self.snapshot = next;
@@ -549,7 +591,9 @@ const View = struct {
             show(chip.wrapper, item != null);
             if (item) |entry| {
                 if (!std.mem.eql(u8, strip.full_title.peek(), entry.title)) {
-                    strip.width = std.math.clamp(@ceil(cx.text.measureTextWidth(entry.title, 12, 500, false)) + 16, S.bookmark_min, S.bookmark_max);
+                    const measured = @ceil(cx.text.measureTextWidth(entry.title, 12, 500, false));
+                    strip.width = std.math.clamp(measured + 16, S.bookmark_min, S.bookmark_max);
+                    chip.chip_width = @min(160, @max(76, measured + 20));
                     strip.full_title.set(entry.title);
                     menu.full_title.set(entry.title);
                     menu.label.set(entry.title);
@@ -560,7 +604,7 @@ const View = struct {
                 }
                 total += strip.width + if (index == 0) @as(f32, 0) else S.bookmark_gap;
                 strip.style.set(S.bookmark(strip.width, if (current) |active| active.id.eql(entry.id) else false));
-                chip.style.set(S.bookmark(@min(160, @max(76, @ceil(cx.text.measureTextWidth(entry.title, 12, 500, false)) + 20)), false));
+                chip.style.set(S.bookmark(chip.chip_width, false));
             }
         }
         self.strip_total = total;
@@ -619,11 +663,14 @@ const View = struct {
 
     fn scrollTo(self: *View, offset: f32) void {
         const state = self.scroll.state;
-        state.scroll_x = std.math.clamp(offset, 0, @max(0, self.strip_total - self.strip_width));
+        const max_scroll = @max(0, self.strip_total - self.strip_width);
+        state.scroll_x = std.math.clamp(offset, 0, max_scroll);
         state.bonus_x = 0;
         state.bounce_active_x = false;
         self.scroll.content.style.translate_x = state.contentTranslateX();
         self.scroll.content.markCompositePropDirty();
+        self.left_disabled.set(state.scroll_x <= 0.5);
+        self.right_disabled.set(state.scroll_x >= max_scroll - 0.5);
         self.request.cx.requestRedraw();
     }
 

@@ -502,6 +502,13 @@ pub const App = struct {
     /// (0 = none). Gates the frame decision itself: animations keep asking
     /// for frames and must not bypass the backoff.
     surface_retry_at_ns: i128 = 0,
+    /// Throttled CPU-only layout tick while occluded/minimized so background
+    /// afterLayout hooks (transfers, AI, workspace polls) keep making progress
+    /// without spinning GPU frames or DisplayLink.
+    occluded_poll_next_ns: i128 = 0,
+    /// Set when a redraw/scene change was observed while occluded so the first
+    /// visible frame always repaints even if layout was already flushed.
+    pending_occluded_paint: bool = false,
     /// Consecutive idle (want=false) count; stop link when threshold hit (dampen clean/dirty
     /// jitter).
     idle_streak: u8 = 0,
@@ -530,6 +537,9 @@ pub const App = struct {
 
     /// live-resize sync render guard (setFrameSize callback may nest).
     in_live_resize_render: bool = false,
+    base_clear_color: ClearColor = .{ .r = 1.0, .g = 1.0, .b = 1.0, .a = 1.0 },
+    window_vibrancy: bool = false,
+    window_vibrancy_dark: bool = false,
     /// ZENIT_DEBUG_JANK: time of last consecutive render frame (multi-window loop, see jankProbe).
     debug_jank_prev: ?@import("zenit_time").Instant = null,
 
@@ -618,6 +628,9 @@ pub const App = struct {
         app.caret_last_flip_ns = 0;
         app.caret_quiet_since_ns = null;
         app.in_live_resize_render = false;
+        app.base_clear_color = config.clear_color;
+        app.window_vibrancy = false;
+        app.window_vibrancy_dark = false;
         app.debug_jank_prev = null;
 
         // Rollback: ZENIT_FRAME_PACING=poll forces legacy polling pacing, one-line env rollback.
@@ -726,7 +739,7 @@ pub const App = struct {
         const drawable = app.win.getDrawableSize();
         app.current_drawable_w = drawable[0];
         app.current_drawable_h = drawable[1];
-        try app.surface.configure(allocator, app.devicePtr(), surfaceConfigFor(drawable[0], drawable[1]));
+        try app.surface.configure(allocator, app.devicePtr(), app.surfaceConfigFor(drawable[0], drawable[1]));
 
         // AppRenderer
         app.renderer = try allocator.create(AppRenderer);
@@ -951,6 +964,21 @@ pub const App = struct {
     /// accessibility name). WindowConfig.title only sets the initial one.
     pub fn setTitle(self: *App, title: [:0]const u8) void {
         self.win.setTitle(title);
+    }
+
+    pub fn setWindowVibrancy(self: *App, enabled: bool, dark: bool) void {
+        if (comptime builtin.os.tag != .macos) return;
+        if (self.window_vibrancy == enabled and (!enabled or self.window_vibrancy_dark == dark)) return;
+        const mode_changed = self.window_vibrancy != enabled;
+        self.win.setWindowVibrancy(enabled, dark);
+        self.window_vibrancy = enabled;
+        self.window_vibrancy_dark = dark;
+        self.renderer.config.clear_color = if (enabled) .{ .r = 0, .g = 0, .b = 0, .a = 0 } else self.base_clear_color;
+        if (mode_changed) {
+            self.exitCaretFlip();
+            self.surface.configure(self.allocator, self.devicePtr(), self.surfaceConfigFor(self.current_drawable_w, self.current_drawable_h)) catch {};
+        }
+        self.cx.needs_redraw = true;
     }
 
     /// The GPU renderer behind this window (also available on Windows builds
@@ -1464,6 +1492,33 @@ pub const App = struct {
     fn shouldRenderAutomaticFrame(self: *App, forced: bool) bool {
         self.caret_tick_only = false;
         if (comptime test_harness.enabled) if (self.caret_test_hold) return false;
+        if (!forced and !self.renderer.recording_active and !test_harness.enabled) {
+            if (comptime @hasDecl(Window, "shouldRender")) {
+                if (!self.win.shouldRender()) {
+                    if (self.config.frame_pacing == .display_link) self.syncDisplayLink(false);
+                    if (self.cx.needs_redraw or self.cx.hasPendingSceneWork()) self.pending_occluded_paint = true;
+                    const now = @import("zenit_time").monotonicTimestamp(self.cx.io);
+                    if (now >= self.occluded_poll_next_ns) {
+                        const due = if (self.cx.nextWakeDelayNs()) |delay| delay == 0 else false;
+                        const layout_dirty = if (self.cx.root) |r|
+                            r.frame_state.state_bits.dirty.core.layout or r.frame_state.state_bits.dirty.core.subtree_layout
+                        else
+                            false;
+                        if (self.cx.needs_redraw or due or layout_dirty) {
+                            _ = self.cx.processScheduledRedraw();
+                            self.cx.needs_redraw = false;
+                            self.cx.layout();
+                            self.occluded_poll_next_ns = now + 100 * std.time.ns_per_ms;
+                        }
+                    }
+                    return false;
+                }
+                if (self.pending_occluded_paint) {
+                    self.pending_occluded_paint = false;
+                    self.cx.needs_redraw = true;
+                }
+            }
+        }
         // Preparation can enqueue CPU cleanup (retired payloads/node frees). Drain it
         // before deciding to exit; a task that changes UI still sets needs_redraw/dirty.
         if (self.caret_flipping or self.caret_quiet_since_ns != null) _ = self.drainDeferredTimed();
@@ -1672,6 +1727,18 @@ pub const App = struct {
         }
         self.caret_flipping = false;
         self.caret_quiet_since_ns = null;
+    }
+
+    /// L8 memory-pressure hook: discard transient shaping/width/CoreText and idle Cx buffers.
+    pub fn trimMemoryCaches(self: *App) void {
+        self.renderer.text_renderer.trimCaches();
+        _ = self.cx.trimIdleRenderCapacitySilent(64 * 1024);
+        if (comptime builtin.os.tag == .macos) {
+            const ext = struct {
+                extern fn coretext_trim_caches() void;
+            };
+            ext.coretext_trim_caches();
+        }
     }
 
     fn clearCaretPatch(self: *App) void {
@@ -1949,7 +2016,7 @@ pub const App = struct {
     /// framebufferOnly drawable is illegal for both (Metal validation: "sourceTexture must not be
     /// framebufferOnly texture", missing ShaderRead), and only happens to work with validation
     /// disabled. test-mode e2e screenshots also need CPU readback. Matches Windows render.
-    fn surfaceConfigFor(width: u32, height: u32) gpu.Backend.SurfaceConfiguration {
+    fn surfaceConfigFor(self: *const App, width: u32, height: u32) gpu.Backend.SurfaceConfiguration {
         return .{
             // Not _sRGB: blend in sRGB-encoded values (matches AppKit, docs/SRGB_BLENDING_PLAN.md);
             // layer colorspace set explicitly to sRGB in window_bridge.
@@ -1958,7 +2025,7 @@ pub const App = struct {
             .height = height,
             .usage = .color_target_and_read,
             .present_mode = .fifo,
-            .alpha_mode = .fully_opaque,
+            .alpha_mode = if (comptime builtin.os.tag == .macos) (if (self.window_vibrancy) .premultiplied else .fully_opaque) else .fully_opaque,
             .maximum_frame_latency = 2,
         };
     }
@@ -1983,7 +2050,7 @@ pub const App = struct {
             self.exitCaretFlip();
             self.current_drawable_w = new_drawable[0];
             self.current_drawable_h = new_drawable[1];
-            try self.surface.configure(self.allocator, self.devicePtr(), surfaceConfigFor(self.current_drawable_w, self.current_drawable_h));
+            try self.surface.configure(self.allocator, self.devicePtr(), self.surfaceConfigFor(self.current_drawable_w, self.current_drawable_h));
             // Drawable size/DPI change must redraw, else pure DPI switch only reconfigs surface,
             // screen corrupts.
             self.cx.needs_redraw = true;
@@ -2589,11 +2656,42 @@ pub const MultiWindowApp = struct {
         self.applyPendingCloses();
     }
 
+    pub fn computeIdleTimeoutMs(self: *MultiWindowApp) u32 {
+        var timeout_ms: u32 = self.config.pump_timeout_ms;
+        var any = false;
+        for (self.windows.items) |*managed| {
+            if (managed.nativeClosing()) continue;
+            const app = managed.app;
+            if (app.native_close_pending or app.should_quit) continue;
+            if (managed.force_frame or app.renderer.recording_active) return 0;
+            const occluded = if (!test_harness.enabled and @hasDecl(Window, "shouldRender")) !app.win.shouldRender() else false;
+            if (occluded) {
+                // Occluded windows never draw GPU frames, but keep a bounded
+                // 100ms wakeup when layout/timer background hooks have pending work.
+                const layout_dirty = if (app.cx.root) |r|
+                    r.frame_state.state_bits.dirty.core.layout or r.frame_state.state_bits.dirty.core.subtree_layout
+                else
+                    false;
+                const has_bg_work = app.cx.needs_redraw or app.cx.nextWakeDelayNs() != null or layout_dirty;
+                if (has_bg_work) timeout_ms = @min(timeout_ms, 100);
+                any = true;
+                continue;
+            }
+            if (app.config.frame_pacing != .display_link) {
+                timeout_ms = @min(timeout_ms, app.config.pump_timeout_ms);
+            }
+            timeout_ms = @min(timeout_ms, app.computeIdleTimeoutMs());
+            any = true;
+        }
+        return if (any) timeout_ms else self.config.pump_timeout_ms;
+    }
+
     pub fn tick(self: *MultiWindowApp) !bool {
         if (self.execution_depth != 0 or self.tearing_down or self.hasActiveCalls()) return error.ReentrantWindowLoop;
         const pool = AutoreleasePool.push();
         defer pool.pop();
-        if (!try self.pump(self.config.pump_timeout_ms)) return false;
+        const effective_timeout = if (self.config.pump_timeout_ms > 0) self.computeIdleTimeoutMs() else 0;
+        if (!try self.pump(effective_timeout)) return false;
         // MultiWindowApp owns the event loop just like App.run(). Drain the
         // process-global Harness queue exactly once after platform events so
         // DevTools and other auxiliary-window apps remain automatable.

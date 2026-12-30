@@ -278,6 +278,10 @@ pub const DisplayItem = struct {
     icon_rep_size: u8 = 0,
     /// icon_rep: snap the quad to device pixels (static icon)
     icon_snap: bool = true,
+    /// icon_rep: encoded background luma byte for linear-light coverage correction
+    icon_background_luma: ?u8 = null,
+    icon_background_color: RGBA = .{},
+    icon_background_display_p3: bool = false,
     /// image_quad: tint color (parallel to icon_tint; separate to avoid ambiguity)
     image_tint: RGBA = .{ .r = 255, .g = 255, .b = 255, .a = 255 },
     /// image_quad: corner_radius (differs from radii, image_quad union field is single f32)

@@ -108,11 +108,15 @@ const IntrinsicCacheEntry = struct {
     value: f32,
     /// content_version at write time; hit requires current version match
     content_version: u32,
+    /// Intra-pass epoch: allows O(1) reuse within the same sizing pass even on
+    /// dirty subtrees without stale cross-pass leaks.
+    pass_epoch: u64 = 0,
 };
 
 var g_intrinsic_cache: std.AutoHashMapUnmanaged(u64, IntrinsicCacheEntry) = .{};
 var g_intrinsic_cache_refcount: u32 = 0;
 var g_intrinsic_cache_allocator: Allocator = undefined;
+var g_layout_pass_epoch: u64 = 1;
 
 /// A destroyed node can never hit this memo again; remove both axis keys.
 pub fn forgetIntrinsicCache(world_id: u16, node_id: u32) void {
@@ -134,12 +138,14 @@ fn intrinsicCacheKey(world_id: u16, node_id: u32, is_main_row: bool) u64 {
         (if (is_main_row) @as(u64, 1) else 0);
 }
 
-fn intrinsicCacheLookup(node: *const Node, is_main_row: bool) ?f32 {
+fn intrinsicCacheLookup(node: *const Node, is_main_row: bool, subtree_dirty: bool) ?f32 {
     if (g_intrinsic_cache_refcount == 0) return null;
     const key = intrinsicCacheKey(node.world_id, node.id, is_main_row);
     if (g_intrinsic_cache.get(key)) |entry| {
         if (entry.content_version == node.meta.per_frame.caches.versions.content) {
-            return entry.value;
+            if (!subtree_dirty or entry.pass_epoch == g_layout_pass_epoch) {
+                return entry.value;
+            }
         }
     }
     return null;
@@ -153,6 +159,7 @@ fn intrinsicCacheStore(node: *const Node, is_main_row: bool, value: f32) void {
     g_intrinsic_cache.put(g_intrinsic_cache_allocator, key, .{
         .value = value,
         .content_version = node.meta.per_frame.caches.versions.content,
+        .pass_epoch = g_layout_pass_epoch,
     }) catch {};
 }
 
@@ -596,15 +603,12 @@ test "shapeViaPipeline prefers the authoritative drawn-width callback" {
 /// Calculate node intrinsic size (fit mode). Text nodes return text estimate,
 /// container nodes recursively sum children.
 fn calcIntrinsicSize(node: *Node, comptime is_main_row: bool) f32 {
-    // Subtree layout dirty -> offspring size may changed, but node
-    // content_version doesn't track offspring change; cache entry can't see;
-    // must bypass cache to recalc (fix stale intrinsic layout bug).
+    // Subtree layout dirty -> offspring size may have changed across passes;
+    // within the SAME sizing pass (matching g_layout_pass_epoch), memoize so
+    // nested containers don't blow up exponentially.
     const subtree_dirty = node.frame_state.state_bits.dirty.core.layout or
         node.frame_state.state_bits.dirty.core.subtree_layout;
-    // Cache lookup (by node.id + content_version)
-    if (!subtree_dirty) {
-        if (intrinsicCacheLookup(node, is_main_row)) |cached| return cached;
-    }
+    if (intrinsicCacheLookup(node, is_main_row, subtree_dirty)) |cached| return cached;
 
     if (!enterLayoutRecursion()) return 0;
     defer leaveLayoutRecursion();
@@ -956,10 +960,15 @@ pub fn layoutNode(node: *Node, available: Size, ctx: LayoutContext) void {
         std.debug.assert(node.style.width != .fit and node.style.height != .fit);
     }
 
+    // Advance intra-pass epoch on each layoutNode entry so post-wrap text
+    // measurement updates never reuse a pre-wrap dirty intrinsic cache entry.
+    g_layout_pass_epoch +%= 1;
+    if (g_layout_pass_epoch == 0) g_layout_pass_epoch = 1;
+
     // compute self-size only for root node; children's sizes are layoutChildren's responsibility
     if (node.parent == null) {
-        const intrinsic_w = calcIntrinsicSize(node, true);
-        const intrinsic_h = calcIntrinsicSize(node, false);
+        const intrinsic_w = if (node.style.width == .fit) calcIntrinsicSize(node, true) else 0;
+        const intrinsic_h = if (node.style.height == .fit) calcIntrinsicSize(node, false) else 0;
 
         node.setLayoutW(resolveSize(node.style.width, available.width, intrinsic_w));
         node.setLayoutH(resolveSize(node.style.height, available.height, intrinsic_h));

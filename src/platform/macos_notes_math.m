@@ -5,6 +5,7 @@
 #import <CoreText/CoreText.h>
 #import <Foundation/Foundation.h>
 #include <math.h>
+#include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -24,22 +25,64 @@ static bool zw_math_valid_rect(CGRect r) {
         r.size.width > 0 && r.size.height > 0;
 }
 
+typedef struct {
+    uint32_t key;
+    CTFontRef font;
+} ZwMathFontCacheEntry;
+
+static pthread_mutex_t zw_math_font_mutex = PTHREAD_MUTEX_INITIALIZER;
+static ZwMathFontCacheEntry zw_math_font_cache[32];
+static size_t zw_math_font_cache_len = 0;
+
 static CTFontRef zw_math_font(float px, uint8_t face) {
-    // Rely only on already installed system fonts; no bundled font license or
-    // hidden SDK dependency. Math identifiers use an ordinary system serif
-    // face where installed. Text follows the system UI face with normal
-    // CoreText language/emoji fallback.
-    if (face == 0 || face == 1) {
-        CTFontRef serif = CTFontCreateWithName(face == 1 ? CFSTR("TimesNewRomanPS-ItalicMT") : CFSTR("TimesNewRomanPSMT"), px, NULL);
-        if (serif) return serif;
+    // Cache system/serif CTFontRef by (quarter-pixel size, face) so formula
+    // layout does not recreate CoreText fonts on every symbol run.
+    uint32_t qpx = (uint32_t)llroundf(px * 4.0f);
+    if (qpx < 4) qpx = 4;
+    float qsize = (float)qpx * 0.25f;
+    uint32_t key = (qpx << 3) | (uint32_t)(face & 0x7);
+    pthread_mutex_lock(&zw_math_font_mutex);
+    for (size_t i = 0; i < zw_math_font_cache_len; ++i) {
+        if (zw_math_font_cache[i].key == key) {
+            CTFontRef hit = zw_math_font_cache[i].font;
+            CFRetain(hit);
+            pthread_mutex_unlock(&zw_math_font_mutex);
+            return hit;
+        }
     }
-    CTFontRef base = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, px, NULL);
-    if (!base) return NULL;
-    CTFontSymbolicTraits traits = face == 1 ? kCTFontItalicTrait : face == 3 ? kCTFontBoldTrait : 0;
-    if (!traits) return base;
-    CTFontRef styled = CTFontCreateCopyWithSymbolicTraits(base, px, NULL, traits, traits);
-    CFRelease(base);
-    return styled;
+    pthread_mutex_unlock(&zw_math_font_mutex);
+
+    CTFontRef created = NULL;
+    if (face == 0 || face == 1) {
+        created = CTFontCreateWithName(face == 1 ? CFSTR("TimesNewRomanPS-ItalicMT") : CFSTR("TimesNewRomanPSMT"), qsize, NULL);
+    }
+    if (!created) {
+        CTFontRef base = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, qsize, NULL);
+        if (!base) return NULL;
+        CTFontSymbolicTraits traits = face == 1 ? kCTFontItalicTrait : face == 3 ? kCTFontBoldTrait : 0;
+        if (!traits) {
+            created = base;
+        } else {
+            created = CTFontCreateCopyWithSymbolicTraits(base, qsize, NULL, traits, traits);
+            CFRelease(base);
+        }
+    }
+    if (!created) return NULL;
+
+    pthread_mutex_lock(&zw_math_font_mutex);
+    bool exists = false;
+    for (size_t i = 0; i < zw_math_font_cache_len; ++i) {
+        if (zw_math_font_cache[i].key == key) {
+            exists = true;
+            break;
+        }
+    }
+    if (!exists && zw_math_font_cache_len < 32) {
+        CFRetain(created);
+        zw_math_font_cache[zw_math_font_cache_len++] = (ZwMathFontCacheEntry){ .key = key, .font = created };
+    }
+    pthread_mutex_unlock(&zw_math_font_mutex);
+    return created;
 }
 
 void *zw_notes_math_run_create(const uint8_t *text, size_t len, float px, uint8_t face, ZwMathRunMetrics *out) {

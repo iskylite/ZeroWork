@@ -39,23 +39,303 @@ const sensitive_home_prefixes = [_][]const u8{
     ".kube",
     "Library/Keychains",
     ".config/gh",
+    ".config/gcloud",
+    ".azure",
     ".docker/config.json",
     ".netrc",
     ".npmrc",
     ".pypirc",
+    ".git-credentials",
+    ".cargo/credentials",
+    ".cargo/credentials.toml",
+    ".vault-token",
+    ".zsh_history",
+    ".bash_history",
+    "Library/Cookies",
+    "Library/Safari",
+    "Library/Messages",
+    "Library/Mail",
+    "Library/Application Support/Google/Chrome",
+    "Library/Application Support/Firefox",
+    "Library/Application Support/1Password",
+    "Library/Application Support/com.zerowork.app",
 };
 
-fn isSensitivePath(absolute: []const u8, home_opt: ?[]const u8) bool {
+const sensitive_system_prefixes = [_][]const u8{
+    "/Library/Keychains",
+    "/System/Library/Keychains",
+};
+
+fn pathMatchesPrefixIgnoreCase(path: []const u8, prefix: []const u8) bool {
+    if (std.ascii.eqlIgnoreCase(path, prefix)) return true;
+    return path.len > prefix.len and std.ascii.startsWithIgnoreCase(path, prefix) and path[prefix.len] == '/';
+}
+
+fn normalizeLexical(buf: *[std.Io.Dir.max_path_bytes]u8, input: []const u8) ?[]const u8 {
+    if (input.len == 0 or input[0] != '/') return null;
+    var segs: [256][]const u8 = undefined;
+    var seg_count: usize = 0;
+    var it = std.mem.splitScalar(u8, input, '/');
+    while (it.next()) |part| {
+        if (part.len == 0 or std.mem.eql(u8, part, ".")) continue;
+        if (std.mem.eql(u8, part, "..")) {
+            if (seg_count > 0) seg_count -= 1;
+            continue;
+        }
+        if (seg_count >= segs.len) return null;
+        segs[seg_count] = part;
+        seg_count += 1;
+    }
+    if (seg_count == 0) {
+        buf[0] = '/';
+        return buf[0..1];
+    }
+    var len: usize = 0;
+    for (segs[0..seg_count]) |seg| {
+        if (len + 1 + seg.len > buf.len) return null;
+        buf[len] = '/';
+        len += 1;
+        @memcpy(buf[len..][0..seg.len], seg);
+        len += seg.len;
+    }
+    return buf[0..len];
+}
+
+fn stripFirmlinkPrefix(path: []const u8) ?[]const u8 {
+    const firmlink = "/System/Volumes/Data";
+    if (std.ascii.eqlIgnoreCase(path, firmlink)) return "/";
+    if (path.len > firmlink.len and std.ascii.startsWithIgnoreCase(path, firmlink) and path[firmlink.len] == '/') {
+        return path[firmlink.len..];
+    }
+    return null;
+}
+
+fn isSensitiveNormalized(absolute: []const u8, home_opt: ?[]const u8) bool {
+    for (sensitive_system_prefixes) |sys_prefix| {
+        if (pathMatchesPrefixIgnoreCase(absolute, sys_prefix)) return true;
+    }
     const raw_home = home_opt orelse return false;
-    const home = std.mem.trimEnd(u8, raw_home, "/");
+    var home_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const home_norm = normalizeLexical(&home_buf, raw_home) orelse std.mem.trimEnd(u8, raw_home, "/");
+    const home = std.mem.trimEnd(u8, home_norm, "/");
     if (home.len == 0 or !std.fs.path.isAbsolute(home)) return false;
-    if (!std.mem.startsWith(u8, absolute, home)) return false;
-    const rest = absolute[home.len..];
-    if (rest.len < 2 or rest[0] != '/') return false;
-    const rel = rest[1..];
-    for (sensitive_home_prefixes) |prefix| {
-        if (std.mem.eql(u8, rel, prefix)) return true;
-        if (rel.len > prefix.len and std.mem.startsWith(u8, rel, prefix) and rel[prefix.len] == '/') return true;
+    const alt_home = stripFirmlinkPrefix(home);
+    const homes = [_]?[]const u8{ home, alt_home };
+    for (homes) |candidate_opt| {
+        const candidate = candidate_opt orelse continue;
+        if (candidate.len == 0) continue;
+        if (!std.ascii.startsWithIgnoreCase(absolute, candidate)) continue;
+        const rest = absolute[candidate.len..];
+        if (rest.len < 2 or rest[0] != '/') continue;
+        const rel = rest[1..];
+        for (sensitive_home_prefixes) |prefix| {
+            if (pathMatchesPrefixIgnoreCase(rel, prefix)) return true;
+        }
+    }
+    return false;
+}
+
+pub fn isSensitivePath(raw_absolute: []const u8, home_opt: ?[]const u8) bool {
+    var norm_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const absolute = if (raw_absolute.len > 0 and raw_absolute[0] == '/')
+        normalizeLexical(&norm_buf, raw_absolute) orelse return true
+    else
+        raw_absolute;
+    if (isSensitiveNormalized(absolute, home_opt)) return true;
+    if (stripFirmlinkPrefix(absolute)) |stripped| {
+        if (isSensitiveNormalized(stripped, home_opt)) return true;
+    }
+    return false;
+}
+
+fn readSymlinkTarget(path: []const u8, out_buf: *[std.Io.Dir.max_path_bytes]u8) ?[]const u8 {
+    var path_z: [std.Io.Dir.max_path_bytes + 1]u8 = undefined;
+    if (path.len == 0 or path.len >= path_z.len) return null;
+    @memcpy(path_z[0..path.len], path);
+    path_z[path.len] = 0;
+    const n = std.c.readlink(@ptrCast(&path_z), @ptrCast(out_buf), out_buf.len);
+    if (n <= 0) return null;
+    return out_buf[0..@intCast(n)];
+}
+
+fn joinTargetPath(link_path: []const u8, target: []const u8, out_buf: *[std.Io.Dir.max_path_bytes]u8) ?[]const u8 {
+    if (target.len == 0) return null;
+    if (target[0] == '/') {
+        if (target.len > out_buf.len) return null;
+        @memcpy(out_buf[0..target.len], target);
+        return out_buf[0..target.len];
+    }
+    const parent = std.fs.path.dirname(link_path) orelse "/";
+    const need_slash: usize = if (parent.len == 1 and parent[0] == '/') 0 else 1;
+    if (parent.len + need_slash + target.len > out_buf.len) return null;
+    @memcpy(out_buf[0..parent.len], parent);
+    if (need_slash == 1) out_buf[parent.len] = '/';
+    @memcpy(out_buf[parent.len + need_slash ..][0..target.len], target);
+    return out_buf[0 .. parent.len + need_slash + target.len];
+}
+
+fn isSensitiveRealPathDepth(raw_path: []const u8, home_opt: ?[]const u8, depth: u8) bool {
+    if (depth >= 8) return true;
+    var home_real_buf: [std.Io.Dir.max_path_bytes + 1]u8 = undefined;
+    const resolved_home: ?[]const u8 = if (home_opt) |h| blk: {
+        var hz: [std.Io.Dir.max_path_bytes + 1]u8 = undefined;
+        if (h.len > 0 and h.len < hz.len) {
+            @memcpy(hz[0..h.len], h);
+            hz[h.len] = 0;
+            if (std.c.realpath(@ptrCast(&hz), @ptrCast(&home_real_buf))) |rp| {
+                break :blk std.mem.span(rp);
+            }
+        }
+        break :blk h;
+    } else null;
+
+    if (isSensitivePath(raw_path, home_opt)) return true;
+    if (resolved_home != null and isSensitivePath(raw_path, resolved_home)) return true;
+
+    var path_z: [std.Io.Dir.max_path_bytes + 1]u8 = undefined;
+    var real_buf: [std.Io.Dir.max_path_bytes + 1]u8 = undefined;
+    if (raw_path.len > 0 and raw_path.len < path_z.len) {
+        @memcpy(path_z[0..raw_path.len], raw_path);
+        path_z[raw_path.len] = 0;
+        if (std.c.realpath(@ptrCast(&path_z), @ptrCast(&real_buf))) |rp| {
+            const real = std.mem.span(rp);
+            if (isSensitivePath(real, home_opt) or (resolved_home != null and isSensitivePath(real, resolved_home))) return true;
+            return false;
+        }
+        // Dangling symlink at leaf: follow its target so link -> ~/.ssh/new_file is rejected.
+        var link_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+        if (readSymlinkTarget(raw_path, &link_buf)) |target| {
+            var joined_link: [std.Io.Dir.max_path_bytes]u8 = undefined;
+            if (joinTargetPath(raw_path, target, &joined_link)) |next_path| {
+                return isSensitiveRealPathDepth(next_path, home_opt, depth + 1);
+            }
+            return true;
+        }
+        // Target may not exist yet (create/download): resolve nearest existing parent.
+        var split_end = raw_path.len;
+        while (std.mem.lastIndexOfScalar(u8, raw_path[0..split_end], '/')) |slash| {
+            const prefix = if (slash == 0) "/" else raw_path[0..slash];
+            const suffix = raw_path[slash..];
+            if (prefix.len < path_z.len) {
+                @memcpy(path_z[0..prefix.len], prefix);
+                path_z[prefix.len] = 0;
+                if (std.c.realpath(@ptrCast(&path_z), @ptrCast(&real_buf))) |rp| {
+                    const real_parent = std.mem.span(rp);
+                    var joined: [std.Io.Dir.max_path_bytes]u8 = undefined;
+                    if (real_parent.len + suffix.len <= joined.len) {
+                        @memcpy(joined[0..real_parent.len], real_parent);
+                        @memcpy(joined[real_parent.len..][0..suffix.len], suffix);
+                        const full = joined[0 .. real_parent.len + suffix.len];
+                        if (isSensitivePath(full, home_opt) or (resolved_home != null and isSensitivePath(full, resolved_home))) return true;
+                        // Also check first non-existent component in case it is a dangling symlink.
+                        if (suffix.len > 1) {
+                            const next_slash = std.mem.indexOfScalarPos(u8, suffix, 1, '/') orelse suffix.len;
+                            const first_part = suffix[0..next_slash];
+                            const first_full_len = real_parent.len + first_part.len;
+                            if (first_full_len <= joined.len) {
+                                const first_full = joined[0..first_full_len];
+                                if (readSymlinkTarget(first_full, &link_buf)) |target| {
+                                    var target_joined: [std.Io.Dir.max_path_bytes]u8 = undefined;
+                                    if (joinTargetPath(first_full, target, &target_joined)) |resolved_first| {
+                                        const rest_suffix = suffix[next_slash..];
+                                        var final_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+                                        if (resolved_first.len + rest_suffix.len <= final_buf.len) {
+                                            @memcpy(final_buf[0..resolved_first.len], resolved_first);
+                                            @memcpy(final_buf[resolved_first.len..][0..rest_suffix.len], rest_suffix);
+                                            return isSensitiveRealPathDepth(final_buf[0 .. resolved_first.len + rest_suffix.len], home_opt, depth + 1);
+                                        }
+                                        return true;
+                                    }
+                                    return true;
+                                }
+                            }
+                        }
+                    } else return true;
+                    break;
+                }
+            }
+            if (slash == 0) break;
+            split_end = slash;
+        }
+    } else if (raw_path.len >= path_z.len) return true;
+    return false;
+}
+
+/// Checks both the lexical path and its resolved realpath (or realpath of its
+/// nearest existing ancestor) so symlinks, `..`, `.`, `//`, and APFS firmlinks
+/// cannot bypass sensitive-path protection.
+pub fn isSensitiveRealPath(raw_path: []const u8, home_opt: ?[]const u8) bool {
+    return isSensitiveRealPathDepth(raw_path, home_opt, 0);
+}
+
+fn normalizedContainsSensitive(absolute: []const u8, home_opt: ?[]const u8) bool {
+    if (std.mem.eql(u8, absolute, "/")) return true;
+    for (sensitive_system_prefixes) |sys_prefix| {
+        if (pathMatchesPrefixIgnoreCase(sys_prefix, absolute)) return true;
+    }
+    const raw_home = home_opt orelse return false;
+    var home_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const home_norm = normalizeLexical(&home_buf, raw_home) orelse std.mem.trimEnd(u8, raw_home, "/");
+    const home = std.mem.trimEnd(u8, home_norm, "/");
+    if (home.len == 0 or !std.fs.path.isAbsolute(home)) return false;
+    const alt_home = stripFirmlinkPrefix(home);
+    const homes = [_]?[]const u8{ home, alt_home };
+    for (homes) |candidate_opt| {
+        const candidate = candidate_opt orelse continue;
+        if (candidate.len == 0) continue;
+        // Ancestor of home (e.g. /Users or /Users/<user>) contains all sensitive home paths.
+        if (pathMatchesPrefixIgnoreCase(candidate, absolute)) return true;
+        if (std.ascii.startsWithIgnoreCase(absolute, candidate)) {
+            const rest = absolute[candidate.len..];
+            if (rest.len >= 2 and rest[0] == '/') {
+                const rel = rest[1..];
+                for (sensitive_home_prefixes) |prefix| {
+                    if (pathMatchesPrefixIgnoreCase(prefix, rel)) return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+/// Rejects both sensitive targets and ancestor directories (e.g. `$HOME`,
+/// `~/Library`) whose recursive upload would include sensitive data.
+pub fn isSensitiveOrContainsSensitive(raw_path: []const u8, home_opt: ?[]const u8) bool {
+    if (isSensitiveRealPath(raw_path, home_opt)) return true;
+    var home_real_buf: [std.Io.Dir.max_path_bytes + 1]u8 = undefined;
+    const resolved_home: ?[]const u8 = if (home_opt) |h| blk: {
+        var hz: [std.Io.Dir.max_path_bytes + 1]u8 = undefined;
+        if (h.len > 0 and h.len < hz.len) {
+            @memcpy(hz[0..h.len], h);
+            hz[h.len] = 0;
+            if (std.c.realpath(@ptrCast(&hz), @ptrCast(&home_real_buf))) |rp| {
+                break :blk std.mem.span(rp);
+            }
+        }
+        break :blk h;
+    } else null;
+    var norm_buf: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const candidate_norm = normalizeLexical(&norm_buf, raw_path) orelse return true;
+    if (normalizedContainsSensitive(candidate_norm, home_opt)) return true;
+    if (resolved_home != null and normalizedContainsSensitive(candidate_norm, resolved_home)) return true;
+    if (stripFirmlinkPrefix(candidate_norm)) |stripped| {
+        if (normalizedContainsSensitive(stripped, home_opt)) return true;
+        if (resolved_home != null and normalizedContainsSensitive(stripped, resolved_home)) return true;
+    }
+    var path_z: [std.Io.Dir.max_path_bytes + 1]u8 = undefined;
+    var real_buf: [std.Io.Dir.max_path_bytes + 1]u8 = undefined;
+    if (raw_path.len > 0 and raw_path.len < path_z.len) {
+        @memcpy(path_z[0..raw_path.len], raw_path);
+        path_z[raw_path.len] = 0;
+        if (std.c.realpath(@ptrCast(&path_z), @ptrCast(&real_buf))) |rp| {
+            const real = std.mem.span(rp);
+            if (normalizedContainsSensitive(real, home_opt)) return true;
+            if (resolved_home != null and normalizedContainsSensitive(real, resolved_home)) return true;
+            if (stripFirmlinkPrefix(real)) |stripped| {
+                if (normalizedContainsSensitive(stripped, home_opt)) return true;
+                if (resolved_home != null and normalizedContainsSensitive(stripped, resolved_home)) return true;
+            }
+        }
     }
     return false;
 }
@@ -122,11 +402,13 @@ pub const Options = struct {
     scoped_workspace: bool = false,
 };
 
-/// General file tools must use the notes service for the private store. Match
-/// opened directory identities so aliases cannot change that boundary.
+/// General file tools must use the dedicated services for private Notes and
+/// Scratchpad stores. Match opened directory identities so aliases cannot
+/// change that boundary.
 pub const NotesBoundary = struct {
     app: Identity,
     notes: ?Identity,
+    scratchpad: ?Identity = null,
 
     pub fn open(io: std.Io, data_root: []const u8) !?NotesBoundary {
         const app = std.Io.Dir.openDirAbsolute(io, data_root, .{}) catch |err| switch (err) {
@@ -135,26 +417,39 @@ pub const NotesBoundary = struct {
         };
         defer app.close(io);
         const app_identity = try Identity.of(app);
-        const notes = app.openDir(io, "notes", .{ .follow_symlinks = false }) catch |err| switch (err) {
-            error.FileNotFound, error.NotDir, error.SymLinkLoop => return .{ .app = app_identity, .notes = null },
-            else => return err,
+        const notes_id: ?Identity = blk: {
+            const notes = app.openDir(io, "notes", .{ .follow_symlinks = false }) catch |err| switch (err) {
+                error.FileNotFound, error.NotDir, error.SymLinkLoop => break :blk null,
+                else => return err,
+            };
+            defer notes.close(io);
+            break :blk try Identity.of(notes);
         };
-        defer notes.close(io);
-        return .{ .app = app_identity, .notes = try Identity.of(notes) };
+        const scratchpad_id: ?Identity = blk: {
+            const sp = app.openDir(io, "scratchpad", .{ .follow_symlinks = false }) catch |err| switch (err) {
+                error.FileNotFound, error.NotDir, error.SymLinkLoop => break :blk null,
+                else => return err,
+            };
+            defer sp.close(io);
+            break :blk try Identity.of(sp);
+        };
+        return .{ .app = app_identity, .notes = notes_id, .scratchpad = scratchpad_id };
     }
 
     pub fn protectsChild(self: NotesBoundary, parent: Identity, name: []const u8) bool {
-        return std.meta.eql(parent, self.app) and std.ascii.eqlIgnoreCase(name, "notes");
+        return std.meta.eql(parent, self.app) and
+            (std.ascii.eqlIgnoreCase(name, "notes") or std.ascii.eqlIgnoreCase(name, "scratchpad"));
     }
 
     pub fn check(self: NotesBoundary, io: std.Io, parent: std.Io.Dir, name: []const u8) !void {
         var current_id = try Identity.of(parent);
         if (self.protectsChild(current_id, name)) return error.NotesStoreProtected;
-        const protected = self.notes orelse return;
+        if (self.notes == null and self.scratchpad == null) return;
         var current = try parent.openDir(io, ".", .{});
         defer current.close(io);
         while (true) {
-            if (std.meta.eql(current_id, protected)) return error.NotesStoreProtected;
+            if (self.notes) |protected| if (std.meta.eql(current_id, protected)) return error.NotesStoreProtected;
+            if (self.scratchpad) |protected| if (std.meta.eql(current_id, protected)) return error.NotesStoreProtected;
             const ancestor = try current.openDir(io, "..", .{});
             const ancestor_id = Identity.of(ancestor) catch |err| {
                 ancestor.close(io);
@@ -202,6 +497,7 @@ pub const Resolved = struct {
     scoped_workspace: bool = false,
     parent_plan: ?ParentPlan = null,
     notes_boundary: ?NotesBoundary = null,
+    home: ?[]const u8 = null,
 
     pub fn deinit(self: Resolved, allocator: std.mem.Allocator, io: std.Io) void {
         self.parent.close(io);
@@ -209,6 +505,7 @@ pub const Resolved = struct {
         if (self.base_directory) |base| allocator.free(base);
         allocator.free(self.absolute);
         if (self.workspace_anchor) |anchor| allocator.free(anchor.selected);
+        if (self.home) |home_dir| allocator.free(home_dir);
     }
 
     pub fn reference(self: Resolved) !Reference {
@@ -389,6 +686,7 @@ pub fn attempt(allocator: std.mem.Allocator, options: Options) !Attempt {
     if (path[0] == '~') {
         if (!std.mem.startsWith(u8, path, "~/")) return error.UnsupportedHomeExpansion;
         if (options.base_directory != null) return error.PathArgumentConflict;
+        if (options.scoped_workspace) return error.HomeDirectoryUnavailable;
         const home = options.home orelse return error.HomeDirectoryUnavailable;
         try validBase(home);
         return copyAttempt(allocator, path, home, path[2..], .absolute, null);
@@ -606,6 +904,7 @@ fn resolveScoped(allocator: std.mem.Allocator, io: std.Io, options: Options, mod
     const absolute = try allocator.dupeSentinel(u8, if (len == 0) "/" else buffer[0..len], 0);
     errdefer allocator.free(absolute);
     if (isRecoveryPath(absolute)) return error.ManagedRecoveryMaterial;
+    if (isSensitiveRealPath(absolute, options.home)) return error.SensitivePathProtected;
     const root_itself = std.mem.eql(u8, absolute, root);
     if (root_itself and mode != .directory) return error.InvalidFilePath;
     const basename: [:0]const u8 = if (root_itself) "." else absolute[std.mem.lastIndexOfScalar(u8, absolute, '/').? + 1 .. :0];
@@ -635,6 +934,8 @@ fn resolveScoped(allocator: std.mem.Allocator, io: std.Io, options: Options, mod
     errdefer allocator.free(base);
     const anchor = try allocator.dupe(u8, selected);
     errdefer allocator.free(anchor);
+    const home_copy = if (options.home) |h| try allocator.dupe(u8, h) else null;
+    errdefer if (home_copy) |h| allocator.free(h);
     const result: Resolved = .{
         .requested = label,
         .base_directory = base,
@@ -653,6 +954,7 @@ fn resolveScoped(allocator: std.mem.Allocator, io: std.Io, options: Options, mod
         .scoped_workspace = true,
         .parent_plan = open.plan,
         .notes_boundary = boundary,
+        .home = home_copy,
     };
     try result.revalidate(io);
     return result;
@@ -714,7 +1016,7 @@ pub fn resolveWithNotesBoundary(allocator: std.mem.Allocator, io: std.Io, option
     errdefer allocator.free(absolute);
     try validPath(absolute);
     if (isRecoveryPath(absolute)) return error.ManagedRecoveryMaterial;
-    if (isSensitivePath(absolute, options.home)) return error.SensitivePathProtected;
+    if (isSensitiveRealPath(absolute, options.home)) return error.SensitivePathProtected;
     const basename: [:0]const u8 = if (std.mem.eql(u8, absolute, "/"))
         "."
     else
@@ -728,6 +1030,8 @@ pub fn resolveWithNotesBoundary(allocator: std.mem.Allocator, io: std.Io, option
     errdefer allocator.free(requested);
     const base = if (selected.base_directory) |value| try allocator.dupe(u8, value) else null;
     errdefer if (base) |value| allocator.free(value);
+    const home_copy = if (options.home) |h| try allocator.dupe(u8, h) else null;
+    errdefer if (home_copy) |h| allocator.free(h);
     const result: Resolved = .{
         .requested = requested,
         .base_directory = base,
@@ -743,6 +1047,7 @@ pub fn resolveWithNotesBoundary(allocator: std.mem.Allocator, io: std.Io, option
         .workspace_anchor = anchor,
         .parent_plan = parent_plan,
         .notes_boundary = boundary,
+        .home = home_copy,
     };
     if (options.file_ref) |ref| {
         if (!std.mem.eql(u8, ref.absolute, absolute) or !std.meta.eql(ref.identity, result.target_identity.?))
@@ -1025,4 +1330,48 @@ test "unscoped local path resolution blocks sensitive credential directories und
     const allowed = try resolve(a, io, .{ .path = normal, .home = home }, .file);
     defer allowed.deinit(a, io);
     try std.testing.expectEqualStrings(normal, allowed.absolute);
+
+    // APFS firmlink prefix bypass must be blocked.
+    const firmlink_ssh = try std.fmt.allocPrint(a, "/System/Volumes/Data{s}", .{ssh_key});
+    defer a.free(firmlink_ssh);
+    try std.testing.expect(isSensitiveRealPath(firmlink_ssh, home));
+    try std.testing.expect(isSensitivePath("/System/Volumes/Data/Library/Keychains/login.keychain-db", home));
+
+    // >256 segment path overflow must fail closed.
+    var deep: std.ArrayList(u8) = .empty;
+    defer deep.deinit(a);
+    try deep.appendSlice(a, home);
+    try deep.appendSlice(a, "/./.ssh");
+    for (0..260) |_| try deep.appendSlice(a, "/a");
+    try std.testing.expect(isSensitivePath(deep.items, home));
+
+    // Dangling symlink pointing into ~/.ssh must be rejected.
+    const dangling_target = try std.fmt.allocPrint(a, "{s}/.ssh/authorized_keys", .{home});
+    defer a.free(dangling_target);
+    try tmp.dir.symLink(io, dangling_target, "home/work/dangling_link", .{});
+    const dangling_link = try std.fmt.allocPrint(a, "{s}/work/dangling_link", .{home});
+    defer a.free(dangling_link);
+    try std.testing.expect(isSensitiveRealPath(dangling_link, home));
+
+    // Recursive upload protection must reject home and Library ancestors.
+    try std.testing.expect(isSensitiveOrContainsSensitive(home, home));
+    const library_dir = try std.fmt.allocPrint(a, "{s}/Library", .{home});
+    defer a.free(library_dir);
+    try std.testing.expect(isSensitiveOrContainsSensitive(library_dir, home));
+    try std.testing.expect(!isSensitiveOrContainsSensitive(normal, home));
+}
+
+test "NotesBoundary protects both notes and scratchpad stores under custom data root" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "data/notes");
+    try tmp.dir.createDirPath(io, "data/scratchpad");
+    try tmp.dir.writeFile(io, .{ .sub_path = "data/scratchpad/state.json", .data = "{}" });
+    const data_root = try tmp.dir.realPathFileAlloc(io, "data", a);
+    defer a.free(data_root);
+    const scratchpad_file = try std.fmt.allocPrint(a, "{s}/scratchpad/state.json", .{data_root});
+    defer a.free(scratchpad_file);
+    try std.testing.expectError(error.NotesStoreProtected, resolve(a, io, .{ .path = scratchpad_file, .app_data_root = data_root }, .file));
 }

@@ -1423,8 +1423,11 @@ pub const RenderCommandEncoder = struct {
                 // Shape context: non-rect (ellipse) means all instances from this command
                 // (fill/stroke/gradient/noise/shadow) use that shape's SDF.
                 // defer reset **mandatory**, residual taints unrelated rects with ellipse.
-                self.sdf_renderer.current_shape =
-                    if (it.shape_kind == 1) .ellipse else .rect;
+                self.sdf_renderer.current_shape = switch (it.shape_kind) {
+                    1 => .ellipse,
+                    2 => .continuous_rect,
+                    else => .rect,
+                };
                 defer self.sdf_renderer.current_shape = .rect;
                 const w = it.geom.w;
                 const h = it.geom.h;
@@ -1472,6 +1475,17 @@ pub const RenderCommandEncoder = struct {
                 // through to rounded rect (wide aspect ratio = "capsule").
                 // per-side width collapses to uniform at entry; ellipse has no "four edges", shader
                 // per-side branch hardcodes rect inner contour.
+                if (it.shape_kind == 3) {
+                    try self.sdf_renderer.addWavyLine(
+                        it.geom.x + ox,
+                        it.geom.y + oy,
+                        w,
+                        h,
+                        self.outputColor(it.color, sourceDisplayP3(it)),
+                        radii,
+                    );
+                    return;
+                }
                 if (it.shape_kind == 1) {
                     try self.sdf_renderer.addEllipse(
                         it.geom.x + ox,
@@ -1617,6 +1631,15 @@ pub const RenderCommandEncoder = struct {
                     // icon_rep
                     try self.flushIfImagePending();
                     if (self.icon_renderer) |ir| {
+                        if (@hasField(@TypeOf(it), "icon_background_luma")) {
+                            if (it.icon_background_luma != null and self.output_display_p3 != it.icon_background_display_p3 and @hasField(@TypeOf(it), "icon_background_color")) {
+                                const background = self.outputColor(it.icon_background_color, it.icon_background_display_p3);
+                                ir.setLinearCorrection(color_conversion.encodedLumaByte(background, self.output_display_p3), self.output_display_p3);
+                            } else {
+                                ir.setLinearCorrection(it.icon_background_luma, it.icon_background_display_p3);
+                            }
+                        }
+                        defer ir.setLinearCorrection(null, false);
                         try ir.addIcon(
                             @intCast(it.resource_handle),
                             rep_ptr.*,
@@ -1651,6 +1674,12 @@ pub const RenderCommandEncoder = struct {
                 }
             },
             .shadow => {
+                self.sdf_renderer.current_shape = switch (it.shape_kind) {
+                    1 => .ellipse,
+                    2 => .continuous_rect,
+                    else => .rect,
+                };
+                defer self.sdf_renderer.current_shape = .rect;
                 if (self.visual_quality == .basic) {
                     // Inset/dual shadow commands carry the surface fill too.
                     // Drop only decoration, never the underlying control body.
@@ -1723,8 +1752,11 @@ pub const RenderCommandEncoder = struct {
                 // Gradient must obey shape: else ellipse/circle gradient fills bounding box (user
                 // real capture: gradient quad outside ellipse).
                 // Same discipline as .rect; defer reset prevents residual tainting later rects.
-                self.sdf_renderer.current_shape =
-                    if (it.shape_kind == 1) .ellipse else .rect;
+                self.sdf_renderer.current_shape = switch (it.shape_kind) {
+                    1 => .ellipse,
+                    2 => .continuous_rect,
+                    else => .rect,
+                };
                 defer self.sdf_renderer.current_shape = .rect;
                 const w = it.geom.w;
                 const h = it.geom.h;

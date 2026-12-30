@@ -143,7 +143,7 @@ pub const descriptors = [_]Descriptor{
     shortcut(.search_terminal, "terminal.search", "搜索当前终端", .search, .{ .scope = .terminal, .capabilities = &.{.terminal} }),
     shortcut(.open_completion, "terminal.open_completion", "打开候选", .completion, .{ .scope = .trusted_prompt, .capabilities = &.{.terminal}, .needs_writable = true }),
     shortcut(.accept_completion, "terminal.accept_completion", "采纳候选", .accept_completion, .{ .scope = .trusted_prompt, .capabilities = &.{.terminal}, .needs_writable = true }),
-    shortcut(.quick_connect, "connection.quick_connect", "快捷连接", .quick_connect, .{}),
+    shortcut(.quick_connect, "connection.quick_connect", "快速连接", .quick_connect, .{}),
     shortcut(.reconnect, "connection.reconnect", "立即重连", .reconnect, .{ .scope = .tab, .capabilities = &.{.connection} }),
     shortcut(.toggle_sidebar, "workspace.toggle_sidebar", "切换侧栏", .sidebar, .{}),
     shortcut(.toggle_ai, "assistant.toggle", "AI 助手", .ai, .{ .scope = .tab, .capabilities = &.{.ai} }),
@@ -368,7 +368,9 @@ test "catalog has unique stable ids and chords across every source" {
 }
 
 test "catalog reflects the updated default shortcuts" {
-    try std.testing.expectEqual(ActionId.quick_connect, fromShortcut(.{ .key = .o, .shift = true }).?);
+    try std.testing.expectEqual(ActionId.quick_connect, fromShortcut(.{ .key = .t }).?);
+    try std.testing.expect(descriptor(.open_session_chooser).default_chord == null);
+    try std.testing.expect(fromShortcut(.{ .key = .o, .shift = true }) == null);
     try std.testing.expect(fromShortcut(.{ .key = .p }) == null);
     try std.testing.expectEqual(ActionId.open_completion, fromShortcut(.{ .key = .i }).?);
     try std.testing.expect(descriptor(.toggle_broadcast).default_chord == null);

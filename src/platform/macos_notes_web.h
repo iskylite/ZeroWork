@@ -64,6 +64,7 @@ ZWNotesWebSurface *zw_notes_web_create(
 void zw_notes_web_destroy(ZWNotesWebSurface *surface);
 
 int zw_notes_web_set_inspectable(ZWNotesWebSurface *surface, int enabled);
+void zw_notes_web_set_background(ZWNotesWebSurface *surface, float r, float g, float b, float a);
 
 // Updates the raw UTF-8 Markdown payload served at
 // `zw-note://app/session/body.md?rev=<revision_token>`.
@@ -91,6 +92,7 @@ int zw_notes_web_sync(
     ZWNotesWebMotion motion,
     int visible,
     int input_enabled,
+    int bring_to_front,
     ZWWebHostKey host_key,
     void *host_key_context,
     ZWWebInputCallback focus_entered,
@@ -98,6 +100,10 @@ int zw_notes_web_sync(
     ZWWebInputCallback left_press,
     void *input_context
 );
+
+// Synchronously asks the page for any pending unsent draft mutation before
+// tab switch, window close, lock, export, or image import.
+int zw_notes_web_flush_sync(ZWNotesWebSurface *surface, uint32_t timeout_ms);
 
 // Standalone NSView host mount helper used by native WebKit integration tests.
 int zw_notes_web_attach_to_view(
@@ -108,11 +114,27 @@ int zw_notes_web_attach_to_view(
     size_t occlusion_count
 );
 
+// Standalone NSPanel host mount helper for the Global Quick Scratchpad.
+// Uses AppKit autoresizing and skips Zenit's embedded Metal input bridge.
+int zw_notes_web_attach_to_panel(
+    ZWNotesWebSurface *surface,
+    void *parent_nsview,
+    ZWWebRect slot
+);
+
+void zw_notes_web_hide(ZWNotesWebSurface *surface);
 void zw_notes_web_detach(ZWNotesWebSurface *surface);
 int zw_notes_web_focus(ZWNotesWebSurface *surface);
 void zw_notes_web_release_focus(ZWNotesWebSurface *surface);
 int zw_notes_web_has_focus(ZWNotesWebSurface *surface);
 void *zw_notes_web_clip_view(ZWNotesWebSurface *surface);
 int zw_notes_web_open_external_url(const uint8_t *url_bytes, size_t url_len);
+int zw_notes_web_save_text_file(
+    ZWNotesWebSurface *surface,
+    const uint8_t *content_bytes,
+    size_t content_len,
+    const uint8_t *suggested_name_bytes,
+    size_t suggested_name_len
+);
 
 #endif

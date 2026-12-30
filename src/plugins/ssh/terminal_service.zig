@@ -101,19 +101,21 @@ pub const Provider = struct {
             self.geometry = .{ .revision = pending.revision, .cols = state.cols, .rows = state.rows };
             self.pending_geometry = null;
         };
-        return .{ .owner = self.source.owner, .writable = self.acceptsInput(), .eof_seen = self.ended(), .geometry = self.geometry, .output_sequence = state.output_sequence, .activity_sequence = state.activity_sequence, .bell_count = state.bell_count, .pending_input_bytes = self.native.worker.input.pending() + if (self.pending_paste) |p| p.bytes.len - p.offset else @as(usize, 0), .mode_revision = state.mode_revision, .modes = state.modes, .applied_theme_revision = if (self.applied_theme) |t| t.revision else 0 };
+        return .{ .owner = self.source.owner, .writable = self.acceptsInput(), .eof_seen = self.ended(), .geometry = self.geometry, .output_sequence = state.output_sequence, .activity_sequence = state.activity_sequence, .quiet_activity_from = state.quiet_activity_from, .quiet_activity_to = state.quiet_activity_to, .bell_count = state.bell_count, .pending_input_bytes = self.native.worker.input.pending() + if (self.pending_paste) |p| p.bytes.len - p.offset else @as(usize, 0), .mode_revision = state.mode_revision, .modes = state.modes, .applied_theme_revision = if (self.applied_theme) |t| t.revision else 0 };
     }
     fn snapshot(raw: *anyopaque, binding: Binding, allocator: std.mem.Allocator) !terminal.TerminalSnapshot {
         const self = try get(raw, binding);
         if (self.native.worker.text.structured.load(.acquire)) {
             const frame = try self.native.worker.text.projections.acquire();
-            defer frame.release();
+            errdefer frame.release();
             // Only live status may acknowledge a resize: an older frame can
             // have the same dimensions as a newer, still pending request.
             // After acknowledgement, wait for cells matching that geometry.
             if (self.pending_geometry != null or frame.projection.cols != self.geometry.cols or frame.projection.rows != self.geometry.rows) return error.WorkerBusy;
-            const projection = try frame.projection.clone(allocator);
-            return .{ .owner = self.source.owner, .output_sequence = projection.output_sequence, .activity_sequence = projection.activity_sequence, .geometry_revision = self.geometry.revision, .input_revision = self.input_sequence, .read_only = !self.acceptsInput(), .eof_seen = self.ended(), .projection = projection, .applied_theme_revision = projection.theme_revision };
+            var projection = frame.projection;
+            const owned_commands = if (projection.commands.len != 0) try allocator.dupe(@import("../../vt/snapshot.zig").Command, projection.commands) else null;
+            if (owned_commands) |commands| projection.commands = commands;
+            return .{ .owner = self.source.owner, .output_sequence = projection.output_sequence, .activity_sequence = projection.activity_sequence, .geometry_revision = self.geometry.revision, .input_revision = self.input_sequence, .read_only = !self.acceptsInput(), .eof_seen = self.ended(), .projection = projection, .applied_theme_revision = projection.theme_revision, .backing_frame = frame, .owned_commands = owned_commands };
         }
         var projection = try self.native.worker.vt.tryCopyProjection(allocator);
         errdefer projection.deinit(allocator);
@@ -154,6 +156,13 @@ pub const Provider = struct {
         defer self.native.worker.vt.mutex.unlock();
         try self.gate(request.input_sequence, request.mode_revision);
         const result = try self.submit(request.input_sequence, request.bytes);
+        if (request.protocol) {
+            if (std.mem.eql(u8, request.bytes, "\x1b[O")) {
+                self.native.worker.vt.armQuietWindow(800);
+            }
+        } else if (result.queued_bytes > 0) {
+            self.native.worker.vt.clearQuietActivity();
+        }
         if (request.submission and result.queued_bytes > 0 and self.writable()) self.native.worker.vt.recordSubmissionLocked();
         return result;
     }
@@ -165,6 +174,7 @@ pub const Provider = struct {
         const bytes = try self.native.worker.vt.encodeKeyLocked(request.event, self.native.allocator);
         defer self.native.allocator.free(bytes);
         const result = try self.submit(request.input_sequence, bytes);
+        if (result.queued_bytes > 0) self.native.worker.vt.clearQuietActivity();
         if (request.event.key == .enter and request.event.action != .release and result.queued_bytes > 0 and self.writable()) self.native.worker.vt.recordSubmissionLocked();
         return result;
     }
@@ -177,7 +187,9 @@ pub const Provider = struct {
         if (request.geometry_revision != self.geometry.revision or self.pending_geometry != null) return error.StaleGeometry;
         const bytes = try encoder.mouse(self.native.worker.vt.terminal, request.event, self.native.allocator);
         defer self.native.allocator.free(bytes);
-        return self.submit(request.input_sequence, bytes);
+        const result = try self.submit(request.input_sequence, bytes);
+        if (result.queued_bytes > 0) self.native.worker.vt.clearQuietActivity();
+        return result;
     }
     fn resize(raw: *anyopaque, binding: Binding, geometry: terminal.Geometry) !void {
         const self = try get(raw, binding);
@@ -260,6 +272,7 @@ pub const Provider = struct {
         defer if (execution_locked) self.native.worker.execution_mutex.unlock();
         self.pending_paste = .{ .bytes = bytes, .sequence = sequence, .mode = paste.mode_revision };
         self.input_sequence = sequence;
+        self.native.worker.vt.clearQuietActivity();
         return .{ .input_sequence = sequence, .queued_bytes = bytes.len };
     }
     fn searchAsync(raw: *anyopaque, binding: Binding) !*terminal.SearchTask {

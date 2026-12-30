@@ -5,7 +5,10 @@ const App = @import("zenit_app").App;
 const P = @import("ui/connection_progress_view.zig");
 const ssh = @import("proto/ssh/session.zig");
 const theme = @import("ui/app_theme.zig");
+const theme_presets = @import("config/theme_presets.zig");
+const theme_registry = @import("config/theme_registry.zig");
 var scene: []const u8 = "direct";
+var theme_id: []const u8 = "dark";
 const direct = [_]P.Hop{.{ .name = "ScaleX40-AI01", .host = "10.2.209.201", .user = "root" }};
 const routed = [_]P.Hop{ .{ .name = "Bastion-01", .host = "b1.example", .user = "admin" }, .{ .name = "Bastion-02", .host = "b2.example", .user = "admin" }, direct[0] };
 const long_direct = [_]P.Hop{.{ .name = "ScaleX40-AI01 · production-east-primary-cluster", .host = "2001:db8:1234:5678:abcd:ef01:2345:6789", .user = "operations-administrator", .port = 2222 }};
@@ -77,9 +80,13 @@ const Fixture = struct {
     }
 };
 fn mount(cx: *ui.Cx, scope: *ui.Scope) !*ui.Node {
-    theme.select(.dark);
+    if (theme_presets.tokens(theme_registry.UiTokens, theme_id)) |tokens| {
+        theme.selectTokens(tokens);
+    } else {
+        theme.select(.dark);
+    }
     _ = theme.setMaterialParameters(0, 0);
-    cx.setTheme(theme.widgetTheme(.dark));
+    cx.setTheme(theme.widgetTheme(theme.currentName()));
     const root = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .background = theme.baseColors().app, .padding = ui.Padding.all(24) }, .{});
     const result = try ui.text(cx, "", .{ .font_size = 12, .color = theme.current().fg_2 });
     result.meta.ownership.meta.test_id = "fixture.result";
@@ -93,6 +100,7 @@ pub fn main(init: std.process.Init) !void {
     var args = init.minimal.args.iterate();
     _ = args.next();
     scene = args.next() orelse "direct";
+    theme_id = args.next() orelse "dark";
     const app = try App.init(std.heap.c_allocator, .{ .io = init.io, .window = .{ .width = 1280, .height = 720, .min_width = 620, .min_height = 480, .title = "ZeroWork · Connection progress preview", .titlebar = .custom_inset, .titlebar_height = 40 } });
     defer app.deinit();
     try app.runWith(mount);

@@ -26,8 +26,11 @@ pub fn begin(terminal: c.GhosttyTerminal) Before {
 }
 
 pub const Store = struct {
+    const RefKey = struct { alternate: bool, node: ?*anyopaque, y: u16 };
     allocator: std.mem.Allocator,
     entries: std.ArrayList(Entry) = .empty,
+    index: std.AutoHashMapUnmanaged(RefKey, usize) = .empty,
+    index_valid: bool = true,
     /// Entries retain cyclic age order; replacing the oldest pin is O(1).
     /// Streaming one line must not shift all 1024 retained metadata records.
     oldest: usize = 0,
@@ -37,6 +40,23 @@ pub const Store = struct {
     pub fn deinit(self: *Store) void {
         for (self.entries.items) |entry| c.ghostty_tracked_grid_ref_free(entry.native);
         self.entries.deinit(self.allocator);
+        self.index.deinit(self.allocator);
+    }
+    fn refKey(alternate: bool, ref: c.GhosttyGridRef) RefKey {
+        return .{ .alternate = alternate, .node = ref.node, .y = ref.y };
+    }
+    fn rebuildIndex(self: *Store) void {
+        self.index.clearRetainingCapacity();
+        for (self.entries.items, 0..) |entry, i| {
+            if (entry.ref.x == 0) {
+                self.index.put(self.allocator, refKey(entry.alternate, entry.ref), i) catch {
+                    self.index.clearRetainingCapacity();
+                    self.index_valid = false;
+                    return;
+                };
+            }
+        }
+        self.index_valid = true;
     }
     /// Snapshot pins in O(1) each. Converting every retained pin to a SCREEN
     /// coordinate walks history pages and was paid for every incoming batch.
@@ -60,6 +80,7 @@ pub const Store = struct {
                 i += 1;
             }
         }
+        self.rebuildIndex();
     }
     fn find(self: *Store, terminal: c.GhosttyTerminal, alternate: bool, row: u32) ?*Entry {
         var ref: c.GhosttyGridRef = .{ .size = @sizeOf(c.GhosttyGridRef) };
@@ -68,6 +89,15 @@ pub const Store = struct {
         return self.findRef(alternate, ref);
     }
     fn findRef(self: *Store, alternate: bool, ref: c.GhosttyGridRef) ?*Entry {
+        if (self.index_valid) {
+            if (self.index.get(refKey(alternate, ref))) |idx| {
+                if (idx < self.entries.items.len) {
+                    const entry = &self.entries.items[idx];
+                    if (entry.alternate == alternate and entry.ref.x == 0 and entry.ref.node == ref.node and entry.ref.y == ref.y) return entry;
+                }
+            }
+            return null;
+        }
         for (self.entries.items) |*entry| if (entry.alternate == alternate and entry.ref.x == 0 and entry.ref.node == ref.node and entry.ref.y == ref.y) return entry;
         return null;
     }
@@ -98,8 +128,22 @@ pub const Store = struct {
         }
         const entry: Entry = .{ .id = self.next_id, .native = tracked, .alternate = alternate, .ref = ref, .received_ms = if (wall_ms > 0) wall_ms else null, .submitted_ms = if (submission and wall_ms > 0) wall_ms else null };
         if (self.entries.items.len == 1024) {
-            c.ghostty_tracked_grid_ref_free(self.entries.items[self.oldest].native);
-            self.entries.items[self.oldest] = entry;
+            const slot = self.oldest;
+            const prev = self.entries.items[slot];
+            if (self.index_valid and prev.ref.x == 0) {
+                const prev_key = refKey(prev.alternate, prev.ref);
+                if (self.index.get(prev_key)) |mapped| {
+                    if (mapped == slot) _ = self.index.remove(prev_key);
+                }
+            }
+            c.ghostty_tracked_grid_ref_free(prev.native);
+            self.entries.items[slot] = entry;
+            if (self.index_valid and entry.ref.x == 0) {
+                self.index.put(self.allocator, refKey(entry.alternate, entry.ref), slot) catch {
+                    self.index.clearRetainingCapacity();
+                    self.index_valid = false;
+                };
+            }
             self.oldest = (self.oldest + 1) % self.entries.items.len;
             self.truncated = true;
         } else {
@@ -108,13 +152,21 @@ pub const Store = struct {
                 return;
             };
             if (self.oldest == 0) {
+                const slot = self.entries.items.len;
                 self.entries.appendAssumeCapacity(entry);
+                if (self.index_valid and entry.ref.x == 0) {
+                    self.index.put(self.allocator, refKey(entry.alternate, entry.ref), slot) catch {
+                        self.index.clearRetainingCapacity();
+                        self.index_valid = false;
+                    };
+                }
             } else {
                 // Invalidated pins may leave a partially full cyclic array.
                 // Insert the newest immediately before the oldest, preserving
                 // age order when that array next reaches its capacity.
                 self.entries.insertAssumeCapacity(self.oldest, entry);
                 self.oldest += 1;
+                self.rebuildIndex();
             }
         }
         owned = true;

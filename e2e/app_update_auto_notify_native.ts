@@ -74,33 +74,33 @@ try{
  assert(nodeText(availToast).includes('查看更新'));
  await visible('notifications.unread');
  await click('notifications.action');
- await visible('update.modal');
- assert((await text('update.title')).includes('发现新版本'));
- await click('update.cancel');
- await h.waitFor(async()=> !(await h.query('update.modal')).some(shown)||null);
- report.checks.push('Auto-check discovers 0.3.1 in background, shows notification toast + unread badge, and clicking action opens update modal');
+ await visible('settings.updates.inline_state');
+ assert(!(await h.query('update.modal')).some(shown));
+ assert((await text('settings.updates.inline_state')).includes('发现新版本'));
+ assert((await text('settings.updates.badge')).includes('新版本'));
+ assert((await text('settings.updates.open')).includes('下载更新'));
+ report.checks.push('Auto-check discovers 0.3.1 in background, shows notification toast + unread badge, and clicking action opens General Settings inline update state');
 
  // 2. Enable auto_download in Settings -> triggers auto-download -> notifies ready to restart.
- await click('toolbar.settings');
- await click('settings.nav.updates');
- await visible('settings.field.auto_download');
- await click('settings.field.auto_download');
+ await click('settings.nav.general');
+ await visible('settings.updates.mode.download');
+ await click('settings.updates.mode.download');
  await click('settings.save');
  await h.waitFor(async()=> (await readFile(join(data,'config.toml'),'utf8')).includes('auto_download = true')||null,10000);
  await click('settings.close');
 
  // Should observe downloading/ready notifications and settle at state 5.
- const sawDownloadToast=await h.waitFor(async()=>{const n=(await h.query('notifications.toast.0')).find(shown);if(!n)return null;const t=nodeText(n);return (t.includes('正在自动下载')||t.includes('已下载完成'))?t:null;},15000);
+ const sawDownloadToast=await h.waitFor(async()=>{const n=(await h.query('notifications.toast.0')).find(shown);if(!n)return null;const t=nodeText(n);return (t.includes('正在后台下载 ZeroWork 0.3.1')||t.includes('ZeroWork 0.3.1 已下载完成'))?t:null;},15000);
  assert(sawDownloadToast);
  await h.waitFor(async()=> (await route()).update_state===5||null,30000);
- const readyToast=await h.waitFor(async()=>{const n=(await h.query('notifications.toast.0')).find(shown);return n&&nodeText(n).includes('新版本 0.3.1 已下载完成')?n:null;},15000);
- assert(nodeText(readyToast).includes('重启 ZeroWork 后生效'));
+ const readyToast=await h.waitFor(async()=>{const n=(await h.query('notifications.toast.0')).find(shown);return n&&nodeText(n).includes('ZeroWork 0.3.1 已下载完成')?n:null;},15000);
+ assert(nodeText(readyToast).includes('重启后生效'));
  assert(nodeText(readyToast).includes('重启并更新'));
 
  // Verify Settings page reflects ready state.
  await click('toolbar.settings');
- await click('settings.nav.updates');
- assert((await text('settings.updates.badge')).includes('已准备'));
+ await click('settings.nav.general');
+ assert((await text('settings.updates.badge')).includes('校验通过'));
  assert((await text('settings.updates.open')).includes('重启并更新'));
  await click('settings.close');
  report.checks.push('Enabling auto_download triggers background download, shows download/ready notifications, and updates Settings page state');
@@ -114,7 +114,7 @@ try{
 
  await launch('app-phase2.log');
  await h.waitFor(async()=> (await route()).update_state===5||null,15000);
- const restoredToast=await h.waitFor(async()=>{const n=(await h.query('notifications.toast.0')).find(shown);return n&&nodeText(n).includes('新版本 0.3.1 已下载完成')?n:null;},15000);
+ const restoredToast=await h.waitFor(async()=>{const n=(await h.query('notifications.toast.0')).find(shown);return n&&nodeText(n).includes('ZeroWork 0.3.1 已下载完成')?n:null;},15000);
  assert(nodeText(restoredToast).includes('重启并更新'));
  report.checks.push('Relaunching app restores verified 0.3.1 update package from disk without re-downloading and prompts user to restart & apply');
 
@@ -131,7 +131,7 @@ try{
  restarted=await h.waitFor(async()=>{try{const s=await route();return s.pid===report.record.new_pid&&s.app_version==='0.3.1'?s:null;}catch{return null;}},15000);
  await visible('toolbar.settings');
  await click('toolbar.settings');
- await click('settings.nav.updates');
+ await click('settings.nav.general');
  assert((await text('settings.updates.version')).includes('0.3.1'));
  report.checks.push('Clicking restart-to-update notification installs 0.3.1 via ZeroWorkUpdater and relaunches into the new version');
  report.status='passed';

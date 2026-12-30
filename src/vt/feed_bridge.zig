@@ -27,6 +27,9 @@ pub const FeedBridge = struct {
     /// Minimum spacing between two successful publications (~1 UI frame at
     /// 120Hz; the UI frame hook runs at 8ms cadence on ProMotion panels).
     pub const min_publish_interval_ms: i64 = 8;
+    /// DEC Mode 2026 (Synchronized Output) timeout fallback so a stalled or
+    /// misbehaving remote TUI never freezes display updates indefinitely.
+    pub const max_sync_output_delay_ms: i64 = 120;
     pub const Publication = struct { text_generation: u64, output_sequence: u64, activity_sequence: ?u64 = null, vt_version: u64 };
 
     engine: VtEngine,
@@ -36,6 +39,7 @@ pub const FeedBridge = struct {
     /// full slot). The worker retries via publishCurrentText on its next step.
     republish_pending: bool = false,
     last_publish_ms: i64 = 0,
+    sync_output_since_ms: ?i64 = null,
     publication_lock: std.atomic.Value(bool) = .init(false),
     publication: ?Publication = null,
     /// Local surfaces consume structured projections. Their owner publishes
@@ -68,24 +72,38 @@ pub const FeedBridge = struct {
     /// slot. Cadence-throttled (latest-wins): a fresh publish less than
     /// min_publish_interval_ms after the last success owes a retry on the
     /// next worker step instead of projecting now. Retries observe the same
-    /// cadence. All publication errors are contained: backpressure defers
-    /// to the next worker step instead of failing the connection.
+    /// cadence. DEC Mode 2026 pauses publication while the peer updates a
+    /// frame atomically, flushing immediately on 2026l or after timeout.
     pub fn publishTextFrame(self: *FeedBridge, now_ms: i64) void {
         if (self.deferred_projection) {
             self.republish_pending = true;
             return;
         }
         const slot = self.text_slot orelse return;
+        const sync_active = self.engine.snapshot().modes.synchronized_output;
+        var flush_sync = false;
+        var sync_timeout_flush = false;
+        if (sync_active) {
+            const since = self.sync_output_since_ms orelse blk: {
+                self.sync_output_since_ms = now_ms;
+                break :blk now_ms;
+            };
+            if (now_ms -% since < max_sync_output_delay_ms) {
+                self.republish_pending = true;
+                return;
+            }
+            sync_timeout_flush = true;
+        } else if (self.sync_output_since_ms != null) {
+            self.sync_output_since_ms = null;
+            flush_sync = true;
+        }
         if (!slot.canPublish()) {
             self.republish_pending = true;
             return;
         }
         // Uniform cadence for BOTH paths: an owed retry must also wait out
-        // the interval. An earlier "pending bypasses the check" variant let
-        // the event-driven step loop (≈2ms under floods) publish hundreds of
-        // frames per second, while burst tails then waited a full 50ms step
-        // timeout — dense-then-idle publication, perceived as stutter.
-        if (self.last_publish_ms != 0 and
+        // the interval (except an immediate flush ending DEC Mode 2026).
+        if (!flush_sync and self.last_publish_ms != 0 and
             now_ms -% self.last_publish_ms < min_publish_interval_ms)
         {
             self.republish_pending = true;
@@ -93,6 +111,7 @@ pub const FeedBridge = struct {
         }
         if (self.publishTextFrameInner(slot)) |_| {
             self.last_publish_ms = now_ms;
+            if (sync_timeout_flush) self.sync_output_since_ms = now_ms;
             self.republish_pending = false;
         } else |err| {
             self.republish_pending = true;
@@ -108,6 +127,11 @@ pub const FeedBridge = struct {
         if (!self.republish_pending) return timeout_ms;
         const slot = self.text_slot orelse return timeout_ms;
         if (!slot.canPublish()) return timeout_ms;
+        if (self.sync_output_since_ms) |since| {
+            const remaining = @max(0, max_sync_output_delay_ms - (now_ms -% since));
+            return @min(timeout_ms, @as(u32, @intCast(remaining)));
+        }
+        if (self.last_publish_ms == 0) return 0;
         const remaining = @max(0, min_publish_interval_ms - (now_ms -% self.last_publish_ms));
         return @min(timeout_ms, @as(u32, @intCast(remaining)));
     }
@@ -121,8 +145,9 @@ pub const FeedBridge = struct {
     pub fn publishProjection(self: *FeedBridge, projection: *const @import("snapshot.zig").Projection, now_ms: i64) !void {
         const slot = self.text_slot orelse return;
         if (!slot.canPublish()) return error.ConsumerBehind;
-        const wire = try @import("projection_frame.zig").encode(std.heap.page_allocator, projection, true);
-        defer std.heap.page_allocator.free(wire);
+        const alloc = @import("projection_slot.zig").frame_allocator;
+        const wire = try @import("projection_frame.zig").encode(alloc, projection, true);
+        defer alloc.free(wire);
         const generation = try slot.publish(wire);
         const snapshot = self.engine.snapshot();
         while (self.publication_lock.swap(true, .acquire)) std.atomic.spinLoopHint();
@@ -140,9 +165,10 @@ pub const FeedBridge = struct {
         // recomputed on every read just for the publish to fail — burning
         // the CPU that starved the reader and caused periodic stutter.
         if (!slot.canPublish()) return error.ConsumerBehind;
+        const alloc = @import("projection_slot.zig").frame_allocator;
         if (slot.structured.load(.acquire)) {
-            var projection = try self.engine.copyProjection(std.heap.page_allocator);
-            errdefer projection.deinit(std.heap.page_allocator);
+            var projection = try self.engine.copyProjection(alloc);
+            errdefer projection.deinit(alloc);
             const generation = try slot.publishOwnedProjection(projection, 1);
             while (self.publication_lock.swap(true, .acquire)) std.atomic.spinLoopHint();
             self.publication = .{ .text_generation = generation, .output_sequence = projection.output_sequence, .activity_sequence = projection.activity_sequence, .vt_version = projection.version };
@@ -152,9 +178,9 @@ pub const FeedBridge = struct {
             return;
         }
         const snapshot = self.engine.snapshot();
-        const styled = try @import("text_projection_styled.zig").renderVisibleTextStyled(self.engine, std.heap.page_allocator);
-        defer std.heap.page_allocator.free(styled.text);
-        defer std.heap.page_allocator.free(styled.spans);
+        const styled = try @import("text_projection_styled.zig").renderVisibleTextStyled(self.engine, alloc);
+        defer alloc.free(styled.text);
+        defer alloc.free(styled.spans);
         var header: [text_frame.header_bytes]u8 = undefined;
         text_frame.encodeHeader(
             &header,
@@ -165,8 +191,8 @@ pub const FeedBridge = struct {
             styled.text.len,
         );
         const generation = if (styled.spans.len == 0) try slot.publishParts(&.{ &header, styled.text }) else blk: {
-            const wire = try std.heap.page_allocator.alloc(u8, styled.spans.len * text_frame.span_wire_bytes);
-            defer std.heap.page_allocator.free(wire);
+            const wire = try alloc.alloc(u8, styled.spans.len * text_frame.span_wire_bytes);
+            defer alloc.free(wire);
             text_frame.encodeSpans(wire, styled.spans);
             break :blk try slot.publishParts(&.{ &header, wire, styled.text });
         };

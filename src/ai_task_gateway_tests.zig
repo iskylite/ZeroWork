@@ -894,3 +894,86 @@ test "v0.4 task readonly verification launches a new child task while original u
     try std.testing.expectEqual(budget.Status.succeeded, root.facts[2].status);
     try expectAdmissionRejection(env, work, "ChildNeedsVerification");
 }
+
+test "tool call reliability Chinese labels pass 32-codepoint checks send omits request_key and user_interaction supports Chinese bounds" {
+    const child_agent = @import("ai/child_agent.zig");
+    const ui_q = @import("ai/user_interaction.zig");
+    const host_tools = @import("ai/host_tools.zig");
+    const canonical = @import("ai/canonical_arguments.zig");
+
+    // 15 Chinese chars = 45 UTF-8 bytes (<= 32 codepoints) must pass parse, Info.validate, Fact.validate.
+    const zh15 = "生产环境数据库主从同步状态排查";
+    try std.testing.expectEqual(@as(usize, 45), zh15.len);
+    const create_zh = try std.fmt.allocPrint(a, "{{\"action\":\"create\",\"name\":\"{s}\",\"text\":\"检查日志\",\"session_refs\":[]}}", .{zh15});
+    defer a.free(create_zh);
+    const parsed_zh = try std.json.parseFromSlice(std.json.Value, a, create_zh, .{});
+    defer parsed_zh.deinit();
+    const req_zh = try gateway.parse(a, parsed_zh.value);
+    defer req_zh.deinit();
+    try std.testing.expectEqualStrings(zh15, req_zh.value.name.?);
+
+    // 33 Chinese chars (> 32 codepoints) must be rejected.
+    const zh33 = "一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三";
+    const create_too_long = try std.fmt.allocPrint(a, "{{\"action\":\"create\",\"name\":\"{s}\",\"text\":\"检查\",\"session_refs\":[]}}", .{zh33});
+    defer a.free(create_too_long);
+    const parsed_too_long = try std.json.parseFromSlice(std.json.Value, a, create_too_long, .{});
+    defer parsed_too_long.deinit();
+    try std.testing.expectError(error.InvalidArguments, gateway.parse(a, parsed_too_long.value));
+
+    const parent_task = id.TaskId.generate();
+    var info: child_agent.Info = .{
+        .agent = .generate(),
+        .owning_parent_conversation = .generate(),
+        .created_by_agent = .generate(),
+        .request_key = "rk",
+        .name = zh15,
+        .context_mode = .independent,
+        .reusable = false,
+    };
+    try info.validate();
+    info.name = zh33;
+    try std.testing.expectError(error.InvalidChildConfiguration, info.validate());
+
+    var f: budget.Fact = .{ .root = parent_task, .task = .generate(), .parent = parent_task, .conversation = .generate(), .agent = .generate(), .generation = 1, .seq = 1, .label = zh15 };
+    try f.validate();
+    f.label = zh33;
+    try std.testing.expectError(error.InvalidTaskFact, f.validate());
+
+    // send without request_key parses cleanly.
+    const send_no_key = try std.json.parseFromSlice(std.json.Value, a, "{\"action\":\"send\",\"task_id\":\"@1\",\"text\":\"继续\"}", .{});
+    defer send_no_key.deinit();
+    const send_req = try gateway.parse(a, send_no_key.value);
+    defer send_req.deinit();
+    try std.testing.expect(send_req.value.request_key == null);
+
+    // user_interaction accepts 500 Chinese chars in question (1500 bytes <= 3072) and 120 Chinese chars in label (360 bytes <= 768).
+    var q_buf: [500 * 3]u8 = undefined;
+    for (0..500) |i| @memcpy(q_buf[i * 3 ..][0..3], "问");
+    var l_buf: [120 * 3]u8 = undefined;
+    for (0..120) |i| @memcpy(l_buf[i * 3 ..][0..3], "选");
+    const wire = try std.fmt.allocPrint(a, "{{\"question\":\"{s}\",\"options\":[{{\"id\":\"opt1\",\"label\":\"{s}\"}}]}}", .{ q_buf[0..], l_buf[0..] });
+    defer a.free(wire);
+    const q_parsed = try std.json.parseFromSlice(std.json.Value, a, wire, .{});
+    defer q_parsed.deinit();
+    var wire_hash: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(wire, &wire_hash, .{});
+    const ctx: host_tools.Context = .{ .conversation_id = .generate(), .task_id = .generate(), .binding = .{ .session = 101 }, .binding_revision = 1, .grant_revision = 1 };
+    var broker: ui_q.Broker = .{};
+    broker.configure(ctx);
+    defer broker.stop();
+    const ticket = try broker.begin(.{
+        .context = ctx,
+        .authority = .conversation_context,
+        .operation_id = 1,
+        .turn_id = 1,
+        .call_id = "zh-question",
+        .tool_id = ui_q.contribution.definition.id,
+        .arguments = q_parsed.value,
+        .arguments_json = wire,
+        .arguments_hash = wire_hash,
+        .canonical_arguments_hash = try canonical.digest(a, q_parsed.value),
+    }, a);
+    try broker.answer(ticket, "opt1", "");
+    const ans = try broker.wait(ticket, null);
+    try std.testing.expectEqualStrings(l_buf[0..], ans.text.text());
+}

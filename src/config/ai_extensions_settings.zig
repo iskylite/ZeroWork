@@ -13,7 +13,7 @@ const Cancel = @import("../ai/provider.zig").CancelToken;
 const FileSheet = @import("../platform/file_sheet.zig").Sheet;
 pub const Hooks = struct { context: *anyopaque, changed: *const fn (*anyopaque) void };
 const Field = enum { name, program, arguments, cwd, environment, endpoint, headers, timeout, bindings, roots, oauth_client_id, oauth_scope };
-const Action = enum { choose_skill, cancel_job, toggle_skill, reimport, view_skill, view_server, remove_skill, new_server, edit_server, toggle_server, remove_server, test_server, authorize_server, logout_server, apply, cancel_editor, stdio, http, clear_environment, clear_headers };
+const Action = enum { choose_skill, cancel_job, toggle_skill, reimport, view_skill, view_server, remove_skill, new_server, edit_server, toggle_server, remove_server, test_server, authorize_server, logout_server, apply, cancel_editor, stdio, http, address_public, address_private, toggle_secret_reveal, clear_environment, clear_headers };
 pub const View = struct {
     root: *ui.Node,
     scope: *ui.Scope,
@@ -39,6 +39,8 @@ pub const View = struct {
     editing: bool = false,
     edit_index: ?usize = null,
     transport: @FieldType(ext.Server, "transport") = .stdio,
+    address_class: @FieldType(ext.Server, "address_class") = .public,
+    reveal_secrets: bool = false,
     fields: [@typeInfo(Field).@"enum".field_names.len]?*ui.Signal([]const u8) = @splat(null),
     pub fn mount(cx: *ui.Cx, scope: *ui.Scope, controller: *Controller, root: []const u8, hooks: Hooks) !*View {
         const self = try scope.allocator.create(View);
@@ -184,34 +186,36 @@ pub const View = struct {
         node.meta.ownership.meta.test_id = "settings.extensions.status";
         try parent.appendChild(self.cx.allocator, node);
     }
-    fn card(self: *View, title: []const u8, hint: []const u8, id: []const u8, icon: ui.SvgAsset, bit: u6) !*ui.Node {
+    const LocalCard = struct { body: *ui.Node, summary: *ui.Node, trailing: *ui.Node };
+    fn card(self: *View, title: []const u8, hint: []const u8, id: []const u8, _: ui.SvgAsset, _: u6) !LocalCard {
         const scope = self.render_scope.?;
-        const fold = try scope.createState(Fold, .{ .view = self, .bit = bit });
-        const expanded = self.controller.search_query.len != 0 or self.controller.folded_sections & (@as(u64, 1) << bit) == 0;
-        const result = try @import("settings_accordion.zig").item(.{ .title = title, .expanded = expanded, .on_change = self.cx.on(Fold, fold, Fold.change), .variant = .ghost }).mount(scope, self.cx);
-        _ = try controls.sectionHeader(self.cx, scope, result, icon, expanded, hint, id);
-        result.item.meta.ownership.meta.test_id = id;
-        result.header.meta.ownership.meta.test_id = try controls.stableId(scope, id, ".header");
-        if (self.controller.state() == .saving or self.controller.search_query.len != 0) {
-            result.header.behavior.events.on_event = null;
-            result.header.setFocusable(false);
-        }
-        result.body.setStyleInline(self.cx.allocator, S.column(undefined));
-        result.body.setStyleInline(self.cx.allocator, .{ .padding = .{ .left = 16, .right = 16, .bottom = 16 }, .gap = 10 });
-        try self.root.appendChild(self.cx.allocator, result.item);
-        if (!std.mem.eql(u8, id, "settings.ai.mcp") and !std.mem.eql(u8, id, "settings.ai.skills")) try self.text(result.body, hint, false);
-        return result.body;
+        const outer = try ui.box(self.cx, .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .gap = 6, .flex_shrink = 0, .min_width = 0 }, .{});
+        const header = try ui.box(self.cx, .{ .width = .fill(), .height = .{ .fit = .{} }, .min_height = 22, .direction = .row, .align_items = .center, .gap = 8, .padding = .{ .left = 6, .right = 4 }, .flex_shrink = 0, .min_width = 0 }, .{});
+        header.meta.ownership.meta.test_id = try controls.stableId(scope, id, ".header");
+        const title_node = try ui.text(self.cx, try controls.owned(scope, title), .{ .font_size = 13, .font_weight = 700, .line_height = 18.0 / 13.0, .color = S.theme.current().fg_1 });
+        S.theme.bindInk(title_node, "fg_1");
+        title_node.setStyleInline(self.cx.allocator, .{ .flex_shrink = 0 });
+        try header.appendChild(self.cx.allocator, title_node);
+        const summary_node = try ui.textStyled(self.cx, S.note, try controls.owned(scope, hint));
+        summary_node.setStyleInline(self.cx.allocator, .{ .flex = 1, .min_width = 0 });
+        summary_node.setDisplay(if (hint.len != 0) .flex else .none);
+        summary_node.meta.ownership.meta.test_id = try controls.stableId(scope, id, ".summary");
+        try header.appendChild(self.cx.allocator, summary_node);
+        const trailing = try ui.box(self.cx, .{ .direction = .row, .align_items = .center, .gap = 6, .flex_shrink = 0 }, .{});
+        try header.appendChild(self.cx.allocator, trailing);
+        try outer.appendChild(self.cx.allocator, header);
+
+        var card_style = S.sectionState(true);
+        card_style.padding = .{ .left = 16, .right = 16, .top = 4, .bottom = 4 };
+        const box_node = try ui.box(self.cx, card_style, .{});
+        @import("../ui/layer_materials.zig").card(box_node, .settings_card);
+        box_node.meta.ownership.meta.test_id = id;
+        const body = try ui.box(self.cx, .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .column, .gap = 0, .flex_shrink = 0, .min_width = 0 }, .{});
+        try box_node.appendChild(self.cx.allocator, body);
+        try outer.appendChild(self.cx.allocator, box_node);
+        try self.root.appendChild(self.cx.allocator, outer);
+        return .{ .body = body, .summary = summary_node, .trailing = trailing };
     }
-    const Fold = struct {
-        view: *View,
-        bit: u6,
-        fn change(self: *@This(), open: bool) void {
-            if (self.view.controller.state() == .saving or self.view.controller.search_query.len != 0) return;
-            const mask = @as(u64, 1) << self.bit;
-            if (open) self.view.controller.folded_sections &= ~mask else self.view.controller.folded_sections |= mask;
-            self.view.cx.requestRedraw();
-        }
-    };
     fn row(self: *View, parent: *ui.Node) !*ui.Node {
         const node = try ui.box(self.cx, .{ .direction = .row, .gap = 6, .width = .fill(), .min_width = 0, .align_items = .center }, .{});
         try parent.appendChild(self.cx.allocator, node);
@@ -231,15 +235,21 @@ pub const View = struct {
         const field = try ui.boxStyled(self.cx, S.column, .{});
         field.style.gap = 4;
         field.style.width = .fill();
-        try self.text(field, label, false);
+        if (secret) {
+            const label_row = try self.row(field);
+            try self.text(label_row, label, false);
+            try self.button(label_row, if (self.reveal_secrets) "隐藏密钥" else "明文/多行", .toggle_secret_reveal, 0, "settings.mcp.reveal_secrets");
+        } else {
+            try self.text(field, label, false);
+        }
         const value = try scope.createText(initial, .{});
-        if (multiline) {
+        if (multiline and (!secret or self.reveal_secrets)) {
             const result = try ui.widgets.Textarea(.{ .value = value, .rows = @as(u32, 2) }).mountResult(scope, self.cx);
             result.wrapper.meta.ownership.meta.test_id = id;
             try field.appendChild(self.cx.allocator, result.wrapper);
         } else {
-            var result = try ui.widgets.Input(.{ .value = value, .input_type = @as(ui.widgets.InputType, if (secret) .password else .text) }).mountResult(scope, self.cx);
-            @import("../ui/app_theme.zig").styleInput(result);
+            var result = try ui.widgets.Input(.{ .value = value, .input_type = @as(ui.widgets.InputType, if (secret and !self.reveal_secrets) .password else .text) }).mountResult(scope, self.cx);
+            @import("../ui/app_theme.zig").styleSettingsInput(result);
             result.input_container.setStyleInline(self.cx.allocator, S.providerInput(0, 32));
             result.node.style.width = .fill();
             S.tuneInput(&result);
@@ -265,46 +275,70 @@ pub const View = struct {
         }
         self.render_scope = try self.scope.childScope();
         self.fields = @splat(null);
-        const skills_card = try self.card("本地技能", "导入 SKILL.md 或技能文件夹，保存后供助手使用。", "settings.ai.skills", ui.icons.sparkles, 33);
-        skills_card.meta.ownership.meta.test_id = "settings.skills.drop";
-        skills_card.behavior.events.on_event = dropEvent;
-        skills_card.behavior.events.event_context = self;
-        const toolbar = try ui.boxStyled(self.cx, M.skillsToolbar, .{});
-        toolbar.meta.ownership.meta.test_id = "settings.skills.toolbar";
         const skills = self.controller.model.value.ai.extensions.skills;
         var enabled: usize = 0;
         for (skills) |skill| if (skill.enabled) {
             enabled += 1;
         };
-        const summary = try ui.text(self.cx, try std.fmt.allocPrint(self.render_scope.?.allocator, "{d} 个技能 · {d} 个启用", .{ skills.len, enabled }), .{ .font_size = 11.5, .line_height = 17.0 / 11.5, .color = S.secondaryInk() });
-        summary.setStyleInline(self.cx.allocator, .{ .width = .fill(), .min_width = 0, .flex = 1 });
-        summary.meta.ownership.meta.test_id = "settings.skills.summary";
-        try toolbar.appendChild(self.cx.allocator, summary);
-        try self.compactButton(toolbar, "添加技能", .choose_skill, 0, "settings.skills.add");
-        try skills_card.appendChild(self.cx.allocator, toolbar);
-        for (self.controller.model.value.ai.extensions.skills, 0..) |skill, i| try self.skillRow(skills_card, skill, i);
-        if (self.status_area == .skills) try self.statusText(skills_card);
-        const mcp_card = try self.card("MCP 服务", "连接外部工具与资源，供助手在对话中使用。", "settings.ai.mcp", ui.icons.plug, 34);
-        if (!self.editing) {
-            const mcp_toolbar = try ui.boxStyled(self.cx, M.skillsToolbar, .{});
-            if (self.controller.model.value.ai.extensions.servers.len == 0) {
-                const empty = try ui.text(self.cx, "暂未配置 MCP 服务", .{ .font_size = 11.5, .line_height = 17.0 / 11.5, .color = S.theme.current().fg_3 });
-                empty.setStyleInline(self.cx.allocator, .{ .width = .fill(), .min_width = 0, .flex = 1 });
-                try mcp_toolbar.appendChild(self.cx.allocator, empty);
-            } else try mcp_toolbar.appendChild(self.cx.allocator, try ui.spacer(self.cx));
-            const add_state = try self.render_scope.?.createState(Button, .{ .view = self, .action = .new_server, .index = 0 });
-            const add = try ui.widgets.Button(.{ .label = "添加", .a11y_label = "添加 MCP 服务", .icon_asset = ui.icons.plus, .icon_size = @as(f32, 14), .variant = .ghost, .disabled = self.job != null or self.controller.state() == .saving, .base_style = M.toolbarAction(), .on_click = self.cx.on(Button, add_state, Button.click) }).mount(self.render_scope.?, self.cx);
-            add.meta.ownership.meta.test_id = "settings.mcp.add";
-            try mcp_toolbar.appendChild(self.cx.allocator, add);
-            try mcp_card.appendChild(self.cx.allocator, mcp_toolbar);
+        var skills_buf: [64]u8 = undefined;
+        const skills_summary = try std.fmt.bufPrint(&skills_buf, "{d} 个技能 · {d} 个启用", .{ skills.len, enabled });
+        const skills_section = try self.card("本地技能", skills_summary, "settings.ai.skills", ui.icons.sparkles, 33);
+        const skills_card = skills_section.body;
+        skills_section.summary.meta.ownership.meta.test_id = "settings.skills.summary";
+        skills_card.meta.ownership.meta.test_id = "settings.skills.drop";
+        skills_card.behavior.events.on_event = dropEvent;
+        skills_card.behavior.events.event_context = self;
+        try self.compactButton(skills_section.trailing, "添加技能", .choose_skill, 0, "settings.skills.add");
+        if (skills.len == 0) {
+            const empty_skills = try ui.text(self.cx, "导入 SKILL.md 或技能文件夹，或直接拖入此处。", .{ .font_size = 11.5, .line_height = 17.0 / 11.5, .color = S.theme.current().fg_3 });
+            empty_skills.setStyleInline(self.cx.allocator, .{ .padding = .{ .top = 12, .bottom = 12 } });
+            try skills_card.appendChild(self.cx.allocator, empty_skills);
         }
-        for (self.controller.model.value.ai.extensions.servers, 0..) |server, i| try self.serverRow(mcp_card, server, i);
-        if (self.editing) try self.form(mcp_card);
+        for (skills, 0..) |skill, i| {
+            if (i > 0) try skills_card.appendChild(self.cx.allocator, try ui.boxStyled(self.cx, S.rowDivider, .{}));
+            try self.skillRow(skills_card, skill, i);
+        }
+        if (self.status_area == .skills) try self.statusText(skills_card);
+        const servers = self.controller.model.value.ai.extensions.servers;
+        var mcp_enabled: usize = 0;
+        for (servers) |srv| if (srv.enabled) {
+            mcp_enabled += 1;
+        };
+        var mcp_buf: [64]u8 = undefined;
+        const mcp_summary = try std.fmt.bufPrint(&mcp_buf, "{d} 个服务 · {d} 个启用", .{ servers.len, mcp_enabled });
+        const mcp_section = try self.card("MCP 服务", mcp_summary, "settings.ai.mcp", ui.icons.plug, 34);
+        const mcp_card = mcp_section.body;
+        if (!self.editing) {
+            const add_state = try self.render_scope.?.createState(Button, .{ .view = self, .action = .new_server, .index = 0 });
+            const add = try ui.widgets.Button(.{ .label = "添加服务", .a11y_label = "添加 MCP 服务", .icon_asset = ui.icons.plus, .icon_size = @as(f32, 13), .variant = .ghost, .disabled = self.job != null or self.controller.state() == .saving, .base_style = M.toolbarAction(), .on_click = self.cx.on(Button, add_state, Button.click) }).mount(self.render_scope.?, self.cx);
+            add.meta.ownership.meta.test_id = "settings.mcp.add";
+            try mcp_section.trailing.appendChild(self.cx.allocator, add);
+            if (servers.len == 0) {
+                const empty = try ui.text(self.cx, "暂未配置 MCP 服务", .{ .font_size = 11.5, .line_height = 17.0 / 11.5, .color = S.theme.current().fg_3 });
+                empty.setStyleInline(self.cx.allocator, .{ .padding = .{ .top = 12, .bottom = 12 } });
+                try mcp_card.appendChild(self.cx.allocator, empty);
+            }
+        }
+        for (servers, 0..) |server, i| {
+            if (i > 0) try mcp_card.appendChild(self.cx.allocator, try ui.boxStyled(self.cx, S.rowDivider, .{}));
+            try self.serverRow(mcp_card, server, i);
+        }
+        if (self.editing) {
+            if (servers.len > 0) try mcp_card.appendChild(self.cx.allocator, try ui.boxStyled(self.cx, S.rowDivider, .{}));
+            try self.form(mcp_card);
+        }
         if (self.job != null) {
             try self.text(self.root, "正在处理…", false);
             try self.button(self.root, "取消", .cancel_job, 0, "settings.extensions.cancel");
         }
         if (self.status_area == .mcp) try self.statusText(mcp_card);
+        const foot_wrap = try ui.box(self.cx, .{ .width = .fill(), .padding = .{ .left = 8, .right = 8, .top = 0, .bottom = 2 }, .flex_shrink = 0 }, .{});
+        var foot_style = S.note(undefined);
+        foot_style.wrap = .word;
+        const foot = try ui.text(self.cx, "导入 SKILL.md 或技能文件夹，以及新增的 MCP 服务，将在点击“保存更改”后生效。", foot_style);
+        S.theme.bindInk(foot, "fg_2");
+        try foot_wrap.appendChild(self.cx.allocator, foot);
+        try self.root.appendChild(self.cx.allocator, foot_wrap);
     }
     fn skillExpanded(self: *const View, skill: ext.Skill) bool {
         if (!self.detail_open) return false;
@@ -464,6 +498,12 @@ pub const View = struct {
         const switching = try self.row(parent);
         try self.button(switching, if (self.transport == .stdio) "stdio ✓" else "stdio", .stdio, 0, "settings.mcp.stdio");
         try self.button(switching, if (self.transport == .http) "HTTP ✓" else "HTTP", .http, 0, "settings.mcp.http");
+        if (self.transport == .http) {
+            const scope_row = try self.row(parent);
+            try self.text(scope_row, "网络范围", false);
+            try self.button(scope_row, if (self.address_class != .approved_private) "仅公网/本机 ✓" else "仅公网/本机", .address_public, 0, "settings.mcp.address_public");
+            try self.button(scope_row, if (self.address_class == .approved_private) "允许内网 ✓" else "允许内网", .address_private, 0, "settings.mcp.address_private");
+        }
         inline for (@typeInfo(Field).@"enum".field_names) |field_name| {
             const key: Field = @field(Field, field_name);
             const field_index = @backingInt(key);
@@ -528,6 +568,7 @@ pub const View = struct {
             server.headers = &.{};
         } else {
             server.endpoint = self.fieldText(.endpoint);
+            server.address_class = self.address_class;
             if (self.fieldText(.headers).len != 0) server.headers = try parseValues(a, self.fieldText(.headers), ':');
             server.program = "";
             server.args = &.{};
@@ -542,6 +583,8 @@ pub const View = struct {
         try self.controller.setExtensions(extensions);
         self.editing = false;
         self.edit_index = null;
+        self.reveal_secrets = false;
+        self.address_class = .public;
         self.form_values = @splat(null);
         self.fields = @splat(null);
         self.message("");
@@ -618,8 +661,10 @@ pub const View = struct {
                     v.form_values = @splat(null);
                     v.fields = @splat(null);
                     v.editing = true;
+                    v.reveal_secrets = false;
                     v.edit_index = if (self.action == .edit_server) self.index else null;
                     v.transport = if (v.edit_index) |i| extensions.servers[i].transport else .stdio;
+                    v.address_class = if (v.edit_index) |i| extensions.servers[i].address_class else .public;
                     v.pending = true;
                     v.notify();
                 },
@@ -627,12 +672,41 @@ pub const View = struct {
                     v.form_values = @splat(null);
                     v.fields = @splat(null);
                     v.editing = false;
+                    v.reveal_secrets = false;
                     v.edit_index = null;
                     v.pending = true;
                     v.notify();
                 },
                 .stdio, .http => {
+                    for (v.fields, 0..) |maybe_sig, idx| if (maybe_sig) |sig| {
+                        v.form_values[idx] = try controls.owned(v.scope, sig.peek());
+                    };
                     v.transport = if (self.action == .stdio) .stdio else .http;
+                    v.pending = true;
+                    v.notify();
+                },
+                .address_public, .address_private => {
+                    for (v.fields, 0..) |maybe_sig, idx| if (maybe_sig) |sig| {
+                        v.form_values[idx] = try controls.owned(v.scope, sig.peek());
+                    };
+                    if (self.action == .address_private) {
+                        v.address_class = .approved_private;
+                    } else {
+                        const endpoint_text = v.fieldText(.endpoint);
+                        const is_loopback = if (std.Uri.parse(endpoint_text)) |uri|
+                            if (uri.host) |h| @import("../ai/local_sandbox_policy.zig").isLoopbackHost(h.percent_encoded) else false
+                        else |_|
+                            false;
+                        v.address_class = if (is_loopback) .explicit_loopback else .public;
+                    }
+                    v.pending = true;
+                    v.notify();
+                },
+                .toggle_secret_reveal => {
+                    for (v.fields, 0..) |maybe_sig, idx| if (maybe_sig) |sig| {
+                        v.form_values[idx] = try controls.owned(v.scope, sig.peek());
+                    };
+                    v.reveal_secrets = !v.reveal_secrets;
                     v.pending = true;
                     v.notify();
                 },

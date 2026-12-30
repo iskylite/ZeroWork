@@ -175,7 +175,8 @@ const Owned = struct {
             pane.badge = try a.dupe(u8, value.badge);
             pane.resolved_path = try a.dupe(u8, value.resolved_path);
             pane.failure = try a.dupe(u8, value.failure);
-            listings[index] = if (previous) |old| (if (entriesEql(value.entries, old.listings[index].entries)) old.listings[index].retain() else try Listing.init(allocator, value.entries)) else try Listing.init(allocator, value.entries);
+            const same_stamp = if (previous) |old| std.meta.eql(value.stamp, old.value.panes[index].stamp) and std.meta.eql(value.sort, old.value.panes[index].sort) and value.entries.len == old.listings[index].entries.len else false;
+            listings[index] = if (previous) |old| (if (same_stamp or entriesEql(value.entries, old.listings[index].entries)) old.listings[index].retain() else try Listing.init(allocator, value.entries)) else try Listing.init(allocator, value.entries);
             acquired += 1;
             const entries = listings[index].entries;
             pane.entries = entries;
@@ -1370,7 +1371,7 @@ const Row = struct {
             const date = self.columns.children.items[3];
             date.setDisplay(if (self.pane.date_width == 0) .none else .flex);
             date.setStyleInline(self.pane.view.cx.allocator, .{ .width = .{ .px = self.pane.date_width } });
-            const entry = p.entries[entryIndex(p.entries, self.key).?];
+            const entry = p.entries[self.index];
             const full = entry.modified_label;
             date.setTextContent(self.pane.view.cx.allocator, full) catch {};
         }
@@ -1384,40 +1385,46 @@ const Row = struct {
     }
     fn choose(self: *Row, mods: ui.events.Modifiers, context: bool) !void {
         const p = self.current() orelse return error.StaleFileProjection;
-        const index = entryIndex(p.entries, self.key).?;
+        const index = self.index;
         if (parentEntry(p.entries[index])) return;
         var keys: std.ArrayList([]const u8) = .empty;
         defer keys.deinit(self.pane.view.cx.allocator);
         const a = self.pane.view.cx.allocator;
-        if (context and contains(p.selected_keys, self.key)) {
+        if (context and self.pane.selected(self.key)) {
             try keys.appendSlice(a, p.selected_keys);
-        } else if (mods.shift and p.anchor != null and entryIndex(p.entries, p.anchor.?) != null) {
-            const anchor = entryIndex(p.entries, p.anchor.?).?;
-            for (p.entries[@min(index, anchor) .. @max(index, anchor) + 1]) |entry| if (!parentEntry(entry)) {
-                try keys.append(a, entry.absolute_path);
-            };
+        } else if (mods.shift and p.anchor != null) {
+            const anchor_opt = if (self.pane.filter_value.peek().len == 0)
+                self.pane.view.source.?.listings[@backingInt(self.pane.side)].by_path.get(p.anchor.?)
+            else
+                entryIndex(p.entries, p.anchor.?);
+            if (anchor_opt) |anchor| {
+                for (p.entries[@min(index, anchor) .. @max(index, anchor) + 1]) |entry| if (!parentEntry(entry)) {
+                    try keys.append(a, entry.absolute_path);
+                };
+            } else try keys.append(a, self.key);
         } else if (ui.events.primaryModifier(mods)) {
             for (p.selected_keys) |key| if (!std.mem.eql(u8, key, self.key)) {
                 try keys.append(a, key);
             };
-            if (!contains(p.selected_keys, self.key)) try keys.append(a, self.key);
+            if (!self.pane.selected(self.key)) try keys.append(a, self.key);
         } else try keys.append(a, self.key);
         const selected: Selection = .{ .keys = keys.items, .anchor = if (mods.shift) p.anchor else self.key, .focused_key = self.key };
         try self.pane.emit(if (context) .{ .context = selected } else .{ .selection = selected });
     }
     fn open(self: *Row) !void {
         const p = self.current() orelse return error.StaleFileProjection;
-        const entry = p.entries[entryIndex(p.entries, self.key).?];
+        const entry = p.entries[self.index];
         if (p.navigation_enabled and entry.kind == .directory) try self.pane.emit(.{ .navigate = .{ .requested_path = entry.absolute_path, .base_directory = p.resolved_path } });
     }
     fn move(self: *Row, delta: i32, mods: ui.events.Modifiers) !void {
         const p = self.current() orelse return error.StaleFileProjection;
-        const index = entryIndex(p.entries, self.key).?;
+        const index = self.index;
         const next: usize = @intCast(std.math.clamp(@as(i64, @intCast(index)) + delta, 0, @as(i64, @intCast(p.entries.len)) - 1));
         const entry = p.entries[next];
         if (mods.shift) {
             var temporary = self.*;
             temporary.key = entry.absolute_path;
+            temporary.index = next;
             try temporary.choose(mods, false);
         } else try self.pane.emit(.{ .selection = .{ .keys = p.selected_keys, .anchor = p.anchor, .focused_key = entry.absolute_path } });
         ui.widgets.virtual_list.ensureVisible(self.pane.virtual, self.pane.virtualIndex(p, next));
@@ -1443,8 +1450,7 @@ const Row = struct {
     }
     fn canDrag(self: *Row) bool {
         const p = self.current() orelse return false;
-        const at = entryIndex(p.entries, self.key) orelse return false;
-        return fresh(p) and p.can_transfer and !parentEntry(p.entries[at]);
+        return fresh(p) and p.can_transfer and !parentEntry(p.entries[self.index]);
     }
     fn dragged(event_: drag.Event, raw: *anyopaque) void {
         const self: *Row = @ptrCast(@alignCast(raw));
@@ -1497,7 +1503,7 @@ const Row = struct {
     fn event(event_: ui.events.Event, raw: ?*anyopaque) ui.events.EventResult {
         const self: *Row = @ptrCast(@alignCast(raw.?));
         switch (event_) {
-            .focus => self.tooltip_open.set(true),
+            .focus => if (@import("control_hint.zig").keyboardFocusOpens(self.pane.view.cx)) self.tooltip_open.set(true),
             .blur => self.tooltip_open.set(false),
             .mouse_down => |e| {
                 self.modifiers = e.modifiers;
@@ -1583,12 +1589,14 @@ fn validate(source: Projection, previous: ?Projection) !void {
     for (source.panes, 0..) |p, i| {
         if (!source.owner.eql(p.stamp.owner) or p.stamp.endpoint.binding_id == 0 or p.stamp.endpoint.binding_generation == 0 or p.stamp.request_id == 0 or p.stamp.directory_revision == 0 or p.selection_revision == 0 or !absolute(p.resolved_path)) return error.InvalidFileProjection;
         if ((i == 0 and p.stamp.endpoint.kind != .local_fs) or (i == 1 and p.stamp.endpoint.kind != .sftp) or p.entries.len > 100_000 or p.selected_keys.len > p.entries.len) return error.InvalidFileProjection;
+        if (previous) |old| if (std.meta.eql(p.stamp, old.panes[i].stamp) and std.meta.eql(p.sort, old.panes[i].sort) and p.entries.len == old.panes[i].entries.len) continue;
         if (previous) |old| if (entriesEql(p.entries, old.panes[i].entries)) continue;
-        var seen: std.StringHashMap(void) = .init(std.heap.page_allocator);
-        defer seen.deinit();
+        var seen: std.StringHashMapUnmanaged(void) = .{};
+        defer seen.deinit(std.heap.c_allocator);
+        try seen.ensureTotalCapacity(std.heap.c_allocator, @intCast(p.entries.len));
         for (p.entries) |entry| {
             if (!absolute(entry.absolute_path) or entry.raw_name.len == 0 or std.mem.indexOfScalar(u8, entry.raw_name, 0) != null) return error.InvalidFileProjection;
-            const result = try seen.getOrPut(entry.absolute_path);
+            const result = try seen.getOrPut(std.heap.c_allocator, entry.absolute_path);
             if (result.found_existing) return error.DuplicateFileKey;
         }
     }

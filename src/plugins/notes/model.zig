@@ -8,6 +8,7 @@ pub const NoteId = identity.NoteId;
 
 pub const max_directory_name = 80;
 pub const max_title = 120;
+pub const max_folder_depth: u8 = 8;
 pub const schema_version = 1;
 
 pub const Folder = struct {
@@ -37,26 +38,42 @@ pub const Library = struct {
 
     pub fn folderVisible(self: Library, folder_id: ?FolderId) bool {
         if (self.deleted_at != null) return false;
-        const id = folder_id orelse return true;
-        const folder = self.folders[self.folderIndex(id) orelse return false];
-        if (folder.deleted_at != null) return false;
-        const parent = folder.parent_id orelse return true;
-        const ancestor = self.folders[self.folderIndex(parent) orelse return false];
-        return ancestor.deleted_at == null and ancestor.parent_id == null;
+        var cur = folder_id;
+        var depth: u8 = 0;
+        while (cur) |id| {
+            if (depth >= max_folder_depth) return false;
+            const folder = self.folders[self.folderIndex(id) orelse return false];
+            if (folder.deleted_at != null) return false;
+            cur = folder.parent_id;
+            depth += 1;
+        }
+        return true;
     }
 
     pub fn folderDepth(self: Library, folder_id: ?FolderId) ?u8 {
-        const id = folder_id orelse return 0;
-        const folder = self.folders[self.folderIndex(id) orelse return null];
-        return if (folder.parent_id == null) 1 else 2;
+        var cur = folder_id;
+        var depth: u8 = 0;
+        while (cur) |id| {
+            if (depth >= max_folder_depth) return null;
+            const folder = self.folders[self.folderIndex(id) orelse return null];
+            cur = folder.parent_id;
+            depth += 1;
+        }
+        return depth;
     }
 
     pub fn containsFolder(self: Library, ancestor: ?FolderId, folder: ?FolderId) bool {
         const root = ancestor orelse return true;
-        const id = folder orelse return false;
-        if (root.eql(id)) return true;
-        const entry = self.folders[self.folderIndex(id) orelse return false];
-        return if (entry.parent_id) |parent| root.eql(parent) else false;
+        var cur = folder;
+        var depth: u8 = 0;
+        while (cur) |id| {
+            if (depth >= max_folder_depth) return false;
+            if (root.eql(id)) return true;
+            const entry = self.folders[self.folderIndex(id) orelse return false];
+            cur = entry.parent_id;
+            depth += 1;
+        }
+        return false;
     }
 
     pub fn validate(self: Library) !void {
@@ -65,10 +82,14 @@ pub const Library = struct {
         for (self.folders, 0..) |folder, i| {
             if (!folder.id.valid()) return error.InvalidFolder;
             try requireCanonicalName(folder.name, max_directory_name);
-            if (folder.parent_id) |parent_id| {
+            var cur = folder.parent_id;
+            var depth: u8 = 1;
+            while (cur) |parent_id| {
+                if (parent_id.eql(folder.id)) return error.FolderDepthExceeded;
+                if (depth >= max_folder_depth) return error.FolderDepthExceeded;
                 const parent = self.folders[self.folderIndex(parent_id) orelse return error.UnknownParent];
-                // A folder has at most one ancestor folder. This also rejects cycles.
-                if (parent.parent_id != null) return error.FolderDepthExceeded;
+                cur = parent.parent_id;
+                depth += 1;
             }
             for (self.folders[0..i]) |other| {
                 if (folder.id.eql(other.id)) return error.DuplicateFolder;

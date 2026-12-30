@@ -1156,3 +1156,37 @@ test "notification app update supports background system delivery, focus reveal,
     _ = try host.poll();
     try std.testing.expectEqualSlices(u64, &.{ @backingInt(notification_host.Host.OperationAction.install_update), @backingInt(notification_host.Host.OperationAction.open_update) }, first.actions.items);
 }
+
+test "notification publishAi and publishTransfer do not arm tab activity when already presented" {
+    const Presented = struct {
+        fn result(_: *anyopaque, _: notifications.Kind, _: notifications.Owner) bool {
+            return true;
+        }
+        fn transfer(_: *anyopaque, _: u64) bool {
+            return true;
+        }
+    };
+    var fake: Fake = .{};
+    const host = try notification_host.Host.createWithApi(a, .{ .transfer_done = true, .ai_ready = true, .quiet_hours = "00:00-00:00" }, fake.api());
+    defer host.destroy();
+    var window: WindowProbe = .{};
+    var callbacks = window.callbacks();
+    callbacks.result_presented = Presented.result;
+    callbacks.transfer_presented = Presented.transfer;
+    _ = try host.registerWindow(callbacks);
+
+    // Already-presented AI and transfer completions leave tab_pending false.
+    try host.publishAi(target.owner, 100, 1, .{ .result = .succeeded, .resources_released = true, .final_answer = true });
+    try std.testing.expect(!host.activity.hasTabActivity(target.owner));
+    try host.publishTransfer(target.owner, 200, 1, .{ .result = .succeeded, .resources_released = true, .notify_complete = false });
+    try std.testing.expect(!host.activity.hasTabActivity(target.owner));
+
+    // Unpresented AI and transfer completions still arm tab_pending.
+    host.windows.items[0].value.result_presented = null;
+    host.windows.items[0].value.transfer_presented = null;
+    try host.publishAi(target.owner, 101, 1, .{ .result = .succeeded, .resources_released = true, .final_answer = true });
+    try std.testing.expect(host.activity.hasTabActivity(target.owner));
+    try std.testing.expect(host.activity.markTabRead(target.owner));
+    try host.publishTransfer(target.owner, 201, 1, .{ .result = .succeeded, .resources_released = true, .notify_complete = false });
+    try std.testing.expect(host.activity.hasTabActivity(target.owner));
+}

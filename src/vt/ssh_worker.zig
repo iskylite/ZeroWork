@@ -240,7 +240,8 @@ pub const SshWorker = struct {
         // request must not block the UI waiting for that network operation.
         while (!self.native_mutex.tryLock()) {
             if (self.rebuilding.load(.acquire)) return error.WorkerBusy;
-            std.atomic.spinLoopHint();
+            var unused: [1]std.c.pollfd = undefined;
+            _ = std.c.poll(&unused, 0, 1);
         }
         if (self.rebuilding.load(.acquire)) {
             self.native_mutex.unlock();
@@ -449,6 +450,8 @@ pub const SshWorker = struct {
         worker.wakeup = wakeup;
         worker.input.wakeup = &worker.wakeup;
         worker.text.producer_wakeup = &worker.wakeup;
+        worker.exec_bridge.wakeup = &worker.wakeup;
+        if (worker.shared_transfer) |shared| shared.wakeup = &worker.wakeup;
         worker.read_buffer = read_buffer;
         worker.write_buffer = write_buffer;
         worker.timeline = timeline;
@@ -469,6 +472,13 @@ pub const SshWorker = struct {
         worker.startup_cursor = .{};
         worker.shell_initializer_chunks = initializer_chunks;
         worker.startup_pending = .init(runtime.wait_for_attachment or startup_input.len != 0 or initializer_chunks.len != 0);
+        if (startup_input.len == 0) {
+            if (worker.startup_pending.load(.acquire)) {
+                worker.vt.setQuietHold(true, 10_000);
+            } else {
+                worker.vt.armQuietWindow(1_500);
+            }
+        }
         worker.presentation_attached = .init(!runtime.wait_for_attachment);
         worker.pending_scrollback_limit = .init(0);
         worker.resize_dims = .init(0);
@@ -634,7 +644,7 @@ pub const SshWorker = struct {
             return self.finishShellStep();
         }
         const shared_pending = if (self.shared_transfer) |shared| shared.hasPending() else false;
-        const forward_pending = if (self.targetForward()) |service| service.hasListener() else false;
+        const forward_pending = if (self.targetForward()) |service| service.isActive() else false;
         const wait_ms = if (shared_pending or self.pty_transfer.active()) @min(timeout_ms, 1) else if (forward_pending or self.input.pending() != 0 or self.io.repliesPending()) @min(timeout_ms, 5) else if (self.exec_bridge.hasPending()) @min(timeout_ms, 10) else timeout_ms;
         // A bounded read can leave packets in libssh2 even when the socket is
         // empty. Yield through the rest of this step, but don't sleep before
@@ -910,6 +920,7 @@ pub const SshWorker = struct {
         const dims: u32 = @as(u32, cols) | (@as(u32, rows) << 16);
         self.resize_dims.store(dims, .release);
         _ = self.resize_seq.fetchAdd(1, .release);
+        self.vt.armQuietWindow(800);
     }
 
     /// ServiceHost supplies the current real exec binding; this returns only
@@ -1112,8 +1123,7 @@ pub const SshWorker = struct {
         self.jump_route = replacement_route;
         self.loop = replacement_loop;
         self.loop_active = true;
-        self.io.resetTransport(try self.session.reader(), try self.session.writer());
-        self.vt.abandonCommands();
+        self.resetRetainedTerminalForReconnect(try self.session.reader(), try self.session.writer());
         const recording_owner: identity.SessionHandle = if (self.options.operation_key) |key| if (key.owner == .session) key.owner.session else .{ .session_id = @fromBackingInt(0), .generation = 0 } else .{ .session_id = @fromBackingInt(0), .generation = 0 };
         if (self.recording_generations.items.len < 256) {
             self.recording_generations.append(self.allocator, .{ .recording_generation = self.recording_generations.items.len + 1, .session_id = @backingInt(recording_owner.session_id), .session_generation = recording_owner.generation, .initial_cols = self.options.cols, .initial_rows = self.options.rows, .receive_time_origin = realtime.milliseconds(undefined), .raw_offset_start = self.io.stream_offset, .event_sequence_start = self.timeline.next_event_sequence }) catch {
@@ -1145,6 +1155,15 @@ pub const SshWorker = struct {
         // A failed shared open may have detached the old group and established
         // an independent transport. Bind only the owner actually retained.
         if (self.shared_connection) |group| try group.bindUpstreamForwards(self.forward_services[0..self.forward_count], self.session.connection_details);
+    }
+
+    fn resetRetainedTerminalForReconnect(self: *SshWorker, reader: @import("worker_io.zig").ChannelReader, writer: @import("channel_pump.zig").ChannelWriter) void {
+        self.execution_mutex.lock();
+        self.io.resetTransport(reader, writer);
+        self.execution_mutex.unlock();
+        self.vt.abandonCommands();
+        self.vt.resetForReconnect();
+        self.publishPendingPresentation();
     }
 
     /// Sole IO owner: unregister readiness, close target, then release each
@@ -1214,7 +1233,10 @@ pub const SshWorker = struct {
             bridge.snapshot.revision +|= 1;
         }
         if (self.shared_connection) |group| if (group.broken) {
-            const native_receipt = group.releaseBroken();
+            // Only the last borrower (or when all borrowers are closing) may close
+            // the shared socket_fd; sibling workers may still be waiting in kqueue
+            // on it after shutdown(SHUT_RDWR) woke them.
+            const native_receipt = if (group.allBorrowersClosing() or group.refs.load(.acquire) <= 1) group.releaseBroken() else .released;
             if (native_receipt != .released) return native_receipt;
             self.session.handle = null;
             self.session.channel = null;
@@ -1760,6 +1782,7 @@ pub const SshWorker = struct {
         // Attempt once at the actual native write. A later retry could consume
         // an unrelated human command with the same text.
         self.ai_registered_execution = id;
+        self.vt.clearQuietActivity();
         self.shell_switch.submitted(std.mem.trim(u8, bridge.command orelse "", "\r\n"));
         self.vt.registerAiSubmission(id, bridge.command orelse return) catch {};
     }
@@ -1967,7 +1990,7 @@ pub const SshWorker = struct {
         const snapshot = self.vt.snapshot();
         const after = try self.replay.notificationKey();
         if (!before.eql(after)) return error.StaleOwner;
-        return .{ .owner = expected, .output_sequence = snapshot.output_sequence, .activity_sequence = snapshot.activity_sequence, .bell_count = snapshot.bell_count };
+        return .{ .owner = expected, .output_sequence = snapshot.output_sequence, .activity_sequence = snapshot.activity_sequence, .quiet_activity_from = snapshot.quiet_activity_from, .quiet_activity_to = snapshot.quiet_activity_to, .bell_count = snapshot.bell_count };
     }
 
     pub const NotificationPublication = struct { text_generation: u64, output_sequence: u64, activity_sequence: ?u64 = null, at_tail: bool };
@@ -1992,6 +2015,7 @@ pub const SshWorker = struct {
         self.replay.disconnected(&self.input);
         if (self.options.cancel_token) |token| if (token.load(.acquire)) self.replay.discardBuffered();
         self.startup_pending.store(false, .release);
+        self.vt.setQuietHold(false, 0);
         self.startup_end_index = null;
     }
 
@@ -2041,6 +2065,7 @@ pub const SshWorker = struct {
         self.shell_attach_evidence = null;
         self.shell_initializer_failed = false;
         self.startup_pending.store(false, .release);
+        self.vt.setQuietHold(false, 0);
     }
     /// Called with native/execution guards held, immediately before enqueuing
     /// and pumping the first native write. No output dispatch occurs between
@@ -2146,6 +2171,7 @@ pub const SshWorker = struct {
             }
             self.shell_attach_active = false;
             self.startup_pending.store(false, .release);
+            if (self.startup_input.len == 0) self.vt.setQuietHold(false, 1_000);
             return;
         }
         if (self.shell_initializer_chunks.len == 0 and !startupReadyAt(now_ns, last_output_ns)) return;
@@ -2162,6 +2188,7 @@ pub const SshWorker = struct {
         try self.replay.startup(&self.input, startup_input);
         self.startup_end_index = self.input.write_index.load(.acquire);
         self.startup_pending.store(false, .release);
+        if (self.startup_input.len == 0) self.vt.setQuietHold(false, 1_000);
         _ = self.replay.attached(&self.input, self.options.operation_key, replay_mod.InputMode.from(self.vt.snapshot().modes)) catch |err| switch (err) {
             error.Full => false,
             else => return err,
@@ -2176,6 +2203,7 @@ pub const SshWorker = struct {
         bridge.snapshot.revision +|= 1;
         @import("../platform/applog.zig").warn(.ssh, "startup commands stopped: {s}; remaining commands and buffered input were not sent", .{reason});
         self.startup_pending.store(false, .release);
+        self.vt.setQuietHold(false, 0);
         _ = self.replay.attached(&self.input, self.options.operation_key, replay_mod.InputMode.from(self.vt.snapshot().modes)) catch false;
     }
 
@@ -2250,6 +2278,7 @@ pub const SshWorker = struct {
         self.startup_cursor = .{};
         self.startup_end_index = null;
         self.startup_pending.store(true, .release);
+        if (self.startup_input.len == 0) self.vt.setQuietHold(true, 10_000);
     }
 
     fn configureStartup(self: *SshWorker, configuration: @import("reconnect.zig").Configuration) !void {
@@ -2834,6 +2863,139 @@ test "reconnect discards one-time initial input and waits for new attachment" {
     try worker.enqueueStartupIfReady(2 * std.time.ns_per_s, 0);
     var buffer: [128]u8 = undefined;
     try std.testing.expectEqualStrings("explicit input\n", worker.input.drain(&buffer));
+}
+
+test "reconnect resets retained VT modes and publishes visible cursor before new remote bytes" {
+    const a = std.testing.allocator;
+    const StubChannel = struct {
+        fn read(_: *anyopaque, _: []u8) !@import("worker_io.zig").Read {
+            return .would_block;
+        }
+        fn write(_: *anyopaque, bytes: []const u8) !usize {
+            return bytes.len;
+        }
+    };
+    var worker: SshWorker = undefined;
+    worker.execution = null;
+    worker.shell_execution = null;
+    worker.shell_initializer_chunks = &.{};
+    worker.shell_initializer_index = 0;
+    worker.shell_initializer_expected = null;
+    worker.shell_initializer_deadline = 0;
+    worker.shell_initializer_started = 0;
+    worker.shell_initializer_failed = false;
+    worker.execution_mutex = .unlocked;
+    worker.execution_recording = null;
+    worker.execution_control = null;
+    worker.execution_deployment = null;
+    try inputTestWorker(&worker);
+    defer deinitInputTestWorker(&worker);
+    worker.text = try TextSlot.init(a, 4096);
+    defer worker.text.deinit(a);
+    worker.text.enableStructured();
+    var stub: StubChannel = .{};
+    var rx: [64]u8 = undefined;
+    var tx: [64]u8 = undefined;
+    const reader: @import("worker_io.zig").ChannelReader = .{ .ctx = &stub, .read_fn = StubChannel.read };
+    const writer: @import("channel_pump.zig").ChannelWriter = .{ .ctx = &stub, .write_fn = StubChannel.write };
+    worker.io = .{
+        .feed = .{ .engine = @import("engine.zig").VtEngine.from(VtAdapter, &worker.vt), .text_slot = &worker.text },
+        .input = &worker.input,
+        .reader = reader,
+        .writer = writer,
+        .read_buffer = &rx,
+        .write_buffer = &tx,
+    };
+    const clean_modes = worker.vt.snapshot().modes;
+    _ = try worker.io.feed.feedAndPublish("Running Base Benchmark 0/1\x1b[?25l\x1b[?1049h\x1b[?1000h\x1b[?2026h\x1b[?1h\x1b[38;2;255", 100);
+    const before = worker.vt.snapshot();
+    try std.testing.expect(!before.cursor.visible);
+    try std.testing.expect(before.modes.alternate_screen);
+    try std.testing.expect(before.modes.synchronized_output);
+    try std.testing.expectEqual(@as(@TypeOf(before.modes.mouse_tracking), .normal), before.modes.mouse_tracking);
+
+    worker.resetRetainedTerminalForReconnect(reader, writer);
+
+    const after = worker.vt.snapshot();
+    try std.testing.expect(after.cursor.visible);
+    try std.testing.expectEqualDeep(clean_modes, after.modes);
+    try std.testing.expectEqual(before.output_sequence, after.output_sequence);
+    try std.testing.expectEqual(before.activity_sequence, after.activity_sequence);
+    try std.testing.expectEqual(before.bell_count, after.bell_count);
+    try std.testing.expectEqualDeep(replay_mod.InputMode.from(clean_modes), replay_mod.InputMode.from(after.modes));
+
+    const published = try worker.text.projections.acquire();
+    defer published.release();
+    try std.testing.expect(published.projection.cursor.visible);
+    try std.testing.expectEqualDeep(clean_modes, published.projection.modes);
+    try std.testing.expect(!worker.io.feed.republish_pending);
+
+    const text = try worker.vt.searchText(a);
+    defer a.free(text);
+    try std.testing.expect(std.mem.indexOf(u8, text, "Running Base Benchmark 0/1") != null);
+}
+
+test "resetRetainedTerminalForReconnect holds execution_mutex across output filter finish" {
+    const Stub = struct {
+        saw_locked: bool = false,
+        called: bool = false,
+        fn read(_: *anyopaque, _: []u8) !@import("worker_io.zig").Read {
+            return .would_block;
+        }
+        fn write(_: *anyopaque, bytes: []const u8) !usize {
+            return bytes.len;
+        }
+        fn feed(_: *anyopaque, _: *@import("worker_io.zig").WorkerIo, _: []const u8) !void {}
+        fn finish(raw: *anyopaque, _: *@import("worker_io.zig").WorkerIo) !void {
+            const w: *SshWorker = @ptrCast(@alignCast(raw));
+            const acquired = w.execution_mutex.tryLock();
+            if (acquired) w.execution_mutex.unlock();
+            probe_saw_locked = !acquired;
+            probe_called = true;
+        }
+        var probe_saw_locked: bool = false;
+        var probe_called: bool = false;
+    };
+    Stub.probe_saw_locked = false;
+    Stub.probe_called = false;
+    const a = std.testing.allocator;
+    var worker: SshWorker = undefined;
+    worker.execution = null;
+    worker.shell_execution = null;
+    worker.shell_initializer_chunks = &.{};
+    worker.shell_initializer_index = 0;
+    worker.shell_initializer_expected = null;
+    worker.shell_initializer_deadline = 0;
+    worker.shell_initializer_started = 0;
+    worker.shell_initializer_failed = false;
+    worker.execution_mutex = .unlocked;
+    worker.execution_recording = null;
+    worker.execution_control = null;
+    worker.execution_deployment = null;
+    try inputTestWorker(&worker);
+    defer deinitInputTestWorker(&worker);
+    worker.text = try TextSlot.init(a, 4096);
+    defer worker.text.deinit(a);
+    worker.text.enableStructured();
+    var stub: Stub = .{};
+    var rx: [64]u8 = undefined;
+    var tx: [64]u8 = undefined;
+    const reader: @import("worker_io.zig").ChannelReader = .{ .ctx = &stub, .read_fn = Stub.read };
+    const writer: @import("channel_pump.zig").ChannelWriter = .{ .ctx = &stub, .write_fn = Stub.write };
+    worker.io = .{
+        .feed = .{ .engine = @import("engine.zig").VtEngine.from(VtAdapter, &worker.vt), .text_slot = &worker.text },
+        .input = &worker.input,
+        .reader = reader,
+        .writer = writer,
+        .read_buffer = &rx,
+        .write_buffer = &tx,
+        .output_filter = .{ .context = &worker, .feed = Stub.feed, .finish = Stub.finish },
+    };
+    worker.resetRetainedTerminalForReconnect(reader, writer);
+    try std.testing.expect(Stub.probe_called);
+    try std.testing.expect(Stub.probe_saw_locked);
+    try std.testing.expect(worker.execution_mutex.tryLock());
+    worker.execution_mutex.unlock();
 }
 
 test "reconnect restarts configured commands before buffered input and drops old queue suffixes" {

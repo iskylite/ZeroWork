@@ -324,6 +324,37 @@ float sdf_rounded_rect_4(float2 p, float2 size, float4 radii) {
     return min(max(d.x, d.y), 0.0) + length(max(d, float2(0.0))) - r;
 }
 
+/// Continuous-curvature superellipse rounded rect (Core Animation's `continuous` cornerCurve,
+/// matching `glass.metal:sdf_tab_lens`).
+float sdf_continuous_rect(float2 p, float2 b, float r) {
+    float R = min(r, min(b.x, b.y));
+    if (R <= 0.001) {
+        float2 q = abs(p) - b;
+        return min(max(q.x, q.y), 0.0) + length(max(q, float2(0.0)));
+    }
+    float Rs = R * 1.528665;
+    float2 k = saturate((Rs - b) / (0.528665 * R));
+    float2 a = abs(p);
+    float2 q = a - b + mix(Rs, R, max(k.x, k.y));
+    float2 uu = max(float2(0.0), (a - b + Rs) / Rs);
+    float L = length(uu);
+    float mx = max(uu.x, uu.y);
+    float t = mx == 0.0 ? 0.0 : saturate(min(uu.x, uu.y) / mx);
+    float poly = (((-0.926054 * t + 3.15601) * t - 3.64122) * t + 1.26803) * t + 0.268531;
+    float e = L + 1.0 - 1.0 / (1.0 - t * t * saturate(L) * poly);
+    float f = length(max(float2(0.0), uu * 1.528665 - 0.528665)) * 0.654166 + 0.345834;
+    float sg = uu.y > uu.x ? 1.0 : -1.0;
+    float blend = mix(mix(e, f, k.x), mix(e, f, k.y), saturate(0.5 - sg + sg * t)) - 1.0;
+    return min(max(q.x, q.y), 0.0) + Rs * blend;
+}
+
+float sdf_continuous_rect_4(float2 p, float2 size, float4 radii) {
+    float r = (p.x < 0.0)
+        ? ((p.y < 0.0) ? radii.x : radii.w)
+        : ((p.y < 0.0) ? radii.y : radii.z);
+    return sdf_continuous_rect(p, size, r);
+}
+
 /// SDF circle
 float sdf_circle(float2 p, float radius) {
     return length(p) - radius;
@@ -335,6 +366,83 @@ float sdf_line(float2 p, float2 a, float2 b, float thickness) {
     float2 ba = b - a;
     float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0);
     return length(pa - ba * h) - thickness;
+}
+
+/// Analytic sine-wave stroke SDF (`shape_type == 6`).
+/// params (physical pixels): x=period, y=amplitude, z=thickness, w=quad_pad.
+float sdf_wavy_line(float2 local_pos, float2 half_size, float4 params) {
+    const float period = max(params.x, 1.0);
+    const float amp = max(params.y, 0.0);
+    const float half_th = max(params.z * 0.5, 0.5);
+    const float pad = params.w;
+    const float span_w = max(half_size.x * 2.0 - pad * 2.0, 0.0);
+    const float px = local_pos.x + half_size.x - pad;
+    const float ly = local_pos.y;
+    const float k = (2.0 * M_PI_F) / period;
+
+    float u = clamp(px, 0.0, span_w);
+    for (int iter = 0; iter < 2; iter++) {
+        float s0 = sin(k * u);
+        float c0 = cos(k * u);
+        float wy = -amp * s0;
+        float dwy = -amp * k * c0;
+        float ddwy = amp * k * k * s0;
+        float f = (u - px) + (wy - ly) * dwy;
+        float df = 1.0 + dwy * dwy + (wy - ly) * ddwy;
+        u = clamp(u - f / max(df, 0.25), 0.0, span_w);
+    }
+    float2 diff = float2(px - u, ly + amp * sin(k * u));
+    return length(diff) - half_th;
+}
+
+// Abramowitz & Stegun / Evan Wallace fast erf approximation (max error < 1.5e-4).
+inline float erf_approx(float x) {
+    float s = sign(x), a = abs(x);
+    float t = 1.0 + (0.278393 + (0.230389 + 0.078108 * (a * a)) * a) * a;
+    t *= t;
+    return s - s / (t * t);
+}
+
+inline float4 erf_approx4(float4 x) {
+    float4 s = sign(x), a = abs(x);
+    x = 1.0 + (0.278393 + (0.230389 + 0.078108 * (a * a)) * a) * a;
+    x *= x;
+    return s - s / (x * x);
+}
+
+inline float rounded_box_shadow_x(float x, float y, float sigma, float corner, float2 half_size) {
+    float delta = min(half_size.y - corner - abs(y), 0.0);
+    float curved = half_size.x - corner + sqrt(max(0.0, corner * corner - delta * delta));
+    float2 integral = 0.5 + 0.5 * erf_approx4(float4(x + curved, x - curved, 0.0, 0.0) * (0.70710678 / sigma)).xy;
+    return integral.x - integral.y;
+}
+
+// Analytic 2D Gaussian convolution for uniform-radius rounded rectangles (physical px).
+inline float eval_rounded_box_gaussian_shadow(float2 p, float2 half_size, float corner, float blur) {
+    if (half_size.x <= 0.0 || half_size.y <= 0.0) return 0.0;
+    float sigma = max(blur * 0.5, 0.5);
+    float r = min(corner, min(half_size.x, half_size.y));
+    float low = p.y - half_size.y;
+    float high = p.y + half_size.y;
+    float start = clamp(-3.0 * sigma, low, high);
+    float end = clamp(3.0 * sigma, low, high);
+    float step_y = (end - start) * 0.25;
+    if (step_y <= 1e-4) return 0.0;
+    float y = start + step_y * 0.5;
+    float value = 0.0;
+    const float inv_sqrt_2pi = 0.39894228;
+    for (int i = 0; i < 4; i++) {
+        float g = exp(-(y * y) / (2.0 * sigma * sigma)) * (inv_sqrt_2pi / sigma);
+        value += rounded_box_shadow_x(p.x, p.y - y, sigma, r, half_size) * g * step_y;
+        y += step_y;
+    }
+    return saturate(value);
+}
+
+// Analytic Gaussian falloff from signed distance (continuous_rect, asymmetric radii, circle, ellipse).
+inline float eval_sdf_gaussian_shadow(float sdf, float blur) {
+    float sigma = max(blur * 0.5, 0.5);
+    return 0.5 * (1.0 - erf_approx(sdf * (0.70710678 / sigma)));
 }
 
 /// SDF arc (ring segment).
@@ -660,6 +768,12 @@ inline float4 sdf_fragment_impl(
             // ellipse: in.size is semi-axes (same convention as sdf_rounded_rect_4)
             sdf = sdf_ellipse(in.local_pos, in.size);
             break;
+        case 5:
+            sdf = sdf_continuous_rect_4(in.local_pos, in.size, corner_radii);
+            break;
+        case 6:
+            sdf = sdf_wavy_line(in.local_pos, in.size, corner_radii);
+            break;
         default:
             sdf = 1.0;
             break;
@@ -686,7 +800,7 @@ inline float4 sdf_fragment_impl(
     // gate it here and use the uniform fast path (`sdf + border_width`, shape-agnostic).
     // Zig side addEllipse folds the four values to `border_width = max(...)`, not the first:
     // {0,0,0,4} would silently become 0-width.
-    bool has_per_side = kBorder && (bw.x + bw.y + bw.z + bw.w) > 0.0 && inst.shape_type == 0u;
+    bool has_per_side = kBorder && (bw.x + bw.y + bw.z + bw.w) > 0.0 && (inst.shape_type == 0u || inst.shape_type == 5u);
 
     if (has_per_side) {
         // Per-side border: compute inner SDF.
@@ -711,7 +825,9 @@ inline float4 sdf_fragment_impl(
             max(bw.z, bw.w)   // BL: bottom, left
         ), float4(0.0));
 
-        float inner_sdf = sdf_rounded_rect_4(in.local_pos - inner_offset, inner_half, inner_radii);
+        float inner_sdf = inst.shape_type == 5u
+            ? sdf_continuous_rect_4(in.local_pos - inner_offset, inner_half, inner_radii)
+            : sdf_rounded_rect_4(in.local_pos - inner_offset, inner_half, inner_radii);
         float outer_mask = aa_step(0.0, sdf, aa_width);
         float inner_mask = aa_step(0.0, inner_sdf, aa_width);
         border_alpha = outer_mask - inner_mask;
@@ -724,31 +840,42 @@ inline float4 sdf_fragment_impl(
     float shadow_alpha = 0.0;
     if (kShadow && shadow_blur > 0.0) {
         float2 shadow_pos = in.local_pos - shadow_offset;
-        float shadow_sdf;
         // CSS spread: shadow shape expands/shrinks by spread (corner follows), hole per body.
         const bool has_spread = (inst.packed_flags & (1u << 28u)) != 0u;
         const float spread = has_spread ? inst.noise_scale * s : 0.0;
         const float2 shadow_half = max(in.size + spread, float2(0.0));
         const float4 shadow_radii = max(corner_radii + spread, float4(0.0));
+        const bool uniform_radii = (abs(shadow_radii.x - shadow_radii.y) + abs(shadow_radii.x - shadow_radii.z) + abs(shadow_radii.x - shadow_radii.w)) < 0.01;
 
-        if (!kGeneral) {
-            shadow_sdf = sdf_rounded_rect_4(shadow_pos, shadow_half, shadow_radii);
-        } else switch (inst.shape_type) {
-            case 0:
+        if ((!kGeneral || inst.shape_type == 0u) && uniform_radii) {
+            shadow_alpha = eval_rounded_box_gaussian_shadow(shadow_pos, shadow_half, shadow_radii.x, shadow_blur);
+        } else {
+            float shadow_sdf;
+            if (!kGeneral) {
                 shadow_sdf = sdf_rounded_rect_4(shadow_pos, shadow_half, shadow_radii);
-                break;
-            case 1:
-                shadow_sdf = sdf_circle(shadow_pos, min(in.size.x, in.size.y));
-                break;
-            case 4:
-                shadow_sdf = sdf_ellipse(shadow_pos, in.size);
-                break;
-            default:
-                shadow_sdf = 1.0;
-                break;
+            } else switch (inst.shape_type) {
+                case 0:
+                    shadow_sdf = sdf_rounded_rect_4(shadow_pos, shadow_half, shadow_radii);
+                    break;
+                case 1:
+                    shadow_sdf = sdf_circle(shadow_pos, min(in.size.x, in.size.y));
+                    break;
+                case 4:
+                    shadow_sdf = sdf_ellipse(shadow_pos, in.size);
+                    break;
+                case 5:
+                    shadow_sdf = sdf_continuous_rect_4(shadow_pos, shadow_half, shadow_radii);
+                    break;
+                case 6:
+                    shadow_sdf = sdf_wavy_line(shadow_pos, in.size, corner_radii);
+                    break;
+                default:
+                    shadow_sdf = 1.0;
+                    break;
+            }
+            shadow_alpha = eval_sdf_gaussian_shadow(shadow_sdf, shadow_blur);
         }
 
-        shadow_alpha = smoothstep(shadow_blur, -shadow_blur, shadow_sdf);
         shadow_alpha *= (1.0 - fill_alpha);
     }
 
@@ -761,10 +888,11 @@ inline float4 sdf_fragment_impl(
 
     float4 result = float4(0.0);
 
-    // 1. Outer shadow
+    // 1. Outer shadow (Bayer-dithered to eliminate 8-bit ring banding on dark surfaces)
     if (shadow_alpha > 0.0) {
         float4 shadow = inst.shadow_color;
         shadow.a *= shadow_alpha;
+        shadow.a = saturate(shadow.a + bayer_dither(in.screen_pos) * step(0.002, shadow.a));
         shadow.rgb *= shadow.a;
         composite_premul(result, shadow);
     }
@@ -773,19 +901,31 @@ inline float4 sdf_fragment_impl(
     if (has_shadow2) {
         ShadowParam s2 = shadow_params[inst.shadow2_index];
         float2 sp2 = in.local_pos - float2(s2.offset_x, s2.offset_y) * s;
-        float shadow_sdf2;
-        switch (inst.shape_type) {
-            case 0: shadow_sdf2 = sdf_rounded_rect_4(sp2, in.size, corner_radii); break;
-            case 1: shadow_sdf2 = sdf_circle(sp2, min(in.size.x, in.size.y));     break;
-            case 4: shadow_sdf2 = sdf_ellipse(sp2, in.size);                      break;
-            default: shadow_sdf2 = 1.0; break;
-        }
         float blur2 = s2.blur * s;
-        float sa2 = smoothstep(blur2, -blur2, shadow_sdf2) * (1.0 - fill_alpha);
-        float4 shd2 = s2.color;
-        shd2.a *= sa2;
-        shd2.rgb *= shd2.a;
-        composite_premul(result, shd2);
+        if (blur2 > 0.0) {
+            const bool uniform_r2 = (abs(corner_radii.x - corner_radii.y) + abs(corner_radii.x - corner_radii.z) + abs(corner_radii.x - corner_radii.w)) < 0.01;
+            float sa2;
+            if (inst.shape_type == 0u && uniform_r2) {
+                sa2 = eval_rounded_box_gaussian_shadow(sp2, in.size, corner_radii.x, blur2);
+            } else {
+                float shadow_sdf2;
+                switch (inst.shape_type) {
+                    case 0: shadow_sdf2 = sdf_rounded_rect_4(sp2, in.size, corner_radii); break;
+                    case 1: shadow_sdf2 = sdf_circle(sp2, min(in.size.x, in.size.y));     break;
+                    case 4: shadow_sdf2 = sdf_ellipse(sp2, in.size);                      break;
+                    case 5: shadow_sdf2 = sdf_continuous_rect_4(sp2, in.size, corner_radii); break;
+                    case 6: shadow_sdf2 = sdf_wavy_line(sp2, in.size, corner_radii);      break;
+                    default: shadow_sdf2 = 1.0; break;
+                }
+                sa2 = eval_sdf_gaussian_shadow(shadow_sdf2, blur2);
+            }
+            sa2 *= (1.0 - fill_alpha);
+            float4 shd2 = s2.color;
+            shd2.a *= sa2;
+            shd2.a = saturate(shd2.a + bayer_dither(in.screen_pos) * step(0.002, shd2.a));
+            shd2.rgb *= shd2.a;
+            composite_premul(result, shd2);
+        }
     }
 
     // 2. Fill (gradient + noise)
@@ -882,6 +1022,8 @@ inline float4 sdf_fragment_impl(
             case 0: inset_sdf = sdf_rounded_rect_4(inset_pos, in.size, corner_radii); break;
             case 1: inset_sdf = sdf_circle(inset_pos, min(in.size.x, in.size.y));     break;
             case 4: inset_sdf = sdf_ellipse(inset_pos, in.size);                  break;
+            case 5: inset_sdf = sdf_continuous_rect_4(inset_pos, in.size, corner_radii); break;
+            case 6: inset_sdf = sdf_wavy_line(inset_pos, in.size, corner_radii);  break;
             default: inset_sdf = -1.0; break;
         }
         // Inset shadow only where fill_alpha > 0, fade along inner boundary.
@@ -894,6 +1036,9 @@ inline float4 sdf_fragment_impl(
         float inset_a = fill_alpha * smoothstep(-inset_soft, 0.0, inset_sdf);
         float4 inset_c = inst.shadow_color;
         inset_c.a *= inset_a;
+        if (shadow_blur > 1.0) {
+            inset_c.a = saturate(inset_c.a + bayer_dither(in.screen_pos) * step(0.002, inset_c.a));
+        }
         inset_c.rgb *= inset_c.a;
         composite_premul(result, inset_c);
     }

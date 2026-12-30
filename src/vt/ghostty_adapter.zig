@@ -34,6 +34,7 @@ pub const Adapter = struct {
     command_metadata: CommandMetadata.Store,
     shell_semantics_enabled: bool = true,
     wall_clock_ms: *const fn () i64 = wallClockMs,
+    wall_clock_override_ms: ?i64 = null,
     /// Last shell-reported working directory. Owned by the adapter and only
     /// replaced while `mutex` is held (the Ghostty callback runs inline from
     /// `ghostty_terminal_vt_write`).
@@ -49,6 +50,13 @@ pub const Adapter = struct {
     style_version: u64 = 1,
     output_sequence: u64 = 0,
     activity_sequence: u64 = 0,
+    viewport_visual_hash: ?u64 = null,
+    quiet_activity_from: u64 = 0,
+    quiet_activity_to: u64 = 0,
+    quiet_hold: std.atomic.Value(bool) = .init(false),
+    quiet_hold_deadline_ms: std.atomic.Value(i64) = .init(0),
+    quiet_until_ms: std.atomic.Value(i64) = .init(0),
+    quiet_clock_override_ms: ?i64 = null,
     bell_count: u64 = 0,
     bell_seen: bool = false,
     page_versions: [1]u64 = .{1},
@@ -61,6 +69,7 @@ pub const Adapter = struct {
     replies: std.ArrayList(u8) = .empty,
     reply_offset: usize = 0,
     reply_failed: bool = false,
+    callbacks_userdata: ?*const anyopaque = null,
     /// Guards the whole Ghostty terminal/render-state/cells surface: the
     /// worker thread feeds output while the UI thread queries selections and
     /// snapshots through VtEngine. Ghostty's own contract requires the
@@ -130,6 +139,9 @@ pub const Adapter = struct {
     }
 
     fn configureCallbacks(self: *Adapter) void {
+        const self_ptr: ?*const anyopaque = @ptrCast(self);
+        if (self.callbacks_userdata == self_ptr) return;
+        self.callbacks_userdata = self_ptr;
         self.configureCwdTracking();
         const semantic: c.GhosttyTerminalSemanticPromptFn = onSemanticPrompt;
         const reply: c.GhosttyTerminalWritePtyFn = onWritePty;
@@ -163,6 +175,195 @@ pub const Adapter = struct {
             self.events_truncated = true;
         };
     }
+    fn currentWallClockMs(self: *const Adapter) i64 {
+        return self.wall_clock_override_ms orelse self.wall_clock_ms();
+    }
+    fn currentQuietClockMs(self: *const Adapter) i64 {
+        return self.quiet_clock_override_ms orelse @intCast(@divTrunc(@import("../platform/realtime.zig").monotonicNs(), std.time.ns_per_ms));
+    }
+    pub fn setQuietHold(self: *Adapter, hold: bool, duration_ms: i64) void {
+        if (hold) {
+            const deadline = if (duration_ms > 0) self.currentQuietClockMs() +| duration_ms else std.math.maxInt(i64);
+            self.quiet_hold_deadline_ms.store(deadline, .release);
+            self.quiet_hold.store(true, .release);
+        } else {
+            self.quiet_hold.store(false, .release);
+            self.quiet_hold_deadline_ms.store(0, .release);
+            if (duration_ms > 0) self.armQuietWindow(duration_ms);
+        }
+    }
+    pub fn armQuietWindow(self: *Adapter, duration_ms: i64) void {
+        if (duration_ms <= 0) return;
+        const target = self.currentQuietClockMs() +| duration_ms;
+        var current = self.quiet_until_ms.load(.acquire);
+        while (current < target) {
+            current = self.quiet_until_ms.cmpxchgWeak(current, target, .acq_rel, .acquire) orelse break;
+        }
+    }
+    pub fn clearQuietActivity(self: *Adapter) void {
+        self.quiet_hold.store(false, .release);
+        self.quiet_hold_deadline_ms.store(0, .release);
+        self.quiet_until_ms.store(0, .release);
+    }
+    fn isQuietNowLocked(self: *Adapter) bool {
+        const now = self.currentQuietClockMs();
+        if (self.quiet_hold.load(.acquire)) {
+            const deadline = self.quiet_hold_deadline_ms.load(.acquire);
+            if (deadline == 0 or now <= deadline) return true;
+            self.quiet_hold.store(false, .release);
+        }
+        const until = self.quiet_until_ms.load(.acquire);
+        return until != 0 and now <= until;
+    }
+    fn advanceActivityLocked(self: *Adapter) void {
+        const prev = self.activity_sequence;
+        self.activity_sequence +|= 1;
+        if (!self.bell_seen and self.isQuietNowLocked()) {
+            if (self.quiet_activity_to == prev) {
+                self.quiet_activity_to = self.activity_sequence;
+            } else {
+                self.quiet_activity_from = prev;
+                self.quiet_activity_to = self.activity_sequence;
+            }
+        }
+    }
+    fn mayOverwriteIdenticalContent(bytes: []const u8, before_ground: bool) bool {
+        return !before_ground or std.mem.indexOfAny(u8, bytes, "\x1b\r\x08") != null;
+    }
+    fn hashStyleColor(hasher: *std.hash.Wyhash, value: c.GhosttyStyleColor) void {
+        switch (value.tag) {
+            c.GHOSTTY_STYLE_COLOR_PALETTE => std.hash.autoHash(hasher, .{ @as(u8, 1), value.value.palette }),
+            c.GHOSTTY_STYLE_COLOR_RGB => std.hash.autoHash(hasher, .{ @as(u8, 2), value.value.rgb.r, value.value.rgb.g, value.value.rgb.b }),
+            else => std.hash.autoHash(hasher, @as(u8, 0)),
+        }
+    }
+    fn hashStyle(hasher: *std.hash.Wyhash, style: c.GhosttyStyle) void {
+        hashStyleColor(hasher, style.fg_color);
+        hashStyleColor(hasher, style.bg_color);
+        hashStyleColor(hasher, style.underline_color);
+        const attrs: u16 = (@as(u16, @intFromBool(style.bold)) << 0) |
+            (@as(u16, @intFromBool(style.italic)) << 1) |
+            (@as(u16, @intFromBool(style.underline != 0)) << 2) |
+            (@as(u16, @intFromBool(style.blink)) << 3) |
+            (@as(u16, @intFromBool(style.inverse)) << 4) |
+            (@as(u16, @intFromBool(style.strikethrough)) << 5) |
+            (@as(u16, @intFromBool(style.faint)) << 6) |
+            (@as(u16, @intFromBool(style.invisible)) << 7) |
+            (@as(u16, @intFromBool(style.overline)) << 8);
+        std.hash.autoHash(hasher, .{ @as(u8, @intCast(style.underline)), attrs });
+    }
+    fn hashViewportVisualLocked(self: *Adapter) ?u64 {
+        var hasher = std.hash.Wyhash.init(0);
+        std.hash.autoHash(&hasher, .{ self.rows, self.cols });
+        var iterator: c.GhosttyRenderStateRowIterator = null;
+        if (c.ghostty_render_state_row_iterator_new(null, &iterator) != c.GHOSTTY_SUCCESS) return null;
+        defer c.ghostty_render_state_row_iterator_free(iterator);
+        if (c.ghostty_render_state_get(self.render_state, c.GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, @ptrCast(&iterator)) != c.GHOSTTY_SUCCESS) return null;
+        var row_cells: c.GhosttyRenderStateRowCells = null;
+        if (c.ghostty_render_state_row_cells_new(null, &row_cells) != c.GHOSTTY_SUCCESS) return null;
+        defer c.ghostty_render_state_row_cells_free(row_cells);
+        const layout = @import("ghostty_search.zig").CellLayout.load();
+        var grapheme_stack: [64]u8 = undefined;
+        while (c.ghostty_render_state_row_iterator_next(iterator)) {
+            var y: i32 = 0;
+            if (c.ghostty_render_state_row_get(iterator, c.GHOSTTY_RENDER_STATE_ROW_DATA_VIEWPORT_Y, @ptrCast(&y)) != c.GHOSTTY_SUCCESS or y < 0 or y >= self.rows) continue;
+            std.hash.autoHash(&hasher, y);
+            var container = row_cells;
+            if (c.ghostty_render_state_row_get(iterator, c.GHOSTTY_RENDER_STATE_ROW_DATA_CELLS, @ptrCast(&container)) != c.GHOSTTY_SUCCESS) return null;
+            var raw_cells: c.GhosttyCellsView = .{};
+            const has_raw_view = layout != null and c.ghostty_render_state_row_get(iterator, c.GHOSTTY_RENDER_STATE_ROW_DATA_CELLS_RAW, @ptrCast(&raw_cells)) == c.GHOSTTY_SUCCESS;
+            if (has_raw_view) {
+                const decoder = layout.?;
+                var previous_style_id: ?u16 = null;
+                var previous_style: c.GhosttyStyle = undefined;
+                var col: u16 = 0;
+                while (col < raw_cells.len) : (col += 1) {
+                    const raw = raw_cells.ptr[col];
+                    const wide: c.GhosttyCellWide = @intCast(decoder.wide.read(raw));
+                    const tag: c.GhosttyCellContentTag = @intCast(decoder.tag.read(raw));
+                    const style_id: u16 = @intCast(decoder.style.read(raw));
+                    const codepoint: u32 = @intCast(decoder.codepoint.read(raw));
+                    std.hash.autoHash(&hasher, .{ wide, tag });
+                    const reusable_style = tag == c.GHOSTTY_CELL_CONTENT_CODEPOINT or tag == c.GHOSTTY_CELL_CONTENT_CODEPOINT_GRAPHEME;
+                    var style: c.GhosttyStyle = .{ .size = @sizeOf(c.GhosttyStyle) };
+                    if (reusable_style and previous_style_id == style_id) {
+                        style = previous_style;
+                    } else {
+                        if (c.ghostty_render_state_row_cells_select(container, col) != c.GHOSTTY_SUCCESS) return null;
+                        if (c.ghostty_render_state_row_cells_get(container, c.GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE, @ptrCast(&style)) != c.GHOSTTY_SUCCESS) return null;
+                        previous_style_id = if (reusable_style) style_id else null;
+                        previous_style = style;
+                    }
+                    hashStyle(&hasher, style);
+                    if (tag == c.GHOSTTY_CELL_CONTENT_BG_COLOR_PALETTE) {
+                        var index: c.GhosttyColorPaletteIndex = 0;
+                        _ = c.ghostty_cell_get(raw, c.GHOSTTY_CELL_DATA_COLOR_PALETTE, @ptrCast(&index));
+                        std.hash.autoHash(&hasher, .{ @as(u8, 1), index });
+                    } else if (tag == c.GHOSTTY_CELL_CONTENT_BG_COLOR_RGB) {
+                        var value: c.GhosttyColorRgb = .{};
+                        _ = c.ghostty_cell_get(raw, c.GHOSTTY_CELL_DATA_COLOR_RGB, @ptrCast(&value));
+                        std.hash.autoHash(&hasher, .{ @as(u8, 2), value.r, value.g, value.b });
+                    } else if (tag == c.GHOSTTY_CELL_CONTENT_CODEPOINT and codepoint < 0x80) {
+                        std.hash.autoHash(&hasher, codepoint);
+                    } else {
+                        if (c.ghostty_render_state_row_cells_select(container, col) != c.GHOSTTY_SUCCESS) return null;
+                        var utf8: c.GhosttyBuffer = .{ .ptr = &grapheme_stack, .cap = grapheme_stack.len };
+                        const query = c.ghostty_render_state_row_cells_get(container, c.GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_UTF8, @ptrCast(&utf8));
+                        if (query == c.GHOSTTY_SUCCESS) {
+                            std.hash.autoHash(&hasher, utf8.len);
+                            hasher.update(grapheme_stack[0..utf8.len]);
+                        } else if (query == c.GHOSTTY_OUT_OF_SPACE) {
+                            const buf = self.allocator.alloc(u8, utf8.len) catch return null;
+                            defer self.allocator.free(buf);
+                            utf8.ptr = buf.ptr;
+                            utf8.cap = buf.len;
+                            if (c.ghostty_render_state_row_cells_get(container, c.GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_UTF8, @ptrCast(&utf8)) != c.GHOSTTY_SUCCESS) return null;
+                            std.hash.autoHash(&hasher, utf8.len);
+                            hasher.update(buf[0..utf8.len]);
+                        } else return null;
+                    }
+                }
+            } else {
+                while (c.ghostty_render_state_row_cells_next(container)) {
+                    var raw: c.GhosttyCell = 0;
+                    _ = c.ghostty_render_state_row_cells_get(container, c.GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_RAW, @ptrCast(&raw));
+                    var wide: c.GhosttyCellWide = c.GHOSTTY_CELL_WIDE_NARROW;
+                    var tag: c.GhosttyCellContentTag = 0;
+                    _ = c.ghostty_cell_get(raw, c.GHOSTTY_CELL_DATA_WIDE, @ptrCast(&wide));
+                    _ = c.ghostty_cell_get(raw, c.GHOSTTY_CELL_DATA_CONTENT_TAG, @ptrCast(&tag));
+                    std.hash.autoHash(&hasher, .{ wide, tag });
+                    var style: c.GhosttyStyle = .{ .size = @sizeOf(c.GhosttyStyle) };
+                    if (c.ghostty_render_state_row_cells_get(container, c.GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE, @ptrCast(&style)) != c.GHOSTTY_SUCCESS) return null;
+                    hashStyle(&hasher, style);
+                    if (tag == c.GHOSTTY_CELL_CONTENT_BG_COLOR_PALETTE) {
+                        var index: c.GhosttyColorPaletteIndex = 0;
+                        _ = c.ghostty_cell_get(raw, c.GHOSTTY_CELL_DATA_COLOR_PALETTE, @ptrCast(&index));
+                        std.hash.autoHash(&hasher, .{ @as(u8, 1), index });
+                    } else if (tag == c.GHOSTTY_CELL_CONTENT_BG_COLOR_RGB) {
+                        var value: c.GhosttyColorRgb = .{};
+                        _ = c.ghostty_cell_get(raw, c.GHOSTTY_CELL_DATA_COLOR_RGB, @ptrCast(&value));
+                        std.hash.autoHash(&hasher, .{ @as(u8, 2), value.r, value.g, value.b });
+                    } else {
+                        var utf8: c.GhosttyBuffer = .{ .ptr = &grapheme_stack, .cap = grapheme_stack.len };
+                        const query = c.ghostty_render_state_row_cells_get(container, c.GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_UTF8, @ptrCast(&utf8));
+                        if (query == c.GHOSTTY_SUCCESS) {
+                            std.hash.autoHash(&hasher, utf8.len);
+                            hasher.update(grapheme_stack[0..utf8.len]);
+                        } else if (query == c.GHOSTTY_OUT_OF_SPACE) {
+                            const buf = self.allocator.alloc(u8, utf8.len) catch return null;
+                            defer self.allocator.free(buf);
+                            utf8.ptr = buf.ptr;
+                            utf8.cap = buf.len;
+                            if (c.ghostty_render_state_row_cells_get(container, c.GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_UTF8, @ptrCast(&utf8)) != c.GHOSTTY_SUCCESS) return null;
+                            std.hash.autoHash(&hasher, utf8.len);
+                            hasher.update(buf[0..utf8.len]);
+                        } else return null;
+                    }
+                }
+            }
+        }
+        return hasher.final();
+    }
     fn onSemanticPrompt(_: c.GhosttyTerminal, userdata: ?*anyopaque, event_ptr: [*c]const c.GhosttyTerminalSemanticPrompt) callconv(.c) void {
         const self: *Adapter = @ptrCast(@alignCast(userdata orelse return));
         if (event_ptr == null) return;
@@ -177,7 +378,7 @@ pub const Adapter = struct {
         if (!self.shell_semantics_enabled) return;
         const text = if (event.command.ptr != null) event.command.ptr[0..event.command.len] else "";
         const previous = self.command_metadata.active_id;
-        self.command_metadata.observe(self.terminal, self.rows, self.cols, kind, text, if (event.has_exit_code) event.exit_code else null, self.wall_clock_ms(), localMonotonicNs());
+        self.command_metadata.observe(self.terminal, self.rows, self.cols, kind, text, if (event.has_exit_code) event.exit_code else null, self.currentWallClockMs(), localMonotonicNs());
         self.recordEvent(kind, text, if (event.has_exit_code) event.exit_code else null);
         if (self.events.getLastOrNull()) |last| {
             if (last.sequence == self.event_sequence and previous != self.command_metadata.active_id) {
@@ -265,6 +466,55 @@ pub const Adapter = struct {
         self.refreshVersions();
     }
 
+    /// Non-destructive soft reset when a replacement transport inherits this
+    /// VT. Restores cursor visibility and transient terminal modes without
+    /// clearing primary screen content, scrollback, cwd, or counters.
+    pub fn resetForReconnect(self: *Adapter) void {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        self.configureCallbacks();
+        const cancel = "\x18";
+        c.ghostty_terminal_vt_write(self.terminal, cancel.ptr, cancel.len);
+
+        var active_screen: c.GhosttyTerminalScreen = c.GHOSTTY_TERMINAL_SCREEN_PRIMARY;
+        _ = c.ghostty_terminal_get(self.terminal, c.GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, @ptrCast(&active_screen));
+        if (active_screen == c.GHOSTTY_TERMINAL_SCREEN_ALTERNATE) {
+            const alt_cleanup = "\x1b[<8u\x1b]8;;\x07";
+            c.ghostty_terminal_vt_write(self.terminal, alt_cleanup.ptr, alt_cleanup.len);
+            const exit_alt = if (projection.mode(self.terminal, 1049, false)) "\x1b[?1049l" else "\x1b[?1047l";
+            c.ghostty_terminal_vt_write(self.terminal, exit_alt.ptr, exit_alt.len);
+        }
+        for ([_]u16{ 47, 1047, 1049 }) |number| {
+            var mode_config: c.GhosttyTerminalModeConfig = .{ .mode = c.ghostty_mode_new(number, false), .value = false };
+            _ = c.ghostty_terminal_set(self.terminal, c.GHOSTTY_TERMINAL_OPT_MODE, @ptrCast(&mode_config));
+        }
+
+        const soft_reset =
+            "\x1b[!p" ++
+            "\x1b[0\"q" ++
+            "\x1b[<8u" ++
+            "\x1b]8;;\x07" ++
+            "\x1b]110\x07\x1b]111\x07\x1b]112\x07" ++
+            "\x1b[12h\x1b[20l" ++
+            "\x1b[?4l\x1b[?5l\x1b[?8l\x1b[?9l\x1b[?40l\x1b[?67l" ++
+            "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l" ++
+            "\x1b[?1005l\x1b[?1006l\x1b[?1007h\x1b[?1015l\x1b[?1016l" ++
+            "\x1b[?1035h\x1b[?1036h\x1b[?1039l" ++
+            "\x1b[?2004l\x1b[?2026l\x1b[?2027h\x1b[?2031l\x1b[?2033l\x1b[?2048l\x1b[?5522l";
+        c.ghostty_terminal_vt_write(self.terminal, soft_reset.ptr, soft_reset.len);
+
+        self.replies.clearRetainingCapacity();
+        self.reply_offset = 0;
+        self.reply_failed = false;
+        self.bell_seen = false;
+        self.cells_dirty = true;
+        self.uncleaned_terminal_dirty = true;
+        self.viewport_visual_hash = null;
+        self.quiet_activity_from = 0;
+        self.quiet_activity_to = self.activity_sequence;
+        self.refreshVersions();
+    }
+
     /// Observer runs inline with native parsing while this adapter is guarded.
     /// Its command text is borrowed and it must not call back into the adapter.
     pub fn setCommandObserver(self: *Adapter, observer: ?engine.CommandObserver) void {
@@ -330,8 +580,10 @@ pub const Adapter = struct {
         var before_screen: c.GhosttyTerminalScreen = c.GHOSTTY_TERMINAL_SCREEN_PRIMARY;
         if (bytes.len > 0) {
             _ = c.ghostty_terminal_get(self.terminal, c.GHOSTTY_TERMINAL_DATA_VT_GROUND, @ptrCast(&before_ground));
-            if (self.uncleaned_terminal_dirty and (bytes.len <= 4096 or !before_ground or std.mem.indexOfScalar(u8, bytes, 0x1b) != null)) {
+            const need_pre_hash = self.viewport_visual_hash == null and bytes.len <= 16384 and mayOverwriteIdenticalContent(bytes, before_ground);
+            if (need_pre_hash or (self.uncleaned_terminal_dirty and (bytes.len <= 4096 or !before_ground or std.mem.indexOfScalar(u8, bytes, 0x1b) != null))) {
                 if (c.ghostty_render_state_update(self.render_state, self.terminal) == c.GHOSTTY_SUCCESS) {
+                    if (need_pre_hash) self.viewport_visual_hash = self.hashViewportVisualLocked();
                     _ = c.ghostty_render_state_clean(self.render_state);
                     self.uncleaned_terminal_dirty = false;
                 }
@@ -349,27 +601,38 @@ pub const Adapter = struct {
         if (bytes.len > 0) self.output_sequence +|= 1;
         self.cells_dirty = true;
         if (bytes.len > 0) {
-            self.row_metadata.observe(self.terminal, self.rows, metadata_before, self.wall_clock_ms());
+            self.row_metadata.observe(self.terminal, self.rows, metadata_before, self.currentWallClockMs());
             observed = true;
         }
         self.refreshVersions();
         if (self.reply_failed) return error.TerminalReplyOverflow;
         const after = self.snapshotLocked().cursor;
-        const cursor_moved = before.row != after.row or before.col != after.col or before.visible != after.visible;
+        const cursor_pos_moved = before.row != after.row or before.col != after.col;
+        const cursor_moved = cursor_pos_moved or before.visible != after.visible;
         if (bytes.len > 0) {
             var after_total_rows: usize = 0;
             var after_screen: c.GhosttyTerminalScreen = c.GHOSTTY_TERMINAL_SCREEN_PRIMARY;
             _ = c.ghostty_terminal_get(self.terminal, c.GHOSTTY_TERMINAL_DATA_TOTAL_ROWS, @ptrCast(&after_total_rows));
             _ = c.ghostty_terminal_get(self.terminal, c.GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, @ptrCast(&after_screen));
-            if (cursor_moved or after_total_rows != before_total_rows or after_screen != before_screen or self.bell_seen) {
-                self.activity_sequence +|= 1;
+            if (cursor_pos_moved or after_total_rows != before_total_rows or after_screen != before_screen or self.bell_seen) {
+                self.advanceActivityLocked();
                 self.uncleaned_terminal_dirty = true;
+                self.viewport_visual_hash = null;
             } else if (c.ghostty_render_state_update(self.render_state, self.terminal) == c.GHOSTTY_SUCCESS) {
                 var dirty: c.GhosttyRenderStateDirty = c.GHOSTTY_RENDER_STATE_DIRTY_FALSE;
                 _ = c.ghostty_render_state_get(self.render_state, c.GHOSTTY_RENDER_STATE_DATA_DIRTY, @ptrCast(&dirty));
-                _ = c.ghostty_render_state_clean(self.render_state);
-                self.uncleaned_terminal_dirty = false;
-                if (dirty != c.GHOSTTY_RENDER_STATE_DIRTY_FALSE) self.activity_sequence +|= 1;
+                if (dirty != c.GHOSTTY_RENDER_STATE_DIRTY_FALSE) {
+                    const after_hash = self.hashViewportVisualLocked();
+                    _ = c.ghostty_render_state_clean(self.render_state);
+                    self.uncleaned_terminal_dirty = false;
+                    if (self.viewport_visual_hash == null or after_hash == null or after_hash.? != self.viewport_visual_hash.?) {
+                        self.advanceActivityLocked();
+                    }
+                    self.viewport_visual_hash = after_hash;
+                } else {
+                    _ = c.ghostty_render_state_clean(self.render_state);
+                    self.uncleaned_terminal_dirty = false;
+                }
             }
         }
         return .{
@@ -398,6 +661,7 @@ pub const Adapter = struct {
         installed = true;
         self.rows = rows;
         self.cols = cols;
+        self.viewport_visual_hash = null;
         self.refreshLocked() catch |err| {
             self.refreshVersions();
             return err;
@@ -437,6 +701,8 @@ pub const Adapter = struct {
             .style_version = self.style_version,
             .output_sequence = self.output_sequence,
             .activity_sequence = self.activity_sequence,
+            .quiet_activity_from = self.quiet_activity_from,
+            .quiet_activity_to = self.quiet_activity_to,
             .bell_count = self.bell_count,
             .mode_revision = self.mode_revision,
             .modes = self.modes,
@@ -516,6 +782,7 @@ pub const Adapter = struct {
         var cursor_blink = theme.cursor_blinking;
         if (c.ghostty_terminal_set(self.terminal, c.GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_STYLE, @ptrCast(&cursor_style)) != c.GHOSTTY_SUCCESS or c.ghostty_terminal_set(self.terminal, c.GHOSTTY_TERMINAL_OPT_DEFAULT_CURSOR_BLINK, @ptrCast(&cursor_blink)) != c.GHOSTTY_SUCCESS) return error.ThemeUnavailable;
         self.theme_revision = theme.revision;
+        self.viewport_visual_hash = null;
         defer self.refreshVersions();
         try self.refreshLocked();
     }
@@ -578,6 +845,7 @@ pub const Adapter = struct {
         self.mutex.lock();
         defer self.mutex.unlock();
         try self.view_store.scroll(self.terminal, request);
+        self.viewport_visual_hash = null;
         try self.refreshLocked();
         self.refreshVersions();
     }
@@ -609,10 +877,20 @@ pub const Adapter = struct {
         self.mutex.lock();
         defer self.mutex.unlock();
         if (cancelled) |flag| if (flag.load(.acquire)) return error.Cancelled;
-        var viewport = try self.copyProjectionLocked(std.heap.page_allocator);
-        defer viewport.deinit(std.heap.page_allocator);
+        if (self.cells_dirty) {
+            if (c.ghostty_render_state_update(self.render_state, self.terminal) != c.GHOSTTY_SUCCESS) return error.GhosttyProjectionFailed;
+            _ = c.ghostty_render_state_clean(self.render_state);
+            self.uncleaned_terminal_dirty = false;
+        }
+        const colors = try projection.captureColors(self);
+        const shape: @import("search_task.zig").Shape = .{
+            .cols = self.cols,
+            .rows = self.rows,
+            .colors = colors,
+            .alternate = self.modes.alternate_screen,
+        };
         const stamps = self.row_metadata.captureSearchStamps(self.terminal);
-        return .{ .state = try @import("ghostty_search.zig").Prepared.capture(self), .stamps = stamps, .shape = @import("search_task.zig").Shape.from(&viewport) };
+        return .{ .state = try @import("ghostty_search.zig").Prepared.capture(self), .stamps = stamps, .shape = shape };
     }
     pub fn searchSnapshot(self: *Adapter, allocator: std.mem.Allocator) !@import("search_snapshot.zig").Document {
         self.mutex.lock();
@@ -641,7 +919,7 @@ pub const Adapter = struct {
     }
     /// Caller holds mutex across input admission and timestamp capture.
     pub fn recordSubmissionLocked(self: *Adapter) void {
-        self.row_metadata.submitted(self.terminal, self.rows, self.wall_clock_ms());
+        self.row_metadata.submitted(self.terminal, self.rows, self.currentWallClockMs());
         self.refreshVersions();
     }
 
@@ -701,6 +979,7 @@ pub const Adapter = struct {
         self.mutex.lock();
         defer self.mutex.unlock();
         c.ghostty_terminal_scroll_viewport(self.terminal, .{ .tag = c.GHOSTTY_SCROLL_VIEWPORT_ROW, .value = .{ .row = row } });
+        self.viewport_visual_hash = null;
         try self.refreshLocked();
         self.refreshVersions();
     }
@@ -1073,4 +1352,250 @@ test "Ghostty activity_sequence ignores pure OSC and mode metadata while trackin
     var projected = try adapter.copyProjection(std.testing.allocator);
     defer projected.deinit(std.testing.allocator);
     try std.testing.expectEqual(@as(?u64, 3), projected.activity_sequence);
+}
+
+test "resetForReconnect restores clusconf hidden cursor without altering text position or counters" {
+    var adapter = try Adapter.init(std.testing.allocator, 4, 40);
+    defer adapter.destroy();
+    _ = try adapter.feed("Running Base Benchmark 0/1\x1b[?25l");
+    const before = adapter.snapshot();
+    try std.testing.expect(!before.cursor.visible);
+    try std.testing.expect(!before.modes.cursor_visible);
+
+    adapter.resetForReconnect();
+    const after = adapter.snapshot();
+    try std.testing.expect(after.cursor.visible);
+    try std.testing.expect(after.modes.cursor_visible);
+    try std.testing.expectEqual(before.cursor.row, after.cursor.row);
+    try std.testing.expectEqual(before.cursor.col, after.cursor.col);
+    try std.testing.expectEqual(before.output_sequence, after.output_sequence);
+    try std.testing.expectEqual(before.activity_sequence, after.activity_sequence);
+    try std.testing.expectEqual(before.bell_count, after.bell_count);
+    try std.testing.expect(after.version > before.version);
+    try std.testing.expect(after.mode_revision > before.mode_revision);
+
+    var projected = try adapter.copyProjection(std.testing.allocator);
+    defer projected.deinit(std.testing.allocator);
+    try std.testing.expect(projected.cursor.visible);
+    try std.testing.expect(projected.modes.cursor_visible);
+    const text = try adapter.searchText(std.testing.allocator);
+    defer std.testing.allocator.free(text);
+    try std.testing.expect(std.mem.indexOf(u8, text, "Running Base Benchmark 0/1") != null);
+}
+
+test "resetForReconnect restores full dirty TUI state and theme defaults while preserving primary scrollback" {
+    const a = std.testing.allocator;
+    const theme: engine.Theme = .{
+        .revision = 7,
+        .cursor_shape = .bar,
+        .cursor_blinking = false,
+        .foreground = 0x112233ff,
+        .background = 0xf0f1f2ff,
+        .cursor = 0x00aaccff,
+        .selection = 0x33445566,
+        .ansi = .{
+            0x010101ff, 0xaa1111ff, 0x11aa11ff, 0xaaaa11ff,
+            0x1111aaff, 0xaa11aaff, 0x11aaaaff, 0xccccccff,
+            0x555555ff, 0xff5555ff, 0x55ff55ff, 0xffff55ff,
+            0x5555ffff, 0xff55ffff, 0x55ffffff, 0xffffffff,
+        },
+    };
+    var clean = try Adapter.init(a, 4, 32);
+    defer clean.destroy();
+    try clean.setTheme(theme);
+    var clean_proj = try clean.copyProjection(a);
+    defer clean_proj.deinit(a);
+
+    var adapter = try Adapter.init(a, 4, 32);
+    defer adapter.destroy();
+    try adapter.setTheme(theme);
+    _ = try adapter.feed("scrollback-line-1\r\nscrollback-line-2\r\nscrollback-line-3\r\nscrollback-line-4\r\nprimary-visible");
+    const dirty =
+        "\x1b[?1049h\x1b[?25l\x1b[5 q\x1b[?12h" ++
+        "\x1b[?1000h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[?2026h\x1b[?2048h\x1b[?5522h" ++
+        "\x1b[?1h\x1b[?66h\x1b[?67h\x1b[?5h\x1b[?6h\x1b[?7l\x1b[?69h\x1b[2;4s\x1b[2;3r" ++
+        "\x1b[2h\x1b[4h\x1b[20h\x1b[?2027l\x1b[>1u\x1b[31;1m\x1b(0" ++
+        "\x1b]8;;https://example.com\x07\x1b]4;1;rgb:11/22/33\x07" ++
+        "\x1b]10;rgb:11/22/33\x07\x1b]11;rgb:22/33/44\x07\x1b]12;rgb:33/44/55\x07";
+    _ = try adapter.feed(dirty);
+    try std.testing.expect(adapter.snapshot().modes.alternate_screen);
+    try std.testing.expect(!adapter.snapshot().cursor.visible);
+
+    adapter.resetForReconnect();
+    const after = adapter.snapshot();
+    try std.testing.expectEqualDeep(clean.snapshot().modes, after.modes);
+
+    var projected = try adapter.copyProjection(a);
+    defer projected.deinit(a);
+    try std.testing.expect(projected.cursor.visible);
+    try std.testing.expectEqual(.bar, projected.cursor.shape);
+    try std.testing.expect(!projected.cursor.blinking);
+    try std.testing.expectEqual(clean_proj.colors.foreground, projected.colors.foreground);
+    try std.testing.expectEqual(clean_proj.colors.background, projected.colors.background);
+    try std.testing.expectEqual(clean_proj.colors.cursor, projected.colors.cursor);
+    try std.testing.expectEqual(clean_proj.colors.palette[1], projected.colors.palette[1]);
+
+    const text = try adapter.searchText(a);
+    defer a.free(text);
+    try std.testing.expect(std.mem.indexOf(u8, text, "scrollback-line-1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "primary-visible") != null);
+
+    var reply_buf: [64]u8 = undefined;
+    try std.testing.expectEqual(@as(usize, 0), try adapter.readReply(&reply_buf));
+
+    // Newly fed text renders as ASCII with default attributes, not DEC line drawing.
+    _ = try adapter.feed("\r\nq");
+    const row_idx = adapter.snapshot().cursor.row;
+    const cell = adapter.lineAt(row_idx).?.cells[0];
+    try std.testing.expectEqual(@as(u21, 'q'), cell.codepoint);
+    try std.testing.expectEqual(@as(u16, 0), cell.attrs);
+    try std.testing.expectEqual(Cell.blank().fg, cell.fg);
+    try std.testing.expectEqual(Cell.blank().bg, cell.bg);
+}
+
+test "resetForReconnect exits legacy 1047 alternate screen without losing primary text" {
+    const a = std.testing.allocator;
+    var adapter = try Adapter.init(a, 4, 24);
+    defer adapter.destroy();
+    _ = try adapter.feed("primary-1047\x1b[?1047halt-1047");
+    try std.testing.expect(adapter.snapshot().modes.alternate_screen);
+    adapter.resetForReconnect();
+    try std.testing.expect(!adapter.snapshot().modes.alternate_screen);
+    try std.testing.expect(adapter.snapshot().cursor.visible);
+    const text = try adapter.searchText(a);
+    defer a.free(text);
+    try std.testing.expect(std.mem.indexOf(u8, text, "primary-1047") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "alt-1047") == null);
+}
+
+test "resetForReconnect does not restore saved cursor on primary screen" {
+    var adapter = try Adapter.init(std.testing.allocator, 4, 20);
+    defer adapter.destroy();
+    _ = try adapter.feed("\x1b[1;1H\x1b7\x1b[3;5H\x1b[?25l");
+    try std.testing.expectEqual(@as(u32, 2), adapter.snapshot().cursor.row);
+    try std.testing.expectEqual(@as(u16, 4), adapter.snapshot().cursor.col);
+    adapter.resetForReconnect();
+    const after = adapter.snapshot();
+    try std.testing.expect(after.cursor.visible);
+    try std.testing.expectEqual(@as(u32, 2), after.cursor.row);
+    try std.testing.expectEqual(@as(u16, 4), after.cursor.col);
+}
+
+test "resetForReconnect aborts truncated escape and UTF-8 sequences and drops pending replies" {
+    const a = std.testing.allocator;
+    var adapter = try Adapter.init(a, 4, 32);
+    defer adapter.destroy();
+    const truncated = [_][]const u8{
+        "\x1b[38;2;255",
+        "\x1b]2;broken",
+        "\x1bP+q",
+        "\x1b_Ga=T",
+        "\xE4\xB8",
+    };
+    for (truncated) |seq| {
+        _ = try adapter.feed("\x1b[6n");
+        _ = try adapter.feed(seq);
+        adapter.resetForReconnect();
+        var ground = false;
+        _ = c.ghostty_terminal_get(adapter.terminal, c.GHOSTTY_TERMINAL_DATA_VT_GROUND, @ptrCast(&ground));
+        try std.testing.expect(ground);
+        var reply_buf: [64]u8 = undefined;
+        try std.testing.expectEqual(@as(usize, 0), try adapter.readReply(&reply_buf));
+        _ = try adapter.feed("OK");
+        const text = try adapter.searchText(a);
+        defer a.free(text);
+        try std.testing.expect(std.mem.indexOf(u8, text, "OK") != null);
+    }
+}
+
+test "Ghostty activity_sequence ignores cursor visibility toggles, identical prompt redraws, and search dirty leak" {
+    var adapter = try Adapter.init(std.testing.allocator, 4, 40);
+    defer adapter.destroy();
+    adapter.configureCwdTracking();
+
+    _ = try adapter.feed("prompt$ ");
+    try std.testing.expectEqual(@as(?u64, 1), adapter.snapshot().activity_sequence);
+
+    // Pure cursor hide/show keeps FeedResult.cursor_moved true but does not count as activity.
+    const hide = try adapter.feed("\x1b[?25l");
+    try std.testing.expect(hide.cursor_moved);
+    try std.testing.expectEqual(@as(?u64, 1), adapter.snapshot().activity_sequence);
+    const show = try adapter.feed("\x1b[?25h");
+    try std.testing.expect(show.cursor_moved);
+    try std.testing.expectEqual(@as(?u64, 1), adapter.snapshot().activity_sequence);
+
+    // Identical zsh SIGWINCH prompt redraw leaves activity_sequence unchanged.
+    _ = try adapter.feed("\r\r\x1b[0m\x1b[27m\x1b[24m\x1b[Jprompt$ ");
+    try std.testing.expectEqual(@as(?u64, 1), adapter.snapshot().activity_sequence);
+
+    // Real in-place text edit and style/color overwrite still advance activity_sequence.
+    _ = try adapter.feed("\x1b[sX\x1b[u");
+    try std.testing.expectEqual(@as(?u64, 2), adapter.snapshot().activity_sequence);
+    _ = try adapter.feed("\r\x1b[31mprompt$ \x1b[0m");
+    try std.testing.expectEqual(@as(?u64, 3), adapter.snapshot().activity_sequence);
+
+    // prepareSearchCancelable cleans render_state so subsequent pure OSC metadata does not leak dirty state.
+    var prepared = try adapter.prepareSearchCancelable(null);
+    prepared.deinit();
+    _ = try adapter.feed("\x1b]0;after-search\x07");
+    try std.testing.expectEqual(@as(?u64, 3), adapter.snapshot().activity_sequence);
+}
+
+test "Ghostty quiet activity intervals track hold, window, clear, reconnect baseline, and exclude BEL" {
+    var adapter = try Adapter.init(std.testing.allocator, 4, 40);
+    defer adapter.destroy();
+    adapter.quiet_clock_override_ms = 1000;
+
+    // Hold records consecutive startup activity [0, 2].
+    adapter.setQuietHold(true, 5000);
+    _ = try adapter.feed("boot-1 ");
+    _ = try adapter.feed("boot-2 ");
+    var snap = adapter.snapshot();
+    try std.testing.expectEqual(@as(?u64, 2), snap.activity_sequence);
+    try std.testing.expectEqual(@as(u64, 0), snap.quiet_activity_from);
+    try std.testing.expectEqual(@as(u64, 2), snap.quiet_activity_to);
+
+    // Releasing hold with a short trailing window extends the interval until the deadline passes.
+    adapter.setQuietHold(false, 500);
+    adapter.quiet_clock_override_ms = 1400;
+    _ = try adapter.feed("prompt$ ");
+    snap = adapter.snapshot();
+    try std.testing.expectEqual(@as(u64, 0), snap.quiet_activity_from);
+    try std.testing.expectEqual(@as(u64, 3), snap.quiet_activity_to);
+
+    // After the quiet window expires, real output does not extend the quiet interval.
+    adapter.quiet_clock_override_ms = 1600;
+    _ = try adapter.feed("real");
+    snap = adapter.snapshot();
+    try std.testing.expectEqual(@as(?u64, 4), snap.activity_sequence);
+    try std.testing.expectEqual(@as(u64, 0), snap.quiet_activity_from);
+    try std.testing.expectEqual(@as(u64, 3), snap.quiet_activity_to);
+
+    // Re-arming records a new contiguous quiet interval [4, 5], while BEL is never quiet.
+    adapter.armQuietWindow(500);
+    adapter.quiet_clock_override_ms = 1800;
+    _ = try adapter.feed("redraw");
+    snap = adapter.snapshot();
+    try std.testing.expectEqual(@as(u64, 4), snap.quiet_activity_from);
+    try std.testing.expectEqual(@as(u64, 5), snap.quiet_activity_to);
+    _ = try adapter.feed("\x07");
+    snap = adapter.snapshot();
+    try std.testing.expectEqual(@as(?u64, 6), snap.activity_sequence);
+    try std.testing.expectEqual(@as(u64, 4), snap.quiet_activity_from);
+    try std.testing.expectEqual(@as(u64, 5), snap.quiet_activity_to);
+
+    // clearQuietActivity immediately stops quiet suppression.
+    adapter.clearQuietActivity();
+    _ = try adapter.feed("after-input");
+    snap = adapter.snapshot();
+    try std.testing.expectEqual(@as(?u64, 7), snap.activity_sequence);
+    try std.testing.expectEqual(@as(u64, 4), snap.quiet_activity_from);
+    try std.testing.expectEqual(@as(u64, 5), snap.quiet_activity_to);
+
+    // resetForReconnect preserves activity_sequence and baselines [0, activity_sequence].
+    adapter.resetForReconnect();
+    snap = adapter.snapshot();
+    try std.testing.expectEqual(@as(?u64, 7), snap.activity_sequence);
+    try std.testing.expectEqual(@as(u64, 0), snap.quiet_activity_from);
+    try std.testing.expectEqual(@as(u64, 7), snap.quiet_activity_to);
 }

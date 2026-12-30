@@ -177,7 +177,7 @@ const PresentationWrite = struct {
     snapshot: display.Capture,
     history: wire.History,
     history_revision: u64,
-    thread: ?std.Thread = null,
+    next: ?*PresentationWrite = null,
     done: std.atomic.Value(bool) = .init(false),
     failure: ?anyerror = null,
     bytes: ?[]u8 = null,
@@ -197,15 +197,73 @@ const PresentationWrite = struct {
         if (self.persistence) |p| try p.write(p.context, self.event);
     }
     fn destroy(self: *PresentationWrite, a: std.mem.Allocator) void {
-        if (self.thread) |thread| thread.join();
         if (self.bytes) |bytes| a.free(bytes);
         a.destroy(self);
+    }
+};
+
+const PresentationWorker = struct {
+    mutex: std.c.pthread_mutex_t = .{},
+    cond: std.c.pthread_cond_t = .{},
+    head: ?*PresentationWrite = null,
+    tail: ?*PresentationWrite = null,
+    stopping: bool = false,
+    thread: ?std.Thread = null,
+
+    fn start(allocator: std.mem.Allocator) !*PresentationWorker {
+        const self = try allocator.create(PresentationWorker);
+        errdefer allocator.destroy(self);
+        self.* = .{};
+        self.thread = try std.Thread.spawn(.{}, loop, .{self});
+        return self;
+    }
+    fn enqueue(self: *PresentationWorker, job: *PresentationWrite) void {
+        _ = std.c.pthread_mutex_lock(&self.mutex);
+        job.next = null;
+        if (self.tail) |tail| {
+            tail.next = job;
+            self.tail = job;
+        } else {
+            self.head = job;
+            self.tail = job;
+        }
+        _ = std.c.pthread_cond_signal(&self.cond);
+        _ = std.c.pthread_mutex_unlock(&self.mutex);
+    }
+    fn stopAndDestroy(self: *PresentationWorker, allocator: std.mem.Allocator) void {
+        _ = std.c.pthread_mutex_lock(&self.mutex);
+        self.stopping = true;
+        _ = std.c.pthread_cond_broadcast(&self.cond);
+        _ = std.c.pthread_mutex_unlock(&self.mutex);
+        if (self.thread) |thread| thread.join();
+        _ = std.c.pthread_cond_destroy(&self.cond);
+        _ = std.c.pthread_mutex_destroy(&self.mutex);
+        allocator.destroy(self);
+    }
+    fn loop(self: *PresentationWorker) void {
+        while (true) {
+            _ = std.c.pthread_mutex_lock(&self.mutex);
+            while (self.head == null and !self.stopping) {
+                _ = std.c.pthread_cond_wait(&self.cond, &self.mutex);
+            }
+            if (self.head) |job| {
+                self.head = job.next;
+                if (self.head == null) self.tail = null;
+                job.next = null;
+                _ = std.c.pthread_mutex_unlock(&self.mutex);
+                job.run();
+                continue;
+            }
+            _ = std.c.pthread_mutex_unlock(&self.mutex);
+            break;
+        }
     }
 };
 pub const Store = struct {
     allocator: std.mem.Allocator,
     agents: std.ArrayList(*Agent) = .empty,
     records: std.ArrayList(*Record) = .empty,
+    presentation_worker: ?*PresentationWorker = null,
     persist: ?Persistence = null,
     input_persist: ?input.Persist = null,
     workspace_io: ?std.Io = null,
@@ -220,6 +278,7 @@ pub const Store = struct {
         return .{ .allocator = a };
     }
     pub fn deinit(self: *Store) void {
+        if (self.presentation_worker) |worker| worker.stopAndDestroy(self.allocator);
         for (self.task_facts.items) |*fact| fact.deinit();
         self.task_facts.deinit(self.allocator);
         for (self.board_posts.items) |*post| post.deinit();
@@ -671,6 +730,9 @@ pub const Store = struct {
 
     pub const PresentationStatus = enum { saved, queued, busy };
     pub fn queuePresentation(self: *Store, record: *Record, version: display.Version, history: []const @import("assistant_store.zig").Message, current: ?@import("assistant_store.zig").Message, cards: []const @import("card.zig").Card) !PresentationStatus {
+        return self.queuePresentationWithLayout(record, version, history, current, cards, null);
+    }
+    pub fn queuePresentationWithLayout(self: *Store, record: *Record, version: display.Version, history: []const @import("assistant_store.zig").Message, current: ?@import("assistant_store.zig").Message, cards: []const @import("card.zig").Card, panel_layout: ?@import("assistant_store.zig").PanelLayout) !PresentationStatus {
         try self.pollPresentation(record);
         if (record.pending_presentation) |job| return if (std.meta.eql(job.version, version)) .queued else .busy;
         if (std.meta.eql(record.presentation_version, @as(?display.Version, version))) return .saved;
@@ -683,14 +745,17 @@ pub const Store = struct {
             .persistence = self.persist,
             .event = .{ .kind = .presentation, .conversation = record.id, .revision = record.revision },
             .version = version,
-            .snapshot = try display.Capture.init(a, history, current, cards),
+            .snapshot = try display.Capture.initWithLayout(a, history, current, cards, panel_layout),
             .history = record.history.retain(),
             .history_revision = record.history.revision,
         };
         errdefer job.snapshot.deinit(a);
         errdefer job.history.deinit();
-        job.thread = try std.Thread.spawn(.{}, PresentationWrite.run, .{job});
+        if (self.presentation_worker == null) {
+            self.presentation_worker = try PresentationWorker.start(a);
+        }
         record.pending_presentation = job;
+        self.presentation_worker.?.enqueue(job);
         return .queued;
     }
 
@@ -907,6 +972,30 @@ pub const Store = struct {
         const forward = from == .session and owner == .group and owner.group != 0;
         const returning = from == .group and owner == .session and owner.session != 0 and record.initial_origin != null and record.initial_origin.?.eql(owner);
         if (!forward and !returning) return error.InvalidBindingHandoff;
+        const revision = try identity.advance(record.revision);
+        const target = self.agent(expected.agent).?;
+        const environment = try identity.advance(target.environment);
+        try self.save(.{ .kind = .handoff, .conversation = record.id, .agent = target.id, .owner = owner, .revision = revision, .environment = environment });
+        record.revision = revision;
+        record.binding.?.owner = owner;
+        target.owner = owner;
+        target.environment = environment;
+        record.historical_messages = record.history.messages.len;
+        const ticket = try self.fence(record.id);
+        record.inbox.changeFence(ticket);
+        return ticket;
+    }
+    /// Controlled group-to-session handoff performed when a group dissolves
+    /// with an idle bound conversation. Unlike `handoff`, the target session
+    /// does not need to match `initial_origin`.
+    pub fn dissolveHandoff(self: *Store, expected: input.Fence, session_id: u64) !input.Fence {
+        const record = try self.validate(expected);
+        if (record.ending != null) return error.LifecycleBusy;
+        if (record.child != null or self.hasBoundChildren(record.id)) return error.ChildSettlementRequired;
+        const from = record.binding.?.owner;
+        if (from != .group or session_id == 0) return error.InvalidBindingHandoff;
+        const owner: scope.Owner = .{ .session = session_id };
+        for (self.agents.items) |other| if (other.role == .attached and !other.id.eql(expected.agent) and other.owner.eql(owner) and !other.closing) return error.BindingConflict;
         const revision = try identity.advance(record.revision);
         const target = self.agent(expected.agent).?;
         const environment = try identity.advance(target.environment);
@@ -1674,3 +1763,62 @@ pub const Store = struct {
         };
     }
 };
+
+test "dissolveHandoff moves group conversation to target session, marks history, pauses queue, and replays" {
+    const a = std.testing.allocator;
+    const Probe = struct {
+        events: std.ArrayList(Event) = .empty,
+        allocator: std.mem.Allocator,
+        fn write(raw: *anyopaque, event: Event) !void {
+            const self: *@This() = @ptrCast(@alignCast(raw));
+            var copy = event;
+            if (event.messages.len != 0) copy.messages = try self.allocator.dupe(provider.Message, event.messages);
+            try self.events.append(self.allocator, copy);
+        }
+        fn deinit(self: *@This()) void {
+            for (self.events.items) |event| if (event.messages.len != 0) self.allocator.free(event.messages);
+            self.events.deinit(self.allocator);
+        }
+    };
+    var probe: Probe = .{ .allocator = a };
+    defer probe.deinit();
+    var store = Store.init(a);
+    defer store.deinit();
+    store.persist = .{ .context = &probe, .write = Probe.write };
+
+    const group_agent = try store.attach(.{ .group = 12 });
+    const created = try store.create(group_agent.id);
+    try store.checkpoint(created, 1, &.{
+        .{ .role = .user, .content = "group prompt" },
+        .{ .role = .assistant, .content = "group answer" },
+    }, true);
+    const queued = try store.find(created.conversation).?.inbox.admit(created, identity.SubmissionId.generate(), .{ .role = .user, .content = "old group queued" }, .queue);
+    const other_agent = try store.attach(.{ .session = 42 });
+    try std.testing.expectError(error.BindingConflict, store.dissolveHandoff(created, 42));
+    try store.retire(other_agent.id);
+
+    const moved = try store.dissolveHandoff(created, 42);
+    try std.testing.expectEqual(scope.Owner{ .session = 42 }, store.find(created.conversation).?.binding.?.owner);
+    try std.testing.expectEqual(scope.Owner{ .session = 42 }, store.agent(group_agent.id).?.owner);
+    try std.testing.expectEqual(created.binding + 1, moved.binding);
+    try std.testing.expectEqual(created.environment + 1, moved.environment);
+    try std.testing.expectEqual(@as(usize, 2), store.find(created.conversation).?.historical_messages);
+    try std.testing.expectEqual(input.Pause.environment, store.find(created.conversation).?.inbox.receipt(queued.id).?.pause.?);
+
+    try store.checkpoint(moved, 1, &.{
+        .{ .role = .user, .content = "group prompt" },
+        .{ .role = .assistant, .content = "group answer" },
+        .{ .role = .user, .origin = .host_context_notice, .content = "{\"host_context_change\":\"group_dissolved\"}" },
+    }, true);
+    try std.testing.expectEqual(@as(usize, 2), store.find(created.conversation).?.historical_messages);
+    try std.testing.expectEqual(@as(usize, 3), store.find(created.conversation).?.history.messages.len);
+
+    var replayed = Store.init(a);
+    defer replayed.deinit();
+    for (probe.events.items) |event| try replayed.replay(event);
+    const restored = replayed.find(created.conversation).?;
+    try std.testing.expectEqual(scope.Owner{ .session = 42 }, restored.binding.?.owner);
+    try std.testing.expectEqual(moved.binding, restored.revision);
+    try std.testing.expectEqual(@as(usize, 2), restored.historical_messages);
+    try std.testing.expectEqual(@as(usize, 3), restored.history.messages.len);
+}

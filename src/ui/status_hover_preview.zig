@@ -147,7 +147,6 @@ pub const Preview = struct {
         if (inside and (vetoed or peer_open)) {
             // Keep the preview suppressed until the pointer leaves the trigger.
             self.suppressed = true;
-            self.cx.scheduleRedrawAfterNs(50 * std.time.ns_per_ms);
             return .done;
         }
         if (inside and !shown and !self.suppressed and self.group.pinned == null) {
@@ -167,16 +166,22 @@ pub const Preview = struct {
             self.leave_ns = null;
         } else {
             const now = clock.monotonicNs();
+            const grace_ns: i128 = 150 * std.time.ns_per_ms;
             if (self.leave_ns) |started| {
-                if (now - started >= 150 * std.time.ns_per_ms) {
+                const elapsed = now - started;
+                if (elapsed >= grace_ns) {
                     opened.close.invoke();
                     self.preview = false;
                     self.leave_ns = null;
                     self.cx.requestRedraw();
+                } else {
+                    self.cx.scheduleRedrawAfterNs(@intCast(grace_ns - elapsed));
                 }
-            } else self.leave_ns = now;
+            } else {
+                self.leave_ns = now;
+                self.cx.scheduleRedrawAfterNs(@intCast(grace_ns));
+            }
         }
-        self.cx.scheduleRedrawAfterNs(50 * std.time.ns_per_ms);
         return .done;
     }
 };

@@ -88,6 +88,134 @@ pub fn summarize(turn: *const turns.Turn, first: usize, end: usize, now: u64) Su
     if (turn.restored_interrupted) result.live = false;
     return result;
 }
+pub const Tone = @import("execution_result_projection.zig").Tone;
+pub const Outcome = struct {
+    phase: events.Phase,
+    tone: Tone,
+    status: ?[]const u8 = null,
+};
+
+pub fn phaseTone(phase: events.Phase) Tone {
+    return switch (phase) {
+        .failed => .danger,
+        .rejected => .warning,
+        .succeeded => .ok,
+        else => .neutral,
+    };
+}
+
+/// Resolves group header phase, semantic tone, and status wording across all
+/// visible steps in `first..end`, including execution exit codes/warnings from
+/// live tool_results or persisted step details.
+pub fn resolveOutcome(
+    allocator: std.mem.Allocator,
+    turn: *const turns.Turn,
+    results: ?*const @import("tool_results.zig").Store,
+    first: usize,
+    end: usize,
+    summary: Summary,
+) !Outcome {
+    const execution_projection = @import("execution_result_projection.zig");
+    var has_danger = false;
+    var has_warning = false;
+    var has_rejected = false;
+    var has_cancelled = false;
+    var has_neutral_exec = false;
+    var latest_status: ?[]const u8 = null;
+    var latest_tone: ?Tone = null;
+    const latest_tool_index: ?usize = if (summary.latest) |latest| if (latest == .tool) latest.tool else null else null;
+
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+
+    for (turn.timeline.items[first..end]) |entry| {
+        if (entry != .tool) continue;
+        const step_index = entry.tool;
+        const step = turn.steps.items[step_index];
+        if (!toolVisible(step)) continue;
+
+        var step_tone: Tone = phaseTone(step.phase);
+        var step_status: ?[]const u8 = null;
+        var step_is_rejected = step.phase == .rejected;
+        var step_is_cancelled = step.phase == .cancelled;
+        var handled = false;
+
+        if (results) |store| {
+            if (store.findCall(turn.id, step.call_id)) |record| {
+                handled = true;
+                if (store.executionProjection(record)) |fact| {
+                    step_tone = fact.tone();
+                    step_status = fact.statusLabel();
+                    step_is_rejected = fact.call_status == .rejected;
+                    step_is_cancelled = fact.call_status == .cancelled_unsent or fact.state == .cancelled_unsent or (fact.input_result and fact.input_receipt != null and fact.input_receipt.?.stage == .cancelled_unsent);
+                } else {
+                    step_tone = record.tone();
+                    step_is_rejected = record.error_status == .rejected or (record.host != null and record.host.?.status == .rejected);
+                    if (!step_is_rejected) {
+                        for (record.targets) |target| if (target.result.status == .rejected) {
+                            step_is_rejected = true;
+                            break;
+                        };
+                    }
+                }
+            }
+        }
+        if (!handled and execution_projection.supports(step.name)) {
+            if (try execution_projection.fromStep(arena.allocator(), step)) |fact| {
+                handled = true;
+                step_tone = fact.tone();
+                step_status = fact.statusLabel();
+                step_is_rejected = fact.call_status == .rejected;
+                step_is_cancelled = fact.call_status == .cancelled_unsent or fact.state == .cancelled_unsent or (fact.input_result and fact.input_receipt != null and fact.input_receipt.?.stage == .cancelled_unsent);
+            } else if (step.phase == .succeeded) {
+                handled = true;
+                step_tone = .warning;
+                step_status = "执行状态待核实";
+            }
+        }
+        if (!handled and step.activity_started_ms == null and (step.phase == .failed or step.phase == .rejected or step.phase == .cancelled or step.phase == .skipped)) {
+            const description = try @import("step_failure.zig").describe(arena.allocator(), step);
+            step_tone = description.tone;
+        }
+
+        if (step_tone == .danger) has_danger = true;
+        if (step_tone == .warning) has_warning = true;
+        if (step_is_rejected) has_rejected = true;
+        if (step_is_cancelled) has_cancelled = true;
+        if (step_tone == .neutral and (step.phase == .succeeded or (summary.count == 1 and step.phase == .skipped))) has_neutral_exec = true;
+
+        if (latest_tool_index != null and step_index == latest_tool_index.?) {
+            latest_tone = step_tone;
+            latest_status = step_status;
+        }
+    }
+
+    const tone: Tone = if (has_danger)
+        .danger
+    else if (has_warning)
+        .warning
+    else if (summary.live or has_cancelled or has_neutral_exec)
+        .neutral
+    else
+        .ok;
+    const phase: events.Phase = if (has_danger)
+        .failed
+    else if (has_rejected)
+        .rejected
+    else if (has_cancelled)
+        .cancelled
+    else if (summary.live)
+        .running
+    else
+        .succeeded;
+    const status: ?[]const u8 = if (summary.thinking_projection == null and latest_status != null and (summary.count == 1 or latest_tone == tone))
+        latest_status
+    else
+        null;
+
+    return .{ .phase = phase, .tone = tone, .status = status };
+}
+
 pub fn find(turn: *const turns.Turn, first: usize) ?*State {
     for (turn.step_groups.items) |state| if (state.first == first) return state;
     return null;

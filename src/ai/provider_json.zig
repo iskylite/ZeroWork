@@ -19,11 +19,16 @@ pub const Adapter = struct {
     openai_text_deltas: usize = 0,
     openai_tool_call_deltas: usize = 0,
     openai_tool_plan_deltas: usize = 0,
+    openai_next_index: u32 = 0,
+    openai_last_index: u32 = 0,
+    openai_has_tool: bool = false,
+    openai_tool_ids: std.ArrayList(OpenAiToolSlot) = .empty,
     anthropic_stop: bool = false,
     anthropic_input: u32 = 0,
     anthropic_cache_read: u32 = 0,
     anthropic_cache_write: u32 = 0,
     anthropic_tools: std.ArrayList(AnthropicTool) = .empty,
+    const OpenAiToolSlot = struct { id: []u8, index: u32 };
     const AnthropicUsage = struct {
         input_tokens: ?u32 = null,
         output_tokens: ?u32 = null,
@@ -104,6 +109,8 @@ pub const Adapter = struct {
 
     pub fn deinit(self: *Adapter) void {
         self.anthropic_tools.deinit(self.allocator);
+        for (self.openai_tool_ids.items) |slot| self.allocator.free(slot.id);
+        self.openai_tool_ids.deinit(self.allocator);
     }
 
     pub fn receiveFrame(ctx: *anyopaque, frame: sse.Frame) void {
@@ -117,8 +124,10 @@ pub const Adapter = struct {
     pub fn receive(self: *Adapter, data: []const u8) !void {
         if (self.failed) return;
         if (std.mem.eql(u8, data, "[DONE]")) {
-            @import("tool_trace.zig").emit(.{ .event = "provider_response_done", .protocol = "openai_compat", .text_deltas = self.openai_text_deltas, .tool_call_deltas = self.openai_tool_call_deltas, .tool_plan_deltas = self.openai_tool_plan_deltas });
-            self.complete();
+            if (!self.terminal) {
+                @import("tool_trace.zig").emit(.{ .event = "provider_response_done", .protocol = "openai_compat", .text_deltas = self.openai_text_deltas, .tool_call_deltas = self.openai_tool_call_deltas, .tool_plan_deltas = self.openai_tool_plan_deltas });
+                self.complete();
+            }
             return;
         }
         const Payload = struct {
@@ -126,7 +135,8 @@ pub const Adapter = struct {
                 delta: ?struct {
                     content: ?[]const u8 = null,
                     reasoning_content: ?[]const u8 = null,
-                    tool_calls: ?[]const struct { id: ?[]const u8 = null, index: u32 = 0, function: ?struct { name: ?[]const u8 = null, arguments: ?[]const u8 = null } = null } = null,
+                    reasoning: ?[]const u8 = null,
+                    tool_calls: ?[]const struct { id: ?[]const u8 = null, index: ?u32 = null, function: ?struct { name: ?[]const u8 = null, arguments: ?std.json.Value = null } = null } = null,
                 } = null,
                 finish_reason: ?[]const u8 = null,
             } = null,
@@ -149,6 +159,7 @@ pub const Adapter = struct {
             }
             self.usage_seen = self.input_usage_seen and self.output_usage_seen;
         };
+        if (self.terminal) return;
         if (parsed.value.@"error") |failure| {
             self.failProvider(failure);
             return;
@@ -161,19 +172,80 @@ pub const Adapter = struct {
                 if (text.len != 0) self.openai_text_deltas += 1;
                 self.sink(self.sink_ctx, .{ .text = text });
             }
-            if (delta.reasoning_content) |thinking| self.sink(self.sink_ctx, .{ .thinking = thinking });
+            if (delta.reasoning_content orelse delta.reasoning) |thinking| self.sink(self.sink_ctx, .{ .thinking = thinking });
             if (delta.tool_calls) |calls| {
                 self.openai_tool_call_deltas += calls.len;
-                for (calls) |call| if (call.function) |function| {
-                    self.openai_tool_plan_deltas += 1;
-                    self.sink(self.sink_ctx, .{ .tool_plan = .{ .call_id = call.id, .index = call.index, .name = function.name, .arguments = function.arguments orelse "" } });
-                };
+                for (calls) |call| {
+                    const call_id: ?[]const u8 = if (call.id) |id| (if (id.len != 0) id else null) else null;
+                    const idx: u32 = if (call.index) |explicit| blk: {
+                        self.openai_next_index = @max(self.openai_next_index, explicit +| 1);
+                        self.openai_last_index = explicit;
+                        self.openai_has_tool = true;
+                        if (call_id) |cid| {
+                            var exists = false;
+                            for (self.openai_tool_ids.items) |slot| {
+                                if (std.mem.eql(u8, slot.id, cid)) {
+                                    exists = true;
+                                    break;
+                                }
+                            }
+                            if (!exists) {
+                                const owned_id = try self.allocator.dupe(u8, cid);
+                                errdefer self.allocator.free(owned_id);
+                                try self.openai_tool_ids.append(self.allocator, .{ .id = owned_id, .index = explicit });
+                            }
+                        }
+                        break :blk explicit;
+                    } else if (call_id) |cid| blk: {
+                        for (self.openai_tool_ids.items) |slot| {
+                            if (std.mem.eql(u8, slot.id, cid)) {
+                                self.openai_last_index = slot.index;
+                                break :blk slot.index;
+                            }
+                        }
+                        const assigned = self.openai_next_index;
+                        self.openai_next_index +|= 1;
+                        self.openai_last_index = assigned;
+                        self.openai_has_tool = true;
+                        const owned_id = try self.allocator.dupe(u8, cid);
+                        errdefer self.allocator.free(owned_id);
+                        try self.openai_tool_ids.append(self.allocator, .{ .id = owned_id, .index = assigned });
+                        break :blk assigned;
+                    } else if (self.openai_has_tool) self.openai_last_index else blk: {
+                        self.openai_next_index = 1;
+                        self.openai_last_index = 0;
+                        self.openai_has_tool = true;
+                        break :blk 0;
+                    };
+                    if (call.function) |function| {
+                        const func_name: ?[]const u8 = if (function.name) |n| (if (n.len != 0) n else null) else null;
+                        var owned_args: ?[]u8 = null;
+                        defer if (owned_args) |buf| self.allocator.free(buf);
+                        const arguments: []const u8 = if (function.arguments) |arg_val| switch (arg_val) {
+                            .null => "",
+                            .string => |s| s,
+                            else => blk: {
+                                owned_args = try std.json.Stringify.valueAlloc(self.allocator, arg_val, .{});
+                                break :blk owned_args.?;
+                            },
+                        } else "";
+                        self.openai_tool_plan_deltas += 1;
+                        self.sink(self.sink_ctx, .{ .tool_plan = .{ .call_id = call_id, .index = idx, .name = func_name, .arguments = arguments } });
+                    } else if (call_id != null) {
+                        // Some gateways emit an initial frame carrying only id/type before function arrives.
+                        self.openai_tool_plan_deltas += 1;
+                        self.sink(self.sink_ctx, .{ .tool_plan = .{ .call_id = call_id, .index = idx, .name = null, .arguments = "" } });
+                    }
+                }
             }
         }
         if (item.finish_reason) |reason| {
             const known = std.mem.eql(u8, reason, "stop") or std.mem.eql(u8, reason, "tool_calls") or std.mem.eql(u8, reason, "function_call") or std.mem.eql(u8, reason, "length") or std.mem.eql(u8, reason, "content_filter");
             @import("tool_trace.zig").emit(.{ .event = "provider_response_finish", .protocol = "openai_compat", .finish_reason = if (known) reason else "other", .text_deltas = self.openai_text_deltas, .tool_call_deltas = self.openai_tool_call_deltas, .tool_plan_deltas = self.openai_tool_plan_deltas });
-            if (std.mem.eql(u8, reason, "stop") or std.mem.eql(u8, reason, "tool_calls") or std.mem.eql(u8, reason, "function_call")) self.complete() else self.fail("provider stopped before a complete response");
+            if (std.mem.eql(u8, reason, "stop") or std.mem.eql(u8, reason, "tool_calls") or std.mem.eql(u8, reason, "function_call"))
+                self.complete()
+            else
+                self.fail("provider stopped before a complete response");
         }
     }
 
@@ -182,8 +254,8 @@ pub const Adapter = struct {
         const Payload = struct {
             type: ?[]const u8 = null,
             index: u32 = 0,
-            content_block: ?struct { type: ?[]const u8 = null, id: ?[]const u8 = null, name: ?[]const u8 = null, input: ?std.json.Value = null, text: ?[]const u8 = null } = null,
-            delta: ?struct { type: ?[]const u8 = null, text: ?[]const u8 = null, thinking: ?[]const u8 = null, partial_json: ?[]const u8 = null, stop_reason: ?[]const u8 = null } = null,
+            content_block: ?struct { type: ?[]const u8 = null, id: ?[]const u8 = null, name: ?[]const u8 = null, input: ?std.json.Value = null, text: ?[]const u8 = null, thinking: ?[]const u8 = null, signature: ?[]const u8 = null, data: ?[]const u8 = null } = null,
+            delta: ?struct { type: ?[]const u8 = null, text: ?[]const u8 = null, thinking: ?[]const u8 = null, signature: ?[]const u8 = null, partial_json: ?[]const u8 = null, stop_reason: ?[]const u8 = null } = null,
             @"error": ?ProviderError = null,
             usage: ?AnthropicUsage = null,
             message: ?struct { usage: ?AnthropicUsage = null } = null,
@@ -197,7 +269,8 @@ pub const Adapter = struct {
         const event = value.type orelse return error.MissingEventType;
         if (std.mem.eql(u8, event, "content_block_start")) {
             const block = value.content_block orelse return error.MissingContentBlock;
-            if (std.mem.eql(u8, block.type orelse "", "tool_use")) {
+            const block_type = block.type orelse "";
+            if (std.mem.eql(u8, block_type, "tool_use")) {
                 for (self.anthropic_tools.items) |previous| if (previous.block_index == value.index) return error.DuplicateToolBlock;
                 const slot = self.anthropic_tools.items.len;
                 try self.anthropic_tools.append(self.allocator, .{ .block_index = value.index, .active = true });
@@ -213,17 +286,31 @@ pub const Adapter = struct {
                         self.sink(self.sink_ctx, .{ .tool_plan = .{ .call_id = null, .index = @intCast(slot), .arguments = encoded } });
                     }
                 }
-            } else if (block.text) |text| if (text.len != 0) self.sink(self.sink_ctx, .{ .text = text });
+            } else if (std.mem.eql(u8, block_type, "thinking")) {
+                if (block.thinking) |thinking| if (thinking.len != 0) self.sink(self.sink_ctx, .{ .thinking = thinking });
+                if (block.signature) |sig| if (sig.len != 0) self.sink(self.sink_ctx, .{ .thinking_signature = sig });
+            } else if (std.mem.eql(u8, block_type, "redacted_thinking")) {
+                if (block.data) |redacted| if (redacted.len != 0) self.sink(self.sink_ctx, .{ .redacted_thinking = redacted });
+            } else if (block.text) |text| if (text.len != 0) {
+                self.openai_text_deltas += 1;
+                self.sink(self.sink_ctx, .{ .text = text });
+            };
         } else if (std.mem.eql(u8, event, "content_block_delta")) {
             if (value.delta) |delta| {
-                if (delta.text) |text| self.sink(self.sink_ctx, .{ .text = text });
+                if (delta.text) |text| {
+                    if (text.len != 0) self.openai_text_deltas += 1;
+                    self.sink(self.sink_ctx, .{ .text = text });
+                }
                 if (delta.thinking) |thinking| self.sink(self.sink_ctx, .{ .thinking = thinking });
+                if (delta.signature) |sig| if (sig.len != 0) self.sink(self.sink_ctx, .{ .thinking_signature = sig });
                 if (delta.partial_json) |partial| {
                     var found = false;
                     for (self.anthropic_tools.items, 0..) |*tool, index| {
                         if (tool.block_index != value.index or !tool.active) continue;
-                        tool.arguments_seen = true;
-                        self.sink(self.sink_ctx, .{ .tool_plan = .{ .call_id = null, .index = @intCast(index), .arguments = partial } });
+                        if (partial.len != 0) {
+                            tool.arguments_seen = true;
+                            self.sink(self.sink_ctx, .{ .tool_plan = .{ .call_id = null, .index = @intCast(index), .arguments = partial } });
+                        }
                         found = true;
                         break;
                     }
@@ -240,7 +327,9 @@ pub const Adapter = struct {
             }
         } else if (std.mem.eql(u8, event, "message_delta")) {
             if (value.delta) |delta| if (delta.stop_reason) |reason| {
-                if (std.mem.eql(u8, reason, "end_turn") or std.mem.eql(u8, reason, "tool_use") or std.mem.eql(u8, reason, "stop_sequence")) {
+                if (std.mem.eql(u8, reason, "end_turn") or std.mem.eql(u8, reason, "tool_use") or std.mem.eql(u8, reason, "stop_sequence") or
+                    (std.mem.eql(u8, reason, "max_tokens") and self.anthropic_tools.items.len == 0 and self.openai_text_deltas != 0))
+                {
                     self.anthropic_stop = true;
                 } else self.fail("anthropic stopped before a complete response");
             };
@@ -365,12 +454,16 @@ pub const Stream = struct {
             if (message.content) |text| if (text.len != 0) self.adapter.sink(self.adapter.sink_ctx, .{ .text = text });
             if (message.thinking) |thinking| if (thinking.len != 0) self.adapter.sink(self.adapter.sink_ctx, .{ .thinking = thinking });
             if (message.tool_calls) |calls| for (calls) |call| {
-                if (call.function.arguments != .object) return error.InvalidToolArguments;
+                if (call.function.arguments != .object) {
+                    self.ollama_done = true;
+                    self.adapter.emitError(error.InvalidToolArguments);
+                    return;
+                }
                 const index = call.function.index orelse self.ollama_call_count;
                 var id_buffer: [96]u8 = undefined;
-                // Native Ollama usually has no ID. Use a per-request host
-                // correlation ID; preserve an actual provider ID verbatim.
-                const id = call.id orelse try std.fmt.bufPrint(&id_buffer, "ollama-{d}-{d}", .{ self.ollama_request_id, index });
+                // Native Ollama usually has no ID. Use a monotonic per-request
+                // host correlation ID so duplicate function.index=0 calls never collide.
+                const id = call.id orelse try std.fmt.bufPrint(&id_buffer, "ollama-{d}-{d}", .{ self.ollama_request_id, self.ollama_call_count });
                 const arguments = try std.json.Stringify.valueAlloc(self.adapter.allocator, call.function.arguments, .{});
                 defer self.adapter.allocator.free(arguments);
                 self.adapter.sink(self.adapter.sink_ctx, .{ .tool_plan = .{ .call_id = id, .name = call.function.name, .index = index, .arguments = arguments } });
@@ -380,7 +473,8 @@ pub const Stream = struct {
         if (parsed.value.done and !self.ollama_done) {
             self.ollama_done = true;
             if (parsed.value.done_reason) |reason| {
-                if (!std.mem.eql(u8, reason, "stop")) return self.adapter.fail("ollama stopped before a complete response");
+                if (!std.mem.eql(u8, reason, "stop"))
+                    return self.adapter.fail("ollama stopped before a complete response");
             }
             self.adapter.complete();
         }
@@ -874,4 +968,91 @@ test "stream provider errors preserve all details and the first failure" {
     defer parser.deinit();
     parser.emitError(error.UnexpectedToken);
     try std.testing.expectEqualStrings("invalid provider JSON · UnexpectedToken", parser_capture.buffer[0..parser_capture.len]);
+}
+
+test "tool call reliability stream handles empty id name continuation omitted index object args and empty Anthropic partial_json" {
+    const a = std.testing.allocator;
+    const Event = struct {
+        index: u32,
+        call_id: ?[]const u8 = null,
+        name: ?[]const u8 = null,
+        arguments: []const u8 = "",
+    };
+    const Capture = struct {
+        arena: std.heap.ArenaAllocator,
+        events: std.ArrayList(Event) = .empty,
+        done: usize = 0,
+        errors: usize = 0,
+        fn receive(raw: *anyopaque, delta: provider.Delta) void {
+            const self: *@This() = @ptrCast(@alignCast(raw));
+            const alloc = self.arena.allocator();
+            switch (delta) {
+                .tool_plan => |call| {
+                    self.events.append(alloc, .{
+                        .index = call.index,
+                        .call_id = if (call.call_id) |cid| alloc.dupe(u8, cid) catch null else null,
+                        .name = if (call.name) |n| alloc.dupe(u8, n) catch null else null,
+                        .arguments = alloc.dupe(u8, call.arguments) catch "",
+                    }) catch {};
+                },
+                .done => self.done += 1,
+                .err => self.errors += 1,
+                else => {},
+            }
+        }
+    };
+    // 1. OpenAI-compat: empty id/name on continuation chunks normalized to null,
+    //    omitted index on concurrent calls allocated distinct indices, function:null initial frame,
+    //    and non-standard JSON object arguments stringified cleanly.
+    {
+        var capture: Capture = .{ .arena = std.heap.ArenaAllocator.init(a) };
+        defer capture.arena.deinit();
+        var stream = Stream.initWithKind(a, .openai_compat, Capture.receive, &capture);
+        defer stream.deinit();
+        try stream.feed(
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"id\":\"call_a\",\"function\":null}]}}]}\n\n" ++
+                "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"id\":\"\",\"function\":{\"name\":\"read_terminal\",\"arguments\":\"\"}}]}}]}\n\n" ++
+                "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"id\":\"\",\"function\":{\"name\":\"\",\"arguments\":{\"session_ids\":[101]}}}]}}]}\n\n" ++
+                "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"id\":\"call_b\",\"function\":{\"name\":\"read_terminal\",\"arguments\":\"{}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n" ++
+                "data: [DONE]\n\n",
+        );
+        try stream.finish();
+        try std.testing.expectEqual(@as(usize, 0), capture.errors);
+        try std.testing.expectEqual(@as(usize, 1), capture.done);
+        try std.testing.expectEqual(@as(usize, 4), capture.events.items.len);
+        try std.testing.expectEqual(@as(u32, 0), capture.events.items[0].index);
+        try std.testing.expectEqualStrings("call_a", capture.events.items[0].call_id.?);
+        try std.testing.expect(capture.events.items[0].name == null);
+        try std.testing.expectEqual(@as(u32, 0), capture.events.items[1].index);
+        try std.testing.expect(capture.events.items[1].call_id == null);
+        try std.testing.expectEqualStrings("read_terminal", capture.events.items[1].name.?);
+        try std.testing.expectEqual(@as(u32, 0), capture.events.items[2].index);
+        try std.testing.expect(capture.events.items[2].call_id == null);
+        try std.testing.expect(capture.events.items[2].name == null);
+        try std.testing.expectEqualStrings("{\"session_ids\":[101]}", capture.events.items[2].arguments);
+        try std.testing.expectEqual(@as(u32, 1), capture.events.items[3].index);
+        try std.testing.expectEqualStrings("call_b", capture.events.items[3].call_id.?);
+    }
+    // 2. Anthropic: empty partial_json: "" delta does not suppress "{}" fallback on content_block_stop.
+    {
+        var capture: Capture = .{ .arena = std.heap.ArenaAllocator.init(a) };
+        defer capture.arena.deinit();
+        var stream = Stream.initWithKind(a, .anthropic, Capture.receive, &capture);
+        defer stream.deinit();
+        try stream.feed(
+            "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"host__get_ucurrent_ucontext\",\"input\":{}}}\n\n" ++
+                "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"\"}}\n\n" ++
+                "data: {\"type\":\"content_block_stop\",\"index\":0}\n\n" ++
+                "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}\n\n" ++
+                "data: {\"type\":\"message_stop\"}\n\n",
+        );
+        try stream.finish();
+        try std.testing.expectEqual(@as(usize, 0), capture.errors);
+        try std.testing.expectEqual(@as(usize, 1), capture.done);
+        var saw_empty_obj = false;
+        for (capture.events.items) |ev| {
+            if (std.mem.eql(u8, ev.arguments, "{}")) saw_empty_obj = true;
+        }
+        try std.testing.expect(saw_empty_obj);
+    }
 }

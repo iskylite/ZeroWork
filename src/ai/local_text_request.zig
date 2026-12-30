@@ -138,11 +138,31 @@ pub fn textTokens(bytes: usize) usize {
 pub fn toolTokens(definitions: []const provider.ToolDefinition) !usize {
     return textTokens(try @import("provider_http.zig").toolCatalogBytes(definitions));
 }
+/// CJK & dense-JSON aware token estimate (avoids 33-100% underestimation of UTF-8 CJK/JSON by bytes/4).
+pub fn contentTokens(text: []const u8) usize {
+    if (text.len == 0) return 0;
+    var ascii_bytes: usize = 0;
+    var non_ascii_bytes: usize = 0;
+    var json_punct: usize = 0;
+    for (text) |byte| {
+        if (byte >= 0x80) {
+            non_ascii_bytes += 1;
+        } else {
+            ascii_bytes += 1;
+            if (byte == '{' or byte == '}' or byte == '[' or byte == ']' or byte == ':' or byte == '"' or byte == ',') json_punct += 1;
+        }
+    }
+    // ASCII prose averages ~4 bytes/token; dense JSON punctuation costs ~0.35 extra tokens;
+    // multi-byte UTF-8 (3-byte CJK) averages ~1.1 tokens per 3 bytes (~0.37 tokens/byte).
+    const ascii_tokens = (ascii_bytes + 3) / 4 + (json_punct / 3);
+    const non_ascii_tokens = (non_ascii_bytes * 2 + 4) / 5;
+    return @max(textTokens(text.len), ascii_tokens +| non_ascii_tokens);
+}
 pub fn fixedTokens(request: provider.ChatRequest) !usize {
-    return std.math.add(usize, textTokens(request.system.len), try toolTokens(request.tools)) catch error.RequestTooLarge;
+    return std.math.add(usize, contentTokens(request.system), try toolTokens(request.tools)) catch error.RequestTooLarge;
 }
 pub fn draftTokens(text: []const u8) usize {
-    return if (text.len == 0) 0 else textTokens(text.len +| 32);
+    return if (text.len == 0) 0 else contentTokens(text) +| 8;
 }
 pub fn outputTokens(max_output: u32, window: u32) u32 {
     const planned = @max(window / 4, 1);
@@ -157,16 +177,18 @@ pub fn checkFixedContext(request: provider.ChatRequest, window: u32) !void {
     try checkFixedBudget(try fixedTokens(request), outputTokens(request.max_output, window), window);
 }
 pub fn messageTextTokens(messages: []const provider.Message) !usize {
-    var bytes: usize = 0;
+    var total: usize = 0;
     for (messages) |message| {
-        bytes = std.math.add(usize, bytes, message.content.len) catch return error.RequestTooLarge;
-        bytes = std.math.add(usize, bytes, 32) catch return error.RequestTooLarge;
-        if (message.tool_call_id) |id| bytes = std.math.add(usize, bytes, id.len) catch return error.RequestTooLarge;
+        total = std.math.add(usize, total, contentTokens(message.content)) catch return error.RequestTooLarge;
+        total = std.math.add(usize, total, 8) catch return error.RequestTooLarge;
+        if (message.thinking.len != 0) total = std.math.add(usize, total, contentTokens(message.thinking)) catch return error.RequestTooLarge;
+        if (message.tool_call_id) |id| total = std.math.add(usize, total, textTokens(id.len)) catch return error.RequestTooLarge;
         for (message.tool_calls) |call| {
-            bytes = std.math.add(usize, bytes, call.id.len + call.name.len + call.arguments.len + 64) catch return error.RequestTooLarge;
+            const call_tokens = textTokens(call.id.len + call.name.len + 64) +| contentTokens(call.arguments);
+            total = std.math.add(usize, total, call_tokens) catch return error.RequestTooLarge;
         }
     }
-    return textTokens(bytes);
+    return total;
 }
 pub fn inputTokens(request: provider.ChatRequest) !usize {
     const messages = try messageTextTokens(request.messages);

@@ -99,15 +99,16 @@ const Logger = struct {
         // producer loop. The writer's bounded poll is a fallback wakeup.
         _ = std.c.write(self.wake.write_fd, "w", 1);
     }
-    const Pop = union(enum) { busy, empty, record: Record };
-    fn pop(self: *Logger) Pop {
-        if (!self.mutex.tryLock()) return .busy;
+    fn popBatch(self: *Logger, out: []Record) usize {
+        if (!self.mutex.tryLock()) return 0;
         defer self.mutex.unlock();
-        if (self.count == 0) return .empty;
-        const record = self.records[self.head];
-        self.head = (self.head + 1) % self.config.queue_capacity;
-        self.count -= 1;
-        return .{ .record = record };
+        var n: usize = 0;
+        while (n < out.len and self.count != 0) : (n += 1) {
+            out[n] = self.records[self.head];
+            self.head = (self.head + 1) % self.config.queue_capacity;
+            self.count -= 1;
+        }
+        return n;
     }
     fn destroy(self: *Logger) void {
         std.debug.assert(self.done.load(.acquire));
@@ -288,10 +289,13 @@ pub fn shutdownStep() CloseReceipt {
         state.enabled.store(false, .release);
         logger.stop_deadline_ms = logger.monotonic() + close_budget_ms;
         logger.stopping.store(true, .release);
-        logger.notify();
+        logger.wake.notify();
     }
     const logger = state.closing orelse return .released;
-    if (!logger.done.load(.acquire)) return .awaiting;
+    if (!logger.done.load(.acquire)) {
+        logger.wake.notify();
+        return .awaiting;
+    }
     logger.destroy();
     state.closing = null;
     return .released;
@@ -328,7 +332,7 @@ pub fn requestFlush() ?FlushTicket {
     defer logger.mutex.unlock();
     logger.flush_requested = logger.accepted;
     logger.flush_pending = true;
-    logger.notify();
+    logger.wake.notify();
     return .{ .generation = logger.generation, .through = logger.accepted };
 }
 pub fn pollFlush(ticket: FlushTicket) FlushResult {
@@ -394,6 +398,72 @@ const Sink = struct {
         self.logger.disk_failed.store(true, .release);
         if (self.file) |file| file.close(self.io);
         self.file = null;
+    }
+    fn emitBatch(self: *Sink, records: []const Record) void {
+        if (records.len == 0) return;
+        if (builtin.is_test and self.logger.test_hooks != null) {
+            for (records) |*rec| self.emit(rec);
+            return;
+        }
+        if (self.file != null) {
+            var disk_buf: [32 * 1024]u8 = undefined;
+            var disk_len: usize = 0;
+            for (records) |*rec| {
+                const file = self.file orelse break;
+                if (disk_len + rec.len > disk_buf.len or self.bytes + disk_len + rec.len > self.logger.config.max_bytes) {
+                    if (disk_len != 0) {
+                        self.logger.stage.store(.disk, .release);
+                        if (file.writePositionalAll(self.io, disk_buf[0..disk_len], self.bytes)) {
+                            self.bytes += disk_len;
+                        } else |_| {
+                            self.disable();
+                            break;
+                        }
+                        disk_len = 0;
+                    }
+                    if (self.bytes + rec.len > self.logger.config.max_bytes) self.rotate();
+                    if (self.file == null) break;
+                }
+                @memcpy(disk_buf[disk_len..][0..rec.len], rec.bytes[0..rec.len]);
+                disk_len += rec.len;
+            }
+            if (disk_len != 0) if (self.file) |active| {
+                self.logger.stage.store(.disk, .release);
+                if (active.writePositionalAll(self.io, disk_buf[0..disk_len], self.bytes)) {
+                    self.bytes += disk_len;
+                } else |_| self.disable();
+            };
+        }
+        if (self.logger.stderr_fd >= 0) {
+            var err_buf: [16 * 1024]u8 = undefined;
+            var err_len: usize = 0;
+            for (records) |*rec| {
+                if (@backingInt(rec.level) < @backingInt(Level.warn)) continue;
+                if (err_len + rec.len > err_buf.len) {
+                    self.writeStderr(err_buf[0..err_len]);
+                    err_len = 0;
+                    if (self.logger.stderr_fd < 0) break;
+                }
+                @memcpy(err_buf[err_len..][0..rec.len], rec.bytes[0..rec.len]);
+                err_len += rec.len;
+            }
+            if (err_len != 0 and self.logger.stderr_fd >= 0) self.writeStderr(err_buf[0..err_len]);
+        }
+    }
+    fn writeStderr(self: *Sink, slice: []const u8) void {
+        self.logger.stage.store(.stderr, .release);
+        var offset: usize = 0;
+        while (offset < slice.len) {
+            const count = std.c.write(self.logger.stderr_fd, slice[offset..].ptr, slice.len - offset);
+            if (count < 0 and std.c._errno().* == @backingInt(std.c.E.INTR)) continue;
+            if (count <= 0) {
+                self.logger.stderr_failed.store(true, .release);
+                _ = std.c.close(self.logger.stderr_fd);
+                self.logger.stderr_fd = -1;
+                break;
+            }
+            offset += @intCast(count);
+        }
     }
     fn emit(self: *Sink, record: *const Record) void {
         if (self.file) |file| {
@@ -495,6 +565,7 @@ fn runOwned(logger: *Logger, io: std.Io) void {
     format(&record, logger.started_ms, .info, .app, "=== ZeroWork log started === pid={d} generation={d}", .{ std.c.getpid(), logger.generation });
     sink.emit(&record);
     var reported: [5]u64 = @splat(0);
+    var batch: [16]Record = undefined;
     while (true) {
         if (logger.stopping.load(.acquire) and logger.monotonic() >= logger.stop_deadline_ms) {
             if (!logger.mutex.tryLock()) {
@@ -513,22 +584,38 @@ fn runOwned(logger: *Logger, io: std.Io) void {
             sink.dropSummary(&reported);
             return;
         }
-        switch (logger.pop()) {
-            .busy => {
+        const popped = logger.popBatch(&batch);
+        if (popped > 0) {
+            sink.emitBatch(batch[0..popped]);
+            const last_seq = batch[popped - 1].sequence;
+            logger.processed.store(last_seq, .release);
+            if (last_seq % 32 < popped) sink.dropSummary(&reported);
+        } else {
+            // Distinguish busy vs genuinely empty.
+            if (!logger.mutex.tryLock()) {
                 pause();
                 continue;
-            },
-            .record => |next| {
-                sink.emit(&next);
-                logger.processed.store(next.sequence, .release);
-                if (next.sequence % 32 == 0) sink.dropSummary(&reported);
-            },
-            .empty => {
+            }
+            const empty = logger.count == 0;
+            const target = logger.flush_requested;
+            const ready = empty and logger.flush_pending and logger.processed.load(.acquire) >= target;
+            if (ready) logger.flush_pending = false;
+            logger.mutex.unlock();
+            if (!empty) continue;
+            if (ready) {
                 sink.dropSummary(&reported);
-                if (logger.stopping.load(.acquire)) return;
-                logger.stage.store(.idle, .release);
-                logger.wake.wait(-1, false, 20);
-            },
+                sink.sync();
+                if (!logger.disk_failed.load(.acquire)) {
+                    logger.flushed.store(target, .release);
+                    logger.synced_once.store(true, .release);
+                }
+                continue;
+            }
+            sink.dropSummary(&reported);
+            if (logger.stopping.load(.acquire)) return;
+            logger.stage.store(.idle, .release);
+            // Event-driven wakeup with a 100ms fallback (< close_budget_ms).
+            logger.wake.wait(-1, false, 100);
         }
         if (logger.mutex.tryLock()) {
             const target = logger.flush_requested;

@@ -25,7 +25,7 @@ struct IconInstanceData {
     float corner_radius;
     float opacity;
     float rotate; // Rotation angle (radians), with center as transform origin
-    float _padding2;
+    uint metadata; // bit 0: linear coverage, bit 1: Display P3, bits 8..15: bg luma
 };
 
 struct IconVertexOutput {
@@ -217,6 +217,32 @@ vertex IconVertexOutput icon_vertex_main(
     return out;
 }
 
+constant uint FLAG_ICON_GAMMA_CORRECT = 1u << 0;
+constant uint FLAG_ICON_DISPLAY_P3 = 1u << 1;
+
+float srgb_to_linear_icon(float value) {
+    return value <= 0.04045f ? value / 12.92f : powr((value + 0.055f) / 1.055f, 2.4f);
+}
+
+float linear_to_srgb_icon(float value) {
+    return value <= 0.0031308f ? value * 12.92f : 1.055f * powr(value, 1.0f / 2.4f) - 0.055f;
+}
+
+float linear_coverage_icon(float coverage, float3 foreground, uint metadata) {
+    const float3 weights = (metadata & FLAG_ICON_DISPLAY_P3) != 0u
+        ? float3(0.2290f, 0.6917f, 0.0793f)
+        : float3(0.2126f, 0.7152f, 0.0722f);
+    const float fg_luma = dot(foreground, weights);
+    const float bg_luma = float((metadata >> 8) & 255u) / 255.0f;
+    const float delta = fg_luma - bg_luma;
+    if (abs(delta) < 0.0001f) {
+        return coverage;
+    }
+    const float target = linear_to_srgb_icon(mix(srgb_to_linear_icon(bg_luma), srgb_to_linear_icon(fg_luma), coverage));
+    const float corrected = saturate((target - bg_luma) / delta);
+    return mix(coverage, corrected, 0.8f);
+}
+
 fragment float4 icon_fragment_main(
     IconVertexOutput in [[stage_in]],
     constant Uniforms& uniforms [[buffer(0)]],
@@ -228,6 +254,9 @@ fragment float4 icon_fragment_main(
     const float corner_radius = inst.corner_radius * uniforms.scale_factor;
 
     float alpha = mask_tex.sample(mask_sampler, in.uv).r;
+    if ((inst.metadata & FLAG_ICON_GAMMA_CORRECT) != 0u && alpha > 0.0f && alpha < 1.0f) {
+        alpha = linear_coverage_icon(alpha, inst.tint_color.rgb, inst.metadata);
+    }
     if (corner_radius > 0.0) {
         const float sdf = sdf_rounded_rect_icon(in.local_pos, in.size, corner_radius);
         const float aa = fwidth(sdf) * 0.5;

@@ -494,12 +494,41 @@ const TestHooks = struct {
     context: ?*anyopaque = null,
 };
 
+const ProbeCacheEntry = struct { device: u64 = 0, kinds_mask: u8 = 0 };
+var probe_cache_mutex: @import("unfair_mutex.zig").UnfairMutex = .unlocked;
+var probe_cache: [16]ProbeCacheEntry = @splat(.{});
+var probe_cache_len: usize = 0;
+
 fn probe(io: std.Io, stage: std.Io.Dir, kind: Kind, rename: Rename) !void {
+    const bit: u8 = @as(u8, 1) << @intCast(@intFromEnum(kind));
+    const is_native = rename == renameEntry;
+    const dev: ?u64 = if (is_native) (if (Identity.of(stage)) |id| id.device else |_| null) else null;
+    if (dev) |d| {
+        probe_cache_mutex.lock();
+        defer probe_cache_mutex.unlock();
+        for (probe_cache[0..probe_cache_len]) |entry| {
+            if (entry.device == d and (entry.kinds_mask & bit) != 0) return;
+        }
+    }
     try writeFile(io, stage, "probe-source", "from");
     defer stage.deleteFile(io, "probe-source") catch {};
     defer stage.deleteFile(io, "probe-destination") catch {};
     if (kind != .create) try writeFile(io, stage, "probe-destination", "to");
     try rename(stage, "probe-source", stage, "probe-destination", kind);
+    if (dev) |d| {
+        probe_cache_mutex.lock();
+        defer probe_cache_mutex.unlock();
+        for (probe_cache[0..probe_cache_len]) |*entry| {
+            if (entry.device == d) {
+                entry.kinds_mask |= bit;
+                return;
+            }
+        }
+        if (probe_cache_len < probe_cache.len) {
+            probe_cache[probe_cache_len] = .{ .device = d, .kinds_mask = bit };
+            probe_cache_len += 1;
+        }
+    }
 }
 
 /// The syscall shape of the final destination effect for each kind. Delete

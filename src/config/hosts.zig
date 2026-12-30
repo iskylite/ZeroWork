@@ -317,24 +317,36 @@ pub const Registry = struct {
 
     pub fn validate(self: *const Registry) !void {
         if (self.revision == 0) return error.InvalidRevision;
-        for (self.groups, 0..) |group, i| {
+        var seen_groups: std.AutoHashMapUnmanaged(identity.AssetGroupId, void) = .empty;
+        defer seen_groups.deinit(std.heap.c_allocator);
+        if (self.groups.len > 0) {
+            try seen_groups.ensureTotalCapacity(std.heap.c_allocator, @intCast(self.groups.len));
+        }
+        for (self.groups) |group| {
             if (@backingInt(group.group_id) == 0) return error.InvalidIdentity;
-            for (self.groups[0..i]) |previous| if (previous.group_id == group.group_id) return error.DuplicateGroupId;
+            if (seen_groups.fetchPutAssumeCapacity(group.group_id, {}) != null) return error.DuplicateGroupId;
             if (group.revision == 0) return error.InvalidGroup;
             try validGroupName(group.name);
+        }
+        var host_by_id: std.AutoHashMapUnmanaged(identity.ConnectionId, usize) = .empty;
+        defer host_by_id.deinit(std.heap.c_allocator);
+        if (self.hosts.len > 0) {
+            try host_by_id.ensureTotalCapacity(std.heap.c_allocator, @intCast(self.hosts.len));
         }
         for (self.hosts, 0..) |host, index| {
             try host.validate();
             if (@backingInt(host.connection_id) == 0) return error.InvalidIdentity;
-            for (self.hosts[0..index]) |previous| if (previous.connection_id == host.connection_id) return error.DuplicateConnectionId;
-            if (host.asset_group_id) |id| if (self.groupIndex(id) == null) return error.GroupNotFound;
+            if (host_by_id.fetchPutAssumeCapacity(host.connection_id, index) != null) return error.DuplicateConnectionId;
+            if (host.asset_group_id) |id| if (!seen_groups.contains(id)) return error.GroupNotFound;
+        }
+        for (self.hosts) |host| {
             for (host.route, 0..) |id, i| {
                 if (@backingInt(id) == 0) return error.InvalidIdentity;
                 if (id == host.connection_id) return error.RouteCycle;
                 for (host.route[0..i]) |previous| if (id == previous) return error.DuplicateRoute;
                 // Missing stable references are retained for repair/display;
                 // resolveRoute rejects them before a caller can begin IO.
-                if (self.indexOf(id)) |hop_index| if (!eq(self.hosts[hop_index].protocolId(), "ssh")) return error.InvalidRouteProtocol;
+                if (host_by_id.get(id)) |hop_index| if (!eq(self.hosts[hop_index].protocolId(), "ssh")) return error.InvalidRouteProtocol;
             }
         }
     }

@@ -3,17 +3,26 @@ const std = @import("std");
 const ui = @import("ui");
 const theme = @import("app_theme.zig");
 
-pub const Brand = enum { openai, anthropic, ollama, grok, gemini, deepseek, qwen, kimi, mistral, meta, zhipu, minimax, moonshot };
+pub const Brand = enum { openai, anthropic, ollama, grok, gemini, deepseek, qwen, kimi, mistral, meta, zhipu, minimax, moonshot, hunyuan };
 pub fn basename(id: []const u8) []const u8 {
     return if (std.mem.lastIndexOfScalar(u8, id, '/')) |i| id[i + 1 ..] else id;
 }
 fn prefix(text: []const u8, value: []const u8) bool {
     return text.len >= value.len and std.ascii.eqlIgnoreCase(text[0..value.len], value);
 }
+fn isHunyuanShort(name: []const u8) bool {
+    if (!prefix(name, "hy")) return false;
+    if (name.len == 2) return true;
+    return switch (name[2]) {
+        '0'...'9', '-', '_', '.' => true,
+        else => false,
+    };
+}
 pub fn model(id: []const u8) ?Brand {
     const name = basename(id);
-    const aliases = .{ .{ "chatgpt", Brand.openai }, .{ "gpt", Brand.openai }, .{ "o1", Brand.openai }, .{ "o3", Brand.openai }, .{ "o4", Brand.openai }, .{ "claude", Brand.anthropic }, .{ "grok", Brand.grok }, .{ "gemini", Brand.gemini }, .{ "gemma", Brand.gemini }, .{ "deepseek", Brand.deepseek }, .{ "qwen", Brand.qwen }, .{ "qwq", Brand.qwen }, .{ "kimi", Brand.kimi }, .{ "moonshot", Brand.moonshot }, .{ "mistral", Brand.mistral }, .{ "mixtral", Brand.mistral }, .{ "codestral", Brand.mistral }, .{ "llama", Brand.meta }, .{ "glm", Brand.zhipu }, .{ "minimax", Brand.minimax } };
+    const aliases = .{ .{ "chatgpt", Brand.openai }, .{ "gpt", Brand.openai }, .{ "o1", Brand.openai }, .{ "o3", Brand.openai }, .{ "o4", Brand.openai }, .{ "claude", Brand.anthropic }, .{ "grok", Brand.grok }, .{ "gemini", Brand.gemini }, .{ "gemma", Brand.gemini }, .{ "deepseek", Brand.deepseek }, .{ "qwen", Brand.qwen }, .{ "qwq", Brand.qwen }, .{ "kimi", Brand.kimi }, .{ "moonshot", Brand.moonshot }, .{ "mistral", Brand.mistral }, .{ "mixtral", Brand.mistral }, .{ "codestral", Brand.mistral }, .{ "llama", Brand.meta }, .{ "glm", Brand.zhipu }, .{ "minimax", Brand.minimax }, .{ "hunyuan", Brand.hunyuan } };
     inline for (aliases) |pair| if (prefix(name, pair[0])) return pair[1];
+    if (isHunyuanShort(name)) return .hunyuan;
     return null;
 }
 pub fn provider(name: []const u8, endpoint: []const u8) ?Brand {
@@ -26,7 +35,7 @@ pub fn provider(name: []const u8, endpoint: []const u8) ?Brand {
     // The protocol alone does not identify a custom gateway's brand.
     const host_start = if (std.mem.indexOf(u8, endpoint, "://")) |i| i + 3 else return null;
     const host = endpoint[host_start .. host_start + (std.mem.indexOfAny(u8, endpoint[host_start..], "/:?#") orelse endpoint.len - host_start)];
-    const domains = .{ .{ "openai.com", Brand.openai }, .{ "anthropic.com", Brand.anthropic }, .{ "x.ai", Brand.grok }, .{ "googleapis.com", Brand.gemini }, .{ "deepseek.com", Brand.deepseek }, .{ "moonshot.cn", Brand.moonshot }, .{ "moonshot.ai", Brand.moonshot }, .{ "minimax.io", Brand.minimax }, .{ "minimaxi.com", Brand.minimax }, .{ "bigmodel.cn", Brand.zhipu } };
+    const domains = .{ .{ "openai.com", Brand.openai }, .{ "anthropic.com", Brand.anthropic }, .{ "x.ai", Brand.grok }, .{ "googleapis.com", Brand.gemini }, .{ "deepseek.com", Brand.deepseek }, .{ "moonshot.cn", Brand.moonshot }, .{ "moonshot.ai", Brand.moonshot }, .{ "minimax.io", Brand.minimax }, .{ "minimaxi.com", Brand.minimax }, .{ "bigmodel.cn", Brand.zhipu }, .{ "hunyuan.cloud.tencent.com", Brand.hunyuan } };
     inline for (domains) |pair| {
         if (std.ascii.eqlIgnoreCase(host, pair[0]) or (host.len > pair[0].len and host[host.len - pair[0].len - 1] == '.' and std.ascii.eqlIgnoreCase(host[host.len - pair[0].len ..], pair[0]))) return pair[1];
     }
@@ -60,11 +69,21 @@ test "brand uses last slash segment and case insensitive model prefixes" {
     try std.testing.expectEqual(Brand.grok, model("gateway/grok/grok-4.7").?);
     try std.testing.expectEqual(Brand.anthropic, model("team/CLAUDE-sonnet-4-5").?);
     try std.testing.expectEqual(Brand.openai, model("gpt-5-custom").?);
+    try std.testing.expectEqual(Brand.hunyuan, model("workbuddy/hy4flash-free").?);
+    try std.testing.expectEqual(Brand.hunyuan, model("workbuddy-ai/hy4flash-free").?);
+    try std.testing.expectEqual(Brand.hunyuan, model("tencent/hunyuan-turbos-latest").?);
+    try std.testing.expectEqual(Brand.hunyuan, model("tencent/HY-MT1.5-7B").?);
+    try std.testing.expectEqual(Brand.hunyuan, model("hy_2.0_think").?);
+    try std.testing.expectEqual(@as(?Brand, null), model("naver/hyperclova-x"));
+    try std.testing.expectEqual(@as(?Brand, null), model("custom/hybrid-v1"));
+    try std.testing.expectEqual(@as(?Brand, null), model("my-hy4flash"));
     try std.testing.expectEqual(@as(?Brand, null), model("grok/custom-model"));
     try std.testing.expectEqual(@as(?Brand, null), model("my-gpt"));
     try std.testing.expectEqual(@as(?Brand, null), provider("Magpie", "http://127.0.0.1:3425/v1"));
     try std.testing.expectEqual(Brand.openai, provider("Team", "https://api.openai.com/v1").?);
     try std.testing.expectEqual(@as(?Brand, null), provider("Team", "https://openai.com.example.org/v1"));
+    try std.testing.expectEqual(Brand.hunyuan, provider("Hunyuan", "").?);
+    try std.testing.expectEqual(Brand.hunyuan, provider("Tencent", "https://api.hunyuan.cloud.tencent.com/v1").?);
     var buffer: [4]u8 = undefined;
     try std.testing.expectEqualStrings("团", initial("团队服务", &buffer));
     try std.testing.expectEqualStrings("M", initial("magpie", &buffer));
@@ -77,4 +96,7 @@ test "every bundled brand mark has drawable native geometry" {
         try std.testing.expect(rep.shapes.len > 0);
         for (rep.shapes) |shape| try std.testing.expect(shape.contours.len > 0);
     }
+    const hunyuan_shape = asset(.hunyuan).pickRep(20).?.shapes[0];
+    try std.testing.expectEqual(.evenodd, hunyuan_shape.fill_rule);
+    try std.testing.expectEqual(@as(usize, 4), hunyuan_shape.contours.len);
 }

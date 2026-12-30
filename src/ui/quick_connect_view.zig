@@ -5,6 +5,7 @@ const ui = @import("ui");
 const identity = @import("../host/identity.zig");
 const hosts = @import("../config/hosts.zig");
 const parser = @import("quick_connect.zig");
+const session_icon = @import("session_icon.zig");
 pub const styles = @import("quick_connect_styles.zig");
 const S = styles;
 pub const SavedAsset = struct {
@@ -90,6 +91,7 @@ pub const View = struct {
     failure: *ui.Node,
     source: ?Owned = null,
     matches: std.ArrayList(usize) = .empty,
+    row_icons: std.ArrayList(*ui.Node) = .empty,
     row_scope: ?*ui.Scope = null,
     selected: ?identity.AssetOwner = null,
     local_matches: bool = false,
@@ -220,12 +222,12 @@ pub const View = struct {
     }
     pub fn update(self: *View, revision: u64, assets: []const SavedAsset) !void {
         if (self.source) |source| if (source.revision == revision and source.assets.len == assets.len) {
-            var same_order = true;
-            for (source.assets, assets) |before, after| if (!std.meta.eql(before.owner, after.owner)) {
-                same_order = false;
+            var unchanged = true;
+            for (source.assets, assets) |before, after| if (!sameAsset(before, after)) {
+                unchanged = false;
                 break;
             };
-            if (same_order) return;
+            if (unchanged) return;
         };
         const owned = try Owned.init(self.cx.allocator, revision, assets);
         if (self.source) |*previous| previous.arena.deinit();
@@ -381,8 +383,14 @@ pub const View = struct {
                 found = true;
                 break;
             };
-            if (!found) self.selected = if (!self.local_selected and query.len > 0 and !self.local_matches and self.matches.items.len > 0) self.source.?.assets[self.matches.items[0]].owner else null;
-            if (query.len > 0 and self.local_matches and self.selected == null) self.local_selected = true;
+            if (!found) self.selected = null;
+            if (!self.local_selected and self.selected == null) {
+                if (self.local_matches) {
+                    self.local_selected = true;
+                } else if (self.matches.items.len > 0) {
+                    self.selected = self.source.?.assets[self.matches.items[0]].owner;
+                }
+            }
             self.primary_hint.set(if (self.local_selected) "打开本地终端（Enter）" else "连接所选主机（Enter）");
             self.primary_label.set(if (self.local_selected) "打开本地终端" else "连接");
             self.secondary_label.set("新建主机配置");
@@ -445,6 +453,7 @@ pub const View = struct {
     }
     fn rebuildRows(self: *View) !void {
         const restore_input = if (self.cx.focused_node) |node| find(self.scroll.content, node.id) != null else false;
+        self.row_icons.clearRetainingCapacity();
         for (self.scroll.content.children.items) |node| self.cx.invalidateReferencesTo(node);
         if (self.row_scope) |scope| scope.dispose();
         self.row_scope = null;
@@ -461,7 +470,11 @@ pub const View = struct {
             try self.scroll.content.appendChild(self.cx.allocator, node);
             const content = try ui.box(self.cx, S.rowContent(), .{});
             try node.appendChild(self.cx.allocator, content);
-            try content.appendChild(self.cx.allocator, try ui.iconTint(self.cx, ui.icons.terminal, S.theme.current().fg_2, .{ .width = .{ .px = 20 }, .height = .{ .px = 20 }, .flex_shrink = 0 }));
+            const local_icon = try ui.iconTint(self.cx, session_icon.resolve(.local), ui.Color.WHITE, .{ .width = .{ .px = 20 }, .height = .{ .px = 20 }, .flex_shrink = 0 });
+            local_icon.meta.ownership.meta.test_id = "quick.local.icon";
+            session_icon.refreshHostTint(local_icon);
+            try self.row_icons.append(self.cx.allocator, local_icon);
+            try content.appendChild(self.cx.allocator, local_icon);
             const labels = try ui.box(self.cx, .{ .width = .fill(), .height = .{ .px = 34 }, .flex = 1, .direction = .column, .min_width = 0 }, .{});
             try content.appendChild(self.cx.allocator, labels);
             const name = try label(self.cx, labels, "本地终端", 13, 600, false);
@@ -480,8 +493,10 @@ pub const View = struct {
             try self.scroll.content.appendChild(self.cx.allocator, node);
             const content = try ui.box(self.cx, S.rowContent(), .{});
             try node.appendChild(self.cx.allocator, content);
-            const icon = try ui.iconTint(self.cx, asset.icon orelse @import("session_icon.zig").forOs(asset.os) orelse (if (asset.protocol == .sftp) ui.icons.folder_open else ui.icons.server), S.theme.current().fg_2, .{ .width = .{ .px = 20 }, .height = .{ .px = 20 }, .flex_shrink = 0 });
+            const icon = try ui.iconTint(self.cx, asset.icon orelse session_icon.forOs(asset.os) orelse (if (asset.protocol == .sftp) ui.icons.folder_open else ui.icons.server), S.theme.current().fg_2, .{ .width = .{ .px = 20 }, .height = .{ .px = 20 }, .flex_shrink = 0 });
             icon.meta.ownership.meta.test_id = "quick.saved.icon";
+            session_icon.refreshHostTint(icon);
+            try self.row_icons.append(self.cx.allocator, icon);
             try content.appendChild(self.cx.allocator, icon);
             const labels = try ui.box(self.cx, .{ .width = .fill(), .height = .{ .px = 34 }, .flex = 1, .direction = .column, .min_width = 0 }, .{});
             try content.appendChild(self.cx.allocator, labels);
@@ -595,6 +610,7 @@ pub const View = struct {
         self.cx.removeAfterLayoutHook(self);
         if (self.source) |*source| source.arena.deinit();
         self.matches.deinit(self.cx.allocator);
+        self.row_icons.deinit(self.cx.allocator);
         self.cx.allocator.destroy(self);
     }
 };
@@ -653,6 +669,27 @@ fn splitTarget(query: []const u8) Parts {
 fn invalidPort(parts: Parts) bool {
     const port = std.fmt.parseInt(u16, parts.port, 10) catch return true;
     return port == 0;
+}
+fn iconId(asset: ?ui.SvgAsset) ?u16 {
+    return if (asset) |value| value.icon_id else null;
+}
+fn optionalEql(a: ?[]const u8, b: ?[]const u8) bool {
+    if (a == null and b == null) return true;
+    if (a == null or b == null) return false;
+    return std.mem.eql(u8, a.?, b.?);
+}
+fn sameAsset(a: SavedAsset, b: SavedAsset) bool {
+    return std.meta.eql(a.owner, b.owner) and
+        a.os == b.os and
+        a.protocol == b.protocol and
+        a.port == b.port and
+        a.hops == b.hops and
+        iconId(a.icon) == iconId(b.icon) and
+        std.mem.eql(u8, a.name, b.name) and
+        std.mem.eql(u8, a.host, b.host) and
+        std.mem.eql(u8, a.user, b.user) and
+        optionalEql(a.endpoint, b.endpoint) and
+        optionalEql(a.group, b.group);
 }
 fn find(node: *ui.Node, id: u32) ?*ui.Node {
     if (node.id == id) return node;

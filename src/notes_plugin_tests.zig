@@ -363,3 +363,352 @@ test "notes phase one dismissal shield stays flat and covers docked compact and 
     NotesShield.settle(cx);
     try NotesShield.dismiss(cx, root, shield, style.toolbar_height, 0);
 }
+
+test "notes floating dismisses when clicking host sidebar items or blank surface" {
+    const Sidebar = @import("ui/sidebar_view.zig");
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "hosts.toml", .data = "" });
+    const path = try tmp.dir.realPathFileAlloc(io, "hosts.toml", a);
+    defer a.free(path);
+    var plugin: notes.Plugin = .{ .allocator = a, .io = io, .data = tmp.dir };
+    defer plugin.deinit();
+    const domain = try app_mod.Domain.initWithContributions(a, false, &.{plugin.manifest()}, &.{plugin.renderer()});
+    defer domain.deinit();
+    const cx = try ui.Cx.init(a, io);
+    defer cx.deinit();
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    cx.setViewport(1440, 900);
+    try cx.setTestFrameStep(16);
+    cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .direction = .column }, .{});
+    const shell = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .direction = .column, .hit_roles = .{ .pointer = true } }, .{});
+    try cx.root.?.appendChild(a, shell);
+    const title_bar = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 44 }, .flex_shrink = 0, .hit_roles = .{ .pointer = true } }, .{});
+    try shell.appendChild(a, title_bar);
+    const main_row = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .direction = .row, .gap = 8 }, .{});
+    try shell.appendChild(a, main_row);
+
+    const sidebar_list = try ui.box(cx, .{ .width = .fill(), .direction = .column }, .{});
+    const tab_bar = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 32 } }, .{});
+    try title_bar.appendChild(a, tab_bar);
+    const terminal_area = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .hit_roles = .{ .pointer = true } }, .{});
+    const empty_state = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+    try terminal_area.appendChild(a, empty_state);
+
+    const prefs: config.Config = .{};
+    const workspace = try workspace_mod.Workspace.init(a, cx, scope, io, &prefs, path, sidebar_list, tab_bar, terminal_area, empty_state);
+    const SidebarHooks = struct {
+        collapsed: usize = 0,
+        fn collapse(raw: *anyopaque) void {
+            const self: *@This() = @ptrCast(@alignCast(raw));
+            self.collapsed += 1;
+        }
+        fn searchChanged(_: *@This(), _: []const u8) void {}
+    };
+    var hooks: SidebarHooks = .{};
+    const sidebar_view = try Sidebar.View.mount(cx, scope, sidebar_list, .{
+        .context = &hooks,
+        .collapse = SidebarHooks.collapse,
+        .search_changed = cx.on(SidebarHooks, &hooks, SidebarHooks.searchChanged),
+        .bridge = .{},
+    });
+    sidebar_view.full.setDisplay(.flex);
+    sidebar_view.empty.setDisplay(.none);
+    workspace.sidebar_chrome = sidebar_view;
+    try main_row.appendChild(a, sidebar_view.root);
+    try main_row.appendChild(a, terminal_area);
+
+    const app = try app_mod.ApplicationHost.initInDomain(domain, workspace, null);
+    defer app.deinit();
+    app.install();
+    _ = try workspace.createPluginSession(.{ .session_id = @fromBackingInt(11) }, .{ .protocol_id = "test.connection", .name = "连接", .payload_version = 1, .payload = "{}" }, .{ .kind = "test.connection", .mount = mountConnection });
+    const panel = try floating.View.mount(workspace, scope, cx.root.?);
+
+    const Capture = struct {
+        cx: *ui.Cx,
+        panel: *floating.View,
+        fn onEvent(event: ui.events.Event, raw: ?*anyopaque) ui.events.EventResult {
+            const self: *@This() = @ptrCast(@alignCast(raw orelse return .ignored));
+            switch (event) {
+                .mouse_down => |mouse| {
+                    if (mouse.button == .left) {
+                        if (self.cx.dispatcher.mouseDownNode()) |target| self.panel.dismissOnOutsidePress(target);
+                    } else if (mouse.button == .right) {
+                        if (self.cx.hitTest(mouse.x, mouse.y)) |target| self.panel.dismissOnOutsidePress(target);
+                    }
+                },
+                else => {},
+            }
+            return .ignored;
+        }
+    };
+    var capture: Capture = .{ .cx = cx, .panel = panel };
+    cx.root.?.behavior.events.capture_context = &capture;
+    cx.root.?.behavior.events.on_event_capture = Capture.onEvent;
+
+    const Helper = struct {
+        fn settle(c: *ui.Cx, p: *floating.View, h: *app_mod.ApplicationHost) !void {
+            for (0..20) |_| {
+                _ = try h.safeTick();
+                _ = try p.tick(h);
+                c.advanceFrameClock();
+                c.layout();
+                _ = c.render();
+            }
+        }
+        fn open(c: *ui.Cx, p: *floating.View, h: *app_mod.ApplicationHost) !void {
+            if (!p.want_visible) try p.toggle(h);
+            try settle(c, p, h);
+            try std.testing.expect(p.want_visible);
+            try std.testing.expect(p.root.isDisplayedInTree());
+        }
+        fn click(c: *ui.Cx, x: f32, y: f32) void {
+            c.handleMouseDown(x, y, .{});
+            c.handleMouseUp(x, y);
+        }
+    };
+
+    try Helper.open(cx, panel, app);
+    try std.testing.expect(panel.isVisible());
+
+    // 1. Clicking the title bar keeps the floating notes drawer open.
+    const title_rect = title_bar.globalRect();
+    Helper.click(cx, title_rect.x + 20, title_rect.y + title_rect.h / 2);
+    try Helper.settle(cx, panel, app);
+    try std.testing.expect(panel.want_visible);
+    try std.testing.expect(panel.isVisible());
+    try std.testing.expect(panel.root.isDisplayedInTree());
+
+    // 2. Clicking inside the floating notes drawer keeps it open.
+    const panel_rect = panel.root.globalRect();
+    Helper.click(cx, panel_rect.x + 24, panel_rect.y + 24);
+    try Helper.settle(cx, panel, app);
+    try std.testing.expect(panel.want_visible);
+    try std.testing.expect(panel.isVisible());
+    try std.testing.expect(panel.root.isDisplayedInTree());
+
+    // 3. Clicking a host sidebar row dismisses the drawer and still delivers the click to the row.
+    const local_row = NotesShield.find(sidebar_view.root, "sidebar.local").?;
+    const row_rect = local_row.globalRect();
+    workspace.selected_local = false;
+    Helper.click(cx, row_rect.x + row_rect.w / 2, row_rect.y + row_rect.h / 2);
+    try std.testing.expect(!panel.want_visible);
+    try std.testing.expect(workspace.selected_local);
+    try Helper.settle(cx, panel, app);
+    try std.testing.expect(!panel.isVisible());
+    try std.testing.expect(!panel.root.isDisplayedInTree());
+
+    // 4. Clicking blank chrome inside the host sidebar header hits sidebar.root (not shell) and dismisses.
+    try Helper.open(cx, panel, app);
+    try std.testing.expect(panel.isVisible());
+    const header_rect = sidebar_view.header.globalRect();
+    const header_x = header_rect.x + 4;
+    const header_y = header_rect.y + 4;
+    try std.testing.expect(cx.hitTest(header_x, header_y).?.isDescendantOf(sidebar_view.root));
+    Helper.click(cx, header_x, header_y);
+    try Helper.settle(cx, panel, app);
+    try std.testing.expect(!panel.want_visible);
+    try std.testing.expect(!panel.isVisible());
+    try std.testing.expect(!panel.root.isDisplayedInTree());
+
+    // 5. Right-clicking a host sidebar row also dismisses the drawer.
+    try Helper.open(cx, panel, app);
+    try std.testing.expect(panel.isVisible());
+    cx.handleMouseDownEx(row_rect.x + row_rect.w / 2, row_rect.y + row_rect.h / 2, .right, .{});
+    cx.handleMouseUpEx(row_rect.x + row_rect.w / 2, row_rect.y + row_rect.h / 2, .right, .{});
+    try Helper.settle(cx, panel, app);
+    try std.testing.expect(!panel.want_visible);
+    try std.testing.expect(!panel.isVisible());
+    try std.testing.expect(!panel.root.isDisplayedInTree());
+
+    // 6. Clicking blank space in the empty host sidebar view hits sidebar.root and dismisses.
+    sidebar_view.full.setDisplay(.none);
+    sidebar_view.empty.setDisplay(.flex);
+    try Helper.open(cx, panel, app);
+    try std.testing.expect(panel.isVisible());
+    const empty_rect = sidebar_view.root.globalRect();
+    const empty_x = empty_rect.x + 12;
+    const empty_y = empty_rect.y + empty_rect.h / 2;
+    try std.testing.expect(cx.hitTest(empty_x, empty_y).?.isDescendantOf(sidebar_view.root));
+    Helper.click(cx, empty_x, empty_y);
+    try Helper.settle(cx, panel, app);
+    try std.testing.expect(!panel.want_visible);
+    try std.testing.expect(!panel.isVisible());
+    try std.testing.expect(!panel.root.isDisplayedInTree());
+
+    // 7. Clicking the immersive rail collapse button inside sidebar.window_controls does not dismiss.
+    sidebar_view.full.setDisplay(.flex);
+    sidebar_view.empty.setDisplay(.none);
+    sidebar_view.setImmersive(true);
+    try Helper.open(cx, panel, app);
+    try std.testing.expect(panel.isVisible());
+    const collapse_btn = NotesShield.find(sidebar_view.window_controls, "sidebar.collapse.card").?;
+    const collapse_rect = collapse_btn.globalRect();
+    Helper.click(cx, collapse_rect.x + collapse_rect.w / 2, collapse_rect.y + collapse_rect.h / 2);
+    try Helper.settle(cx, panel, app);
+    try std.testing.expectEqual(@as(usize, 1), hooks.collapsed);
+    try std.testing.expect(panel.want_visible);
+    try std.testing.expect(panel.isVisible());
+    try std.testing.expect(panel.root.isDisplayedInTree());
+
+    // 8. Clicking the exposed connection content area still dismisses the drawer.
+    const term_rect = terminal_area.globalRect();
+    Helper.click(cx, term_rect.x + 16, term_rect.y + 40);
+    try Helper.settle(cx, panel, app);
+    try std.testing.expect(!panel.want_visible);
+    try std.testing.expect(!panel.isVisible());
+    try std.testing.expect(!panel.root.isDisplayedInTree());
+
+    try panel.prepareQuit(app);
+}
+
+test "notes floating aligns to content_stack height when history replay bar is visible" {
+    const a = std.testing.allocator;
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "hosts.toml", .data = "" });
+    const path = try tmp.dir.realPathFileAlloc(io, "hosts.toml", a);
+    defer a.free(path);
+    var plugin: notes.Plugin = .{ .allocator = a, .io = io, .data = tmp.dir };
+    defer plugin.deinit();
+    const domain = try app_mod.Domain.initWithContributions(a, false, &.{plugin.manifest()}, &.{plugin.renderer()});
+    defer domain.deinit();
+    const cx = try ui.Cx.init(a, io);
+    defer cx.deinit();
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    cx.setViewport(1440, 900);
+    try cx.setTestFrameStep(16);
+    cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .direction = .column }, .{});
+    const shell = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .direction = .column, .hit_roles = .{ .pointer = true } }, .{});
+    try cx.root.?.appendChild(a, shell);
+    const title_bar = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 40 }, .flex_shrink = 0 }, .{});
+    try shell.appendChild(a, title_bar);
+    const main_row = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .direction = .row, .gap = 8 }, .{});
+    try shell.appendChild(a, main_row);
+
+    const sidebar = try ui.box(cx, .{ .width = .{ .px = 240 }, .height = .fill(), .flex_shrink = 0 }, .{});
+    try main_row.appendChild(a, sidebar);
+    const content_stack = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .min_width = 0, .min_height = 0, .direction = .column }, .{});
+    try main_row.appendChild(a, content_stack);
+    const history_card_host = try ui.box(cx, .{ .width = .fill(), .direction = .column, .flex_shrink = 0 }, .{});
+    const history_card = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 44 }, .margin = .{ .bottom = 8 }, .flex_shrink = 0, .hit_roles = .{ .pointer = true } }, .{});
+    try history_card_host.appendChild(a, history_card);
+    try content_stack.appendChild(a, history_card_host);
+    const content_row = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .min_width = 0, .min_height = 0, .direction = .row }, .{});
+    try content_stack.appendChild(a, content_row);
+    const terminal_area = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .min_width = 0, .min_height = 0, .hit_roles = .{ .pointer = true } }, .{});
+    try content_row.appendChild(a, terminal_area);
+
+    const sidebar_list = try ui.box(cx, .{ .width = .fill(), .direction = .column }, .{});
+    try sidebar.appendChild(a, sidebar_list);
+    const tab_bar = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 32 } }, .{});
+    try title_bar.appendChild(a, tab_bar);
+    const empty_state = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+    try terminal_area.appendChild(a, empty_state);
+
+    const prefs: config.Config = .{};
+    const workspace = try workspace_mod.Workspace.init(a, cx, scope, io, &prefs, path, sidebar_list, tab_bar, terminal_area, empty_state);
+    workspace.history_card_host = history_card_host;
+    workspace.content_stack = content_stack;
+
+    const app = try app_mod.ApplicationHost.initInDomain(domain, workspace, null);
+    defer app.deinit();
+    app.install();
+    _ = try workspace.createPluginSession(.{ .session_id = @fromBackingInt(12) }, .{ .protocol_id = "test.connection", .name = "连接", .payload_version = 1, .payload = "{}" }, .{ .kind = "test.connection", .mount = mountConnection });
+    const panel = try floating.View.mount(workspace, scope, cx.root.?);
+    errdefer panel.prepareQuit(app) catch {};
+
+    const Capture = struct {
+        cx: *ui.Cx,
+        panel: *floating.View,
+        fn onEvent(event: ui.events.Event, raw: ?*anyopaque) ui.events.EventResult {
+            const self: *@This() = @ptrCast(@alignCast(raw orelse return .ignored));
+            switch (event) {
+                .mouse_down => |mouse| {
+                    if (mouse.button == .left) {
+                        if (self.cx.dispatcher.mouseDownNode()) |target| self.panel.dismissOnOutsidePress(target);
+                    } else if (mouse.button == .right) {
+                        if (self.cx.hitTest(mouse.x, mouse.y)) |target| self.panel.dismissOnOutsidePress(target);
+                    }
+                },
+                else => {},
+            }
+            return .ignored;
+        }
+    };
+    var capture: Capture = .{ .cx = cx, .panel = panel };
+    cx.root.?.behavior.events.capture_context = &capture;
+    cx.root.?.behavior.events.on_event_capture = Capture.onEvent;
+
+    const Helper = struct {
+        fn settle(c: *ui.Cx, p: *floating.View, h: *app_mod.ApplicationHost) !void {
+            for (0..20) |_| {
+                _ = try h.safeTick();
+                _ = try p.tick(h);
+                c.advanceFrameClock();
+                c.layout();
+                _ = c.render();
+            }
+        }
+        fn click(c: *ui.Cx, x: f32, y: f32) void {
+            c.handleMouseDown(x, y, .{});
+            c.handleMouseUp(x, y);
+        }
+    };
+
+    try panel.toggle(app);
+    try Helper.settle(cx, panel, app);
+
+    const stack_rect = content_stack.globalRect();
+    const sidebar_rect = sidebar.globalRect();
+    const term_rect = terminal_area.globalRect();
+    const doc_rect = panel.root.globalRect();
+
+    // 1. Confirm history card actually shrank terminal_area by 52pt.
+    try std.testing.expectApproxEqAbs(stack_rect.y + 52, term_rect.y, 0.01);
+    try std.testing.expectApproxEqAbs(stack_rect.h - 52, term_rect.h, 0.01);
+
+    // 2. Floating notes document card aligns with full content_stack and host sidebar.
+    try std.testing.expectApproxEqAbs(stack_rect.y, doc_rect.y, 0.01);
+    try std.testing.expectApproxEqAbs(stack_rect.h, doc_rect.h, 0.01);
+    try std.testing.expectApproxEqAbs(sidebar_rect.y, doc_rect.y, 0.01);
+    try std.testing.expectApproxEqAbs(sidebar_rect.h, doc_rect.h, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 960), doc_rect.w, 0.01);
+    try std.testing.expectApproxEqAbs(stack_rect.x + stack_rect.w, doc_rect.x + doc_rect.w, 0.01);
+
+    // 3. Independent floating notes sidebar frame/style also aligns with full content_stack height.
+    try std.testing.expectApproxEqAbs(stack_rect.y, panel.sidebar_frame.y, 0.01);
+    try std.testing.expectApproxEqAbs(stack_rect.h, panel.sidebar_frame.h, 0.01);
+    try std.testing.expectApproxEqAbs(stack_rect.y, panel.sidebar_root.style.inset().top.px, 0.01);
+    try std.testing.expectApproxEqAbs(stack_rect.h, panel.sidebar_root.style.height.px, 0.01);
+
+    // 4. Clicking inside the top 52pt band of panel.root keeps the drawer open.
+    Helper.click(cx, doc_rect.x + 24, doc_rect.y + 20);
+    try Helper.settle(cx, panel, app);
+    try std.testing.expect(panel.want_visible);
+    try std.testing.expect(panel.isVisible());
+
+    // 5. Clicking the exposed left portion of history_card dismisses the drawer.
+    const history_rect = history_card.globalRect();
+    try std.testing.expect(history_rect.x < doc_rect.x);
+    Helper.click(cx, history_rect.x + 16, history_rect.y + 20);
+    try Helper.settle(cx, panel, app);
+    try std.testing.expect(!panel.want_visible);
+    try std.testing.expect(!panel.isVisible());
+
+    // 6. Re-opening and hiding history_card_host keeps panel.root at the exact same y and h.
+    try panel.toggle(app);
+    try Helper.settle(cx, panel, app);
+    history_card_host.setDisplay(.none);
+    try Helper.settle(cx, panel, app);
+    const doc_rect_after = panel.root.globalRect();
+    try std.testing.expectApproxEqAbs(doc_rect.y, doc_rect_after.y, 0.01);
+    try std.testing.expectApproxEqAbs(doc_rect.h, doc_rect_after.h, 0.01);
+
+    try panel.prepareQuit(app);
+}

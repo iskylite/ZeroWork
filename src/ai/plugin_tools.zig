@@ -340,19 +340,63 @@ pub const RequestTable = struct {
         for (self.entries) |*entry| if (std.mem.eql(u8, entry.provider_name, provider_name)) return entry;
         return null;
     }
+    /// Suggest an exact catalog provider_name when a model emits an unencoded
+    /// internal ID (e.g. "host.run_in_terminal"), misses "_u" escaping
+    /// ("host__run_in_terminal"), or drops the "host." prefix ("notes_list").
+    /// Returns null unless a single unambiguous entry matches.
+    pub fn suggestToolName(self: *const RequestTable, raw_name: []const u8) ?[]const u8 {
+        if (raw_name.len == 0 or raw_name.len > 128) return null;
+        for (self.entries) |entry| if (std.mem.eql(u8, entry.definition.id, raw_name)) return entry.provider_name;
+        var raw_buf: [128]u8 = undefined;
+        const norm_raw = normalizeComparableName(&raw_buf, raw_name);
+        if (norm_raw.len == 0) return null;
+        var match: ?[]const u8 = null;
+        for (self.entries) |entry| {
+            var id_buf: [128]u8 = undefined;
+            const norm_id = normalizeComparableName(&id_buf, entry.definition.id);
+            if (std.mem.eql(u8, norm_raw, norm_id)) {
+                if (match != null) return null;
+                match = entry.provider_name;
+            }
+        }
+        if (match != null) return match;
+        for (self.entries) |entry| {
+            const stripped = std.mem.cutPrefix(u8, entry.definition.id, "host.") orelse continue;
+            var id_buf: [128]u8 = undefined;
+            const norm_stripped = normalizeComparableName(&id_buf, stripped);
+            if (std.mem.eql(u8, norm_raw, norm_stripped)) {
+                if (match != null) return null;
+                match = entry.provider_name;
+            }
+        }
+        return match;
+    }
     /// The caller owns the scratch allocator and must serialize the issue before
     /// freeing it. Use after a failed parse to keep the successful path unchanged.
     pub fn argumentIssue(self: *const RequestTable, scratch: std.mem.Allocator, name: []const u8, arguments: []const u8) !?ArgumentIssue {
         const entry = self.lookup(name) orelse return null;
         if (arguments.len > entry.definition.max_argument_bytes) return .{ .rule = "maxBytes", .expected = .{ .integer = @intCast(entry.definition.max_argument_bytes) } };
-        const value = std.json.parseFromSliceLeaky(std.json.Value, scratch, arguments, .{}) catch |err| switch (err) {
+        var value = std.json.parseFromSliceLeaky(std.json.Value, scratch, arguments, .{}) catch |err| switch (err) {
             error.OutOfMemory => return err,
             else => return .{ .rule = "jsonSyntax" },
         };
         const schema = try std.json.parseFromSliceLeaky(std.json.Value, scratch, entry.definition.schema, .{});
-        return findArgumentIssue(schema, value, 0);
+        try normalizeArguments(schema, &value, scratch, 0);
+        if (findArgumentIssue(schema, value, scratch, 0)) |issue| return issue;
+        if (entry.authority != .session_targets and !std.mem.eql(u8, entry.definition.id, "host.agent_tasks") and value == .object) {
+            if (value.object.get("request_key")) |rk| if (rk == .string and !validRequestKey(rk.string)) {
+                return .{ .rule = "charset", .field = "request_key", .expected = .{ .string = "ASCII letters, digits, or - _ . :" } };
+            };
+        }
+        if (entry.definition.validate) |validator| {
+            validator(value) catch return validateFailureIssue(entry.definition.id, value);
+        }
+        return null;
     }
     pub fn parse(self: *const RequestTable, allocator: std.mem.Allocator, name: []const u8, arguments: []const u8) !ParsedCall {
+        return self.parseWithCallId(allocator, name, arguments, null);
+    }
+    pub fn parseWithCallId(self: *const RequestTable, allocator: std.mem.Allocator, name: []const u8, arguments: []const u8, call_id: ?[]const u8) !ParsedCall {
         const entry = self.lookup(name) orelse return error.ToolNotInRequest;
         if (arguments.len > entry.definition.max_argument_bytes) return error.InvalidToolArguments;
         var parsed = std.json.parseFromSlice(std.json.Value, allocator, arguments, .{ .allocate = .alloc_always }) catch |err| switch (err) {
@@ -363,6 +407,18 @@ pub const RequestTable = struct {
         if (parsed.value != .object) return error.InvalidToolArguments;
         const schema = try std.json.parseFromSlice(std.json.Value, allocator, entry.definition.schema, .{});
         defer schema.deinit();
+        try normalizeArguments(schema.value, &parsed.value, parsed.arena.allocator(), 0);
+        if (entry.authority != .session_targets and !std.mem.eql(u8, entry.definition.id, "host.agent_tasks")) {
+            if (schema.value.object.get("properties")) |props| if (props == .object and props.object.contains("request_key")) {
+                if (parsed.value.object.get("request_key")) |rk| {
+                    if (rk == .string and !validRequestKey(rk.string)) return error.InvalidToolArguments;
+                } else if (call_id) |cid| if (cid.len != 0) {
+                    const derived = deriveRequestKey(cid);
+                    const owned = try parsed.arena.allocator().dupe(u8, &derived);
+                    try parsed.value.object.put(parsed.arena.allocator(), "request_key", .{ .string = owned });
+                };
+            };
+        }
         try validateValue(schema.value, parsed.value, 0);
         if (entry.definition.validate) |validator| try validator(parsed.value);
         var hash: [32]u8 = undefined;
@@ -384,6 +440,50 @@ pub const RequestTable = struct {
         return .{ .json = parsed, .entry = entry, .targets = targets, .arguments_hash = hash };
     }
 };
+
+pub fn validRequestKey(value: []const u8) bool {
+    if (value.len == 0 or value.len > 128) return false;
+    for (value) |byte| if (!std.ascii.isAlphanumeric(byte) and byte != '-' and byte != '_' and byte != '.' and byte != ':') return false;
+    return true;
+}
+
+pub fn deriveRequestKey(call_id: []const u8) [27]u8 {
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(call_id, &digest, .{});
+    const hex = std.fmt.bytesToHex(digest[0..12].*, .lower);
+    var out: [27]u8 = undefined;
+    @memcpy(out[0..3], "zw:");
+    @memcpy(out[3..27], &hex);
+    return out;
+}
+
+fn normalizeComparableName(buf: []u8, input: []const u8) []const u8 {
+    var len: usize = 0;
+    var i: usize = 0;
+    while (i < input.len and len < buf.len) {
+        if (input[i] == '_' and i + 1 < input.len and (input[i + 1] == '_' or input[i + 1] == 'u')) {
+            if (len == 0 or buf[len - 1] != '_') {
+                buf[len] = '_';
+                len += 1;
+            }
+            i += 2;
+            continue;
+        }
+        const byte = input[i];
+        i += 1;
+        if (byte == '.' or byte == '_' or byte == '-') {
+            if (len == 0 or buf[len - 1] != '_') {
+                buf[len] = '_';
+                len += 1;
+            }
+        } else if (std.ascii.isAlphanumeric(byte)) {
+            buf[len] = std.ascii.toLower(byte);
+            len += 1;
+        }
+    }
+    while (len > 0 and buf[len - 1] == '_') len -= 1;
+    return buf[0..len];
+}
 pub const ParsedCall = struct {
     json: std.json.Parsed(std.json.Value),
     entry: *const Entry,
@@ -593,19 +693,102 @@ pub fn validateArguments(schema: std.json.Value, value: std.json.Value) !void {
     try validateValue(schema, value, 0);
 }
 fn validateValue(schema: std.json.Value, value: std.json.Value, depth: usize) anyerror!void {
-    if (findArgumentIssue(schema, value, depth) != null) return error.InvalidToolArguments;
+    if (findArgumentIssue(schema, value, null, depth) != null) return error.InvalidToolArguments;
 }
+
+/// Normalize benign LLM JSON quirks before strict schema validation:
+/// 1) Drop explicit `null` for optional declared properties (when schema type != "null").
+/// 2) Coerce whole-number floats (e.g. 100.0) into integers when schema type == "integer".
+/// Required fields, unknown fields, and non-integral floats remain strictly rejected.
+pub fn normalizeArguments(schema: std.json.Value, value: *std.json.Value, allocator: std.mem.Allocator, depth: usize) anyerror!void {
+    if (depth > 12 or schema != .object) return;
+    const kind_val = schema.object.get("type") orelse return;
+    if (kind_val != .string) return;
+    const kind = kind_val.string;
+    if (std.mem.eql(u8, kind, "integer") and value.* == .float) {
+        const v = value.float;
+        if (std.math.isFinite(v) and @trunc(v) == v and v >= -9223372036854775808.0 and v < 9223372036854775808.0) {
+            value.* = .{ .integer = @intFromFloat(v) };
+        }
+        return;
+    }
+    if (std.mem.eql(u8, kind, "array") and value.* == .array) {
+        if (schema.object.get("items")) |item_schema| {
+            for (value.array.items) |*item| try normalizeArguments(item_schema, item, allocator, depth + 1);
+        }
+        return;
+    }
+    if (std.mem.eql(u8, kind, "object") and value.* == .object) {
+        const properties = schema.object.get("properties") orelse return;
+        if (properties != .object) return;
+        const required = schema.object.get("required");
+        var to_remove: std.ArrayList([]const u8) = .empty;
+        defer to_remove.deinit(allocator);
+        var it = value.object.iterator();
+        while (it.next()) |field| {
+            const key = field.key_ptr.*;
+            const field_schema = properties.object.get(key) orelse continue;
+            if (field.value_ptr.* == .null) {
+                const is_null_type = if (field_schema == .object) if (field_schema.object.get("type")) |t| (t == .string and std.mem.eql(u8, t.string, "null")) else false else false;
+                if (is_null_type) continue;
+                var is_required = false;
+                if (required) |req| if (req == .array) {
+                    for (req.array.items) |req_key| {
+                        if (req_key == .string and std.mem.eql(u8, req_key.string, key)) {
+                            is_required = true;
+                            break;
+                        }
+                    }
+                };
+                if (!is_required) try to_remove.append(allocator, key);
+            } else {
+                try normalizeArguments(field_schema, field.value_ptr, allocator, depth + 1);
+            }
+        }
+        for (to_remove.items) |key| _ = value.object.swapRemove(key);
+    }
+}
+
 pub const ArgumentIssue = struct {
     rule: []const u8,
     field: ?[]const u8 = null,
     expected: ?std.json.Value = null,
+    allowed_fields: ?[]const []const u8 = null,
+    hint: ?[]const u8 = null,
 };
 fn safeUnknownFieldName(name: []const u8) bool {
     if (name.len == 0 or name.len > 64 or !std.ascii.isAlphabetic(name[0])) return false;
     for (name) |c| if (!std.ascii.isAlphanumeric(c) and c != '_') return false;
     return true;
 }
-fn findArgumentIssue(schema: std.json.Value, value: std.json.Value, depth: usize) ?ArgumentIssue {
+fn validateFailureIssue(tool_id: []const u8, value: std.json.Value) ArgumentIssue {
+    if (value == .object) {
+        if (std.mem.eql(u8, tool_id, "list_remote_files") or std.mem.eql(u8, tool_id, "read_remote_file")) {
+            if (value.object.get("path")) |p| if (p == .string and !std.mem.startsWith(u8, p.string, "/")) {
+                return .{ .rule = "validation", .field = "path", .hint = "Absolute remote path must start with /." };
+            };
+        }
+        if (std.mem.eql(u8, tool_id, "file.read_text") or std.mem.eql(u8, tool_id, "file.write_text") or std.mem.eql(u8, tool_id, "file.edit_text")) {
+            if (value.object.get("path")) |p| if (p == .string and std.mem.indexOfAny(u8, p.string, "\x00\r\n") != null) {
+                return .{ .rule = "validation", .field = "path", .hint = "Path must be a single line without control characters." };
+            };
+            if (value.object.get("mode")) |m| if (m == .string and std.mem.eql(u8, m.string, "replace") and value.object.get("expected_version") == null) {
+                return .{ .rule = "required", .field = "expected_version", .hint = "mode=replace requires expected_version from a current read." };
+            };
+            if (value.object.get("offset")) |o| if (o == .integer and o.integer != 0 and value.object.get("expected_version") == null) {
+                return .{ .rule = "required", .field = "expected_version", .hint = "Nonzero offset requires expected_version from the first page." };
+            };
+        }
+        if (std.mem.eql(u8, tool_id, "bmc_ikvm.pointer")) {
+            return .{ .rule = "validation", .field = "action", .hint = "Match fields to action: move/click need x,y (click accepts button and optional count 1..2); drag needs points (>=2); wheel needs steps_x or steps_y." };
+        }
+        if (std.mem.eql(u8, tool_id, "bmc_ikvm.keyboard")) {
+            return .{ .rule = "validation", .field = "action", .hint = "Match fields to action: key needs keysym or key; chord needs keys or key_names; text needs printable US ASCII text with layout=us_ascii." };
+        }
+    }
+    return .{ .rule = "validation", .hint = "Check tool argument constraints and mutually exclusive fields." };
+}
+fn findArgumentIssue(schema: std.json.Value, value: std.json.Value, scratch: ?std.mem.Allocator, depth: usize) ?ArgumentIssue {
     if (depth > 12) return .{ .rule = "maxDepth" };
     const kind = schema.object.get("type").?.string;
     const matches = if (std.mem.eql(u8, kind, "object")) value == .object else if (std.mem.eql(u8, kind, "array")) value == .array else if (std.mem.eql(u8, kind, "string")) value == .string else if (std.mem.eql(u8, kind, "integer")) value == .integer else if (std.mem.eql(u8, kind, "number")) number(value) != null else if (std.mem.eql(u8, kind, "boolean")) value == .bool else value == .null;
@@ -633,7 +816,7 @@ fn findArgumentIssue(schema: std.json.Value, value: std.json.Value, depth: usize
         if (schema.object.get("minItems")) |min| if (value.array.items.len < min.integer) return .{ .rule = "minItems", .expected = min };
         if (schema.object.get("maxItems")) |max| if (value.array.items.len > max.integer) return .{ .rule = "maxItems", .expected = max };
         for (value.array.items, 0..) |item, index| {
-            if (schema.object.get("items")) |item_schema| if (findArgumentIssue(item_schema, item, depth + 1)) |issue| return issue;
+            if (schema.object.get("items")) |item_schema| if (findArgumentIssue(item_schema, item, scratch, depth + 1)) |issue| return issue;
             if (schema.object.get("uniqueItems")) |unique| if (unique.bool) for (value.array.items[0..index]) |previous| if (jsonEqual(previous, item)) return .{ .rule = "uniqueItems" };
         }
     }
@@ -643,16 +826,28 @@ fn findArgumentIssue(schema: std.json.Value, value: std.json.Value, depth: usize
         var iterator = value.object.iterator();
         while (iterator.next()) |field| {
             if (properties) |all| if (all.object.get(field.key_ptr.*)) |field_schema| {
-                if (findArgumentIssue(field_schema, field.value_ptr.*, depth + 1)) |issue| {
+                if (findArgumentIssue(field_schema, field.value_ptr.*, scratch, depth + 1)) |issue| {
                     var tagged = issue;
                     if (tagged.field == null) tagged.field = field.key_ptr.*;
                     return tagged;
                 }
                 continue;
             };
-            if (schema.object.get("additionalProperties")) |additional| if (!additional.bool) return .{
-                .rule = "additionalProperties",
-                .field = if (safeUnknownFieldName(field.key_ptr.*)) field.key_ptr.* else null,
+            if (schema.object.get("additionalProperties")) |additional| if (!additional.bool) {
+                var allowed: ?[]const []const u8 = null;
+                if (scratch) |a| if (properties) |all| if (all == .object) {
+                    const keys = all.object.keys();
+                    const count = @min(keys.len, 32);
+                    if (a.alloc([]const u8, count)) |slice| {
+                        @memcpy(slice, keys[0..count]);
+                        allowed = slice;
+                    } else |_| {}
+                };
+                return .{
+                    .rule = "additionalProperties",
+                    .field = if (safeUnknownFieldName(field.key_ptr.*)) field.key_ptr.* else null,
+                    .allowed_fields = allowed,
+                };
             };
         }
     }

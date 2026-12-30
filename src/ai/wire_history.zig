@@ -118,6 +118,9 @@ pub const History = struct {
         for (source, 0..) |message, index| {
             var owned = message;
             owned.content = try a.dupe(u8, message.content);
+            owned.thinking = if (message.thinking.len != 0) try a.dupe(u8, message.thinking) else "";
+            owned.thinking_signature = if (message.thinking_signature.len != 0) try a.dupe(u8, message.thinking_signature) else "";
+            owned.redacted_thinking = if (message.redacted_thinking.len != 0) try a.dupe(u8, message.redacted_thinking) else "";
             owned.file_reference_spans = try a.dupe(@import("../host/local_file_reference.zig").Span, message.file_reference_spans);
             if (message.tool_call_id) |id| owned.tool_call_id = try a.dupe(u8, id);
             const calls = try a.alloc(provider.ToolCall, message.tool_calls.len);

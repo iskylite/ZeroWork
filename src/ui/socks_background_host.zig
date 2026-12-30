@@ -141,7 +141,7 @@ pub const Host = struct {
     }
     fn afterLayout(raw: *anyopaque, _: u8, _: bool) ui.AfterLayoutResult {
         const self = cast(raw);
-        const active = self.model.refresh() catch |err| {
+        _ = self.model.refresh() catch |err| {
             applog.warn(.ui, "background forward snapshot: {s}", .{@errorName(err)});
             self.cx.scheduleRedrawAfterNs(100 * std.time.ns_per_ms);
             return .done;
@@ -149,7 +149,20 @@ pub const Host = struct {
         const previous = self.view.last_hash;
         self.view.update(self.model.rows.items) catch |err| applog.warn(.ui, "background forward view: {s}", .{@errorName(err)});
         self.workspace.refreshBackgroundForwardBadges();
-        if (active or self.model.entries.items.len != 0) self.cx.scheduleRedrawAfterNs(40 * std.time.ns_per_ms);
+        var transitional = self.model.entries.items.len != self.model.rows.items.len;
+        if (!transitional) {
+            for (self.model.rows.items) |row| {
+                if (row.phase == .connecting or row.phase == .starting or row.phase == .closing or row.phase == .cleanup_unknown) {
+                    transitional = true;
+                    break;
+                }
+            }
+        }
+        if (transitional) {
+            self.cx.scheduleRedrawAfterNs(40 * std.time.ns_per_ms);
+        } else if (self.application.domain.backgrounds) |backgrounds| {
+            if (backgrounds.nextReconnectDelayNs()) |delay| self.cx.scheduleRedrawAfterNs(delay);
+        }
         return if (previous == null or !std.meta.eql(previous, self.view.last_hash)) .needs_layout else .done;
     }
     fn cleanup(self: *Host) void {

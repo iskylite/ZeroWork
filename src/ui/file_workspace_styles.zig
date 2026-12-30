@@ -17,7 +17,7 @@ pub fn columnStack(_: *const ui.ThemeTokens) ui.BoxStyle {
 }
 pub fn card(_: *const ui.ThemeTokens) ui.BoxStyle {
     const shell = @import("shell_styles.zig");
-    return .{ .width = .fill(), .height = .fill(), .flex = 1, .min_width = 0, .min_height = 0, .direction = .column, .gap = 0, .padding = .{}, .background = theme.current().overlay, .shadow = shell.workspaceShadow(), .inset_shadow = shell.cardHighlight(), .border = shell.workspaceBorder(), .overflow = .hidden, .overflow_hidden = true };
+    return .{ .width = .fill(), .height = .fill(), .flex = 1, .min_width = 0, .min_height = 0, .direction = .column, .gap = 0, .padding = .{}, .background = theme.current().overlay, .shadow = shell.workspaceShadow(), .inset_shadow = shell.cardHighlight(), .border = shell.workspaceBorder(), .outline = shell.workspaceOutline(), .shape = shell.workspaceCardShape(), .overflow = .hidden, .overflow_hidden = true };
 }
 pub fn toolbar(_: *const ui.ThemeTokens) ui.BoxStyle {
     return .{ .width = .fill(), .height = .{ .fit = .{} }, .flex_shrink = 0, .direction = .column, .gap = 8, .padding = .{ .top = 6, .right = 16, .bottom = 12, .left = 16 }, .glass = theme.chromeIslandGlass(), .border = .{ .width = theme.glassRimWidth(), .radius = 14, .color = theme.glassRim() } };

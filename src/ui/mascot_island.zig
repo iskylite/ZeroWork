@@ -145,6 +145,8 @@ pub const View = struct {
     scope: *ui.Scope,
     hooks: Hooks,
     root: *ui.Node,
+    bounds_node: ?*ui.Node = null,
+    bounds_geometry: ?ui.ComputedRect = null,
     body: *ui.Node,
     rail: *ui.Node,
     logo: *ui.Node,
@@ -257,6 +259,24 @@ pub const View = struct {
         return self.slots[@backingInt(which)];
     }
 
+    /// Constrain the mascot's docking and drag area to a workspace pane even
+    /// when `self.root` is mounted inside the window-wide overlay portal so it
+    /// paints above workspace floating overlays (notes, AI, popovers).
+    pub fn setBoundsNode(self: *View, node: ?*ui.Node) void {
+        if (self.bounds_node == node) return;
+        self.bounds_node = node;
+        self.bounds_geometry = null;
+        self.cx.requestRedraw();
+    }
+
+    fn canvasRect(self: *const View) ui.ComputedRect {
+        if (self.bounds_node) |node| {
+            const r = node.globalRect();
+            if (r.w > 0 and r.h > 0) return r;
+        }
+        return self.root.globalRect();
+    }
+
     fn glanceAnchor(raw: *anyopaque) ui.widgets.popover.AnchorRect {
         const self: *View = @ptrCast(@alignCast(raw));
         const r = self.glanceRect() orelse return .{ .x = -1e6, .y = -1e6, .w = 0, .h = 0 };
@@ -328,7 +348,7 @@ pub const View = struct {
     /// instead of unioning them into a single bounding rectangle.
     pub fn collectOcclusions(self: *View, out: []@import("../host/web_surface.zig").Occlusion) usize {
         if (out.len == 0 or self.root.style.display == .none or !self.root.isDisplayedInTree()) return 0;
-        const canvas = self.root.globalRect();
+        const canvas = self.canvasRect();
         if (canvas.w <= 0 or canvas.h <= 0) return 0;
         var count: usize = 0;
         const base = self.body.globalRect();
@@ -350,7 +370,7 @@ pub const View = struct {
     /// those controls paint over the WKWebView but cannot receive input.
     pub fn occlusionRect(self: *View) ?ui.ComputedRect {
         if (self.root.style.display == .none or !self.root.isDisplayedInTree()) return null;
-        const canvas = self.root.globalRect();
+        const canvas = self.canvasRect();
         if (canvas.w <= 0 or canvas.h <= 0) return null;
         const base = self.body.globalRect();
         if (base.w <= 0 or base.h <= 0) return null;
@@ -376,7 +396,7 @@ pub const View = struct {
     /// and active collapsed controls always stay in this envelope.
     pub fn toolFootprint(self: *View) ?ToolFootprint {
         if (!self.root.isDisplayedInTree()) return null;
-        const canvas = self.root.globalRect();
+        const canvas = self.canvasRect();
         const bounds = self.localSafeBounds(canvas);
         if (bounds.w <= 0 or bounds.h <= 0) return null;
         const c = self.userCenter(bounds);
@@ -389,7 +409,7 @@ pub const View = struct {
 
     pub fn workspacePanelRect(self: *View, trigger: ui.ComputedRect, width: f32, height: f32, min_w: f32, min_h: f32) ?ui.ComputedRect {
         const footprint = self.toolFootprint() orelse return null;
-        const safe = self.safeBounds(self.root.globalRect());
+        const safe = self.safeBounds(self.canvasRect());
         return lateralPanelRect(safe, footprint.bounds, trigger, width, height, min_w, min_h);
     }
 
@@ -466,7 +486,7 @@ pub const View = struct {
 
     fn drag(event: ui.interaction.drag.Event, raw: *anyopaque) void {
         const self: *View = @ptrCast(@alignCast(raw));
-        const bounds = self.localSafeBounds(self.root.globalRect());
+        const bounds = self.localSafeBounds(self.canvasRect());
         switch (event.phase) {
             .start => {
                 if (bounds.w <= 0 or bounds.h <= 0) return;
@@ -597,8 +617,27 @@ pub const View = struct {
     fn afterLayout(raw: *anyopaque, _: u8, _: bool) ui.AfterLayoutResult {
         const self: *View = @ptrCast(@alignCast(raw));
         if (!self.root.isDisplayedInTree()) return .done;
-        const bounds = self.localSafeBounds(self.root.globalRect());
-        if (bounds.w <= 0 or bounds.h <= 0) return .done;
+        var dirty = false;
+        if (self.bounds_node) |host_bounds| {
+            if (self.root.parent) |parent| {
+                const target = host_bounds.globalRect();
+                const origin = parent.globalRect();
+                if (target.w > 0 and target.h > 0) {
+                    const rel: ui.ComputedRect = .{ .x = target.x - origin.x, .y = target.y - origin.y, .w = target.w, .h = target.h };
+                    if (self.bounds_geometry == null or !std.meta.eql(self.bounds_geometry.?, rel)) {
+                        self.bounds_geometry = rel;
+                        self.root.setStyleInline(self.cx.allocator, .{
+                            .inset = .{ .left = .{ .px = rel.x }, .top = .{ .px = rel.y } },
+                            .width = .{ .px = rel.w },
+                            .height = .{ .px = rel.h },
+                        });
+                        dirty = true;
+                    }
+                }
+            }
+        }
+        const bounds = self.localSafeBounds(self.canvasRect());
+        if (bounds.w <= 0 or bounds.h <= 0) return if (dirty) .needs_layout else .done;
         const c = self.userCenter(bounds);
         var n: usize = 0;
         var active_n: usize = 0;
@@ -670,7 +709,7 @@ pub const View = struct {
         self.progress = advance(self.progress, self.expanded, @min(dt, if (self.progress == 0 and self.expanded or self.progress == 1 and !self.expanded) @as(f64, 16) else std.math.inf(f64)), ui.a11y.preferences.reduceMotion());
         if ((self.expanded and self.progress < 1) or (!self.expanded and self.progress > 0)) self.schedule(16);
         const t = eased(self.progress);
-        var dirty = self.place(0, self.body, boxAt(c, S.body_size, S.body_size));
+        dirty = self.place(0, self.body, boxAt(c, S.body_size, S.body_size)) or dirty;
         dirty = self.place(1, self.grab, boxAt(c, S.body_size, S.body_size)) or dirty;
         const has_rail = n > 0 and (t > 0 or active_n > 0);
         dirty = display(self.rail, has_rail) or dirty;
@@ -839,4 +878,95 @@ test "mascot notes slot sits directly below transfer when expanded upward" {
     try std.testing.expect(mascot.slot(.transfer).isDisplayedInTree());
     try std.testing.expect(notes_rect.y > transfer_rect.y);
     try std.testing.expect(notes_rect.y + notes_rect.h <= body_rect.y);
+}
+
+test "portal-mounted mascot stays above workspace overlays and below modal dialogs while bounded to its pane" {
+    const FloatingSurface = @import("floating_surface.zig").Surface;
+    const cx = try ui.Cx.init(std.testing.allocator, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(1200, 760);
+    try cx.setTestFrameStep(16);
+    const scope = try ui.Scope.init(std.testing.allocator, null, cx.owner);
+    defer scope.dispose();
+
+    const root = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .direction = .row }, .{});
+    cx.root = root;
+    const sidebar = try ui.box(cx, .{ .width = .{ .px = 240 }, .height = .fill(), .flex_shrink = 0 }, .{});
+    const pane = try ui.box(cx, .{ .width = .fill(), .height = .fill(), .flex = 1 }, .{});
+    try root.appendChild(std.testing.allocator, sidebar);
+    try root.appendChild(std.testing.allocator, pane);
+
+    const portal = try cx.ensurePopoverPortalRoot();
+    // Simulate the notes floating card mounted as an `.overlay` retained panel covering the pane.
+    const notes_float = try ui.box(cx, .{
+        .position = .absolute,
+        .inset = .{ .left = .{ .px = 400 }, .top = .{ .px = 0 } },
+        .width = .{ .px = 800 },
+        .height = .{ .px = 760 },
+        .hit_behavior = .@"opaque",
+    }, .{});
+    try portal.appendChild(std.testing.allocator, notes_float);
+    const notes_surface = try FloatingSurface.mount(cx, scope, notes_float, .{ .coverage = notes_float });
+
+    const hooks = struct {
+        fn save(_: *anyopaque, _: f32, _: f32) void {}
+        fn noop(_: *anyopaque, _: Slot) void {}
+        fn panel(_: *anyopaque, _: Slot) ?*ui.Node {
+            return null;
+        }
+    };
+    const mascot = try View.mount(cx, scope, portal, .{
+        .context = root,
+        .save_anchor = hooks.save,
+        .open_preview = hooks.noop,
+        .close_preview = hooks.noop,
+        .panel = hooks.panel,
+        .pin_preview = hooks.noop,
+    }, 1, 0.72);
+    mascot.setBoundsNode(pane);
+
+    for (0..4) |_| {
+        cx.advanceFrameClock();
+        cx.layout();
+        _ = cx.render();
+    }
+    notes_surface.activate();
+    for (0..4) |_| {
+        cx.advanceFrameClock();
+        cx.layout();
+        _ = cx.render();
+    }
+
+    const pane_rect = pane.globalRect();
+    const mascot_root_rect = mascot.root.globalRect();
+    try std.testing.expectApproxEqAbs(pane_rect.x, mascot_root_rect.x, 0.5);
+    try std.testing.expectApproxEqAbs(pane_rect.w, mascot_root_rect.w, 0.5);
+    try std.testing.expect(mascot.root.style.z_index() > notes_float.style.z_index());
+
+    const body_rect = mascot.body.globalRect();
+    const hit_body = cx.hitTest(body_rect.x + body_rect.w * 0.5, body_rect.y + body_rect.h * 0.5);
+    try std.testing.expectEqual(@as(?*ui.Node, mascot.grab), hit_body);
+    // Empty space inside mascot.root passes straight through to the floating note card.
+    const hit_note = cx.hitTest(500, 100);
+    try std.testing.expectEqual(@as(?*ui.Node, notes_float), hit_note);
+
+    // A modal `.dialog` layer (e.g., Settings) still caps the mascot.
+    const dialog = try ui.box(cx, .{
+        .position = .absolute,
+        .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 } },
+        .width = .fill(),
+        .height = .fill(),
+        .hit_behavior = .@"opaque",
+    }, .{});
+    try portal.appendChild(std.testing.allocator, dialog);
+    const dialog_surface = try FloatingSurface.mount(cx, scope, dialog, .{ .dialog = true, .coverage = dialog });
+    dialog_surface.activate();
+    for (0..4) |_| {
+        cx.advanceFrameClock();
+        cx.layout();
+        _ = cx.render();
+    }
+    try std.testing.expect(dialog.style.z_index() > mascot.root.style.z_index());
+    const hit_under_dialog = cx.hitTest(body_rect.x + body_rect.w * 0.5, body_rect.y + body_rect.h * 0.5);
+    try std.testing.expectEqual(@as(?*ui.Node, dialog), hit_under_dialog);
 }

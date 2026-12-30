@@ -700,6 +700,8 @@ float4 native_glass(GlassVertexOutput vin,
     float T = u.native_params.z * s;
     float edge_mix = clamp(u.native_params.w, 0.0, 1.0);
     int shape_count = int(round(u.group_params.x));
+    bool panel_optics = shape_count == 0 && u.tab_lens_params[0].x < -0.5;
+    bool panel_continuous = panel_optics && u.tab_lens_params[0].y > 0.5;
     float4 cr4 = clamp(u.corner_radii * s, 0.0, mh);
     bool per_corner = shape_count == 0 && u.arrow_params.x < 0.5 && u.corner_radii.x >= 0.0
         && (abs(cr4.x - cr4.y) + abs(cr4.y - cr4.z) + abs(cr4.z - cr4.w)) > 0.01;
@@ -750,6 +752,10 @@ float4 native_glass(GlassVertexOutput vin,
         float3 tl_sd = sdf_tab_lens(p, half_px, cr);
         d = tl_sd.x;
         out_n = tl_sd.yz;
+    } else if (panel_continuous) {
+        float3 pc_sd = sdf_tab_lens(p, half_px, cr);
+        d = pc_sd.x;
+        out_n = pc_sd.yz;
     } else {
         d = sdf_rr(p, half_px, cr);
         out_n = sdf_grad(p, half_px, cr);
@@ -847,7 +853,9 @@ float4 native_glass(GlassVertexOutput vin,
     // ── blur mix (source-space normalized inset) ──
     float inset_s = shape_count > 0 ? max(-group_union(ps, s, shape_count).d, 0.0)
                   : u.arrow_params.x > 0.5 ? max(-sdf_popover(ps, half_px, cr, u.arrow_params, s), 0.0)
-                  : max(-sdf_rr(ps, half_px, per_corner ? corner_pick(ps, cr4) : cr), 0.0);
+                  : per_corner ? max(-sdf_rr(ps, half_px, corner_pick(ps, cr4)), 0.0)
+                  : panel_continuous ? max(-sdf_tab_lens(ps, half_px, cr).x, 0.0)
+                  : max(-sdf_rr(ps, half_px, cr), 0.0);
     float rho = saturate(inset_s / mh);
     float2 grad = gradient_blur_level(node_uv, bl);
     float m = grad.x * lerp(edge_mix, 1.0, smoothstep(0.1, 1.0, rho));
@@ -1239,18 +1247,54 @@ float4 native_glass(GlassVertexOutput vin,
         float normal_l1 = abs(out_n.x) + abs(out_n.y);
         float diagonal = sqrt(max(0.0, 1.0 + 2.0 * out_n.x * out_n.y) + 1e-6) / sqrt(1.0 + 1e-6);
         float directional_strength = lerp(0.939641238, 0.021349595, size_t);
-        float directional = lerp(1.0, diagonal, directional_strength);
-        float profile = o < 1.0 ? directional * max(0.0, radial.x + radial.y * o
-                             + (normal_l1 - 1.0) * (angular.x + angular.y * o)) : 0.0;
-        // First-pixel alpha is a captured-color normalization. Curved pixels
-        // can exceed that first sample; clipping alpha at one loses the peak.
-        e = clamp(e + (target - e) * sop * profile, 0.0, 1.0);
+        float rim_mix = 0.0;
+        if (panel_optics && u.a11y_params.x < 1.5) {
+            float rim_dir_floor = clamp(u.tab_lens_params[0].z, 0.0, 1.0);
+            float rim_w = max(u.tab_lens_params[0].w, 0.5);
+            directional_strength = max(directional_strength, rim_dir_floor);
+            float directional = lerp(1.0, diagonal, directional_strength);
+            float o_norm = o / rim_w;
+            float profile = o_norm < 1.0 ? directional * max(0.0, radial.x + radial.y * o_norm
+                                 + (normal_l1 - 1.0) * (angular.x + angular.y * o_norm)) : 0.0;
+            float4 bevel = u.tab_lens_params[1];
+            float bevel_w = 0.0;
+            if (bevel.z > 0.5 && o < bevel.z) {
+                float top_n = max(-out_n.y, 0.0);
+                float bot_n = max(out_n.y, 0.0);
+                float edge_w = bevel.x * (top_n * top_n)
+                             + bevel.y * (bot_n * bot_n)
+                             + bevel.w * (out_n.x * out_n.x);
+                bevel_w = pow(max(1.0 - o / bevel.z, 1e-6), 1.65) * edge_w;
+            }
+            rim_mix = sop * (profile + bevel_w * (1.0 - saturate(profile)));
+            e = clamp(e + (target - e) * rim_mix, 0.0, 1.0);
+        } else {
+            float directional = lerp(1.0, diagonal, directional_strength);
+            float profile = o < 1.0 ? directional * max(0.0, radial.x + radial.y * o
+                                 + (normal_l1 - 1.0) * (angular.x + angular.y * o)) : 0.0;
+            // First-pixel alpha is a captured-color normalization. Curved pixels
+            // can exceed that first sample; clipping alpha at one loses the peak.
+            rim_mix = sop * profile;
+            e = clamp(e + (target - e) * rim_mix, 0.0, 1.0);
+        }
         // Controlled gray corner fits support a gamma-space edge blend,
         // although the fixed SDF coverage and intrinsic rim still have an
         // independent curvature residual (see RIM_MODEL.md).
         float4 under = sharp_tex.SampleLevel(smp, clamp(vin.uv, uv_lo, uv_hi), 0);
+        float coverage = mask * tl_cover;
+        // A translucent capture is not the opaque destination. Leave uncovered
+        // samples to the premultiplied source-over replay instead of baking them in.
+        if (under.a < 0.999) {
+            if (panel_optics && glass_tint.a < 0.001 && bl < 0.001 && shape_count == 0 && u.a11y_params.x < 0.5) {
+                float a_rim = saturate(rim_mix) * coverage;
+                return float4(target * a_rim, a_rim + (1.0 - a_rim) * shadow_a);
+            }
+            // The group's black drop shadow sits behind the material and adds
+            // opacity, not radiance. Single shapes have zero shadow_a.
+            return float4(e * coverage, coverage + (1.0 - coverage) * shadow_a);
+        }
         float3 under_gamma = clamp(under.rgb / max(under.a, 1e-3), 0.0, 1.0) * (1.0 - shadow_a);
-        e = lerp(under_gamma, e, mask * tl_cover);
+        e = lerp(under_gamma, e, coverage);
         return float4(e, 1.0);
     }
 

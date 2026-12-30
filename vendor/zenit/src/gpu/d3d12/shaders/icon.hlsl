@@ -20,7 +20,7 @@ struct IconInstanceData {
     float corner_radius;
     float opacity;
     float rotate; // Rotation angle (radians), with center as transform origin
-    float _padding2;
+    uint metadata; // Matches IconInstance.metadata (linear coverage / P3 / bg luma)
 };
 cbuffer Params : register(b0,space0) { Uniforms uniforms; };
 cbuffer ZenitDrawInfo : register(b0,space4) { uint first_vertex; uint first_instance; uint2 reserved; };

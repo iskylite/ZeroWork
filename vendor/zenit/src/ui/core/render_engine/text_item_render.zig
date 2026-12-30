@@ -382,14 +382,9 @@ pub fn wavyCenterAt(x: f32, y: f32, t: f32, thickness: f32, params: WavyParams) 
     return .{ x + t, center_y - std.math.sin(phase) * params.amplitude };
 }
 
-/// Wavy line = densely packed SDF disks along sine centerline (fill_rect fully rounded,
-/// antialiasing from SDF).
-/// Old impl used ~50 segments of 0.64px-wide axis-aligned thin rects with fractional coords,
-/// stacked as stairs:
-/// each segment self-antialiased, edges soft; fixed 256-segment stack buffer truncated long
-/// underlines.
-/// Here: no buffering, no truncation, shares same header/paint_order with glyph blob; z-order
-/// matches selection highlight.
+/// Wavy line = single analytic sine-wave SDF instance (`fill_rect` with `shape = 3`,
+/// evaluated by `sdf_wavy_line` in `sdf_primitives.metal`). Eliminates per-dot alpha
+/// beading on translucent colors and collapses 50-500 overlapping SDF instances into 1.
 fn appendWavyUnderline(
     cx: *RenderContext,
     header: display_list_mod.ItemHeader,
@@ -400,15 +395,21 @@ fn appendWavyUnderline(
     params: WavyParams,
     color: Color,
 ) !void {
-    const r = thickness * 0.5;
-    const step = wavyDotStep(thickness);
-    var t: f32 = 0;
-    while (true) : (t += step) {
-        const at = @min(t, width);
-        const p = wavyCenterAt(x, y, at, thickness, params);
-        try appendDisplayRect(cx, header, p[0] - r, p[1] - r, thickness, thickness, color, .{ r, r, r, r });
-        if (at >= width) break;
-    }
+    if (width <= 0) return;
+    const pad: f32 = @max(@as(f32, 1.0), thickness * 0.5 + 1.0);
+    const total_h = params.totalHeight(thickness);
+    try cx.display_list.append(.{
+        .fill_rect = .{
+            .header = header,
+            .x = x - pad,
+            .y = y - pad,
+            .w = width + pad * 2.0,
+            .h = total_h + pad * 2.0,
+            .color = color,
+            .radius = .{ params.period, params.amplitude, thickness, pad },
+            .shape = 3,
+        },
+    });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1185,9 +1186,14 @@ pub fn appendDisplayTextItemBorrowed(
     cx: *RenderContext,
     node: *Node,
     exec_state: *const NodeExecutionState,
-    t: *const types.TextProps,
+    t_in: *const types.TextProps,
     tl: ?*const text_layout.TextLayout,
 ) !void {
+    var effective_props = t_in.*;
+    if (effective_props.bg_hint_rgba == null and (effective_props.linear_correction or cx.global_linear_correction)) {
+        effective_props.bg_hint_rgba = exec_state.backdrop_color;
+    }
+    const t = &effective_props;
     const header = style_render.makeDisplayItemHeaderBorrowed(exec_state);
     const raster_policy: text_blob_mod.TextRasterPolicy = if (exec_state.subtree_force_linear_text)
         .animated_stable

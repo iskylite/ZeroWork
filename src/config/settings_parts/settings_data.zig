@@ -11,19 +11,19 @@ pub fn mountContent(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
         const section = try page.section("位置与凭据", "存储方式与数据目录", ui.icons.folder, 56, "settings.data.location", null);
         const storage = readPath(bound, "credential_storage");
         if (std.mem.eql(u8, storage, "本地文件")) {
-            try section.iconActionWithValue("凭据存储", storage, "切换到钥匙串…", ui.icons.lock, "settings.data.credential_keychain", .credential_keychain);
+            try section.iconActionWithSubtitle("凭据存储", "当前使用本地存储", "切换到钥匙串…", ui.icons.lock, "settings.data.credential_keychain", .credential_keychain);
         } else {
-            try section.iconActionWithValue("凭据存储", storage, "切换到本地存储…", ui.icons.lock, "settings.data.credential_local", .credential_local);
+            try section.iconActionWithSubtitle("凭据存储", "当前使用 macOS 钥匙串", "切换到本地存储…", ui.icons.lock, "settings.data.credential_local", .credential_local);
         }
         if (bound.hooks.read) |read| {
             if (read(bound.hooks.context, .{ .section = "data", .key = "credential_import_pending" })) |value| {
                 if (value == .boolean and value.boolean) try section.iconAction("已有本地凭据", "导入到钥匙串…", ui.icons.lock, "settings.data.credential_import", .credential_keychain);
             }
-            if (read(bound.hooks.context, .{ .section = "data", .key = "config_path" })) |value| try readonlyPath(section, "配置文件", value.text);
-            if (read(bound.hooks.context, .{ .section = "data", .key = "hosts_path" })) |value| try readonlyPath(section, "主机配置", value.text);
+            if (read(bound.hooks.context, .{ .section = "data", .key = "config_path" })) |value| try section.readonly("配置文件", value.text);
+            if (read(bound.hooks.context, .{ .section = "data", .key = "hosts_path" })) |value| try section.readonly("主机配置", value.text);
         }
-        try readonlyPath(section, "缓存目录", readPath(bound, "cache_dir"));
-        try readonlyPath(section, "诊断日志目录", readPath(bound, "logs_dir"));
+        try section.readonly("缓存目录", readPath(bound, "cache_dir"));
+        try section.readonly("诊断日志目录", readPath(bound, "logs_dir"));
         try section.readonly("配置文件权限", "仅当前用户可读写 · 600");
     }
     if (binding.matches(query, "会话记录 日志 缓冲 上限 快照 间隔 保留 天数 导出格式 ring_mb checkpoint_sec retention_days export_format")) {
@@ -35,34 +35,14 @@ pub fn mountContent(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
     }
     if (binding.matches(query, "导出 清理 清空 清除 全部 应用 数据 删除 会话 诊断 日志 export clear")) {
         const section = try page.section("导出与清理", "导出诊断信息与清理应用数据", ui.icons.file_text, 58, "settings.data.actions", null);
-        try section.iconAction("应用诊断日志", "导出日志…", ui.icons.upload, "settings.data.export_logs", .export_logs);
-        try section.iconAction("已结束会话记录", "清理记录…", ui.icons.trash_2, "settings.data.clear_logs", .clear_logs);
-        try section.iconAction("全部应用数据", "清除全部数据…", ui.icons.triangle_alert, "settings.data.clear_all", .clear_all);
+        try section.iconActionWithSubtitle("应用诊断日志", "导出脱敏后的运行与网络诊断信息", "导出日志…", ui.icons.upload, "settings.data.export_logs", .export_logs);
+        try section.iconActionWithSubtitle("已结束会话记录", "清理已关闭会话的本地滚动缓存", "清理记录…", ui.icons.trash_2, "settings.data.clear_logs", .clear_logs);
+        try section.iconActionWithSubtitle("全部应用数据", "移除配置、主机记录与缓存数据，不可撤销", "清除全部数据…", ui.icons.triangle_alert, "settings.data.clear_all", .clear_all);
     }
     return page.finish();
 }
 fn historySummary(value: config.Config, buffer: []u8) ![]const u8 {
     return std.fmt.bufPrint(buffer, "缓冲 {d} MiB · 每 {d} 秒快照 · 保留 {d} 天", .{ value.log.ring_mb, value.log.checkpoint_sec, value.log.retention_days });
-}
-
-fn readonlyPath(section: *controls.Section, label: []const u8, value: []const u8) !void {
-    const count = section.body.children.items.len;
-    try section.readonly(label, value);
-    if (section.body.children.items.len == count or
-        (!std.mem.startsWith(u8, value, "/") and !std.mem.startsWith(u8, value, "~/"))) return;
-    // Keep the shared path tooltip and its focus behavior while showing the
-    // directory over multiple lines in this page's wider read-only rows.
-    const node = findText(section.body.children.items[count], value) orelse return;
-    var text = node.getText().?;
-    text.wrap = .word;
-    text.text_overflow = .clip;
-    node.setText(text);
-}
-
-fn findText(node: *ui.Node, value: []const u8) ?*ui.Node {
-    if (node.getText()) |text| if (std.mem.eql(u8, text.content, value)) return node;
-    for (node.children.items) |child| if (findText(child, value)) |found| return found;
-    return null;
 }
 
 fn readPath(bound: *binding.Binding, key: []const u8) []const u8 {

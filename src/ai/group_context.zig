@@ -66,10 +66,20 @@ pub const Context = struct {
             }
             const member = self.members.items[index];
             try bytes.appendSlice(self.allocator, identities[index].?);
-            var keep = @min(member.summary.len, per_member -| 1);
-            while (keep > 0 and !std.unicode.utf8ValidateSlice(member.summary[0..keep])) keep -= 1;
-            truncated = truncated or keep < member.summary.len;
-            try bytes.appendSlice(self.allocator, member.summary[0..keep]);
+            const max_keep = per_member -| 1;
+            if (member.summary.len <= max_keep) {
+                try bytes.appendSlice(self.allocator, member.summary);
+            } else {
+                // Keep the TAIL (newest terminal output, host/user/cwd metadata, and user selection)
+                // instead of the stale oldest prefix.
+                var start = member.summary.len - max_keep;
+                while (start < member.summary.len and (member.summary[start] & 0xc0) == 0x80) start += 1;
+                if (std.mem.indexOfScalarPos(u8, member.summary, start, '\n')) |nl| {
+                    if (nl + 1 < member.summary.len and member.summary.len - (nl + 1) >= max_keep / 2) start = nl + 1;
+                }
+                truncated = true;
+                try bytes.appendSlice(self.allocator, member.summary[start..]);
+            }
             if (per_member > 0) try bytes.append(self.allocator, '\n');
         }
         const text = try bytes.toOwnedSlice(self.allocator);
@@ -89,4 +99,22 @@ test "whole group preserves u64 identity local SSH offline and pin only ordering
     try std.testing.expect(std.mem.indexOf(u8, result.text, "session_id=102 generation=9 transport=ssh available=no") != null);
     try std.testing.expect(std.mem.indexOf(u8, result.text, "SSH_CONTEXT").? < std.mem.indexOf(u8, result.text, "LOCAL_CONTEXT").?);
     try std.testing.expectEqual(@as(u64, 0x100000001), ctx.members.items[0].id);
+}
+
+test "whole group preserves tail output when truncated" {
+    const a = std.testing.allocator;
+    var ctx = Context.init(a);
+    defer ctx.deinit();
+    const old_prefix = try a.alloc(u8, 6000);
+    defer a.free(old_prefix);
+    @memset(old_prefix, 'A');
+    const summary = try std.fmt.allocPrint(a, "OLD_HEADER_LINE\n{s}\nLATEST_ERROR_TAIL_LINE\ncwd=/var/log", .{old_prefix});
+    defer a.free(summary);
+    try ctx.add(.{ .id = 10, .name = "prod", .summary = summary, .transport = .ssh, .cwd = "/var/log" });
+    var result = try ctx.assemble(1, 1, 2048);
+    defer result.deinit(a);
+    try std.testing.expect(result.truncated);
+    try std.testing.expect(std.mem.indexOf(u8, result.text, "LATEST_ERROR_TAIL_LINE") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.text, "cwd=/var/log") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.text, "OLD_HEADER_LINE") == null);
 }

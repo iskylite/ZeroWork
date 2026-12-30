@@ -494,6 +494,13 @@ pub const Sessions = struct {
         return null;
     }
 
+    pub fn requireUnleasedNote(self: *Sessions, key: model.NoteKey) !void {
+        self.assertThread();
+        for (self.entries.items) |entry| {
+            if (std.meta.eql(entry.stamp.lease.key, key)) return error.DocumentInUse;
+        }
+    }
+
     pub fn requireUnleasedSubtree(self: *Sessions, library: model.Library, folder_id: ?model.FolderId) !void {
         return self.requireUnleasedSubtreeExcept(library, folder_id, null);
     }

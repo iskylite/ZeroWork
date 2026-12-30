@@ -90,7 +90,15 @@ const Fixture = struct {
         var nodes: [4]*ui.Node = undefined;
         for (&nodes, 0..) |*node, i| {
             node.* = try ui.box(self.cx, .{ .width = .fill(), .height = if (i == 2) .fill() else .{ .px = 20 }, .min_height = 0 }, .{});
-            try self.cx.root.?.appendChild(a, node.*);
+            if (i == 0) {
+                // Keep sidebar_list clipped to a fixed height matching the real
+                // workspace where the sidebar sits beside, not above, terminal_area.
+                const sidebar_host = try ui.box(self.cx, .{ .width = .fill(), .height = .{ .px = 20 }, .min_height = 0, .flex_shrink = 0, .overflow = .hidden, .overflow_hidden = true }, .{});
+                try sidebar_host.appendChild(a, node.*);
+                try self.cx.root.?.appendChild(a, sidebar_host);
+            } else {
+                try self.cx.root.?.appendChild(a, node.*);
+            }
         }
         self.workspace = try Workspace.init(a, self.cx, self.scope, std.testing.io, &self.config, self.hosts_path, nodes[0], nodes[1], nodes[2], nodes[3]);
         self.app = try Application.ApplicationHost.initWithFilePlugin(a, self.workspace, self.adapter.plugin());

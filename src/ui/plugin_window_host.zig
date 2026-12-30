@@ -52,6 +52,12 @@ pub var transfer_receipt_count: usize = 0;
 
 pub const CleanupCounts = struct { reservations: usize = 0, retained: usize = 0, pending_owners: usize = 0 };
 
+pub const NotesPrefUpdate = union(enum) {
+    page_width: @import("../config/config.zig").NotesPageWidth,
+    heading_numbering: bool,
+    toc_mode: @import("../config/config.zig").NotesTocMode,
+};
+
 pub const Host = struct {
     cx: *ui.Cx,
     application: *application.ApplicationHost,
@@ -73,6 +79,19 @@ pub const Host = struct {
     shutdown_prepared: bool = false,
     closed: bool = false,
     probes: ?*@import("../host/probe_host.zig").Host = null,
+    notes_pref_context: ?*anyopaque = null,
+    on_update_notes_pref: ?*const fn (?*anyopaque, NotesPrefUpdate) void = null,
+    on_open_notes_settings: ?*const fn (?*anyopaque) void = null,
+
+    pub fn updateNotesPref(self: *Host, update: NotesPrefUpdate) void {
+        if (self.closed) return;
+        if (self.on_update_notes_pref) |cb| cb(self.notes_pref_context, update);
+    }
+
+    pub fn openNotesSettings(self: *Host) void {
+        if (self.closed) return;
+        if (self.on_open_notes_settings) |cb| cb(self.notes_pref_context);
+    }
     /// Call after App.mount, once the primary/application window is ready.
     /// The generic App type is bound only here, never part of HostContext.
     pub fn mount(app: anytype, app_host: *application.ApplicationHost, notification_host: ?*notify.Host, notification_window: ?notify.WindowId) !*Host {
@@ -421,7 +440,7 @@ pub const Host = struct {
     fn drainTransfers(self: *Host) void {
         while (self.pending_transfers.items.len != 0) {
             const request = self.pending_transfers.orderedRemove(0);
-            self.transferNow(request.owner, request.destination) catch |err| {
+            _ = self.transferNowAt(request.owner, request.destination, null) catch |err| {
                 self.last_error = err;
                 for (self.content_host.entries.items) |entry| if (!entry.retired and entry.input.owner.eql(request.owner)) {
                     entry.input.transfer_state = .{ .failed = err };
@@ -429,7 +448,7 @@ pub const Host = struct {
             };
         }
     }
-    fn transferNow(self: *Host, owner: identity.SessionHandle, id: identity.WindowId) !void {
+    pub fn transferNowAt(self: *Host, owner: identity.SessionHandle, id: identity.WindowId, insert_index: ?usize) !identity.TabId {
         const target = try self.destination(id);
         if (self.application.domain.operation_history.hasPending(owner)) return error.OwnerOperationPending;
         const state = self.application.sessions.queryState(owner) orelse return error.UnknownSession;
@@ -455,7 +474,7 @@ pub const Host = struct {
         const old_texture = old_frames.texture;
         const context = try target.createContext(owner, state.create_operation, .{ .window_id = target.application.window_id, .workspace_id = target.application.workspace_id });
         try context.presentation.input.?.setAuthorization(old_input.authorized, old_input.authorization_revision);
-        try self.application.transferPluginTo(target.application, owner, context);
+        const new_tab_id = try self.application.transferPluginToAt(target.application, owner, context, insert_index);
         // Commit contains no fallible operations after the provider rebind.
         if (self.retainer.? != entry.donor) entry.donor.foreign_owners -= 1;
         if (target.retainer.? != entry.donor) entry.donor.foreign_owners += 1;
@@ -502,6 +521,7 @@ pub const Host = struct {
         };
         self.challenge_host.retireOwner(owner);
         target.cx.requestRedraw();
+        return new_tab_id;
     }
     pub fn forApplication(app_host: *application.ApplicationHost) ?*Host {
         for (windows) |maybe| if (maybe) |self| if (self.application == app_host and !self.closed) return self;
@@ -609,9 +629,10 @@ pub const Host = struct {
         const show = visible and !settings_visible and slot.isDisplayedInTree() and rect.w > 0 and rect.h > 0;
         if (!show and binding.* == null) return;
         if (binding.* == null) binding.* = try surface.bind(owner, app.windowId());
-        const notes_floating_open = if (workspace.notes_float_surface) |n| n.isDisplayedInTree() else false;
-        var covers: [self.cx.overlay_stack.layers.len * 2 + 4]web_surface.Occlusion = undefined;
-        const cover_count = if (show) collectWebOcclusions(self.cx, workspace.notes_float_surface, workspace.mascot_occlusion, rect, &covers) else 0;
+        const notes_floating_open = (if (workspace.notes_float_surface) |n| n.isDisplayedInTree() else false) or
+            (if (workspace.notes_float_sidebar) |n| n.isDisplayedInTree() else false);
+        var covers: [self.cx.overlay_stack.layers.len * 2 + 6]web_surface.Occlusion = undefined;
+        const cover_count = if (show) collectWebOcclusions(self.cx, workspace.notes_float_surface, workspace.notes_float_sidebar, workspace.mascot_occlusion, rect, &covers) else 0;
         // Entering native focus clears Zenit focus. A subsequent explicit
         // focus change to Zenit or opening the floating notes drawer yields
         // Zenit's single embedded input view slot and AppKit first responder.
@@ -635,6 +656,8 @@ pub const Host = struct {
         extra_occlusions: []const ?*const ui.Node = &.{},
         motion: notes_web_surface.Motion = .{},
         visible: bool,
+        input_enabled: ?bool = null,
+        z_rank: u8 = 0,
         focus_entered: ?notes_web_surface.InputCallback = null,
         focus_exited: ?notes_web_surface.InputCallback = null,
         left_press: ?notes_web_surface.InputCallback = null,
@@ -655,7 +678,7 @@ pub const Host = struct {
             break :blk if (tab) |active| !active.closing and active.content_owner.eql(.{ .session = req.owner }) and req.slot.isDescendantOf(active.root) else false;
         };
         if (!admitted) {
-            req.surface.detach();
+            req.surface.hide();
             return false;
         }
         const app: *NativeApp = @ptrCast(@alignCast(self.native_context));
@@ -669,12 +692,16 @@ pub const Host = struct {
             motion.anchor_center_x = fr.x + fr.w * 0.5;
             motion.anchor_center_y = fr.y + fr.h * 0.5;
             if (motion.corner_radius <= 0) motion.corner_radius = occlusionRadius(froot);
+        } else if (motion.corner_radius <= 0) {
+            const radius = occlusionRadius(workspace.terminal_area);
+            motion.corner_radius = if (radius > 0) radius else @import("shell_styles.zig").layoutMetrics().card_radius;
         }
         var covers: [self.cx.overlay_stack.layers.len * 2 + 20]web_surface.Occlusion = undefined;
         const cover_count = if (show) collectNotesWebOcclusions(
             self.cx,
             req.floating_root,
             workspace.notes_float_surface,
+            workspace.notes_float_sidebar,
             workspace.mascot_occlusion,
             req.extra_occlusions,
             rect,
@@ -687,7 +714,9 @@ pub const Host = struct {
                 req.surface.releaseFocus();
             }
         }
-        const input_enabled = show and (req.floating_root != null or !floating_open);
+        const default_input = show and (req.floating_root != null or !floating_open);
+        const input_enabled = if (req.input_enabled) |explicit| (show and explicit) else default_input;
+        const z_rank: u8 = if (req.z_rank != 0) req.z_rank else if (req.floating_root != null) 1 else 0;
         return req.surface.sync(.{
             .zenit_window_ptr = app.win.window_ptr,
             .slot = rect,
@@ -696,6 +725,7 @@ pub const Host = struct {
             .motion = motion,
             .visible = show,
             .input_enabled = input_enabled,
+            .z_rank = z_rank,
             .host_key = notesHostKey,
             .host_key_context = self,
             .focus_entered = req.focus_entered,
@@ -755,10 +785,10 @@ pub const Host = struct {
         if (configured == .notes_float or configured == .notes_directory) return 1;
         if (mods.super and !mods.ctrl and !mods.alt) {
             switch (code) {
-                .a, .b, .c, .e, .f, .i, .k, .s, .v, .x, .z => return 0,
+                .a, .b, .c, .e, .f, .i, .k, .s, .v, .x, .y, .z => return 0,
                 .left, .right, .up, .down, .home, .end, .page_up, .page_down, .delete, .forward_delete => return 0,
                 else => if (mods.shift) switch (code) {
-                    .@"7", .@"8", .@"9", .c, .d, .e, .k, .m, .s, .x => return 0,
+                    .@"7", .@"8", .@"9", .c, .d, .e, .h, .k, .m, .s, .x => return 0,
                     else => {},
                 },
             }
@@ -928,20 +958,24 @@ pub const Host = struct {
     }
 };
 
-fn collectWebOcclusions(cx: *const ui.Cx, notes: ?*ui.Node, mascot: ?@import("workspace.zig").MascotOcclusion, slot: ui.ComputedRect, covers: []web_surface.Occlusion) usize {
+fn collectWebOcclusions(cx: *const ui.Cx, notes: ?*ui.Node, notes_sidebar: ?*ui.Node, mascot: ?@import("workspace.zig").MascotOcclusion, slot: ui.ComputedRect, covers: []web_surface.Occlusion) usize {
     var count: usize = 0;
     var covered_notes = false;
+    var covered_sidebar = false;
     for (&cx.overlay_stack.layers) |*maybe| if (maybe.*) |*layer| {
         if (layer.suspended) continue;
+        if (layer.state == .entering and layer.enter_ctrl.delay_remaining_ms > 0) continue;
         if (layer.barrier_node) |barrier| if (layer.config.barrier != .none and (!layer.config.scoped_dialog or layer.config.scoped_mask)) {
             appendWebOcclusion(barrier, slot, covers, &count);
         };
         if (layer.retained_coverage orelse layer.content_node) |node| {
             appendWebOcclusion(node, slot, covers, &count);
             covered_notes = covered_notes or node == notes;
+            covered_sidebar = covered_sidebar or node == notes_sidebar;
         }
     };
     if (!covered_notes) if (notes) |node| appendWebOcclusion(node, slot, covers, &count);
+    if (!covered_sidebar) if (notes_sidebar) |node| appendWebOcclusion(node, slot, covers, &count);
     if (mascot) |provider| {
         var mascot_covers: [4]web_surface.Occlusion = undefined;
         const n = provider.collect(provider.context, &mascot_covers);
@@ -956,10 +990,16 @@ fn collectWebOcclusions(cx: *const ui.Cx, notes: ?*ui.Node, mascot: ?@import("wo
     return count;
 }
 
+fn layerVisualZ(layer: anytype) i16 {
+    const node = layer.barrier_node orelse layer.content_node orelse return layer.handle.z_index;
+    return node.style.z_index();
+}
+
 fn collectNotesWebOcclusions(
     cx: *const ui.Cx,
     floating_root: ?*ui.Node,
     notes_float_surface: ?*ui.Node,
+    notes_float_sidebar: ?*ui.Node,
     mascot: ?@import("workspace.zig").MascotOcclusion,
     extra: []const ?*const ui.Node,
     slot: ui.ComputedRect,
@@ -967,35 +1007,35 @@ fn collectNotesWebOcclusions(
 ) usize {
     var count: usize = 0;
     if (floating_root) |froot| {
-        var after_float = false;
-        var found_float = false;
+        var float_z: ?i16 = null;
+        var float_order: u64 = 0;
         for (&cx.overlay_stack.layers) |*maybe| if (maybe.*) |*layer| {
             if (layer.suspended) continue;
             const node = layer.retained_coverage orelse layer.content_node;
             if (node == froot or layer.content_node == froot) {
-                found_float = true;
-                after_float = true;
-                continue;
+                float_z = layerVisualZ(layer);
+                float_order = layer.activation_order;
+                break;
             }
-            if (!after_float) continue;
+        };
+        for (&cx.overlay_stack.layers) |*maybe| if (maybe.*) |*layer| {
+            if (layer.suspended) continue;
+            if (layer.state == .entering and layer.enter_ctrl.delay_remaining_ms > 0) continue;
+            const node = layer.retained_coverage orelse layer.content_node;
+            if (node == froot or layer.content_node == froot) continue;
+            if (float_z) |fz| {
+                const lz = layerVisualZ(layer);
+                if (lz < fz or (lz == fz and layer.activation_order <= float_order)) continue;
+            } else {
+                if (node == notes_float_surface or node == notes_float_sidebar) continue;
+            }
             if (layer.barrier_node) |barrier| if (layer.config.barrier != .none and (!layer.config.scoped_dialog or layer.config.scoped_mask)) {
                 appendWebOcclusion(barrier, slot, covers, &count);
             };
             if (node) |n| appendWebOcclusion(n, slot, covers, &count);
         };
-        if (!found_float) {
-            for (&cx.overlay_stack.layers) |*maybe| if (maybe.*) |*layer| {
-                if (layer.suspended) continue;
-                const node = layer.retained_coverage orelse layer.content_node;
-                if (node == froot or layer.content_node == froot) continue;
-                if (node) |n| {
-                    if (n == notes_float_surface) continue;
-                    appendWebOcclusion(n, slot, covers, &count);
-                }
-            };
-        }
     } else {
-        count = collectWebOcclusions(cx, notes_float_surface, null, slot, covers);
+        count = collectWebOcclusions(cx, notes_float_surface, notes_float_sidebar, null, slot, covers);
     }
     for (extra) |maybe_node| {
         if (maybe_node) |node| {
@@ -1029,6 +1069,7 @@ fn occlusionRadius(node: *const ui.Node) f32 {
 }
 
 fn appendWebOcclusion(node: *const ui.Node, slot: ui.ComputedRect, covers: []web_surface.Occlusion, count: *usize) void {
+    if (node.getOpacity() <= 0.01) return;
     const rect = overlay_bounds.visibleRect(node) orelse return;
     if (!overlay_bounds.intersects(slot, rect) or count.* >= covers.len) return;
     covers[count.*] = .{ .x = rect.x, .y = rect.y, .w = rect.w, .h = rect.h, .radius = occlusionRadius(node) };
@@ -1043,6 +1084,15 @@ fn collectNotificationObstacles(cx: *ui.Cx, node: *ui.Node, avoid: []ui.Computed
         if (bounds.w <= 0.1 or bounds.h <= 0.1) return;
     }
     if (node.meta.ownership.meta.test_id) |id| {
+        // Heavy workspace content subtrees never host top-level floating menus;
+        // skipping them avoids traversing thousands of terminal/AI leaf nodes.
+        if (std.mem.eql(u8, id, "terminal.input") or
+            std.mem.eql(u8, id, "terminal.surface") or
+            std.mem.eql(u8, id, "tabs.strip") or
+            std.mem.eql(u8, id, "ai.response"))
+        {
+            return;
+        }
         // The assistant is workspace content beneath global notifications.
         // Its expanded/maximized bounds must not suppress an admitted banner.
         const floating = [_][]const u8{ "settings.panel", "settings.confirmation", "connection.progress", "wizard.dialog", "transfer.manager", "transfer.session", "transfer.confirmation", "transfer.conflict", "connection.details", "status.connection", "status.detail", "status.theme", "session.menu", "files.context.menu", "files.history.menu", "asset.action", "asset.group.dialog", "tabs.rename" };
@@ -1806,4 +1856,72 @@ test "plugin window host resolves deferred password_ref and key_passphrase_ref o
     var result = try editor.snapshot(token, a);
     defer result.deinit();
     try std.testing.expect(result.value.complete);
+}
+
+test "collectNotesWebOcclusions follows live z-index across raised layers and includes mascot" {
+    const FloatingSurface = @import("floating_surface.zig").Surface;
+    const cx = try ui.Cx.init(std.testing.allocator, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(1200, 760);
+    try cx.setTestFrameStep(16);
+    const scope = try ui.Scope.init(std.testing.allocator, null, cx.owner);
+    defer scope.dispose();
+
+    cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+    const portal = try cx.ensurePopoverPortalRoot();
+
+    // First push an earlier overlay (slot 0) and then the floating note (slot 1),
+    // then raise the earlier overlay ABOVE the floating note.
+    const earlier_popup = try ui.box(cx, .{
+        .position = .absolute,
+        .inset = .{ .left = .{ .px = 500 }, .top = .{ .px = 120 } },
+        .width = .{ .px = 240 },
+        .height = .{ .px = 180 },
+        .hit_behavior = .@"opaque",
+    }, .{});
+    const notes_float = try ui.box(cx, .{
+        .position = .absolute,
+        .inset = .{ .left = .{ .px = 400 }, .top = .{ .px = 40 } },
+        .width = .{ .px = 780 },
+        .height = .{ .px = 700 },
+        .hit_behavior = .@"opaque",
+    }, .{});
+    try portal.appendChild(std.testing.allocator, earlier_popup);
+    try portal.appendChild(std.testing.allocator, notes_float);
+
+    const popup_surface = try FloatingSurface.mount(cx, scope, earlier_popup, .{ .coverage = earlier_popup });
+    const notes_surface = try FloatingSurface.mount(cx, scope, notes_float, .{ .coverage = notes_float });
+    popup_surface.activate();
+    notes_surface.activate();
+    cx.layout();
+
+    var covers: [16]web_surface.Occlusion = undefined;
+    const slot = notes_float.globalRect();
+
+    // Before raising, earlier_popup has lower z_index and must NOT occlude notes_float.
+    const before_count = collectNotesWebOcclusions(cx, notes_float, notes_float, null, null, &.{}, slot, &covers);
+    try std.testing.expectEqual(@as(usize, 0), before_count);
+
+    // After raising earlier_popup, its z_index exceeds notes_float even though it occupies an earlier array slot.
+    popup_surface.activate();
+    const mascot_mock = struct {
+        fn collect(_: *anyopaque, out: []web_surface.Occlusion) usize {
+            out[0] = .{ .x = 1130, .y = 500, .w = 44, .h = 44, .radius = 22 };
+            return 1;
+        }
+    };
+    const after_count = collectNotesWebOcclusions(
+        cx,
+        notes_float,
+        notes_float,
+        null,
+        .{ .context = notes_float, .collect = mascot_mock.collect },
+        &.{},
+        slot,
+        &covers,
+    );
+    try std.testing.expectEqual(@as(usize, 2), after_count);
+    try std.testing.expectApproxEqAbs(@as(f32, 500), covers[0].x, 0.5);
+    try std.testing.expectApproxEqAbs(@as(f32, 1130), covers[1].x, 0.5);
+    try std.testing.expectApproxEqAbs(@as(f32, 22), covers[1].radius, 0.5);
 }

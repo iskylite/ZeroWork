@@ -20,22 +20,22 @@ async function closeProgress(){await sleep(500);if((await nodes('connection.prog
 const report:any={checks:[],captures:[]};
 try{
  await waitForServerReady();await resizeWindow(1440,900);await sleep(250);
- await key('o',{cmd:true,shift:true});await sleep(120);assert((await nodes('quick.query')).length);await cap('quick-default');
+ await key('t',{cmd:true});await sleep(120);assert((await nodes('quick.query')).length);await cap('quick-default');
  await click('quick.query');await type_('review-host-03');await sleep(120);assert.equal((await nodes('quick.saved.row')).length,1);await cap('quick-filtered');await click('quick.close');
  await click('toolbar.new_session');assert.equal((await nodes('session.menu.saved')).length,0);await cap('plus-initial');
- assert.equal((await nodes('session.menu.more')).length,0,'Hide More until a fourth recent connection exists');assert.equal((await nodes('session.menu.empty')).length,0);
+ assert((await nodes('session.menu.quick')).length,'Quick Connect entry always present in + menu');assert.equal((await nodes('session.menu.empty')).length,0);
  await key('escape');await key('escape');
- report.checks.push('Cmd+Shift+O opens quick connect. The new session menu omits empty recent sections.');
+ report.checks.push('Cmd+T opens quick connect. The new session menu omits empty recent sections and exposes Quick Connect.');
  for(let i=0;i<5;i++){
-  await key('o',{cmd:true,shift:true});await sleep(120);await sleep(120);
+  await key('t',{cmd:true});await sleep(120);await sleep(120);
   const rows=await nodes('quick.saved.row'),row=rows[i];assert(row);await clickAt(row.rect.x+row.rect.w/2,row.rect.y+row.rect.h/2);await closeProgress();
  }
- await click('toolbar.new_session');assert.equal((await nodes('session.menu.more.host')).length,0,'More must reopen collapsed');const recent=await nodes('session.menu.saved');assert.equal(recent.length,3);assert.deepEqual(recent.map(text),['review-host-05','review-host-04','review-host-03']);await cap('plus-recent-three');
- const moreAfter=await screenPos('session.menu.more');await mouseMove(moreAfter.x+moreAfter.w/2,moreAfter.y+moreAfter.h/2);await sleep(150);const moreHosts=await nodes('session.menu.more.host');assert.deepEqual(moreHosts.map(text),['review-host-02','review-host-01']);await cap('plus-more-recent');await key('escape');await key('escape');
- report.checks.push('Quick-connect opens tabs and records recency; top level shows 3 newest and More lists remaining recent hosts newest-first.');
+ await click('toolbar.new_session');const recent=await nodes('session.menu.saved');assert.equal(recent.length,3);assert.deepEqual(recent.map(text),['review-host-05','review-host-04','review-host-03']);await cap('plus-recent-three');
+ await click('session.menu.quick');await sleep(120);assert((await nodes('quick.query')).length,'Quick Connect row in + menu opens quick connect');await cap('plus-open-quick');await key('escape');await sleep(80);
+ report.checks.push('Quick-connect opens tabs and records recency; + menu shows 3 newest and routes to Quick Connect.');
  await click('toolbar.new_session');await click('session.menu.new_sftp');assert((await nodes('wizard.cancel')).length);await cap('new-sftp');await key('escape');await sleep(80);
- await resizeWindow(860,480);await click('toolbar.new_session');await click('session.menu.more');await cap('compact-more');await key('escape');await key('escape');
- report.checks.push('Dedicated SFTP creation opens its editor; More remains accessible in 860×480.');report.status='passed';
+ await resizeWindow(860,480);await click('toolbar.new_session');await cap('compact-plus');await key('escape');await key('escape');
+ report.checks.push('Dedicated SFTP creation opens its editor; + menu remains accessible in 860×480.');report.status='passed';
 }catch(e){report.status='failed';report.error=String(e);await cap('failure').catch(()=>{});throw e;}
 finally{if(child.exitCode===null)child.kill('SIGTERM');await ended;await log.close();await cleanupOwnedBridgeDirectories(child.pid!);await rm(iso,{recursive:true,force:true});await writeFile(join(out,'report.json'),JSON.stringify(report,null,2));}
 console.log(JSON.stringify(report,null,2));

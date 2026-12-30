@@ -28,7 +28,14 @@ int main(int argc, const char **argv) {
         assert(isoftBytes.length == 72*72*4);
         zw_menu_bar_add_session(6, (const unsigned char *)"iSoft", 5, NULL, 0, isoftBytes.bytes, isoftBytes.length, 0xffffffff, 0xffffffff, true, false, false, NULL, 0);
         zw_menu_bar_finish();
-        assert(menuBar.menu.numberOfItems == 7);
+        assert(menuBar.menu.numberOfItems == 9);
+        NSMenuItem *scratchpadItem = [menuBar.menu itemAtIndex:6];
+        assert([scratchpadItem.title isEqualToString:@"临时笔记 (⌥⇧N)"]);
+        uint64_t capturedScratch = 0;
+        zw_menu_bar_set_action_handler(&capturedScratch, capture_action);
+        [menuBar toggleScratchpad:scratchpadItem];
+        assert(capturedScratch == UINT64_MAX);
+        zw_menu_bar_set_action_handler(NULL, NULL);
         NSMenuItem *first = [menuBar.menu itemAtIndex:1], *second = [menuBar.menu itemAtIndex:2];
         assert(first.image.valid && first.image.size.width == 14 && !first.image.isTemplate);
         assert(first.state == NSControlStateValueOn && second.state == NSControlStateValueOff);

@@ -361,3 +361,41 @@ test "PATCH terminal command ranges use typed execution interval raw offsets wit
     defer next.deinit(a);
     try std.testing.expect(std.mem.indexOf(u8, next.blocks[0].structured, "second") != null);
 }
+
+test "tool call reliability terminal queries infer range_kind when omitted across read and search" {
+    {
+        var v = try parsed("{\"session_ref\":\"s\",\"start_line\":0,\"end_line\":5}");
+        defer v.deinit();
+        const r = try queries.parse("host.read_terminal", v.value);
+        try std.testing.expectEqual(queries.RangeKind.lines, r.range_kind);
+    }
+    {
+        var v = try parsed("{\"session_ref\":\"s\",\"start_ms\":10,\"end_ms\":20}");
+        defer v.deinit();
+        const r = try queries.parse("host.read_terminal", v.value);
+        try std.testing.expectEqual(queries.RangeKind.time, r.range_kind);
+    }
+    {
+        var v = try parsed("{\"session_ref\":\"s\",\"command_ref\":\"c1:x\"}");
+        defer v.deinit();
+        const r = try queries.parse("host.read_terminal", v.value);
+        try std.testing.expectEqual(queries.RangeKind.command, r.range_kind);
+    }
+    {
+        var v = try parsed("{\"session_ref\":\"s\",\"cursor\":\"cur1\"}");
+        defer v.deinit();
+        const r = try queries.parse("host.read_terminal", v.value);
+        try std.testing.expectEqual(queries.RangeKind.cursor, r.range_kind);
+    }
+    {
+        var v = try parsed("{\"session_ref\":\"s\",\"query\":\"err\",\"start_line\":0,\"end_line\":5}");
+        defer v.deinit();
+        const r = try queries.parse("host.search_terminal", v.value);
+        try std.testing.expectEqual(queries.RangeKind.lines, r.range_kind);
+    }
+    {
+        var conflict = try parsed("{\"session_ref\":\"s\",\"start_line\":0,\"end_line\":5,\"start_ms\":10,\"end_ms\":20}");
+        defer conflict.deinit();
+        try std.testing.expectError(error.InvalidRange, queries.parse("host.read_terminal", conflict.value));
+    }
+}

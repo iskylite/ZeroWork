@@ -3,6 +3,7 @@
 //! but can never be dispatched by reserve/beginDispatch again.
 const std = @import("std");
 const svc = @import("services.zig");
+const UnfairMutex = @import("../../host/unfair_mutex.zig").UnfairMutex;
 pub const schema_version: u32 = 1;
 pub const max_journal_bytes = 4 * 1024 * 1024;
 pub const max_entries = 1024;
@@ -125,7 +126,7 @@ pub const EntrySnapshot = struct {
     }
 };
 pub const Journal = struct {
-    mutex: std.atomic.Mutex = .unlocked,
+    mutex: UnfairMutex = .unlocked,
     arena: std.heap.ArenaAllocator,
     backend: Backend,
     /// Borrowed storage, for inspection only after all users have stopped.
@@ -281,7 +282,7 @@ pub const Journal = struct {
         self.entries = parsed.value.entries;
     }
     fn lock(self: *Journal) void {
-        while (!self.mutex.tryLock()) std.atomic.spinLoopHint();
+        self.mutex.lock();
     }
 };
 fn validText(value: []const u8, max: usize) bool {
@@ -291,8 +292,8 @@ fn validateEntry(entry: Entry) !void {
     if (entry.session_id == 0 or entry.generation == 0 or entry.operation_id == 0 or std.mem.allEqual(u8, &entry.nonce, 0) or entry.system_identity.len == 0 or !validText(entry.system_identity, 256) or !validText(entry.canonical_target, 4096) or !std.mem.startsWith(u8, entry.canonical_target, "https://") or std.mem.indexOfAny(u8, entry.canonical_target, "@?#\\% ") != null) return error.InvalidJournalEntry;
     if (!entry.dispatch_started and (entry.phase == .sending or entry.phase == .accepted_remote or entry.phase == .tracking_task or entry.phase == .verifying or entry.phase == .succeeded or entry.phase == .outcome_unknown)) return error.InvalidJournalEntry;
     if (entry.dispatch_started and entry.phase == .cancelled_unsent) return error.InvalidJournalEntry;
-    const encoded = try std.json.Stringify.valueAlloc(std.heap.page_allocator, entry.parameters, .{});
-    defer std.heap.page_allocator.free(encoded);
+    const encoded = try std.json.Stringify.valueAlloc(std.heap.c_allocator, entry.parameters, .{});
+    defer std.heap.c_allocator.free(encoded);
     var hash: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(encoded, &hash, .{});
     if (!std.mem.eql(u8, &hash, &entry.parameters_sha256)) return error.InvalidJournalHash;

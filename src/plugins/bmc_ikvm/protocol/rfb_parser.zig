@@ -155,15 +155,16 @@ pub const Decoder = struct {
             const queued_bytes = self.bufferedBytes();
             if (queued_bytes == self.limits.max_buffered_bytes) return error.TransportLimitExceeded;
             const amount = @min(bytes.len - accepted, self.limits.max_buffered_bytes - queued_bytes, 64 * 1024);
-            if (self.start != 0) {
+            if (self.start != 0 and (self.start >= 64 * 1024 or self.buffer.items.len + amount > self.limits.max_buffered_bytes or self.buffer.items.len + amount > self.buffer.capacity)) {
                 std.mem.copyForwards(u8, self.buffer.items[0..queued_bytes], self.buffer.items[self.start..]);
                 self.buffer.shrinkRetainingCapacity(queued_bytes);
                 self.start = 0;
             }
-            if (self.buffer.capacity < queued_bytes + amount) {
+            const needed = self.buffer.items.len + amount;
+            if (self.buffer.capacity < needed) {
                 // ArrayList's geometric growth may exceed the 8 MiB transport
                 // budget even when the live byte count fits. Cap capacity too.
-                const capacity = @min(self.limits.max_buffered_bytes, @max(queued_bytes + amount, @min(self.limits.max_buffered_bytes, self.buffer.capacity * 2)));
+                const capacity = @min(self.limits.max_buffered_bytes, @max(needed, @min(self.limits.max_buffered_bytes, self.buffer.capacity * 2)));
                 try self.buffer.ensureTotalCapacityPrecise(self.allocator, capacity);
             }
             try self.buffer.appendSlice(self.allocator, bytes[accepted..][0..amount]);
@@ -347,9 +348,28 @@ pub const Decoder = struct {
                 const total = try raw.byteLength(self.rectangle.width, self.rectangle.height, 1);
                 const count = @min(total - self.raw_index, bytes.len / pixel_bytes);
                 if (count == 0) return false;
-                for (0..count) |i| {
-                    raw.put(self.frame, self.width, self.rectangle, self.raw_index + i, self.format.rgba(bytes[i * pixel_bytes ..][0..pixel_bytes], false));
-                    self.markPixel(self.rectangle, self.raw_index + i);
+                const fw: usize = self.width;
+                const rw: usize = self.rectangle.width;
+                var y: usize = self.rectangle.y + self.raw_index / rw;
+                var x: usize = self.rectangle.x + self.raw_index % rw;
+                const x_end: usize = @as(usize, self.rectangle.x) + rw;
+                var src: usize = 0;
+                for (0..count) |_| {
+                    raw.putXY(self.frame, fw, x, y, self.format.rgba(bytes[src..][0..pixel_bytes], false));
+                    if (self.uncovered != 0) {
+                        const pos = y * fw + x;
+                        const mask = @as(u8, 1) << @intCast(pos & 7);
+                        if (self.coverage[pos >> 3] & mask == 0) {
+                            self.coverage[pos >> 3] |= mask;
+                            self.uncovered -= 1;
+                        }
+                    }
+                    src += pixel_bytes;
+                    x += 1;
+                    if (x == x_end) {
+                        x = self.rectangle.x;
+                        y += 1;
+                    }
                 }
                 self.raw_index += count;
                 self.consume(count * pixel_bytes);

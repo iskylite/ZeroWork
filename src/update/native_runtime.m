@@ -23,15 +23,31 @@ static void SetState(int state) {
     else if(state!=10)status.failure_stage=0;
     status.state=state;
 }
+static void WakeMainLoop(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!NSApp) return;
+        NSEvent *ev = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
+                                         location:NSZeroPoint
+                                    modifierFlags:0
+                                        timestamp:0
+                                     windowNumber:0
+                                          context:nil
+                                          subtype:0
+                                            data1:0
+                                            data2:0];
+        if (ev) [NSApp postEvent:ev atStart:NO];
+    });
+}
 static void Publish(int state,NSString *message) {
     pthread_mutex_lock(&statusLock);SetState(state);
     if(message)strlcpy(status.message,message.UTF8String,sizeof(status.message));
     pthread_mutex_unlock(&statusLock);
+    WakeMainLoop();
 }
 static int CurrentState(void){pthread_mutex_lock(&statusLock);int state=status.state;pthread_mutex_unlock(&statusLock);return state;}
 static uint64_t Generation(void){pthread_mutex_lock(&statusLock);uint64_t g=status.generation;pthread_mutex_unlock(&statusLock);return g;}
 static BOOL Current(uint64_t g){return Generation()==g;}
-static void PublishGeneration(uint64_t generation,int state,NSString *message){pthread_mutex_lock(&statusLock);if(status.generation==generation){SetState(state);if(message)strlcpy(status.message,message.UTF8String,sizeof(status.message));}pthread_mutex_unlock(&statusLock);}
+static void PublishGeneration(uint64_t generation,int state,NSString *message){pthread_mutex_lock(&statusLock);BOOL changed=(status.generation==generation);if(changed){SetState(state);if(message)strlcpy(status.message,message.UTF8String,sizeof(status.message));}pthread_mutex_unlock(&statusLock);if(changed)WakeMainLoop();}
 static dispatch_queue_t InstallationQueue(void){static dispatch_queue_t queue;static dispatch_once_t once;dispatch_once(&once,^{queue=dispatch_queue_create("com.zerowork.update.install",DISPATCH_QUEUE_SERIAL);});return queue;}
 static NSString *Transaction(void){pthread_mutex_lock(&statusLock);NSString *value=transactionPath;pthread_mutex_unlock(&statusLock);return value;}
 static void SetTransaction(NSString *value){pthread_mutex_lock(&statusLock);transactionPath=value;pthread_mutex_unlock(&statusLock);}
@@ -40,11 +56,27 @@ static NSString *Version(void){return [NSBundle.mainBundle objectForInfoDictiona
 static NSString *ArchivePath(void){return [rootPath stringByAppendingPathComponent:@"verified.zip"];}
 static NSString *EnvelopePath(void){return [rootPath stringByAppendingPathComponent:@"envelope.json"];}
 static NSString *CurrentBundle(void){return ZWCanonical(NSBundle.mainBundle.bundlePath);}
-static void Alert(NSString *message) {
-    [NSApplication sharedApplication];NSAlert *alert=[NSAlert new];alert.messageText=@"ZeroWork 更新恢复";alert.informativeText=message;[alert addButtonWithTitle:@"关闭"];[alert addButtonWithTitle:@"打开官方发布页"];
-    if([alert runModal]==NSAlertSecondButtonReturn)[NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:ZWReleases]];
-}
 static BOOL ValidTransaction(NSString *path){return [path.stringByDeletingLastPathComponent isEqual:rootPath] && [path.lastPathComponent hasPrefix:@"txn-"] && ![path.lastPathComponent containsString:@"/"];}
+static void Alert(NSString *message) {
+    [NSApplication sharedApplication];
+    NSAlert *alert=[NSAlert new];
+    alert.messageText=@"ZeroWork 更新恢复";
+    alert.informativeText=message;
+    [alert addButtonWithTitle:@"打开恢复目录"];
+    [alert addButtonWithTitle:@"关闭"];
+    [alert addButtonWithTitle:@"官方发布页"];
+    NSModalResponse response=[alert runModal];
+    if(response==NSAlertFirstButtonReturn){
+        NSString *activeFile=rootPath?[rootPath stringByAppendingPathComponent:@"active.json"]:nil;
+        NSDictionary *active=activeFile?ZWRead(activeFile):nil;
+        id raw=active[@"transaction"];
+        BOOL isDir=NO;
+        NSString *dir=([raw isKindOfClass:NSString.class] && ValidTransaction(raw) && [NSFileManager.defaultManager fileExistsAtPath:raw isDirectory:&isDir] && isDir)?raw:rootPath;
+        if(dir)[NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:dir]];
+    }else if(response==NSAlertThirdButtonReturn){
+        [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:ZWReleases]];
+    }
+}
 static BOOL Terminal(NSString *stage){return [@[@"healthy",@"old_restored_verified",@"aborted_before_replace",@"cancelled"] containsObject:stage];}
 
 // Must run before data-scope lock, configuration and migrations. A nonce grants
@@ -188,7 +220,11 @@ static NSString *NetworkFailure(NSError *error){
         }
         if(!self.package){
             NSDictionary *release=ZWManifest(self.metadata);
-            dispatch_sync(dispatch_get_main_queue(),^{if(Current(self.generation)){manifest=release;manifestEnvelope=self.metadata;}});
+            dispatch_sync(dispatch_get_main_queue(),^{
+                pthread_mutex_lock(&statusLock);
+                if(status.generation==self.generation){manifest=release;manifestEnvelope=self.metadata;}
+                pthread_mutex_unlock(&statusLock);
+            });
             pthread_mutex_lock(&statusLock);if(status.generation==self.generation){strlcpy(status.version,[release[@"version"] UTF8String],sizeof(status.version));strlcpy(status.notes,[release[@"notes"] UTF8String],sizeof(status.notes));}pthread_mutex_unlock(&statusLock);
             PublishGeneration(self.generation,zw_update_newer([release[@"version"] UTF8String],Version().UTF8String)?2:0,zw_update_newer([release[@"version"] UTF8String],Version().UTF8String)?@"发现新版本":@"当前已是最新版本");
         }else{
@@ -196,9 +232,13 @@ static NSString *NetworkFailure(NSError *error){
             PublishGeneration(self.generation,4,@"正在校验签名、文件与应用身份…");
             if(![ZWSHA256(self.temporary) isEqual:self.releaseInfo[@"sha256"]])ZWFail(@"更新包 SHA256 校验失败");
             NSString *stage=[rootPath stringByAppendingFormat:@"/verify-%llu",self.generation];
-            [NSFileManager.defaultManager removeItemAtPath:stage error:nil];ZWExtract(self.temporary,stage,[self.releaseInfo[@"expanded_bytes"] unsignedLongLongValue]);
-            ZWVerifyApp([stage stringByAppendingPathComponent:@"ZeroWork.app"],self.releaseInfo[@"version"]);
             [NSFileManager.defaultManager removeItemAtPath:stage error:nil];
+            @try {
+                ZWExtract(self.temporary,stage,[self.releaseInfo[@"expanded_bytes"] unsignedLongLongValue]);
+                ZWVerifyApp([stage stringByAppendingPathComponent:@"ZeroWork.app"],self.releaseInfo[@"version"]);
+            } @finally {
+                [NSFileManager.defaultManager removeItemAtPath:stage error:nil];
+            }
             if(!Current(self.generation))return;
             if(rename(self.temporary.fileSystemRepresentation,ArchivePath().fileSystemRepresentation))ZWFail(@"已校验更新包无法保存");
             id envelope=[NSJSONSerialization JSONObjectWithData:self.envelope options:0 error:nil];ZWWrite(EnvelopePath(),envelope);
@@ -228,12 +268,19 @@ static void StartFetch(ZWUpdateFetch *f,NSString *url){
 static void FetchWithMode(BOOL package,int mode){
     @try{
         if(!rootPath)ZWFail(@"更新服务尚未就绪");
-        [fetch.task cancel];pthread_mutex_lock(&statusLock);status.generation++;status.received=0;status.expected=0;status.automatic_mode=mode;pthread_mutex_unlock(&statusLock);
-        ZWUpdateFetch *f=[ZWUpdateFetch new];f.generation=Generation();f.package=package;f.fd=-1;f.metadata=[NSMutableData data];f.releaseInfo=manifest;f.envelope=manifestEnvelope;
+        [fetch.task cancel];
+        pthread_mutex_lock(&statusLock);
+        status.generation++;status.received=0;status.expected=0;status.automatic_mode=mode;
+        NSDictionary *relSnap=[manifest copy];
+        NSData *envSnap=[manifestEnvelope copy];
+        uint64_t gen=status.generation;
+        if(!package){manifest=nil;manifestEnvelope=nil;status.version[0]=0;status.notes[0]=0;}
+        pthread_mutex_unlock(&statusLock);
+        if(!package)autoDownloadSuppressed=NO;
+        ZWUpdateFetch *f=[ZWUpdateFetch new];f.generation=gen;f.package=package;f.fd=-1;f.metadata=[NSMutableData data];f.releaseInfo=relSnap;f.envelope=envSnap;
         // Generation fences callbacks within this process, not filenames across
         // launches. A crashed download must not occupy the next process's slot.
-        if(package){if(!manifest)ZWFail(@"请先检查新版本");f.temporary=[rootPath stringByAppendingFormat:@"/download-%@.part",NSUUID.UUID.UUIDString];f.fd=open(f.temporary.fileSystemRepresentation,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600);if(f.fd<0)ZWFail(@"无法创建下载文件");}
-        if(!package){autoDownloadSuppressed=NO;manifest=nil;manifestEnvelope=nil;pthread_mutex_lock(&statusLock);status.version[0]=0;status.notes[0]=0;pthread_mutex_unlock(&statusLock);}
+        if(package){if(!relSnap)ZWFail(@"请先检查新版本");f.temporary=[rootPath stringByAppendingFormat:@"/download-%@.part",NSUUID.UUID.UUIDString];f.fd=open(f.temporary.fileSystemRepresentation,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600);if(f.fd<0)ZWFail(@"无法创建下载文件");}
         Publish(package?3:1,package?@"正在下载已签名的更新包…":@"正在检查 GitHub Release…");
         StartFetch(f,package?f.releaseInfo[@"url"]:ZWFeed);
         if(!package){lastCheck=NSDate.date.timeIntervalSince1970;ZWWrite([rootPath stringByAppendingPathComponent:@"check.json"],@{@"time":@(lastCheck)});}
@@ -244,10 +291,14 @@ static void RestoreVerifiedPackage(void){
     if(!rootPath)return;
     NSString *envelopePath=EnvelopePath(),*archivePath=ArchivePath();
     if(![NSFileManager.defaultManager fileExistsAtPath:envelopePath] || ![NSFileManager.defaultManager fileExistsAtPath:archivePath]){
+        pthread_mutex_lock(&statusLock);
         restoringCached=NO;
+        pthread_mutex_unlock(&statusLock);
         return;
     }
+    pthread_mutex_lock(&statusLock);
     restoringCached=YES;
+    pthread_mutex_unlock(&statusLock);
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
         @autoreleasepool{
             @try{
@@ -278,10 +329,22 @@ static void RestoreVerifiedPackage(void){
                     }
                 }
             }@catch(NSException *e){(void)e;}
-            [NSFileManager.defaultManager removeItemAtPath:archivePath error:nil];
-            [NSFileManager.defaultManager removeItemAtPath:envelopePath error:nil];
+            int lock=-1;
+            @try{
+                lock=ZWLockInstaller(rootPath);
+                pthread_mutex_lock(&statusLock);
+                BOOL canDelete=status.generation==0 && status.state==0;
+                pthread_mutex_unlock(&statusLock);
+                if(canDelete){
+                    [NSFileManager.defaultManager removeItemAtPath:archivePath error:nil];
+                    [NSFileManager.defaultManager removeItemAtPath:envelopePath error:nil];
+                }
+            }@catch(NSException *e){(void)e;}
+            @finally{if(lock>=0)close(lock);}
             dispatch_async(dispatch_get_main_queue(),^{
+                pthread_mutex_lock(&statusLock);
                 restoringCached=NO;
+                pthread_mutex_unlock(&statusLock);
             });
         }
     });
@@ -299,8 +362,9 @@ void zw_update_set_auto_download(int enabled){
 void zw_update_command(int command){
     @try{
         if(command==1){presented=YES;int state=CurrentState();if(state>=6 && state<=8)return;FetchWithMode(NO,0);}
-        if(command==2)FetchWithMode(YES,0);
-        if(command==3){[fetch.task cancel];autoDownloadSuppressed=YES;pthread_mutex_lock(&statusLock);status.generation++;status.automatic_mode=0;pthread_mutex_unlock(&statusLock);Publish(manifest?2:0,@"已取消下载或校验");}
+        if(command==8){int state=CurrentState();if(state>=6 && state<=8)return;FetchWithMode(NO,0);}
+        if(command==2){int state=CurrentState();if(state>=6 && state<=8)return;FetchWithMode(YES,0);}
+        if(command==3){[fetch.task cancel];autoDownloadSuppressed=YES;pthread_mutex_lock(&statusLock);status.generation++;status.automatic_mode=0;BOOL hasManifest=(manifest!=nil);pthread_mutex_unlock(&statusLock);Publish(hasManifest?2:0,@"已取消下载或校验");}
         if(command==4 || command==5){
             decisionSent=YES;
             dispatch_async(InstallationQueue(),^{@try{
@@ -328,10 +392,10 @@ void zw_update_tick(void){
         // query this transaction. Never assume cancellation or create a second one.
     }
     pthread_mutex_lock(&statusLock);
-    BOOL shouldAutoDownload=autoDownload && !autoDownloadSuppressed && status.state==2;
+    BOOL shouldAutoDownload=autoDownload && !autoDownloadSuppressed && status.state==2 && manifest!=nil;
     BOOL checkable=!restoringCached && (status.state==0 || status.state==12 || (status.state==10 && status.failure_stage==1));
     pthread_mutex_unlock(&statusLock);
-    if(shouldAutoDownload && manifest)FetchWithMode(YES,2);
+    if(shouldAutoDownload)FetchWithMode(YES,2);
     else if(automatic && checkable && NSDate.date.timeIntervalSince1970-lastCheck>=86400)FetchWithMode(NO,1);
 }
 int zw_update_can_install(char *reason,size_t length){
@@ -364,7 +428,7 @@ static void RetirePreviousTransaction(void){
     cancelled[@"stage"]=@"cancelled";
     ZWWrite(recordFile,cancelled);
 }
-static void Prepare(NSString *snapshotString,NSArray *themeSnapshot){
+static void Prepare(NSString *snapshotString,NSArray *themeSnapshot,NSDictionary *relInfo,NSData *envData){
     int lock=-1;
     @try{
 #if ZW_UPDATE_TESTING
@@ -376,16 +440,18 @@ static void Prepare(NSString *snapshotString,NSArray *themeSnapshot){
         char reason[512];if(!zw_update_can_install(reason,sizeof(reason)))ZWFail([NSString stringWithUTF8String:reason]);
         lock=ZWLockInstaller(rootPath);
         RetirePreviousTransaction();
-        if(!manifest || ![NSFileManager.defaultManager fileExistsAtPath:ArchivePath()])ZWFail(@"已校验的更新包不存在");
+        if(!relInfo || !envData || ![NSFileManager.defaultManager fileExistsAtPath:ArchivePath()])ZWFail(@"已校验的更新包不存在");
         NSString *path=[rootPath stringByAppendingFormat:@"/txn-%@",NSUUID.UUID.UUIDString];ZWPrivateDirectory(path);
         NSString *source=[NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Contents/Helpers/ZeroWorkUpdater"];
         NSString *helper=[path stringByAppendingPathComponent:@"ZeroWorkUpdater"];
         NSError *error=nil;if(![NSFileManager.defaultManager copyItemAtPath:source toPath:helper error:&error])ZWFail(@"无法复制独立安装程序");chmod(helper.fileSystemRepresentation,0700);
         if(![NSFileManager.defaultManager copyItemAtPath:ArchivePath() toPath:[path stringByAppendingPathComponent:@"update.zip"] error:&error])ZWFail(@"无法保存安装包");
-        ZWWrite([path stringByAppendingPathComponent:@"envelope.json"],[NSJSONSerialization JSONObjectWithData:manifestEnvelope options:0 error:nil]);
+        id envObj=[NSJSONSerialization JSONObjectWithData:envData options:0 error:nil];
+        if(!envObj)ZWFail(@"更新包签名描述无效");
+        ZWWrite([path stringByAppendingPathComponent:@"envelope.json"],envObj);
         id snapshot=[NSJSONSerialization JSONObjectWithData:[snapshotString dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];if(!snapshot)ZWFail(@"工作区快照无效");ZWWrite([path stringByAppendingPathComponent:@"workspace.json"],snapshot);
         NSArray *theme=themeSnapshot;
-        NSDictionary *record=@{@"stage":@"preparing",@"decision":@"undecided",@"target":targetPath,@"data":dataPath,@"version":manifest[@"version"],@"old_version":Version(),@"parent_pid":@(getpid()),@"parent_birth":@(ZWBirth(getpid())),@"nonce":NSUUID.UUID.UUIDString,@"helper_pid":@0,@"helper_birth":@0,@"theme":theme,@"data_state":@"unchanged"};
+        NSDictionary *record=@{@"stage":@"preparing",@"decision":@"undecided",@"target":targetPath,@"data":dataPath,@"version":relInfo[@"version"],@"old_version":Version(),@"parent_pid":@(getpid()),@"parent_birth":@(ZWBirth(getpid())),@"nonce":NSUUID.UUID.UUIDString,@"helper_pid":@0,@"helper_birth":@0,@"theme":theme,@"data_state":@"unchanged"};
         ZWWrite([path stringByAppendingPathComponent:@"record.json"],record);ZWWrite([rootPath stringByAppendingPathComponent:@"active.json"],@{@"transaction":path});
         close(lock);lock=-1;
         NSTask *task=[NSTask new];task.executableURL=[NSURL fileURLWithPath:helper];task.arguments=@[path];
@@ -396,8 +462,12 @@ static void Prepare(NSString *snapshotString,NSArray *themeSnapshot){
 }
 void zw_update_prepare(const char *snapshotJSON,const float *colors){
     NSString *snapshot=[NSString stringWithUTF8String:snapshotJSON];NSMutableArray *theme=[NSMutableArray array];for(int i=0;i<16;i++)[theme addObject:@(colors[i])];
+    pthread_mutex_lock(&statusLock);
+    NSDictionary *relSnap=[manifest copy];
+    NSData *envSnap=[manifestEnvelope copy];
+    pthread_mutex_unlock(&statusLock);
     SetTransaction(nil);decisionSent=NO;prepareStarted=NSDate.date.timeIntervalSince1970;Publish(6,@"正在准备独立安装程序…");
-    dispatch_async(InstallationQueue(),^{Prepare(snapshot,theme);});
+    dispatch_async(InstallationQueue(),^{Prepare(snapshot,theme,relSnap,envSnap);});
 }
 // Persist BEFORE any owner close. A later cleanup receipt never overwrites this.
 int zw_update_save_snapshot(const char *json){
@@ -454,7 +524,10 @@ int zw_update_test_seed_verified(const char *envelopeFile,const char *archiveFil
         if(lstat(archive.fileSystemRepresentation,&st) || !S_ISREG(st.st_mode) || st.st_size!=[release[@"bytes"] unsignedLongLongValue] || ![ZWSHA256(archive) isEqual:release[@"sha256"]])ZWFail(@"测试更新包未通过真实校验");
         NSString *stage=[rootPath stringByAppendingPathComponent:@"fixture-verify"];ZWExtract(archive,stage,[release[@"expanded_bytes"] unsignedLongLongValue]);ZWVerifyApp([stage stringByAppendingPathComponent:@"ZeroWork.app"],release[@"version"]);[NSFileManager.defaultManager removeItemAtPath:stage error:nil];
         NSError *error=nil;if(![NSFileManager.defaultManager copyItemAtPath:archive toPath:ArchivePath() error:&error])ZWFail(@"测试更新包无法保存");
-        manifest=release;manifestEnvelope=envelope;ZWWrite(EnvelopePath(),[NSJSONSerialization JSONObjectWithData:envelope options:0 error:nil]);Publish(5,@"签名测试更新包已通过真实校验");return 1;
+        pthread_mutex_lock(&statusLock);
+        manifest=release;manifestEnvelope=envelope;
+        pthread_mutex_unlock(&statusLock);
+        ZWWrite(EnvelopePath(),[NSJSONSerialization JSONObjectWithData:envelope options:0 error:nil]);Publish(5,@"签名测试更新包已通过真实校验");return 1;
     }@catch(NSException *e){Publish(10,e.reason);return 0;}
 }
 // Main-app host E2E only: inject a verified-state presentation without enabling
@@ -468,7 +541,20 @@ void zw_update_test_expire_check(void){lastCheck=0;}
 #endif
 const char *zw_update_current_version(void){return Version().UTF8String;}
 const char *zw_update_summary(void){static char text[2048];pthread_mutex_lock(&statusLock);strlcpy(text,status.message,sizeof(text));pthread_mutex_unlock(&statusLock);return text[0]?text:"从官方 GitHub Release 检查新版本";}
-const char *zw_update_last_check(void){if(lastCheck<=0)return "尚未检查";NSDateFormatter *formatter=[NSDateFormatter new];formatter.dateFormat=@"yyyy-MM-dd HH:mm";return [[@"上次检查：" stringByAppendingString:[formatter stringFromDate:[NSDate dateWithTimeIntervalSince1970:lastCheck]]] UTF8String];}
+const char *zw_update_last_check(void){
+    if(lastCheck<=0)return "尚未检查";
+    static char text[128];
+    static double cachedTime=-1;
+    static NSDateFormatter *formatter=nil;
+    static dispatch_once_t once;
+    dispatch_once(&once,^{formatter=[NSDateFormatter new];formatter.dateFormat=@"yyyy-MM-dd HH:mm";});
+    if(lastCheck!=cachedTime){
+        NSString *formatted=[@"上次检查：" stringByAppendingString:[formatter stringFromDate:[NSDate dateWithTimeIntervalSince1970:lastCheck]]];
+        strlcpy(text,formatted.UTF8String,sizeof(text));
+        cachedTime=lastCheck;
+    }
+    return text;
+}
 
 #if ZW_UPDATE_TESTING
 #import "native_fetch_tests.m"

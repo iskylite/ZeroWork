@@ -101,7 +101,10 @@ fn kind(dir: Dir, io: std.Io, name: []const u8) !?std.Io.File.Kind {
 /// files are retained verbatim, including unknown TOML keys. Hardlinks are
 /// rejected so chmod/migration cannot affect an external inode.
 fn secureTree(io: std.Io, dir: Dir, count: *usize, skip_log_contents: bool) anyerror!void {
-    try dir.setPermissions(io, private_dir);
+    const dir_stat = try dir.stat(io);
+    if ((@backingInt(dir_stat.permissions) & 0o7777) != 0o700) {
+        try dir.setPermissions(io, private_dir);
+    }
     var iterator = dir.iterate();
     while (try iterator.next(io)) |entry| {
         const stat = try dir.statFile(io, entry.name, .{ .follow_symlinks = false });
@@ -110,18 +113,28 @@ fn secureTree(io: std.Io, dir: Dir, count: *usize, skip_log_contents: bool) anye
                 var child = try dir.openDir(io, entry.name, .{ .iterate = true, .follow_symlinks = false });
                 defer child.close(io);
                 if (skip_log_contents and std.mem.eql(u8, entry.name, "logs")) {
-                    try child.setPermissions(io, private_dir);
+                    const cstat = try child.stat(io);
+                    if ((@backingInt(cstat.permissions) & 0o7777) != 0o700) {
+                        try child.setPermissions(io, private_dir);
+                    }
                     if (try kind(child, io, "history")) |history_kind| {
                         if (history_kind == .sym_link) return error.UnsafeSymlink;
                         if (history_kind != .directory) return error.NotDir;
                         var history = try child.openDir(io, "history", .{ .iterate = true, .follow_symlinks = false });
                         defer history.close(io);
-                        try history.setPermissions(io, private_dir);
+                        const hstat = try history.stat(io);
+                        if ((@backingInt(hstat.permissions) & 0o7777) != 0o700) {
+                            try history.setPermissions(io, private_dir);
+                        }
                     }
                 } else try secureTree(io, child, count, false);
             },
             .file => {
                 if (stat.nlink != 1) return error.UnsafeHardlink;
+                if ((@backingInt(stat.permissions) & 0o7777) == 0o600) {
+                    count.* += 1;
+                    continue;
+                }
                 const file = try dir.openFile(io, entry.name, .{ .follow_symlinks = false });
                 defer file.close(io);
                 const opened = try file.stat(io);

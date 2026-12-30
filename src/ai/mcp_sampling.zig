@@ -5,7 +5,9 @@ pub fn generate(a: std.mem.Allocator, backend: provider.Provider, model: []const
     const wire = params.object.get("messages") orelse return error.InvalidMcpSamplingRequest;
     const maximum = params.object.get("maxTokens") orelse return error.InvalidMcpSamplingRequest;
     if (wire != .array or wire.array.items.len == 0 or maximum != .integer or maximum.integer <= 0) return error.InvalidMcpSamplingRequest;
-    const limit: u32 = @intCast(@min(maximum.integer, if (max_output == 0) std.math.maxInt(u32) else max_output));
+    const max_sampling_output: u32 = 16384;
+    const ceiling: u32 = if (max_output == 0) max_sampling_output else @min(max_output, max_sampling_output);
+    const limit: u32 = @intCast(@min(maximum.integer, ceiling));
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
     const owned = arena.allocator();
