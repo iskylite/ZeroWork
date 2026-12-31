@@ -1,0 +1,394 @@
+<?xml version="1.0" encoding="utf-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif">
+  <defs>
+    <style>
+      .mono { font-family: Menlo, 'JetBrains Mono', monospace; }
+      .t-primary { fill: #1F291E; }
+      .t-secondary { fill: #546050; }
+      .t-muted { fill: #7B8577; }
+      .t-green { fill: #3E7B27; }
+      .t-amber { fill: #B56812; }
+      .t-danger { fill: #A8352A; }
+      .btn-sec-text { font-size: 11px; font-weight: 500; fill: #546050; text-anchor: middle; }
+      .btn-pri-text { font-size: 11px; font-weight: 500; fill: #FFFFFF; text-anchor: middle; }
+      .icon-stroke { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+    </style>
+
+    <filter id="bubble-shadow" x="-25%" y="-30%" width="150%" height="180%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#1A2218" flood-opacity="0.10" />
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#1A2218" flood-opacity="0.06" />
+    </filter>
+    <filter id="dialog-shadow" x="-25%" y="-30%" width="150%" height="180%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#1A2218" flood-opacity="0.12" />
+      <feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#1A2218" flood-opacity="0.06" />
+    </filter>
+    <filter id="btn-shadow" x="-30%" y="-60%" width="160%" height="240%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#1A2218" flood-opacity="0.12" />
+    </filter>
+    <filter id="danger-btn-shadow" x="-30%" y="-60%" width="160%" height="240%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#A8352A" flood-opacity="0.18" />
+    </filter>
+
+    <clipPath id="clip-row1"><rect width="356" height="292" rx="10" /></clipPath>
+    <clipPath id="clip-row2"><rect width="356" height="364" rx="10" /></clipPath>
+
+    <!-- Reusable cropped top-right Notes editor backdrop -->
+    <g id="notes-backdrop">
+      <rect width="356" height="292" fill="#F8FBF5" />
+      <!-- Subtle top border strip -->
+      <rect width="356" height="44" fill="#F0F4EB" fill-opacity="0.55" />
+      <line x1="0" y1="44" x2="356" y2="44" stroke="#E1E7D9" stroke-width="1" />
+      <!-- Right-aligned Notes toolbar (rendered in WKWebView beneath elevated bubble) -->
+      <g transform="translate(88 9)">
+        <rect width="256" height="26" rx="13" fill="#FAFDF7" stroke="#D7DDD0" stroke-width="1" />
+        <!-- Segmented control: 富文本 / 源码 -->
+        <rect x="3" y="3" width="48" height="20" rx="10" fill="#FFFFFF" stroke="#D7DDD0" stroke-width="0.75" />
+        <text x="27" y="16.5" font-size="10.5" font-weight="500" fill="#1F291E" text-anchor="middle">富文本</text>
+        <text x="72" y="16.5" font-size="10.5" font-weight="400" fill="#546050" text-anchor="middle">源码</text>
+        <line x1="94" y1="7" x2="94" y2="19" stroke="#CCD3C5" stroke-width="1" />
+        <!-- Search -->
+        <g transform="translate(106 6)" class="icon-stroke" stroke="#546050" stroke-width="1.3">
+          <circle cx="6" cy="6" r="4.2" />
+          <path d="M9.2 9.2L12 12" />
+        </g>
+        <!-- Lock -->
+        <g transform="translate(132 6)" class="icon-stroke" stroke="#546050" stroke-width="1.3">
+          <rect x="2.5" y="6.2" width="9" height="6.5" rx="1.6" />
+          <path d="M4.5 6.2V4.5a2.5 2.5 0 0 1 5 0v1.7" />
+        </g>
+        <!-- Outline -->
+        <g transform="translate(158 6)" class="icon-stroke" stroke="#546050" stroke-width="1.3">
+          <path d="M2.5 4h9M2.5 7.5h6.5M2.5 11h9" />
+        </g>
+        <!-- More -->
+        <g transform="translate(186 13)" fill="#546050">
+          <circle cx="2" cy="0" r="1.2" />
+          <circle cx="7" cy="0" r="1.2" />
+          <circle cx="12" cy="0" r="1.2" />
+        </g>
+        <!-- Export trigger icon -->
+        <g transform="translate(216 6)" class="icon-stroke" stroke="#3E7B27" stroke-width="1.3">
+          <path d="M7 10V2.5M4.3 5.2L7 2.5l2.7 2.7" />
+          <path d="M2.5 9.5v2a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1v-2" />
+        </g>
+      </g>
+
+      <!-- Document content peeking below toolbar and bubble -->
+      <text x="-38" y="88" font-size="18" font-weight="700" fill="#1F291E" fill-opacity="0.48">508冷板老化测试工具手册-V1-20261231</text>
+      <text x="-38" y="112" font-size="10.5" fill="#7B8577" fill-opacity="0.55">创建于 2026-12-31 10:32 · 更新于 2026-12-31 11:24 · 2,080 字</text>
+      <text x="18" y="218" font-size="13.5" font-weight="600" fill="#1F291E" fill-opacity="0.72">1.1 更新记录</text>
+      <rect x="18" y="232" width="320" height="44" rx="6" fill="#FFFFFF" stroke="#E1E7D9" stroke-width="1" />
+      <rect x="18" y="232" width="320" height="20" rx="6" fill="#F0F4EB" fill-opacity="0.85" />
+      <line x1="18" y1="252" x2="338" y2="252" stroke="#E1E7D9" stroke-width="1" />
+      <line x1="108" y1="232" x2="108" y2="276" stroke="#E1E7D9" stroke-width="1" />
+      <line x1="186" y1="232" x2="186" y2="276" stroke="#E1E7D9" stroke-width="1" />
+      <text x="28" y="246" font-size="10" font-weight="600" fill="#546050">时间</text>
+      <text x="118" y="246" font-size="10" font-weight="600" fill="#546050">更新人</text>
+      <text x="196" y="246" font-size="10" font-weight="600" fill="#546050">更新内容</text>
+      <text x="28" y="268" font-size="10" fill="#7B8577">2026-12-31</text>
+      <text x="118" y="268" font-size="10" fill="#7B8577">晏涛</text>
+      <text x="196" y="268" font-size="10" fill="#7B8577">校对单机与联机测试章节</text>
+    </g>
+
+    <!-- Reusable muted window backdrop for quit dialogs -->
+    <g id="quit-backdrop">
+      <rect width="356" height="364" fill="#F0F4EB" />
+      <!-- Subtle top window bar hint -->
+      <rect width="356" height="34" fill="#E6EBE0" fill-opacity="0.7" />
+      <circle cx="20" cy="17" r="5" fill="#FF5F57" fill-opacity="0.65" />
+      <circle cx="36" cy="17" r="5" fill="#FEBC2E" fill-opacity="0.65" />
+      <circle cx="52" cy="17" r="5" fill="#28C840" fill-opacity="0.65" />
+      <rect x="74" y="8" width="96" height="18" rx="9" fill="#FFFFFF" fill-opacity="0.65" />
+      <!-- Faded workspace card outlines -->
+      <rect x="10" y="42" width="76" height="312" rx="8" fill="#FAFDF7" fill-opacity="0.6" stroke="#D7DDD0" stroke-width="0.75" />
+      <rect x="94" y="42" width="252" height="312" rx="8" fill="#FAFDF7" fill-opacity="0.65" stroke="#D7DDD0" stroke-width="0.75" />
+      <!-- Subtle scrim -->
+      <rect width="356" height="364" fill="#1A2218" fill-opacity="0.06" />
+    </g>
+
+    <!-- Close X glyph -->
+    <g id="icon-close" class="icon-stroke" stroke="#7B8577" stroke-width="1.25">
+      <path d="M4 4l6 6M10 4l-6 6" />
+    </g>
+    <!-- Clock glyph -->
+    <g id="icon-clock" class="icon-stroke" stroke="#7B8577" stroke-width="1.15">
+      <circle cx="6" cy="6" r="4.8" />
+      <path d="M6 3.3V6l1.8 1.1" />
+    </g>
+  </defs>
+
+  <!-- Artboard background -->
+  <rect x="0" y="0" width="1200" height="760" fill="#ECEFE9" />
+
+  <!-- ================================================================ -->
+  <!-- ROW 1: Export Dedicated Bubble (progress / done / failed)        -->
+  <!-- ================================================================ -->
+
+  <!-- Panel 1: Exporting PDF (Progress) -->
+  <g id="panel_export_progress" transform="translate(36 36)">
+    <g clip-path="url(#clip-row1)">
+      <use href="#notes-backdrop" />
+      <!-- Elevated topmost bubble overlapping toolbar -->
+      <g id="export_progress_card" transform="translate(16 28)">
+        <rect width="324" height="148" rx="12" fill="#FFFFFF" fill-opacity="0.96" stroke="#D7DDD0" stroke-width="1" filter="url(#bubble-shadow)" />
+        <!-- Header -->
+        <g transform="translate(16 14)">
+          <circle cx="8" cy="8" r="6.5" fill="none" stroke="#DCE9D5" stroke-width="1.8" />
+          <path d="M8 1.5 A6.5 6.5 0 1 1 2.2 10.9" fill="none" stroke="#3E7B27" stroke-width="1.8" stroke-linecap="round" />
+          <text x="23" y="12.5" font-size="12" font-weight="600" class="t-primary">正在导出 PDF</text>
+          <text x="292" y="12.5" font-size="11" font-weight="600" class="mono t-green" text-anchor="end">68%</text>
+        </g>
+        <!-- File & stage -->
+        <text x="16" y="54" font-size="11.5" font-weight="500" class="t-secondary">508冷板老化测试工具手册-V1-20261231.pdf</text>
+        <text x="16" y="73" font-size="10.5" class="t-muted">正在排版公式与页面 · 第 4 / 6 页</text>
+        <!-- Progress bar -->
+        <rect x="16" y="88" width="292" height="4" rx="2" fill="#E1E7D9" />
+        <rect x="16" y="88" width="198.5" height="4" rx="2" fill="#3E7B27" />
+        <!-- Footer -->
+        <g transform="translate(240 108)">
+          <rect width="68" height="26" rx="6" fill="#E6EBE0" />
+          <text x="34" y="17" class="btn-sec-text">取消导出</text>
+        </g>
+      </g>
+    </g>
+    <rect width="356" height="292" rx="10" fill="none" stroke="#000000" stroke-opacity="0.08" stroke-width="1" />
+  </g>
+
+  <!-- Panel 2: Export Done -->
+  <g id="panel_export_done" transform="translate(422 36)">
+    <g clip-path="url(#clip-row1)">
+      <use href="#notes-backdrop" />
+      <g id="export_done_card" transform="translate(16 28)">
+        <rect width="324" height="148" rx="12" fill="#FFFFFF" fill-opacity="0.96" stroke="#D7DDD0" stroke-width="1" filter="url(#bubble-shadow)" />
+        <!-- Header -->
+        <g transform="translate(16 14)">
+          <circle cx="8" cy="8" r="6.8" fill="#DCE9D5" />
+          <path d="M5.2 8.2l2 2 3.8-4.2" class="icon-stroke" stroke="#3E7B27" stroke-width="1.6" />
+          <text x="23" y="12.5" font-size="12" font-weight="600" class="t-primary">PDF 已导出</text>
+          <use href="#icon-close" transform="translate(280 1)" />
+        </g>
+        <!-- File & meta -->
+        <text x="16" y="57" font-size="11.5" font-weight="500" class="t-primary">508冷板老化测试工具手册-V1-20261231.pdf</text>
+        <text x="16" y="77" font-size="10.5" class="t-muted">1.4 MB · 共 6 页 · 文稿</text>
+        <line x1="16" y1="95" x2="308" y2="95" stroke="#E6EBE0" stroke-width="1" />
+        <!-- Footer: countdown + actions -->
+        <g transform="translate(16 108)">
+          <g transform="translate(0 7)">
+            <use href="#icon-clock" />
+            <text x="16" y="9.5" font-size="10" class="t-muted">8 秒后关闭</text>
+          </g>
+          <g transform="translate(128 0)">
+            <rect width="88" height="26" rx="6" fill="#E6EBE0" />
+            <text x="44" y="17" class="btn-sec-text">在访达中显示</text>
+          </g>
+          <g transform="translate(224 0)">
+            <rect width="68" height="26" rx="6" fill="#3E7B27" filter="url(#btn-shadow)" />
+            <text x="34" y="17" class="btn-pri-text">打开文件</text>
+          </g>
+        </g>
+      </g>
+    </g>
+    <rect width="356" height="292" rx="10" fill="none" stroke="#000000" stroke-opacity="0.08" stroke-width="1" />
+  </g>
+
+  <!-- Panel 3: Export Failed -->
+  <g id="panel_export_failed" transform="translate(808 36)">
+    <g clip-path="url(#clip-row1)">
+      <use href="#notes-backdrop" />
+      <g id="export_failed_card" transform="translate(16 28)">
+        <rect width="324" height="148" rx="12" fill="#FFFFFF" fill-opacity="0.96" stroke="#F0CFCB" stroke-width="1" filter="url(#bubble-shadow)" />
+        <!-- Header -->
+        <g transform="translate(16 14)">
+          <circle cx="8" cy="8" r="6.8" fill="#FDECEB" />
+          <path d="M8 4.8v3.7M8 10.9v.1" class="icon-stroke" stroke="#CB405D" stroke-width="1.6" />
+          <text x="23" y="12.5" font-size="12" font-weight="600" class="t-danger">PDF 导出失败</text>
+          <use href="#icon-close" transform="translate(280 1)" />
+        </g>
+        <!-- File & error -->
+        <text x="16" y="57" font-size="11.5" font-weight="500" class="t-secondary">508冷板老化测试工具手册-V1-20261231.pdf</text>
+        <text x="16" y="77" font-size="10.5" class="t-danger">目标目录无写入权限，未生成文件。</text>
+        <line x1="16" y1="95" x2="308" y2="95" stroke="#F3E1DF" stroke-width="1" />
+        <!-- Footer -->
+        <g transform="translate(164 108)">
+          <rect width="68" height="26" rx="6" fill="#E6EBE0" />
+          <text x="34" y="17" class="btn-sec-text">另选位置</text>
+        </g>
+        <g transform="translate(240 108)">
+          <rect width="68" height="26" rx="6" fill="#3E7B27" filter="url(#btn-shadow)" />
+          <text x="34" y="17" class="btn-pri-text">重试导出</text>
+        </g>
+      </g>
+    </g>
+    <rect width="356" height="292" rx="10" fill="none" stroke="#000000" stroke-opacity="0.08" stroke-width="1" />
+  </g>
+
+  <!-- ================================================================ -->
+  <!-- ROW 2: App Quit Dedicated Bubble (confirm / progress / blocked)  -->
+  <!-- ================================================================ -->
+
+  <!-- Panel 4: Quit Confirm -->
+  <g id="panel_quit_confirm" transform="translate(36 360)">
+    <g clip-path="url(#clip-row2)">
+      <use href="#quit-backdrop" />
+      <g id="quit_confirm_card" transform="translate(16 39)">
+        <rect width="324" height="286" rx="14" fill="#FFFFFF" fill-opacity="0.97" stroke="#D7DDD0" stroke-width="1" filter="url(#dialog-shadow)" />
+        <!-- Header -->
+        <g transform="translate(16 16)">
+          <rect width="28" height="28" rx="8" fill="#FDECEB" />
+          <g transform="translate(7 7)" class="icon-stroke" stroke="#E0443E" stroke-width="1.5">
+            <path d="M7 1.8v5.2" />
+            <path d="M4.2 3.3a5.2 5.2 0 1 0 5.6 0" />
+          </g>
+          <text x="38" y="19" font-size="13.5" font-weight="600" class="t-primary">退出 ZeroWork？</text>
+          <use href="#icon-close" transform="translate(280 7)" />
+        </g>
+        <!-- Copy -->
+        <text x="16" y="64" font-size="11" class="t-secondary">以下任务仍在运行，退出前将保存笔记并结束会话：</text>
+        <!-- Summary list -->
+        <g transform="translate(16 78)">
+          <rect width="292" height="114" rx="8" fill="#F8FBF5" stroke="#E1E7D9" stroke-width="1" />
+          <line x1="12" y1="38" x2="280" y2="38" stroke="#E6EBE0" stroke-width="1" />
+          <line x1="12" y1="76" x2="280" y2="76" stroke="#E6EBE0" stroke-width="1" />
+          <!-- Row 1: Terminal -->
+          <g transform="translate(12 12)">
+            <g class="icon-stroke" stroke="#3E7B27" stroke-width="1.35">
+              <rect x="0.5" y="1" width="13" height="11" rx="2" />
+              <path d="M3.5 5l2.2 1.8L3.5 8.6M7.2 8.6h2.8" />
+            </g>
+            <text x="22" y="10.5" font-size="11.5" font-weight="500" class="t-primary">2 个活跃终端会话</text>
+            <text x="268" y="10.5" font-size="10.5" class="t-muted" text-anchor="end">SSH · 本地</text>
+          </g>
+          <!-- Row 2: Transfer -->
+          <g transform="translate(12 50)">
+            <g class="icon-stroke" stroke="#3E7B27" stroke-width="1.35">
+              <path d="M7 10.5V2M4 5l3-3 3 3" />
+              <path d="M1.5 9.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2" />
+            </g>
+            <text x="22" y="10.5" font-size="11.5" font-weight="500" class="t-primary">1 项文件传输进行中</text>
+            <text x="268" y="10.5" font-size="10.5" font-weight="600" class="mono t-green" text-anchor="end">64%</text>
+          </g>
+          <!-- Row 3: Note -->
+          <g transform="translate(12 88)">
+            <g class="icon-stroke" stroke="#B56812" stroke-width="1.35">
+              <path d="M2.5 1.5h6l3 3v8h-9z" />
+              <path d="M8.5 1.5v3h3M4.8 7.5h4.4M4.8 10h2.8" />
+            </g>
+            <text x="22" y="10.5" font-size="11.5" font-weight="500" class="t-primary">1 篇笔记有未保存修改</text>
+            <text x="268" y="10.5" font-size="10.5" font-weight="500" class="t-amber" text-anchor="end">自动保存</text>
+          </g>
+        </g>
+        <!-- Restore checkbox -->
+        <g transform="translate(16 208)">
+          <rect width="14" height="14" rx="3.5" fill="#3E7B27" />
+          <path d="M3.6 7.2l2.2 2.2 4.6-4.8" class="icon-stroke" stroke="#FFFFFF" stroke-width="1.6" />
+          <text x="22" y="11" font-size="11" class="t-secondary">下次启动时恢复当前窗口与页签</text>
+        </g>
+        <!-- Footer -->
+        <g transform="translate(152 242)">
+          <rect width="56" height="28" rx="7" fill="#E6EBE0" />
+          <text x="28" y="18" class="btn-sec-text">取消</text>
+        </g>
+        <g transform="translate(216 242)">
+          <rect width="92" height="28" rx="7" fill="#E0443E" filter="url(#danger-btn-shadow)" />
+          <text x="46" y="18" class="btn-pri-text">保存并退出</text>
+        </g>
+      </g>
+    </g>
+    <rect width="356" height="364" rx="10" fill="none" stroke="#000000" stroke-opacity="0.08" stroke-width="1" />
+  </g>
+
+  <!-- Panel 5: Quit Progress -->
+  <g id="panel_quit_progress" transform="translate(422 360)">
+    <g clip-path="url(#clip-row2)">
+      <use href="#quit-backdrop" />
+      <g id="quit_progress_card" transform="translate(16 53)">
+        <rect width="324" height="258" rx="14" fill="#FFFFFF" fill-opacity="0.97" stroke="#D7DDD0" stroke-width="1" filter="url(#dialog-shadow)" />
+        <!-- Header -->
+        <g transform="translate(16 20)">
+          <circle cx="10" cy="10" r="8" fill="none" stroke="#DCE9D5" stroke-width="2.2" />
+          <path d="M10 2 A8 8 0 0 1 17.5 12.8" fill="none" stroke="#3E7B27" stroke-width="2.2" stroke-linecap="round" />
+          <text x="28" y="14.5" font-size="13.5" font-weight="600" class="t-primary">正在退出 ZeroWork…</text>
+          <text x="292" y="14.5" font-size="11" font-weight="600" class="mono t-secondary" text-anchor="end">2 / 3</text>
+        </g>
+        <!-- Progress bar -->
+        <rect x="16" y="56" width="292" height="4" rx="2" fill="#E1E7D9" />
+        <rect x="16" y="56" width="195.6" height="4" rx="2" fill="#3E7B27" />
+        <!-- Steps -->
+        <g transform="translate(16 74)">
+          <rect width="292" height="114" rx="8" fill="#F8FBF5" stroke="#E1E7D9" stroke-width="1" />
+          <line x1="12" y1="38" x2="280" y2="38" stroke="#E6EBE0" stroke-width="1" />
+          <line x1="12" y1="76" x2="280" y2="76" stroke="#E6EBE0" stroke-width="1" />
+          <!-- Step 1 -->
+          <g transform="translate(12 12)">
+            <circle cx="7" cy="7" r="6.5" fill="#DCE9D5" />
+            <path d="M4.2 7.2l2 2 3.6-4" class="icon-stroke" stroke="#3E7B27" stroke-width="1.5" />
+            <text x="22" y="11" font-size="11.5" font-weight="500" class="t-primary">保存笔记与工作区快照</text>
+            <text x="268" y="11" font-size="10.5" class="t-green" text-anchor="end">已完成</text>
+          </g>
+          <!-- Step 2 -->
+          <g transform="translate(12 50)">
+            <circle cx="7" cy="7" r="6.5" fill="#DCE9D5" />
+            <path d="M4.2 7.2l2 2 3.6-4" class="icon-stroke" stroke="#3E7B27" stroke-width="1.5" />
+            <text x="22" y="11" font-size="11.5" font-weight="500" class="t-primary">断开远端 SSH 会话与转发</text>
+            <text x="268" y="11" font-size="10.5" class="t-green" text-anchor="end">已完成</text>
+          </g>
+          <!-- Step 3 -->
+          <g transform="translate(12 88)">
+            <circle cx="7" cy="7" r="5.8" fill="none" stroke="#DCE9D5" stroke-width="1.8" />
+            <path d="M7 1.2 A5.8 5.8 0 0 1 12.6 8.5" fill="none" stroke="#3E7B27" stroke-width="1.8" stroke-linecap="round" />
+            <text x="22" y="11" font-size="11.5" font-weight="500" class="t-primary">等待文件传输收尾与释放句柄</text>
+            <text x="268" y="11" font-size="10.5" class="t-secondary" text-anchor="end">进行中</text>
+          </g>
+        </g>
+        <!-- Footer -->
+        <text x="16" y="230" font-size="10.5" class="t-muted">不会强制结束进程</text>
+        <g transform="translate(232 212)">
+          <rect width="76" height="28" rx="7" fill="#E6EBE0" />
+          <text x="38" y="18" class="btn-sec-text">取消退出</text>
+        </g>
+      </g>
+    </g>
+    <rect width="356" height="364" rx="10" fill="none" stroke="#000000" stroke-opacity="0.08" stroke-width="1" />
+  </g>
+
+  <!-- Panel 6: Quit Blocked -->
+  <g id="panel_quit_blocked" transform="translate(808 360)">
+    <g clip-path="url(#clip-row2)">
+      <use href="#quit-backdrop" />
+      <g id="quit_blocked_card" transform="translate(16 74)">
+        <rect width="324" height="216" rx="14" fill="#FFFFFF" fill-opacity="0.97" stroke="#E8D8B8" stroke-width="1" filter="url(#dialog-shadow)" />
+        <!-- Header -->
+        <g transform="translate(16 18)">
+          <rect width="28" height="28" rx="8" fill="#FBF3E6" />
+          <g transform="translate(7 7)" class="icon-stroke" stroke="#B56812" stroke-width="1.5">
+            <path d="M7 1.8l5.8 10.2H1.2z" />
+            <path d="M7 5.6v3M7 10.4v.1" />
+          </g>
+          <text x="38" y="19" font-size="13.5" font-weight="600" class="t-primary">部分后台任务尚未释放</text>
+        </g>
+        <!-- Body -->
+        <text x="16" y="66" font-size="11" class="t-secondary">以下任务等待超过 5 秒，应用尚未退出：</text>
+        <!-- Blocker card -->
+        <g transform="translate(16 80)">
+          <rect width="292" height="62" rx="8" fill="#FBF3E6" stroke="#EFE5D3" stroke-width="1" />
+          <text x="12" y="25" font-size="11.5" font-weight="500" class="t-primary">release.tar.gz（SFTP 上传）</text>
+          <text x="12" y="46" font-size="10.5" class="t-amber">等待远端连接关闭确认 · 已耗时 6 秒</text>
+        </g>
+        <!-- Footer -->
+        <g transform="translate(16 168)">
+          <rect width="72" height="28" rx="7" fill="#E6EBE0" />
+          <text x="36" y="18" class="btn-sec-text">继续等待</text>
+        </g>
+        <g transform="translate(154 168)">
+          <rect width="72" height="28" rx="7" fill="#E6EBE0" />
+          <text x="36" y="18" class="btn-sec-text">取消退出</text>
+        </g>
+        <g transform="translate(234 168)">
+          <rect width="74" height="28" rx="7" fill="#E0443E" filter="url(#danger-btn-shadow)" />
+          <text x="37" y="18" class="btn-pri-text">强制退出</text>
+        </g>
+      </g>
+    </g>
+    <rect width="356" height="364" rx="10" fill="none" stroke="#000000" stroke-opacity="0.08" stroke-width="1" />
+  </g>
+</svg>

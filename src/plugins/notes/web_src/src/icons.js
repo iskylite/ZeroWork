@@ -16,6 +16,7 @@ export const ICONS = {
   more: '<circle cx="3.5" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="12.5" cy="8" r="1" fill="currentColor" stroke="none"/>',
   settings: '<circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.5M8 12.7v1.5M1.8 8h1.5M12.7 8h1.5M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1"/>',
   toc: '<line x1="2.5" y1="4" x2="13.5" y2="4"/><line x1="5" y1="8" x2="13.5" y2="8"/><line x1="5" y1="12" x2="11.5" y2="12"/>',
+  history: '<path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9L2.5 5.6"/><polyline points="2.5 2.5 2.5 5.6 5.6 5.6"/><polyline points="8 5 8 8.2 10.2 9.4"/>',
   pin: '<path d="M9.8 2.4l3.8 3.8-1.4 1.4-1.2-.4-2.8 2.8.4 1.6-1.2 1.2-2.2-2.2-2.8 2.8M4.8 9.2l-2.2-2.2 1.2-1.2 1.6.4 2.8-2.8-.4-1.2z"/>',
   pinOff: '<path d="M9.8 2.4l3.8 3.8-1.4 1.4-1.2-.4-1.5 1.5M6.2 11.4l-1.4 1.4-2.2-2.2 1.4-1.4M2.5 2.5l11 11"/>',
   externalLink: '<path d="M9.5 2.5h4v4"/><line x1="8" y1="8" x2="13.5" y2="2.5"/><path d="M12.5 9v3a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 12V5A1.5 1.5 0 0 1 4 3.5h3"/>',

@@ -50,7 +50,7 @@ const css =
     "pre{overflow:auto;background:#edf3f8;padding:.85em 1em;border-radius:.55em;white-space:pre-wrap}" ++
     "pre code{padding:0;background:transparent}li>p:first-child{margin-top:0}" ++
     ".table-scroll{overflow:auto}table{border-collapse:collapse;min-inline-size:55%;margin:.8em 0}" ++
-    "th,td{border:1px solid #b9c9dc;padding:.35em .65em;text-align:start}th{background:#edf3f8}" ++
+    "th,td{border:1px solid #b9c9dc;padding:.35em .65em;text-align:start;vertical-align:middle}th{background:#edf3f8}" ++
     ".center{text-align:center}.right{text-align:right}.left{text-align:left}" ++
     "img{max-inline-size:100%;height:auto}.task{accent-color:#1659b1;margin-inline-end:.44em}" ++
     ".task+p{display:inline}.math-block{overflow-x:auto;margin:.8em 0;padding:.25em 0}" ++
@@ -631,6 +631,7 @@ test "notes HTML export uses semantic AST, exact code and unique headings" {
     try includes(result.bytes, "<li value=\"8\"><p>保留断号</p>");
     try includes(result.bytes, " disabled checked>");
     try includes(result.bytes, "<ul>");
+    try includes(result.bytes, "th,td{border:1px solid #b9c9dc;padding:.35em .65em;text-align:start;vertical-align:middle}");
     try includes(result.bytes, "<thead>\n<tr>");
     try includes(result.bytes, "<th scope=\"col\" class=\"right\">值</th>");
     try includes(result.bytes, "<tbody>\n<tr><td>name</td><td class=\"right\">42</td>");

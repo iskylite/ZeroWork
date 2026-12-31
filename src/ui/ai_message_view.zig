@@ -360,7 +360,7 @@ fn appendTable(cx: *ui.Cx, scope: *ui.Scope, parent: *ui.Node, lines: []const []
     scroll.content.setStyleInline(cx.allocator, .{ .width = .{ .px = @as(f32, @floatFromInt(columns)) * column_width }, .direction = .column, .flex_shrink = 0 });
     for (lines, 0..) |line, index| {
         if (index == 1) continue;
-        const row = try ui.box(cx, .{ .width = .fill(), .min_height = 34, .direction = .row, .flex_shrink = 0 }, .{});
+        const row = try ui.box(cx, .{ .width = .fill(), .min_height = 34, .direction = .row, .align_items = .stretch, .flex_shrink = 0 }, .{});
         const cells = try tableCells(cx.allocator, line);
         defer cx.allocator.free(cells);
         for (0..columns) |column| {

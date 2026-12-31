@@ -206,6 +206,7 @@ pub fn tableCell(width: f32, is_header: bool, first_column: bool) ui.BoxStyle {
         .border = .{ .width = 1, .color = theme.current().fg_3.withAlpha(255) },
         .border_top_width = if (is_header) 1 else 0,
         .border_left_width = if (first_column) 1 else 0,
+        .justify = .center,
         .background = if (is_header) theme.current().well else ui.Color.TRANSPARENT,
         .overflow = .hidden,
         .flex_shrink = 0,

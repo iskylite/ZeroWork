@@ -12,10 +12,12 @@ const CancelToken = @import("../../ai/provider.zig").CancelToken;
 
 const library_file = "library.json";
 const documents_dir = "documents";
+const versions_dir = "versions";
 const private_dir: Dir.Permissions = @fromBackingInt(0o700);
 const private_file: std.Io.File.Permissions = @fromBackingInt(0o600);
 const max_library_bytes = 1024 * 1024;
 pub const max_note_bytes = 8 * 1024 * 1024;
+const max_version_bytes = max_note_bytes + 64 * 1024;
 
 pub const Visibility = enum { active, include_deleted };
 
@@ -685,6 +687,206 @@ pub const Store = struct {
         return ids;
     }
 
+    pub const NoteVersionSummary = struct {
+        id: [32]u8,
+        version_number: u64,
+        label: []u8,
+        auto_backup: bool,
+        source_revision: u64,
+        title: []u8,
+        created_at: i64,
+        body_bytes: usize,
+
+        pub fn deinit(self: NoteVersionSummary, a: Allocator) void {
+            a.free(self.label);
+            a.free(self.title);
+        }
+    };
+
+    pub fn archiveNoteVersion(self: *Store, a: Allocator, key: model.NoteKey, raw_label: []const u8, auto_backup: bool) !NoteVersionSummary {
+        if (local_files.isLocalLibrary(key.library_id)) return error.UnsupportedLibrary;
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        const lib_dir = try self.openLibrary(key.library_id);
+        defer lib_dir.close(self.io);
+        const library = try self.readLibrary(self.allocator, lib_dir, key.library_id);
+        defer library.deinit();
+        if (library.value.deleted_at != null) return error.Unavailable;
+        const documents = try self.openDocuments(lib_dir, false);
+        defer documents.close(self.io);
+        const note = try self.readNote(self.allocator, documents, key.note_id, library.value);
+        defer note.deinit();
+        if (!note.value.visible(library.value)) return error.Unavailable;
+
+        const versions_root = try ensureDir(self.io, lib_dir, versions_dir, false);
+        defer versions_root.close(self.io);
+        const note_comp = idComponent(key.note_id);
+        const note_versions_dir = try ensureDir(self.io, versions_root, &note_comp, true);
+        defer note_versions_dir.close(self.io);
+
+        var count: usize = 0;
+        var max_num: u64 = 0;
+        var entries = note_versions_dir.iterate();
+        while (try entries.next(self.io)) |entry| {
+            if (!entryVersionId(entry.name)) continue;
+            count += 1;
+            const rec = self.readVersionRecord(self.allocator, note_versions_dir, entry.name, key) catch continue;
+            defer rec.deinit();
+            if (rec.value.version_number > max_num) max_num = rec.value.version_number;
+        }
+        if (count >= model.max_versions_per_note) return error.VersionLimitReached;
+        const next_num: u64 = if (max_num == 0) 1 else try identity.advance(max_num);
+
+        var default_label_buf: [32]u8 = undefined;
+        const clean_label = model.normalizeName(raw_label, model.max_version_label) catch |err| switch (err) {
+            error.NameTooLong => blk: {
+                const trimmed_src = std.mem.trim(u8, raw_label, " \t\r\n");
+                var iter = (std.unicode.Utf8View.init(trimmed_src) catch break :blk try std.fmt.bufPrint(&default_label_buf, "V{d}", .{next_num})).iterator();
+                var chars: usize = 0;
+                var end: usize = 0;
+                while (iter.nextCodepointSlice()) |_| {
+                    if (chars >= model.max_version_label) break;
+                    chars += 1;
+                    end = iter.i;
+                }
+                break :blk model.normalizeName(trimmed_src[0..end], model.max_version_label) catch try std.fmt.bufPrint(&default_label_buf, "V{d}", .{next_num});
+            },
+            else => try std.fmt.bufPrint(&default_label_buf, "V{d}", .{next_num}),
+        };
+
+        const ver_id = idComponent(model.NoteId.generate());
+        const filename = ver_id ++ ".json".*;
+        const created_at = self.now();
+        const version: model.NoteVersion = .{
+            .id = &ver_id,
+            .note_id = key.note_id,
+            .library_id = key.library_id,
+            .version_number = next_num,
+            .label = clean_label,
+            .auto_backup = auto_backup,
+            .source_revision = note.value.revision,
+            .title = note.value.title,
+            .body_md = note.value.body_md,
+            .created_at = created_at,
+        };
+        try version.validate(key);
+        try self.writeRecord(note_versions_dir, &filename, version, max_version_bytes, false);
+
+        const label_dup = try a.dupe(u8, clean_label);
+        errdefer a.free(label_dup);
+        const title_dup = try a.dupe(u8, note.value.title);
+        return .{
+            .id = ver_id,
+            .version_number = next_num,
+            .label = label_dup,
+            .auto_backup = auto_backup,
+            .source_revision = note.value.revision,
+            .title = title_dup,
+            .created_at = created_at,
+            .body_bytes = note.value.body_md.len,
+        };
+    }
+
+    pub fn listNoteVersions(self: *Store, a: Allocator, key: model.NoteKey) ![]NoteVersionSummary {
+        if (local_files.isLocalLibrary(key.library_id)) return error.UnsupportedLibrary;
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        const lib_dir = try self.openLibrary(key.library_id);
+        defer lib_dir.close(self.io);
+        const versions_root = lib_dir.openDir(self.io, versions_dir, .{ .follow_symlinks = false }) catch |err| switch (err) {
+            error.FileNotFound => return try a.alloc(NoteVersionSummary, 0),
+            else => return err,
+        };
+        defer versions_root.close(self.io);
+        const note_comp = idComponent(key.note_id);
+        const note_versions_dir = versions_root.openDir(self.io, &note_comp, .{ .follow_symlinks = false, .iterate = true }) catch |err| switch (err) {
+            error.FileNotFound => return try a.alloc(NoteVersionSummary, 0),
+            else => return err,
+        };
+        defer note_versions_dir.close(self.io);
+
+        var items: std.ArrayList(NoteVersionSummary) = .empty;
+        errdefer {
+            for (items.items) |it| it.deinit(a);
+            items.deinit(a);
+        }
+        var entries = note_versions_dir.iterate();
+        while (try entries.next(self.io)) |entry| {
+            if (!entryVersionId(entry.name)) continue;
+            const rec = self.readVersionRecord(self.allocator, note_versions_dir, entry.name, key) catch continue;
+            defer rec.deinit();
+            var id_buf: [32]u8 = undefined;
+            @memcpy(&id_buf, rec.value.id[0..32]);
+            const label_dup = try a.dupe(u8, rec.value.label);
+            errdefer a.free(label_dup);
+            const title_dup = try a.dupe(u8, rec.value.title);
+            errdefer a.free(title_dup);
+            try items.append(a, .{
+                .id = id_buf,
+                .version_number = rec.value.version_number,
+                .label = label_dup,
+                .auto_backup = rec.value.auto_backup,
+                .source_revision = rec.value.source_revision,
+                .title = title_dup,
+                .created_at = rec.value.created_at,
+                .body_bytes = rec.value.body_md.len,
+            });
+        }
+        std.mem.sort(NoteVersionSummary, items.items, {}, struct {
+            fn less(_: void, lhs: NoteVersionSummary, rhs: NoteVersionSummary) bool {
+                if (lhs.version_number != rhs.version_number) return lhs.version_number > rhs.version_number;
+                return lhs.created_at > rhs.created_at;
+            }
+        }.less);
+        return items.toOwnedSlice(a);
+    }
+
+    pub fn loadNoteVersion(self: *Store, a: Allocator, key: model.NoteKey, version_id: []const u8) !std.json.Parsed(model.NoteVersion) {
+        if (local_files.isLocalLibrary(key.library_id)) return error.UnsupportedLibrary;
+        if (!model.validVersionId(version_id)) return error.InvalidVersionId;
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        const lib_dir = try self.openLibrary(key.library_id);
+        defer lib_dir.close(self.io);
+        const versions_root = try lib_dir.openDir(self.io, versions_dir, .{ .follow_symlinks = false });
+        defer versions_root.close(self.io);
+        const note_comp = idComponent(key.note_id);
+        const note_versions_dir = try versions_root.openDir(self.io, &note_comp, .{ .follow_symlinks = false });
+        defer note_versions_dir.close(self.io);
+        var filename: [37]u8 = undefined;
+        @memcpy(filename[0..32], version_id);
+        @memcpy(filename[32..37], ".json");
+        const rec = try self.readVersionRecord(a, note_versions_dir, &filename, key);
+        errdefer rec.deinit();
+        if (!std.mem.eql(u8, rec.value.id, version_id)) return error.InvalidVersionId;
+        return rec;
+    }
+
+    pub fn deleteNoteVersion(self: *Store, key: model.NoteKey, version_id: []const u8) !void {
+        if (local_files.isLocalLibrary(key.library_id)) return error.UnsupportedLibrary;
+        if (!model.validVersionId(version_id)) return error.InvalidVersionId;
+        try self.mutex.lock(self.io);
+        defer self.mutex.unlock(self.io);
+        const lib_dir = try self.openLibrary(key.library_id);
+        defer lib_dir.close(self.io);
+        const versions_root = try lib_dir.openDir(self.io, versions_dir, .{ .follow_symlinks = false });
+        defer versions_root.close(self.io);
+        const note_comp = idComponent(key.note_id);
+        const note_versions_dir = try versions_root.openDir(self.io, &note_comp, .{ .follow_symlinks = false });
+        defer note_versions_dir.close(self.io);
+        var filename: [37]u8 = undefined;
+        @memcpy(filename[0..32], version_id);
+        @memcpy(filename[32..37], ".json");
+        try note_versions_dir.deleteFile(self.io, &filename);
+    }
+
+    fn readVersionRecord(self: *Store, a: Allocator, directory: Dir, filename: []const u8, key: model.NoteKey) !std.json.Parsed(model.NoteVersion) {
+        const record = try self.readRecord(model.NoteVersion, a, directory, filename, max_version_bytes);
+        errdefer record.deinit();
+        try record.value.validate(key);
+        return record;
+    }
+
     pub fn changeNote(self: *Store, key: model.NoteKey, expected_revision: u64, change: NoteChange) !u64 {
         return (try self.commitNote(key, expected_revision, change)).revision;
     }
@@ -1266,4 +1468,9 @@ fn entryNoteId(name: []const u8) ?model.NoteId {
     const id = model.NoteId.parse(name[0 .. name.len - ".json".len]) catch return null;
     if (!std.mem.eql(u8, &noteFilename(id), name)) return null;
     return id;
+}
+
+fn entryVersionId(name: []const u8) bool {
+    if (name.len != 37 or !std.mem.endsWith(u8, name, ".json")) return false;
+    return model.validVersionId(name[0..32]);
 }

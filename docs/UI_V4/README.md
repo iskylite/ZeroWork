@@ -1,6 +1,6 @@
 # UI_V4 · 设计总览与索引
 
-本目录采用**平铺结构**，统一存放全部可编辑 `.svg` 设计稿与配套 `.md` 规范（共 **10 份总稿 + 10 份文档 = 20 个文件**，无子目录、无独立的根目录 `design/`）。所有逻辑单位均为点（pt），且已对齐 ZeroWork 0.9.1 现行落地实现与后续迭代设计。
+本目录采用**平铺结构**，统一存放全部可编辑 `.svg` 设计稿与配套 `.md` 规范（共 **11 份总稿 + 11 份文档 = 22 个文件**，无子目录、无独立的根目录 `design/`）。所有逻辑单位均为点（pt），且已对齐 ZeroWork 0.9.1 现行落地实现与后续迭代设计。
 
 ## 设计总稿与配套规范
 
@@ -14,6 +14,7 @@
 | [ai.svg](ai.svg) | `3416 × 3046` · 附加式 AI 助手（右侧停靠双卡、窄窗待审批）、Swarm/Boost 编排、本地工作区、技能选择器、沙箱与 MCP（23 张） | [ai.md](ai.md) |
 | [kvm.svg](kvm.svg) | `2200 × 576` · BMC iKVM 工具栏响应式布局与控制台界面（2 张，保留黑色视频画面） | [standards.md](standards.md) |
 | [transfers-notifications.svg](transfers-notifications.svg) | `1722 × 396` · 传输进度条、命令失败倒计时与多行粘贴确认（3 张） | [transfers-notifications.md](transfers-notifications.md) |
+| [export-quit-bubbles.svg](export-quit-bubbles.svg) | `1200 × 760` · 笔记导出专用气泡（进行中 / 已完成 / 失败）与程序退出专用气泡（确认 / 进度 / 释放受阻）（6 张） | [export-quit-bubbles.md](export-quit-bubbles.md) |
 | [overlays.svg](overlays.svg) | `3544 × 5756` · 工作区菜单、工具栏、广播、快速连接、主机确认、认证与传输冲突弹窗（20 张） | [standards.md](standards.md#遮罩范围审查) |
 | [builtin-commands.svg](builtin-commands.svg) | `2352 × 2088` · 终端内容页内置指令体系：`@` 分组面板、中文模糊搜索、行内着色与校验、四类参数浮层、内嵌执行卡片、交互式 `@help` 速查与 `⌘K`/窄分栏响应（6 张） | [builtin-commands.md](builtin-commands.md) |
 

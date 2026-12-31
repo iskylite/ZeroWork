@@ -95,6 +95,7 @@ const dom = {
   btnFind: document.getElementById("zw-btn-find"),
   btnLock: document.getElementById("zw-btn-lock"),
   btnToc: document.getElementById("zw-btn-toc"),
+  btnVersions: document.getElementById("zw-btn-versions"),
   btnMore: document.getElementById("zw-btn-more"),
   btnImportLib: document.getElementById("zw-btn-import-lib"),
   btnOpenTab: document.getElementById("zw-btn-open-tab"),
@@ -142,6 +143,17 @@ const dom = {
   tocPin: document.getElementById("zw-toc-pin"),
   tocClose: document.getElementById("zw-toc-close"),
   tocList: document.getElementById("zw-toc-list"),
+
+  versionDrawer: document.getElementById("zw-version-drawer"),
+  versionArchiveBtn: document.getElementById("zw-version-archive-btn"),
+  versionClose: document.getElementById("zw-version-close"),
+  versionList: document.getElementById("zw-version-list"),
+  versionPreview: document.getElementById("zw-version-preview"),
+  versionBack: document.getElementById("zw-version-back"),
+  versionSwitch: document.getElementById("zw-version-switch"),
+  versionPreviewMeta: document.getElementById("zw-version-preview-meta"),
+  versionPreviewTitle: document.getElementById("zw-version-preview-title"),
+  versionPreviewBody: document.getElementById("zw-version-preview-body"),
 
   docFooterPill: document.getElementById("zw-doc-footer-pill"),
   docFooterWords: document.getElementById("zw-doc-footer-words"),
@@ -297,6 +309,7 @@ function initStaticIcons() {
   setIcon(dom.btnFind, "search", 14);
   setIcon(dom.btnLock, "unlock", 14);
   setIcon(dom.btnToc, "toc", 15);
+  if (dom.btnVersions) setIcon(dom.btnVersions, "history", 15);
   setIcon(dom.btnMore, "more", 15);
   if (dom.btnOpenTab) setIcon(dom.btnOpenTab, "externalLink", 14);
   if (dom.btnCloseFloat) setIcon(dom.btnCloseFloat, "close", 14);
@@ -898,6 +911,7 @@ function updateTopbarState() {
   setIcon(dom.btnLock, state.readOnly ? "lock" : "unlock", 14);
   dom.btnLock.setAttribute("data-active", state.readOnly ? "true" : "false");
   dom.btnToc.disabled = !state.hasNote;
+  if (dom.btnVersions) dom.btnVersions.disabled = !state.hasNote || state.docKind !== "note";
   dom.btnMore.disabled = !state.hasNote;
   dom.docTitle.readOnly = !state.hasNote || state.readOnly || isLocalDoc();
   dom.docTitle.title = isLocalDoc() && state.filePath ? state.filePath : "";
@@ -2462,6 +2476,115 @@ function estimateBlockCount(markdown) {
   return blocks;
 }
 
+function el(tag, cls, text) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text !== undefined) n.textContent = text;
+  return n;
+}
+
+function formatVersionTime(ms) {
+  if (!Number.isFinite(ms) || ms <= 0) return "";
+  const d = new Date(ms);
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function formatVersionBytes(b) {
+  const n = +b || 0;
+  return n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(2)} MB`;
+}
+
+function openVersionDrawer() {
+  if (!dom.versionDrawer || !state.hasNote || state.docKind !== "note") return;
+  dom.versionDrawer.hidden = false;
+  dom.btnVersions?.setAttribute("data-active", "true");
+  state.previewVersionId = null;
+  if (dom.versionPreview) dom.versionPreview.hidden = true;
+  if (dom.versionList) dom.versionList.hidden = false;
+  postHost({ type: "list_note_versions" });
+}
+
+function closeVersionDrawer() {
+  if (dom.versionDrawer) dom.versionDrawer.hidden = true;
+  dom.btnVersions?.setAttribute("data-active", "false");
+  state.previewVersionId = null;
+}
+
+function promptArchiveVersion() {
+  if (!state.hasNote || state.docKind !== "note") return;
+  let inp;
+  openPopoverAt("存档当前版本", dom.btnVersions || dom.btnMore, (body) => {
+    inp = el("input", "zw-field-input");
+    inp.type = "text";
+    inp.placeholder = "版本说明（留空自动命名）";
+    inp.onkeydown = (ev) => {
+      if (ev.key === "Enter") { ev.preventDefault(); state.popoverAction?.(); }
+      else if (ev.key === "Escape") { ev.preventDefault(); closePopover(); }
+    };
+    body.appendChild(inp);
+    setTimeout(() => inp.focus(), 10);
+  }, () => {
+    const label = inp ? inp.value.trim() : "";
+    closePopover();
+    flushShadowDraftNow();
+    postHost({ type: "archive_note_version", label });
+  }, "存档");
+}
+
+function renderNoteVersions(versions) {
+  const list = dom.versionList;
+  if (!list) return;
+  list.innerHTML = "";
+  if (!versions.length) {
+    list.appendChild(el("div", "zw-version-empty", "暂无存档版本，点击右上角「存档当前版本」创建快照。"));
+    return;
+  }
+  const ro = state.readOnly;
+  const btn = (txt, cls, fn, dis) => {
+    const b = el("button", "zw-version-action-btn" + (cls ? " " + cls : ""), txt);
+    b.type = "button";
+    b.disabled = !!dis;
+    b.onclick = fn;
+    return b;
+  };
+  for (const v of versions) {
+    const card = el("div", "zw-version-item");
+    const top = el("div", "zw-version-item-top");
+    top.appendChild(el("span", "zw-version-badge", `V${v.version_number}`));
+    if (v.auto_backup) top.appendChild(el("span", "zw-version-badge zw-version-badge-auto", "自动备份"));
+    const lbl = el("span", "zw-version-label", v.label || `V${v.version_number}`);
+    lbl.title = lbl.textContent;
+    top.appendChild(lbl);
+    card.appendChild(top);
+    card.appendChild(el("div", "zw-version-meta", [formatVersionTime(v.created_at), formatVersionBytes(v.body_bytes), v.title].filter(Boolean).join(" · ")));
+    const acts = el("div", "zw-version-actions");
+    acts.append(
+      btn("预览", "", () => postHost({ type: "load_note_version", version_id: v.id })),
+      btn("切换", "zw-version-action-primary", () => {
+        if (ro) return showToast("只读笔记无法切换版本，请先解锁", true);
+        flushShadowDraftNow();
+        postHost({ type: "switch_note_version", version_id: v.id });
+        closeVersionDrawer();
+      }, ro),
+      btn("删除", "zw-version-action-danger", () => postHost({ type: "delete_note_version", version_id: v.id }))
+    );
+    card.appendChild(acts);
+    list.appendChild(card);
+  }
+}
+
+function showVersionPreview(v) {
+  if (!dom.versionPreview || !dom.versionList) return;
+  state.previewVersionId = v.id;
+  if (dom.versionPreviewMeta) dom.versionPreviewMeta.textContent = [`V${v.version_number}`, v.label, v.auto_backup && "自动备份", formatVersionTime(v.created_at)].filter(Boolean).join(" · ");
+  if (dom.versionPreviewTitle) dom.versionPreviewTitle.textContent = v.title || "";
+  if (dom.versionPreviewBody) dom.versionPreviewBody.textContent = v.body_md || "";
+  if (dom.versionSwitch) dom.versionSwitch.disabled = state.readOnly;
+  dom.versionList.hidden = true;
+  dom.versionPreview.hidden = false;
+}
+
 async function handleLoadDocument(msg) {
   const gen = ++state.loadGeneration;
   flushPendingTitleNow();
@@ -2491,6 +2614,9 @@ async function handleLoadDocument(msg) {
   const prevNoteKey = state.noteKey;
   const prevMode = state.mode;
   const nextNoteKey = msg.note_key || "";
+  if (nextNoteKey !== state.noteKey && typeof closeVersionDrawer === "function") {
+    closeVersionDrawer();
+  }
   const shouldAnimate =
     !state.sidebarOnly &&
     state.hasCompletedFirstLoad &&
@@ -2902,6 +3028,39 @@ function bindEvents() {
     }
   });
 
+  if (dom.btnVersions) {
+    dom.btnVersions.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (!state.hasNote || state.docKind !== "note") return;
+      if (dom.versionDrawer && !dom.versionDrawer.hidden) {
+        closeVersionDrawer();
+      } else {
+        openVersionDrawer();
+      }
+    });
+  }
+  if (dom.versionClose) dom.versionClose.addEventListener("click", () => closeVersionDrawer());
+  if (dom.versionArchiveBtn) dom.versionArchiveBtn.addEventListener("click", () => promptArchiveVersion());
+  if (dom.versionBack) {
+    dom.versionBack.addEventListener("click", () => {
+      state.previewVersionId = null;
+      if (dom.versionPreview) dom.versionPreview.hidden = true;
+      if (dom.versionList) dom.versionList.hidden = false;
+    });
+  }
+  if (dom.versionSwitch) {
+    dom.versionSwitch.addEventListener("click", () => {
+      if (!state.previewVersionId) return;
+      if (state.readOnly) {
+        showToast("只读笔记无法切换版本，请先解锁", true);
+        return;
+      }
+      flushShadowDraftNow();
+      postHost({ type: "switch_note_version", version_id: state.previewVersionId });
+      closeVersionDrawer();
+    });
+  }
+
   // Topbar controls
   dom.btnSidebar.addEventListener("mousedown", (e) => {
     if (e.button === 0) e.preventDefault();
@@ -3046,6 +3205,19 @@ function bindEvents() {
             showToast(changed ? "已清除正文中的章节编号" : "正文中没有可清除的章节编号");
           }
         }
+      ] : []),
+      ...(state.docKind === "note" && state.hasNote ? [
+        {
+          label: "存档当前版本…",
+          icon: "history",
+          onSelect: () => promptArchiveVersion()
+        },
+        {
+          label: "版本历史与切换…",
+          icon: "history",
+          onSelect: () => openVersionDrawer()
+        },
+        { sep: true }
       ] : []),
       {
         label: "笔记排版设置…",
@@ -3294,6 +3466,7 @@ function bindEvents() {
       if (state.blockHandle.menuOpen) { ev.preventDefault(); closeBlockMenu(); return; }
       if (state.slash.open) { ev.preventDefault(); closeSlashMenu(); return; }
       if (state.findOpen) { ev.preventDefault(); closeFindBar(); return; }
+      if (dom.versionDrawer && !dom.versionDrawer.hidden) { ev.preventDefault(); closeVersionDrawer(); return; }
       if (!dom.bubbleBar.hidden) { dom.bubbleBar.hidden = true; return; }
       if (state.sidebarOverlay && state.sidebarOpen) { setSidebarOpen(false, false); return; }
       if (state.floating && state.floatingSidebarOpen) {
@@ -3641,6 +3814,12 @@ window.__zwNotesDispatch = function (rawPayload) {
     }
     case "search_results":
       sidebar.setSearchResults(msg.query || "", msg.hits || []);
+      break;
+    case "note_versions":
+      renderNoteVersions(Array.isArray(msg.versions) ? msg.versions : []);
+      break;
+    case "note_version_preview":
+      if (msg.version) showVersionPreview(msg.version);
       break;
     case "toast":
       showToast(msg.message || "", !!msg.is_error);

@@ -26,6 +26,9 @@ const management = @import("editor_management.zig");
 const editor_images = @import("editor_images.zig");
 const editor_clipboard = @import("editor_clipboard.zig");
 const document_export = @import("document_export.zig");
+const ExportBubble = @import("../../ui/export_bubble.zig");
+const system_integration = @import("../../platform/system_integration.zig");
+const notification_host_mod = @import("../../host/notification_host.zig");
 const assets = @import("assets.zig");
 const frames = @import("../../host/frame_texture_sink.zig");
 const queries = @import("queries.zig");
@@ -407,6 +410,10 @@ const View = struct {
     image_picker: ?struct { sheet: FileSheet, lease: sessions.Lease } = null,
     export_picker: ?struct { sheet: FileSheet, snapshot: document_export.Snapshot, format: document_export.Format } = null,
     export_job: ?*document_export.Job = null,
+    export_bubble: ?*ExportBubble.View = null,
+    last_export_format: document_export.Format = .pdf,
+    last_export_target: ?model.NoteKey = null,
+    last_export_destination: ?[]u8 = null,
     export_button: *ui.Node = undefined,
     export_status: *ui.Node = undefined,
     import_notice: ?ImportNotice = null,
@@ -6099,6 +6106,103 @@ const View = struct {
         };
     }
 
+    fn setLastExportDestination(self: *View, path: []const u8) void {
+        if (self.last_export_destination) |old| self.cx.allocator.free(old);
+        self.last_export_destination = self.cx.allocator.dupe(u8, path) catch null;
+    }
+
+    fn ensureExportBubble(self: *View) ?*ExportBubble.View {
+        if (self.export_bubble) |existing| return existing;
+        const view = ExportBubble.View.mount(self.cx, self.scope, .{
+            .context = self,
+            .on_cancel = onCancelExport,
+            .on_open_file = onOpenExportedFile,
+            .on_reveal_in_finder = onRevealExportedFile,
+            .on_choose_location = onChooseExportLocation,
+            .on_retry = onRetryExport,
+            .on_dismiss = onDismissExportBubble,
+        }) catch return null;
+        self.export_bubble = view;
+        return view;
+    }
+
+    fn onCancelExport(raw: *anyopaque) void {
+        const self: *View = @ptrCast(@alignCast(raw));
+        if (self.export_job) |job| job.cancel.cancel();
+        if (self.export_bubble) |bubble| bubble.hide();
+        self.redraw();
+    }
+
+    fn onOpenExportedFile(raw: *anyopaque, path: []const u8) void {
+        const self: *View = @ptrCast(@alignCast(raw));
+        _ = system_integration.openFile(path);
+        if (self.export_bubble) |bubble| bubble.hide();
+    }
+
+    fn onRevealExportedFile(_: *anyopaque, path: []const u8) void {
+        _ = system_integration.revealInFinder(path);
+    }
+
+    fn onChooseExportLocation(raw: *anyopaque) void {
+        const self: *View = @ptrCast(@alignCast(raw));
+        if (self.export_bubble) |bubble| bubble.hide();
+        self.chooseExportTarget(self.last_export_format, self.last_export_target) catch |err| {
+            self.publishExportError(err);
+        };
+    }
+
+    fn onRetryExport(raw: *anyopaque) void {
+        const self: *View = @ptrCast(@alignCast(raw));
+        const dest = self.last_export_destination orelse {
+            onChooseExportLocation(raw);
+            return;
+        };
+        const snapshot = self.captureDocumentExportTarget(self.last_export_target) catch |err| {
+            self.publishExportError(err);
+            return;
+        };
+        self.acceptExportSelection(snapshot, self.last_export_format, dest) catch |err| {
+            self.publishExportError(err);
+        };
+    }
+
+    fn onDismissExportBubble(_: *anyopaque) void {}
+
+    fn exportStageText(stage_raw: u8, format: document_export.Format) []const u8 {
+        const stage = std.enums.fromInt(document_export.Stage, stage_raw) orelse .preparing;
+        return switch (stage) {
+            .preparing => "正在校验目标位置…",
+            .rendering => switch (format) {
+                .pdf => "正在排版公式与页面…",
+                .html => "正在生成 HTML 与内嵌资源…",
+                .markdown => "正在整理 Markdown 原文…",
+            },
+            .writing => "正在写入文件…",
+            .done => "已完成",
+        };
+    }
+
+    fn formatExportMeta(result: document_export.Completion, path: []const u8, buf: []u8) []const u8 {
+        var size_buf: [32]u8 = undefined;
+        const size_str = if (result.bytes_written >= 1024 * 1024)
+            std.fmt.bufPrint(&size_buf, "{d:.1} MB", .{@as(f64, @floatFromInt(result.bytes_written)) / (1024.0 * 1024.0)}) catch ""
+        else if (result.bytes_written >= 1024)
+            std.fmt.bufPrint(&size_buf, "{d:.1} KB", .{@as(f64, @floatFromInt(result.bytes_written)) / 1024.0}) catch ""
+        else if (result.bytes_written > 0)
+            std.fmt.bufPrint(&size_buf, "{d} B", .{result.bytes_written}) catch ""
+        else
+            "";
+        const dir = std.fs.path.basename(std.fs.path.dirname(path) orelse "");
+        if (result.pages > 0 and size_str.len > 0 and dir.len > 0)
+            return std.fmt.bufPrint(buf, "{s} · 共 {d} 页 · {s}", .{ size_str, result.pages, dir }) catch size_str;
+        if (result.pages > 0 and size_str.len > 0)
+            return std.fmt.bufPrint(buf, "{s} · 共 {d} 页", .{ size_str, result.pages }) catch size_str;
+        if (size_str.len > 0 and dir.len > 0)
+            return std.fmt.bufPrint(buf, "{s} · {s}", .{ size_str, dir }) catch size_str;
+        if (size_str.len > 0) return size_str;
+        return dir;
+    }
+
     /// Consumes snapshot exactly once. Called only for a confirmed save
     /// result from the active Note, or a scoped synthetic test.
     fn acceptExportSelection(self: *View, snapshot: document_export.Snapshot, format: document_export.Format, chosen: []const u8) !void {
@@ -6110,13 +6214,21 @@ const View = struct {
             snapshot.deinit();
             return error.DocumentExportBusy;
         }
-        self.export_job = try document_export.Job.start(self.store, snapshot, format, chosen);
+        self.last_export_format = format;
+        self.last_export_target = snapshot.key;
+        self.setLastExportDestination(chosen);
+        const job = try document_export.Job.start(self.store, snapshot, format, chosen);
+        self.export_job = job;
         if (PluginWindowHost.forCx(self.cx) == null) {
             self.setExportStatus(switch (format) {
                 .html => "正在导出 HTML…",
                 .pdf => "正在导出 PDF…",
                 .markdown => "正在保存 Markdown…",
             });
+        } else if (self.ensureExportBubble()) |bubble| {
+            const name = std.fs.path.basename(chosen);
+            bubble.showProgress(format.label(), name, job.progress_percent.load(.acquire), exportStageText(job.stage.load(.acquire), format));
+            self.setExportStatus(null);
         }
         self.cx.scheduleRedrawAfterNs(50 * std.time.ns_per_ms);
     }
@@ -6162,23 +6274,53 @@ const View = struct {
             if (job.done.load(.acquire)) {
                 self.export_job = null;
                 defer job.deinit(false);
+                const use_bubble = PluginWindowHost.forCx(self.cx) != null and self.export_bubble != null;
                 if (job.result) |result| {
                     var buffer: [512]u8 = undefined;
                     const same_note = std.meta.eql(self.key, @as(?model.NoteKey, job.snapshot.key));
                     const message = exportFeedback(job.format, result, if (same_note) null else job.snapshot.title, &buffer);
-                    const severity: @import("../../host/notification_coordinator.zig").Severity = if (result.source_fallbacks > 0) .warning else .success;
-                    if (PluginWindowHost.publishNotice(self.cx, self.owner, message, job.snapshot.title, severity)) {
+                    if (use_bubble) {
+                        var meta_buf: [256]u8 = undefined;
+                        const file_name = std.fs.path.basename(job.destination);
+                        const meta_str = formatExportMeta(result, job.destination, &meta_buf);
+                        self.export_bubble.?.showDone(message, file_name, meta_str, result.source_fallbacks > 0, job.destination);
                         self.setExportStatus(null);
-                    } else |_| {
-                        self.setExportStatus(message);
+                    } else {
+                        const severity: @import("../../host/notification_coordinator.zig").Severity = if (result.source_fallbacks > 0) .warning else .success;
+                        if (PluginWindowHost.publishNotice(self.cx, self.owner, message, job.snapshot.title, severity)) {
+                            self.setExportStatus(null);
+                        } else |_| {
+                            self.setExportStatus(message);
+                        }
                     }
                 } else |err| {
                     self.setExportStatus(null);
-                    if (err != error.ExportCancelled) self.publishExportError(err);
+                    if (err == error.ExportCancelled) {
+                        if (self.export_bubble) |bubble| bubble.hide();
+                    } else if (use_bubble) {
+                        const file_name = std.fs.path.basename(job.destination);
+                        var title_buf: [64]u8 = undefined;
+                        const fail_title = std.fmt.bufPrint(&title_buf, "{s} 导出失败", .{job.format.label()}) catch "导出失败";
+                        self.export_bubble.?.showFailed(fail_title, file_name, errorText(err));
+                    } else {
+                        self.publishExportError(err);
+                    }
                 }
+            } else if (self.export_bubble) |bubble| {
+                const name = std.fs.path.basename(job.destination);
+                bubble.showProgress(job.format.label(), name, job.progress_percent.load(.acquire), exportStageText(job.stage.load(.acquire), job.format));
             }
         }
-        if (self.export_picker != null or self.export_job != null) self.cx.scheduleRedrawAfterNs(50 * std.time.ns_per_ms);
+        var counting = false;
+        if (self.export_bubble) |bubble| {
+            const now_ms = (notification_host_mod.localClock() catch notification_host_mod.notifications.Clock{ .local_minute = 0, .monotonic_ms = 0 }).monotonic_ms;
+            counting = bubble.tick(now_ms);
+        }
+        if (self.export_picker != null or self.export_job != null) {
+            self.cx.scheduleRedrawAfterNs(50 * std.time.ns_per_ms);
+        } else if (counting) {
+            self.cx.scheduleRedrawAfterNs(200 * std.time.ns_per_ms);
+        }
     }
 
     fn chooseImage(self: *View) void {
@@ -7281,6 +7423,14 @@ const View = struct {
         self.cancelExportPicker();
         if (self.export_job) |job| job.deinit(true);
         self.export_job = null;
+        if (self.export_bubble) |bubble| {
+            bubble.deinit();
+            self.export_bubble = null;
+        }
+        if (self.last_export_destination) |old| {
+            self.cx.allocator.free(old);
+            self.last_export_destination = null;
+        }
         self.cancelImagePoll();
         self.clearSyntax();
         self.cancelSaveTimer();
@@ -7862,6 +8012,52 @@ const View = struct {
         if (self.web_sidebar_editor) |sw| {
             if (self.floating_header != null and self.floating_sidebar_open) sw.sendRawJson(out.written()) catch {};
         }
+    }
+
+    fn pushWebNoteVersions(self: *View, key: model.NoteKey) void {
+        const web = self.web_editor orelse return;
+        if (local_files.isLocalLibrary(key.library_id)) return;
+        var arena = std.heap.ArenaAllocator.init(self.cx.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const versions = self.store.listNoteVersions(a, key) catch |err| {
+            self.postWebToast(@errorName(err), true);
+            return;
+        };
+        var out: std.Io.Writer.Allocating = .init(a);
+        defer out.deinit();
+        var jw: std.json.Stringify = .{ .writer = &out.writer };
+        const nh = std.fmt.bytesToHex(key.note_id.bytes, .lower);
+        jw.beginObject() catch return;
+        jw.objectField("type") catch return;
+        jw.write("note_versions") catch return;
+        jw.objectField("note_id") catch return;
+        jw.write(&nh) catch return;
+        jw.objectField("versions") catch return;
+        jw.beginArray() catch return;
+        for (versions) |v| {
+            jw.beginObject() catch return;
+            jw.objectField("id") catch return;
+            jw.write(&v.id) catch return;
+            jw.objectField("version_number") catch return;
+            jw.write(v.version_number) catch return;
+            jw.objectField("label") catch return;
+            jw.write(v.label) catch return;
+            jw.objectField("auto_backup") catch return;
+            jw.write(v.auto_backup) catch return;
+            jw.objectField("source_revision") catch return;
+            jw.write(v.source_revision) catch return;
+            jw.objectField("title") catch return;
+            jw.write(v.title) catch return;
+            jw.objectField("created_at") catch return;
+            jw.write(v.created_at) catch return;
+            jw.objectField("body_bytes") catch return;
+            jw.write(v.body_bytes) catch return;
+            jw.endObject() catch return;
+        }
+        jw.endArray() catch return;
+        jw.endObject() catch return;
+        web.sendRawJson(out.written()) catch {};
     }
 
     fn postWebToast(self: *View, message: []const u8, is_error: bool) void {
@@ -8672,6 +8868,166 @@ const View = struct {
             },
             .toggle_read_only => {
                 self.enqueue(.toggle_read_only);
+            },
+            .archive_note_version => |req| {
+                const lease = self.lease orelse {
+                    self.postWebToast("仅受管笔记支持版本存档", true);
+                    return;
+                };
+                if (local_files.isLocalLibrary(lease.key.library_id)) {
+                    self.postWebToast("仅受管笔记支持版本存档", true);
+                    return;
+                }
+                self.flushWebDraftSync();
+                self.settleSave() catch |err| {
+                    self.postWebToast(@errorName(err), true);
+                    return;
+                };
+                self.documents.flush(lease) catch |err| {
+                    self.postWebToast(@errorName(err), true);
+                    return;
+                };
+                const summary = self.store.archiveNoteVersion(self.cx.allocator, lease.key, req.label, false) catch |err| {
+                    const msg = if (err == error.VersionLimitReached)
+                        "该笔记已达存档上限（100 个），请先删除旧版本"
+                    else
+                        @errorName(err);
+                    self.postWebToast(msg, true);
+                    return;
+                };
+                defer summary.deinit(self.cx.allocator);
+                self.pushWebNoteVersions(lease.key);
+                const msg = std.fmt.allocPrint(self.cx.allocator, "已存档版本：{s}", .{summary.label}) catch "已存档版本";
+                defer if (!std.mem.eql(u8, msg, "已存档版本")) self.cx.allocator.free(msg);
+                self.postWebToast(msg, false);
+            },
+            .list_note_versions => {
+                const lease = self.lease orelse {
+                    self.postWebToast("仅受管笔记支持版本历史", true);
+                    return;
+                };
+                if (local_files.isLocalLibrary(lease.key.library_id)) {
+                    self.postWebToast("仅受管笔记支持版本历史", true);
+                    return;
+                }
+                self.pushWebNoteVersions(lease.key);
+            },
+            .load_note_version => |req| {
+                const lease = self.lease orelse return;
+                if (local_files.isLocalLibrary(lease.key.library_id)) return;
+                const web = self.web_editor orelse return;
+                const parsed = self.store.loadNoteVersion(self.cx.allocator, lease.key, req.version_id) catch |err| {
+                    self.postWebToast(@errorName(err), true);
+                    return;
+                };
+                defer parsed.deinit();
+                const v = parsed.value;
+                var arena = std.heap.ArenaAllocator.init(self.cx.allocator);
+                defer arena.deinit();
+                const a = arena.allocator();
+                var out: std.Io.Writer.Allocating = .init(a);
+                defer out.deinit();
+                var jw: std.json.Stringify = .{ .writer = &out.writer };
+                jw.beginObject() catch return;
+                jw.objectField("type") catch return;
+                jw.write("note_version_preview") catch return;
+                jw.objectField("version") catch return;
+                jw.beginObject() catch return;
+                jw.objectField("id") catch return;
+                jw.write(v.id) catch return;
+                jw.objectField("version_number") catch return;
+                jw.write(v.version_number) catch return;
+                jw.objectField("label") catch return;
+                jw.write(v.label) catch return;
+                jw.objectField("auto_backup") catch return;
+                jw.write(v.auto_backup) catch return;
+                jw.objectField("source_revision") catch return;
+                jw.write(v.source_revision) catch return;
+                jw.objectField("title") catch return;
+                jw.write(v.title) catch return;
+                jw.objectField("body_md") catch return;
+                jw.write(v.body_md) catch return;
+                jw.objectField("created_at") catch return;
+                jw.write(v.created_at) catch return;
+                jw.endObject() catch return;
+                jw.endObject() catch return;
+                web.sendRawJson(out.written()) catch {};
+            },
+            .switch_note_version => |req| {
+                const lease = self.lease orelse return;
+                if (local_files.isLocalLibrary(lease.key.library_id)) {
+                    self.postWebToast("仅受管笔记支持切换版本", true);
+                    return;
+                }
+                const st_before = self.documents.state(lease) catch |err| {
+                    self.postWebToast(@errorName(err), true);
+                    return;
+                };
+                if (st_before.read_only or self.reading_mode) {
+                    self.postWebToast("只读笔记无法切换版本，请先解锁", true);
+                    return;
+                }
+                self.flushWebDraftSync();
+                self.settleSave() catch |err| {
+                    self.postWebToast(@errorName(err), true);
+                    return;
+                };
+                self.documents.flush(lease) catch |err| {
+                    self.postWebToast(@errorName(err), true);
+                    return;
+                };
+                const parsed = self.store.loadNoteVersion(self.cx.allocator, lease.key, req.version_id) catch |err| {
+                    self.postWebToast(@errorName(err), true);
+                    return;
+                };
+                defer parsed.deinit();
+                const ver = parsed.value;
+                const snap = self.documents.snapshot(lease) catch |err| {
+                    self.postWebToast(@errorName(err), true);
+                    return;
+                };
+                const differs = !std.mem.eql(u8, snap.title, ver.title) or !std.mem.eql(u8, snap.body_md, ver.body_md);
+                if (differs) {
+                    if (self.store.archiveNoteVersion(self.cx.allocator, lease.key, "切换前自动备份", true)) |bak| {
+                        bak.deinit(self.cx.allocator);
+                    } else |err| {
+                        if (err != error.VersionLimitReached) {
+                            self.postWebToast(@errorName(err), true);
+                            return;
+                        }
+                    }
+                }
+                self.documents.edit(snap.stamp, .{ .title = ver.title, .body_md = ver.body_md }) catch |err| {
+                    self.postWebToast(@errorName(err), true);
+                    return;
+                };
+                self.documents.flush(lease) catch |err| {
+                    self.postWebToast(@errorName(err), true);
+                    return;
+                };
+                self.web_loaded_key = null;
+                self.web_loaded_generation = 0;
+                if (self.body_mode) |mode| {
+                    self.mountDocument(mode, ver.title, ver.body_md) catch {};
+                }
+                self.tree_dirty = true;
+                self.web_workspace_dirty = true;
+                self.pushWebWorkspaceState();
+                self.pushWebNoteVersions(lease.key);
+                const msg = std.fmt.allocPrint(self.cx.allocator, "已切换到版本：{s}", .{ver.label}) catch "已切换版本";
+                defer if (!std.mem.eql(u8, msg, "已切换版本")) self.cx.allocator.free(msg);
+                self.postWebToast(msg, false);
+                self.redraw();
+            },
+            .delete_note_version => |req| {
+                const lease = self.lease orelse return;
+                if (local_files.isLocalLibrary(lease.key.library_id)) return;
+                self.store.deleteNoteVersion(lease.key, req.version_id) catch |err| {
+                    self.postWebToast(@errorName(err), true);
+                    return;
+                };
+                self.pushWebNoteVersions(lease.key);
+                self.postWebToast("已删除存档版本", false);
             },
             .export_note => |req| {
                 const fmt: document_export.Format = if (std.mem.eql(u8, req.format, "html"))

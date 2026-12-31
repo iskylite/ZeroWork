@@ -680,3 +680,27 @@ test "connection progress surfaces use borderless tonal hierarchy without nested
     try std.testing.expectEqual(@as(f32, 0), f.view.state_badge.style.border.width);
     try std.testing.expectEqual(@as(f32, 0), f.view.header_indicator.style.border.width);
 }
+
+test "connection progress same attempt failure re-measures summary and repaints header icon" {
+    var f: Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    const hops = [_]P.Hop{ .{ .name = "ScaleX40-AI01", .host = "10.2.209.201", .user = "root" }, .{ .name = "ScaleX640-508-LB-53", .host = "172.20.2.53", .user = "root" } };
+    f.journal.record(.{ .attempt = 1, .timestamp_ns = 0, .hop = 0, .hop_count = 2, .host = "10.2.209.201", .port = 22, .phase = .ready, .status = .succeeded });
+    try f.show(f.snapshot(&hops));
+    _ = f.cx.render();
+    f.journal.record(.{ .attempt = 1, .timestamp_ns = 1, .hop = 1, .hop_count = 2, .host = "172.20.2.53", .port = 22, .phase = .tunnel, .status = .failed, .failure = error.OpenDirectTcpipFailed });
+    var s = f.snapshot(&hops);
+    s.state = .failed;
+    s.cleanup = .released;
+    s.failure = .{ .hop = 1, .phase = .tunnel, .reason = P.failureText(error.OpenDirectTcpipFailed) };
+    try f.show(s);
+    try std.testing.expect(f.view.refresh_layout_pending);
+    _ = f.cx.render();
+    _ = f.cx.render();
+    try std.testing.expectEqualStrings("隧道建立失败", f.view.summary_title.getText().?.content);
+    const box = f.view.summary.globalRect();
+    const detail = f.view.summary_detail.globalRect();
+    try std.testing.expect(f.view.summary_title.globalRect().h > 0);
+    try std.testing.expect(detail.y + detail.h <= box.y + box.h + 0.01);
+}

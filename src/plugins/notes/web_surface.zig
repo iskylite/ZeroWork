@@ -295,6 +295,19 @@ pub const InboundEvent = union(enum) {
         note_id: []const u8,
     },
     toggle_read_only,
+    archive_note_version: struct {
+        label: []const u8 = "",
+    },
+    list_note_versions,
+    load_note_version: struct {
+        version_id: []const u8,
+    },
+    switch_note_version: struct {
+        version_id: []const u8,
+    },
+    delete_note_version: struct {
+        version_id: []const u8,
+    },
     export_note: struct {
         format: []const u8,
         library_id: ?[]const u8 = null,
@@ -1282,6 +1295,27 @@ pub fn parseInboundEvent(arena: std.mem.Allocator, raw_json: []const u8) !Inboun
             .note_id = jsonReqString(obj, "note_id") orelse return error.MissingNoteId,
         } };
     }
+    if (std.mem.eql(u8, kind, "archive_note_version")) {
+        return .{ .archive_note_version = .{
+            .label = jsonOptString(obj, "label") orelse "",
+        } };
+    }
+    if (std.mem.eql(u8, kind, "list_note_versions")) return .list_note_versions;
+    if (std.mem.eql(u8, kind, "load_note_version")) {
+        return .{ .load_note_version = .{
+            .version_id = jsonReqString(obj, "version_id") orelse return error.MissingVersionId,
+        } };
+    }
+    if (std.mem.eql(u8, kind, "switch_note_version")) {
+        return .{ .switch_note_version = .{
+            .version_id = jsonReqString(obj, "version_id") orelse return error.MissingVersionId,
+        } };
+    }
+    if (std.mem.eql(u8, kind, "delete_note_version")) {
+        return .{ .delete_note_version = .{
+            .version_id = jsonReqString(obj, "version_id") orelse return error.MissingVersionId,
+        } };
+    }
     if (std.mem.eql(u8, kind, "export_note")) {
         return .{ .export_note = .{
             .format = jsonReqString(obj, "format") orelse return error.MissingFormat,
@@ -1477,6 +1511,17 @@ test "notes web surface bridge parses structured inbound events and encodes outb
     try std.testing.expect((try parseInboundEvent(arena.allocator(), "{\"type\":\"save_now\"}")) == .save_now);
     try std.testing.expect((try parseInboundEvent(arena.allocator(), "{\"type\":\"request_workspace\"}")) == .request_workspace);
     try std.testing.expect((try parseInboundEvent(arena.allocator(), "{\"type\":\"toggle_read_only\"}")) == .toggle_read_only);
+    const ev_av = try parseInboundEvent(arena.allocator(), "{\"type\":\"archive_note_version\",\"label\":\"V1 发布\"}");
+    try std.testing.expectEqualStrings("V1 发布", ev_av.archive_note_version.label);
+    const ev_av_def = try parseInboundEvent(arena.allocator(), "{\"type\":\"archive_note_version\"}");
+    try std.testing.expectEqualStrings("", ev_av_def.archive_note_version.label);
+    try std.testing.expect((try parseInboundEvent(arena.allocator(), "{\"type\":\"list_note_versions\"}")) == .list_note_versions);
+    const ev_lv = try parseInboundEvent(arena.allocator(), "{\"type\":\"load_note_version\",\"version_id\":\"0123456789abcdef0123456789abcdef\"}");
+    try std.testing.expectEqualStrings("0123456789abcdef0123456789abcdef", ev_lv.load_note_version.version_id);
+    const ev_sv = try parseInboundEvent(arena.allocator(), "{\"type\":\"switch_note_version\",\"version_id\":\"fedcba9876543210fedcba9876543210\"}");
+    try std.testing.expectEqualStrings("fedcba9876543210fedcba9876543210", ev_sv.switch_note_version.version_id);
+    const ev_dv = try parseInboundEvent(arena.allocator(), "{\"type\":\"delete_note_version\",\"version_id\":\"00000000000000000000000000000001\"}");
+    try std.testing.expectEqualStrings("00000000000000000000000000000001", ev_dv.delete_note_version.version_id);
     const ev_cf = try parseInboundEvent(arena.allocator(), "{\"type\":\"create_folder\",\"library_id\":\"lib\",\"parent_id\":null,\"name\":\"深层目录\"}");
     try std.testing.expectEqualStrings("lib", ev_cf.create_folder.library_id);
     try std.testing.expectEqual(@as(?[]const u8, null), ev_cf.create_folder.parent_id);

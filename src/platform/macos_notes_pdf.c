@@ -101,7 +101,7 @@ static const ZwRole zw_roles[ROLE_COUNT] = {
     [H4] = { 11.2, 7.5, 3, 2.2 }, [H5] = { 10.6, 6.5, 2.5, 2.2 }, [H6] = { 10.2, 6.0, 2.5, 2.2 },
     [CODE] = { 9.0, 5, 6, 2.4 }, [LITERAL] = { 8.8, 4.5, 5.5, 2.2 },
     [RULE] = { 0, 6, 6, 0 }, [CAPTION] = { 8.8, 0, 0, 1.8 },
-    [TABLE_HEAD] = { 8.0, 0, 0, 1.5 }, [TABLE_CELL] = { 8.0, 0, 0, 1.5 },
+    [TABLE_HEAD] = { 9.0, 0, 0, 1.8 }, [TABLE_CELL] = { 9.0, 0, 0, 1.8 },
 };
 static const double margin_x = 53;
 static const double margin_top = 54;
@@ -918,8 +918,17 @@ static void zw_table_draw_row_slice(ZwPdf *w, const ZwPdfTable *t, size_t r, dou
         const size_t off = offsets ? offsets[c] : 0;
         const size_t cnt = counts ? counts[c] : cw->count;
         const double inner_w = fmax(1.0, col_w[c] - 2 * pad_x);
-        double ly = top - pad_y;
-        for (size_t i = off; i < off + cnt && i < cw->count; i++) {
+        const size_t end = (off + cnt < cw->count) ? (off + cnt) : cw->count;
+        double cell_h = 0.0;
+        for (size_t i = off; i < end; i++) {
+            const ZwVisual *v = &cw->lines[i];
+            cell_h += (v->ascent + v->descent) * v->scale;
+            if (i + 1 < end) cell_h += leading;
+        }
+        const double inner_h = fmax(0.0, row_h - 2.0 * pad_y);
+        const double vy = (end > off && inner_h > cell_h) ? (inner_h - cell_h) * 0.5 : 0.0;
+        double ly = top - pad_y - vy;
+        for (size_t i = off; i < end; i++) {
             const ZwVisual *v = &cw->lines[i];
             if (v->line) {
                 double lw = (CTLineGetTypographicBounds(v->line, NULL, NULL, NULL) -
@@ -993,9 +1002,9 @@ static int zw_table(ZwPdf *w, const ZwPdfBlock *b) {
     const double table_width = right - left;
     if (table_width < 60) return LAYOUT_FAILED;
 
-    const double pad_x = (cols >= 9) ? 3.0 : (cols >= 6 ? 3.5 : 5.5);
-    const double pad_y_head = 4.2;
-    const double pad_y_body = 3.4;
+    const double pad_x = (cols >= 9) ? 3.0 : (cols >= 6 ? 3.5 : 7.0);
+    const double pad_y_head = 5.0;
+    const double pad_y_body = 4.2;
 
     ZwPrepared *preps = calloc(total, sizeof(ZwPrepared));
     double *nat_w = calloc(cols, sizeof(double));
@@ -1032,8 +1041,20 @@ static int zw_table(ZwPdf *w, const ZwPdfBlock *b) {
             sum_nat += nat_w[c];
         }
         if (sum_nat <= table_width) {
-            const double extra = fmin(10.0, (table_width - sum_nat) / (double)cols);
-            for (size_t c = 0; c < cols; c++) col_w[c] = nat_w[c] + extra;
+            if (sum_nat > 0) {
+                double used = 0;
+                for (size_t c = 0; c < cols; c++) {
+                    if (c + 1 == cols) {
+                        col_w[c] = fmax(nat_w[c], table_width - used);
+                    } else {
+                        col_w[c] = table_width * (nat_w[c] / sum_nat);
+                        used += col_w[c];
+                    }
+                }
+            } else {
+                const double eq = table_width / (double)cols;
+                for (size_t c = 0; c < cols; c++) col_w[c] = eq;
+            }
         } else {
             double sum_min = 0;
             const double max_min_cap = fmax(42.0, table_width * 0.28);

@@ -9,6 +9,8 @@ pub const NoteId = identity.NoteId;
 pub const max_directory_name = 80;
 pub const max_title = 120;
 pub const max_folder_depth: u8 = 8;
+pub const max_version_label = 80;
+pub const max_versions_per_note = 100;
 pub const schema_version = 1;
 
 pub const Folder = struct {
@@ -154,6 +156,40 @@ pub const Note = struct {
         return self.deleted_at == null and library.folderVisible(self.folder_id);
     }
 };
+
+pub const NoteVersion = struct {
+    schema_version: u32 = schema_version,
+    id: []const u8,
+    note_id: NoteId,
+    library_id: LibraryId,
+    version_number: u64,
+    label: []const u8,
+    auto_backup: bool = false,
+    source_revision: u64,
+    title: []const u8,
+    body_md: []const u8 = "",
+    created_at: i64,
+
+    pub fn validate(self: NoteVersion, key: NoteKey) !void {
+        if (self.schema_version != schema_version) return error.UnsupportedNoteVersion;
+        if (!validVersionId(self.id)) return error.InvalidVersionId;
+        if (!self.note_id.eql(key.note_id) or !self.library_id.eql(key.library_id)) return error.InvalidVersion;
+        if (self.version_number == 0 or self.source_revision == 0) return error.InvalidVersion;
+        try requireCanonicalName(self.label, max_version_label);
+        try requireCanonicalName(self.title, max_title);
+        if (!std.unicode.utf8ValidateSlice(self.body_md)) return error.InvalidBody;
+    }
+};
+
+pub fn validVersionId(id: []const u8) bool {
+    if (id.len != 32) return false;
+    for (id) |c| {
+        const is_digit = c >= '0' and c <= '9';
+        const is_lower_hex = c >= 'a' and c <= 'f';
+        if (!is_digit and !is_lower_hex) return false;
+    }
+    return true;
+}
 
 fn requireCanonicalName(raw: []const u8, max_chars: usize) !void {
     const clean = try normalizeName(raw, max_chars);

@@ -498,9 +498,14 @@ test "native PDF handles <br>, auto-numbered ordered lists, syntax badge with ta
     try std.testing.expectEqual(@as(usize, 0), r.source_fallbacks);
     try std.testing.expectEqual(@as(usize, 1), (try probe(r, "重复主标题", 0)).occurrences);
     try std.testing.expectEqual(@as(usize, 0), (try probe(r, "<br>", 0)).occurrences);
+    const col0 = try occurrenceAt(r, "换行", 0);
     const l1 = try occurrenceAt(r, "第一行", 0);
     const l2 = try occurrenceAt(r, "第二行", 0);
-    try std.testing.expect(l1.selected_bottom > l2.selected_top);
+    try std.testing.expect(l1.selected_top > l2.selected_top + 6.0);
+    try std.testing.expect(l1.selected_bottom > l2.selected_bottom + 4.0);
+    // PDFKit merges the vertically centered col0 ("换行") with the overlapping top line ("第一行")
+    // into one row band (592.55..607.75) strictly above l2's bottom (586.35).
+    try std.testing.expect(col0.selected_top <= l1.selected_top and col0.selected_bottom > l2.selected_bottom + 4.0);
     for ([_][]const u8{ "五级标题", "六级标题", "1. 甲项", "2. 乙项", "3. 丙项", "bash", "echo" }) |tok| {
         const res = try occurrenceAt(r, tok, 0);
         try std.testing.expectEqual(@as(usize, 0), res.annotations);
@@ -521,4 +526,40 @@ test "native PDF handles <br>, auto-numbered ordered lists, syntax badge with ta
     try std.testing.expectEqual(@as(usize, 0), tall_r.source_fallbacks);
     try std.testing.expect(tall_r.pages >= 2);
     try std.testing.expectEqual(@as(usize, 2), (try probe(tall_r, "超长内容", 1)).occurrences);
+}
+
+test "native PDF stretches narrow tables to align with full text width" {
+    if (builtin.os.tag != .macos) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    const src =
+        "| benchmark | baseline Bus |\n" ++
+        "| :--- | :--- |\n" ++
+        "| all_reduce_perf | 115.0 |\n" ++
+        "| all_gather_perf | 115.0 |\n" ++
+        "| alltoall_perf | 90 |\n" ++
+        "| broadcast_perf | 118.0 |\n" ++
+        "| reduce_scatter_perf | 118.0 |\n" ++
+        "| sendrecv_perf | 118.0 |\n";
+    const r = try pdf.render(a, "窄表宽度", src, .{});
+    defer r.deinit(a);
+    try std.testing.expectEqual(@as(usize, 0), r.source_fallbacks);
+    try std.testing.expectEqual(@as(usize, 1), r.pages);
+    const col1 = try occurrenceAt(r, "benchmark", 0);
+    const col2 = try occurrenceAt(r, "baseline Bus", 0);
+    _ = try occurrenceAt(r, "broadcast", 0);
+    try std.testing.expect(col1.render_left >= 51);
+    // Proportional expansion across ~489pt puts the second column well into the right half of the page.
+    try std.testing.expect(col2.selected_left > 260);
+
+    // Verify the table's outer right edge reaches the right text margin using a right-aligned column.
+    const right_src =
+        "| benchmark | baseline Bus |\n" ++
+        "| :--- | ---: |\n" ++
+        "| all_reduce_perf | 115.0 |\n" ++
+        "| reduce_scatter_perf | 118.0 |\n";
+    const right_r = try pdf.render(a, "窄表右对齐", right_src, .{});
+    defer right_r.deinit(a);
+    try std.testing.expectEqual(@as(usize, 0), right_r.source_fallbacks);
+    const r_col2 = try occurrenceAt(right_r, "baseline Bus", 0);
+    try std.testing.expect(r_col2.selected_right >= r_col2.width - 64 and r_col2.selected_right <= r_col2.width - 51);
 }

@@ -105,7 +105,9 @@ const Destination = struct {
     }
 };
 
-pub const Completion = struct { source_fallbacks: usize, images_embedded: usize = 0, pages: usize = 0 };
+pub const Completion = struct { source_fallbacks: usize, images_embedded: usize = 0, pages: usize = 0, bytes_written: usize = 0 };
+
+pub const Stage = enum(u8) { preparing = 0, rendering = 1, writing = 2, done = 3 };
 
 pub const Job = struct {
     store: *Store,
@@ -113,6 +115,8 @@ pub const Job = struct {
     format: Format,
     destination: []u8,
     cancel: asset.CancelToken = .{},
+    progress_percent: std.atomic.Value(u8) = .init(0),
+    stage: std.atomic.Value(u8) = .init(0),
     done: std.atomic.Value(bool) = .init(false),
     result: anyerror!Completion = error.ExportCancelled,
     thread: std.Thread = undefined,
@@ -144,34 +148,48 @@ pub const Job = struct {
         self.done.store(true, .release);
     }
 
+    fn setProgress(self: *Job, stage_value: Stage, percent: u8) void {
+        self.stage.store(@intFromEnum(stage_value), .release);
+        self.progress_percent.store(percent, .release);
+    }
+
     fn runExport(self: *Job) !Completion {
         if (self.cancel.isCancelled()) return error.ExportCancelled;
+        self.setProgress(.preparing, 15);
         const target = try Destination.fromSelection(self.store.io, self.store, self.destination, self.format);
         defer target.dir.close(self.store.io);
         switch (self.format) {
             .markdown => {
                 // The snapshot is the source file, not a rendered document. In
                 // particular, do not resolve image references or normalize EOLs.
+                self.setProgress(.writing, 75);
                 try self.publish(target, self.snapshot.body, @import("store.zig").max_note_bytes);
-                return .{ .source_fallbacks = 0 };
+                self.setProgress(.done, 100);
+                return .{ .source_fallbacks = 0, .bytes_written = self.snapshot.body.len };
             },
             .html => {
+                self.setProgress(.rendering, 45);
                 const rendered = try html.render(self.snapshot.a, self.snapshot.title, self.snapshot.body, .{
                     .cancel = &self.cancel.cancelled,
                     .assets = .{ .context = self, .read = loadAsset },
                 });
                 defer rendered.deinit(self.snapshot.a);
+                self.setProgress(.writing, 85);
                 try self.publish(target, rendered.bytes, (html.Limits{}).html_bytes);
-                return .{ .source_fallbacks = rendered.source_fallbacks, .images_embedded = rendered.images_embedded };
+                self.setProgress(.done, 100);
+                return .{ .source_fallbacks = rendered.source_fallbacks, .images_embedded = rendered.images_embedded, .bytes_written = rendered.bytes.len };
             },
             .pdf => {
+                self.setProgress(.rendering, 45);
                 const rendered = try pdf.render(self.snapshot.a, self.snapshot.title, self.snapshot.body, .{
                     .cancel = &self.cancel.cancelled,
                     .images = .{ .context = self, .read = loadPdfRaster },
                 });
                 defer rendered.deinit(self.snapshot.a);
+                self.setProgress(.writing, 85);
                 try self.publish(target, rendered.bytes, (pdf.Limits{}).output_bytes);
-                return .{ .source_fallbacks = rendered.source_fallbacks, .pages = rendered.pages, .images_embedded = rendered.images_embedded };
+                self.setProgress(.done, 100);
+                return .{ .source_fallbacks = rendered.source_fallbacks, .pages = rendered.pages, .images_embedded = rendered.images_embedded, .bytes_written = rendered.bytes.len };
             },
         }
     }
@@ -285,7 +303,7 @@ test "notes Markdown Save As publishes the selected draft verbatim without any a
     const job = try Job.start(&store, snapshot, .markdown, path);
     defer job.deinit(false);
     while (!job.done.load(.acquire)) try std.Io.sleep(io, .fromMilliseconds(1), .awake);
-    try std.testing.expectEqual(Completion{ .source_fallbacks = 0 }, try job.result);
+    try std.testing.expectEqual(Completion{ .source_fallbacks = 0, .bytes_written = raw.len }, try job.result);
     const saved = try d.readFileAlloc(io, "out/笔记.MD", a, .limited(4096));
     defer a.free(saved);
     try std.testing.expectEqualSlices(u8, raw, saved);

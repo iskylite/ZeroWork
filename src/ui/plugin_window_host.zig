@@ -642,8 +642,8 @@ pub const Host = struct {
         if (binding.* == null) binding.* = try surface.bind(owner, app.windowId());
         const notes_floating_open = (if (workspace.notes_float_surface) |n| n.isDisplayedInTree() else false) or
             (if (workspace.notes_float_sidebar) |n| n.isDisplayedInTree() else false);
-        var covers: [self.cx.overlay_stack.layers.len * 2 + 6]web_surface.Occlusion = undefined;
-        const cover_count = if (show) collectWebOcclusions(self.cx, workspace.notes_float_surface, workspace.notes_float_sidebar, workspace.mascot_occlusion, rect, &covers) else 0;
+        var covers: [self.cx.overlay_stack.layers.len * 2 + 16]web_surface.Occlusion = undefined;
+        const cover_count = if (show) collectWebOcclusions(self.cx, workspace.notes_float_surface, workspace.notes_float_sidebar, workspace.mascot_occlusion, self.notification_presenter, rect, &covers) else 0;
         // Entering native focus clears Zenit focus. A subsequent explicit
         // focus change to Zenit or opening the floating notes drawer yields
         // Zenit's single embedded input view slot and AppKit first responder.
@@ -707,13 +707,14 @@ pub const Host = struct {
             const radius = occlusionRadius(workspace.terminal_area);
             motion.corner_radius = if (radius > 0) radius else @import("shell_styles.zig").layoutMetrics().card_radius;
         }
-        var covers: [self.cx.overlay_stack.layers.len * 2 + 20]web_surface.Occlusion = undefined;
+        var covers: [self.cx.overlay_stack.layers.len * 2 + 28]web_surface.Occlusion = undefined;
         const cover_count = if (show) collectNotesWebOcclusions(
             self.cx,
             req.floating_root,
             workspace.notes_float_surface,
             workspace.notes_float_sidebar,
             workspace.mascot_occlusion,
+            self.notification_presenter,
             req.extra_occlusions,
             rect,
             &covers,
@@ -969,7 +970,30 @@ pub const Host = struct {
     }
 };
 
-fn collectWebOcclusions(cx: *const ui.Cx, notes: ?*ui.Node, notes_sidebar: ?*ui.Node, mascot: ?@import("workspace.zig").MascotOcclusion, slot: ui.ComputedRect, covers: []web_surface.Occlusion) usize {
+fn appendNotificationOcclusions(view: ?*const presenter.Presenter, slot: ui.ComputedRect, covers: []web_surface.Occlusion, count: *usize) void {
+    const p = view orelse return;
+    if (!p.root.isDisplayedInTree()) return;
+    for (&p.slots) |*s| {
+        if (s.fact_id == null or s.obscured or !s.root.isDisplayedInTree()) continue;
+        appendWebOcclusion(s.root, slot, covers, count);
+    }
+}
+
+fn appendPortalTopOcclusions(cx: *const ui.Cx, slot: ui.ComputedRect, covers: []web_surface.Occlusion, count: *usize) void {
+    const portal = cx.popover_portal_root orelse return;
+    for (portal.children.items) |child| {
+        if (!child.isDisplayedInTree()) continue;
+        const id = child.meta.ownership.meta.test_id orelse continue;
+        if (std.mem.eql(u8, id, "notes.export.bubble") or
+            std.mem.eql(u8, id, "app.quit.bubble") or
+            std.mem.eql(u8, id, "notifications.local"))
+        {
+            appendWebOcclusion(child, slot, covers, count);
+        }
+    }
+}
+
+fn collectWebOcclusions(cx: *const ui.Cx, notes: ?*ui.Node, notes_sidebar: ?*ui.Node, mascot: ?@import("workspace.zig").MascotOcclusion, notifications_view: ?*const presenter.Presenter, slot: ui.ComputedRect, covers: []web_surface.Occlusion) usize {
     var count: usize = 0;
     var covered_notes = false;
     var covered_sidebar = false;
@@ -998,6 +1022,8 @@ fn collectWebOcclusions(cx: *const ui.Cx, notes: ?*ui.Node, notes_sidebar: ?*ui.
             }
         }
     }
+    appendNotificationOcclusions(notifications_view, slot, covers, &count);
+    appendPortalTopOcclusions(cx, slot, covers, &count);
     return count;
 }
 
@@ -1012,6 +1038,7 @@ fn collectNotesWebOcclusions(
     notes_float_surface: ?*ui.Node,
     notes_float_sidebar: ?*ui.Node,
     mascot: ?@import("workspace.zig").MascotOcclusion,
+    notifications_view: ?*const presenter.Presenter,
     extra: []const ?*const ui.Node,
     slot: ui.ComputedRect,
     covers: []web_surface.Occlusion,
@@ -1046,7 +1073,7 @@ fn collectNotesWebOcclusions(
             if (node) |n| appendWebOcclusion(n, slot, covers, &count);
         };
     } else {
-        count = collectWebOcclusions(cx, notes_float_surface, notes_float_sidebar, null, slot, covers);
+        count = collectWebOcclusions(cx, notes_float_surface, notes_float_sidebar, null, notifications_view, slot, covers);
     }
     for (extra) |maybe_node| {
         if (maybe_node) |node| {
@@ -1064,6 +1091,10 @@ fn collectNotesWebOcclusions(
                 count += 1;
             }
         }
+    }
+    if (floating_root != null) {
+        appendNotificationOcclusions(notifications_view, slot, covers, &count);
+        appendPortalTopOcclusions(cx, slot, covers, &count);
     }
     return count;
 }
@@ -1910,7 +1941,7 @@ test "collectNotesWebOcclusions follows live z-index across raised layers and in
     const slot = notes_float.globalRect();
 
     // Before raising, earlier_popup has lower z_index and must NOT occlude notes_float.
-    const before_count = collectNotesWebOcclusions(cx, notes_float, notes_float, null, null, &.{}, slot, &covers);
+    const before_count = collectNotesWebOcclusions(cx, notes_float, notes_float, null, null, null, &.{}, slot, &covers);
     try std.testing.expectEqual(@as(usize, 0), before_count);
 
     // After raising earlier_popup, its z_index exceeds notes_float even though it occupies an earlier array slot.
@@ -1927,6 +1958,7 @@ test "collectNotesWebOcclusions follows live z-index across raised layers and in
         notes_float,
         null,
         .{ .context = notes_float, .collect = mascot_mock.collect },
+        null,
         &.{},
         slot,
         &covers,
@@ -1935,4 +1967,66 @@ test "collectNotesWebOcclusions follows live z-index across raised layers and in
     try std.testing.expectApproxEqAbs(@as(f32, 500), covers[0].x, 0.5);
     try std.testing.expectApproxEqAbs(@as(f32, 1130), covers[1].x, 0.5);
     try std.testing.expectApproxEqAbs(@as(f32, 22), covers[1].radius, 0.5);
+}
+
+test "collectNotesWebOcclusions and collectWebOcclusions include portal top bubbles and notification cards" {
+    const cx = try ui.Cx.init(std.testing.allocator, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(1200, 760);
+    try cx.setTestFrameStep(16);
+    cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+    const portal = try cx.ensurePopoverPortalRoot();
+
+    const export_bubble = try ui.box(cx, .{
+        .position = .absolute,
+        .inset = .{ .left = .{ .px = 856 }, .top = .{ .px = 62 } },
+        .width = .{ .px = 324 },
+        .height = .{ .px = 148 },
+        .border = .{ .radius = 12 },
+        .hit_behavior = .@"opaque",
+    }, .{});
+    export_bubble.meta.ownership.meta.test_id = "notes.export.bubble";
+    try portal.appendChild(std.testing.allocator, export_bubble);
+
+    const quit_bubble = try ui.box(cx, .{
+        .position = .absolute,
+        .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 } },
+        .width = .{ .px = 1200 },
+        .height = .{ .px = 760 },
+        .hit_behavior = .@"opaque",
+    }, .{});
+    quit_bubble.meta.ownership.meta.test_id = "app.quit.bubble";
+    quit_bubble.setDisplay(.none);
+    try portal.appendChild(std.testing.allocator, quit_bubble);
+
+    const local_toast = try ui.box(cx, .{
+        .position = .absolute,
+        .inset = .{ .left = .{ .px = 400 }, .top = .{ .px = 100 } },
+        .width = .{ .px = 120 },
+        .height = .{ .px = 32 },
+        .border = .{ .radius = 12 },
+        .hit_behavior = .pass_through,
+    }, .{});
+    local_toast.meta.ownership.meta.test_id = "notifications.local";
+    try portal.appendChild(std.testing.allocator, local_toast);
+
+    cx.layout();
+    const slot: ui.ComputedRect = .{ .x = 240, .y = 40, .w = 960, .h = 720 };
+    var covers: [16]web_surface.Occlusion = undefined;
+
+    const web_count = collectWebOcclusions(cx, null, null, null, null, slot, &covers);
+    try std.testing.expectEqual(@as(usize, 2), web_count);
+    try std.testing.expectApproxEqAbs(@as(f32, 856), covers[0].x, 0.5);
+    try std.testing.expectApproxEqAbs(@as(f32, 12), covers[0].radius, 0.5);
+    try std.testing.expectApproxEqAbs(@as(f32, 400), covers[1].x, 0.5);
+
+    const notes_count = collectNotesWebOcclusions(cx, null, null, null, null, null, &.{}, slot, &covers);
+    try std.testing.expectEqual(@as(usize, 2), notes_count);
+
+    // Showing app.quit.bubble adds its full-window scrim rect to covers.
+    quit_bubble.setDisplay(.flex);
+    cx.layout();
+    const quit_count = collectNotesWebOcclusions(cx, null, null, null, null, null, &.{}, slot, &covers);
+    try std.testing.expectEqual(@as(usize, 3), quit_count);
+    try std.testing.expectApproxEqAbs(@as(f32, 1200), covers[1].w, 0.5);
 }

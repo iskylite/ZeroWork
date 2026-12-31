@@ -13940,6 +13940,11 @@ const AppNavHost = struct {
     app_runtime: ?*App = null,
     native_close_pending: bool = false,
     native_close_started: bool = false,
+    quit_bubble: ?*@import("ui/quit_bubble.zig").View = null,
+    quit_confirm_open: bool = false,
+    quit_started_ms: u64 = 0,
+    quit_wait_deadline_ms: u64 = 0,
+    quit_force_requested: bool = false,
     application_host: ?*application_host_mod.ApplicationHost = null,
     connection_host: ?*@import("ui/connection_host.zig").Host = null,
     probe_connection_host: ?*@import("ui/probe_connection_host.zig").Host = null,
@@ -13992,6 +13997,115 @@ const AppNavHost = struct {
 
     last_status_sample_ms: f64 = -1000,
 
+    fn collectQuitSummary(self: *AppNavHost) @import("ui/quit_bubble.zig").QuitSummary {
+        var summary: @import("ui/quit_bubble.zig").QuitSummary = .{};
+        if (self.workspace) |workspace| {
+            for (workspace.tabs.items) |tab| {
+                if (!tab.closing) summary.active_terminals += 1;
+            }
+        }
+        if (self.transfer_host) |transfer| {
+            var active: usize = 0;
+            var pct_sum: u64 = 0;
+            for (0..transfer.manager.count()) |index| {
+                const value = transfer.manager.progressAt(index) orelse continue;
+                if (value.state == .succeeded or value.state == .failed or value.state == .cancelled) continue;
+                active += 1;
+                if (value.total_bytes > 0) {
+                    const p: u64 = @min(100, (value.done_bytes * 100) / value.total_bytes);
+                    pct_sum += p;
+                }
+            }
+            summary.active_transfers = active;
+            summary.transfer_percent = if (active > 0) @intCast(pct_sum / active) else 0;
+        }
+        return summary;
+    }
+
+    fn quitBlockerName(self: *AppNavHost) []const u8 {
+        if (self.transfer_host) |transfer| {
+            for (0..transfer.manager.count()) |index| {
+                const value = transfer.manager.progressAt(index) orelse continue;
+                if (value.state == .succeeded or value.state == .failed or value.state == .cancelled) continue;
+                return transfer.manager.sourceName(index) orelse "后台文件传输任务";
+            }
+        }
+        if (self.ai) |ai| {
+            if (!ai.executionShutdownReady()) return "AI 任务执行会话";
+        }
+        if (self.wizard_host) |wizard| {
+            if (wizard.probe_controller.jobs.items.len != 0) return "主机连接探测任务";
+        }
+        return "远端 SSH 会话与后台句柄";
+    }
+
+    fn ensureQuitBubble(self: *AppNavHost) ?*@import("ui/quit_bubble.zig").View {
+        if (self.quit_bubble) |existing| return existing;
+        const scope = if (self.workspace) |workspace| workspace.scope else return null;
+        const bubble = @import("ui/quit_bubble.zig").View.mount(self.cx, scope, .{
+            .context = self,
+            .on_confirm_quit = onConfirmQuit,
+            .on_cancel_quit = onCancelQuit,
+            .on_continue_waiting = onContinueWaitingQuit,
+            .on_force_quit = onForceQuit,
+        }) catch return null;
+        self.quit_bubble = bubble;
+        return bubble;
+    }
+
+    fn nowMonotonicMs() u64 {
+        return (@import("host/notification_host.zig").localClock() catch @import("host/notification_coordinator.zig").Clock{ .local_minute = 0, .monotonic_ms = 0 }).monotonic_ms;
+    }
+
+    fn beginGracefulQuit(self: *AppNavHost, show_progress: bool) void {
+        self.quit_confirm_open = false;
+        self.native_close_pending = true;
+        self.native_close_started = false;
+        self.quit_force_requested = false;
+        const now = nowMonotonicMs();
+        self.quit_started_ms = now;
+        self.quit_wait_deadline_ms = now + 5000;
+        if (show_progress) if (self.ensureQuitBubble()) |bubble| {
+            bubble.showProgress(.{});
+        };
+        if (self.transfer_host) |transfer| transfer.closeManagerPopover();
+        if (self.settings) |settings| if (settings.open) settings.toggle();
+        self.cx.requestRedraw();
+    }
+
+    fn onConfirmQuit(raw: *anyopaque, _: bool) void {
+        const self: *AppNavHost = @ptrCast(@alignCast(raw));
+        self.beginGracefulQuit(true);
+    }
+
+    fn onCancelQuit(raw: *anyopaque) void {
+        const self: *AppNavHost = @ptrCast(@alignCast(raw));
+        self.quit_confirm_open = false;
+        self.native_close_pending = false;
+        self.native_close_started = false;
+        self.quit_force_requested = false;
+        if (self.application_host) |host| {
+            if (host.windowClosePending()) {
+                _ = host.cancelWindowClose() catch {};
+            }
+        }
+        if (self.quit_bubble) |bubble| bubble.hide();
+        self.cx.requestRedraw();
+    }
+
+    fn onContinueWaitingQuit(raw: *anyopaque) void {
+        const self: *AppNavHost = @ptrCast(@alignCast(raw));
+        self.quit_wait_deadline_ms = nowMonotonicMs() + 5000;
+        if (self.quit_bubble) |bubble| bubble.showProgress(.{ .snapshot_done = true });
+        self.cx.requestRedraw();
+    }
+
+    fn onForceQuit(raw: *anyopaque) void {
+        const self: *AppNavHost = @ptrCast(@alignCast(raw));
+        self.quit_force_requested = true;
+        if (self.app_runtime) |app| _ = app.commitClose();
+    }
+
     fn nativeCloseRequest(raw: *anyopaque, window_id: NativeWindowId, reason: App.CloseReason) void {
         const self: *AppNavHost = @ptrCast(@alignCast(raw));
         const app = self.app_runtime orelse return;
@@ -14011,11 +14125,18 @@ const AppNavHost = struct {
             return;
         };
         if (@import("config/credential_store.zig").isConverting()) return;
-        self.native_close_pending = true;
-        self.native_close_started = false;
-        if (self.transfer_host) |transfer| transfer.closeManagerPopover();
-        if (self.settings) |settings| if (settings.open) settings.toggle();
-        self.cx.requestRedraw();
+        if (!self.quit_confirm_open) {
+            const summary = self.collectQuitSummary();
+            if (summary.hasActiveWork()) {
+                if (self.ensureQuitBubble()) |bubble| {
+                    self.quit_confirm_open = true;
+                    bubble.showConfirm(summary);
+                    self.cx.requestRedraw();
+                    return;
+                }
+            }
+        }
+        self.beginGracefulQuit(false);
     }
 
     fn nativeCloseCompleted(raw: *anyopaque, window_id: NativeWindowId) bool {
@@ -14963,6 +15084,26 @@ const AppNavHost = struct {
                 // Keep the original file host alive while cancelled picker
                 // reads deliver their terminal response and retire their key.
                 const remote_released = if (self.ai) |ai| if (ai.remote_picker) |picker| picker.shutdown() else true else true;
+                if (self.quit_bubble) |bubble| {
+                    const now_ms = nowMonotonicMs();
+                    const sessions_done = host.windowCloseReady();
+                    const transfers_done = if (host.domain.attachments.items.len == 1)
+                        (if (self.transfer_host) |transfer| transfer.tasks.shutdownStep() == .released else true)
+                    else
+                        true;
+                    if (now_ms >= self.quit_wait_deadline_ms) {
+                        const elapsed_s = (now_ms -| self.quit_started_ms) / 1000;
+                        bubble.showBlocked(self.quitBlockerName(), @max(5, elapsed_s));
+                        self.cx.scheduleRedrawAfterNs(250 * std.time.ns_per_ms);
+                    } else if (bubble.state == .progress) {
+                        bubble.showProgress(.{
+                            .snapshot_done = self.native_close_started,
+                            .sessions_done = sessions_done,
+                            .transfers_done = transfers_done,
+                        });
+                        self.cx.scheduleRedrawAfterNs(200 * std.time.ns_per_ms);
+                    }
+                }
                 if (host.windowCloseReady()) if (self.app_runtime) |app| {
                     const execution_released = if (self.ai) |ai| ai.executionShutdownReady() else true;
                     if (!remote_released or !execution_released) {

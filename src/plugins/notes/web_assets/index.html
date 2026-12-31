@@ -54,6 +54,7 @@
           <button id="zw-btn-find" type="button" class="zw-icon-btn" title="页内查找 (⌘F)" aria-label="页内查找"></button>
           <button id="zw-btn-lock" type="button" class="zw-icon-btn" title="切换只读锁" aria-label="切换只读锁"></button>
           <button id="zw-btn-toc" type="button" class="zw-icon-btn" title="切换文档目录（悬浮 / 固定）" aria-label="切换文档目录"></button>
+          <button id="zw-btn-versions" type="button" class="zw-icon-btn zw-note-only" title="版本历史" aria-label="版本历史"></button>
           <button id="zw-btn-import-lib" type="button" class="zw-pill-btn zw-external-only" title="收录到受管笔记库" hidden>收录到笔记库</button>
           <button id="zw-btn-more" type="button" class="zw-icon-btn" title="更多操作" aria-label="更多操作"></button>
           <span class="zw-topbar-divider zw-floating-only" aria-hidden="true"></span>
@@ -137,6 +138,26 @@
             </div>
           </div>
           <div id="zw-toc-list" class="zw-toc-list"></div>
+        </aside>
+
+        <aside id="zw-version-drawer" class="zw-version-drawer" aria-label="版本历史" hidden>
+          <div class="zw-version-header">
+            <span id="zw-version-header-title">版本历史</span>
+            <div class="zw-version-header-tools">
+              <button id="zw-version-archive-btn" type="button" class="zw-pill-btn">存档当前版本</button>
+              <button id="zw-version-close" type="button" class="zw-icon-btn zw-toc-tool-btn" title="关闭版本历史" aria-label="关闭版本历史">×</button>
+            </div>
+          </div>
+          <div id="zw-version-list" class="zw-version-list"></div>
+          <div id="zw-version-preview" class="zw-version-preview" hidden>
+            <div class="zw-version-preview-head">
+              <button id="zw-version-back" type="button" class="zw-pill-btn zw-pill-ghost">← 返回列表</button>
+              <button id="zw-version-switch" type="button" class="zw-btn zw-btn-primary">切换到此版本</button>
+            </div>
+            <div id="zw-version-preview-meta" class="zw-version-preview-meta"></div>
+            <div id="zw-version-preview-title" class="zw-version-preview-title"></div>
+            <pre id="zw-version-preview-body" class="zw-version-preview-body"></pre>
+          </div>
         </aside>
       </div>
     </div>

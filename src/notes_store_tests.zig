@@ -509,3 +509,59 @@ test "notes serializes concurrent writes against the same revision" {
         try expectEqualStrings(second.text, saved.value.body_md);
     }
 }
+
+test "notes versions archive, list descending, load historical snapshot, delete, and reject invalid ids" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var store = try Store.init(a, io, tmp.dir);
+    defer store.deinit();
+    const lib = try store.createLibrary("手册库");
+    const key = try store.createNote(lib, null, "初版手册");
+
+    const empty = try store.listNoteVersions(a, key);
+    defer a.free(empty);
+    try expectEqual(@as(usize, 0), empty.len);
+
+    const rev2 = try store.changeNote(key, 1, .{ .save = .{ .title = "初版手册", .body_md = "# V1\n第一版内容" } });
+    const v1 = try store.archiveNoteVersion(a, key, "", false);
+    defer v1.deinit(a);
+    try expectEqual(@as(u64, 1), v1.version_number);
+    try expectEqualStrings("V1", v1.label);
+    try expect(!v1.auto_backup);
+    try expectEqual(rev2, v1.source_revision);
+
+    const rev3 = try store.changeNote(key, rev2, .{ .save = .{ .title = "修订手册", .body_md = "# V2\n第二版更新内容" } });
+    const v2 = try store.archiveNoteVersion(a, key, "里程碑备份", true);
+    defer v2.deinit(a);
+    try expectEqual(@as(u64, 2), v2.version_number);
+    try expectEqualStrings("里程碑备份", v2.label);
+    try expect(v2.auto_backup);
+    try expectEqual(rev3, v2.source_revision);
+
+    const listed = try store.listNoteVersions(a, key);
+    defer {
+        for (listed) |item| item.deinit(a);
+        a.free(listed);
+    }
+    try expectEqual(@as(usize, 2), listed.len);
+    try expectEqual(@as(u64, 2), listed[0].version_number);
+    try expectEqual(@as(u64, 1), listed[1].version_number);
+
+    const loaded_v1 = try store.loadNoteVersion(a, key, &v1.id);
+    defer loaded_v1.deinit();
+    try expectEqualStrings("初版手册", loaded_v1.value.title);
+    try expectEqualStrings("# V1\n第一版内容", loaded_v1.value.body_md);
+
+    try expectError(error.InvalidVersionId, store.loadNoteVersion(a, key, "../documents/00000000000000000000000000000000"));
+    try expectError(error.InvalidVersionId, store.loadNoteVersion(a, key, "ABCDEF01234567890123456789012345"));
+    try expectError(error.InvalidVersionId, store.deleteNoteVersion(key, "../../library.json"));
+
+    try store.deleteNoteVersion(key, &v1.id);
+    const after_del = try store.listNoteVersions(a, key);
+    defer {
+        for (after_del) |item| item.deinit(a);
+        a.free(after_del);
+    }
+    try expectEqual(@as(usize, 1), after_del.len);
+    try expectEqual(@as(u64, 2), after_del[0].version_number);
+}

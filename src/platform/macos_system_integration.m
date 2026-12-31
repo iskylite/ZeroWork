@@ -309,6 +309,15 @@ bool zw_sys_reveal_in_finder(const uint8_t *path_bytes, size_t path_len) {
     return true;
 }
 
+bool zw_sys_open_file(const uint8_t *path_bytes, size_t path_len) {
+    if (!NSThread.isMainThread || !path_bytes || !path_len) return false;
+    NSString *path = [[NSString alloc] initWithBytes:path_bytes length:path_len encoding:NSUTF8StringEncoding];
+    if (!path.length) return false;
+    NSURL *url = [NSURL fileURLWithPath:path];
+    if (!url) return false;
+    return [NSWorkspace.sharedWorkspace openURL:url];
+}
+
 static NSString *zw_sys_cli_script_content(void) {
     return
         @"#!/bin/sh\n"

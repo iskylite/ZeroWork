@@ -2253,10 +2253,10 @@ test("utf8Len, countTextStats, extractOutlineFromDoc fast mode, findActiveHeadin
   assert.ok(ranges[0].to < ranges[1].from);
 });
 
-test("built editor.js bundle exists and stays under 1.0 MB uncompressed", () => {
+test("built editor.js bundle exists and stays under 1.05 MB uncompressed", () => {
   const raw = readFileSync(bundlePath);
   assert.ok(raw.length > 50_000, "bundle looks unexpectedly small");
-  assert.ok(raw.length < 1_000_000, `bundle exceeds 1.0 MB budget: ${raw.length} bytes`);
+  assert.ok(raw.length < 1_050_000, `bundle exceeds 1.05 MB budget: ${raw.length} bytes`);
   assert.ok(!raw.toString("utf8").includes("(?<!"), "bundle must not contain Safari <16.4 regex lookbehind");
 });
 

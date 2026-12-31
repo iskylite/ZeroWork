@@ -23,6 +23,7 @@ extern fn zw_sys_stop() void;
 extern fn zw_sys_poll_event(kind_out: *c_int, buf: ?[*]u8, cap: usize, len_out: *usize) bool;
 extern fn zw_sys_activate_app() void;
 extern fn zw_sys_reveal_in_finder(path_bytes: [*]const u8, path_len: usize) bool;
+extern fn zw_sys_open_file(path_bytes: [*]const u8, path_len: usize) bool;
 extern fn zw_sys_install_cli(out_path: ?[*]u8, cap: usize, out_len: *usize) bool;
 extern fn zw_sys_uninstall_cli() bool;
 extern fn zw_sys_cli_status(path_out: ?[*]u8, cap: usize, len_out: *usize) c_int;
@@ -88,8 +89,13 @@ pub fn activateApp() void {
 }
 
 pub fn revealInFinder(path: []const u8) bool {
-    if (path.len == 0) return false;
+    if (path.len == 0 or @import("builtin").is_test) return false;
     return zw_sys_reveal_in_finder(path.ptr, path.len);
+}
+
+pub fn openFile(path: []const u8) bool {
+    if (path.len == 0 or @import("builtin").is_test) return false;
+    return zw_sys_open_file(path.ptr, path.len);
 }
 
 pub fn pollEvent(allocator: std.mem.Allocator) !?Event {

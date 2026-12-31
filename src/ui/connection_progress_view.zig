@@ -634,7 +634,10 @@ pub const View = struct {
         self.toggle_label.setTextContent(self.cx.allocator, if (self.logs_expanded) "收起连接日志" else "查看连接日志") catch {};
         self.toggle_button.behavior.interaction.a11y.?.expanded = self.logs_expanded;
         const asset = if (self.logs_expanded) ui.icons.chevron_down else ui.icons.chevron_right;
-        if (asset.icon_id) |id| if (asset.pickRep(12)) |rep| self.toggle_icon.setIcon(.{ .icon_id = id, .rep = rep, .tint = S.theme.current().fg_2 });
+        if (asset.icon_id) |id| if (asset.pickRep(12)) |rep| {
+            self.toggle_icon.setIcon(.{ .icon_id = id, .rep = rep, .tint = S.theme.current().fg_2 });
+            self.toggle_icon.markRenderDirty();
+        };
         self.resize();
         self.cx.requestRedraw();
     }
@@ -715,7 +718,10 @@ pub const View = struct {
         self.cancel_disabled.set(self.cancel_requested or source.attached);
         self.header_disabled.set(if (source.state == .failed or source.state == .cancelled) !self.canDismiss() else self.cancel_requested or source.attached);
         const icon = ui.icons.get(if (failed) "triangle-alert" else "network").?;
-        if (icon.icon_id) |id| if (icon.pickRep(16)) |rep| self.header_icon.setIcon(.{ .icon_id = id, .rep = rep, .tint = if (failed) S.theme.current().danger_ink else S.theme.current().accent });
+        if (icon.icon_id) |id| if (icon.pickRep(16)) |rep| {
+            self.header_icon.setIcon(.{ .icon_id = id, .rep = rep, .tint = if (failed) S.theme.current().danger_ink else S.theme.current().accent });
+            self.header_icon.markRenderDirty();
+        };
         try self.refreshCards();
         try self.refreshSummary();
         try self.refreshResources();
@@ -967,8 +973,17 @@ pub const View = struct {
             try title.writer.writeAll(if (source.state == .retrying) "正在从 Local 重建完整链路" else "正在准备连接");
             try detail.writer.writeAll("等待当前连接的阶段结果。");
         }
+        const summary_changed = !std.mem.eql(u8, self.summary_title.getText().?.content, title.writer.buffered()) or
+            !std.mem.eql(u8, self.summary_detail.getText().?.content, detail.writer.buffered());
         try self.summary_title.setTextContent(self.cx.allocator, title.writer.buffered());
         try self.summary_detail.setTextContent(self.cx.allocator, detail.writer.buffered());
+        if (summary_changed) {
+            // State changes on the same attempt (connecting -> failed) change
+            // the notice height; re-measure it once the overlay is shown.
+            self.summary.markSizingDirty();
+            self.summary.markRenderDirty();
+            self.refresh_layout_pending = true;
+        }
     }
     fn refreshResources(self: *View) !void {
         const source = self.source.?.value;
@@ -1157,7 +1172,10 @@ pub const View = struct {
             self.footer.markSizingDirty();
             self.chain_scroll.content.markSizingDirty();
             self.logs_scroll.content.markSizingDirty();
+            self.summary.markSizingDirty();
+            self.body_scroll.content.markSizingDirty();
             self.modal_body.markSizingDirty();
+            self.dialog.markRenderDirty();
             return .needs_layout;
         }
         const available = self.availableSize();
@@ -1389,7 +1407,10 @@ fn resourceName(kind: ssh.ResourceKind) []const u8 {
 }
 
 fn setMarker(node: *ui.Node, asset: ui.SvgAsset, color: ui.Color) void {
-    if (asset.icon_id) |id| if (asset.pickRep(14)) |rep| node.setIcon(.{ .icon_id = id, .rep = rep, .tint = color });
+    if (asset.icon_id) |id| if (asset.pickRep(14)) |rep| {
+        node.setIcon(.{ .icon_id = id, .rep = rep, .tint = color });
+        node.markRenderDirty();
+    };
 }
 
 fn formatEndpoint(buffer: []u8, hop: Hop) ![]const u8 {
