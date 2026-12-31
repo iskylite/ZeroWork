@@ -625,24 +625,32 @@ pub const Host = struct {
         try self.publishOperationError(window_id, owner, "工作区", "操作未完成", summary, null);
     }
 
-    pub fn publishWindowAdvisory(self: *Host, window_id: WindowId, title: []const u8, location: []const u8) !void {
+    pub fn publishAdvisory(self: *Host, window_id: WindowId, owner: ?ContentOwner, title: []const u8, location: []const u8, severity: notifications.Severity) !void {
         if (self.windowFor(window_id) == null) return error.NotificationWindowClosed;
         if (self.next_feedback == std.math.maxInt(u64)) return error.NotificationOperationIdentityExhausted;
         const operation = self.next_feedback;
         self.next_feedback += 1;
+        const source: notifications.NotificationOwner = if (owner) |content|
+            .{ .window_id = @backingInt(window_id), .content = content }
+        else
+            .{ .window_id = @backingInt(window_id), .window_only = true };
         _ = try self.coordinator.publishNotification(.{
             .definition_id = "host.feedback",
-            .owner = .{ .window_id = @backingInt(window_id), .window_only = true },
+            .owner = source,
             .operation_id = operation,
             .event_revision = 1,
             .phase = .succeeded,
-            .severity = .warning,
+            .severity = severity,
             .title = bounded(title, 256),
             .object_name = bounded(location, 1024),
             .system_enabled = false,
             // The presenter waits for the window to gain focus before showing it.
             .attention = .{ .kind = .advisory },
         }, try localClock());
+    }
+
+    pub fn publishWindowAdvisory(self: *Host, window_id: WindowId, title: []const u8, location: []const u8) !void {
+        return self.publishAdvisory(window_id, null, title, location, .warning);
     }
 
     pub const OperationAction = enum(u64) { settings_problem = 1, ai_settings = 2, open_content = 3, open_update = 4, install_update = 5 };

@@ -9,6 +9,7 @@ const math_layout = @import("math_layout.zig");
 const native_math = @import("math_native.zig");
 const flow = @import("mermaid_flowchart.zig");
 const diagram = @import("mermaid_layout.zig");
+const highlight = @import("code_highlight.zig");
 const A = std.mem.Allocator;
 const Cancel = std.atomic.Value(bool);
 
@@ -49,7 +50,7 @@ pub const Result = struct {
     }
 };
 
-const Role = enum(u8) { body, title, h1, h2, h3, code, literal, rule };
+const Role = enum(u8) { body, title, h1, h2, h3, h4, h5, h6, code, literal, rule, caption, table_head, table_cell };
 const Face = packed struct(u8) {
     bold: bool = false,
     italic: bool = false,
@@ -85,6 +86,21 @@ const Mark = extern struct {
 };
 const Vector = extern struct { marks: [*]const Mark, count: usize, width: f32, height: f32, ascent: f32 };
 const Inline = extern struct { start: usize, vector: *const Vector };
+const NativeTableCell = extern struct {
+    text: [*]const u8,
+    len: usize,
+    spans: [*]const Span,
+    span_count: usize,
+    inlines: ?[*]const Inline = null,
+    inline_count: usize = 0,
+    alignment: u8, // 0 = left/none, 1 = center, 2 = right
+};
+const NativeTable = extern struct {
+    cells: [*]const NativeTableCell,
+    row_count: usize,
+    col_count: usize,
+    has_header: bool,
+};
 const Block = extern struct {
     text: [*]const u8,
     len: usize,
@@ -92,8 +108,11 @@ const Block = extern struct {
     span_count: usize,
     figure: ?*const NativeFigure = null,
     vector: ?*const Vector = null,
+    table: ?*const NativeTable = null,
     inlines: ?[*]const Inline = null,
     inline_count: usize = 0,
+    code_lang: ?[*]const u8 = null,
+    code_lang_len: usize = 0,
     role: Role,
     quote_depth: u8,
     list_depth: u8,
@@ -227,7 +246,14 @@ const Plan = struct {
         var arena = std.heap.ArenaAllocator.init(a);
         errdefer arena.deinit();
         const alloc = arena.allocator();
-        var builder: Builder = .{ .a = alloc, .source = body, .ast = &ast, .options = options, .fonts = .{ .a = a } };
+        var builder: Builder = .{
+            .a = alloc,
+            .source = body,
+            .ast = &ast,
+            .options = options,
+            .fonts = .{ .a = a },
+            .title_trimmed = std.mem.trim(u8, title, " \t\r\n"),
+        };
         errdefer builder.fonts.deinit();
         errdefer for (builder.images.items) |raster| raster.deinit();
         var title_line: LineText = .{};
@@ -254,6 +280,8 @@ const Builder = struct {
     print_image_pixels: usize = 0,
     print_bytes: usize = 0,
     fallbacks: usize = 0,
+    title_trimmed: []const u8 = "",
+    checked_first_block: bool = false,
 
     fn finish(self: *Builder, line: LineText, role: Role, indent: Indent) !void {
         if (cancelled(self.options.cancel)) return error.ExportCancelled;
@@ -288,26 +316,58 @@ const Builder = struct {
         const n = self.ast.nodes[id];
         switch (n.kind) {
             .paragraph, .heading => {
+                if (depth == 1 and !self.checked_first_block) {
+                    self.checked_first_block = true;
+                    if (n.kind == .heading and n.heading_level == 1) {
+                        const h_text = std.mem.trim(u8, n.content.text(self.source), " \t\r\n");
+                        if (self.title_trimmed.len > 0 and std.ascii.eqlIgnoreCase(h_text, self.title_trimmed)) {
+                            return;
+                        }
+                    }
+                }
                 if (n.kind == .paragraph and n.parent == 0 and self.options.images != null) {
                     try self.figureParagraph(id, indent, depth);
                     return;
                 }
                 var line = self.bodyLine(indent, 0);
                 if (n.kind == .heading) line.math_px = switch (n.heading_level) {
-                    1 => 21,
-                    2 => 16.5,
-                    else => 13,
+                    1 => 18.5,
+                    2 => 15,
+                    3 => 12.5,
+                    4 => 11.2,
+                    5 => 10.6,
+                    else => 10.2,
                 };
                 try self.inlines(id, &line, .{}, depth);
                 try self.finish(line, if (n.kind == .paragraph) .body else switch (n.heading_level) {
                     1 => .h1,
                     2 => .h2,
-                    else => .h3,
+                    3 => .h3,
+                    4 => .h4,
+                    5 => .h5,
+                    else => .h6,
                 }, indent);
             },
             .block_quote => try self.children(id, .{ .quote = indent.quote +| 1, .list = indent.list }, depth),
-            .bullet_list, .ordered_list => try self.children(id, indent, depth),
-            .list_item => try self.item(id, n, indent, depth),
+            .bullet_list => {
+                var child = self.ast.nodes[id].first_child;
+                while (child) |cid| : (child = self.ast.nodes[cid].next_sibling) {
+                    const cn = self.ast.nodes[cid];
+                    if (cn.kind == .list_item) try self.item(cid, cn, indent, depth + 1, null) else try self.block(cid, indent, depth + 1);
+                }
+            },
+            .ordered_list => {
+                var ordinal: u32 = n.ordered_start orelse 1;
+                var child = self.ast.nodes[id].first_child;
+                while (child) |cid| : (child = self.ast.nodes[cid].next_sibling) {
+                    const cn = self.ast.nodes[cid];
+                    if (cn.kind == .list_item) {
+                        try self.item(cid, cn, indent, depth + 1, ordinal);
+                        ordinal +|= 1;
+                    } else try self.block(cid, indent, depth + 1);
+                }
+            },
+            .list_item => try self.item(id, n, indent, depth, null),
             .fenced_code, .indented_code => {
                 const info = if (n.info) |label| label.text(self.source) else "";
                 const lang = info[0 .. std.mem.findAny(u8, info, " \t") orelse info.len];
@@ -315,6 +375,9 @@ const Builder = struct {
                     return self.vectorBlock(n, indent, try self.flowFigure(id, n, info));
                 if (std.ascii.eqlIgnoreCase(lang, "math"))
                     return self.vectorBlock(n, indent, try self.formula(n, true, 16, self.bodyLine(indent, 0).inline_width));
+                const hl_lang = if (n.kind == .fenced_code) highlight.languageOf(info) else null;
+                var hl_state: highlight.State = .normal;
+                var hl_tokens: [highlight.max_line_tokens]highlight.Token = undefined;
                 var line: LineText = .{};
                 const first = self.ast.lineAt(n.range.start) orelse return error.InvalidExportSource;
                 var seen_body = false;
@@ -322,14 +385,54 @@ const Builder = struct {
                     if (physical.block != id) break;
                     if (physical.role != .fence_body) continue;
                     if (seen_body) try line.write(self.a, "\n", .{}, self.options);
-                    try line.write(self.a, physical.visible.text(self.source), .{}, self.options);
+                    const raw_line = physical.visible.text(self.source);
+                    var col: usize = 0;
+                    if (hl_lang) |hlang| {
+                        if (highlight.scan(raw_line, hlang, hl_state, &hl_tokens)) |res| {
+                            hl_state = res.next;
+                            var cursor: usize = 0;
+                            for (hl_tokens[0..res.count]) |tok| {
+                                if (tok.start > cursor) try self.writeCodeExpanded(&line, raw_line[cursor..tok.start], &col, 0);
+                                const code_face: u8 = switch (tok.kind) {
+                                    .keyword => 1,
+                                    .string => 2,
+                                    .number => 3,
+                                    .comment => 4,
+                                    .literal => 5,
+                                };
+                                try self.writeCodeExpanded(&line, raw_line[tok.start..tok.end], &col, code_face);
+                                cursor = tok.end;
+                            }
+                            if (cursor < raw_line.len) try self.writeCodeExpanded(&line, raw_line[cursor..], &col, 0);
+                        } else |_| {
+                            hl_state = .normal;
+                            try self.writeCodeExpanded(&line, raw_line, &col, 0);
+                        }
+                    } else {
+                        try self.writeCodeExpanded(&line, raw_line, &col, 0);
+                    }
                     seen_body = true;
                 }
                 try self.finish(line, .code, indent);
+                if (n.kind == .fenced_code and lang.len > 0 and lang.len <= 24 and self.blocks.items.len > 0) {
+                    var valid_badge = true;
+                    for (lang) |ch| {
+                        if (ch <= 0x20 or ch >= 0x7f) {
+                            valid_badge = false;
+                            break;
+                        }
+                    }
+                    if (valid_badge) {
+                        const badge = try self.a.dupe(u8, lang);
+                        self.blocks.items[self.blocks.items.len - 1].code_lang = badge.ptr;
+                        self.blocks.items[self.blocks.items.len - 1].code_lang_len = badge.len;
+                    }
+                }
             },
             .thematic_break => try self.finish(.{}, .rule, indent),
             .math_block => try self.vectorBlock(n, indent, try self.formula(n, true, 16, self.bodyLine(indent, 0).inline_width)),
-            .table, .html_block => try self.literalBlock(n, indent),
+            .table => try self.tableBlock(n, indent, depth),
+            .html_block => try self.literalBlock(n, indent),
             .link_definition => {},
             else => return error.InvalidExportSource,
         }
@@ -484,6 +587,142 @@ const Builder = struct {
         return self.storeVector(marks.items, plan.width, plan.height, plan.height);
     }
 
+    fn tableBlock(self: *Builder, n: md.Node, indent: Indent, depth: usize) anyerror!void {
+        if (cancelled(self.options.cancel)) return error.ExportCancelled;
+        var row_count: usize = 0;
+        var col_count: usize = 0;
+        var has_header = false;
+        var row_id = n.first_child;
+        while (row_id) |rid| : (row_id = self.ast.nodes[rid].next_sibling) {
+            const row_node = self.ast.nodes[rid];
+            if (row_node.kind != .table_row) continue;
+            if (row_count == 0) {
+                has_header = row_node.header;
+                var cid = row_node.first_child;
+                while (cid) |cell_idx| : (cid = self.ast.nodes[cell_idx].next_sibling) {
+                    if (self.ast.nodes[cell_idx].kind == .table_cell) col_count += 1;
+                }
+            }
+            row_count += 1;
+        }
+        if (row_count == 0 or col_count == 0 or col_count > 16 or row_count > 8192 or row_count * col_count > 8192) {
+            return self.literalBlock(n, indent);
+        }
+        if (self.blocks.items.len >= @min(self.options.limits.blocks, (Limits{}).blocks)) return error.PdfBlockLimit;
+
+        const cells = try self.a.alloc(NativeTableCell, row_count * col_count);
+        const print_limit = @min(self.options.limits.print_bytes, (Limits{}).print_bytes);
+        var r_idx: usize = 0;
+        row_id = n.first_child;
+        while (row_id) |rid| : (row_id = self.ast.nodes[rid].next_sibling) {
+            const row_node = self.ast.nodes[rid];
+            if (row_node.kind != .table_row) continue;
+            var c_idx: usize = 0;
+            var cid = row_node.first_child;
+            while (cid) |cell_idx| : (cid = self.ast.nodes[cell_idx].next_sibling) {
+                const cell_node = self.ast.nodes[cell_idx];
+                if (cell_node.kind != .table_cell) continue;
+                if (c_idx >= col_count) break;
+                var cell_line: LineText = .{ .math_px = 8.8, .inline_width = 220 };
+                try self.inlines(cell_idx, &cell_line, .{}, depth + 2);
+                if (cell_line.text.items.len > print_limit -| self.print_bytes) return error.PdfPrintLimit;
+                self.print_bytes += cell_line.text.items.len;
+                const align_code: u8 = switch (cell_node.alignment) {
+                    .center => 1,
+                    .right => 2,
+                    .none, .left => 0,
+                };
+                cells[r_idx * col_count + c_idx] = .{
+                    .text = cell_line.text.items.ptr,
+                    .len = cell_line.text.items.len,
+                    .spans = cell_line.spans.items.ptr,
+                    .span_count = cell_line.spans.items.len,
+                    .inlines = if (cell_line.formulas.items.len == 0) null else cell_line.formulas.items.ptr,
+                    .inline_count = cell_line.formulas.items.len,
+                    .alignment = align_code,
+                };
+                c_idx += 1;
+            }
+            while (c_idx < col_count) : (c_idx += 1) {
+                cells[r_idx * col_count + c_idx] = .{
+                    .text = "".ptr,
+                    .len = 0,
+                    .spans = (&[_]Span{}).ptr,
+                    .span_count = 0,
+                    .alignment = 0,
+                };
+            }
+            r_idx += 1;
+        }
+        const table_ptr = try self.a.create(NativeTable);
+        table_ptr.* = .{
+            .cells = cells.ptr,
+            .row_count = row_count,
+            .col_count = col_count,
+            .has_header = has_header,
+        };
+        try self.blocks.append(self.a, .{
+            .text = "".ptr,
+            .len = 0,
+            .spans = (&[_]Span{}).ptr,
+            .span_count = 0,
+            .table = table_ptr,
+            .role = .body,
+            .quote_depth = indent.quote,
+            .list_depth = indent.list,
+            .marker_bytes = 0,
+        });
+    }
+
+    fn writeCodeExpanded(self: *Builder, line: *LineText, slice: []const u8, col: *usize, face_code: u8) !void {
+        const face: Face = @bitCast(face_code);
+        var start: usize = 0;
+        for (slice, 0..) |b, idx| {
+            if (b == '\t') {
+                if (idx > start) {
+                    try line.write(self.a, slice[start..idx], face, self.options);
+                    col.* += idx - start;
+                }
+                const spaces_count = 4 - (col.* % 4);
+                const spaces = "    ";
+                try line.write(self.a, spaces[0..spaces_count], face, self.options);
+                col.* += spaces_count;
+                start = idx + 1;
+            }
+        }
+        if (slice.len > start) {
+            try line.write(self.a, slice[start..], face, self.options);
+            col.* += slice.len - start;
+        }
+    }
+
+    fn writeTextWithBr(self: *Builder, line: *LineText, segment: []const u8, face: Face) !void {
+        var i: usize = 0;
+        var lit_start: usize = 0;
+        while (i < segment.len) {
+            if (segment[i] == '<' and i + 3 < segment.len and
+                std.ascii.toLower(segment[i + 1]) == 'b' and
+                std.ascii.toLower(segment[i + 2]) == 'r')
+            {
+                var j = i + 3;
+                while (j < segment.len and (segment[j] == ' ' or segment[j] == '\t')) : (j += 1) {}
+                if (j < segment.len and segment[j] == '/') {
+                    j += 1;
+                    while (j < segment.len and (segment[j] == ' ' or segment[j] == '\t')) : (j += 1) {}
+                }
+                if (j < segment.len and segment[j] == '>') {
+                    if (i > lit_start) try line.write(self.a, segment[lit_start..i], face, self.options);
+                    try line.write(self.a, "\n", face, self.options);
+                    i = j + 1;
+                    lit_start = i;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        if (lit_start < segment.len) try line.write(self.a, segment[lit_start..], face, self.options);
+    }
+
     fn literalBlock(self: *Builder, n: md.Node, indent: Indent) !void {
         var line: LineText = .{};
         try line.write(self.a, std.mem.trimEnd(u8, n.range.text(self.source), "\r\n"), .{}, self.options);
@@ -491,21 +730,29 @@ const Builder = struct {
         try self.finish(line, .literal, indent);
     }
 
-    fn item(self: *Builder, id: usize, n: md.Node, indent: Indent, depth: usize) !void {
+    fn item(self: *Builder, id: usize, n: md.Node, indent: Indent, depth: usize, ordered_num: ?u32) !void {
         const inside: Indent = .{ .quote = indent.quote, .list = indent.list +| 1 };
+        var next = self.ast.nodes[id].first_child;
+        const first_is_para = if (next) |child| self.ast.nodes[child].kind == .paragraph else false;
+        if (!first_is_para and n.task_marker == null and next != null) {
+            while (next) |child| : (next = self.ast.nodes[child].next_sibling) try self.block(child, inside, depth + 1);
+            return;
+        }
         var line = self.bodyLine(inside, 100);
-        const literal_marker = if (n.syntax.opening) |span| std.mem.trim(u8, span.text(self.source), " \t") else "";
-        if (literal_marker.len >= 2 and literal_marker.len <= 10 and std.ascii.isDigit(literal_marker[0])) {
-            try line.write(self.a, literal_marker, .{}, self.options);
-            try line.write(self.a, " ", .{}, self.options);
-        } else try line.write(self.a, "• ", .{}, self.options);
+        if (ordered_num) |num| {
+            var num_buf: [16]u8 = undefined;
+            const marker = std.fmt.bufPrint(&num_buf, "{d}. ", .{num}) catch "1. ";
+            try line.write(self.a, marker, .{}, self.options);
+        } else {
+            try line.write(self.a, "• ", .{}, self.options);
+        }
         if (n.task_marker != null) try line.write(self.a, if (n.task_checked) "[x] " else "[ ] ", .{}, self.options);
         line.marker_bytes = @intCast(line.text.items.len);
-        var next = self.ast.nodes[id].first_child;
-        if (next) |child| if (self.ast.nodes[child].kind == .paragraph) {
+        if (first_is_para) {
+            const child = next.?;
             try self.inlines(child, &line, .{}, depth);
             next = self.ast.nodes[child].next_sibling;
-        };
+        }
         try self.finish(line, .body, inside);
         while (next) |child| : (next = self.ast.nodes[child].next_sibling) try self.block(child, inside, depth + 1);
     }
@@ -521,7 +768,8 @@ const Builder = struct {
         const n = self.ast.nodes[id];
         var nested = face;
         switch (n.kind) {
-            .text, .escape => try line.write(self.a, n.content.text(self.source), face, self.options),
+            .text => try self.writeTextWithBr(line, n.content.text(self.source), face),
+            .escape => try line.write(self.a, n.content.text(self.source), face, self.options),
             .hard_break => try line.write(self.a, "\n", face, self.options),
             .soft_break => try line.write(self.a, " ", face, self.options),
             .strong => {
@@ -538,7 +786,22 @@ const Builder = struct {
             },
             .inline_code => {
                 nested.code = true;
-                try line.write(self.a, n.normalized_literal orelse n.content.text(self.source), nested, self.options);
+                if (n.normalized_literal) |normalized| {
+                    try line.write(self.a, normalized, nested, self.options);
+                } else if (n.first_child != null) {
+                    var start = n.content.start;
+                    var child = n.first_child;
+                    while (child) |cid| : (child = self.ast.nodes[cid].next_sibling) {
+                        const esc = self.ast.nodes[cid];
+                        if (esc.kind != .escape or esc.range.start < start or esc.range.end > n.content.end) continue;
+                        try line.write(self.a, self.source[start..esc.range.start], nested, self.options);
+                        try line.write(self.a, esc.content.text(self.source), nested, self.options);
+                        start = esc.range.end;
+                    }
+                    try line.write(self.a, self.source[start..n.content.end], nested, self.options);
+                } else {
+                    try line.write(self.a, n.content.text(self.source), nested, self.options);
+                }
             },
             .link, .reference_link => {
                 // No URI annotations in this version; show the author's
@@ -547,7 +810,11 @@ const Builder = struct {
                     try self.inlineLiteral(line, n, nested);
                 } else {
                     nested.link_text = true;
-                    try self.inlines(id, line, nested, depth + 1);
+                    if (n.first_child != null) {
+                        try self.inlines(id, line, nested, depth + 1);
+                    } else {
+                        try line.write(self.a, n.content.text(self.source), nested, self.options);
+                    }
                 }
             },
             .math_inline => {
@@ -673,7 +940,7 @@ test "PDF plan is read-only, distinguishes semantic styles, and prints unsupport
         "![](https://example.invalid/a.png)\r\n\r\n<!-- <script>不会执行</script> -->\r\n\r\n| X | Y |\r\n|---|---|\r\n| 1 | 2 |\r\n";
     var plan = try Plan.init(a, "标题", source, .{});
     defer plan.deinit();
-    try std.testing.expectEqual(@as(usize, 3), plan.fallbacks);
+    try std.testing.expectEqual(@as(usize, 2), plan.fallbacks);
     const total = plan.blocks;
     try std.testing.expectEqual(@as(usize, 9), total.len);
     try std.testing.expectEqual(Role.title, total[0].role);
@@ -689,7 +956,14 @@ test "PDF plan is read-only, distinguishes semantic styles, and prints unsupport
     try std.testing.expectEqualStrings("A < B\n\nSECOND", total[5].text[0..total[5].len]);
     try expectBytes(total[6].text[0..total[6].len], "![](https://example.invalid/a.png)");
     try expectBytes(total[7].text[0..total[7].len], "<script>不会执行</script>");
-    try expectBytes(total[8].text[0..total[8].len], "| 1 | 2 |");
+    const tbl = total[8].table orelse return error.ExpectedTable;
+    try std.testing.expectEqual(@as(usize, 2), tbl.row_count);
+    try std.testing.expectEqual(@as(usize, 2), tbl.col_count);
+    try std.testing.expect(tbl.has_header);
+    try std.testing.expectEqualStrings("X", tbl.cells[0].text[0..tbl.cells[0].len]);
+    try std.testing.expectEqualStrings("Y", tbl.cells[1].text[0..tbl.cells[1].len]);
+    try std.testing.expectEqualStrings("1", tbl.cells[2].text[0..tbl.cells[2].len]);
+    try std.testing.expectEqualStrings("2", tbl.cells[3].text[0..tbl.cells[3].len]);
 }
 
 test "native PDF cancellation during drawing never exposes a partial result" {

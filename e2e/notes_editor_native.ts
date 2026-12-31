@@ -728,8 +728,10 @@ async function panel() {
         if (format === 'html') assert(bytes.toString('utf8').includes('现场面板导出正文。'));
         else if (format === 'md') assert(bytes.equals(Buffer.from(body)), 'Markdown preserves the exact UTF-8 bytes');
         else assert(bytes.subarray(0, 5).equals(Buffer.from('%PDF-')) && bytes.includes(Buffer.from('%%EOF')));
-        await h.waitFor(async () => (await h.query('notes.export.status')).some(
-          node => isShown(node) && nodeText(node).includes(format === 'md' ? 'Markdown 已另存' : format.toUpperCase() + ' 已导出')) || null, 7000);
+        const expected = format === 'md' ? 'Markdown 已另存' : format.toUpperCase() + ' 已导出';
+        await h.waitFor(async () => (await h.query('notifications.title')).some(
+          node => isShown(node) && nodeText(node).includes(expected)) || null, 7000);
+        assert(!await exists('notes.export.status'), 'export receipt should use global notification');
       }
       assert.deepEqual(await readFile(path), record, 'an export must not rewrite the Note');
       assert(!log.includes('ZW_NOTE_PANEL_FAIL'));

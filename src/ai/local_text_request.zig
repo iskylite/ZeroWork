@@ -6,18 +6,72 @@ const references = @import("../host/local_file_reference.zig");
 /// The provider receives the full reference. Transcript readers show only
 /// prompt text when a model message contains the generated reference suffix.
 pub fn displayPrompt(wire: []const u8) []const u8 {
-    const start = std.mem.indexOf(u8, wire, "\n\n<local_file_reference>\nsource_kind=host_local\nsource_name=本机\nlocator=") orelse return wire;
-    const suffix = wire[start..];
+    var trimmed = wire;
+    if (std.mem.endsWith(u8, trimmed, "\n</attached_images>")) {
+        if (std.mem.lastIndexOf(u8, trimmed, "\n\n<attached_images>\nimage_ref=image:sha256:")) |img_start| {
+            trimmed = trimmed[0..img_start];
+        }
+    }
+    const start = std.mem.indexOf(u8, trimmed, "\n\n<local_file_reference>\nsource_kind=host_local\nsource_name=本机\nlocator=") orelse return trimmed;
+    const suffix = trimmed[start..];
     if (!std.mem.endsWith(u8, suffix, "</local_file_reference>") and
-        std.mem.indexOf(u8, suffix, "</local_file_reference>\n\n<") == null) return wire;
-    if (std.mem.indexOf(u8, suffix, "\nreference_only=true\ncontent_included=false\n") == null) return wire;
-    return wire[0..start];
+        std.mem.indexOf(u8, suffix, "</local_file_reference>\n\n<") == null) return trimmed;
+    if (std.mem.indexOf(u8, suffix, "\nreference_only=true\ncontent_included=false\n") == null) return trimmed;
+    return trimmed[0..start];
+}
+
+pub fn appendAttachedImageMetadata(allocator: std.mem.Allocator, wire: []u8, images: *const @import("image_attachments.zig").Bundle, max_bytes: usize) ![]u8 {
+    if (images.items.len == 0) return wire;
+    var suffix: std.ArrayList(u8) = .empty;
+    defer suffix.deinit(allocator);
+    try suffix.appendSlice(allocator, "\n\n<attached_images>");
+    for (images.items) |item| {
+        const content = item.reference.content() orelse return error.EmptyAttachmentResult;
+        const hex = std.fmt.bytesToHex(content.sha256, .lower);
+        const line = try std.fmt.allocPrint(allocator, "\nimage_ref=image:sha256:{s} mime={s} width={d} height={d}", .{ &hex, content.mime.name(), content.width, content.height });
+        defer allocator.free(line);
+        try suffix.appendSlice(allocator, line);
+    }
+    try suffix.appendSlice(allocator, "\n</attached_images>");
+    const total = std.math.add(usize, wire.len, suffix.items.len) catch return error.RequestTooLarge;
+    if (total > max_bytes) return error.RequestTooLarge;
+    const combined = try allocator.alloc(u8, total);
+    @memcpy(combined[0..wire.len], wire);
+    @memcpy(combined[wire.len..], suffix.items);
+    allocator.free(wire);
+    return combined;
 }
 
 test "local binary references stay out of displayed prompts" {
     const wire = "检查这个压缩包\n\n<local_file_reference>\nsource_kind=host_local\nsource_name=本机\nlocator={}\nreference_only=true\ncontent_included=false\nreason=binary\n</local_file_reference>";
     try std.testing.expectEqualStrings("检查这个压缩包", displayPrompt(wire));
     try std.testing.expectEqualStrings("literal <local_file_reference>", displayPrompt("literal <local_file_reference>"));
+}
+
+test "attached image metadata appends image_ref and stays out of displayed prompts" {
+    const a = std.testing.allocator;
+    const png = &[_]u8{
+        0x89, 'P',  'N',  'G',  0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 'I',  'H',  'D',  'R',
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+        0x89, 0x00, 0x00, 0x00, 0x0d, 'I',  'D',  'A',  'T',  0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0xf0,
+        0x1f, 0x00, 0x05, 0x00, 0x01, 0xff, 0x89, 0x99, 0x3d, 0x1d, 0x00, 0x00, 0x00, 0x00, 'I',  'E',
+        'N',  'D',  0xae, 0x42, 0x60, 0x82,
+    };
+    const images = @import("image_attachments.zig");
+    var ref = try images.ContentRef.create(a, "shot.png", png, 1, .{});
+    var items = [_]images.SentItem{.{ .id = 1, .reference = ref }};
+    const owned_items = try a.dupe(images.SentItem, &items);
+    var bundle: images.Bundle = .{ .allocator = a, .owner = .{ .session = 1 }, .draft_epoch = 1, .items = owned_items };
+    defer bundle.deinit();
+    _ = &ref;
+    const base = try a.dupe(u8, "把截图插到笔记里");
+    const wire = try appendAttachedImageMetadata(a, base, &bundle, 4096);
+    defer a.free(wire);
+    const hex = std.fmt.bytesToHex(bundle.items[0].reference.content().?.sha256, .lower);
+    const needle = try std.fmt.allocPrint(a, "image_ref=image:sha256:{s} mime=image/png width=1 height=1", .{&hex});
+    defer a.free(needle);
+    try std.testing.expect(std.mem.indexOf(u8, wire, needle) != null);
+    try std.testing.expectEqualStrings("把截图插到笔记里", displayPrompt(wire));
 }
 
 pub fn compose(allocator: std.mem.Allocator, prompt: []const u8, bundle: *const attachments.Bundle, max_bytes: usize) ![]u8 {

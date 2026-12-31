@@ -36,7 +36,8 @@ import {
   addColumnBefore,
   addColumnAfter,
   deleteColumn,
-  setCellAttr,
+  selectedRect,
+  TableMap,
   isInTable
 } from "prosemirror-tables";
 import { dropCursor } from "prosemirror-dropcursor";
@@ -52,7 +53,9 @@ import {
   computeDefaultTableColumnLayout,
   clampImageRowRatio,
   computeHeadingNumbers,
+  formatHeadingNumber,
   hasLeadingHeadingNumber,
+  leadingHeadingNumberLength,
   extractOutlineFromDoc,
   computeDocInsertByteOffset
 } from "./markdown.js";
@@ -289,8 +292,7 @@ function createHeadingNumberDecorations(doc) {
     const child = doc.child(i);
     if (child.type.name === "heading" && idx < entries.length && entries[idx].blockIndex === i) {
       if (!hasLeadingHeadingNumber(child.textContent)) {
-        const rawNum = entries[idx].number;
-        const displayNum = entries[idx].level === 1 && !rawNum.includes(".") ? `${rawNum}.` : rawNum;
+        const displayNum = formatHeadingNumber(entries[idx].level, entries[idx].number);
         decos.push(
           Decoration.node(pos, pos + child.nodeSize, { "data-hnum": displayNum })
         );
@@ -300,6 +302,23 @@ function createHeadingNumberDecorations(doc) {
     pos += child.nodeSize;
   }
   return DecorationSet.create(doc, decos);
+}
+
+function findHeadingPrefixRange(headingNode, headingPos, prefixLen) {
+  if (prefixLen <= 0) return { from: headingPos + 1, to: headingPos + 1 };
+  let remaining = prefixLen;
+  let offset = 0;
+  for (let j = 0; j < headingNode.childCount; j++) {
+    const inline = headingNode.child(j);
+    if (!inline.isText) return null;
+    const textLen = inline.text.length;
+    if (remaining <= textLen) {
+      return { from: headingPos + 1, to: headingPos + 1 + offset + remaining };
+    }
+    remaining -= textLen;
+    offset += inline.nodeSize;
+  }
+  return null;
 }
 
 function docRangeHasHeading(doc, from, to) {
@@ -1748,6 +1767,131 @@ export function moveRowImageToBlockTransaction(state, fromRowIndex, itemIndex, t
   return tr;
 }
 
+function normalizeTableAlign(align) {
+  const norm = String(align || "").trim().toLowerCase();
+  return norm === "center" || norm === "right" ? norm : "left";
+}
+
+export function setTableColumnAlign(align) {
+  const normAlign = normalizeTableAlign(align);
+  return (state, dispatch) => {
+    if (!isInTable(state)) return false;
+    const rect = selectedRect(state);
+    const tr = state.tr;
+    const seen = new Set();
+    for (let row = 0; row < rect.map.height; row++) {
+      for (let col = rect.left; col < rect.right; col++) {
+        const cellOffset = rect.map.map[row * rect.map.width + col];
+        if (seen.has(cellOffset)) continue;
+        seen.add(cellOffset);
+        const cell = rect.table.nodeAt(cellOffset);
+        if (cell && normalizeTableAlign(cell.attrs.align) !== normAlign) {
+          tr.setNodeMarkup(rect.tableStart + cellOffset, null, { ...cell.attrs, align: normAlign });
+        }
+      }
+    }
+    if (tr.docChanged && dispatch) dispatch(tr);
+    return tr.docChanged;
+  };
+}
+
+export function addTableRowPreservingAlign(rowCommand) {
+  return (state, dispatch) => {
+    if (!isInTable(state)) return false;
+    return rowCommand(state, dispatch ? (tr) => {
+      const $from = tr.selection.$from;
+      let tableDepth = -1;
+      for (let d = $from.depth; d > 0; d--) {
+        if ($from.node(d).type.name === "table") {
+          tableDepth = d;
+          break;
+        }
+      }
+      if (tableDepth > 0) {
+        const table = $from.node(tableDepth);
+        const tableStart = $from.start(tableDepth);
+        const map = TableMap.get(table);
+        if (map.height > 0 && map.width > 0) {
+          const colAligns = [];
+          for (let col = 0; col < map.width; col++) {
+            const headerOffset = map.map[col];
+            const headerCell = table.nodeAt(headerOffset);
+            colAligns.push(normalizeTableAlign(headerCell ? headerCell.attrs.align : "left"));
+          }
+          const seen = new Set();
+          for (let row = 0; row < map.height; row++) {
+            for (let col = 0; col < map.width; col++) {
+              const cellOffset = map.map[row * map.width + col];
+              if (seen.has(cellOffset)) continue;
+              seen.add(cellOffset);
+              const cell = table.nodeAt(cellOffset);
+              const targetAlign = colAligns[col];
+              if (cell && normalizeTableAlign(cell.attrs.align) !== targetAlign) {
+                tr.setNodeMarkup(tableStart + cellOffset, null, { ...cell.attrs, align: targetAlign });
+              }
+            }
+          }
+        }
+      }
+      dispatch(tr);
+    } : undefined);
+  };
+}
+
+export function createTableAlignNormalizePlugin() {
+  return new Plugin({
+    appendTransaction(transactions, _oldState, newState) {
+      if (!transactions.some((tr) => tr.docChanged)) return null;
+      let tr = null;
+      newState.doc.descendants((node, pos) => {
+        if (node.type.name === "table") {
+          const map = TableMap.get(node);
+          if (map.height > 0 && map.width > 0) {
+            const colAligns = [];
+            for (let col = 0; col < map.width; col++) {
+              const headerOffset = map.map[col];
+              const headerCell = node.nodeAt(headerOffset);
+              colAligns.push(normalizeTableAlign(headerCell ? headerCell.attrs.align : "left"));
+            }
+            const seen = new Set();
+            for (let row = 0; row < map.height; row++) {
+              for (let col = 0; col < map.width; col++) {
+                const cellOffset = map.map[row * map.width + col];
+                if (seen.has(cellOffset)) continue;
+                seen.add(cellOffset);
+                const cell = node.nodeAt(cellOffset);
+                const targetAlign = colAligns[col];
+                if (cell && normalizeTableAlign(cell.attrs.align) !== targetAlign) {
+                  tr = tr || newState.tr;
+                  tr.setNodeMarkup(pos + 1 + cellOffset, null, { ...cell.attrs, align: targetAlign });
+                }
+              }
+            }
+          }
+          return false;
+        }
+        return true;
+      });
+      return tr && tr.docChanged ? tr : null;
+    }
+  });
+}
+
+export function getActiveTableColumnAlign(state) {
+  if (!isInTable(state)) return null;
+  const rect = selectedRect(state);
+  if (rect.map.height <= 0 || rect.map.width <= 0 || rect.left >= rect.right) return null;
+  let shared = null;
+  for (let col = rect.left; col < rect.right; col++) {
+    const headerOffset = rect.map.map[col];
+    const headerCell = rect.table.nodeAt(headerOffset);
+    const align = normalizeTableAlign(headerCell ? headerCell.attrs.align : "left");
+    if (shared === null) shared = align;
+    else if (shared !== align) return null;
+  }
+  return shared;
+}
+
 export function createRichEditor(mountEl, callbacks = {}) {
   const schema = notesSchema;
   let lineEnding = "\n";
@@ -2579,7 +2723,7 @@ export function createRichEditor(mountEl, callbacks = {}) {
           e.stopPropagation();
           if (isReadOnly) return;
           if (focusTableEdgeCell("row")) {
-            addRowAfter(editorView.state, editorView.dispatch);
+            addTableRowPreservingAlign(addRowAfter)(editorView.state, editorView.dispatch);
             focusPreservingScroll();
           }
         });
@@ -3939,6 +4083,7 @@ export function createRichEditor(mountEl, callbacks = {}) {
       history({ depth: historyDepth, newGroupDelay: 400 }),
       columnResizing({ View: null, handleWidth: 6, cellMinWidth: 72, defaultCellMinWidth: 110, lastColumnResizable: true }),
       tableEditing(),
+      createTableAlignNormalizePlugin(),
       dropCursor({ color: "var(--zw-accent)", width: 2 }),
       gapCursor(),
       createCodeHighlightPlugin(),
@@ -4132,15 +4277,15 @@ export function createRichEditor(mountEl, callbacks = {}) {
   function applyTableCommand(tcmd) {
     if (isReadOnly || !isInTable(view.state)) return false;
     switch (tcmd) {
-      case "row_above": return addRowBefore(view.state, view.dispatch);
-      case "row_below": return addRowAfter(view.state, view.dispatch);
+      case "row_above": return addTableRowPreservingAlign(addRowBefore)(view.state, view.dispatch);
+      case "row_below": return addTableRowPreservingAlign(addRowAfter)(view.state, view.dispatch);
       case "row_del": return deleteRow(view.state, view.dispatch);
       case "col_left": return addColumnBefore(view.state, view.dispatch);
       case "col_right": return addColumnAfter(view.state, view.dispatch);
       case "col_del": return deleteColumn(view.state, view.dispatch);
-      case "align_left": return setCellAttr("align", "left")(view.state, view.dispatch);
-      case "align_center": return setCellAttr("align", "center")(view.state, view.dispatch);
-      case "align_right": return setCellAttr("align", "right")(view.state, view.dispatch);
+      case "align_left": return setTableColumnAlign("left")(view.state, view.dispatch);
+      case "align_center": return setTableColumnAlign("center")(view.state, view.dispatch);
+      case "align_right": return setTableColumnAlign("right")(view.state, view.dispatch);
       default: return false;
     }
   }
@@ -4222,6 +4367,60 @@ export function createRichEditor(mountEl, callbacks = {}) {
         return true;
       }
       if (isReadOnly) return false;
+
+      if (cmd === "apply_heading_numbers") {
+        const entries = computeHeadingNumbers(view.state.doc);
+        const tr = view.state.tr;
+        let idx = 0;
+        let pos = 0;
+        for (let i = 0; i < view.state.doc.childCount; i++) {
+          const child = view.state.doc.child(i);
+          if (child.type.name === "heading" && idx < entries.length && entries[idx].blockIndex === i) {
+            const entry = entries[idx++];
+            const desired = `${formatHeadingNumber(entry.level, entry.number)} `;
+            const text = child.textContent;
+            const prefixLen = leadingHeadingNumberLength(text);
+            if (!(text.startsWith(desired) && prefixLen === desired.length)) {
+              const range = findHeadingPrefixRange(child, pos, prefixLen);
+              if (range) {
+                const mappedFrom = tr.mapping.map(range.from);
+                const mappedTo = tr.mapping.map(range.to);
+                if (prefixLen > 0) tr.delete(mappedFrom, mappedTo);
+                tr.insertText(desired, mappedFrom);
+              }
+            }
+          }
+          pos += child.nodeSize;
+        }
+        if (tr.docChanged) {
+          view.dispatch(tr);
+          return true;
+        }
+        return false;
+      }
+
+      if (cmd === "remove_heading_numbers") {
+        const tr = view.state.tr;
+        let pos = 0;
+        for (let i = 0; i < view.state.doc.childCount; i++) {
+          const child = view.state.doc.child(i);
+          if (child.type.name === "heading") {
+            const prefixLen = leadingHeadingNumberLength(child.textContent);
+            if (prefixLen > 0) {
+              const range = findHeadingPrefixRange(child, pos, prefixLen);
+              if (range) {
+                tr.delete(tr.mapping.map(range.from), tr.mapping.map(range.to));
+              }
+            }
+          }
+          pos += child.nodeSize;
+        }
+        if (tr.docChanged) {
+          view.dispatch(tr);
+          return true;
+        }
+        return false;
+      }
 
       switch (cmd) {
         case "bold": return toggleMark(schema.marks.strong)(view.state, view.dispatch);
@@ -4439,6 +4638,10 @@ export function createRichEditor(mountEl, callbacks = {}) {
         }
       }
       return null;
+    },
+    getTableColumnAlign() {
+      if (isReadOnly) return null;
+      return getActiveTableColumnAlign(view.state);
     },
     runFind(query, caseSensitive, action) {
       if (action === "clear" || !query) {

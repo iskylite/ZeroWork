@@ -456,6 +456,12 @@ pub const CrossWindowDragBridge = struct {
     start: ?*const fn (?*anyopaque, identity.TabId, ?u32, []const u8) bool = null,
 };
 
+pub const ExternalDeckBridge = struct {
+    context: ?*anyopaque = null,
+    has_companion: ?*const fn (?*anyopaque) bool = null,
+    on_zoom_change: ?*const fn (?*anyopaque, bool) void = null,
+};
+
 pub const TransferredRuntimeOwner = struct {
     runtime: ?*SessionRuntime = null,
     pub fn cleanup(self: *TransferredRuntimeOwner) void {
@@ -631,6 +637,9 @@ pub const Workspace = struct {
     dissolve_bridge: DissolveBridge = .{},
     group_transfer_bridge: GroupTransferBridge = .{},
     cross_window_drag_bridge: CrossWindowDragBridge = .{},
+    external_deck_bridge: ExternalDeckBridge = .{},
+    solo_zoomed: ?u64 = null,
+    last_external_zoomed: bool = false,
     transferred_runtimes: std.ArrayList(*TransferredRuntimeOwner) = .empty,
     group_views: std.ArrayList(*group_view.View) = .empty,
     group_action_context: ?*anyopaque = null,
@@ -3503,6 +3512,7 @@ pub const Workspace = struct {
             if (self.groupView(group)) |view| view.dirty = true;
             self.reveal_active = true;
             self.group_present_pending = true;
+            self.syncExternalZoom();
             self.rebuildTabBar() catch {};
         } else if (self.tabIndexById(id)) |index| self.presentActiveTab(index);
     }
@@ -3903,7 +3913,15 @@ pub const Workspace = struct {
             if (tab.closing or tab.hidden_for_transfer or tab.owned_pending) return;
             if (self.standalone) {
                 if (w.active_group_view != null or w.active_tab != index or w.model.active != tab.tab_id) return;
+                if (self.special == .toggle_zoom) {
+                    w.toggleSoloZoom(self.session);
+                    return;
+                }
                 if (self.action != .split_side and self.action != .split_stack) return;
+                if (w.solo_zoomed == self.session) {
+                    w.solo_zoomed = null;
+                    w.syncExternalZoom();
+                }
                 w.splitGroup(w.group_roster orelse return, self.action == .split_stack) catch |err| w.statusFailure(@errorName(err));
                 return;
             }
@@ -4107,6 +4125,48 @@ pub const Workspace = struct {
         }, area);
     }
 
+    fn hasExternalCompanion(self: *const Workspace) bool {
+        const cb = self.external_deck_bridge.has_companion orelse return false;
+        return cb(self.external_deck_bridge.context);
+    }
+
+    pub fn isContentZoomed(self: *const Workspace) bool {
+        if (self.active_group_view) |id| {
+            for (self.group_views.items) |v| if (v.id == id) return v.zoomed != null;
+            return false;
+        }
+        if (self.active_tab) |index| {
+            if (index < self.tabs.items.len) return self.solo_zoomed == self.tabs.items[index].id;
+        }
+        return false;
+    }
+
+    fn syncExternalZoom(self: *Workspace) void {
+        const zoomed = self.isContentZoomed();
+        if (zoomed == self.last_external_zoomed) return;
+        self.last_external_zoomed = zoomed;
+        if (self.external_deck_bridge.on_zoom_change) |cb| cb(self.external_deck_bridge.context, zoomed);
+    }
+
+    pub fn clearSoloZoom(self: *Workspace) void {
+        if (self.solo_zoomed == null) return;
+        self.solo_zoomed = null;
+        self.syncExternalZoom();
+        self.cx.requestRedraw();
+    }
+
+    fn toggleSoloZoom(self: *Workspace, session: u64) void {
+        if (self.solo_zoomed == session) {
+            self.solo_zoomed = null;
+        } else if (self.hasExternalCompanion()) {
+            self.solo_zoomed = session;
+        } else {
+            return;
+        }
+        self.syncExternalZoom();
+        self.cx.requestRedraw();
+    }
+
     fn togglePane(self: *Workspace, view: *group_view.View, session: u64, zoom: bool) !void {
         if (view.tree.find(session) == null or self.groupClosing(view.id)) return;
         const root = view.root orelse return;
@@ -4131,6 +4191,7 @@ pub const Workspace = struct {
         }
         if (view.zoomed == null) view.before_zoom = null;
         view.focused = session;
+        self.syncExternalZoom();
         self.group_present_pending = true;
         self.cx.requestRedraw();
     }
@@ -4163,6 +4224,15 @@ pub const Workspace = struct {
         }
     }
 
+    const SoloZoomControl = struct {
+        button: *ui.Node,
+        disabled: *ui.Signal(bool),
+        enabled: *ui.Signal(bool),
+        selected: *ui.Signal(bool),
+        icon_node: *ui.Node,
+        label: *ui.Signal([]const u8),
+    };
+
     const GroupHeader = struct {
         workspace: *Workspace,
         session: u64,
@@ -4171,6 +4241,7 @@ pub const Workspace = struct {
         title: *ui.Node,
         path: *ui.Node,
         controls: *ui.Node,
+        solo_zoom: ?SoloZoomControl = null,
         last_cwd: f64 = -1000,
         control_width: f32 = 22,
         caption_layout: @import("pane_caption.zig").Caption = .{},
@@ -4223,6 +4294,26 @@ pub const Workspace = struct {
             if ((self.controls.style.display == .flex) != visible) {
                 self.controls.setDisplay(if (visible) .flex else .none);
                 changed = true;
+            }
+            if (self.solo_zoom) |sz| {
+                if (w.solo_zoomed == self.session and !w.hasExternalCompanion()) {
+                    w.solo_zoomed = null;
+                    w.syncExternalZoom();
+                }
+                const zoomed = w.solo_zoomed == self.session;
+                const disabled = !(zoomed or w.hasExternalCompanion());
+                if (sz.disabled.peek() != disabled or sz.selected.peek() != zoomed) {
+                    sz.disabled.set(disabled);
+                    sz.enabled.set(!disabled);
+                    sz.selected.set(zoomed);
+                    const asset = if (zoomed) ui.icons.minimize_2 else ui.icons.maximize_2;
+                    if (asset.icon_id) |icon_id| if (asset.pickRep(15)) |rep| {
+                        sz.icon_node.setIcon(.{ .icon_id = icon_id, .rep = rep, .tint = GroupHeader.controlInk(zoomed) orelse app_theme.current().fg_2 });
+                    };
+                    sz.label.set(if (zoomed) "还原会话" else "在工作区放大");
+                    sz.button.setOpacityRaw(if (disabled) 0.20 else if (zoomed) 1 else 0.64);
+                    changed = true;
+                }
             }
             // Preserve the title and all five targets in narrow splits. At
             // ordinary widths the fixed 22pt hit areas never move on hover.
@@ -4350,6 +4441,7 @@ pub const Workspace = struct {
         const labels = [_][]const u8{ "新建左右分栏", "新建上下分栏", if (floating) "放回分栏" else "悬浮会话", if (zoomed) "还原会话" else "在工作区放大", "断开并关闭会话" };
         const names = [_][]const u8{ "split_side", "split_stack", "float", "zoom", "close" };
         const icons = [_]ui.SvgAsset{ ui.icons.columns_2, ui.icons.rows_2, group_styles.float_windows, if (zoomed) ui.icons.minimize_2 else ui.icons.maximize_2, ui.icons.x };
+        var solo_zoom: ?SoloZoomControl = null;
         for (icons, labels, names, 0..) |icon, label, name, i| {
             const action = try self.groupCell(scope, id, tab.id, switch (i) {
                 0 => .split_side,
@@ -4363,6 +4455,47 @@ pub const Workspace = struct {
                 3 => .toggle_zoom,
                 else => .none,
             };
+            const hints = @import("control_hint.zig");
+            if (view == null and i == 3) {
+                const init_zoomed = self.solo_zoomed == tab.id;
+                const init_disabled = !(init_zoomed or self.hasExternalCompanion());
+                const zoom_disabled = try scope.createSignal(bool, init_disabled);
+                const zoom_enabled = try scope.createSignal(bool, !init_disabled);
+                const zoom_selected = try scope.createSignal(bool, init_zoomed);
+                const zoom_label = try scope.createSignal([]const u8, if (init_zoomed) "还原会话" else "在工作区放大");
+                const theme_pub = try self.cx.themeSignal(scope);
+                const zoom_tint = try scope.derive(?ui.Color, .{ .selected = zoom_selected, .pub_sig = theme_pub }, struct {
+                    fn compute(ctx: anytype) ?ui.Color {
+                        _ = ctx.pub_sig.get();
+                        return GroupHeader.controlInk(ctx.selected.get());
+                    }
+                }.compute);
+                const zoom_style = try scope.derive(ui.BoxStyle, .{ .selected = zoom_selected, .pub_sig = theme_pub }, struct {
+                    fn compute(ctx: anytype) ui.BoxStyle {
+                        _ = ctx.pub_sig.get();
+                        var s = group_styles.control();
+                        if (ctx.selected.get()) s.background = app_theme.current().ok_ink.withAlpha(24);
+                        return s;
+                    }
+                }.compute);
+                const button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = if (init_zoomed) ui.icons.minimize_2 else ui.icons.maximize_2, .icon_size = @as(f32, 15), .icon_tint = zoom_tint, .a11y_label = zoom_label, .base_style = zoom_style, .disabled = zoom_disabled, .on_click = self.cx.on(GroupCell, action, GroupCell.act) }).mount(scope, self.cx);
+                var icon_node = button;
+                while (icon_node.children.items.len != 0) icon_node = icon_node.children.items[0];
+                button.meta.ownership.meta.test_id = try std.fmt.bufPrint(&action.test_id, "terminal.{s}.{d}", .{ name, tab.id });
+                button.setStyleInline(a, .{ .padding = .{} });
+                button.setOpacityRaw(if (init_disabled) 0.20 else if (init_zoomed) 1 else 0.64);
+                try controls.appendChild(a, button);
+                _ = try hints.attach(self.cx, scope, button, zoom_label, .{ .enabled = zoom_enabled });
+                solo_zoom = .{
+                    .button = button,
+                    .disabled = zoom_disabled,
+                    .enabled = zoom_enabled,
+                    .selected = zoom_selected,
+                    .icon_node = icon_node,
+                    .label = zoom_label,
+                };
+                continue;
+            }
             const disabled = if (view) |v| i == 2 and !floating and v.floating.items.len + 1 >= v.panes.items.len else i >= 2;
             var style = group_styles.control();
             const selected = (i == 2 and floating) or (i == 3 and zoomed);
@@ -4372,7 +4505,6 @@ pub const Workspace = struct {
             button.setStyleInline(a, .{ .padding = .{} });
             button.setOpacityRaw(if (disabled) 0.20 else if (selected) 1 else 0.64);
             try controls.appendChild(a, button);
-            const hints = @import("control_hint.zig");
             if (i < 2) {
                 _ = try hints.attach(self.cx, scope, button, hints.Shortcut{ .map = &self.app_config.keys, .action = if (i == 0) .split_vertical else .split_horizontal, .label = label }, .{});
             } else if (!disabled) _ = try hints.attach(self.cx, scope, button, label, .{});
@@ -4407,7 +4539,7 @@ pub const Workspace = struct {
             header.behavior.events.capture_context = cell;
             header.behavior.events.on_event_capture = GroupCell.contextMenu;
         }
-        const state = try scope.createState(GroupHeader, .{ .workspace = self, .session = tab.id, .group = if (view != null) id else null, .header = header, .title = title, .path = path, .controls = controls });
+        const state = try scope.createState(GroupHeader, .{ .workspace = self, .session = tab.id, .group = if (view != null) id else null, .header = header, .title = title, .path = path, .controls = controls, .solo_zoom = solo_zoom });
         try scope.onCleanup(GroupHeader, state, GroupHeader.cleanup);
         try self.cx.addAfterLayoutHook(state, GroupHeader.afterLayout);
         return header;
@@ -4587,6 +4719,7 @@ pub const Workspace = struct {
             view.persist_pending = false;
         }
         view.dirty = false;
+        self.syncExternalZoom();
     }
 
     fn restoreStandaloneIfUngrouped(self: *Workspace, tab_id: identity.TabId) void {
@@ -4926,6 +5059,7 @@ pub const Workspace = struct {
                 self.presentTabId(active_id);
             } else {
                 self.active_tab = null;
+                self.syncExternalZoom();
                 self.syncSidebarSelectionToActiveTab();
                 self.empty_state.setDisplay(.flex);
                 if (self.grid_node) |grid| grid.setTextContent(self.allocator, "—") catch {};
@@ -5181,7 +5315,10 @@ pub const Workspace = struct {
                 notify(self.dissolve_bridge.context, .{ .group_id = view.id, .group_name = group_name });
             }
             if (self.group_roster) |roster| roster.dissolve(view.id);
-            if (was_active) self.active_group_view = null;
+            if (was_active) {
+                self.active_group_view = null;
+                self.syncExternalZoom();
+            }
             self.cx.requestRedraw();
             if (self.groupTabId(view.id)) |id| {
                 const at = self.model.indexOf(id).?;
@@ -5225,6 +5362,7 @@ pub const Workspace = struct {
         applog.debug(.ui, "selectTab index={d}", .{index});
         self.active_tab = index;
         self.active_group_view = null;
+        self.syncExternalZoom();
         self.syncSidebarSelectionToActiveTab();
         self.restoreGroupRoots();
         for (self.tabs.items, 0..) |tab, i| tab.root.setDisplay(if (i == index) .flex else .none);
@@ -5473,7 +5611,9 @@ pub const Workspace = struct {
         if (self.group_roster) |roster| _ = roster.leavePane(tab.id);
         tab.hidden_for_transfer = true;
         const was_active = self.active_tab == index;
+        if (self.solo_zoomed == tab.id) self.solo_zoomed = null;
         if (was_active) self.active_tab = null;
+        self.syncExternalZoom();
         if (self.cx.focus_manager.getFocused()) |focused| {
             if (focused.isDescendantOf(tab.root)) self.cx.clearFocus();
         }
@@ -5536,6 +5676,7 @@ pub const Workspace = struct {
         if (tab.owned_origin) {
             if (self.group_roster) |roster| _ = roster.leavePane(tab.id);
         }
+        if (self.solo_zoomed == tab.id) self.solo_zoomed = null;
         if (self.rename_session == tab.id) _ = self.cancelRenameTab();
         self.dockPluginContent(tab);
         for (self.connect_jobs.items) |job| {
@@ -5586,6 +5727,7 @@ pub const Workspace = struct {
         _ = self.tabs.orderedRemove(index);
         if (self.model.active == null) {
             self.active_tab = null;
+            self.syncExternalZoom();
             self.syncSidebarSelectionToActiveTab();
             self.syncTerminalAreaChrome();
             self.status("未连接");
@@ -5595,7 +5737,10 @@ pub const Workspace = struct {
                 grid.setTextContent(self.allocator, "—") catch {};
                 grid.markRenderDirty();
             }
-        } else self.active_tab = if (self.model.active) |id| self.tabIndexById(id) else null;
+        } else {
+            self.active_tab = if (self.model.active) |id| self.tabIndexById(id) else null;
+            self.syncExternalZoom();
+        }
         if (self.picker_view) |view| if (view.open.peek()) {
             self.picker.update(self.allocator, &self.model, self.picker.query.items) catch {};
             view.dirty = true;
@@ -10830,7 +10975,18 @@ test "group session creation new and duplicate preserve group without duplicate 
     const solo_header = solo_tab.solo_header.?;
     const toolbar = solo_header.children.items[1];
     try std.testing.expectEqual(@as(usize, 5), toolbar.children.items.len);
-    for (toolbar.children.items, 0..) |button, i| try std.testing.expectEqual(i >= 2, button.behavior.interaction.a11y.?.disabled);
+    const findButton = struct {
+        fn find(node: *ui.Node) ?*ui.Node {
+            if (node.meta.ownership.meta.component_name) |name| {
+                if (std.mem.eql(u8, name, "Button")) return node;
+            }
+            for (node.children.items) |child| {
+                if (find(child)) |found| return found;
+            }
+            return null;
+        }
+    }.find;
+    for (toolbar.children.items, 0..) |slot, i| try std.testing.expectEqual(i >= 2, findButton(slot).?.behavior.interaction.a11y.?.disabled);
     cx.layout();
     solo_tab.setTitle("ScaleX40-VM01");
     cx.advanceFrameClock();
@@ -11855,4 +12011,172 @@ test "group dissolve covers 0->1 exemption, guards, background preservation, par
     try std.testing.expect(workspace.groupTabId(g_fg) == null);
     try std.testing.expect(workspace.active_group_view == null);
     try std.testing.expectEqual(workspace.sessionTab(fg2).?.tab_id, workspace.model.active.?);
+}
+
+test "standalone and grouped cards sync workspace zoom with external companion" {
+    const allocator = std.testing.allocator;
+    const cx = try ui.Cx.init(allocator, std.testing.io);
+    defer cx.deinit();
+    cx.viewport = .{ .width = 1280, .height = 720 };
+    var config: config_mod.Config = .{};
+    var roster = group_model.Roster.init(allocator);
+    defer roster.deinit();
+    const scope = try ui.Scope.init(allocator, null, cx.owner);
+    defer scope.dispose();
+    const root = try ui.box(cx, .{ .width = .{ .px = 1280 }, .height = .{ .px = 720 }, .direction = .column }, .{});
+    cx.root = root;
+    const strip = try ui.box(cx, .{ .width = .fill(), .height = .{ .px = 32 }, .direction = .row }, .{});
+    try root.appendChild(allocator, strip);
+    const area = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+    try root.appendChild(allocator, area);
+    const empty_state = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+    try root.appendChild(allocator, empty_state);
+    const workspace = try allocator.create(Workspace);
+    workspace.* = .{
+        .allocator = allocator,
+        .cx = cx,
+        .scope = scope,
+        .io = std.testing.io,
+        .app_config = &config,
+        .palette = Palette.fromTheme(),
+        .registry = .{ .arena = std.heap.ArenaAllocator.init(allocator), .hosts = &.{} },
+        .hosts_path = "",
+        .sidebar_list = empty_state,
+        .tab_bar = strip,
+        .terminal_area = area,
+        .empty_state = empty_state,
+        .model = .{ .allocator = allocator, .window = @fromBackingInt(1), .workspace = @fromBackingInt(1) },
+        .group_roster = &roster,
+    };
+    try scope.onCleanup(Workspace, workspace, Workspace.cleanup);
+
+    const Probe = struct {
+        companion: bool = false,
+        calls: usize = 0,
+        last_zoomed: bool = false,
+        fn hasCompanion(raw: ?*anyopaque) bool {
+            const self: *@This() = @ptrCast(@alignCast(raw.?));
+            return self.companion;
+        }
+        fn onZoomChange(raw: ?*anyopaque, zoomed: bool) void {
+            const self: *@This() = @ptrCast(@alignCast(raw.?));
+            self.calls += 1;
+            self.last_zoomed = zoomed;
+        }
+    };
+    var probe: Probe = .{};
+    workspace.external_deck_bridge = .{
+        .context = &probe,
+        .has_companion = Probe.hasCompanion,
+        .on_zoom_change = Probe.onZoomChange,
+    };
+
+    const findByTestId = struct {
+        fn find(node: *ui.Node, target: []const u8) ?*ui.Node {
+            if (node.meta.ownership.meta.test_id) |tid| {
+                if (std.mem.eql(u8, tid, target)) return node;
+            }
+            for (node.children.items) |child| {
+                if (find(child, target)) |found| return found;
+            }
+            return null;
+        }
+    }.find;
+
+    // 1. Standalone session without companion: zoom button starts disabled.
+    const solo = try workspace.createLocalSessionDirect(.{ .session_id = @fromBackingInt(201) });
+    const solo_tab = workspace.sessionTab(solo).?;
+    const solo_header = solo_tab.solo_header.?;
+    var tid_buf: [64]u8 = undefined;
+    const zoom_tid = try std.fmt.bufPrint(&tid_buf, "terminal.zoom.{d}", .{solo});
+    const zoom_btn = findByTestId(solo_header, zoom_tid).?;
+    cx.advanceFrameClock();
+    _ = cx.render();
+    try std.testing.expect(zoom_btn.behavior.interaction.a11y.?.disabled);
+    try std.testing.expectEqual(@as(usize, 0), probe.calls);
+
+    // Enabling companion enables the zoom button on next layout pass.
+    probe.companion = true;
+    cx.advanceFrameClock();
+    _ = cx.render();
+    try std.testing.expect(!zoom_btn.behavior.interaction.a11y.?.disabled);
+    try std.testing.expectEqualStrings("在工作区放大", zoom_btn.behavior.interaction.a11y.?.label.?);
+
+    // Hover header so controls become visible, then click zoom button.
+    const header_rect = solo_header.globalRect();
+    cx.handleMouseMove(header_rect.x + 20, header_rect.y + 16);
+    cx.advanceFrameClock();
+    _ = cx.render();
+    const btn_rect = zoom_btn.globalRect();
+    cx.handleMouseMove(btn_rect.x + btn_rect.w / 2, btn_rect.y + btn_rect.h / 2);
+    cx.handleMouseDown(btn_rect.x + btn_rect.w / 2, btn_rect.y + btn_rect.h / 2, .{});
+    cx.handleMouseUp(btn_rect.x + btn_rect.w / 2, btn_rect.y + btn_rect.h / 2);
+    try std.testing.expectEqual(@as(?u64, solo), workspace.solo_zoomed);
+    try std.testing.expectEqual(@as(usize, 1), probe.calls);
+    try std.testing.expect(probe.last_zoomed);
+    cx.advanceFrameClock();
+    _ = cx.render();
+    try std.testing.expectEqualStrings("还原会话", zoom_btn.behavior.interaction.a11y.?.label.?);
+    var icon_node = zoom_btn;
+    while (icon_node.children.items.len != 0) icon_node = icon_node.children.items[0];
+    try std.testing.expectEqual(ui.icons.minimize_2.icon_id.?, icon_node.getIcon().?.icon_id);
+
+    // Click again to restore.
+    cx.handleMouseDown(btn_rect.x + btn_rect.w / 2, btn_rect.y + btn_rect.h / 2, .{});
+    cx.handleMouseUp(btn_rect.x + btn_rect.w / 2, btn_rect.y + btn_rect.h / 2);
+    try std.testing.expect(workspace.solo_zoomed == null);
+    try std.testing.expectEqual(@as(usize, 2), probe.calls);
+    try std.testing.expect(!probe.last_zoomed);
+    cx.advanceFrameClock();
+    _ = cx.render();
+    try std.testing.expectEqualStrings("在工作区放大", zoom_btn.behavior.interaction.a11y.?.label.?);
+
+    // 2. Zoom standalone, then companion disappears: next layout clears solo_zoomed and disables button.
+    cx.handleMouseDown(btn_rect.x + btn_rect.w / 2, btn_rect.y + btn_rect.h / 2, .{});
+    cx.handleMouseUp(btn_rect.x + btn_rect.w / 2, btn_rect.y + btn_rect.h / 2);
+    try std.testing.expectEqual(@as(?u64, solo), workspace.solo_zoomed);
+    try std.testing.expectEqual(@as(usize, 3), probe.calls);
+    try std.testing.expect(probe.last_zoomed);
+
+    probe.companion = false;
+    cx.advanceFrameClock();
+    _ = cx.render();
+    try std.testing.expect(workspace.solo_zoomed == null);
+    try std.testing.expectEqual(@as(usize, 4), probe.calls);
+    try std.testing.expect(!probe.last_zoomed);
+    try std.testing.expect(zoom_btn.behavior.interaction.a11y.?.disabled);
+
+    // 3. Multi-pane group session: zoom notifies companion, unzoom and tab switch notify false.
+    probe.companion = true;
+    const g1 = try workspace.createLocalSessionDirect(.{ .session_id = @fromBackingInt(202) });
+    const g2 = try workspace.createLocalSessionDirect(.{ .session_id = @fromBackingInt(203) });
+    const gid = (try roster.join("ZoomGroup", g1, 0xff818cf8)).id;
+    _ = try roster.join("ZoomGroup", g2, 0xff818cf8);
+    try workspace.openGroup(&roster, gid);
+    try workspace.model.setContainer(workspace.sessionTab(g1).?.tab_id, workspace.groupTabId(gid).?);
+    try workspace.model.setContainer(workspace.sessionTab(g2).?.tab_id, workspace.groupTabId(gid).?);
+    _ = workspace.pollGroupWorkspace();
+    cx.layout();
+    const gview = workspace.groupView(gid).?;
+    try workspace.togglePane(gview, g1, true);
+    try std.testing.expectEqual(@as(?u64, g1), gview.zoomed);
+    try std.testing.expectEqual(@as(usize, 5), probe.calls);
+    try std.testing.expect(probe.last_zoomed);
+
+    // Switching away to standalone solo tab reports false while keeping group zoom intact.
+    workspace.activateTabId(solo_tab.tab_id);
+    try std.testing.expectEqual(@as(usize, 6), probe.calls);
+    try std.testing.expect(!probe.last_zoomed);
+    try std.testing.expectEqual(@as(?u64, g1), gview.zoomed);
+
+    // Switching back to the zoomed group reports true again.
+    workspace.activateTabId(workspace.groupTabId(gid).?);
+    try std.testing.expectEqual(@as(usize, 7), probe.calls);
+    try std.testing.expect(probe.last_zoomed);
+
+    // Unzooming inside the group reports false.
+    try workspace.togglePane(gview, g1, true);
+    try std.testing.expect(gview.zoomed == null);
+    try std.testing.expectEqual(@as(usize, 8), probe.calls);
+    try std.testing.expect(!probe.last_zoomed);
 }

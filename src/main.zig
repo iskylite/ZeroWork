@@ -1179,11 +1179,13 @@ const AiHost = struct {
     split_dock_request: ?@import("ui/ai_dock_slot.zig").Edge = null,
     dock_maximized: bool = false,
     dock_maximize_requested: bool = false,
+    suppressed_by_content_zoom: bool = false,
     strip_layout_owner: ?*ui.Node = null,
     /// Undocking must recompute the floating rect even if the last docked
     /// width happens to equal a valid floating width.
     force_float_geometry: bool = false,
     float_button: ?*ui.Node = null,
+    float_slot: ?*ui.Node = null,
     float_icon: ?*ui.Node = null,
     brand_pill: ?*ui.Node = null,
     brand_logo: ?*ui.Node = null,
@@ -2205,7 +2207,6 @@ const AiHost = struct {
         if (self.gestures) |gestures| gestures.cancel();
         if (self.compaction.job != null) self.compaction.cancel();
         const was_visible = self.controller.model.visible;
-        const keep_pinned = was_visible and self.dock.mode == .pinned;
         if (self.assistant_states == null) self.assistant_states = &(try self.shared()).presentations;
         const store = self.assistant_states.?;
         // Reserve the destination before moving any live state. Allocation
@@ -2282,10 +2283,6 @@ const AiHost = struct {
         const had_saved_layout = saved.panel_layout != null;
         self.controller.model = saved.model;
         if (owner_changed) {
-            if (keep_pinned) {
-                self.controller.model.visible = true;
-                self.controller.model.expanded = true;
-            }
             if (self.controller.model.visible) self.dock.pin() else self.dock.hide();
         } else {
             // Keep the entry point open, but restore the selected root's layout.
@@ -2779,6 +2776,7 @@ const AiHost = struct {
         const owner = self.display_owner orelse return error.MissingAssistantOwner;
         if (!owner.eql(intent.assistant_owner)) return error.StaleAssistantOwner;
         self.captureTerminalFocus();
+        self.unsuppressForExplicitOpen();
         self.controller.model.visible = true;
         self.controller.model.expanded = true;
         self.refresh("AI 助手");
@@ -3348,6 +3346,7 @@ const AiHost = struct {
         if (self.display_owner == null or !self.display_owner.?.eql(owner)) return error.StaleCommandHint;
         self.captureTerminalFocus();
         self.prompt.set(question);
+        self.unsuppressForExplicitOpen();
         self.controller.model.visible = true;
         self.controller.model.expanded = true;
         self.refresh("AI 助手");
@@ -4863,9 +4862,12 @@ const AiHost = struct {
                 const owner = self.display_owner orelse return error.StaleTurn;
                 const empty: ai_attachments.Bundle = .{ .allocator = self.allocator, .owner = owner, .draft_epoch = 0, .items = &.{} };
                 const projected = try ai_attachment_request.composeProjected(self.allocator, value, if (message.attachments) |*bundle| bundle else &empty, @import("ai/provider_http.zig").max_request_bytes, self.localFileReferenceKey());
-                const new_wire = projected.wire;
+                var new_wire = projected.wire;
                 errdefer self.allocator.free(new_wire);
                 defer self.allocator.free(projected.file_reference_spans);
+                if (message.images) |*img_bundle| {
+                    new_wire = try ai_attachment_request.appendAttachedImageMetadata(self.allocator, new_wire, img_bundle, @import("ai/provider_http.zig").max_request_bytes);
+                }
                 const old_wire = if (action.index < self.history.items.len) self.history.items[action.index].wire_text orelse message.text else self.last_user_wire orelse message.text;
                 try self.editContext(action.index, old_wire, new_wire, projected.file_reference_spans);
                 if (action.index < self.history.items.len) {
@@ -5875,6 +5877,7 @@ const AiHost = struct {
         }
         self.docked = docked;
         self.dock_maximized = false;
+        self.suppressed_by_content_zoom = false;
         if (docked) if (self.gestures) |gestures| gestures.disableForDock();
         self.updateMaximizeControl();
         self.syncFloatButton();
@@ -5899,6 +5902,7 @@ const AiHost = struct {
             self.toggleDockMaximized();
             return;
         }
+        self.unsuppressForExplicitOpen();
         self.controller.model.visible = true;
         self.controller.model.expanded = true;
         self.dock.pin();
@@ -5910,6 +5914,24 @@ const AiHost = struct {
 
     fn isSideBySide(self: *const AiHost) bool {
         return self.docked and !self.dock_maximized;
+    }
+
+    fn hasSideBySideCompanion(self: *const AiHost) bool {
+        return self.isSideBySide() and self.controller.model.visible;
+    }
+
+    fn setSuppressedByContentZoom(self: *AiHost, suppressed: bool) void {
+        const next = suppressed and self.isSideBySide() and self.controller.model.visible;
+        if (self.suppressed_by_content_zoom == next) return;
+        self.suppressed_by_content_zoom = next;
+        self.updatePresentation();
+        self.cx.requestRedraw();
+    }
+
+    fn unsuppressForExplicitOpen(self: *AiHost) void {
+        if (!self.suppressed_by_content_zoom) return;
+        self.suppressed_by_content_zoom = false;
+        if (self.workspace) |w| w.clearSoloZoom();
     }
 
     fn toggleDockMaximized(self: *AiHost) void {
@@ -5949,8 +5971,14 @@ const AiHost = struct {
     }
 
     fn syncFloatButton(self: *AiHost) void {
-        const button = self.float_button orelse return;
-        button.setDisplay(if (self.docked) .flex else .none);
+        if (self.float_slot) |slot| {
+            const display: @TypeOf(slot.style.display) = if (self.docked) .flex else .none;
+            slot.setDisplay(display);
+            if (self.float_button) |button| if (button != slot) button.setDisplay(.flex);
+        } else if (self.float_button) |button| {
+            const display: @TypeOf(button.style.display) = if (self.docked) .flex else .none;
+            button.setDisplay(display);
+        }
         if (self.float_icon) |icon| _ = icon.setTint(app_theme.current().fg_2);
     }
 
@@ -6102,7 +6130,7 @@ const AiHost = struct {
             // the tree so the two presentations never both paint.
             self.panel.setDisplay(.none);
             self.panel.setHitTestVisible(false);
-            if (self.dock_slot) |slot| slot.setOpen(self.controller.model.visible);
+            if (self.dock_slot) |slot| slot.setOpen(self.controller.model.visible and !self.suppressed_by_content_zoom);
             return;
         }
         const layout_motion = @import("ui/layout_motion.zig");
@@ -6144,14 +6172,14 @@ const AiHost = struct {
             }
             break :region rect;
         } else null;
-        // File workspaces keep their unobstructed header; use the AI shortcut.
-        const file_workspace = if (self.workspace) |workspace| blk: {
+        // File workspaces and Notes keep their unobstructed headers; open AI explicitly.
+        const suppress_hover_strip = if (self.workspace) |workspace| blk: {
             if (workspace.active_group_view != null) break :blk false;
             const index = workspace.active_tab orelse break :blk false;
             if (index >= workspace.tabs.items.len) break :blk false;
             const tab = workspace.tabs.items[index];
             const protocol = if (tab.plugin_protocol_id.len > 0) tab.plugin_protocol_id else if (tab.host_snapshot) |saved| saved.value.protocolId() else "";
-            break :blk tab.file_scope != null and std.mem.eql(u8, protocol, "sftp");
+            break :blk (tab.file_scope != null and std.mem.eql(u8, protocol, "sftp")) or std.mem.eql(u8, protocol, "notes");
         } else false;
         const same_owner = self.requestDisplayed();
         const busy = same_owner and self.execution().thread_state.load(.acquire) == 1;
@@ -6164,7 +6192,7 @@ const AiHost = struct {
         const state = @import("ui/ai_strip_styles.zig").project(.{ .pending = pending, .busy = busy, .failed = same_owner and self.recoveryVisible(), .unknown = uncertain, .has_answer = self.controller.stream.cards.items.len > 0 });
         const now = @import("platform/realtime.zig").milliseconds(self);
         const phase: usize = @intCast(@divTrunc(now, @import("ui/ai_strip_styles.zig").tick_ms));
-        strip.update(pane, pane != null and !file_workspace, state, phase, self.controller.model.visible);
+        strip.update(pane, pane != null and !suppress_hover_strip, state, phase, self.controller.model.visible and !self.suppressed_by_content_zoom);
     }
 
     pub fn toggle(self: *AiHost) void {
@@ -6173,6 +6201,12 @@ const AiHost = struct {
             self.setFeedback(@errorName(err));
             return;
         };
+        if (self.controller.model.visible and self.suppressed_by_content_zoom) {
+            self.unsuppressForExplicitOpen();
+            self.updatePresentation();
+            self.focusComposer();
+            return;
+        }
         if (!self.controller.model.visible) self.captureTerminalFocus();
         if (self.display_conversation) |id| if (self.assistant_states) |store| {
             if (store.find(id)) |state| state.listed = true;
@@ -6279,6 +6313,7 @@ const AiHost = struct {
         if (self.attachments_view) |view| view.dismiss();
         if (self.images_view) |view| view.dismiss();
         if (self.remote_picker) |picker| picker.close();
+        self.suppressed_by_content_zoom = false;
         self.controller.model.visible = false;
         self.refresh("AI 助手");
         self.restoreTerminalFocus();
@@ -9033,18 +9068,21 @@ const AiHost = struct {
                     if (!std.meta.eql(skill, captured)) return error.ExplicitSkillUnavailable;
                 }
                 const projected = try ai_attachment_request.composeProjected(backend.allocator, text, &frozen.attachments, @import("ai/provider_http.zig").max_request_bytes, backend.localFileReferenceKey());
-                errdefer projected.deinit(backend.allocator);
+                var wire = projected.wire;
+                errdefer backend.allocator.free(wire);
+                errdefer backend.allocator.free(projected.file_reference_spans);
+                wire = try ai_attachment_request.appendAttachedImageMetadata(backend.allocator, wire, &frozen.images, @import("ai/provider_http.zig").max_request_bytes);
                 const allowed = try self.captureCurrentScope();
                 defer self.allocator.free(allowed.inventory.?);
                 try self.validateAttachmentScope(allowed, &frozen.attachments);
                 var images: [ai_images.max_count]ai_images.ContentRef = undefined;
                 for (frozen.images.items, 0..) |item, i| images[i] = item.reference;
-                _ = try record.inbox.edit(receipt.id, receipt.revision, .{ .content = projected.wire, .note_prompt_bytes = @import("ai/note_reference_input.zig").promptBytes(text), .skill = skill, .file_reference_spans = projected.file_reference_spans, .images = images[0..frozen.images.items.len] });
+                _ = try record.inbox.edit(receipt.id, receipt.revision, .{ .content = wire, .note_prompt_bytes = @import("ai/note_reference_input.zig").promptBytes(text), .skill = skill, .file_reference_spans = projected.file_reference_spans, .images = images[0..frozen.images.items.len] });
                 backend.allocator.free(frozen.text);
                 backend.allocator.free(frozen.wire);
                 backend.allocator.free(frozen.file_reference_spans);
                 frozen.text = text;
-                frozen.wire = projected.wire;
+                frozen.wire = wire;
                 frozen.file_reference_spans = projected.file_reference_spans;
                 if (self.pending_view) |view| view.finishEdit();
             },
@@ -9137,7 +9175,10 @@ const AiHost = struct {
         const text = try self.allocator.dupe(u8, submitted);
         errdefer self.allocator.free(text);
         const projected = try ai_attachment_request.composeProjected(self.allocator, submitted, bundle, @import("ai/provider_http.zig").max_request_bytes, self.localFileReferenceKey());
-        errdefer projected.deinit(self.allocator);
+        var wire = projected.wire;
+        errdefer self.allocator.free(wire);
+        errdefer self.allocator.free(projected.file_reference_spans);
+        wire = try ai_attachment_request.appendAttachedImageMetadata(self.allocator, wire, image_bundle, @import("ai/provider_http.zig").max_request_bytes);
         var owned = try @import("config/runtime_config.zig").Snapshot.init(self.allocator, config);
         errdefer owned.deinit();
         var attachments = try bundle.retain();
@@ -9150,7 +9191,7 @@ const AiHost = struct {
         try selected.setModel(self.allocator, controls.model);
         selected.model_selection_required = controls.model_selection_required;
         errdefer selected.deinit(self.allocator);
-        return .{ .id = id, .text = text, .wire = projected.wire, .file_reference_spans = projected.file_reference_spans, .config = owned, .controls = selected, .attachments = attachments, .images = images };
+        return .{ .id = id, .text = text, .wire = wire, .file_reference_spans = projected.file_reference_spans, .config = owned, .controls = selected, .attachments = attachments, .images = images };
     }
     fn allowedSkillIds(self: *AiHost) ?[]const []const u8 {
         return if (self.childRecord()) |record| @import("ai/session_lifecycle.zig").Store.childPreferences(record).skill_ids else null;
@@ -11051,9 +11092,20 @@ const AiHost = struct {
                 cancel: ?*ai_provider.CancelToken,
                 invocation: @import("ai/host_tools.zig").Invocation,
                 definition: @import("ai/plugin_tools.zig").ToolDefinition,
+                alloc: std.mem.Allocator,
                 subject: ?@import("ai/host_approval.zig").Subject = null,
                 permit: ?@import("ai/host_approval.zig").Permit = null,
                 queries: ?@import("plugins/notes/queries.zig").Queries = null,
+                workspace: ?@import("host/local_workspace.zig").Snapshot = null,
+                home: ?[]u8 = null,
+                app_data_root: ?[]u8 = null,
+                io: ?std.Io = null,
+
+                fn deinit(gate: *@This()) void {
+                    if (gate.workspace) |*ws_snap| ws_snap.deinit(gate.alloc);
+                    if (gate.home) |value| gate.alloc.free(value);
+                    if (gate.app_data_root) |value| gate.alloc.free(value);
+                }
 
                 fn validate(raw_gate: *anyopaque) !void {
                     const gate: *@This() = @ptrCast(@alignCast(raw_gate));
@@ -11074,11 +11126,81 @@ const AiHost = struct {
                         }
                     }
                     if (gate.queries == null) gate.queries = try gate.host.notesQueries();
+                    if (gate.workspace == null and std.mem.eql(u8, gate.invocation.tool_id, "host.notes_import_image")) {
+                        const capability = gate.host.localFileAuthority(gate.context, gate.bridge) catch .none;
+                        if (capability != .none) if (gate.host.shared_service) |service| {
+                            const store = &service.service.store;
+                            if (store.fence(gate.context.conversation_id)) |fence| {
+                                if (service.journal_io) |runtime_io| {
+                                    _ = store.revalidateWorkspace(runtime_io.io(), fence) catch {};
+                                }
+                                if (store.validate(fence)) |record| {
+                                    if (record.workspace.availability == .ready) {
+                                        if (service.journal_io) |runtime_io| {
+                                            gate.workspace = record.workspace.clone(gate.alloc) catch null;
+                                            if (gate.workspace != null) {
+                                                gate.io = runtime_io.io();
+                                                gate.home = if (std.c.getenv("HOME")) |home| gate.alloc.dupe(u8, std.mem.span(home)) catch null else null;
+                                                gate.app_data_root = if (gate.host.data_root.len == 0) null else gate.alloc.dupe(u8, gate.host.data_root) catch null;
+                                            }
+                                        }
+                                    }
+                                } else |_| {}
+                            } else |_| {}
+                        };
+                    }
                 }
 
                 fn check(raw_gate: *anyopaque) !void {
                     const gate: *@This() = @ptrCast(@alignCast(raw_gate));
                     try gate.bridge.callController(gate, validate, gate.cancel);
+                }
+
+                fn resolveConversation(raw_gate: *anyopaque, image_ref: []const u8) !ai_images.ContentRef {
+                    const gate: *@This() = @ptrCast(@alignCast(raw_gate));
+                    const run = gate.host.managerRef().tool_run orelse return error.ImageReferenceNotFound;
+                    return @import("ai/image_offload.zig").findConversationImage(run.messages.items, image_ref);
+                }
+
+                fn resolveLocal(raw_gate: *anyopaque, a: std.mem.Allocator, local_path: []const u8, local_cancel: ?*const ai_provider.CancelToken) !notes_tools.LocalImage {
+                    const gate: *@This() = @ptrCast(@alignCast(raw_gate));
+                    const ws_snap = gate.workspace orelse return error.ToolExecutionDenied;
+                    const io = gate.io orelse return error.ToolExecutionDenied;
+                    const paths = @import("host/local_path.zig");
+                    const reads = @import("host/local_file_reads.zig");
+                    const target = try paths.resolve(a, io, .{
+                        .path = local_path,
+                        .workspace = ws_snap,
+                        .home = gate.home,
+                        .scoped_workspace = true,
+                        .app_data_root = gate.app_data_root,
+                        .conversation = gate.context.conversation_id,
+                    }, .file);
+                    defer target.deinit(a, io);
+                    const file = try target.openFile(io);
+                    defer file.close(io);
+                    const state = try reads.fileState(file, io);
+                    if (state.stat.size > ai_images.max_bytes) return error.ImageTooLarge;
+                    var out: std.ArrayList(u8) = .empty;
+                    errdefer out.deinit(a);
+                    var chunk: [32 * 1024]u8 = undefined;
+                    while (true) {
+                        if (local_cancel) |token| if (token.isCancelled()) return error.Cancelled;
+                        const n = std.c.read(file.handle, &chunk, chunk.len);
+                        if (n < 0) {
+                            switch (std.c.errno(n)) {
+                                .INTR => continue,
+                                else => return error.FileReadFailed,
+                            }
+                        }
+                        if (n == 0) break;
+                        const count: usize = @intCast(n);
+                        if (out.items.len + count > ai_images.max_bytes) return error.ImageTooLarge;
+                        try out.appendSlice(a, chunk[0..count]);
+                    }
+                    const absolute_path = try a.dupe(u8, target.absolute);
+                    errdefer a.free(absolute_path);
+                    return .{ .absolute_path = absolute_path, .bytes = try out.toOwnedSlice(a) };
                 }
 
                 fn didWrite(_: *anyopaque) !void {
@@ -11089,14 +11211,20 @@ const AiHost = struct {
                     }
                 }
             };
-            var gate: Gate = .{ .host = self, .context = invocation.context, .bridge = bridge, .cancel = cancel, .invocation = invocation, .definition = definition };
+            var gate: Gate = .{ .host = self, .context = invocation.context, .bridge = bridge, .cancel = cancel, .invocation = invocation, .definition = definition, .alloc = approval_arena.allocator() };
+            defer gate.deinit();
             Gate.check(&gate) catch |err| return rejectedHostInvocation(invocation, allocator, err);
             defer if (gate.permit) |permit| self.approvalsRef().finish(permit);
+            const image_source: notes_tools.ImageSource = .{
+                .context = &gate,
+                .resolve_conversation = Gate.resolveConversation,
+                .resolve_local = if (gate.workspace != null) Gate.resolveLocal else null,
+            };
             if (definition.effect == .resource_write) {
-                gate.subject = notes_tools.prepareWrite(gate.queries.?, invocation, approval_arena.allocator()) catch |err| return rejectedHostInvocation(invocation, allocator, err);
+                gate.subject = notes_tools.prepareWriteWithImages(gate.queries.?, invocation, approval_arena.allocator(), image_source) catch |err| return rejectedHostInvocation(invocation, allocator, err);
                 gate.permit = self.approvalsRef().requestSubject(invocation, gate.subject.?, self.execution().request_policy_revision, allocator, cancel) catch |err| return rejectedHostInvocation(invocation, allocator, err);
             }
-            const result = notes_tools.execute(gate.queries.?, invocation, allocator, cancel, .{ .context = &gate, .run = Gate.check }) catch |err| return rejectedHostInvocation(invocation, allocator, if (err == error.Cancelled) error.CancelledBeforeDispatch else err);
+            const result = notes_tools.executeWithImages(gate.queries.?, invocation, allocator, cancel, .{ .context = &gate, .run = Gate.check }, image_source) catch |err| return rejectedHostInvocation(invocation, allocator, if (err == error.Cancelled) error.CancelledBeforeDispatch else err);
             if (result.status == .succeeded and result.receipt.side_effect_started) {
                 // The note is already committed; presentation refresh must not
                 // turn a successful write into a rejected tool result.
@@ -16687,6 +16815,19 @@ const AppNavHost = struct {
             .context = self,
             .start = startCrossWindowTabDrag,
         };
+        workspace.external_deck_bridge = .{
+            .context = self,
+            .has_companion = hasExternalDeckCompanion,
+            .on_zoom_change = onContentZoomChange,
+        };
+    }
+    fn hasExternalDeckCompanion(raw: ?*anyopaque) bool {
+        const self: *AppNavHost = @ptrCast(@alignCast(raw orelse return false));
+        return if (self.ai) |ai| ai.hasSideBySideCompanion() else false;
+    }
+    fn onContentZoomChange(raw: ?*anyopaque, zoomed: bool) void {
+        const self: *AppNavHost = @ptrCast(@alignCast(raw orelse return));
+        if (self.ai) |ai| ai.setSuppressedByContentZoom(zoomed);
     }
     fn groupHasOtherWindow(raw: ?*anyopaque) bool {
         const self: *AppNavHost = @ptrCast(@alignCast(raw orelse return false));
@@ -18075,11 +18216,11 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     _ = try @import("ui/control_hint.zig").attach(cx, scope, ai_new, "新建 AI 会话", .{});
     const ai_float_button = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = "恢复浮动", .base_style = ai_window_base, .hover_style = ai_window_hovers[0], .on_click = cx.on(AiHost, ai_host, AiHost.restoreFloat) }).mount(scope, cx);
     ai_float_button.meta.ownership.meta.test_id = "ai.float";
-    ai_float_button.setDisplay(.none);
     const ai_float_icon = try ui.iconTint(cx, @import("ui/group_workspace_styles.zig").float_windows, app_theme.current().fg_2, ai_styles.windowIcon());
     try ai_float_button.appendChild(cx.allocator, ai_float_icon);
     try ai_header.appendChild(cx.allocator, ai_float_button);
-    _ = try @import("ui/control_hint.zig").attach(cx, scope, ai_float_button, "恢复浮动窗口", .{});
+    const ai_float_slot = try @import("ui/control_hint.zig").attach(cx, scope, ai_float_button, "恢复浮动窗口", .{});
+    ai_float_slot.setDisplay(.none);
     const ai_maximize = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = "放大 AI 助手", .base_style = ai_window_base, .hover_style = ai_window_hovers[1], .on_click = cx.on(AiHost, ai_host, AiHost.maximize) }).mount(scope, cx);
     ai_maximize.meta.ownership.meta.test_id = "ai.maximize";
     const ai_maximize_icon = try ui.iconTint(cx, ui.icons.get("maximize-2").?, app_theme.current().fg_2, ai_styles.windowIcon());
@@ -18144,6 +18285,7 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     ai_host.manager.observer = .{ .context = ai_host, .reset = AiHost.streamReset, .delta = AiHost.streamDelta, .tool_rejected = AiHost.streamToolRejected, .round_start = AiHost.streamRoundStart, .context_usage = AiHost.streamContextUsage, .input_consumed = AiHost.streamInputConsumed };
     ai_host.window_base = ai_window_base;
     ai_host.float_button = ai_float_button;
+    ai_host.float_slot = ai_float_slot;
     ai_host.float_icon = ai_float_icon;
     ai_host.brand_pill = ai_header_view.brand_pill;
     ai_host.brand_logo = ai_header_view.brand_logo;

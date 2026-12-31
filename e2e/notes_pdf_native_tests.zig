@@ -43,12 +43,12 @@ test "native PDF reopens with real CJK text selection and ink, no actions or ras
     const source = "## 章节\r\n\r\n正文 **可以选择** *italic* ~~crossed~~ `x+y` $x^2$\r\n\r\n" ++
         "> 3. [x] 已完成\r\n>    - 里面\r\n>\r\n> ```zig\r\n>\r\n> A < B\r\n>\r\n> SECOND\r\n> ```\r\n\r\n" ++
         "[点击](https://example.invalid/only-text)\r\n\r\n![](https://example.invalid/image.png)\r\n\r\n<!-- <script>不执行</script> -->\r\n\r\n" ++
-        "| X | Y |\r\n| --- | --- |\r\n| 1 | 2 |\r\n";
+        "| 表甲 | 表乙 |\r\n| --- | --- |\r\n| 格1 | 格2 |\r\n";
     const result = try pdf.render(a, "中文标题", source, .{});
     defer result.deinit(a);
     try std.testing.expectEqual(@as(usize, 1), result.pages);
-    try std.testing.expectEqual(@as(usize, 3), result.source_fallbacks);
-    for ([_][]const u8{ "中文标题", "可以选择", "italic", "crossed", "3. [x] 已完成", "里面", "A < B", "点击", "![](https://example.invalid/image.png)", "<script>不执行</script>", "| 1 | 2 |" }) |token| {
+    try std.testing.expectEqual(@as(usize, 2), result.source_fallbacks);
+    for ([_][]const u8{ "中文标题", "可以选择", "italic", "crossed", "3. [x] 已完成", "里面", "A < B", "点击", "![](https://example.invalid/image.png)", "<script>不执行</script>", "表甲", "表乙", "格1", "格2" }) |token| {
         const actual = try probe(result, token, 0);
         if (actual.occurrences != 1) std.debug.print("PDF selection did not match {s}; occurrences={d}\n", .{ token, actual.occurrences });
         try std.testing.expectEqual(@as(usize, 1), actual.occurrences);
@@ -61,6 +61,7 @@ test "native PDF reopens with real CJK text selection and ink, no actions or ras
         try std.testing.expect(actual.render_left >= 51 and actual.render_right < @as(usize, @intFromFloat(actual.width)) - 49);
         try std.testing.expect(actual.render_max_row - actual.render_min_row > 100);
     }
+    try std.testing.expectEqual(@as(usize, 0), (try probe(result, "| 格1 | 格2 |", 0)).occurrences);
 }
 
 test "native PDF paginates independently of the editor viewport and preserves every marker exactly once" {
@@ -372,9 +373,9 @@ test "wrapped inline math moves as a whole to a new selectable line and never st
         const prefix = try occurrenceAt(r, "锚点甲", 0);
         const up = try occurrenceAt(r, "宽分子测试", 0);
         const down = try occurrenceAt(r, "宽分母测试", 0);
-        const following = try occurrenceAt(r, "后接乙", 0);
-        _ = try occurrenceAt(r, "标签丙", 0);
         if (up.selected_left < prefix.selected_left - 30 and prefix.selected_bottom > up.selected_top) {
+            const following = try occurrenceAt(r, "后接乙", 0);
+            _ = try occurrenceAt(r, "标签丙", 0);
             crossed = true;
             try std.testing.expectApproxEqAbs(up.selected_left, down.selected_left, 2);
             try std.testing.expect(following.selected_left > down.selected_right);
@@ -392,4 +393,132 @@ test "diagram budget exhaustion retains the second original and neither receives
     try std.testing.expectEqual(@as(usize, 1), r.source_fallbacks);
     for ([_][]const u8{ "甲节点", "乙节点", "graph LR", "C[丙节点] --> D[丁节点]" }) |token| _ = try occurrenceAt(r, token, 0);
     try std.testing.expectEqual(@as(usize, 0), (try probe(r, "graph TD", 0)).occurrences);
+}
+
+test "native PDF renders wide multi-page tables with repeated header, alignment, inline code and escaped pipes" {
+    if (builtin.os.tag != .macos) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    var md: std.ArrayList(u8) = .empty;
+    defer md.deinit(a);
+    try md.appendSlice(a, "| 测试项 | 脚本名 | 关键参数 | 默认轮数 | 基线 | 期望值 |\n");
+    try md.appendSlice(a, "| :--- | :--- | :--- | :---: | ---: | :--- |\n");
+    for (0..32) |i| {
+        const line = try std.fmt.allocPrint(a, "| ITEM_{d:0>2} | run_item_{d:0>2}.sh | `--flag --device dcu -I N --plugin default,monitor --baseline Rmax:{d} --enable-nhc` `a\\|b` | {d} | {d}.5 | {d} |\n", .{ i, i, 100 + i, 10 + i, i, 8 * (i + 1) });
+        defer a.free(line);
+        try md.appendSlice(a, line);
+    }
+    const r = try pdf.render(a, "表格测试", md.items, .{});
+    defer r.deinit(a);
+    try std.testing.expectEqual(@as(usize, 0), r.source_fallbacks);
+    try std.testing.expect(r.pages >= 2);
+    const p0_hdr = try probe(r, "关键参数", 0);
+    const p1_hdr = try probe(r, "关键参数", 1);
+    try std.testing.expectEqual(@as(usize, 2), p0_hdr.occurrences);
+    try std.testing.expectEqual(@as(usize, 0), p0_hdr.annotations);
+    try std.testing.expect(p0_hdr.selection_ink_pixels >= 5);
+    try std.testing.expect(p1_hdr.selection_ink_pixels >= 5);
+    try std.testing.expect(p0_hdr.render_left >= 51 and p0_hdr.render_right <= @as(usize, @intFromFloat(p0_hdr.width)) - 49);
+    try std.testing.expect(p1_hdr.render_left >= 51 and p1_hdr.render_right <= @as(usize, @intFromFloat(p1_hdr.width)) - 49);
+    const escaped = try probe(r, "a|b", 0);
+    try std.testing.expect(escaped.occurrences >= 1);
+    try std.testing.expect(escaped.selection_ink_pixels >= 5);
+
+    // Unbreakable identifiers in a 6-column CLI table stay intact on one line.
+    const id_md =
+        "| 测试项 | 脚本 | 关键参数 | 默认轮数 | 默认基线 | 期望 PASSED（12 NUMA / 8 DCU） |\n" ++
+        "| :--- | :--- | :--- | :--- | :--- | :--- |\n" ++
+        "| ALPHA_BF16GEMM | run_dcu_bf16gemm.sh | `--bf16gemm --device dcu -I N --plugin default,monitor --baseline Rmax:400 --enable-nhc` | 160 | 400 | 8（= DCU 数） |\n" ++
+        "| ROCm 带宽 | run_zeta_bandwidth_test.sh | `--rocm-bandwidth-test --device dcu -I N --plugin default,monitor --enable-nhc` | 1 | 未传给 clusatk | 1（= 轮数） |\n";
+    const id_r = try pdf.render(a, "标识不折行", id_md, .{});
+    defer id_r.deinit(a);
+    try std.testing.expectEqual(@as(usize, 0), id_r.source_fallbacks);
+    for ([_][]const u8{ "测试项", "默认轮数", "默认基线" }) |tok| {
+        const res = try occurrenceAt(id_r, tok, 0);
+        try std.testing.expect(res.selected_top - res.selected_bottom < 16);
+    }
+    // PDFKit splits Apple system-font underscores during text extraction; assert
+    // each identifier's segments share one baseline in left-to-right order.
+    const id_a = try occurrenceAt(id_r, "ALPHA", 0);
+    const id_b = try occurrenceAt(id_r, "BF16GEMM", 0);
+    try std.testing.expectApproxEqAbs(id_a.selected_bottom, id_b.selected_bottom, 0.5);
+    try std.testing.expect(id_b.selected_left > id_a.selected_right);
+    const bw_a = try occurrenceAt(id_r, "zeta", 0);
+    const bw_b = try occurrenceAt(id_r, "test.sh", 0);
+    try std.testing.expectApproxEqAbs(bw_a.selected_bottom, bw_b.selected_bottom, 0.5);
+    try std.testing.expect(bw_b.selected_left > bw_a.selected_right);
+}
+
+test "native PDF preserves bare URLs, angle autolinks, and H1-H4 hierarchy" {
+    if (builtin.os.tag != .macos) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    const src =
+        "# 一级标题\n\n" ++
+        "## 二级标题\n\n" ++
+        "### 三级标题\n\n" ++
+        "#### 四级标题\n\n" ++
+        "链接: https://pan.baidu.com/s/1ouHzmb68vSnVS59glvWOtg?pwd=b6e7 提取码: b6e7\n\n" ++
+        "尖括号: <https://example.invalid/auto>\n";
+    const r = try pdf.render(a, "链接与标题", src, .{});
+    defer r.deinit(a);
+    try std.testing.expectEqual(@as(usize, 0), r.source_fallbacks);
+    for ([_][]const u8{
+        "一级标题",
+        "二级标题",
+        "三级标题",
+        "四级标题",
+        "https://pan.baidu.com/s/1ouHzmb68vSnVS59glvWOtg?pwd=b6e7",
+        "https://example.invalid/auto",
+    }) |tok| {
+        const res = try occurrenceAt(r, tok, 0);
+        try std.testing.expectEqual(@as(usize, 0), res.annotations);
+    }
+}
+
+test "native PDF handles <br>, auto-numbered ordered lists, syntax badge with tabs, H1-H6 dedup, and oversized table rows" {
+    if (builtin.os.tag != .macos) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    const src =
+        "# 重复主标题\n\n" ++
+        "##### 五级标题\n\n" ++
+        "###### 六级标题\n\n" ++
+        "1. 甲项\n" ++
+        "1. 乙项\n" ++
+        "1. 丙项\n\n" ++
+        "| 项 | 内容 |\n" ++
+        "| :--- | :--- |\n" ++
+        "| 换行 | 第一行<br>第二行 |\n\n" ++
+        "```bash\n" ++
+        "# 注释\n" ++
+        "if true; then\n" ++
+        "\techo \"ok\" 42\n" ++
+        "fi\n" ++
+        "```\n";
+    const r = try pdf.render(a, "重复主标题", src, .{});
+    defer r.deinit(a);
+    try std.testing.expectEqual(@as(usize, 0), r.source_fallbacks);
+    try std.testing.expectEqual(@as(usize, 1), (try probe(r, "重复主标题", 0)).occurrences);
+    try std.testing.expectEqual(@as(usize, 0), (try probe(r, "<br>", 0)).occurrences);
+    const l1 = try occurrenceAt(r, "第一行", 0);
+    const l2 = try occurrenceAt(r, "第二行", 0);
+    try std.testing.expect(l1.selected_bottom > l2.selected_top);
+    for ([_][]const u8{ "五级标题", "六级标题", "1. 甲项", "2. 乙项", "3. 丙项", "bash", "echo" }) |tok| {
+        const res = try occurrenceAt(r, tok, 0);
+        try std.testing.expectEqual(@as(usize, 0), res.annotations);
+    }
+
+    // Oversized single table row with 80+ explicit <br> lines must split cleanly across pages.
+    var tall: std.ArrayList(u8) = .empty;
+    defer tall.deinit(a);
+    try tall.appendSlice(a, "| 列 | 超长内容 |\n| :--- | :--- |\n| 行1 | ");
+    for (0..85) |i| {
+        const seg = try std.fmt.allocPrint(a, "{s}第{d}行内容", .{ if (i == 0) "" else "<br>", i });
+        defer a.free(seg);
+        try tall.appendSlice(a, seg);
+    }
+    try tall.appendSlice(a, " |\n");
+    const tall_r = try pdf.render(a, "超长单元格", tall.items, .{});
+    defer tall_r.deinit(a);
+    try std.testing.expectEqual(@as(usize, 0), tall_r.source_fallbacks);
+    try std.testing.expect(tall_r.pages >= 2);
+    try std.testing.expectEqual(@as(usize, 2), (try probe(tall_r, "超长内容", 1)).occurrences);
 }

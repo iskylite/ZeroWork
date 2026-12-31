@@ -623,6 +623,31 @@ test "operation failures enter global history once while success stays local" {
     try std.testing.expectEqual(@as(usize, 0), fake.sends);
 }
 
+test "publishAdvisory delivers success and warning session notices" {
+    var fake: Fake = .{};
+    const host = try notification_host.Host.createWithApi(a, .{ .transfer_done = true, .ai_ready = true, .quiet_hours = "00:00-00:00" }, fake.api());
+    defer host.destroy();
+    var window: WindowProbe = .{};
+    const id = try host.registerWindow(window.callbacks());
+    host.setWindowFocus(id, true);
+
+    try host.publishAdvisory(id, target.owner, "PDF 已导出，3 处保留为原文", "测试笔记", .warning);
+    try host.publishAdvisory(id, target.owner, "PDF 已导出", "测试笔记", .success);
+
+    try std.testing.expectEqual(@as(usize, 2), host.coordinator.notification_records.items.len);
+    const first = host.coordinator.notification_records.items[0];
+    try std.testing.expectEqualStrings("PDF 已导出，3 处保留为原文", first.event.title);
+    try std.testing.expectEqualStrings("测试笔记", first.event.object_name);
+    try std.testing.expectEqual(notifications.Severity.warning, first.event.severity);
+    try std.testing.expectEqual(notifications.NotificationOwner{ .window_id = @backingInt(id), .content = target.owner }, first.event.owner);
+
+    const second = host.coordinator.notification_records.items[1];
+    try std.testing.expectEqualStrings("PDF 已导出", second.event.title);
+    try std.testing.expectEqualStrings("测试笔记", second.event.object_name);
+    try std.testing.expectEqual(notifications.Severity.success, second.event.severity);
+    try std.testing.expectEqual(notifications.NotificationOwner{ .window_id = @backingInt(id), .content = target.owner }, second.event.owner);
+}
+
 test "notification closing window revokes borrowed action handlers and preserves result facts" {
     const Handler = struct {
         calls: usize = 0,

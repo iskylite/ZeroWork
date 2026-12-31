@@ -195,6 +195,43 @@ pub fn tableSeparator(line: []const u8) bool {
     }
     return true;
 }
+fn tableColumnAlignments(line: []const u8, out: *[16]ui.TextAlign) void {
+    out.* = @splat(.start);
+    const value = std.mem.trim(u8, line, " \t\r|");
+    var cells = std.mem.splitScalar(u8, value, '|');
+    var col: usize = 0;
+    while (cells.next()) |cell| {
+        if (col >= out.len) break;
+        const trimmed = std.mem.trim(u8, cell, " \t");
+        if (trimmed.len >= 2 and trimmed[0] == ':' and trimmed[trimmed.len - 1] == ':') {
+            out[col] = .center;
+        } else if (trimmed.len >= 1 and trimmed[trimmed.len - 1] == ':') {
+            out[col] = .end;
+        } else {
+            out[col] = .start;
+        }
+        col += 1;
+    }
+}
+fn applyTableCellAlign(cx: *ui.Cx, node: *ui.Node, alignment: ui.TextAlign) void {
+    if (alignment == .start) return;
+    if (node.getText()) |text| {
+        var style = text;
+        style.text_align = alignment;
+        node.setText(style);
+        node.setStyleInline(cx.allocator, .{ .width = .fill() });
+    } else if (node.style.direction == .row) {
+        const justify: @TypeOf(node.style.justify) = switch (alignment) {
+            .center => .center,
+            .end => .end,
+            else => .start,
+        };
+        node.setStyleInline(cx.allocator, .{ .width = .fill(), .justify = justify });
+    } else {
+        node.setStyleInline(cx.allocator, .{ .width = .fill() });
+    }
+    for (node.children.items) |child| applyTableCellAlign(cx, child, alignment);
+}
 const TableLayout = struct {
     cx: *ui.Cx,
     scroll: ui.widgets.ScrollAreaResult,
@@ -312,6 +349,8 @@ fn appendTable(cx: *ui.Cx, scope: *ui.Scope, parent: *ui.Node, lines: []const []
     const header_cells = try tableCells(cx.allocator, lines[0]);
     defer cx.allocator.free(header_cells);
     const columns = @min(header_cells.len, 16);
+    var alignments: [16]ui.TextAlign = @splat(.start);
+    if (lines.len > 1) tableColumnAlignments(lines[1], &alignments);
     const column_width = @max(120, width / @as(f32, @floatFromInt(columns)));
     // Markdown spans wrap using their rendered fonts and word boundaries.
     // Let layout measure that content instead of estimating lines from width.
@@ -332,6 +371,7 @@ fn appendTable(cx: *ui.Cx, scope: *ui.Scope, parent: *ui.Node, lines: []const []
             const owned_cell = try scope.createText(cell_source, .{});
             const text = try ui.widgets.Markdown(.{ .text = owned_cell, .options = S.tableMarkdownOptions() }).mount(scope, cx);
             try compact(cx, scope, text);
+            applyTableCellAlign(cx, text, alignments[column]);
             try @import("ai_markdown_links.zig").bind(cx, scope, text, owned_cell.peek());
             try cell.appendChild(cx.allocator, text);
             try row.appendChild(cx.allocator, cell);
@@ -377,6 +417,7 @@ const CodeState = struct {
     text: *ui.Node = undefined,
     button: *ui.Node = undefined,
     expand_button: *ui.Node = undefined,
+    expand_slot: *ui.Node = undefined,
     natural_width: f32 = 1,
     available_width: f32 = -1,
     wrapped: bool = false,
@@ -427,8 +468,8 @@ const CodeState = struct {
         }
         const full_height = @max(16, self.text.globalRect().h) + 12;
         const overflow = full_height > S.code_max_height + 2;
-        const want_display: @TypeOf(self.expand_button.style.display) = if (overflow or self.expanded) .flex else .none;
-        if (self.expand_button.style.display != want_display) self.expand_button.setDisplay(want_display);
+        const want_display: @TypeOf(self.expand_slot.style.display) = if (overflow or self.expanded) .flex else .none;
+        if (self.expand_slot.style.display != want_display) self.expand_slot.setDisplay(want_display);
         const height = if (self.expanded) full_height else @min(full_height, S.code_max_height);
         if (@abs(viewport.h - height) > 0.1) {
             self.scroll.container.setStyleInline(self.cx.allocator, .{ .height = .{ .px = height } });
@@ -460,10 +501,11 @@ fn appendCode(cx: *ui.Cx, scope: *ui.Scope, parent: *ui.Node, code: []const u8, 
     const state = try scope.createState(CodeState, .{ .cx = cx, .source = try scope.createText(source, .{}), .language = try scope.createText(language, .{}), .wrap_label = try scope.createText("自动换行", .{}), .wrap_style = try scope.createSignal(S.ButtonStyle, S.codeWrapButton(false)), .expand_label = try scope.createText("展开代码块", .{}), .expand_style = try scope.createSignal(S.ButtonStyle, S.codeWrapButton(false)) });
     const expand = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.get("chevrons-up-down") orelse ui.icons.chevron_down, .icon_size = @as(f32, 13), .a11y_label = state.expand_label, .base_style = state.expand_style, .on_click = cx.on(CodeState, state, CodeState.toggleExpand) }).mount(scope, cx);
     expand.meta.ownership.meta.test_id = "ai.message.code.expand";
-    expand.setDisplay(.none);
     state.expand_button = expand;
     try toolbar.appendChild(cx.allocator, expand);
-    _ = try @import("control_hint.zig").attach(cx, scope, expand, state.expand_label, .{});
+    const expand_slot = try @import("control_hint.zig").attach(cx, scope, expand, state.expand_label, .{});
+    expand_slot.setDisplay(.none);
+    state.expand_slot = expand_slot;
     const wrap = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.get("wrap-text").?, .icon_size = @as(f32, 13), .a11y_label = state.wrap_label, .base_style = state.wrap_style, .on_click = cx.on(CodeState, state, CodeState.toggleWrap) }).mount(scope, cx);
     wrap.meta.ownership.meta.test_id = "ai.message.code.wrap";
     state.button = wrap;

@@ -6,6 +6,7 @@ import { search, SearchQuery, setSearchQuery, findNext, findPrevious } from "@co
 import { parser as mdLezerParser, GFM } from "@lezer/markdown";
 import { tags } from "@lezer/highlight";
 import { byteOffsetToCharIndex, utf8Len } from "./utils.js";
+import { applyHeadingNumbersToMarkdown, removeHeadingNumbersFromMarkdown } from "./markdown.js";
 
 const mdFacet = defineLanguageFacet({ commentTokens: { block: { open: "<!--", close: "-->" } } });
 export const zwMarkdownLanguage = new Language(
@@ -370,6 +371,20 @@ export function createSourceEditor(mountEl, callbacks = {}) {
         return true;
       }
       if (isReadOnly) return false;
+      if (cmd === "apply_heading_numbers") {
+        const cur = view.state.doc.toString();
+        const next = applyHeadingNumbersToMarkdown(cur);
+        if (next === cur) return false;
+        view.dispatch({ changes: { from: 0, to: cur.length, insert: next } });
+        return true;
+      }
+      if (cmd === "remove_heading_numbers") {
+        const cur = view.state.doc.toString();
+        const next = removeHeadingNumbersFromMarkdown(cur);
+        if (next === cur) return false;
+        view.dispatch({ changes: { from: 0, to: cur.length, insert: next } });
+        return true;
+      }
       switch (cmd) {
         case "bold": return wrapSelection(view, "**", "**", "粗体文本");
         case "italic": return wrapSelection(view, "*", "*", "斜体文本");

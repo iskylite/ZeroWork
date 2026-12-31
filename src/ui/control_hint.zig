@@ -98,7 +98,11 @@ pub fn mount(cx: *ui.Cx, scope: *ui.Scope, control: *ui.Node, text: anytype, opt
     if ((layout.position orelse .relative) != .relative) {
         if (options.layout == null) control.setStyleInline(cx.allocator, .{ .position = .relative, .inset = .{} });
         tip.trigger.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .fill(), .position = .relative });
-    } else tip.trigger.setStyleInline(cx.allocator, layout);
+    } else {
+        var trigger_layout = layout;
+        trigger_layout.display = .flex;
+        tip.trigger.setStyleInline(cx.allocator, trigger_layout);
+    }
     if (options.id) |id| tip.content.meta.ownership.meta.test_id = id;
     tip.content.meta.per_frame.hooks.on_theme = struct {
         fn paint(node: *ui.Node, _: *const ui.ThemeTokens, _: @import("std").mem.Allocator) void {
@@ -285,4 +289,30 @@ test "control hint opens on Tab focus only and suppresses programmatic or click 
 
     cx.focus_manager.clearFocus();
     try std.testing.expect(!tip.open.?.peek());
+}
+
+test "control hint wrapper controls visibility cleanly when hidden before attach" {
+    const a = std.testing.allocator;
+    const cx = try ui.Cx.init(a, std.testing.io);
+    defer cx.deinit();
+    const scope = try ui.Scope.init(a, null, cx.owner);
+    defer scope.dispose();
+    const root = try ui.box(cx, .{ .width = .{ .px = 400 }, .height = .{ .px = 300 } }, .{});
+    cx.root = root;
+    const parent = try ui.box(cx, .{ .direction = .row }, .{});
+    try root.appendChild(a, parent);
+    const button = try ui.box(cx, .{ .width = .{ .px = 24 }, .height = .{ .px = 24 } }, .{});
+    button.setDisplay(.none);
+    try parent.appendChild(a, button);
+
+    const slot = try attach(cx, scope, button, "恢复浮动窗口", .{});
+    try std.testing.expect(slot != button);
+    try std.testing.expect(!button.isDisplayedInTree());
+
+    slot.setDisplay(.flex);
+    button.setDisplay(.flex);
+    try std.testing.expect(button.isDisplayedInTree());
+
+    slot.setDisplay(.none);
+    try std.testing.expect(!button.isDisplayedInTree());
 }

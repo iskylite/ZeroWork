@@ -286,6 +286,17 @@ pub const Host = struct {
         };
         return error.PluginWindowUnavailable;
     }
+    pub fn publishNotice(cx: *ui.Cx, owner: identity.SessionHandle, title: []const u8, object_name: []const u8, severity: notify.notifications.Severity) !void {
+        for (windows) |window| if (window) |self| if (self.cx == cx) {
+            if (self.closed or self.shutdown_prepared or self.application.sessions.queryState(owner) == null) return error.StaleHostContext;
+            const host = self.notification_host orelse return error.NotificationHostUnavailable;
+            const window_id = self.notification_window orelse return error.NotificationWindowUnavailable;
+            try host.publishAdvisory(window_id, .{ .session = owner }, title, object_name, severity);
+            self.cx.requestRedraw();
+            return;
+        };
+        return error.PluginWindowUnavailable;
+    }
     fn contextFor(raw: *anyopaque, owner: identity.SessionHandle, key: operation.OperationKey, target: contexts.Target) !contexts.HostContext {
         const domain: *application.Domain = @ptrCast(@alignCast(raw));
         for (windows) |maybe| if (maybe) |window| if (window.application.domain == domain and window.application.window_id == target.window_id) return window.createContext(owner, key, target);

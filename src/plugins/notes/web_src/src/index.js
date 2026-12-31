@@ -1789,6 +1789,15 @@ function updateFloatingBars() {
 
   const tableRect = richEditor.getTableAnchorRect();
   if (tableRect && !state.slash.open) {
+    const activeAlign = richEditor.getTableColumnAlign ? richEditor.getTableColumnAlign() : null;
+    dom.tableBar.querySelectorAll("button[data-tcmd]").forEach((btn) => {
+      const tcmd = btn.getAttribute("data-tcmd");
+      const active =
+        (tcmd === "align_left" && activeAlign === "left") ||
+        (tcmd === "align_center" && activeAlign === "center") ||
+        (tcmd === "align_right" && activeAlign === "right");
+      btn.setAttribute("data-active", active ? "true" : "false");
+    });
     positionFixedAbove(dom.tableBar, tableRect, 6);
   } else {
     dom.tableBar.hidden = true;
@@ -3016,6 +3025,28 @@ function bindEvents() {
           }
         }
       },
+      ...(state.hasNote && !state.readOnly ? [
+        {
+          label: "写入/同步章节编号",
+          icon: "orderedList",
+          onSelect: () => {
+            const changed = state.mode === "source"
+              ? getSourceEditor().execCommand("apply_heading_numbers")
+              : richEditor.execCommand("apply_heading_numbers");
+            showToast(changed ? "已将章节编号写入正文" : "章节编号已是最新");
+          }
+        },
+        {
+          label: "清除正文章节编号",
+          icon: "close",
+          onSelect: () => {
+            const changed = state.mode === "source"
+              ? getSourceEditor().execCommand("remove_heading_numbers")
+              : richEditor.execCommand("remove_heading_numbers");
+            showToast(changed ? "已清除正文中的章节编号" : "正文中没有可清除的章节编号");
+          }
+        }
+      ] : []),
       {
         label: "笔记排版设置…",
         icon: "settings",

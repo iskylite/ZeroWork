@@ -161,7 +161,7 @@ pub const Broker = struct {
         switch (subject.kind) {
             .network_url => if (invocation.authority != .local_network_read or !fetch.supports(invocation.tool_id)) return error.InvalidHostApproval,
             .mcp => if (invocation.authority != .conversation_context or (!std.mem.eql(u8, invocation.tool_id, "host.mcp_catalog") and !std.mem.eql(u8, invocation.tool_id, "host.mcp_call") and !std.mem.eql(u8, invocation.tool_id, "host.mcp_request"))) return error.InvalidHostApproval,
-            .notes => if (invocation.authority != .conversation_context or (!std.mem.eql(u8, invocation.tool_id, "host.notes_create") and !std.mem.eql(u8, invocation.tool_id, "host.notes_update"))) return error.InvalidHostApproval,
+            .notes => if (invocation.authority != .conversation_context or (!std.mem.eql(u8, invocation.tool_id, "host.notes_create") and !std.mem.eql(u8, invocation.tool_id, "host.notes_update") and !std.mem.eql(u8, invocation.tool_id, "host.notes_edit") and !std.mem.eql(u8, invocation.tool_id, "host.notes_import_image"))) return error.InvalidHostApproval,
             .lifecycle => if (invocation.authority != .lifecycle) return error.InvalidHostApproval,
             .terminal_command => if (invocation.authority != .execution_control) return error.InvalidHostApproval,
             .local_file => if (invocation.authority != .local_files or subject.evidence_hash == null or !std.fs.path.isAbsolute(subject.target) or std.mem.indexOfScalar(u8, subject.target, 0) != null or
@@ -175,10 +175,15 @@ pub const Broker = struct {
             const library_id = args.object.get("library_id") orelse return error.InvalidHostApproval;
             if (library_id != .string) return error.InvalidHostApproval;
             _ = @import("../host/identity.zig").NoteLibraryId.parse(library_id.string) catch return error.InvalidHostApproval;
-            if (std.mem.eql(u8, invocation.tool_id, "host.notes_update")) {
+            if (std.mem.eql(u8, invocation.tool_id, "host.notes_update") or std.mem.eql(u8, invocation.tool_id, "host.notes_edit")) {
                 const note_id = args.object.get("note_id") orelse return error.InvalidHostApproval;
                 if (note_id != .string) return error.InvalidHostApproval;
                 _ = @import("../host/identity.zig").NoteId.parse(note_id.string) catch return error.InvalidHostApproval;
+            } else if (std.mem.eql(u8, invocation.tool_id, "host.notes_import_image")) {
+                if (args.object.get("note_id")) |note_id| if (note_id != .null) {
+                    if (note_id != .string) return error.InvalidHostApproval;
+                    _ = @import("../host/identity.zig").NoteId.parse(note_id.string) catch return error.InvalidHostApproval;
+                };
             }
         }
         if (subject.kind == .network_url) {

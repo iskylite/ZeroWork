@@ -9,6 +9,7 @@ import { SearchQuery } from "@codemirror/search";
 import { EditorState as PmEditorState, NodeSelection, TextSelection } from "prosemirror-state";
 import { history, undo as pmUndo, redo as pmRedo } from "prosemirror-history";
 import { baseKeymap, chainCommands, deleteSelection } from "prosemirror-commands";
+import { addRowAfter } from "prosemirror-tables";
 
 import { notesSchema } from "../src/schema.js";
 import {
@@ -35,13 +36,22 @@ import {
   removeImageFromRowAtPosTransaction,
   setInlineImageWidthAtPosTransaction,
   extractImageFromRowTransaction,
-  moveRowImageToBlockTransaction
+  moveRowImageToBlockTransaction,
+  setTableColumnAlign,
+  addTableRowPreservingAlign,
+  createTableAlignNormalizePlugin,
+  getActiveTableColumnAlign
 } from "../src/rich_editor.js";
 import {
   parseMarkdownToDoc,
   serializeDocToMarkdown,
   computeDefaultTableColumnLayout,
   hasLeadingHeadingNumber,
+  formatHeadingNumber,
+  leadingHeadingNumberLength,
+  stripLeadingHeadingNumber,
+  applyHeadingNumbersToMarkdown,
+  removeHeadingNumbersFromMarkdown,
   extractOutlineFromDoc,
   extractOutlineFromMarkdown,
   computeOutlineSignature,
@@ -575,6 +585,8 @@ test("hasLeadingHeadingNumber detects manual numbering without flagging dates or
   assert.equal(hasLeadingHeadingNumber("1. 测试记录"), true);
   assert.equal(hasLeadingHeadingNumber("1.1 2026-12-19"), true);
   assert.equal(hasLeadingHeadingNumber("1.1.1. 故障"), true);
+  assert.equal(hasLeadingHeadingNumber("1.1.1.1 四级标题"), true);
+  assert.equal(hasLeadingHeadingNumber("1.2.3.4.5.6. 六级标题"), true);
   assert.equal(hasLeadingHeadingNumber("2、部署步骤"), true);
   assert.equal(hasLeadingHeadingNumber("3) 验证结果"), true);
   assert.equal(hasLeadingHeadingNumber("4）回滚方案"), true);
@@ -589,9 +601,79 @@ test("hasLeadingHeadingNumber detects manual numbering without flagging dates or
   assert.equal(hasLeadingHeadingNumber("0.5ms 延迟"), false);
   assert.equal(hasLeadingHeadingNumber("0.9.1 发布"), false);
   assert.equal(hasLeadingHeadingNumber("10.0.0.1 节点"), false);
+  assert.equal(hasLeadingHeadingNumber("192.168.1.1 节点"), false);
   assert.equal(hasLeadingHeadingNumber("1.0.0-rc1"), false);
   assert.equal(hasLeadingHeadingNumber("ScaleX40 排查"), false);
   assert.equal(hasLeadingHeadingNumber(""), false);
+});
+
+test("applyHeadingNumbersToMarkdown and removeHeadingNumbersFromMarkdown update real headings safely", () => {
+  assert.equal(formatHeadingNumber(1, "1"), "1.");
+  assert.equal(formatHeadingNumber(2, "1.2"), "1.2");
+  assert.equal(leadingHeadingNumberLength("1.1.1.1 标题"), 8);
+  assert.equal(stripLeadingHeadingNumber("1.1.1.1 标题"), "标题");
+  assert.equal(stripLeadingHeadingNumber("10.0.0.1 节点"), "10.0.0.1 节点");
+
+  const raw = [
+    "# 手册",
+    "## 更新记录",
+    "## 1.5 旧差异",
+    "### 子项",
+    "#### 四级项",
+    "```md",
+    "## 代码块内标题",
+    "```",
+    "## 附录 ##",
+    "### 10.0.0.1 节点",
+    "### 2026.12.19 发布记录"
+  ].join("\n");
+
+  const numbered = applyHeadingNumbersToMarkdown(raw);
+  assert.equal(numbered, [
+    "# 1. 手册",
+    "## 1.1 更新记录",
+    "## 1.2 旧差异",
+    "### 1.2.1 子项",
+    "#### 1.2.1.1 四级项",
+    "```md",
+    "## 代码块内标题",
+    "```",
+    "## 1.3 附录 ##",
+    "### 1.3.1 10.0.0.1 节点",
+    "### 1.3.2 2026.12.19 发布记录"
+  ].join("\n"));
+
+  // Idempotent on re-run
+  assert.equal(applyHeadingNumbersToMarkdown(numbered), numbered);
+
+  // Removing numbers preserves non-number prefixes and fenced code blocks
+  const stripped = removeHeadingNumbersFromMarkdown(numbered);
+  assert.equal(stripped, [
+    "# 手册",
+    "## 更新记录",
+    "## 旧差异",
+    "### 子项",
+    "#### 四级项",
+    "```md",
+    "## 代码块内标题",
+    "```",
+    "## 附录 ##",
+    "### 10.0.0.1 节点",
+    "### 2026.12.19 发布记录"
+  ].join("\n"));
+
+  // Renumber after section removal
+  const removedSection = numbered.replace("## 1.1 更新记录\n", "");
+  const renumbered = applyHeadingNumbersToMarkdown(removedSection);
+  assert.match(renumbered, /^## 1\.1 旧差异$/m);
+  assert.match(renumbered, /^### 1\.1\.1 子项$/m);
+  assert.match(renumbered, /^#### 1\.1\.1\.1 四级项$/m);
+  assert.match(renumbered, /^## 1\.2 附录 ##$/m);
+
+  // Preserves CRLF line endings
+  const crlf = "# 标题\r\n## 小节\r\n";
+  assert.equal(applyHeadingNumbersToMarkdown(crlf), "# 1. 标题\r\n## 1.1 小节\r\n");
+  assert.equal(removeHeadingNumbersFromMarkdown("# 1. 标题\r\n## 1.1 小节\r\n"), crlf);
 });
 
 test("computeTreeStructureKey ignores active_note_key so note clicks avoid sidebar DOM rebuilds", () => {
@@ -1179,6 +1261,145 @@ test("Safari 16.0-16.3 compatibility, round-trip fidelity, CSS injection, and Ma
   assert.equal(evilDom[1].style, undefined);
   const validDom = notesSchema.nodes.table_cell.spec.toDOM(notesSchema.nodes.table_cell.create({ align: "right" }));
   assert.equal(validDom[1].style, "text-align:right;");
+});
+
+test("editor.css defaults both table headers and cells to left alignment", () => {
+  const css = readFileSync(resolve(here, "../../web_assets/editor.css"), "utf8");
+  const match = css.match(/\.zw-table th,\s*\.zw-table td\s*\{([^}]*)\}/);
+  assert.ok(match, "expected .zw-table th, .zw-table td rule in editor.css");
+  assert.match(match[1], /text-align\s*:\s*left\s*;/);
+  assert.doesNotMatch(match[1], /text-align\s*:\s*left\s*!important/);
+});
+
+test("setTableColumnAlign updates entire column from a body cell and round-trips to markdown", () => {
+  const md = [
+    "| 时间 | 更新人 | 版本号 |",
+    "| :--- | :--- | :--- |",
+    "| 2026-12-31 | 晏涛 | V1 |",
+    "| 2027-01-01 | 张三 | V2 |"
+  ].join("\n");
+  const parsed = parseMarkdownToDoc(md, notesSchema);
+  let state = PmEditorState.create({ doc: parsed.doc, schema: notesSchema });
+
+  // Place cursor inside the second column of the first body row (row 1, col 1).
+  let targetPos = -1;
+  state.doc.descendants((node, pos) => {
+    if (node.type.name === "table") {
+      let off = pos + 1 + node.child(0).nodeSize + 1;
+      off += node.child(1).child(0).nodeSize;
+      targetPos = off + 1;
+      return false;
+    }
+    return true;
+  });
+  assert.ok(targetPos > 0);
+  state = state.apply(state.tr.setSelection(TextSelection.near(state.doc.resolve(targetPos), 1)));
+
+  assert.equal(setTableColumnAlign("center")(state, (tr) => { state = state.apply(tr); }), true);
+  let table = state.doc.child(0);
+  assert.equal(table.child(0).child(1).attrs.align, "center");
+  assert.equal(table.child(1).child(1).attrs.align, "center");
+  assert.equal(table.child(2).child(1).attrs.align, "center");
+  assert.equal(table.child(0).child(0).attrs.align, "left");
+  assert.match(serializeDocToMarkdown(state.doc), /\|\s*:---\s*\|\s*:---:\s*\|\s*:---\s*\|/);
+
+  // Switching back to left updates all rows and emits :---.
+  assert.equal(setTableColumnAlign("left")(state, (tr) => { state = state.apply(tr); }), true);
+  table = state.doc.child(0);
+  assert.equal(table.child(0).child(1).attrs.align, "left");
+  assert.equal(table.child(1).child(1).attrs.align, "left");
+  assert.equal(table.child(2).child(1).attrs.align, "left");
+  assert.match(serializeDocToMarkdown(state.doc), /\|\s*:---\s*\|\s*:---\s*\|\s*:---\s*\|/);
+});
+
+test("addTableRowPreservingAlign preserves mixed column alignments on inserted rows", () => {
+  const md = [
+    "| 名称 | 状态 | 耗时 |",
+    "| :--- | :---: | ---: |",
+    "| job-a | OK | 12ms |"
+  ].join("\n");
+  const parsed = parseMarkdownToDoc(md, notesSchema);
+  let state = PmEditorState.create({ doc: parsed.doc, schema: notesSchema });
+
+  let cellPos = -1;
+  state.doc.descendants((node, pos) => {
+    if (node.type.name === "table_cell" && cellPos < 0) {
+      cellPos = pos + 1;
+      return false;
+    }
+    return true;
+  });
+  assert.ok(cellPos > 0);
+  state = state.apply(state.tr.setSelection(TextSelection.near(state.doc.resolve(cellPos), 1)));
+
+  assert.equal(addTableRowPreservingAlign(addRowAfter)(state, (tr) => { state = state.apply(tr); }), true);
+  const table = state.doc.child(0);
+  assert.equal(table.childCount, 3);
+  const newRow = table.child(2);
+  assert.equal(newRow.child(0).attrs.align, "left");
+  assert.equal(newRow.child(1).attrs.align, "center");
+  assert.equal(newRow.child(2).attrs.align, "right");
+});
+
+test("createTableAlignNormalizePlugin syncs mismatched cell alignments to header row", () => {
+  const headerRow = notesSchema.nodes.table_row.create(null, [
+    notesSchema.nodes.table_header.create({ align: "left" }, [notesSchema.text("A")]),
+    notesSchema.nodes.table_header.create({ align: "center" }, [notesSchema.text("B")]),
+    notesSchema.nodes.table_header.create({ align: "right" }, [notesSchema.text("C")])
+  ]);
+  const badBodyRow = notesSchema.nodes.table_row.create(null, [
+    notesSchema.nodes.table_cell.create({ align: "center" }, [notesSchema.text("1")]),
+    notesSchema.nodes.table_cell.create({ align: "left" }, [notesSchema.text("2")]),
+    notesSchema.nodes.table_cell.create({ align: "left" }, [notesSchema.text("3")])
+  ]);
+  const goodTable = notesSchema.nodes.table.create(null, [
+    headerRow,
+    notesSchema.nodes.table_row.create(null, [
+      notesSchema.nodes.table_cell.create({ align: "left" }, [notesSchema.text("x")]),
+      notesSchema.nodes.table_cell.create({ align: "center" }, [notesSchema.text("y")]),
+      notesSchema.nodes.table_cell.create({ align: "right" }, [notesSchema.text("z")])
+    ])
+  ]);
+  const baseDoc = notesSchema.nodes.doc.create(null, [notesSchema.nodes.paragraph.create(null, [notesSchema.text("intro")])]);
+  let state = PmEditorState.create({ doc: baseDoc, schema: notesSchema, plugins: [createTableAlignNormalizePlugin()] });
+
+  // Outside a table, active column alignment is null.
+  assert.equal(getActiveTableColumnAlign(state), null);
+
+  // Insert mismatched table (simulating external HTML paste).
+  const badTable = notesSchema.nodes.table.create(null, [headerRow, badBodyRow]);
+  state = state.apply(state.tr.insert(state.doc.content.size, badTable));
+  const normalized = state.doc.lastChild;
+  assert.equal(normalized.child(1).child(0).attrs.align, "left");
+  assert.equal(normalized.child(1).child(1).attrs.align, "center");
+  assert.equal(normalized.child(1).child(2).attrs.align, "right");
+
+  // Already consistent table causes no extra change.
+  state = state.apply(state.tr.insert(state.doc.content.size, goodTable));
+  assert.equal(state.doc.lastChild.child(1).child(1).attrs.align, "center");
+});
+
+test("getActiveTableColumnAlign reports active column alignment and null outside table", () => {
+  const md = [
+    "| 左 | 中 | 右 |",
+    "| :--- | :---: | ---: |",
+    "| 1 | 2 | 3 |"
+  ].join("\n");
+  const parsed = parseMarkdownToDoc(md, notesSchema);
+  let state = PmEditorState.create({ doc: parsed.doc, schema: notesSchema });
+
+  const table = state.doc.child(0);
+  const row1Start = 1 + table.child(0).nodeSize + 1;
+  const colPos = (col) => {
+    let off = row1Start;
+    for (let c = 0; c < col; c++) off += table.child(1).child(c).nodeSize;
+    return off + 1;
+  };
+
+  for (const [col, expected] of [[0, "left"], [1, "center"], [2, "right"]]) {
+    state = state.apply(state.tr.setSelection(TextSelection.near(state.doc.resolve(colPos(col)), 1)));
+    assert.equal(getActiveTableColumnAlign(state), expected);
+  }
 });
 
 test("table <br> round-trips as hard_break and non-table paragraphs stay intact", () => {

@@ -445,6 +445,7 @@ table.zw-table {
   padding: 8px 12px;
   min-width: 96px;
   vertical-align: top;
+  text-align: left;
   line-height: 1.52;
   word-break: normal;
   overflow-wrap: break-word;

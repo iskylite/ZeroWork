@@ -432,7 +432,7 @@ fn captureStatic(a: Allocator, bytes: []const u8, limits: Limits) !images.Conten
     return images.ContentRef.create(a, "note-image", normalized, 0, limits);
 }
 
-fn isNativeRasterContainer(bytes: []const u8) bool {
+pub fn isNativeRasterContainer(bytes: []const u8) bool {
     if (bytes.len >= 14 and std.mem.startsWith(u8, bytes, "BM")) return true;
     if (bytes.len < 16 or !std.mem.eql(u8, bytes[4..8], "ftyp")) return false;
     const size = std.mem.readInt(u32, bytes[0..4], .big);

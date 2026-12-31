@@ -154,6 +154,13 @@ pub const Sessions = struct {
         self.* = undefined;
     }
 
+    pub fn activeKeyForOwner(self: *const Sessions, owner: identity.SessionHandle) ?model.NoteKey {
+        for (self.entries.items) |entry| {
+            if (entry.stamp.lease.owner.eql(owner)) return entry.stamp.lease.key;
+        }
+        return null;
+    }
+
     pub fn open(self: *Sessions, key: model.NoteKey, owner: identity.SessionHandle) !Access {
         self.assertThread();
         if (@backingInt(owner.session_id) == 0 or owner.generation == 0) return error.InvalidOwner;

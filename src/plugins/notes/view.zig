@@ -6093,6 +6093,12 @@ const View = struct {
         self.redraw();
     }
 
+    fn publishExportError(self: *View, err: anyerror) void {
+        PluginWindowHost.publishFailure(self.cx, self.owner, errorText(err)) catch {
+            self.showError(err);
+        };
+    }
+
     /// Consumes snapshot exactly once. Called only for a confirmed save
     /// result from the active Note, or a scoped synthetic test.
     fn acceptExportSelection(self: *View, snapshot: document_export.Snapshot, format: document_export.Format, chosen: []const u8) !void {
@@ -6105,11 +6111,13 @@ const View = struct {
             return error.DocumentExportBusy;
         }
         self.export_job = try document_export.Job.start(self.store, snapshot, format, chosen);
-        self.setExportStatus(switch (format) {
-            .html => "正在导出 HTML…",
-            .pdf => "正在导出 PDF…",
-            .markdown => "正在保存 Markdown…",
-        });
+        if (PluginWindowHost.forCx(self.cx) == null) {
+            self.setExportStatus(switch (format) {
+                .html => "正在导出 HTML…",
+                .pdf => "正在导出 PDF…",
+                .markdown => "正在保存 Markdown…",
+            });
+        }
         self.cx.scheduleRedrawAfterNs(50 * std.time.ns_per_ms);
     }
 
@@ -6141,11 +6149,11 @@ const View = struct {
                 var buffer: [4096]u8 = undefined;
                 const chosen = picker.sheet.path(0, &buffer) catch |err| {
                     picker.snapshot.deinit();
-                    self.showError(err);
+                    self.publishExportError(err);
                     return;
                 };
                 self.acceptExportSelection(picker.snapshot, picker.format, chosen) catch |err| {
-                    self.showError(err);
+                    self.publishExportError(err);
                     return;
                 };
             }
@@ -6157,10 +6165,16 @@ const View = struct {
                 if (job.result) |result| {
                     var buffer: [512]u8 = undefined;
                     const same_note = std.meta.eql(self.key, @as(?model.NoteKey, job.snapshot.key));
-                    self.setExportStatus(exportFeedback(job.format, result, if (same_note) null else job.snapshot.title, &buffer));
+                    const message = exportFeedback(job.format, result, if (same_note) null else job.snapshot.title, &buffer);
+                    const severity: @import("../../host/notification_coordinator.zig").Severity = if (result.source_fallbacks > 0) .warning else .success;
+                    if (PluginWindowHost.publishNotice(self.cx, self.owner, message, job.snapshot.title, severity)) {
+                        self.setExportStatus(null);
+                    } else |_| {
+                        self.setExportStatus(message);
+                    }
                 } else |err| {
                     self.setExportStatus(null);
-                    if (err != error.ExportCancelled) self.showError(err);
+                    if (err != error.ExportCancelled) self.publishExportError(err);
                 }
             }
         }

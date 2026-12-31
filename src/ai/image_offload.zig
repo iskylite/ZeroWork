@@ -52,6 +52,22 @@ pub fn find(messages: []const p.Message, value: []const u8, owner: identity.Sess
     return error.ImageReferenceNotFound;
 }
 
+/// Finds a user-attached image belonging to the conversation itself (not bound
+/// to a specific terminal/KVM session handle), across both active and offloaded
+/// occurrences.
+pub fn findConversationImage(messages: []const p.Message, value: []const u8) !images.ContentRef {
+    try validateReference(value);
+    for (messages) |message| {
+        if (message.image_owner == null) {
+            for (message.images) |image| if (matches(image, value)) return image;
+        }
+        for (message.offloaded_images) |image| {
+            if (image.owner == null and matches(image.reference, value)) return image.reference;
+        }
+    }
+    return error.ImageReferenceNotFound;
+}
+
 fn sameSource(left: p.Message, right: p.Message) bool {
     if (left.image_transform != right.image_transform) return false;
     if (left.image_owner) |owner| return if (right.image_owner) |other| owner.eql(other) else false;
@@ -467,4 +483,30 @@ test "efficiency bounded image reservation applies only within measured dimensio
     snapshot.value.width = 1921;
     defer snapshot.value.width = original_width;
     try std.testing.expectEqual(@as(usize, 131072), try @import("image_budget.zig").validate(request));
+}
+
+test "findConversationImage locates active and offloaded user images and ignores session-bound images" {
+    const a = std.testing.allocator;
+    var active = try images.ContentRef.create(a, "active.png", test_png, 1, .{});
+    defer active.release();
+    const offloaded_bytes = test_png;
+    var offloaded = try images.ContentRef.create(a, "offloaded.png", offloaded_bytes, 2, .{});
+    defer offloaded.release();
+    const active_ref = try reference(a, active);
+    defer a.free(active_ref);
+
+    const owner: identity.SessionHandle = .{ .session_id = @fromBackingInt(9), .generation = 1 };
+    const session_only = [_]p.Message{
+        .{ .content = "screen", .images = &.{active}, .image_owner = owner },
+        .{ .content = "old", .offloaded_images = &.{.{ .reference = offloaded, .owner = owner }} },
+    };
+    try std.testing.expectError(error.ImageReferenceNotFound, findConversationImage(&session_only, active_ref));
+
+    const user_active = [_]p.Message{.{ .content = "attach", .images = &.{active} }};
+    const found_active = try findConversationImage(&user_active, active_ref);
+    try std.testing.expectEqualSlices(u8, test_png, found_active.content().?.bytes);
+
+    const user_offloaded = [_]p.Message{.{ .content = "old", .offloaded_images = &.{.{ .reference = offloaded, .owner = null }} }};
+    const found_offloaded = try findConversationImage(&user_offloaded, active_ref);
+    try std.testing.expectEqualSlices(u8, test_png, found_offloaded.content().?.bytes);
 }

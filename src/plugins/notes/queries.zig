@@ -120,6 +120,13 @@ pub const ReadArgs = struct {
     max_bytes: usize = 8 * 1024,
 };
 
+pub const Heading = struct {
+    level: u8,
+    number: []const u8,
+    text: []const u8,
+    start_byte: usize,
+};
+
 pub const ReadResult = struct {
     library_id: model.LibraryId,
     note_id: model.NoteId,
@@ -133,6 +140,7 @@ pub const ReadResult = struct {
     end_byte: usize,
     next_byte: ?usize,
     image_refs: []const []const u8,
+    outline: []const Heading = &.{},
     source_ref: []const u8,
 };
 
@@ -320,6 +328,7 @@ pub const Queries = struct {
             .end_byte = end,
             .next_byte = if (end < note.body_md.len) end else null,
             .image_refs = try refs.toOwnedSlice(a),
+            .outline = if (start == 0) try extractOutline(a, note.body_md, cancel) else &.{},
             .source_ref = try (SourceRef{ .key = note.key(), .revision = note.revision, .range = range }).format(a),
         };
         try self.revalidate(access, guard, cancel);
@@ -680,6 +689,88 @@ fn excerptRange(body: []const u8, position: ?usize) Range {
     return .{ .start_byte = start, .end_byte = previousBoundary(body, start + @min(body.len - start, excerpt_bytes)) };
 }
 
+fn extractOutline(a: Allocator, markdown: []const u8, cancel: ?*const CancelToken) ![]const Heading {
+    const max_headings = 128;
+    var headings: std.ArrayList(Heading) = .empty;
+    errdefer {
+        for (headings.items) |h| {
+            a.free(h.number);
+            a.free(h.text);
+        }
+        headings.deinit(a);
+    }
+    var counters: [6]u32 = @splat(0);
+    var in_fence: ?struct { ch: u8, len: usize } = null;
+    var offset: usize = 0;
+    while (offset < markdown.len and headings.items.len < max_headings) {
+        try checkCancel(cancel);
+        const line_end = std.mem.indexOfScalarPos(u8, markdown, offset, '\n') orelse markdown.len;
+        const raw_line = std.mem.trimEnd(u8, markdown[offset..line_end], "\r");
+        const line_start = offset;
+        offset = if (line_end < markdown.len) line_end + 1 else markdown.len;
+
+        const trimmed = std.mem.trimStart(u8, raw_line, " ");
+        if (raw_line.len - trimmed.len > 3) continue;
+
+        if (trimmed.len >= 3 and (trimmed[0] == '`' or trimmed[0] == '~')) {
+            const fence_ch = trimmed[0];
+            var run: usize = 0;
+            while (run < trimmed.len and trimmed[run] == fence_ch) : (run += 1) {}
+            if (run >= 3) {
+                if (in_fence) |active| {
+                    if (active.ch == fence_ch and run >= active.len and std.mem.trim(u8, trimmed[run..], " \t").len == 0) {
+                        in_fence = null;
+                    }
+                } else {
+                    in_fence = .{ .ch = fence_ch, .len = run };
+                }
+                continue;
+            }
+        }
+        if (in_fence != null) continue;
+
+        if (trimmed.len < 2 or trimmed[0] != '#') continue;
+        var level: usize = 0;
+        while (level < trimmed.len and trimmed[level] == '#') : (level += 1) {}
+        if (level == 0 or level > 6 or level >= trimmed.len) continue;
+        if (trimmed[level] != ' ' and trimmed[level] != '\t') continue;
+
+        var body = std.mem.trimStart(u8, trimmed[level..], " \t");
+        body = std.mem.trimEnd(u8, body, " \t");
+        if (body.len > 0 and body[body.len - 1] == '#') {
+            var end = body.len;
+            while (end > 0 and body[end - 1] == '#') : (end -= 1) {}
+            if (end > 0 and (body[end - 1] == ' ' or body[end - 1] == '\t')) {
+                body = std.mem.trimEnd(u8, body[0..end], " \t");
+            }
+        }
+        counters[level - 1] += 1;
+        for (counters[level..]) |*c| c.* = 0;
+
+        var num_buf: [64]u8 = undefined;
+        var num_stream = std.Io.Writer.fixed(&num_buf);
+        var wrote: usize = 0;
+        for (0..level) |k| {
+            if (counters[k] > 0 or k == level - 1) {
+                if (wrote > 0) num_stream.writeByte('.') catch break;
+                num_stream.print("{d}", .{if (counters[k] > 0) counters[k] else 1}) catch break;
+                wrote += 1;
+            }
+        }
+        const number = try a.dupe(u8, num_stream.buffered());
+        errdefer a.free(number);
+        const text = try a.dupe(u8, body);
+        errdefer a.free(text);
+        try headings.append(a, .{
+            .level = @intCast(level),
+            .number = number,
+            .text = text,
+            .start_byte = line_start,
+        });
+    }
+    return headings.toOwnedSlice(a);
+}
+
 test "notes unicode casefold search matches non-ASCII case variants" {
     try std.testing.expect(unicodeEqlIgnoreCase("Éclair", "éclair"));
     try std.testing.expect(unicodeEqlIgnoreCase("Straße", "STRASSE"));
@@ -687,4 +778,53 @@ test "notes unicode casefold search matches non-ASCII case variants" {
     try std.testing.expect(unicodeFindIgnoreCase("Hauptstraße 12", "strasse") != null);
     try std.testing.expect(unicodeFindIgnoreCase("Greek Ωmega value", "ωmega") != null);
     try std.testing.expect(unicodeFindIgnoreCase("中文笔记标题", "笔记") != null);
+}
+
+test "notes read returns outline on first page, skips fenced code blocks, and omits outline on continuation" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var store = try storage.Store.init(a, std.testing.io, tmp.dir);
+    defer store.deinit();
+    const lib = try store.createLibrary("手册");
+    _ = try store.changeLibrary(lib, 1, .{ .ai_readable = true });
+    const key = try store.createNote(lib, null, "测试手册");
+    const md =
+        "# 概览\n" ++
+        "正文内容\n" ++
+        "## 安装步骤 ##\n" ++
+        "```bash\n" ++
+        "# 不是标题\n" ++
+        "```\n" ++
+        "### 验证\n";
+    _ = try store.changeNote(key, 1, .{ .save = .{ .title = "测试手册", .body_md = md } });
+    const queries: Queries = .{ .store = &store };
+
+    var arena = std.heap.ArenaAllocator.init(a);
+    defer arena.deinit();
+    const first = try queries.read(arena.allocator(), .assistant, .{ .library_id = lib, .note_id = key.note_id, .max_bytes = 20 }, null);
+    try std.testing.expectEqual(@as(usize, 3), first.value.outline.len);
+    try std.testing.expectEqual(@as(u8, 1), first.value.outline[0].level);
+    try std.testing.expectEqualStrings("1", first.value.outline[0].number);
+    try std.testing.expectEqualStrings("概览", first.value.outline[0].text);
+    try std.testing.expectEqual(@as(usize, 0), first.value.outline[0].start_byte);
+
+    try std.testing.expectEqual(@as(u8, 2), first.value.outline[1].level);
+    try std.testing.expectEqualStrings("1.1", first.value.outline[1].number);
+    try std.testing.expectEqualStrings("安装步骤", first.value.outline[1].text);
+    try std.testing.expectEqual(std.mem.indexOf(u8, md, "## 安装步骤").?, first.value.outline[1].start_byte);
+
+    try std.testing.expectEqual(@as(u8, 3), first.value.outline[2].level);
+    try std.testing.expectEqualStrings("1.1.1", first.value.outline[2].number);
+    try std.testing.expectEqualStrings("验证", first.value.outline[2].text);
+    try std.testing.expectEqual(std.mem.indexOf(u8, md, "### 验证").?, first.value.outline[2].start_byte);
+
+    const cont = try queries.read(arena.allocator(), .assistant, .{
+        .library_id = lib,
+        .note_id = key.note_id,
+        .expected_revision = first.value.revision,
+        .start_byte = first.value.next_byte.?,
+        .max_bytes = 20,
+    }, null);
+    try std.testing.expectEqual(@as(usize, 0), cont.value.outline.len);
 }

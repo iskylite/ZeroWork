@@ -1152,9 +1152,80 @@ export function serializeDocToMarkdown(doc, opts = {}) {
   return joined;
 }
 
+const LEADING_HEADING_NUMBER_RE =
+  /^(?:[1-9]\d?(?:\.[1-9]\d?){3,5}\.?(?:\s+|$)|[1-9]\d{0,2}(?:\.\d{1,3}){1,2}\.?(?:\s+|$)|[1-9]\d{0,2}\.(?!\d)(?:\s*|$)|[1-9]\d{0,2}[、)）](?:\s*|$))/;
+
 export function hasLeadingHeadingNumber(text) {
   const s = String(text || "").trim();
-  return /^(?:[1-9]\d{0,2}(?:\.\d{1,3}){1,2}\.?(?:\s+|$)|[1-9]\d{0,2}\.(?!\d)(?:\s*|$)|[1-9]\d{0,2}[、)）](?:\s*|$))/.test(s);
+  return LEADING_HEADING_NUMBER_RE.test(s);
+}
+
+export function formatHeadingNumber(level, rawNumber) {
+  const s = String(rawNumber || "");
+  return level === 1 && !s.includes(".") ? `${s}.` : s;
+}
+
+export function leadingHeadingNumberLength(text) {
+  const s = String(text || "");
+  const trimmedStart = s.length - s.trimStart().length;
+  const match = s.slice(trimmedStart).match(LEADING_HEADING_NUMBER_RE);
+  return match ? trimmedStart + match[0].length : 0;
+}
+
+export function stripLeadingHeadingNumber(text) {
+  const s = String(text || "");
+  const len = leadingHeadingNumberLength(s);
+  return len > 0 ? s.slice(len) : s;
+}
+
+export function applyHeadingNumbersToMarkdown(markdown) {
+  const raw = String(markdown || "");
+  const lineEnding = raw.includes("\r\n") ? "\r\n" : "\n";
+  const lines = raw.replace(/\r\n/g, "\n").split("\n");
+  const counters = [0, 0, 0, 0, 0, 0];
+  let inFence = false;
+  const out = lines.map((line) => {
+    if (/^ {0,3}(?:`{3,}|~{3,})/.test(line)) {
+      inFence = !inFence;
+      return line;
+    }
+    if (inFence) return line;
+    const hm = line.match(/^( {0,3}(#{1,6})[ \t]+)(.*?)([ \t]+#+\s*)?$/);
+    if (!hm) return line;
+    const lvl = hm[2].length;
+    counters[lvl - 1] += 1;
+    for (let k = lvl; k < 6; k++) counters[k] = 0;
+    const parts = [];
+    for (let k = 0; k < lvl; k++) {
+      if (counters[k] > 0 || k === lvl - 1) parts.push(counters[k] || 1);
+    }
+    const desired = `${formatHeadingNumber(lvl, parts.join("."))} `;
+    const body = stripLeadingHeadingNumber(hm[3]);
+    const closing = hm[4] || "";
+    return `${hm[1]}${desired}${body}${closing}`;
+  });
+  return out.join(lineEnding);
+}
+
+export function removeHeadingNumbersFromMarkdown(markdown) {
+  const raw = String(markdown || "");
+  const lineEnding = raw.includes("\r\n") ? "\r\n" : "\n";
+  const lines = raw.replace(/\r\n/g, "\n").split("\n");
+  let inFence = false;
+  const out = lines.map((line) => {
+    if (/^ {0,3}(?:`{3,}|~{3,})/.test(line)) {
+      inFence = !inFence;
+      return line;
+    }
+    if (inFence) return line;
+    const hm = line.match(/^( {0,3}(#{1,6})[ \t]+)(.*?)([ \t]+#+\s*)?$/);
+    if (!hm) return line;
+    const body = stripLeadingHeadingNumber(hm[3]);
+    if (body === hm[3]) return line;
+    const closing = hm[4] || "";
+    return `${hm[1]}${body}${closing}`;
+  });
+  return out.join(lineEnding);
 }
 
 export function computeHeadingNumbers(doc) {

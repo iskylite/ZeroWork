@@ -277,7 +277,7 @@ test "local_files integrates with queries, choices, and AI tools while keeping e
     var lib = try store.loadLibrary(a, library_id, .active);
     defer lib.deinit();
     const rev_w = try store.changeLibrary(library_id, lib.value.revision, .{ .ai_writable = true });
-    try std.testing.expectEqual(@as(usize, 6), (try ai_tools.available(queries, a, true)).len);
+    try std.testing.expectEqual(@as(usize, 8), (try ai_tools.available(queries, a, true)).len);
     const create_payload = try std.json.Stringify.valueAlloc(aa, query.CreateArgs{ .library_id = library_id, .title = "禁止" }, .{});
     const create_args = try std.json.parseFromSliceLeaky(std.json.Value, aa, create_payload, .{});
     const create_inv: host.Invocation = .{

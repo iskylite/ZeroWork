@@ -56,6 +56,18 @@ test "Markdown rendering keeps escaped pipes and following table columns" {
     try std.testing.expectEqual(@as(usize, 2), table.children.items[0].children.items[0].children.items.len);
 }
 
+test "Markdown rendering applies GFM column alignment to table headers and cells" {
+    const f = try Fixture.init();
+    defer f.deinit();
+    const node = try f.mount("| 左 | 中 | 右 |\n| :--- | :---: | ---: |\n| a | b | c |");
+    try std.testing.expectEqual(ui.TextAlign.start, textNode(node, "左").?.getText().?.text_align);
+    try std.testing.expectEqual(ui.TextAlign.start, textNode(node, "a").?.getText().?.text_align);
+    try std.testing.expectEqual(ui.TextAlign.center, textNode(node, "中").?.getText().?.text_align);
+    try std.testing.expectEqual(ui.TextAlign.center, textNode(node, "b").?.getText().?.text_align);
+    try std.testing.expectEqual(ui.TextAlign.end, textNode(node, "右").?.getText().?.text_align);
+    try std.testing.expectEqual(ui.TextAlign.end, textNode(node, "c").?.getText().?.text_align);
+}
+
 test "Markdown rendering separates topics with space while preserving rules in code and table separators" {
     const f = try Fixture.init();
     defer f.deinit();
