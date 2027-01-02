@@ -147,29 +147,23 @@ test "v0.7 panel pages: tabs gate on children, switch exclusively, stall banner 
     try cx.root.?.appendChild(a, view.root);
     view.open.set(true);
     try view.update(&.{});
-    view.setPagesAvailable(.auto, 2, 2);
+    view.setPagesAvailable(0, false);
     try std.testing.expect(find(cx.root.?, "ai.children.tabs").?.style.display == .none);
-    view.setPagesAvailable(.swarm, 2, 1);
+    view.setPagesAvailable(2, false);
     const board = find(cx.root.?, "ai.children.tab.board").?;
-    const graph = find(cx.root.?, "ai.children.tab.graph").?;
-    const rounds = find(cx.root.?, "ai.children.tab.rounds").?;
-    try std.testing.expect(board.style.display == .flex and graph.style.display == .none and rounds.style.display == .none);
-    view.setPagesAvailable(.swarm, 2, 2);
-    try std.testing.expect(graph.style.display == .flex);
+    try std.testing.expect(find(cx.root.?, "ai.children.tabs").?.style.display == .flex);
+    try std.testing.expect(board.style.display == .flex);
+    try std.testing.expect(find(cx.root.?, "ai.children.tab.graph") == null);
+    try std.testing.expect(find(cx.root.?, "ai.children.tab.rounds") == null);
     for (0..8) |_| cx.layout();
     cx.setFocus(board);
     cx.handleKeyDown(.@"return", .{});
     try std.testing.expect(view.content.style.display == .none and view.board_list.?.style.display == .flex);
-    try view.updateDecisions(&.{.{ .at_ms = 1, .reason = "parallel" }});
-    try view.updateBoard(&.{.{ .kind = "post", .origin = 1, .category = "note", .to = "全体", .text = "message" }});
-    try std.testing.expect(find(view.board_list.?, "ai.children.decision") != null);
-    view.setPagesAvailable(.boost, 2, 2);
-    try std.testing.expect(graph.style.display == .none and rounds.style.display == .flex);
-    cx.setFocus(rounds);
-    cx.handleKeyDown(.@"return", .{});
-    try std.testing.expect(view.content.style.display == .none and view.board_list.?.style.display == .none and view.rounds_list.?.style.display == .flex);
-    view.setPagesAvailable(.auto, 2, 2);
-    try std.testing.expect(view.content.style.display == .flex and view.rounds_list.?.style.display == .none);
+    try view.updateBoard(&.{.{ .kind = "post", .origin = 1, .category = "note", .to = "协调者", .text = "message" }});
+    view.setPagesAvailable(0, true);
+    try std.testing.expect(find(cx.root.?, "ai.children.tabs").?.style.display == .flex);
+    view.setPagesAvailable(0, false);
+    try std.testing.expect(view.content.style.display == .flex and view.board_list.?.style.display == .none);
     // 停滞警示条：默认隐藏，升级后显示。
     const banner = find(cx.root.?, "ai.children.stall").?;
     try std.testing.expect(banner.style.display == .none);
@@ -180,38 +174,4 @@ test "v0.7 panel pages: tabs gate on children, switch exclusively, stall banner 
     try std.testing.expect(find(cx.root.?, "ai.children.stall.stop") != null);
     view.setStallTask(null);
     try std.testing.expect(banner.style.display == .none);
-}
-
-test "v0.7 graph ring keeps the deterministic ≤16 member cap" {
-    defer theme.select(.sauber);
-    const cx = try ui.Cx.init(a, std.testing.io);
-    defer cx.deinit();
-    cx.setViewport(860, 480);
-    cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
-    const scope = try ui.Scope.init(a, null, cx.owner);
-    defer scope.dispose();
-    defer cx.clearFocus();
-    const button = try ui.widgets.Button(.{ .label = "子智能体" }).mount(scope, cx);
-    try cx.root.?.appendChild(a, button);
-    var selection: Selection = .{};
-    const view = try View.mount(cx, scope, button, .{ .context = &selection, .select = Selection.select });
-    try cx.root.?.appendChild(a, view.root);
-    view.open.set(true);
-    var entries: [20]projection.Entry = undefined;
-    for (&entries, 0..) |*entry, index| {
-        entry.* = .{ .agent = .generate(), .conversation = .generate(), .revision = 1, .seq = @intCast(index + 1), .name = "成员任务", .status = "运行中", .group = .active, .running = true, .reusable = false };
-    }
-    try view.updateGraph(&entries, &.{});
-    // §14.2: 固定环形坐标最多画 16 个成员节点；其余成员留在成员列表页。
-    var members: usize = 0;
-    for (view.graph_canvas.?.children.items) |child| if (child.meta.ownership.meta.test_id) |value| if (std.mem.eql(u8, value, "ai.children.graph.member")) {
-        members += 1;
-    };
-    try std.testing.expectEqual(@as(usize, 16), members);
-    entries[0].name = "重新投影的成员任务";
-    try view.updateGraph(&entries, &.{});
-    const updated = find(view.graph_canvas.?, "ai.children.graph.member").?;
-    try std.testing.expectEqualStrings("#1 重新投影的成员任务，运行中", updated.behavior.interaction.a11y.?.label.?);
-    try view.updateGraph(&.{}, &.{});
-    try std.testing.expectEqual(@as(usize, 0), view.graph_canvas.?.children.items.len);
 }

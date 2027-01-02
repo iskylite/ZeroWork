@@ -231,15 +231,9 @@ pub const Root = struct {
     /// an automatic best-judgment reply and the entry clears when the member
     /// settles.
     board_ask_counts: std.AutoHashMapUnmanaged(u32, u32) = .empty,
-    /// V0.7 §10.2/G4: Auto upgrade decisions on the task event stream. Each
-    /// entry records the triggering signal and the hit substance condition;
-    /// the panel renders them as an explainable "why this ran in parallel"
-    /// timeline (可解释). Bounded ring, host-written only.
-    decisions: std.ArrayList(Decision) = .empty,
     /// V0.7 §2.3: max active delegated children per this root (1–16,
     /// clamped). Frozen at root creation from process configuration.
     child_limit: u8 = 4,
-    orchestration_mode: ?@import("swarm_mode.zig").Mode = null,
     stall_since_ms: ?i64 = null,
     stall_escalated: bool = false,
     /// V0.7 §12.2: when the host injected the level-1 wake ("请汇总"/"集群
@@ -264,30 +258,7 @@ pub const Root = struct {
         self.board_posts.deinit(self.allocator);
         self.board_delivery_claims.deinit(self.allocator);
         self.board_ask_counts.deinit(self.allocator);
-        for (self.decisions.items) |decision| self.allocator.free(decision.reason);
-        self.decisions.deinit(self.allocator);
         self.arena.deinit();
-    }
-    /// V0.7 §10.2: record an Auto-upgrade decision (bounded to 16, oldest
-    /// dropped) so the panel can explain why a request ran in parallel.
-    pub fn recordDecision(self: *Root, at_ms: i64, reason: []const u8) !void {
-        self.lock();
-        defer self.mutex.unlock();
-        const owned = try self.allocator.dupe(u8, reason);
-        errdefer self.allocator.free(owned);
-        if (self.decisions.items.len == 16) {
-            const dropped = self.decisions.orderedRemove(0);
-            self.allocator.free(dropped.reason);
-        }
-        try self.decisions.append(self.allocator, .{ .at_ms = at_ms, .reason = owned });
-    }
-    /// Panel projection: copied decisions (caller frees reasons slice only).
-    pub fn decisionsSnapshot(self: *Root, a: std.mem.Allocator) ![]Decision {
-        self.lock();
-        defer self.mutex.unlock();
-        const copy = try a.alloc(Decision, self.decisions.items.len);
-        for (self.decisions.items, 0..) |decision, i| copy[i] = .{ .at_ms = decision.at_ms, .reason = decision.reason };
-        return copy;
     }
     /// V0.7 §11: append a board post to this root's event stream. The post
     /// text is owned by the root after this call. Delivery follows the §11.2
@@ -678,38 +649,10 @@ pub const Root = struct {
             return err;
         };
     }
-    pub fn configureBoost(self: *Root, task: id.TaskId, limit: u8) !void {
-        self.lock();
-        defer self.mutex.unlock();
-        const i = try self.index(task);
-        var fact = self.facts[i];
-        if (fact.boost_limit != null) return;
-        fact.boost_limit = limit;
-        self.facts[i] = try self.write(fact);
-    }
-
     pub fn factForTask(self: *Root, task: id.TaskId) !Fact {
         self.lock();
         defer self.mutex.unlock();
         return self.facts[try self.index(task)];
-    }
-
-    pub fn verifyBoost(self: *Root, task: id.TaskId, items: []const VerificationItem) !void {
-        try validateVerification(items);
-        self.lock();
-        defer self.mutex.unlock();
-        const i = try self.index(task);
-        var fact = self.facts[i];
-        if (fact.boost_limit == null or terminal(fact.status)) return error.InvalidVerification;
-        if (fact.verification) |prior| {
-            if (@import("../config/settings_schema.zig").same(prior, items)) return;
-            return error.BoostAlreadyVerified;
-        }
-        for (self.facts[0..self.count]) |child| {
-            if (child.parent != null and child.parent.?.eql(task) and !terminal(child.status)) return error.BoostChildrenPending;
-        }
-        fact.verification = try copyVerification(self.arena.allocator(), items);
-        self.facts[i] = try self.write(fact);
     }
 
     pub fn state(self: *Root, task: id.TaskId, status: Status, summary: []const u8) !void {
@@ -785,9 +728,6 @@ pub const Root = struct {
         return false;
     }
 };
-
-/// V0.7 §10.2: an explainable Auto-upgrade decision (panel-readable).
-pub const Decision = struct { at_ms: i64, reason: []const u8 };
 
 /// Only actual Provider calls occupy slots. FIFO within a root; rotate eligible
 /// roots on each admission. Waiting is cancellable without acquiring a slot.

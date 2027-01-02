@@ -32,25 +32,10 @@ const TabPick = struct {
         self.view.selectPage(self.page);
     }
 };
-const GraphPick = struct {
-    view: *View,
-    agent: id.AgentId,
-    revision: u64,
-    allocator: std.mem.Allocator,
-    accessible: []u8 = &.{},
-    fn release(self: *GraphPick) void {
-        self.allocator.free(self.accessible);
-    }
-    fn choose(self: *GraphPick) void {
-        self.view.graph_open.set(false);
-        self.view.hooks.select(self.view.hooks.context, self.agent, self.revision);
-    }
-};
 const Header = @import("ai_assistant_header.zig");
 const id = @import("../host/identity.zig");
-/// V0.7 §14: panel pages. Members is the ordinary mode; Board/Graph/Rounds
-/// are the swarm/boost forms riding the same G3/G8 data sources.
-pub const Page = enum { members, board, graph, rounds };
+/// V0.9.8: panel pages converged to members + parent-child dynamic stream.
+pub const Page = enum { members, board };
 
 pub const Hooks = struct {
     context: *anyopaque,
@@ -71,12 +56,8 @@ pub const View = struct {
     content: *ui.Node,
     scroll: ui.widgets.scroll_area.ScrollAreaResult,
     tabs: *ui.Node,
-    decisions_list: *ui.Node,
     viewport: ui.Size,
     board_scope: ?*ui.Scope = null,
-    graph_open: *ui.Signal(bool),
-    graph_dialog: *ui.Node,
-    graph_scope: ?*ui.Scope = null,
     chrome: *ui.Node,
     painted_colors: theme.Colors,
     button: *ui.Node,
@@ -85,29 +66,16 @@ pub const View = struct {
     heading_count: *ui.Node,
     heading_title: *ui.Node,
     stall_stop: *ui.Node = undefined,
-    /// V0.7 §12.2/§14.4: level-2 stall banner node (hidden unless escalated).
+    /// Level-2 stall banner node (hidden unless escalated).
     stall_banner: ?*ui.Node = null,
     stall_task: ?id.TaskId = null,
-    /// V0.7 §14.1-14.3: panel page tabs. The default page keeps the member
-    /// list; Board/Graph/Rounds pages appear only with delegated children.
+    /// Panel page tabs: members and dynamic stream appear with children or posts.
     page: Page = .members,
     tab_members: ?*ui.Node = null,
     tab_board: ?*ui.Node = null,
-    tab_graph: ?*ui.Node = null,
-    tab_rounds: ?*ui.Node = null,
     tab_group: ?*Segmented.Group = null,
     board_list: ?*ui.Node = null,
-    graph_canvas: ?*ui.Node = null,
-    rounds_list: ?*ui.Node = null,
-    verification_button: *ui.Node = undefined,
-    verification_label: *ui.Node = undefined,
-    verification_arrow: *ui.Node = undefined,
-    verification_detail: *ui.Node = undefined,
-    verification_expanded: bool = false,
     board_fingerprint: u64 = 0,
-    graph_fingerprint: u64 = 0,
-    rounds_fingerprint: u64 = 0,
-    decisions_fingerprint: u64 = 0,
     empty_list: bool = true,
     /// V0.7 §14.2 Board filters: member (#seq), category, ask-only.
     board_filter_member: ?u32 = null,
@@ -152,38 +120,12 @@ pub const View = struct {
         try scroll.content.appendChild(cx.allocator, members);
         const board = try ui.box(cx, S.page(6), .{});
         board.meta.ownership.meta.test_id = "ai.children.board";
-        const decisions = try ui.box(cx, S.page(4), .{});
-        try board.appendChild(cx.allocator, decisions);
         try scroll.content.appendChild(cx.allocator, board);
-        const graph_open = try scope.createSignal(bool, false);
-        const graph_modal = try ui.widgets.Modal(.{ .open = graph_open, .width = @max(0, cx.viewport.width - 24), .max_height = @max(0, cx.viewport.height - 24), .background = theme.current().overlay }).mount(scope, cx);
-        if (!graph_modal.portaled) if (cx.root) |root| try root.appendChild(cx.allocator, graph_modal.overlay);
-        graph_modal.dialog.setStyleInline(cx.allocator, .{ .height = .{ .px = @max(0, cx.viewport.height - 24) } });
-        if (graph_modal.dialog.behavior.interaction.a11y) |*a11y| a11y.label = "关系图";
-        graph_modal.body.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .fill(), .direction = .column, .gap = 8, .padding = .{ .left = 16, .right = 16, .top = 12, .bottom = 12 } });
-        const graph_header = try ui.box(cx, .{ .width = .fill(), .direction = .row, .align_items = .center, .flex_shrink = 0 }, .{});
-        try graph_header.appendChild(cx.allocator, try ui.textStyled(cx, S.name, "关系图"));
-        try graph_header.appendChild(cx.allocator, try ui.spacer(cx));
-        try graph_modal.body.appendChild(cx.allocator, graph_header);
-        const graph_scroll = try ui.widgets.ScrollArea(.{ .direction = .both }).mount(scope, cx);
-        @import("ai_card_scroll.zig").showOverflowScrollbar(graph_scroll);
-        graph_scroll.container.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .fill(), .min_width = 0, .min_height = 0 });
-        graph_scroll.content.setStyleInline(cx.allocator, .{ .width = .{ .fit = .{} }, .height = .{ .fit = .{} } });
-        try graph_modal.body.appendChild(cx.allocator, graph_scroll.container);
-        const graph = try ui.box(cx, .{}, .{});
-        graph.meta.ownership.meta.test_id = "ai.children.graph";
-        try graph_scroll.content.appendChild(cx.allocator, graph);
-        const rounds = try ui.box(cx, S.page(8), .{});
-        rounds.meta.ownership.meta.test_id = "ai.children.rounds";
-        try scroll.content.appendChild(cx.allocator, rounds);
 
         const running_badge = try Header.mountDotBadge(cx, button, "ai.children.running");
         const badge = try Header.mountCountBadge(cx, button, "ai.children.count");
         badge.setTextColor(theme.current().danger_ink);
-        const self = try scope.createState(View, .{ .cx = cx, .scope = popup.scope, .hooks = hooks, .open = open, .root = popup.wrapper, .content = members, .scroll = scroll, .tabs = tab_row, .decisions_list = decisions, .viewport = cx.viewport, .chrome = popup.chrome, .painted_colors = theme.current(), .button = button, .badge = badge, .running_badge = running_badge, .heading_count = heading_count, .heading_title = title, .stall_banner = banner_placeholder, .board_list = board, .graph_canvas = graph, .graph_open = graph_open, .graph_dialog = graph_modal.dialog, .rounds_list = rounds });
-        const close_graph = try ui.widgets.Button(.{ .label = "关闭", .variant = .ghost, .on_click = cx.on(View, self, closeGraph) }).mount(scope, cx);
-        close_graph.meta.ownership.meta.test_id = "ai.children.graph.close";
-        try graph_header.appendChild(cx.allocator, close_graph);
+        const self = try scope.createState(View, .{ .cx = cx, .scope = popup.scope, .hooks = hooks, .open = open, .root = popup.wrapper, .content = members, .scroll = scroll, .tabs = tab_row, .viewport = cx.viewport, .chrome = popup.chrome, .painted_colors = theme.current(), .button = button, .badge = badge, .running_badge = running_badge, .heading_count = heading_count, .heading_title = title, .stall_banner = banner_placeholder, .board_list = board });
         // V0.7 §12.2/§14.4: level-2 stall banner. Hidden until the host
         // escalates; carries the 催父/停全部 one-click actions.
         const warning = try ui.iconTint(cx, ui.icons.get("timer").?, theme.current().warn, .{ .width = .{ .px = 14 }, .height = .{ .px = 14 }, .flex_shrink = 0 });
@@ -198,27 +140,13 @@ pub const View = struct {
         self.stall_stop = stop;
         try banner_placeholder.appendChild(cx.allocator, stop);
         banner_placeholder.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .px = 34 }, .direction = .row, .align_items = .center, .gap = 6, .padding = .{ .left = 8, .right = 4 }, .background = theme.popupAction(), .border = .{ .radius = 8 }, .flex_shrink = 0 });
-        self.verification_button = try ui.widgets.Button(.{ .variant = .ghost, .base_style = S.verificationFooter(), .a11y_label = "终验", .on_click = cx.on(View, self, toggleVerification) }).mount(popup.scope, cx);
-        self.verification_button.meta.ownership.meta.test_id = "ai.children.rounds.verify";
-        self.verification_label = try ui.textStyled(cx, S.name, "终验");
-        self.verification_arrow = try ui.iconTint(cx, ui.icons.chevron_down, theme.current().fg_2, .{ .width = .{ .px = 12 }, .height = .{ .px = 12 }, .flex_shrink = 0 });
-        try self.verification_button.appendChild(cx.allocator, self.verification_label);
-        try self.verification_button.appendChild(cx.allocator, try ui.spacer(cx));
-        try self.verification_button.appendChild(cx.allocator, self.verification_arrow);
-        try popup.content.appendChild(cx.allocator, self.verification_button);
-        self.verification_detail = try ui.box(cx, S.page(6), .{});
-        self.verification_detail.meta.ownership.meta.test_id = "ai.children.rounds.verification";
-        try rounds.appendChild(cx.allocator, self.verification_detail);
-        // V0.7 §14: page tabs (members always; Board/Graph/Rounds appear with
-        // delegated children — setPages toggles their display).
-        const tab_group = try Segmented.mount(cx, popup.scope, .{ .height = 28, .inset = 2, .gap = 2, .radius = 8, .font_size = 12, .padding_x = 10, .role = .tab }, &.{ "成员", "留言板", "关系图", "轮次" }, &.{ "ai.children.tab.members", "ai.children.tab.board", "ai.children.tab.graph", "ai.children.tab.rounds" }, &.{ cx.on(TabPick, try View.tabState(popup.scope, self, .members), TabPick.choose), cx.on(TabPick, try View.tabState(popup.scope, self, .board), TabPick.choose), cx.on(TabPick, try View.tabState(popup.scope, self, .graph), TabPick.choose), cx.on(TabPick, try View.tabState(popup.scope, self, .rounds), TabPick.choose) });
+        // V0.9.8: page tabs (members + dynamic stream appear with children or posts).
+        const tab_group = try Segmented.mount(cx, popup.scope, .{ .height = 28, .inset = 2, .gap = 2, .radius = 8, .font_size = 12, .padding_x = 10, .role = .tab }, &.{ "成员", "动态" }, &.{ "ai.children.tab.members", "ai.children.tab.board" }, &.{ cx.on(TabPick, try View.tabState(popup.scope, self, .members), TabPick.choose), cx.on(TabPick, try View.tabState(popup.scope, self, .board), TabPick.choose) });
         self.tab_group = tab_group;
         self.tab_members = tab_group.segments[0].node;
         self.tab_board = tab_group.segments[1].node;
-        self.tab_graph = tab_group.segments[2].node;
-        self.tab_rounds = tab_group.segments[3].node;
         try tab_row.appendChild(cx.allocator, tab_group.groove);
-        self.setPagesAvailable(.auto, 0, 0);
+        self.setPagesAvailable(0, false);
         self.applyPageVisibility();
         try scope.onCleanup(View, self, cleanup);
         _ = ui.clickable(button, cx.on(View, self, toggle));
@@ -243,23 +171,14 @@ pub const View = struct {
         self.stall_task = task;
         if ((previous == null) == (task == null)) return;
         banner.setDisplay(if (task != null) .flex else .none);
-        self.scroll.container.setStyleInline(self.cx.allocator, S.panelBody(self.viewport, task != null, self.page == .rounds));
+        self.scroll.container.setStyleInline(self.cx.allocator, S.panelBody(self.viewport, task != null, false));
         self.applyPanelWidth();
     }
     fn tabState(tab_scope: *ui.Scope, view: *View, page: Page) !*TabPick {
         return tab_scope.createState(TabPick, .{ .view = view, .page = page });
     }
-    fn closeGraph(self: *View) void {
-        self.graph_open.set(false);
-    }
 
     fn selectPage(self: *View, page: Page) void {
-        if (page == .graph) {
-            self.open.set(false);
-            self.graph_open.set(true);
-            self.cx.requestRedraw();
-            return;
-        }
         if (self.page == page) return;
         self.page = page;
         self.applyPageVisibility();
@@ -267,62 +186,25 @@ pub const View = struct {
         self.cx.requestRedraw();
     }
 
-    pub fn setPagesAvailable(self: *View, mode: @import("../ai/swarm_mode.zig").Mode, children: usize, active: usize) void {
-        const board = mode != .auto and children != 0;
-        const graph = mode == .swarm and active > 1;
-        const rounds = mode == .boost and children != 0;
+    pub fn setPagesAvailable(self: *View, children: usize, has_posts: bool) void {
+        const board = children != 0 or has_posts;
         self.tabs.setDisplay(if (board) .flex else .none);
         self.heading_title.setDisplay(if (board) .none else .flex);
         if (self.tab_board) |tab| tab.setDisplay(if (board) .flex else .none);
-        if (self.tab_graph) |tab| tab.setDisplay(if (graph) .flex else .none);
-        if (self.tab_rounds) |tab| tab.setDisplay(if (rounds) .flex else .none);
-        if (switch (self.page) {
-            .members => false,
-            .board => !board,
-            .graph => !graph,
-            .rounds => !rounds,
-        }) self.selectPage(.members);
+        if (self.page == .board and !board) self.selectPage(.members);
         self.applyPanelWidth();
     }
 
     fn applyPageVisibility(self: *View) void {
         self.content.setDisplay(if (self.page == .members) .flex else .none);
         if (self.board_list) |node| node.setDisplay(if (self.page == .board) .flex else .none);
-        if (self.rounds_list) |node| node.setDisplay(if (self.page == .rounds) .flex else .none);
-        self.verification_button.setDisplay(if (self.page == .rounds) .flex else .none);
-        self.scroll.container.setStyleInline(self.cx.allocator, S.panelBody(self.viewport, self.stall_task != null, self.page == .rounds));
+        self.scroll.container.setStyleInline(self.cx.allocator, S.panelBody(self.viewport, self.stall_task != null, false));
         if (self.tab_group) |group| group.paint(@backingInt(self.page));
     }
 
-    /// V0.7 §10.2: render the Auto-upgrade decision timeline at the top of
-    /// the Board page (explainable: why a request ran in parallel).
-    pub fn updateDecisions(self: *View, rows: []const projection.DecisionRow) !void {
-        const list = self.decisions_list;
-        var hash = std.hash.Wyhash.init(0);
-        for (rows) |row| {
-            std.hash.autoHash(&hash, row.at_ms);
-            hash.update(row.reason);
-        }
-        const stamp = hash.final();
-        if (stamp == self.decisions_fingerprint) return;
-        self.decisions_fingerprint = stamp;
-        while (list.children.items.len != 0) {
-            const child = list.children.items[0];
-            self.cx.detachChild(list, child);
-            self.cx.destroyDetached(child);
-        }
-        for (rows) |row| {
-            var label: [256]u8 = undefined;
-            const head = try std.fmt.bufPrint(&label, "本次并行执行 · {s}", .{row.reason});
-            const wrap = try ui.box(self.cx, .{ .width = .fill(), .direction = .column, .gap = 2, .padding = ui.Padding.all(8), .border = .{ .width = 1, .radius = 8 }, .flex_shrink = 0 }, .{});
-            wrap.meta.ownership.meta.test_id = "ai.children.decision";
-            try wrap.appendChild(self.cx.allocator, try ui.textStyled(self.cx, S.secondary, head));
-            try list.appendChild(self.cx.allocator, wrap);
-        }
-    }
-    /// V0.7 §14.2 Board: render the G8 board post stream (from/#to +
-    /// category icon + folded text). Read-only; delivery watermarks stay
-    /// owned by the model/panel levels separately (G2).
+    /// V0.9.8 Board: render the parent-child dynamic stream (from/#to +
+    /// category + folded text). Read-only; delivery watermarks stay owned by
+    /// the model/panel levels separately.
     pub fn updateBoard(self: *View, rows: []const projection.BoardRow) !void {
         const list = self.board_list orelse return;
         var hash = std.hash.Wyhash.init(0);
@@ -345,12 +227,10 @@ pub const View = struct {
         self.board_fingerprint = stamp;
         if (self.board_scope) |old| old.dispose();
         self.board_scope = try self.scope.childScope();
-        // Keep the decision timeline mounted while messages change.
         var index = list.children.items.len;
         while (index != 0) {
             index -= 1;
             const child = list.children.items[index];
-            if (child == self.decisions_list) continue;
             self.cx.detachChild(list, child);
             self.cx.destroyDetached(child);
         }
@@ -424,197 +304,6 @@ pub const View = struct {
         if (count >= 1_000) return std.fmt.bufPrint(buf, "{d:.1}K", .{@as(f64, @floatFromInt(count)) / 1_000.0}) catch "1K+";
         return std.fmt.bufPrint(buf, "{d}", .{count}) catch "0";
     }
-    /// V0.7 §14.2 Graph: radial layout with readable cards in a scrollable canvas.
-    pub fn updateGraph(self: *View, entries: []const projection.Entry, posts: []const projection.BoardRow) !void {
-        const canvas = self.graph_canvas orelse return;
-        var hash = std.hash.Wyhash.init(0);
-        for (entries) |entry| {
-            std.hash.autoHash(&hash, .{ entry.seq, entry.agent, entry.revision, entry.awaiting_approval, entry.waiting_user, entry.running });
-            hash.update(entry.status);
-            hash.update(entry.name);
-        }
-        // §14.2 edges: board post accumulation between parent and member
-        // (width 1/2/4px by volume, accent translucent).
-        for (posts) |post| std.hash.autoHash(&hash, post.origin);
-        const stamp = hash.final();
-        const visible = entries.len > 1;
-        if (stamp == self.graph_fingerprint) return;
-        if (self.cx.pressed_node) |pressed| if (pressed.isDescendantOf(canvas)) {
-            self.cx.scheduleRedrawAfterNs(16 * std.time.ns_per_ms);
-            return;
-        };
-        self.graph_fingerprint = stamp;
-        if (self.graph_scope) |old| old.dispose();
-        self.graph_scope = null;
-        while (canvas.children.items.len != 0) {
-            const child = canvas.children.items[0];
-            self.cx.detachChild(canvas, child);
-            self.cx.destroyDetached(child);
-        }
-        if (!visible) return;
-
-        const scope = try self.scope.childScope();
-        self.graph_scope = scope;
-        // §14.2: deterministic ring coordinates cap at 16 members; extra
-        // members stay visible in the member list without inflating the ring.
-        const count = @min(entries.len, 16);
-        var card_width: f32 = 136;
-        for (entries) |entry| {
-            var prefix: [16]u8 = undefined;
-            const number = try std.fmt.bufPrint(&prefix, "#{d}  ", .{entry.seq});
-            const text_width = self.cx.text.measureTextWidth(number, 12, 600, false) +
-                self.cx.text.measureTextWidth(entry.name, 12, 600, false);
-            card_width = @max(card_width, @ceil(text_width) + 28);
-        }
-        const radius = @max(card_width / 2 + 58, (card_width + 24) / (2 * @sin(std.math.pi / @as(f32, @floatFromInt(count)))));
-        const center_x = @max(radius + card_width / 2 + 24, (self.viewport.width - 56) / 2);
-        const center_y = @max(radius + 40, (self.viewport.height - 96) / 2);
-        canvas.setStyleInline(self.cx.allocator, .{ .width = .{ .px = center_x * 2 }, .height = .{ .px = center_y * 2 }, .flex_shrink = 0 });
-        for (entries[0..count], 0..) |entry, index| {
-            var volume: usize = 0;
-            for (posts) |post| if (post.origin == entry.seq) {
-                volume += 1;
-            };
-            const width: f32 = if (volume >= 4) 4 else if (volume >= 2) 2 else 1;
-            const angle = 2 * std.math.pi * @as(f32, @floatFromInt(index)) / @as(f32, @floatFromInt(count));
-            const node_x = center_x + radius * @cos(angle);
-            const node_y = center_y + radius * @sin(angle);
-            // Horizontal + vertical two-segment approximation toward center.
-            const h_len = @abs(node_x - center_x);
-            const h_x = @min(node_x, center_x);
-            const horizontal = try ui.box(self.cx, .{ .position = .absolute, .inset = .{ .left = .{ .px = h_x }, .top = .{ .px = center_y } }, .width = .{ .px = h_len }, .height = .{ .px = width }, .background = theme.current().accent, .opacity = 0.35, .flex_shrink = 0 }, .{});
-            try canvas.appendChild(self.cx.allocator, horizontal);
-            const v_len = @abs(node_y - center_y);
-            if (v_len > 0.5) {
-                const v_y = @min(node_y, center_y);
-                const vertical = try ui.box(self.cx, .{ .position = .absolute, .inset = .{ .left = .{ .px = node_x - width / 2 }, .top = .{ .px = v_y } }, .width = .{ .px = width }, .height = .{ .px = v_len }, .background = theme.current().accent, .opacity = 0.35, .flex_shrink = 0 }, .{});
-                try canvas.appendChild(self.cx.allocator, vertical);
-            }
-        }
-        const colors = theme.current();
-        const parent_node = try ui.box(self.cx, S.graphNode(center_x, center_y, 68, colors.accent), .{});
-        try parent_node.appendChild(self.cx.allocator, try ui.textStyled(self.cx, S.name, "协调者"));
-        try canvas.appendChild(self.cx.allocator, parent_node);
-
-        for (entries[0..count], 0..) |entry, index| {
-            const angle = 2 * std.math.pi * @as(f32, @floatFromInt(index)) / @as(f32, @floatFromInt(count));
-            const x = center_x + radius * @cos(angle);
-            const y = center_y + radius * @sin(angle);
-            const tint = if (entry.awaiting_approval or entry.waiting_user) colors.warn else if (entry.running) colors.accent else if (std.mem.eql(u8, entry.status, "已完成")) colors.ok else colors.fg_2;
-            const width = card_width;
-            const pick = try scope.createState(GraphPick, .{ .view = self, .agent = entry.agent, .revision = entry.revision, .allocator = scope.allocator });
-            try scope.onCleanup(GraphPick, pick, GraphPick.release);
-            pick.accessible = try std.fmt.allocPrint(scope.allocator, "#{d} {s}，{s}", .{ entry.seq, entry.name, entry.status });
-            const node = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = pick.accessible, .base_style = S.graphNode(x, y, width, tint), .on_click = self.cx.on(GraphPick, pick, GraphPick.choose) }).mount(scope, self.cx);
-            node.setStyleInline(self.cx.allocator, S.graphNode(x, y, width, tint));
-            node.meta.ownership.meta.test_id = "ai.children.graph.member";
-            const caption = try ui.textStyled(self.cx, S.name, "");
-            const caption_text = try std.fmt.allocPrint(scope.allocator, "#{d}  {s}", .{ entry.seq, entry.name });
-            defer scope.allocator.free(caption_text);
-            try caption.setTextContent(self.cx.allocator, caption_text);
-            try node.appendChild(self.cx.allocator, caption);
-            try canvas.appendChild(self.cx.allocator, node);
-        }
-    }
-    /// V0.7 §14.3 Rounds: boost chain rounds as a vertical timeline of node
-    /// cards (seq/label/status/summary), with the final verification bar.
-    pub fn updateRounds(self: *View, boost: projection.BoostView) !void {
-        const list = self.rounds_list orelse return;
-        var hash = std.hash.Wyhash.init(0);
-        if (boost.parent) |parent| std.hash.autoHash(&hash, .{ parent.task, parent.status, parent.verification != null });
-        for (boost.rows) |row| {
-            std.hash.autoHash(&hash, .{ row.seq, row.status, row.round, row.previous_seq });
-            hash.update(row.label);
-            hash.update(row.summary);
-        }
-        const stamp = hash.final();
-        if (stamp == self.rounds_fingerprint) return;
-        self.rounds_fingerprint = stamp;
-        self.clearContent(self.verification_detail);
-        var index = list.children.items.len;
-        while (index > 1) {
-            index -= 1;
-            const child = list.children.items[index];
-            self.cx.detachChild(list, child);
-            self.cx.destroyDetached(child);
-        }
-        const items = if (boost.parent) |parent| parent.verification orelse &.{} else &.{};
-        if (items.len == 0) self.verification_expanded = false;
-        const passed = for (items) |item| {
-            if (!item.passed) break false;
-        } else true;
-        const summary = if (items.len != 0)
-            if (passed) "终验通过" else "终验未通过"
-        else if (boost.parent) |parent|
-            if (@import("../ai/task_budget.zig").terminal(parent.status)) "未提交终验" else "等待终验"
-        else
-            "等待终验";
-        try self.verification_label.setTextContent(self.cx.allocator, summary);
-        self.verification_label.setTextColor(if (items.len == 0) theme.current().fg_2 else if (passed) theme.current().ok else theme.current().danger_ink);
-        self.verification_button.setFocusable(items.len != 0);
-        if (self.verification_button.behavior.interaction.a11y) |*attrs| {
-            attrs.label = summary;
-            attrs.expanded = if (items.len != 0) self.verification_expanded else null;
-        }
-        self.verification_arrow.setDisplay(if (items.len == 0) .none else .flex);
-        self.verification_detail.setDisplay(if (self.verification_expanded) .flex else .none);
-        for (items) |item| {
-            const card = try ui.box(self.cx, S.timelineCard(true), .{});
-            const heading = try ui.box(self.cx, .{ .width = .fill(), .direction = .row, .align_items = .center, .gap = 6 }, .{});
-            const icon = if (item.passed) ui.icons.get("circle-check").? else ui.icons.get("circle-x").?;
-            try heading.appendChild(self.cx.allocator, try ui.iconTint(self.cx, icon, if (item.passed) theme.current().ok else theme.current().danger_ink, .{ .width = .{ .px = 14 }, .height = .{ .px = 14 }, .flex_shrink = 0 }));
-            try heading.appendChild(self.cx.allocator, try ui.textStyled(self.cx, S.name, item.requirement));
-            try card.appendChild(self.cx.allocator, heading);
-            try card.appendChild(self.cx.allocator, try ui.textStyled(self.cx, S.detail, item.detail));
-            try self.verification_detail.appendChild(self.cx.allocator, card);
-        }
-        if (boost.rows.len == 0) try list.appendChild(self.cx.allocator, try ui.textStyled(self.cx, S.secondary, "暂无轮次"));
-        for (boost.rows) |row| {
-            var title: [160]u8 = undefined;
-            const card = try ui.box(self.cx, S.timelineCard(false), .{});
-            const phase = switch (row.round.phase) {
-                .implementation => "实现",
-                .challenge => "复审",
-                .repair => "修复",
-            };
-            const heading = try std.fmt.bufPrint(&title, "第 {d} 轮 · {s}   #{d} {s}", .{ row.round.number, phase, row.seq, row.label });
-            try card.appendChild(self.cx.allocator, try ui.textStyled(self.cx, S.name, heading));
-            var status: [100]u8 = undefined;
-            const state = switch (row.status) {
-                .succeeded => "已完成",
-                .failed => "失败",
-                .cancelled => "已停止",
-                .outcome_unknown, .interrupted => "待核验",
-                .queued_dependency => "等待前序",
-                .human_wait => "等待用户",
-                .waiting_model => "等待模型",
-                .settling => "收尾中",
-                .waiting_children => "等待子任务",
-                .running => "运行中",
-            };
-            const caption = if (row.previous_seq) |seq| try std.fmt.bufPrint(&status, "{s} · 接续 #{d}", .{ state, seq }) else state;
-            try card.appendChild(self.cx.allocator, try ui.textStyled(self.cx, S.secondary, caption));
-            if (row.summary.len != 0) try card.appendChild(self.cx.allocator, try ui.textStyled(self.cx, S.secondary, row.summary));
-            try list.appendChild(self.cx.allocator, card);
-        }
-    }
-
-    fn clearContent(self: *View, parent: *ui.Node) void {
-        while (parent.children.items.len != 0) {
-            const child = parent.children.items[0];
-            self.cx.detachChild(parent, child);
-            self.cx.destroyDetached(child);
-        }
-    }
-
-    fn toggleVerification(self: *View) void {
-        if (self.verification_detail.children.items.len == 0) return;
-        self.verification_expanded = !self.verification_expanded;
-        self.verification_detail.setDisplay(if (self.verification_expanded) .flex else .none);
-        if (self.verification_button.behavior.interaction.a11y) |*attrs| attrs.expanded = self.verification_expanded;
-        ui.widgets.setScrollY(self.scroll.state, self.scroll.content, 0);
-        self.cx.requestRedraw();
-    }
     fn urgeParent(self: *View) void {
         if (self.hooks.urge_parent) |urge| urge(self.hooks.context, self.stall_task orelse return);
     }
@@ -633,16 +322,13 @@ pub const View = struct {
         self.empty_list = entries.len == 0;
         if (viewport_changed) {
             self.viewport = self.cx.viewport;
-            self.graph_dialog.setStyleInline(self.cx.allocator, .{ .width = .{ .px = @max(0, self.viewport.width - 24) }, .height = .{ .px = @max(0, self.viewport.height - 24) } });
-            self.scroll.container.setStyleInline(self.cx.allocator, S.panelBody(self.viewport, self.stall_task != null, self.page == .rounds));
-            self.graph_fingerprint = 0;
+            self.scroll.container.setStyleInline(self.cx.allocator, S.panelBody(self.viewport, self.stall_task != null, false));
         }
         if (theme_changed) {
             self.painted_colors = theme.current();
             self.applyPageVisibility();
             Header.repaintCountBadge(self.cx, self.badge);
             self.badge.setTextColor(theme.current().danger_ink);
-            self.graph_fingerprint = 0;
             for (self.rows.items) |row| row.repaint();
         }
         if (viewport_changed or theme_changed or empty_changed) self.applyPanelWidth();

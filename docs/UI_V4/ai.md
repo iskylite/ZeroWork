@@ -2,7 +2,7 @@
 
 本规范合并原 `ai/ai-project-workspace.md`、`ai/mcp-services.md` 与 `ai/skills.md`，已对齐 ZeroWork 0.9.1。
 
-- **附加式助手与编排总稿**：[ai.svg](ai.svg)（`3416 × 3046`，23 张，覆盖附加式 AI 助手右侧停靠双卡、窄窗待审批、Swarm/Boost 编排、审批卡、本地工作区、沙箱、`/skill` 选择器与 MCP 详情；已移除退役的独立 AI 工作区稿，角色模板设置页已收敛至 [settings.svg](settings.svg) 的「AI 编排」页）
+- **附加式助手与编排总稿**：[ai.svg](ai.svg)（`3416 × 3046`，23 张，覆盖附加式 AI 助手右侧停靠双卡、窄窗待审批、子任务协作、审批卡、本地工作区、沙箱、`/skill` 选择器与 MCP 详情；`Auto/Swarm/Boost` 模式芯片、`Graph` 与 `Rounds` 面板已在 V0.9.8 收敛移除，角色模板设置页已收敛至 [settings.svg](settings.svg) 的「AI 编排」页）
 - **AI 会话历史列表与最近会话**：[ai-session-history.svg](ai-session-history.svg)（`1120 × 620`，2 张）
 - **设置列表与二次操作总稿**：[settings.svg](settings.svg)（`AI 编排` 角色模板、`技能与 MCP` 页及新增/编辑/详情弹窗）
 - **配色基线**：SVG 统一对齐 [settings.svg](settings.svg) 的 Rex 浅色暖白 / 鼠尾草绿基准；原生实现始终读取当前主题 token。
@@ -14,7 +14,7 @@ ZeroWork 仅保留附加式 AI 助手（悬浮 ⇄ 四边停靠），不再提�
 - **标题栏与拖拽停靠（`src/ui/ai_assistant_header.zig`、`src/ui/ai_dock_slot.zig`）**：移除早期的 `ai.dock_right` 按钮，改为通过标题栏 **`ai.brand` 胶囊（✨ AI 助手）** 拖拽至窗口四边触发停靠预览与切换，停靠态与主会话卡片共享 `r=12` 光学高光边框与材质。
 - **右侧双卡布局**：停靠在右侧时默认宽 `600pt`（空间充足至少 `480pt`，可拖宽），绝不改变原单会话或会话组身份，切换瞬间不断流、不丢草稿或审批。
 - **步骤条与折叠步骤卡片（`src/ui/ai_step_group_view.zig`、`src/ui/ai_step_disclosure.zig`）**：步骤组头静止态无常驻底色，通过左右 `8pt` 水平外扩在悬停/按压时浮现圆角 `9` 背景；`14×14` 图标左缘直接对齐正文与回合状态栏 Logo（`Δx=0`），标题起笔对齐回合状态栏文案（`Δx=22`），右侧耗时贴齐内容区右缘。展开后的子步骤卡左缩进 `12pt`，卡片内距 `10pt`、`14×14` 图标无额外槽内缩，使子步骤图标继续落在 `Δx=22` 垂直轴上。
-- **底部 Composer（`h=90pt`）**：单排控件依次为 `+` 附件、执行权限、运行方式、`Auto/Swarm/Boost` 编排芯片、上下文用量、模型品牌标志+名称、发送/停止按钮。
+- **底部 Composer（`h=90pt`）**：单排控件依次为 `+` 附件、执行权限、运行方式、上下文用量、模型品牌标志+名称、发送/停止按钮（V0.9.8 移除 `Auto/Swarm/Boost` 编排芯片；子任务面板收敛为「成员」与「动态」双页签，详见 [V0.9.8 PATCH](../SPEC/V0.9.8_PATCH_AI_STAR_INTERACTION.md)）。
 
 ## 2. AI 本地工作区增量设计
 

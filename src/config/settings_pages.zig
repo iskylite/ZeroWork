@@ -80,10 +80,8 @@ pub const keys = [_]ConfigKey{
     .{ .page = "AI 编排", .section = "ai", .key = "child_request_concurrency" },
     .{ .page = "AI 编排", .section = "ai", .key = "model_slots" },
     .{ .page = "AI 助手", .section = "ai", .key = "max_attached_per_owner" },
-    .{ .page = "AI 编排", .section = "ai", .key = "swarm_mode_default" },
     .{ .page = "AI 编排", .section = "ai", .key = "swarm_stall_minutes" },
     .{ .page = "AI 编排", .section = "ai", .key = "swarm_stall_parent_minutes" },
-    .{ .page = "AI 编排", .section = "ai", .key = "boost_max_rounds" },
     .{ .page = "终端", .section = "ui", .key = "minimum_contrast" },
     .{ .page = "终端", .section = "ui", .key = "force_theme_palette" },
     .{ .page = "终端", .section = "ui", .key = "use_display_p3" },
@@ -181,7 +179,7 @@ test "settings page map covers fifteen documented pages" {
     try std.testing.expect(std.mem.indexOf(u8, text, "笔记 [notes]") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "AI 模型 [ai]") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "技能与 MCP [ai]") != null);
-    try std.testing.expectEqual(@as(usize, 103), keys.len);
+    try std.testing.expectEqual(@as(usize, 101), keys.len);
     try std.testing.expect(keyExists("notes", "page_width"));
     try std.testing.expect(keyExists("notes", "font_family"));
     try std.testing.expect(keyExists("notes", "code_wrap"));

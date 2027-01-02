@@ -927,9 +927,10 @@ test "tool call reliability argument normalization request_key derivation sugges
         try std.testing.expectEqual(!scoped, props.contains("base_directory"));
     }
 
-    // 6. host.post accepts @1..@9.
-    var post_call = try table.parseWithCallId(a, "host__post", "{\"to\":\"@1\",\"category\":\"progress\",\"text\":\"done\"}", "call-post");
+    // 6. V0.9.8 host.post targets parent only and rejects peer addressing.
+    var post_call = try table.parseWithCallId(a, "host__post", "{\"category\":\"progress\",\"text\":\"done\"}", "call-post");
     defer post_call.deinit();
+    try std.testing.expectError(error.InvalidToolArguments, table.parseWithCallId(a, "host__post", "{\"to\":\"@1\",\"category\":\"progress\",\"text\":\"done\"}", "call-post-peer"));
 
     // 7. host.notes_create/update allow up to 512 KiB payloads (> 64 KiB).
     try std.testing.expectEqual(@as(usize, 512 * 1024), notes.contributions[4].definition.max_argument_bytes);

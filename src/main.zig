@@ -1401,7 +1401,6 @@ const AiHost = struct {
     request_config: ?@import("config/runtime_config.zig").Snapshot = null,
     extension_session: ?@import("ai/extension_gateway.zig").Session = null,
     request_context: ?@import("ai/session_prompt.zig").Prompt = null,
-    request_swarm_mode: @import("ai/swarm_mode.zig").Mode = .auto,
     request_execution_policy: @import("config/config.zig").ExecutionPolicy = .{ .execution_mode = .auto, .session_retention = .auto_idle },
     request_permission_mode: @import("config/config.zig").PermissionMode = .confirm,
     request_host_context: ?@import("ai/host_tools.zig").Context = null,
@@ -1802,28 +1801,6 @@ const AiHost = struct {
         return true;
     }
 
-    /// V0.7 §11.2: deliver a member-targeted board post into the target
-    /// member's next round. An idle member's steer admission routes as a
-    /// start (the wake), a running member is superseded into its next round;
-    /// either way the submission rides the member's own request budget. The
-    /// stored board row stays visible; markPostDelivered prevents the
-    /// turn_manager pipeline from delivering the same post a second time.
-    fn wakeMemberForBoardPost(self: *AiHost, post: @import("ai/swarm_board.zig").Post, conversation: @import("host/identity.zig").ConversationId) bool {
-        const shared_host = self.shared_service orelse return false;
-        const service = &shared_host.service;
-        const ticket = service.store.fence(conversation) catch return false;
-        const text = std.fmt.allocPrint(self.allocator, "{s}\n#{d} {s}: {s}", .{
-            @import("ai/swarm_board.zig").board_marker, post.origin, @tagName(post.category), post.text,
-        }) catch return false;
-        defer self.allocator.free(text);
-        _ = service.submit(ticket, @import("host/identity.zig").SubmissionId.generate(), .{
-            .role = .user,
-            .origin = .host_context_notice,
-            .content = text,
-        }, .steer) catch return false;
-        return true;
-    }
-
     fn childApprovalSelected(raw: *anyopaque, agent: @import("host/identity.zig").AgentId) void {
         const self: *AiHost = @ptrCast(@alignCast(raw));
         const parent = self.displayedChildParent() orelse return;
@@ -1930,37 +1907,14 @@ const AiHost = struct {
             };
             std.mem.sort(@import("ai/child_projection.zig").Entry, rows, {}, @import("ai/child_projection.zig").less);
             try view.updateWithCount(rows, running_count);
-            if (!view.open.peek() and !view.graph_open.peek()) {
+            if (!view.open.peek()) {
                 self.child_list_parent = null;
                 return;
             }
-            const panel_parent = self.child_list_parent orelse state.conversation_id;
-            const boost = try @import("ai/child_projection.zig").boostView(self.allocator, &shared_host.service, panel_parent);
-            defer self.allocator.free(boost.rows);
-            var panel_mode: @import("ai/swarm_mode.zig").Mode = if (boost.parent != null) .boost else .auto;
-            var root_index = shared_host.service.task_roots.items.len;
-            while (root_index != 0) {
-                root_index -= 1;
-                const root = shared_host.service.task_roots.items[root_index];
-                root.lock();
-                defer root.mutex.unlock();
-                if (root.count != 0 and root.facts[0].parent == null and root.facts[0].conversation.eql(panel_parent)) {
-                    panel_mode = root.orchestration_mode orelse .auto;
-                    break;
-                }
-            }
-            var active: usize = 0;
-            for (rows) |row| active += @intFromBool(row.active);
-            view.setPagesAvailable(panel_mode, rows.len, active);
             const board_rows = try @import("ai/child_projection.zig").boardRows(self.allocator, &shared_host.service, self.child_list_parent orelse state.conversation_id);
             defer self.allocator.free(board_rows);
+            view.setPagesAvailable(rows.len, board_rows.len != 0);
             try view.updateBoard(board_rows);
-            // V0.7 §10.2: the Auto-upgrade decision timeline rides the Board.
-            const decision_rows = try @import("ai/child_projection.zig").decisionRows(self.allocator, &shared_host.service, self.child_list_parent orelse state.conversation_id);
-            defer self.allocator.free(decision_rows);
-            try view.updateDecisions(decision_rows);
-            try view.updateGraph(rows, board_rows);
-            if (panel_mode == .boost) try view.updateRounds(boost);
         }
     }
 
@@ -2234,10 +2188,7 @@ const AiHost = struct {
         if (owner_changed or self.display_conversation != selected_id) self.child_list_parent = null;
         if (self.display_owner) |owner| if (Owner.eql(owner, current_owner) and self.display_conversation == selected_id) return;
         if (self.composer_controls) |controls| controls.dismiss();
-        if (self.children_view) |view| {
-            view.open.set(false);
-            view.graph_open.set(false);
-        }
+        if (self.children_view) |view| view.open.set(false);
         self.child_approval_selection = null;
         self.reveal_child_approval = false;
         if (self.gestures) |gestures| gestures.cancel();
@@ -3582,10 +3533,6 @@ const AiHost = struct {
                 .local_text => try self.chooseLocalText(envelope.owner, null),
                 .remote_file => try self.chooseRemoteFile(envelope.owner),
             },
-            .swarm_mode => |mode| {
-                if (self.child_identity != null) return error.ParentBindingChanged;
-                self.setConversationMode(controls, mode);
-            },
         }
         if (self.child_identity != null) {
             try self.saveChildPreferences();
@@ -3661,7 +3608,6 @@ const AiHost = struct {
             .model => .model,
             .permission => .permission,
             .execution => .execution,
-            .auto, .swarm, .boost => .mode,
             else => null,
         };
     }
@@ -3692,15 +3638,6 @@ const AiHost = struct {
             .workspace => {
                 const visible = self.displayedWorkspace() orelse return;
                 workspaceAction(self, visible.ticket, .choose) catch |err| self.setFeedback(@errorName(err));
-            },
-            .auto, .swarm, .boost => {
-                const selected: @import("ai/swarm_mode.zig").Mode = switch (item) {
-                    .auto => .auto,
-                    .swarm => .swarm,
-                    .boost => .boost,
-                    else => unreachable,
-                };
-                composerAction(self, .{ .owner = self.currentBinding() orelse return, .revision = self.controlsRevision(), .action = .{ .swarm_mode = selected } }) catch |err| self.setFeedback(@errorName(err));
             },
             else => self.composer_controls.?.openChoice(shortcutKind(item).?),
         }
@@ -3857,13 +3794,11 @@ const AiHost = struct {
         const used = sources.total() +| draft_tokens;
         const estimated = history_usage.estimated or draft_tokens > 0 or live_tokens > 0;
         std.hash.autoHash(&hash, .{ history_usage.measured_tokens, estimated, sources, draft_tokens, history_usage.reserved_image_tokens, fixed_usage.skill_catalog });
-        const orchestration_mode = if (self.child_identity == null) controls.swarm_mode else null;
-        std.hash.autoHash(&hash, orchestration_mode);
         const fingerprint = hash.final();
         if (self.composer_hash == fingerprint) return;
         const usage: ?@import("ui/ai_composer_controls_view.zig").Usage = if (selected) |model_config| .{ .used_tokens = used, .limit_tokens = model_config.context_window, .estimated = estimated, .parts = parts.items, .measured_input = history_usage.measured_tokens, .skill_catalog = fixed_usage.skill_catalog, .compaction = compact_status, .can_compact = can_compact, .compaction_before = self.compaction.before_tokens, .compaction_after = self.compaction.after_tokens } else null;
         const key: ?@import("ui/ai_composer_controls_view.zig").ModelKey = if (controls.model) |value| .{ .provider_id = value.provider_id, .model_id = value.model_id } else if (selected) |value| .{ .provider_id = config.ai.default_provider, .model_id = value.model } else null;
-        try view.update(.{ .owner = owner, .revision = self.controlsRevision(), .workspace = workspace_ticket, .providers = config.ai.providers[0..@min(config.ai.provider_count, config.ai.providers.len)], .current = key, .model_selection_required = controls.model_selection_required, .default_model_status = self.model_discovery.defaultStatus(runtime.value.ai, runtime.modelDiscoveryRevision()), .usage = usage, .permission = if (self.child_identity != null and self.parentPermission() != .auto) .confirm else controls.permission orelse config.ai.permission_mode, .allow_auto_permission = self.child_identity == null or self.parentPermission() == .auto, .inventory_authorized = false, .inventory_conversation_id = null, .global_execution_mode = config.ai.execution_mode, .global_session_retention = config.ai.session_retention, .execution_mode_override = controls.execution_mode, .session_retention_override = controls.session_retention, .effort = controls.effort, .thinking = controls.thinking, .attachments = .{ .image = true, .local_text = true, .remote_file = remote_files_available }, .editable = self.child_identity == null or self.childCanWrite(), .swarm_mode = orchestration_mode });
+        try view.update(.{ .owner = owner, .revision = self.controlsRevision(), .workspace = workspace_ticket, .providers = config.ai.providers[0..@min(config.ai.provider_count, config.ai.providers.len)], .current = key, .model_selection_required = controls.model_selection_required, .default_model_status = self.model_discovery.defaultStatus(runtime.value.ai, runtime.modelDiscoveryRevision()), .usage = usage, .permission = if (self.child_identity != null and self.parentPermission() != .auto) .confirm else controls.permission orelse config.ai.permission_mode, .allow_auto_permission = self.child_identity == null or self.parentPermission() == .auto, .inventory_authorized = false, .inventory_conversation_id = null, .global_execution_mode = config.ai.execution_mode, .global_session_retention = config.ai.session_retention, .execution_mode_override = controls.execution_mode, .session_retention_override = controls.session_retention, .effort = controls.effort, .thinking = controls.thinking, .attachments = .{ .image = true, .local_text = true, .remote_file = remote_files_available }, .editable = self.child_identity == null or self.childCanWrite() });
         if (catalog_changed) view.preserveModelPopup();
         self.composer_hash = fingerprint;
         self.promptChanged(self.prompt.peek());
@@ -8299,7 +8234,6 @@ const AiHost = struct {
         file_reference_spans: []const @import("host/local_file_reference.zig").Span = &.{},
         config: ?@import("config/runtime_config.zig").Snapshot,
         controls: @import("ai/assistant_store.zig").Controls,
-        auto_parallel: bool = false,
         attachments: ai_attachments.Bundle,
         images: ai_images.Bundle,
         fn deinit(self: *@This(), a: std.mem.Allocator) void {
@@ -8504,14 +8438,6 @@ const AiHost = struct {
         self.request_max_output = 0;
         self.request_policy_revision = self.request_config.?.value.agentPolicyRevision();
         self.request_execution_policy = @import("config/config.zig").resolveExecutionPolicy(self.request_config.?.value.ai, controls.execution_mode, controls.session_retention);
-        self.request_swarm_mode = if (input.auto_parallel) .swarm else controls.swarm_mode orelse .auto;
-        if (context.child_origin == null) if (self.attached_runner.?.task_root) |root| {
-            if (root.orchestration_mode == null) {
-                if (self.request_swarm_mode == .boost) try root.configureBoost(context.task, self.request_config.?.value.ai.boost_max_rounds);
-                root.orchestration_mode = self.request_swarm_mode;
-                if (input.auto_parallel) root.recordDecision(@import("platform/realtime.zig").milliseconds(undefined), "检测到并行请求，且有多个已授权目标") catch {};
-            }
-        };
         self.request_permission_mode = controls.permission orelse self.request_config.?.value.ai.permission_mode;
         if (context.child_origin != null and self.parentPermission() != .auto) self.request_permission_mode = .confirm;
         self.managerRef().permission_engine.mode = if (self.request_permission_mode == .auto) .auto else .confirm;
@@ -9241,17 +9167,6 @@ const AiHost = struct {
         self.allocator.destroy(self);
     }
 
-    fn setConversationMode(self: *AiHost, controls: *@import("ai/assistant_store.zig").Controls, mode: @import("ai/swarm_mode.zig").Mode) void {
-        controls.swarm_mode = mode;
-        self.composer_hash = null;
-        if (self.feedback) |view| view.show(switch (mode) {
-            .auto => "Auto · 下一次请求自动判断",
-            .swarm => "Swarm · 下一次请求并行协作",
-            .boost => "Boost · 下一次请求深度攻坚",
-        }, .completion);
-        self.cx.requestRedraw();
-    }
-
     fn submit(self: *AiHost, text: []const u8) void {
         switch (self.welcomeModelState()) {
             .loading => self.setFeedback("正在加载模型…"),
@@ -9475,20 +9390,7 @@ const AiHost = struct {
         try self.syncOwner();
         const owner = self.currentBinding() orelse return error.MissingAssistantOwner;
         const controls = try self.selectedControls();
-        const orchestration = @import("ai/swarm_mode.zig");
-        var payload = std.mem.trim(u8, text, " \t\r\n");
-        if (self.child_identity == null and std.mem.startsWith(u8, payload, "/")) {
-            const end = std.mem.indexOfAny(u8, payload, " \t\r\n") orelse payload.len;
-            if (orchestration.modeForCommand(payload[0..end])) |next| {
-                self.setConversationMode(controls, next);
-                payload = std.mem.trim(u8, payload[end..], " \t\r\n");
-                if (payload.len == 0) {
-                    self.prompt.set("");
-                    return;
-                }
-            }
-        }
-        const submitted = try self.allocator.dupe(u8, payload);
+        const submitted = try self.allocator.dupe(u8, std.mem.trim(u8, text, " \t\r\n"));
         defer self.allocator.free(submitted);
         if (@import("ui/ai_skill_picker.zig").isIncomplete(submitted)) return;
         const backend = try self.bindAttached(owner);
@@ -9518,18 +9420,6 @@ const AiHost = struct {
         effective.ai = self.effectiveAi();
         const skill = try self.resolveExplicitSkill(submitted, effective.ai);
         var input = try backend.captureAttachedInput(@import("host/identity.zig").SubmissionId.generate(), submitted, &bundle, &image_bundle, effective, controls);
-        if (self.child_identity == null and controls.swarm_mode == .auto) {
-            const allowed = self.captureOwnerScope(owner) catch null;
-            defer if (allowed) |scope| if (scope.inventory) |ids| self.allocator.free(ids);
-            const targets = if (allowed) |scope| scope.memberIds().len else 0;
-            const has_parallel_signal = orchestration.hasSignal(submitted);
-            const workspace_ready = if (shared_host.service.store.find(state.conversation_id)) |record| record.workspace.availability == .ready else false;
-            input.auto_parallel = orchestration.decideAuto(submitted, targets, .{
-                .independent_targets = targets >= 2 or (workspace_ready and has_parallel_signal),
-                .within_grant = targets >= 1 or workspace_ready,
-                .independently_acceptable = has_parallel_signal and (targets >= 2 or workspace_ready),
-            }).upgrade;
-        }
         var input_owned = true;
         errdefer if (input_owned) input.deinit(backend.allocator);
         const selected = try input.controls.resolveModel(input.config.?.value.ai);
@@ -9551,7 +9441,6 @@ const AiHost = struct {
         };
         if (self.feedback) |view| {
             view.clearCompletion();
-            if (receipt.route == .start and input.auto_parallel) view.show("本次并行执行", .completion);
         }
         if (state.compaction_activity) |activity| if (activity.completion_until_ns != null) {
             state.compaction_activity = null;
@@ -10843,17 +10732,16 @@ const AiHost = struct {
         return true;
     }
 
-    /// V0.7 §11: dispatch host.post for a child agent. Writes the post into
-    /// the parent root's board (G8 event stream), applies the ask debounce
-    /// auto-reply, and never lets a post alter authorization.
+    /// V0.9.8: dispatch host.post for a child agent. Messages always go to
+    /// the parent assistant's next round (star topology), with ask debounce
+    /// auto-reply, and never alter authorization.
     fn dispatchBoardPost(self: *AiHost, bridge: *@import("ui/ai_tools.zig").Bridge, invocation: @import("ai/host_tools.zig").Invocation, allocator: std.mem.Allocator, cancel: ?*ai_provider.CancelToken) !@import("ai/host_tools.zig").Result {
         _ = cancel;
         const board = @import("ai/swarm_board.zig");
         if (invocation.arguments != .object) return rejectedHostInvocation(invocation, allocator, error.InvalidArguments);
-        const to = if (invocation.arguments.object.get("to")) |value| (if (value == .string) value.string else return rejectedHostInvocation(invocation, allocator, error.InvalidArguments)) else "";
         const category = if (invocation.arguments.object.get("category")) |value| (if (value == .string) value.string else return rejectedHostInvocation(invocation, allocator, error.InvalidArguments)) else return rejectedHostInvocation(invocation, allocator, error.InvalidArguments);
         const text = if (invocation.arguments.object.get("text")) |value| (if (value == .string) value.string else return rejectedHostInvocation(invocation, allocator, error.InvalidArguments)) else return rejectedHostInvocation(invocation, allocator, error.InvalidArguments);
-        const parsed = board.parse(to, category, text) catch return rejectedHostInvocation(invocation, allocator, error.InvalidArguments);
+        const parsed = board.parse("parent", category, text) catch return rejectedHostInvocation(invocation, allocator, error.InvalidArguments);
         const Gate = struct {
             host: *AiHost,
             invocation: @import("ai/host_tools.zig").Invocation,
@@ -10874,13 +10762,9 @@ const AiHost = struct {
         const root = parent.attached_runner.?.task_root orelse return error.ScopeChanged;
         const origin_fact = try root.factForTask(invocation.context.task_id);
         if (origin_fact.parent == null or !origin_fact.agent.eql(origin.agent)) return error.ScopeChanged;
-        const target = switch (parsed.to) {
-            .member => |seq| root.factForSeq(origin_fact.parent.?, seq) catch |err| return rejectedHostInvocation(invocation, allocator, err),
-            else => null,
-        };
         var post: board.Post = .{
             .origin = origin_fact.seq,
-            .to = parsed.to,
+            .to = .parent,
             .category = parsed.category,
             .text = parsed.text,
             .ts = @import("platform/realtime.zig").milliseconds(undefined),
@@ -10890,11 +10774,7 @@ const AiHost = struct {
             return err;
         };
         post.post_id = posted.post_id;
-        if (!posted.duplicate) switch (post.to) {
-            .parent => _ = root.finishBoardDelivery(post.post_id, parent.wakeForBoardPost(post)),
-            .member => _ = root.finishBoardDelivery(post.post_id, parent.wakeMemberForBoardPost(post, target.?.conversation)),
-            .all => {},
-        };
+        if (!posted.duplicate) _ = root.finishBoardDelivery(post.post_id, parent.wakeForBoardPost(post));
         const body = try std.json.Stringify.valueAlloc(allocator, .{ .accepted = true, .post_id = std.fmt.bytesToHex(post.post_id, .lower), .note = posted.auto_reply }, .{});
         errdefer allocator.free(body);
         const blocks = try allocator.alloc(@import("ai/host_tools.zig").Block, 1);
@@ -10954,7 +10834,7 @@ const AiHost = struct {
         }
     }
     fn requestChildReuse(self: *const AiHost) @import("config/config.zig").ChildReusePolicy {
-        return if (self.request_swarm_mode == .swarm) .prefer_reuse else self.request_config.?.value.ai.child_reuse_policy;
+        return self.request_config.?.value.ai.child_reuse_policy;
     }
 
     fn buildAssistantPrompt(self: *AiHost, allocator: std.mem.Allocator, tools: []const ai_provider.ToolDefinition, workspace: ?@import("host/local_workspace.zig").Snapshot, contained: bool, draft: []const u8, additional_bytes: usize) !@import("ai/session_prompt.zig").Prompt {
@@ -10969,27 +10849,16 @@ const AiHost = struct {
             }
         }
         const ai = self.request_config.?.value.ai;
-        const swarm_prompts = @import("ai/swarm_prompts.zig");
-        const orchestration = if (prompt.has(tools, "host.agent_tasks")) switch (self.request_swarm_mode) {
-            .auto => "",
-            .swarm => swarm_prompts.coordinator_prompt,
-            .boost => swarm_prompts.deep_lead_prompt,
-        } else "";
         const budget = @import("ai/local_text_request.zig");
         // Keep the system prompt skill catalog stable across turns (KV prefix cache stability):
         // do not shrink the system catalog based on growing draft/history length.
         _ = draft;
-        const reserved_input = budget.textTokens(additional_bytes +| orchestration.len);
-        var base = try prompt.buildWithScopedSkillWindow(allocator, self.request_execution_policy.execution_mode, tools, .{
+        const reserved_input = budget.textTokens(additional_bytes);
+        return prompt.buildWithScopedSkillWindow(allocator, self.request_execution_policy.execution_mode, tools, .{
             .context_mode = ai.child_context_mode,
             .reuse_policy = self.requestChildReuse(),
             .batch_fallback = ai.interactive_batch_fallback,
         }, workspace, skills.items, if (self.native_binding) |binding| binding.config.context_window else null, reserved_input, contained);
-        if (orchestration.len == 0) return base;
-        const original = base.text;
-        defer allocator.free(original);
-        base.text = try std.mem.concat(allocator, u8, &.{ original, "\n\n", orchestration });
-        return base;
     }
 
     fn checkExplicitSkill(raw: *anyopaque, skill: @import("config/ai_extensions.zig").Skill, cancel: ?*ai_provider.CancelToken) !void {

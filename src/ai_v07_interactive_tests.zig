@@ -129,9 +129,8 @@ comptime {
     _ = @import("config/ai_role_templates.zig");
 }
 
-// V0.7 阶段3 批S1/S2/S3/S5 契约测试通过本套件收集。
+// V0.9.8 星型父子交互契约测试通过本套件收集。
 comptime {
-    _ = @import("ai/swarm_mode.zig");
     _ = @import("ai/swarm_board.zig");
     _ = @import("ai/swarm_orchestration.zig");
     _ = @import("ai/swarm_prompts.zig");
@@ -293,52 +292,54 @@ test "board failed persistence leaves no post claim or ask count" {
     try std.testing.expectEqual(@as(usize, 0), root.board_ask_counts.count());
 }
 
-test "v0.7 depends_on 门控与 challenge 工具契约" {
+test "v0.9.8 depends_on gate rejects removed challenge and verify_boost" {
     const gateway = @import("ai/child_gateway.zig");
     const orchestration = @import("ai/swarm_orchestration.zig");
     const a2 = std.testing.allocator;
-    // schema 拒绝非 create 的 depends_on 与未配对的 challenge。
+    // schema 拒绝非 create 的 depends_on、已移除的 challenge 与 verify_boost。
     const bad_reuse = try std.json.parseFromSlice(std.json.Value, a2, "{\"action\":\"reuse\",\"agent_id\":\"01010101010101010101010101010101\",\"text\":\"x\",\"session_refs\":[],\"depends_on\":[]}", .{});
     defer bad_reuse.deinit();
     try std.testing.expectError(error.InvalidArguments, gateway.parse(a2, bad_reuse.value));
-    const bad_challenge = try std.json.parseFromSlice(std.json.Value, a2, "{\"action\":\"create\",\"text\":\"x\",\"session_refs\":[],\"purpose\":\"challenge\"}", .{});
+    const bad_challenge = try std.json.parseFromSlice(std.json.Value, a2, "{\"action\":\"create\",\"text\":\"复审\",\"session_refs\":[],\"purpose\":\"challenge\"}", .{});
     defer bad_challenge.deinit();
     try std.testing.expectError(error.InvalidArguments, gateway.parse(a2, bad_challenge.value));
-    const ok_challenge = try std.json.parseFromSlice(std.json.Value, a2, "{\"action\":\"create\",\"text\":\"复审\",\"session_refs\":[],\"purpose\":\"challenge\",\"challenge_target\":\"@1\"}", .{});
-    defer ok_challenge.deinit();
-    const parsed = try gateway.parse(a2, ok_challenge.value);
+    const bad_verify_boost = try std.json.parseFromSlice(std.json.Value, a2, "{\"action\":\"verify_boost\",\"verification\":[]}", .{});
+    defer bad_verify_boost.deinit();
+    try std.testing.expectError(error.InvalidArguments, gateway.parse(a2, bad_verify_boost.value));
+    const ok_verify = try std.json.parseFromSlice(std.json.Value, a2, "{\"action\":\"create\",\"text\":\"核验\",\"session_refs\":[],\"purpose\":\"verify\"}", .{});
+    defer ok_verify.deinit();
+    const parsed = try gateway.parse(a2, ok_verify.value);
     defer parsed.deinit();
-    try std.testing.expect(parsed.value.purpose == .challenge);
-    try std.testing.expectEqualStrings("@1", parsed.value.challenge_target.?);
+    try std.testing.expect(parsed.value.purpose == .verify);
     // 依赖引用解析与环检测。
     try std.testing.expectError(error.DependencyCycle, orchestration.containsSelf(&.{ 1, 2 }, 2));
 }
 
-test "v0.7 §12.3 swarm 配置键解析、范围与往返 + 停滞升级阈值读配置" {
+test "v0.9.8 stall config roundtrip and legacy swarm/boost keys ignored" {
     const C = @import("config/config.zig");
     const prompts = @import("ai/swarm_prompts.zig");
     // 默认值。
     const defaults = try C.Config.parse("[ai]\n");
-    try std.testing.expectEqual(C.SwarmModeDefault.auto, defaults.ai.swarm_mode_default);
     try std.testing.expectEqual(@as(u8, 3), defaults.ai.swarm_stall_minutes);
     try std.testing.expectEqual(@as(u8, 2), defaults.ai.swarm_stall_parent_minutes);
-    try std.testing.expectEqual(@as(u8, 5), defaults.ai.boost_max_rounds);
-    // 配置值与往返。
+    // 配置值与往返（旧 swarm_mode_default / boost_max_rounds 静默兼容且不再回写）。
     const configured = try C.Config.parse("[ai]\nswarm_mode_default = \"swarm\"\nswarm_stall_minutes = 5\nswarm_stall_parent_minutes = 4\nboost_max_rounds = 8\n");
-    try std.testing.expectEqual(C.SwarmModeDefault.swarm, configured.ai.swarm_mode_default);
     try std.testing.expectEqual(@as(u8, 5), configured.ai.swarm_stall_minutes);
     try std.testing.expectEqual(@as(u8, 4), configured.ai.swarm_stall_parent_minutes);
-    try std.testing.expectEqual(@as(u8, 8), configured.ai.boost_max_rounds);
     var buffer: [4096]u8 = undefined;
-    const reloaded = try C.Config.parse(try configured.format(&buffer));
-    try std.testing.expectEqual(C.SwarmModeDefault.swarm, reloaded.ai.swarm_mode_default);
-    try std.testing.expectEqual(@as(u8, 8), reloaded.ai.boost_max_rounds);
+    const formatted = try configured.format(&buffer);
+    try std.testing.expect(std.mem.indexOf(u8, formatted, "swarm_mode_default") == null);
+    try std.testing.expect(std.mem.indexOf(u8, formatted, "boost_max_rounds") == null);
+    const reloaded = try C.Config.parse(formatted);
+    try std.testing.expectEqual(@as(u8, 5), reloaded.ai.swarm_stall_minutes);
+    try std.testing.expectEqual(@as(u8, 4), reloaded.ai.swarm_stall_parent_minutes);
+    // 旧键类型错误仍拒绝。
+    try std.testing.expectError(error.InvalidValue, C.Config.parse("[ai]\nswarm_mode_default = 123\n"));
+    try std.testing.expectError(error.InvalidValue, C.Config.parse("[ai]\nboost_max_rounds = \"abc\"\n"));
     // 越限错误定位。
     try std.testing.expectError(error.OutOfRange, C.Config.parse("[ai]\nswarm_stall_minutes = 0\n"));
     try std.testing.expectError(error.OutOfRange, C.Config.parse("[ai]\nswarm_stall_minutes = 31\n"));
     try std.testing.expectError(error.OutOfRange, C.Config.parse("[ai]\nswarm_stall_parent_minutes = 0\n"));
-    try std.testing.expectError(error.OutOfRange, C.Config.parse("[ai]\nboost_max_rounds = 9\n"));
-    try std.testing.expectError(error.InvalidValue, C.Config.parse("[ai]\nswarm_mode_default = \"turbo\"\n"));
     // 停滞阈值构造自配置（§12.2 读配置语义）。
     const stall: prompts.StallConfig = .{ .idle_minutes = reloaded.ai.swarm_stall_minutes, .parent_minutes = reloaded.ai.swarm_stall_parent_minutes };
     try std.testing.expectEqual(@as(u8, 5), stall.idle_minutes);

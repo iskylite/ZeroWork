@@ -30,55 +30,13 @@ pub const Entry = struct {
     stuck: bool = false,
 };
 
-/// V0.7 §10.2: Auto-upgrade decisions on the task event stream, newest
-/// first. The panel renders them above the board as an explainable timeline.
-pub const DecisionRow = struct {
-    at_ms: i64,
-    reason: []const u8,
-};
-
-pub fn decisionRows(a: std.mem.Allocator, service: *runtime.Service, parent: id.ConversationId) ![]DecisionRow {
-    var rows: std.ArrayList(DecisionRow) = .empty;
-    errdefer rows.deinit(a);
-    for (service.task_roots.items) |root| {
-        const decisions = root.decisionsSnapshot(a) catch continue;
-        defer a.free(decisions);
-        var owns = false;
-        root.lock();
-        defer root.mutex.unlock();
-        for (root.facts[0..root.count]) |fact| {
-            if (fact.parent == null and fact.conversation.eql(parent)) {
-                owns = true;
-                break;
-            }
-        }
-        if (!owns) continue;
-        for (decisions) |decision| try rows.append(a, .{ .at_ms = decision.at_ms, .reason = decision.reason });
-    }
-    return rows.toOwnedSlice(a);
-}
-
-/// V0.7 §14.2 Board row: a board post rendered from the G8 event stream.
+/// Dynamic tab row: a board post rendered from the G8 event stream.
 pub const BoardRow = struct {
     kind: []const u8,
     origin: u32,
     category: []const u8,
     to: []const u8,
     text: []const u8,
-};
-
-pub const RoundRow = struct {
-    seq: u32,
-    label: []const u8,
-    status: budget.Status,
-    summary: []const u8,
-    round: budget.BoostRound,
-    previous_seq: ?u32,
-};
-
-pub const BoostView = struct {
-    rows: []RoundRow,
-    parent: ?budget.Fact,
 };
 pub fn latest(service: *runtime.Service, agent: id.AgentId) ?budget.Fact {
     var result: ?budget.Fact = null;
@@ -194,49 +152,4 @@ pub fn boardRows(a: std.mem.Allocator, service: *runtime.Service, parent: id.Con
         try rows.append(a, .{ .kind = post.kind, .origin = post.origin, .category = @tagName(post.category), .to = boardTargetLabel(post), .text = post.text });
     }
     return rows.toOwnedSlice(a);
-}
-
-pub fn boostView(a: std.mem.Allocator, service: *runtime.Service, conversation: id.ConversationId) !BoostView {
-    var parent: ?budget.Fact = null;
-    var live: ?*budget.Root = null;
-    for (service.store.task_facts.items) |saved| {
-        const fact = saved.fact;
-        if (fact.parent == null and fact.boost_limit != null and fact.conversation.eql(conversation) and (parent == null or fact.created_at_ms >= parent.?.created_at_ms)) parent = fact;
-    }
-    for (service.task_roots.items) |root| {
-        const facts = root.displayFacts();
-        if (facts.len == 0) continue;
-        const fact = facts[0];
-        if (fact.parent == null and fact.boost_limit != null and fact.conversation.eql(conversation) and (parent == null or fact.created_at_ms >= parent.?.created_at_ms)) {
-            parent = fact;
-            live = root;
-        }
-    }
-
-    var rows: std.ArrayList(RoundRow) = .empty;
-    errdefer rows.deinit(a);
-    if (parent) |run| {
-        var facts: std.ArrayList(budget.Fact) = .empty;
-        defer facts.deinit(a);
-        if (live) |root| {
-            try facts.appendSlice(a, root.displayFacts());
-        } else {
-            for (service.store.task_facts.items) |saved| {
-                if (saved.fact.root.eql(run.root)) try facts.append(a, saved.fact);
-            }
-        }
-        for (facts.items) |fact| {
-            const round = fact.boost_round orelse continue;
-            const previous_seq: ?u32 = if (round.previous) |task| for (facts.items) |prior| {
-                if (prior.task.eql(task)) break prior.seq;
-            } else null else null;
-            try rows.append(a, .{ .seq = fact.seq, .label = fact.label, .status = fact.status, .summary = fact.summary, .round = round, .previous_seq = previous_seq });
-        }
-    }
-    std.mem.sort(RoundRow, rows.items, {}, struct {
-        fn less(_: void, left: RoundRow, right: RoundRow) bool {
-            return if (left.round.number == right.round.number) left.seq < right.seq else left.round.number < right.round.number;
-        }
-    }.less);
-    return .{ .rows = try rows.toOwnedSlice(a), .parent = parent };
 }

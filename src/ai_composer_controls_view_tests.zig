@@ -181,54 +181,6 @@ test "AI composer model tooltip follows long model names and selection changes" 
     try std.testing.expectEqualStrings("quiet", f.view.model_hint_label.getText().?.content);
 }
 
-test "AI composer orchestration chip keeps send separate and selects a mode at 860x480" {
-    var f: Fixture = undefined;
-    try f.init();
-    defer f.deinit();
-    f.cx.setViewport(860, 480);
-    var snapshot = f.snapshot();
-    snapshot.swarm_mode = .auto;
-    try f.view.update(snapshot);
-    f.settle();
-
-    const chip = f.view.buttons[6];
-    const permission_label = f.view.labels[1].?.getText().?;
-    const mode_label = f.view.labels[6].?.getText().?;
-    try std.testing.expectEqual(permission_label.font_size, mode_label.font_size);
-    try std.testing.expectEqual(permission_label.font_weight, mode_label.font_weight);
-    try std.testing.expectEqual(permission_label.color, mode_label.color);
-
-    const execution = f.view.buttons[5].globalRect();
-    const usage = f.view.buttons[4].globalRect();
-    try std.testing.expectEqual(@as(f32, 24), chip.globalRect().h);
-    // The mode glyph matches the permission/execution chip icons (12px); a
-    // larger 14px box made Swarm read oversized beside its neighbours.
-    try std.testing.expectEqual(@as(f32, 12), f.view.icons[6].style.width.px);
-    try std.testing.expectEqual(@as(f32, 12), f.view.icons[6].style.height.px);
-    try std.testing.expect(chip.globalRect().x >= execution.x + execution.w);
-    try std.testing.expect(chip.globalRect().x + chip.globalRect().w < usage.x);
-    try std.testing.expectEqual(@as(f32, 28), f.view.trailing.globalRect().w);
-    try std.testing.expectApproxEqAbs(f.view.root.globalRect().x + f.view.root.globalRect().w, f.send.globalRect().x + 28, 0.1);
-
-    f.click(chip);
-    const popup = find(f.cx.root.?, "ai.mode.menu").?;
-    const menu = popup.globalRect();
-    try std.testing.expect(find(popup, "ai.mode.auto").?.behavior.interaction.a11y.?.selected);
-    try std.testing.expect(menu.x >= 0 and menu.y >= 0 and menu.x + menu.w <= 860 and menu.y + menu.h <= 480);
-    f.enter(find(popup, "ai.mode.boost").?);
-    try std.testing.expectEqual(@as(usize, 1), f.calls);
-    try std.testing.expectEqual(.boost, f.last.?.action.swarm_mode);
-    snapshot.swarm_mode = .boost;
-    try f.view.update(snapshot);
-    f.settle();
-    try std.testing.expectEqualStrings("Boost", f.view.labels[6].?.getText().?.content);
-    try std.testing.expectEqual(ui.icons.get("flame").?.icon_id.?, f.view.icons[6].getIcon().?.icon_id);
-    try std.testing.expectEqual(f.view.button_styles[1].peek().background, f.view.button_styles[6].peek().background);
-    try std.testing.expectEqual(permission_label.color, f.view.labels[6].?.getText().?.color);
-    try std.testing.expect(f.view.mode_rows[2].behavior.interaction.a11y.?.selected);
-    try std.testing.expect(!f.view.mode_rows[0].behavior.interaction.a11y.?.selected);
-}
-
 test "AI composer send and stop share one trailing slot" {
     var f: Fixture = undefined;
     try f.init();
@@ -251,7 +203,6 @@ test "AI composer keeps a readable model and accessible, centered controls acros
     f.models[0].id = "gpt-very-long-model-name-with-capabilities-and-effort";
     var source = f.snapshot();
     source.revision = 2;
-    source.swarm_mode = .auto;
     source.current = .{ .provider_id = "lab", .model_id = f.models[0].id };
     source.permission = .auto;
     source.usage = .{ .used_tokens = 370, .limit_tokens = 1000 };
@@ -262,7 +213,7 @@ test "AI composer keeps a readable model and accessible, centered controls acros
         f.settle();
         const row = f.view.root.globalRect();
         var prior = row.x;
-        for ([_]*ui.Node{ f.view.buttons[0], f.view.buttons[1], f.view.buttons[5], f.view.buttons[6], f.view.buttons[4], f.view.buttons[2], f.send }) |button| {
+        for ([_]*ui.Node{ f.view.buttons[0], f.view.buttons[1], f.view.buttons[5], f.view.buttons[4], f.view.buttons[2], f.send }) |button| {
             const r = button.globalRect();
             try std.testing.expect(r.w >= 24 and r.x >= prior - 0.1 and r.x + r.w <= row.x + row.w + 0.1);
             try std.testing.expectApproxEqAbs(row.y + row.h / 2, r.y + r.h / 2, 0.1);
@@ -282,7 +233,7 @@ test "AI composer keeps a readable model and accessible, centered controls acros
         try std.testing.expect(usage_rect.x >= ring.x + ring.w and usage_rect.x + usage_rect.w <= usage_button.x + usage_button.w);
         if (width <= 450) {
             try std.testing.expect(!f.view.chevrons[0].isDisplayedInTree());
-            for ([_]usize{ 1, 5, 6 }) |index| {
+            for ([_]usize{ 1, 5 }) |index| {
                 const r = f.view.buttons[index].globalRect();
                 const icon = f.view.icons[index].globalRect();
                 try std.testing.expect(!f.view.labels[index].?.isDisplayedInTree());
@@ -300,14 +251,14 @@ test "AI composer keeps a readable model and accessible, centered controls acros
                 try std.testing.expectApproxEqAbs(Styles.selectorTextWidth(f.cx, f.models[0].id), name.globalRect().w, 0.1);
             }
             try std.testing.expect(f.view.model_brand.isDisplayedInTree());
-            for ([_]usize{ 1, 4, 5, 6 }) |index| try std.testing.expect(f.view.labels[index].?.isDisplayedInTree());
+            for ([_]usize{ 1, 4, 5 }) |index| try std.testing.expect(f.view.labels[index].?.isDisplayedInTree());
         }
         try std.testing.expectEqualStrings("高", f.view.buttons[2].behavior.interaction.a11y.?.value_text.?);
     }
     f.cx.setViewport(860, 480);
     f.view.root.setStyleInline(a, .{ .width = .{ .px = 313.2 } });
     f.settle();
-    for ([_]usize{ 1, 4, 5, 6 }, [_][]const u8{ "执行权限 · 自动执行", "上下文与来源 · 37%", "当前对话运行方式 · 自行判断", "编排模式 · Auto" }, [_][]const u8{ "ai.permission.menu", "ai.usage.menu", "ai.execution.menu", "ai.mode.menu" }) |index, name, popup| {
+    for ([_]usize{ 1, 4, 5 }, [_][]const u8{ "执行权限 · 自动执行", "上下文与来源 · 37%", "当前对话运行方式 · 自行判断" }, [_][]const u8{ "ai.permission.menu", "ai.usage.menu", "ai.execution.menu" }) |index, name, popup| {
         try std.testing.expectEqualStrings(name, f.view.buttons[index].behavior.interaction.a11y.?.label.?);
         f.click(f.view.buttons[index]);
         try std.testing.expect((find(f.cx.root.?, popup) orelse return error.MissingCompactPopup).isDisplayedInTree());

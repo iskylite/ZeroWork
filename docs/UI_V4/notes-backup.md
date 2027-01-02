@@ -1,6 +1,6 @@
 # 笔记整库备份与迁移 · 设计规范
 
-本规范定义 ZeroWork「我的笔记」整库导入与导出方案（换机迁移与异地备份），对应功能设计规范 [V0.9_PATCH_NOTES_BACKUP.md](../SPEC/V0.9_PATCH_NOTES_BACKUP.md) 与可编辑总稿 [notes-backup.svg](notes-backup.svg)（`1600 × 1220`，4 个面板）。视觉风格对齐 [settings.svg](settings.svg)（15 页 7 分组 Rex 偏好设置、卡片外置标题与胶囊按钮）及 [README.md](README.md) 的 Rex / Orchard Breeze 浅色暖白 / 鼠尾草绿基准；原生实现始终读取当前主题 token（`src/ui/app_theme.zig`）。
+本规范定义 ZeroWork「我的笔记」整库导入与导出方案（换机迁移与异地备份），对应功能设计规范 [V0.9.7_PATCH_NOTES_BACKUP.md](../SPEC/V0.9.7_PATCH_NOTES_BACKUP.md) 与可编辑总稿 [notes-backup.svg](notes-backup.svg)（`1600 × 1220`，4 个面板）。视觉风格对齐 [settings.svg](settings.svg)（15 页 7 分组 Rex 偏好设置、卡片外置标题与胶囊按钮）及 [README.md](README.md) 的 Rex / Orchard Breeze 浅色暖白 / 鼠尾草绿基准；原生实现始终读取当前主题 token（`src/ui/app_theme.zig`）。
 
 ## 1. 总稿面板清单（[notes-backup.svg](notes-backup.svg)）
 

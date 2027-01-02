@@ -1,5 +1,9 @@
 # ZeroWork 首版实施设计
 
+> **V0.9.8 PATCH · AI 星型父子交互收敛（2027-01-02，已落地）**：[完整设计与验收](../SPEC/V0.9.8_PATCH_AI_STAR_INTERACTION.md)。移除 `Swarm` / `Boost` 显式编排模式（Composer 模式芯片、`/swarm` `/boost` `/auto`、子间 `@seq` / `@all` 通信、`challenge` / `verify_boost`、`Graph` / `Rounds` 面板及 `swarm_mode_default` / `boost_max_rounds` 设置），将星型父 ↔ 子交互（`#seq`、`settle_report` 自动投递、默认仅面向主助手的 `host.post` 过程 `progress`/`ask`/`note`、克制上报、零 token 停滞检测、普通子任务读写与 `purpose=verify` 只读核验）收敛为唯一默认方案；旧 `config.toml` 与历史 `session_journal` 保持向后兼容。
+
+> **V0.9.7 PATCH · 笔记整库备份与迁移（2027-01-02，已落地）**：[完整设计与验收](../SPEC/V0.9.7_PATCH_NOTES_BACKUP.md)与 [4 张 SVG](../UI_V4/notes-backup.md)。新增标准 `.zwnotes`（ZIP/`libarchive`）整库导入导出能力，涵盖 `manifest.json` SHA-256 清单校验、草稿保护、私有目录守卫、严格白名单解包与三种冲突策略（`smart_merge` / `as_new_libraries` / `overwrite_matching_ids` 覆盖前写 `versions/` 快照），排除 `local-files.json`。接入「偏好设置 → 笔记」、「偏好设置 → 数据与日志」与笔记侧栏 `⋯` 三处联动入口；基线提交 `8fb7eda1ecca`。
+
 > **V0.9.1 卡片边缘玻璃态与 macOS 窗口透底对齐（源码已落地，待实机渲染验收）**：统一工作区卡片、文件卡片、停靠 AI 卡片、分屏浮窗与选中标签的边缘材质：移除玻璃模式下压住光学亮边的深色内描边，改用外部 0.75pt/0.5pt 发丝 `outline`；在 Zenit `glass.metal` 中通过 `tab_lens_params` 哨兵 `[0].x = -1.0` 新增 `panel_optics`（大面板双带光学高光、连续超椭圆角与方向保底），补充 `ShapeSpec.continuous_rect` / `ShapeType.continuous_rect = 5`（Metal + D3D12 HLSL），并在 macOS 接入基于 `NSVisualEffectView` 的窗口后背景 vibrancy 透底通道。
 
 > **V0.9.0 笔记离线双模态 WebKit 富文本编辑内核（已落地）**：保留 100% Zenit 原生外壳（主标签页与 `⌥⌘N` 右侧 2/3 浮窗无缝重挂载、圆角挖空裁剪 `ZWWebClipView` 与浮层点击穿透），以纯离线 `nonPersistentDataStore` + `zw-note://` / `zw-note-asset://` 驱动双模态编辑器（Rich 所见即所得 + Source 源码模式），完整对接 `Store` / `DocumentSessions` / `assets.readVerifiedAsset` / 页内搜索 / 目录大纲 / AI 工具链路。
@@ -10,7 +14,7 @@
 
 > **V0.7.0 PATCH · 阶段 1 宿主本地文件工具补全（2026-11-16）**：[删除、移动与编辑增强](V0.7.0_PATCH_LOCAL_FILE_TOOLS.md)。`host.local_delete` / `host.local_move` / append 模式 / 编辑锚点增强；纯 Mac 本机实现，不触碰 `file.*` 远端栈；工作区门禁语义不变（工具加载与工作区启用无关）。
 
-> **V0.7 AI 助手降阻与 Swarm 编排（2026-11-15，核心已落地）**：[设计方案](V0.7_AI_AGENT_FLOW.md)与 [7 张 SVG](../UI_V4/ai.svg)。`src/ai/swarm_*.zig` 共享留言板、角色模板、Auto/Swarm/Boost 三档模式及宿主停滞唤醒已在 `v0.8.4` 实质落地，后续交互打磨与独立沙箱（见 V0.8.1）按各自里程碑推进。
+> **V0.7 AI 助手降阻与 Swarm 编排（2026-11-15，已在 V0.9.8 收敛）**：[设计方案](V0.7_AI_AGENT_FLOW.md)与 [7 张 SVG](../UI_V4/ai.svg)。原 `Auto/Swarm/Boost` 三档模式、子间 `@seq` 通信、`Graph`/`Rounds` 面板及 `Boost` 轮次链已在 [V0.9.8 PATCH](../SPEC/V0.9.8_PATCH_AI_STAR_INTERACTION.md) 移除并收敛为默认星型父子交互；`#seq`、自动投递、报告抢救、停滞检测与 `purpose=verify` 持续作为默认底座保留。
 
 > **V0.5 笔记插件（2026-11-11）**：[完整方案](V0.5_NOTES_PLUGIN.md)与 [15 张 SVG](../UI_V4/notes.md)。原生插件已纳入 0.6.0。标准页与连接会话右侧浮窗共用笔记，支持文档只读、块级实时预览、图片、搜索返回和知识库 AI 读取。知识库下最多两级子目录。
 

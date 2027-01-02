@@ -94,16 +94,10 @@ pub fn mountChildren(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
         const section = try page.section("会话并发", "同一标签页并发 AI 会话", ui.icons.get("message-square").?, 32, "settings.ai.concurrency", null);
         try section.input(.{ .section = "ai", .key = "max_attached_per_owner" }, "单标签页最大并发会话", "1–16，默认 4；超出时优先回收最久未使用的空闲会话。", null);
     }
-    if (binding.matches(query, "多智能体 编排 模式 停滞 催父 轮次 swarm swarm_mode_default swarm_stall_minutes swarm_stall_parent_minutes boost_max_rounds")) {
-        const section = try page.section("多智能体编排", "Swarm 编排默认与停滞检测", ui.icons.get("network").?, 31, "settings.ai.swarm", null);
-        try section.select(.{ .section = "ai", .key = "swarm_mode_default" }, "会话初始编排模式", "Auto 由宿主按信号与实质自动判定；Swarm 多子并行；Boost 深度攻坚（仅手动进入）。", &[_]ui.widgets.SelectOption{
-            .{ .value = "auto", .label = "Auto 自动判定" },
-            .{ .value = "swarm", .label = "Swarm 多子并行" },
-            .{ .value = "boost", .label = "Boost 深度攻坚" },
-        }, null);
-        try section.input(.{ .section = "ai", .key = "swarm_stall_minutes" }, "停滞第一级阈值（分钟）", "1–30，默认 3。", null);
-        try section.input(.{ .section = "ai", .key = "swarm_stall_parent_minutes" }, "停滞第二级阈值（分钟）", "1–30，默认 2。", null);
-        try section.input(.{ .section = "ai", .key = "boost_max_rounds" }, "Boost 轮次上限", "1–8，默认 5。", null);
+    if (binding.matches(query, "子任务 协作 停滞 催父 阈值 swarm_stall_minutes swarm_stall_parent_minutes")) {
+        const section = try page.section("停滞检测", "子任务停滞唤醒与升级通知", ui.icons.get("network").?, 31, "settings.ai.swarm", null);
+        try section.input(.{ .section = "ai", .key = "swarm_stall_minutes" }, "子任务停滞第一级阈值（分钟）", "1–30，默认 3。", null);
+        try section.input(.{ .section = "ai", .key = "swarm_stall_parent_minutes" }, "子任务停滞第二级阈值（分钟）", "1–30，默认 2。", null);
     }
     if (binding.matches(query, "角色模板 编排 多智能体 模型 推理强度")) {
         const section = try page.section("角色模板", "", ui.icons.get("layers").?, 32, "settings.ai.role_templates", null);

@@ -346,7 +346,7 @@ pub const Config = struct {
         if (self.ai.default_effort) |effort| try writer.print("default_effort = \"{s}\"\n", .{@tagName(effort)});
         try writer.print("child_context_mode = \"{s}\"\nchild_reuse_policy = \"{s}\"\n", .{ @tagName(self.ai.child_context_mode), @tagName(self.ai.child_reuse_policy) });
         try writer.print("interactive_batch_fallback = {}\nchild_max_active = {d}\nchild_request_concurrency = {d}\nmodel_slots = {d}\nmax_attached_per_owner = {d}\n", .{ self.ai.interactive_batch_fallback, self.ai.child_max_active, self.ai.child_request_concurrency, self.ai.model_slots, self.ai.max_attached_per_owner });
-        try writer.print("swarm_mode_default = \"{s}\"\nswarm_stall_minutes = {d}\nswarm_stall_parent_minutes = {d}\nboost_max_rounds = {d}\n", .{ @tagName(self.ai.swarm_mode_default), self.ai.swarm_stall_minutes, self.ai.swarm_stall_parent_minutes, self.ai.boost_max_rounds });
+        try writer.print("swarm_stall_minutes = {d}\nswarm_stall_parent_minutes = {d}\n", .{ self.ai.swarm_stall_minutes, self.ai.swarm_stall_parent_minutes });
         if (self.ai.child_role_templates.len != 0) {
             var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
             defer arena.deinit();
@@ -592,15 +592,18 @@ pub const Config = struct {
                 } else if (eq(key, "max_attached_per_owner")) {
                     self.ai.max_attached_per_owner = try parseInt(u8, value);
                     if (self.ai.max_attached_per_owner < 1 or self.ai.max_attached_per_owner > 16) return error.OutOfRange;
-                } else if (eq(key, "swarm_mode_default")) self.ai.swarm_mode_default = std.meta.stringToEnum(SwarmModeDefault, try parseString(value)) orelse return error.InvalidValue else if (eq(key, "swarm_stall_minutes")) {
+                } else if (eq(key, "swarm_mode_default")) {
+                    // Removed in V0.9.8; validate string and ignore for legacy config compatibility.
+                    _ = try parseString(value);
+                } else if (eq(key, "swarm_stall_minutes")) {
                     self.ai.swarm_stall_minutes = try parseInt(u8, value);
                     if (self.ai.swarm_stall_minutes < 1 or self.ai.swarm_stall_minutes > 30) return error.OutOfRange;
                 } else if (eq(key, "swarm_stall_parent_minutes")) {
                     self.ai.swarm_stall_parent_minutes = try parseInt(u8, value);
                     if (self.ai.swarm_stall_parent_minutes < 1 or self.ai.swarm_stall_parent_minutes > 30) return error.OutOfRange;
                 } else if (eq(key, "boost_max_rounds")) {
-                    self.ai.boost_max_rounds = try parseInt(u8, value);
-                    if (self.ai.boost_max_rounds < 1 or self.ai.boost_max_rounds > 8) return error.OutOfRange;
+                    // Removed in V0.9.8; validate integer and ignore for legacy config compatibility.
+                    _ = try parseInt(u8, value);
                 } else if (eq(key, "child_role_templates")) {
                     const a = allocator orelse return error.RequiresAllocator;
                     const encoded = try parseOwnedString(allocator, value);
@@ -890,7 +893,6 @@ pub const StepDisplay = enum { collapsed, expanded };
 pub const FollowUpMode = enum { queue, steer };
 
 pub const ChildContextMode = enum { independent, inherit };
-pub const SwarmModeDefault = enum { auto, swarm, boost };
 pub const ChildReusePolicy = enum { new, prefer_reuse, model };
 pub const ErrorHintMode = enum {
     smart,
@@ -933,14 +935,10 @@ pub const Ai = struct {
     model_slots: u8 = 4,
     /// Concurrent attached AI conversations per Tab/Group owner (1–16, default 4).
     max_attached_per_owner: u8 = 4,
-    /// V0.7 §12.3: session initial swarm mode (auto/swarm/boost).
-    swarm_mode_default: SwarmModeDefault = .auto,
-    /// V0.7 §12.3: stall level-one threshold in minutes (1–30).
+    /// Stall level-one threshold in minutes (1–30).
     swarm_stall_minutes: u8 = 3,
-    /// V0.7 §12.3: stall level-two threshold in minutes (1–30).
+    /// Stall level-two threshold in minutes (1–30).
     swarm_stall_parent_minutes: u8 = 2,
-    /// V0.7 §12.3: boost chain round ceiling (1–8, declared by parent ≤8).
-    boost_max_rounds: u8 = 5,
     /// V0.7 §3.7/§5: custom role templates (JSON on [ai]; the built-in
     /// 均衡 template is implicit and always available).
     child_role_templates: []const @import("ai_role_templates.zig").Stored = &.{},

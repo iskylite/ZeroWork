@@ -136,8 +136,6 @@ pub fn writeConfig(value: *config.Config, section: []const u8, key: []const u8, 
         if (std.mem.eql(u8, key, "max_attached_per_owner")) return setUnsigned(&value.ai.max_attached_per_owner, next, 1, 16);
         if (std.mem.eql(u8, key, "swarm_stall_minutes")) return setUnsigned(&value.ai.swarm_stall_minutes, next, 1, 30);
         if (std.mem.eql(u8, key, "swarm_stall_parent_minutes")) return setUnsigned(&value.ai.swarm_stall_parent_minutes, next, 1, 30);
-        if (std.mem.eql(u8, key, "boost_max_rounds")) return setUnsigned(&value.ai.boost_max_rounds, next, 1, 8);
-        if (std.mem.eql(u8, key, "swarm_mode_default")) return setEnum(config.SwarmModeDefault, &value.ai.swarm_mode_default, next);
         if (std.mem.eql(u8, key, "follow_up_mode")) return setEnum(config.FollowUpMode, &value.ai.follow_up_mode, next);
         if (std.mem.eql(u8, key, "step_display")) return setEnum(config.StepDisplay, &value.ai.step_display, next);
         if (std.mem.eql(u8, key, "permission_mode")) {
@@ -315,8 +313,6 @@ pub fn read(value: config.Config, section: []const u8, key: []const u8) ?Value {
         if (std.mem.eql(u8, key, "max_attached_per_owner")) return .{ .unsigned = value.ai.max_attached_per_owner };
         if (std.mem.eql(u8, key, "swarm_stall_minutes")) return .{ .unsigned = value.ai.swarm_stall_minutes };
         if (std.mem.eql(u8, key, "swarm_stall_parent_minutes")) return .{ .unsigned = value.ai.swarm_stall_parent_minutes };
-        if (std.mem.eql(u8, key, "boost_max_rounds")) return .{ .unsigned = value.ai.boost_max_rounds };
-        if (std.mem.eql(u8, key, "swarm_mode_default")) return .{ .text = @tagName(value.ai.swarm_mode_default) };
         if (std.mem.eql(u8, key, "follow_up_mode")) return .{ .text = @tagName(value.ai.follow_up_mode) };
         if (std.mem.eql(u8, key, "step_display")) return .{ .text = @tagName(value.ai.step_display) };
         if (std.mem.eql(u8, key, "permission_mode")) return .{ .text = @tagName(value.ai.permission_mode) };

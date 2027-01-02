@@ -2,7 +2,7 @@
 //! 1425377 / 1446740; attachment menu 414:1872239.
 const ui = @import("ui");
 pub const theme = @import("app_theme.zig");
-pub const Kind = enum { attachment, permission, model, effort, usage, execution, mode };
+pub const Kind = enum { attachment, permission, model, effort, usage, execution };
 pub fn width(kind: Kind) f32 {
     return switch (kind) {
         .attachment => 300,
@@ -11,8 +11,6 @@ pub fn width(kind: Kind) f32 {
         .effort => 276,
         .usage => 288,
         .execution => 296,
-        // V0.7 §10.1: mode chip menu (Auto/Swarm/Boost).
-        .mode => 296,
     };
 }
 pub const workspace_menu_extra_height: f32 = 45;
@@ -22,7 +20,6 @@ const chip_padding: f32 = 8;
 pub const compact_chip_width: f32 = 24;
 pub const trailing_width: f32 = 28;
 pub const permission_width: f32 = 108;
-const mode_width: f32 = 84;
 const brand_size: f32 = 16;
 const dropdown_size: f32 = 12;
 
@@ -34,7 +31,6 @@ pub fn height(kind: Kind) f32 {
         .effort => 86,
         .usage => 156,
         .execution => 218,
-        .mode => 158,
     };
 }
 pub fn row() ui.BoxStyle {
@@ -45,9 +41,6 @@ pub fn trailing() ui.BoxStyle {
 }
 pub fn chip(w: f32, radius: f32) ui.BoxStyle {
     return .{ .width = .{ .px = w }, .height = .{ .px = 24 }, .direction = .row, .align_items = .center, .justify = .start, .padding = .{ .left = chip_padding, .right = chip_padding }, .gap = chip_gap, .background = theme.popupAction(), .border = .{ .width = 0, .radius = radius }, .flex_shrink = 0 };
-}
-pub fn modeChip(compact: bool) ui.BoxStyle {
-    return if (compact) iconButton(8) else chip(mode_width, 8);
 }
 pub fn iconButton(radius: f32) ui.BoxStyle {
     var result = chip(compact_chip_width, radius);
@@ -329,7 +322,7 @@ pub fn tuneInput(input: *ui.widgets.input.InputResult) void {
     };
 }
 
-pub const ToolbarText = struct { model: f32, effort: f32, execution: f32, usage: f32, branded: bool, mode_visible: bool };
+pub const ToolbarText = struct { model: f32, effort: f32, execution: f32, usage: f32, branded: bool };
 pub const ToolbarLayout = struct {
     gap: f32 = row_gap,
     compact_controls: bool = false,
@@ -345,11 +338,10 @@ pub const ToolbarLayout = struct {
             (if (self.effort > 0) self.effort + chip_gap else 0);
     }
 
-    fn chrome(self: ToolbarLayout, mode_visible: bool) f32 {
-        const mode: f32 = if (!mode_visible) 0 else if (self.compact_controls) compact_chip_width else mode_width;
-        const gaps: f32 = if (mode_visible) 7 else 6; // includes the flexible group spacer
+    fn chrome(self: ToolbarLayout) f32 {
+        const gaps: f32 = 6; // includes the flexible group spacer
         return compact_chip_width + trailing_width + (if (self.compact_controls) compact_chip_width else permission_width) +
-            self.execution + self.usage + mode + gaps * self.gap + self.modelWidth();
+            self.execution + self.usage + gaps * self.gap + self.modelWidth();
     }
 };
 
@@ -367,18 +359,18 @@ pub fn toolbarLayout(row_width: f32, labels: ToolbarText) ToolbarLayout {
         .execution = 2 * chip_padding + 2 * dropdown_size + 2 * chip_gap + labels.execution,
     };
     // Compact the left group together so the context ring keeps its full percentage.
-    if (budget - result.chrome(labels.mode_visible) < comfortable_name) {
+    if (budget - result.chrome() < comfortable_name) {
         result.compact_controls = true;
         result.execution = compact_chip_width;
     }
-    if (budget - result.chrome(labels.mode_visible) < comfortable_name) result.gap = 6;
-    if (budget - result.chrome(labels.mode_visible) < comfortable_name) result.gap = 4;
-    if (budget - result.chrome(labels.mode_visible) < legible_name) result.show_brand = false;
+    if (budget - result.chrome() < comfortable_name) result.gap = 6;
+    if (budget - result.chrome() < comfortable_name) result.gap = 4;
+    if (budget - result.chrome() < legible_name) result.show_brand = false;
     // Only the least useful inline copy leaves at the tightest widths. The
     // effort still appears in the model menu and is exposed to accessibility.
-    if (budget - result.chrome(labels.mode_visible) < legible_name) result.effort = 0;
-    if (budget - result.chrome(labels.mode_visible) < legible_name) result.gap = 2;
-    result.model_name = @min(labels.model, @max(0, budget - result.chrome(labels.mode_visible)));
+    if (budget - result.chrome() < legible_name) result.effort = 0;
+    if (budget - result.chrome() < legible_name) result.gap = 2;
+    result.model_name = @min(labels.model, @max(0, budget - result.chrome()));
     return result;
 }
 

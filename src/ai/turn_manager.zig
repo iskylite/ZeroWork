@@ -146,7 +146,6 @@ pub const Manager = struct {
     max_rounds: u32 = 256,
     consecutive_error_streak: u8 = 0,
     last_error_signature: [32]u8 = @splat(0),
-    boost_final_answer: ?[]u8 = null,
     pending_tools: std.ArrayList(PendingTool) = .empty,
     buffering_answer: bool = false,
     answer_requested_tool: bool = false,
@@ -193,7 +192,6 @@ pub const Manager = struct {
         self.round_thinking.deinit(self.allocator);
         self.round_thinking_signature.deinit(self.allocator);
         self.round_redacted_thinking.deinit(self.allocator);
-        if (self.boost_final_answer) |answer| self.allocator.free(answer);
         self.clearPending();
         self.pending_tools.deinit(self.allocator);
         self.reasoning.deinit(self.allocator);
@@ -204,7 +202,7 @@ pub const Manager = struct {
     }
 
     pub fn finalAnswer(self: *const Manager) []const u8 {
-        return self.boost_final_answer orelse self.round_text.items;
+        return self.round_text.items;
     }
 
     pub fn run(self: *Manager, p: provider.Provider, request: provider.ChatRequest) !provider.ChatStats {
@@ -219,8 +217,6 @@ pub const Manager = struct {
     }
 
     fn runWithinBudget(self: *Manager, p: provider.Provider, request: provider.ChatRequest, budget: anytype, cancel: *provider.CancelToken) !provider.ChatStats {
-        if (self.boost_final_answer) |answer| self.allocator.free(answer);
-        self.boost_final_answer = null;
         defer if (self.tool_run) |loop| {
             loop.compaction_provider = null;
             loop.request.cancel = request.cancel;
@@ -292,7 +288,6 @@ pub const Manager = struct {
         errdefer if (self.input != null) if (self.tool_run) |loop| loop.sealInterrupted() catch {};
         const frozen_policy_revision = self.policy_revision;
         var total: provider.ChatStats = .{};
-        var boost_verification_attempted = false;
         var round_count: u32 = 0;
         while (true) {
             if (self.max_rounds != 0 and round_count >= self.max_rounds) return error.ToolLoopRoundLimit;
@@ -339,35 +334,9 @@ pub const Manager = struct {
             try budget.check();
             addStats(&total, stats);
             if (self.pending_tools.items.len == 0 or self.tool_run == null) {
-                var boost_original: ?[]u8 = null;
-                defer if (boost_original) |answer| self.allocator.free(answer);
                 if (self.shared_task) |shared| if (self.tool_run) |loop| if (shared.root.needsChildren(shared.task)) {
                     try self.waitForChildren(loop, shared.root, shared.task, budget, cancel);
                     continue;
-                };
-
-                // Give an otherwise finished Boost parent one opportunity to
-                // submit the missing verification. A concurrent steer wins
-                // before this extra request, just as it does before closing.
-                if (!boost_verification_attempted) if (self.shared_task) |shared| if (self.tool_run) |loop| {
-                    const fact = try shared.root.factForTask(shared.task);
-                    const current_plan = if (self.input) |inbox| inbox.planCurrent(input_revision) else true;
-                    if (fact.parent == null and fact.boost_limit != null and fact.verification == null and current_plan) {
-                        boost_verification_attempted = true;
-                        if (verificationTool(current.tools)) |tool| {
-                            boost_original = try self.allocator.dupe(u8, self.round_text.items);
-                            const supplemental = self.finishBoostVerification(p, current, tool, loop, shared.root, shared.task, frozen_policy_revision, budget, cancel) catch |err| {
-                                if (err == error.WorkspaceChanged and self.tool_host != null) continue;
-                                return err;
-                            };
-                            addStats(&total, supplemental);
-                            if (loop.uncertain and !loop.host_observation_only) {
-                                if (self.input) |inbox| inbox.pauseAll(.failure);
-                                addStats(&total, try self.finishFromReceipts(p, loop, budget, cancel));
-                                return total;
-                            }
-                        }
-                    }
                 };
 
                 if (self.input) |inbox| if (!inbox.tryCloseAtPlan(self.tool_run.?.request.workspace_revision, input_revision)) {
@@ -376,16 +345,6 @@ pub const Manager = struct {
                     if (self.round_text.items.len != 0) loop.appendPrepared(try loop.prepareMessage(.{ .role = .assistant, .content = self.round_text.items }));
                     continue;
                 };
-                if (self.shared_task) |shared| {
-                    const fact = try shared.root.factForTask(shared.task);
-                    if (fact.parent == null and fact.boost_limit != null and fact.verification == null) try self.discloseMissingBoostVerification();
-                }
-                // The wire history already contains the original answer. Preserve
-                // it separately for the final answer and task summary consumers.
-                if (boost_original) |answer| self.boost_final_answer = if (answer.len == 0 or self.round_text.items.len == 0)
-                    try std.mem.concat(self.allocator, u8, &.{ answer, self.round_text.items })
-                else
-                    try std.mem.concat(self.allocator, u8, &.{ answer, "\n\n", self.round_text.items });
                 try self.turn.done();
                 try self.audit_log.append(.{ .timestamp_ms = self.timestamp_ms, .turn_id = self.turn_id, .command = self.command, .verdict = "stream_done", .target = request.model });
                 return total;
@@ -424,71 +383,6 @@ pub const Manager = struct {
     fn inputOperationObservationCurrent(raw: *anyopaque, revision: u64) bool {
         const inbox: *@import("session_input.zig").Inbox = @ptrCast(@alignCast(raw));
         return inbox.operationObservationCurrent(revision);
-    }
-
-    fn verificationTool(definitions: []const provider.ToolDefinition) ?provider.ToolDefinition {
-        for (definitions) |definition| if (definition.dynamic) |wire| {
-            if (std.mem.eql(u8, wire.id, @import("child_gateway.zig").tool_id)) return definition;
-        };
-        return null;
-    }
-
-    /// This is one additional provider round, with one permitted host action.
-    /// Validate the returned call too: narrowing a model-facing catalog alone
-    /// does not constrain a provider that emits undeclared calls.
-    fn finishBoostVerification(self: *Manager, p: provider.Provider, request: provider.ChatRequest, tool: provider.ToolDefinition, loop: *tool_loop.Loop, root: *@import("task_budget.zig").Root, task: @import("../host/identity.zig").TaskId, policy_revision: u64, budget: anytype, cancel: *provider.CancelToken) !provider.ChatStats {
-        if (self.round_text.items.len != 0) loop.appendPrepared(try loop.prepareMessage(.{ .role = .assistant, .content = self.round_text.items }));
-        loop.appendPrepared(try loop.prepareMessage(.{ .role = .user, .origin = .host_context_notice, .content = "[Host notice: Boost final verification is missing. Based only on the work and evidence already recorded, call the available verify_boost action once with each original requirement, its passed value, and observed evidence or failure reason. Do not start or delegate more work.]" }));
-        var only_tool = tool;
-        only_tool.dynamic.?.schema =
-            \\{"type":"object","additionalProperties":false,"required":["action","verification"],"properties":{"action":{"type":"string","enum":["verify_boost"]},"verification":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"object","additionalProperties":false,"required":["requirement","passed","detail"],"properties":{"requirement":{"type":"string","maxLength":512},"passed":{"type":"boolean"},"detail":{"type":"string","maxLength":512}}}}}}
-        ;
-        only_tool.dynamic.?.description = "Submit the Boost final verification based on already observed evidence.";
-        const only_tools = [_]provider.ToolDefinition{only_tool};
-        var supplemental = request;
-        supplemental.messages = loop.messages.items;
-        supplemental.tools = &only_tools;
-        supplemental.cancel = cancel;
-        loop.round_index +|= 1;
-        const stats = try self.runRoundUntil(p, supplemental, budget.deadline(), budget.timing);
-        try budget.check();
-        if (self.pending_tools.items.len != 0) {
-            if (try self.onlyBoostVerification(tool)) {
-                try root.take(task, 0, 1);
-                try self.completeTools(cancel, self.permissionEngine(), policy_revision);
-                try budget.check();
-                // completeTools already placed the model text in the closed
-                // assistant/tool pair retained by the transcript.
-                self.round_text.clearRetainingCapacity();
-            } else {
-                if (self.observer) |observer| if (observer.tool_rejected) |notify| for (self.pending_tools.items) |pending| {
-                    if (pending.call_id) |id| if (pending.name) |name| try notify(observer.context, .{ .id = id, .name = name, .arguments = pending.arguments.items }, "本次续行仅能提交 Boost 终验");
-                };
-                self.clearPending();
-            }
-        }
-        return stats;
-    }
-
-    fn onlyBoostVerification(self: *Manager, tool: provider.ToolDefinition) !bool {
-        if (self.pending_tools.items.len != 1) return false;
-        const call = self.pending_tools.items[0];
-        if (call.call_id == null or call.name == null or !std.mem.eql(u8, call.name.?, tool.name())) return false;
-        const parsed = std.json.parseFromSlice(std.json.Value, self.allocator, call.arguments.items, .{}) catch |err| switch (err) {
-            error.OutOfMemory => return err,
-            else => return false,
-        };
-        defer parsed.deinit();
-        if (parsed.value != .object or parsed.value.object.count() != 2 or !parsed.value.object.contains("verification")) return false;
-        const action = parsed.value.object.get("action") orelse return false;
-        return action == .string and std.mem.eql(u8, action.string, "verify_boost");
-    }
-
-    fn discloseMissingBoostVerification(self: *Manager) !void {
-        const notice = "\n\n本次 Boost 结果尚未提交终验。";
-        try self.round_text.appendSlice(self.allocator, notice);
-        try self.appendText(notice);
-        if (self.observer) |observer| try observer.delta(observer.context, .{ .text = notice });
     }
     /// Wait for running child tasks and deliver their settled reports into
     /// the next model round as a typed host notice. Shared by the normal
@@ -2596,129 +2490,6 @@ test "v0.4.3 workspace refresh compacts completed history before publishing and 
             try std.testing.expectEqual(@as(u32, 2), fixture.rounds);
             try std.testing.expectEqual(@as(u32, 1), fixture.acknowledgements);
             try std.testing.expectEqual(@as(u64, 3), run.wire_notice_revision);
-        }
-    }
-}
-
-test "Boost final verification gets one restricted continuation and preserves the answer" {
-    const identity = @import("../host/identity.zig");
-    const dynamic = @import("plugin_tools.zig");
-    const task_budget = @import("task_budget.zig");
-    const Scenario = enum { submitted, child_submitted, omitted, other_action, other_tool, unavailable, already, non_boost, failed, stopped, supplement_failed, supplement_stopped };
-    const Fixture = struct {
-        scenario: Scenario,
-        root: *task_budget.Root,
-        task: identity.TaskId,
-        token: *provider.CancelToken,
-        name: []const u8,
-        other: []const u8,
-        rounds: usize = 0,
-        calls: usize = 0,
-        fn chat(raw: *anyopaque, request: provider.ChatRequest, sink: *const fn (*anyopaque, provider.Delta) void, context: *anyopaque) !provider.ChatStats {
-            const self: *@This() = @ptrCast(@alignCast(raw));
-            self.rounds += 1;
-            if (self.rounds == 1) {
-                sink(context, .{ .text = "已交付的结果" });
-                if (self.scenario == .failed) return error.ProviderFailure;
-                if (self.scenario == .stopped) self.token.cancel();
-            } else if (self.rounds == 2 and self.scenario == .child_submitted) {
-                try std.testing.expect(std.mem.indexOf(u8, request.messages[request.messages.len - 1].content, "settle_report") != null);
-                sink(context, .{ .text = "已交付的结果" });
-            } else if (self.rounds == 2 or (self.rounds == 3 and self.scenario == .child_submitted)) {
-                try std.testing.expectEqual(@as(usize, 1), request.tools.len);
-                try std.testing.expectEqualStrings(self.name, request.tools[0].name());
-                try std.testing.expect(std.mem.indexOf(u8, request.tools[0].dynamic.?.schema, "verify_boost") != null);
-                try std.testing.expect(std.mem.indexOf(u8, request.tools[0].dynamic.?.schema, "create") == null);
-                try std.testing.expectEqualStrings("已交付的结果", request.messages[request.messages.len - 2].content);
-                try std.testing.expectEqual(.host_context_notice, request.messages[request.messages.len - 1].origin);
-                try @import("provider_http.zig").validateToolMessages(request);
-                if (self.scenario == .supplement_failed) return error.ProviderFailure;
-                if (self.scenario == .supplement_stopped) self.token.cancel();
-                switch (self.scenario) {
-                    .submitted, .child_submitted => sink(context, .{ .tool_plan = .{ .call_id = "verify", .name = self.name, .arguments = "{\"action\":\"verify_boost\",\"verification\":[{\"requirement\":\"需求\",\"passed\":true,\"detail\":\"证据\"}]}" } }),
-                    .other_action => sink(context, .{ .tool_plan = .{ .call_id = "create", .name = self.name, .arguments = "{\"action\":\"create\",\"text\":\"x\",\"session_refs\":[]}" } }),
-                    .other_tool => sink(context, .{ .tool_plan = .{ .call_id = "other", .name = self.other, .arguments = "{}" } }),
-                    .omitted => sink(context, .{ .text = "补充说明" }),
-                    .supplement_stopped => {},
-                    else => return error.UnexpectedProviderRound,
-                }
-            } else return error.UnexpectedProviderRound;
-            sink(context, .done);
-            return .{};
-        }
-        fn models(_: *anyopaque, a: std.mem.Allocator) ![]provider.ModelInfo {
-            return a.alloc(provider.ModelInfo, 0);
-        }
-        fn legacy(_: *anyopaque, _: tool_loop.Invocation, _: std.mem.Allocator, _: ?*provider.CancelToken) !tool_loop.Outcome {
-            return error.UnexpectedLegacyDispatch;
-        }
-        fn execute(raw: *anyopaque, invocation: dynamic.host.Invocation, a: std.mem.Allocator, _: ?*provider.CancelToken) !dynamic.host.Result {
-            const self: *@This() = @ptrCast(@alignCast(raw));
-            self.calls += 1;
-            try std.testing.expectEqualStrings(@import("child_gateway.zig").tool_id, invocation.tool_id);
-            try std.testing.expectEqualStrings("verify_boost", invocation.arguments.object.get("action").?.string);
-            try self.root.verifyBoost(self.task, &.{.{ .requirement = "需求", .passed = true, .detail = "证据" }});
-            const blocks = try a.alloc(dynamic.host.Block, 1);
-            blocks[0] = .{ .structured = try a.dupe(u8, "{\"accepted\":true}") };
-            return .{ .status = .succeeded, .blocks = blocks, .receipt = .{ .conversation_id = invocation.context.conversation_id, .task_id = invocation.context.task_id, .operation_id = invocation.operation_id, .binding_revision = invocation.context.binding_revision } };
-        }
-    };
-    const a = std.testing.allocator;
-    for ([_]Scenario{ .submitted, .child_submitted, .omitted, .other_action, .other_tool, .unavailable, .already, .non_boost, .failed, .stopped, .supplement_failed, .supplement_stopped }) |scenario| {
-        var root = task_budget.Root.init(a);
-        defer root.deinit();
-        const task = identity.TaskId.generate();
-        const conversation = identity.ConversationId.generate();
-        try root.add(.{ .root = task, .task = task, .conversation = conversation, .agent = identity.AgentId.generate(), .generation = 1 });
-        if (scenario != .non_boost) try root.configureBoost(task, 5);
-        if (scenario == .already) try root.verifyBoost(task, &.{.{ .requirement = "需求", .passed = true, .detail = "证据" }});
-        if (scenario == .child_submitted) {
-            const child = identity.TaskId.generate();
-            try root.add(.{ .root = task, .task = child, .parent = task, .conversation = identity.ConversationId.generate(), .agent = identity.AgentId.generate(), .generation = 1 });
-            try root.state(child, .succeeded, "子任务的交付");
-        }
-        const scope: tool_scope.Scope = .{ .owner = .{ .group = 7 }, .members = .{} };
-        const authority: dynamic.host.Context = .{ .conversation_id = conversation, .task_id = task, .binding = scope.owner, .binding_revision = 1, .grant_revision = 1 };
-        var table = try dynamic.RequestTable.initWithHost(a, scope, &.{}, &.{}, authority, &.{ @import("child_gateway.zig").contribution, .{ .authority = .conversation_context, .definition = .{ .id = "host.get_current_context", .schema = "{\"type\":\"object\",\"properties\":{},\"additionalProperties\":false}" } } });
-        defer table.deinit();
-        const definitions = try dynamic.providerDefinitions(&table, table.arena.allocator());
-        var token: provider.CancelToken = .{};
-        var fixture: Fixture = .{ .scenario = scenario, .root = &root, .task = task, .token = &token, .name = definitions[0].name(), .other = definitions[1].name() };
-        var manager = Manager.init(a);
-        defer manager.deinit();
-        manager.scope = scope;
-        manager.turn_id = 1;
-        manager.shared_task = .{ .root = &root, .task = task };
-        manager.tool_host = .{ .context = &fixture, .execute = Fixture.legacy, .execute_host = Fixture.execute };
-        const result = manager.run(.{ .ctx = &fixture, .chat = Fixture.chat, .models = Fixture.models }, .{ .model = "m", .system = "", .messages = &.{.{ .content = "需求" }}, .tools = if (scenario == .unavailable) &.{} else definitions, .tool_table = &table, .cancel = &token });
-        if (scenario == .failed or scenario == .supplement_failed) {
-            try std.testing.expectError(error.ProviderFailure, result);
-        } else if (scenario == .stopped or scenario == .supplement_stopped) {
-            try std.testing.expectError(error.Cancelled, result);
-        } else {
-            const stats = try result;
-            const supplement = scenario == .submitted or scenario == .child_submitted or scenario == .omitted or scenario == .other_action or scenario == .other_tool;
-            const expected_rounds: u32 = if (scenario == .child_submitted) 3 else if (supplement) 2 else 1;
-            try std.testing.expectEqual(@as(usize, expected_rounds), fixture.rounds);
-            try std.testing.expectEqual(expected_rounds, stats.request_count);
-            try std.testing.expectEqual(@as(usize, if (scenario == .submitted or scenario == .child_submitted) 1 else 0), fixture.calls);
-            try std.testing.expectEqual(scenario == .submitted or scenario == .child_submitted or scenario == .already, (try root.factForTask(task)).verification != null);
-            try std.testing.expectEqual(turn_model.State.done, manager.turn.state);
-            const missing = scenario == .omitted or scenario == .other_action or scenario == .other_tool or scenario == .unavailable;
-            try std.testing.expectEqual(missing, std.mem.indexOf(u8, manager.round_text.items, "尚未提交终验") != null);
-            try std.testing.expect(std.mem.startsWith(u8, manager.finalAnswer(), "已交付的结果"));
-            if (supplement) try std.testing.expectEqualStrings("已交付的结果", manager.tool_run.?.messages.items[1].content);
-            var history = try @import("wire_history.zig").History.copy(a, manager.tool_run.?.messages.items, manager.round_text.items);
-            defer history.deinit();
-            const result_retained = for (history.messages) |message| {
-                if (std.mem.indexOf(u8, message.content, "已交付的结果") != null) break true;
-            } else false;
-            try std.testing.expect(result_retained);
-        }
-        try std.testing.expect(std.mem.indexOf(u8, manager.cards.cards.items[0].text, "已交付的结果") != null);
-        if (scenario == .failed or scenario == .stopped or scenario == .supplement_failed or scenario == .supplement_stopped) {
-            try std.testing.expectEqual(@as(usize, if (scenario == .supplement_failed or scenario == .supplement_stopped) 2 else 1), fixture.rounds);
-            try std.testing.expect(std.mem.indexOf(u8, manager.round_text.items, "尚未提交终验") == null);
         }
     }
 }

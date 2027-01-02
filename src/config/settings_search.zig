@@ -14,7 +14,7 @@ pub const page_terms = [_][]const u8{
     "文件传输 连接隔离 独立传输连接 共享通道限速 dedicated_connection shared_pacing_kbps SFTP 引擎 滑动窗口 块大小 断点续传 MD5 完成校验 最大并发任务 window_chunks chunk_kb resume verify_md5 max_tasks 默认行为 默认下载目录 同名 重命名 冲突 每次询问 download_dir conflict_policy",
     "AI 模型 模型服务 Provider API Key 地址 endpoint anthropic OpenAI 兼容 Ollama 服务提供方",
     "AI 助手 助手行为 权限 确认 执行 自动执行 完全控制 permission_mode 运行方式 批处理 交互式 自行判断 每次询问 空闲后关闭 保留任务会话 execution_mode session_retention 默认服务提供方 错误提示 error_hint default_provider 步骤默认显示 聚合 折叠 展开 step_display 对话 跟进行为 排队 引导 follow_up_mode queue steer 交互式批处理回退 interactive_batch_fallback 上下文 隐藏连接身份 来源 脱敏 隐私 IP 主机 用户 redact_ip 附件 图片 本地 文本 文件 引用 attachment",
-    "AI 编排 子 Agent 默认上下文 独立 继承 复用策略 每次新建 优先复用 模型决定 预算 并发 上限 child_context_mode child_reuse_policy child_max_active child_request_concurrency model_slots 多智能体 模式 停滞 催父 轮次 swarm swarm_mode_default swarm_stall_minutes swarm_stall_parent_minutes boost_max_rounds 角色模板 推理强度",
+    "AI 编排 子 Agent 默认上下文 独立 继承 复用策略 每次新建 优先复用 模型决定 预算 并发 上限 child_context_mode child_reuse_policy child_max_active child_request_concurrency model_slots 子任务 停滞 催父 阈值 swarm_stall_minutes swarm_stall_parent_minutes 角色模板 推理强度",
     "技能与 MCP 本地技能 技能 SKILL MCP 服务 工具 导入 stdio HTTP 环境变量 请求头",
     "协议 插件 Local zsh SSH SFTP 浏览器 Web 标签页 后台 自动休眠 background_hibernation 已内置 随应用提供 权限 版本",
     "应用内通知 通知 弹出位置 通知位置 position 左上 顶部居中 右上 左下 底部居中 右下 事件提醒 传输完成 断线 重连 AI 助手 回合 结束 终端 Bell 声音 transfer_done reconnect ai_ready bell 注意标记 勿扰 非活跃 后台 标签 图标 跳动 圆点 时段 tab_dot quiet_hours",

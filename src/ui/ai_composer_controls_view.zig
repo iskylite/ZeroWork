@@ -72,7 +72,6 @@ pub const Snapshot = struct {
     workspace: ?WorkspaceTicket = null,
     usage: ?Usage = null,
     editable: bool = true,
-    swarm_mode: ?@import("../ai/swarm_mode.zig").Mode = null,
     inventory_authorized: bool = false,
     inventory_conversation_id: ?identity.ConversationId = null,
 };
@@ -88,8 +87,6 @@ pub const Action = union(enum) {
     thinking: struct { model: ModelKey, enabled: bool },
     attachment: Attachment,
     choose_workspace: WorkspaceTicket,
-    /// V0.7 §10: swarm orchestration mode (Auto/Swarm/Boost).
-    swarm_mode: @import("../ai/swarm_mode.zig").Mode,
 };
 pub const Envelope = struct { owner: Owner, revision: u64, action: Action };
 pub const Callbacks = struct { context: *anyopaque, action: *const fn (*anyopaque, Envelope) anyerror!void, open_settings: ?*const fn (*anyopaque) void = null, models_opened: ?*const fn (*anyopaque) void = null };
@@ -119,7 +116,7 @@ pub fn effortLabel(value: Effort) []const u8 {
     };
 }
 const Model = struct { key: ModelKey, enabled: bool, context_window: u32, context_discovered: bool, reasoning: bool, toggle: bool, thinking_default: ?bool, vision: bool, efforts: [7]bool };
-const Projection = struct { owner: Owner, revision: u64, models: []const Model, current: ?ModelKey, model_selection_required: bool, default_model_status: DefaultStatus, permission: PermissionMode, allow_auto_permission: bool, global_execution_mode: ExecutionMode, global_session_retention: SessionRetention, execution_mode_override: ?ExecutionMode, session_retention_override: ?SessionRetention, effort: ?Effort, thinking: ?bool, attachments: AttachmentState, workspace: ?WorkspaceTicket, usage: ?Usage, editable: bool, swarm_mode: ?@import("../ai/swarm_mode.zig").Mode, inventory_authorized: bool, inventory_conversation_id: ?identity.ConversationId, config_hash: u64 };
+const Projection = struct { owner: Owner, revision: u64, models: []const Model, current: ?ModelKey, model_selection_required: bool, default_model_status: DefaultStatus, permission: PermissionMode, allow_auto_permission: bool, global_execution_mode: ExecutionMode, global_session_retention: SessionRetention, execution_mode_override: ?ExecutionMode, session_retention_override: ?SessionRetention, effort: ?Effort, thinking: ?bool, attachments: AttachmentState, workspace: ?WorkspaceTicket, usage: ?Usage, editable: bool, inventory_authorized: bool, inventory_conversation_id: ?identity.ConversationId, config_hash: u64 };
 // Discovery provenance changes authority/configuration, but does not change a
 // model row when all resolved capabilities and displayed values are identical.
 fn modelRowsEql(a: Projection, b: Projection) bool {
@@ -160,7 +157,7 @@ const Owned = struct {
             value.parts = parts;
         }
         const current = if (snapshot.current) |key| try cloneKey(a, key) else null;
-        return .{ .arena = arena, .value = .{ .owner = snapshot.owner, .revision = snapshot.revision, .models = try models.toOwnedSlice(a), .current = current, .model_selection_required = snapshot.model_selection_required, .default_model_status = snapshot.default_model_status, .permission = snapshot.permission, .allow_auto_permission = snapshot.allow_auto_permission, .global_execution_mode = snapshot.global_execution_mode, .global_session_retention = snapshot.global_session_retention, .execution_mode_override = snapshot.execution_mode_override, .session_retention_override = snapshot.session_retention_override, .effort = snapshot.effort, .thinking = snapshot.thinking, .attachments = snapshot.attachments, .workspace = snapshot.workspace, .usage = usage, .editable = snapshot.editable, .swarm_mode = snapshot.swarm_mode, .inventory_authorized = snapshot.inventory_authorized, .inventory_conversation_id = snapshot.inventory_conversation_id, .config_hash = hash.final() } };
+        return .{ .arena = arena, .value = .{ .owner = snapshot.owner, .revision = snapshot.revision, .models = try models.toOwnedSlice(a), .current = current, .model_selection_required = snapshot.model_selection_required, .default_model_status = snapshot.default_model_status, .permission = snapshot.permission, .allow_auto_permission = snapshot.allow_auto_permission, .global_execution_mode = snapshot.global_execution_mode, .global_session_retention = snapshot.global_session_retention, .execution_mode_override = snapshot.execution_mode_override, .session_retention_override = snapshot.session_retention_override, .effort = snapshot.effort, .thinking = snapshot.thinking, .attachments = snapshot.attachments, .workspace = snapshot.workspace, .usage = usage, .editable = snapshot.editable, .inventory_authorized = snapshot.inventory_authorized, .inventory_conversation_id = snapshot.inventory_conversation_id, .config_hash = hash.final() } };
     }
     fn appendModel(a: std.mem.Allocator, models: *std.ArrayList(Model), hash: *std.hash.Wyhash, id: []const u8, kind: config.ProviderKind, endpoint: []const u8, enabled: bool, value: config.AiModel) !void {
         const key: ModelKey = .{ .provider_id = id, .model_id = value.id };
@@ -229,14 +226,14 @@ pub const View = struct {
     followup_send: ?*ui.Node = null,
     ordinary_spacer: *ui.Node = undefined,
     interaction_active: bool = false,
-    buttons: [7]*ui.Node = undefined,
-    button_styles: [7]*ui.Signal(ui.BoxStyle) = undefined,
-    disabled: [7]*ui.Signal(bool) = undefined,
+    buttons: [6]*ui.Node = undefined,
+    button_styles: [6]*ui.Signal(ui.BoxStyle) = undefined,
+    disabled: [6]*ui.Signal(bool) = undefined,
     hover_style: *ui.Signal(?ui.BoxStyle),
-    labels: [7]?*ui.Node = @splat(null),
-    icons: [7]*ui.Node = undefined,
+    labels: [6]?*ui.Node = @splat(null),
+    icons: [6]*ui.Node = undefined,
     chevrons: [3]*ui.Node = undefined,
-    popups: [7]Popup = undefined,
+    popups: [6]Popup = undefined,
     popup_count: usize = 0,
     source: ?Owned = null,
     pending: ?Owned = null,
@@ -268,16 +265,6 @@ pub const View = struct {
     execution_rows: [execution_mode_count]*ui.Node = undefined,
     execution_styles: [execution_mode_count]*ui.Signal(ui.BoxStyle) = undefined,
     execution_checks: [execution_mode_count]*ui.Node = undefined,
-    /// V0.7 §10.1: mode chip state. Session-level mode; switching applies to
-    /// the next user request. The label tracks the active mode.
-    swarm_mode: @import("../ai/swarm_mode.zig").Mode = .auto,
-    mode_chevron: *ui.Node = undefined,
-    mode_wrapper: *ui.Node = undefined,
-    mode_glyphs: [3]*ui.Node = undefined,
-    mode_rows: [3]*ui.Node = undefined,
-    mode_styles: [3]*ui.Signal(ui.BoxStyle) = undefined,
-    mode_checks: [3]*ui.Node = undefined,
-    mode_label: ?*ui.Node = null,
     retention_select: ui.widgets.SelectResult = undefined,
     retention_value: *ui.Signal(?[]const u8),
     retention_default: *ui.Signal([]const u8),
@@ -306,8 +293,8 @@ pub const View = struct {
     model_hint_label: *ui.Node = undefined,
     model_brand_hash: ?u64 = null,
     model_has_effort: bool = false,
-    selector_hints: [7]?*ui.Signal([]const u8) = @splat(null),
-    selector_wrappers: [7]?*ui.Node = @splat(null),
+    selector_hints: [6]?*ui.Signal([]const u8) = @splat(null),
+    selector_wrappers: [6]?*ui.Node = @splat(null),
     focus_pending: ?S.Kind = null,
     colors: S.theme.Colors,
     last_error: ?anyerror = null,
@@ -326,9 +313,9 @@ pub const View = struct {
         // Clear our focus before native Button/Popover child scopes dispose.
         const focus_guard = try scope.childScope();
         try focus_guard.onCleanup(View, self, releaseFocus);
-        const names = [_][]const u8{ "添加附件", "执行权限", "选择模型", "推理档位", "上下文与来源", "当前对话运行方式", "编排模式" };
-        const assets = [_]ui.SvgAsset{ ui.icons.plus, ui.icons.get("hand").?, ui.icons.chevron_down, ui.icons.get("sliders-horizontal").?, ui.icons.circle, ui.icons.terminal, ui.icons.get("bot").? };
-        for (0..7) |index| {
+        const names = [_][]const u8{ "添加附件", "执行权限", "选择模型", "推理档位", "上下文与来源", "当前对话运行方式" };
+        const assets = [_]ui.SvgAsset{ ui.icons.plus, ui.icons.get("hand").?, ui.icons.chevron_down, ui.icons.get("sliders-horizontal").?, ui.icons.circle, ui.icons.terminal };
+        for (0..6) |index| {
             self.disabled[index] = try scope.createSignal(bool, true);
             const base = switch (index) {
                 0 => S.iconButton(8),
@@ -336,11 +323,10 @@ pub const View = struct {
                 2 => S.chip(190, 8),
                 3 => S.chip(80, 7),
                 4 => S.chip(48, 8),
-                6 => S.modeChip(false),
                 else => S.chip(88, 8),
             };
             self.button_styles[index] = try scope.createSignal(ui.BoxStyle, base);
-            if (index == 1 or index == 4 or index == 5 or index == 6) self.selector_hints[index] = try scope.createText(names[index], .{});
+            if (index == 1 or index == 4 or index == 5) self.selector_hints[index] = try scope.createText(names[index], .{});
             const accessible_name: ui.Source([]const u8) = if (self.selector_hints[index]) |hint| .{ .signal = hint } else .{ .value = names[index] };
             const toggle_context = try scope.createState(Toggle, .{ .view = self, .kind = @fromBackingInt(@intCast(index)) });
             const button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = index == 0, .a11y_label = accessible_name, .disabled = self.disabled[index], .base_style = self.button_styles[index], .hover_style = self.hover_style, .on_click = cx.on(Toggle, toggle_context, Toggle.click) }).mount(scope, cx);
@@ -352,13 +338,12 @@ pub const View = struct {
                 2 => "ai.composer.model",
                 3 => "ai.composer.effort",
                 4 => "ai.composer.usage",
-                6 => "ai.composer.mode",
                 else => "ai.composer.execution",
             };
             self.buttons[index] = button;
             const size: f32 = switch (index) {
                 0, 4 => 14,
-                1, 5, 6 => 12,
+                1, 5 => 12,
                 3 => 14,
                 2 => 10,
                 else => 16,
@@ -382,21 +367,15 @@ pub const View = struct {
                 try button.appendChild(cx.allocator, chevron);
             }
             if (index == 5) try button.appendChild(cx.allocator, try ui.iconTint(cx, ui.icons.chevron_down, S.theme.current().fg_3, S.icon(12)));
-            if (index == 6) {
-                self.labels[6] = try self.label(button, "Auto", S.selectorText(), S.flexibleLabel(14));
-                self.mode_chevron = try ui.iconTint(cx, ui.icons.chevron_down, S.theme.current().fg_2, S.icon(10));
-                try button.appendChild(cx.allocator, self.mode_chevron);
-            }
             if (index == 4) {
                 self.ring = self.icons[index];
                 self.ring.setCustomDraw(drawRing, self);
             }
             switch (index) {
                 0, 3 => try self.root.appendChild(cx.allocator, button),
-                1, 5, 6 => {
+                1, 5 => {
                     const wrapper = try self.mountSelectorHint(index);
                     try self.root.appendChild(cx.allocator, wrapper);
-                    if (index == 6) self.mode_wrapper = wrapper;
                 },
                 else => {}, // Usage and model are grouped at the trailing end.
             }
@@ -419,7 +398,7 @@ pub const View = struct {
         self.trailing.meta.ownership.meta.test_id = "ai.composer.trailing";
         try self.root.appendChild(cx.allocator, self.trailing);
 
-        for (0..7) |index| {
+        for (0..6) |index| {
             self.popups[index] = try self.mountPopup(@fromBackingInt(@intCast(index)));
             self.popup_count += 1;
         }
@@ -427,7 +406,6 @@ pub const View = struct {
         try self.mountPermissions();
         try self.mountExecution();
         try self.mountModels();
-        try self.mountModeMenu();
         try self.mountEffort();
         const usage_scroll = try ui.widgets.ScrollArea(.{}).mount(scope, cx);
         usage_scroll.container.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .fill(), .flex = 1, .min_height = 0 });
@@ -442,7 +420,6 @@ pub const View = struct {
             1 => "ai.composer.permission.tooltip",
             4 => "ai.composer.usage.tooltip",
             5 => "ai.composer.execution.tooltip",
-            6 => "ai.composer.mode.tooltip",
             else => unreachable,
         };
         const hint = try @import("control_hint.zig").mount(self.cx, self.scope, self.buttons[index], self.selector_hints[index].?, .{ .id = id, .layout = S.selectorHint() });
@@ -475,14 +452,13 @@ pub const View = struct {
             .effort => "ai.effort.menu",
             .usage => "ai.usage.menu",
             .execution => "ai.execution.menu",
-            .mode => "ai.mode.menu",
         };
         var title: ?*ui.Node = null;
-        if (kind == .permission or kind == .usage or kind == .execution or kind == .mode) {
+        if (kind == .permission or kind == .usage or kind == .execution) {
             const header = try ui.box(self.cx, S.header(), .{});
-            header.meta.ownership.meta.test_id = if (kind == .permission) "ai.permission.header" else if (kind == .execution) "ai.execution.header" else if (kind == .mode) "ai.mode.header" else "ai.usage.header";
-            const heading_icon = try ui.iconTint(self.cx, if (kind == .permission) ui.icons.shield else if (kind == .execution) ui.icons.terminal else if (kind == .mode) ui.icons.get("network").? else ui.icons.chart_pie, S.theme.current().accent, S.icon(16));
-            heading_icon.meta.ownership.meta.test_id = if (kind == .permission) "ai.permission.header.icon" else if (kind == .execution) "ai.execution.header.icon" else if (kind == .mode) "ai.mode.header.icon" else "ai.usage.header.icon";
+            header.meta.ownership.meta.test_id = if (kind == .permission) "ai.permission.header" else if (kind == .execution) "ai.execution.header" else "ai.usage.header";
+            const heading_icon = try ui.iconTint(self.cx, if (kind == .permission) ui.icons.shield else if (kind == .execution) ui.icons.terminal else ui.icons.chart_pie, S.theme.current().accent, S.icon(16));
+            heading_icon.meta.ownership.meta.test_id = if (kind == .permission) "ai.permission.header.icon" else if (kind == .execution) "ai.execution.header.icon" else "ai.usage.header.icon";
             try header.appendChild(self.cx.allocator, heading_icon);
             title = try self.label(header, switch (kind) {
                 .permission => "执行权限",
@@ -490,13 +466,12 @@ pub const View = struct {
                 .effort => "推理档位",
                 .usage => "上下文与来源",
                 .execution => "当前对话运行方式",
-                .mode => "编排模式",
                 else => unreachable,
             }, S.text(13, 700, 20, false), S.flexibleLabel(20));
-            title.?.meta.ownership.meta.test_id = if (kind == .permission) "ai.permission.title" else if (kind == .execution) "ai.execution.title" else if (kind == .mode) "ai.mode.title" else "ai.usage.title";
+            title.?.meta.ownership.meta.test_id = if (kind == .permission) "ai.permission.title" else if (kind == .execution) "ai.execution.title" else "ai.usage.title";
             const close_context = try self.scope.createState(Choice, .{ .view = self, .kind = kind });
             const close_button = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.x, .icon_size = 14, .a11y_label = "关闭选项", .base_style = S.close(), .hover_style = self.hover_style, .on_click = self.cx.on(Choice, close_context, Choice.choose) }).mount(self.scope, self.cx);
-            close_button.meta.ownership.meta.test_id = if (kind == .permission) "ai.permission.close" else if (kind == .execution) "ai.execution.close" else if (kind == .mode) "ai.mode.close" else "ai.usage.close";
+            close_button.meta.ownership.meta.test_id = if (kind == .permission) "ai.permission.close" else if (kind == .execution) "ai.execution.close" else "ai.usage.close";
             try header.appendChild(self.cx.allocator, close_button);
             _ = try @import("control_hint.zig").attach(self.cx, self.scope, close_button, "关闭选项（Esc）", .{});
             try result.content.appendChild(self.cx.allocator, header);
@@ -621,43 +596,6 @@ pub const View = struct {
         self.retention_select.content_slot.setStyleInline(self.cx.allocator, .{ .font_size = 11.5, .font_weight = 400 });
         try policy.appendChild(self.cx.allocator, self.retention_select.wrapper);
         try scroll.content.appendChild(self.cx.allocator, policy);
-    }
-    /// V0.7 §10.1/§10.1.4: the mode menu lists Auto/Swarm/Boost plus the
-    /// template section (the built-in 均衡 template this edition; custom
-    /// template management lands with settings integration). Choosing a mode
-    /// applies to the next user request.
-    fn mountModeMenu(self: *View) !void {
-        const popup = &self.popups[@backingInt(S.Kind.mode)];
-        const scroll = try ui.widgets.ScrollArea(.{}).mount(self.scope, self.cx);
-        scroll.container.setStyleInline(self.cx.allocator, .{ .width = .fill(), .height = .fill(), .flex = 1, .min_height = 0 });
-        scroll.container.meta.ownership.meta.test_id = "ai.mode.viewport";
-        scroll.content.setStyleInline(self.cx.allocator, .{ .width = .fill(), .direction = .column, .gap = 2 });
-        try popup.body.appendChild(self.cx.allocator, scroll.container);
-        const swarm_mode = @import("../ai/swarm_mode.zig");
-        for ([_]swarm_mode.Mode{ .auto, .swarm, .boost }, 0..) |mode, index| {
-            const name = swarm_mode.modeLabel(mode);
-            self.mode_styles[index] = try self.scope.createSignal(ui.BoxStyle, S.executionOption(false));
-            const choice = try self.scope.createState(Choice, .{ .view = self, .kind = .mode, .action = .{ .swarm_mode = mode } });
-            const button = try ui.widgets.Button(.{ .variant = .ghost, .a11y_label = name, .base_style = self.mode_styles[index], .hover_style = self.hover_style, .on_click = self.cx.on(Choice, choice, Choice.choose) }).mount(self.scope, self.cx);
-            prepareCustomButton(button, .start, self.cx.allocator);
-            button.meta.ownership.meta.test_id = switch (mode) {
-                .auto => "ai.mode.auto",
-                .swarm => "ai.mode.swarm",
-                .boost => "ai.mode.boost",
-            };
-            self.mode_rows[index] = button;
-            self.mode_glyphs[index] = try ui.iconTint(self.cx, ui.icons.get(swarm_mode.modeIcon(mode)).?, S.theme.current().fg_2, S.icon(14));
-            try button.appendChild(self.cx.allocator, self.mode_glyphs[index]);
-            _ = try self.label(button, name, S.text(11.5, 400, 18, false), S.flexibleLabel(18));
-            _ = try self.label(button, switch (mode) {
-                .auto => "按任务自动判断",
-                .swarm => "并行协作",
-                .boost => "实现、复审、修复",
-            }, S.text(10, 400, 16, false), S.flexibleLabel(16));
-            self.mode_checks[index] = try ui.iconTint(self.cx, ui.icons.get("check").?, S.theme.current().accent_ink, S.icon(14));
-            try button.appendChild(self.cx.allocator, self.mode_checks[index]);
-            try scroll.content.appendChild(self.cx.allocator, button);
-        }
     }
     fn retentionChanged(self: *View, value: ?[]const u8) void {
         const text = value orelse return;
@@ -923,29 +861,6 @@ pub const View = struct {
         }
         self.cx.requestRedraw();
     }
-    fn refreshMode(self: *View, mode: ?@import("../ai/swarm_mode.zig").Mode, editable: bool) !void {
-        const swarm = @import("../ai/swarm_mode.zig");
-        self.swarm_mode = mode orelse .auto;
-        self.mode_wrapper.setDisplay(if (mode != null and !self.interaction_active) .flex else .none);
-        self.disabled[6].set(!editable or mode == null);
-        if (self.disabled[6].peek()) self.close(.mode, false);
-        const name = swarm.modeLabel(self.swarm_mode);
-        try self.labels[6].?.setTextContent(self.cx.allocator, name);
-        try self.updateSelectorHint(6, "编排模式", name);
-        const colors = S.theme.current();
-        const ink = if (self.disabled[6].peek()) colors.fg_3 else colors.fg_2;
-        setAsset(self.icons[6], swarm.modeIcon(self.swarm_mode), 12, ink);
-        _ = self.mode_chevron.setTint(ink);
-        self.labels[6].?.setTextColor(ink);
-        for (self.mode_styles, 0..) |style, index| {
-            const active = index == @backingInt(self.swarm_mode);
-            style.set(S.executionOption(active));
-            _ = self.mode_glyphs[index].setTint(if (active) colors.accent_ink else colors.fg_2);
-            _ = self.mode_checks[index].setTint(colors.accent_ink);
-            self.mode_checks[index].setOpacityRaw(if (active) 1 else 0);
-            if (self.mode_rows[index].behavior.interaction.a11y) |*attrs| attrs.selected = active;
-        }
-    }
 
     /// Discovery changes the control revision, but the model picker can rebind
     /// to the new catalog at flush's safe point without closing under the user.
@@ -953,7 +868,7 @@ pub const View = struct {
         self.keep_model_popup_on_update = true;
     }
     pub fn dismiss(self: *View) void {
-        for (0..7) |index| self.close(@fromBackingInt(@intCast(index)), false);
+        for (0..6) |index| self.close(@fromBackingInt(@intCast(index)), false);
         self.focus_pending = null;
     }
     /// Interaction decisions replace all ordinary composer controls.
@@ -961,10 +876,9 @@ pub const View = struct {
         if (active and !self.interaction_active) self.dismiss();
         self.interaction_active = active;
         self.trailing.setDisplay(if (active) .none else .flex);
-        self.mode_wrapper.setDisplay(if (active or self.source == null or self.source.?.value.swarm_mode == null) .none else .flex);
         for (self.buttons, self.selector_wrappers, 0..) |button, wrapper, index| {
             button.setDisplay(if (active or index == 3) .none else .flex);
-            if (index != 6) if (wrapper) |node| node.setDisplay(if (active) .none else .flex);
+            if (wrapper) |node| node.setDisplay(if (active) .none else .flex);
         }
         self.ordinary_spacer.setDisplay(if (active) .none else .flex);
     }
@@ -995,11 +909,9 @@ pub const View = struct {
                 if (!old.value.owner.eql(next.value.owner) or old.value.revision != next.value.revision) {
                     const same_owner = old.value.owner.eql(next.value.owner);
                     const keep_model = self.keep_model_popup_on_update and same_owner and self.popups[@backingInt(S.Kind.model)].widget.open.?.peek();
-                    const keep_mode = same_owner and next.value.swarm_mode != null and next.value.editable and self.popups[@backingInt(S.Kind.mode)].widget.open.?.peek();
                     self.dismiss();
-                    for ([_]S.Kind{ .model, .mode }, [_]bool{ keep_model, keep_mode }) |kind, keep| {
-                        if (!keep) continue;
-                        const popup = &self.popups[@backingInt(kind)];
+                    if (keep_model) {
+                        const popup = &self.popups[@backingInt(S.Kind.model)];
                         popup.widget.open.?.set(true);
                         popup.capture = .{ .owner = next.value.owner, .revision = next.value.revision, .inventory_conversation_id = next.value.inventory_conversation_id, .workspace = next.value.workspace };
                     }
@@ -1034,7 +946,7 @@ pub const View = struct {
         }
         self.colors = colors;
         if (controls_changed or themed or self.popup_layout_dirty or !std.meta.eql(self.viewport, self.cx.viewport)) {
-            for (0..7) |index| {
+            for (0..6) |index| {
                 const kind: S.Kind = @fromBackingInt(@intCast(index));
                 var style = S.panel(kind, self.cx.viewport);
                 if (kind == .attachment and self.source != null and self.source.?.value.workspace != null) {
@@ -1163,7 +1075,6 @@ pub const View = struct {
         if (!source.editable and action != .revoke_inventory) return;
         if (action == .permission and action.permission == .auto and !source.allow_auto_permission) return;
         switch (action) {
-            .swarm_mode => {},
             .revoke_inventory => |conversation_id| {
                 if (!source.inventory_authorized or source.inventory_conversation_id == null or !source.inventory_conversation_id.?.eql(conversation_id)) return;
                 if (self.pending) |pending| if (!pending.value.inventory_authorized or pending.value.inventory_conversation_id == null or !pending.value.inventory_conversation_id.?.eql(conversation_id)) return;
@@ -1373,7 +1284,7 @@ pub const View = struct {
         if (self.disabled[4].peek()) self.close(.usage, false);
         if (self.disabled[5].peek()) self.close(.execution, false);
         self.hover_style.set(S.hover());
-        for (0..7) |index| {
+        for (0..6) |index| {
             // Palette and data refreshes keep the measured layout until the
             // text or available width actually changes its budget.
             var style = self.button_styles[index].peek();
@@ -1384,7 +1295,6 @@ pub const View = struct {
         }
         for (self.chevrons) |icon_node| _ = icon_node.setTint(colors.fg_2);
         try self.refreshExecution(source);
-        try self.refreshMode(if (source) |value| value.swarm_mode else null, editable);
         const permission = if (source) |value| permissionLabel(value.permission) else "执行权限";
         try self.labels[1].?.setTextContent(self.cx.allocator, permission);
         if (source == null) self.selector_hints[1].?.set(permission) else try self.updateSelectorHint(1, "执行权限", permission);
@@ -1565,7 +1475,6 @@ pub const View = struct {
             .execution = execution_text,
             .usage = usage_text,
             .branded = self.model_brand.children.items.len != 0,
-            .mode_visible = self.source != null and self.source.?.value.swarm_mode != null,
         });
         self.model_truncated.set(model_width > plan.model_name);
         if (self.toolbar_layout) |previous| if (std.meta.eql(previous, plan)) return false;
@@ -1586,11 +1495,6 @@ pub const View = struct {
         self.labels[5].?.setStyleInline(cx.allocator, S.toolbarLabel(execution_text));
         const execution_children = self.buttons[5].children.items;
         execution_children[execution_children.len - 1].setDisplay(if (compact) .none else .flex);
-
-        self.button_styles[6].set(S.modeChip(compact));
-        self.buttons[6].setStyleInline(cx.allocator, .{ .justify = if (compact) .center else .start });
-        self.labels[6].?.setDisplay(if (compact) .none else .flex);
-        self.mode_chevron.setDisplay(if (compact) .none else .flex);
 
         self.button_styles[2].set(S.chip(plan.modelWidth(), 8));
         self.model_brand.setDisplay(if (plan.show_brand) .flex else .none);
@@ -1668,7 +1572,6 @@ pub const View = struct {
                 .effort => self.slider.wrapper,
                 .attachment => if (firstEnabled(self.attachment_disabled)) |index| self.attachment_rows[index] else self.workspace_row,
                 .usage => self.buttons[4],
-                .mode => self.mode_rows[@backingInt(self.swarm_mode)],
                 .execution => self.execution_rows[if (self.source) |source| @as(usize, @intCast(@backingInt(source.value.execution_mode_override orelse source.value.global_execution_mode))) else 0],
             };
             self.cx.setFocus(node);
@@ -1769,7 +1672,7 @@ fn controlsEql(first: Projection, second: Projection) bool {
     return projectionEql(one, two);
 }
 fn projectionEql(first: Projection, second: Projection) bool {
-    return first.owner.eql(second.owner) and first.revision == second.revision and first.config_hash == second.config_hash and optionalKeyEql(first.current, second.current) and first.model_selection_required == second.model_selection_required and first.default_model_status == second.default_model_status and first.permission == second.permission and first.allow_auto_permission == second.allow_auto_permission and first.global_execution_mode == second.global_execution_mode and first.global_session_retention == second.global_session_retention and first.execution_mode_override == second.execution_mode_override and first.session_retention_override == second.session_retention_override and first.effort == second.effort and first.thinking == second.thinking and std.meta.eql(first.attachments, second.attachments) and WorkspaceTicket.same(first.workspace, second.workspace) and first.editable == second.editable and first.swarm_mode == second.swarm_mode and first.inventory_authorized == second.inventory_authorized and std.meta.eql(first.inventory_conversation_id, second.inventory_conversation_id) and usageEql(first.usage, second.usage);
+    return first.owner.eql(second.owner) and first.revision == second.revision and first.config_hash == second.config_hash and optionalKeyEql(first.current, second.current) and first.model_selection_required == second.model_selection_required and first.default_model_status == second.default_model_status and first.permission == second.permission and first.allow_auto_permission == second.allow_auto_permission and first.global_execution_mode == second.global_execution_mode and first.global_session_retention == second.global_session_retention and first.execution_mode_override == second.execution_mode_override and first.session_retention_override == second.session_retention_override and first.effort == second.effort and first.thinking == second.thinking and std.meta.eql(first.attachments, second.attachments) and WorkspaceTicket.same(first.workspace, second.workspace) and first.editable == second.editable and first.inventory_authorized == second.inventory_authorized and std.meta.eql(first.inventory_conversation_id, second.inventory_conversation_id) and usageEql(first.usage, second.usage);
 }
 fn usageEql(first: ?Usage, second: ?Usage) bool {
     const one = first orelse return second == null;
