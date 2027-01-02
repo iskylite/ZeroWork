@@ -96,6 +96,7 @@ test {
     _ = @import("ai/host_terminal_queries.zig");
     _ = @import("ai/batch_output.zig");
     _ = @import("host_terminal_queries_tests.zig");
+    _ = @import("mcp_server/tests.zig");
 }
 pub const plugin_content_context = @import("host/content_context.zig");
 pub const plugin_challenge_host = @import("host/challenge_host.zig");

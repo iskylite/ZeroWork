@@ -1,0 +1,147 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 980" width="1600" height="980" font-family="Inter, -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif">
+  <rect x="0" y="0" width="1600" height="980" fill="#ECEFE9"/>
+
+  <!-- Panel 1: 偏好设置 → MCP 服务 -->
+  <g transform="translate(36, 36)">
+    <rect width="920" height="908" rx="16" fill="#F0F4EB" stroke="#D7DDD0" stroke-width="1"/>
+    <!-- Left Sidebar -->
+    <rect x="0" y="0" width="212" height="908" rx="16" fill="#E8EDE3"/>
+    <rect x="196" y="0" width="16" height="908" fill="#E8EDE3"/>
+    <line x1="212" y1="0" x2="212" y2="908" stroke="#D7DDD0" stroke-width="1"/>
+    <circle cx="24" cy="24" r="6" fill="#FF5F57"/>
+    <circle cx="44" cy="24" r="6" fill="#FEBC2E"/>
+    <circle cx="64" cy="24" r="6" fill="#28C840"/>
+    <rect x="16" y="52" width="180" height="30" rx="8" fill="#E1E7D9"/>
+    <text x="30" y="72" font-size="12" fill="#7B8577">搜索设置…</text>
+    <text x="48" y="114" font-size="12.5" fill="#546050">通用</text>
+    <text x="48" y="144" font-size="12.5" fill="#546050">界面</text>
+    <text x="48" y="174" font-size="12.5" fill="#546050">主题</text>
+    <text x="48" y="204" font-size="12.5" fill="#546050">终端</text>
+    <text x="48" y="234" font-size="12.5" fill="#546050">笔记</text>
+    <text x="48" y="264" font-size="12.5" fill="#546050">快捷键</text>
+    <text x="48" y="302" font-size="12.5" fill="#546050">SSH 与网络</text>
+    <text x="48" y="332" font-size="12.5" fill="#546050">文件传输</text>
+    <text x="48" y="370" font-size="12.5" fill="#546050">AI 模型</text>
+    <text x="48" y="400" font-size="12.5" fill="#546050">AI 助手</text>
+    <text x="48" y="430" font-size="12.5" fill="#546050">AI 编排</text>
+    <text x="48" y="460" font-size="12.5" fill="#546050">技能与 MCP</text>
+    <rect x="12" y="472" width="188" height="30" rx="8" fill="#DCE9D5"/>
+    <rect x="20" y="477" width="20" height="20" rx="5.5" fill="#0D9488"/>
+    <text x="48" y="492" font-size="12.5" font-weight="600" fill="#1F291E">MCP 服务</text>
+    <text x="48" y="530" font-size="12.5" fill="#546050">协议插件</text>
+    <text x="48" y="568" font-size="12.5" fill="#546050">通知</text>
+    <text x="48" y="598" font-size="12.5" fill="#546050">数据与日志</text>
+
+    <!-- Header -->
+    <text x="240" y="36" font-size="15" font-weight="600" fill="#1F291E">MCP 服务</text>
+    <line x1="212" y1="52" x2="920" y2="52" stroke="#D7DDD0" stroke-width="1"/>
+
+    <!-- Card 1: 服务与连接 -->
+    <text x="244" y="84" font-size="12.5" font-weight="600" fill="#1F291E">服务与连接</text>
+    <text x="720" y="84" font-size="11.5" fill="#3E7B27">运行中 · 127.0.0.1:19680 · 2 个连接</text>
+    <rect x="236" y="94" width="656" height="284" rx="12" fill="#FAFDF7" stroke="#D7DDD0" stroke-width="1"/>
+    <text x="256" y="126" font-size="13" font-weight="500" fill="#1F291E">启用对外 MCP 服务</text>
+    <rect x="832" y="110" width="40" height="22" rx="11" fill="#3E7B27"/>
+    <circle cx="861" cy="121" r="8" fill="#FFFFFF"/>
+    <line x1="256" y1="142" x2="872" y2="142" stroke="#E1E7D9"/>
+    <text x="256" y="170" font-size="13" fill="#1F291E">监听地址</text>
+    <text x="720" y="170" font-size="12.5" fill="#546050">127.0.0.1（固定回环）</text>
+    <line x1="256" y1="186" x2="872" y2="186" stroke="#E1E7D9"/>
+    <text x="256" y="214" font-size="13" fill="#1F291E">协议端点</text>
+    <text x="692" y="214" font-size="12.5" fill="#546050">POST / GET / DELETE /mcp</text>
+    <line x1="256" y1="230" x2="872" y2="230" stroke="#E1E7D9"/>
+    <text x="256" y="258" font-size="13" fill="#1F291E">监听端口</text>
+    <rect x="782" y="240" width="90" height="26" rx="6" fill="#FFFFFF" stroke="#CCD3C5"/>
+    <text x="806" y="258" font-size="12.5" fill="#1F291E">19680</text>
+    <line x1="256" y1="276" x2="872" y2="276" stroke="#E1E7D9"/>
+    <text x="256" y="304" font-size="13" fill="#1F291E">访问令牌与客户端配置</text>
+    <rect x="576" y="286" width="92" height="26" rx="13" fill="#E6EBE0"/>
+    <text x="593" y="304" font-size="11.5" fill="#1F291E">复制 Token</text>
+    <rect x="676" y="286" width="84" height="26" rx="13" fill="#E6EBE0"/>
+    <text x="695" y="304" font-size="11.5" fill="#1F291E">重新生成</text>
+    <rect x="768" y="286" width="104" height="26" rx="13" fill="#3E7B27"/>
+    <text x="795" y="304" font-size="11.5" fill="#FFFFFF">复制配置</text>
+    <line x1="256" y1="322" x2="872" y2="322" stroke="#E1E7D9"/>
+    <text x="256" y="352" font-size="13" fill="#1F291E">急停控制</text>
+    <rect x="668" y="334" width="92" height="26" rx="13" fill="#EFE5D3"/>
+    <text x="691" y="352" font-size="11.5" fill="#B56812">暂停接收</text>
+    <rect x="768" y="334" width="104" height="26" rx="13" fill="#FDECEB"/>
+    <text x="795" y="352" font-size="11.5" fill="#A8352A">断开全部</text>
+
+    <!-- Card 2: 能力模块 -->
+    <text x="244" y="408" font-size="12.5" font-weight="600" fill="#1F291E">能力模块</text>
+    <rect x="236" y="418" width="656" height="214" rx="12" fill="#FAFDF7" stroke="#D7DDD0" stroke-width="1"/>
+    <text x="256" y="448" font-size="13" fill="#1F291E">主机目录与会话查看</text>
+    <rect x="832" y="432" width="40" height="22" rx="11" fill="#3E7B27"/><circle cx="861" cy="443" r="8" fill="#FFFFFF"/>
+    <line x1="256" y1="464" x2="872" y2="464" stroke="#E1E7D9"/>
+    <text x="256" y="492" font-size="13" fill="#1F291E">允许打开本机终端</text>
+    <rect x="832" y="476" width="40" height="22" rx="11" fill="#CCD3C5"/><circle cx="843" cy="487" r="8" fill="#FFFFFF"/>
+    <line x1="256" y1="508" x2="872" y2="508" stroke="#E1E7D9"/>
+    <text x="256" y="536" font-size="13" fill="#1F291E">批处理执行与交互式终端会话</text>
+    <rect x="832" y="520" width="40" height="22" rx="11" fill="#3E7B27"/><circle cx="861" cy="531" r="8" fill="#FFFFFF"/>
+    <line x1="256" y1="552" x2="872" y2="552" stroke="#E1E7D9"/>
+    <text x="256" y="580" font-size="13" fill="#1F291E">笔记读写与大变动前自动备份</text>
+    <text x="720" y="580" font-size="12" fill="#546050">≥ 25% 或 ≥ 2048 B</text>
+    <line x1="256" y1="596" x2="872" y2="596" stroke="#E1E7D9"/>
+    <text x="256" y="618" font-size="13" fill="#1F291E">KVM 画面观察与键鼠交互</text>
+    <rect x="832" y="602" width="40" height="22" rx="11" fill="#3E7B27"/><circle cx="861" cy="613" r="8" fill="#FFFFFF"/>
+
+    <!-- Card 3: 审批与审计 -->
+    <text x="244" y="662" font-size="12.5" font-weight="600" fill="#1F291E">审批、回收与审计日志</text>
+    <rect x="236" y="672" width="656" height="196" rx="12" fill="#FAFDF7" stroke="#D7DDD0" stroke-width="1"/>
+    <text x="256" y="704" font-size="13" fill="#1F291E">审批策略</text>
+    <rect x="612" y="686" width="260" height="28" rx="8" fill="#E6EBE0"/>
+    <rect x="615" y="689" width="84" height="22" rx="6" fill="#FFFFFF"/>
+    <text x="626" y="705" font-size="11.5" font-weight="600" fill="#1F291E">确认后执行</text>
+    <text x="716" y="705" font-size="11.5" fill="#546050">自动放行</text>
+    <text x="802" y="705" font-size="11.5" fill="#546050">全局只读</text>
+    <line x1="256" y1="726" x2="872" y2="726" stroke="#E1E7D9"/>
+    <text x="256" y="756" font-size="13" fill="#1F291E">自建会话回收策略</text>
+    <text x="772" y="756" font-size="12.5" fill="#546050">闲置 30 分钟关闭</text>
+    <line x1="256" y1="774" x2="872" y2="774" stroke="#E1E7D9"/>
+    <text x="256" y="804" font-size="12.5" fill="#1F291E">host.notes_update</text>
+    <text x="480" y="804" font-size="11.5" fill="#546050">cursor · 运维手册 · 已批准 · 14ms</text>
+    <line x1="256" y1="822" x2="872" y2="822" stroke="#E1E7D9"/>
+    <text x="256" y="850" font-size="12.5" fill="#1F291E">run_command</text>
+    <text x="480" y="850" font-size="11.5" fill="#546050">claude-code · 2 台主机 · 已批准 · 286ms</text>
+  </g>
+
+  <!-- Panel 2: 外部 MCP 操作确认弹窗 -->
+  <g transform="translate(996, 36)">
+    <rect width="568" height="390" rx="15" fill="#F8FBF5" stroke="#D7DDD0" stroke-width="1"/>
+    <text x="24" y="42" font-size="15" font-weight="600" fill="#1F291E">外部 MCP 操作确认</text>
+    <text x="408" y="42" font-size="11.5" fill="#546050">待审批 2 · 剩余 54s</text>
+    <rect x="24" y="64" width="520" height="236" rx="10" fill="#EEF2E9" stroke="#D7DDD0"/>
+    <text x="42" y="96" font-size="12.5" font-weight="500" fill="#1F291E">来源：claude-code</text>
+    <text x="42" y="128" font-size="12.5" fill="#1F291E">工具：run_command</text>
+    <text x="42" y="160" font-size="12.5" fill="#546050">目标：prod-web-01, prod-web-02</text>
+    <text x="42" y="198" font-size="12" fill="#546050">{"session_ids":[1,2],"command":"systemctl status nginx"}</text>
+    <text x="42" y="230" font-size="12" fill="#7B8577">敏感字段已自动脱敏。</text>
+    <rect x="24" y="324" width="126" height="34" rx="17" fill="#FDECEB"/>
+    <text x="44" y="346" font-size="12.5" fill="#A8352A">断开全部 MCP</text>
+    <rect x="352" y="324" width="84" height="34" rx="17" fill="#E6EBE0"/>
+    <text x="380" y="346" font-size="12.5" fill="#1F291E">拒绝</text>
+    <rect x="446" y="324" width="98" height="34" rx="17" fill="#3E7B27"/>
+    <text x="469" y="346" font-size="12.5" font-weight="600" fill="#FFFFFF">批准执行</text>
+  </g>
+
+  <!-- Panel 3: 状态栏 MCP 徽标与急停浮层 -->
+  <g transform="translate(996, 466)">
+    <rect width="568" height="240" rx="15" fill="#F8FBF5" stroke="#D7DDD0" stroke-width="1"/>
+    <rect x="24" y="24" width="142" height="28" rx="14" fill="#DCE9D5"/>
+    <circle cx="40" cy="38" r="4" fill="#3E7B27"/>
+    <text x="52" y="43" font-size="12" font-weight="600" fill="#1F291E">MCP :19680 · 2</text>
+    <rect x="184" y="24" width="128" height="28" rx="14" fill="#EFE5D3"/>
+    <circle cx="200" cy="38" r="4" fill="#B56812"/>
+    <text x="212" y="43" font-size="12" font-weight="600" fill="#B56812">MCP · 1 待审批</text>
+    <rect x="24" y="76" width="320" height="136" rx="12" fill="#FFFFFF" stroke="#D7DDD0"/>
+    <text x="42" y="108" font-size="13" font-weight="600" fill="#1F291E">对外 MCP 服务运行中</text>
+    <text x="42" y="132" font-size="12" fill="#546050">http://127.0.0.1:19680/mcp</text>
+    <rect x="42" y="158" width="84" height="30" rx="15" fill="#EFE5D3"/>
+    <text x="59" y="178" font-size="12" fill="#B56812">暂停接收</text>
+    <rect x="136" y="158" width="88" height="30" rx="15" fill="#FDECEB"/>
+    <text x="155" y="178" font-size="12" fill="#A8352A">断开全部</text>
+    <rect x="234" y="158" width="90" height="30" rx="15" fill="#E6EBE0"/>
+    <text x="255" y="178" font-size="12" fill="#1F291E">打开设置</text>
+  </g>
+</svg>

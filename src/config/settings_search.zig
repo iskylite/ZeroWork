@@ -16,6 +16,7 @@ pub const page_terms = [_][]const u8{
     "AI 助手 助手行为 权限 确认 执行 自动执行 完全控制 permission_mode 运行方式 批处理 交互式 自行判断 每次询问 空闲后关闭 保留任务会话 execution_mode session_retention 默认服务提供方 错误提示 error_hint default_provider 步骤默认显示 聚合 折叠 展开 step_display 对话 跟进行为 排队 引导 follow_up_mode queue steer 交互式批处理回退 interactive_batch_fallback 上下文 隐藏连接身份 来源 脱敏 隐私 IP 主机 用户 redact_ip 附件 图片 本地 文本 文件 引用 attachment",
     "AI 编排 子 Agent 默认上下文 独立 继承 复用策略 每次新建 优先复用 模型决定 预算 并发 上限 child_context_mode child_reuse_policy child_max_active child_request_concurrency model_slots 子任务 停滞 催父 阈值 swarm_stall_minutes swarm_stall_parent_minutes 角色模板 推理强度",
     "技能与 MCP 本地技能 技能 SKILL MCP 服务 工具 导入 stdio HTTP 环境变量 请求头",
+    "MCP 服务 对外 MCP Streamable HTTP 127.0.0.1 端口 访问令牌 Bearer Token 审批 急停 审计日志 批处理 交互终端 KVM 笔记 版本 自动备份 enabled port approval_mode approval_timeout_sec allow_host_catalog allow_session_use allow_local_terminal allow_borrowed_session_write allow_batch_exec allow_interactive_terminal allow_remote_files allow_transfers allow_notes_read allow_notes_write note_auto_backup_ratio note_auto_backup_bytes allow_kvm_read allow_kvm_input session_retention idle_close_minutes max_concurrent_sessions max_kvm_screenshot_width max_kvm_screenshot_height audit_log_enabled",
     "协议 插件 Local zsh SSH SFTP 浏览器 Web 标签页 后台 自动休眠 background_hibernation 已内置 随应用提供 权限 版本",
     "应用内通知 通知 弹出位置 通知位置 position 左上 顶部居中 右上 左下 底部居中 右下 事件提醒 传输完成 断线 重连 AI 助手 回合 结束 终端 Bell 声音 transfer_done reconnect ai_ready bell 注意标记 勿扰 非活跃 后台 标签 图标 跳动 圆点 时段 tab_dot quiet_hours",
     "数据 日志 位置 凭据 钥匙串 本地 配置目录 明文 600 config_dir cache_dir logs_dir 会话记录 缓冲 上限 快照 间隔 保留 天数 导出格式 ring_mb checkpoint_sec retention_days export_format 导出 清理 清空 删除 会话 诊断 笔记 备份 迁移 export clear backup",
@@ -34,6 +35,6 @@ pub fn pageMatches(query: []const u8, page: usize) bool {
 pub fn firstPage(query: []const u8) ?usize {
     // Scalar settings take precedence over shortcut rows mentioning the same
     // action, e.g. “重连” opens the four SSH fields before its key binding.
-    for ([_]usize{ 0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 5 }) |index| if (matches(query, page_terms[index])) return index;
+    for ([_]usize{ 0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 5 }) |index| if (matches(query, page_terms[index])) return index;
     return null;
 }

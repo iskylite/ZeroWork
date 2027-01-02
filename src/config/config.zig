@@ -40,6 +40,7 @@ pub const Config = struct {
     notify: Notify = .{},
     updates: Updates = .{},
     notes: Notes = .{},
+    mcp_server: McpServer = .{},
     keys: keybindings.Map = .{},
     plugin_preferences: []const PluginPreference = &.{},
     unknown_fields: []const UnknownField = &.{},
@@ -335,6 +336,18 @@ pub const Config = struct {
         try writer.print("\ncode_font_size = {d}\npage_width = \"{s}\"\npage_width_px = {d}\nheading_numbering = {}\ntoc_mode = \"{s}\"\ncode_wrap = {}\ndefault_mode = \"{s}\"\n", .{ self.notes.code_font_size, @tagName(self.notes.page_width), self.notes.page_width_px, self.notes.heading_numbering, @tagName(self.notes.toc_mode), self.notes.code_wrap, @tagName(self.notes.default_mode) });
         try self.writeUnknown(&writer, .notes, null, null, null);
         try writer.writeByte('\n');
+        const mcp = self.mcp_server;
+        try writer.print(
+            "[mcp_server]\nenabled = {}\nport = {d}\napproval_mode = \"{s}\"\napproval_timeout_sec = {d}\nallow_host_catalog = {}\nallow_session_use = {}\nallow_local_terminal = {}\nallow_borrowed_session_write = {}\nallow_batch_exec = {}\nallow_interactive_terminal = {}\nallow_remote_files = {}\nallow_transfers = {}\nallow_notes_read = {}\nallow_notes_write = {}\nnote_auto_backup_ratio = {d:.2}\nnote_auto_backup_bytes = {d}\nallow_kvm_read = {}\nallow_kvm_input = {}\nsession_retention = \"{s}\"\nidle_close_minutes = {d}\nmax_concurrent_sessions = {d}\nmax_kvm_screenshot_width = {d}\nmax_kvm_screenshot_height = {d}\naudit_log_enabled = {}\n",
+            .{ mcp.enabled, mcp.port, @tagName(mcp.approval_mode), mcp.approval_timeout_sec, mcp.allow_host_catalog, mcp.allow_session_use, mcp.allow_local_terminal, mcp.allow_borrowed_session_write, mcp.allow_batch_exec, mcp.allow_interactive_terminal, mcp.allow_remote_files, mcp.allow_transfers, mcp.allow_notes_read, mcp.allow_notes_write, mcp.note_auto_backup_ratio, mcp.note_auto_backup_bytes, mcp.allow_kvm_read, mcp.allow_kvm_input, @tagName(mcp.session_retention), mcp.idle_close_minutes, mcp.max_concurrent_sessions, mcp.max_kvm_screenshot_width, mcp.max_kvm_screenshot_height, mcp.audit_log_enabled },
+        );
+        if (mcp.token_ref) |token_ref| {
+            try writer.writeAll("token_ref = ");
+            try std.json.Stringify.value(token_ref, .{}, &writer);
+            try writer.writeByte('\n');
+        }
+        try self.writeUnknown(&writer, .mcp_server, null, null, null);
+        try writer.writeByte('\n');
         try writer.print("[completion]\nenabled = {}\n", .{self.completion.enabled});
         try self.writeUnknown(&writer, .completion, null, null, null);
         try writer.writeByte('\n');
@@ -621,6 +634,60 @@ pub const Config = struct {
             .notes => {
                 if (eq(key, "font_family")) self.notes.font_family = try parseOwnedString(allocator, value) else if (eq(key, "font_size")) self.notes.font_size = try parseInt(u8, value) else if (eq(key, "line_height")) self.notes.line_height = try parseFloat(value) else if (eq(key, "code_font_sync_terminal")) self.notes.code_font_sync_terminal = try parseBool(value) else if (eq(key, "code_font_family")) self.notes.code_font_family = try parseOwnedString(allocator, value) else if (eq(key, "code_font_size")) self.notes.code_font_size = try parseInt(u8, value) else if (eq(key, "page_width")) self.notes.page_width = std.meta.stringToEnum(NotesPageWidth, try parseString(value)) orelse return error.InvalidValue else if (eq(key, "page_width_px")) self.notes.page_width_px = try parseInt(u16, value) else if (eq(key, "heading_numbering")) self.notes.heading_numbering = try parseBool(value) else if (eq(key, "toc_mode")) self.notes.toc_mode = std.meta.stringToEnum(NotesTocMode, try parseString(value)) orelse return error.InvalidValue else if (eq(key, "code_wrap")) self.notes.code_wrap = try parseBool(value) else if (eq(key, "default_mode")) self.notes.default_mode = std.meta.stringToEnum(NotesDefaultMode, try parseString(value)) orelse return error.InvalidValue else return error.UnknownKey;
             },
+            .mcp_server => {
+                if (eq(key, "enabled")) {
+                    self.mcp_server.enabled = try parseBool(value);
+                } else if (eq(key, "port")) {
+                    self.mcp_server.port = try parseInt(u16, value);
+                } else if (eq(key, "approval_mode")) {
+                    self.mcp_server.approval_mode = std.meta.stringToEnum(McpApprovalMode, try parseString(value)) orelse return error.InvalidValue;
+                } else if (eq(key, "approval_timeout_sec")) {
+                    self.mcp_server.approval_timeout_sec = try parseInt(u32, value);
+                } else if (eq(key, "allow_host_catalog")) {
+                    self.mcp_server.allow_host_catalog = try parseBool(value);
+                } else if (eq(key, "allow_session_use")) {
+                    self.mcp_server.allow_session_use = try parseBool(value);
+                } else if (eq(key, "allow_local_terminal")) {
+                    self.mcp_server.allow_local_terminal = try parseBool(value);
+                } else if (eq(key, "allow_borrowed_session_write")) {
+                    self.mcp_server.allow_borrowed_session_write = try parseBool(value);
+                } else if (eq(key, "allow_batch_exec")) {
+                    self.mcp_server.allow_batch_exec = try parseBool(value);
+                } else if (eq(key, "allow_interactive_terminal")) {
+                    self.mcp_server.allow_interactive_terminal = try parseBool(value);
+                } else if (eq(key, "allow_remote_files")) {
+                    self.mcp_server.allow_remote_files = try parseBool(value);
+                } else if (eq(key, "allow_transfers")) {
+                    self.mcp_server.allow_transfers = try parseBool(value);
+                } else if (eq(key, "allow_notes_read")) {
+                    self.mcp_server.allow_notes_read = try parseBool(value);
+                } else if (eq(key, "allow_notes_write")) {
+                    self.mcp_server.allow_notes_write = try parseBool(value);
+                } else if (eq(key, "note_auto_backup_ratio")) {
+                    self.mcp_server.note_auto_backup_ratio = try parseFloat(value);
+                } else if (eq(key, "note_auto_backup_bytes")) {
+                    self.mcp_server.note_auto_backup_bytes = try parseInt(u32, value);
+                } else if (eq(key, "allow_kvm_read")) {
+                    self.mcp_server.allow_kvm_read = try parseBool(value);
+                } else if (eq(key, "allow_kvm_input")) {
+                    self.mcp_server.allow_kvm_input = try parseBool(value);
+                } else if (eq(key, "session_retention")) {
+                    self.mcp_server.session_retention = std.meta.stringToEnum(McpSessionRetention, try parseString(value)) orelse return error.InvalidValue;
+                } else if (eq(key, "idle_close_minutes")) {
+                    self.mcp_server.idle_close_minutes = try parseInt(u32, value);
+                } else if (eq(key, "max_concurrent_sessions")) {
+                    self.mcp_server.max_concurrent_sessions = try parseInt(u32, value);
+                } else if (eq(key, "max_kvm_screenshot_width")) {
+                    self.mcp_server.max_kvm_screenshot_width = try parseInt(u32, value);
+                } else if (eq(key, "max_kvm_screenshot_height")) {
+                    self.mcp_server.max_kvm_screenshot_height = try parseInt(u32, value);
+                } else if (eq(key, "audit_log_enabled")) {
+                    self.mcp_server.audit_log_enabled = try parseBool(value);
+                } else if (eq(key, "token_ref")) {
+                    const parsed_ref = try parseOwnedString(allocator, value);
+                    self.mcp_server.token_ref = if (parsed_ref.len == 0) null else parsed_ref;
+                } else return error.UnknownKey;
+            },
             .notify => {
                 if (eq(key, "transfer_done")) self.notify.transfer_done = try parseBool(value) else if (eq(key, "reconnect")) self.notify.reconnect = try parseBool(value) else if (eq(key, "ai_ready")) self.notify.ai_ready = try parseBool(value) else if (eq(key, "bell")) self.notify.bell = try parseBool(value) else if (eq(key, "tab_dot")) self.notify.tab_dot = try parseBool(value) else if (eq(key, "quiet_hours")) self.notify.quiet_hours = try parseString(value) else if (eq(key, "position")) self.notify.position = std.meta.stringToEnum(NotificationPosition, try parseString(value)) orelse return error.InvalidValue else return error.UnknownKey;
             },
@@ -744,6 +811,16 @@ pub const Config = struct {
         if (!std.math.isFinite(self.notes.line_height) or self.notes.line_height < 1.4 or self.notes.line_height > 2.2) return error.OutOfRange;
         if (self.notes.code_font_size < 11 or self.notes.code_font_size > 20) return error.OutOfRange;
         if (self.notes.page_width_px < 600 or self.notes.page_width_px > 1600) return error.OutOfRange;
+        if (self.mcp_server.approval_timeout_sec < 5 or self.mcp_server.approval_timeout_sec > 600) return error.OutOfRange;
+        if (!std.math.isFinite(self.mcp_server.note_auto_backup_ratio) or self.mcp_server.note_auto_backup_ratio < 0.01 or self.mcp_server.note_auto_backup_ratio > 1.0) return error.OutOfRange;
+        if (self.mcp_server.note_auto_backup_bytes < 64 or self.mcp_server.note_auto_backup_bytes > 1048576) return error.OutOfRange;
+        if (self.mcp_server.idle_close_minutes < 1 or self.mcp_server.idle_close_minutes > 1440) return error.OutOfRange;
+        if (self.mcp_server.max_concurrent_sessions < 1 or self.mcp_server.max_concurrent_sessions > 32) return error.OutOfRange;
+        if (self.mcp_server.max_kvm_screenshot_width < 320 or self.mcp_server.max_kvm_screenshot_width > 3840) return error.OutOfRange;
+        if (self.mcp_server.max_kvm_screenshot_height < 240 or self.mcp_server.max_kvm_screenshot_height > 2160) return error.OutOfRange;
+        if (self.mcp_server.token_ref) |token_ref| {
+            if (!@import("credential_store.zig").validReference(token_ref)) return error.InvalidValue;
+        }
         if (self.transfer.window_chunks == 0 or self.transfer.chunk_kb == 0) return error.OutOfRange;
         if (self.ssh.reconnect_max > self.ssh.reconnect_backoff.len) return error.OutOfRange;
         if (self.log.ring_mb == 0 or self.log.checkpoint_sec == 0) return error.OutOfRange;
@@ -994,9 +1071,42 @@ pub fn validNotesFontFamily(value: []const u8) bool {
     return true;
 }
 
+pub const McpApprovalMode = enum { confirm, auto, readonly };
+pub const McpSessionRetention = enum { close_on_disconnect, idle_timeout, keep };
+
+/// External Streamable HTTP MCP server bound strictly to 127.0.0.1.
+/// No bind_host field exists by design; bearer token is stored in credential_store.
+pub const McpServer = struct {
+    enabled: bool = false,
+    port: u16 = 19680,
+    approval_mode: McpApprovalMode = .confirm,
+    approval_timeout_sec: u32 = 60,
+    allow_host_catalog: bool = true,
+    allow_session_use: bool = true,
+    allow_local_terminal: bool = false,
+    allow_borrowed_session_write: bool = false,
+    allow_batch_exec: bool = true,
+    allow_interactive_terminal: bool = true,
+    allow_remote_files: bool = true,
+    allow_transfers: bool = true,
+    allow_notes_read: bool = true,
+    allow_notes_write: bool = true,
+    note_auto_backup_ratio: f32 = 0.25,
+    note_auto_backup_bytes: u32 = 2048,
+    allow_kvm_read: bool = true,
+    allow_kvm_input: bool = true,
+    session_retention: McpSessionRetention = .idle_timeout,
+    idle_close_minutes: u32 = 30,
+    max_concurrent_sessions: u32 = 8,
+    max_kvm_screenshot_width: u32 = 1920,
+    max_kvm_screenshot_height: u32 = 1200,
+    audit_log_enabled: bool = true,
+    token_ref: ?[]const u8 = null,
+};
+
 pub const Notify = struct { transfer_done: bool = false, reconnect: bool = true, ai_ready: bool = false, bell: bool = false, tab_dot: bool = true, quiet_hours: []const u8 = "22:00-08:00", position: NotificationPosition = .top_right };
 
-const Section = enum { plugin_preferences, unknown, none, meta, ui, @"ui.materials", @"ui.materials.background", completion, transfer, ssh, ai, log, notify, updates, notes, keys };
+const Section = enum { plugin_preferences, unknown, none, meta, ui, @"ui.materials", @"ui.materials.background", completion, transfer, ssh, ai, log, notify, updates, notes, mcp_server, keys };
 
 /// Unknown assignment text borrows the input, just like ordinary parsed strings.
 pub const UnknownField = struct {
@@ -2052,4 +2162,52 @@ test "notes config defaults to wide width, round trips, validates, and preserves
     const reencoded = try with_unknown.format(&buffer);
     try std.testing.expect(std.mem.indexOf(u8, reencoded, "future_notes_flag = true") != null);
     try std.testing.expect(std.mem.indexOf(u8, reencoded, "page_width = \"narrow\"") != null);
+}
+
+test "mcp_server config round-trips cleanly and rejects bind_host and out-of-range fields" {
+    const defaults: Config = .{};
+    try std.testing.expect(!defaults.mcp_server.enabled);
+    try std.testing.expectEqual(@as(u16, 19680), defaults.mcp_server.port);
+    try std.testing.expectEqual(McpApprovalMode.confirm, defaults.mcp_server.approval_mode);
+    try std.testing.expect(!defaults.mcp_server.allow_local_terminal);
+    try std.testing.expect(!defaults.mcp_server.allow_borrowed_session_write);
+    try std.testing.expectEqual(McpSessionRetention.idle_timeout, defaults.mcp_server.session_retention);
+
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    var value: Config = .{};
+    value.mcp_server = .{
+        .enabled = true,
+        .port = 19700,
+        .approval_mode = .auto,
+        .approval_timeout_sec = 45,
+        .allow_local_terminal = true,
+        .allow_borrowed_session_write = false,
+        .note_auto_backup_ratio = 0.30,
+        .note_auto_backup_bytes = 4096,
+        .session_retention = .close_on_disconnect,
+        .idle_close_minutes = 15,
+        .max_concurrent_sessions = 4,
+        .max_kvm_screenshot_width = 1280,
+        .max_kvm_screenshot_height = 720,
+        .audit_log_enabled = false,
+    };
+    var buffer: [16384]u8 = undefined;
+    const encoded = try value.format(&buffer);
+    const parsed = try Config.parseWithAllocator(arena.allocator(), encoded);
+    try std.testing.expect(parsed.mcp_server.enabled);
+    try std.testing.expectEqual(@as(u16, 19700), parsed.mcp_server.port);
+    try std.testing.expectEqual(McpApprovalMode.auto, parsed.mcp_server.approval_mode);
+    try std.testing.expectEqual(@as(u32, 45), parsed.mcp_server.approval_timeout_sec);
+    try std.testing.expect(parsed.mcp_server.allow_local_terminal);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.30), parsed.mcp_server.note_auto_backup_ratio, 0.001);
+    try std.testing.expectEqual(@as(u32, 4096), parsed.mcp_server.note_auto_backup_bytes);
+    try std.testing.expectEqual(McpSessionRetention.close_on_disconnect, parsed.mcp_server.session_retention);
+    try std.testing.expectEqual(@as(u32, 4), parsed.mcp_server.max_concurrent_sessions);
+    try std.testing.expect(!parsed.mcp_server.audit_log_enabled);
+
+    try std.testing.expectError(error.UnknownKey, Config.parseWithAllocator(arena.allocator(), "[mcp_server]\nbind_host = \"0.0.0.0\"\n"));
+    try std.testing.expectError(error.OutOfRange, Config.parseWithAllocator(arena.allocator(), "[mcp_server]\napproval_timeout_sec = 2\n"));
+    try std.testing.expectError(error.OutOfRange, Config.parseWithAllocator(arena.allocator(), "[mcp_server]\nnote_auto_backup_ratio = 1.5\n"));
+    try std.testing.expectError(error.OutOfRange, Config.parseWithAllocator(arena.allocator(), "[mcp_server]\nmax_concurrent_sessions = 0\n"));
 }

@@ -1046,6 +1046,7 @@ pub const SettingsHost = struct {
     pub fn applyRuntimeSettings(self: *SettingsHost) void {
         if (!@import("../platform/app_icon.zig").apply(self.runtime.value.ui.icon_background)) self.refresh("无法更新 Dock 图标，请稍后重试");
         if (Deps.processState().notifications) |notifications| notifications.updatePolicy(self.runtime.value.notify) catch |err| self.refresh(@errorName(err));
+        if (Deps.processState().windows) |pw| pw.syncMcpServer();
         if (self.workspace) |workspace| {
             const setting = self.runtime.value.ui;
             Deps.applyCommandInfoSettings(workspace, setting.command_info);
@@ -1388,9 +1389,10 @@ pub const SettingsHost = struct {
             ui.icons.get("messages-square") orelse ui.icons.sparkles, // 9 AI 助手
             ui.icons.get("users") orelse ui.icons.sparkles, // 10 AI 编排
             ui.icons.get("layers") orelse ui.icons.sparkles, // 11 技能与 MCP
-            ui.icons.plug, // 12 协议插件
-            ui.icons.bell, // 13 通知
-            ui.icons.database, // 14 数据与日志
+            ui.icons.get("server") orelse ui.icons.network, // 12 MCP 服务
+            ui.icons.plug, // 13 协议插件
+            ui.icons.bell, // 14 通知
+            ui.icons.database, // 15 数据与日志
         };
         const test_ids = [_][]const u8{
             "settings.nav.general",
@@ -1405,11 +1407,12 @@ pub const SettingsHost = struct {
             "settings.nav.ai",
             "settings.nav.ai.children",
             "settings.nav.ai.context",
+            "settings.nav.mcp_server",
             "settings.nav.plugins",
             "settings.nav.notifications",
             "settings.nav.data",
         };
-        const group_breaks = [_]usize{ 1, 3, 6, 8, 12, 13 };
+        const group_breaks = [_]usize{ 1, 3, 6, 8, 13, 14 };
         for (settings_pages_mod.pages, 0..) |page, index| {
             for (group_breaks) |brk| if (index == brk) {
                 const spacer_node = try ui.box(self.cx, .{ .width = .fill(), .height = .{ .px = 10 }, .flex_shrink = 0, .hit_behavior = .pass_through }, .{});
@@ -1529,6 +1532,7 @@ pub const SettingsHost = struct {
             .update_snapshot = readUpdateSnapshot,
             .system_integration_snapshot = readSystemIntegrationSnapshot,
             .notes_backup_snapshot = readNotesBackupSnapshot,
+            .mcp_server_snapshot = readMcpServerSnapshot,
         });
         self.mounted_page = view;
         self.mounted_page_index = self.controller.model.page_index;
@@ -1890,6 +1894,12 @@ pub const SettingsHost = struct {
                 self.openSettingsPage(settings_pages_mod.notes_index);
                 return;
             },
+            .mcp_copy_token, .mcp_rotate_token, .mcp_copy_client_config, .mcp_disconnect_all, .mcp_toggle_pause, .mcp_clear_audit => {
+                self.handleMcpAction(action);
+                self.pending_rebuild = true;
+                self.cx.requestRedraw();
+                return;
+            },
         }
         if (action == .save) self.applyRuntimeSettings();
         self.pending_rebuild = true;
@@ -1923,6 +1933,24 @@ pub const SettingsHost = struct {
             .cli_path = cli orelse "",
             .feedback = fb,
         };
+    }
+
+    pub fn handleMcpAction(self: *SettingsHost, action: settings_content_view.Action) void {
+        const pw = Deps.processState().windows orelse {
+            self.setSystemFeedback("MCP 服务未就绪。");
+            return;
+        };
+        pw.performMcpSettingsAction(action, &self.system_integration_feedback, &self.system_integration_feedback_len);
+    }
+
+    pub fn readMcpServerSnapshot(raw: *anyopaque) settings_content_view.McpServerSnapshot {
+        const self: *SettingsHost = @ptrCast(@alignCast(raw));
+        const pw = Deps.processState().windows orelse return .{};
+        const fb: ?[]const u8 = if (self.system_integration_feedback_len != 0)
+            self.system_integration_feedback[0..self.system_integration_feedback_len]
+        else
+            null;
+        return pw.mcpServerSnapshot(fb);
     }
 
     fn notesPluginRef() ?*@import("../plugins/notes/plugin.zig").Plugin {

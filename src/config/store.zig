@@ -703,6 +703,7 @@ fn addConfigReferences(references: *plugin_credential_references.References, val
     if (value.unknown_fields.len != 0) references.deferCleanup();
     for (value.ai.providers[0..value.ai.provider_count]) |provider| if (provider.api_key_ref) |reference| try references.add(reference);
     for (value.ai.extensions.servers) |server| inline for (.{ "environment", "headers" }) |key| for (@field(server, key)) |entry| if (entry.secret_ref) |reference| try references.add(reference);
+    if (value.mcp_server.token_ref) |reference| try references.add(reference);
 }
 
 fn addHostFileReferences(io: std.Io, dir: std.Io.Dir, path: []const u8, references: *plugin_credential_references.References, provider: ?plugin_credential_references.Provider) !void {

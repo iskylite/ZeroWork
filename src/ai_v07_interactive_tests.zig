@@ -365,7 +365,7 @@ test "v0.7 §3.7 child_role_templates 配置持久化往返（Stored JSON）" {
     try std.testing.expectEqual(@import("ai/provider.zig").Effort.high, parsed.ai.child_role_templates[0].efforts[1].?);
     try std.testing.expectEqualStrings("group/deepseek-v4.1-flash-1017", parsed.ai.child_role_templates[1].models[3].?);
     // 格式化往返：写出再读回保持。
-    var buffer: [4096]u8 = undefined;
+    var buffer: [8192]u8 = undefined;
     const formatted = try parsed.format(&buffer);
     const reloaded = try C.Config.parseWithAllocator(aa, formatted);
     try std.testing.expectEqual(@as(usize, 2), reloaded.ai.child_role_templates.len);

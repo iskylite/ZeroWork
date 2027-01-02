@@ -54,6 +54,8 @@ fn nextValue(value: config.Config, entry: @TypeOf(schema.fields[0])) !values.Val
         .{ .section = "notes", .key = "page_width", .text = "standard" },
         .{ .section = "notes", .key = "toc_mode", .text = "pinned" },
         .{ .section = "notes", .key = "default_mode", .text = "source" },
+        .{ .section = "mcp_server", .key = "approval_mode", .text = "auto" },
+        .{ .section = "mcp_server", .key = "session_retention", .text = "close_on_disconnect" },
     };
     for (choices) |choice| if (std.mem.eql(u8, entry.section, choice.section) and std.mem.eql(u8, entry.key, choice.key)) return .{ .text = choice.text };
     std.debug.print("missing audit value for {s}.{s}\n", .{ entry.section, entry.key });

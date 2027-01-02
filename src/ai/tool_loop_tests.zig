@@ -385,7 +385,7 @@ test "notes new conversation retrieves committed context and old citations keep 
     var table = try tools.RequestTable.initWithHost(a, scope, &.{}, &.{}, authority, try notes.available(query, a, false));
     defer table.deinit();
     const wire = try tools.providerDefinitions(&table, table.arena.allocator());
-    try std.testing.expectEqual(@as(usize, 3), wire.len);
+    try std.testing.expectEqual(@as(usize, 5), wire.len);
     try std.testing.expect(table.lookup("host__notes_uread_uimage") == null);
     const list_name = table.lookup("host__notes_ulist").?.provider_name;
     const list_root = try std.json.Stringify.valueAlloc(scratch, .{ .library_id = note.library_id }, .{});

@@ -31,6 +31,15 @@ const ProcessWindows = struct {
     font_system: ?@FieldType(App, "font_manager") = null,
     scratchpad: ?*@import("plugins/notes/scratchpad_controller.zig").ScratchpadController = null,
     notes_plugin: ?*@import("plugins/notes/plugin.zig").Plugin = null,
+    mcp_manager: ?*@import("mcp_server/server.zig").Manager = null,
+    mcp_bridge: ?*@import("mcp_server/host_bridge.zig").HostBridge = null,
+    mcp_approval_view: ?*@import("ui/mcp_approval_dialog.zig").View = null,
+    mcp_token_cache: [128]u8 = @splat(0),
+    mcp_token_cache_len: usize = 0,
+    mcp_audit_buf: [12]@import("mcp_server/audit.zig").Entry = @splat(.{}),
+    mcp_audit_items: [12]@import("config/settings_content_view.zig").McpAuditItemSnapshot = @splat(.{}),
+    mcp_next_reap_ms: i64 = 0,
+    mcp_running_port: u16 = 0,
     pending: std.ArrayList(PendingWindow) = .empty,
     pending_transfers: std.ArrayList(PendingTransfer) = .empty,
     active_drag: ?ActiveCrossWindowDrag = null,
@@ -61,6 +70,310 @@ const ProcessWindows = struct {
         group_id: ?u32,
         hovered_window_number: u32 = 0,
     };
+
+    fn mcpAppProvider(raw: *anyopaque) ?*application_host_mod.ApplicationHost {
+        const self: *ProcessWindows = @ptrCast(@alignCast(raw));
+        const app = self.primary orelse return null;
+        const root = app.cx.root orelse return null;
+        const nav: *AppNavHost = @ptrCast(@alignCast(root.behavior.events.capture_context orelse return null));
+        return nav.application_host;
+    }
+
+    fn mcpRosterProvider(raw: *anyopaque) ?*@import("ui/group_model.zig").Roster {
+        const self: *ProcessWindows = @ptrCast(@alignCast(raw));
+        const app = self.primary orelse return null;
+        const root = app.cx.root orelse return null;
+        const nav: *AppNavHost = @ptrCast(@alignCast(root.behavior.events.capture_context orelse return null));
+        return &nav.roster;
+    }
+
+    fn mcpNotesProvider(raw: *anyopaque) ?*@import("plugins/notes/plugin.zig").Plugin {
+        const self: *ProcessWindows = @ptrCast(@alignCast(raw));
+        return self.notes_plugin;
+    }
+
+    fn mcpOnApprovalDecide(raw: *anyopaque, id: u64, approve: bool) void {
+        const self: *ProcessWindows = @ptrCast(@alignCast(raw));
+        if (self.mcp_manager) |mgr| _ = mgr.approvals.decide(id, approve);
+    }
+
+    fn mcpOnDisconnectAll(raw: *anyopaque) void {
+        const self: *ProcessWindows = @ptrCast(@alignCast(raw));
+        self.disconnectAllMcpSessions();
+    }
+
+    fn disconnectAllMcpSessions(self: *ProcessWindows) void {
+        const mgr = self.mcp_manager orelse return;
+        mgr.approvals.cancelAll();
+        const owned = mgr.sessions.disconnectAll(std.heap.c_allocator) catch return;
+        defer std.heap.c_allocator.free(owned);
+        const cfg = @import("mcp_server/server.zig").Manager.getConfig(mgr);
+        if (cfg.session_retention == .close_on_disconnect and owned.len != 0) {
+            if (self.mcp_bridge) |bridge| bridge.queueReclaim(owned);
+        }
+    }
+
+    fn ensureMcpToken(self: *ProcessWindows) ?[]const u8 {
+        if (self.mcp_manager) |mgr| {
+            if (mgr.cli_overrides.env_token) |env_tok| {
+                const n = @min(env_tok.len, self.mcp_token_cache.len);
+                @memcpy(self.mcp_token_cache[0..n], env_tok[0..n]);
+                self.mcp_token_cache_len = n;
+                return self.mcp_token_cache[0..n];
+            }
+        }
+        if (self.mcp_token_cache_len >= 16) return self.mcp_token_cache[0..self.mcp_token_cache_len];
+        const rc = self.runtime_config orelse return null;
+        if (rc.value.mcp_server.token_ref) |ref| {
+            if (credential_store.getIfPresent(std.heap.c_allocator, ref) catch null) |secret| {
+                defer std.heap.c_allocator.free(secret);
+                if (secret.len >= 16 and secret.len <= self.mcp_token_cache.len) {
+                    @memcpy(self.mcp_token_cache[0..secret.len], secret);
+                    self.mcp_token_cache_len = secret.len;
+                    return self.mcp_token_cache[0..secret.len];
+                }
+            }
+        }
+        return self.generateAndPersistMcpToken();
+    }
+
+    fn generateAndPersistMcpToken(self: *ProcessWindows) ?[]const u8 {
+        const mcp_mod = @import("mcp_server/server.zig");
+        const fresh = mcp_mod.generateToken();
+        @memcpy(self.mcp_token_cache[0..fresh.len], &fresh);
+        self.mcp_token_cache_len = fresh.len;
+
+        const rc = self.runtime_config orelse return self.mcp_token_cache[0..fresh.len];
+        var tx = credential_store.Transaction.init() catch return self.mcp_token_cache[0..fresh.len];
+        defer tx.deinit();
+        const old_ref = rc.value.mcp_server.token_ref;
+        const new_ref = tx.stage(self.io, std.heap.c_allocator, &fresh, old_ref) catch return self.mcp_token_cache[0..fresh.len];
+        if (new_ref) |ref| {
+            rc.value.mcp_server.token_ref = ref;
+            rc.save(self.io, std.Io.Dir.cwd(), rc.value) catch {
+                rc.value.mcp_server.token_ref = old_ref;
+                return self.mcp_token_cache[0..fresh.len];
+            };
+            tx.commit();
+        }
+        return self.mcp_token_cache[0..fresh.len];
+    }
+
+    fn initMcpServer(self: *ProcessWindows, args: []const []const u8) void {
+        const mcp_mod = @import("mcp_server/server.zig");
+        const bridge_mod = @import("mcp_server/host_bridge.zig");
+        const mgr = mcp_mod.Manager.init(std.heap.c_allocator) catch |err| {
+            applog.warn(.app, "MCP server manager init failed: {s}", .{@errorName(err)});
+            return;
+        };
+        const bridge = bridge_mod.HostBridge.init(std.heap.c_allocator, mgr, .{
+            .context = self,
+            .app = mcpAppProvider,
+            .roster = mcpRosterProvider,
+            .notes = mcpNotesProvider,
+        }) catch |err| {
+            mgr.deinit();
+            applog.warn(.app, "MCP server bridge init failed: {s}", .{@errorName(err)});
+            return;
+        };
+        mgr.approvals.on_changed = @import("platform/presentation_wakeup.zig").notify;
+        var overrides = mcp_mod.cli.Overrides.parseArgs(args) catch |err| blk: {
+            applog.warn(.app, "MCP CLI flag rejected: {s}", .{@errorName(err)});
+            break :blk mcp_mod.cli.Overrides{};
+        };
+        overrides.loadEnvToken();
+        mgr.cli_overrides = overrides;
+
+        const disc_path = if (overrides.discovery_file) |custom|
+            std.heap.c_allocator.dupe(u8, custom) catch null
+        else
+            mcp_mod.discovery.defaultPath(std.heap.c_allocator, self.data_paths.directory) catch null;
+        if (disc_path) |dp| {
+            defer std.heap.c_allocator.free(dp);
+            mgr.setDiscoveryPath(dp) catch {};
+        }
+
+        self.mcp_manager = mgr;
+        self.mcp_bridge = bridge;
+        if (self.primary) |primary| {
+            if (primary.cx.root) |root| {
+                const scope = root.meta.ownership.scope.scope;
+                if (scope) |s| {
+                    self.mcp_approval_view = @import("ui/mcp_approval_dialog.zig").View.mount(primary.cx, s, .{
+                        .context = self,
+                        .on_decide = mcpOnApprovalDecide,
+                        .on_disconnect_all = mcpOnDisconnectAll,
+                    }) catch null;
+                }
+            }
+        }
+        self.syncMcpServer();
+    }
+
+    pub fn syncMcpServer(self: *ProcessWindows) void {
+        const mgr = self.mcp_manager orelse return;
+        const bridge = self.mcp_bridge orelse return;
+        const rc = self.runtime_config orelse return;
+        mgr.applyConfig(rc.value.mcp_server);
+        const overrides = mgr.cli_overrides;
+        const should_run = if (overrides.enable) |forced| forced else rc.value.mcp_server.enabled;
+        const target_port = overrides.port orelse rc.value.mcp_server.port;
+
+        if (!should_run) {
+            if (mgr.http_server != null) {
+                self.disconnectAllMcpSessions();
+                mgr.stop();
+                self.mcp_running_port = 0;
+            }
+            return;
+        }
+        if (mgr.http_server != null and self.mcp_running_port != target_port and target_port != 0) {
+            self.disconnectAllMcpSessions();
+            mgr.stop();
+            self.mcp_running_port = 0;
+        }
+        if (mgr.http_server == null) {
+            const token = self.ensureMcpToken() orelse {
+                mgr.setError("无法初始化访问令牌");
+                return;
+            };
+            const bound = mgr.start(bridge.backend(), token) catch |err| {
+                applog.warn(.app, "MCP server failed to bind 127.0.0.1:{d}: {s}", .{ target_port, @errorName(err) });
+                return;
+            };
+            self.mcp_running_port = target_port;
+            applog.info(.app, "MCP Streamable HTTP server listening on http://127.0.0.1:{d}/mcp", .{bound});
+        }
+    }
+
+    pub fn performMcpSettingsAction(self: *ProcessWindows, action: @import("config/settings_content_view.zig").Action, fb_buf: *[256]u8, fb_len: *usize) void {
+        const setFeedback = struct {
+            fn put(buf: *[256]u8, len: *usize, msg: []const u8) void {
+                const n = @min(msg.len, buf.len);
+                @memcpy(buf[0..n], msg[0..n]);
+                len.* = n;
+            }
+        }.put;
+        const clipboard = @import("platform/scratchpad_panel.zig");
+        const mcp_mod = @import("mcp_server/server.zig");
+        switch (action) {
+            .mcp_copy_token => {
+                const token = self.ensureMcpToken() orelse {
+                    setFeedback(fb_buf, fb_len, "无法读取访问令牌。");
+                    return;
+                };
+                if (clipboard.copyClipboard(token)) {
+                    setFeedback(fb_buf, fb_len, "已复制 Bearer Token 到剪贴板。");
+                } else {
+                    setFeedback(fb_buf, fb_len, "复制到剪贴板失败。");
+                }
+            },
+            .mcp_rotate_token => {
+                const new_token = self.generateAndPersistMcpToken() orelse {
+                    setFeedback(fb_buf, fb_len, "重新生成令牌失败。");
+                    return;
+                };
+                if (self.mcp_manager) |mgr| {
+                    const owned = mgr.rotateToken(new_token) catch &.{};
+                    defer if (owned.len != 0) std.heap.c_allocator.free(owned);
+                    const cfg = mcp_mod.Manager.getConfig(mgr);
+                    if (cfg.session_retention == .close_on_disconnect and owned.len != 0) {
+                        if (self.mcp_bridge) |bridge| bridge.queueReclaim(owned);
+                    }
+                }
+                setFeedback(fb_buf, fb_len, "已重新生成令牌并断开所有旧连接。");
+            },
+            .mcp_copy_client_config => {
+                const token = self.ensureMcpToken() orelse {
+                    setFeedback(fb_buf, fb_len, "无法读取访问令牌。");
+                    return;
+                };
+                const port = if (self.mcp_manager) |mgr| if (mgr.boundPort() != 0) mgr.boundPort() else mcp_mod.Manager.getConfig(mgr).port else 19680;
+                const snippet = mcp_mod.formatClientConfigJson(std.heap.c_allocator, port, token) catch {
+                    setFeedback(fb_buf, fb_len, "生成客户端配置失败。");
+                    return;
+                };
+                defer std.heap.c_allocator.free(snippet);
+                if (clipboard.copyClipboard(snippet)) {
+                    setFeedback(fb_buf, fb_len, "已复制 Streamable HTTP JSON 配置到剪贴板。");
+                } else {
+                    setFeedback(fb_buf, fb_len, "复制到剪贴板失败。");
+                }
+            },
+            .mcp_toggle_pause => {
+                if (self.mcp_manager) |mgr| {
+                    const paused = mgr.togglePause();
+                    setFeedback(fb_buf, fb_len, if (paused) "已暂停接收外部 MCP 请求。" else "已恢复接收外部 MCP 请求。");
+                } else {
+                    setFeedback(fb_buf, fb_len, "MCP 服务未运行。");
+                }
+            },
+            .mcp_disconnect_all => {
+                self.disconnectAllMcpSessions();
+                setFeedback(fb_buf, fb_len, "已断开所有外部 MCP 连接并撤销待审批操作。");
+            },
+            .mcp_clear_audit => {
+                if (self.mcp_manager) |mgr| mgr.audit_log.clear();
+                setFeedback(fb_buf, fb_len, "已清空审计记录。");
+            },
+            else => {},
+        }
+    }
+
+    pub fn mcpServerSnapshot(self: *ProcessWindows, feedback: ?[]const u8) @import("config/settings_content_view.zig").McpServerSnapshot {
+        const mgr = self.mcp_manager orelse return .{ .feedback = feedback };
+        const n = mgr.audit_log.snapshot(&self.mcp_audit_buf);
+        for (self.mcp_audit_buf[0..n], 0..) |*entry, i| {
+            self.mcp_audit_items[i] = .{
+                .timestamp_ms = entry.timestamp_ms,
+                .client_name = entry.clientName(),
+                .tool_name = entry.toolName(),
+                .target = entry.targetSlice(),
+                .approval = switch (entry.approval) {
+                    .not_needed => "免审批",
+                    .auto => "自动放行",
+                    .approved => "已批准",
+                    .rejected => "已拒绝",
+                    .timeout => "已超时",
+                    .denied_readonly => "只读拦截",
+                    .paused => "已取消",
+                },
+                .status = if (entry.status == .ok) "成功" else "失败",
+                .duration_ms = entry.duration_ms,
+            };
+        }
+        return .{
+            .state = switch (mgr.status()) {
+                .stopped => .stopped,
+                .running => .running,
+                .paused => .paused,
+                .port_conflict => .port_conflict,
+                .failed => .failed,
+            },
+            .port = mgr.boundPort(),
+            .active_sessions = mgr.sessions.count(),
+            .pending_approvals = mgr.approvals.pendingCount(),
+            .active_calls = mgr.sessions.active_calls.load(.acquire),
+            .has_token = self.mcp_token_cache_len >= 16 or (if (self.runtime_config) |rc| rc.value.mcp_server.token_ref != null else false),
+            .feedback = feedback,
+            .error_message = mgr.lastError(),
+            .audit_entries = self.mcp_audit_items[0..n],
+            .audit_total = mgr.audit_log.totalCount(),
+        };
+    }
+
+    fn deinitMcpServer(self: *ProcessWindows) void {
+        self.mcp_approval_view = null;
+        if (self.mcp_manager) |mgr| mgr.stop();
+        if (self.mcp_bridge) |bridge| {
+            bridge.deinit();
+            self.mcp_bridge = null;
+        }
+        if (self.mcp_manager) |mgr| {
+            mgr.deinit();
+            self.mcp_manager = null;
+        }
+    }
 
     pub fn navFor(app: *App) ?*AppNavHost {
         const root = app.cx.root orelse return null;
@@ -21873,6 +22186,7 @@ fn runApplication(startup: *@import("platform/startup_alert.zig").StartupAlert) 
     var process: ProcessWindows = .{ .runtime = &windows, .domain = domain, .io = io_threaded.io(), .data_paths = &data_paths, .notes_plugin = contributions.notesPlugin() };
     contributions.setBmcSavePasswordCallback(&process, ProcessWindows.saveBmcPassword);
     defer {
+        process.deinitMcpServer();
         process.stopAiHistory();
         domain.deinit();
         process.deinit();
@@ -22022,18 +22336,31 @@ fn runApplication(startup: *@import("platform/startup_alert.zig").StartupAlert) 
                         args_slice[valid_count] = std.mem.span(cstr);
                         valid_count += 1;
                     }
+                    process.initMcpServer(args_slice[0..valid_count]);
                     const launch_intent = @import("host/launch_intent.zig");
                     if (launch_intent.parseCliArgs(std.heap.c_allocator, process.io, args_slice[0..valid_count])) |parsed_const| {
                         var parsed = parsed_const;
                         defer launch_intent.deinitList(std.heap.c_allocator, &parsed);
                         for (parsed.items) |intent| process.dispatchLaunchIntent(intent);
                     } else |_| {}
-                } else |_| {}
+                } else |_| {
+                    process.initMcpServer(&.{"ZeroWork"});
+                }
+            } else {
+                process.initMcpServer(&.{"ZeroWork"});
             }
+        }
+        if (process.mcp_bridge) |bridge| _ = bridge.poll();
+        if (process.mcp_manager) |mgr| {
+            if (process.mcp_approval_view) |dialog| dialog.sync(mgr.approvals.activeSnapshot());
         }
         process.drainSystemInputs();
 
         const now_ms = std.Io.Clock.awake.now(process.io).toMilliseconds();
+        if (now_ms >= process.mcp_next_reap_ms) {
+            process.mcp_next_reap_ms = now_ms + 30_000;
+            if (process.mcp_bridge) |bridge| bridge.reapIdleSessions();
+        }
         var config_changed = false;
         if (now_ms >= next_config_check_ms and process.data_cleanup_owner == null and !@import("update/admission.zig").blocked()) {
             next_config_check_ms = now_ms + 500;

@@ -29,9 +29,15 @@ pub const contributions = [_]host.Contribution{
     tool(.update, "Replace or append to an existing note's Markdown content in a writable library (set mode=\"append\" to append instead of replacing the entire body). Read the note first and pass its expected_revision; read_only notes cannot be changed. Each tool call accepts up to 512 KiB of JSON arguments. This cannot delete, move, or unlock notes or modify libraries.", object ++ library ++ "," ++ note ++ "," ++ revision ++ "," ++ title ++ "," ++ body_schema ++ ",\"mode\":{\"type\":\"string\",\"enum\":[\"replace\",\"append\"],\"description\":\"Defaults to replace; use append to add body_md to the end of the existing note.\"}},\"required\":[\"library_id\",\"note_id\",\"expected_revision\",\"title\",\"body_md\"]}"),
     tool(.edit, "Apply exact, nonoverlapping text edits to an existing note in a writable library without resending the entire body. Read the note first and pass its exact expected_revision. Each item in edits replaces old_text with new_text (default occurrence=1; pass occurrence when old_text appears multiple times). Optionally pass title to rename at the same time. Read-only notes cannot be edited.", object ++ library ++ "," ++ note ++ "," ++ revision ++ ",\"title\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":120},\"edits\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":64,\"items\":{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{\"old_text\":{\"type\":\"string\",\"minLength\":1},\"new_text\":{\"type\":\"string\"},\"occurrence\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":1000000}},\"required\":[\"old_text\",\"new_text\"]}}},\"required\":[\"library_id\",\"note_id\",\"expected_revision\",\"edits\"]}"),
     tool(.import_image, "Import an image into a writable note library's assets directory and return its relative asset_ref (assets/<sha256>.png or .jpg) for Markdown ![alt](asset_ref). Supply library_id and EITHER image_ref (image:sha256:... from an attached image in this conversation) OR local_path (a path inside the authorized local workspace). Optionally supply note_id and expected_revision (plus optional alt) to also append the image Markdown to an existing writable note. Cannot write to read-only libraries or local external Markdown files.", object ++ library ++ ",\"image_ref\":{\"type\":\"string\",\"minLength\":77,\"maxLength\":77,\"description\":\"image:sha256:<64-hex> from an attached image in this conversation.\"},\"local_path\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":4095,\"description\":\"Path inside the authorized local workspace.\"},\"alt\":{\"type\":\"string\",\"maxLength\":200}," ++ note ++ "," ++ revision ++ "},\"required\":[\"library_id\"]}"),
+    tool(.list_versions, "List saved version snapshots for an authorized note in a built-in library, newest first. Does not support deleting versions or local external Markdown files.", object ++ library ++ "," ++ note ++ "},\"required\":[\"library_id\",\"note_id\"]}"),
+    tool(.read_version, "Read Markdown content from a specific saved version snapshot of an authorized note (supports byte pagination with start_byte and max_bytes).", object ++ library ++ "," ++ note ++ ",\"version_id\":" ++ id_schema ++ ",\"start_byte\":{\"type\":\"integer\",\"minimum\":0},\"max_bytes\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":32768}},\"required\":[\"library_id\",\"note_id\",\"version_id\"]}"),
+    tool(.create_version, "Create a manual version snapshot of an existing note in a writable built-in library. Cannot delete versions or modify libraries.", object ++ library ++ "," ++ note ++ ",\"label\":{\"type\":\"string\",\"maxLength\":80}},\"required\":[\"library_id\",\"note_id\"]}"),
+    tool(.restore_version, "Restore an existing note in a writable built-in library to a previous version snapshot. Read the note first and pass expected_revision. Always archives an auto_backup snapshot of the current note before restoring and returns backup_version_id.", object ++ library ++ "," ++ note ++ "," ++ revision ++ ",\"version_id\":" ++ id_schema ++ "},\"required\":[\"library_id\",\"note_id\",\"expected_revision\",\"version_id\"]}"),
 };
 
 const text_contributions = contributions[0..3].* ++ contributions[4..].*;
+const readonly_vision_contributions = contributions[0..4].* ++ contributions[8..10].*;
+const readonly_text_contributions = contributions[0..3].* ++ contributions[8..10].*;
 
 const Kind = enum {
     list,
@@ -42,10 +48,20 @@ const Kind = enum {
     update,
     edit,
     import_image,
+    list_versions,
+    read_version,
+    create_version,
+    restore_version,
 
     fn mutates(self: Kind) bool {
-        return self == .create or self == .update or self == .edit or self == .import_image;
+        return self == .create or self == .update or self == .edit or self == .import_image or self == .create_version or self == .restore_version;
     }
+};
+
+pub const AutoBackupPolicy = struct {
+    enabled: bool = true,
+    ratio: f64 = 0.25,
+    bytes: usize = 2048,
 };
 fn tool(comptime kind: Kind, description: []const u8, schema: []const u8) host.Contribution {
     return .{ .authority = .conversation_context, .definition = .{
@@ -69,7 +85,7 @@ pub fn supports(id: []const u8) bool {
 pub fn available(queries: query.Queries, a: Allocator, vision: bool) ![]const host.Contribution {
     if (!try queries.hasReadableLibrary(a, null)) return &.{};
     if (try queries.hasWritableLibrary(a, null)) return if (vision) &contributions else &text_contributions;
-    return contributions[0 .. @as(usize, 4) - @intFromBool(!vision)];
+    return if (vision) &readonly_vision_contributions else &readonly_text_contributions;
 }
 
 pub const Validate = struct {
@@ -260,6 +276,74 @@ fn validateImportArgs(args: ImportImageArgs) !void {
     }
 }
 
+const ListVersionsArgs = struct {
+    library_id: model.LibraryId,
+    note_id: model.NoteId,
+};
+
+const ReadVersionArgs = struct {
+    library_id: model.LibraryId,
+    note_id: model.NoteId,
+    version_id: []const u8,
+    start_byte: usize = 0,
+    max_bytes: usize = 8192,
+};
+
+const CreateVersionArgs = struct {
+    library_id: model.LibraryId,
+    note_id: model.NoteId,
+    label: ?[]const u8 = null,
+};
+
+const RestoreVersionArgs = struct {
+    library_id: model.LibraryId,
+    note_id: model.NoteId,
+    expected_revision: u64,
+    version_id: []const u8,
+};
+
+fn shouldBackupEdit(policy: AutoBackupPolicy, old_title: []const u8, new_title: []const u8, old_body: []const u8, edits: []const TextEdit) bool {
+    if (!policy.enabled) return false;
+    if (!std.mem.eql(u8, old_title, new_title)) return true;
+    var changed_bytes: usize = 0;
+    for (edits) |edit| {
+        changed_bytes +|= @max(edit.old_text.len, edit.new_text.len);
+    }
+    if (changed_bytes >= policy.bytes) return true;
+    if (old_body.len == 0) return false;
+    const ratio = @as(f64, @floatFromInt(changed_bytes)) / @as(f64, @floatFromInt(old_body.len));
+    return ratio >= policy.ratio;
+}
+
+fn shouldBackupUpdate(policy: AutoBackupPolicy, old_title: []const u8, new_title: []const u8, old_body: []const u8, new_body: []const u8, mode: query.UpdateMode) bool {
+    if (!policy.enabled) return false;
+    if (!std.mem.eql(u8, old_title, new_title)) return true;
+    if (mode == .replace and old_body.len > 0 and !std.mem.eql(u8, old_body, new_body)) return true;
+    return false;
+}
+
+fn requireReadableNote(queries: query.Queries, scratch: Allocator, library_id: model.LibraryId, note_id: model.NoteId) !void {
+    if (!library_id.valid() or !note_id.valid()) return error.InvalidArguments;
+    if (local_files.isLocalLibrary(library_id)) return error.UnsupportedLibrary;
+    var library_record = try queries.store.loadLibrary(scratch, library_id, .active);
+    defer library_record.deinit();
+    if (!library_record.value.ai_readable) return error.Unavailable;
+    var record = try queries.store.loadNote(scratch, .{ .library_id = library_id, .note_id = note_id }, .active);
+    defer record.deinit();
+    if (!record.value.visible(library_record.value)) return error.Unavailable;
+}
+
+fn sliceUtf8Page(body: []const u8, start_byte: usize, max_bytes: usize) !struct { slice: []const u8, start: usize, end: usize, next: ?usize } {
+    if (max_bytes == 0 or max_bytes > 32768) return error.InvalidArguments;
+    if (start_byte > body.len) return error.InvalidArguments;
+    var start = start_byte;
+    while (start < body.len and (body[start] & 0xc0) == 0x80) start += 1;
+    var end = @min(body.len, start + max_bytes);
+    while (end < body.len and end > start and (body[end] & 0xc0) == 0x80) end -= 1;
+    const next: ?usize = if (end < body.len) end else null;
+    return .{ .slice = body[start..end], .start = start, .end = end, .next = next };
+}
+
 /// Uses the caller's operation arena for target and detail. This preflight only
 /// prepares review text; the Store repeats every permission check at commit.
 pub fn prepareWrite(queries: query.Queries, invocation: host.Invocation, a: Allocator) !@import("../../ai/host_approval.zig").Subject {
@@ -273,6 +357,40 @@ pub fn prepareWriteWithImages(queries: query.Queries, invocation: host.Invocatio
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
     const scratch = arena.allocator();
+    if (kind == .create_version) {
+        const args = try parse(CreateVersionArgs, scratch, invocation.arguments);
+        if (!args.library_id.valid() or !args.note_id.valid()) return error.InvalidArguments;
+        if (local_files.isLocalLibrary(args.library_id)) return error.UnsupportedLibrary;
+        var library_record = try queries.store.loadLibrary(scratch, args.library_id, .active);
+        defer library_record.deinit();
+        if (!library_record.value.ai_readable or !library_record.value.ai_writable) return error.Unavailable;
+        var record = try queries.store.loadNote(scratch, .{ .library_id = args.library_id, .note_id = args.note_id }, .active);
+        defer record.deinit();
+        if (record.value.read_only) return error.ReadOnly;
+        const target = try std.fmt.allocPrint(a, "{s} / {s}", .{ library_record.value.name, record.value.title });
+        errdefer a.free(target);
+        const detail = try std.fmt.allocPrint(a, "为笔记创建手动版本快照。\n标签：{s}\n当前修订：{d}", .{ args.label orelse "（自动编号）", record.value.revision });
+        return .{ .kind = .notes, .target = target, .detail = detail, .impact = "将保存当前笔记正文的历史快照，不影响现有内容。" };
+    }
+    if (kind == .restore_version) {
+        const args = try parse(RestoreVersionArgs, scratch, invocation.arguments);
+        if (!args.library_id.valid() or !args.note_id.valid() or args.expected_revision == 0) return error.InvalidArguments;
+        if (local_files.isLocalLibrary(args.library_id)) return error.UnsupportedLibrary;
+        if (!model.validVersionId(args.version_id)) return error.InvalidArguments;
+        var library_record = try queries.store.loadLibrary(scratch, args.library_id, .active);
+        defer library_record.deinit();
+        if (!library_record.value.ai_readable or !library_record.value.ai_writable) return error.Unavailable;
+        var record = try queries.store.loadNote(scratch, .{ .library_id = args.library_id, .note_id = args.note_id }, .active);
+        defer record.deinit();
+        if (record.value.read_only) return error.ReadOnly;
+        if (record.value.revision != args.expected_revision) return error.RevisionChanged;
+        var ver = try queries.store.loadNoteVersion(scratch, .{ .library_id = args.library_id, .note_id = args.note_id }, args.version_id);
+        defer ver.deinit();
+        const target = try std.fmt.allocPrint(a, "{s} / {s}", .{ library_record.value.name, record.value.title });
+        errdefer a.free(target);
+        const detail = try std.fmt.allocPrint(a, "恢复至版本 V{d}（{s}）\n版本标题：{s}\n正文大小：{d} 字节", .{ ver.value.version_number, ver.value.label, ver.value.title, ver.value.body_md.len });
+        return .{ .kind = .notes, .target = target, .detail = detail, .impact = "恢复前会自动备份当前笔记版本，然后将正文与标题恢复为选定历史快照。" };
+    }
     if (kind == .edit) {
         const args = try parse(EditArgs, scratch, invocation.arguments);
         if (!args.library_id.valid() or !args.note_id.valid() or args.expected_revision == 0) return error.InvalidArguments;
@@ -385,15 +503,159 @@ pub fn prepareWriteWithImages(queries: query.Queries, invocation: host.Invocatio
 }
 
 pub fn execute(queries: query.Queries, invocation: host.Invocation, a: Allocator, cancel: ?*const query.CancelToken, validate: ?Validate) !host.Result {
-    return executeWithImages(queries, invocation, a, cancel, validate, null);
+    return executeWithOptions(queries, invocation, a, cancel, validate, null, .{});
 }
 
 pub fn executeWithImages(queries: query.Queries, invocation: host.Invocation, a: Allocator, cancel: ?*const query.CancelToken, validate: ?Validate, image_source: ?ImageSource) !host.Result {
+    return executeWithOptions(queries, invocation, a, cancel, validate, image_source, .{});
+}
+
+pub fn executeWithOptions(queries: query.Queries, invocation: host.Invocation, a: Allocator, cancel: ?*const query.CancelToken, validate: ?Validate, image_source: ?ImageSource, auto_backup: AutoBackupPolicy) !host.Result {
     if (invocation.authority != .conversation_context) return error.InvalidHostAuthority;
     const kind = kindFor(invocation.tool_id) orelse return error.ToolNotAvailable;
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
     const scratch = arena.allocator();
+    if (kind == .list_versions) {
+        const args = try parse(ListVersionsArgs, scratch, invocation.arguments);
+        if (validate) |callback| try callback.run(callback.context);
+        try requireReadableNote(queries, scratch, args.library_id, args.note_id);
+        const versions = try queries.store.listNoteVersions(scratch, .{ .library_id = args.library_id, .note_id = args.note_id });
+        const VersionItem = struct {
+            version_id: []const u8,
+            version_number: u64,
+            label: []const u8,
+            auto_backup: bool,
+            source_revision: u64,
+            title: []const u8,
+            created_at: i64,
+            body_bytes: usize,
+        };
+        const out_items = try scratch.alloc(VersionItem, versions.len);
+        for (versions, out_items) |v, *dst| {
+            dst.* = .{
+                .version_id = try scratch.dupe(u8, &v.id),
+                .version_number = v.version_number,
+                .label = v.label,
+                .auto_backup = v.auto_backup,
+                .source_revision = v.source_revision,
+                .title = v.title,
+                .created_at = v.created_at,
+                .body_bytes = v.body_bytes,
+            };
+        }
+        const body = try std.json.Stringify.valueAlloc(a, .{
+            .library_id = args.library_id,
+            .note_id = args.note_id,
+            .versions = out_items,
+        }, .{});
+        errdefer a.free(body);
+        const blocks = try a.alloc(host.Block, 1);
+        blocks[0] = .{ .structured = body };
+        var result = success(invocation);
+        result.blocks = blocks;
+        return result;
+    }
+    if (kind == .read_version) {
+        const args = try parse(ReadVersionArgs, scratch, invocation.arguments);
+        if (!model.validVersionId(args.version_id)) return error.InvalidArguments;
+        if (validate) |callback| try callback.run(callback.context);
+        try requireReadableNote(queries, scratch, args.library_id, args.note_id);
+        var ver = try queries.store.loadNoteVersion(scratch, .{ .library_id = args.library_id, .note_id = args.note_id }, args.version_id);
+        defer ver.deinit();
+        const page = try sliceUtf8Page(ver.value.body_md, args.start_byte, args.max_bytes);
+        const body = try std.json.Stringify.valueAlloc(a, .{
+            .library_id = args.library_id,
+            .note_id = args.note_id,
+            .version_id = ver.value.id,
+            .version_number = ver.value.version_number,
+            .label = ver.value.label,
+            .auto_backup = ver.value.auto_backup,
+            .source_revision = ver.value.source_revision,
+            .title = ver.value.title,
+            .created_at = ver.value.created_at,
+            .body_md = page.slice,
+            .start_byte = page.start,
+            .end_byte = page.end,
+            .total_bytes = ver.value.body_md.len,
+            .next_byte = page.next,
+        }, .{});
+        errdefer a.free(body);
+        const blocks = try a.alloc(host.Block, 1);
+        blocks[0] = .{ .structured = body };
+        var result = success(invocation);
+        result.blocks = blocks;
+        return result;
+    }
+    if (kind == .create_version) {
+        const args = try parse(CreateVersionArgs, scratch, invocation.arguments);
+        if (!args.library_id.valid() or !args.note_id.valid()) return error.InvalidArguments;
+        if (local_files.isLocalLibrary(args.library_id)) return error.UnsupportedLibrary;
+        if (validate) |callback| try callback.run(callback.context);
+        var library_record = try queries.store.loadLibrary(scratch, args.library_id, .active);
+        defer library_record.deinit();
+        if (!library_record.value.ai_readable or !library_record.value.ai_writable) return error.Unavailable;
+        var record = try queries.store.loadNote(scratch, .{ .library_id = args.library_id, .note_id = args.note_id }, .active);
+        defer record.deinit();
+        if (record.value.read_only) return error.ReadOnly;
+        const summary = try queries.store.archiveNoteVersion(scratch, .{ .library_id = args.library_id, .note_id = args.note_id }, args.label orelse "", false);
+        const body = try std.json.Stringify.valueAlloc(a, .{
+            .library_id = args.library_id,
+            .note_id = args.note_id,
+            .version_id = summary.id[0..],
+            .version_number = summary.version_number,
+            .label = summary.label,
+            .source_revision = summary.source_revision,
+            .created_at = summary.created_at,
+        }, .{});
+        errdefer a.free(body);
+        const blocks = try a.alloc(host.Block, 1);
+        blocks[0] = .{ .structured = body };
+        var result = success(invocation);
+        result.blocks = blocks;
+        result.receipt.side_effect_started = true;
+        return result;
+    }
+    if (kind == .restore_version) {
+        const args = try parse(RestoreVersionArgs, scratch, invocation.arguments);
+        if (!args.library_id.valid() or !args.note_id.valid() or args.expected_revision == 0) return error.InvalidArguments;
+        if (local_files.isLocalLibrary(args.library_id)) return error.UnsupportedLibrary;
+        if (!model.validVersionId(args.version_id)) return error.InvalidArguments;
+        if (validate) |callback| try callback.run(callback.context);
+        var library_record = try queries.store.loadLibrary(scratch, args.library_id, .active);
+        defer library_record.deinit();
+        if (!library_record.value.ai_readable or !library_record.value.ai_writable) return error.Unavailable;
+        var record = try queries.store.loadNote(scratch, .{ .library_id = args.library_id, .note_id = args.note_id }, .active);
+        defer record.deinit();
+        if (record.value.read_only) return error.ReadOnly;
+        if (record.value.revision != args.expected_revision) return error.RevisionChanged;
+        var ver = try queries.store.loadNoteVersion(scratch, .{ .library_id = args.library_id, .note_id = args.note_id }, args.version_id);
+        defer ver.deinit();
+        // Mandatory backup before restore; if backup fails, abort the restore.
+        const backup = try queries.store.archiveNoteVersion(scratch, .{ .library_id = args.library_id, .note_id = args.note_id }, "恢复前自动备份", true);
+        const receipt = try queries.update(.{
+            .library_id = args.library_id,
+            .note_id = args.note_id,
+            .expected_revision = args.expected_revision,
+            .title = ver.value.title,
+            .body_md = ver.value.body_md,
+            .mode = .replace,
+        }, cancel);
+        const body = try std.json.Stringify.valueAlloc(a, .{
+            .library_id = receipt.library_id,
+            .note_id = receipt.note_id,
+            .revision = receipt.revision,
+            .restored_version_id = args.version_id,
+            .backup_version_id = backup.id[0..],
+        }, .{});
+        errdefer a.free(body);
+        const blocks = try a.alloc(host.Block, 1);
+        blocks[0] = .{ .structured = body };
+        var result = success(invocation);
+        result.blocks = blocks;
+        result.receipt.side_effect_started = true;
+        return result;
+    }
     if (kind == .edit) {
         const args = try parse(EditArgs, scratch, invocation.arguments);
         if (!args.library_id.valid() or !args.note_id.valid() or args.expected_revision == 0) return error.InvalidArguments;
@@ -410,6 +672,11 @@ pub fn executeWithImages(queries: query.Queries, invocation: host.Invocation, a:
         if (record.value.revision != args.expected_revision) return error.RevisionChanged;
         const next_title = if (args.title) |draft_title| try model.normalizeName(draft_title, model.max_title) else record.value.title;
         const next_body = try applyEdits(scratch, record.value.body_md, args.edits);
+        var backup_id: ?[32]u8 = null;
+        if (!local_files.isLocalLibrary(args.library_id) and shouldBackupEdit(auto_backup, record.value.title, next_title, record.value.body_md, args.edits)) {
+            const summary = try queries.store.archiveNoteVersion(scratch, .{ .library_id = args.library_id, .note_id = args.note_id }, "大变动前自动备份", true);
+            backup_id = summary.id;
+        }
         const receipt = try queries.update(.{
             .library_id = args.library_id,
             .note_id = args.note_id,
@@ -418,7 +685,7 @@ pub fn executeWithImages(queries: query.Queries, invocation: host.Invocation, a:
             .body_md = next_body,
             .mode = .replace,
         }, cancel);
-        return response.finish(receipt);
+        return response.finishWithBackup(receipt, if (backup_id) |*id| id[0..] else null);
     }
     if (kind == .import_image) {
         const source = image_source orelse return error.ToolNotAvailable;
@@ -489,8 +756,25 @@ pub fn executeWithImages(queries: query.Queries, invocation: host.Invocation, a:
         var response = try PreparedWriteResult.init(a, invocation);
         errdefer response.result.deinit(a);
         if (validate) |callback| try callback.run(callback.context);
+        var backup_id: ?[32]u8 = null;
+        if (update_args) |args| {
+            if (!local_files.isLocalLibrary(args.library_id)) {
+                var lib_rec = try queries.store.loadLibrary(scratch, args.library_id, .active);
+                defer lib_rec.deinit();
+                if (!lib_rec.value.ai_readable or !lib_rec.value.ai_writable) return error.Unavailable;
+                var note_rec = try queries.store.loadNote(scratch, .{ .library_id = args.library_id, .note_id = args.note_id }, .active);
+                defer note_rec.deinit();
+                if (note_rec.value.read_only) return error.ReadOnly;
+                if (note_rec.value.revision != args.expected_revision) return error.RevisionChanged;
+                const clean_title = try model.normalizeName(args.title, model.max_title);
+                if (shouldBackupUpdate(auto_backup, note_rec.value.title, clean_title, note_rec.value.body_md, args.body_md, args.mode)) {
+                    const summary = try queries.store.archiveNoteVersion(scratch, .{ .library_id = args.library_id, .note_id = args.note_id }, "大变动前自动备份", true);
+                    backup_id = summary.id;
+                }
+            }
+        }
         const receipt = if (create_args) |args| try queries.create(args, cancel) else try queries.update(update_args.?, cancel);
-        return response.finish(receipt);
+        return response.finishWithBackup(receipt, if (backup_id) |*id| id[0..] else null);
     }
     var guard: query.Guard = undefined;
     var result = switch (kind) {
@@ -498,7 +782,7 @@ pub fn executeWithImages(queries: query.Queries, invocation: host.Invocation, a:
         .search => try text(a, invocation, try queries.search(scratch, .assistant, try parse(query.SearchArgs, scratch, invocation.arguments), cancel), &guard),
         .read => try text(a, invocation, try queries.read(scratch, .assistant, try parse(query.ReadArgs, scratch, invocation.arguments), cancel), &guard),
         .read_image => try image(queries, a, scratch, invocation, cancel, &guard),
-        .create, .update, .edit, .import_image => unreachable,
+        .create, .update, .edit, .import_image, .list_versions, .read_version, .create_version, .restore_version => unreachable,
     };
     errdefer result.deinit(a);
     if (validate) |callback| try callback.run(callback.context);
@@ -566,7 +850,7 @@ const PreparedWriteResult = struct {
     fn init(a: Allocator, invocation: host.Invocation) !PreparedWriteResult {
         const blocks = try a.alloc(host.Block, 1);
         errdefer a.free(blocks);
-        const buffer = try a.alloc(u8, "{\"library_id\":\"\",\"note_id\":\"\",\"revision\":}".len + 32 + 32 + 20);
+        const buffer = try a.alloc(u8, "{\"library_id\":\"\",\"note_id\":\"\",\"revision\":,\"backup_version_id\":\"\"}".len + 32 + 32 + 20 + 32);
         blocks[0] = .{ .structured = buffer };
         var result = success(invocation);
         result.blocks = blocks;
@@ -574,14 +858,27 @@ const PreparedWriteResult = struct {
     }
 
     fn finish(self: *PreparedWriteResult, receipt: query.WriteResult) host.Result {
+        return self.finishWithBackup(receipt, null);
+    }
+
+    fn finishWithBackup(self: *PreparedWriteResult, receipt: query.WriteResult, backup_version_id: ?[]const u8) host.Result {
         // Keep the whole allocation in the owned block; trailing JSON
         // whitespace accounts for shorter decimal revisions without resizing.
         @memset(self.buffer, ' ');
-        _ = std.fmt.bufPrint(self.buffer, "{{\"library_id\":\"{s}\",\"note_id\":\"{s}\",\"revision\":{d}}}", .{
-            std.fmt.bytesToHex(receipt.library_id.bytes, .lower),
-            std.fmt.bytesToHex(receipt.note_id.bytes, .lower),
-            receipt.revision,
-        }) catch unreachable;
+        if (backup_version_id) |bid| {
+            _ = std.fmt.bufPrint(self.buffer, "{{\"library_id\":\"{s}\",\"note_id\":\"{s}\",\"revision\":{d},\"backup_version_id\":\"{s}\"}}", .{
+                std.fmt.bytesToHex(receipt.library_id.bytes, .lower),
+                std.fmt.bytesToHex(receipt.note_id.bytes, .lower),
+                receipt.revision,
+                bid,
+            }) catch unreachable;
+        } else {
+            _ = std.fmt.bufPrint(self.buffer, "{{\"library_id\":\"{s}\",\"note_id\":\"{s}\",\"revision\":{d}}}", .{
+                std.fmt.bytesToHex(receipt.library_id.bytes, .lower),
+                std.fmt.bytesToHex(receipt.note_id.bytes, .lower),
+                receipt.revision,
+            }) catch unreachable;
+        }
         self.result.receipt.side_effect_started = true;
         return self.result;
     }
@@ -642,8 +939,8 @@ test "notes host tools hide unavailable libraries and revoke a prepared result" 
     };
     try std.testing.expectError(error.Unavailable, execute(queries, invocation, a, null, null));
     _ = try store.changeLibrary(library_id, 1, .{ .ai_readable = true });
-    try std.testing.expectEqual(@as(usize, 3), (try available(queries, a, false)).len);
-    try std.testing.expectEqual(@as(usize, 4), (try available(queries, a, true)).len);
+    try std.testing.expectEqual(@as(usize, 5), (try available(queries, a, false)).len);
+    try std.testing.expectEqual(@as(usize, 6), (try available(queries, a, true)).len);
     var result = try execute(queries, invocation, a, null, null);
     var result_owned = true;
     defer if (result_owned) result.deinit(a);
@@ -772,15 +1069,15 @@ test "notes host tools advertise writes only with explicit library permission" {
     _ = try store.changeLibrary(library_id, 1, .{ .ai_readable = true });
     for (try available(queries, a, true)) |entry| try std.testing.expect(entry.definition.effect != .resource_write);
     _ = try store.changeLibrary(library_id, 2, .{ .ai_writable = true });
-    try std.testing.expectEqual(@as(usize, 8), (try available(queries, a, true)).len);
+    try std.testing.expectEqual(@as(usize, 12), (try available(queries, a, true)).len);
     const text_only = try available(queries, a, false);
-    try std.testing.expectEqual(@as(usize, 7), text_only.len);
+    try std.testing.expectEqual(@as(usize, 11), text_only.len);
     var mutations: usize = 0;
     for (text_only) |entry| {
         try std.testing.expect(!std.mem.eql(u8, entry.definition.id, "host.notes_read_image"));
         if (entry.definition.effect == .resource_write) mutations += 1;
     }
-    try std.testing.expectEqual(@as(usize, 4), mutations);
+    try std.testing.expectEqual(@as(usize, 6), mutations);
     for (contributions) |entry| {
         const schema = try std.json.parseFromSlice(std.json.Value, a, entry.definition.schema, .{});
         defer schema.deinit();
@@ -801,7 +1098,7 @@ test "notes host tools advertise writes only with explicit library permission" {
         try std.testing.expectError(error.ToolNotAvailable, fixtureExecute(queries, id, .{}, null, null));
     }
     _ = try store.changeLibrary(library_id, 3, .{ .ai_writable = false });
-    try std.testing.expectEqual(@as(usize, 4), (try available(queries, a, true)).len);
+    try std.testing.expectEqual(@as(usize, 6), (try available(queries, a, true)).len);
 }
 
 test "notes host tools create filled notes and protect updates by permission revision and readonly" {
@@ -1129,7 +1426,7 @@ test "notes_edit applies exact nonoverlapping edits with diff preview and enforc
     var res = try execute(queries, edit_inv, a, null, null);
     defer res.deinit(a);
     try std.testing.expect(res.receipt.side_effect_started);
-    const receipt = try std.json.parseFromSlice(query.WriteResult, a, res.blocks[0].structured, .{});
+    const receipt = try std.json.parseFromSlice(query.WriteResult, a, res.blocks[0].structured, .{ .ignore_unknown_fields = true });
     defer receipt.deinit();
     try std.testing.expectEqual(@as(u64, 3), receipt.value.revision);
     var saved = try store.loadNote(a, note_key, .active);
@@ -1181,4 +1478,140 @@ test "notes_edit applies exact nonoverlapping edits with diff preview and enforc
     const ro_parsed = try std.json.parseFromSlice(std.json.Value, a, ro_payload, .{});
     defer ro_parsed.deinit();
     try std.testing.expectError(error.ReadOnly, execute(queries, fixtureInvocation("host.notes_edit", ro_payload, ro_parsed.value), a, null, null));
+}
+
+test "notes version tools and mandatory auto-backup protect major edits and restores" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var store = try @import("store.zig").Store.init(a, std.testing.io, tmp.dir);
+    defer store.deinit();
+    const queries: query.Queries = .{ .store = &store };
+
+    const lib_id = try store.createLibrary("版本库");
+    _ = try store.changeLibrary(lib_id, 1, .{ .ai_readable = true });
+    _ = try store.changeLibrary(lib_id, 2, .{ .ai_writable = true });
+    const note_key = try store.createNote(lib_id, null, "运行手册");
+    _ = try store.changeNote(note_key, 1, .{ .save = .{ .title = "运行手册", .body_md = "第一版内容 line1 line2 line3 line4" } });
+
+    // 1. Replace update on non-empty note forces auto_backup and returns backup_version_id.
+    const update_payload = try std.json.Stringify.valueAlloc(a, .{
+        .library_id = lib_id,
+        .note_id = note_key.note_id,
+        .expected_revision = @as(u64, 2),
+        .title = "运行手册",
+        .body_md = "第二版全文替换内容",
+        .mode = "replace",
+    }, .{});
+    defer a.free(update_payload);
+    const update_parsed = try std.json.parseFromSlice(std.json.Value, a, update_payload, .{});
+    defer update_parsed.deinit();
+    var update_res = try execute(queries, fixtureInvocation("host.notes_update", update_payload, update_parsed.value), a, null, null);
+    defer update_res.deinit(a);
+    const update_receipt = try std.json.parseFromSlice(struct { library_id: model.LibraryId, note_id: model.NoteId, revision: u64, backup_version_id: []const u8 }, a, update_res.blocks[0].structured, .{});
+    defer update_receipt.deinit();
+    try std.testing.expectEqual(@as(u64, 3), update_receipt.value.revision);
+    try std.testing.expectEqual(@as(usize, 32), update_receipt.value.backup_version_id.len);
+
+    // 2. Append update does NOT trigger auto_backup when title is unchanged.
+    const append_payload = try std.json.Stringify.valueAlloc(a, .{
+        .library_id = lib_id,
+        .note_id = note_key.note_id,
+        .expected_revision = @as(u64, 3),
+        .title = "运行手册",
+        .body_md = "\n补充一行",
+        .mode = "append",
+    }, .{});
+    defer a.free(append_payload);
+    const append_parsed = try std.json.parseFromSlice(std.json.Value, a, append_payload, .{});
+    defer append_parsed.deinit();
+    var append_res = try execute(queries, fixtureInvocation("host.notes_update", append_payload, append_parsed.value), a, null, null);
+    defer append_res.deinit(a);
+    try std.testing.expect(std.mem.indexOf(u8, append_res.blocks[0].structured, "backup_version_id") == null);
+
+    // 3. Small edit below ratio and byte thresholds does NOT trigger backup.
+    const small_edit_payload = try std.json.Stringify.valueAlloc(a, .{
+        .library_id = lib_id,
+        .note_id = note_key.note_id,
+        .expected_revision = @as(u64, 4),
+        .edits = [_]TextEdit{.{ .old_text = "补充", .new_text = "新增" }},
+    }, .{});
+    defer a.free(small_edit_payload);
+    const small_edit_parsed = try std.json.parseFromSlice(std.json.Value, a, small_edit_payload, .{});
+    defer small_edit_parsed.deinit();
+    var small_res = try executeWithOptions(queries, fixtureInvocation("host.notes_edit", small_edit_payload, small_edit_parsed.value), a, null, null, null, .{ .ratio = 0.50, .bytes = 2048 });
+    defer small_res.deinit(a);
+    try std.testing.expect(std.mem.indexOf(u8, small_res.blocks[0].structured, "backup_version_id") == null);
+
+    // 4. Title-changing edit forces auto_backup.
+    const title_edit_payload = try std.json.Stringify.valueAlloc(a, .{
+        .library_id = lib_id,
+        .note_id = note_key.note_id,
+        .expected_revision = @as(u64, 5),
+        .title = "运行手册 v2",
+        .edits = [_]TextEdit{.{ .old_text = "新增", .new_text = "最终" }},
+    }, .{});
+    defer a.free(title_edit_payload);
+    const title_edit_parsed = try std.json.parseFromSlice(std.json.Value, a, title_edit_payload, .{});
+    defer title_edit_parsed.deinit();
+    var title_res = try execute(queries, fixtureInvocation("host.notes_edit", title_edit_payload, title_edit_parsed.value), a, null, null);
+    defer title_res.deinit(a);
+    try std.testing.expect(std.mem.indexOf(u8, title_res.blocks[0].structured, "backup_version_id") != null);
+
+    // 5. Manual create_version, list_versions, read_version.
+    const cv_payload = try std.json.Stringify.valueAlloc(a, .{ .library_id = lib_id, .note_id = note_key.note_id, .label = "发布前快照" }, .{});
+    defer a.free(cv_payload);
+    const cv_parsed = try std.json.parseFromSlice(std.json.Value, a, cv_payload, .{});
+    defer cv_parsed.deinit();
+    var cv_res = try execute(queries, fixtureInvocation("host.notes_create_version", cv_payload, cv_parsed.value), a, null, null);
+    defer cv_res.deinit(a);
+    try std.testing.expect(std.mem.indexOf(u8, cv_res.blocks[0].structured, "发布前快照") != null);
+
+    const lv_payload = try std.json.Stringify.valueAlloc(a, .{ .library_id = lib_id, .note_id = note_key.note_id }, .{});
+    defer a.free(lv_payload);
+    const lv_parsed = try std.json.parseFromSlice(std.json.Value, a, lv_payload, .{});
+    defer lv_parsed.deinit();
+    var lv_res = try execute(queries, fixtureInvocation("host.notes_list_versions", lv_payload, lv_parsed.value), a, null, null);
+    defer lv_res.deinit(a);
+    const lv_json = try std.json.parseFromSlice(std.json.Value, a, lv_res.blocks[0].structured, .{});
+    defer lv_json.deinit();
+    try std.testing.expectEqual(@as(usize, 3), lv_json.value.object.get("versions").?.array.items.len);
+
+    const rv_payload = try std.json.Stringify.valueAlloc(a, .{ .library_id = lib_id, .note_id = note_key.note_id, .version_id = update_receipt.value.backup_version_id }, .{});
+    defer a.free(rv_payload);
+    const rv_parsed = try std.json.parseFromSlice(std.json.Value, a, rv_payload, .{});
+    defer rv_parsed.deinit();
+    var rv_res = try execute(queries, fixtureInvocation("host.notes_read_version", rv_payload, rv_parsed.value), a, null, null);
+    defer rv_res.deinit(a);
+    try std.testing.expect(std.mem.indexOf(u8, rv_res.blocks[0].structured, "第一版内容") != null);
+
+    // 6. restore_version backs up current state before restoring first version.
+    const rest_payload = try std.json.Stringify.valueAlloc(a, .{
+        .library_id = lib_id,
+        .note_id = note_key.note_id,
+        .expected_revision = @as(u64, 6),
+        .version_id = update_receipt.value.backup_version_id,
+    }, .{});
+    defer a.free(rest_payload);
+    const rest_parsed = try std.json.parseFromSlice(std.json.Value, a, rest_payload, .{});
+    defer rest_parsed.deinit();
+    var rest_res = try execute(queries, fixtureInvocation("host.notes_restore_version", rest_payload, rest_parsed.value), a, null, null);
+    defer rest_res.deinit(a);
+    const rest_json = try std.json.parseFromSlice(struct { revision: u64, restored_version_id: []const u8, backup_version_id: []const u8 }, a, rest_res.blocks[0].structured, .{ .ignore_unknown_fields = true });
+    defer rest_json.deinit();
+    try std.testing.expectEqual(@as(u64, 7), rest_json.value.revision);
+    try std.testing.expectEqualStrings(update_receipt.value.backup_version_id, rest_json.value.restored_version_id);
+    try std.testing.expectEqual(@as(usize, 32), rest_json.value.backup_version_id.len);
+
+    var restored = try store.loadNote(a, note_key, .active);
+    defer restored.deinit();
+    try std.testing.expectEqualStrings("运行手册", restored.value.title);
+    try std.testing.expectEqualStrings("第一版内容 line1 line2 line3 line4", restored.value.body_md);
+
+    const versions_after = try store.listNoteVersions(a, note_key);
+    defer {
+        for (versions_after) |v| v.deinit(a);
+        a.free(versions_after);
+    }
+    try std.testing.expectEqual(@as(usize, 4), versions_after.len);
 }

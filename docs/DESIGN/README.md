@@ -1,5 +1,7 @@
 # ZeroWork 首版实施设计
 
+> **V0.9.9 PATCH · 对外 MCP 服务（Streamable HTTP，已落地）**：[完整设计与验收](../SPEC/V0.9.9_PATCH_EXTERNAL_MCP_SERVER.md)与 [3 张 SVG](../UI_V4/mcp-server.md)。固定绑定 `127.0.0.1` 的单端点 `/mcp` Streamable HTTP（不考虑 `stdio`、桥接子命令或旧版双端点 HTTP+SSE），采用全量模式对齐本地功能与语义（主机查看与会话使用、远端文件/SFTP、批处理、完整交互式会话、笔记读写与版本化回溯、KVM 完整交互）；明确不含主机/分组/凭据管理、笔记管理、KVM 电源/启动写入及浏览器交互工具。已补齐笔记 4 个版本工具与大变动前服务端强制自动备份（返回 `backup_version_id`），并接入 `[mcp_server]` 设置（偏好设置第 12 页）、凭据存储 Token、桌面审批弹窗、急停、审计日志与 CLI 启动覆盖标记。
+
 > **V0.9.8 PATCH · AI 星型父子交互收敛（2027-01-02，已落地）**：[完整设计与验收](../SPEC/V0.9.8_PATCH_AI_STAR_INTERACTION.md)。移除 `Swarm` / `Boost` 显式编排模式（Composer 模式芯片、`/swarm` `/boost` `/auto`、子间 `@seq` / `@all` 通信、`challenge` / `verify_boost`、`Graph` / `Rounds` 面板及 `swarm_mode_default` / `boost_max_rounds` 设置），将星型父 ↔ 子交互（`#seq`、`settle_report` 自动投递、默认仅面向主助手的 `host.post` 过程 `progress`/`ask`/`note`、克制上报、零 token 停滞检测、普通子任务读写与 `purpose=verify` 只读核验）收敛为唯一默认方案；旧 `config.toml` 与历史 `session_journal` 保持向后兼容。
 
 > **V0.9.7 PATCH · 笔记整库备份与迁移（2027-01-02，已落地）**：[完整设计与验收](../SPEC/V0.9.7_PATCH_NOTES_BACKUP.md)与 [4 张 SVG](../UI_V4/notes-backup.md)。新增标准 `.zwnotes`（ZIP/`libarchive`）整库导入导出能力，涵盖 `manifest.json` SHA-256 清单校验、草稿保护、私有目录守卫、严格白名单解包与三种冲突策略（`smart_merge` / `as_new_libraries` / `overwrite_matching_ids` 覆盖前写 `versions/` 快照），排除 `local-files.json`。接入「偏好设置 → 笔记」、「偏好设置 → 数据与日志」与笔记侧栏 `⋯` 三处联动入口；基线提交 `8fb7eda1ecca`。

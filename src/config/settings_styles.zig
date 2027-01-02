@@ -109,8 +109,9 @@ pub fn navBadgeColor(index: usize) ui.Color {
         9 => ui.Color.hex(0x4F46E5), // AI 助手
         10 => ui.Color.hex(0x16A34A), // AI 编排
         11 => ui.Color.hex(0xF59E0B), // 技能与 MCP
-        12 => ui.Color.hex(0x06B6D4), // 协议插件
-        13 => ui.Color.hex(0xF97316), // 通知
+        12 => ui.Color.hex(0x0D9488), // MCP 服务
+        13 => ui.Color.hex(0x06B6D4), // 协议插件
+        14 => ui.Color.hex(0xF97316), // 通知
         else => ui.Color.hex(0x6B7280), // 数据与日志
     };
 }

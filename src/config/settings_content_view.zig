@@ -8,7 +8,28 @@ const schema = @import("settings_schema.zig");
 const pages = @import("settings_pages.zig");
 const design = @import("../ui/design_tokens.zig");
 pub const styles = @import("settings_styles.zig");
-pub const Action = enum { reset_defaults, revert, save, import_theme, export_logs, clear_logs, clear_all, open_config_dir, credential_local, credential_keychain, check_updates, check_updates_inline, download_update, cancel_update_download, install_update, open_update_release, notification_permission, set_default_markdown, open_services_settings, refresh_system_services, install_cli_tool, uninstall_cli_tool, notes_backup_export, notes_backup_import, open_notes_backup };
+pub const Action = enum { reset_defaults, revert, save, import_theme, export_logs, clear_logs, clear_all, open_config_dir, credential_local, credential_keychain, check_updates, check_updates_inline, download_update, cancel_update_download, install_update, open_update_release, notification_permission, set_default_markdown, open_services_settings, refresh_system_services, install_cli_tool, uninstall_cli_tool, notes_backup_export, notes_backup_import, open_notes_backup, mcp_copy_token, mcp_rotate_token, mcp_copy_client_config, mcp_disconnect_all, mcp_toggle_pause, mcp_clear_audit };
+pub const McpAuditItemSnapshot = struct {
+    timestamp_ms: i64 = 0,
+    client_name: []const u8 = "",
+    tool_name: []const u8 = "",
+    target: []const u8 = "",
+    approval: []const u8 = "",
+    status: []const u8 = "",
+    duration_ms: u64 = 0,
+};
+pub const McpServerSnapshot = struct {
+    state: enum { stopped, running, paused, port_conflict, failed } = .stopped,
+    port: u16 = 0,
+    active_sessions: usize = 0,
+    pending_approvals: usize = 0,
+    active_calls: u32 = 0,
+    has_token: bool = false,
+    feedback: ?[]const u8 = null,
+    error_message: []const u8 = "",
+    audit_entries: []const McpAuditItemSnapshot = &.{},
+    audit_total: usize = 0,
+};
 pub const NotesBackupSnapshot = struct {
     libraries: usize = 0,
     notes: usize = 0,
@@ -65,6 +86,7 @@ pub const Hooks = struct {
     update_snapshot: ?*const fn (*anyopaque) UpdateSnapshot = null,
     system_integration_snapshot: ?*const fn (*anyopaque) SystemIntegrationSnapshot = null,
     notes_backup_snapshot: ?*const fn (*anyopaque) NotesBackupSnapshot = null,
+    mcp_server_snapshot: ?*const fn (*anyopaque) McpServerSnapshot = null,
 };
 const Row = struct { label: []const u8, section: []const u8, key: []const u8 };
 pub const modal_heights: [pages.pages.len]f32 = @splat(styles.geometry.panel_height);
@@ -350,6 +372,7 @@ fn mountCategory(cx: *ui.Cx, binding: *Binding, index: usize) !*ui.Node {
         pages.ai_behavior_index => @import("settings_parts/settings_ai.zig").mountContent(cx, binding),
         pages.ai_orchestration_index => @import("settings_parts/settings_ai.zig").mountChildren(cx, binding),
         pages.ai_extensions_index => @import("settings_parts/settings_ai.zig").mountExtensionsPage(cx, binding),
+        pages.mcp_server_index => @import("settings_parts/settings_mcp_server.zig").mountContent(cx, binding),
         pages.plugins_index => @import("settings_parts/settings_plugins.zig").mountContent(cx, binding),
         pages.notifications_index => @import("settings_parts/settings_notify.zig").mountContent(cx, binding),
         else => @import("settings_parts/settings_data.zig").mountContent(cx, binding),

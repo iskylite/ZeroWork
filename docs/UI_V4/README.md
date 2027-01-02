@@ -12,6 +12,7 @@
 | [web-connection.svg](web-connection.svg) | `3012 × 2184` · 浏览器多标签三行工具栏、空白页书签芯片、`ZWWebPopupWindow` 独立子窗口、路线态、书签维护与编辑器（6 张） | [web-connection.md](web-connection.md) |
 | [notes.svg](notes.svg) | `3012 × 2424` · 离线双模态 WebKit 笔记工作台（富文本 / 源码+查找+大文档横幅、2/3 浮窗、窄窗覆盖、空态/设置/只读/保存失败/冲突，5 张） | [notes.md](notes.md) |
 | [notes-backup.svg](notes-backup.svg) | `1600 × 1220` · 笔记整库备份与迁移（偏好设置入口、导出弹窗、导入预览与冲突策略弹窗、进度/完成/失败气泡，4 张） | [notes-backup.md](notes-backup.md) |
+| [mcp-server.svg](mcp-server.svg) | `1600 × 980` · 对外 MCP 服务（偏好设置 → MCP 服务、外部操作确认弹窗、状态栏徽标与急停浮层，3 张） | [mcp-server.md](mcp-server.md) |
 | [ai.svg](ai.svg) | `3416 × 3046` · 附加式 AI 助手（右侧停靠双卡、窄窗待审批）、Swarm/Boost 编排、本地工作区、技能选择器、沙箱与 MCP（23 张） | [ai.md](ai.md) |
 | [ai-session-history.svg](ai-session-history.svg) | `1120 × 620` · AI 会话历史下拉列表（搜索、筛选、时间分组、最后活跃时间与悬停完整时间）及欢迎页最近会话（2 张） | [ai.md](ai.md#5-ai-会话历史列表与最近会话) |
 | [kvm.svg](kvm.svg) | `2200 × 576` · BMC iKVM 工具栏响应式布局与控制台界面（2 张，保留黑色视频画面） | [standards.md](standards.md) |

@@ -104,8 +104,32 @@ pub const keys = [_]ConfigKey{
     .{ .page = "笔记", .section = "notes", .key = "toc_mode" },
     .{ .page = "笔记", .section = "notes", .key = "code_wrap" },
     .{ .page = "笔记", .section = "notes", .key = "default_mode" },
+    .{ .page = "MCP 服务", .section = "mcp_server", .key = "enabled" },
+    .{ .page = "MCP 服务", .section = "mcp_server", .key = "port" },
+    .{ .page = "MCP 服务", .section = "mcp_server", .key = "approval_mode" },
+    .{ .page = "MCP 服务", .section = "mcp_server", .key = "approval_timeout_sec" },
+    .{ .page = "MCP 服务", .section = "mcp_server", .key = "allow_host_catalog" },
+    .{ .page = "MCP 服务", .section = "mcp_server", .key = "allow_session_use" },
+    .{ .page = "MCP 服务", .section = "mcp_server", .key = "allow_local_terminal" },
+    .{ .page = "MCP 服务", .section = "mcp_server", .key = "allow_borrowed_session_write" },
+    .{ .page = "MCP 服务", .section = "mcp_server", .key = "allow_batch_exec" },
+    .{ .page = "MCP 服务", .section = "mcp_server", .key = "allow_interactive_terminal" },
+    .{ .page = "MCP 服务", .section = "mcp_server", .key = "allow_remote_files" },
+    .{ .page = "MCP 服务", .section = "mcp_server", .key = "allow_transfers" },
+    .{ .page = "MCP 服务", .section = "mcp_server", .key = "allow_notes_read" },
+    .{ .page = "MCP 服务", .section = "mcp_server", .key = "allow_notes_write" },
+    .{ .page = "MCP 服务", .section = "mcp_server", .key = "note_auto_backup_ratio" },
+    .{ .page = "MCP 服务", .section = "mcp_server", .key = "note_auto_backup_bytes" },
+    .{ .page = "MCP 服务", .section = "mcp_server", .key = "allow_kvm_read" },
+    .{ .page = "MCP 服务", .section = "mcp_server", .key = "allow_kvm_input" },
+    .{ .page = "MCP 服务", .section = "mcp_server", .key = "session_retention" },
+    .{ .page = "MCP 服务", .section = "mcp_server", .key = "idle_close_minutes" },
+    .{ .page = "MCP 服务", .section = "mcp_server", .key = "max_concurrent_sessions" },
+    .{ .page = "MCP 服务", .section = "mcp_server", .key = "max_kvm_screenshot_width" },
+    .{ .page = "MCP 服务", .section = "mcp_server", .key = "max_kvm_screenshot_height" },
+    .{ .page = "MCP 服务", .section = "mcp_server", .key = "audit_log_enabled" },
 };
-pub const sections = [_][]const u8{ "ui", "ui.materials", "ui.materials.background", "completion", "transfer", "ssh", "ai", "log", "notify", "updates", "notes" };
+pub const sections = [_][]const u8{ "ui", "ui.materials", "ui.materials.background", "completion", "transfer", "ssh", "ai", "log", "notify", "updates", "notes", "mcp_server" };
 
 pub fn keyExists(section: []const u8, key: []const u8) bool {
     for (keys) |entry| if (std.mem.eql(u8, entry.section, section) and std.mem.eql(u8, entry.key, key)) return true;
@@ -139,6 +163,7 @@ pub const pages = [_]Page{
     .{ .name = "AI 助手", .config_section = "ai", .description = "权限、运行方式、对话显示与上下文隐私" },
     .{ .name = "AI 编排", .config_section = "ai", .description = "子 Agent 预算上限、多智能体编排与角色模板" },
     .{ .name = "技能与 MCP", .config_section = "ai", .description = "管理本地技能 SKILL.md 与 MCP 工具服务" },
+    .{ .name = "MCP 服务", .config_section = "mcp_server", .description = "管理本机 127.0.0.1 Streamable HTTP 对外 MCP 服务、权限模块、审批策略与审计日志" },
     .{ .name = "协议插件", .config_section = "plugins", .description = "查看内置与随应用提供的协议服务" },
     .{ .name = "通知", .config_section = "notify", .description = "弹出位置、事件提醒、标签标记与勿扰时段" },
     .{ .name = "数据与日志", .config_section = "log", .description = "本地配置、会话记录、日志导出与清理" },
@@ -156,6 +181,7 @@ pub const ai_models_index = indexOf("AI 模型");
 pub const ai_behavior_index = indexOf("AI 助手");
 pub const ai_orchestration_index = indexOf("AI 编排");
 pub const ai_extensions_index = indexOf("技能与 MCP");
+pub const mcp_server_index = indexOf("MCP 服务");
 pub const plugins_index = indexOf("协议插件");
 pub const notifications_index = indexOf("通知");
 pub const data_index = indexOf("数据与日志");
@@ -167,10 +193,12 @@ fn indexOf(comptime name: []const u8) usize {
     @compileError("Unknown settings page: " ++ name);
 }
 
-test "settings page map covers fifteen documented pages" {
-    try std.testing.expectEqual(@as(usize, 15), pages.len);
+test "settings page map covers sixteen documented pages" {
+    try std.testing.expectEqual(@as(usize, 16), pages.len);
     try std.testing.expectEqual(@as(usize, 4), notes_index);
+    try std.testing.expectEqual(@as(usize, 12), mcp_server_index);
     try std.testing.expectEqualStrings("notes", pages[notes_index].config_section);
+    try std.testing.expectEqualStrings("mcp_server", pages[mcp_server_index].config_section);
     try std.testing.expectEqualStrings("ai", pages[ai_models_index].config_section);
     try std.testing.expectEqualStrings("log", pages[data_index].config_section);
     for (pages) |page| if (!std.mem.eql(u8, page.config_section, "plugins")) try std.testing.expect(sectionExists(page.config_section));
@@ -179,7 +207,8 @@ test "settings page map covers fifteen documented pages" {
     try std.testing.expect(std.mem.indexOf(u8, text, "笔记 [notes]") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "AI 模型 [ai]") != null);
     try std.testing.expect(std.mem.indexOf(u8, text, "技能与 MCP [ai]") != null);
-    try std.testing.expectEqual(@as(usize, 101), keys.len);
+    try std.testing.expect(std.mem.indexOf(u8, text, "MCP 服务 [mcp_server]") != null);
+    try std.testing.expectEqual(@as(usize, 125), keys.len);
     try std.testing.expect(keyExists("notes", "page_width"));
     try std.testing.expect(keyExists("notes", "font_family"));
     try std.testing.expect(keyExists("notes", "code_wrap"));

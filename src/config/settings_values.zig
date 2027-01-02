@@ -164,6 +164,33 @@ pub fn writeConfig(value: *config.Config, section: []const u8, key: []const u8, 
         if (std.mem.eql(u8, key, "tab_dot")) return setBool(&value.notify.tab_dot, next);
         if (std.mem.eql(u8, key, "quiet_hours")) return setText(&value.notify.quiet_hours, next);
     }
+    if (std.mem.eql(u8, section, "mcp_server")) {
+        const m = &value.mcp_server;
+        if (std.mem.eql(u8, key, "enabled")) return setBool(&m.enabled, next);
+        if (std.mem.eql(u8, key, "port")) return setUnsigned(&m.port, next, 0, 65535);
+        if (std.mem.eql(u8, key, "approval_mode")) return setEnum(config.McpApprovalMode, &m.approval_mode, next);
+        if (std.mem.eql(u8, key, "approval_timeout_sec")) return setUnsigned(&m.approval_timeout_sec, next, 5, 600);
+        if (std.mem.eql(u8, key, "allow_host_catalog")) return setBool(&m.allow_host_catalog, next);
+        if (std.mem.eql(u8, key, "allow_session_use")) return setBool(&m.allow_session_use, next);
+        if (std.mem.eql(u8, key, "allow_local_terminal")) return setBool(&m.allow_local_terminal, next);
+        if (std.mem.eql(u8, key, "allow_borrowed_session_write")) return setBool(&m.allow_borrowed_session_write, next);
+        if (std.mem.eql(u8, key, "allow_batch_exec")) return setBool(&m.allow_batch_exec, next);
+        if (std.mem.eql(u8, key, "allow_interactive_terminal")) return setBool(&m.allow_interactive_terminal, next);
+        if (std.mem.eql(u8, key, "allow_remote_files")) return setBool(&m.allow_remote_files, next);
+        if (std.mem.eql(u8, key, "allow_transfers")) return setBool(&m.allow_transfers, next);
+        if (std.mem.eql(u8, key, "allow_notes_read")) return setBool(&m.allow_notes_read, next);
+        if (std.mem.eql(u8, key, "allow_notes_write")) return setBool(&m.allow_notes_write, next);
+        if (std.mem.eql(u8, key, "note_auto_backup_ratio")) return setDecimal(&m.note_auto_backup_ratio, next, 0.01, 1.0);
+        if (std.mem.eql(u8, key, "note_auto_backup_bytes")) return setUnsigned(&m.note_auto_backup_bytes, next, 64, 1048576);
+        if (std.mem.eql(u8, key, "allow_kvm_read")) return setBool(&m.allow_kvm_read, next);
+        if (std.mem.eql(u8, key, "allow_kvm_input")) return setBool(&m.allow_kvm_input, next);
+        if (std.mem.eql(u8, key, "session_retention")) return setEnum(config.McpSessionRetention, &m.session_retention, next);
+        if (std.mem.eql(u8, key, "idle_close_minutes")) return setUnsigned(&m.idle_close_minutes, next, 1, 1440);
+        if (std.mem.eql(u8, key, "max_concurrent_sessions")) return setUnsigned(&m.max_concurrent_sessions, next, 1, 32);
+        if (std.mem.eql(u8, key, "max_kvm_screenshot_width")) return setUnsigned(&m.max_kvm_screenshot_width, next, 320, 3840);
+        if (std.mem.eql(u8, key, "max_kvm_screenshot_height")) return setUnsigned(&m.max_kvm_screenshot_height, next, 240, 2160);
+        if (std.mem.eql(u8, key, "audit_log_enabled")) return setBool(&m.audit_log_enabled, next);
+    }
     if (std.mem.eql(u8, section, "notes")) {
         if (std.mem.eql(u8, key, "font_family")) return setText(&value.notes.font_family, next);
         if (std.mem.eql(u8, key, "font_size")) return setUnsigned(&value.notes.font_size, next, 12, 24);
@@ -333,6 +360,33 @@ pub fn read(value: config.Config, section: []const u8, key: []const u8) ?Value {
         if (std.mem.eql(u8, key, "position")) return .{ .text = @tagName(value.notify.position) };
         if (std.mem.eql(u8, key, "tab_dot")) return .{ .boolean = value.notify.tab_dot };
         if (std.mem.eql(u8, key, "quiet_hours")) return .{ .text = value.notify.quiet_hours };
+    }
+    if (std.mem.eql(u8, section, "mcp_server")) {
+        const m = value.mcp_server;
+        if (std.mem.eql(u8, key, "enabled")) return .{ .boolean = m.enabled };
+        if (std.mem.eql(u8, key, "port")) return .{ .unsigned = m.port };
+        if (std.mem.eql(u8, key, "approval_mode")) return .{ .text = @tagName(m.approval_mode) };
+        if (std.mem.eql(u8, key, "approval_timeout_sec")) return .{ .unsigned = m.approval_timeout_sec };
+        if (std.mem.eql(u8, key, "allow_host_catalog")) return .{ .boolean = m.allow_host_catalog };
+        if (std.mem.eql(u8, key, "allow_session_use")) return .{ .boolean = m.allow_session_use };
+        if (std.mem.eql(u8, key, "allow_local_terminal")) return .{ .boolean = m.allow_local_terminal };
+        if (std.mem.eql(u8, key, "allow_borrowed_session_write")) return .{ .boolean = m.allow_borrowed_session_write };
+        if (std.mem.eql(u8, key, "allow_batch_exec")) return .{ .boolean = m.allow_batch_exec };
+        if (std.mem.eql(u8, key, "allow_interactive_terminal")) return .{ .boolean = m.allow_interactive_terminal };
+        if (std.mem.eql(u8, key, "allow_remote_files")) return .{ .boolean = m.allow_remote_files };
+        if (std.mem.eql(u8, key, "allow_transfers")) return .{ .boolean = m.allow_transfers };
+        if (std.mem.eql(u8, key, "allow_notes_read")) return .{ .boolean = m.allow_notes_read };
+        if (std.mem.eql(u8, key, "allow_notes_write")) return .{ .boolean = m.allow_notes_write };
+        if (std.mem.eql(u8, key, "note_auto_backup_ratio")) return .{ .decimal = m.note_auto_backup_ratio };
+        if (std.mem.eql(u8, key, "note_auto_backup_bytes")) return .{ .unsigned = m.note_auto_backup_bytes };
+        if (std.mem.eql(u8, key, "allow_kvm_read")) return .{ .boolean = m.allow_kvm_read };
+        if (std.mem.eql(u8, key, "allow_kvm_input")) return .{ .boolean = m.allow_kvm_input };
+        if (std.mem.eql(u8, key, "session_retention")) return .{ .text = @tagName(m.session_retention) };
+        if (std.mem.eql(u8, key, "idle_close_minutes")) return .{ .unsigned = m.idle_close_minutes };
+        if (std.mem.eql(u8, key, "max_concurrent_sessions")) return .{ .unsigned = m.max_concurrent_sessions };
+        if (std.mem.eql(u8, key, "max_kvm_screenshot_width")) return .{ .unsigned = m.max_kvm_screenshot_width };
+        if (std.mem.eql(u8, key, "max_kvm_screenshot_height")) return .{ .unsigned = m.max_kvm_screenshot_height };
+        if (std.mem.eql(u8, key, "audit_log_enabled")) return .{ .boolean = m.audit_log_enabled };
     }
     if (std.mem.eql(u8, section, "notes")) {
         if (std.mem.eql(u8, key, "font_family")) return .{ .text = value.notes.font_family };
