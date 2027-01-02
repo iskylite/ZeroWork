@@ -6698,10 +6698,7 @@ const AiHost = struct {
                     view.confirmation.set(false);
                 }
             }
-            if (self.children_view) |view| {
-                view.open.set(false);
-                view.graph_open.set(false);
-            }
+            if (self.children_view) |view| view.open.set(false);
             if (self.composer_controls) |controls| controls.dismiss();
             self.conversation_dirty = true;
             self.composer_hash = null;
@@ -10565,7 +10562,7 @@ const AiHost = struct {
                 const ai = value.request_config.?.value.ai;
                 const request = &self_call.request;
                 const templates = @import("config/ai_role_templates.zig");
-                const role: templates.Role = if (request.purpose == .verify or request.purpose == .challenge) .verifier else switch (request.role orelse .worker) {
+                const role: templates.Role = if (request.purpose == .verify) .verifier else switch (request.role orelse .worker) {
                     .planner => .planner,
                     .worker => .worker,
                     .batch => .batch,
@@ -10598,7 +10595,7 @@ const AiHost = struct {
             const active_skill_mask: ?[]const []const u8 = blk: {
                 if (self_call.request.action != .create) break :blk null;
                 const templates = @import("config/ai_role_templates.zig");
-                const role: templates.Role = if (self_call.request.purpose == .verify or self_call.request.purpose == .challenge) .verifier else switch (self_call.request.role orelse .worker) {
+                const role: templates.Role = if (self_call.request.purpose == .verify) .verifier else switch (self_call.request.role orelse .worker) {
                     .planner => .planner,
                     .worker => .worker,
                     .batch => .batch,
