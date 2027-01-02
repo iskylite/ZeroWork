@@ -425,6 +425,8 @@ const ProcessWindows = struct {
         nav.plugin_window = plugin_window;
         plugin_window.notes_pref_context = nav;
         plugin_window.on_open_notes_settings = AppNavHost.openNotesSettings;
+        plugin_window.on_notes_backup_export = AppNavHost.notesBackupExport;
+        plugin_window.on_notes_backup_import = AppNavHost.notesBackupImport;
         plugin_window.on_update_notes_pref = AppNavHost.updateNotesPref;
         if (nav.wizard) |wizard| wizard.probe_host = plugin_window.probes.?;
         if (nav.ai) |ai| if (ai.images_view) |view| {
@@ -14791,6 +14793,18 @@ const AppNavHost = struct {
         settings.openSettingsPage(@import("config/settings_pages.zig").notes_index);
     }
 
+    fn notesBackupExport(raw: ?*anyopaque) void {
+        const self: *AppNavHost = @ptrCast(@alignCast(raw orelse return));
+        const settings = self.settings orelse return;
+        settings.openNotesBackupExport();
+    }
+
+    fn notesBackupImport(raw: ?*anyopaque) void {
+        const self: *AppNavHost = @ptrCast(@alignCast(raw orelse return));
+        const settings = self.settings orelse return;
+        settings.openNotesBackupImport();
+    }
+
     fn updateNotesPref(raw: ?*anyopaque, update: @import("ui/plugin_window_host.zig").NotesPrefUpdate) void {
         const self: *AppNavHost = @ptrCast(@alignCast(raw orelse return));
         const settings = self.settings orelse return;
@@ -22042,6 +22056,8 @@ fn runApplication(startup: *@import("platform/startup_alert.zig").StartupAlert) 
     nav.plugin_window = plugin_window;
     plugin_window.notes_pref_context = nav;
     plugin_window.on_open_notes_settings = AppNavHost.openNotesSettings;
+    plugin_window.on_notes_backup_export = AppNavHost.notesBackupExport;
+    plugin_window.on_notes_backup_import = AppNavHost.notesBackupImport;
     plugin_window.on_update_notes_pref = AppNavHost.updateNotesPref;
     if (nav.wizard) |wizard| wizard.probe_host = plugin_window.probes.?;
     if (nav.ai) |ai| if (ai.images_view) |view| {

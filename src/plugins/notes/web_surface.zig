@@ -205,6 +205,8 @@ pub const InboundEvent = union(enum) {
     open_find,
     save_now,
     open_notes_settings,
+    notes_backup_export,
+    notes_backup_import,
     update_notes_pref: struct {
         key: []const u8,
         value: []const u8,
@@ -1164,6 +1166,8 @@ pub fn parseInboundEvent(arena: std.mem.Allocator, raw_json: []const u8) !Inboun
     if (std.mem.eql(u8, kind, "open_find")) return .open_find;
     if (std.mem.eql(u8, kind, "save_now")) return .save_now;
     if (std.mem.eql(u8, kind, "open_notes_settings")) return .open_notes_settings;
+    if (std.mem.eql(u8, kind, "notes_backup_export")) return .notes_backup_export;
+    if (std.mem.eql(u8, kind, "notes_backup_import")) return .notes_backup_import;
     if (std.mem.eql(u8, kind, "update_notes_pref")) {
         return .{ .update_notes_pref = .{
             .key = jsonReqString(obj, "key") orelse return error.MissingKey,
@@ -1685,6 +1689,8 @@ test "notes web surface encodes layered material theme tokens and matte fallback
     var arena = std.heap.ArenaAllocator.init(a);
     defer arena.deinit();
     try std.testing.expect((try parseInboundEvent(arena.allocator(), "{\"type\":\"open_notes_settings\"}")) == .open_notes_settings);
+    try std.testing.expect((try parseInboundEvent(arena.allocator(), "{\"type\":\"notes_backup_export\"}")) == .notes_backup_export);
+    try std.testing.expect((try parseInboundEvent(arena.allocator(), "{\"type\":\"notes_backup_import\"}")) == .notes_backup_import);
     const ev_np = try parseInboundEvent(arena.allocator(), "{\"type\":\"update_notes_pref\",\"key\":\"page_width\",\"value\":\"standard\"}");
     try std.testing.expectEqualStrings("page_width", ev_np.update_notes_pref.key);
     try std.testing.expectEqualStrings("standard", ev_np.update_notes_pref.value);

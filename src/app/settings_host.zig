@@ -38,11 +38,91 @@ pub const SettingsHost = struct {
         request: union(enum) {
             diagnostics: @import("../host/diagnostic_export.zig").Plan,
             directory: struct { draft_id: u64, key: settings_content_view.Key },
+            notes_backup_export,
+            notes_backup_import,
         },
 
         fn deinit(self: *SettingsFilePicker) void {
             self.sheet.deinit();
             if (self.request == .diagnostics) self.request.diagnostics.deinit();
+        }
+    };
+
+    const NotesBackup = @import("../plugins/notes/backup.zig");
+    const NotesBackupDialog = @import("../ui/notes_backup_dialog.zig");
+    const NotesBackupBubble = @import("../ui/export_bubble.zig");
+    const NotesBackupJob = struct {
+        const Kind = enum { export_archive, inspect_archive, import_commit };
+        kind: Kind,
+        allocator: std.mem.Allocator,
+        io: std.Io,
+        thread: ?std.Thread = null,
+        cancel: std.atomic.Value(bool) = .init(false),
+        done: std.atomic.Value(bool) = .init(false),
+        mutex: std.Io.Mutex = .init,
+        phase: [128]u8 = @splat(0),
+        phase_len: usize = 0,
+        percent: std.atomic.Value(u8) = .init(0),
+        archive_path: []u8,
+        archive_name: []u8,
+        store: *@import("../plugins/notes/store.zig").Store,
+        scratchpad: ?*@import("../plugins/notes/scratchpad_store.zig").ScratchpadStore,
+        export_opts: NotesBackup.ExportOptions = .{},
+        selected_libs: []@import("../plugins/notes/model.zig").LibraryId = &.{},
+        preview_in: ?*NotesBackup.ImportPreview = null,
+        strategy: NotesBackup.ConflictStrategy = .smart_merge,
+        export_res: ?NotesBackup.ExportResult = null,
+        preview_out: ?NotesBackup.ImportPreview = null,
+        import_res: ?NotesBackup.ImportResult = null,
+        err: ?anyerror = null,
+
+        fn report(raw: *anyopaque, text: []const u8, _: usize, _: usize, pct: u8) void {
+            const self: *NotesBackupJob = @ptrCast(@alignCast(raw));
+            self.percent.store(@min(pct, 100), .release);
+            if (self.mutex.tryLock()) {
+                defer self.mutex.unlock(self.io);
+                const n = @min(text.len, self.phase.len);
+                @memcpy(self.phase[0..n], text[0..n]);
+                self.phase_len = n;
+            }
+        }
+
+        fn run(self: *NotesBackupJob) void {
+            const prog = NotesBackup.Progress{ .context = @ptrCast(self), .report = report };
+            switch (self.kind) {
+                .export_archive => {
+                    self.export_res = NotesBackup.exportArchive(self.allocator, self.store, self.scratchpad, self.archive_path, self.export_opts, prog, &self.cancel) catch |e| {
+                        self.err = e;
+                        self.done.store(true, .release);
+                        return;
+                    };
+                },
+                .inspect_archive => {
+                    self.preview_out = NotesBackup.inspectArchive(self.allocator, self.store, self.scratchpad, self.archive_path, prog, &self.cancel) catch |e| {
+                        self.err = e;
+                        self.done.store(true, .release);
+                        return;
+                    };
+                },
+                .import_commit => {
+                    self.import_res = NotesBackup.commitImport(self.allocator, self.store, self.scratchpad, self.preview_in.?, self.strategy, prog, &self.cancel) catch |e| {
+                        self.err = e;
+                        self.done.store(true, .release);
+                        return;
+                    };
+                },
+            }
+            self.done.store(true, .release);
+        }
+
+        fn deinit(self: *NotesBackupJob) void {
+            self.cancel.store(true, .release);
+            if (self.thread) |t| t.join();
+            if (self.preview_out) |*p| p.deinit(self.store);
+            if (self.selected_libs.len > 0) self.allocator.free(self.selected_libs);
+            self.allocator.free(self.archive_name);
+            self.allocator.free(self.archive_path);
+            self.allocator.destroy(self);
         }
     };
 
@@ -131,6 +211,13 @@ pub const SettingsHost = struct {
     record_cleanup_origin: ?CleanupOrigin = null,
     data_cleanup_view: ?*DataCleanupView.View = null,
     data_cleanup_origin: ?CleanupOrigin = null,
+    notes_backup_dialog: ?*NotesBackupDialog.View = null,
+    notes_backup_bubble: ?*NotesBackupBubble.View = null,
+    notes_backup_preview: ?NotesBackup.ImportPreview = null,
+    notes_backup_job: ?*NotesBackupJob = null,
+    notes_backup_export_opts: NotesBackup.ExportOptions = .{},
+    notes_backup_selected_libs: std.ArrayList(@import("../plugins/notes/model.zig").LibraryId) = .empty,
+    notes_backup_last_path: ?[]u8 = null,
     registry: ThemeRegistry = undefined,
     appearance_state: AppearanceApply.State = undefined,
     appearance_context: AppearanceContext = undefined,
@@ -299,6 +386,7 @@ pub const SettingsHost = struct {
     /// hidden. It never destroys a node from inside its own input callback.
     pub fn poll(self: *SettingsHost) bool {
         self.pollFilePicker() catch |err| self.refresh(@errorName(err));
+        self.pollNotesBackupJob();
         self.pollBackgroundRotation();
         self.pollRecordCleanup();
         if (self.data_cleanup_view) |view| if (view.open.get() and view.mode == .confirm) view.setBlocked(self.dataCleanupBlocked()) catch {};
@@ -1440,6 +1528,7 @@ pub const SettingsHost = struct {
             .header_accessory = self.header_accessory,
             .update_snapshot = readUpdateSnapshot,
             .system_integration_snapshot = readSystemIntegrationSnapshot,
+            .notes_backup_snapshot = readNotesBackupSnapshot,
         });
         self.mounted_page = view;
         self.mounted_page_index = self.controller.model.page_index;
@@ -1789,6 +1878,18 @@ pub const SettingsHost = struct {
                 self.cx.requestRedraw();
                 return;
             },
+            .notes_backup_export => {
+                self.openNotesBackupExport();
+                return;
+            },
+            .notes_backup_import => {
+                self.openNotesBackupImport();
+                return;
+            },
+            .open_notes_backup => {
+                self.openSettingsPage(settings_pages_mod.notes_index);
+                return;
+            },
         }
         if (action == .save) self.applyRuntimeSettings();
         self.pending_rebuild = true;
@@ -1822,6 +1923,345 @@ pub const SettingsHost = struct {
             .cli_path = cli orelse "",
             .feedback = fb,
         };
+    }
+
+    fn notesPluginRef() ?*@import("../plugins/notes/plugin.zig").Plugin {
+        const pw = Deps.processState().windows orelse return null;
+        return pw.notes_plugin;
+    }
+
+    fn scratchpadStoreRef() ?*@import("../plugins/notes/scratchpad_store.zig").ScratchpadStore {
+        const pw = Deps.processState().windows orelse return null;
+        const sp = pw.scratchpad orelse return null;
+        return &sp.store;
+    }
+
+    pub fn readNotesBackupSnapshot(raw: *anyopaque) settings_content_view.NotesBackupSnapshot {
+        const self: *SettingsHost = @ptrCast(@alignCast(raw));
+        const plugin = notesPluginRef() orelse return .{ .busy = self.notes_backup_job != null };
+        const store = plugin.openStore() catch return .{ .busy = self.notes_backup_job != null };
+        var stats = NotesBackup.collectStats(self.allocator, store, scratchpadStoreRef()) catch return .{ .busy = self.notes_backup_job != null };
+        defer stats.deinit(self.allocator);
+        return .{
+            .libraries = stats.libraries,
+            .notes = stats.notes,
+            .images = stats.images,
+            .total_bytes = stats.total_bytes,
+            .last_backup_at = stats.last_backup_at,
+            .busy = self.notes_backup_job != null,
+        };
+    }
+
+    fn ensureNotesBackupBubble(self: *SettingsHost) ?*NotesBackupBubble.View {
+        if (self.notes_backup_bubble) |b| return b;
+        const b = NotesBackupBubble.View.mount(self.cx, self.scope, .{
+            .context = @ptrCast(self),
+            .on_cancel = onNotesBackupCancel,
+            .on_open_file = onNotesBackupOpenFile,
+            .on_reveal_in_finder = onNotesBackupReveal,
+            .on_choose_location = onNotesBackupChooseAgain,
+            .on_retry = onNotesBackupChooseAgain,
+            .on_dismiss = onNotesBackupDismiss,
+        }) catch return null;
+        self.notes_backup_bubble = b;
+        return b;
+    }
+
+    fn ensureNotesBackupDialog(self: *SettingsHost) ?*NotesBackupDialog.View {
+        if (self.notes_backup_dialog) |d| return d;
+        const d = NotesBackupDialog.View.mount(self.cx, self.scope, .{
+            .context = @ptrCast(self),
+            .on_export_confirm = onNotesBackupExportConfirm,
+            .on_import_confirm = onNotesBackupImportConfirm,
+            .on_cancel = onNotesBackupDialogCancel,
+            .overlay_owner = if (self.open) (self.card orelse self.panel) else null,
+        }) catch return null;
+        self.notes_backup_dialog = d;
+        return d;
+    }
+
+    pub fn openNotesBackupExport(self: *SettingsHost) void {
+        if (self.notes_backup_job != null or self.file_picker != null) return;
+        const plugin = notesPluginRef() orelse return;
+        const store = plugin.openStore() catch return;
+        NotesBackup.checkUnsavedDrafts(if (plugin.documents) |*d| d else null) catch {
+            if (self.ensureNotesBackupBubble()) |b| {
+                b.showFailed("无法导出笔记备份", "", "存在未保存或保存失败的笔记草稿，请先保存后再导出");
+            }
+            return;
+        };
+        var stats = NotesBackup.collectStats(self.allocator, store, scratchpadStoreRef()) catch return;
+        defer stats.deinit(self.allocator);
+        const dialog = self.ensureNotesBackupDialog() orelse return;
+        dialog.showExport(&stats) catch {};
+    }
+
+    pub fn openNotesBackupImport(self: *SettingsHost) void {
+        if (self.notes_backup_job != null or self.file_picker != null) return;
+        const sheet = FileSheet.begin(self.cx, .{
+            .kind = .file,
+            .title = "选择笔记备份包（.zwnotes / .zip）",
+            .prompt = "选择",
+        }) catch return;
+        self.file_picker = .{ .sheet = sheet, .request = .notes_backup_import };
+        self.cx.scheduleRedrawAfterNs(50 * std.time.ns_per_ms);
+    }
+
+    fn onNotesBackupExportConfirm(raw: *anyopaque, opts: NotesBackupDialog.ExportSubmit) void {
+        const self: *SettingsHost = @ptrCast(@alignCast(raw));
+        self.notes_backup_selected_libs.clearRetainingCapacity();
+        for (opts.selected_libraries) |id| self.notes_backup_selected_libs.append(self.allocator, id) catch {};
+        self.notes_backup_export_opts = .{
+            .selected_libraries = self.notes_backup_selected_libs.items,
+            .include_versions = opts.include_versions,
+            .include_scratchpad = opts.include_scratchpad,
+            .include_deleted = opts.include_deleted,
+        };
+        var name_buf: [64]u8 = undefined;
+        const filename = NotesBackup.defaultBackupFilename(self.io, &name_buf) catch "ZeroWork-Notes-Backup.zwnotes";
+        const sheet = FileSheet.begin(self.cx, .{
+            .kind = .save,
+            .title = "导出笔记备份",
+            .initial = filename,
+        }) catch return;
+        self.file_picker = .{ .sheet = sheet, .request = .notes_backup_export };
+        self.cx.scheduleRedrawAfterNs(50 * std.time.ns_per_ms);
+    }
+
+    fn onNotesBackupImportConfirm(raw: *anyopaque, strategy: NotesBackup.ConflictStrategy) void {
+        const self: *SettingsHost = @ptrCast(@alignCast(raw));
+        if (self.notes_backup_job != null) return;
+        const preview = if (self.notes_backup_preview) |*p| p else return;
+        const plugin = notesPluginRef() orelse return;
+        const store = plugin.openStore() catch return;
+        const job = self.allocator.create(NotesBackupJob) catch return;
+        job.* = .{
+            .kind = .import_commit,
+            .allocator = self.allocator,
+            .io = self.io,
+            .archive_path = self.allocator.dupe(u8, preview.archive_path) catch {
+                self.allocator.destroy(job);
+                return;
+            },
+            .archive_name = self.allocator.dupe(u8, preview.archive_name) catch {
+                self.allocator.free(job.archive_path);
+                self.allocator.destroy(job);
+                return;
+            },
+            .store = store,
+            .scratchpad = scratchpadStoreRef(),
+            .preview_in = preview,
+            .strategy = strategy,
+        };
+        job.thread = std.Thread.spawn(.{}, NotesBackupJob.run, .{job}) catch {
+            job.deinit();
+            return;
+        };
+        self.notes_backup_job = job;
+        if (self.ensureNotesBackupBubble()) |b| {
+            b.showProgressTitled("正在导入笔记备份", job.archive_name, 10, "正在写入知识库与笔记…");
+        }
+        self.cx.scheduleRedrawAfterNs(50 * std.time.ns_per_ms);
+    }
+
+    fn onNotesBackupDialogCancel(raw: *anyopaque) void {
+        const self: *SettingsHost = @ptrCast(@alignCast(raw));
+        if (self.notes_backup_job == null) {
+            if (self.notes_backup_preview) |*p| {
+                const plugin = notesPluginRef();
+                const store = if (plugin) |pl| if (pl.store) |*s| s else null else null;
+                p.deinit(store);
+                self.notes_backup_preview = null;
+            }
+        }
+    }
+
+    fn onNotesBackupCancel(raw: *anyopaque) void {
+        const self: *SettingsHost = @ptrCast(@alignCast(raw));
+        if (self.notes_backup_job) |job| job.cancel.store(true, .release);
+    }
+
+    fn onNotesBackupOpenFile(_: *anyopaque, path: []const u8) void {
+        _ = @import("../platform/system_integration.zig").revealInFinder(path);
+    }
+
+    fn onNotesBackupReveal(_: *anyopaque, path: []const u8) void {
+        _ = @import("../platform/system_integration.zig").revealInFinder(path);
+    }
+
+    fn onNotesBackupChooseAgain(raw: *anyopaque) void {
+        const self: *SettingsHost = @ptrCast(@alignCast(raw));
+        self.openNotesBackupImport();
+    }
+
+    fn onNotesBackupDismiss(_: *anyopaque) void {}
+
+    fn startNotesBackupExportJob(self: *SettingsHost, path: []const u8) void {
+        if (self.notes_backup_job != null) return;
+        const plugin = notesPluginRef() orelse return;
+        const store = plugin.openStore() catch return;
+        const job = self.allocator.create(NotesBackupJob) catch return;
+        const copied_libs = self.allocator.dupe(@import("../plugins/notes/model.zig").LibraryId, self.notes_backup_selected_libs.items) catch {
+            self.allocator.destroy(job);
+            return;
+        };
+        var opts = self.notes_backup_export_opts;
+        opts.selected_libraries = copied_libs;
+        job.* = .{
+            .kind = .export_archive,
+            .allocator = self.allocator,
+            .io = self.io,
+            .archive_path = self.allocator.dupe(u8, path) catch {
+                self.allocator.free(copied_libs);
+                self.allocator.destroy(job);
+                return;
+            },
+            .archive_name = self.allocator.dupe(u8, std.fs.path.basename(path)) catch {
+                self.allocator.free(copied_libs);
+                self.allocator.free(job.archive_path);
+                self.allocator.destroy(job);
+                return;
+            },
+            .store = store,
+            .scratchpad = scratchpadStoreRef(),
+            .export_opts = opts,
+            .selected_libs = copied_libs,
+        };
+        job.thread = std.Thread.spawn(.{}, NotesBackupJob.run, .{job}) catch {
+            job.deinit();
+            return;
+        };
+        self.notes_backup_job = job;
+        if (self.ensureNotesBackupBubble()) |b| {
+            b.showProgressTitled("正在导出笔记备份", job.archive_name, 5, "正在收集知识库与笔记…");
+        }
+        self.cx.scheduleRedrawAfterNs(50 * std.time.ns_per_ms);
+    }
+
+    fn startNotesBackupInspectJob(self: *SettingsHost, path: []const u8) void {
+        if (self.notes_backup_job != null) return;
+        const plugin = notesPluginRef() orelse return;
+        const store = plugin.openStore() catch return;
+        if (self.notes_backup_preview) |*p| {
+            p.deinit(store);
+            self.notes_backup_preview = null;
+        }
+        const job = self.allocator.create(NotesBackupJob) catch return;
+        job.* = .{
+            .kind = .inspect_archive,
+            .allocator = self.allocator,
+            .io = self.io,
+            .archive_path = self.allocator.dupe(u8, path) catch {
+                self.allocator.destroy(job);
+                return;
+            },
+            .archive_name = self.allocator.dupe(u8, std.fs.path.basename(path)) catch {
+                self.allocator.free(job.archive_path);
+                self.allocator.destroy(job);
+                return;
+            },
+            .store = store,
+            .scratchpad = scratchpadStoreRef(),
+        };
+        job.thread = std.Thread.spawn(.{}, NotesBackupJob.run, .{job}) catch {
+            job.deinit();
+            return;
+        };
+        self.notes_backup_job = job;
+        if (self.ensureNotesBackupBubble()) |b| {
+            b.showProgressTitled("正在校验备份包", job.archive_name, 20, "正在解包并校验 SHA-256…");
+        }
+        self.cx.scheduleRedrawAfterNs(50 * std.time.ns_per_ms);
+    }
+
+    pub fn pollNotesBackupJob(self: *SettingsHost) void {
+        const job = self.notes_backup_job orelse return;
+        if (!job.done.load(.acquire)) {
+            if (self.notes_backup_bubble) |b| {
+                var stage_buf: [128]u8 = undefined;
+                var stage: []const u8 = "正在处理…";
+                if (job.mutex.tryLock()) {
+                    defer job.mutex.unlock(self.io);
+                    if (job.phase_len > 0) {
+                        @memcpy(stage_buf[0..job.phase_len], job.phase[0..job.phase_len]);
+                        stage = stage_buf[0..job.phase_len];
+                    }
+                }
+                const title = switch (job.kind) {
+                    .export_archive => "正在导出笔记备份",
+                    .inspect_archive => "正在校验备份包",
+                    .import_commit => "正在导入笔记备份",
+                };
+                b.showProgressTitled(title, job.archive_name, job.percent.load(.acquire), stage);
+            }
+            self.cx.scheduleRedrawAfterNs(60 * std.time.ns_per_ms);
+            return;
+        }
+        self.notes_backup_job = null;
+        if (job.thread) |t| {
+            t.join();
+            job.thread = null;
+        }
+        const bubble = self.ensureNotesBackupBubble();
+        if (job.err) |err| {
+            if (job.kind == .import_commit) {
+                if (self.notes_backup_preview) |*p| {
+                    p.deinit(job.store);
+                    self.notes_backup_preview = null;
+                }
+            }
+            const title = if (job.kind == .export_archive) "笔记备份导出失败" else "无法导入备份包";
+            const msg: []const u8 = switch (err) {
+                error.BackupCancelled => "操作已取消",
+                error.ExportPrivateDestination => "不能导出到应用私有数据目录内部",
+                error.BackupChecksumMismatch, error.ManifestMismatch, error.InvalidAssetDigest => "文件校验失败，备份包可能已损坏或被修改",
+                error.EncryptedBackupUnsupported => "暂不支持导入加密压缩包",
+                error.UnsafeBackupEntry => "备份包包含不安全的路径或链接条目",
+                error.InvalidBackupArchive, error.MissingBackupManifest, error.InvalidBackupManifest => "备份包格式无效或缺少清单文件",
+                error.UnsupportedBackupVersion => "备份包版本不受支持",
+                else => @errorName(err),
+            };
+            if (bubble) |b| b.showFailed(title, job.archive_name, msg);
+            job.deinit();
+            self.pending_rebuild = true;
+            self.cx.requestRedraw();
+            return;
+        }
+
+        switch (job.kind) {
+            .export_archive => {
+                const res = job.export_res.?;
+                var meta_buf: [128]u8 = undefined;
+                const meta = std.fmt.bufPrint(&meta_buf, "{d} 个知识库 · {d} 篇笔记 · {d} 张图片", .{ res.libraries, res.notes, res.images }) catch "导出完成";
+                if (bubble) |b| b.showDone("笔记备份已导出", job.archive_name, meta, false, job.archive_path);
+            },
+            .inspect_archive => {
+                if (bubble) |b| b.hide();
+                self.notes_backup_preview = job.preview_out;
+                job.preview_out = null;
+                if (self.ensureNotesBackupDialog()) |d| {
+                    d.showImport(&self.notes_backup_preview.?) catch {};
+                }
+            },
+            .import_commit => {
+                const res = job.import_res.?;
+                if (self.notes_backup_preview) |*p| {
+                    p.deinit(job.store);
+                    self.notes_backup_preview = null;
+                }
+                var meta_buf: [128]u8 = undefined;
+                const meta = std.fmt.bufPrint(&meta_buf, "新增 {d} 篇 · 另存副本 {d} 篇 · 覆盖 {d} 篇 · 跳过 {d} 篇", .{
+                    res.added_notes,
+                    res.copied_notes,
+                    res.overwritten_notes,
+                    res.skipped_notes,
+                }) catch "导入完成";
+                if (bubble) |b| b.showDone("笔记备份已导入", job.archive_name, meta, false, "");
+            },
+        }
+        job.deinit();
+        self.pending_rebuild = true;
+        self.cx.requestRedraw();
     }
 
     pub fn openNotificationPermission(self: *SettingsHost) !void {
@@ -2344,6 +2784,8 @@ pub const SettingsHost = struct {
         const path = try picker.sheet.path(0, &buffer);
         switch (picker.request) {
             .diagnostics => |*plan| self.finishDiagnosticExport(plan, path),
+            .notes_backup_export => self.startNotesBackupExportJob(path),
+            .notes_backup_import => self.startNotesBackupInspectJob(path),
             .directory => |request| {
                 if (!self.open or request.draft_id != self.controller.draft_id or self.controller.state() == .saving) return;
                 try self.controller.editKey(request.key.section, request.key.key, .{ .text = path });
@@ -2424,6 +2866,17 @@ pub const SettingsHost = struct {
     }
 
     pub fn cleanup(self: *SettingsHost) void {
+        if (self.notes_backup_job) |job| {
+            job.deinit();
+            self.notes_backup_job = null;
+        }
+        if (self.notes_backup_preview) |*p| {
+            const store = if (notesPluginRef()) |pl| if (pl.store) |*s| s else null else null;
+            p.deinit(store);
+            self.notes_backup_preview = null;
+        }
+        self.notes_backup_selected_libs.deinit(self.allocator);
+        if (self.notes_backup_last_path) |lp| self.allocator.free(lp);
         if (self.file_picker) |*picker| picker.deinit();
         self.releaseRecordCleanup();
         if (self.appearance_initialized) {

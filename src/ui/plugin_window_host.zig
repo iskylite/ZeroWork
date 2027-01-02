@@ -82,6 +82,8 @@ pub const Host = struct {
     notes_pref_context: ?*anyopaque = null,
     on_update_notes_pref: ?*const fn (?*anyopaque, NotesPrefUpdate) void = null,
     on_open_notes_settings: ?*const fn (?*anyopaque) void = null,
+    on_notes_backup_export: ?*const fn (?*anyopaque) void = null,
+    on_notes_backup_import: ?*const fn (?*anyopaque) void = null,
 
     pub fn updateNotesPref(self: *Host, update: NotesPrefUpdate) void {
         if (self.closed) return;
@@ -91,6 +93,16 @@ pub const Host = struct {
     pub fn openNotesSettings(self: *Host) void {
         if (self.closed) return;
         if (self.on_open_notes_settings) |cb| cb(self.notes_pref_context);
+    }
+
+    pub fn notesBackupExport(self: *Host) void {
+        if (self.closed) return;
+        if (self.on_notes_backup_export) |cb| cb(self.notes_pref_context);
+    }
+
+    pub fn notesBackupImport(self: *Host) void {
+        if (self.closed) return;
+        if (self.on_notes_backup_import) |cb| cb(self.notes_pref_context);
     }
     /// Call after App.mount, once the primary/application window is ready.
     /// The generic App type is bound only here, never part of HostContext.

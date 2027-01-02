@@ -53,6 +53,8 @@ test {
     _ = @import("plugins/notes/editor.zig");
     _ = @import("plugins/notes/floating.zig");
     _ = @import("plugins/notes/scratchpad_store.zig");
+    _ = @import("plugins/notes/backup_archive.zig");
+    _ = @import("plugins/notes/backup.zig");
     _ = @import("ui/ai_notes_citations.zig");
     _ = @import("notes_plugin_tests.zig");
     _ = @import("ai_transfer_tests.zig");

@@ -436,6 +436,7 @@ pub fn build(b: *std.Build) void {
     tests.step.dependOn(&verify_ssh.step);
     tests.root_module.linkSystemLibrary("mbedcrypto", .{});
     tests.root_module.linkSystemLibrary("z", .{});
+    tests.root_module.linkSystemLibrary("archive", .{});
     addUrlFetchFrameworks(tests.root_module);
 
     addCoreTextBridgeForTest(b, zenit_dep, tests, macos_sdk);
@@ -749,6 +750,7 @@ pub fn build(b: *std.Build) void {
     appearance_tests.step.dependOn(&verify_ssh.step);
     appearance_tests.root_module.linkSystemLibrary("mbedcrypto", .{});
     appearance_tests.root_module.linkSystemLibrary("z", .{});
+    appearance_tests.root_module.linkSystemLibrary("archive", .{});
 
     addCoreTextBridgeForTest(b, zenit_dep, appearance_tests, macos_sdk);
     addNativeFilePanels(b, appearance_tests.root_module);
@@ -806,6 +808,7 @@ pub fn build(b: *std.Build) void {
     ui_tests.step.dependOn(&verify_ssh.step);
     ui_tests.root_module.linkSystemLibrary("mbedcrypto", .{});
     ui_tests.root_module.linkSystemLibrary("z", .{});
+    ui_tests.root_module.linkSystemLibrary("archive", .{});
 
     addCoreTextBridgeForTest(b, zenit_dep, ui_tests, macos_sdk);
     addNativeFilePanels(b, ui_tests.root_module);
@@ -853,6 +856,7 @@ pub fn build(b: *std.Build) void {
     plugin_tests.step.dependOn(&verify_ssh.step);
     plugin_tests.root_module.linkSystemLibrary("mbedcrypto", .{});
     plugin_tests.root_module.linkSystemLibrary("z", .{});
+    plugin_tests.root_module.linkSystemLibrary("archive", .{});
     addCoreTextBridgeForTest(b, zenit_dep, plugin_tests, macos_sdk);
     addNativeFilePanels(b, plugin_tests.root_module);
     addBmcNative(b, plugin_tests.root_module);

@@ -347,6 +347,21 @@ pub const ScratchpadStore = struct {
         }
     }
 
+    pub fn applyBackupSlot(self: *ScratchpadStore, slot: u8, markdown: []const u8, updated_at: i64, only_if_empty: bool) !bool {
+        const idx = try validateSlot(slot);
+        if (markdown.len > max_slot_bytes) return error.SlotTooLarge;
+        if (!std.unicode.utf8ValidateSlice(markdown)) return error.InvalidUtf8;
+        if (std.mem.trim(u8, markdown, " \t\r\n").len == 0) return false;
+        if (only_if_empty and self.hasContent(slot)) return false;
+        if (std.mem.eql(u8, self.slots[idx].body_md, markdown)) return false;
+        const copy = try self.allocator.dupe(u8, markdown);
+        self.allocator.free(self.slots[idx].body_md);
+        self.slots[idx].body_md = copy;
+        self.slots[idx].updated_at = if (updated_at > 0) updated_at else self.now();
+        self.revision +%= 1;
+        return true;
+    }
+
     pub fn persist(self: *ScratchpadStore) !void {
         var persisted_slots: [slot_count]PersistedSlot = undefined;
         for (0..slot_count) |i| {

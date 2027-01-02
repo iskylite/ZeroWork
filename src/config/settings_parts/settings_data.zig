@@ -33,8 +33,9 @@ pub fn mountContent(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
         try section.input(.{ .section = "log", .key = "retention_days" }, "保留天数", "", null);
         try section.select(.{ .section = "log", .key = "export_format" }, "会话导出格式", "", &[_]ui.widgets.SelectOption{ .{ .value = "txt_cast", .label = ".txt + .cast" }, .{ .value = "txt", .label = ".txt" }, .{ .value = "cast", .label = ".cast" } }, null);
     }
-    if (binding.matches(query, "导出 清理 清空 清除 全部 应用 数据 删除 会话 诊断 日志 export clear")) {
+    if (binding.matches(query, "导出 清理 清空 清除 全部 应用 数据 删除 会话 诊断 日志 笔记 备份 迁移 export clear backup")) {
         const section = try page.section("导出与清理", "导出诊断信息与清理应用数据", ui.icons.file_text, 58, "settings.data.actions", null);
+        try section.iconActionWithSubtitle("笔记整库备份", "导出或导入全部知识库、图片与快速便签", "前往备份…", ui.icons.archive, "settings.data.notes_backup", .open_notes_backup);
         try section.iconActionWithSubtitle("应用诊断日志", "导出脱敏后的运行与网络诊断信息", "导出日志…", ui.icons.upload, "settings.data.export_logs", .export_logs);
         try section.iconActionWithSubtitle("已结束会话记录", "清理已关闭会话的本地滚动缓存", "清理记录…", ui.icons.trash_2, "settings.data.clear_logs", .clear_logs);
         try section.iconActionWithSubtitle("全部应用数据", "移除配置、主机记录与缓存数据，不可撤销", "清除全部数据…", ui.icons.triangle_alert, "settings.data.clear_all", .clear_all);

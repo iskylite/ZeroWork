@@ -74,6 +74,9 @@ pub fn mountContent(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
     if (query.len == 0 or binding.matches(query, editing_terms)) {
         try root.appendChild(cx.allocator, try editingSection(cx, bound));
     }
+    if (query.len == 0 or binding.matches(query, backup_terms)) {
+        try root.appendChild(cx.allocator, try backupSection(cx, bound));
+    }
 
     if (root.children.items.len == 0) {
         try root.appendChild(cx.allocator, try ui.textStyled(cx, S.note, "没有匹配的设置"));
@@ -92,6 +95,7 @@ pub fn mountContent(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
 const typography_terms = "排版与字体 排版 正文字体 代码字体 源码字体 字号 行高 代码字体跟随终端 font_family font_size line_height code_font_sync_terminal code_font_family code_font_size";
 const layout_terms = "版式与阅读 版式 阅读 页面宽度 窄栏 标准 宽屏 铺满 自定义 自定义宽度 标题编号 标题自动编号 目录 默认目录 微尺悬浮 固定右侧 隐藏 page_width page_width_px heading_numbering toc_mode";
 const editing_terms = "编辑行为 编辑 默认编辑模式 富文本 源码 代码块 默认自动换行 自动换行 Markdown default_mode code_wrap";
+const backup_terms = "备份与迁移 备份 迁移 导入 导出 知识库 恢复 zwnotes zip backup export import";
 
 fn typographySection(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
     const notes = bound.controller.model.value.notes;
@@ -231,6 +235,158 @@ fn editingSection(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
         const row = try fieldRow(cx, bound, "代码块默认自动换行", "开启后代码块长行自动折行，单块仍可通过右上角按钮单独切换。", node);
         row.setStyleInline(cx.allocator, .{ .min_height = 44 });
         try section.body.appendChild(cx.allocator, row);
+    }
+
+    return section.root;
+}
+
+const BackupActionClick = struct {
+    bound: *binding.Binding,
+    action: binding.Action,
+
+    fn cleanup(self: *BackupActionClick) void {
+        self.bound.scope.allocator.destroy(self);
+    }
+
+    fn run(self: *BackupActionClick) void {
+        if (isDisabled(self.bound)) return;
+        self.bound.hooks.action(self.bound.hooks.context, self.action);
+    }
+};
+
+fn formatBackupBytes(buf: []u8, bytes: u64) []const u8 {
+    if (bytes >= 1024 * 1024 * 1024) {
+        return std.fmt.bufPrint(buf, "{d:.1} GB", .{@as(f64, @floatFromInt(bytes)) / (1024.0 * 1024.0 * 1024.0)}) catch "—";
+    }
+    if (bytes >= 1024 * 1024) {
+        return std.fmt.bufPrint(buf, "{d:.1} MB", .{@as(f64, @floatFromInt(bytes)) / (1024.0 * 1024.0)}) catch "—";
+    }
+    if (bytes >= 1024) {
+        return std.fmt.bufPrint(buf, "{d:.1} KB", .{@as(f64, @floatFromInt(bytes)) / 1024.0}) catch "—";
+    }
+    return std.fmt.bufPrint(buf, "{d} B", .{bytes}) catch "—";
+}
+
+fn formatBackupTime(buf: []u8, ms: i64) []const u8 {
+    if (ms <= 0) return "尚未备份";
+    const epoch_s: u64 = @intCast(@divFloor(ms, 1000));
+    const es = std.time.epoch.EpochSeconds{ .secs = epoch_s };
+    const yd = es.getEpochDay().calculateYearDay();
+    const md = yd.calculateMonthDay();
+    const ds = es.getDaySeconds();
+    return std.fmt.bufPrint(buf, "{d:0>4}-{d:0>2}-{d:0>2} {d:0>2}:{d:0>2}", .{
+        yd.year,
+        md.month.numeric(),
+        md.day_index + 1,
+        ds.getHoursIntoDay(),
+        ds.getMinutesIntoHour(),
+    }) catch "—";
+}
+
+fn backupSection(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
+    const snap: binding.NotesBackupSnapshot = if (bound.hooks.notes_backup_snapshot) |read|
+        read(bound.hooks.context)
+    else
+        .{};
+    var sum_buf: [96]u8 = undefined;
+    const summary = try std.fmt.bufPrint(&sum_buf, "{d} 个知识库 · {d} 篇笔记", .{ snap.libraries, snap.notes });
+    const section = try controls.rexCard(cx, bound, "备份与迁移", summary, "settings.notes.backup");
+    const c = S.theme.current();
+
+    // Overview stat bar
+    const stats_wrap = try ui.box(cx, .{ .width = .fill(), .padding = .{ .top = 12, .bottom = 12 }, .flex_shrink = 0 }, .{});
+    const stats_box = try ui.box(cx, .{
+        .width = .fill(),
+        .direction = .row,
+        .align_items = .center,
+        .justify = .space_between,
+        .padding = .{ .left = 14, .right = 14, .top = 10, .bottom = 10 },
+        .background = c.surface_2,
+        .border = .{ .width = 0.75, .color = c.border.withAlpha(110), .radius = 9 },
+        .flex_shrink = 0,
+    }, .{});
+    const metrics = try ui.box(cx, .{ .direction = .row, .align_items = .center, .gap = 14, .flex_shrink = 0 }, .{});
+    var num_buf: [32]u8 = undefined;
+    var size_buf: [32]u8 = undefined;
+    const items = [_]struct { val: []const u8, label: []const u8 }{
+        .{ .val = try owned(bound.scope, std.fmt.bufPrint(&num_buf, "{d}", .{snap.libraries}) catch "0"), .label = "知识库" },
+        .{ .val = try owned(bound.scope, std.fmt.bufPrint(&num_buf, "{d}", .{snap.notes}) catch "0"), .label = "笔记" },
+        .{ .val = try owned(bound.scope, std.fmt.bufPrint(&num_buf, "{d}", .{snap.images}) catch "0"), .label = "图片" },
+        .{ .val = try owned(bound.scope, formatBackupBytes(&size_buf, snap.total_bytes)), .label = "总占用" },
+    };
+    for (items, 0..) |item, i| {
+        if (i != 0) {
+            const sep = try ui.box(cx, .{ .width = .{ .px = 1 }, .height = .{ .px = 28 }, .background = c.border.withAlpha(140), .flex_shrink = 0 }, .{});
+            try metrics.appendChild(cx.allocator, sep);
+        }
+        const col = try ui.box(cx, .{ .direction = .column, .gap = 1, .flex_shrink = 0 }, .{});
+        const vnode = try ui.text(cx, item.val, .{ .font_size = 13.5, .font_weight = 600, .color = c.fg_1 });
+        S.theme.bindInk(vnode, "fg_1");
+        const lnode = try ui.text(cx, item.label, .{ .font_size = 10.5, .color = c.fg_2 });
+        S.theme.bindInk(lnode, "fg_2");
+        try col.appendChild(cx.allocator, vnode);
+        try col.appendChild(cx.allocator, lnode);
+        try metrics.appendChild(cx.allocator, col);
+    }
+    try stats_box.appendChild(cx.allocator, metrics);
+
+    var ts_buf: [32]u8 = undefined;
+    const ts_col = try ui.box(cx, .{ .direction = .column, .align_items = .end, .gap = 1, .flex_shrink = 0 }, .{});
+    const ts_label = try ui.text(cx, "上次备份", .{ .font_size = 10.5, .color = c.fg_2 });
+    S.theme.bindInk(ts_label, "fg_2");
+    const ts_val = try ui.text(cx, try owned(bound.scope, formatBackupTime(&ts_buf, snap.last_backup_at)), .{ .font_size = 11, .color = c.fg_1 });
+    S.theme.bindInk(ts_val, "fg_1");
+    try ts_col.appendChild(cx.allocator, ts_label);
+    try ts_col.appendChild(cx.allocator, ts_val);
+    try stats_box.appendChild(cx.allocator, ts_col);
+
+    try stats_wrap.appendChild(cx.allocator, stats_box);
+    try section.body.appendChild(cx.allocator, stats_wrap);
+
+    // Export row
+    {
+        try addDivider(cx, section.body);
+        const click = try bound.scope.allocator.create(BackupActionClick);
+        click.* = .{ .bound = bound, .action = .notes_backup_export };
+        try bound.scope.onCleanup(BackupActionClick, click, BackupActionClick.cleanup);
+        const btn = try ui.widgets.Button(.{
+            .label = "导出全部笔记…",
+            .variant = .primary,
+            .disabled = isDisabled(bound) or snap.busy,
+            .on_click = cx.on(BackupActionClick, click, BackupActionClick.run),
+            .base_style = ui.BoxStyle{
+                .height = .{ .px = 28 },
+                .padding = .{ .left = 14, .right = 14 },
+                .background = c.action_accent,
+                .border = .{ .radius = 14, .width = 0 },
+                .flex_shrink = 0,
+            },
+        }).mount(bound.scope, cx);
+        btn.meta.ownership.meta.test_id = "settings.notes.backup.export";
+        try section.body.appendChild(cx.allocator, try fieldRow(cx, bound, "导出全部笔记", "打包为 .zwnotes 备份文件，用于换机迁移或异地存档。", btn));
+    }
+
+    // Import row
+    {
+        try addDivider(cx, section.body);
+        const click = try bound.scope.allocator.create(BackupActionClick);
+        click.* = .{ .bound = bound, .action = .notes_backup_import };
+        try bound.scope.onCleanup(BackupActionClick, click, BackupActionClick.cleanup);
+        const btn = try ui.widgets.Button(.{
+            .label = "导入备份包…",
+            .variant = .secondary,
+            .disabled = isDisabled(bound) or snap.busy,
+            .on_click = cx.on(BackupActionClick, click, BackupActionClick.run),
+            .base_style = ui.BoxStyle{
+                .height = .{ .px = 28 },
+                .padding = .{ .left = 14, .right = 14 },
+                .background = c.surface_2,
+                .border = .{ .radius = 14, .width = 0 },
+                .flex_shrink = 0,
+            },
+        }).mount(bound.scope, cx);
+        btn.meta.ownership.meta.test_id = "settings.notes.backup.import";
+        try section.body.appendChild(cx.allocator, try fieldRow(cx, bound, "导入备份包", "支持 .zwnotes 与 .zip，导入前预览内容与冲突。", btn));
     }
 
     return section.root;
@@ -520,7 +676,7 @@ fn segmentedControl(cx: *ui.Cx, bound: *binding.Binding, key: []const u8, option
             .label = try owned(bound.scope, opt.label),
             .variant = .ghost,
             .disabled = isDisabled(bound),
-            .base_style = .{
+            .base_style = ui.BoxStyle{
                 .height = .{ .px = 24 },
                 .padding = .{ .left = 10, .right = 10 },
                 .background = if (sel) (if (dark) ui.Color.WHITE.withAlpha(42) else ui.Color.WHITE.withAlpha(250)) else ui.Color.TRANSPARENT,

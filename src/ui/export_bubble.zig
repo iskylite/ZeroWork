@@ -444,14 +444,18 @@ pub const View = struct {
     }
 
     pub fn showProgress(self: *View, format_label: []const u8, file_name: []const u8, percent: u8, stage_text: []const u8) void {
+        var title_buf: [64]u8 = undefined;
+        const title_str = std.fmt.bufPrint(&title_buf, "正在导出 {s}", .{format_label}) catch "正在导出";
+        self.showProgressTitled(title_str, file_name, percent, stage_text);
+    }
+
+    pub fn showProgressTitled(self: *View, title_str: []const u8, file_name: []const u8, percent: u8, stage_text: []const u8) void {
         self.state = .progress;
         self.is_warning = false;
         self.remaining_ms = 0;
         self.expires_ms = 0;
         self.root.behavior.interaction.a11y = .{ .role = .status, .live = "polite" };
 
-        var title_buf: [64]u8 = undefined;
-        const title_str = std.fmt.bufPrint(&title_buf, "正在导出 {s}", .{format_label}) catch "正在导出";
         self.title.setTextContent(self.cx.allocator, title_str) catch {};
 
         const clamped = @min(percent, 100);

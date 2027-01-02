@@ -161,6 +161,17 @@ pub const Sessions = struct {
         return null;
     }
 
+    /// Returns true when no open document session has unsaved changes,
+    /// in-flight saves, pending imports, save errors, or active preedit text.
+    pub fn allSaved(self: *const Sessions) bool {
+        for (self.entries.items) |entry| {
+            if (entry.dirty or entry.saving != null or entry.pending_import != null or entry.save_error != null or entry.body.getPreedit() != null) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     pub fn open(self: *Sessions, key: model.NoteKey, owner: identity.SessionHandle) !Access {
         self.assertThread();
         if (@backingInt(owner.session_id) == 0 or owner.generation == 0) return error.InvalidOwner;

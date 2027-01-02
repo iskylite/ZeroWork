@@ -1269,6 +1269,17 @@ pub const Store = struct {
         return record.value;
     }
 
+    /// Drops cached note records and advances tracked library document revisions
+    /// after an out-of-band backup restore commits while holding `self.mutex`.
+    pub fn invalidateAfterRestoreLocked(self: *Store) void {
+        self.clearCachedNotes();
+        var iter = self.document_revisions.valueIterator();
+        while (iter.next()) |rev| {
+            rev.* = rev.* +% 1;
+            if (rev.* == 0) rev.* = 1;
+        }
+    }
+
     fn clearCachedNotes(self: *Store) void {
         var entries = self.cached_notes.valueIterator();
         while (entries.next()) |entry| entry.record.deinit();

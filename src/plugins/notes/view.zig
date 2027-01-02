@@ -8294,6 +8294,12 @@ const View = struct {
             .open_notes_settings => {
                 if (PluginWindowHost.forCx(self.cx)) |win_host| win_host.openNotesSettings();
             },
+            .notes_backup_export => {
+                if (PluginWindowHost.forCx(self.cx)) |win_host| win_host.notesBackupExport();
+            },
+            .notes_backup_import => {
+                if (PluginWindowHost.forCx(self.cx)) |win_host| win_host.notesBackupImport();
+            },
             .update_notes_pref => |pref| {
                 const win_host = PluginWindowHost.forCx(self.cx) orelse return;
                 const cfg_mod = @import("../../config/config.zig");

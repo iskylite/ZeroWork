@@ -85,6 +85,7 @@ const dom = {
   sidebarResizer: document.getElementById("zw-sidebar-resizer"),
   sidebarSearchBtn: document.getElementById("zw-sidebar-search-btn"),
   addLibBtn: document.getElementById("zw-add-lib-btn"),
+  sidebarMoreBtn: document.getElementById("zw-sidebar-more-btn"),
   sidebarNewNoteBtn: document.getElementById("zw-sidebar-new-note"),
   sidebarNewNoteIcon: document.getElementById("zw-sidebar-new-note-icon"),
   sidebarSearchWrap: document.getElementById("zw-sidebar-search-wrap"),
@@ -311,6 +312,7 @@ function initStaticIcons() {
   setIcon(dom.sidebarNewNoteIcon, "plus", 14);
   setIcon(dom.sidebarSearchBtn, "search", 14);
   setIcon(dom.addLibBtn, "plus", 15);
+  if (dom.sidebarMoreBtn) setIcon(dom.sidebarMoreBtn, "more", 15);
   setIcon(dom.btnFind, "search", 14);
   setIcon(dom.btnLock, "unlock", 14);
   setIcon(dom.btnToc, "toc", 15);
@@ -3161,6 +3163,31 @@ function bindEvents() {
     flushShadowDraftNow();
     postHost({ type: "toggle_read_only" });
   });
+  if (dom.sidebarMoreBtn) {
+    dom.sidebarMoreBtn.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (state.dropdownOpen && state.dropdownAnchor === dom.sidebarMoreBtn) {
+        closeDropdownMenu();
+        return;
+      }
+      openDropdownMenu(dom.sidebarMoreBtn, [
+        {
+          label: "导出全部笔记…",
+          icon: "download",
+          onSelect: () => {
+            flushShadowDraftNow();
+            postHost({ type: "notes_backup_export" });
+          }
+        },
+        {
+          label: "导入备份包…",
+          icon: "library",
+          onSelect: () => postHost({ type: "notes_backup_import" })
+        }
+      ]);
+    });
+  }
   dom.btnMore.addEventListener("mousedown", (e) => {
     e.preventDefault();
     e.stopPropagation();

@@ -8,7 +8,15 @@ const schema = @import("settings_schema.zig");
 const pages = @import("settings_pages.zig");
 const design = @import("../ui/design_tokens.zig");
 pub const styles = @import("settings_styles.zig");
-pub const Action = enum { reset_defaults, revert, save, import_theme, export_logs, clear_logs, clear_all, open_config_dir, credential_local, credential_keychain, check_updates, check_updates_inline, download_update, cancel_update_download, install_update, open_update_release, notification_permission, set_default_markdown, open_services_settings, refresh_system_services, install_cli_tool, uninstall_cli_tool };
+pub const Action = enum { reset_defaults, revert, save, import_theme, export_logs, clear_logs, clear_all, open_config_dir, credential_local, credential_keychain, check_updates, check_updates_inline, download_update, cancel_update_download, install_update, open_update_release, notification_permission, set_default_markdown, open_services_settings, refresh_system_services, install_cli_tool, uninstall_cli_tool, notes_backup_export, notes_backup_import, open_notes_backup };
+pub const NotesBackupSnapshot = struct {
+    libraries: usize = 0,
+    notes: usize = 0,
+    images: usize = 0,
+    total_bytes: u64 = 0,
+    last_backup_at: i64 = 0,
+    busy: bool = false,
+};
 pub const SystemIntegrationSnapshot = struct {
     bundled_app: bool = false,
     markdown_is_default: bool = false,
@@ -56,6 +64,7 @@ pub const Hooks = struct {
     header_accessory: ?*ui.Node = null,
     update_snapshot: ?*const fn (*anyopaque) UpdateSnapshot = null,
     system_integration_snapshot: ?*const fn (*anyopaque) SystemIntegrationSnapshot = null,
+    notes_backup_snapshot: ?*const fn (*anyopaque) NotesBackupSnapshot = null,
 };
 const Row = struct { label: []const u8, section: []const u8, key: []const u8 };
 pub const modal_heights: [pages.pages.len]f32 = @splat(styles.geometry.panel_height);
