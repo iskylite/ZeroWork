@@ -6014,38 +6014,43 @@ const View = struct {
     fn captureDocumentExportTarget(self: *View, target_key: ?model.NoteKey) !document_export.Snapshot {
         const key = target_key orelse self.key orelse return error.Unavailable;
         if (!self.active or self.search_open) return error.Unavailable;
-        if (std.meta.eql(self.key, @as(?model.NoteKey, key))) {
-            if (self.lock_mode != null or self.import_ticket != null or self.import_waiting_for_editor) return error.ImportInProgress;
-            if (self.title_invalid or self.title_rejected) return error.InvalidName;
-            if (self.web_ime_composing) return error.InputComposition;
-            if (self.input) |input| if (input.state.imeIsComposing()) return error.InputComposition;
-            if (self.title) |title| if (title.state.imeIsComposing()) return error.InputComposition;
-            if (self.active_local != null) {
-                self.flushWebDraftSync();
-                if (self.disposed) return error.Unavailable;
-                const live = self.active_local orelse return error.Unavailable;
-                return document_export.Snapshot.init(std.heap.c_allocator, key, live.title, live.draft);
-            }
-            if (self.lease) |lease| {
-                if (!std.meta.eql(lease.key, key)) return error.RevisionChanged;
-                self.flushWebDraftSync();
-                if (self.disposed) return error.Unavailable;
-                const document = try self.documents.snapshot(lease);
-                if (document.pending_import != null) return error.ImportInProgress;
-                return document_export.Snapshot.init(std.heap.c_allocator, key, document.title, document.body_md);
+        const heading_numbering = S.theme.notesPreferences().heading_numbering;
+        var snapshot: document_export.Snapshot = blk: {
+            if (std.meta.eql(self.key, @as(?model.NoteKey, key))) {
+                if (self.lock_mode != null or self.import_ticket != null or self.import_waiting_for_editor) return error.ImportInProgress;
+                if (self.title_invalid or self.title_rejected) return error.InvalidName;
+                if (self.web_ime_composing) return error.InputComposition;
+                if (self.input) |input| if (input.state.imeIsComposing()) return error.InputComposition;
+                if (self.title) |title| if (title.state.imeIsComposing()) return error.InputComposition;
+                if (self.active_local != null) {
+                    self.flushWebDraftSync();
+                    if (self.disposed) return error.Unavailable;
+                    const live = self.active_local orelse return error.Unavailable;
+                    break :blk try document_export.Snapshot.init(std.heap.c_allocator, key, live.title, live.draft);
+                }
+                if (self.lease) |lease| {
+                    if (!std.meta.eql(lease.key, key)) return error.RevisionChanged;
+                    self.flushWebDraftSync();
+                    if (self.disposed) return error.Unavailable;
+                    const document = try self.documents.snapshot(lease);
+                    if (document.pending_import != null) return error.ImportInProgress;
+                    break :blk try document_export.Snapshot.init(std.heap.c_allocator, key, document.title, document.body_md);
+                }
+                var committed = try self.store.loadNote(self.cx.allocator, key, .active);
+                defer committed.deinit();
+                if (self.read_revision_seen != committed.value.revision) {
+                    self.body_dirty = true;
+                    self.redraw();
+                    return error.RevisionChanged;
+                }
+                break :blk try document_export.Snapshot.init(std.heap.c_allocator, key, committed.value.title, committed.value.body_md);
             }
             var committed = try self.store.loadNote(self.cx.allocator, key, .active);
             defer committed.deinit();
-            if (self.read_revision_seen != committed.value.revision) {
-                self.body_dirty = true;
-                self.redraw();
-                return error.RevisionChanged;
-            }
-            return document_export.Snapshot.init(std.heap.c_allocator, key, committed.value.title, committed.value.body_md);
-        }
-        var committed = try self.store.loadNote(self.cx.allocator, key, .active);
-        defer committed.deinit();
-        return document_export.Snapshot.init(std.heap.c_allocator, key, committed.value.title, committed.value.body_md);
+            break :blk try document_export.Snapshot.init(std.heap.c_allocator, key, committed.value.title, committed.value.body_md);
+        };
+        snapshot.heading_numbering = heading_numbering;
+        return snapshot;
     }
 
     fn captureDocumentExport(self: *View) !document_export.Snapshot {
@@ -6071,9 +6076,9 @@ const View = struct {
             },
             .prompt = if (format == .markdown) "保存" else "导出",
             .message = switch (format) {
-                .html => "保存为新的 .html 文件，不会覆盖现有文件。",
-                .markdown => "将当前 Markdown 原文保存为新的 .md 文件。图片和链接保留原地址，不复制附件。",
-                .pdf => "保存为新的 .pdf 文件。支持的公式和流程图会排版；表格、未支持的内容和无法载入的图片保留为原文。",
+                .html => "保存为 .html 文件，若选择已有文件将会覆盖。",
+                .markdown => "将当前 Markdown 原文保存为 .md 文件。图片和链接保留原地址，不复制附件。",
+                .pdf => "保存为 .pdf 文件。支持的公式和流程图会排版；表格、未支持的内容和无法载入的图片保留为原文。",
             },
             .initial = snapshot.suggestedName(format, &filename),
         });
@@ -6814,7 +6819,7 @@ const View = struct {
             error.OrderedSequenceTooLarge => "连续编号过多，可按 Shift＋Enter 直接换行",
             error.OrderedIndentationUncertain => "无法安全保留嵌套编号，可按 Shift＋Enter 直接换行",
             error.DocumentExportBusy => "正在导出笔记，请稍候",
-            error.ExportDestinationExists => "该文件已存在，请选择另一个文件名",
+            error.ExportDestinationExists => "目标路径无法覆盖（可能是符号链接或目录），请选择另一个文件名",
             error.ExportPrivateDestination => "不能导出到应用的私有数据目录",
             error.InvalidHtmlExportName => "请选择一个以 .html 或 .htm 结尾的新文件",
             error.InvalidPdfExportName => "请选择一个以 .pdf 结尾的新文件",

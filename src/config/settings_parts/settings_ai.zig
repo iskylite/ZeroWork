@@ -90,6 +90,10 @@ pub fn mountChildren(cx: *ui.Cx, bound: *binding.Binding) !*ui.Node {
         try section.input(.{ .section = "ai", .key = "child_request_concurrency" }, "每任务并发模型请求", "1–8，默认 2。", null);
         try section.input(.{ .section = "ai", .key = "model_slots" }, "进程级模型请求槽", "2–8，默认 4，进程启动时生效。", null);
     }
+    if (binding.matches(query, "并发 会话 标签页 attached max_attached_per_owner")) {
+        const section = try page.section("会话并发", "同一标签页并发 AI 会话", ui.icons.get("message-square").?, 32, "settings.ai.concurrency", null);
+        try section.input(.{ .section = "ai", .key = "max_attached_per_owner" }, "单标签页最大并发会话", "1–16，默认 4；超出时优先回收最久未使用的空闲会话。", null);
+    }
     if (binding.matches(query, "多智能体 编排 模式 停滞 催父 轮次 swarm swarm_mode_default swarm_stall_minutes swarm_stall_parent_minutes boost_max_rounds")) {
         const section = try page.section("多智能体编排", "Swarm 编排默认与停滞检测", ui.icons.get("network").?, 31, "settings.ai.swarm", null);
         try section.select(.{ .section = "ai", .key = "swarm_mode_default" }, "会话初始编排模式", "Auto 由宿主按信号与实质自动判定；Swarm 多子并行；Boost 深度攻坚（仅手动进入）。", &[_]ui.widgets.SelectOption{

@@ -625,3 +625,113 @@ test "conversation UI retained queue changes one row and keeps the editor and cu
     try std.testing.expect(f.cx.isFocused(editor));
     try std.testing.expectEqualStrings("输入不应因别的行变化而被打断", f.pending.edit_text.peek());
 }
+
+test "conversation UI session list renders last active times, day groups, search and binding filters" {
+    const SessionTime = @import("ui/ai_session_time.zig");
+    std.testing.refAllDecls(SessionTime);
+
+    var f: Fixture = undefined;
+    try f.init(600, 600);
+    defer f.deinit();
+    var callbacks: SessionFixture = .{};
+    const view = try Sessions.View.mount(f.cx, f.scope, f.composer, .{
+        .context = &callbacks,
+        .select = SessionFixture.ignore,
+        .request_close = SessionFixture.ignore,
+        .remove = SessionFixture.ignore,
+        .act = SessionFixture.act,
+    });
+    try f.cx.root.?.appendChild(a, view.root);
+
+    const now_ms = SessionTime.nowMs();
+    try view.show(&.{
+        .{ .id = 1, .title = "整理冷板测试手册", .owner = "我的笔记", .bound = true, .phase = .running, .last_active_ms = now_ms - 10_000 },
+        .{ .id = 2, .title = "读取山东历城项目", .owner = "历史连接环境", .bound = false, .phase = .done, .last_active_ms = now_ms - 86_400_000 },
+        .{ .id = 3, .title = "排查 RPM 依赖冲突", .owner = "1 · Local Terminal", .bound = true, .phase = .stopped, .last_active_ms = now_ms - 3 * 86_400_000 },
+    });
+    f.settle();
+
+    try std.testing.expect(find(view.content, "ai.sessions.group.today") != null);
+    try std.testing.expect(find(view.content, "ai.sessions.group.yesterday") != null);
+    try std.testing.expect(find(view.content, "ai.sessions.group.earlier") != null);
+    try std.testing.expect(find(view.content, "ai.session.time") != null);
+
+    f.click("ai.sessions.filter.bound");
+    try std.testing.expect(view.open.peek());
+    try std.testing.expect(find(view.content, "ai.session.row.1") != null);
+    try std.testing.expect(find(view.content, "ai.session.row.2") == null);
+    try std.testing.expect(find(view.content, "ai.session.row.3") != null);
+
+    f.click("ai.sessions.filter.unbound");
+    try std.testing.expect(view.open.peek());
+    try std.testing.expect(find(view.content, "ai.session.row.1") == null);
+    try std.testing.expect(find(view.content, "ai.session.row.2") != null);
+
+    f.click("ai.sessions.filter.all");
+    try std.testing.expect(view.open.peek());
+    try std.testing.expect(find(view.content, "ai.session.row.1") != null);
+    try std.testing.expect(find(view.content, "ai.session.row.2") != null);
+    try std.testing.expect(find(view.content, "ai.session.row.3") != null);
+
+    view.query.set("历城");
+    f.settle();
+    try std.testing.expect(view.open.peek());
+    try std.testing.expect(find(view.content, "ai.session.row.2") != null);
+    try std.testing.expect(find(view.content, "ai.session.row.1") == null);
+
+    view.query.set("not-found-keyword");
+    f.settle();
+    try std.testing.expect(find(view.content, "ai.sessions.empty") != null);
+}
+
+test "conversation UI readonly history bar displays status actions and dispatches callbacks" {
+    const Readonly = @import("ui/ai_readonly_view.zig");
+    var f: Fixture = undefined;
+    try f.init(480, 420);
+    defer f.deinit();
+
+    const State = struct {
+        last: ?Readonly.Action = null,
+        fn act(raw: *anyopaque, action: Readonly.Action) void {
+            const self: *@This() = @ptrCast(@alignCast(raw));
+            self.last = action;
+        }
+    };
+    var state: State = .{};
+    const view = try Readonly.View.mount(f.cx, f.scope, f.cx.root.?, .{ .context = &state, .act = State.act });
+    f.settle();
+    try std.testing.expectEqual(.none, view.root.style.display);
+
+    try view.show(.bound_elsewhere, .{ .can_back = true, .can_locate = true, .can_copy_text = false, .can_use_copy = true, .can_restore = false });
+    f.settle();
+    try std.testing.expectEqual(.flex, view.root.style.display);
+    try std.testing.expect(find(view.root, "ai.readonly.status.bound_elsewhere") != null);
+    try std.testing.expect(find(view.root, "ai.readonly.back") != null);
+    try std.testing.expect(find(view.root, "ai.readonly.locate") != null);
+    try std.testing.expect(find(view.root, "ai.readonly.copy_use") != null);
+    try std.testing.expect(find(view.root, "ai.readonly.copy") == null);
+    try std.testing.expect(find(view.root, "ai.readonly.restore") == null);
+    f.click("ai.readonly.locate");
+    try std.testing.expectEqual(Readonly.Action.locate, state.last.?);
+
+    try view.show(.environment_unknown, .{ .can_back = true, .can_locate = false, .can_copy_text = true, .can_use_copy = false, .can_restore = false });
+    f.settle();
+    try std.testing.expect(find(view.root, "ai.readonly.status.environment_unknown") != null);
+    try std.testing.expect(find(view.root, "ai.readonly.copy") != null);
+    try std.testing.expect(find(view.root, "ai.readonly.locate") == null);
+    f.click("ai.readonly.copy");
+    try std.testing.expectEqual(Readonly.Action.copy_text, state.last.?);
+
+    try view.show(.unbound_history, .{ .can_back = false, .can_locate = false, .can_copy_text = false, .can_use_copy = true, .can_restore = true });
+    f.settle();
+    try std.testing.expect(find(view.root, "ai.readonly.status.unbound") != null);
+    try std.testing.expect(find(view.root, "ai.readonly.restore") != null);
+    try std.testing.expect(find(view.root, "ai.readonly.back") == null);
+    f.click("ai.readonly.restore");
+    try std.testing.expectEqual(Readonly.Action.restore, state.last.?);
+
+    f.click("ai.readonly.close");
+    try std.testing.expectEqual(Readonly.Action.dismiss, state.last.?);
+    view.hide();
+    try std.testing.expectEqual(.none, view.root.style.display);
+}

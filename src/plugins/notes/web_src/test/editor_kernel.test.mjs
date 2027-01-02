@@ -609,10 +609,19 @@ test("hasLeadingHeadingNumber detects manual numbering without flagging dates or
 
 test("applyHeadingNumbersToMarkdown and removeHeadingNumbersFromMarkdown update real headings safely", () => {
   assert.equal(formatHeadingNumber(1, "1"), "1.");
+  assert.equal(formatHeadingNumber(2, "1"), "1.");
   assert.equal(formatHeadingNumber(2, "1.2"), "1.2");
   assert.equal(leadingHeadingNumberLength("1.1.1.1 标题"), 8);
   assert.equal(stripLeadingHeadingNumber("1.1.1.1 标题"), "标题");
   assert.equal(stripLeadingHeadingNumber("10.0.0.1 节点"), "10.0.0.1 节点");
+
+  // Documents starting directly at ## (no parent #) must emit trailing dots for single-segment numbers
+  const h2RootRaw = "## 更新记录\n### 细节\n## 老化工具安装说明\n";
+  const h2RootNumbered = applyHeadingNumbersToMarkdown(h2RootRaw);
+  assert.equal(h2RootNumbered, "## 1. 更新记录\n### 1.1 细节\n## 2. 老化工具安装说明\n");
+  assert.equal(hasLeadingHeadingNumber("1. 更新记录"), true);
+  assert.equal(applyHeadingNumbersToMarkdown(h2RootNumbered), h2RootNumbered);
+  assert.equal(removeHeadingNumbersFromMarkdown(h2RootNumbered), h2RootRaw);
 
   const raw = [
     "# 手册",
@@ -674,6 +683,30 @@ test("applyHeadingNumbersToMarkdown and removeHeadingNumbersFromMarkdown update 
   const crlf = "# 标题\r\n## 小节\r\n";
   assert.equal(applyHeadingNumbersToMarkdown(crlf), "# 1. 标题\r\n## 1.1 小节\r\n");
   assert.equal(removeHeadingNumbersFromMarkdown("# 1. 标题\r\n## 1.1 小节\r\n"), crlf);
+
+  // preserveExisting keeps manual prefixes verbatim while advancing counters for subsequent headings
+  const mixed = [
+    "## 1、自定义",
+    "### 子项",
+    "## 更新记录",
+    "## 2. 已有",
+    "```md",
+    "## 代码块内标题",
+    "```",
+    "### 2026.12.19 发布记录",
+    "### 10.0.0.1 节点"
+  ].join("\n");
+  assert.equal(applyHeadingNumbersToMarkdown(mixed, { preserveExisting: true }), [
+    "## 1、自定义",
+    "### 1.1 子项",
+    "## 2. 更新记录",
+    "## 2. 已有",
+    "```md",
+    "## 代码块内标题",
+    "```",
+    "### 3.1 2026.12.19 发布记录",
+    "### 3.2 10.0.0.1 节点"
+  ].join("\n"));
 });
 
 test("computeTreeStructureKey ignores active_note_key so note clicks avoid sidebar DOM rebuilds", () => {

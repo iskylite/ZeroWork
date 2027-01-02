@@ -79,6 +79,23 @@ uint64_t zenit_text_input_utf8_for_utf16(uint32_t wid, uint64_t offset) { return
 }
 @end
 
+@interface ForeignProbeWindow : NSWindow
+@property NSUInteger receivedKeys;
+@property unsigned short lastKeyCode;
+@property NSUInteger receivedClicks;
+@end
+@implementation ForeignProbeWindow
+- (BOOL)canBecomeKeyWindow { return YES; }
+- (void)sendEvent:(NSEvent *)event {
+    if (event.type == NSEventTypeKeyDown) {
+        self.receivedKeys++;
+        self.lastKeyCode = event.keyCode;
+    } else if (event.type == NSEventTypeLeftMouseDown) {
+        self.receivedClicks++;
+    }
+}
+@end
+
 static NSEvent *key(WindowWrapper *w, NSString *text, unsigned short code) {
     return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
         modifierFlags:0 timestamp:0 windowNumber:w.window.windowNumber context:nil
@@ -1015,6 +1032,65 @@ int main(int argc, const char **argv) {
         }
         assert(probe.calls == 1 && sawPreedit);
         fprintf(stderr, "PASS: first composition key after focus transition\n");
+
+        // Foreign native windows (NSSavePanel / NSOpenPanel / NSAlert) and
+        // sheets attached to a Zenit window must receive their own key/mouse
+        // events via AppKit instead of leaking into the underlying window or
+        // having firstResponder stolen.
+        {
+            dispatchToClient(w);
+            ForeignProbeWindow *sheet = [[ForeignProbeWindow alloc]
+                initWithContentRect:NSMakeRect(0, 0, 200, 120)
+                          styleMask:NSWindowStyleMaskTitled
+                            backing:NSBackingStoreBuffered
+                              defer:NO];
+            sheet.releasedWhenClosed = NO;
+            [sheet makeKeyWindow];
+            NSEvent *foreignEsc = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                location:NSZeroPoint modifierFlags:0 timestamp:0
+                windowNumber:sheet.windowNumber context:nil
+                characters:@"\x1b" charactersIgnoringModifiers:@"\x1b"
+                isARepeat:NO keyCode:53];
+            NSEvent *foreignClick = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+                location:NSMakePoint(20, 20) modifierFlags:0 timestamp:0
+                windowNumber:sheet.windowNumber context:nil
+                eventNumber:0 clickCount:1 pressure:1];
+            assert(zenitEventBelongsToForeignWindowOrSheet(foreignEsc));
+            assert(zenitEventBelongsToForeignWindowOrSheet(foreignClick));
+            enqueue(@[foreignEsc, foreignClick]);
+            pumpAppEventsWithTimeout(0);
+            pumpAppEventsWithTimeout(0);
+            assert(sheet.receivedClicks == 1);
+            assert(w.keyEventQueue.count == 0);
+            assert(w.mouseButtonQueue.count == 0);
+            [sheet close];
+
+            // While a modal sheet is attached to a Zenit window, events aimed
+            // at the parent window must also bypass Zenit's queues so clicks
+            // cannot leak through and firstResponder is not stolen.
+            NSWindow *attached = [[ForeignProbeWindow alloc]
+                initWithContentRect:NSMakeRect(0, 0, 200, 120)
+                          styleMask:NSWindowStyleMaskTitled
+                            backing:NSBackingStoreBuffered
+                              defer:NO];
+            attached.releasedWhenClosed = NO;
+            [w.window beginSheet:attached completionHandler:nil];
+            assert(w.window.attachedSheet == attached);
+            NSResponder *savedResponder = w.window.firstResponder;
+            NSEvent *parentEsc = key(w, @"\x1b", 53);
+            NSEvent *parentClick = click(w, NSEventTypeLeftMouseDown);
+            assert(zenitEventBelongsToForeignWindowOrSheet(parentEsc));
+            assert(zenitEventBelongsToForeignWindowOrSheet(parentClick));
+            enqueue(@[parentEsc, parentClick]);
+            pumpAppEventsWithTimeout(0);
+            pumpAppEventsWithTimeout(0);
+            assert(w.keyEventQueue.count == 0);
+            assert(w.mouseButtonQueue.count == 0);
+            assert(w.window.firstResponder == savedResponder);
+            [w.window endSheet:attached returnCode:NSModalResponseCancel];
+            [attached close];
+            fprintf(stderr, "PASS: foreign window/sheet receives events without leaking to parent window\n");
+        }
         macos_destroy_window(ptr);
     }
     return 0;

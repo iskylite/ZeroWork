@@ -1088,3 +1088,143 @@ test "standalone stored conversation pin survives journal replay and incremental
     try refreshed.scan(std.testing.io, tmp.dir, try index.sourceBounds(std.testing.io, tmp.dir), &cancel);
     try std.testing.expect(!refreshed.find(ticket.conversation).?.history_pinned);
 }
+
+test "history index rebuilds automatically when source inode changes or index is corrupt" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const index = @import("ai/history_index.zig");
+    const Journal = @import("ai/session_journal.zig").Journal;
+    const LifecycleStore = @import("ai/session_lifecycle.zig").Store;
+    const path = index.Source.active.path();
+    const index_path = "ai-sessions-active-index-v3.jsonl";
+    const cancel = std.atomic.Value(bool).init(false);
+
+    var old_conv: @import("host/identity.zig").ConversationId = undefined;
+    {
+        var primary = LifecycleStore.init(a);
+        defer primary.deinit();
+        var journal = try Journal.openStreaming(a, std.testing.io, tmp.dir, path);
+        defer journal.deinit();
+        try journal.bindActive(&primary);
+        const agent = try primary.attach(.{ .session = 1 });
+        const ticket = try primary.create(agent.id);
+        old_conv = ticket.conversation;
+        try primary.checkpoint(ticket, 1, &.{.{ .content = "old replaced conversation with extra padding text so the replacement file is smaller" }}, true);
+    }
+    {
+        var catalog = index.Catalog.init(a);
+        defer catalog.deinit();
+        try catalog.scan(std.testing.io, tmp.dir, try index.sourceBounds(std.testing.io, tmp.dir), &cancel);
+        try std.testing.expect(catalog.find(old_conv) != null);
+    }
+
+    var new_conv: @import("host/identity.zig").ConversationId = undefined;
+    {
+        var replacement = LifecycleStore.init(a);
+        defer replacement.deinit();
+        const staging = "ai-sessions-active.jsonl.new";
+        var journal = try Journal.openStreaming(a, std.testing.io, tmp.dir, staging);
+        defer journal.deinit();
+        try journal.bindActive(&replacement);
+        const agent = try replacement.attach(.{ .session = 2 });
+        const ticket = try replacement.create(agent.id);
+        new_conv = ticket.conversation;
+        try replacement.checkpoint(ticket, 1, &.{.{ .content = "new chat" }}, true);
+    }
+    try tmp.dir.rename("ai-sessions-active.jsonl.new", tmp.dir, path, std.testing.io);
+
+    {
+        var rebuilt = index.Catalog.init(a);
+        defer rebuilt.deinit();
+        try rebuilt.scan(std.testing.io, tmp.dir, try index.sourceBounds(std.testing.io, tmp.dir), &cancel);
+        try std.testing.expectEqual(@as(u64, 0), rebuilt.resumed_bytes);
+        try std.testing.expect(rebuilt.source_bytes > 0);
+        try std.testing.expect(rebuilt.find(old_conv) == null);
+        try std.testing.expect(rebuilt.find(new_conv) != null);
+    }
+    {
+        var resumed = index.Catalog.init(a);
+        defer resumed.deinit();
+        try resumed.scan(std.testing.io, tmp.dir, try index.sourceBounds(std.testing.io, tmp.dir), &cancel);
+        try std.testing.expect(resumed.resumed_bytes > 0);
+        try std.testing.expectEqual(@as(u64, 0), resumed.source_bytes);
+        try std.testing.expect(resumed.find(new_conv) != null);
+    }
+
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = index_path, .data = "{corrupt-json\n" });
+    {
+        var recovered = index.Catalog.init(a);
+        defer recovered.deinit();
+        try recovered.scan(std.testing.io, tmp.dir, try index.sourceBounds(std.testing.io, tmp.dir), &cancel);
+        try std.testing.expectEqual(@as(u64, 0), recovered.resumed_bytes);
+        try std.testing.expect(recovered.source_bytes > 0);
+        try std.testing.expect(recovered.find(new_conv) != null);
+    }
+}
+
+test "history index extracts last_active_ms from recorded_at_ms and legacy presentation without pin pollution" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const index = @import("ai/history_index.zig");
+    const Journal = @import("ai/session_journal.zig").Journal;
+    const LifecycleStore = @import("ai/session_lifecycle.zig").Store;
+    const cancel = std.atomic.Value(bool).init(false);
+
+    var live_conv: @import("host/identity.zig").ConversationId = undefined;
+    {
+        var primary = LifecycleStore.init(a);
+        defer primary.deinit();
+        var journal = try Journal.openStreaming(a, std.testing.io, tmp.dir, index.Source.active.path());
+        defer journal.deinit();
+        try journal.bindActive(&primary);
+        const agent = try primary.attach(.{ .session = 31 });
+        const ticket = try primary.create(agent.id);
+        live_conv = ticket.conversation;
+        try primary.checkpoint(ticket, 1, &.{.{ .content = "new recorded conversation" }}, true);
+    }
+
+    const legacy_id_hex = "0102030405060708090a0b0c0d0e0f10";
+    const legacy_line =
+        "{\"schema\":1,\"event\":{\"kind\":\"presentation\",\"conversation\":\"" ++ legacy_id_hex ++
+        "\",\"revision\":2,\"presentation\":\"{\\\"messages\\\":[{\\\"turn\\\":{\\\"sent_at_ms\\\":1700000001000,\\\"ended_at_ms\\\":1700000009000}}]}\"}}\n" ++
+        "{\"schema\":1,\"recorded_at_ms\":1999999999999,\"event\":{\"kind\":\"history_pin\",\"conversation\":\"" ++ legacy_id_hex ++
+        "\",\"revision\":2,\"history_pinned\":true}}\n";
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = index.Source.legacy.path(), .data = legacy_line });
+
+    var catalog = index.Catalog.init(a);
+    defer catalog.deinit();
+    try catalog.scan(std.testing.io, tmp.dir, try index.sourceBounds(std.testing.io, tmp.dir), &cancel);
+
+    const legacy_conv = try @import("host/identity.zig").ConversationId.parse(legacy_id_hex);
+    const legacy_entry = catalog.find(legacy_conv).?;
+    try std.testing.expectEqual(@as(u64, 1700000009000), legacy_entry.last_active_ms);
+    try std.testing.expect(legacy_entry.history_pinned);
+
+    const live_entry = catalog.find(live_conv).?;
+    try std.testing.expect(live_entry.last_active_ms > 0);
+}
+
+test "assistant store ActivityKey orders by active_ms, live_order, archive rank/offset, then id descending" {
+    const ActivityKey = legacy.ActivityKey;
+
+    const older_ms: ActivityKey = .{ .active_ms = 1000, .live_order = 9, .archive_source_rank = 1, .archive_offset = 900, .id = 9 };
+    const newer_ms: ActivityKey = .{ .active_ms = 2000, .live_order = 1, .archive_source_rank = 0, .archive_offset = 10, .id = 1 };
+    try std.testing.expect(ActivityKey.moreRecent(newer_ms, older_ms));
+    try std.testing.expect(!ActivityKey.moreRecent(older_ms, newer_ms));
+
+    const older_live: ActivityKey = .{ .active_ms = 2000, .live_order = 2, .archive_source_rank = 1, .archive_offset = 500, .id = 9 };
+    const newer_live: ActivityKey = .{ .active_ms = 2000, .live_order = 3, .archive_source_rank = 0, .archive_offset = 1, .id = 1 };
+    try std.testing.expect(ActivityKey.moreRecent(newer_live, older_live));
+
+    const legacy_archive: ActivityKey = .{ .active_ms = 0, .live_order = 0, .archive_source_rank = 0, .archive_offset = 999, .id = 9 };
+    const active_archive: ActivityKey = .{ .active_ms = 0, .live_order = 0, .archive_source_rank = 1, .archive_offset = 10, .id = 1 };
+    try std.testing.expect(ActivityKey.moreRecent(active_archive, legacy_archive));
+
+    const lower_offset: ActivityKey = .{ .active_ms = 0, .live_order = 0, .archive_source_rank = 1, .archive_offset = 100, .id = 9 };
+    const higher_offset: ActivityKey = .{ .active_ms = 0, .live_order = 0, .archive_source_rank = 1, .archive_offset = 200, .id = 1 };
+    try std.testing.expect(ActivityKey.moreRecent(higher_offset, lower_offset));
+
+    const lower_id: ActivityKey = .{ .active_ms = 0, .live_order = 0, .archive_source_rank = 1, .archive_offset = 200, .id = 2 };
+    const higher_id: ActivityKey = .{ .active_ms = 0, .live_order = 0, .archive_source_rank = 1, .archive_offset = 200, .id = 5 };
+    try std.testing.expect(ActivityKey.moreRecent(higher_id, lower_id));
+}

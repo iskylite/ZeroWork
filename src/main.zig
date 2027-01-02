@@ -959,6 +959,7 @@ const ProcessWindows = struct {
                     self.ai_history_error = err;
                     break;
                 };
+                host.presentations.setArchiveActivity(entry.conversation, entry.last_active_ms, @backingInt(entry.last_activity_source), entry.last_activity_offset);
                 if (new_pinned) {
                     const id = host.presentations.findConversation(entry.conversation).?.id;
                     host.presentations.reserveHistoryPin(id, true) catch |err| {
@@ -1204,6 +1205,11 @@ const AiHost = struct {
     retained_panel: ?*@import("ui/retained_panel.zig").Panel = null,
     welcome_logo_texture: ?u32 = null,
     sessions_view: ?*@import("ui/ai_sessions_view.zig").View = null,
+    /// In-panel read-only history: set while the message area shows a
+    /// conversation this Owner does not bind. Never affects background runs.
+    readonly_view: ?*@import("ui/ai_readonly_view.zig").View = null,
+    readonly_conversation: ?u64 = null,
+    readonly_restores_display: ?u64 = null,
     pending_view: ?*@import("ui/ai_pending_view.zig").View = null,
     pending_action: ?struct { ticket: @import("ui/ai_pending_view.zig").Ticket, action: @import("ui/ai_pending_view.zig").Action, text: ?[]u8 } = null,
     send_hint: ?*ui.Signal([]const u8) = null,
@@ -1956,8 +1962,31 @@ const AiHost = struct {
         }
     }
 
+    /// Owner ↔ attached Agent is 1 : N. The executor for the displayed
+    /// conversation is whichever Agent currently binds it, so a Tab with a
+    /// background runner and a freshly selected conversation resolves to two
+    /// different backends without either one being torn down. The explicit
+    /// `execution_host` override (set by `withAttachedView` while a specific
+    /// backend pumps) still wins so per-Agent callbacks keep their own context.
     pub fn execution(self: *const AiHost) *AiHost {
-        return self.execution_host orelse @constCast(self);
+        if (self.execution_host) |host| return host;
+        if (self.backendForDisplayed()) |backend| return backend;
+        return @constCast(self);
+    }
+    /// The backend whose Agent currently binds the displayed conversation, or
+    /// null when the display shows a read-only history, an unbound welcome or
+    /// this host is itself a child executor.
+    fn backendForDisplayed(self: *const AiHost) ?*AiHost {
+        if (self.child_identity != null) return null;
+        const shared_host = self.shared_service orelse return null;
+        const states = self.assistant_states orelse return null;
+        const id = self.display_conversation orelse return null;
+        const state = states.find(id) orelse return null;
+        if (state.closed or state.ended) return null;
+        const record = shared_host.service.store.find(state.conversation_id) orelse return null;
+        const binding = record.binding orelse return null;
+        const bridge = shared_host.bridgeFor(binding.agent) orelse return null;
+        return @ptrCast(@alignCast(bridge.context));
     }
     fn managerRef(self: *const AiHost) *AiManager {
         const current = self.execution();
@@ -2177,6 +2206,11 @@ const AiHost = struct {
         };
         const Owner = @import("ai/tool_scope.zig").Owner;
         if (self.assistant_states == null) self.assistant_states = &(try self.shared()).presentations;
+        if (self.readonly_conversation != null) {
+            const owner_changed = self.display_owner == null or !self.display_owner.?.eql(current_owner);
+            if (!owner_changed) return;
+            self.exitReadonlyHistory(false);
+        }
         if (self.lifecycle_command) |command| if (command.kind != .copy and self.lifecycle_confirmed and command.owner.eql(current_owner)) return;
         if (self.message_action) |pending| if (pending.kind == .fork and pending.conversation == self.display_conversation) {
             if (self.display_owner) |display| if (display.eql(current_owner)) return;
@@ -2212,46 +2246,7 @@ const AiHost = struct {
         // Reserve the destination before moving any live state. Allocation
         // failure must leave the currently visible conversation intact.
         _ = try store.get(current_owner);
-        if (self.display_owner != null) {
-            const draft = try self.allocator.dupe(u8, self.prompt.get());
-            errdefer self.allocator.free(draft);
-            const saved = store.find(self.display_conversation orelse return) orelse return;
-            const saved_id = saved.id;
-            const saved_conversation_id = saved.conversation_id;
-            const initial_owner = saved.initial_owner;
-            const binding_revision = saved.binding_revision;
-            const saved_owner = saved.owner;
-            const selected = saved.selected;
-            const listed = saved.listed;
-            const phase = saved.phase;
-            const closed = saved.closed;
-            const ended = saved.ended;
-            const historical_environment = saved.historical_environment;
-            const controls = saved.controls;
-            const title = saved.title;
-            const compaction_activity = saved.compaction_activity;
-            const presentation_revision = saved.presentation_revision;
-            const panel_layout = self.capturePanelLayout();
-            var presentation = self.controller.model;
-            // A hover preview is temporary; only an explicitly opened panel
-            // should be restored when returning to this session/group.
-            if (owner_changed) presentation.visible = presentation.visible and self.dock.mode == .pinned;
-            saved.controls = .{};
-            saved.deinit(self.allocator);
-            saved.* = .{ .title = title, .id = saved_id, .conversation_id = saved_conversation_id, .initial_owner = initial_owner, .binding_revision = binding_revision, .selected = selected, .listed = listed, .phase = phase, .closed = closed, .ended = ended, .historical_environment = historical_environment, .tool_results = self.tool_results, .controls = controls, .owner = saved_owner, .current_turn = self.current_turn, .history = self.history, .wire_history = self.wire_history, .stream = self.controller.stream, .last_user_text = self.last_user_text, .last_user_wire = self.last_user_wire, .last_user_attachments = self.last_user_attachments, .last_user_images = self.last_user_images, .draft = draft, .model = presentation };
-            saved.compaction_activity = compaction_activity;
-            saved.presentation_revision = presentation_revision;
-            saved.panel_layout = panel_layout;
-            self.tool_results = @import("ai/tool_results.zig").Store.init(self.allocator);
-            self.current_turn = .{};
-            self.history = .empty;
-            self.wire_history = .{};
-            self.controller.stream = @import("ai/card_stream.zig").Stream.init(self.allocator);
-            self.last_user_text = null;
-            self.last_user_wire = null;
-            self.last_user_attachments = null;
-            self.last_user_images = null;
-        }
+        try self.stashDisplayedConversation(owner_changed);
         const saved = try store.get(current_owner);
         self.display_conversation = saved.id;
         const loaded_listed = saved.listed;
@@ -2339,6 +2334,10 @@ const AiHost = struct {
         self.captureTerminalFocus();
         if (self.tail_follow) |*follow| follow.reset();
         self.controller.model.setPrompt(self.last_user_text orelse "");
+        // The display now names a (possibly different) conversation. Re-resolve
+        // the executor against it so a conversation held by a sibling
+        // attachment of this Owner gets its own runner for Stop/approvals.
+        if (self.child_identity == null) _ = try self.bindAttached(current_owner);
     }
 
     fn remoteScope(raw: *anyopaque, owner: ai_attachments.Owner) ?@import("ai/tool_scope.zig").Scope {
@@ -5248,7 +5247,7 @@ const AiHost = struct {
         if (snap.card_count == 0 and !live and self.history.items.len == 0 and !self.rollback_to_start and compaction_spec == null) {
             specs.append(allocator, .{ .key = 0x6000, .kind = .empty, .fingerprint = self.emptyFingerprint(width), .context = self, .render = AiHost.renderEmpty }) catch return false;
         }
-        if (self.message_actions_disabled) |disabled| disabled.set(self.execution().thread_state.load(.acquire) != 0);
+        if (self.message_actions_disabled) |disabled| disabled.set(self.readonly_conversation != null or self.execution().thread_state.load(.acquire) != 0);
         var changed = self.transcript.?.sync(specs.items) catch {
             self.conversation_dirty = true;
             cx.requestRedraw();
@@ -5717,8 +5716,9 @@ const AiHost = struct {
         self.conversation_scope = scope;
         defer self.conversation_scope = previous_scope;
         const Empty = @import("ui/ai_empty_view.zig");
+        const ActivityKey = @import("ai/assistant_store.zig").ActivityKey;
         var recent: [2]Empty.Recent = undefined;
-        var recent_times: [2]u64 = .{ 0, 0 };
+        var recent_keys: [2]ActivityKey = .{ .{}, .{} };
         var recent_owners: [2][256]u8 = undefined;
         var recent_count: usize = 0;
         if (self.assistant_states) |store| {
@@ -5731,21 +5731,19 @@ const AiHost = struct {
                 const fallback = state.titleText(state.history.items, state.last_user_text, &title_scratch) orelse continue;
                 if (state.title.text() == null) _ = state.title.set(fallback);
                 const title = state.title.text().?;
-                var sent_at_ms = state.current_turn.sent_at_ms;
-                for (state.history.items) |message| if (message.turn) |turn| {
-                    sent_at_ms = @max(sent_at_ms, turn.sent_at_ms);
-                };
+                const key = state.activityKey(null, null);
                 var slot: usize = 0;
-                while (slot < recent_count and recent_times[slot] >= sent_at_ms) : (slot += 1) {}
+                while (slot < recent_count and !ActivityKey.moreRecent(key, recent_keys[slot])) : (slot += 1) {}
                 if (slot >= recent.len) continue;
                 recent_count = @min(recent_count + 1, recent.len);
                 var move = recent_count - 1;
                 while (move > slot) : (move -= 1) {
                     recent[move] = recent[move - 1];
-                    recent_times[move] = recent_times[move - 1];
+                    recent_keys[move] = recent_keys[move - 1];
                 }
                 recent[slot] = self.conversationEntry(state.id, title, "");
-                recent_times[slot] = sent_at_ms;
+                recent[slot].last_active_ms = key.active_ms;
+                recent_keys[slot] = key;
             }
         }
         for (recent[0..recent_count], 0..) |*entry, recent_slot| {
@@ -6172,14 +6170,14 @@ const AiHost = struct {
             }
             break :region rect;
         } else null;
-        // File workspaces and Notes keep their unobstructed headers; open AI explicitly.
+        // File workspaces keep their unobstructed headers; open AI explicitly.
         const suppress_hover_strip = if (self.workspace) |workspace| blk: {
             if (workspace.active_group_view != null) break :blk false;
             const index = workspace.active_tab orelse break :blk false;
             if (index >= workspace.tabs.items.len) break :blk false;
             const tab = workspace.tabs.items[index];
             const protocol = if (tab.plugin_protocol_id.len > 0) tab.plugin_protocol_id else if (tab.host_snapshot) |saved| saved.value.protocolId() else "";
-            break :blk (tab.file_scope != null and std.mem.eql(u8, protocol, "sftp")) or std.mem.eql(u8, protocol, "notes");
+            break :blk tab.file_scope != null and std.mem.eql(u8, protocol, "sftp");
         } else false;
         const same_owner = self.requestDisplayed();
         const busy = same_owner and self.execution().thread_state.load(.acquire) == 1;
@@ -6998,36 +6996,209 @@ const AiHost = struct {
         };
     }
 
+    fn stashDisplayedConversation(self: *AiHost, owner_changed: bool) !void {
+        if (self.display_owner == null or self.display_conversation == null) return;
+        const store = self.assistant_states orelse return;
+        const saved = store.find(self.display_conversation.?) orelse return;
+        const draft = try self.allocator.dupe(u8, self.prompt.get());
+        errdefer self.allocator.free(draft);
+        const saved_id = saved.id;
+        const saved_conversation_id = saved.conversation_id;
+        const initial_owner = saved.initial_owner;
+        const binding_revision = saved.binding_revision;
+        const saved_owner = saved.owner;
+        const selected = saved.selected;
+        const listed = saved.listed;
+        const phase = saved.phase;
+        const closed = saved.closed;
+        const ended = saved.ended;
+        const historical_environment = saved.historical_environment;
+        const controls = saved.controls;
+        const title = saved.title;
+        const compaction_activity = saved.compaction_activity;
+        const presentation_revision = saved.presentation_revision;
+        const panel_layout = self.capturePanelLayout();
+        var presentation = self.controller.model;
+        // A hover preview is temporary; only an explicitly opened panel
+        // should be restored when returning to this session/group.
+        if (owner_changed) presentation.visible = presentation.visible and self.dock.mode == .pinned;
+        saved.controls = .{};
+        saved.deinit(self.allocator);
+        saved.* = .{ .title = title, .id = saved_id, .conversation_id = saved_conversation_id, .initial_owner = initial_owner, .binding_revision = binding_revision, .selected = selected, .listed = listed, .phase = phase, .closed = closed, .ended = ended, .historical_environment = historical_environment, .tool_results = self.tool_results, .controls = controls, .owner = saved_owner, .current_turn = self.current_turn, .history = self.history, .wire_history = self.wire_history, .stream = self.controller.stream, .last_user_text = self.last_user_text, .last_user_wire = self.last_user_wire, .last_user_attachments = self.last_user_attachments, .last_user_images = self.last_user_images, .draft = draft, .model = presentation };
+        saved.compaction_activity = compaction_activity;
+        saved.presentation_revision = presentation_revision;
+        saved.panel_layout = panel_layout;
+        self.tool_results = @import("ai/tool_results.zig").Store.init(self.allocator);
+        self.current_turn = .{};
+        self.history = .empty;
+        self.wire_history = .{};
+        self.controller.stream = @import("ai/card_stream.zig").Stream.init(self.allocator);
+        self.last_user_text = null;
+        self.last_user_wire = null;
+        self.last_user_attachments = null;
+        self.last_user_images = null;
+    }
+
+    fn clearTransientHistory(self: *AiHost) void {
+        for (self.history.items) |*message| message.deinit(self.allocator);
+        self.history.deinit(self.allocator);
+        self.history = .empty;
+        self.tool_results.deinit();
+        self.tool_results = @import("ai/tool_results.zig").Store.init(self.allocator);
+        self.current_turn.deinit(self.allocator);
+        self.current_turn = .{};
+        self.wire_history.deinit();
+        self.wire_history = .{};
+        self.controller.stream.deinit();
+        self.controller.stream = @import("ai/card_stream.zig").Stream.init(self.allocator);
+        if (self.last_user_text) |text| self.allocator.free(text);
+        self.last_user_text = null;
+        if (self.last_user_wire) |text| self.allocator.free(text);
+        self.last_user_wire = null;
+        if (self.last_user_attachments) |*bundle| bundle.deinit();
+        self.last_user_attachments = null;
+        if (self.last_user_images) |*bundle| bundle.deinit();
+        self.last_user_images = null;
+        self.editing_index = null;
+        self.editing_submission = null;
+        self.edit_seed = null;
+        self.edit_text = null;
+        self.rollback_to_start = false;
+        self.display_content_revision = 0;
+        if (self.tail_follow) |*follow| follow.reset();
+    }
+
+    fn enterReadonlyHistory(self: *AiHost, id: u64) !void {
+        const store = self.assistant_states orelse return error.ConversationNotFound;
+        const state = store.find(id) orelse return error.ConversationNotFound;
+        const host = try self.shared();
+        if (state.indexed_archive) try hydrateArchive(state, host);
+        const record = host.service.store.find(state.conversation_id);
+        var restored = if (record) |value|
+            try @import("ai/conversation_presentation.zig").restoreHistory(self.allocator, value.presentation, value.last_turn, value.history.messages)
+        else
+            std.ArrayList(HistoryMessage).empty;
+        errdefer {
+            for (restored.items) |*message| message.deinit(self.allocator);
+            restored.deinit(self.allocator);
+        }
+        const restore_target = if (self.readonly_conversation == null) self.display_conversation else self.readonly_restores_display;
+        if (self.readonly_conversation == null) {
+            if (self.display_owner != null and self.display_conversation != null) {
+                try self.stashDisplayedConversation(false);
+            } else {
+                self.clearTransientHistory();
+            }
+        } else {
+            self.clearTransientHistory();
+        }
+        self.history = restored;
+        restored = .empty;
+        self.readonly_conversation = id;
+        self.readonly_restores_display = restore_target;
+        self.display_conversation = null;
+        self.display_owner = self.currentBinding();
+        self.display_content_revision = 0;
+        if (self.sessions_view) |view| {
+            view.open.set(false);
+            view.history_open.set(false);
+        }
+        if (self.composer_controls) |controls| controls.dismiss();
+        if (self.composer_node) |composer| composer.setDisplay(.none);
+        if (self.history_input_disabled) |disabled| disabled.set(true);
+        var title_scratch: @import("ai/conversation_title.zig").Title = .{};
+        const title = state.titleText(self.history.items, null, &title_scratch) orelse "AI 会话";
+        const entry = self.conversationEntry(id, title, "");
+        const status: @import("ui/ai_readonly_view.zig").Status = if (entry.bound)
+            .bound_elsewhere
+        else if (entry.text_only_copy)
+            .environment_unknown
+        else
+            .unbound_history;
+        if (self.readonly_view) |view| try view.show(status, .{
+            .can_back = self.currentBinding() != null,
+            .can_locate = entry.bound,
+            .can_copy_text = entry.can_copy and entry.text_only_copy,
+            .can_use_copy = entry.can_copy and !entry.text_only_copy,
+            .can_restore = !entry.bound and entry.can_restore,
+        });
+        self.controller.model.visible = true;
+        self.controller.model.expanded = true;
+        self.dock.pin();
+        self.conversation_dirty = true;
+        self.transcript_force = true;
+        self.refresh("AI 助手");
+    }
+
+    fn exitReadonlyHistory(self: *AiHost, restore_display: bool) void {
+        if (self.readonly_conversation == null) return;
+        self.clearTransientHistory();
+        self.readonly_conversation = null;
+        if (self.readonly_view) |view| view.hide();
+        if (self.composer_node) |composer| composer.setDisplay(.flex);
+        if (self.history_input_disabled) |disabled| disabled.set(false);
+        const prev = self.readonly_restores_display;
+        self.readonly_restores_display = null;
+        self.conversation_dirty = true;
+        self.transcript_force = true;
+        if (restore_display) {
+            if (prev) |id| {
+                if (self.assistant_states) |store| {
+                    if (self.currentBinding()) |owner| {
+                        if (store.find(id)) |state| {
+                            if (!state.closed and state.owner.eql(owner)) _ = store.select(id);
+                        }
+                    }
+                }
+            }
+            self.syncOwner() catch {};
+            self.refresh("AI 助手");
+        }
+    }
+
+    fn readonlyAction(raw: *anyopaque, action: @import("ui/ai_readonly_view.zig").Action) void {
+        const self: *AiHost = @ptrCast(@alignCast(raw));
+        switch (action) {
+            .back, .dismiss => self.exitReadonlyHistory(true),
+            .locate => {
+                const id = self.readonly_conversation orelse return;
+                self.exitReadonlyHistory(false);
+                conversationAction(self, id, .locate);
+            },
+            .copy_text, .use_copy => {
+                const id = self.readonly_conversation orelse return;
+                conversationAction(self, id, .copy_use);
+            },
+            .restore => {
+                const id = self.readonly_conversation orelse return;
+                conversationAction(self, id, .restore);
+            },
+        }
+    }
+
     fn showConversationHistory(self: *AiHost, id: u64) !void {
         const store = self.assistant_states orelse return error.ConversationNotFound;
         const state = store.find(id) orelse return error.ConversationNotFound;
         const host = try self.shared();
-        if (state.indexed_archive) return self.beginArchivePreview(state, host);
-        const record = host.service.store.find(state.conversation_id);
-        var out = std.Io.Writer.Allocating.init(self.allocator);
-        defer out.deinit();
-        if (record) |value| {
-            if (value.workspace.directory) |directory| try out.writer.print("本地工作区：{s}\n\n", .{directory});
-            for (value.history.messages) |message| {
-                if (message.origin == .host_context_notice) continue;
-                const body = if (message.role == .assistant) @import("ai/history_environment.zig").assistantText(message.content) else message.content;
-                try out.writer.print("{s}\n{s}\n\n", .{ switch (message.role) {
-                    .user => "你",
-                    .assistant => "AI 助手",
-                    .tool => "历史工具结果",
-                }, body });
+        if (self.currentBinding()) |owner| {
+            if (host.service.store.find(state.conversation_id)) |record| {
+                if (record.binding) |binding| if (binding.owner.eql(owner)) {
+                    if (self.sessions_view) |view| {
+                        view.open.set(false);
+                        view.history_open.set(false);
+                    }
+                    if (self.readonly_conversation != null) self.exitReadonlyHistory(false);
+                    _ = store.select(id);
+                    try self.syncOwner();
+                    self.controller.model.visible = true;
+                    self.controller.model.expanded = true;
+                    self.dock.pin();
+                    self.refresh("AI 助手");
+                    return;
+                };
             }
-            if (value.draft) |draft| if (draft.len != 0) try out.writer.print("未发送草稿\n{s}\n\n", .{draft});
-            {
-                value.inbox.lock();
-                defer value.inbox.unlock();
-                for (value.inbox.entries.items) |item| if (!@import("ai/session_input.zig").terminal(item.receipt.delivery)) try out.writer.print("{s}\n{s}\n\n", .{ if (item.receipt.delivery == .outcome_unknown) "待核对：尚不能确认是否消费，不自动重发" else if (item.receipt.delivery == .accepted) "任务已接收，尚未消费；保留原消息，不自动重发" else "待处理输入（不自动执行）", item.payload.messages[0].content });
-            }
-            self.history_hash = conversationHistoryVersion(value);
         }
-        var title_scratch: @import("ai/conversation_title.zig").Title = .{};
-        const title = state.titleText(if (self.display_conversation == id) self.history.items else state.history.items, if (self.display_conversation == id) self.last_user_text else state.last_user_text, &title_scratch) orelse "AI 会话";
-        if (self.sessions_view) |view| try view.showHistory(self.conversationEntry(id, title, ""), out.written());
+        try self.enterReadonlyHistory(id);
     }
     pub fn conversationAction(raw: *anyopaque, id: u64, action: @import("ui/ai_sessions_view.zig").Action) void {
         const self: *AiHost = @ptrCast(@alignCast(raw));
@@ -7119,15 +7290,17 @@ const AiHost = struct {
             if (action.owner == null or self.currentBinding() == null or !action.owner.?.eql(self.currentBinding().?) or action.current != self.display_conversation) return error.BindingChanged;
             const shared_host = try self.shared();
             if (action.action != .new) if (self.assistant_states.?.find(action.id)) |state| try hydrateArchive(state, shared_host);
-            if (action.action != .copy) try self.preservePendingEdit();
-            self.persistDisplayedDraft() catch |err| {
-                if (err == error.JournalBusy) self.conversation_action = action;
-                return err;
-            };
-            if (self.display_conversation) |id| if (try self.saveConversationPresentation(id) != .saved) {
-                self.conversation_action = action;
-                return;
-            };
+            if (action.action != .copy and self.readonly_conversation == null) try self.preservePendingEdit();
+            if (self.readonly_conversation == null) {
+                self.persistDisplayedDraft() catch |err| {
+                    if (err == error.JournalBusy) self.conversation_action = action;
+                    return err;
+                };
+                if (self.display_conversation) |id| if (try self.saveConversationPresentation(id) != .saved) {
+                    self.conversation_action = action;
+                    return;
+                };
+            }
             const backend = try self.bindAttached(action.owner.?);
             const source = if (self.assistant_states.?.find(action.id)) |state| state.conversation_id else null;
             const kind: @import("ai/conversation_commands.zig").Kind = switch (action.action) {
@@ -7163,9 +7336,28 @@ const AiHost = struct {
                     return;
                 }
             }
-            self.lifecycle_command = @import("ai/conversation_commands.zig").Command.prepare(&shared_host.service, kind, source, backend.attached_runner.?.agent.id) catch |err| {
-                if (err == error.ResourceCleanupPending) self.conversation_action = action;
-                return err;
+            self.lifecycle_command = blk: {
+                const commands = @import("ai/conversation_commands.zig");
+                const busy = backend.attached_runner.?.agent.current != null;
+                // Same-Tab concurrency: a running or bound target is no longer
+                // ended to make room. New/restore/copy-use attach a sibling
+                // executor (LRU-reclaiming an idle one when the Owner is full)
+                // and the current conversation keeps running in the background.
+                // `.end`/`.copy` and an idle target keep the explicit transaction.
+                const command = if (busy and kind != .end and kind != .copy) side: {
+                    const sibling = self.reserveSibling(action.owner.?) catch |err| {
+                        if (err == error.AttachedLimitReached) self.setFeedback("当前标签页并发 AI 会话已达上限，请先结束其中一个会话");
+                        return err;
+                    };
+                    break :side commands.Command.prepareSideBySide(&shared_host.service, kind, source, sibling) catch |err| {
+                        if (err == error.ResourceCleanupPending) self.conversation_action = action;
+                        return err;
+                    };
+                } else commands.Command.prepare(&shared_host.service, kind, source, backend.attached_runner.?.agent.id) catch |err| {
+                    if (err == error.ResourceCleanupPending) self.conversation_action = action;
+                    return err;
+                };
+                break :blk command;
             };
             self.lifecycle_sequence = try @import("host/identity.zig").advance(@max(1, self.lifecycle_sequence));
             self.lifecycle_confirmed = !self.lifecycle_command.?.needsConfirmation();
@@ -7267,6 +7459,7 @@ const AiHost = struct {
                 view.confirmation.set(false);
                 if (kind != .copy) view.open.set(false);
             }
+            if (self.readonly_conversation != null and kind != .copy) self.exitReadonlyHistory(false);
             try self.syncOwner();
             if (kind == .end) self.collapse() else {
                 self.controller.model.visible = true;
@@ -7555,6 +7748,27 @@ const AiHost = struct {
             if (self.display_conversation) |id| if (store.find(id)) |state| {
                 state.listed = true;
             };
+            const ActivityKey = @import("ai/assistant_store.zig").ActivityKey;
+            const Candidate = struct {
+                state: *const @import("ai/assistant_store.zig").State,
+                key: ActivityKey,
+            };
+            var candidates: std.ArrayList(Candidate) = .empty;
+            defer candidates.deinit(self.allocator);
+            for (store.states.items) |*state| {
+                if (state.child_agent != null or state.closed or !state.listed) continue;
+                const key = if (self.display_conversation == state.id)
+                    state.activityKey(self.history.items, &self.current_turn)
+                else
+                    state.activityKey(null, null);
+                candidates.append(self.allocator, .{ .state = state, .key = key }) catch return;
+            }
+            std.mem.sort(Candidate, candidates.items, {}, struct {
+                fn less(_: void, a: Candidate, b: Candidate) bool {
+                    return ActivityKey.moreRecent(a.key, b.key);
+                }
+            }.less);
+            const limit = @min(candidates.items.len, self.list_limit);
             var entries: std.ArrayList(@import("ui/ai_sessions_view.zig").Entry) = .empty;
             defer {
                 for (entries.items) |entry| {
@@ -7563,9 +7777,8 @@ const AiHost = struct {
                 }
                 entries.deinit(self.allocator);
             }
-            for (store.states.items) |state| {
-                if (state.child_agent != null or state.closed or !state.listed) continue;
-                if (entries.items.len == self.list_limit) break;
+            for (candidates.items[0..limit]) |item| {
+                const state = item.state;
                 var label_buffer: [256]u8 = undefined;
                 const bound_now = if (self.shared_service.?.service.store.find(state.conversation_id)) |record| record.binding != null else false;
                 const owner_label = if (state.historical_environment and !bound_now) "历史连接环境" else self.conversationOwnerLabel(state.owner, &label_buffer);
@@ -7577,7 +7790,7 @@ const AiHost = struct {
                     return;
                 };
                 const facts = self.conversationEntry(state.id, owned_title, owned_owner);
-                entries.append(self.allocator, .{ .bound = facts.bound, .ending = facts.ending, .can_restore = facts.can_restore, .has_children = facts.has_children, .can_copy = facts.can_copy, .text_only_copy = facts.text_only_copy, .can_remove = facts.can_remove, .first_use = facts.first_use, .id = state.id, .title = owned_title, .owner = owned_owner, .detail = if (self.display_conversation == state.id) self.prompt.peek() else state.draft orelse "空对话", .active = self.display_conversation == state.id, .phase = state.phase }) catch {
+                entries.append(self.allocator, .{ .bound = facts.bound, .ending = facts.ending, .can_restore = facts.can_restore, .has_children = facts.has_children, .can_copy = facts.can_copy, .text_only_copy = facts.text_only_copy, .can_remove = facts.can_remove, .first_use = facts.first_use, .id = state.id, .title = owned_title, .owner = owned_owner, .detail = if (self.display_conversation == state.id) self.prompt.peek() else state.draft orelse "空对话", .active = self.display_conversation == state.id, .phase = state.phase, .last_active_ms = item.key.active_ms }) catch {
                     self.allocator.free(owned_title);
                     self.allocator.free(owned_owner);
                     return;
@@ -8104,7 +8317,32 @@ const AiHost = struct {
     fn bindAttached(self: *AiHost, owner: @import("ai/tool_scope.zig").Owner) !*AiHost {
         if (self.child_identity != null) return self.bindUserChild(owner);
         const shared_host = try self.shared();
+        // Owner ↔ Agent is 1 : N. When the user switches to a conversation
+        // this Owner already holds through another attachment, surface that
+        // attachment's backend instead of the Owner's "first" one so the
+        // panel's approval/stop/queue controls address the right runner.
+        if (self.backendForDisplayed()) |backend| {
+            const runner = backend.attached_runner orelse return error.AgentNotFound;
+            if (runner.agent.role == .attached and runner.agent.owner.eql(owner) and !runner.agent.closing) {
+                self.execution_host = backend;
+                return backend;
+            }
+        }
         const agent = try shared_host.service.store.attach(owner);
+        if (shared_host.bridgeFor(agent.id)) |bridge| {
+            const execution_host: *AiHost = @ptrCast(@alignCast(bridge.context));
+            self.execution_host = execution_host;
+            return execution_host;
+        }
+        return self.attachBridgeFor(agent.id);
+    }
+    /// Give a (possibly freshly attached) Agent its executor backend and
+    /// bridge. Side-by-side commands attach the Agent through the service
+    /// first; this publishes the process-owned bridge so pump/close/shutdown
+    /// see it exactly like the Owner's original attachment.
+    fn attachBridgeFor(self: *AiHost, agent_id: @import("host/identity.zig").AgentId) !*AiHost {
+        const shared_host = try self.shared();
+        const agent = shared_host.service.store.agent(agent_id) orelse return error.AgentNotFound;
         if (shared_host.bridgeFor(agent.id)) |bridge| {
             const execution_host: *AiHost = @ptrCast(@alignCast(bridge.context));
             self.execution_host = execution_host;
@@ -8116,11 +8354,33 @@ const AiHost = struct {
         const execution_host = try a.create(AiHost);
         errdefer a.destroy(execution_host);
         execution_host.* = self.attachedSlot(a, shared_host);
-        const runner = try shared_host.service.attach(owner, .{ .context = execution_host, .capture = captureAttached, .prepare = prepareAttached, .joined = finishAttachedTask, .completed = completeAttached, .local_released = attachedReleased, .ready_for_next = attachedReadyForNext, .supersede = supersedeAttached, .supersede_handoff = supersedeAttachedHandoff, .stop = stopAttached, .release_worker = releaseAttachedWorker });
+        const runner = try shared_host.service.attachAgent(agent.id, .{ .context = execution_host, .capture = captureAttached, .prepare = prepareAttached, .joined = finishAttachedTask, .completed = completeAttached, .local_released = attachedReleased, .ready_for_next = attachedReadyForNext, .supersede = supersedeAttached, .supersede_handoff = supersedeAttachedHandoff, .stop = stopAttached, .release_worker = releaseAttachedWorker });
         execution_host.attached_runner = runner;
         try shared_host.register(.{ .agent = agent.id, .window = self.application_host.?.window_id, .context = execution_host, .pump = pumpAttached, .released = disposeReadyAttached, .destroy = destroyAttached, .flush = flushAttached });
         self.execution_host = execution_host;
         return execution_host;
+    }
+    /// Reserve one more attachment for this Owner and publish its executor.
+    /// The returned Agent is free, so a side-by-side command can bind to it
+    /// without touching the Owner's running conversation. Retired LRU victims
+    /// lose their bridge here so a later `bridgeFor` never finds a dead one.
+    fn reserveSibling(self: *AiHost, owner: @import("ai/tool_scope.zig").Owner) !@import("host/identity.zig").AgentId {
+        const shared_host = try self.shared();
+        const agent = try shared_host.service.reserveAdditional(owner);
+        // An LRU-reclaimed victim is `closing` with no bound conversation. Its
+        // backend has nothing left to pump; dispose it now so it never shows
+        // up as a stale sibling for this Owner.
+        var slots: [@import("ai/session_runtime.zig").Service.max_attached_per_owner * 2]*@import("ai/attached_service.zig").Bridge = undefined;
+        for (shared_host.bridgesForOwner(owner, &slots)) |bridge| {
+            if (bridge.disposed) continue;
+            const runner = shared_host.service.runnerFor(bridge.agent) orelse continue;
+            if (!runner.agent.closing or runner.agent.current != null) continue;
+            if (bridge.flush) |flush| flush(bridge.context) catch {};
+            bridge.destroy(bridge.context);
+            bridge.disposed = true;
+        }
+        _ = try self.attachBridgeFor(agent.id);
+        return agent.id;
     }
     fn attachedSlot(self: *AiHost, a: std.mem.Allocator, shared_host: *@import("ai/attached_service.zig").Host) AiHost {
         return .{
@@ -8355,6 +8615,7 @@ const AiHost = struct {
             state.current_turn.deinit(self.allocator);
         }
         var meta: @import("ai/conversation_turn.zig").Turn = .{ .id = context.turn, .task_id = context.task, .sent_at_ms = @intCast(@max(0, @import("platform/realtime.zig").milliseconds(self))), .started_mono_ms = @intCast(@divTrunc(@import("platform/realtime.zig").monotonicNs(), std.time.ns_per_ms)) };
+        if (view.assistant_states) |store| store.touch(state.id, meta.sent_at_ms);
         meta.before = try @import("ai/wire_history.zig").History.copy(self.allocator, self.shared_service.?.service.store.find(context.fence.conversation).?.history.messages, "");
         if (selected) {
             view.current_turn = meta;
@@ -12538,6 +12799,7 @@ const AiHost = struct {
         self.markPresentationChanged(self.execution().request_conversation);
         completed_turn.finishSegment(@intCast(@divTrunc(@import("platform/realtime.zig").monotonicNs(), std.time.ns_per_ms)));
         completed_turn.ended_at_ms = @intCast(@max(0, @import("platform/realtime.zig").milliseconds(self)));
+        if (self.assistant_states) |store| if (self.execution().request_conversation) |conv_id| if (completed_turn.ended_at_ms) |ended_ms| store.touch(conv_id, ended_ms);
         for (completed_turn.steps.items) |*step| if (step.ended_ms == null) {
             step.phase = if (state == 4) .cancelled else .failed;
             step.ended_ms = @intCast(@divTrunc(@import("platform/realtime.zig").monotonicNs(), std.time.ns_per_ms));
@@ -12921,7 +13183,7 @@ const AiHost = struct {
             host.updateDock();
             host.openRequestedSettings();
             var composer_resized = false;
-            if (host.composer_input) |input| if (host.composer_node) |composer| {
+            if (host.readonly_conversation == null) if (host.composer_input) |input| if (host.composer_node) |composer| {
                 if (host.input_placeholder) |placeholder| {
                     const empty = host.prompt.peek().len == 0 and input.state.ime_preedit_len == 0;
                     placeholder.setDisplay(if (empty) .flex else .none);
@@ -12957,8 +13219,19 @@ const AiHost = struct {
                 }
             };
             if (host.execution().attached_runner == null) host.observeApprovalNotification();
-            if (host.execution().thread_state.load(.acquire) == 1) if (host.assistant_states) |store| if (host.execution().request_conversation) |id| {
-                if (store.find(id)) |state| state.phase = if (host.execution().tool_bridge.pendingApproval() != null or host.approvalsRef().snapshot() != null or host.execution().inventory_approval.snapshot() != null or host.questionsRef().snapshot() != null) .approval else .running;
+            if (host.shared_service) |shared_host| if (host.assistant_states) |store| {
+                for (shared_host.bridges.items) |*bridge| {
+                    if (bridge.disposed) continue;
+                    const runner = shared_host.service.runnerFor(bridge.agent) orelse continue;
+                    if (runner.agent.role != .attached or runner.agent.closing) continue;
+                    const backend: *AiHost = @ptrCast(@alignCast(bridge.context));
+                    if (backend.thread_state.load(.acquire) != 1) continue;
+                    const id = backend.request_conversation orelse continue;
+                    const waiting = backend.tool_bridge.pendingApproval() != null or
+                        backend.inventory_approval.snapshot() != null or
+                        if (runner.worker) |worker| (worker.approvals.snapshot() != null or worker.questions.snapshot() != null) else false;
+                    if (store.find(id)) |state| state.phase = if (waiting) .approval else .running;
+                }
             };
             if (host.sessions_view) |view| if (host.assistant_states) |store| {
                 var bound_count: usize = 0;
@@ -14130,6 +14403,7 @@ const AppNavHost = struct {
             if (summary.hasActiveWork()) {
                 if (self.ensureQuitBubble()) |bubble| {
                     self.quit_confirm_open = true;
+                    if (!app.win.shouldRender()) app.win.activate();
                     bubble.showConfirm(summary);
                     self.cx.requestRedraw();
                     return;
@@ -14146,6 +14420,11 @@ const AppNavHost = struct {
         const host = self.application_host orelse return false;
         host.completeWindowClose() catch |err| {
             applog.warn(.workspace, "window close completion: {s}", .{@errorName(err)});
+            if (self.quit_force_requested) {
+                self.native_close_pending = false;
+                self.native_close_started = false;
+                return true;
+            }
             return false;
         };
         return true;
@@ -15084,18 +15363,34 @@ const AppNavHost = struct {
                 // Keep the original file host alive while cancelled picker
                 // reads deliver their terminal response and retire their key.
                 const remote_released = if (self.ai) |ai| if (ai.remote_picker) |picker| picker.shutdown() else true else true;
-                if (self.quit_bubble) |bubble| {
-                    const now_ms = nowMonotonicMs();
-                    const sessions_done = host.windowCloseReady();
-                    const transfers_done = if (host.domain.attachments.items.len == 1)
-                        (if (self.transfer_host) |transfer| transfer.tasks.shutdownStep() == .released else true)
+                const sessions_done = host.windowCloseReady();
+                const execution_released = if (self.ai) |ai| ai.executionShutdownReady() else true;
+                // A test owns app-scoped native resources outside the tab
+                // batch. Its controller retires only after real release.
+                const probes_done = if (self.wizard_host) |wizard_host| wizard_host.probe_controller.jobs.items.len == 0 else true;
+                // Only call tasks.shutdownStep() after every window session has
+                // finished handing off; calling it earlier sets shutting_down
+                // and deadlocks pause_transfers -> prepareRetain().
+                const transfers_done = if (!sessions_done)
+                    false
+                else if (host.domain.attachments.items.len == 1)
+                    if (self.transfer_host) |transfer|
+                        (if (remote_released and execution_released and probes_done) transfer.tasks.shutdownStep() == .released else false)
                     else
-                        true;
-                    if (now_ms >= self.quit_wait_deadline_ms) {
+                        true
+                else
+                    true;
+                const all_ready = sessions_done and remote_released and execution_released and probes_done and transfers_done;
+                const now_ms = nowMonotonicMs();
+                if (!all_ready and now_ms >= self.quit_wait_deadline_ms) {
+                    if (self.ensureQuitBubble()) |bubble| {
+                        if (self.app_runtime) |app| if (!app.win.shouldRender()) app.win.activate();
                         const elapsed_s = (now_ms -| self.quit_started_ms) / 1000;
                         bubble.showBlocked(self.quitBlockerName(), @max(5, elapsed_s));
                         self.cx.scheduleRedrawAfterNs(250 * std.time.ns_per_ms);
-                    } else if (bubble.state == .progress) {
+                    }
+                } else if (self.quit_bubble) |bubble| {
+                    if (bubble.state == .progress) {
                         bubble.showProgress(.{
                             .snapshot_done = self.native_close_started,
                             .sessions_done = sessions_done,
@@ -15104,24 +15399,11 @@ const AppNavHost = struct {
                         self.cx.scheduleRedrawAfterNs(200 * std.time.ns_per_ms);
                     }
                 }
-                if (host.windowCloseReady()) if (self.app_runtime) |app| {
-                    const execution_released = if (self.ai) |ai| ai.executionShutdownReady() else true;
-                    if (!remote_released or !execution_released) {
+                if (sessions_done) if (self.app_runtime) |app| {
+                    if (!remote_released or !execution_released or !probes_done or !transfers_done) {
                         self.cx.scheduleRedrawAfterNs(33 * std.time.ns_per_ms);
                         return .done;
                     }
-                    // A test owns app-scoped native resources outside the tab
-                    // batch. Its controller retires only after real release.
-                    if (self.wizard_host) |wizard_host| if (wizard_host.probe_controller.jobs.items.len != 0) {
-                        self.cx.scheduleRedrawAfterNs(33 * std.time.ns_per_ms);
-                        return .done;
-                    };
-                    if (host.domain.attachments.items.len == 1) if (self.transfer_host) |transfer| {
-                        if (transfer.tasks.shutdownStep() != .released) {
-                            self.cx.scheduleRedrawAfterNs(33 * std.time.ns_per_ms);
-                            return .done;
-                        }
-                    };
                     _ = app.commitClose();
                 };
             };
@@ -18225,6 +18507,9 @@ fn mountAssistantConversation(ai_host: *AiHost, scope: *ui.Scope, ai_card_box: *
     try composer_controls.root.insertChildBefore(cx.allocator, interaction.actions, composer_controls.root.children.items[0]);
     try ai_input_row.appendChild(cx.allocator, interaction.pending);
     try ai_input_row.appendChild(cx.allocator, composer_controls.root);
+    // Read-only history bar takes the Composer's slot while the panel shows a
+    // conversation this Tab does not own. Mounted once; toggled by display.
+    ai_host.readonly_view = try @import("ui/ai_readonly_view.zig").View.mount(cx, scope, ai_card_box, .{ .context = ai_host, .act = AiHost.readonlyAction });
     try ai_card_box.appendChild(cx.allocator, ai_input_row);
 }
 
@@ -18730,6 +19015,7 @@ fn mountUI(cx: *ui.Cx, scope: *ui.Scope) anyerror!*ui.Node {
     workspace.status_node = status_text;
     settings_host.workspace = workspace;
     workspace.settings_backdrop = settings_panel;
+    workspace.settings_card = settings_card;
     workspace.font_family_resolver = terminalFamilyId;
     workspace.terminal_typography_resolver = applyResolvedTerminalTypography;
     ai_host.workspace = workspace;

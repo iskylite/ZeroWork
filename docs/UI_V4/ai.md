@@ -3,6 +3,7 @@
 本规范合并原 `ai/ai-project-workspace.md`、`ai/mcp-services.md` 与 `ai/skills.md`，已对齐 ZeroWork 0.9.1。
 
 - **附加式助手与编排总稿**：[ai.svg](ai.svg)（`3416 × 3046`，23 张，覆盖附加式 AI 助手右侧停靠双卡、窄窗待审批、Swarm/Boost 编排、审批卡、本地工作区、沙箱、`/skill` 选择器与 MCP 详情；已移除退役的独立 AI 工作区稿，角色模板设置页已收敛至 [settings.svg](settings.svg) 的「AI 编排」页）
+- **AI 会话历史列表与最近会话**：[ai-session-history.svg](ai-session-history.svg)（`1120 × 620`，2 张）
 - **设置列表与二次操作总稿**：[settings.svg](settings.svg)（`AI 编排` 角色模板、`技能与 MCP` 页及新增/编辑/详情弹窗）
 - **配色基线**：SVG 统一对齐 [settings.svg](settings.svg) 的 Rex 浅色暖白 / 鼠尾草绿基准；原生实现始终读取当前主题 token。
 
@@ -57,3 +58,11 @@ ZeroWork 仅保留附加式 AI 助手（悬浮 ⇄ 四边停靠），不再提�
 - **聊天选择器（[ai.svg](ai.svg)）**：输入框首行输入 `/` → `/skill`（支持空格关键字过滤），仅列当前对话可用且已启用技能；方向键、`Enter`/`Tab` 选中，`Esc` 关闭保留草稿。菜单锚定输入框上方，宽 `320pt`、距输入框 `6pt`、单行 `32pt`、行距 `4pt`、内距 `6pt`，超过 6 行独立滚动。
 - **设置列表（[settings.svg](settings.svg)）**：与 MCP 服务列表复用同一套行高、字体、开关、胶囊按钮与更多菜单尺寸。上方单行工具栏高 `28`（左侧 `N 个技能 · M 个启用`，右侧「添加技能」），支持拖入自动导入与多技能目录；重新导入与移除收在宽 `180` 的更多菜单内。
 - **正文预览与验证**：点「查看」在对应技能行内展开并绑定技能 ID 与 revision；验证脚本：`e2e/ai_extensions_native.ts`。
+
+## 5. AI 会话历史列表与最近会话
+
+设计见 [ai-session-history.svg](ai-session-history.svg)（`1120 × 620`，2 张），对齐会话下拉弹出层与欢迎页「最近会话」的排序口径和视觉信息密度。
+
+- **排序口径**：统一按最后活跃时间倒序（综合日志 `recorded_at_ms`、历史 `presentation` 中的 `sent_at_ms` / `ended_at_ms` 与 `task_fact` 时间、运行时活跃顺序及日志偏移），排除 `remove` / `remove_family` / `history_pin` 等非活跃元数据事件；先全量排序再按 `list_limit` 截断。
+- **时间展示**：每行第一行右侧、状态胶囊前展示紧凑最后活跃时间（当天显示 `刚刚` 或 `HH:MM`，昨天显示 `昨天 HH:MM`，更早显示 `MM-DD HH:MM`，跨年显示 `YYYY-MM-DD`），悬停显示完整时间 Tooltip（`最后活跃 YYYY-MM-DD HH:MM`）。
+- **列表组织**：下拉弹出层支持按「今天 / 昨天 / 更早」分组，顶部提供会话/环境搜索框与「全部 / 已绑定 / 未绑定」筛选胶囊；欢迎页「最近会话」与下拉列表顶部 2 条保持一致。

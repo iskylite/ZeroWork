@@ -643,7 +643,7 @@ pub const Host = struct {
         const notes_floating_open = (if (workspace.notes_float_surface) |n| n.isDisplayedInTree() else false) or
             (if (workspace.notes_float_sidebar) |n| n.isDisplayedInTree() else false);
         var covers: [self.cx.overlay_stack.layers.len * 2 + 16]web_surface.Occlusion = undefined;
-        const cover_count = if (show) collectWebOcclusions(self.cx, workspace.notes_float_surface, workspace.notes_float_sidebar, workspace.mascot_occlusion, self.notification_presenter, rect, &covers) else 0;
+        const cover_count = if (show) collectWebOcclusions(self.cx, workspace.notes_float_surface, workspace.notes_float_sidebar, null, null, workspace.mascot_occlusion, self.notification_presenter, rect, &covers) else 0;
         // Entering native focus clears Zenit focus. A subsequent explicit
         // focus change to Zenit or opening the floating notes drawer yields
         // Zenit's single embedded input view slot and AppKit first responder.
@@ -694,8 +694,15 @@ pub const Host = struct {
         }
         const app: *NativeApp = @ptrCast(@alignCast(self.native_context));
         const rect = req.slot.globalRect();
-        const settings_visible = if (workspace.settings_backdrop) |backdrop| backdrop.isDisplayedInTree() else false;
-        const show = req.visible and !settings_visible and req.slot.isDisplayedInTree() and rect.w > 0 and rect.h > 0;
+        const settings_backdrop = workspace.settings_backdrop;
+        const settings_card = workspace.settings_card;
+        const settings_visible = if (settings_backdrop) |backdrop| backdrop.isDisplayedInTree() else false;
+        const settings_card_ready = if (!settings_visible) true else if (settings_card) |card| blk: {
+            if (!card.isDisplayedInTree()) break :blk false;
+            const cr = card.globalRect();
+            break :blk cr.w > 0 and cr.h > 0;
+        } else false;
+        const show = req.visible and settings_card_ready and req.slot.isDisplayedInTree() and rect.w > 0 and rect.h > 0;
         const clip_rect = if (req.floating_root) |froot| froot.globalRect() else workspace.terminal_area.globalRect();
         var motion = req.motion;
         if (req.floating_root) |froot| {
@@ -713,21 +720,26 @@ pub const Host = struct {
             req.floating_root,
             workspace.notes_float_surface,
             workspace.notes_float_sidebar,
+            settings_backdrop,
+            settings_card,
             workspace.mascot_occlusion,
             self.notification_presenter,
             req.extra_occlusions,
             rect,
             &covers,
         ) else 0;
-        if (self.cx.focus_manager.getFocused()) |focused| {
+        if (settings_visible) {
+            req.surface.releaseFocus();
+        } else if (self.cx.focus_manager.getFocused()) |focused| {
             if (focused == req.slot and show) {
                 self.cx.clearFocus();
             } else {
                 req.surface.releaseFocus();
             }
         }
-        const default_input = show and (req.floating_root != null or !floating_open);
-        const input_enabled = if (req.input_enabled) |explicit| (show and explicit) else default_input;
+        const default_input = show and !settings_visible and (req.floating_root != null or !floating_open);
+        const input_enabled = if (req.input_enabled) |explicit| (show and !settings_visible and explicit) else default_input;
+        const scrim = if (settings_visible) settings_backdrop.?.getBackground() else ui.Color.TRANSPARENT;
         const z_rank: u8 = if (req.z_rank != 0) req.z_rank else if (req.floating_root != null) 1 else 0;
         return req.surface.sync(.{
             .zenit_window_ptr = app.win.window_ptr,
@@ -735,6 +747,7 @@ pub const Host = struct {
             .clip = clip_rect,
             .occlusions = covers[0..cover_count],
             .motion = motion,
+            .scrim = scrim,
             .visible = show,
             .input_enabled = input_enabled,
             .z_rank = z_rank,
@@ -993,21 +1006,45 @@ fn appendPortalTopOcclusions(cx: *const ui.Cx, slot: ui.ComputedRect, covers: []
     }
 }
 
-fn collectWebOcclusions(cx: *const ui.Cx, notes: ?*ui.Node, notes_sidebar: ?*ui.Node, mascot: ?@import("workspace.zig").MascotOcclusion, notifications_view: ?*const presenter.Presenter, slot: ui.ComputedRect, covers: []web_surface.Occlusion) usize {
+fn collectWebOcclusions(
+    cx: *const ui.Cx,
+    notes: ?*ui.Node,
+    notes_sidebar: ?*ui.Node,
+    settings_backdrop: ?*const ui.Node,
+    settings_card: ?*const ui.Node,
+    mascot: ?@import("workspace.zig").MascotOcclusion,
+    notifications_view: ?*const presenter.Presenter,
+    slot: ui.ComputedRect,
+    covers: []web_surface.Occlusion,
+) usize {
     var count: usize = 0;
     var covered_notes = false;
     var covered_sidebar = false;
+    var covered_settings_card = false;
     for (&cx.overlay_stack.layers) |*maybe| if (maybe.*) |*layer| {
         if (layer.suspended) continue;
         if (layer.state == .entering and layer.enter_ctrl.delay_remaining_ms > 0) continue;
+        const coverage_node = layer.retained_coverage orelse layer.content_node;
+        if (settings_backdrop != null and (coverage_node == settings_backdrop or layer.content_node == settings_backdrop)) {
+            if (settings_card) |card| if (card.isDisplayedInTree()) {
+                appendWebOcclusion(card, slot, covers, &count);
+                covered_settings_card = true;
+            };
+            continue;
+        }
         if (layer.barrier_node) |barrier| if (layer.config.barrier != .none and (!layer.config.scoped_dialog or layer.config.scoped_mask)) {
             appendWebOcclusion(barrier, slot, covers, &count);
         };
-        if (layer.retained_coverage orelse layer.content_node) |node| {
+        if (coverage_node) |node| {
             appendWebOcclusion(node, slot, covers, &count);
             covered_notes = covered_notes or node == notes;
             covered_sidebar = covered_sidebar or node == notes_sidebar;
         }
+    };
+    if (!covered_settings_card) if (settings_backdrop) |backdrop| if (backdrop.isDisplayedInTree()) {
+        if (settings_card) |card| if (card.isDisplayedInTree()) {
+            appendWebOcclusion(card, slot, covers, &count);
+        };
     };
     if (!covered_notes) if (notes) |node| appendWebOcclusion(node, slot, covers, &count);
     if (!covered_sidebar) if (notes_sidebar) |node| appendWebOcclusion(node, slot, covers, &count);
@@ -1037,6 +1074,8 @@ fn collectNotesWebOcclusions(
     floating_root: ?*ui.Node,
     notes_float_surface: ?*ui.Node,
     notes_float_sidebar: ?*ui.Node,
+    settings_backdrop: ?*const ui.Node,
+    settings_card: ?*const ui.Node,
     mascot: ?@import("workspace.zig").MascotOcclusion,
     notifications_view: ?*const presenter.Presenter,
     extra: []const ?*const ui.Node,
@@ -1047,6 +1086,7 @@ fn collectNotesWebOcclusions(
     if (floating_root) |froot| {
         var float_z: ?i16 = null;
         var float_order: u64 = 0;
+        var covered_settings_card = false;
         for (&cx.overlay_stack.layers) |*maybe| if (maybe.*) |*layer| {
             if (layer.suspended) continue;
             const node = layer.retained_coverage orelse layer.content_node;
@@ -1067,13 +1107,25 @@ fn collectNotesWebOcclusions(
             } else {
                 if (node == notes_float_surface or node == notes_float_sidebar) continue;
             }
+            if (settings_backdrop != null and (node == settings_backdrop or layer.content_node == settings_backdrop)) {
+                if (settings_card) |card| if (card.isDisplayedInTree()) {
+                    appendWebOcclusion(card, slot, covers, &count);
+                    covered_settings_card = true;
+                };
+                continue;
+            }
             if (layer.barrier_node) |barrier| if (layer.config.barrier != .none and (!layer.config.scoped_dialog or layer.config.scoped_mask)) {
                 appendWebOcclusion(barrier, slot, covers, &count);
             };
             if (node) |n| appendWebOcclusion(n, slot, covers, &count);
         };
+        if (!covered_settings_card) if (settings_backdrop) |backdrop| if (backdrop.isDisplayedInTree()) {
+            if (settings_card) |card| if (card.isDisplayedInTree()) {
+                appendWebOcclusion(card, slot, covers, &count);
+            };
+        };
     } else {
-        count = collectWebOcclusions(cx, notes_float_surface, notes_float_sidebar, null, notifications_view, slot, covers);
+        count = collectWebOcclusions(cx, notes_float_surface, notes_float_sidebar, settings_backdrop, settings_card, null, notifications_view, slot, covers);
     }
     for (extra) |maybe_node| {
         if (maybe_node) |node| {
@@ -1941,7 +1993,7 @@ test "collectNotesWebOcclusions follows live z-index across raised layers and in
     const slot = notes_float.globalRect();
 
     // Before raising, earlier_popup has lower z_index and must NOT occlude notes_float.
-    const before_count = collectNotesWebOcclusions(cx, notes_float, notes_float, null, null, null, &.{}, slot, &covers);
+    const before_count = collectNotesWebOcclusions(cx, notes_float, notes_float, null, null, null, null, null, &.{}, slot, &covers);
     try std.testing.expectEqual(@as(usize, 0), before_count);
 
     // After raising earlier_popup, its z_index exceeds notes_float even though it occupies an earlier array slot.
@@ -1956,6 +2008,8 @@ test "collectNotesWebOcclusions follows live z-index across raised layers and in
         cx,
         notes_float,
         notes_float,
+        null,
+        null,
         null,
         .{ .context = notes_float, .collect = mascot_mock.collect },
         null,
@@ -2014,19 +2068,62 @@ test "collectNotesWebOcclusions and collectWebOcclusions include portal top bubb
     const slot: ui.ComputedRect = .{ .x = 240, .y = 40, .w = 960, .h = 720 };
     var covers: [16]web_surface.Occlusion = undefined;
 
-    const web_count = collectWebOcclusions(cx, null, null, null, null, slot, &covers);
+    const web_count = collectWebOcclusions(cx, null, null, null, null, null, null, slot, &covers);
     try std.testing.expectEqual(@as(usize, 2), web_count);
     try std.testing.expectApproxEqAbs(@as(f32, 856), covers[0].x, 0.5);
     try std.testing.expectApproxEqAbs(@as(f32, 12), covers[0].radius, 0.5);
     try std.testing.expectApproxEqAbs(@as(f32, 400), covers[1].x, 0.5);
 
-    const notes_count = collectNotesWebOcclusions(cx, null, null, null, null, null, &.{}, slot, &covers);
+    const notes_count = collectNotesWebOcclusions(cx, null, null, null, null, null, null, null, &.{}, slot, &covers);
     try std.testing.expectEqual(@as(usize, 2), notes_count);
 
     // Showing app.quit.bubble adds its full-window scrim rect to covers.
     quit_bubble.setDisplay(.flex);
     cx.layout();
-    const quit_count = collectNotesWebOcclusions(cx, null, null, null, null, null, &.{}, slot, &covers);
+    const quit_count = collectNotesWebOcclusions(cx, null, null, null, null, null, null, null, &.{}, slot, &covers);
     try std.testing.expectEqual(@as(usize, 3), quit_count);
     try std.testing.expectApproxEqAbs(@as(f32, 1200), covers[1].w, 0.5);
+}
+
+test "collectNotesWebOcclusions substitutes settings_card for full-window settings_backdrop" {
+    const FloatingSurface = @import("floating_surface.zig").Surface;
+    const cx = try ui.Cx.init(std.testing.allocator, std.testing.io);
+    defer cx.deinit();
+    cx.setViewport(1200, 760);
+    try cx.setTestFrameStep(16);
+    const scope = try ui.Scope.init(std.testing.allocator, null, cx.owner);
+    defer scope.dispose();
+
+    cx.root = try ui.box(cx, .{ .width = .fill(), .height = .fill() }, .{});
+    const settings_backdrop = try ui.box(cx, .{
+        .position = .absolute,
+        .inset = .{ .left = .{ .px = 0 }, .top = .{ .px = 0 } },
+        .width = .{ .px = 1200 },
+        .height = .{ .px = 760 },
+        .hit_behavior = .@"opaque",
+    }, .{});
+    const settings_card = try ui.box(cx, .{
+        .position = .absolute,
+        .inset = .{ .left = .{ .px = 200 }, .top = .{ .px = 100 } },
+        .width = .{ .px = 800 },
+        .height = .{ .px = 560 },
+        .border = .{ .radius = 16 },
+        .hit_behavior = .@"opaque",
+    }, .{});
+    try settings_backdrop.appendChild(std.testing.allocator, settings_card);
+    try cx.root.?.appendChild(std.testing.allocator, settings_backdrop);
+
+    const surface = try FloatingSurface.mount(cx, scope, settings_backdrop, .{ .dialog = true });
+    surface.activate();
+    cx.layout();
+
+    const slot: ui.ComputedRect = .{ .x = 240, .y = 40, .w = 960, .h = 720 };
+    var covers: [16]web_surface.Occlusion = undefined;
+    const count = collectNotesWebOcclusions(cx, null, null, null, settings_backdrop, settings_card, null, null, &.{}, slot, &covers);
+    try std.testing.expectEqual(@as(usize, 1), count);
+    try std.testing.expectApproxEqAbs(@as(f32, 200), covers[0].x, 0.5);
+    try std.testing.expectApproxEqAbs(@as(f32, 100), covers[0].y, 0.5);
+    try std.testing.expectApproxEqAbs(@as(f32, 800), covers[0].w, 0.5);
+    try std.testing.expectApproxEqAbs(@as(f32, 560), covers[0].h, 0.5);
+    try std.testing.expectApproxEqAbs(@as(f32, 16), covers[0].radius, 0.5);
 }

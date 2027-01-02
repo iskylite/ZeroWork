@@ -167,6 +167,10 @@ pub const Agent = struct {
     environment: u64 = 1,
     busy: bool = false,
     closing: bool = false,
+    /// Logical clock for least-recently-used reclamation. Bumped on attach,
+    /// create, resume, fork-bind, handoff and user submission; never persisted
+    /// (journal replay rebuilds chronological order).
+    last_used_seq: u64 = 0,
 };
 
 const PresentationWrite = struct {
@@ -273,6 +277,8 @@ pub const Store = struct {
     /// V0.7 §11.1: board posts restored from `.board_post` journal events,
     /// ordered by arrival. Display-only after replay (Board page, Graph).
     board_posts: std.ArrayList(BoardPostOwned) = .empty,
+    max_attached_per_owner: usize = default_max_attached_per_owner,
+    next_use_seq: u64 = 0,
 
     pub fn init(a: std.mem.Allocator) Store {
         return .{ .allocator = a };
@@ -353,6 +359,14 @@ pub const Store = struct {
         for (self.agents.items) |value| if (value.id.eql(id)) return value;
         return null;
     }
+    /// Default ceiling for simultaneously attached (non-closing) Agents one
+    /// Owner may hold. Centralised so the UI and the service share one number.
+    pub const default_max_attached_per_owner: usize = 4;
+    /// Owner ↔ attached Agent is 1 : N. `attach` still returns an existing
+    /// live attachment when there is one, so single-conversation callers keep
+    /// their previous behaviour; a second conversation on the same Owner uses
+    /// `attachAdditional`, which enforces `max_attached_per_owner` and LRU
+    /// reclaims an idle attachment first.
     pub fn attach(self: *Store, owner: scope.Owner) !*Agent {
         switch (owner) {
             .session => |id| if (id == 0) return error.InvalidOwner,
@@ -360,11 +374,80 @@ pub const Store = struct {
         }
         for (self.agents.items) |value| if (value.role == .attached and value.owner.eql(owner)) {
             if (value.current) |id| if (self.find(id).?.needs_recovery) return error.RecoveryRequired;
-            if (!value.closing) return value;
+            if (!value.closing) {
+                self.touchAgent(value);
+                return value;
+            }
         };
         try self.agents.ensureUnusedCapacity(self.allocator, 1);
         const value = try self.allocator.create(Agent);
         value.* = .{ .id = identity.AgentId.generate(), .owner = owner };
+        self.touchAgent(value);
+        self.agents.appendAssumeCapacity(value);
+        return value;
+    }
+    pub fn touchAgent(self: *Store, target: *Agent) void {
+        self.next_use_seq +|= 1;
+        target.last_used_seq = self.next_use_seq;
+    }
+    pub fn attachedCount(self: *Store, owner: scope.Owner) usize {
+        var count: usize = 0;
+        for (self.agents.items) |value| if (value.role == .attached and !value.closing and value.owner.eql(owner)) {
+            count += 1;
+        };
+        return count;
+    }
+    /// An attachment is reclaimable only when it holds nothing a user could
+    /// lose: no bound conversation, no draft, no non-terminal queued input and
+    /// no live child task. The caller still has to prove the executor is idle.
+    pub fn attachedReclaimable(self: *Store, candidate: *const Agent) bool {
+        if (candidate.closing or candidate.busy) return false;
+        const id = candidate.current orelse return true;
+        const record = self.find(id) orelse return false;
+        if (record.binding == null or record.ending != null or record.needs_recovery or record.task_pending) return false;
+        if (record.draft) |draft| if (draft.len != 0) return false;
+        if (self.hasBoundChildren(id)) return false;
+        record.inbox.lock();
+        defer record.inbox.unlock();
+        for (record.inbox.entries.items) |entry| if (!entry.receipt.archived and !input.terminal(entry.receipt.delivery)) return false;
+        return true;
+    }
+    /// Least-recently-used bound attachment on this Owner whose conversation
+    /// can be ended without losing a draft, pending input, approval or child
+    /// task. Free (already unbound) slots are reused directly, never reclaimed.
+    pub fn attachedLruIdle(self: *Store, owner: scope.Owner) ?*Agent {
+        var candidate: ?*Agent = null;
+        for (self.agents.items) |value| {
+            if (value.role != .attached or value.closing or !value.owner.eql(owner)) continue;
+            if (value.current == null) continue;
+            if (!self.attachedReclaimable(value)) continue;
+            if (candidate == null or value.last_used_seq < candidate.?.last_used_seq) candidate = value;
+        }
+        return candidate;
+    }
+    /// Bind one more conversation to this Owner. Returns the attachment to
+    /// use, which may be a fresh Agent, the Owner's only live attachment when
+    /// it is still free, or an LRU-reclaimed one after the caller retired it.
+    pub fn attachAdditional(self: *Store, owner: scope.Owner, max: usize) !*Agent {
+        switch (owner) {
+            .session => |id| if (id == 0) return error.InvalidOwner,
+            .group => |id| if (id == 0) return error.InvalidOwner,
+        }
+        var live: usize = 0;
+        var free: ?*Agent = null;
+        for (self.agents.items) |value| if (value.role == .attached and !value.closing and value.owner.eql(owner)) {
+            live += 1;
+            if (value.current == null and !value.busy and free == null) free = value;
+        };
+        if (free) |value| {
+            self.touchAgent(value);
+            return value;
+        }
+        if (live >= max) return error.AttachedLimitReached;
+        try self.agents.ensureUnusedCapacity(self.allocator, 1);
+        const value = try self.allocator.create(Agent);
+        value.* = .{ .id = identity.AgentId.generate(), .owner = owner };
+        self.touchAgent(value);
         self.agents.appendAssumeCapacity(value);
         return value;
     }
@@ -521,6 +604,7 @@ pub const Store = struct {
         record.binding = .{ .agent = target.id, .owner = target.owner };
         record.initial_origin = target.owner;
         target.current = record.id;
+        self.touchAgent(target);
         self.records.appendAssumeCapacity(record);
         const ticket = try self.fence(record.id);
         record.inbox.changeFence(ticket);
@@ -534,7 +618,7 @@ pub const Store = struct {
     pub fn migrateWithOrigin(self: *Store, id: identity.ConversationId, owner: scope.Owner, revision: u64, bound: bool, messages: []const provider.Message, draft: ?[]const u8, turn: u64, origin: scope.Owner) !*Record {
         if (!id.valid() or revision == 0) return error.InvalidLegacyConversation;
         if (self.find(id)) |existing| return existing;
-        const target = if (bound) try self.attach(owner) else null;
+        const target = if (bound) try self.attachAdditional(owner, self.max_attached_per_owner) else null;
         if (target) |value| if (value.current != null or value.busy) return error.BindingConflict;
         var history = try wire.History.copy(self.allocator, messages, "");
         errdefer history.deinit();
@@ -578,6 +662,7 @@ pub const Store = struct {
         record.binding = .{ .agent = target.id, .owner = target.owner };
         record.initial_origin = target.owner;
         target.current = record.id;
+        self.touchAgent(target);
         self.records.appendAssumeCapacity(record);
         return ticket;
     }
@@ -639,6 +724,7 @@ pub const Store = struct {
         target.current = id;
         record.historical_messages = record.history.messages.len;
         record.markResumedHistory();
+        self.touchAgent(target);
         const ticket = try self.fence(id);
         record.inbox.changeFence(ticket);
         return ticket;
@@ -880,6 +966,7 @@ pub const Store = struct {
         if (target) |agent_value| {
             record.binding = .{ .agent = agent_value.id, .owner = agent_value.owner };
             agent_value.current = record.id;
+            self.touchAgent(agent_value);
             record.inbox.changeFence(try self.fence(record.id));
         }
         return record.id;
@@ -967,7 +1054,11 @@ pub const Store = struct {
         const record = try self.validate(expected);
         if (record.ending != null) return error.LifecycleBusy;
         if (record.child != null or self.hasBoundChildren(record.id)) return error.ChildSettlementRequired;
-        for (self.agents.items) |other| if (other.role == .attached and !other.id.eql(expected.agent) and other.owner.eql(owner) and !other.closing) return error.BindingConflict;
+        // Owner ↔ attached Agent is 1 : N: moving one conversation onto an
+        // Owner that already holds other live attachments is allowed, bounded
+        // by the same per-Owner ceiling. Only a second binding of the SAME
+        // conversation identity remains a conflict.
+        if (self.attachedCount(owner) >= self.max_attached_per_owner and !self.ownerHasAgent(owner, expected.agent)) return error.AttachedLimitReached;
         const from = record.binding.?.owner;
         const forward = from == .session and owner == .group and owner.group != 0;
         const returning = from == .group and owner == .session and owner.session != 0 and record.initial_origin != null and record.initial_origin.?.eql(owner);
@@ -980,6 +1071,7 @@ pub const Store = struct {
         record.binding.?.owner = owner;
         target.owner = owner;
         target.environment = environment;
+        self.touchAgent(target);
         record.historical_messages = record.history.messages.len;
         const ticket = try self.fence(record.id);
         record.inbox.changeFence(ticket);
@@ -995,7 +1087,7 @@ pub const Store = struct {
         const from = record.binding.?.owner;
         if (from != .group or session_id == 0) return error.InvalidBindingHandoff;
         const owner: scope.Owner = .{ .session = session_id };
-        for (self.agents.items) |other| if (other.role == .attached and !other.id.eql(expected.agent) and other.owner.eql(owner) and !other.closing) return error.BindingConflict;
+        if (self.attachedCount(owner) >= self.max_attached_per_owner and !self.ownerHasAgent(owner, expected.agent)) return error.AttachedLimitReached;
         const revision = try identity.advance(record.revision);
         const target = self.agent(expected.agent).?;
         const environment = try identity.advance(target.environment);
@@ -1004,10 +1096,15 @@ pub const Store = struct {
         record.binding.?.owner = owner;
         target.owner = owner;
         target.environment = environment;
+        self.touchAgent(target);
         record.historical_messages = record.history.messages.len;
         const ticket = try self.fence(record.id);
         record.inbox.changeFence(ticket);
         return ticket;
+    }
+    fn ownerHasAgent(self: *Store, owner: scope.Owner, wanted: identity.AgentId) bool {
+        for (self.agents.items) |other| if (other.role == .attached and !other.closing and other.id.eql(wanted) and other.owner.eql(owner)) return true;
+        return false;
     }
     pub const Inherited = struct { source: child.Source, messages: []const provider.Message };
     /// Data-only registration. The execution-side caller freezes a legal prefix
@@ -1607,7 +1704,9 @@ pub const Store = struct {
                 const owner = event.owner orelse return error.InvalidSessionJournal;
                 var target = self.agent(aid);
                 if (target == null) {
-                    for (self.agents.items) |other| if (other.role == .attached and other.owner.eql(owner) and !other.id.eql(aid) and other.current != null) return error.InvalidSessionJournal;
+                    // Owner ↔ attached Agent is 1 : N since the concurrency
+                    // patch: other live attachments on the same Owner are legal
+                    // journal state. Only one Agent may own a conversation.
                     try self.agents.ensureUnusedCapacity(self.allocator, 1);
                     const created = try self.allocator.create(Agent);
                     // Process-local business objects are not proven alive by
@@ -1793,9 +1892,26 @@ test "dissolveHandoff moves group conversation to target session, marks history,
         .{ .role = .assistant, .content = "group answer" },
     }, true);
     const queued = try store.find(created.conversation).?.inbox.admit(created, identity.SubmissionId.generate(), .{ .role = .user, .content = "old group queued" }, .queue);
+    // Owner ↔ attached Agent is 1 : N: an idle attachment already on the
+    // target session no longer blocks the dissolve handoff. Only a target
+    // that is already at the per-Owner ceiling refuses it.
     const other_agent = try store.attach(.{ .session = 42 });
-    try std.testing.expectError(error.BindingConflict, store.dissolveHandoff(created, 42));
-    try store.retire(other_agent.id);
+    var fillers: [Store.default_max_attached_per_owner]*Agent = undefined;
+    var fillers_count: usize = 0;
+    while (fillers_count < fillers.len) : (fillers_count += 1) {
+        fillers[fillers_count] = if (fillers_count == 0) other_agent else try store.attachAdditional(.{ .session = 42 }, Store.default_max_attached_per_owner);
+        _ = try store.create(fillers[fillers_count].id);
+    }
+    try std.testing.expectError(error.AttachedLimitReached, store.dissolveHandoff(created, 42));
+    for (fillers[0..fillers_count]) |filler| {
+        if (filler.current) |bound| {
+            const ticket = try store.fence(bound);
+            const operation = identity.HostOperationId.generate();
+            _ = try store.beginEnd(ticket, operation);
+            try store.commitEnd(ticket, operation, .{ .worker_joined = true, .dispatch_closed = true, .local_released = true, .transcript_saved = true });
+        }
+        try store.retire(filler.id);
+    }
 
     const moved = try store.dissolveHandoff(created, 42);
     try std.testing.expectEqual(scope.Owner{ .session = 42 }, store.find(created.conversation).?.binding.?.owner);

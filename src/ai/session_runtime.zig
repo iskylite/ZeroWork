@@ -494,6 +494,8 @@ pub const Service = struct {
     mode: input.Mode = .steer,
     /// V0.7 §2.3: frozen child task limit for new roots (1–16).
     child_limit: u8 = 4,
+    /// Per-Owner live attached Agent ceiling (default 4, configurable).
+    max_attached_limit: usize = max_attached_per_owner,
     pub fn init(a: std.mem.Allocator) Service {
         return .{ .allocator = a, .store = lifecycle.Store.init(a) };
     }
@@ -505,6 +507,8 @@ pub const Service = struct {
         // call below is idempotent for the already-frozen default).
         self.slots.configure(ai.model_slots, ai.child_request_concurrency);
         self.child_limit = ai.child_max_active;
+        self.max_attached_limit = ai.max_attached_per_owner;
+        self.store.max_attached_per_owner = ai.max_attached_per_owner;
     }
     pub fn deinit(self: *Service) void {
         for (self.runners.items) |runner| runner.stopWorker();
@@ -525,6 +529,94 @@ pub const Service = struct {
         runner.* = .{ .allocator = self.allocator, .agent = agent, .backend = backend };
         self.runners.appendAssumeCapacity(runner);
         return runner;
+    }
+    pub const max_attached_per_owner = lifecycle.Store.default_max_attached_per_owner;
+    /// Reserve a free attachment for this Owner, LRU-reclaiming the oldest
+    /// idle one when the Owner is full. Returns the Agent without binding a
+    /// backend: the host still has to construct its executor and publish it
+    /// through `attachAgent`. `AttachedLimitReached` means every attachment
+    /// is busy, drafted or awaiting confirmation and the caller must surface
+    /// the "tag concurrency limit" message instead of silently evicting work.
+    pub fn reserveAdditional(self: *Service, owner: scope.Owner) !*lifecycle.Agent {
+        // Bounded loop: a victim reclaimed synchronously frees its slot; if it
+        // is still draining we report ResourceCleanupPending so the controller
+        // retries on a later tick instead of evicting anything else.
+        var attempts: usize = 0;
+        while (attempts <= self.max_attached_limit) : (attempts += 1) {
+            if (self.store.attachAdditional(owner, self.max_attached_limit)) |agent| return agent else |err| {
+                if (err != error.AttachedLimitReached) return err;
+            }
+            const victim = self.oldestReclaimable(owner) orelse return error.AttachedLimitReached;
+            try self.reclaim(victim);
+            if (victim.current != null) return error.ResourceCleanupPending;
+        }
+        return error.AttachedLimitReached;
+    }
+    fn oldestReclaimable(self: *Service, owner: scope.Owner) ?*lifecycle.Agent {
+        var candidate: ?*lifecycle.Agent = null;
+        for (self.store.agents.items) |value| {
+            if (value.role != .attached or value.closing or value.current == null or !value.owner.eql(owner)) continue;
+            if (!self.store.attachedReclaimable(value)) continue;
+            const runner = self.runnerFor(value.id);
+            if (runner) |r| {
+                if (r.controller_busy or r.thread != null or r.pending_commit or r.pending_notify or !r.saved) continue;
+                if (r.worker) |w| {
+                    if (w.approvals.snapshot() != null or w.questions.snapshot() != null or w.conflicts.snapshot() != null) continue;
+                }
+            }
+            if (candidate == null or value.last_used_seq < candidate.?.last_used_seq) candidate = value;
+        }
+        return candidate;
+    }
+    /// Publish the executor for an Agent reserved by `reserveAdditional`.
+    /// Existing runners for the same Agent are returned unchanged.
+    pub fn attachAgent(self: *Service, agent_id: identity.AgentId, backend: Backend) !*Runner {
+        for (self.runners.items) |runner| if (runner.agent.id.eql(agent_id)) return runner;
+        const agent = self.store.agent(agent_id) orelse return error.AgentNotFound;
+        if (agent.role != .attached or agent.closing) return error.AgentClosed;
+        try self.runners.ensureUnusedCapacity(self.allocator, 1);
+        const runner = try self.allocator.create(Runner);
+        runner.* = .{ .allocator = self.allocator, .agent = agent, .backend = backend };
+        self.runners.appendAssumeCapacity(runner);
+        return runner;
+    }
+    /// LRU reclamation: end and unbind the victim's idle conversation, keep the
+    /// Agent slot alive and un-retired so it can be reused immediately and the
+    /// ended conversation stays restorable on the same Agent & environment.
+    fn reclaim(self: *Service, victim: *lifecycle.Agent) !void {
+        const id = victim.current orelse return;
+        const runner = self.runnerFor(victim.id) orelse return error.ResourceCleanupPending;
+        if (runner.controller_busy or runner.thread != null or runner.pending_commit or runner.pending_notify or !runner.saved) return error.ResourceCleanupPending;
+        const record = self.store.find(id) orelse return error.ConversationNotFound;
+        const operation = if (record.ending) |ending| ending.operation else identity.HostOperationId.generate();
+        const ticket = try self.store.fence(id);
+        try self.endConversation(ticket, operation);
+        // An idle conversation has no worker to join; drive End to its durable
+        // unbind here. `pollRunner` also calls finishEnd when thread==null.
+        try self.pollRunner(runner);
+        if (victim.current != null) return error.ResourceCleanupPending;
+    }
+    /// Every attachment this Owner holds, including ones another window or
+    /// group currently displays. Tab/Group close, application quit and the
+    /// session→group handoff all iterate this list; none may stop at the first.
+    pub fn runnersForOwner(self: *Service, owner: scope.Owner, out: []*Runner) []const *Runner {
+        var count: usize = 0;
+        for (self.runners.items) |runner| {
+            if (runner.agent.role != .attached or runner.agent.closing or !runner.agent.owner.eql(owner)) continue;
+            if (count == out.len) break;
+            out[count] = runner;
+            count += 1;
+        }
+        return out[0..count];
+    }
+    /// Retire every live attachment on this Owner. Reports false while any
+    /// executor still has work; callers poll `closeWindow` before this.
+    pub fn retireOwner(self: *Service, owner: scope.Owner) bool {
+        for (self.runners.items) |runner| {
+            if (runner.agent.role != .attached or runner.agent.closing or !runner.agent.owner.eql(owner)) continue;
+            self.retire(runner.agent.id) catch return false;
+        }
+        return true;
     }
     /// Main-thread binding/factory publication. This does not start a model;
     /// the caller submits an explicit owned task input through the same inbox.
@@ -671,6 +763,7 @@ pub const Service = struct {
                 if (!runner.worker_released) if (runner.backend.supersede) |wake| if (runner.context) |context| wake(runner.backend.context, context);
             }
         }
+        self.store.touchAgent(runner.agent);
         // Admission has succeeded. Startup failure must leave the input owned
         // and observable, never return a false "not accepted" to the sender.
         self.pump(runner) catch |err| {

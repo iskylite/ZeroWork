@@ -63,6 +63,23 @@ pub const Command = struct {
         };
         return command;
     }
+    /// Same-Tab concurrency: `.new` / `.restore` / `.copy_use` no longer end
+    /// the Owner's running conversation. The host first attaches a sibling
+    /// executor for the Owner (`Service.attachAdditional`, which LRU-reclaims
+    /// the oldest idle attachment when the Owner is full and refuses with
+    /// `AttachedLimitReached` otherwise); this then targets that free
+    /// attachment, so `previous` stays null, nothing is stopped and no
+    /// "end current session?" confirmation is needed. `.end` and `.copy` keep
+    /// the explicit-target semantics of `prepare`.
+    pub fn prepareSideBySide(service: *runtime.Service, kind: Kind, source: ?identity.ConversationId, target: identity.AgentId) !Command {
+        if (kind == .end or kind == .copy) return error.InvalidCommandKind;
+        const runner = service.runnerFor(target) orelse return error.AgentNotFound;
+        if (runner.agent.role != .attached or runner.agent.closing) return error.AgentClosed;
+        // The sibling must be free: binding onto a busy attachment would
+        // silently replace a running conversation, which this path forbids.
+        if (runner.agent.current != null or runner.agent.busy) return error.BindingConflict;
+        return prepare(service, kind, source, target);
+    }
     pub fn needsConfirmation(self: Command) bool {
         return self.text_only or (self.previous != null and self.kind != .copy);
     }

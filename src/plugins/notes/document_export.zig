@@ -18,6 +18,7 @@ pub const Snapshot = struct {
     key: model.NoteKey,
     title: []u8,
     body: []u8,
+    heading_numbering: bool = false,
 
     pub fn init(a: Allocator, key: model.NoteKey, title: []const u8, body: []const u8) !Snapshot {
         if (body.len > @import("store.zig").max_note_bytes) return error.RecordTooLarge;
@@ -109,6 +110,194 @@ pub const Completion = struct { source_fallbacks: usize, images_embedded: usize 
 
 pub const Stage = enum(u8) { preparing = 0, rendering = 1, writing = 2, done = 3 };
 
+fn isHeadingWsAt(s: []const u8, idx: usize) bool {
+    if (idx >= s.len) return false;
+    const b = s[idx];
+    if (b == ' ' or b == '\t' or b == '\r' or b == '\n' or b == 0x0b or b == 0x0c) return true;
+    if (idx + 1 < s.len and b == 0xc2 and s[idx + 1] == 0xa0) return true;
+    if (idx + 2 < s.len and b == 0xe3 and s[idx + 1] == 0x80 and s[idx + 2] == 0x80) return true;
+    return false;
+}
+
+fn matchAsciiDigits(s: []const u8, start: usize, min_len: usize, max_len: usize) ?usize {
+    var i = start;
+    while (i < s.len and i - start < max_len and s[i] >= '0' and s[i] <= '9') : (i += 1) {}
+    const count = i - start;
+    if (count < min_len) return null;
+    return i;
+}
+
+fn hasLeadingHeadingNumber(raw: []const u8) bool {
+    const s = std.mem.trim(u8, raw, " \t\r\n");
+    if (s.len == 0 or s[0] < '1' or s[0] > '9') return false;
+
+    // Branch 1: [1-9]\d?(?:\.[1-9]\d?){3,5}\.?(?:\s+|$)
+    if (matchAsciiDigits(s, 1, 0, 1)) |after_head| {
+        var pos = after_head;
+        var segs: usize = 0;
+        while (segs < 5 and pos + 1 < s.len and s[pos] == '.' and s[pos + 1] >= '1' and s[pos + 1] <= '9') {
+            pos = matchAsciiDigits(s, pos + 2, 0, 1).?;
+            segs += 1;
+        }
+        if (segs >= 3) {
+            var end = pos;
+            if (end < s.len and s[end] == '.') end += 1;
+            if (end == s.len or isHeadingWsAt(s, end)) return true;
+        }
+    }
+
+    // Branch 2: [1-9]\d{0,2}(?:\.\d{1,3}){1,2}\.?(?:\s+|$)
+    if (matchAsciiDigits(s, 1, 0, 2)) |after_head| {
+        var pos = after_head;
+        var segs: usize = 0;
+        while (segs < 2 and pos < s.len and s[pos] == '.') {
+            const next = matchAsciiDigits(s, pos + 1, 1, 3) orelse break;
+            pos = next;
+            segs += 1;
+        }
+        if (segs >= 1) {
+            var end = pos;
+            if (end < s.len and s[end] == '.') end += 1;
+            if (end == s.len or isHeadingWsAt(s, end)) return true;
+        }
+    }
+
+    // Branch 3: [1-9]\d{0,2}\.(?!\d)(?:\s*|$)
+    // Branch 4: [1-9]\d{0,2}[、)）](?:\s*|$)
+    if (matchAsciiDigits(s, 1, 0, 2)) |after_head| {
+        if (after_head < s.len) {
+            const rest = s[after_head..];
+            if (rest[0] == '.') {
+                if (rest.len == 1 or rest[1] < '0' or rest[1] > '9') return true;
+            } else if (rest[0] == ')') {
+                return true;
+            } else if (std.mem.startsWith(u8, rest, "、") or std.mem.startsWith(u8, rest, "）")) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+fn isFenceLine(line: []const u8) bool {
+    var i: usize = 0;
+    while (i < line.len and i < 3 and line[i] == ' ') : (i += 1) {}
+    const rest = line[i..];
+    return std.mem.startsWith(u8, rest, "```") or std.mem.startsWith(u8, rest, "~~~");
+}
+
+fn stripClosingAtxHashes(content: []const u8) []const u8 {
+    var end = content.len;
+    while (end > 0 and (content[end - 1] == ' ' or content[end - 1] == '\t' or content[end - 1] == '\r')) : (end -= 1) {}
+    var hash_start = end;
+    while (hash_start > 0 and content[hash_start - 1] == '#') : (hash_start -= 1) {}
+    if (hash_start < end and hash_start > 0 and (content[hash_start - 1] == ' ' or content[hash_start - 1] == '\t')) {
+        return content[0 .. hash_start - 1];
+    }
+    return content;
+}
+
+fn applyHeadingNumbersForExport(a: Allocator, body: []const u8) ![]u8 {
+    var out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(a);
+    try out.ensureTotalCapacity(a, body.len);
+
+    var counters: [6]usize = .{ 0, 0, 0, 0, 0, 0 };
+    var in_fence = false;
+    var i: usize = 0;
+    var line_index: usize = 0;
+
+    if (std.mem.startsWith(u8, body, "\xef\xbb\xbf")) {
+        try out.appendSlice(a, "\xef\xbb\xbf");
+        i = 3;
+    }
+
+    while (i < body.len or (line_index == 0 and body.len == 0)) : (line_index += 1) {
+        if (body.len == 0) break;
+        const line_start = i;
+        while (i < body.len and body[i] != '\n') : (i += 1) {}
+        var line_end = i;
+        var eol: []const u8 = "";
+        if (i < body.len and body[i] == '\n') {
+            if (line_end > line_start and body[line_end - 1] == '\r') {
+                line_end -= 1;
+                eol = "\r\n";
+            } else {
+                eol = "\n";
+            }
+            i += 1;
+        }
+        const line = body[line_start..line_end];
+
+        if (isFenceLine(line)) {
+            in_fence = !in_fence;
+            try out.appendSlice(a, line);
+            try out.appendSlice(a, eol);
+            continue;
+        }
+        if (in_fence) {
+            try out.appendSlice(a, line);
+            try out.appendSlice(a, eol);
+            continue;
+        }
+
+        // Match ATX heading: ^( {0,3}(#{1,6})[ \t]+)
+        var p: usize = 0;
+        while (p < line.len and p < 3 and line[p] == ' ') : (p += 1) {}
+        const hash_start = p;
+        while (p < line.len and p - hash_start < 6 and line[p] == '#') : (p += 1) {}
+        const lvl = p - hash_start;
+        if (lvl >= 1 and p < line.len and (line[p] == ' ' or line[p] == '\t') and !(p < line.len and line[p] == '#')) {
+            while (p < line.len and (line[p] == ' ' or line[p] == '\t')) : (p += 1) {}
+            const prefix = line[0..p];
+            const rest = line[p..];
+            const content = stripClosingAtxHashes(rest);
+
+            counters[lvl - 1] += 1;
+            for (lvl..6) |k| counters[k] = 0;
+
+            if (hasLeadingHeadingNumber(content)) {
+                try out.appendSlice(a, line);
+                try out.appendSlice(a, eol);
+                continue;
+            }
+
+            try out.appendSlice(a, prefix);
+            var num_buf: [64]u8 = undefined;
+            var num_len: usize = 0;
+            var segments: usize = 0;
+            for (0..lvl) |k| {
+                if (counters[k] > 0 or k == lvl - 1) {
+                    const val = if (counters[k] > 0) counters[k] else 1;
+                    if (segments > 0) {
+                        num_buf[num_len] = '.';
+                        num_len += 1;
+                    }
+                    const written = try std.fmt.bufPrint(num_buf[num_len..], "{d}", .{val});
+                    num_len += written.len;
+                    segments += 1;
+                }
+            }
+            if (segments == 1) {
+                num_buf[num_len] = '.';
+                num_len += 1;
+            }
+            num_buf[num_len] = ' ';
+            num_len += 1;
+            try out.appendSlice(a, num_buf[0..num_len]);
+            try out.appendSlice(a, rest);
+            try out.appendSlice(a, eol);
+            continue;
+        }
+
+        try out.appendSlice(a, line);
+        try out.appendSlice(a, eol);
+    }
+
+    return out.toOwnedSlice(a);
+}
+
 pub const Job = struct {
     store: *Store,
     snapshot: Snapshot,
@@ -158,18 +347,24 @@ pub const Job = struct {
         self.setProgress(.preparing, 15);
         const target = try Destination.fromSelection(self.store.io, self.store, self.destination, self.format);
         defer target.dir.close(self.store.io);
+        const numbered_body: ?[]u8 = if (self.snapshot.heading_numbering)
+            try applyHeadingNumbersForExport(self.snapshot.a, self.snapshot.body)
+        else
+            null;
+        defer if (numbered_body) |buf| self.snapshot.a.free(buf);
+        const effective_body = numbered_body orelse self.snapshot.body;
         switch (self.format) {
             .markdown => {
-                // The snapshot is the source file, not a rendered document. In
-                // particular, do not resolve image references or normalize EOLs.
+                // Keep snapshot verbatim when heading numbering is off; when on,
+                // preserve existing manual prefixes and insert missing numbers.
                 self.setProgress(.writing, 75);
-                try self.publish(target, self.snapshot.body, @import("store.zig").max_note_bytes);
+                try self.publish(target, effective_body, @import("store.zig").max_note_bytes);
                 self.setProgress(.done, 100);
-                return .{ .source_fallbacks = 0, .bytes_written = self.snapshot.body.len };
+                return .{ .source_fallbacks = 0, .bytes_written = effective_body.len };
             },
             .html => {
                 self.setProgress(.rendering, 45);
-                const rendered = try html.render(self.snapshot.a, self.snapshot.title, self.snapshot.body, .{
+                const rendered = try html.render(self.snapshot.a, self.snapshot.title, effective_body, .{
                     .cancel = &self.cancel.cancelled,
                     .assets = .{ .context = self, .read = loadAsset },
                 });
@@ -181,7 +376,7 @@ pub const Job = struct {
             },
             .pdf => {
                 self.setProgress(.rendering, 45);
-                const rendered = try pdf.render(self.snapshot.a, self.snapshot.title, self.snapshot.body, .{
+                const rendered = try pdf.render(self.snapshot.a, self.snapshot.title, effective_body, .{
                     .cancel = &self.cancel.cancelled,
                     .images = .{ .context = self, .read = loadPdfRaster },
                 });
@@ -195,10 +390,10 @@ pub const Job = struct {
     }
 
     fn publish(self: *Job, target: Destination, bytes: []const u8, byte_limit: usize) !void {
-        try output.publishNew(self.store.io, target.dir, target.leaf, self.format, bytes, byte_limit, &self.cancel.cancelled, .{
+        try output.publish(self.store.io, target.dir, target.leaf, self.format, bytes, byte_limit, &self.cancel.cancelled, .{
             .context = self.store,
             .check = exportGuard,
-        });
+        }, true);
     }
 
     fn exportGuard(raw: *anyopaque, selected: Dir) !void {
@@ -317,7 +512,7 @@ test "notes Markdown Save As publishes the selected draft verbatim without any a
     try std.testing.expectEqualStrings("", committed.value.body_md);
 }
 
-test "notes Markdown Save As rejects a private directory, existing and symlink leaf, wrong extension, and never creates files on cancel" {
+test "notes Markdown Save As replaces existing regular file, rejects private directory, symlink leaf, wrong extension, and never creates files on cancel" {
     const a = std.testing.allocator;
     const io = std.testing.io;
     var t = std.testing.tmpDir(.{});
@@ -337,7 +532,6 @@ test "notes Markdown Save As rejects a private directory, existing and symlink l
     try out.symLink(io, "keep.md", "alias.md", .{});
     try t.dir.symLink(io, "app", "into-app", .{ .is_directory = true });
     for ([_]struct { p: []const u8, expected: anyerror }{
-        .{ .p = "out/keep.md", .expected = error.ExportDestinationExists },
         .{ .p = "out/alias.md", .expected = error.ExportDestinationExists },
         .{ .p = "out/wrong.html", .expected = error.InvalidMarkdownExportName },
         .{ .p = "out/.md", .expected = error.InvalidMarkdownExportName },
@@ -351,13 +545,19 @@ test "notes Markdown Save As rejects a private directory, existing and symlink l
         while (!job.done.load(.acquire)) try std.Io.sleep(io, .fromMilliseconds(1), .awake);
         try std.testing.expectError(case.expected, job.result);
     }
+    const replace_path = try std.fs.path.join(a, &.{ root, "out/keep.md" });
+    defer a.free(replace_path);
+    const replace_job = try Job.start(&store, try Snapshot.init(std.heap.c_allocator, key, "测试", "已覆盖内容"), .markdown, replace_path);
+    defer replace_job.deinit(false);
+    while (!replace_job.done.load(.acquire)) try std.Io.sleep(io, .fromMilliseconds(1), .awake);
+    _ = try replace_job.result;
     const canceled = std.atomic.Value(bool).init(true);
     try std.testing.expectError(error.ExportCancelled, output.publishNew(io, out, "cancel.md", .markdown, "", 8, &canceled, null));
     try output.publishNew(io, out, "empty.md", .markdown, "", 8, null, null);
     try std.testing.expectEqual(@as(u64, 0), (try out.statFile(io, "empty.md", .{})).size);
     const keep = try out.readFileAlloc(io, "keep.md", a, .limited(128));
     defer a.free(keep);
-    try std.testing.expectEqualStrings("保留原有文件", keep);
+    try std.testing.expectEqualStrings("已覆盖内容", keep);
     var it = out.iterate();
     var files: usize = 0;
     while (try it.next(io)) |entry| {
@@ -451,7 +651,7 @@ test "notes HTML job exports only an authorized library asset using the producti
     }
 }
 
-test "notes PDF job shares write-new semantics and never publishes to private or symlink targets" {
+test "notes PDF job replaces existing regular file and never publishes to private or symlink targets" {
     const a = std.testing.allocator;
     const io = std.testing.io;
     var t = std.testing.tmpDir(.{});
@@ -469,7 +669,7 @@ test "notes PDF job shares write-new semantics and never publishes to private or
     try d.writeFile(io, .{ .sub_path = "out/already.pdf", .data = "original" });
     try d.symLink(io, "already.pdf", "out/alias.pdf", .{});
     try d.symLink(io, "isolated", "through", .{ .is_directory = true });
-    const valid = [_][]const u8{"out/合成.PDF"};
+    const valid = [_][]const u8{ "out/合成.PDF", "out/already.pdf" };
     for (valid) |rel| {
         const full = try std.fs.path.join(a, &.{ path, rel });
         defer a.free(full);
@@ -488,7 +688,6 @@ test "notes PDF job shares write-new semantics and never publishes to private or
         .{ .path = "isolated/private.pdf", .err = error.ExportPrivateDestination },
         .{ .path = "through/notes/private.pdf", .err = error.ExportPrivateDestination },
         .{ .path = "out/bad.html", .err = error.InvalidPdfExportName },
-        .{ .path = "out/already.pdf", .err = error.ExportDestinationExists },
         .{ .path = "out/alias.pdf", .err = error.ExportDestinationExists },
     };
     for (disallowed) |scenario| {
@@ -499,9 +698,9 @@ test "notes PDF job shares write-new semantics and never publishes to private or
         while (!job.done.load(.acquire)) try std.Io.sleep(io, .fromMilliseconds(1), .awake);
         try std.testing.expectError(scenario.err, job.result);
     }
-    const original = try d.readFileAlloc(io, "out/already.pdf", a, .limited(32));
-    defer a.free(original);
-    try std.testing.expectEqualStrings("original", original);
+    const overwritten = try d.readFileAlloc(io, "out/already.pdf", a, .limited(1024 * 1024));
+    defer a.free(overwritten);
+    try std.testing.expect(std.mem.startsWith(u8, overwritten, "%PDF-"));
     try std.testing.expectError(error.FileNotFound, d.statFile(io, "isolated/private.pdf", .{}));
     try std.testing.expectError(error.FileNotFound, d.statFile(io, "out/bad.html", .{}));
     var out = try d.openDir(io, "out", .{ .iterate = true });
@@ -580,4 +779,58 @@ test "notes PDF job imports authorized PNG and JPEG from the same frozen note, b
         try std.testing.expect((std.mem.indexOf(u8, pdf_bytes, "/Subtype /Image") != null) == (scenario.expect != 0));
         try std.testing.expect(std.mem.indexOf(u8, pdf_bytes, "/URI") == null);
     }
+}
+
+test "notes export heading numbering preserves manual prefixes, BOM, CRLF, and fences" {
+    const a = std.testing.allocator;
+    const h2_root = "## 更新记录\n### 子项\n## 老化工具安装说明\n";
+    const h2_out = try applyHeadingNumbersForExport(a, h2_root);
+    defer a.free(h2_out);
+    try std.testing.expectEqualStrings("## 1. 更新记录\n### 1.1 子项\n## 2. 老化工具安装说明\n", h2_out);
+
+    const mixed = "\xef\xbb\xbf# 手册\r\n## 1、自定义\r\n### 细节\r\n## 2. 已有\r\n```md\r\n## 代码块内标题\r\n```\r\n## 更新记录 ##\r\n### 2026.12.19 发布记录\r\n### 10.0.0.1 节点\r\n";
+    const mixed_out = try applyHeadingNumbersForExport(a, mixed);
+    defer a.free(mixed_out);
+    try std.testing.expectEqualStrings(
+        "\xef\xbb\xbf# 1. 手册\r\n## 1、自定义\r\n### 1.1.1 细节\r\n## 2. 已有\r\n```md\r\n## 代码块内标题\r\n```\r\n## 1.3 更新记录 ##\r\n### 1.3.1 2026.12.19 发布记录\r\n### 1.3.2 10.0.0.1 节点\r\n",
+        mixed_out,
+    );
+
+    // Export jobs apply numbering when snapshot.heading_numbering is true
+    const io = std.testing.io;
+    var t = std.testing.tmpDir(.{});
+    defer t.cleanup();
+    try t.dir.createDir(io, "private", .default_dir);
+    try t.dir.createDir(io, "out", .default_dir);
+    var private = try t.dir.openDir(io, "private", .{});
+    defer private.close(io);
+    var store = try Store.init(a, io, private);
+    defer store.deinit();
+    const key = try store.createNote(try store.createLibrary("库"), null, "测试");
+    const root = try t.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(root);
+
+    const md_path = try std.fs.path.join(a, &.{ root, "out", "numbered.md" });
+    defer a.free(md_path);
+    var md_snap = try Snapshot.init(std.heap.c_allocator, key, "手册", h2_root);
+    md_snap.heading_numbering = true;
+    const md_job = try Job.start(&store, md_snap, .markdown, md_path);
+    defer md_job.deinit(false);
+    while (!md_job.done.load(.acquire)) try std.Io.sleep(io, .fromMilliseconds(1), .awake);
+    _ = try md_job.result;
+    const md_saved = try t.dir.readFileAlloc(io, "out/numbered.md", a, .limited(4096));
+    defer a.free(md_saved);
+    try std.testing.expectEqualStrings("## 1. 更新记录\n### 1.1 子项\n## 2. 老化工具安装说明\n", md_saved);
+
+    const html_path = try std.fs.path.join(a, &.{ root, "out", "numbered.html" });
+    defer a.free(html_path);
+    var html_snap = try Snapshot.init(std.heap.c_allocator, key, "手册", h2_root);
+    html_snap.heading_numbering = true;
+    const html_job = try Job.start(&store, html_snap, .html, html_path);
+    defer html_job.deinit(false);
+    while (!html_job.done.load(.acquire)) try std.Io.sleep(io, .fromMilliseconds(1), .awake);
+    _ = try html_job.result;
+    const html_saved = try t.dir.readFileAlloc(io, "out/numbered.html", a, .limited(16384));
+    defer a.free(html_saved);
+    try std.testing.expect(std.mem.indexOf(u8, html_saved, "<h2 id=\"heading-1\">1. 更新记录</h2>") != null);
 }

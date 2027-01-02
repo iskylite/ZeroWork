@@ -71,11 +71,24 @@ NSInteger zw_file_sheet_path(void *handle, size_t index, char *buffer, size_t ca
     return (NSInteger)length;
 }
 
+static void zw_end_nested_sheets(NSWindow *window) {
+    if (!window) return;
+    NSWindow *child = window.attachedSheet;
+    if (child) {
+        zw_end_nested_sheets(child);
+        [window endSheet:child returnCode:NSModalResponseCancel];
+    }
+}
+
 void zw_file_sheet_destroy(void *handle) {
     @autoreleasepool {
         ZWFileSheet *sheet = (__bridge_transfer ZWFileSheet *)handle;
         NSSavePanel *panel = sheet.panel;
         sheet.panel = nil;
-        if (panel.sheetParent) [panel.sheetParent endSheet:panel returnCode:NSModalResponseCancel];
+        if (panel) {
+            zw_end_nested_sheets(panel);
+            if (panel.sheetParent) [panel.sheetParent endSheet:panel returnCode:NSModalResponseCancel];
+            else [panel cancel:nil];
+        }
     }
 }

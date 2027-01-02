@@ -65,6 +65,7 @@ void zw_notes_web_destroy(ZWNotesWebSurface *surface);
 
 int zw_notes_web_set_inspectable(ZWNotesWebSurface *surface, int enabled);
 void zw_notes_web_set_background(ZWNotesWebSurface *surface, float r, float g, float b, float a);
+void zw_notes_web_set_scrim(ZWNotesWebSurface *surface, float r, float g, float b, float a);
 
 // Updates the raw UTF-8 Markdown payload served at
 // `zw-note://app/session/body.md?rev=<revision_token>`.

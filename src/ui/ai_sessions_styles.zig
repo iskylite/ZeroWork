@@ -4,12 +4,41 @@ pub fn listSurface() ui.BoxStyle {
     return .{
         .width = .fill(),
         .height = .{ .px = 0 },
-        .max_height = 240,
+        .max_height = 300,
         .flex_shrink = 0,
         .display = .flex,
         .background = ui.Color.TRANSPARENT,
         .corner_radius = 10,
     };
+}
+pub fn headerChrome() ui.BoxStyle {
+    return .{ .width = .fill(), .direction = .column, .padding = .{ .top = 6, .left = 6, .right = 6, .bottom = 4 }, .gap = 6, .flex_shrink = 0 };
+}
+pub fn searchBox() ui.BoxStyle {
+    return .{ .width = .fill(), .height = .{ .px = 28 }, .flex_shrink = 0 };
+}
+pub fn filterRow() ui.BoxStyle {
+    return .{ .width = .fill(), .height = .{ .px = 22 }, .direction = .row, .align_items = .center, .gap = 6, .padding = .{ .left = 4, .right = 4 }, .flex_shrink = 0 };
+}
+pub fn filterPill(selected: bool) ui.BoxStyle {
+    return .{
+        .width = .{ .fit = .{} },
+        .height = .{ .px = 22 },
+        .padding = .{ .left = 10, .right = 10 },
+        .corner_radius = 11,
+        .font_size = 10.5,
+        .font_weight = if (selected) 500 else 400,
+        .background = if (selected) T.current().accent.withAlpha(24) else T.current().surface_2,
+        .text_color = if (selected) T.current().accent_ink else T.current().fg_2,
+        .border = .{ .width = 0, .radius = 11 },
+        .flex_shrink = 0,
+    };
+}
+pub fn groupHeader() ui.BoxStyle {
+    return .{ .width = .fill(), .height = .{ .px = 20 }, .direction = .row, .align_items = .center, .padding = .{ .left = 8, .right = 8, .top = 2 }, .flex_shrink = 0 };
+}
+pub fn groupText() ui.TextStyle {
+    return .{ .font_size = 10, .font_weight = 600, .line_height = 14.0 / 10.0, .color = T.current().fg_3 };
 }
 pub fn menu() ui.BoxStyle {
     return .{ .width = .fill(), .direction = .column, .padding = ui.Padding.all(6), .gap = 2 };

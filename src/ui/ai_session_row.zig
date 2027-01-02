@@ -3,8 +3,9 @@ const ui = @import("ui");
 const S = @import("ai_sessions_styles.zig");
 const T = @import("app_theme.zig");
 const Phase = @import("../ai/assistant_store.zig").Phase;
+const SessionTime = @import("ai_session_time.zig");
 pub const Action = enum { view, locate, restore, copy, copy_use, end, new, more, children };
-pub const Entry = struct { id: u64, title: []const u8, owner: []const u8, detail: []const u8 = "", active: bool = false, phase: @import("../ai/assistant_store.zig").Phase = .idle, bound: bool = false, ending: bool = false, can_restore: bool = false, has_children: bool = false, can_copy: bool = false, text_only_copy: bool = false, can_remove: bool = true, first_use: bool = false };
+pub const Entry = struct { id: u64, title: []const u8, owner: []const u8, detail: []const u8 = "", active: bool = false, phase: @import("../ai/assistant_store.zig").Phase = .idle, bound: bool = false, ending: bool = false, can_restore: bool = false, has_children: bool = false, can_copy: bool = false, text_only_copy: bool = false, can_remove: bool = true, first_use: bool = false, last_active_ms: u64 = 0 };
 pub const Hooks = struct { context: *anyopaque, select: *const fn (*anyopaque, u64) void, request_close: *const fn (*anyopaque, u64) void, remove: *const fn (*anyopaque, u64) void, act: ?*const fn (*anyopaque, u64, Action) void = null, confirmed: ?*const fn (*anyopaque, u64, bool) void = null };
 const TitleHint = struct {
     cx: *ui.Cx,
@@ -93,6 +94,28 @@ pub fn mount(cx: *ui.Cx, scope: *ui.Scope, entry: Entry, hooks: Hooks, highlight
     try scope.onCleanup(TitleHint, hint, TitleHint.release);
     try title_hint.trigger.appendChild(cx.allocator, title);
     try first_line.appendChild(cx.allocator, title_hint.wrapper);
+    if (entry.last_active_ms > 0) {
+        const now_ms = SessionTime.nowMs();
+        var compact_buf: [64]u8 = undefined;
+        var tooltip_buf: [64]u8 = undefined;
+        const compact = SessionTime.compactLabel(&compact_buf, entry.last_active_ms, now_ms);
+        if (compact.len > 0) {
+            const time_node = try ui.text(cx, compact, .{ .font_size = 10, .line_height = 14.0 / 10.0, .color = T.current().fg_3 });
+            time_node.meta.ownership.meta.test_id = "ai.session.time";
+            time_node.setStyleInline(cx.allocator, .{ .width = .{ .fit = .{} }, .height = .{ .px = 14 }, .flex_shrink = 0 });
+            const tooltip = SessionTime.fullTooltipLabel(&tooltip_buf, entry.last_active_ms);
+            if (tooltip.len > 0) {
+                const time_hint = try @import("control_hint.zig").mount(cx, scope, time_node, tooltip, .{
+                    .id = "ai.session.time.tooltip",
+                    .visible = menu_open,
+                    .layout = .{ .width = .{ .fit = .{} }, .height = .{ .px = 16 }, .flex_shrink = 0 },
+                });
+                try first_line.appendChild(cx.allocator, time_hint.wrapper);
+            } else {
+                try first_line.appendChild(cx.allocator, time_node);
+            }
+        }
+    }
     const tag = try ui.box(cx, S.tag(phaseColor(entry.phase)), .{});
     tag.meta.ownership.meta.test_id = "ai.session.phase_tag";
     state.status_tag = tag;

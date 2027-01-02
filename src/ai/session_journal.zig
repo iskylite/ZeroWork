@@ -84,6 +84,7 @@ const QueueOrder = struct { fence: input.Fence, ids: []const @import("../host/id
 const Consumed = struct { receipt: input.Receipt, messages: []const Message };
 const Line = struct {
     schema: u8 = 1,
+    recorded_at_ms: ?u64 = null,
     event: ?StoredEvent = null,
     receipt: ?input.Receipt = null,
     order: ?QueueOrder = null,
@@ -94,7 +95,8 @@ const Line = struct {
     pub fn jsonStringify(self: Line, writer: *std.json.Stringify) !void {
         try writer.beginObject();
         inline for (@typeInfo(Line).@"struct".field_names) |name| {
-            if (!(comptime std.mem.eql(u8, name, "consumed_batch")) or self.consumed_batch != null) {
+            const omit = (comptime std.mem.eql(u8, name, "consumed_batch") or std.mem.eql(u8, name, "recorded_at_ms")) and @field(self, name) == null;
+            if (!omit) {
                 try writer.objectField(name);
                 try writer.write(@field(self, name));
             }
@@ -579,6 +581,10 @@ pub const Journal = struct {
         defer arena.deinit();
         const a = arena.allocator();
         var line = original;
+        if (line.recorded_at_ms == null) {
+            const now_ms = std.Io.Clock.real.now(self.io).toMilliseconds();
+            line.recorded_at_ms = if (now_ms > 0) @intCast(now_ms) else 0;
+        }
         // Immutable caller-owned messages remain pinned through acknowledgement.
         // Encode outside the journal lock so other agents' small controller
         // writes do not wait on full transcript serialization.

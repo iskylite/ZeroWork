@@ -1162,7 +1162,7 @@ export function hasLeadingHeadingNumber(text) {
 
 export function formatHeadingNumber(level, rawNumber) {
   const s = String(rawNumber || "");
-  return level === 1 && !s.includes(".") ? `${s}.` : s;
+  return s && !s.includes(".") ? `${s}.` : s;
 }
 
 export function leadingHeadingNumberLength(text) {
@@ -1178,7 +1178,8 @@ export function stripLeadingHeadingNumber(text) {
   return len > 0 ? s.slice(len) : s;
 }
 
-export function applyHeadingNumbersToMarkdown(markdown) {
+export function applyHeadingNumbersToMarkdown(markdown, options = {}) {
+  const preserveExisting = !!options.preserveExisting;
   const raw = String(markdown || "");
   const lineEnding = raw.includes("\r\n") ? "\r\n" : "\n";
   const lines = raw.replace(/\r\n/g, "\n").split("\n");
@@ -1195,6 +1196,7 @@ export function applyHeadingNumbersToMarkdown(markdown) {
     const lvl = hm[2].length;
     counters[lvl - 1] += 1;
     for (let k = lvl; k < 6; k++) counters[k] = 0;
+    if (preserveExisting && hasLeadingHeadingNumber(hm[3])) return line;
     const parts = [];
     for (let k = 0; k < lvl; k++) {
       if (counters[k] > 0 || k === lvl - 1) parts.push(counters[k] || 1);

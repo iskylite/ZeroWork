@@ -60,6 +60,20 @@ pub const Host = struct {
         for (self.bridges.items) |*bridge| if (bridge.agent.eql(agent) and !bridge.disposed) return bridge;
         return null;
     }
+    /// Every live bridge attached to this Owner. Owner ↔ Agent is 1 : N, so
+    /// Tab/Group close, group dissolve and session→group promotion must all
+    /// walk this list rather than acting on the first match.
+    pub fn bridgesForOwner(self: *Host, owner: @import("tool_scope.zig").Owner, out: []*Bridge) []const *Bridge {
+        var count: usize = 0;
+        for (self.bridges.items) |*bridge| {
+            if (bridge.disposed or count == out.len) continue;
+            const runner = self.service.runnerFor(bridge.agent) orelse continue;
+            if (runner.agent.role != .attached or runner.agent.closing or !runner.agent.owner.eql(owner)) continue;
+            out[count] = bridge;
+            count += 1;
+        }
+        return out[0..count];
+    }
     /// Called once under the application's existing data-scope ownership. The
     /// journal's exclusive OS lock excludes a second live writer. No saved
     /// worker/lease can be revived by replay in this newly owned process.

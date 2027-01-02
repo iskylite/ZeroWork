@@ -242,6 +242,10 @@ pub const State = struct {
     ended: bool = false,
     historical_environment: bool = false,
     indexed_archive: bool = false,
+    last_active_ms: u64 = 0,
+    last_active_order: u64 = 0,
+    archive_source_rank: u8 = 0,
+    archive_offset: u64 = 0,
     tool_results: ?@import("tool_results.zig").Store = null,
     owner: scope.Owner,
     history: std.ArrayList(Message) = .empty,
@@ -273,6 +277,24 @@ pub const State = struct {
         if (last_user) |value| if (scratch.set(value)) return scratch.text();
         return null;
     }
+    pub fn activityKey(self: *const State, live_history: ?[]const Message, live_turn: ?*const @import("conversation_turn.zig").Turn) ActivityKey {
+        var active_ms = self.last_active_ms;
+        const turn = live_turn orelse &self.current_turn;
+        active_ms = @max(active_ms, turn.sent_at_ms);
+        if (turn.ended_at_ms) |ended_ms| active_ms = @max(active_ms, ended_ms);
+        const items = live_history orelse self.history.items;
+        for (items) |message| if (message.turn) |message_turn| {
+            active_ms = @max(active_ms, message_turn.sent_at_ms);
+            if (message_turn.ended_at_ms) |ended_ms| active_ms = @max(active_ms, ended_ms);
+        };
+        return .{
+            .active_ms = active_ms,
+            .live_order = self.last_active_order,
+            .archive_source_rank = self.archive_source_rank,
+            .archive_offset = self.archive_offset,
+            .id = self.id,
+        };
+    }
     pub fn deinit(self: *State, allocator: std.mem.Allocator) void {
         self.current_turn.deinit(allocator);
         for (self.history.items) |*message| message.deinit(allocator);
@@ -288,6 +310,21 @@ pub const State = struct {
         self.controls.deinit(allocator);
     }
 };
+pub const ActivityKey = struct {
+    active_ms: u64 = 0,
+    live_order: u64 = 0,
+    archive_source_rank: u8 = 0,
+    archive_offset: u64 = 0,
+    id: u64 = 0,
+
+    pub fn moreRecent(a: ActivityKey, b: ActivityKey) bool {
+        if (a.active_ms != b.active_ms) return a.active_ms > b.active_ms;
+        if (a.live_order != b.live_order) return a.live_order > b.live_order;
+        if (a.archive_source_rank != b.archive_source_rank) return a.archive_source_rank > b.archive_source_rank;
+        if (a.archive_offset != b.archive_offset) return a.archive_offset > b.archive_offset;
+        return a.id > b.id;
+    }
+};
 pub const Store = struct {
     allocator: std.mem.Allocator,
     authority: ?*@import("session_runtime.zig").Service = null,
@@ -295,6 +332,7 @@ pub const Store = struct {
     /// A compact presentation index of persisted pins.
     history_pins: std.ArrayList(u64) = .empty,
     next_id: u64 = 1,
+    next_activity_order: u64 = 1,
     attachment_ids: std.ArrayList(u64) = .empty,
     image_ids: std.ArrayList(u64) = .empty,
     /// Kept separately because the host moves/replaces State when switching
@@ -349,10 +387,28 @@ pub const Store = struct {
     pub fn create(self: *Store, owner: scope.Owner) !*State {
         const id = self.next_id;
         if (id == 0) return error.ConversationIdentityExhausted;
-        try self.states.append(self.allocator, .{ .id = id, .conversation_id = ConversationId.generate(), .initial_owner = owner, .owner = owner, .stream = cards.Stream.init(self.allocator) });
+        const order = self.next_activity_order;
+        self.next_activity_order +|= 1;
+        try self.states.append(self.allocator, .{ .id = id, .conversation_id = ConversationId.generate(), .initial_owner = owner, .owner = owner, .last_active_order = order, .stream = cards.Stream.init(self.allocator) });
         self.next_id = if (id == std.math.maxInt(u64)) 0 else id + 1;
         _ = self.select(id);
         return self.find(id).?;
+    }
+    pub fn touch(self: *Store, id: u64, wall_ms: u64) void {
+        const state = self.find(id) orelse return;
+        state.last_active_ms = @max(state.last_active_ms, wall_ms);
+        state.last_active_order = self.next_activity_order;
+        self.next_activity_order +|= 1;
+    }
+    pub fn setArchiveActivity(self: *Store, conversation: ConversationId, last_active_ms: u64, source_rank: u8, offset: u64) void {
+        const state = self.findConversation(conversation) orelse return;
+        state.last_active_ms = @max(state.last_active_ms, last_active_ms);
+        if (source_rank > state.archive_source_rank or
+            (source_rank == state.archive_source_rank and offset > state.archive_offset))
+        {
+            state.archive_source_rank = source_rank;
+            state.archive_offset = offset;
+        }
     }
     pub fn addArchive(self: *Store, conversation: ConversationId, owner: scope.Owner, title: @import("conversation_title.zig").Title) !void {
         if (self.findConversation(conversation) != null) return;

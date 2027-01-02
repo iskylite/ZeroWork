@@ -1,6 +1,6 @@
 # UI_V4 · 设计总览与索引
 
-本目录采用**平铺结构**，统一存放全部可编辑 `.svg` 设计稿与配套 `.md` 规范（共 **11 份总稿 + 11 份文档 = 22 个文件**，无子目录、无独立的根目录 `design/`）。所有逻辑单位均为点（pt），且已对齐 ZeroWork 0.9.1 现行落地实现与后续迭代设计。
+本目录采用**平铺结构**，统一存放全部可编辑 `.svg` 设计稿与配套 `.md` 规范（共 **13 份总稿 + 12 份文档 = 25 个文件**，无子目录、无独立的根目录 `design/`）。所有逻辑单位均为点（pt），且已对齐 ZeroWork 0.9.1 现行落地实现与后续迭代设计。
 
 ## 设计总稿与配套规范
 
@@ -11,7 +11,9 @@
 | [connection-wizard.svg](connection-wizard.svg) | `3436 × 3874` · SSH 连接向导（连接认证、路由、核对、保存错误）与代理配置（15 张） | [connection-wizard.md](connection-wizard.md) |
 | [web-connection.svg](web-connection.svg) | `3012 × 2184` · 浏览器多标签三行工具栏、空白页书签芯片、`ZWWebPopupWindow` 独立子窗口、路线态、书签维护与编辑器（6 张） | [web-connection.md](web-connection.md) |
 | [notes.svg](notes.svg) | `3012 × 2424` · 离线双模态 WebKit 笔记工作台（富文本 / 源码+查找+大文档横幅、2/3 浮窗、窄窗覆盖、空态/设置/只读/保存失败/冲突，5 张） | [notes.md](notes.md) |
+| [notes-backup.svg](notes-backup.svg) | `1600 × 1220` · 笔记整库备份与迁移（偏好设置入口、导出弹窗、导入预览与冲突策略弹窗、进度/完成/失败气泡，4 张） | [notes-backup.md](notes-backup.md) |
 | [ai.svg](ai.svg) | `3416 × 3046` · 附加式 AI 助手（右侧停靠双卡、窄窗待审批）、Swarm/Boost 编排、本地工作区、技能选择器、沙箱与 MCP（23 张） | [ai.md](ai.md) |
+| [ai-session-history.svg](ai-session-history.svg) | `1120 × 620` · AI 会话历史下拉列表（搜索、筛选、时间分组、最后活跃时间与悬停完整时间）及欢迎页最近会话（2 张） | [ai.md](ai.md#5-ai-会话历史列表与最近会话) |
 | [kvm.svg](kvm.svg) | `2200 × 576` · BMC iKVM 工具栏响应式布局与控制台界面（2 张，保留黑色视频画面） | [standards.md](standards.md) |
 | [transfers-notifications.svg](transfers-notifications.svg) | `1722 × 396` · 传输进度条、命令失败倒计时与多行粘贴确认（3 张） | [transfers-notifications.md](transfers-notifications.md) |
 | [export-quit-bubbles.svg](export-quit-bubbles.svg) | `1200 × 760` · 笔记导出专用气泡（进行中 / 已完成 / 失败）与程序退出专用气泡（确认 / 进度 / 释放受阻）（6 张） | [export-quit-bubbles.md](export-quit-bubbles.md) |
@@ -24,7 +26,7 @@
 
 ## 统一配色基准（Rex / Orchard Breeze 浅色暖白 / 鼠尾草绿）
 
-全部 10 份 SVG 均已统一采用 Rex / Orchard Breeze 浅色暖白 / 鼠尾草绿视觉体系（[settings.svg](settings.svg) 为设置与浮层配色基准）。原生应用仍以主题系统 token（`src/config/theme_presets.zig` 与 `src/config/rex_theme_presets.zig`）为准，不硬编码浅色色值。
+全部设计总稿 SVG 均已统一采用 Rex / Orchard Breeze 浅色暖白 / 鼠尾草绿视觉体系（[settings.svg](settings.svg) 为设置与浮层配色基准）。原生应用仍以主题系统 token（`src/config/theme_presets.zig` 与 `src/config/rex_theme_presets.zig`）为准，不硬编码浅色色值。
 
 | 语义角色 | Hex | 用途 |
 | --- | --- | --- |

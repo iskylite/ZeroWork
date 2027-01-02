@@ -20,8 +20,8 @@ pub const Source = enum {
     }
     fn indexPath(self: Source) []const u8 {
         return switch (self) {
-            .legacy => "ai-sessions-legacy-index-v2.jsonl",
-            .active => "ai-sessions-active-index-v2.jsonl",
+            .legacy => "ai-sessions-legacy-index-v3.jsonl",
+            .active => "ai-sessions-active-index-v3.jsonl",
         };
     }
 };
@@ -41,12 +41,14 @@ const Row = struct {
     status: ?struct { can_restore: bool, can_copy: bool, first_use: bool } = null,
     recoverable: ?bool = null,
     history_pinned: ?bool = null,
+    last_active_ms: u64 = 0,
     projection: Projection = .{},
     receipts: []const ReceiptIndex = &.{},
 };
 const Indexed = struct { start: u64, end: u64, items: []const Row };
 const Commit = struct { inode: u64, from: u64, end: u64, rows: []const Indexed };
 const Header = struct {
+    recorded_at_ms: ?u64 = null,
     event: ?struct {
         kind: @FieldType(lifecycle.Event, "kind"),
         conversation: Id,
@@ -57,6 +59,8 @@ const Header = struct {
         history_pinned: ?bool = null,
         turn: u64 = 0,
         draft: ?[]const u8 = null,
+        presentation: ?[]const u8 = null,
+        task_fact: ?struct { created_at_ms: i64 = 0, changed_at_ms: i64 = 0 } = null,
         workspace: ?struct {} = null,
         initial_input: ?input.Receipt = null,
         child_info: ?struct { owning_parent_conversation: Id } = null,
@@ -88,6 +92,9 @@ pub const Entry = struct {
     first_use: bool = false,
     recoverable: bool = true,
     history_pinned: bool = false,
+    last_active_ms: u64 = 0,
+    last_activity_source: Source = .legacy,
+    last_activity_offset: u64 = 0,
 };
 
 pub const Catalog = struct {
@@ -134,6 +141,15 @@ pub const Catalog = struct {
             }
             if (item.recoverable) |recoverable| entry.recoverable = recoverable;
             if (item.history_pinned) |pinned| entry.history_pinned = pinned;
+            entry.last_active_ms = @max(entry.last_active_ms, item.last_active_ms);
+            if (!item.removed and item.history_pinned == null) {
+                if (@backingInt(source) > @backingInt(entry.last_activity_source) or
+                    (source == entry.last_activity_source and span.end > entry.last_activity_offset))
+                {
+                    entry.last_activity_source = source;
+                    entry.last_activity_offset = span.end;
+                }
+            }
             if (entry.title.len == 0) if (item.title) |title| {
                 _ = entry.title.set(title);
             };
@@ -209,19 +225,28 @@ pub const Catalog = struct {
         defer existing.deinit();
         while (try existing.next(io)) |line| {
             if (cancel.load(.acquire)) return error.Cancelled;
-            const parsed = try std.json.parseFromSlice(Commit, a, line, .{});
+            const parsed = std.json.parseFromSlice(Commit, a, line, .{}) catch |err| switch (err) {
+                error.OutOfMemory => return err,
+                else => break,
+            };
             defer parsed.deinit();
             const commit = parsed.value;
-            if (commit.inode != limit.inode or commit.from != offset or commit.end <= offset or commit.end > limit.end) return error.AiHistoryIndexSourceChanged;
+            if (commit.inode != limit.inode or commit.from != offset or commit.end <= offset or commit.end > limit.end) break;
+            const valid_rows = for (commit.rows) |row| {
+                if (row.start < offset or row.end > commit.end or row.end <= row.start) break false;
+            } else true;
+            if (!valid_rows) break;
             for (commit.rows) |row| {
-                if (row.start < offset or row.end > commit.end or row.end <= row.start) return error.InvalidAiHistoryIndex;
                 try self.apply(source, row);
             }
             offset = commit.end;
             persisted = existing.position();
         }
         self.resumed_bytes += offset;
-        if (persisted != info.size) try checkpoint.setLength(io, persisted);
+        if (persisted != info.size) {
+            try checkpoint.setLength(io, persisted);
+            try checkpoint.sync(io);
+        }
         var content = Lines.init(input_file, limit.end, offset, a);
         defer content.deinit();
         var arena = std.heap.ArenaAllocator.init(a);
@@ -331,8 +356,45 @@ fn summarize(scratch: A, allocator: A, line: []const u8) ![]const Row {
         row.title = try shortTitle(scratch, message.content);
         if (row.title != null) break;
     };
+    const is_meta_event = if (value.event) |ev| (ev.kind == .remove or ev.kind == .remove_family or ev.kind == .history_pin) else false;
+    var last_active_ms: u64 = 0;
+    if (!is_meta_event) {
+        last_active_ms = @max(last_active_ms, value.recorded_at_ms orelse 0);
+    }
+    if (value.event) |ev| {
+        if (ev.presentation) |pres| {
+            last_active_ms = @max(last_active_ms, extractMaxPresentationTimestamp(pres));
+        }
+        if (ev.task_fact) |fact| {
+            const fact_ms = @max(fact.created_at_ms, fact.changed_at_ms);
+            if (fact_ms > 0) last_active_ms = @max(last_active_ms, @as(u64, @intCast(fact_ms)));
+        }
+    }
+    row.last_active_ms = last_active_ms;
     try rows.append(scratch, row);
     return rows.items;
+}
+
+/// Extract the largest sent_at_ms / ended_at_ms integer inside a serialized
+/// presentation snapshot without allocating or parsing the full JSON tree.
+fn extractMaxPresentationTimestamp(raw: []const u8) u64 {
+    var best: u64 = 0;
+    inline for ([_][]const u8{ "\"sent_at_ms\":", "\"ended_at_ms\":" }) |needle| {
+        var cursor: usize = 0;
+        while (std.mem.indexOfPos(u8, raw, cursor, needle)) |pos| {
+            var i = pos + needle.len;
+            while (i < raw.len and (raw[i] == ' ' or raw[i] == '\t' or raw[i] == '\r' or raw[i] == '\n')) : (i += 1) {}
+            var value: u64 = 0;
+            var digits: usize = 0;
+            while (i < raw.len and raw[i] >= '0' and raw[i] <= '9') : (i += 1) {
+                value = value *| 10 +| @as(u64, raw[i] - '0');
+                digits += 1;
+            }
+            if (digits > 0) best = @max(best, value);
+            cursor = @max(i, pos + needle.len);
+        }
+    }
+    return best;
 }
 
 fn shortTitle(a: A, raw: []const u8) !?[]const u8 {

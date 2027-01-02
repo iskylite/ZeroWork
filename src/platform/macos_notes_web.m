@@ -51,7 +51,18 @@ static BOOL zw_notes_point_in_rounded_rect(NSPoint point, ZWWebOcclusion occ) {
 @property (nonatomic) NSRect maskedBounds;
 @property (nonatomic) CGFloat maskedRadius;
 @property (nonatomic) int zwZRank;
+@property (nonatomic) BOOL zwInputEnabled;
 - (BOOL)applyOcclusionData:(NSData *)occlusionData cornerRadius:(CGFloat)cornerRadius;
+@end
+
+@interface ZWNotesScrimView : NSView
+@end
+
+@implementation ZWNotesScrimView
+- (NSView *)hitTest:(NSPoint)point {
+    (void)point;
+    return nil;
+}
 @end
 
 @implementation ZWNotesClipView {
@@ -62,6 +73,7 @@ static BOOL zw_notes_point_in_rounded_rect(NSPoint point, ZWWebOcclusion occ) {
     self = [super initWithFrame:frameRect];
     if (self) {
         _hasVisibleArea = YES;
+        _zwInputEnabled = YES;
     }
     return self;
 }
@@ -130,6 +142,7 @@ static BOOL zw_notes_point_in_rounded_rect(NSPoint point, ZWWebOcclusion occ) {
 }
 
 - (NSView *)hitTest:(NSPoint)point {
+    if (!self.zwInputEnabled) return nil;
     NSPoint local = [self convertPoint:point fromView:self.superview];
     if (self.maskedRadius > 0.5) {
         ZWWebOcclusion selfBounds = {
@@ -168,6 +181,12 @@ static BOOL zw_notes_point_in_rounded_rect(NSPoint point, ZWWebOcclusion occ) {
 @interface ZWNotesWebOwner : NSObject <WKNavigationDelegate, WKUIDelegate>
 @property (nonatomic, strong) ZWNotesClipView *clipView;
 @property (nonatomic, strong) ZWNotesWKWebView *webView;
+@property (nonatomic, strong) ZWNotesScrimView *scrimView;
+@property (nonatomic) BOOL hasLastScrim;
+@property (nonatomic) float lastScrimR;
+@property (nonatomic) float lastScrimG;
+@property (nonatomic) float lastScrimB;
+@property (nonatomic) float lastScrimA;
 @property (nonatomic, strong) ZWNotesSchemeHandler *schemeHandler;
 @property (nonatomic, strong) ZWNotesScriptProxy *scriptProxy;
 @property (nonatomic, strong) NSData *indexHtml;
@@ -835,10 +854,26 @@ ZWNotesWebSurface *zw_notes_web_create(
         owner.webView = webView;
         [owner.clipView addSubview:webView];
 
+        ZWNotesScrimView *scrimView = [[ZWNotesScrimView alloc] initWithFrame:owner.clipView.bounds];
+        scrimView.wantsLayer = YES;
+        scrimView.hidden = YES;
+        scrimView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        owner.scrimView = scrimView;
+        [owner.clipView addSubview:scrimView positioned:NSWindowAbove relativeTo:webView];
+
         NSURL *boot = [NSURL URLWithString:@"zw-note://app/index.html"];
         if (boot) [webView loadRequest:[NSURLRequest requestWithURL:boot]];
 
         return (__bridge_retained ZWNotesWebSurface *)owner;
+    }
+}
+
+static void zw_notes_end_nested_sheets(NSWindow *window) {
+    if (!window) return;
+    NSWindow *child = window.attachedSheet;
+    if (child) {
+        zw_notes_end_nested_sheets(child);
+        [window endSheet:child returnCode:NSModalResponseCancel];
     }
 }
 
@@ -867,7 +902,9 @@ void zw_notes_web_destroy(ZWNotesWebSurface *surface) {
         if (owner.activeSavePanel) {
             NSSavePanel *panel = owner.activeSavePanel;
             owner.activeSavePanel = nil;
+            zw_notes_end_nested_sheets(panel);
             if (panel.sheetParent) [panel.sheetParent endSheet:panel returnCode:NSModalResponseCancel];
+            else [panel cancel:nil];
         }
         [owner.pendingOutboundMessages removeAllObjects];
         [owner observeWindowNotifications:nil];
@@ -914,6 +951,43 @@ void zw_notes_web_set_background(ZWNotesWebSurface *surface, float r, float g, f
                 owner.webView.underPageBackgroundColor = color;
             }
         }
+    }
+}
+
+void zw_notes_web_set_scrim(ZWNotesWebSurface *surface, float r, float g, float b, float a) {
+    if (!NSThread.isMainThread || !surface) return;
+    @autoreleasepool {
+        ZWNotesWebOwner *owner = (__bridge ZWNotesWebOwner *)surface;
+        if (!owner.scrimView) return;
+        float cr = fmaxf(0.0f, fminf(1.0f, r));
+        float cg = fmaxf(0.0f, fminf(1.0f, g));
+        float cb = fmaxf(0.0f, fminf(1.0f, b));
+        float ca = fmaxf(0.0f, fminf(1.0f, a));
+        if (owner.hasLastScrim &&
+            fabsf(owner.lastScrimR - cr) < 0.0005f &&
+            fabsf(owner.lastScrimG - cg) < 0.0005f &&
+            fabsf(owner.lastScrimB - cb) < 0.0005f &&
+            fabsf(owner.lastScrimA - ca) < 0.0005f)
+        {
+            return;
+        }
+        owner.hasLastScrim = YES;
+        owner.lastScrimR = cr;
+        owner.lastScrimG = cg;
+        owner.lastScrimB = cb;
+        owner.lastScrimA = ca;
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        if (ca <= 0.001f) {
+            owner.scrimView.hidden = YES;
+            if (owner.scrimView.layer) owner.scrimView.layer.backgroundColor = nil;
+        } else {
+            if (owner.scrimView.layer) {
+                owner.scrimView.layer.backgroundColor = [NSColor colorWithSRGBRed:(CGFloat)cr green:(CGFloat)cg blue:(CGFloat)cb alpha:(CGFloat)ca].CGColor;
+            }
+            owner.scrimView.hidden = NO;
+        }
+        [CATransaction commit];
     }
 }
 
@@ -1097,6 +1171,7 @@ int zw_notes_web_sync(
         NSRect document = zw_notes_view_rect(parent, slot);
         NSRect clipped = NSIntersectionRect(NSIntersectionRect(document, zw_notes_view_rect(parent, clip)), parent.bounds);
         if (!owner.webView || !visible || NSIsEmptyRect(clipped)) {
+            container.zwInputEnabled = NO;
             if (container.superview) {
                 macos_set_embedded_input_view((__bridge void *)container, 0, NULL, NULL, NULL, NULL);
             }
@@ -1121,6 +1196,9 @@ int zw_notes_web_sync(
         if (!NSEqualRects(container.frame, clipped)) container.frame = clipped;
         NSRect webFrame = [container convertRect:document fromView:parent];
         if (!NSEqualRects(owner.webView.frame, webFrame)) owner.webView.frame = webFrame;
+        if (owner.scrimView && !NSEqualRects(owner.scrimView.frame, container.bounds)) {
+            owner.scrimView.frame = container.bounds;
+        }
 
         NSMutableData *coverData = [NSMutableData dataWithCapacity:safeOccCount * sizeof(ZWWebOcclusion)];
         for (size_t i = 0; i < safeOccCount; ++i) {
@@ -1174,6 +1252,7 @@ int zw_notes_web_sync(
         [CATransaction commit];
 
         int wantInput = (exposed && input_enabled != 0) ? 1 : 0;
+        container.zwInputEnabled = wantInput ? YES : NO;
         if (!macos_set_embedded_input_view(
             (__bridge void *)container,
             wantInput,

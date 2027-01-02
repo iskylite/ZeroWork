@@ -1,12 +1,26 @@
 //! Session list and one frozen-identity close confirmation. Host applies actions next frame.
 const ui = @import("ui");
+const std = @import("std");
 const S = @import("ai_sessions_styles.zig");
 const T = @import("app_theme.zig");
 const RowView = @import("ai_session_row.zig");
 const Header = @import("ai_assistant_header.zig");
+const SessionTime = @import("ai_session_time.zig");
 pub const Action = RowView.Action;
 pub const Entry = RowView.Entry;
 pub const Hooks = RowView.Hooks;
+pub const Filter = enum { all, bound, unbound };
+const FilterChoice = struct {
+    view: *View,
+    filter: Filter,
+    fn select(self: *FilterChoice) void {
+        if (self.view.filter == self.filter) return;
+        self.view.filter = self.filter;
+        self.view.updateFilterStyles();
+        self.view.rebuildList() catch {};
+        self.view.cx.requestRedraw();
+    }
+};
 pub const View = struct {
     cx: *ui.Cx,
     scope: *ui.Scope,
@@ -15,6 +29,15 @@ pub const View = struct {
     open: *ui.Signal(bool),
     confirmation: *ui.Signal(bool),
     highlighted: *ui.Signal(u64),
+    header_chrome: *ui.Node,
+    count_text: *ui.Node,
+    count_buf: [24]u8 = undefined,
+    query: *ui.Signal([]const u8),
+    search_input: ?ui.widgets.input.InputResult = null,
+    filter: Filter = .all,
+    filter_buttons: [3]?*ui.Node = .{ null, null, null },
+    entries_arena: ?std.heap.ArenaAllocator = null,
+    all_entries: []const Entry = &.{},
     content: *ui.Node,
     root: *ui.Node,
     surface: *ui.Node,
@@ -56,16 +79,74 @@ pub const View = struct {
     fn mountAt(cx: *ui.Cx, scope: *ui.Scope, anchor: *ui.Node, overlay_owner: ?*ui.Node, hooks: Hooks) !*View {
         const open = try scope.createSignal(bool, false);
         const confirmation = try scope.createSignal(bool, false);
-        const popup = try ui.widgets.Popover(.{ .open = open, .trigger = .manual, .anchor = .{ .node = anchor }, .position = .bottom_start, .offset = .{ .static = 6 }, .width = 440, .max_height = 240, .close_on_escape = true, .close_on_outside_click = true, .constrain_width_to_viewport = true, .flip = true, .shift_main_axis = true, .viewport_padding = 8 }).mount(scope, cx);
+        const query = try scope.createText("", .{});
+        const max_popup_height: f32 = if (hooks.act != null) 420 else 220;
+        const popup = try ui.widgets.Popover(.{ .open = open, .trigger = .manual, .anchor = .{ .node = anchor }, .position = .bottom_start, .offset = .{ .static = 6 }, .width = 440, .max_height = max_popup_height, .close_on_escape = true, .close_on_outside_click = true, .constrain_width_to_viewport = true, .flip = true, .shift_main_axis = true, .viewport_padding = 8 }).mount(scope, cx);
         popup.wrapper.setStyleInline(cx.allocator, .{ .position = .absolute, .width = .{ .px = 0 }, .height = .{ .px = 0 }, .flex_shrink = 0 });
         popup.chrome.setStyleInline(cx.allocator, S.popover());
-        const scroll = try ui.widgets.ScrollArea(.{ .height = 240, .direction = .vertical, .rubber_band_y = false }).mount(popup.scope, cx);
+        popup.content.setStyleInline(cx.allocator, .{ .width = .fill(), .direction = .column, .padding = .{}, .gap = 0 });
+        const header_chrome = try ui.box(cx, S.headerChrome(), .{});
+        const heading = try ui.box(cx, S.heading(), .{});
+        heading.meta.ownership.meta.test_id = "ai.sessions.heading";
+        try heading.appendChild(cx.allocator, try ui.iconTint(cx, ui.icons.get("messages-square").?, T.current().fg_2, .{ .width = .{ .px = 12 }, .height = .{ .px = 12 } }));
+        var heading_style = S.text(true);
+        heading_style.font_weight = 600;
+        heading_style.font_size = 11.5;
+        heading_style.line_height = 16.0 / 11.5;
+        try heading.appendChild(cx.allocator, try ui.text(cx, "会话", heading_style));
+        const count_text = try ui.text(cx, "", .{ .font_size = 10.5, .line_height = 14.0 / 10.5, .color = T.current().fg_3 });
+        count_text.meta.ownership.meta.test_id = "ai.sessions.total";
+        try heading.appendChild(cx.allocator, count_text);
+        try heading.appendChild(cx.allocator, try ui.spacer(cx));
+        try header_chrome.appendChild(cx.allocator, heading);
+        try popup.content.appendChild(cx.allocator, header_chrome);
+        const scroll_height: f32 = if (hooks.act != null) 300 else 160;
+        const scroll = try ui.widgets.ScrollArea(.{ .height = scroll_height, .direction = .vertical, .rubber_band_y = false }).mount(popup.scope, cx);
         scroll.container.setStyleInline(cx.allocator, S.listSurface());
         scroll.content.setStyleInline(cx.allocator, S.menu());
         scroll.container.meta.ownership.meta.test_id = "ai.sessions.menu";
         try popup.content.appendChild(cx.allocator, scroll.container);
         const badge = try Header.mountCountBadge(cx, anchor, "ai.sessions.count");
-        const self = try scope.createState(View, .{ .cx = cx, .scope = popup.scope, .hooks = hooks, .overlay_owner = overlay_owner, .open = open, .confirmation = confirmation, .highlighted = try scope.createSignal(u64, 0), .content = scroll.content, .root = popup.wrapper, .surface = scroll.container, .chrome = popup.chrome, .painted_colors = T.current(), .button = anchor, .badge = badge, .scroll = scroll, .detail = undefined, .dialog = undefined, .control_styles = .{ try scope.createSignal(ui.BoxStyle, S.control(false)), try scope.createSignal(ui.BoxStyle, S.control(true)) } });
+        const self = try scope.createState(View, .{ .cx = cx, .scope = popup.scope, .hooks = hooks, .overlay_owner = overlay_owner, .open = open, .confirmation = confirmation, .highlighted = try scope.createSignal(u64, 0), .header_chrome = header_chrome, .count_text = count_text, .query = query, .content = scroll.content, .root = popup.wrapper, .surface = scroll.container, .chrome = popup.chrome, .painted_colors = T.current(), .button = anchor, .badge = badge, .scroll = scroll, .detail = undefined, .dialog = undefined, .control_styles = .{ try scope.createSignal(ui.BoxStyle, S.control(false)), try scope.createSignal(ui.BoxStyle, S.control(true)) } });
+        const close = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.x, .icon_size = 14, .a11y_label = "关闭 AI 会话列表", .base_style = @as(ui.BoxStyle, .{ .width = .{ .px = 24 }, .height = .{ .px = 24 }, .padding = .{} }), .on_click = cx.on(View, self, closeMenu) }).mount(popup.scope, cx);
+        close.meta.ownership.meta.test_id = "ai.sessions.close";
+        try heading.appendChild(cx.allocator, close);
+        _ = try @import("control_hint.zig").attach(cx, popup.scope, close, "关闭 AI 会话列表（Esc）", .{});
+        if (hooks.act != null) {
+            const search = try ui.widgets.Input(.{ .value = query, .leading_icon_asset = ui.icons.search, .placeholder = "搜索会话或环境…", .on_change = cx.on(View, self, queryChanged) }).mountResult(popup.scope, cx);
+            search.node.setStyleInline(cx.allocator, S.searchBox());
+            search.input_container.setStyleInline(cx.allocator, .{ .width = .fill(), .height = .{ .px = 28 }, .border = .{ .radius = 8, .width = 1, .color = T.current().border }, .background = T.current().surface_1 });
+            search.state.tokens = cx.tokens;
+            search.state.dirty = true;
+            search.node.meta.ownership.meta.test_id = "ai.sessions.search";
+            self.search_input = search;
+            try header_chrome.appendChild(cx.allocator, search.node);
+
+            const filter_row = try ui.box(cx, S.filterRow(), .{});
+            const specs = [_]struct { filter: Filter, label: []const u8, id: []const u8 }{
+                .{ .filter = .all, .label = "全部", .id = "ai.sessions.filter.all" },
+                .{ .filter = .bound, .label = "已绑定", .id = "ai.sessions.filter.bound" },
+                .{ .filter = .unbound, .label = "未绑定", .id = "ai.sessions.filter.unbound" },
+            };
+            for (specs, 0..) |spec, i| {
+                const choice = try popup.scope.createState(FilterChoice, .{ .view = self, .filter = spec.filter });
+                const pill = try ui.widgets.Button(.{ .label = spec.label, .variant = .ghost, .base_style = S.filterPill(spec.filter == .all), .on_click = cx.on(FilterChoice, choice, FilterChoice.select) }).mount(popup.scope, cx);
+                pill.meta.ownership.meta.test_id = spec.id;
+                self.filter_buttons[i] = pill;
+                try filter_row.appendChild(cx.allocator, pill);
+            }
+            try filter_row.appendChild(cx.allocator, try ui.spacer(cx));
+            try filter_row.appendChild(cx.allocator, try ui.text(cx, "按最后活跃排序", .{ .font_size = 10, .line_height = 14.0 / 10.0, .color = T.current().fg_3 }));
+            try header_chrome.appendChild(cx.allocator, filter_row);
+        }
+        try scope.createEffect(.{ .view = self, .query = query }, struct {
+            fn apply(ctx: anytype) void {
+                _ = ctx.query.get();
+                if (!ctx.view.open.peek()) return;
+                ctx.view.rebuildList() catch {};
+                ctx.view.cx.requestRedraw();
+            }
+        }.apply);
         const modal = try ui.widgets.Modal(.{ .managed_focus = overlay_owner == null, .open = confirmation, .width = 320, .max_height = 220, .background = T.current().overlay }).mount(scope, cx);
         if (overlay_owner) |owner| {
             _ = try @import("scoped_modal.zig").bind(cx, scope, modal, .{ .owner = .{ .node = owner } });
@@ -74,14 +155,14 @@ pub const View = struct {
         modal.dialog.setStyleInline(cx.allocator, S.dialog());
         modal.dialog.meta.ownership.meta.test_id = "ai.session.close.confirmation";
         modal.body.setStyleInline(cx.allocator, S.body());
-        const heading = try ui.box(cx, .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .row, .align_items = .center, .gap = 8 }, .{});
+        const confirm_heading = try ui.box(cx, .{ .width = .fill(), .height = .{ .fit = .{} }, .direction = .row, .align_items = .center, .gap = 8 }, .{});
         const heading_icon = try ui.iconTint(cx, ui.icons.circle_alert, T.current().warn_ink, .{ .width = .{ .px = 16 }, .height = .{ .px = 16 }, .flex_shrink = 0 });
         self.title_icon = heading_icon;
         heading_icon.meta.ownership.meta.test_id = "ai.session.close.icon";
-        try heading.appendChild(cx.allocator, heading_icon);
+        try confirm_heading.appendChild(cx.allocator, heading_icon);
         self.confirmation_title = try ui.textStyled(cx, titleStyle, "删除此 AI 会话？");
-        try heading.appendChild(cx.allocator, self.confirmation_title);
-        try modal.body.appendChild(cx.allocator, heading);
+        try confirm_heading.appendChild(cx.allocator, self.confirmation_title);
+        try modal.body.appendChild(cx.allocator, confirm_heading);
         self.detail = try ui.textStyled(cx, detailStyle, "将停止关联的任务、工具和请求。");
         try modal.body.appendChild(cx.allocator, self.detail);
         const actions = try ui.box(cx, S.actions(), .{});
@@ -149,7 +230,29 @@ pub const View = struct {
         return self;
     }
     fn releaseLayout(self: *View) void {
+        if (self.entries_arena) |*arena| {
+            arena.deinit();
+            self.entries_arena = null;
+            self.all_entries = &.{};
+        }
         self.cx.removeAfterLayoutHook(self);
+    }
+    fn queryChanged(self: *View, _: []const u8) void {
+        if (!self.open.peek()) return;
+        self.rebuildList() catch {};
+        self.cx.requestRedraw();
+    }
+    fn updateFilterStyles(self: *View) void {
+        const filters = [_]Filter{ .all, .bound, .unbound };
+        for (self.filter_buttons, filters) |maybe_btn, f| {
+            if (maybe_btn) |btn| {
+                const selected = self.filter == f;
+                btn.setStyleInline(self.cx.allocator, S.filterPill(selected));
+                for (btn.children.items) |child| {
+                    if (child.getText() != null) child.setTextColor(if (selected) T.current().accent_ink else T.current().fg_2);
+                }
+            }
+        }
     }
     fn historyLayout(raw: *anyopaque, _: u8, _: bool) ui.AfterLayoutResult {
         const self: *View = @ptrCast(@alignCast(raw));
@@ -208,6 +311,14 @@ pub const View = struct {
     fn retheme(self: *View) void {
         const next = T.current();
         if (@import("std").meta.eql(self.painted_colors, next)) return;
+        repaint(self.header_chrome, self.painted_colors);
+        if (self.search_input) |*search| {
+            search.input_container.setStyleInline(self.cx.allocator, .{ .width = .fill(), .height = .{ .px = 28 }, .border = .{ .radius = 8, .width = 1, .color = next.border }, .background = next.surface_1 });
+            search.state.tokens = self.cx.tokens;
+            search.state.dirty = true;
+            if (search.state.text_display_node) |node| node.setTextColor(next.fg_1);
+        }
+        self.updateFilterStyles();
         repaint(self.content, self.painted_colors);
         repaint(self.dialog, self.painted_colors);
         repaint(self.history_dialog, self.painted_colors);
@@ -380,7 +491,39 @@ pub const View = struct {
         try self.history_actions.appendChild(self.cx.allocator, button);
     }
     pub fn show(self: *View, entries: []const Entry) !void {
-        self.open.set(false);
+        if (!self.open.peek()) {
+            self.filter = .all;
+            self.updateFilterStyles();
+            self.query.set("");
+        }
+        var arena = std.heap.ArenaAllocator.init(self.cx.allocator);
+        errdefer arena.deinit();
+        const a = arena.allocator();
+        const copy = try a.alloc(Entry, entries.len);
+        for (entries, copy) |src, *dst| {
+            dst.* = src;
+            dst.title = try a.dupe(u8, src.title);
+            dst.owner = try a.dupe(u8, src.owner);
+            dst.detail = try a.dupe(u8, src.detail);
+        }
+        if (self.entries_arena) |*old| old.deinit();
+        self.entries_arena = arena;
+        self.all_entries = copy;
+        try self.rebuildList();
+        self.open.set(true);
+    }
+
+    fn containsIgnoreCase(haystack: []const u8, needle: []const u8) bool {
+        if (needle.len == 0) return true;
+        if (needle.len > haystack.len) return false;
+        var i: usize = 0;
+        while (i + needle.len <= haystack.len) : (i += 1) {
+            if (std.ascii.eqlIgnoreCase(haystack[i .. i + needle.len], needle)) return true;
+        }
+        return false;
+    }
+
+    fn rebuildList(self: *View) !void {
         if (self.rows) |old| old.dispose();
         while (self.content.children.items.len > 0) {
             const child = self.content.children.items[0];
@@ -391,46 +534,73 @@ pub const View = struct {
         self.rows = scope;
         self.content.setStyleInline(self.cx.allocator, S.menu());
 
-        const heading = try ui.box(self.cx, S.heading(), .{});
-        heading.meta.ownership.meta.test_id = "ai.sessions.heading";
-        try heading.appendChild(self.cx.allocator, try ui.iconTint(self.cx, ui.icons.get("messages-square").?, T.current().fg_2, .{ .width = .{ .px = 12 }, .height = .{ .px = 12 } }));
-        var heading_style = S.text(true);
-        heading_style.font_weight = 600;
-        heading_style.font_size = 11.5;
-        heading_style.line_height = 16.0 / 11.5;
-        try heading.appendChild(self.cx.allocator, try ui.text(self.cx, "会话", heading_style));
-        const close = try ui.widgets.Button(.{ .variant = .ghost, .icon_only = true, .icon_asset = ui.icons.x, .icon_size = 14, .a11y_label = "关闭 AI 会话列表", .base_style = @as(ui.BoxStyle, .{ .width = .{ .px = 24 }, .height = .{ .px = 24 }, .padding = .{} }), .on_click = self.cx.on(View, self, closeMenu) }).mount(scope, self.cx);
-        close.meta.ownership.meta.test_id = "ai.sessions.close";
-        try heading.appendChild(self.cx.allocator, try ui.spacer(self.cx));
-        try heading.appendChild(self.cx.allocator, close);
-        _ = try @import("control_hint.zig").attach(self.cx, scope, close, "关闭 AI 会话列表（Esc）", .{});
-        try self.content.appendChild(self.cx.allocator, heading);
-        if (entries.len == 0) {
+        const raw_query = std.mem.trim(u8, self.query.peek(), " \t\r\n");
+        var filtered: std.ArrayList(Entry) = .empty;
+        defer filtered.deinit(self.cx.allocator);
+        var has_timestamps = false;
+        for (self.all_entries) |entry| {
+            switch (self.filter) {
+                .all => {},
+                .bound => if (!entry.bound) continue,
+                .unbound => if (entry.bound) continue,
+            }
+            if (raw_query.len > 0 and !containsIgnoreCase(entry.title, raw_query) and !containsIgnoreCase(entry.owner, raw_query)) continue;
+            if (entry.last_active_ms > 0) has_timestamps = true;
+            try filtered.append(self.cx.allocator, entry);
+        }
+        const count_label = std.fmt.bufPrint(&self.count_buf, "{d}", .{filtered.items.len}) catch "";
+        try self.count_text.setTextContent(self.cx.allocator, if (self.all_entries.len == 0) "" else count_label);
+
+        var group_headers: usize = 0;
+        if (filtered.items.len == 0) {
             const empty_row = try ui.box(self.cx, .{ .width = .fill(), .height = .{ .px = 33 }, .padding = .{ .left = 8, .right = 8 }, .flex_shrink = 0 }, .{});
-            const empty = try ui.text(self.cx, "暂无已保存对话。新建会话时，当前对话和草稿会保留在这里。", .{ .font_size = 10, .line_height = 1.65, .color = T.current().fg_2, .wrap = .word });
+            const empty_copy = if (self.all_entries.len == 0) "暂无已保存对话。新建会话时，当前对话和草稿会保留在这里。" else "未找到匹配的会话";
+            const empty = try ui.text(self.cx, empty_copy, .{ .font_size = 10, .line_height = 1.65, .color = T.current().fg_2, .wrap = .word });
             empty.meta.ownership.meta.test_id = "ai.sessions.empty";
             empty.setStyleInline(self.cx.allocator, .{ .width = .fill(), .height = .{ .px = 33 } });
             try empty_row.appendChild(self.cx.allocator, empty);
             try self.content.appendChild(self.cx.allocator, empty_row);
         }
         self.highlighted.set(0);
-        for (entries) |entry| if (entry.active) {
+        for (filtered.items) |entry| if (entry.active) {
             self.highlighted.set(entry.id);
             break;
         };
-        for (entries) |entry| {
+        const now_ms = if (has_timestamps) SessionTime.nowMs() else 0;
+        var current_group: ?SessionTime.Group = null;
+        for (filtered.items) |entry| {
+            if (has_timestamps) {
+                const raw_group = SessionTime.groupFor(entry.last_active_ms, now_ms);
+                const group: SessionTime.Group = if (raw_group == .unknown) .earlier else raw_group;
+                if (current_group == null or current_group.? != group) {
+                    current_group = group;
+                    const group_node = try ui.box(self.cx, S.groupHeader(), .{});
+                    group_node.meta.ownership.meta.test_id = group.testId();
+                    try group_node.appendChild(self.cx.allocator, try ui.text(self.cx, group.label(), S.groupText()));
+                    try self.content.appendChild(self.cx.allocator, group_node);
+                    group_headers += 1;
+                }
+            }
             try self.content.appendChild(self.cx.allocator, try RowView.mount(self.cx, scope, entry, self.hooks, self.highlighted, self.open));
         }
-        if (self.hooks.act != null and entries.len >= 50) {
+        const has_more = self.hooks.act != null and self.all_entries.len >= 50;
+        if (has_more) {
             const more = try scope.createState(HistoryAction, .{ .view = self, .id = 0, .action = .more });
             const button = try ui.widgets.Button(.{ .label = "显示更多", .variant = .ghost, .on_click = self.cx.on(HistoryAction, more, HistoryAction.run) }).mount(scope, self.cx);
             button.meta.ownership.meta.test_id = "ai.sessions.more";
             try self.content.appendChild(self.cx.allocator, button);
         }
-        self.desired_height = @min(if (self.hooks.act != null) @as(f32, 240) else 160, 38 + if (entries.len == 0) @as(f32, 33) else @as(f32, @floatFromInt(entries.len)) * 56 + @as(f32, @floatFromInt(entries.len - 1)) * 2);
+        const body_height: f32 = if (filtered.items.len == 0)
+            33
+        else
+            @as(f32, @floatFromInt(filtered.items.len)) * 56 +
+                @as(f32, @floatFromInt(filtered.items.len - 1)) * 2 +
+                @as(f32, @floatFromInt(group_headers)) * 22 +
+                (if (has_more) @as(f32, 32) else 0);
+        const cap: f32 = if (self.hooks.act != null) 300 else 160;
+        self.desired_height = @min(cap, 12 + body_height);
         self.surface.setStyleInline(self.cx.allocator, .{ .height = .{ .px = self.desired_height }, .display = .flex });
         ui.widgets.setScrollY(self.scroll.state, self.scroll.content, 0);
-        self.open.set(true);
     }
     pub fn updatePhase(self: *View, id: u64, phase: @import("../ai/assistant_store.zig").Phase) void {
         if (!self.open.peek()) return;

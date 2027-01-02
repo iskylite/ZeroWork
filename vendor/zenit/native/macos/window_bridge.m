@@ -4901,6 +4901,27 @@ static WindowWrapper* targetWrapperForEvent(NSEvent *event, WindowWrapper *fallb
     return fallback;
 }
 
+static BOOL zenitEventBelongsToForeignWindowOrSheet(NSEvent *event) {
+    NSWindow *eventWindow = event.window;
+    if (!eventWindow && event.windowNumber > 0) {
+        eventWindow = [NSApp windowWithWindowNumber:event.windowNumber];
+    }
+    if (eventWindow) {
+        WindowWrapper *target = wrapperForWindow(eventWindow);
+        if (!target) return YES;
+        if (target.window.attachedSheet != nil) return YES;
+        return NO;
+    }
+    NSWindow *keyWin = [NSApp keyWindow];
+    if (keyWin) {
+        WindowWrapper *keyTarget = wrapperForWindow(keyWin);
+        if (!keyTarget || keyTarget.window.attachedSheet != nil) return YES;
+    }
+    NSWindow *modalWin = [NSApp modalWindow];
+    if (modalWin && !wrapperForWindow(modalWin)) return YES;
+    return NO;
+}
+
 // Queue native mouse motion with its exact position/flags. The soft limit is
 // deliberately not a hard cap: once pressure is high we may combine only two
 // adjacent move packets. A key/button/text/gesture sequence between them makes
@@ -5130,6 +5151,11 @@ int macos_poll_events(void* window_ptr) {
             if (!event) break;
 
             if (zenitDispatchNativePanelEvent(event)) continue;
+            if (zenitEventBelongsToForeignWindowOrSheet(event)) {
+                [NSApp sendEvent:event];
+                [NSApp updateWindows];
+                continue;
+            }
 
             // determine event belongs to which window
             WindowWrapper *target = targetWrapperForEvent(event, wrapper);
@@ -6582,6 +6608,11 @@ static void pumpAppEventsWithTimeout(uint32_t timeout_ms) {
             if (zenitDispatchNativePanelEvent(event)) continue;
             if (event.type == NSEventTypeApplicationDefined) {
                 atomic_store(&g_display_link_wake_pending, false);
+            }
+            if (zenitEventBelongsToForeignWindowOrSheet(event)) {
+                [NSApp sendEvent:event];
+                [NSApp updateWindows];
+                continue;
             }
 
             // find fallback wrapper (key window or first)

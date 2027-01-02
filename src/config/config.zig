@@ -345,7 +345,7 @@ pub const Config = struct {
         try writer.print("[ai]\ndefault_provider = \"{s}\"\npermission_mode = \"{s}\"\nexecution_mode = \"{s}\"\nsession_retention = \"{s}\"\nfollow_up_mode = \"{s}\"\nstep_display = \"{s}\"\nredact_ip = {}\nerror_hint = \"{s}\"\nprovider_count = {d}\n", .{ self.ai.default_provider, @tagName(self.ai.permission_mode), @tagName(self.ai.execution_mode), @tagName(self.ai.session_retention), @tagName(self.ai.follow_up_mode), @tagName(self.ai.step_display), self.ai.redact_ip, @tagName(self.ai.error_hint), self.ai.provider_count });
         if (self.ai.default_effort) |effort| try writer.print("default_effort = \"{s}\"\n", .{@tagName(effort)});
         try writer.print("child_context_mode = \"{s}\"\nchild_reuse_policy = \"{s}\"\n", .{ @tagName(self.ai.child_context_mode), @tagName(self.ai.child_reuse_policy) });
-        try writer.print("interactive_batch_fallback = {}\nchild_max_active = {d}\nchild_request_concurrency = {d}\nmodel_slots = {d}\n", .{ self.ai.interactive_batch_fallback, self.ai.child_max_active, self.ai.child_request_concurrency, self.ai.model_slots });
+        try writer.print("interactive_batch_fallback = {}\nchild_max_active = {d}\nchild_request_concurrency = {d}\nmodel_slots = {d}\nmax_attached_per_owner = {d}\n", .{ self.ai.interactive_batch_fallback, self.ai.child_max_active, self.ai.child_request_concurrency, self.ai.model_slots, self.ai.max_attached_per_owner });
         try writer.print("swarm_mode_default = \"{s}\"\nswarm_stall_minutes = {d}\nswarm_stall_parent_minutes = {d}\nboost_max_rounds = {d}\n", .{ @tagName(self.ai.swarm_mode_default), self.ai.swarm_stall_minutes, self.ai.swarm_stall_parent_minutes, self.ai.boost_max_rounds });
         if (self.ai.child_role_templates.len != 0) {
             var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
@@ -589,6 +589,9 @@ pub const Config = struct {
                 } else if (eq(key, "model_slots")) {
                     self.ai.model_slots = try parseInt(u8, value);
                     if (self.ai.model_slots < 2 or self.ai.model_slots > 8) return error.OutOfRange;
+                } else if (eq(key, "max_attached_per_owner")) {
+                    self.ai.max_attached_per_owner = try parseInt(u8, value);
+                    if (self.ai.max_attached_per_owner < 1 or self.ai.max_attached_per_owner > 16) return error.OutOfRange;
                 } else if (eq(key, "swarm_mode_default")) self.ai.swarm_mode_default = std.meta.stringToEnum(SwarmModeDefault, try parseString(value)) orelse return error.InvalidValue else if (eq(key, "swarm_stall_minutes")) {
                     self.ai.swarm_stall_minutes = try parseInt(u8, value);
                     if (self.ai.swarm_stall_minutes < 1 or self.ai.swarm_stall_minutes > 30) return error.OutOfRange;
@@ -928,6 +931,8 @@ pub const Ai = struct {
     child_request_concurrency: u8 = 2,
     /// V0.7 §2.3: process-level concurrent model request slots (2–8).
     model_slots: u8 = 4,
+    /// Concurrent attached AI conversations per Tab/Group owner (1–16, default 4).
+    max_attached_per_owner: u8 = 4,
     /// V0.7 §12.3: session initial swarm mode (auto/swarm/boost).
     swarm_mode_default: SwarmModeDefault = .auto,
     /// V0.7 §12.3: stall level-one threshold in minutes (1–30).

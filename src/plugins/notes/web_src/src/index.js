@@ -2,7 +2,12 @@ import { createRichEditor } from "./rich_editor.js";
 import { createSourceEditor } from "./source_editor.js";
 import { createSidebar } from "./sidebar.js";
 import { createNoteTransition } from "./note_transition.js";
-import { extractOutlineFromMarkdown, computeOutlineSignature, hasLeadingHeadingNumber } from "./markdown.js";
+import {
+  extractOutlineFromMarkdown,
+  computeOutlineSignature,
+  hasLeadingHeadingNumber,
+  applyHeadingNumbersToMarkdown
+} from "./markdown.js";
 import { texToMathML } from "./mathml.js";
 import { iconSvg, setIcon } from "./icons.js";
 import {
@@ -717,6 +722,7 @@ function syncTocVisibility() {
   dom.toc.setAttribute("data-toc-mode", state.tocMode);
   setIcon(dom.tocPin, state.tocMode === "pinned" ? "pinOff" : "pin", 13);
   dom.tocPin.title = state.tocMode === "pinned" ? "切换为悬浮目录" : "固定目录到右侧";
+  dom.tocClose.title = state.tocMode === "pinned" ? "收起为悬浮目录" : "收起目录";
 
   dom.tocRail.hidden = !(hasHeadings && state.tocMode === "rail");
   const showCard = state.hasNote && (
@@ -1342,8 +1348,18 @@ function openPopoverAt(title, anchorRect, buildBody, onApply, applyLabel = "应�
   dom.popover.hidden = false;
   const w = dom.popover.offsetWidth || Math.min(340, Math.max(180, window.innerWidth - 16));
   const h = dom.popover.offsetHeight || 160;
-  const baseLeft = anchorRect ? anchorRect.left : window.innerWidth / 2 - w / 2;
-  const baseTop = anchorRect ? (anchorRect.bottom || anchorRect.top) + 8 : window.innerHeight / 3;
+  const rect = anchorRect && typeof anchorRect.getBoundingClientRect === "function"
+    ? anchorRect.getBoundingClientRect()
+    : anchorRect;
+  const hasValidRect = Boolean(
+    rect &&
+    Number.isFinite(rect.left) &&
+    Number.isFinite(rect.top) &&
+    !(rect.left === 0 && rect.top === 0 && (rect.width || 0) === 0 && (rect.height || 0) === 0)
+  );
+  const anchorBottom = hasValidRect && Number.isFinite(rect.bottom) ? rect.bottom : rect?.top;
+  const baseLeft = hasValidRect ? rect.left : window.innerWidth / 2 - w / 2;
+  const baseTop = hasValidRect ? anchorBottom + 8 : window.innerHeight / 3;
   dom.popover.style.left = Math.round(Math.max(8, Math.min(window.innerWidth - w - 8, baseLeft))) + "px";
   dom.popover.style.top = Math.round(Math.max(8, Math.min(window.innerHeight - h - 8, baseTop))) + "px";
 }
@@ -2511,10 +2527,12 @@ function closeVersionDrawer() {
   state.previewVersionId = null;
 }
 
-function promptArchiveVersion() {
+function promptArchiveVersion(anchorEl = null) {
   if (!state.hasNote || state.docKind !== "note") return;
   let inp;
-  openPopoverAt("存档当前版本", dom.btnVersions || dom.btnMore, (body) => {
+  const anchor = anchorEl || (dom.versionDrawer && !dom.versionDrawer.hidden ? dom.versionArchiveBtn : null) || dom.btnVersions || dom.btnMore;
+  const anchorRect = anchor && typeof anchor.getBoundingClientRect === "function" ? anchor.getBoundingClientRect() : null;
+  openPopoverAt("存档当前版本", anchorRect, (body) => {
     inp = el("input", "zw-field-input");
     inp.type = "text";
     inp.placeholder = "版本说明（留空自动命名）";
@@ -3015,7 +3033,11 @@ function bindEvents() {
     setTocMode(state.tocMode === "pinned" ? "rail" : "pinned");
   });
   dom.tocClose.addEventListener("click", () => {
-    setTocMode("hidden");
+    if (state.tocMode === "pinned") {
+      setTocMode("rail");
+    } else {
+      setTocHoverOpen(false);
+    }
   });
   dom.btnToc.addEventListener("click", () => {
     if (state.tocMode === "hidden") {
@@ -3040,7 +3062,7 @@ function bindEvents() {
     });
   }
   if (dom.versionClose) dom.versionClose.addEventListener("click", () => closeVersionDrawer());
-  if (dom.versionArchiveBtn) dom.versionArchiveBtn.addEventListener("click", () => promptArchiveVersion());
+  if (dom.versionArchiveBtn) dom.versionArchiveBtn.addEventListener("click", () => promptArchiveVersion(dom.versionArchiveBtn));
   if (dom.versionBack) {
     dom.versionBack.addEventListener("click", () => {
       state.previewVersionId = null;
@@ -3184,33 +3206,11 @@ function bindEvents() {
           }
         }
       },
-      ...(state.hasNote && !state.readOnly ? [
-        {
-          label: "写入/同步章节编号",
-          icon: "orderedList",
-          onSelect: () => {
-            const changed = state.mode === "source"
-              ? getSourceEditor().execCommand("apply_heading_numbers")
-              : richEditor.execCommand("apply_heading_numbers");
-            showToast(changed ? "已将章节编号写入正文" : "章节编号已是最新");
-          }
-        },
-        {
-          label: "清除正文章节编号",
-          icon: "close",
-          onSelect: () => {
-            const changed = state.mode === "source"
-              ? getSourceEditor().execCommand("remove_heading_numbers")
-              : richEditor.execCommand("remove_heading_numbers");
-            showToast(changed ? "已清除正文中的章节编号" : "正文中没有可清除的章节编号");
-          }
-        }
-      ] : []),
       ...(state.docKind === "note" && state.hasNote ? [
         {
           label: "存档当前版本…",
           icon: "history",
-          onSelect: () => promptArchiveVersion()
+          onSelect: () => promptArchiveVersion(dom.btnVersions || dom.btnMore)
         },
         {
           label: "版本历史与切换…",
@@ -3228,7 +3228,11 @@ function bindEvents() {
         label: "复制全文为 Markdown",
         icon: "copy",
         onSelect: () => {
-          copyTextFallback(serializeDocument());
+          const raw = serializeDocument();
+          const output = state.headingNumbering
+            ? applyHeadingNumbersToMarkdown(raw, { preserveExisting: true })
+            : raw;
+          copyTextFallback(output);
           showToast("已复制 Markdown");
         }
       },
@@ -3477,6 +3481,16 @@ function bindEvents() {
       postHost({ type: "request_dismiss" });
     }
   });
+
+  // Close version drawer on outside click (capture phase so stopPropagation inside editor/toolbar cannot block it)
+  document.addEventListener("mousedown", (ev) => {
+    if (!dom.versionDrawer || dom.versionDrawer.hidden) return;
+    if (dom.popover && !dom.popover.hidden) return;
+    const target = ev.target;
+    if (dom.versionDrawer.contains(target)) return;
+    if (dom.btnVersions && dom.btnVersions.contains(target)) return;
+    closeVersionDrawer();
+  }, true);
 
   // Close menus on outside click
   document.addEventListener("mousedown", (ev) => {

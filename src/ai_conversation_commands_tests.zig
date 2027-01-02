@@ -239,3 +239,171 @@ test "conversation UI command no numeric owner guessing after reopen or environm
     defer copy.deinit();
     try std.testing.expect(copy.previous == null and copy.needsConfirmation() and copy.text_only);
 }
+
+// ── Same-Tab concurrency (Owner ↔ attached Agent 1 : N) ─────────────────
+// Agent ↔ ConversationId stays strictly 1 : 1; only the Owner side opened up.
+
+const Probe = struct {
+    events: std.ArrayList(lifecycle.Event) = .empty,
+    allocator: std.mem.Allocator,
+    fn write(raw: *anyopaque, event: lifecycle.Event) !void {
+        const self: *@This() = @ptrCast(@alignCast(raw));
+        var copy = event;
+        if (event.messages.len != 0) copy.messages = try self.allocator.dupe(provider.Message, event.messages);
+        try self.events.append(self.allocator, copy);
+    }
+    fn deinit(self: *@This()) void {
+        for (self.events.items) |event| if (event.messages.len != 0) self.allocator.free(event.messages);
+        self.events.deinit(self.allocator);
+    }
+};
+const lifecycle = @import("ai/session_lifecycle.zig");
+const provider = @import("ai/provider.zig");
+fn attachSibling(service: *runtime.Service, owner: @import("ai/tool_scope.zig").Owner, backend: runtime.Backend) !*runtime.Runner {
+    const agent = try service.reserveAdditional(owner);
+    return service.attachAgent(agent.id, backend);
+}
+
+test "same Owner holds two concurrent conversations and switching never ends the running one" {
+    var fixture: Fixture = .{};
+    var service = runtime.Service.init(a);
+    defer service.deinit();
+    const owner: @import("ai/tool_scope.zig").Owner = .{ .session = 1 };
+    const first = try service.attach(owner, fixture.backend());
+    const running = try completed(&service, first);
+    // Mark the first as executing: a thread is live, nothing may stop it.
+    first.agent.busy = true;
+    const second = try attachSibling(&service, owner, fixture.backend());
+    try std.testing.expect(!second.agent.id.eql(first.agent.id));
+    try std.testing.expectEqual(@as(usize, 2), service.store.attachedCount(owner));
+    const other = try service.store.create(second.agent.id);
+    try std.testing.expect(service.store.find(running.conversation).?.binding != null);
+    try std.testing.expect(first.agent.busy and first.agent.current.?.eql(running.conversation));
+    try std.testing.expect(!other.conversation.eql(running.conversation));
+    // Exactly one Agent owns each conversation.
+    for (service.store.agents.items) |agent| try std.testing.expect(agent.current == null or agent.current.?.eql(if (agent.id.eql(first.agent.id)) running.conversation else other.conversation));
+}
+
+test "same Owner fourth attachment is refused with AttachedLimitReached while all are busy" {
+    var fixture: Fixture = .{};
+    var service = runtime.Service.init(a);
+    defer service.deinit();
+    const owner: @import("ai/tool_scope.zig").Owner = .{ .session = 1 };
+    var slots: [4]*runtime.Runner = undefined;
+    for (&slots) |*slot| {
+        slot.* = try attachSibling(&service, owner, fixture.backend());
+        _ = try completed(&service, slot.*);
+        slot.*.agent.busy = true;
+    }
+    try std.testing.expectEqual(@as(usize, 4), service.store.attachedCount(owner));
+    try std.testing.expectError(error.AttachedLimitReached, attachSibling(&service, owner, fixture.backend()));
+    // Nothing was evicted: four busy conversations are still bound.
+    var bound: usize = 0;
+    for (service.store.records.items) |record| if (record.binding != null) {
+        bound += 1;
+    };
+    try std.testing.expectEqual(@as(usize, 4), bound);
+}
+
+test "same Owner LRU reclaims the idle attachment without a draft and keeps busy ones" {
+    var fixture: Fixture = .{};
+    var service = runtime.Service.init(a);
+    defer service.deinit();
+    const owner: @import("ai/tool_scope.zig").Owner = .{ .session = 1 };
+    var slots: [4]*runtime.Runner = undefined;
+    for (&slots, 0..) |*slot, i| {
+        slot.* = try attachSibling(&service, owner, fixture.backend());
+        _ = try completed(&service, slot.*);
+        // Slots 0 and 2 are busy; slot 1 has a draft; only slot 3 is idle+clean.
+        slot.*.agent.busy = i == 0 or i == 2;
+    }
+    _ = try service.store.setDraft(try service.store.fence(slots[1].agent.current.?), 1, "unsent draft");
+    const idle_conversation = slots[3].agent.current.?;
+    const fifth = try attachSibling(&service, owner, fixture.backend());
+    // The reclaimed conversation is journalled as unbound (restorable) while
+    // the idle Agent slot stays alive and is reused directly so its original
+    // Agent/environment identity remains intact for restore.
+    try std.testing.expect(!fifth.agent.id.eql(slots[0].agent.id) and !fifth.agent.id.eql(slots[1].agent.id) and !fifth.agent.id.eql(slots[2].agent.id));
+    try std.testing.expect(fifth.agent.id.eql(slots[3].agent.id));
+    try std.testing.expect(!slots[3].agent.closing);
+    try std.testing.expect(service.store.find(idle_conversation).?.binding == null);
+    try std.testing.expect(service.store.find(idle_conversation).?.last_end != null);
+    try std.testing.expect(slots[0].agent.busy and slots[2].agent.busy);
+    try std.testing.expect(service.store.find(slots[1].agent.current.?).?.draft != null);
+    try std.testing.expectEqualStrings("unsent draft", service.store.find(slots[1].agent.current.?).?.draft.?);
+}
+
+test "same Owner handoff moves one conversation while the other attachment keeps running" {
+    var fixture: Fixture = .{};
+    var service = runtime.Service.init(a);
+    defer service.deinit();
+    const session: @import("ai/tool_scope.zig").Owner = .{ .session = 1 };
+    const first = try service.attach(session, fixture.backend());
+    const moved = try completed(&service, first);
+    const second = try attachSibling(&service, session, fixture.backend());
+    const stays = try completed(&service, second);
+    second.agent.busy = true;
+    const group: @import("ai/tool_scope.zig").Owner = .{ .group = 9 };
+    // The busy sibling keeps its session binding; only the idle one moves.
+    const next = try service.store.handoff(moved, group);
+    try std.testing.expect(service.store.find(moved.conversation).?.binding.?.owner.eql(group));
+    try std.testing.expect(second.agent.busy and second.agent.owner.eql(session));
+    try std.testing.expect(service.store.find(stays.conversation).?.binding.?.owner.eql(session));
+    try std.testing.expect(next.binding == moved.binding + 1);
+}
+
+test "journal replay accepts several attachments on one Owner and still rejects a shared conversation" {
+    var probe: Probe = .{ .allocator = a };
+    defer probe.deinit();
+    var store = lifecycle.Store.init(a);
+    defer store.deinit();
+    store.persist = .{ .context = &probe, .write = Probe.write };
+    const owner: @import("ai/tool_scope.zig").Owner = .{ .session = 3 };
+    const first = try store.attach(owner);
+    const ticket_a = try store.create(first.id);
+    try store.checkpoint(ticket_a, 1, &.{ .{ .content = "a" }, .{ .role = .assistant, .content = "answer a" } }, true);
+    const second = try store.attachAdditional(owner, lifecycle.Store.default_max_attached_per_owner);
+    const ticket_b = try store.create(second.id);
+    try store.checkpoint(ticket_b, 1, &.{ .{ .content = "b" }, .{ .role = .assistant, .content = "answer b" } }, true);
+    var replayed = lifecycle.Store.init(a);
+    defer replayed.deinit();
+    for (probe.events.items) |event| try replayed.replay(event);
+    // Replayed Agents are `closing` until a live host re-attaches them; the
+    // contract that matters is that both bindings survived with distinct
+    // Owners of their conversation identities.
+    try std.testing.expectEqual(@as(usize, 2), replayed.agents.items.len);
+    try std.testing.expect(replayed.find(ticket_a.conversation).?.binding != null);
+    try std.testing.expect(replayed.find(ticket_b.conversation).?.binding != null);
+    try std.testing.expect(!replayed.find(ticket_a.conversation).?.binding.?.agent.eql(replayed.find(ticket_b.conversation).?.binding.?.agent));
+    // An Agent may never own a second conversation, even on the same Owner.
+    const stale = replayed.agent(replayed.find(ticket_a.conversation).?.binding.?.agent).?;
+    try std.testing.expectError(error.BindingConflict, replayed.create(stale.id));
+}
+
+test "same PTY write lease serialises two same-Owner agents and releases for the next writer" {
+    const actions = @import("host/resource_actions.zig");
+    var arbiter = actions.Arbiter.init(a);
+    defer arbiter.deinit();
+    const owner_a = identity.SessionHandle{ .session_id = @enumFromInt(11), .generation = 1 };
+    const owner_b = identity.SessionHandle{ .session_id = @enumFromInt(12), .generation = 1 };
+    const pty = actions.ResourceKey{ .authority = .{ .host = "tab.local" }, .system_uri = "/terminals/1", .system_id = "pty-1", .verified_mapping = true, .capability_revision = 1 };
+    const op_a = @import("host/operation.zig").OperationKey{ .owner = .{ .session = owner_a }, .operation_id = 1, .attempt_id = 1 };
+    const op_b = @import("host/operation.zig").OperationKey{ .owner = .{ .session = owner_b }, .operation_id = 2, .attempt_id = 1 };
+    const first = arbiter.facade(owner_a).tryAcquire(pty, op_a, 1) catch unreachable;
+    const held = switch (first) {
+        .lease => |lease| lease,
+        .busy => return error.TestUnexpectedResult,
+    };
+    // The second same-Owner agent must queue, never step on the first writer.
+    const second = arbiter.facade(owner_b).tryAcquire(pty, op_b, 1) catch unreachable;
+    try std.testing.expect(second == .busy);
+    try std.testing.expectEqual(@as(usize, 1), arbiter.count());
+    held.release();
+    try std.testing.expectEqual(@as(usize, 0), arbiter.count());
+    const third = arbiter.facade(owner_b).tryAcquire(pty, op_b, 1) catch unreachable;
+    try std.testing.expect(third == .lease);
+    switch (third) {
+        .lease => |lease| lease.release(),
+        .busy => return error.TestUnexpectedResult,
+    }
+}

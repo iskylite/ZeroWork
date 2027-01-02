@@ -96,6 +96,7 @@ extern fn zw_notes_web_create(
 extern fn zw_notes_web_destroy(surface: *NativeSurface) void;
 extern fn zw_notes_web_set_inspectable(surface: *NativeSurface, enabled: c_int) c_int;
 extern fn zw_notes_web_set_background(surface: *NativeSurface, r: f32, g: f32, b: f32, a: f32) void;
+extern fn zw_notes_web_set_scrim(surface: *NativeSurface, r: f32, g: f32, b: f32, a: f32) void;
 extern fn zw_notes_web_set_document_body(
     surface: *NativeSurface,
     bytes: [*]const u8,
@@ -429,6 +430,7 @@ pub const SyncLayout = struct {
     clip: ui.ComputedRect,
     occlusions: []const Occlusion = &.{},
     motion: Motion = .{},
+    scrim: ui.Color = ui.Color.TRANSPARENT,
     visible: bool,
     input_enabled: bool,
     z_rank: u8 = 0,
@@ -670,6 +672,13 @@ pub const Surface = struct {
     pub fn sync(self: *Surface, layout: SyncLayout) bool {
         const native = self.native orelse return false;
         const occ_ptr: [*]const Occlusion = if (layout.occlusions.len != 0) layout.occlusions.ptr else &.{};
+        zw_notes_web_set_scrim(
+            native,
+            @as(f32, @floatFromInt(layout.scrim.r)) / 255.0,
+            @as(f32, @floatFromInt(layout.scrim.g)) / 255.0,
+            @as(f32, @floatFromInt(layout.scrim.b)) / 255.0,
+            @as(f32, @floatFromInt(layout.scrim.a)) / 255.0,
+        );
         return zw_notes_web_sync(
             native,
             layout.zenit_window_ptr,

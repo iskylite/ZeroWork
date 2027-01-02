@@ -524,6 +524,7 @@ pub const Workspace = struct {
     dismiss_notes_float: ?ui.HandlerRef = null,
     open_notes: ?ui.HandlerRef = null,
     settings_backdrop: ?*ui.Node = null,
+    settings_card: ?*ui.Node = null,
     notes_float_key: ?ui.events.KeyCode = null,
     /// V0.8: mascot island owns a live rect that must occlude native WebViews.
     mascot_occlusion: ?MascotOcclusion = null,

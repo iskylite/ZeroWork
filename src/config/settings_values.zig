@@ -133,6 +133,7 @@ pub fn writeConfig(value: *config.Config, section: []const u8, key: []const u8, 
         if (std.mem.eql(u8, key, "child_max_active")) return setUnsigned(&value.ai.child_max_active, next, 1, 16);
         if (std.mem.eql(u8, key, "child_request_concurrency")) return setUnsigned(&value.ai.child_request_concurrency, next, 1, 8);
         if (std.mem.eql(u8, key, "model_slots")) return setUnsigned(&value.ai.model_slots, next, 2, 8);
+        if (std.mem.eql(u8, key, "max_attached_per_owner")) return setUnsigned(&value.ai.max_attached_per_owner, next, 1, 16);
         if (std.mem.eql(u8, key, "swarm_stall_minutes")) return setUnsigned(&value.ai.swarm_stall_minutes, next, 1, 30);
         if (std.mem.eql(u8, key, "swarm_stall_parent_minutes")) return setUnsigned(&value.ai.swarm_stall_parent_minutes, next, 1, 30);
         if (std.mem.eql(u8, key, "boost_max_rounds")) return setUnsigned(&value.ai.boost_max_rounds, next, 1, 8);
@@ -311,6 +312,7 @@ pub fn read(value: config.Config, section: []const u8, key: []const u8) ?Value {
         if (std.mem.eql(u8, key, "child_max_active")) return .{ .unsigned = value.ai.child_max_active };
         if (std.mem.eql(u8, key, "child_request_concurrency")) return .{ .unsigned = value.ai.child_request_concurrency };
         if (std.mem.eql(u8, key, "model_slots")) return .{ .unsigned = value.ai.model_slots };
+        if (std.mem.eql(u8, key, "max_attached_per_owner")) return .{ .unsigned = value.ai.max_attached_per_owner };
         if (std.mem.eql(u8, key, "swarm_stall_minutes")) return .{ .unsigned = value.ai.swarm_stall_minutes };
         if (std.mem.eql(u8, key, "swarm_stall_parent_minutes")) return .{ .unsigned = value.ai.swarm_stall_parent_minutes };
         if (std.mem.eql(u8, key, "boost_max_rounds")) return .{ .unsigned = value.ai.boost_max_rounds };
